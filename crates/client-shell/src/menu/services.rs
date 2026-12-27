@@ -68,6 +68,7 @@ impl MenuRuntime {
         } else {
             self.account.account_core = None;
         }
+        self.account.control_xuid = None;
         if std::mem::take(&mut self.account.accounts.skip_control) {
             self.forget_launcher_trust();
             return;

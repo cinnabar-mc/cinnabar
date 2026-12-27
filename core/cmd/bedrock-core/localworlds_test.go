@@ -36,6 +36,19 @@ func TestControlWorldsRunTheOpenHookOncePerOpenedWorld(t *testing.T) {
 	}
 }
 
+// Only Unastar always answers on loopback; a BDS world may run in a container.
+func TestOnlyUnastarWorldsAreDialedOverLoopbackAlone(t *testing.T) {
+	for backend, want := range map[string]bool{localworld.BackendUnastar: true, localworld.BackendBDS: false, "": false} {
+		status := localStatus(control.LocalWorld{
+			State: "running", World: &control.LocalWorldInfo{ID: "fixture", Backend: backend},
+			Target: &control.LocalWorldTarget{Address: "127.0.0.1:5000", Transport: "nethernet"},
+		})
+		if status.Target.LoopbackOnly != want {
+			t.Errorf("backend %q: LoopbackOnly = %v, want %v", backend, status.Target.LoopbackOnly, want)
+		}
+	}
+}
+
 func TestLocalWorldReportPreservesMultiplayerDenial(t *testing.T) {
 	bytes, err := os.ReadFile("../../../crates/bridge/data/local-world-single-player.json")
 	if err != nil {

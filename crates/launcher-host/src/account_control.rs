@@ -30,6 +30,10 @@ pub type RealmLeaveResponse = (u64, Result<(), ()>);
 pub trait AccountControl {
     /// `account_status.v1`: the current sign-in state, when known.
     fn account_status(&mut self) -> Option<AuthState>;
+    /// The signed-in account's XUID, known before its profile loads.
+    fn account_xuid(&mut self) -> Option<String> {
+        None
+    }
     /// Changes whenever the account identity or sign-in state retires its data.
     fn account_generation(&mut self) -> Option<u64> {
         None

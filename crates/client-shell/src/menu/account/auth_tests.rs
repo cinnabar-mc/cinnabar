@@ -1,6 +1,144 @@
 use super::tests::remove_fixture;
 use launcher::menu::auth::AuthState;
+use launcher::menu::view::{MenuFriendCard, MenuProfile, MenuRealmCard};
+use launcher_host::account_control::{AccountControl, AccountEvent};
 use launcher_host::auth::test_support::{cancellation_requested, event_child_holding, supervisor};
+use launcher_host::local_worlds::Host;
+
+/// The account feeds of a core that has reported only some of them.
+#[derive(Default)]
+struct StartingCore {
+    status: Option<AuthState>,
+    xuid: Option<String>,
+    profile: Option<MenuProfile>,
+}
+
+impl StartingCore {
+    fn signed_in(xuid: Option<&str>) -> Self {
+        Self {
+            status: Some(AuthState::Authenticated),
+            xuid: xuid.map(str::to_owned),
+            profile: None,
+        }
+    }
+
+    fn with_failed_profile(self) -> Self {
+        Self {
+            profile: Some(MenuProfile::unavailable()),
+            ..self
+        }
+    }
+}
+
+impl AccountControl for StartingCore {
+    fn account_status(&mut self) -> Option<AuthState> {
+        self.status.clone()
+    }
+    fn account_xuid(&mut self) -> Option<String> {
+        self.xuid.clone()
+    }
+    fn profile(&mut self) -> Option<MenuProfile> {
+        self.profile.take()
+    }
+    fn realms(&mut self) -> Option<Vec<MenuRealmCard>> {
+        None
+    }
+    fn friends(&mut self) -> Option<Vec<MenuFriendCard>> {
+        None
+    }
+    fn sign_out(&mut self) -> bool {
+        false
+    }
+    fn poll_event(&mut self) -> Option<AccountEvent> {
+        None
+    }
+}
+
+const HOST: &str = "2535400000000001";
+
+/// A local world start waits until the account is named, not until its friends, achievements and
+/// screenshots load, and a core that has not named its account inherits nobody.
+#[test]
+fn the_local_world_host_is_known_before_the_profile_loads() {
+    use crate::menu::MenuRuntime;
+    let (child, directory) = event_child_holding(&[]);
+    let mut menu = MenuRuntime::new(true, 2, "Offline Player".into());
+    menu.account.auth_process = Some(supervisor(child, AuthState::Authenticated, true));
+    for (named, host) in [
+        (None, Host::Loading),
+        (Some(HOST), Host::Xuid(HOST.into())),
+        (None, Host::Loading),
+    ] {
+        menu.sync_account_control(&mut StartingCore::signed_in(named));
+        assert!(!menu.catalog.feeds.profile.loaded);
+        assert_eq!(menu.local_world_host(), host);
+    }
+    drop(menu);
+    remove_fixture(&directory);
+}
+
+/// Profiles fail until the core's services start, so a failure before the account's first status
+/// says nothing about who hosts.
+#[test]
+fn a_failed_profile_settles_the_local_world_host_only_once_the_account_is_reported() {
+    use crate::menu::MenuRuntime;
+    let signed_in = StartingCore::signed_in;
+    let unreported = || StartingCore::default().with_failed_profile();
+    let host = Host::Xuid(HOST.into());
+    for (order, steps) in [
+        (
+            "profile first",
+            [
+                (unreported(), Host::Loading),
+                (signed_in(Some(HOST)), host.clone()),
+            ],
+        ),
+        (
+            "account first",
+            [
+                (signed_in(Some(HOST)), host.clone()),
+                (signed_in(Some(HOST)).with_failed_profile(), host),
+            ],
+        ),
+        (
+            "profile first, unnamed account",
+            [
+                (unreported(), Host::Loading),
+                (signed_in(None), Host::SignedOut),
+            ],
+        ),
+        (
+            "unnamed account first",
+            [
+                (signed_in(None), Host::Loading),
+                (signed_in(None).with_failed_profile(), Host::SignedOut),
+            ],
+        ),
+    ] {
+        let (child, directory) = event_child_holding(&[]);
+        let mut menu = MenuRuntime::new(true, 2, "Offline Player".into());
+        menu.account.auth_process = Some(supervisor(child, AuthState::Authenticated, true));
+        for (mut core, expected) in steps {
+            menu.sync_account_control(&mut core);
+            assert_eq!(menu.local_world_host(), expected, "{order}");
+        }
+        drop(menu);
+        remove_fixture(&directory);
+    }
+}
+
+/// Signing out must not leave the account as host, even while the core still reports it.
+#[test]
+fn signing_out_forgets_the_local_world_host() {
+    use crate::menu::MenuRuntime;
+    let mut menu = MenuRuntime::new(true, 2, "Offline Player".into());
+    let mut core = StartingCore::signed_in(Some(HOST));
+    menu.sync_account_control(&mut core);
+    assert_eq!(menu.local_world_host(), Host::Xuid(HOST.into()));
+    menu.account.sign_out_requested = true;
+    menu.sync_account_control(&mut core);
+    assert_eq!(menu.local_world_host(), Host::SignedOut);
+}
 
 #[test]
 fn retry_waits_for_helper_cleanup_with_a_preparing_prompt() {

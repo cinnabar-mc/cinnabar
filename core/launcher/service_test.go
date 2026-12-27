@@ -3,6 +3,7 @@ package launcher
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -223,6 +224,35 @@ func TestPublishSignedInIncludesGamertag(t *testing.T) {
 	}
 }
 
+// A local world waits for its host's XUID, so it is published before the slower gamertag lookup, and
+// a token rotation during a failing lookup must not take it back.
+func TestPublishSignedInNamesTheAccountBeforeItsGamertag(t *testing.T) {
+	const xuid = "2535400000000001"
+	for _, test := range []struct{ name, before, after string }{
+		{"cached token", xuid, xuid},
+		{"first sign-in", "", xuid},
+		{"token rotated during the lookup", xuid, ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := newFixture(t, testAccount())
+			known := test.before
+			f.service.cfg.AccountXUID = func(context.Context, *authcache.Account) string { return known }
+			var during control.AuthV1
+			f.service.cfg.Gamertag = func(context.Context, *authcache.Account) (string, error) {
+				during, known = f.store.Auth(), test.after
+				return "", errors.New("Xbox is unreachable")
+			}
+			f.service.PublishSignedIn(context.Background())
+			if during.XUID != test.before {
+				t.Fatalf("auth during the gamertag lookup = %+v, want XUID %q", during, test.before)
+			}
+			if got := f.store.Auth(); got.State != control.AuthSignedIn || got.XUID != xuid {
+				t.Fatalf("auth = %+v", got)
+			}
+		})
+	}
+}
+
 func TestPublishSignedInDoesNotOutliveAccount(t *testing.T) {
 	accountCtx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -380,45 +410,86 @@ type tokenFunc func() (*oauth2.Token, error)
 
 func (f tokenFunc) Token() (*oauth2.Token, error) { return f() }
 
-func TestRejectedSignInReportsFailureUnlessSignedOut(t *testing.T) {
-	for _, signedOut := range []bool{false, true} {
-		path := filepath.Join(t.TempDir(), "token.json")
-		rejected := false
-		source, err := authcache.Source(context.Background(), authcache.Config{
-			Path: path,
-			Request: func(context.Context, io.Writer) (*oauth2.Token, error) {
-				return &oauth2.Token{AccessToken: "x", RefreshToken: "y", Expiry: time.Now().Add(time.Hour)}, nil
-			},
-			Refresh: func(token *oauth2.Token, _ io.Writer) oauth2.TokenSource {
-				return tokenFunc(func() (*oauth2.Token, error) {
-					if rejected {
-						return nil, &oauth2.RetrieveError{ErrorCode: "invalid_grant"}
+// A published XUID makes its account a local world's operator, so it must go once the saved sign-in
+// is no longer that account's. A shutdown is not such an end.
+func TestEndedSignInWithdrawsTheAccountUnlessSignedOut(t *testing.T) {
+	const xuid = "2535400000000001"
+	for _, test := range []struct {
+		name string
+		end  func(t *testing.T, path string, reject func())
+		want string
+	}{
+		{"rejected", func(_ *testing.T, _ string, reject func()) { reject() }, control.AuthFailed},
+		{"removed", func(t *testing.T, path string, _ func()) { removeSignIn(t, path) }, control.AuthFailed},
+		{"replaced", func(t *testing.T, path string, _ func()) {
+			removeSignIn(t, path)
+			signIn(t, path, func() bool { return false })
+		}, control.AuthFailed},
+		{"shut down", nil, control.AuthSignedIn},
+	} {
+		for _, signedOut := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, signed out %v", test.name, signedOut), func(t *testing.T) {
+				path := filepath.Join(t.TempDir(), "token.json")
+				rejected := false
+				account := authcache.NewAccount(context.Background(), "", signIn(t, path, func() bool { return rejected }), nil)
+				t.Cleanup(func() { _ = account.Close() })
+				f := newFixture(t, account)
+				f.service.cfg.AccountXUID = func(context.Context, *authcache.Account) string { return xuid }
+				f.service.PublishSignedIn(context.Background())
+				if got := f.store.Auth(); got.XUID != xuid {
+					t.Fatalf("auth before the end = %+v", got)
+				}
+				if test.end == nil {
+					_ = account.Close()
+				} else {
+					test.end(t, path, func() { rejected = true })
+					if _, err := account.Token(); err == nil {
+						t.Fatal("ended sign-in still served a token")
 					}
-					return token, nil
-				})
-			},
-		})
-		if err != nil {
-			t.Fatal(err)
+				}
+				want := test.want
+				if signedOut {
+					if err := f.service.SignOut(); err != nil {
+						t.Fatal(err)
+					}
+					want = control.AuthSignedOut
+				}
+				f.service.ReportEndedSignIn(context.Background())
+				got := f.store.Auth()
+				if named := got.XUID != "" || got.Gamertag != ""; got.State != want || named != (want == control.AuthSignedIn) {
+					t.Fatalf("auth = %+v, want %s", got, want)
+				}
+			})
 		}
-		account := authcache.NewAccount(context.Background(), "", source, nil)
-		t.Cleanup(func() { _ = account.Close() })
-		f := newFixture(t, account)
-		f.service.PublishSignedIn(context.Background())
-		rejected = true
-		if _, err := account.Token(); err == nil {
-			t.Fatal("rejected sign-in still served a token")
-		}
-		want := control.AuthFailed
-		if signedOut {
-			if err := f.service.SignOut(); err != nil {
-				t.Fatal(err)
-			}
-			want = control.AuthSignedOut
-		}
-		f.service.ReportRejectedSignIn(context.Background())
-		if got := f.store.Auth(); got.State != want {
-			t.Fatalf("signed out %v: auth = %+v, want %s", signedOut, got, want)
-		}
+	}
+}
+
+// signIn saves a new sign-in at path whose refreshes Microsoft refuses once rejected reports true.
+func signIn(t *testing.T, path string, rejected func() bool) oauth2.TokenSource {
+	t.Helper()
+	source, err := authcache.Source(context.Background(), authcache.Config{
+		Path: path,
+		Request: func(context.Context, io.Writer) (*oauth2.Token, error) {
+			return &oauth2.Token{AccessToken: "x", RefreshToken: "y", Expiry: time.Now().Add(time.Hour)}, nil
+		},
+		Refresh: func(token *oauth2.Token, _ io.Writer) oauth2.TokenSource {
+			return tokenFunc(func() (*oauth2.Token, error) {
+				if rejected() {
+					return nil, &oauth2.RetrieveError{ErrorCode: "invalid_grant"}
+				}
+				return token, nil
+			})
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return source
+}
+
+func removeSignIn(t *testing.T, path string) {
+	t.Helper()
+	if err := authcache.Remove(context.Background(), path, os.Remove); err != nil {
+		t.Fatal(err)
 	}
 }

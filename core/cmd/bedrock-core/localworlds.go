@@ -40,6 +40,7 @@ func localStatus(report control.LocalWorld) localworld.Status {
 		status.Target = &localworld.ConnectionTarget{
 			Address: target.Address, Transport: localworld.Transport(target.Transport),
 			LANAddress: target.LANAddress, LevelName: target.LevelName,
+			LoopbackOnly: report.World != nil && report.World.Backend == localworld.BackendUnastar,
 		}
 	}
 	return status

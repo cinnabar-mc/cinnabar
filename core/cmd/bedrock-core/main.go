@@ -358,7 +358,9 @@ func runWithResourcePackCacheFactory(
 			return err
 		}
 		if statusStore != nil {
-			statusStore.SetAuth(control.AuthV1{State: control.AuthSignedIn})
+			// Names a cached account at once: profiles fail until services start, and a failed profile
+			// with an unnamed account leaves a local world without a host.
+			statusStore.SetAuth(control.AuthV1{State: control.AuthSignedIn, XUID: account.XUID(ctx)})
 		}
 	}
 	logger.Info("authentication ready", "mode", authentication)
@@ -477,7 +479,7 @@ func runWithResourcePackCacheFactory(
 		if account != nil {
 			go func() {
 				service.PublishSignedIn(ctx)
-				service.ReportRejectedSignIn(ctx)
+				service.ReportEndedSignIn(ctx)
 			}()
 			service.Prefetch()
 		}

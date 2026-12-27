@@ -21,7 +21,8 @@ const (
 	GameModeCreative  = bridgecontract.GameModeCreative
 	GameModeAdventure = bridgecontract.GameModeAdventure
 
-	BackendBDS = bridgecontract.BackendBds // Bedrock Dedicated Server: vanilla worldgen and mobs
+	BackendBDS     = bridgecontract.BackendBds     // Bedrock Dedicated Server: vanilla worldgen and mobs
+	BackendUnastar = bridgecontract.BackendUnastar // host process bound to loopback, never a container
 )
 
 // State is the lifecycle of the launcher's open world.

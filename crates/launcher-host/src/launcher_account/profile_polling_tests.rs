@@ -97,6 +97,7 @@ fn profile_loading_restarts_for_new_account_and_rejects_old_reply() {
         snapshot.set_account(Account {
             state: CoreAuth::SignedIn,
             gamertag: Some("New fixture".into()),
+            xuid: None,
             verification_uri: None,
             user_code: None,
             reason: None,

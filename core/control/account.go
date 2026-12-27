@@ -96,6 +96,7 @@ type AuthV1 struct {
 	VerificationURI string `json:"verification_uri,omitempty"`
 	UserCode        string `json:"user_code,omitempty"`
 	Gamertag        string `json:"gamertag,omitempty"`
+	XUID            string `json:"xuid,omitempty"` // needs no request while the saved access token is valid
 	Reason          string `json:"reason,omitempty"`
 }
 
