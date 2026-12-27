@@ -46,6 +46,7 @@ pub(super) struct ControllerFrame {
     pub speed: crate::movement::speed_authority::EffectiveMovementSpeed,
     pub start_sprinting: bool,
     pub refused_sprint: bool,
+    pub refused_glide: bool,
     /// Accepted attribute, effect and live metadata edits before this tick's local sprint edges.
     pub speed_updates: Vec<crate::movement::speed_authority::MovementSpeedUpdate>,
     pub sync_state: posture::SyncState,
@@ -234,6 +235,7 @@ impl ControllerFrame {
                     sprinting: input.sprinting,
                     start_sprinting: false,
                     refused_sprint: false,
+                    refused_glide: false,
                     flight_request: None,
                     glide_ascent: false,
                 }
@@ -244,6 +246,7 @@ impl ControllerFrame {
             modes.keep_sprint_origin(&previous_modes);
         }
         self.refused_sprint = choice.refused_sprint;
+        self.refused_glide = choice.refused_glide;
         self.start_sprinting = choice.start_sprinting;
         input.mode = self.mode_override.unwrap_or(choice.mode);
         input.travel_mode = choice.travel_mode.filter(|_| self.mode_override.is_none());

@@ -215,6 +215,7 @@ fn check_replay(
         // Replay never starts a sprint, so it cannot refuse one the changed pose would have.
         let started = |processed| ProcessedMovementState {
             refused_sprint: false,
+            refused_glide: false,
             ..processed
         };
         assert_eq!(

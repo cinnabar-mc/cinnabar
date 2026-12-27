@@ -134,6 +134,8 @@ pub(super) struct ModeChoice {
     pub start_sprinting: bool,
     /// The sprint started on this tick also stopped on it.
     pub refused_sprint: bool,
+    /// The glide started on this tick also stopped on it.
+    pub refused_glide: bool,
     /// The double-tap requested starting (true) or stopping (false) flight this tick.
     pub flight_request: Option<bool>,
     /// Instabuild jump input pushes this tick's glide upward.
@@ -396,6 +398,7 @@ impl ModeTracker {
                 sprinting: self.sprinting,
                 start_sprinting: sprint.started,
                 refused_sprint: sprint.started && !self.sprinting,
+                refused_glide: false,
                 flight_request: None,
                 glide_ascent: false,
             });
@@ -442,6 +445,7 @@ impl ModeTracker {
                 sprinting: self.sprinting,
                 start_sprinting: sprint.started,
                 refused_sprint: sprint.started && !self.sprinting,
+                refused_glide: false,
                 flight_request,
                 glide_ascent: false,
             });
@@ -491,17 +495,17 @@ impl ModeTracker {
         // A fresh jump press deploys the elytra even while rising; once the glide
         // has lasted long enough, another press ends it unless Instabuild is
         // granted. Water, ground, flight and climbable feet end it too, including
-        // on the tick it would start.
-        let gliding = !flying
+        // on the tick it would start. The ticks of a glide the server just ended still
+        // count, so a press on the next tick starts a glide and ends it at once.
+        let may_glide = !flying
             && intent.elytra_ready
             && !observed.on_ground
             && !observed.in_water
-            && if self.poses.gliding {
-                !observed.jump_edge || intent.instabuild || self.fall_fly_ticks < GLIDE_CANCEL_TICKS
-            } else {
-                observed.jump_edge
-            }
+            && (self.poses.gliding || observed.jump_edge)
             && !feet_end_glide(world, observed.feet, intent.can_stand_on_snow)?;
+        let outlasted = !intent.instabuild && self.fall_fly_ticks >= GLIDE_CANCEL_TICKS;
+        let gliding = may_glide && !(observed.jump_edge && outlasted);
+        let refused_glide = may_glide && !gliding && !self.poses.gliding;
         // Flight only keeps a swim from starting.
         let swimming = (self.poses.swimming || !held_flight)
             && swimming_trigger::select(
@@ -549,7 +553,7 @@ impl ModeTracker {
             && intent.instabuild
             && observed.jump_down
             && self.fall_fly_ticks >= GLIDE_CANCEL_TICKS;
-        // Every glide entry counts from its own first tick.
+        // The first tick without a glide resets the count.
         self.fall_fly_ticks = match (self.poses.gliding, poses.gliding) {
             (true, true) => self.fall_fly_ticks.saturating_add(1),
             (false, true) => 1,
@@ -571,6 +575,7 @@ impl ModeTracker {
             sprinting: self.sprinting,
             start_sprinting: sprint.started,
             refused_sprint: sprint.started && stopped,
+            refused_glide,
             flight_request,
             glide_ascent,
         })

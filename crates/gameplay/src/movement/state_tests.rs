@@ -231,6 +231,7 @@ fn released_jump_clears_wire_jumping_while_the_simulated_arc_continues() {
         ride: None,
         flight_request: None,
         refused_sprint: false,
+        refused_glide: false,
         sprinting_before: None,
         vehicle: None,
     };

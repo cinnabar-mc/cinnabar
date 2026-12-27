@@ -197,6 +197,7 @@ impl LocalPhysicsController {
             let mut forced_sneak = false;
             let mut start_sprinting = false;
             let mut refused_sprint = false;
+            let mut refused_glide = false;
             let mut flight_request = None;
             let mut before_flight_action = None;
             let mut mode_error = None;
@@ -240,6 +241,7 @@ impl LocalPhysicsController {
                     input.sprinting = choice.sprinting;
                     start_sprinting = choice.start_sprinting;
                     refused_sprint = choice.refused_sprint;
+                    refused_glide = choice.refused_glide;
                     input.glide_ascent = choice.glide_ascent;
                     input.sneaking = choice.sneaking;
                     forced_sneak = choice.forced_sneak;
@@ -348,6 +350,7 @@ impl LocalPhysicsController {
                 movement_speed.set_sprinting(held.input.sprinting);
                 start_sprinting = false;
                 refused_sprint = false;
+                refused_glide = false;
                 flight_request = None;
                 forced_sneak = held.sample.processed.forced_sneak;
                 jump_repeated = false;
@@ -411,6 +414,7 @@ impl LocalPhysicsController {
                             .server_sprinting
                             .unwrap_or(previous_modes.sprinting()),
                         refused_sprint,
+                        refused_glide,
                         speed_updates: std::mem::take(&mut speed_updates),
                         sync_state: Default::default(),
                         sync_server: std::mem::take(&mut self.posture.sync_pending),
@@ -483,6 +487,7 @@ impl LocalPhysicsController {
                     processed.forced_sneak = forced_sneak;
                     processed.flight_request = flight_request;
                     processed.refused_sprint = refused_sprint;
+                    processed.refused_glide = refused_glide;
                     processed.sprinting_before = Some(previous_modes.sprinting());
                     if input.immobile || input.mode == sim::MovementMode::Riding {
                         // Frozen travel and mount-owned jumping cannot continue a local jump arc.

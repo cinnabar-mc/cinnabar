@@ -87,6 +87,8 @@ pub struct ProcessedMovementState {
     pub flight_request: Option<bool>,
     /// A sprint started and stopped on this tick, which reports both edges.
     pub refused_sprint: bool,
+    /// A glide started and stopped on this tick, which reports both edges.
+    pub refused_glide: bool,
     /// The sprint flag this tick started with, after the server's writes, which the wire sprint
     /// edges are measured from. Absent in externally constructed samples.
     pub sprinting_before: Option<bool>,
@@ -123,6 +125,7 @@ impl ProcessedMovementState {
             ride: None,
             flight_request: None,
             refused_sprint: false,
+            refused_glide: false,
             sprinting_before: None,
             vehicle: None,
         }
