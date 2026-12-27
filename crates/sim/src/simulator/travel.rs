@@ -203,7 +203,7 @@ pub(super) fn tick_mode(
             if next.velocity.y > -0.5 {
                 next.fall_distance = 1.0;
             }
-            next.velocity = glide_velocity(next.velocity, &input, next.previous_rotation);
+            next.velocity = glide_velocity(next.velocity, &input);
         }
         _ => {}
     }
@@ -372,17 +372,11 @@ pub(super) fn interpolated_degrees(previous: f32, current: f32) -> f32 {
 }
 
 /// Elytra travel: lift from the current pitch, look steering from the interpolated rotation.
-fn glide_velocity(
-    velocity: Vec3,
-    input: &MovementInput,
-    previous_rotation: Option<[f32; 2]>,
-) -> Vec3 {
+fn glide_velocity(velocity: Vec3, input: &MovementInput) -> Vec3 {
     let pitch = input.pitch_degrees as f32;
     let yaw = input.yaw_degrees as f32;
-    let [previous_pitch, previous_yaw] = previous_rotation.unwrap_or([pitch, yaw]);
-    let look_yaw =
-        interpolated_degrees(previous_yaw, yaw) * -1.0_f32.to_radians() + -std::f32::consts::PI;
-    let look_pitch = interpolated_degrees(previous_pitch, pitch) * -1.0_f32.to_radians();
+    let look_yaw = yaw * -1.0_f32.to_radians() + -std::f32::consts::PI;
+    let look_pitch = pitch * -1.0_f32.to_radians();
     let sin = |angle: f32| minecraft_sin(f64::from(angle)) as f32;
     let cos = |angle: f32| minecraft_cos(f64::from(angle)) as f32;
     let horizontal = -cos(look_pitch);
