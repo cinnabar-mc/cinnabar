@@ -1,9 +1,9 @@
-//! Ordered selection is local until a tick or a same-frame hand action announces it.
+//! Ordered selection is local until a tick or a same-frame use or pick announces it.
 
 use super::*;
 use bevy::prelude::In;
 
-/// Selects locally; the tick path or a later hand edge in this frame announces it.
+/// Selects locally; the tick path or a later use or pick edge in this frame announces it.
 pub(crate) fn select(
     In(action): In<semantic_input::Action>,
     mut player: ResMut<client_state::PlayerRuntime>,
@@ -23,13 +23,13 @@ pub(crate) fn select(
     item_use.retire_reselected_use(target);
 }
 
-/// Finishes a pre-existing selection before an ordered press attempts to capture its item.
+/// Finishes a pre-existing selection before an ordered use or pick attempts to capture its item.
 pub(crate) fn flush_existing(
     mut player: ResMut<client_state::PlayerRuntime>,
     network: Res<NetworkHandle<PackApplication>>,
     mut fatal: ResMut<FatalError>,
 ) -> bool {
-    // A held action asks every frame; borrowing the player mutably with nothing to announce
+    // A held use asks every frame; borrowing the player mutably with nothing to announce
     // would mark it changed for the UI frame.
     if player.inventory.pending_hotbar_selection().is_none() {
         return !network.closed_command_has_pending_control();

@@ -110,12 +110,12 @@ fn eating_ignores_held_attack_mining() {
 }
 
 /// A slot change in the same frame ends the attack veto before Attack is judged, so the press
-/// stays queued for the newly selected item (it waits for the selection to be announced)
-/// instead of being dropped as an attack during item use.
+/// attacks with the newly selected item instead of being dropped as an attack during item use.
 #[test]
 fn a_same_frame_slot_change_ends_the_attack_veto() {
-    let (mut world, _captured) = attack_fixture(7.5);
+    let (mut world, mut captured) = attack_fixture(7.5);
     start_eating(&mut world);
+    captured.drain();
     let selected = world
         .resource::<client_state::PlayerRuntime>()
         .selected_hotbar_slot()
@@ -139,9 +139,16 @@ fn a_same_frame_slot_change_ends_the_attack_veto() {
                 .map(|stream| stream.authority()),
         );
     assert!(!vetoed, "the slot change kept the old item's attack veto");
-    assert!(
-        world.resource::<MeleeRuntime>().press_pending(),
-        "the attack after the slot change was dropped"
+    let slots: Vec<_> = captured
+        .drain()
+        .iter()
+        .filter_map(observe_transaction)
+        .filter_map(|tx| tx.actor_use().map(|actor| actor.slot))
+        .collect();
+    assert_eq!(
+        slots,
+        [i32::from((selected + 1) % 9)],
+        "the attack after the slot change must use the new slot"
     );
 }
 

@@ -28,7 +28,7 @@ use {
     },
     client_presentation::local_player::InteractionOriginSnapshot,
     client_state::SemanticInputSnapshot,
-    gameplay::mining::{hand_interaction_selection, protocol_input_mode},
+    gameplay::mining::{attack_selection, protocol_input_mode},
     session_world::ClientWorld,
 };
 
@@ -295,7 +295,7 @@ fn maintain_attacks(
         if movement.has_held_release() {
             return None;
         }
-        let selection = hand_interaction_selection(&player)?;
+        let selection = attack_selection(&player)?;
         let sample = runtime.between_ticks_press(&movement).or_else(|| {
             runtime.press_sample(
                 picked.crosshair,

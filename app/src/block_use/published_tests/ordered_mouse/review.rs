@@ -302,6 +302,9 @@ fn ordered_mouse_review_new_selection_supersedes_the_older_controller_selection(
         frame(&mut app);
         sent.extend(captured.drain());
     }
+    attack_progress_tests::ticks(app.world_mut(), 102, 103);
+    frame(&mut app);
+    sent.extend(captured.drain());
     let slots: Vec<_> = sent
         .iter()
         .filter_map(equipment)

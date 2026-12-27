@@ -2,22 +2,32 @@
 use super::*;
 
 /// Appends a press whose held sample remains active through both dispatch boundaries.
-fn hold_button(world: &mut World, button: MouseButton) {
+pub(super) fn hold_button(world: &mut World, button: MouseButton) {
+    button_edge(world, button, ButtonState::Pressed);
+}
+
+/// Appends the release that ends a held press.
+pub(super) fn release_button(world: &mut World, button: MouseButton) {
+    button_edge(world, button, ButtonState::Released);
+}
+
+/// Appends one button transition to the backend batch.
+fn button_edge(world: &mut World, button: MouseButton, state: ButtonState) {
     let window = world
         .query_filtered::<Entity, With<PrimaryWindow>>()
         .single(world)
         .unwrap();
-    let press = MouseButtonInput {
+    let edge = MouseButtonInput {
         button,
-        state: ButtonState::Pressed,
+        state,
         window,
     };
     world
         .resource_mut::<Messages<MouseButtonInput>>()
-        .write(press);
+        .write(edge);
     world
         .resource_mut::<Messages<WindowEvent>>()
-        .write(press.into());
+        .write(edge.into());
 }
 
 /// Checks held target competition after an early press lacks its ray or movement sample.

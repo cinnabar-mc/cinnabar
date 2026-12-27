@@ -102,3 +102,16 @@ fn custom_use_creative_destroy_permission_tracks_selected_registry_entry() {
         assert!(super::can_destroy_in_creative(ledger, 0));
     }
 }
+
+#[test]
+fn an_unannounced_hotbar_selection_defers_every_hand_action_except_attacks() {
+    let mut player = player_state::PlayerState::new(7);
+    player.inventory.set_local_selected_slot(0);
+    player
+        .inventory
+        .queue_local_hotbar_selection(2, player.facts.player_game_mode());
+
+    assert_eq!(super::hand_interaction_selection(&player), None);
+    let attack = super::attack_selection(&player).expect("an attack names its own slot");
+    assert_eq!(attack.slot, 2);
+}

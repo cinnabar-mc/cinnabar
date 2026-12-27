@@ -12,8 +12,8 @@ use session_world::{FatalError, record_fatal_error};
 
 pub(crate) mod ordered;
 
-/// Announces a queued selection before unordered hand actions capture it.
-/// Selection-only frames leave the announcement to the next tick.
+/// Announces a queued selection before an unordered use or pick captures it.
+/// Attacks and selection-only frames leave the announcement to the next tick.
 pub(crate) fn flush_hotbar_selection(
     mut player_runtime: bevy::prelude::ResMut<client_state::PlayerRuntime>,
     network: Res<NetworkHandle<PackApplication>>,
@@ -24,7 +24,6 @@ pub(crate) fn flush_hotbar_selection(
         return;
     };
     let hand_action = [
-        semantic_input::Action::Attack,
         semantic_input::Action::Use,
         semantic_input::Action::PickItem,
     ]

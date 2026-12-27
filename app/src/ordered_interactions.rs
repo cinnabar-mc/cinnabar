@@ -393,7 +393,7 @@ pub(crate) fn drain(world: &mut World, phase: DispatchPhase, windows: &mut Prima
             {
                 break;
             }
-            // A following hand edge would announce the selection ahead of older movement, so it
+            // A following use or pick would announce the selection ahead of older movement, so it
             // waits behind that movement. Expiry still applies it locally.
             if selects_slot(edge)
                 && world
@@ -454,10 +454,8 @@ pub(crate) fn drain(world: &mut World, phase: DispatchPhase, windows: &mut Prima
             .resource_mut::<ItemUseRuntime>()
             .finish_ordered_use_buttons();
     }
-    // Held hand actions keep capturing the selected stack, so they still announce it now.
-    let selection_ready = ![Action::Attack, Action::Use]
-        .into_iter()
-        .any(|action| snapshot.phases[action as usize].held)
+    // A held use keeps capturing the selected stack, so it still announces it now.
+    let selection_ready = !snapshot.phases[Action::Use as usize].held
         || run_cached(world, crate::hotbar::ordered::flush_existing, ())
             .expect("older selection carrier");
     runtime.barrier_pending = !stop_ready || !selection_ready || maintenance_carrier_pending(world);
@@ -467,11 +465,11 @@ pub(crate) fn drain(world: &mut World, phase: DispatchPhase, windows: &mut Prima
     }
 }
 
-/// Hand edges capture the selected stack, so a pending selection must reach the server first.
-/// Selection-only frames leave the announcement to the next tick.
+/// Uses and picks capture the selected stack, so a pending selection must reach the server first.
+/// Vanilla sends a tick's attacks ahead of its equipment, so attacks and selection-only frames
+/// leave the announcement to the next tick.
 fn announces_selection(edge: ActionEvent) -> bool {
-    edge.action == Action::Use
-        || (edge.pressed && matches!(edge.action, Action::Attack | Action::PickItem))
+    edge.action == Action::Use || (edge.pressed && edge.action == Action::PickItem)
 }
 
 /// Hotbar presses change the local selection and leave its announcement to a later carrier.
