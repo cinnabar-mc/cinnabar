@@ -57,8 +57,15 @@ pub(crate) struct EntryIndex {
     pub(crate) cached: Arc<CachedEntry>,
 }
 
-/// One admitted archive, sharing bounded inflated/decrypted reads and their hashes
-/// across subscribers, pack clones and composed stacks.
+/// The lookup tables and ordered paths are built together and shared after admission.
+pub(crate) struct PackIndex {
+    pub(crate) files: HashMap<Box<str>, EntryIndex>,
+    pub(crate) folded: HashMap<Box<str>, Box<str>>,
+    pub(crate) file_order: Box<[Box<str>]>,
+}
+
+/// One admitted archive, sharing its index, bounded inflated/decrypted reads and
+/// their hashes across subscribers, pack clones and composed stacks.
 #[derive(Clone)]
 pub struct ValidatedPack {
     pub(crate) pack_id: Uuid,
@@ -72,9 +79,7 @@ pub struct ValidatedPack {
     pub(crate) reads: Arc<ReadCache>,
     /// Bounded inflated container blocks shared by their member entries.
     pub(crate) containers: Arc<ReadCache>,
-    pub(crate) files: HashMap<Box<str>, EntryIndex>,
-    pub(crate) folded: HashMap<Box<str>, Box<str>>,
-    pub(crate) file_order: Box<[Box<str>]>,
+    pub(crate) index: Arc<PackIndex>,
     pub(crate) keys: Arc<Vec<ContentKey>>,
     /// ZIP entries plus logical files added by `__brarchive` containers.
     pub(crate) admitted_entry_count: usize,
@@ -159,10 +164,6 @@ impl ValidatedPack {
     /// Compares pack identity, logical index and file keys without reading archive bytes.
     /// Together with the archive digest, this preserves reads, inflation and decryption.
     fn same_index(&self, other: &Self) -> bool {
-        /// Resolves an indexed entry's optional content key for semantic pack comparisons.
-        fn key<'a>(pack: &'a ValidatedPack, entry: &EntryIndex) -> Option<&'a ContentKey> {
-            entry.key.map(|index| &pack.keys[index])
-        }
         self.pack_id == other.pack_id
             && self.version == other.version
             && self.sub_pack_name == other.sub_pack_name
@@ -170,11 +171,23 @@ impl ValidatedPack {
             && self.declared_bytes == other.declared_bytes
             && self.admitted_entry_count == other.admitted_entry_count
             && self.skipped_entries == other.skipped_entries
-            && self.file_order == other.file_order
-            && self.folded == other.folded
-            && self.files.len() == other.files.len()
-            && self.files.iter().all(|(path, entry)| {
-                other.files.get(path).is_some_and(|theirs| {
+            && self.same_files(other)
+    }
+
+    /// Clones share both the index and the keys its entries refer to by position.
+    fn same_files(&self, other: &Self) -> bool {
+        /// Resolves an indexed entry's optional content key for semantic pack comparisons.
+        fn key<'a>(pack: &'a ValidatedPack, entry: &EntryIndex) -> Option<&'a ContentKey> {
+            entry.key.map(|index| &pack.keys[index])
+        }
+        if Arc::ptr_eq(&self.index, &other.index) && Arc::ptr_eq(&self.keys, &other.keys) {
+            return true;
+        }
+        self.index.file_order == other.index.file_order
+            && self.index.folded == other.index.folded
+            && self.index.files.len() == other.index.files.len()
+            && self.index.files.iter().all(|(path, entry)| {
+                other.index.files.get(path).is_some_and(|theirs| {
                     entry.archive_index == theirs.archive_index
                         && entry.member == theirs.member
                         && entry.uncompressed_size == theirs.uncompressed_size
@@ -209,9 +222,9 @@ impl ValidatedPack {
     }
 
     pub(crate) fn entry(&self, path: &str) -> Option<&EntryIndex> {
-        self.files.get(path).or_else(|| {
-            let exact = self.folded.get(path.to_ascii_lowercase().as_str())?;
-            self.files.get(exact)
+        self.index.files.get(path).or_else(|| {
+            let exact = self.index.folded.get(path.to_ascii_lowercase().as_str())?;
+            self.index.files.get(exact)
         })
     }
 
@@ -288,7 +301,7 @@ impl ValidatedPack {
 
     /// Borrows logical paths in deterministic lexical order, including their original case.
     pub fn file_paths(&self) -> impl Iterator<Item = &str> {
-        self.file_order.iter().map(Box::as_ref)
+        self.index.file_order.iter().map(Box::as_ref)
     }
 
     /// Lists logical files under `prefix` in deterministic lexical order.
