@@ -4,8 +4,8 @@ use assets::block_shapes::{
     CompiledBlockShapes, OutlineContext, PickRule, SelectionContext, ShapeBox, ShapeFlags,
 };
 use sim::{
-    Aabb, BlockPhysicsFlags, CollisionRegistry, CollisionWorld, MovementInput, PaletteWorld,
-    PlayerState, Simulator, SurfaceResponse, Vec3,
+    Aabb, BlockPhysicsFlags, CollisionRegistry, CollisionWorld, MAX_COLLISION_IDENTITY_CHUNKS,
+    MovementInput, PaletteWorld, PlayerState, Simulator, SurfaceResponse, Vec3,
 };
 use world::{
     BlockEntityKey, BlockEntityNbt, BlockUpdate, ChunkKey, ChunkStore, NbtCompound, NbtValue,
@@ -122,6 +122,11 @@ fn store(facing: u8) -> ChunkStore {
 
 /// Reports `state` for the piston with its `attached` blocks still in place.
 fn attach(store: &mut ChunkStore, state: i8, attached: &[[i32; 3]]) {
+    attach_at(store, [4, 4, 4], state, attached);
+}
+
+/// [`attach`] for the piston at `cell`.
+fn attach_at(store: &mut ChunkStore, cell: [i32; 3], state: i8, attached: &[[i32; 3]]) {
     let mut root = NbtCompound::default();
     root.insert("id", NbtValue::String("PistonArm".into()));
     root.insert("State", NbtValue::Byte(state));
@@ -136,7 +141,7 @@ fn attach(store: &mut ChunkStore, state: i8, attached: &[[i32; 3]]) {
                 .collect(),
         ),
     );
-    set_actor(store, [4, 4, 4], &root);
+    set_actor(store, cell, &root);
 }
 
 /// Reports `state` for the piston, moving `attached` blocks named `name` by `offset`.
@@ -313,4 +318,34 @@ fn landing_on_a_moved_slime_block_bounces() {
     };
     assert_eq!(rebound("minecraft:slime"), 0.153_003_75);
     assert_eq!(rebound("minecraft:stone"), -0.0784);
+}
+
+/// Moving pistons elsewhere in the dimension neither fail a query nor join what it read.
+#[test]
+fn distant_pistons_leave_local_collision_unchanged() {
+    let registry = registry();
+    let mut terrain = store(EAST);
+    set_block(&mut terrain, [5, 4, 4], STONE);
+    attach(&mut terrain, EXPANDING, &[[5, 4, 4]]);
+    terrain.set_simulation_tick(2).unwrap();
+    let read = |store: &ChunkStore| {
+        let world = PaletteWorld::for_movement(store, &registry, 0);
+        world.begin_tick(2);
+        world
+            .collision_boxes(Aabb::player_at(Vec3::new(6.5, 4.0, 4.5)))
+            .unwrap()
+    };
+    let near = read(&terrain);
+    assert!(!near.value.is_empty());
+    for column in 8..=8 + i32::try_from(MAX_COLLISION_IDENTITY_CHUNKS).unwrap() {
+        terrain
+            .mark_chunk_loaded(ChunkKey::new(0, column, 0))
+            .unwrap();
+        let x = column * 16 + 4;
+        set_block(&mut terrain, [x, 4, 4], body_id(EAST));
+        set_block(&mut terrain, [x + 1, 4, 4], STONE);
+        attach_at(&mut terrain, [x, 4, 4], EXPANDING, &[[x + 1, 4, 4]]);
+    }
+    assert!(terrain.moving_piston_actors(0).count() > MAX_COLLISION_IDENTITY_CHUNKS);
+    assert_eq!(read(&terrain), near);
 }

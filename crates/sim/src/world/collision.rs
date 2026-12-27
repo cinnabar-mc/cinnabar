@@ -202,7 +202,7 @@ impl<'a> PaletteWorld<'a> {
                 return Ok(ControlFlow::Break(()));
             }
         }
-        let carried = self.carried_blocks();
+        let carried = self.carried_blocks(min, max);
         for block in &carried {
             visit_owner(ChunkKey::new(
                 self.dimension,

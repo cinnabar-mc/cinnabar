@@ -20,6 +20,14 @@ pub(super) struct CarriedBlock {
     bounces: bool,
 }
 
+/// Whether a block a piston moves out of `attached` may reach the cells `floor..=ceiling`. It
+/// stands up to one cell off, halfway into a second.
+fn within_piston_reach(attached: [i32; 3], floor: [i32; 3], ceiling: [i32; 3]) -> bool {
+    (0..3).all(|axis| {
+        (floor[axis].saturating_sub(2)..=ceiling[axis].saturating_add(2)).contains(&attached[axis])
+    })
+}
+
 /// The lowest corner of `cell`.
 fn corner(cell: [i32; 3]) -> Vec3 {
     let [x, y, z] = cell.map(f64::from);
@@ -27,9 +35,11 @@ fn corner(cell: [i32; 3]) -> Vec3 {
 }
 
 impl PaletteWorld<'_> {
-    /// The blocks that pistons have carried off before the server's updates replaced them, as
-    /// the client moves them by itself.
-    pub(super) fn carried_blocks(&self) -> Vec<CarriedBlock> {
+    /// The blocks near the cells `floor..=ceiling` that pistons have carried off before the
+    /// server's updates replaced them, as the client moves them by itself.
+    ///
+    /// Distant pistons are left out, so they cannot use up a query's chunks.
+    pub(super) fn carried_blocks(&self, floor: [i32; 3], ceiling: [i32; 3]) -> Vec<CarriedBlock> {
         let mut blocks = Vec::new();
         for (key, actor) in self.store.moving_piston_actors(self.dimension) {
             let Some((motion, expanding)) = actor
@@ -38,6 +48,15 @@ impl PaletteWorld<'_> {
             else {
                 continue;
             };
+            let mut attached = actor
+                .piston_attached()
+                .iter()
+                .copied()
+                .filter(|cell| within_piston_reach(*cell, floor, ceiling))
+                .peekable();
+            if attached.peek().is_none() {
+                continue;
+            }
             let position = [key.x, key.y, key.z];
             let Some(facing) = self
                 .primary_runtime_id(position)
@@ -49,7 +68,7 @@ impl PaletteWorld<'_> {
             };
             let facing_direction = PISTON_DIRECTIONS[usize::from(facing)];
             let direction = facing_direction.map(|axis| if expanding { axis } else { -axis });
-            for from in actor.piston_attached().iter().copied() {
+            for from in attached {
                 let Some((runtime_id, physics)) = self
                     .primary_runtime_id(from)
                     .ok()
@@ -111,15 +130,12 @@ impl PaletteWorld<'_> {
             else {
                 continue;
             };
-            // Attached blocks stand one cell off either way. Distant pistons leave no trace, so
-            // they cannot use up the query's chunks.
-            let within_reach = |attached: &[i32; 3]| {
-                (0..3).all(|axis| {
-                    (floor[axis].saturating_sub(2)..=ceiling[axis].saturating_add(2))
-                        .contains(&attached[axis])
-                })
-            };
-            if !actor.piston_attached().iter().any(within_reach) {
+            // Distant pistons leave no trace, so they cannot use up the query's chunks.
+            if !actor
+                .piston_attached()
+                .iter()
+                .any(|cell| within_piston_reach(*cell, floor, ceiling))
+            {
                 continue;
             }
             let column = ChunkKey::new(self.dimension, key.x >> 4, key.z >> 4);
@@ -161,7 +177,7 @@ impl PaletteWorld<'_> {
             }
         }
         slime.extend(
-            self.carried_blocks()
+            self.carried_blocks(floor, ceiling)
                 .into_iter()
                 .filter(|block| block.bounces)
                 .map(|block| block.shape),
