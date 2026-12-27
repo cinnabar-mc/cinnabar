@@ -97,22 +97,14 @@ pub(super) fn observe(
     };
     runtime.observe_armor_equip(armor_equip, armor_slot.is_some());
     let riptide_at = |position| {
-        selected_riptide_use(
-            player_runtime,
-            stream.authority(),
-            context
-                .physics
+        let wet = context.physics.as_deref().is_some_and(|physics| {
+            let rain = context
+                .weather
                 .as_deref()
-                .is_some_and(|physics| physics.in_water())
-                || riptide::in_rain(
-                    stream,
-                    position,
-                    context
-                        .weather
-                        .as_deref()
-                        .map_or(0.0, |weather| weather.current_rain_level),
-                ),
-        )
+                .map_or(0.0, |weather| weather.current_rain_level);
+            physics.in_water() || riptide::in_rain(stream, position, physics.body_size()[1], rain)
+        });
+        selected_riptide_use(player_runtime, stream.authority(), wet)
     };
     // The completed local pose remains available while its movement input waits in the FIFO.
     // Server reconciliation reads item facts; only local action observation captures releases.
