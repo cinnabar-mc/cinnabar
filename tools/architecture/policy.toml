@@ -873,11 +873,6 @@ kind = "log_only"
 producer = "crates/client-session/src/session.rs"
 
 [[markers]]
-literal = "CINNABAR_TRANSPARENT_SORT_COMMITTED"
-kind = "log_only"
-producer = "crates/diagnostics/src/markers.rs"
-
-[[markers]]
 literal = "CINNABAR_WORLD_READY"
 kind = "log_only"
 producer = "crates/diagnostics/src/markers.rs"
