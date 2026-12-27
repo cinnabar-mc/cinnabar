@@ -345,3 +345,149 @@ fn server_list_highlights_fade_for_hover_selection_and_focus_and_can_be_disabled
     view.hovered = Some(action);
     assert_eq!(alpha(&frame(&view, false, 3.0, false)), alpha(&end));
 }
+
+#[test]
+fn saved_avatar_matches_featured_thumbnail_only_when_ready() {
+    let mut view = view();
+    view.featured[0].image_path = "featured".into();
+    let avatar = IconRef {
+        page: 111,
+        uv: [0, 0, 32, 32],
+        color_mask: None,
+        glint: false,
+    };
+    let render_rows = |view: &MenuView| {
+        paint(HashMap::new(), |canvas| {
+            draw(
+                canvas,
+                view,
+                &Grid::new(canvas.rem, 1280.0),
+                [20.0, 100.0, 1260.0, 700.0],
+                &HashMap::from([("featured".into(), avatar), ("saved".into(), avatar)]),
+            )
+            .unwrap();
+        })
+        .2
+    };
+    let plain = render_rows(&view);
+    let address = view.servers[0].address.clone();
+    std::sync::Arc::make_mut(&mut view.feeds.server_avatars)
+        .insert(address.clone(), Some("unavailable".into()));
+    assert_eq!(plain, render_rows(&view));
+    std::sync::Arc::make_mut(&mut view.feeds.server_avatars).insert(address, Some("saved".into()));
+    let loaded = render_rows(&view);
+    let thumbnails = |nodes: &[ui::UiNode]| {
+        nodes
+            .iter()
+            .filter_map(|node| match node.visual() {
+                ui::UiVisual::Sprite {
+                    texture_page: 111, ..
+                } => Some(node.bounds()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let title_left = |nodes: &[ui::UiNode], text: &str| {
+        nodes
+            .iter()
+            .find_map(|node| match node.visual() {
+                ui::UiVisual::Text { layout, .. }
+                    if layout
+                        .glyphs()
+                        .iter()
+                        .map(|glyph| glyph.codepoint)
+                        .eq(text.chars()) =>
+                {
+                    Some(node.bounds().min().x())
+                }
+                _ => None,
+            })
+            .unwrap()
+    };
+    let [saved, featured] = thumbnails(&loaded)[..] else {
+        panic!("expected both thumbnails")
+    };
+    assert_eq!(thumbnails(&plain), [featured]);
+    assert_eq!(saved.min().x(), featured.min().x());
+    assert_eq!(saved.width(), featured.width());
+    assert_eq!(saved.height(), featured.height());
+    assert_eq!(title_left(&plain, "Home"), saved.min().x());
+    assert_eq!(
+        title_left(&loaded, "Home"),
+        title_left(&loaded, "Experience")
+    );
+    assert!(title_left(&loaded, "Home") > saved.max().x());
+}
+
+#[test]
+fn saved_avatar_selection_plays_the_featured_thumbnail_highlight() {
+    let mut view = view();
+    view.featured[0].image_path = "featured".into();
+    let address = view.servers[0].address.clone();
+    std::sync::Arc::make_mut(&mut view.feeds.server_avatars).insert(address, Some("saved".into()));
+    let originals = crate::Originals::new(120, crate::test_support::settings_icon_images());
+    let avatar = IconRef {
+        page: 111,
+        uv: [0, 0, 32, 32],
+        color_mask: None,
+        glint: false,
+    };
+    let images = HashMap::from([("featured".into(), avatar), ("saved".into(), avatar)]);
+    let font = ui_engine::test_support::fixture_font();
+    let metrics = ui_engine::text_metrics::TextMetrics::for_viewport(
+        [1280, 720],
+        ui::DpiScale::new(1.0).unwrap(),
+        Some(2),
+    );
+    let mut transitions = Transitions::default();
+    let mut render = |view: &MenuView, now: f64, motion: bool| {
+        transitions.configure_motion(motion);
+        transitions.begin_frame(None, false, now);
+        let (mut nodes, mut next, mut layouts) =
+            (Vec::new(), 1, ui::TextLayoutCache::new(128, 1024 * 1024));
+        let mut canvas = Canvas::new(
+            &mut nodes,
+            &mut next,
+            &mut layouts,
+            &font,
+            metrics,
+            0,
+            Some(&originals),
+        );
+        canvas.seconds = now;
+        canvas.transitions = Some(&mut transitions);
+        let grid = Grid::new(canvas.rem, 1280.0);
+        draw(
+            &mut canvas,
+            view,
+            &grid,
+            [20.0, 100.0, 1260.0, 700.0],
+            &images,
+        )
+        .unwrap();
+        transitions.end_frame();
+        nodes
+            .iter()
+            .filter_map(|node| match node.visual() {
+                ui::UiVisual::Sprite {
+                    texture_page: 121,
+                    uv,
+                    ..
+                } => Some((node.bounds(), *uv)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let [(featured_bounds, featured_uv)] = render(&view, 0.0, true)[..] else {
+        panic!("featured thumbnail should highlight");
+    };
+    view.feeds.select_saved(0);
+    let [(saved_bounds, saved_uv)] = render(&view, 1.0, true)[..] else {
+        panic!("saved thumbnail should highlight");
+    };
+    assert_eq!(saved_uv, featured_uv);
+    assert_eq!(saved_bounds.width(), featured_bounds.width());
+    assert_eq!(saved_bounds.height(), featured_bounds.height());
+    assert_ne!(render(&view, 1.1, true)[0].1, saved_uv);
+    assert!(render(&view, 1.2, false).is_empty());
+}

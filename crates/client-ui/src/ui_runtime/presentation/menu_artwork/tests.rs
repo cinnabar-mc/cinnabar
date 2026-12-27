@@ -657,3 +657,46 @@ fn mod_icons_are_packed_from_memory_on_the_mods_tab() {
     view.settings.section = SettingSection::Video.definition().index;
     assert!(view_images(&view, &[]).is_empty());
 }
+
+#[test]
+fn saved_avatars_only_take_spare_server_artwork_slots() {
+    use launcher::menu::{MenuScreen, MenuServerCard, MenuView, SavedServer, ServerDetails};
+    let mut view = MenuView::new(true, "Fixture".into());
+    view.screen = MenuScreen::Servers;
+    view.feeds.profile.picture_path = "portrait".into();
+    view.featured.push(MenuServerCard {
+        name: "Featured".into(),
+        address: "featured.test".into(),
+        image_path: "featured".into(),
+        caption: String::new(),
+        icon: None,
+    });
+    view.feeds.details.insert(
+        "featured.test".into(),
+        ServerDetails {
+            banner: "banner".into(),
+            ..Default::default()
+        },
+    );
+    for index in 0..MAX_ARTWORKS {
+        let address = format!("saved-{index}.test");
+        std::sync::Arc::make_mut(&mut view.feeds.server_avatars)
+            .insert(address.clone(), Some(format!("avatar-{index}")));
+        view.servers.push(SavedServer {
+            name: index.to_string(),
+            address,
+            favorite: false,
+            last_joined_unix: 0,
+        });
+    }
+    let set = ArtworkSet {
+        paths: view_paths(&view),
+        ..Default::default()
+    };
+    let loaded = sources(&set);
+    assert_eq!(loaded.len(), MAX_ARTWORKS);
+    assert_eq!(loaded[0].key().0, "portrait");
+    assert_eq!(loaded[1].key().0, "featured");
+    assert_eq!(loaded[2].key().0, "banner");
+    assert_eq!(loaded[3].key(), ("avatar-0".into(), THUMBNAIL_SIDE, None));
+}

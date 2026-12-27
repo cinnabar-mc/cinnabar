@@ -173,6 +173,7 @@ impl MenuRuntime {
                 saves: ServerWriter::new(config_path.clone(), loaded.allow_writes),
                 featured: initial.featured,
                 ping_targets: Default::default(),
+                avatars: Default::default(),
                 realms: initial.realms,
                 friends: initial.friends,
                 lan_worlds: Default::default(),

@@ -16,7 +16,7 @@ mod disk;
 #[cfg(test)]
 mod download_tests;
 mod memory;
-pub use disk::ImageDirectory;
+pub use disk::{ImageDirectory, MAX_IN_FLIGHT, RETRY_AFTER};
 #[cfg(any(test, feature = "test-support"))]
 pub use memory::tests;
 pub use memory::{RemoteImages, RemoteState};

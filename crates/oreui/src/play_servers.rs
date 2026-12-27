@@ -68,10 +68,12 @@ pub(super) fn draw(
     y += add_height;
     let selected = selection(view, view.featured.len());
     if let Some(transitions) = canvas.transitions.as_deref_mut() {
-        transitions.begin_servers(match selected {
-            Some(Selection::Featured(index)) => Some(index),
-            _ => None,
-        });
+        transitions.begin_servers(selected.filter(|selection| match *selection {
+            Selection::Featured(_) => true,
+            Selection::Saved(index) => {
+                saved_avatar(view, index).is_some_and(|path| images.contains_key(path))
+            }
+        }));
     }
     y = list::draw(
         canvas,
@@ -220,9 +222,16 @@ fn server_text(
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Selection {
+pub(super) enum Selection {
     Featured(usize),
     Saved(usize),
+}
+
+fn saved_avatar(view: &MenuView, index: usize) -> Option<&str> {
+    view.feeds
+        .server_avatars
+        .get(&view.servers[index].address)?
+        .as_deref()
 }
 
 /// The selected details keep painting while their pending or offline ping icon loops.

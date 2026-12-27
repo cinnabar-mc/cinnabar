@@ -4,20 +4,22 @@ use {super::*, launcher::menu::MenuAction};
 fn server_glimmer_changes_only_with_selection_and_obeys_the_motion_setting() {
     let mut transitions = Transitions::default();
     transitions.begin_frame(None, false, 0.0);
-    transitions.begin_servers(Some(4));
-    assert_eq!(transitions.server_icon_frame(4), Some(0));
+    let first = Selection::Featured(4);
+    let second = Selection::Saved(4);
+    transitions.begin_servers(Some(first));
+    assert_eq!(transitions.server_icon_frame(first), Some(0));
     transitions.end_frame();
     transitions.begin_frame(None, false, 1.0);
-    transitions.begin_servers(Some(4));
+    transitions.begin_servers(Some(first));
     assert_eq!(
-        transitions.server_icon_frame(4),
+        transitions.server_icon_frame(first),
         Some(ICON_HIGHLIGHT_FRAMES - 1)
     );
-    transitions.begin_servers(Some(5));
-    assert_eq!(transitions.server_icon_frame(5), Some(0));
-    assert_eq!(transitions.server_icon_frame(4), None);
+    transitions.begin_servers(Some(second));
+    assert_eq!(transitions.server_icon_frame(second), Some(0));
+    assert_eq!(transitions.server_icon_frame(first), None);
     transitions.configure_motion(false);
-    assert_eq!(transitions.server_icon_frame(5), None);
+    assert_eq!(transitions.server_icon_frame(second), None);
 }
 
 fn setting(value: i32) -> MenuAction {

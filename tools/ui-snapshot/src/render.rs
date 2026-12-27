@@ -910,10 +910,14 @@ fn menu_icons(
                 .iter()
                 .filter_map(|item| Some((item.icon_key(), item.icon.as_ref()?))),
         );
-    for (key, png) in icons {
-        let image = image::load_from_memory(png)
-            .map_err(|error| error.to_string())?
-            .to_rgba8();
+    let decoded =
+        icons.map(|(key, png)| image::load_from_memory(png).map(|image| (key, image.into_rgba8())));
+    let avatars = view.feeds.server_avatars.values().flatten().map(|path| {
+        let image = image::RgbaImage::from_pixel(256, 256, image::Rgba([40, 183, 155, 255]));
+        Ok((path.clone(), image))
+    });
+    for result in decoded.chain(avatars) {
+        let (key, image) = result.map_err(|error| error.to_string())?;
         let (width, height) = image.dimensions();
         let page = u16::try_from(pages.len()).map_err(|error| error.to_string())?;
         artwork.insert(

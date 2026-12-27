@@ -22,7 +22,7 @@ use super::account_control::{
     AccountControl, AccountEvent, RealmLeaveResponse, RealmMembershipResponse,
 };
 use launcher::menu::view::{
-    ButtonArt, InboxItem, JoinStage, MenuGameCard, MenuHome, MenuProfile, PingInfo, ServerDetails,
+    ButtonArt, InboxItem, JoinStage, MenuGameCard, MenuHome, MenuProfile, ServerDetails,
     ServerTrustPrompt,
 };
 use launcher::menu::{
@@ -785,23 +785,8 @@ impl AccountControl for LauncherAccount {
         self.with(|snapshot| snapshot.ping_targets = targets);
     }
 
-    fn pings(&mut self) -> Option<Vec<(String, PingInfo)>> {
-        let pings = self.with(|snapshot| snapshot.pings.take())?;
-        Some(
-            pings
-                .into_iter()
-                .map(|ping| {
-                    let info = PingInfo {
-                        motd: ping.motd,
-                        online: ping.online,
-                        players: ping.players,
-                        max_players: ping.max_players,
-                        ping_ms: ping.ping_ms,
-                    };
-                    (ping.address, info)
-                })
-                .collect(),
-        )
+    fn pings(&mut self) -> Option<Vec<ServerPing>> {
+        self.with(|snapshot| snapshot.pings.take())
     }
 
     /// Wakes only Profile when opened or retried, without replaying Home impressions.

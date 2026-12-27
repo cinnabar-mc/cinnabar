@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use super::motion::Tween;
+use super::play_servers::Selection;
 use launcher::menu::MenuAction;
 
 mod progress;
@@ -75,7 +76,7 @@ pub struct Transitions {
     inbox_drawn: bool,
     world_icon: Option<(u8, f64)>,
     world_drawn: bool,
-    server_icon: Option<(usize, f64)>,
+    server_icon: Option<(Selection, f64)>,
     servers_drawn: bool,
     pub(super) text: text::TextEdits,
     pub(super) progress: progress::ProgressTween,
@@ -213,14 +214,14 @@ impl Transitions {
         self.highlight_frame(self.world_icon, selected)
     }
 
-    pub(super) fn begin_servers(&mut self, selected: Option<usize>) {
+    pub(super) fn begin_servers(&mut self, selected: Option<Selection>) {
         if self.server_icon.map(|(previous, _)| previous) != selected {
-            self.server_icon = selected.map(|index| (index, self.seconds));
+            self.server_icon = selected.map(|selection| (selection, self.seconds));
         }
         self.servers_drawn = true;
     }
 
-    pub(super) fn server_icon_frame(&self, selected: usize) -> Option<u16> {
+    pub(super) fn server_icon_frame(&self, selected: Selection) -> Option<u16> {
         self.highlight_frame(self.server_icon, selected)
     }
 

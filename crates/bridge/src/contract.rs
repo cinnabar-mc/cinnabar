@@ -11,6 +11,12 @@ pub(crate) const CONTROL_MAX_FRAME_LEN: usize = 65536;
 /// Most server addresses admitted in one ping request.
 pub(crate) const MAX_PING_TARGETS: usize = 64;
 
+/// Largest resolved server avatar URL in bytes.
+pub const MAX_SERVER_AVATAR_URL_BYTES: usize = 2048;
+
+/// Response budget for a full ping batch with JSON-escaped avatar URLs.
+pub const PING_RESPONSE_MAX_FRAME_LEN: usize = 1048576;
+
 /// Client session setup carrying JSON login data.
 pub const KIND_CONNECT: u8 = 1;
 

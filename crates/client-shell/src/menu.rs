@@ -128,6 +128,7 @@ struct MenuCatalog {
     saves: ServerWriter,
     featured: MenuList<MenuServerCard>,
     ping_targets: account_control::PingTargets,
+    avatars: catalog_art::SavedAvatars,
     realms: MenuList<MenuRealmCard>,
     friends: MenuList<MenuFriendCard>,
     lan_worlds: MenuList<MenuLanCard>,

@@ -1,4 +1,4 @@
-//! Featured thumbnails cached off the frame loop.
+//! Featured thumbnails and saved server avatars cached off the frame loop.
 use crate::{
     launcher_account::ARTWORK_BUDGET,
     remote_images::{ImageDirectory, LAUNCHER_ART},
@@ -12,8 +12,35 @@ pub struct CatalogArt(Receiver<Vec<(String, String)>>);
 impl CatalogArt {
     /// Takes completed thumbnail paths without waiting for downloads.
     pub fn poll(&self) -> Option<Vec<(String, String)>> {
-        self.0.try_recv().ok()
+        match self.0.try_recv() {
+            Ok(paths) => Some(paths),
+            Err(crossbeam_channel::TryRecvError::Empty) => None,
+            Err(crossbeam_channel::TryRecvError::Disconnected) => Some(Vec::new()),
+        }
     }
+}
+
+/// Checks a resolved ping avatar before it can reserve the saved address's slot.
+pub fn accepts_avatar_url(raw: &str) -> bool {
+    let Some((scheme, tail)) = raw.split_once("://") else {
+        return false;
+    };
+    let authority = tail.split(['/', '?', '#']).next().unwrap_or_default();
+    raw.len() <= bridge::contract::MAX_SERVER_AVATAR_URL_BYTES
+        && scheme.eq_ignore_ascii_case("https")
+        && !authority.is_empty()
+        && !authority.contains('@')
+        && !raw.contains(['\\', '<', '>', '"'])
+        && !raw
+            .chars()
+            .any(|ch| ch.is_whitespace() || ch.is_ascii_control())
+        && raw.split('%').skip(1).all(|escape| {
+            escape
+                .as_bytes()
+                .get(..2)
+                .is_some_and(|digits| digits.iter().all(u8::is_ascii_hexdigit))
+        })
+        && LAUNCHER_ART.accepts(raw)
 }
 
 /// Starts bounded thumbnail downloads on a worker.

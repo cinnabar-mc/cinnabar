@@ -6,7 +6,9 @@ use futures::{SinkExt, StreamExt};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::contract::{CONTROL_MAX_FRAME_LEN, MAX_PING_TARGETS};
+use crate::contract::{
+    CONTROL_MAX_FRAME_LEN, MAX_PING_TARGETS, METHOD_PING, PING_RESPONSE_MAX_FRAME_LEN,
+};
 use crate::endpoint::EndpointKind;
 use crate::status::{RpcError, TransferPending, invalid};
 use crate::{
@@ -235,6 +237,7 @@ pub struct ServerPing {
     pub ping_ms: u32,
     #[serde(default)]
     pub motd: String,
+    pub avatar_url: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -383,13 +386,24 @@ pub(crate) async fn call<R: DeserializeOwned, P: Serialize>(
     params: Option<P>,
 ) -> Result<R, BridgeError> {
     let stream = crate::endpoint::connect(socket_dir, EndpointKind::Control).await?;
-    let mut framed = FramedStream::with_max(stream, CONTROL_MAX_FRAME_LEN);
     let request = serde_json::to_vec(&Request {
         jsonrpc: crate::contract::JSON_RPC_VERSION,
         id: REQUEST_ID,
         method,
         params,
     })?;
+    if request.len() > CONTROL_MAX_FRAME_LEN {
+        return Err(BridgeError::FrameTooLarge {
+            length: request.len(),
+            maximum: CONTROL_MAX_FRAME_LEN,
+        });
+    }
+    let maximum = if method == METHOD_PING {
+        PING_RESPONSE_MAX_FRAME_LEN
+    } else {
+        CONTROL_MAX_FRAME_LEN
+    };
+    let mut framed = FramedStream::with_max(stream, maximum);
     framed.send(Bytes::from(request)).await?;
     let response = framed.next().await.ok_or(BridgeError::ControlClosed)??;
     parse_response(&response)
@@ -533,7 +547,7 @@ pub async fn ping_servers(
     let mut servers = Vec::with_capacity(addresses.len());
     for batch in addresses.chunks(MAX_PING_TARGETS) {
         let params = PingParams { addresses: batch };
-        let body: PingBody = call(socket_dir, crate::contract::METHOD_PING, Some(params)).await?;
+        let body: PingBody = call(socket_dir, METHOD_PING, Some(params)).await?;
         servers.extend(body.servers);
     }
     Ok(servers)
@@ -593,6 +607,8 @@ pub async fn profile(socket_dir: &Path) -> Result<Profile, BridgeError> {
     Ok(body.profile)
 }
 
+#[cfg(all(test, unix))]
+mod ping_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -886,6 +902,7 @@ mod tests {
             {"address":"a.test:19132","online":true,"players":3,"max_players":20,"ping_ms":41}]}}"#;
         let body: PingBody = parse_response(reply).expect("ping");
         assert_eq!(body.servers[0].ping_ms, 41);
+        assert_eq!(body.servers[0].avatar_url, None);
     }
 
     #[test]
