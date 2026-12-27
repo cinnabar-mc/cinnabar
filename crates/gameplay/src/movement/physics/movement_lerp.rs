@@ -169,15 +169,18 @@ impl PositionEase {
 }
 
 impl MoveEasing {
-    /// The aim a frame's ticks start from when the view reads `view`. The view is upright and
-    /// rounded, so until it turns they take the exact aim it shows; a turn while that aim is past
-    /// vertical stays on the same side, or the ease would swing around to it.
-    pub(super) fn tick_aim(&self, view: [f32; 2]) -> [f32; 2] {
-        self.carried_aim(match self.shown_aim {
-            Some(shown) if shown.view == view => shown.aim,
-            Some(shown) if shown.aim[1].abs() > 90.0 => sim::mirrored_aim(view),
+    /// The aim a frame's ticks start from when the view reads `view`. An aim still waiting for the
+    /// view comes first. The view is upright and rounded, so until it turns they then take the
+    /// exact aim it shows; a turn while that aim is past vertical stays on the same side, or the
+    /// ease would swing around to it.
+    pub(super) fn tick_aim(&mut self, view: [f32; 2]) -> [f32; 2] {
+        self.settle_aims();
+        match (self.eased_rotation, self.shown_aim) {
+            (Some(aim), _) => aim,
+            (_, Some(shown)) if shown.view == view => shown.aim,
+            (_, Some(shown)) if shown.aim[1].abs() > 90.0 => sim::mirrored_aim(view),
             _ => view,
-        })
+        }
     }
 
     /// How an aim carries to the next tick: as it is while an ease turns it, then upright.
@@ -190,6 +193,16 @@ impl MoveEasing {
         } else {
             sim::upright_aim(aim)
         }
+    }
+
+    /// Turns the retained aims upright once no ease turns them. One left past vertical would
+    /// mirror the view a later ease starts from.
+    pub(super) fn settle_aims(&mut self) {
+        self.eased_rotation = self.eased_rotation.map(|aim| self.carried_aim(aim));
+        self.shown_aim = self.shown_aim.map(|shown| ShownAim {
+            aim: self.carried_aim(shown.aim),
+            ..shown
+        });
     }
 }
 
@@ -258,6 +271,8 @@ impl LocalPhysicsController {
             return false;
         }
         self.apply_server_ground(on_ground);
+        // Before the replacement, which takes over the aim of an ease still turning it.
+        self.easing.settle_aims();
         let position = PositionEase {
             target: network_position,
             remaining: u32::try_from(interpolation.ticks)

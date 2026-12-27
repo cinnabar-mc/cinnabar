@@ -12,8 +12,8 @@ pub fn camera_sub_chunk_key(dimension: i32, position: Vec3) -> SubChunkKey {
     )
 }
 
-/// The player's view for a yaw and pitch a server sent, in Bedrock degrees. As in vanilla, a pitch
-/// past straight up or down keeps its look direction with the view upright.
+/// The player's view for a yaw and pitch a server sent, in Bedrock degrees. A pitch past straight
+/// up or down keeps its look direction with the view upright.
 pub fn server_view_rotation(yaw_degrees: f32, pitch_degrees: f32) -> Quat {
     let [yaw, pitch] = sim::upright_aim([yaw_degrees, pitch_degrees]);
     bedrock_camera_rotation(yaw, pitch)
