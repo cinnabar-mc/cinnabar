@@ -435,6 +435,148 @@ fn ordered_mouse_refused_use_and_attack_expire_with_their_frame() {
 }
 
 #[test]
+fn ordered_mouse_refused_actor_use_suppresses_the_pose_until_a_fresh_press() {
+    let (mut world, _) = mouse_fixture();
+    item_use_tests::hold_air_item(&mut world, "minecraft:iron_sword", 1, [].into());
+    actor_use_tests::sync_local_player(
+        &mut world,
+        protocol_ids::ActorDataKey::InteractText,
+        protocol::ActorMetadataValue::String("action.interact.fixture".into()),
+    );
+    mouse_frame(&mut world, MouseButton::Right, &[]);
+    let (network, mut captured) =
+        NetworkHandle::<PackApplication>::stub_capturing_packets_with_capacity(2);
+    let filler = protocol::swing_arm_packet(42, protocol::SwingSource::Build);
+    for _ in 0..2 {
+        network.send_inventory_packet(filler.clone()).unwrap();
+    }
+    world.insert_resource(network);
+
+    mouse_frame(&mut world, MouseButton::Right, &[ButtonState::Pressed]);
+    assert_eq!(captured.drain(), [filler.clone(), filler]);
+    let runtime = world.resource::<BlockUseRuntime>();
+    assert!(!runtime.press_pending());
+    assert!(!runtime.press_consumed(), "the send was refused");
+    assert!(runtime.suppresses_held_pose(), "the actor took the pose");
+
+    mouse_frame(&mut world, MouseButton::Right, &[]);
+    assert!(captured.drain().is_empty(), "the refused press must expire");
+    assert!(world.resource::<BlockUseRuntime>().suppresses_held_pose());
+    assert!(
+        world
+            .resource::<SemanticInputSnapshot>()
+            .phase(Action::Use)
+            .held
+    );
+
+    mouse_frame(
+        &mut world,
+        MouseButton::Right,
+        &[ButtonState::Released, ButtonState::Pressed],
+    );
+    assert_eq!(actor_order(&mut captured), [(ActorUseAction::Interact, 0)]);
+    assert!(world.resource::<BlockUseRuntime>().press_consumed());
+
+    actor_use_tests::remove(&mut world);
+    actor_use_tests::clear_line(&mut world);
+    mouse_frame(
+        &mut world,
+        MouseButton::Right,
+        &[ButtonState::Released, ButtonState::Pressed],
+    );
+    assert!(!world.resource::<BlockUseRuntime>().suppresses_held_pose());
+}
+
+#[test]
+fn ordered_mouse_refused_cake_use_suppresses_the_pose() {
+    for full in [false, true] {
+        let (mut world, _) = mouse_fixture();
+        actor_use_tests::remove(&mut world);
+        item_use_tests::hold_air_item(&mut world, "minecraft:iron_sword", 1, [].into());
+        let cake = [4, 2, 6];
+        let eye = [4.5, 2.375, 8.5];
+        set_blocks(&mut world, eye, &[(cake, "minecraft:cake")]);
+        world.resource_mut::<BlockUseRuntime>().clear_picks();
+        frame_picks::retain(&mut world, eye, Quat::IDENTITY);
+        mouse_frame(&mut world, MouseButton::Right, &[]);
+
+        let (network, mut captured) =
+            NetworkHandle::<PackApplication>::stub_capturing_packets_with_capacity(8);
+        let filler = protocol::swing_arm_packet(42, protocol::SwingSource::Build);
+        if full {
+            for _ in 0..8 {
+                network.send_inventory_packet(filler.clone()).unwrap();
+            }
+        }
+        world.insert_resource(network);
+
+        mouse_frame(&mut world, MouseButton::Right, &[ButtonState::Pressed]);
+        if full {
+            assert_eq!(captured.drain(), vec![filler; 8]);
+        } else {
+            assert_eq!(transaction_targets(&mut captured), [cake]);
+        }
+        let runtime = world.resource::<BlockUseRuntime>();
+        assert!(!runtime.press_pending());
+        assert_eq!(runtime.press_consumed(), !full);
+        assert!(runtime.suppresses_held_pose(), "full={full}");
+    }
+}
+
+#[test]
+fn ordered_mouse_fresh_sword_pose_recovers_after_an_expired_press_behind_a_stop() {
+    let (mut world, _) = mouse_fixture();
+    actor_use_tests::remove(&mut world);
+    item_use_tests::hold_air_item(&mut world, "minecraft:iron_sword", 1, [].into());
+    let chest = [4, 2, 6];
+    let eye = [4.5, 2.375, 8.5];
+    set_blocks(&mut world, eye, &[(chest, "minecraft:chest")]);
+    world.resource_mut::<BlockUseRuntime>().clear_picks();
+    frame_picks::retain(&mut world, eye, Quat::IDENTITY);
+    mouse_frame(&mut world, MouseButton::Right, &[]);
+
+    let (network, mut captured) =
+        NetworkHandle::<PackApplication>::stub_capturing_packets_with_capacity(8);
+    world.insert_resource(network);
+    mouse_frame(&mut world, MouseButton::Right, &[ButtonState::Pressed]);
+    assert_eq!(transaction_targets(&mut captured), [chest]);
+    let runtime = world.resource::<BlockUseRuntime>();
+    assert!(runtime.suppresses_held_pose());
+    let destination = runtime.last_success_destination().unwrap();
+
+    let filler = protocol::swing_arm_packet(42, protocol::SwingSource::Build);
+    let network = world.resource::<NetworkHandle<PackApplication>>();
+    for _ in 0..8 {
+        network.send_inventory_packet(filler.clone()).unwrap();
+    }
+    mouse_frame(&mut world, MouseButton::Right, &[ButtonState::Released]);
+    assert!(world.resource::<BlockUseRuntime>().stopping());
+    actor_use_tests::clear_line(&mut world);
+    mouse_frame(&mut world, MouseButton::Right, &[ButtonState::Pressed]);
+    assert!(world.resource::<BlockUseRuntime>().stopping());
+    assert_eq!(captured.drain(), vec![filler; 8]);
+
+    mouse_frame(&mut world, MouseButton::Right, &[]);
+    assert_eq!(
+        captured.drain(),
+        [protocol::stop_item_use_on_packet(42, destination)]
+    );
+    let runtime = world.resource::<BlockUseRuntime>();
+    assert!(!runtime.stopping());
+    assert!(runtime.press_consumed(), "item-use admission is unchanged");
+    assert!(
+        world
+            .resource::<SemanticInputSnapshot>()
+            .phase(Action::Use)
+            .held
+    );
+    assert!(
+        !runtime.suppresses_held_pose(),
+        "the fresh air hold can block"
+    );
+}
+
+#[test]
 fn ordered_mouse_backend_keyboard_focus_reset_discards_the_whole_batch() {
     let (mut world, mut captured) = mouse_fixture();
     world

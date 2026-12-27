@@ -10,7 +10,12 @@ use session_world::ClientWorld;
 
 /// Installs an original component-defined item through the registry and inventory owners.
 fn select_authored_swing(world: &mut World, ticks: u32) {
-    let identifier: Arc<str> = "fixture:long_swing".into();
+    select_item(world, "fixture:long_swing", ticks);
+}
+
+/// Equips a named item so presentation sees its identifier and swing duration.
+fn select_item(world: &mut World, identifier: &str, ticks: u32) {
+    let identifier: Arc<str> = identifier.into();
     let network_id = 300;
     let mut client = world.resource_mut::<ClientWorld>();
     assert!(
@@ -76,6 +81,64 @@ fn select_authored_swing(world: &mut World, ticks: u32) {
                     storage_item: None,
                 }));
         },
+    );
+}
+
+#[test]
+fn java_sword_blocks_only_while_use_is_free_of_interactions() {
+    use client_interaction::block_use::BlockUseRuntime;
+    use gameplay::block_use::{LocalUse, RepeatClock};
+    use protocol::ItemUseTrigger::{PlayerInput, SimulationTick};
+
+    let mut world = custom_emotes::fixture();
+    select_item(&mut world, "fixture:iron_sword", 6);
+    let mut settings = ui::UserSettings::default();
+    settings.video.java_animations = true;
+    world
+        .resource_mut::<client_presentation::camera::CameraSettingsAuthority>()
+        .replace(1, &settings)
+        .unwrap();
+    crate::block_use::published_tests::hold(&mut world, &mut Default::default(), vec![], vec![2]);
+    let blocking = |world: &mut World| {
+        world.run_system_cached(super::advance_actor_frame).unwrap();
+        world
+            .resource::<ClientWorld>()
+            .stream()
+            .unwrap()
+            .authority()
+            .actor(1)
+            .unwrap()
+            .is_using_item()
+    };
+    assert!(blocking(&mut world));
+
+    world.init_resource::<BlockUseRuntime>();
+    let clock = RepeatClock::for_game_mode(Duration::ZERO, false, 0.0, None);
+    let mut runtime = world.resource_mut::<BlockUseRuntime>();
+    runtime.record(PlayerInput, clock.now, 1, LocalUse::Interact, true, clock);
+    assert!(!blocking(&mut world), "an interaction ends the pose");
+    let mut runtime = world.resource_mut::<BlockUseRuntime>();
+    runtime.forget_press_resolution();
+    runtime.observe_use(true, true, false, false);
+    assert!(
+        !blocking(&mut world),
+        "a pending press must not flash the pose"
+    );
+    let mut runtime = world.resource_mut::<BlockUseRuntime>();
+    runtime.record(PlayerInput, clock.now, 2, LocalUse::Nothing, false, clock);
+    assert!(blocking(&mut world), "a fresh air press can block");
+    let mut runtime = world.resource_mut::<BlockUseRuntime>();
+    runtime.record(
+        SimulationTick,
+        clock.now,
+        3,
+        LocalUse::Interact,
+        true,
+        clock,
+    );
+    assert!(
+        !blocking(&mut world),
+        "a held interaction clears the use flag"
     );
 }
 

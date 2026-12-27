@@ -59,6 +59,7 @@ pub(crate) struct ActorObservations<'w> {
     ui_presentation: Option<Res<'w, UiPresentationResource>>,
     collisions: Option<Res<'w, PhysicsCollisionRegistries>>,
     item_use: Option<Res<'w, client_interaction::item_use::ItemUseRuntime>>,
+    block_use: Option<Res<'w, client_interaction::block_use::BlockUseRuntime>>,
     input: Option<Res<'w, client_state::SemanticInputSnapshot>>,
     movement: Option<Res<'w, MovementTicker>>,
     swings: Option<Res<'w, client_interaction::melee::SwingTracker>>,
@@ -202,6 +203,7 @@ pub(crate) fn advance_actor_frame(
         ui_presentation,
         collisions,
         item_use,
+        block_use,
         input,
         movement,
         swings,
@@ -264,7 +266,8 @@ pub(crate) fn advance_actor_frame(
         &player,
         input
             .as_deref()
-            .is_some_and(|input| input.phase(semantic_input::Action::Use).held),
+            .is_some_and(|input| input.phase(semantic_input::Action::Use).held)
+            && !block_use.is_some_and(|runtime| runtime.suppresses_held_pose()),
         || match stream.zip(item_use.as_deref()).filter(|_| ui.is_some()) {
             Some((stream, item_use)) => item_use.local_item_use(&player, stream),
             None => client_world::LocalItemUse::Unpredicted,

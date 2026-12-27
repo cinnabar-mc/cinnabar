@@ -199,6 +199,11 @@ pub(crate) fn advance(
         runtime.record(trigger, due, tick, LocalUse::Nothing, false, clock);
         return false;
     }
+    if trigger == ItemUseTrigger::PlayerInput
+        && (resolved.takes_press || resolved.outcome == LocalUse::Interact)
+    {
+        runtime.suppress_held_pose_for_interaction();
+    }
     // Ordered presses can precede block maintenance. Refresh the authority and selected-item
     // history before admission so stale publication cannot reject the new placement.
     swings.sync_ticks_for_item(

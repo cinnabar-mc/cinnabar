@@ -363,6 +363,74 @@ fn interactive_blocks_take_the_use_press_even_when_their_use_fails() {
 }
 
 #[test]
+fn held_pose_waits_for_the_press_and_respects_block_priority() {
+    let sword = verified(network_item(3, 0));
+    let caps = GameModeCapabilities::for_mode(PlayerGameMode::Survival);
+    let clock = clock(1_000, 0.0);
+    let mut runtime = BlockUseRuntime::default();
+    for (name, sneaking, suppressed) in [
+        ("minecraft:chest", false, true),
+        ("minecraft:chest", true, false),
+        ("minecraft:jukebox", false, true),
+        ("minecraft:stone", false, false),
+    ] {
+        runtime.forget_press_resolution();
+        assert!(runtime.observe_use(true, true, false, false));
+        assert!(runtime.suppresses_held_pose());
+        let mut around = surroundings(name, "minecraft:air");
+        around.sneaking = sneaking;
+        runtime.record(
+            ItemUseTrigger::PlayerInput,
+            clock.now,
+            1,
+            LocalUse::resolve(&sword, [2, 63, 0], 1, &around, &caps),
+            super::block_takes_use_press(around.clicked, sneaking),
+            clock,
+        );
+        runtime.clear_press();
+        runtime.admit_stop(true);
+        assert_eq!(
+            runtime.suppresses_held_pose(),
+            suppressed,
+            "{name}, sneaking={sneaking}"
+        );
+    }
+}
+
+#[test]
+fn a_repeat_interaction_suppresses_only_the_pose_until_the_next_press() {
+    use ItemUseTrigger::{PlayerInput, SimulationTick};
+    let mut runtime = BlockUseRuntime::default();
+    let authority = PositionAuthorityGeneration::new(1);
+    runtime.synchronize((SessionGeneration::new(1), authority));
+    let clock = clock(1_000, 0.0);
+    runtime.record(PlayerInput, clock.now, 1, LocalUse::Nothing, false, clock);
+    for (outcome, suppressed) in [
+        (LocalUse::Nothing, false),
+        (LocalUse::Interact, true),
+        (LocalUse::Nothing, true),
+    ] {
+        runtime.record(SimulationTick, clock.now, 2, outcome, false, clock);
+        assert_eq!(runtime.suppresses_held_pose(), suppressed);
+        assert!(!runtime.press_consumed());
+    }
+    runtime.clear();
+    assert!(runtime.suppresses_held_pose());
+    runtime.forget_press_resolution();
+    assert!(!runtime.suppresses_held_pose());
+    runtime.record(
+        SimulationTick,
+        clock.now,
+        3,
+        LocalUse::Interact,
+        true,
+        clock,
+    );
+    runtime.synchronize((SessionGeneration::new(2), authority));
+    assert!(!runtime.suppresses_held_pose());
+}
+
+#[test]
 fn replacement_overrides_choose_the_clicked_cell() {
     for name in [
         "minecraft:pink_petals",
@@ -984,6 +1052,7 @@ fn an_actor_use_hands_the_press_on_only_when_the_held_item_may_be_used() {
             true
         ));
         assert_eq!(runtime.press_consumed(), consumed, "{outcome:?}");
+        assert_eq!(runtime.suppresses_held_pose(), consumed, "{outcome:?}");
         assert!(!runtime.press_pending());
         assert_eq!(
             runtime.interacted_at(1),
