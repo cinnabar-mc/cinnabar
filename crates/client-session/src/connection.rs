@@ -1,8 +1,22 @@
 //! Generation-fenced join progress independent of the menu and process owner.
 
-use std::{ffi::OsStr, path::PathBuf, process::ExitStatus, time::Instant};
+use std::{borrow::Cow, ffi::OsStr, path::PathBuf, process::ExitStatus, time::Instant};
 
 use bridge::bridge_endpoint_exists;
+
+/// Explicit HTTP targets keep the key check even when a retry starts a fresh core.
+#[must_use]
+pub fn core_target(address: &str, requires_server_trust: bool) -> Cow<'_, str> {
+    use bridge::contract::{NETHERNET_SIGNALING_HTTP, NETHERNET_TARGET_PREFIX};
+
+    if requires_server_trust {
+        Cow::Owned(format!(
+            "{NETHERNET_TARGET_PREFIX}{NETHERNET_SIGNALING_HTTP}/{address}"
+        ))
+    } else {
+        Cow::Borrowed(address)
+    }
+}
 
 /// Whether a session may negotiate the chunk blob cache. A capture needs the complete chunks a
 /// cached session replaces with hashes; `disable` is [`crate::markers::DISABLE_CHUNK_CACHE`].
@@ -17,6 +31,8 @@ pub struct JoinAttempt<D> {
     pub generation: u64,
     pub address: String,
     pub auth_cache: Option<PathBuf>,
+    /// Preserved when launcher selection falls back to a per-session core.
+    pub requires_server_trust: bool,
     pub local_world: bool,
     pub stage: JoinStage<D>,
 }
@@ -154,6 +170,22 @@ mod tests {
         atomic::{AtomicUsize, Ordering},
     };
 
+    #[test]
+    fn only_player_selections_reach_the_core_as_plain_addresses() {
+        use bridge::contract::{NETHERNET_SIGNALING_HTTP, NETHERNET_TARGET_PREFIX};
+
+        for address in [
+            "127.0.0.1:19132",
+            "localhost:19132",
+            "[::1]:19132",
+            "play.example:19132",
+        ] {
+            assert_eq!(core_target(address, false), address);
+            let expected = format!("{NETHERNET_TARGET_PREFIX}{NETHERNET_SIGNALING_HTTP}/{address}");
+            assert_eq!(core_target(address, true), expected);
+        }
+    }
+
     /// Counts directory release without creating a core process or a socket.
     #[derive(Debug)]
     struct Directory(Arc<AtomicUsize>);
@@ -172,6 +204,7 @@ mod tests {
             generation: 7,
             address: "fixture.invalid".into(),
             auth_cache: None,
+            requires_server_trust: false,
             local_world,
             stage: JoinStage::Launcher(receiver),
         }
@@ -252,6 +285,7 @@ mod tests {
             generation: 7,
             address: format!("{}fixture", bridge::contract::GATHERING_TARGET_PREFIX),
             auth_cache: None,
+            requires_server_trust: false,
             local_world: false,
             stage: JoinStage::Launcher(receiver),
         };
@@ -279,6 +313,7 @@ mod tests {
             generation: 7,
             address: format!("{}fixture", bridge::contract::GATHERING_TARGET_PREFIX),
             auth_cache: None,
+            requires_server_trust: false,
             local_world: false,
             stage: JoinStage::Launcher(receiver),
         };
@@ -298,6 +333,7 @@ mod tests {
             generation: 7,
             address: "fixture.invalid".into(),
             auth_cache: None,
+            requires_server_trust: false,
             local_world: false,
             stage: JoinStage::Core {
                 socket_dir: PathBuf::from("missing-session-endpoint-for-unit-test"),
@@ -334,20 +370,22 @@ mod admission_tests {
         sender.send(Err("use per-session core".into())).unwrap();
         let attempt = JoinAttempt::<()> {
             generation: 1,
-            address: "fixture.invalid".into(),
+            address: "localhost:19132".into(),
             auth_cache: None,
+            requires_server_trust: true,
             local_world: false,
             stage: JoinStage::Launcher(receiver),
         };
         assert!(matches!(
             attempt.poll(1, true, false, || panic!("launcher is not a session core")),
-            JoinPoll::StartCore(_)
+            JoinPoll::StartCore(attempt) if attempt.requires_server_trust
         ));
         let endpoint = PathBuf::from("ready-before-world");
         let attempt = JoinAttempt::<()> {
             generation: 2,
             address: "fixture.invalid".into(),
             auth_cache: None,
+            requires_server_trust: false,
             local_world: false,
             stage: JoinStage::Admission {
                 socket_dir: endpoint.clone(),

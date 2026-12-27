@@ -9,7 +9,6 @@ import (
 	"math"
 	"net"
 	"net/http"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -505,7 +504,7 @@ func newPreparedConnections(upstreamAddress string, account *authcache.Account, 
 				}
 			}
 			network := withDiagnosticDialStages(ctx, connections.hopNetwork(target, address), attempt)
-			if local, ok := network.(localNetherNetNetwork); ok && target.keylessFallback && strings.EqualFold(address, target.address) {
+			if local, ok := network.(localNetherNetNetwork); ok && target.keylessFallback && target.matchesAddress(address) {
 				observed := &localBDSAuthNetwork{localNetherNetNetwork: local}
 				upstream, err := dialMinecraftUpstream(ctx, observed, address, dial)
 				if err != nil {
@@ -513,7 +512,7 @@ func newPreparedConnections(upstreamAddress string, account *authcache.Account, 
 				}
 				return upstream, err
 			}
-			if (target.keylessFallback || target.lanFallback) && attempt.TokenSource != nil && strings.EqualFold(address, target.address) {
+			if (target.keylessFallback || target.lanFallback) && attempt.TokenSource != nil && target.matchesAddress(address) {
 				return dialLoopbackAccount(ctx, withLoginClient(network, attempt), address, connections.loopbackAccountWait, login)
 			}
 			return dialMinecraftUpstream(ctx, network, address, dial)

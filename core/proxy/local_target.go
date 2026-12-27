@@ -9,9 +9,11 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/df-mc/go-nethernet"
@@ -26,6 +28,26 @@ import (
 
 // LocalTargetFunc supplies the local server's address and transport together.
 type LocalTargetFunc func(context.Context) (localworld.ConnectionTarget, bool, error)
+
+// Neither status requests nor offers may leave loopback through a proxy or redirect.
+var loopbackSignalingClient = &http.Client{
+	Timeout:       30 * time.Second,
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	Transport: &http.Transport{
+		IdleConnTimeout:   90 * time.Second,
+		ForceAttemptHTTP2: true,
+		DialContext:       (&net.Dialer{Control: requireLoopbackIP}).DialContext,
+	},
+}
+
+// requireLoopbackIP checks the resolved destination before connect, even for a misconfigured localhost.
+func requireLoopbackIP(_, address string, _ syscall.RawConn) error {
+	destination, err := netip.ParseAddrPort(address)
+	if err != nil || !destination.Addr().IsLoopback() {
+		return fmt.Errorf("local signaling resolved outside loopback: %q", address)
+	}
+	return nil
+}
 
 // withLocalTarget never routes a selected local world through online discovery or authentication.
 func withLocalTarget(local LocalTargetFunc, online func(context.Context) (*resolvedUpstreamTarget, error)) func(context.Context) (*resolvedUpstreamTarget, error) {
@@ -54,12 +76,7 @@ func withLocalTarget(local LocalTargetFunc, online func(context.Context) (*resol
 			if portErr != nil || portNumber == 0 {
 				return nil, fmt.Errorf("local NetherNet target has invalid port: %q", target.Address)
 			}
-			client := endpoint.ClientConfig{HTTPClient: &http.Client{
-				Timeout: 30 * time.Second,
-				// Local BDS never redirects: do not let a local target forward
-				// status requests or SDP offers to another origin.
-				CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-			}}.New()
+			client := endpoint.ClientConfig{HTTPClient: loopbackSignalingClient}.New()
 			return &resolvedUpstreamTarget{
 				address:         "http://" + target.Address,
 				keylessFallback: true,

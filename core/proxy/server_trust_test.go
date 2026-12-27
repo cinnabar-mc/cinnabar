@@ -7,20 +7,25 @@ import (
 	"crypto/rand"
 	"errors"
 	"log/slog"
+	"net"
+	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/hashimthearab/rust-mcbe/core/internal/testwait"
 
 	"github.com/df-mc/go-nethernet"
 	"github.com/df-mc/go-nethernet/endpoint"
 	"github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
+	"github.com/hashimthearab/rust-mcbe/core/authcache"
+	"github.com/hashimthearab/rust-mcbe/core/internal/bridgecontract"
+	"github.com/hashimthearab/rust-mcbe/core/internal/testwait"
 	"github.com/sandertv/gophertunnel/minecraft"
 )
 
@@ -140,6 +145,14 @@ func TestServerTrustPromptsEndWithTheirJoin(t *testing.T) {
 // trustedListenerAddress serves a NetherNet listener over plain HTTP signaling, as BDS does.
 func trustedListenerAddress(t *testing.T) string {
 	t.Helper()
+	server := httptest.NewServer(trustedSignaling(t))
+	t.Cleanup(server.Close)
+	return server.Listener.Addr().String()
+}
+
+// trustedSignaling serves offers from a server with a verified identity.
+func trustedSignaling(t *testing.T) http.Handler {
+	t.Helper()
 	signaling := endpoint.HandlerConfig{Logger: slog.New(slog.DiscardHandler)}.New()
 	t.Cleanup(func() { _ = signaling.Close() })
 	listener, err := nethernet.ListenConfig{Log: slog.New(slog.DiscardHandler), DisableTrickleICE: true, AllowAnonymous: true}.Listen(signaling)
@@ -156,15 +169,99 @@ func trustedListenerAddress(t *testing.T) string {
 			t.Cleanup(func() { _ = conn.Close() })
 		}
 	}()
-	server := httptest.NewServer(signaling)
-	t.Cleanup(server.Close)
-	return server.Listener.Addr().String()
+	return signaling
 }
 
-// An http server prompts on its first join; trusting it persists the key and the next join is
-// silent, while declining fails the join.
+type denyingTrust struct{ calls atomic.Int32 }
+
+// TrustServer counts every key check, including checks that would not prompt.
+func (trust *denyingTrust) TrustServer(context.Context, string, *ecdsa.PublicKey) (bool, error) {
+	trust.calls.Add(1)
+	return false, nil
+}
+
+// dialTrustNetwork closes the transport as soon as the key decision is known.
+func dialTrustNetwork(t *testing.T, network minecraft.Network, address string) error {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	conn, err := network.DialContext(ctx, address)
+	if conn != nil {
+		_ = conn.Close()
+	}
+	return err
+}
+
+// Only the player's direct loopback selection skips the key store and prompt.
+func TestDirectLoopbackSkipsServerTrust(t *testing.T) {
+	for _, host := range []string{"127.0.0.1", "localhost", "::1"} {
+		t.Run(host, func(t *testing.T) {
+			server := httptest.NewUnstartedServer(trustedSignaling(t))
+			if host == "::1" {
+				_ = server.Listener.Close()
+				listener, err := net.Listen("tcp6", "[::1]:0")
+				if err != nil {
+					t.Skipf("IPv6 loopback unavailable: %v", err)
+				}
+				server.Listener = listener
+			}
+			server.Start()
+			defer server.Close()
+			_, port, _ := net.SplitHostPort(server.Listener.Addr().String())
+			address := net.JoinHostPort(host, port)
+			for _, account := range []*authcache.Account{nil, {}} {
+				trust := new(denyingTrust)
+				target, err := resolveUpstreamTarget(t.Context(), address, account, slog.Default(), trust, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				err = dialTrustNetwork(t, target.network, target.address)
+				if err != nil || trust.calls.Load() != 0 {
+					t.Errorf("signed in = %t: dial = %v, trust calls = %d", account != nil, err, trust.calls.Load())
+				}
+			}
+		})
+	}
+}
+
+// A redirect must not carry either a probe or an offer to another origin.
+func TestDirectLoopbackRefusesSignalingRedirects(t *testing.T) {
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		t.Run(method, func(t *testing.T) {
+			var redirected, reached atomic.Bool
+			other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+				reached.Store(true)
+			}))
+			defer other.Close()
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == method {
+					redirected.Store(true)
+					http.Redirect(w, r, other.URL, http.StatusTemporaryRedirect)
+				}
+			}))
+			defer server.Close()
+			target, err := resolveUpstreamTarget(t.Context(), server.Listener.Addr().String(), nil, slog.Default(), new(denyingTrust), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = dialTrustNetwork(t, target.network, target.address)
+			if err == nil || !redirected.Load() || reached.Load() {
+				t.Fatalf("dial = %v, redirected = %t, other origin reached = %t", err, redirected.Load(), reached.Load())
+			}
+		})
+	}
+}
+
+// A confirmed remote key persists across joins, while declining it fails the join.
 func TestAddressedHTTPServerTrustPromptsOnceAndPersists(t *testing.T) {
-	address := trustedListenerAddress(t)
+	listener := trustedListenerAddress(t)
+	_, port, _ := net.SplitHostPort(listener)
+	address := net.JoinHostPort("play.example", port)
+	// Even a hostname that resolves to loopback still needs trust.
+	transport := &http.Transport{DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return new(net.Dialer).DialContext(ctx, network, listener)
+	}}
+	defer transport.CloseIdleConnections()
 	file := ServerTrustFile(filepath.Join(t.TempDir(), "trusted_server_public_keys.json"))
 	log := newPromptLog()
 	prompts := NewServerTrustPrompts(log.publish)
@@ -174,13 +271,9 @@ func TestAddressedHTTPServerTrustPromptsOnceAndPersists(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
-		defer cancel()
-		conn, err := target.network.DialContext(ctx, target.address)
-		if err == nil {
-			_ = conn.Close()
-		}
-		return err
+		network := target.network.(addressedServerNetwork)
+		network.HTTPClient = &http.Client{Transport: transport}
+		return dialTrustNetwork(t, network, target.address)
 	}
 	answer := func(trusted bool) {
 		go func() { prompt := <-log.shown; prompts.Answer(prompt.ID, trusted) }()
@@ -235,6 +328,106 @@ func TestTransferHopsCarryTheConfiguredTrust(t *testing.T) {
 	hop, ok := networkForAddress(local, "play.example:19132", trust).(addressedServerNetwork)
 	if !ok || hop.ServerTrust != trust {
 		t.Fatalf("hop network = %#v, want the configured trust", hop)
+	}
+}
+
+// Both login hops and transfers reselected by the launcher must honor a refusal.
+func TestLoopbackTransferRequiresServerTrust(t *testing.T) {
+	address := trustedListenerAddress(t)
+	check := func(t *testing.T, network minecraft.Network, trust *denyingTrust) {
+		t.Helper()
+		err := dialTrustNetwork(t, network, address)
+		if !errors.Is(err, minecraft.ErrServerNotTrusted) || trust.calls.Load() != 1 {
+			t.Fatalf("dial = %v, trust calls = %d; want one denial", err, trust.calls.Load())
+		}
+	}
+	t.Run("login hop", func(t *testing.T) {
+		trust := new(denyingTrust)
+		prepared := preparedConnections{serverTrust: trust}
+		entry := &resolvedUpstreamTarget{address: "play.example:19132"}
+		check(t, prepared.hopNetwork(entry, address), trust)
+	})
+	for name, account := range map[string]*authcache.Account{"launcher": {}, "signed-out launcher": nil} {
+		t.Run(name, func(t *testing.T) {
+			trust := new(denyingTrust)
+			target, err := resolveUpstreamTarget(t.Context(), netherNetHTTPPrefix+address, account, slog.Default(), trust, nil)
+			if err != nil || target.address != address {
+				t.Fatalf("transfer target = %v, %v", target, err)
+			}
+			check(t, target.network, trust)
+		})
+	}
+}
+
+// Only explicit HTTP signaling is available without a Microsoft session.
+func TestSignedOutTransfersKeepAccountTargetsLocked(t *testing.T) {
+	for _, address := range []string{
+		NetherNetTargetPrefix + NetherNetSignalingJSONRPC + "/1234",
+		friendTargetPrefix + "1234", realmTargetPrefix + "1234", realmCodePrefix + "example",
+	} {
+		if _, err := resolveUpstreamTarget(t.Context(), address, nil, slog.Default(), nil, nil); err == nil {
+			t.Errorf("signed-out join accepted %q", address)
+		}
+	}
+}
+
+// Unicode case folding must not carry the direct connection's policy to a different host.
+func TestLoopbackHopDoesNotReuseTrustForLookalike(t *testing.T) {
+	trust := new(denyingTrust)
+	target, err := resolveUpstreamTarget(t.Context(), "localhost:19132", nil, slog.Default(), trust, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hop := networkForAddress(target, "localho\u017ft:19132", trust).(addressedServerNetwork)
+	if hop.ServerTrust != trust {
+		t.Fatal("transfer reused the direct loopback exemption")
+	}
+}
+
+// A transfer to a different hostname must keep the session's peer filter.
+func TestTransferAddressComparison(t *testing.T) {
+	target := resolvedUpstreamTarget{address: "link.example:19132"}
+	for address, want := range map[string]bool{
+		"LINK.example:19132":      true,
+		"l\u0130nk.example:19132": false,
+		"lin\u212a.example:19132": false,
+	} {
+		if got := target.matchesAddress(address); got != want {
+			t.Errorf("matchesAddress(%q) = %v, want %v", address, got, want)
+		}
+	}
+}
+
+// A targetless session follows the recorded transfer even when it names the selected address.
+func TestPendingLoopbackTransferRequiresServerTrust(t *testing.T) {
+	address := netip.MustParseAddrPort(trustedListenerAddress(t))
+	transfers := new(TransferState)
+	if err := transfers.Record(TransferTarget{Host: address.Addr().String(), Port: address.Port()}); err != nil {
+		t.Fatal(err)
+	}
+	var output lockedBuffer
+	trust := new(denyingTrust)
+	dir := t.TempDir()
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	done := make(chan error, 1)
+	go func() {
+		done <- Serve(ctx, Config{
+			SocketDir: dir, Upstream: address.String(), Transfers: transfers, ServerTrust: trust,
+			Logger: slog.New(slog.NewTextHandler(&output, nil)),
+		})
+	}()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	if !output.waitFor(ctx, "listener ready") {
+		t.Fatal("session endpoint unavailable")
+	}
+	_, frames := dialTestSession(t, dir, testSessionConnect(t))
+	if frame := <-frames; len(frame) == 0 || frame[0] != bridgecontract.SessionKindDisconnect || trust.calls.Load() != 1 {
+		t.Fatalf("frame = %q, trust calls = %d; want a disconnect after one denial", frame, trust.calls.Load())
 	}
 }
 

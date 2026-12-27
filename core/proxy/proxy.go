@@ -59,7 +59,7 @@ type Config struct {
 	// falls back to Upstream. Upstream may then be empty.
 	LocalTarget LocalTargetFunc
 	PacketDelay *PacketDelay
-	// ServerTrust, when set, decides whether to join NetherNet servers reached by address.
+	// ServerTrust decides addressed joins and transfers except direct loopback selections.
 	ServerTrust minecraft.ServerTrust
 	// SessionTarget, when set, maps a session Connect's connect.v1 target to a proxy target for that
 	// session alone and drops any pending transfer, as connect.v1 does; nil rejects targeted Connects.
@@ -115,8 +115,12 @@ func Serve(ctx context.Context, cfg Config) (err error) {
 	online := func(ctx context.Context) (*resolvedUpstreamTarget, error) {
 		return dial(ctx, cfg.Upstream)
 	}
+	// A recorded transfer uses the same explicit target as a launcher reconnect.
+	transfer := func(ctx context.Context, address string) (*resolvedUpstreamTarget, error) {
+		return dial(ctx, netherNetHTTPPrefix+address)
+	}
 	prepared.dialTarget = consumeTransferOnDial(prepared.dialTarget, transfers)
-	prepared.resolveTarget = withPendingTransfer(transfers, dial, withSelectedTarget(cfg.Selector, dial, withLocalTarget(cfg.LocalTarget, online)))
+	prepared.resolveTarget = withPendingTransfer(transfers, transfer, withSelectedTarget(cfg.Selector, dial, withLocalTarget(cfg.LocalTarget, online)))
 	sessionListener, err := streamnet.ListenSession(cfg.SocketDir)
 	if err != nil {
 		return errors.Join(fmt.Errorf("proxy: listen for sessions: %w", err), prepared.shutdown())
@@ -226,7 +230,7 @@ func connectUpstream(
 // networkForAddress keeps the resolved transport for the target itself; a server transfer
 // names a plain host:port, which vanilla joins like any addressed server, whatever the target was.
 func networkForAddress(target *resolvedUpstreamTarget, address string, trust minecraft.ServerTrust) minecraft.Network {
-	if strings.EqualFold(address, target.address) {
+	if target.matchesAddress(address) {
 		return target.network
 	}
 	return remoteServerNetwork(slog.Default(), trust, target.relay)

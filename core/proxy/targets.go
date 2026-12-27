@@ -35,9 +35,10 @@ const (
 )
 
 const (
-	friendTargetPrefix = bridgecontract.FriendTargetPrefix
-	realmTargetPrefix  = bridgecontract.RealmTargetPrefix
-	realmCodePrefix    = bridgecontract.RealmCodePrefix
+	netherNetHTTPPrefix = NetherNetTargetPrefix + NetherNetSignalingHTTP + "/"
+	friendTargetPrefix  = bridgecontract.FriendTargetPrefix
+	realmTargetPrefix   = bridgecontract.RealmTargetPrefix
+	realmCodePrefix     = bridgecontract.RealmCodePrefix
 )
 
 // remoteServerNetwork is the network for a server named by host:port rather than found on the
@@ -147,6 +148,11 @@ type realmJoinError struct{ err error }
 func (e *realmJoinError) Error() string { return e.err.Error() }
 func (e *realmJoinError) Unwrap() error { return e.err }
 
+// matchesAddress checks byte length too so Unicode folds cannot match an ASCII host.
+func (target *resolvedUpstreamTarget) matchesAddress(address string) bool {
+	return len(address) == len(target.address) && strings.EqualFold(address, target.address)
+}
+
 // close leaves the joined session before shutting down its Xbox services.
 func (target *resolvedUpstreamTarget) close() error {
 	if target == nil {
@@ -165,18 +171,16 @@ func (target *resolvedUpstreamTarget) close() error {
 	return joined
 }
 
-// resolveUpstreamTarget resolves address to its transport; trust decides addressed NetherNet joins,
-// and accountRelay is account's relay config, nil when signed out.
+// resolveUpstreamTarget skips first-use trust only for a player-selected loopback host:port.
+// Transfers and assignments use explicit signaling or a separate hop network.
 func resolveUpstreamTarget(ctx context.Context, address string, account *authcache.Account, logger *slog.Logger, trust minecraft.ServerTrust, accountRelay *xboxRelay) (*resolvedUpstreamTarget, error) {
 	address = strings.TrimSpace(address)
 	if address == "" {
 		return nil, errors.New("upstream target is empty")
 	}
-	if account == nil {
-		if isStableTarget(address) {
-			return nil, errors.New("authenticated target requires a Microsoft session")
-		}
-		return &resolvedUpstreamTarget{address: address, network: remoteServerNetwork(logger, trust, nil)}, nil
+	lower := strings.ToLower(address)
+	if account == nil && requiresAccount(lower) {
+		return nil, errors.New("authenticated target requires a Microsoft session")
 	}
 
 	resolveContext, cancel := context.WithTimeout(ctx, 45*time.Second)
@@ -191,18 +195,20 @@ func resolveUpstreamTarget(ctx context.Context, address string, account *authcac
 		return target, err
 	}
 	switch {
-	case strings.HasPrefix(strings.ToLower(address), friendTargetPrefix):
+	case strings.HasPrefix(lower, friendTargetPrefix):
 		return withRelay(resolveFriendTarget(resolveContext, address, account, logger))
-	case strings.HasPrefix(strings.ToLower(address), realmTargetPrefix),
-		strings.HasPrefix(strings.ToLower(address), realmCodePrefix):
+	case strings.HasPrefix(lower, realmTargetPrefix), strings.HasPrefix(lower, realmCodePrefix):
 		return withRelay(resolveRealmTarget(resolveContext, address, account, logger))
-	case strings.HasPrefix(strings.ToLower(address), NetherNetTargetPrefix):
+	case strings.HasPrefix(lower, NetherNetTargetPrefix):
 		return withRelay(resolveRawNetherNetTarget(resolveContext, address, account, logger, trust, relay))
-	case isRawNetherNetAddress(address):
+	case account != nil && isRawNetherNetAddress(address):
 		return nil, fmt.Errorf("NetherNet target %q needs its signaling: use %s%s/<id>", address, NetherNetTargetPrefix, NetherNetSignalingJSONRPC)
 	case isLoopbackServer(address):
-		// The same device needs no relay; later transfers still keep the account's.
-		return withRelay(&resolvedUpstreamTarget{address: address, network: remoteServerNetwork(logger, trust, nil), keylessFallback: true}, nil)
+		network := remoteServerNetwork(logger, nil, nil)
+		// Skip the key store without relaxing the server's identity requirement.
+		network.NetherNet.Dialer.AllowIdentitylessServer = trust == nil
+		network.HTTPClient = loopbackSignalingClient
+		return withRelay(&resolvedUpstreamTarget{address: address, network: network, keylessFallback: account != nil}, nil)
 	default:
 		return withRelay(&resolvedUpstreamTarget{address: address, network: remoteServerNetwork(logger, trust, relay)}, nil)
 	}
@@ -341,28 +347,29 @@ func parseNetherNetTarget(address string) (string, string, error) {
 	switch signaling = strings.ToLower(signaling); {
 	case signaling == NetherNetSignalingJSONRPC && isRawNetherNetAddress(value):
 		return signaling, value, nil
-	case signaling == NetherNetSignalingHTTP && isHostPort(value):
-		return signaling, value, nil
+	case signaling == NetherNetSignalingHTTP:
+		if _, ok := serverHost(value); ok {
+			return signaling, value, nil
+		}
 	}
 	return "", "", fmt.Errorf("invalid NetherNet target %q: want %s%s/<id> or %s%s/<host:port>", address, NetherNetTargetPrefix, NetherNetSignalingJSONRPC, NetherNetTargetPrefix, NetherNetSignalingHTTP)
 }
 
-// isHostPort reports whether address is a nonempty host with a port from 1 to 65535.
-func isHostPort(address string) bool {
+// serverHost returns the host of a server address with a port from 1 to 65535.
+func serverHost(address string) (string, bool) {
 	host, port, err := net.SplitHostPort(address)
 	number, portErr := strconv.ParseUint(port, 10, 16)
-	return err == nil && portErr == nil && host != "" && number != 0
+	return host, err == nil && portErr == nil && host != "" && number != 0
 }
 
 // isLoopbackServer reports whether host:port names a server on this device. Only the reserved
 // name localhost counts besides loopback IPs, so no lookup can make a remote server look local.
 func isLoopbackServer(address string) bool {
-	host, _, err := net.SplitHostPort(address)
-	if err != nil {
+	host, ok := serverHost(address)
+	if !ok {
 		return false
 	}
-	ip := net.ParseIP(host)
-	return strings.EqualFold(host, "localhost") || ip != nil && ip.IsLoopback()
+	return strings.ToLower(host) == "localhost" || net.ParseIP(host).IsLoopback()
 }
 
 // newNetherNetTarget signals over JSON-RPC with the account's Minecraft service token.
@@ -373,10 +380,11 @@ func newNetherNetTarget(address string, account *authcache.Account, logger *slog
 	}
 }
 
-func isStableTarget(address string) bool {
-	lower := strings.ToLower(strings.TrimSpace(address))
+// requiresAccount excludes HTTP targets because signed-out sessions can follow transfers.
+func requiresAccount(lower string) bool {
 	return strings.HasPrefix(lower, friendTargetPrefix) || strings.HasPrefix(lower, realmTargetPrefix) ||
-		strings.HasPrefix(lower, realmCodePrefix) || strings.HasPrefix(lower, NetherNetTargetPrefix)
+		strings.HasPrefix(lower, realmCodePrefix) ||
+		strings.HasPrefix(lower, NetherNetTargetPrefix) && !strings.HasPrefix(lower, netherNetHTTPPrefix)
 }
 
 func isRawNetherNetAddress(address string) bool {
