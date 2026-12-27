@@ -64,7 +64,7 @@ mod tests {
         for tick in 0..8 {
             if tick == 3 {
                 // The newest tick's own correction would wait for the tick after it.
-                let mut correction = lake::agreeing_correction(&sent[sent.len() - 2]);
+                let mut correction = lake::least_correction(&sent[sent.len() - 2]);
                 correction.yaw += 40.0;
                 lake::correct(&mut movement, &mut physics, correction);
             }

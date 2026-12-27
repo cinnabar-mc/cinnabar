@@ -25,7 +25,7 @@ pub enum CorrectionShape {
 
 /// Squared distance within which vanilla treats a correction's position and
 /// motion as already matching the retained frame.
-const CORRECTION_MATCH_EPSILON_SQUARED: f32 = 1.0e-5;
+pub(super) const CORRECTION_MATCH_EPSILON_SQUARED: f32 = 1.0e-5;
 
 impl LocalPhysicsController {
     /// Classifies one committed correction against prediction state retained

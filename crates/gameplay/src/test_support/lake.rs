@@ -122,9 +122,9 @@ pub fn row(
     frame.samples
 }
 
-/// A server correction that agrees with the boat `sample` predicted.
+/// The least server correction of the boat `sample` predicted that still applies.
 #[must_use]
-pub fn agreeing_correction(sample: &PhysicsMovementSample) -> PlayerMovementCorrectionEvent {
+pub fn least_correction(sample: &PhysicsMovementSample) -> PlayerMovementCorrectionEvent {
     let boat = sample.processed.vehicle.expect("a rowed tick has a boat");
     PlayerMovementCorrectionEvent {
         position: boat.position,
@@ -134,7 +134,7 @@ pub fn agreeing_correction(sample: &PhysicsMovementSample) -> PlayerMovementCorr
         subject: MovementCorrectionSubject::Vehicle,
         on_ground: false,
         tick: sample.tick,
-        vehicle_angular_velocity: None,
+        vehicle_angular_velocity: Some(2.0e-4),
     }
 }
 

@@ -10,7 +10,10 @@ use std::collections::VecDeque;
 
 use sim::{CollisionWorld, Vec3, WorldQueryError};
 
-use super::physics::visual_correction::VisualCorrection;
+use super::{
+    correction_shape::CORRECTION_MATCH_EPSILON_SQUARED,
+    physics::visual_correction::VisualCorrection,
+};
 
 mod steered;
 pub(crate) use steered::RiderControls;
@@ -165,7 +168,21 @@ pub(super) struct VehiclePrediction {
     held: Option<VehicleCorrection>,
     /// Xorshift state for the wave's big-wave draws.
     wave_seed: u32,
+    /// The boats left last, oldest first.
+    left: VecDeque<LeftBoat>,
 }
+
+/// A boat as the last tick of a ride left it, which its next ride goes on from.
+#[derive(Debug, Clone)]
+struct LeftBoat {
+    unique_id: i64,
+    /// The server placement the ride had followed.
+    pose_revision: u64,
+    state: VehicleState,
+}
+
+/// How many boats are kept between rides.
+const LEFT_BOATS: usize = 16;
 
 impl VehiclePrediction {
     /// Moves the steered vehicle for the tick after `completed` and returns the rider's seat feet, or
@@ -185,7 +202,7 @@ impl VehiclePrediction {
             self.rewind(&held, world);
         }
         let Some(vehicle) = vehicle else {
-            self.reset();
+            self.leave();
             return Ok(None);
         };
         let owner = SessionOwner {
@@ -210,6 +227,9 @@ impl VehiclePrediction {
             .map(|_| vehicle.placed());
         let continued = continued || placed.is_some();
         let mut motion = None;
+        if !continued {
+            self.keep_left_boat();
+        }
         let mut session = match &self.session {
             Some(session) if continued => {
                 let mut session = session.clone();
@@ -239,6 +259,15 @@ impl VehiclePrediction {
                 visual_correction: VisualCorrection::default(),
             },
         };
+        if !continued
+            && let Some(left) = self
+                .left
+                .iter()
+                .find(|left| left.unique_id == owner.unique_id)
+        {
+            let moved = left.pose_revision != owner.pose_revision;
+            session.state.resume(&left.state, moved);
+        }
         session.visual_correction.tick();
         session.seat = vehicle.seat;
         session.state.set_body(vehicle.body);
@@ -249,9 +278,14 @@ impl VehiclePrediction {
         session.placed_revision = owner.pose_revision;
         let before = session.state.clone();
         let wave_draw = next_draw(&mut self.wave_seed);
-        let steer = session
-            .state
-            .steer(completed, vehicle.body, controls, wave_draw, world)?;
+        let steer = session.state.steer(
+            completed,
+            vehicle.body,
+            controls,
+            !continued,
+            wave_draw,
+            world,
+        )?;
         // A continued session renders from its last tick. A new one renders at its first
         // stepped pose, where its rider is seated, rather than easing across the restart.
         let from = if continued { &before } else { &session.state };
@@ -324,8 +358,38 @@ impl VehiclePrediction {
         self.pending = None;
     }
 
-    /// Ends the session.
+    /// Ends the ride. The boat keeps its paddles and motion for the next one.
+    fn leave(&mut self) {
+        self.keep_left_boat();
+        let left = std::mem::take(&mut self.left);
+        self.reset();
+        self.left = left;
+    }
+
+    fn keep_left_boat(&mut self) {
+        let Some(session) = self
+            .session
+            .as_ref()
+            .filter(|session| session.stale_through.is_some())
+            .filter(|session| matches!(session.state, VehicleState::Boat(_)))
+        else {
+            return;
+        };
+        let unique_id = session.owner.unique_id;
+        self.left.retain(|left| left.unique_id != unique_id);
+        if self.left.len() == LEFT_BOATS {
+            self.left.pop_front();
+        }
+        self.left.push_back(LeftBoat {
+            unique_id,
+            pose_revision: session.owner.pose_revision,
+            state: session.state.clone(),
+        });
+    }
+
+    /// Forgets the session and the boats left before it.
     pub(super) fn reset(&mut self) {
+        self.left.clear();
         self.session = None;
         self.pending = None;
         self.held = None;
@@ -404,6 +468,7 @@ impl VehiclePrediction {
         correction: &VehicleCorrection,
         world: &impl CollisionWorld,
     ) -> Option<CorrectedSeat> {
+        let agrees = self.predicted(correction);
         let session = self.session.as_mut()?;
         let finite = correction
             .position
@@ -417,6 +482,7 @@ impl VehiclePrediction {
             || correction.revision.pose < session.owner.pose_revision
             || correction.tick <= session.stale_through?
             || self.held.is_some_and(|held| correction.tick < held.tick)
+            || agrees
         {
             return None;
         }
@@ -431,6 +497,30 @@ impl VehiclePrediction {
         }
         self.held = None;
         self.rewind(correction, world)
+    }
+
+    /// Whether the tick a correction names already ended as it says, which leaves nothing to
+    /// correct.
+    fn predicted(&self, correction: &VehicleCorrection) -> bool {
+        let near = |ours: &[f32], theirs: &[f32]| {
+            let squared = ours
+                .iter()
+                .zip(theirs)
+                .map(|(ours, theirs)| (ours - theirs) * (ours - theirs))
+                .sum::<f32>();
+            squared < CORRECTION_MATCH_EPSILON_SQUARED
+        };
+        self.history
+            .iter()
+            .find(|record| record.tick == correction.tick)
+            .is_some_and(|record| {
+                let state = &record.state;
+                state.on_ground() == correction.on_ground
+                    && near(&state.position(), &correction.position)
+                    && near(&state.velocity(), &correction.velocity)
+                    && near(&[0.0, state.yaw()], &correction.rotation)
+                    && state.turns_with(correction.angular_velocity)
+            })
     }
 
     /// Applies an accepted correction and replays the retained ticks after it.

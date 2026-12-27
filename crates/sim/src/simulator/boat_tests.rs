@@ -207,6 +207,20 @@ fn rowing_forward_on_still_water_reaches_cruising_speed_along_the_boat_axis() {
     assert!((state.position[0] - 0.5).abs() < 1.0e-3);
 }
 
+/// Without the keys, half of a stroke's force is left after each tick and a paddle pulled
+/// backwards stops, while the clock goes on.
+#[test]
+fn paddles_coast_without_the_keys() {
+    let mut paddles = BoatPaddles {
+        clock: 7,
+        stroke_start: [3; 2],
+        force: [2.9, -0.35],
+    };
+    coast_paddles(&mut paddles);
+    assert_eq!(paddles.force, [1.45, 0.0]);
+    assert_eq!((paddles.stroke_start, paddles.clock), ([-1; 2], 8));
+}
+
 #[test]
 fn a_floating_boat_settles_in_the_surface_block() {
     let world = Pool::water();

@@ -44,6 +44,10 @@ impl BoatBody {
 const PADDLE_FORCE: f32 = 3.0;
 /// A new paddle stroke begins this many ticks after the previous one.
 const STROKE_TICKS: i64 = 10;
+/// Share of a paddle's force left after a tick whose keys do not reach it, and the force at or
+/// below which nothing is left.
+const COASTING_FORCE: f32 = 0.5;
+const COASTING_LIMIT: f32 = 0.01;
 /// Force lost between stroke starts.
 const STROKE_FORCE_LOSS: f32 = 0.1;
 /// Reversing scales the paddle input by this factor.
@@ -221,11 +225,12 @@ pub struct BoatTick {
     pub identity: WorldCollisionIdentity,
 }
 
-/// Advances a driven boat by one tick with the paddle power from [`boat_paddle_power`].
+/// Advances a driven boat by one tick with the paddle power from [`boat_paddle_power`]. `None`
+/// is the tick after the rider got in, whose keys do not reach the paddles yet.
 pub fn tick_boat(
     world: &impl CollisionWorld,
     previous: &BoatState,
-    paddle_power: [f32; 2],
+    paddle_power: impl Into<Option<[f32; 2]>>,
     buoyancy: BoatBuoyancy,
 ) -> Result<BoatTick, WorldQueryError> {
     let [x, _, z] = previous.position;
@@ -235,7 +240,10 @@ pub fn tick_boat(
         f64::from(z),
     ))?;
     let mut state = *previous;
-    drive_paddles(&mut state.paddles, paddle_power);
+    match paddle_power.into() {
+        Some(power) => drive_paddles(&mut state.paddles, power),
+        None => coast_paddles(&mut state.paddles),
+    }
 
     let start_float = buoyancy::float_test(world, state.position, false)?;
     let mut identity = start_float.identity;
@@ -331,6 +339,19 @@ fn drive_paddles(paddles: &mut BoatPaddles, power: [f32; 2]) {
             paddles.force[paddle] = PADDLE_FORCE * power;
             paddles.stroke_start[paddle] = paddles.clock;
         }
+    }
+    paddles.clock = paddles.clock.wrapping_add(1);
+}
+
+/// Lets what is left of the last strokes fade. A paddle pulled backwards stops at once.
+fn coast_paddles(paddles: &mut BoatPaddles) {
+    paddles.stroke_start = [-1; 2];
+    for force in &mut paddles.force {
+        *force = if *force <= COASTING_LIMIT {
+            0.0
+        } else {
+            *force * COASTING_FORCE
+        };
     }
     paddles.clock = paddles.clock.wrapping_add(1);
 }

@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use super::*;
 use crate::movement::PhysicsMovementSample;
-use crate::test_support::lake::{agreeing_correction, boarded, correct, row};
+use crate::test_support::lake::{boarded, correct, least_correction, row};
 use simulation_clock::TICK_DURATION;
 
 const FRAMES_PER_TICK: u32 = 4;
@@ -32,10 +32,10 @@ fn assert_near(actual: [f32; 3], expected: [f32; 3]) {
     }
 }
 
-/// The server keeps reporting ticks the boat has rowed past. Reports that agree with the
+/// The server keeps reporting ticks the boat has rowed past. Reports that barely differ from the
 /// prediction neither jump, pause nor slow what the rider sees.
 #[test]
-fn agreeing_corrections_leave_the_rowed_view_even() {
+fn least_corrections_leave_the_rowed_view_even() {
     let (mut movement, mut physics) = boarded();
     let mut samples = Vec::new();
     for _ in 0..12 {
@@ -44,7 +44,7 @@ fn agreeing_corrections_leave_the_rowed_view_even() {
     let mut drawn = Vec::new();
     for frame in 0..18 * FRAMES_PER_TICK {
         if frame % (6 * FRAMES_PER_TICK) == 2 {
-            let correction = agreeing_correction(&samples[samples.len() - 5]);
+            let correction = least_correction(&samples[samples.len() - 5]);
             let (alpha, before) = (
                 physics.tick_alpha(),
                 physics.render_feet_position().unwrap(),
@@ -80,7 +80,7 @@ fn a_disagreeing_correction_eases_the_rider_with_its_boat() {
     }
     forward(&mut movement, &mut physics, FRAME * 2);
     let before = physics.render_feet_position().unwrap();
-    let mut correction = agreeing_correction(&samples[samples.len() - 2]);
+    let mut correction = least_correction(&samples[samples.len() - 2]);
     correction.position[2] += 1.0;
     correct(&mut movement, &mut physics, correction);
     let mut last = physics.render_feet_position().unwrap();
@@ -110,7 +110,7 @@ fn a_large_correction_draws_the_rider_within_the_offset_cap() {
         samples.extend(forward(&mut movement, &mut physics, TICK_DURATION));
     }
     forward(&mut movement, &mut physics, FRAME * 2);
-    let mut correction = agreeing_correction(&samples[samples.len() - 2]);
+    let mut correction = least_correction(&samples[samples.len() - 2]);
     correction.position[2] += 30.0;
     let [_, seat] = correct(&mut movement, &mut physics, correction);
     let behind = seat[2] - physics.render_feet_position().unwrap()[2];
@@ -130,7 +130,7 @@ fn a_vehicle_correction_keeps_an_earlier_elapsed_discard() {
     let position = physics.network_position().unwrap();
     physics.reanchor_network_position_before_advance(position, movement.completed_tick(), false);
     assert_eq!(physics.ticks_due(TICK_DURATION * 2), 0);
-    let correction = agreeing_correction(&samples[samples.len() - 2]);
+    let correction = least_correction(&samples[samples.len() - 2]);
     correct(&mut movement, &mut physics, correction);
     assert_eq!(physics.ticks_due(TICK_DURATION * 2), 0);
 }

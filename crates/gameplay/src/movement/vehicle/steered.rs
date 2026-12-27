@@ -10,6 +10,8 @@ use super::vec3;
 /// Share of the way a placed vehicle covers in the first tick, one of the three an ordinary
 /// actor eases a move over.
 const PLACEMENT_SHARE: f32 = 1.0 / 3.0;
+/// Turn in degrees per tick below which a correction's turn is the predicted one.
+const TURN_MATCH_EPSILON: f32 = 1.0e-4;
 
 /// What the actor facts give about the steered vehicle.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -87,7 +89,8 @@ impl RiderControls {
 #[derive(Debug, Clone)]
 pub(super) enum SteerInput {
     Boat {
-        paddle_power: [f32; 2],
+        /// `None` in the first tick of a ride.
+        paddle_power: Option<[f32; 2]>,
         record: BoatRecord,
     },
     Horse {
@@ -126,6 +129,19 @@ impl VehicleState {
                 yaw,
                 attributes.speed,
             ))),
+        }
+    }
+
+    /// Takes over what a boat keeps from its last ride: the paddles and, unless the server
+    /// `moved` it since, its motion.
+    pub(super) fn resume(&mut self, last: &Self, moved: bool) {
+        if let (Self::Boat(state), Self::Boat(last)) = (self, last) {
+            state.paddles = last.paddles;
+            (state.velocity, state.angular_velocity) = if moved {
+                ([0.0; 3], 0.0)
+            } else {
+                (last.velocity, last.angular_velocity)
+            };
         }
     }
 
@@ -172,6 +188,23 @@ impl VehicleState {
         match self {
             Self::Boat(state) => state.yaw,
             Self::Horse(state) => state.yaw,
+        }
+    }
+
+    pub(super) const fn on_ground(&self) -> bool {
+        match self {
+            Self::Boat(state) => state.on_ground,
+            Self::Horse(state) => state.body.on_ground,
+        }
+    }
+
+    /// Whether the vehicle turns at `rate`, which only a boat's correction names.
+    pub(super) fn turns_with(&self, rate: Option<f32>) -> bool {
+        match (self, rate) {
+            (Self::Boat(state), Some(rate)) => {
+                (state.angular_velocity - rate).abs() < TURN_MATCH_EPSILON
+            }
+            _ => true,
         }
     }
 
@@ -224,11 +257,13 @@ impl VehicleState {
     }
 
     /// Runs the live tick after `completed`. `wave_draw` rolls the wave a floating boat meets.
+    /// The keys do not reach a boat's paddles in the `first` tick of a ride.
     pub(super) fn steer(
         &mut self,
         completed: u64,
         body: SteeredBody,
         controls: RiderControls,
+        first: bool,
         wave_draw: f32,
         world: &impl CollisionWorld,
     ) -> Result<SteerInput, WorldQueryError> {
@@ -236,7 +271,7 @@ impl VehicleState {
             Self::Boat(state) => {
                 let [strafe, forward] = controls.move_vector;
                 let forward = if controls.forward_down { 1.0 } else { forward };
-                let paddle_power = sim::boat_paddle_power([strafe, forward]);
+                let paddle_power = (!first).then(|| sim::boat_paddle_power([strafe, forward]));
                 let tick =
                     sim::tick_boat(world, state, paddle_power, BoatBuoyancy::Live { wave_draw })?;
                 *state = tick.state;
