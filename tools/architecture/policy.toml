@@ -1450,6 +1450,11 @@ literal = "the_end"
 reason = "Script API name of the End dimension, not a biome or block identifier."
 
 [[identifier_literal_exceptions]]
+path = "crates/launcher-host/src/local_worlds/unastar.rs"
+literal = "bedrock"
+reason = "Unastar's TOML world generator name is independent of the Minecraft block identifier."
+
+[[identifier_literal_exceptions]]
 path = "tools/devtool/src/startup.rs"
 literal = "mesa"
 reason = "Directory for the Mesa driver's isolated shader cache, independent of biome identifiers."

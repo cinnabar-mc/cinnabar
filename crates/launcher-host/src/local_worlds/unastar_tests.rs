@@ -117,7 +117,7 @@ fn configured_kind(runner: &UnastarRunner, generator: Generator) -> String {
     let mut spec = spec(&runner.runtime);
     spec.world.generator = generator;
     spec.world.backend = Backend::Unastar;
-    runner.configure(&spec, 5050, 1).unwrap();
+    runner.configure(&spec, 1, &Cancel::never()).unwrap();
     let config = fs::read_to_string(runner.runtime.join(CONFIG_FILE)).unwrap();
     let value: toml::Value = toml::from_str(&config).unwrap();
     assert_eq!(value["server"]["online_mode"].as_bool(), Some(false));
@@ -158,15 +158,22 @@ fn infinite_probes_legacy_servers_with_a_missing_config_even_after_a_launch() {
     assert!(dir.path().join("missing-config").is_file());
 }
 
+#[test]
+fn only_the_generator_list_is_required_for_selection() {
+    let build: Capabilities = serde_json::from_str(r#"{"generators":["bedrock"]}"#).unwrap();
+    assert_eq!(build.generators, ["bedrock"]);
+    assert!(serde_json::from_str::<Capabilities>("{}").is_err());
+}
+
 #[cfg(unix)]
 #[test]
-fn infinite_rejects_failed_oversized_or_incomplete_probes_even_after_valid_json() {
+fn infinite_rejects_failed_or_oversized_probes_even_after_valid_json() {
     use std::io::Write;
 
     let dir = scratch();
     let mut runner = runner(dir.path());
     let padding = format!("printf '%{MAX_CAPABILITIES_BYTES}s' ''");
-    for tail in ["exit 1", "echo garbage", &padding, "kill -STOP $$"] {
+    for tail in ["exit 1", "echo garbage", &padding] {
         let binary = mock_capabilities(dir.path(), &["bedrock"]);
         let mut script = fs::OpenOptions::new().append(true).open(&binary).unwrap();
         writeln!(script, "{tail}").unwrap();
@@ -178,6 +185,55 @@ fn infinite_rejects_failed_oversized_or_incomplete_probes_even_after_valid_json(
             "{tail}"
         );
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_stalled_probe_can_time_out_or_be_cancelled_before_launch() {
+    let dir = scratch();
+    let binary = dir.path().join("server");
+    crate::local_worlds::test_support::write_script(
+        &binary,
+        br#"#!/bin/sh
+echo '{"generators":["bedrock"]}'
+echo started > "${0%/*}/started"
+kill -STOP $$
+"#,
+    );
+    let (handle, cancel) = crate::local_worlds::cancel_pair();
+    let mut runner = runner(dir.path());
+    runner.binary_override = Some(binary.clone());
+    let mut spec = spec(dir.path());
+    spec.world.generator = Generator::Normal;
+    std::thread::scope(|scope| {
+        let task = scope.spawn(|| runner.configure(&spec, 1, &cancel));
+        test_time::eventually("probe started", || dir.path().join("started").is_file());
+        drop(handle);
+        assert!(matches!(task.join().unwrap(), Err(WorldError::Cancelled)));
+    });
+    assert!(!runner.runtime.join(CONFIG_FILE).exists());
+    let timeout =
+        probe_capabilities(&binary, dir.path(), &Cancel::never(), Duration::ZERO).unwrap_err();
+    assert_eq!(
+        timeout.downcast_ref::<std::io::Error>().unwrap().kind(),
+        std::io::ErrorKind::TimedOut
+    );
+}
+
+#[test]
+fn an_already_cancelled_start_never_executes_the_binary() {
+    let dir = scratch();
+    let mut runner = runner(dir.path());
+    runner.binary_override = Some(mock_capabilities(dir.path(), &["bedrock"]));
+    let mut spec = spec(dir.path());
+    spec.world.generator = Generator::Normal;
+    let (handle, cancel) = crate::local_worlds::cancel_pair();
+    drop(handle);
+    assert!(matches!(
+        runner.start(&spec, &cancel),
+        Err(WorldError::Cancelled)
+    ));
+    assert!(!dir.path().join("probed").exists());
 }
 
 #[test]
@@ -210,13 +266,13 @@ fn launch_files_agree_on_the_level_ports_options_and_current_operator() {
     spec.view_distance = Some(24);
     spec.world.name = "test;save".into();
     assert_eq!(runner.host_grant(), HostGrant::AtLaunch);
-    runner.configure(&spec, 5050, 3).unwrap();
+    let (_, port) = runner.configure(&spec, 3, &Cancel::never()).unwrap();
     let read = |name| fs::read_to_string(runner.runtime.join(name)).unwrap();
     let value: toml::Value = toml::from_str(&read(CONFIG_FILE)).unwrap();
     let server = &value["server"];
     for (key, expected) in [
         ("transport", "nethernet"),
-        ("bind_address", "127.0.0.1:5050"),
+        ("bind_address", loopback(port).as_str()),
         ("bind_address_v6", ""),
         ("default_gamemode", "survival"),
         ("difficulty", "easy"),
@@ -243,7 +299,7 @@ fn launch_files_agree_on_the_level_ports_options_and_current_operator() {
         "difficulty=easy",
         "view-distance=24",
         "online-mode=false",
-        "server-udp-ports=5050-5052",
+        &format!("server-udp-ports={port}-{}", port + 2),
     ] {
         assert!(
             properties.lines().any(|property| property == line),
@@ -257,7 +313,7 @@ fn launch_files_agree_on_the_level_ports_options_and_current_operator() {
         serde_json::json!([{"permission":"operator","xuid":xuid}])
     );
     spec.host_xuid = None;
-    runner.configure(&spec, 5050, 1).unwrap();
+    runner.configure(&spec, 1, &Cancel::never()).unwrap();
     assert_eq!(permissions(), serde_json::json!([]));
     #[cfg(unix)]
     for file in [CONFIG_FILE, bds::PROPERTIES_FILE, bds::PERMISSIONS_FILE] {
@@ -477,6 +533,7 @@ fn mock_server(root: &Path) -> PathBuf {
         r#"@echo off
 if not defined UNASTAR_CONFIG exit /b 1
 if not exist "%UNASTAR_CONFIG%" (
+    for %%F in ("%UNASTAR_CONFIG%") do if exist "%%~dpF" exit /b 2
     echo missing > "%~dp0missing-config"
     exit /b 1
 )
@@ -504,6 +561,7 @@ fn mock_server(root: &Path) -> PathBuf {
 set -eu
 test -n "$UNASTAR_CONFIG"
 if ! test -f "$UNASTAR_CONFIG"; then
+    test ! -d "${UNASTAR_CONFIG%/*}"
     echo missing > "${0%/*}/missing-config"
     exit 1
 fi

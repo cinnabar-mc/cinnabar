@@ -2,20 +2,17 @@
 
 use std::{
     env,
-    io::Read,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::Arc,
-    thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
-use anyhow::{Context, ensure};
 use bridge::contract::HOSTED_WORLD_MAX_PLAYERS;
 use launcher::{install_layout::InstallLayout, local_worlds::world::Generator};
 use serde::Deserialize;
 
-use crate::lifecycle::children::{self, StopOutcome};
+use crate::lifecycle::children;
 
 use super::{
     Cancel,
@@ -30,59 +27,47 @@ use super::{
 const BIN_ENV: &str = "CINNABAR_UNASTAR_BIN";
 const CONFIG_FILE: &str = "unastar.toml";
 const UNASTAR_READY_MARKER: &str = "Server ready, entering tick loop";
-const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
+const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_CAPABILITIES_BYTES: usize = 16 * 1024;
 const FLAT: &str = "super_flat";
 const BEDROCK: &str = "bedrock";
 
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize)]
 struct Capabilities {
+    #[serde(default)]
     game_version: String,
+    #[serde(default)]
     protocol: i32,
     generators: Vec<String>,
+    #[serde(default)]
     transports: Vec<String>,
 }
 
-/// Older builds ignore arguments, so give them an empty directory and a missing config.
-fn probe_capabilities(binary: &Path, runtime: &Path) -> anyhow::Result<Capabilities> {
+/// Older builds ignore arguments and may write a default config unless its parent is absent.
+fn probe_capabilities(
+    binary: &Path,
+    runtime: &Path,
+    cancel: &Cancel,
+    timeout: Duration,
+) -> anyhow::Result<Capabilities> {
     let dir = tempfile::tempdir_in(runtime)?;
     let mut command = Command::new(binary);
     command
         .arg("--capabilities")
         .current_dir(dir.path())
-        .env("UNASTAR_CONFIG", dir.path().join(CONFIG_FILE))
+        .env(
+            "UNASTAR_CONFIG",
+            dir.path().join("missing").join(CONFIG_FILE),
+        )
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    let child = children::spawn(&mut command)?;
-    let deadline = Instant::now() + PROBE_TIMEOUT;
-    let stdout = child.take_stdout().expect("piped Unastar stdout");
-    // Drain even a small pipe while waiting for exit. A descendant may hold it open past exit.
-    let (send, receive) = crossbeam_channel::bounded(1);
-    let reader = thread::Builder::new().spawn(move || {
-        let mut bytes = Vec::new();
-        let result = stdout
-            .take(MAX_CAPABILITIES_BYTES as u64 + 1)
-            .read_to_end(&mut bytes);
-        let _ = send.send(result.map(|_| bytes));
-    });
-    if let Err(error) = reader {
-        child.stop(Duration::ZERO);
-        return Err(error.into());
-    }
-    ensure!(
-        child.stop(deadline.saturating_duration_since(Instant::now())) == StopOutcome::Exited,
-        "Unastar capability probe timed out"
-    );
-    let status = child.try_wait()?.context("missing Unastar exit status")?;
-    ensure!(status.success(), "Unastar exited with {status}");
-    let bytes = receive
-        .recv_deadline(deadline)
-        .context("reading Unastar capabilities")??;
-    ensure!(
-        bytes.len() <= MAX_CAPABILITIES_BYTES,
-        "Unastar capabilities too large"
-    );
+    let bytes = children::probe::output(
+        &mut command,
+        cancel.receiver(),
+        timeout,
+        MAX_CAPABILITIES_BYTES,
+    )?;
     Ok(serde_json::from_slice(&bytes)?)
 }
 
@@ -134,15 +119,20 @@ impl UnastarRunner {
     }
 
     /// Unastar uses this choice only when the save has no generator record.
-    fn generator_kind(&self, generator: Generator, binary: &Path) -> &str {
+    fn generator_kind(
+        &self,
+        generator: Generator,
+        binary: &Path,
+        cancel: &Cancel,
+    ) -> Result<&str, WorldError> {
         if generator == Generator::Flat {
-            return FLAT;
+            return Ok(FLAT);
         }
         if let Some(kind) = self.generator.as_deref().filter(|kind| !kind.is_empty()) {
-            return kind;
+            return Ok(kind);
         }
-        match probe_capabilities(binary, &self.runtime) {
-            Ok(build) if build.generators.iter().any(|kind| kind == BEDROCK) => BEDROCK,
+        match probe_capabilities(binary, &self.runtime, cancel, PROBE_TIMEOUT) {
+            Ok(build) if build.generators.iter().any(|kind| kind == BEDROCK) => return Ok(BEDROCK),
             Ok(build) => {
                 tracing::info!(
                     game_version = %build.game_version,
@@ -150,28 +140,35 @@ impl UnastarRunner {
                     transports = ?build.transports,
                     "Unastar does not advertise {BEDROCK} generation, using {FLAT} for new Infinite worlds"
                 );
-                FLAT
             }
+            Err(_) if cancel.is_cancelled() => return Err(WorldError::Cancelled),
             Err(error) => {
                 tracing::warn!(
                     "Unastar --capabilities failed ({error}), using {FLAT} for new Infinite worlds"
                 );
-                FLAT
             }
         }
+        Ok(FLAT)
     }
 
     /// Prepare the selected binary and its private launch files, clearing the previous host's grant.
     fn configure(
         &self,
         spec: &StartSpec,
-        port: u16,
         max_players: u32,
-    ) -> Result<Command, WorldError> {
+        cancel: &Cancel,
+    ) -> Result<(Command, u16), WorldError> {
+        if cancel.is_cancelled() {
+            return Err(WorldError::Cancelled);
+        }
         let binary = self.binary()?;
         create_private_dir(&self.runtime)
             .map_err(|error| failed(format!("prepare Unastar runtime: {error}")))?;
-        let kind = self.generator_kind(spec.world.generator, &binary);
+        let kind = self.generator_kind(spec.world.generator, &binary, cancel)?;
+        if cancel.is_cancelled() {
+            return Err(WorldError::Cancelled);
+        }
+        let port = free_bds_port(max_players, 0)?;
         let config = config(spec, port, max_players, kind)?;
         write_private(&self.runtime.join(CONFIG_FILE), config.as_bytes())
             .map_err(|error| failed(format!("write {CONFIG_FILE}: {error}")))?;
@@ -191,15 +188,14 @@ impl UnastarRunner {
             .current_dir(&self.runtime)
             .env("UNASTAR_CONFIG", self.runtime.join(CONFIG_FILE))
             .env("RUST_LOG", "info");
-        Ok(command)
+        Ok((command, port))
     }
 }
 
 impl Runner for UnastarRunner {
     fn start(&self, spec: &StartSpec, cancel: &Cancel) -> Result<Arc<dyn Instance>, WorldError> {
         let max_players = bds::world_player_limit(spec, HOSTED_WORLD_MAX_PLAYERS);
-        let port = free_bds_port(max_players, 0)?;
-        let command = self.configure(spec, port, max_players)?;
+        let (command, port) = self.configure(spec, max_players, cancel)?;
         if cancel.is_cancelled() {
             return Err(WorldError::Cancelled);
         }
