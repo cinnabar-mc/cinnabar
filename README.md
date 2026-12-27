@@ -26,9 +26,9 @@ client.
 
 ## What you need
 
-**Your own copy of Minecraft.** Cinnabar is for players who own the game. It ships no Minecraft
-files: on first launch it downloads Mojang's public resource pack after you accept the Minecraft
-EULA.
+**Your own copy of Minecraft.** Cinnabar ships no Minecraft files. After you accept the Minecraft
+EULA, setup downloads Mojang's sample resource pack and the Java Edition client for its bitmap
+font. It discards the client archive and uses the bundled open font if the download fails.
 
 ## Download
 

@@ -1,6 +1,7 @@
 use super::*;
 use pack_font_compiler::{
-    CompiledFontCarrier, OutlineFontConfig, compile_native_outline_rasters, compile_outline_font,
+    CompiledFontCarrier, JavaFont, OutlineFontConfig, compile_native_outline_rasters,
+    compile_outline_with_overlay,
 };
 
 const MAX_FONT_BYTES: usize = 16 * 1024 * 1024;
@@ -11,6 +12,7 @@ pub(super) fn compile_pinned(
     font: &Path,
     source: &serde_json::Value,
     manifest_hash: [u8; 32],
+    overlay: Option<&JavaFont>,
 ) -> Result<CompiledFontCarrier, Box<dyn std::error::Error>> {
     let bytes = verified(font, source)?;
     let face = assets::carriers::CARRIERS
@@ -18,7 +20,7 @@ pub(super) fn compile_pinned(
         .filter_map(|carrier| carrier.font_face)
         .find(|face| assets::canonical_source_manifest_sha256(face.manifest) == manifest_hash);
     if !face.is_some_and(|face| face.native_raster) {
-        return compile_grid(font, &bytes, face, manifest_hash);
+        return compile_grid(font, &bytes, face, manifest_hash, overlay);
     }
     let rasters = compile_native_outline_rasters(font, &bytes, manifest_hash)?;
     let mut report = pack_font_compiler::FontCompileReport {
@@ -50,8 +52,9 @@ fn compile_grid(
     bytes: &[u8],
     face: Option<assets::carriers::FontFace>,
     manifest_hash: [u8; 32],
+    overlay: Option<&JavaFont>,
 ) -> Result<CompiledFontCarrier, Box<dyn std::error::Error>> {
-    Ok(compile_outline_font(
+    Ok(compile_outline_with_overlay(
         font,
         bytes,
         manifest_hash,
@@ -66,6 +69,7 @@ fn compile_grid(
             ascii_bearing: face.and_then(|face| face.ascii_bearing),
             ..OutlineFontConfig::default()
         },
+        overlay.filter(|_| face.is_some_and(|face| face.java_pixel_units.is_some())),
     )?)
 }
 

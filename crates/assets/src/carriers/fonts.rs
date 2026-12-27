@@ -31,6 +31,8 @@ pub struct FontFace {
     pub raster_em: u32,
     /// Semantic space width in thousandths of an em; None retains the source advance.
     pub space_em_1000: Option<u32>,
+    /// Font design units per Java bitmap pixel, when this face accepts an overlay.
+    pub java_pixel_units: Option<u32>,
     pub ascii_bearing: Option<AsciiBearing>,
     /// Ships a bundle of FreeType distance-field and small exact-size rasters, not a pixel grid.
     pub native_raster: bool,

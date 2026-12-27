@@ -493,6 +493,14 @@ summary = "Only 16 Xbox and 3 mouse emoticons exist, from community code points;
 closes_when = "The game's own list resolves."
 
 [[gap]]
+id = "ui-java-font-sheets"
+kind = "unverified"
+gate = "P5.2-HUD"
+paths = ["crates/pack-compiler/font/src/font/outline/java.rs"]
+summary = "The Java ascii.png, accented.png and nonlatin_european.png sheets lack a matched retail Bedrock comparison, including 14 punctuation marks that differ from default8.png."
+closes_when = "Matched chat captures verify the shapes, spacing and baselines."
+
+[[gap]]
 id = "ui-smooth-font"
 kind = "unverified"
 gate = "P5.2-HUD"

@@ -315,7 +315,7 @@ pub(super) enum Command {
         /// Report progress as JSON lines.
         #[arg(long)]
         json: bool,
-        /// Fetch the pinned pack when a stale carrier needs it; confirms the Minecraft EULA.
+        /// Accept the Minecraft EULA and fetch missing sample pack and Java font inputs.
         #[arg(long)]
         accept_eula: bool,
         #[arg(long)]

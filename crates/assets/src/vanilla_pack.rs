@@ -3,7 +3,7 @@
 
 mod entries;
 mod extract;
-mod publish;
+pub(crate) mod publish;
 #[cfg(test)]
 mod tests;
 
@@ -11,6 +11,7 @@ use std::{
     fs::{self, File},
     io::{self, Read},
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 use sha2::{Digest, Sha256};
@@ -19,6 +20,9 @@ use crate::VanillaSource;
 
 /// Workspace directory that holds verified archive downloads.
 pub const DOWNLOAD_DIR: &str = ".local/assets/downloads";
+pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+/// Applies to each read so slow downloads can keep making progress.
+pub const READ_TIMEOUT: Duration = Duration::from_secs(60);
 /// Every manifest `cache_dir` must stay below this workspace directory.
 const CACHE_ROOT: &str = ".local/assets/";
 /// Exists only inside a complete pack.

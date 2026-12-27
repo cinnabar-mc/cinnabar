@@ -58,7 +58,7 @@ pub(super) fn check(layout: &InstallLayout, dir: &Path) -> Result<Selection> {
     compiler(layout, None, &AtomicBool::new(false))?.check(dir)
 }
 
-/// Consent-free preparation. Ends with a `Done` or `Failed` report; failures also go to the log.
+/// Runs after consent and ends with a `Done` or `Failed` report.
 pub(super) fn prepare(
     layout: &InstallLayout,
     cancel: &AtomicBool,
@@ -136,7 +136,8 @@ fn run(
     let copy_textures = !textures_match(&kept, &stamp);
     let needs_pack = selection.needs_pack || copy_textures;
     let unpack = usize::from(needs_pack && !download::pack_cached(kit, workspace)?);
-    let total = unpack + selection.stale.len();
+    let fetch_font = selection.needs_java_font && super::consent_recorded(layout);
+    let mut total = unpack + selection.stale.len() + usize::from(fetch_font);
     if unpack != 0 {
         download::fetch_archive(kit, workspace, cancel, |received, total| {
             report(Status::downloading(received, total));
@@ -144,16 +145,28 @@ fn run(
         report(Status::new(Phase::Running, 1, total, UNPACK_LABEL));
         download::unpack(kit, workspace, cancel).context(UNPACK_LABEL)?;
     }
-    let mut finished = 0;
+    if fetch_font {
+        report(Status::new(
+            Phase::Running,
+            unpack + 1,
+            total,
+            "Downloading the Minecraft Java Edition font",
+        ));
+    }
+    let mut finished = usize::from(fetch_font);
     let mut running: Vec<(String, String)> = Vec::new();
-    compiler.prepare(&staged, |event| {
+    compiler.prepare(&staged, fetch_font, |event| {
         match event {
             Event::Start { name, label } => running.push((name.clone(), label.clone())),
             Event::Done { name } | Event::Failed { name, .. } => {
                 running.retain(|(running, _)| running != name);
                 finished += 1;
             }
-            Event::Plan { .. } => return,
+            Event::Plan { stale } => {
+                // A successful retry can add Sans to the original stale set.
+                total = unpack + stale.len() + usize::from(fetch_font);
+                return;
+            }
         }
         // The longest-running carrier names the step.
         if let Some((_, label)) = running.first() {
