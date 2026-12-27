@@ -7,8 +7,8 @@ use std::{borrow::Cow, cell::RefCell, sync::Arc};
 use assets::{FontLineMetrics, RuntimeFontCatalog};
 use json_ui::{CARET_GLYPH, LabelShape, TextAlign, TextMeasure, TextOptions};
 use ui::{
-    FONT_DESIGN_PIXEL_TEXELS, TextLayout, TextLayoutCache, TextLayoutRequest, TextLineAlign,
-    TextShadow, TextWrap, UiNode, UiScale, UiVisual, WordChop, face_draws_text,
+    FONT_DESIGN_PIXEL_TEXELS, FONT_INK_TEXELS, TextLayout, TextLayoutCache, TextLayoutRequest,
+    TextLineAlign, TextShadow, TextWrap, UiNode, UiScale, UiVisual, WordChop, face_draws_text,
 };
 
 use super::{
@@ -125,6 +125,16 @@ fn draws_text(font: &RuntimeFontCatalog, name: &str, text: &str) -> bool {
     face_draws_text(font.font_named(name), line_feed, fallback, text)
 }
 
+/// Whether `selected` is the shipped `smooth` face. Native smooth labels size glyphs from an
+/// eight-GUI-pixel em inside a one-em line box; other native outline faces fill the
+/// twelve-GUI-pixel outline line box instead.
+fn smooth_face(font: &RuntimeFontCatalog, selected: &RuntimeFontCatalog) -> bool {
+    let Some(profile) = assets::carriers::FONT_SMOOTH.font_face else {
+        return false;
+    };
+    std::ptr::eq(selected, font.font_named(profile.name))
+}
+
 /// Resolved face geometry shared by label measurement, painting and edit metadata.
 #[derive(Clone, Copy)]
 pub(super) struct LabelMetrics<'a> {
@@ -164,11 +174,24 @@ pub(super) fn label_metrics<'a>(
         metrics.line_height_64 = TEXT_PITCH * FONT_DESIGN_PIXEL_TEXELS * 64;
     } else if let Some(source) = selected.line_metrics() {
         let height = source.ascent_64 + source.descent_64;
-        let size = metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32 * OUTLINE_LABEL_HEIGHT_GUI;
-        if let Ok(scale) = UiScale::new_display(size * 64.0 / height as f32) {
-            metrics.scale = scale;
-            metrics.line_height_64 = height;
-            metrics.baseline_64 = source.ascent_64;
+        if smooth_face(default, selected) {
+            let size = metrics.scale.get() * FONT_INK_TEXELS as f32;
+            if let Ok(scale) = UiScale::new_display(size * 64.0 / source.em_64 as f32) {
+                metrics.scale = scale;
+                metrics.line_height_64 = source.em_64;
+                let baseline =
+                    u64::from(source.ascent_64) * u64::from(source.em_64) + u64::from(height) / 2;
+                metrics.baseline_64 =
+                    u32::try_from(baseline / u64::from(height)).unwrap_or(source.ascent_64);
+            }
+        } else {
+            let size =
+                metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32 * OUTLINE_LABEL_HEIGHT_GUI;
+            if let Ok(scale) = UiScale::new_display(size * 64.0 / height as f32) {
+                metrics.scale = scale;
+                metrics.line_height_64 = height;
+                metrics.baseline_64 = source.ascent_64;
+            }
         }
     }
     let shadow_factor = frame_scale.get() / metrics.scale.get();

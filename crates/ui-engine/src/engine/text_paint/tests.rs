@@ -1061,10 +1061,8 @@ fn unavailable_primary_uses_backup_for_label_measurement_and_paint() {
     assert_eq!(request.font.identity(), font.font_named(alias).identity());
 }
 
-/// A `smooth` label measures with the installed smooth face, so a list sorted by that
-/// face's widths stays sorted on screen.
-#[test]
-fn smooth_labels_measure_with_the_smooth_face_advances() {
+/// A `smooth` face fixture with Noto Sans advances and line metrics.
+fn smooth_font() -> (RuntimeFontCatalog, assets::carriers::FontFace) {
     // Noto Sans advances in thousandths of an em for the measured glyphs.
     let advances = [
         ('A', 639),
@@ -1098,7 +1096,6 @@ fn smooth_labels_measure_with_the_smooth_face_advances() {
         pixels: FontPixels::Coverage(pixels),
     };
     let profile = assets::carriers::FONT_SMOOTH.font_face.unwrap();
-    let alias = profile.json_ui_alias.unwrap();
     let pec = |units: u32| (units * em * 64 / profile.units_per_em) as i16;
     let glyphs = advances
         .iter()
@@ -1122,6 +1119,15 @@ fn smooth_labels_measure_with_the_smooth_face_advances() {
         })
         .unwrap();
     let font = fixture_font().with_named_font(profile.name, &face).unwrap();
+    (font, profile)
+}
+
+/// A `smooth` label measures with the installed smooth face, so a list sorted by that
+/// face's widths stays sorted on screen.
+#[test]
+fn smooth_labels_measure_with_the_smooth_face_advances() {
+    let (font, profile) = smooth_font();
+    let alias = profile.json_ui_alias.unwrap();
     let metrics = TextMetrics::for_viewport([1280, 720], DpiScale::new(1.0).unwrap(), Some(2));
     let px = metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
     let options = TextOptions {
@@ -1150,6 +1156,65 @@ fn smooth_labels_measure_with_the_smooth_face_advances() {
     // By character count ProjectilePath is longer; by Noto Sans advances it is narrower.
     assert!(width("AutoReconnect") > width("ProjectilePath"));
     assert!(width("Java") < width("ProjectilePath"));
+}
+
+/// Native `smooth` labels size glyphs from an eight-GUI-pixel em in a one-em line box, so a
+/// plate sized `100%sm + 10px` wraps the right-aligned text with equal padding.
+#[test]
+fn smooth_labels_size_to_an_eight_gui_pixel_em_and_one_em_line_box() {
+    let (font, profile) = smooth_font();
+    let alias = profile.json_ui_alias.unwrap();
+    let metrics = TextMetrics::for_viewport([1280, 720], DpiScale::new(1.0).unwrap(), Some(2));
+    let px = metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
+    let factor = 1.2_f32;
+    let options = TextOptions {
+        font_type: Some(alias.into()),
+        ..Default::default()
+    };
+    let selected = font.font_named(alias);
+    let source = selected.line_metrics().unwrap();
+    let label = label_metrics(metrics, &font, selected, factor);
+    assert_eq!(label.metrics.line_height_64, source.em_64);
+    let height_64 = f64::from(source.em_64) * f64::from(label.metrics.scale.get());
+    let expected_em_64 = 8.0 * f64::from(factor) * f64::from(px) * 64.0;
+    assert!(
+        (height_64 - expected_em_64).abs() <= 1.0,
+        "smooth line height {height_64}, expected {expected_em_64}"
+    );
+    let ascent = f64::from(source.ascent_64);
+    let height = ascent + f64::from(source.descent_64);
+    let baseline = f64::from(label.metrics.baseline_64) * f64::from(label.metrics.scale.get())
+        / 64.0
+        + f64::from(px);
+    let expected_baseline =
+        8.0 * f64::from(factor) * f64::from(px) * ascent / height + f64::from(px);
+    assert!(
+        (baseline - expected_baseline).abs() <= 0.05,
+        "smooth baseline {baseline}, expected {expected_baseline}"
+    );
+    let mut layouts = TextLayoutCache::new(8, 1 << 20);
+    let request = painted_label_request(
+        metrics,
+        "AutoReconnect",
+        [0.0, 0.0, 8000.0, 40.0],
+        &font,
+        factor,
+        &options,
+        TextAlign::Left,
+        px,
+    );
+    let layout = layouts.layout(request).unwrap();
+    let line_height = layout.size_64()[1];
+    assert!(
+        (f64::from(line_height) - expected_em_64).abs() <= 2.0,
+        "smooth layout height {line_height}, expected {expected_em_64}"
+    );
+    let width = layout.glyphs().last().unwrap().pen_64[1];
+    let expected_width = 7.135 * expected_em_64;
+    assert!(
+        (f64::from(width) - expected_width).abs() <= 16.0,
+        "smooth layout width {width}, expected {expected_width}"
+    );
 }
 
 #[test]
