@@ -34,10 +34,16 @@ reopen the save to retry.
 
 The launcher looks for `CINNABAR_UNASTAR_BIN`, then `unastar` (`unastar.exe` on Windows)
 in `<user_data_root>/unastar/`, then beside the core executable. An explicit path must exist.
-These local builds skip release checks. Otherwise, opening the world checks the latest
-Unastar release on GitHub for a newer build matching the protocol, game version and host.
-The check times out after three seconds. After a successful start, reopens reuse the
-result for 15 minutes in the same session. A failed first open can retry immediately.
+These local builds skip release checks. Otherwise, the launcher uses its managed release.
+The first open downloads the newest Unastar release on GitHub that matches the protocol,
+game version and host, or the bundled pin if a three-second check finds none.
+
+A managed release that already reached readiness, and is no older than the bundled pin,
+starts without waiting for the network. The launcher then checks for a newer one in the
+background, at most every 15 minutes per session, and stages it in
+`staged-protocol-<protocol>.json` for the next open, even after a restart. The next open
+tries a staged release once. If it fails, later opens use the previous release until
+another check stages it again.
 
 For updates and bundled pins, the launcher verifies the archive size and SHA-256, then
 checks the executable's protocol, game version, NetherNet, generators and runtime data
@@ -46,7 +52,8 @@ support with `--capabilities`. It installs passing builds under
 readiness does the launcher record the newest build in `latest-protocol-<protocol>.json`.
 Failed updates leave the previous build available offline. No other backend opens the save.
 
-Every open rechecks the managed binary and tries to replace it if damaged.
+The launcher checks each binary's capabilities and the JAR's SHA-256 once per session, and
+again whenever the file changes. It tries to replace a damaged managed binary.
 Local builds reporting `runtime_data: true` also require the data. Older local builds can
 use cached files offline. The cache lives under `<user_data_root>/unastar/worldgen-data/`.
 The launcher verifies SHA-256 before installing each download. It passes these paths to Unastar.

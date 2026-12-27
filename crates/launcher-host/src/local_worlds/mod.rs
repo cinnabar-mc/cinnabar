@@ -12,6 +12,7 @@ mod download;
 mod export;
 #[cfg(test)]
 mod export_tests;
+mod file_cache;
 mod import;
 mod junction;
 mod level_dat;

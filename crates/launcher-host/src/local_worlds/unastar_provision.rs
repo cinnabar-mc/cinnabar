@@ -7,6 +7,7 @@ use std::{
     path::{Component, Path, PathBuf},
     process::Command,
     sync::{Arc, Mutex, OnceLock},
+    thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 
@@ -17,8 +18,9 @@ use tempfile::{NamedTempFile, TempPath};
 use url::Url;
 
 use crate::local_worlds::{
-    Cancel, create_private_dir,
+    Cancel, CancelHandle, cancel_pair, create_private_dir,
     download::{self, Fetch},
+    file_cache::FileCache,
     lock,
     provision::{Platform, Provisioner},
     server_pin,
@@ -35,6 +37,10 @@ const MAX_MANIFEST_BYTES: usize = 64 * 1024;
 const CHECK_TIMEOUT: Duration = Duration::from_secs(3);
 const CHECK_INTERVAL: Duration = Duration::from_secs(15 * 60);
 const JAVA: &str = include_str!("../../../../assets/java-worldgen-source.json");
+/// The last release that reached readiness.
+const ACTIVE: &str = "latest";
+/// A verified update that no launch has tried yet.
+const STAGED: &str = "staged";
 const PACKS: &str = "behavior_packs";
 const DEFINITIONS: &str = "definitions";
 const BINARY_LIMITS: UnpackLimits = UnpackLimits {
@@ -85,7 +91,7 @@ pub(super) struct PendingActivation {
     first_check: bool,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct Java {
     schema: u32,
     artifact_policy: String,
@@ -94,6 +100,7 @@ struct Java {
     jar: Artifact,
 }
 
+#[derive(Clone)]
 struct Sources {
     releases: String,
     release: Release,
@@ -179,18 +186,18 @@ impl Release {
             .join(&target.binary)
     }
 
-    /// Pins and updates share one offline selection per protocol.
-    fn manifest_name(&self) -> String {
-        format!("latest-protocol-{}.json", self.protocol)
+    /// Pins and updates share one [`ACTIVE`] and one [`STAGED`] selection per protocol.
+    fn manifest_name(&self, selection: &str) -> String {
+        format!("{selection}-protocol-{}.json", self.protocol)
     }
 
     /// Store only the bounded wire format, without launcher-only settings.
-    fn record(&self, dir: &Path) -> io::Result<()> {
+    fn record(&self, dir: &Path, selection: &str) -> io::Result<()> {
         let bytes = serde_json::to_vec(self)?;
         if bytes.len() > MAX_MANIFEST_BYTES {
             return Err(io::Error::other("Unastar manifest too large"));
         }
-        write_atomic(dir, &self.manifest_name(), &bytes)
+        write_atomic(dir, &self.manifest_name(selection), &bytes)
     }
 }
 
@@ -290,14 +297,24 @@ fn allowed(url: &Url) -> bool {
         || (url.scheme() == "https" && url.host_str() == Some("piston-data.mojang.com"))
 }
 
-/// The manager serializes world launches. Only an active start touches this cache.
+/// The manager serializes world launches. A launch may leave one update running behind it.
 pub(super) struct UnastarProvision {
     pub(super) downloads: Provisioner,
     sources: OnceLock<Sources>,
-    next_check: Mutex<Option<Instant>>,
+    next_check: Arc<Mutex<Option<Instant>>>,
     check_timeout: Duration,
     probe: fn(&Path, &Cancel) -> Result<(), WorldError>,
     pub(super) root: PathBuf,
+    /// Executables that passed their probe and JARs that matched their digest.
+    verified: FileCache<()>,
+    update: Mutex<Option<(CancelHandle, JoinHandle<()>)>>,
+}
+
+/// Waits for the cancelled update, so its thread, probe and temporary files never outlive this.
+impl Drop for UnastarProvision {
+    fn drop(&mut self) {
+        self.stop_update();
+    }
 }
 
 impl UnastarProvision {
@@ -308,10 +325,31 @@ impl UnastarProvision {
         Self {
             downloads,
             sources: OnceLock::new(),
-            next_check: Mutex::default(),
+            next_check: Arc::default(),
             check_timeout: CHECK_TIMEOUT,
             probe: super::validate_managed,
             root: layout.user_data_root.join("unastar"),
+            verified: FileCache::default(),
+            update: Mutex::default(),
+        }
+    }
+
+    /// A copy whose downloads never appear as the loading world's progress.
+    fn for_update(&self) -> Self {
+        let from = &self.downloads;
+        let mut downloads = Provisioner::new(from.root.clone(), from.version.clone());
+        downloads.platform = from.platform;
+        downloads.allow_host = Arc::clone(&from.allow_host);
+        downloads.stall_timeout = from.stall_timeout;
+        Self {
+            downloads,
+            sources: self.sources.clone(),
+            next_check: Arc::default(),
+            check_timeout: self.check_timeout,
+            probe: self.probe,
+            root: self.root.clone(),
+            verified: FileCache::default(),
+            update: Mutex::default(),
         }
     }
 
@@ -394,7 +432,8 @@ impl UnastarProvision {
         result.map_err(Fetch::into_error)?
     }
 
-    /// Probe in descending version order. The child still has to reach its ready marker.
+    /// A release that already worked here needs no network. Otherwise install one first, newest
+    /// before older. The child still has to reach its ready marker.
     pub(super) fn managed_binary(
         &self,
         cancel: &Cancel,
@@ -409,8 +448,41 @@ impl UnastarProvision {
         let sources = self.sources.get_or_init(Sources::pinned);
         let pin = &sources.release;
         let dir = self.root.join("releases");
-        let cached = sources.installed(key, &dir.join(pin.manifest_name()));
-        let due = lock(&self.next_check).is_none_or(|deadline| Instant::now() >= deadline);
+        let cached = sources.installed(key, &dir.join(pin.manifest_name(ACTIVE)));
+        let pending = |release: &Release, first_check| PendingActivation {
+            replacement: cached
+                .as_ref()
+                .is_none_or(|old| {
+                    old.targets.get(key) != release.targets.get(key) && !old.newer_than(release)
+                })
+                .then(|| release.clone()),
+            first_check,
+        };
+        let manifest = dir.join(pin.manifest_name(STAGED));
+        let update = sources
+            .installed(key, &manifest)
+            .filter(|update| cached.as_ref().is_none_or(|old| update.newer_than(old)));
+        for (release, staged) in [(update.as_ref(), true), (cached.as_ref(), false)] {
+            let Some(release) = release else {
+                continue;
+            };
+            let target = &release.targets[key];
+            // This client may rely on a server at least as new as its pin.
+            if pin.targets.get(key) != Some(target) && !release.newer_than(pin) {
+                continue;
+            }
+            let path = release.binary(&dir, target);
+            let usable = self.usable(release, &path, cancel)?;
+            // Claimed only after an uncancelled probe, so an update that crashes fails one open.
+            let claimed = !staged || fs::remove_file(&manifest).is_ok();
+            if usable && claimed {
+                self.update_in_background(key, release);
+                return Ok(Some((path, pending(release, false))));
+            }
+        }
+        // The download below replaces one still running behind an earlier launch.
+        self.stop_update();
+        let due = self.check_due();
         let latest = if due {
             match self.latest(sources, key, cancel) {
                 Ok(release) => Some(release),
@@ -456,14 +528,7 @@ impl UnastarProvision {
                     if due && cached.is_some() {
                         self.defer_check();
                     }
-                    let replace = cached.as_ref().is_none_or(|old| {
-                        old.targets.get(key) != Some(target) && !old.newer_than(release)
-                    });
-                    let pending = PendingActivation {
-                        replacement: replace.then(|| release.clone()),
-                        first_check: due && cached.is_none(),
-                    };
-                    return Ok(Some((path, pending)));
+                    return Ok(Some((path, pending(release, due && cached.is_none()))));
                 }
                 Err(error) => {
                     tracing::warn!(tag = %release.tag, "Unastar release unavailable: {error}");
@@ -478,7 +543,7 @@ impl UnastarProvision {
     /// A cache write failure must not stop a running world or delay the next attempt.
     pub(super) fn activate(&self, pending: PendingActivation) {
         if let Some(release) = pending.replacement
-            && let Err(error) = release.record(&self.root.join("releases"))
+            && let Err(error) = release.record(&self.root.join("releases"), ACTIVE)
         {
             tracing::warn!("could not cache Unastar release manifest: {error}");
             *lock(&self.next_check) = None;
@@ -492,6 +557,77 @@ impl UnastarProvision {
         *lock(&self.next_check) = Some(Instant::now() + CHECK_INTERVAL);
     }
 
+    /// Without a deadline, the next open checks again.
+    fn check_due(&self) -> bool {
+        lock(&self.next_check).is_none_or(|deadline| Instant::now() >= deadline)
+    }
+
+    /// Run at most one due update, on a thread that outlives the open but not this provisioner.
+    fn update_in_background(&self, key: &'static str, launched: &Release) {
+        let mut update = lock(&self.update);
+        let running = update
+            .as_ref()
+            .is_some_and(|(_, thread)| !thread.is_finished());
+        if running || !self.check_due() {
+            return;
+        }
+        let (handle, cancel) = cancel_pair();
+        let (worker, launched) = (self.for_update(), launched.clone());
+        let next_check = Arc::clone(&self.next_check);
+        let spawned = thread::Builder::new()
+            .name("unastar-update".to_owned())
+            .spawn(move || {
+                if let Err(error) = worker.stage_update(key, &launched, &cancel) {
+                    tracing::debug!("Unastar background update failed: {error}");
+                }
+                if !cancel.is_cancelled() {
+                    *lock(&next_check) = Some(Instant::now() + CHECK_INTERVAL);
+                }
+            });
+        match spawned {
+            Ok(thread) => *update = Some((handle, thread)),
+            Err(error) => tracing::warn!("cannot check for Unastar updates: {error}"),
+        }
+    }
+
+    /// Install a release newer than the launched one and leave it for the next open.
+    fn stage_update(&self, key: &str, launched: &Release, cancel: &Cancel) -> anyhow::Result<()> {
+        let sources = self.sources.get_or_init(Sources::pinned);
+        let release = self.latest(sources, key, cancel)?;
+        if release.newer_than(launched) {
+            let dir = self.root.join("releases");
+            self.install(&release, &release.targets[key], &dir, cancel)?;
+            check_cancel(cancel)?;
+            release.record(&dir, STAGED)?;
+        }
+        Ok(())
+    }
+
+    /// Cancel the background update, if any, and wait for its thread.
+    fn stop_update(&self) {
+        let update = lock(&self.update).take();
+        if let Some((handle, thread)) = update {
+            drop(handle);
+            let _ = thread.join();
+        }
+    }
+
+    /// Whether an installed executable passes its probe, which runs once per version of the file.
+    fn usable(&self, release: &Release, path: &Path, cancel: &Cancel) -> Result<bool, WorldError> {
+        if !installed_binary(path) {
+            return Ok(false);
+        }
+        let probe = || match (self.probe)(path, cancel) {
+            Ok(()) => Ok(Some(())),
+            Err(_) if cancel.is_cancelled() => Err(WorldError::Cancelled),
+            Err(error) => {
+                tracing::warn!(tag = %release.tag, "unusable Unastar binary: {error}");
+                Ok(None)
+            }
+        };
+        Ok(self.verified.get_or_check(path, probe)?.is_some())
+    }
+
     /// Stage and verify the executable before making the versioned path visible.
     fn install(
         &self,
@@ -501,14 +637,8 @@ impl UnastarProvision {
         cancel: &Cancel,
     ) -> Result<PathBuf, WorldError> {
         let destination = release.binary(releases, target);
-        if installed_binary(&destination) {
-            match (self.probe)(&destination, cancel) {
-                Ok(()) => return Ok(destination),
-                Err(error) => {
-                    check_cancel(cancel)?;
-                    tracing::warn!(tag = %release.tag, "repairing unusable Unastar binary: {error}");
-                }
-            }
+        if self.usable(release, &destination, cancel)? {
+            return Ok(destination);
         }
         let archive = self.fetch(&target.archive, &release.tag, cancel)?;
         let stage = tempfile::tempdir_in(&self.root).map_err(io_error)?;
@@ -583,7 +713,9 @@ impl UnastarProvision {
                 .env("UNASTAR_DATA_DIR", &bds);
         }
         let has_jar_file = present(&jar)?;
-        let has_jar = has_jar_file && verified(&jar, &sources.java.jar, cancel)?;
+        let hash =
+            || verified(&jar, &sources.java.jar, cancel).map(|matches| matches.then_some(()));
+        let has_jar = has_jar_file && self.verified.get_or_check(&jar, hash)?.is_some();
         if required && !has_jar {
             if has_jar_file {
                 return Err(failed(format!("invalid Java cache at {}", jar.display())));
