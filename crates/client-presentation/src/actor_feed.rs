@@ -92,6 +92,7 @@ pub fn prepare_local_player_feed(
 ) -> Option<LocalPlayerFeed> {
     // Java blocks with a sword while use is held; Bedrock never flags that use.
     let java_sword = settings.feel().java_animations
+        && settings.feel().sword_blocking
         && equipment
             .main
             .as_ref()

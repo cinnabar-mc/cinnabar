@@ -139,6 +139,70 @@ fn spawn_remotes(stream: &mut WorldStream) {
 }
 
 #[test]
+fn sword_blocking_updates_local_and_held_remote_poses_despite_server_use() {
+    let ((mut stream, ..), _) = super::native_tests::fixture_with_rotation(true);
+    spawn_remotes(&mut stream);
+    for id in [1, 2] {
+        stream
+            .submit(
+                stream.authority().actor_sequence_frontier() + 1,
+                protocol::WorldEvent::Actor(protocol::ActorEvent::Metadata(
+                    protocol::ActorMetadataUpdateEvent {
+                        dimension: 0,
+                        runtime_id: id,
+                        metadata: [protocol::ActorMetadata {
+                            key: protocol_ids::ActorDataKey::Flags.wire_value(),
+                            value: protocol::ActorMetadataValue::Flags(
+                                1 << protocol_ids::ActorFlag::UsingItem.wire_value(),
+                            ),
+                        }]
+                        .into(),
+                        properties: [].into(),
+                        tick: 0,
+                    },
+                )),
+            )
+            .unwrap();
+        let actor = stream.authority().actor(id).unwrap();
+        assert!(actor.is_using_item());
+        let rig = stream.authority().actor_rig(id).unwrap();
+        let mut scratch = java::PoseScratch::default();
+        let local = id == 1;
+        let idle = java::third_person(
+            &stream,
+            &rig,
+            actor,
+            Some("minecraft:stick"),
+            local,
+            0.5,
+            &mut scratch,
+        )
+        .unwrap();
+        for (frame, enabled) in [(1, true), (2, false), (3, true)] {
+            let pose = java::third_person_at(
+                &stream,
+                &rig,
+                actor,
+                Some("minecraft:diamond_sword"),
+                local,
+                0.5,
+                &mut scratch,
+                Some(frame),
+                enabled,
+            )
+            .unwrap();
+            assert_eq!(pose.posed.grip.blocking, enabled);
+            assert_eq!(pose.bones != idle.bones, enabled);
+            assert_eq!(
+                pose.posed.skin_layers[0].current != idle.posed.skin_layers[0].current,
+                enabled
+            );
+            scratch.previous.insert(id, pose.posed);
+        }
+    }
+}
+
+#[test]
 fn remote_body_and_persona_publish_sampled_clamps_and_preserve_java_overrides() {
     for animated in [false, true] {
         let ((mut stream, mut equipment, artwork, local_equipment), entities) =
@@ -170,6 +234,7 @@ fn remote_body_and_persona_publish_sampled_clamps_and_preserve_java_overrides() 
                     &input,
                     (
                         super::super::bodies::PoseView {
+                            sword_blocking: ui::DEFAULT_SWORD_BLOCKING,
                             partial_tick: alpha,
                             first_person: true,
                             java_mode,
@@ -594,6 +659,7 @@ fn sample_shared_bodies<'a>(
         &input,
         (
             super::super::bodies::PoseView {
+                sword_blocking: ui::DEFAULT_SWORD_BLOCKING,
                 partial_tick: 0.5,
                 first_person: true,
                 java_mode,

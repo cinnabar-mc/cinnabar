@@ -47,6 +47,7 @@ pub struct ActorFrameState {
     pub(super) captured_aspect: f32,
     pub(super) first_person: bool,
     pub(super) java_mode: bool,
+    pub(super) sword_blocking: bool,
     pub(super) combat_visuals: render_api::CombatVisuals,
     pub(super) hand_use: (
         Option<u32>,
@@ -179,6 +180,7 @@ pub fn advance_actor_frame(
         captured_aspect,
         first_person: captured_first_person,
         java_mode: captured_java_mode,
+        sword_blocking,
         combat_visuals: captured_combat_visuals,
         hand_use: captured_hand_use,
         ..
@@ -308,6 +310,7 @@ pub fn advance_actor_frame(
     layer_poses.begin_frame();
     let first_person = crate::camera::hand_first_person(Some(&*settings), server_camera.as_deref());
     let java_mode = settings.feel().java_animations;
+    *sword_blocking = settings.feel().sword_blocking;
     // Java selects poses and items; the combat profile always owns bob, hurt and glint.
     let combat_visuals = settings.feel().combat_visuals;
     let mut local_feed = input.local_feed.take();
@@ -508,6 +511,7 @@ pub fn advance_actor_frame(
                 (step.partial_tick, aspect, java_mode, hand_reuse.session),
             );
             let inputs = hand::HandInputs {
+                sword_blocking: *sword_blocking,
                 stream,
                 presentation,
                 equipment_input: &equipment_input,

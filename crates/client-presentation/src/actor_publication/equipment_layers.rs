@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::presentation::actors::ActorPresentationBatch;
-use crate::presentation::equipment::{JavaGrip, RemoteEquipment};
+use crate::presentation::equipment::RemoteEquipment;
 use actor_animation::AnimatedActor;
 
 /// Adds held and worn layers using the local actor identity and inventory facts.
@@ -39,9 +39,7 @@ pub(super) fn attach(
             }
             let owner = stream.authority().actor(runtime_id);
             // Occlusion may have measured this actor in a grip its pose did not take.
-            input.java = poses.java_posed.get(&runtime_id).map(|_| JavaGrip {
-                blocking: owner.is_some_and(|actor| actor.is_using_item()),
-            });
+            input.java = poses.java_posed.get(&runtime_id).map(|pose| pose.grip);
             let local_rig = local_coverage && runtime_id == poses.local_runtime_id;
             // The covered local body draws its UI layers.
             let ui_layers = local_rig

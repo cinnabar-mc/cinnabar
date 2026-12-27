@@ -267,6 +267,7 @@ pub fn prepare_actor_render_frame(
         partial_tick: step.partial_tick,
         first_person: state.first_person,
         java_mode: state.java_mode,
+        sword_blocking: state.sword_blocking,
         combat_visuals: state.combat_visuals,
         sampling_camera: state.captured_sampling_camera,
         aspect: state.captured_aspect,

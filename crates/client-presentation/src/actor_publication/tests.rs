@@ -176,6 +176,56 @@ fn local_feed_reads_view_bobbing_toggle() {
 }
 
 #[test]
+fn disabling_sword_blocking_clears_the_local_use_flag_once_while_use_is_held() {
+    use client_world::LocalItemUse::{Idle, Unpredicted, Using};
+    let physics = JumpPhysics(
+        sim::PlayerState::new(sim::Vec3::ZERO),
+        sim::MovementMode::Walking,
+    );
+    let equipment = crate::presentation::equipment::ActorEquipmentInput {
+        main: Some(super::java::tests::worn("minecraft:diamond_sword")),
+        ..Default::default()
+    };
+    let mut user = ui::UserSettings::default();
+    user.video.java_animations = true;
+    let mut settings = crate::camera::CameraSettingsAuthority::default();
+    let mut blocking = false;
+    for (generation, enabled, expected) in [
+        (1, true, Using),
+        (2, false, Idle),
+        (3, false, Unpredicted),
+        (4, true, Using),
+    ] {
+        user.video.sword_blocking = enabled;
+        settings.replace(generation, &user).unwrap();
+        let feed = crate::actor_feed::prepare_local_player_feed(
+            &physics,
+            &Default::default(),
+            &settings,
+            &equipment,
+            &player_state::PlayerState::new(1),
+            true,
+            || Unpredicted,
+            &mut blocking,
+            [1; 16],
+            || {
+                protocol::PlayerSkin::Unavailable(
+                    protocol::PlayerSkinUnavailable::InvalidDimensions,
+                )
+            },
+            false,
+            (
+                actor_animation::ACTOR_SWING_TICKS,
+                actor_animation::ACTOR_SWING_TICKS,
+            ),
+        )
+        .unwrap();
+        assert_eq!(feed.item_use, expected);
+        assert_eq!(blocking, enabled);
+    }
+}
+
+#[test]
 fn local_equipment_count_reads_raw_armor_container_occupancy() {
     use protocol::{ContainerIdentity, InventoryContentEvent, InventoryEvent, NetworkItemStack};
     let physics = JumpPhysics(
