@@ -61,29 +61,149 @@ fn explicit_binary_must_exist_and_precedes_install_then_core_sibling() {
     assert_eq!(runner.binary().unwrap(), explicit);
 }
 
+/// Report a build's capabilities and leave evidence of every probe beside the executable.
+fn mock_capabilities(root: &Path, generators: &[&str]) -> PathBuf {
+    let json = serde_json::json!({
+        "game_version": protocol::GAME_VERSION,
+        "protocol": protocol::PROTOCOL_VERSION,
+        "generators": generators,
+        "transports": ["raknet", BDS_TRANSPORT],
+        "future": {"enabled": true},
+    });
+    #[cfg(unix)]
+    {
+        let path = root.join("server");
+        crate::local_worlds::test_support::write_script(
+            &path,
+            format!(
+                r#"#!/bin/sh
+set -eu
+echo probed > "${{0%/*}}/probed"
+test "$1" = --capabilities
+test -n "$UNASTAR_CONFIG"
+test ! -e "$UNASTAR_CONFIG"
+test ! -e server.properties
+echo '{json}'
+"#
+            )
+            .as_bytes(),
+        );
+        path
+    }
+    #[cfg(windows)]
+    {
+        let path = root.join("server.cmd");
+        fs::write(
+            &path,
+            format!(
+                r#"@echo off
+echo probed > "%~dp0probed"
+if not "%~1"=="--capabilities" exit /b 1
+if not defined UNASTAR_CONFIG exit /b 1
+if exist "%UNASTAR_CONFIG%" exit /b 1
+if exist server.properties exit /b 1
+echo {json}
+"#
+            )
+            .replace('\n', "\r\n"),
+        )
+        .unwrap();
+        path
+    }
+}
+
+/// Read the effective generator from the same TOML the server receives.
+fn configured_kind(runner: &UnastarRunner, generator: Generator) -> String {
+    let mut spec = spec(&runner.runtime);
+    spec.world.generator = generator;
+    spec.world.backend = Backend::Unastar;
+    runner.configure(&spec, 5050, 1).unwrap();
+    let config = fs::read_to_string(runner.runtime.join(CONFIG_FILE)).unwrap();
+    let value: toml::Value = toml::from_str(&config).unwrap();
+    assert_eq!(value["server"]["online_mode"].as_bool(), Some(false));
+    value["world"]["generator"]["kind"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
 #[test]
-fn normal_world_generator_is_opt_in_and_cannot_inject_config() {
+fn infinite_detects_bedrock_and_picks_up_a_replaced_binary() {
     let dir = scratch();
-    let mut spec = spec(dir.path());
+    let mut runner = runner(dir.path());
+    let binary = mock_capabilities(
+        dir.path(),
+        &["super_flat", "void_spawn_platform", "bedrock"],
+    );
+    runner.binary_override = Some(binary.clone());
+    assert_eq!(configured_kind(&runner, Generator::Normal), "bedrock");
+    runner.generator = Some(String::new());
+    assert_eq!(configured_kind(&runner, Generator::Normal), "bedrock");
+
+    runner.generator = None;
+    let len = binary.metadata().unwrap().len();
+    let replaced = mock_capabilities(dir.path(), &["super_flat", "void_spawn_platform"]);
+    assert_eq!(replaced, binary);
+    assert_ne!(replaced.metadata().unwrap().len(), len);
+    assert_eq!(configured_kind(&runner, Generator::Normal), "super_flat");
+}
+
+#[test]
+fn infinite_probes_legacy_servers_with_a_missing_config_even_after_a_launch() {
+    let dir = scratch();
+    let mut runner = runner(dir.path());
+    runner.binary_override = Some(mock_server(dir.path()));
+    assert_eq!(configured_kind(&runner, Generator::Flat), "super_flat");
+    assert_eq!(configured_kind(&runner, Generator::Normal), "super_flat");
+    assert!(dir.path().join("missing-config").is_file());
+}
+
+#[cfg(unix)]
+#[test]
+fn infinite_rejects_failed_oversized_or_incomplete_probes_even_after_valid_json() {
+    use std::io::Write;
+
+    let dir = scratch();
+    let mut runner = runner(dir.path());
+    let padding = format!("printf '%{MAX_CAPABILITIES_BYTES}s' ''");
+    for tail in ["exit 1", "echo garbage", &padding, "kill -STOP $$"] {
+        let binary = mock_capabilities(dir.path(), &["bedrock"]);
+        let mut script = fs::OpenOptions::new().append(true).open(&binary).unwrap();
+        writeln!(script, "{tail}").unwrap();
+        drop(script);
+        runner.binary_override = Some(binary);
+        assert_eq!(
+            configured_kind(&runner, Generator::Normal),
+            "super_flat",
+            "{tail}"
+        );
+    }
+}
+
+#[test]
+fn flat_and_explicit_generators_skip_probing_and_cannot_inject_config() {
+    let dir = scratch();
+    let mut runner = runner(dir.path());
+    runner.binary_override = Some(mock_capabilities(dir.path(), &["super_flat", "bedrock"]));
     let quoted = "bedrock\"\n[server]\nonline_mode = true\n#\\";
     for (generator, choice, expected) in [
+        (Generator::Flat, None, "super_flat"),
         (Generator::Flat, Some("bedrock"), "super_flat"),
-        (Generator::Normal, None, "super_flat"),
-        (Generator::Normal, Some(""), "super_flat"),
+        (Generator::Normal, Some("java"), "java"),
         (Generator::Normal, Some("bedrock"), "bedrock"),
         (Generator::Normal, Some(quoted), quoted),
     ] {
-        spec.world.generator = generator;
-        let value: toml::Value = toml::from_str(&config(&spec, 5050, 1, choice).unwrap()).unwrap();
-        assert_eq!(value["world"]["generator"]["kind"].as_str(), Some(expected));
-        assert_eq!(value["server"]["online_mode"].as_bool(), Some(false));
+        runner.generator = choice.map(str::to_owned);
+        assert_eq!(configured_kind(&runner, generator), expected);
     }
+    assert!(!dir.path().join("probed").exists());
 }
 
 #[test]
 fn launch_files_agree_on_the_level_ports_options_and_current_operator() {
     let dir = scratch();
-    let runner = runner(dir.path());
+    let mut runner = runner(dir.path());
+    runner.binary_override = Some(mock_server(dir.path()));
     let mut spec = spec(dir.path());
     let xuid = "2535400000000001";
     spec.host_xuid = Some(xuid.into());
@@ -355,7 +475,11 @@ fn mock_server(root: &Path) -> PathBuf {
     fs::write(
         &path,
         r#"@echo off
-if not exist "%UNASTAR_CONFIG%" exit /b 1
+if not defined UNASTAR_CONFIG exit /b 1
+if not exist "%UNASTAR_CONFIG%" (
+    echo missing > "%~dp0missing-config"
+    exit /b 1
+)
 if not "%RUST_LOG%"=="info" exit /b 2
 if not exist server.properties exit /b 3
 echo [INFO] Server ready, entering tick loop
@@ -378,7 +502,11 @@ fn mock_server(root: &Path) -> PathBuf {
         &path,
         br#"#!/bin/sh
 set -eu
-test -f "$UNASTAR_CONFIG"
+test -n "$UNASTAR_CONFIG"
+if ! test -f "$UNASTAR_CONFIG"; then
+    echo missing > "${0%/*}/missing-config"
+    exit 1
+fi
 test "$RUST_LOG" = info
 test -f server.properties
 echo '[INFO] Server ready, entering tick loop'

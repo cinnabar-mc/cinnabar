@@ -38,8 +38,10 @@ Older launchers skip Rust BDS saves. Keep the folder and reopen it with a versio
 The old global setting is ignored. Any experimental data in an existing BDS folder stays
 there and is not migrated. World packs, multiplayer and `.mcworld` export require a Bedrock level.
 
-Both Rust BDS world types default to `super_flat`. For Infinite worlds, set
-`CINNABAR_UNASTAR_GENERATOR=bedrock` with a server built with `bedrock-worldgen`.
+New Infinite worlds use `bedrock` when `unastar --capabilities` lists it (build with
+`bedrock-worldgen`). Otherwise they use `super_flat`. Set `CINNABAR_UNASTAR_GENERATOR`
+before launch to override the Infinite default. Flat always uses `super_flat`, and
+existing worlds keep their saved generator.
 
 ### Saved Dragonfly worlds
 
