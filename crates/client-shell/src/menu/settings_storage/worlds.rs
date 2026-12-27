@@ -1,11 +1,19 @@
-//! Storage world deletion goes through the existing local-world control channel.
+//! Matches Storage rows to the local-world catalog and forwards delete requests.
 
-use std::sync::Arc;
+use std::{collections::HashMap, ffi::OsStr, sync::Arc};
 use {
     crate::{local_worlds::LocalWorlds, menu::MenuRuntime},
     launcher::{
-        local_worlds::model::{Input, Screen},
-        menu::{MenuDialog, MenuScreen},
+        local_worlds::{
+            form::game_mode_label,
+            model::{Input, Screen},
+            world::World,
+        },
+        menu::{
+            MenuDialog, MenuScreen,
+            settings_storage::{StorageItem, StorageView},
+            worlds_tab::world_card,
+        },
     },
 };
 
@@ -24,32 +32,7 @@ impl MenuRuntime {
 
     /// Loads world names from the core catalog and forwards a pending delete into its native prompt.
     pub(in crate::menu) fn sync_storage_worlds(&mut self, worlds: &mut LocalWorlds) {
-        let changed = self.preferences.storage.worlds.iter().any(|item| {
-            worlds.menu().worlds().iter().any(|world| {
-                item.path
-                    .file_name()
-                    .is_some_and(|id| id == world.id.as_str())
-                    && (item.name != world.name
-                        || item.game_type
-                            != launcher::local_worlds::form::game_mode_label(world.game_mode)
-                        || item.last_played != world.last_played_unix.max(world.created_unix))
-            })
-        });
-        if changed {
-            for item in &mut Arc::make_mut(&mut self.preferences.storage).worlds {
-                if let Some(world) = worlds.menu().worlds().iter().find(|world| {
-                    item.path
-                        .file_name()
-                        .is_some_and(|id| id == world.id.as_str())
-                }) {
-                    let card = launcher::menu::worlds_tab::world_card(world);
-                    item.name = card.name;
-                    item.date = card.date;
-                    item.game_type = card.game_mode;
-                    item.last_played = world.last_played_unix.max(world.created_unix);
-                }
-            }
-        }
+        sync_world_rows(&mut self.preferences.storage, worlds.menu().worlds());
         if self.preferences.storage.world_request.is_none() {
             return;
         }
@@ -81,6 +64,52 @@ impl MenuRuntime {
             Arc::make_mut(&mut self.preferences.storage).return_from_world = false;
             self.nav.screen = MenuScreen::Settings;
             self.refresh_storage();
+        }
+    }
+}
+
+/// The catalog fields that trigger a Storage refresh.
+fn metadata(world: &World) -> (&str, &str, i64) {
+    (
+        &world.name,
+        game_mode_label(world.game_mode),
+        world.last_played_unix.max(world.created_unix),
+    )
+}
+
+/// Refreshes matching rows in inventory order without copying an unchanged view.
+fn sync_world_rows(storage: &mut Arc<StorageView>, worlds: &[World]) {
+    if storage.worlds.is_empty() || worlds.is_empty() {
+        return;
+    }
+    // Any differing duplicate triggers a refresh, but the first match supplies the card.
+    let mut by_id: HashMap<_, (&World, bool)> = HashMap::with_capacity(worlds.len());
+    for world in worlds {
+        by_id
+            .entry(OsStr::new(&world.id))
+            .and_modify(|(first, conflict)| *conflict |= metadata(first) != metadata(world))
+            .or_insert((world, false));
+    }
+    let lookup = |item: &StorageItem| by_id.get(item.path.file_name()?);
+    let changed = storage.worlds.iter().any(|item| {
+        lookup(item).is_some_and(|&(world, conflict)| {
+            let (name, game_type, last_played) = metadata(world);
+            conflict
+                || item.name != name
+                || item.game_type != game_type
+                || item.last_played != last_played
+        })
+    });
+    if !changed {
+        return;
+    }
+    for item in &mut Arc::make_mut(storage).worlds {
+        if let Some(&(world, _)) = lookup(item) {
+            let card = world_card(world);
+            item.name = card.name;
+            item.date = card.date;
+            item.game_type = card.game_mode;
+            item.last_played = world.last_played_unix.max(world.created_unix);
         }
     }
 }
