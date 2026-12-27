@@ -2,21 +2,27 @@
 
 use super::{
     DEFAULT_JUMP_HEIGHT, MovementInput, NORMAL_GRAVITY, NORMAL_GRAVITY_MULTIPLIER, PlayerState,
-    STEP_HEIGHT, apply_relative_movement, inside,
+    STEP_HEIGHT, apply_relative_movement, effects, ground_jump_velocity, inside,
 };
 use crate::{Aabb, CollisionWorld, PLAYER_HEIGHT, Vec3, aabb::FACE_CONTACT_TOLERANCE};
 use std::ops::ControlFlow;
 
-/// Peak rise of a normal ground jump, before effects or surface modifiers.
-const JUMP_RISE: f64 = {
+// Cover Jump Boost II while bounding both the prediction and the terrain scan.
+const MAX_AUTO_JUMP_RISE: f64 = 2.6;
+const DEFAULT_JUMP_RISE: f64 = jump_rise(DEFAULT_JUMP_HEIGHT, NORMAL_GRAVITY_MULTIPLIER as f32);
+
+/// Predict the ascent only. Slow falling first affects the descent.
+const fn jump_rise(mut speed: f32, retention: f32) -> f64 {
     let mut rise = 0.0;
-    let mut speed = DEFAULT_JUMP_HEIGHT;
     while speed > 0.0 {
-        rise += speed;
-        speed = (speed - NORMAL_GRAVITY) * NORMAL_GRAVITY_MULTIPLIER;
+        rise += speed as f64;
+        if rise >= MAX_AUTO_JUMP_RISE {
+            return MAX_AUTO_JUMP_RISE;
+        }
+        speed = effects::gravity_step(speed, NORMAL_GRAVITY as f32, retention);
     }
     rise
-};
+}
 
 impl PlayerState {
     /// Look for a ledge above step height with room to stand on its actual top.
@@ -24,6 +30,8 @@ impl PlayerState {
     pub fn approaching_ledge(&self, input: &MovementInput, world: &impl CollisionWorld) -> bool {
         if !self.on_ground
             || self.jump_delay != 0
+            || !input.vertical_physics.has_gravity
+            || input.effects.levitation.is_some()
             || self
                 .stuck
                 .and_then(|contact| inside::stuck_multiplier(contact, input))
@@ -38,17 +46,35 @@ impl PlayerState {
         if travel == Vec3::ZERO {
             return false;
         }
+        let speed = ground_jump_velocity(input.effects);
+        let retention = input.vertical_physics.vertical_drag_retention();
+        let rise = if speed == DEFAULT_JUMP_HEIGHT && retention == NORMAL_GRAVITY_MULTIPLIER as f32
+        {
+            DEFAULT_JUMP_RISE
+        } else {
+            jump_rise(speed, retention)
+        };
+        if rise <= STEP_HEIGHT {
+            return false;
+        }
         let body = self.collision_box(PLAYER_HEIGHT);
         let feet = body.min.y;
         let tolerance = f64::from(FACE_CONTACT_TOLERANCE);
         let mut landing = feet;
         let mut ceiling = f64::INFINITY;
-        let path = body.swept(Vec3::new(travel.x, JUMP_RISE, travel.z));
+        let mut blocked = false;
+        let path = body.swept(Vec3::new(travel.x, rise, travel.z));
         let result = world.visit_colliders(path, &mut |solid| {
             if solid.max.y <= feet || !crosses_footprint(body, travel, solid) {
                 return ControlFlow::Continue(());
             }
-            if solid.max.y <= feet + JUMP_RISE + tolerance {
+            // A boost can reach above head height. Only jump for an obstacle in the
+            // walking path, and never treat the roof above takeoff as a landing.
+            let overhead = solid.min.y >= body.max.y - tolerance;
+            blocked |= !overhead && solid.max.y > feet + STEP_HEIGHT;
+            if solid.max.y <= feet + rise + tolerance
+                && !(overhead && crosses_footprint(body, Vec3::ZERO, solid))
+            {
                 landing = landing.max(solid.max.y);
             } else {
                 ceiling = ceiling.min(solid.min.y);
@@ -59,9 +85,7 @@ impl PlayerState {
             }
             ControlFlow::Continue(())
         });
-        result.is_ok()
-            && landing > feet + STEP_HEIGHT
-            && ceiling + tolerance >= landing + PLAYER_HEIGHT
+        result.is_ok() && blocked && ceiling + tolerance >= landing + PLAYER_HEIGHT
     }
 }
 

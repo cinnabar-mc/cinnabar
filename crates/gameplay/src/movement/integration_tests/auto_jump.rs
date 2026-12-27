@@ -258,6 +258,81 @@ fn touch_auto_jump_needs_a_grounded_player_walking_into_a_reachable_ledge() {
 }
 
 #[test]
+fn touch_auto_jump_tracks_jump_boost_and_vertical_drag() {
+    let mut state = PlayerState::new(Vec3::ZERO);
+    state.on_ground = true;
+    let mut input = MovementInput {
+        forward: 1.0,
+        ..Default::default()
+    };
+    let step = |height| {
+        Terrain(vec![Aabb::new(
+            Vec3::new(-1.0, 0.0, 0.6),
+            Vec3::new(1.0, height, 2.0),
+        )])
+    };
+    for (amplifier, height, expected) in [
+        (-3, 1.0, false),
+        (-2, 0.75, true),
+        (-2, 1.0, false),
+        (-1, 1.25, true),
+        (0, 1.5, true),
+        (0, 2.0, false),
+        (1, 2.0, true),
+        (i32::MAX, 1.0, true),
+        (i32::MAX, 3.0, false),
+    ] {
+        input.effects.jump_boost = Some(amplifier);
+        assert_eq!(
+            state.approaching_ledge(&input, &step(height)),
+            expected,
+            "{amplifier}, {height}"
+        );
+    }
+
+    input.effects.jump_boost = None;
+    // Knockback can lift the player higher without increasing their own jump impulse.
+    state.velocity.y = 0.5;
+    assert!(!state.approaching_ledge(&input, &step(1.5)));
+    state.velocity.y = 0.0;
+    input.vertical_physics.uniform_air_drag = true;
+    assert!(!state.approaching_ledge(&input, &step(1.25)));
+    input.vertical_physics.has_gravity = false;
+    assert!(!state.approaching_ledge(&input, &step(1.0)));
+    input.vertical_physics = Default::default();
+    input.effects.levitation = Some(0);
+    assert!(!state.approaching_ledge(&input, &step(1.0)));
+}
+
+#[test]
+fn touch_auto_jump_distinguishes_boosted_landings_from_roofs() {
+    let mut state = PlayerState::new(Vec3::ZERO);
+    state.on_ground = true;
+    let mut input = MovementInput {
+        forward: 1.0,
+        ..Default::default()
+    };
+    input.effects.jump_boost = Some(1);
+    let block =
+        |front, bottom, top| Aabb::new(Vec3::new(-1.0, bottom, front), Vec3::new(1.0, top, 2.0));
+    let roof = block(-1.0, 2.0, 2.5);
+    let overhang = block(0.6, 2.0, 2.5);
+    let slab = block(0.6, 0.0, 0.5);
+    let step = block(0.6, 0.0, 1.0);
+    for solids in [
+        vec![roof],
+        vec![overhang],
+        vec![slab, overhang],
+        vec![step, roof],
+    ] {
+        assert!(!state.approaching_ledge(&input, &Terrain(solids)));
+    }
+    // The top slab of a wall flush against the player is part of the landing.
+    let wall = Terrain(vec![block(0.3, 0.0, 2.0), block(0.3, 2.0, 2.5)]);
+    assert!(state.approaching_ledge(&input, &wall));
+}
+
+#[test]
 fn touch_auto_jump_leaves_special_surfaces_to_their_own_controls() {
     use sim::{BlockPhysicsFlags as Flags, SurfaceResponse};
 
