@@ -8,11 +8,26 @@ use super::{
 };
 
 /// A fixed orbit envelope prevents pointer look and idle sway from resizing the character.
-#[derive(Clone, Copy)]
-pub(super) struct OrbitBounds {
+#[derive(Clone, Copy, PartialEq)]
+pub(in crate::ui_runtime::presentation) struct OrbitBounds {
     radius: f32,
     low: f32,
     high: f32,
+    companion: Option<Companion>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Companion {
+    radius: f32,
+    floor: f32,
+    height: f32,
+}
+
+impl Companion {
+    /// Leaves two model pixels between the two full turns.
+    fn distance(self, player_radius: f32) -> f32 {
+        player_radius + 2.0 / 16.0 + self.radius
+    }
 }
 
 impl OrbitBounds {
@@ -25,6 +40,7 @@ impl OrbitBounds {
             radius: 0.0,
             low: f32::INFINITY,
             high: f32::NEG_INFINITY,
+            companion: None,
         };
         let bob = bob_degrees(0.0).to_radians();
         for vertex in vertices {
@@ -88,6 +104,77 @@ impl OrbitBounds {
         self
     }
 
+    /// Keeps a follower's ground and turning envelope separate from worn geometry.
+    pub(super) fn with_cosmetic(mut self, item: cosmetics::Item) -> Self {
+        let rig = render_model::hats::rig(item);
+        let Some(controller) = rig.companion() else {
+            return self.with_static_geometry(&rig.rest_vertices);
+        };
+        let mut bounds =
+            Self::new(&[], ArmPose::default()).with_static_geometry(&rig.rest_vertices);
+        let floor = bounds.low;
+        for section in controller.clearance() {
+            let [x, z] = section.centre;
+            bounds.radius = bounds.radius.max(x.hypot(z) + section.radius);
+            bounds.high = bounds.high.max(section.top);
+        }
+        self.low = self.low.min(0.0);
+        self.companion = Some(Companion {
+            radius: bounds.radius,
+            floor,
+            height: bounds.high - floor,
+        });
+        self
+    }
+
+    /// Allows an extended live pose to clear the follower without moving its ground plane.
+    pub(in crate::ui_runtime::presentation) fn with_actor(
+        mut self,
+        geometry: &render_model::ActorRigGeometry,
+        transforms: &[glam::Affine3A],
+    ) -> Self {
+        for (index, transform) in transforms.iter().enumerate() {
+            let Some((low, high)) = geometry.bone_bounds(index) else {
+                continue;
+            };
+            let pivot = glam::Vec3::from(geometry.bone_pivots[index]);
+            for x in [low[0], high[0]] {
+                for y in [low[1], high[1]] {
+                    for z in [low[2], high[2]] {
+                        self.include(
+                            transform
+                                .transform_point3(pivot + glam::Vec3::new(x, y, z))
+                                .into(),
+                        );
+                    }
+                }
+            }
+        }
+        self
+    }
+
+    /// Reports whether a second, independent silhouette shares the control.
+    pub(super) fn has_companion(self) -> bool {
+        self.companion.is_some()
+    }
+
+    /// Cancels body yaw only for the translation, preserving the companion's own turn.
+    pub(in crate::ui_runtime::presentation) fn companion_offset(
+        self,
+        view: super::PreviewView,
+    ) -> Option<glam::Vec3> {
+        let pet = self.companion?;
+        let [yaw, ..] = view.angles();
+        Some(
+            super::rotate_y(
+                [pet.distance(self.radius), -pet.floor, 0.0],
+                -yaw.to_radians(),
+                [0.0; 3],
+            )
+            .into(),
+        )
+    }
+
     /// Includes all corners of an attachment's worker-prepared motion envelope.
     pub(super) fn with_box(mut self, [min, max]: [[f32; 3]; 2]) -> Self {
         for x in [min[0], max[0]] {
@@ -100,22 +187,34 @@ impl OrbitBounds {
         self
     }
 
+    /// Fits the full turn at a uniform scale and aligns its lower edge to the control.
     pub(super) fn frame(self, control: [f32; 4], tilt: f32) -> [f32; 4] {
         let (sin, cos) = tilt.to_radians().sin_cos();
         let radius = self.radius * PLAYER_MODEL_SCALE;
-        let endpoints = [self.low, self.high]
+        let right = self.companion.map_or(radius, |pet| {
+            (pet.distance(self.radius) + pet.radius) * PLAYER_MODEL_SCALE
+        });
+        let depth = self
+            .companion
+            .map_or(radius, |pet| radius.max(pet.radius * PLAYER_MODEL_SCALE));
+        let high = self
+            .companion
+            .map_or(self.high, |pet| self.high.max(pet.height));
+        let endpoints = [self.low, high]
             .map(|y| PLAYER_EYE_HEIGHT + (y * PLAYER_MODEL_SCALE - PLAYER_EYE_HEIGHT) * cos);
-        let low = endpoints[0].min(endpoints[1]) - radius * sin.abs();
-        let high = endpoints[0].max(endpoints[1]) + radius * sin.abs();
+        let low = endpoints[0].min(endpoints[1]) - depth * sin.abs();
+        let high = endpoints[0].max(endpoints[1]) + depth * sin.abs();
         let projected = [
             PREVIEW_WIDTH as f32 * 0.5 - radius * PREVIEW_PIXELS_PER_BLOCK,
             PREVIEW_FEET_Y - high * PREVIEW_PIXELS_PER_BLOCK,
-            PREVIEW_WIDTH as f32 * 0.5 + radius * PREVIEW_PIXELS_PER_BLOCK,
+            PREVIEW_WIDTH as f32 * 0.5 + right * PREVIEW_PIXELS_PER_BLOCK,
             PREVIEW_FEET_Y - low * PREVIEW_PIXELS_PER_BLOCK,
         ];
         let scale = ((control[2] - control[0]) / (projected[2] - projected[0]))
             .min((control[3] - control[1]) / (projected[3] - projected[1]));
-        let left = (control[0] + control[2]) * 0.5 - PREVIEW_WIDTH as f32 * 0.5 * scale;
+        let left = (control[0] + control[2]) * 0.5
+            - (PREVIEW_WIDTH as f32 * 0.5 + (right - radius) * PREVIEW_PIXELS_PER_BLOCK * 0.5)
+                * scale;
         let top = control[3] - projected[3] * scale;
         [
             left,

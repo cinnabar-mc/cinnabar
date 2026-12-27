@@ -77,6 +77,21 @@ impl UiPresentationRuntime {
                     .each_ref()
                     .map(Option::is_some),
             );
+            let pair = if live_actor {
+                live.pair
+            } else {
+                self.preview.menu_preview_model.companion_bounds()
+            };
+            let project = |item, mut transform: ActorEmitterTransform, mut part| {
+                if let Some(bounds) = pair
+                    && hats::rig(item).companion().is_some()
+                    && let Some(offset) = bounds.companion_offset(self.preview.player_preview_view)
+                {
+                    transform.position = (glam::Vec3::from(transform.position) + offset).into();
+                    part = render_model::STANDARD_BIPED_BONES.len() as u32;
+                }
+                project_emitter(&rig, transform, part)
+            };
             if live_actor {
                 let turn = (self.preview.player_preview_view != player_preview::PreviewView::Hud)
                     .then(|| {
@@ -92,8 +107,8 @@ impl UiPresentationRuntime {
                     };
                     previews.placements.push((
                         (item, index),
-                        project_emitter(
-                            &rig,
+                        project(
+                            item,
                             transform,
                             render_model::STANDARD_BIPED_BONES.len() as u32,
                         ),
@@ -110,7 +125,7 @@ impl UiPresentationRuntime {
                         if let Some(transform) = model.preview_emitter_transform(index, motion) {
                             previews
                                 .placements
-                                .push(((item, index), project_emitter(&rig, transform, part)));
+                                .push(((item, index), project(item, transform, part)));
                         }
                     }
                 }

@@ -251,26 +251,19 @@ impl UiPresentationRuntime {
         }
         let gui_pixel = metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
         let origin = [self.safe_area.left(), self.safe_area.top()];
-        let frame = if config.fit_to_control {
-            let mut bounds = self
-                .preview
+        let pair = self.preview.menu_preview_model.companion_bounds();
+        let frame = if let Some(bounds) = pair {
+            bounds.frame(visible, config.camera_tilt_degrees)
+        } else if config.fit_to_control {
+            self.preview
                 .menu_preview_model
-                .bounds
-                .unwrap_or_else(super::fitting::standard);
-            for &item in &self.preview.menu_preview_model.cosmetics {
-                if render_model::hats::rig(item).is_ground_effect() {
-                    continue;
-                }
-                if let Some(frame) = render_model::hats::thumbnail::prepared_frame(item) {
-                    bounds = bounds.with_box(frame.model_bounds());
-                }
-            }
-            bounds.frame(control, config.camera_tilt_degrees)
+                .fitted_bounds()
+                .frame(control, config.camera_tilt_degrees)
         } else {
             let data = std::collections::BTreeMap::new();
             renderer_frame("paper_doll_renderer", &data, control, gui_pixel, None).1
         };
-        let centre = if config.fit_to_control {
+        let centre = if config.fit_to_control || pair.is_some() {
             super::fitting::head_origin(frame, config.camera_tilt_degrees)
         } else {
             [

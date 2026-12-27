@@ -238,3 +238,186 @@ fn the_head_turn_holds_under_non_uniform_model_scale() {
     let ahead = frame * Affine3A::from_translation(pivot);
     assert!(turned.abs_diff_eq(ahead, 1e-4), "{turned:?} != {ahead:?}");
 }
+
+/// Equips the original independent rig without loading a catalog or waiting for artwork.
+fn with_companion() -> UiPresentationRuntime {
+    let mut ui = UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap();
+    ui.gui_models.enabled = true;
+    ui.set_player_preview_skin(Some(&[255; 64 * 64 * 4]), Default::default());
+    let pet = render_model::hats::fixture::ground_companion();
+    ui.set_preview_cosmetics(&[pet]);
+    ui.menu.menu_artwork.refs.insert(
+        pet.texture_key(),
+        IconRef {
+            color_mask: None,
+            page: 3,
+            uv: [0, 0, 64, 32],
+            glint: false,
+        },
+    );
+    ui
+}
+
+/// Measures both projected silhouettes in the control's pixel coordinates.
+fn assert_pair(
+    vertices: &[ui::UiMeshVertex],
+    split: usize,
+    frame: [f32; 4],
+    control: [f32; 4],
+    view: PreviewView,
+) {
+    let bounds = |slice: &[ui::UiMeshVertex]| {
+        let mut min = glam::Vec2::splat(f32::INFINITY);
+        let mut max = -min;
+        for vertex in slice {
+            let [x, y] = vertex.position;
+            let point = glam::Vec2::new(
+                frame[0] + x * (frame[2] - frame[0]),
+                frame[1] + y * (frame[3] - frame[1]),
+            );
+            min = min.min(point);
+            max = max.max(point);
+        }
+        [min.x, min.y, max.x, max.y]
+    };
+    let body = bounds(&vertices[..split]);
+    let pet = bounds(&vertices[split..]);
+    assert!(
+        body[2] < pet[0],
+        "{view:?}: body {body:?} overlaps pet {pet:?}"
+    );
+    for rect in [body, pet] {
+        assert!(
+            rect[0] >= control[0] - 0.001
+                && rect[1] >= control[1] - 0.001
+                && rect[2] <= control[2] + 0.001
+                && rect[3] <= control[3] + 0.001,
+            "{view:?}: {rect:?} escapes {control:?}"
+        );
+    }
+    if matches!(
+        view,
+        PreviewView::Hud
+            | PreviewView::Live { offset: [_, 0.0] }
+            | PreviewView::Doll { tilt: 0.0, .. }
+    ) {
+        assert!(
+            (body[3] - pet[3]).abs() < 0.001,
+            "{view:?}: feet at {} and {}",
+            body[3],
+            pet[3]
+        );
+    }
+}
+
+#[test]
+fn ground_companion_fits_beside_rotating_menu_dolls() {
+    use super::super::super::player_preview::MenuPreviewConfig;
+    let mut ui = with_companion();
+    let metrics = ui_engine::text_metrics::TextMetrics::for_viewport(
+        [1280, 720],
+        ui::DpiScale::new(1.0).unwrap(),
+        Some(2),
+    );
+    let control = [0., 0., 80., 150.];
+    for config in [MenuPreviewConfig::DRESSING_ROOM, MenuPreviewConfig::MENU] {
+        for yaw in [0., 45., 90., 180., 270.] {
+            let mut nodes = vec![];
+            ui.append_menu_player_preview(
+                &mut nodes,
+                &mut 1,
+                metrics,
+                control,
+                control,
+                MenuPreviewConfig {
+                    starting_rotation: yaw,
+                    ..config
+                },
+            )
+            .unwrap();
+            let rect = nodes.last().unwrap().bounds();
+            let frame = [
+                rect.min().x(),
+                rect.min().y(),
+                rect.max().x(),
+                rect.max().y(),
+            ];
+            let mesh = ui.gui_player_mesh().unwrap();
+            assert_eq!(mesh.batches().len(), 2);
+            assert_pair(
+                mesh.vertices(),
+                mesh.batches()[1].index_range.start as usize,
+                frame,
+                control,
+                ui.preview.player_preview_view,
+            );
+        }
+    }
+}
+
+/// Samples the retained palette that places the live actor, including the screen's head turn.
+fn captured_pair(renderer: &str, pointer: [f32; 2]) {
+    let mut ui = with_companion();
+    let stream = session_player();
+    ui.capture_hud_player(Some(stream.authority().local_player_ui()), false);
+    let control = [0., 0., 48., 48.];
+    let (view, frame) = super::super::super::player_preview::renderer_frame(
+        renderer,
+        &Default::default(),
+        control,
+        1.,
+        Some(pointer),
+    );
+    let hud = view == PreviewView::Hud;
+    let mut views = vec![view];
+    if hud {
+        views.extend([0., 90., 180., 270.].map(|yaw| PreviewView::Doll { yaw, tilt: 0. }));
+    }
+    for view in views {
+        let frame = view.fit_pair(frame, control, ui.live_pair_bounds());
+        let mesh = ui
+            .live_player_mesh(view, hud, [None, None], |_, _, _, _| true)
+            .unwrap();
+        assert_eq!(mesh.batches().len(), 2);
+        let vertices = ui
+            .gui_models
+            .doll_model(hud)
+            .lock()
+            .unwrap()
+            .reference_vertices(&mesh);
+        assert_pair(
+            &vertices,
+            mesh.batches()[1].index_range.start as usize,
+            frame,
+            control,
+            view,
+        );
+    }
+}
+
+#[test]
+fn ground_companion_fits_beside_hud_player() {
+    captured_pair("hud_player_renderer", [24., 24.]);
+    let mut ui = with_companion();
+    let stream = session_player();
+    let item = render_model::hats::fixture::ground_companion();
+    ui.capture_hud_player(Some(stream.authority().local_player_ui()), false);
+    let live = &ui.gui_models.live_player;
+    let standing = live.body.transforms.clone();
+    let companion = live.hats[&item].transforms.clone();
+    for glide in [None, Some([70., 30.])] {
+        ui.set_hud_glide(glide);
+        ui.capture_hud_player(Some(stream.authority().local_player_ui()), true);
+        let live = &ui.gui_models.live_player;
+        assert_ne!(standing, live.body.transforms);
+        assert_eq!(companion, live.hats[&item].transforms);
+        assert!(!live.hats[&item].follows_head);
+    }
+}
+
+#[test]
+fn ground_companion_fits_beside_inventory_player() {
+    for pointer in [[24., 24.], [-200., 24.], [100., -80.], [200., 70.]] {
+        captured_pair("live_player_renderer", pointer);
+    }
+}

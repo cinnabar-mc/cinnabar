@@ -649,6 +649,14 @@ impl UiPresentationRuntime {
         );
     }
 
+    /// Uses the captured pose's envelope when the renderer has a live actor to draw.
+    pub(super) fn live_pair_bounds(&self) -> Option<player_preview::fitting::OrbitBounds> {
+        self.gui_models
+            .live_player
+            .pair
+            .or_else(|| self.preview.menu_preview_model.companion_bounds())
+    }
+
     /// Whether a doll with `view` draws the captured actor from its bone palette.
     fn doll_draws_captured_actor(&self, view: player_preview::PreviewView, in_hud: bool) -> bool {
         use player_preview::PreviewView;
@@ -779,12 +787,14 @@ impl UiPresentationRuntime {
                     sources = sources.with_attachment(
                         &layer.vertices,
                         layer.frame(icon, self.time.clock.seconds()),
+                        None,
                     );
                 }
             }
         }
         for &hat in &self.preview.menu_preview_model.cosmetics {
-            if render_model::hats::rig(hat).is_ground_effect() {
+            let rig = render_model::hats::rig(hat);
+            if rig.is_ground_effect() {
                 continue;
             }
             let Some(icon) = self.menu_artwork_icon(&hat.texture_key()) else {
@@ -802,7 +812,11 @@ impl UiPresentationRuntime {
             } else {
                 self.gui_models.cosmetics.vertices(hat)
             };
-            sources = sources.with_attachment(vertices, icon);
+            let offset = rig
+                .companion()
+                .and_then(|_| self.preview.menu_preview_model.companion_bounds())
+                .and_then(|bounds| bounds.companion_offset(view));
+            sources = sources.with_attachment(vertices, icon, offset);
         }
         // Particles follow the view they were last placed for.
         if view == self.preview.player_preview_view {
