@@ -202,10 +202,7 @@ impl Motion {
             outbox_drops: self.ticker.dropped_tick_count(),
             free_camera_packet_count: self.ticker.sent_free_camera_packet_count(),
         };
-        let using = gameplay::mining::verified_selection(player).map(|mut used| {
-            used.item = gameplay::block_use::without_air_block(authority, &used.item).into_owned();
-            used
-        });
+        let using = gameplay::mining::verified_selection(player);
         let animation = using
             .as_ref()
             .and_then(|using| progress_animation(player, authority, using));

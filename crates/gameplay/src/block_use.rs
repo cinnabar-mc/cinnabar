@@ -712,21 +712,6 @@ pub fn held_block_store_id(stream: &impl crate::GameplayWorld, item_block: i32) 
     (resolved != stream.air_block_id()).then_some(resolved)
 }
 
-/// The held item without a block that is air, which some servers name on items that place none.
-/// Packets still carry the item as the server sent it.
-pub fn without_air_block<'a>(
-    world: &client_world::WorldAuthority,
-    item: &'a VerifiedNetworkItemStack,
-) -> std::borrow::Cow<'a, VerifiedNetworkItemStack> {
-    // An unknown block also resolves to air, so the ids compare as the server sends them.
-    let block = u32::from_ne_bytes(item.block_runtime_id().to_ne_bytes());
-    if block != 0 && world.block_network_id(world.air_block_id()) == Some(block) {
-        std::borrow::Cow::Owned(item.clone().without_block())
-    } else {
-        std::borrow::Cow::Borrowed(item)
-    }
-}
-
 /// A successful hold starts once, then swings before its transaction and inventory delta.
 #[allow(clippy::too_many_arguments)]
 pub fn use_packets(

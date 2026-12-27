@@ -6,23 +6,32 @@ use assets::facts::{EMPTY_BUCKET_IDENTIFIER, FROG_SPAWN_IDENTIFIER, GLASS_BOTTLE
 
 /// Replays the server's block runtime id on the held block item descriptor.
 fn set_held_block_runtime_id(world: &mut World, block_runtime_id: u32) {
+    receive_held_block_runtime_id(world, block_runtime_id, None);
+}
+
+/// Has a server whose air block is `air` name `block_runtime_id` as the held item's block.
+fn receive_held_block_runtime_id(world: &mut World, block_runtime_id: u32, air: Option<u32>) {
     world.resource_scope(|world, mut ui: Mut<UiRuntimeResource>| {
         let mut player = world.resource_mut::<client_state::PlayerRuntime>();
         let mut stack = player.selected_stack().unwrap().clone();
         stack.block_runtime_id = i32::try_from(block_runtime_id).unwrap();
-        ui.inventory_ledger_mut(&mut player)
-            .apply(&InventoryEvent::Slot(InventorySlotEvent {
-                identity: SlotIdentity {
-                    container: ContainerIdentity {
-                        window_id: Some(0),
-                        slot_type: None,
-                        dynamic_id: None,
-                    },
-                    slot: 0,
+        let event = InventoryEvent::Slot(InventorySlotEvent {
+            identity: SlotIdentity {
+                container: ContainerIdentity {
+                    window_id: Some(0),
+                    slot_type: None,
+                    dynamic_id: None,
                 },
-                stack,
-                storage_item: None,
-            }));
+                slot: 0,
+            },
+            stack,
+            storage_item: None,
+        });
+        let event = match air {
+            Some(air) => event.without_air_blocks(air),
+            None => event,
+        };
+        ui.inventory_ledger_mut(&mut player).apply(&event);
     });
 }
 
@@ -319,7 +328,7 @@ fn a_bucket_moves_water_before_the_server_answers() {
         ("minecraft:water_bucket", 1, source, 300, air),
     ] {
         let (mut world, mut captured) = bucket_fixture(held, depth);
-        set_held_block_runtime_id(&mut world, block);
+        receive_held_block_runtime_id(&mut world, block, Some(air));
         assert_ne!(water_cell(&world), moved, "{held}");
         world.run_system_cached(produce_block_use).unwrap();
         let uses = captured

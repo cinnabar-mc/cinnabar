@@ -279,12 +279,15 @@ fn route_player_ingress(
             Err(error) => Err(format!("equipment ingress rejected: {error:?}")),
         }
     } else if matches!(&sequenced.event, WorldEvent::Inventory(_)) {
-        let commit_sequence = match route_inventory_ingress(player_runtime, ui_runtime, sequenced) {
-            Ok(sequence) => sequence,
-            Err(error) => {
-                return Err(format!("inventory ingress rejected: {error:?}"));
-            }
-        };
+        let authority = stream.authority();
+        let air = authority.block_network_id(authority.air_block_id());
+        let commit_sequence =
+            match route_inventory_ingress(player_runtime, ui_runtime, sequenced, air) {
+                Ok(sequence) => sequence,
+                Err(error) => {
+                    return Err(format!("inventory ingress rejected: {error:?}"));
+                }
+            };
         if let Err(error) = stream.commit(commit_sequence) {
             return Err(format!("world FIFO rejected inventory commit: {error}"));
         }

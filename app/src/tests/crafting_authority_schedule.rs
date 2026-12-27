@@ -119,6 +119,7 @@ fn ingress(app: &mut App, sequence: u64, event: InventoryEvent) {
                 sequence: protocol::identity::FifoSequence::new(sequence),
                 event: WorldEvent::Inventory(event),
             },
+            None,
         )
         .unwrap();
     });

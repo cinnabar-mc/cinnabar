@@ -412,6 +412,10 @@ pub(crate) fn apply(
     let inventory = &mut t.items.player.inventory;
     match event {
         WorldEvent::Inventory(event) => {
+            let event = match t.authority.block_network_id(t.authority.air_block_id()) {
+                Some(air) => event.without_air_blocks(air),
+                None => event,
+            };
             inventory
                 .enqueue_inventory_event(inventory.session_id(), sequence, event)
                 .map_err(refused)?;

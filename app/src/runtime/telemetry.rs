@@ -167,13 +167,7 @@ pub(crate) fn send_player_auth_inputs(
         return;
     }
     let session = movement.interaction_authority_identity().0;
-    let use_selection = gameplay::mining::verified_selection(&player_runtime).map(|mut used| {
-        if let Some(stream) = client_world.stream() {
-            used.item =
-                gameplay::block_use::without_air_block(stream.authority(), &used.item).into_owned();
-        }
-        used
-    });
+    let use_selection = gameplay::mining::verified_selection(&player_runtime);
     let use_animation =
         use_selection
             .as_ref()
