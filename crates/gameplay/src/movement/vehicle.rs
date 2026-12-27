@@ -138,6 +138,8 @@ struct TickInput {
     steer: SteerInput,
     /// Server motion that replaced the vehicle's velocity before the tick.
     motion: Option<[f32; 3]>,
+    /// Whether the tick went on from the committed session.
+    continued: bool,
     /// The server placement that nudged the vehicle before the tick.
     placed: Option<Placement>,
 }
@@ -166,12 +168,13 @@ pub(super) struct VehiclePrediction {
 }
 
 impl VehiclePrediction {
-    /// Moves the steered vehicle for the coming tick and returns the rider's seat feet, or
+    /// Moves the steered vehicle for the tick after `completed` and returns the rider's seat feet, or
     /// `None` without one. A new vehicle or server change starts a session from the vehicle's
     /// retained pose and motion. A vehicle whose terrain is unavailable fails the tick, so its
     /// input never silently reports the rider instead.
     pub(super) fn step(
         &mut self,
+        completed: u64,
         vehicle: Option<SteeredVehicle>,
         controls: RiderControls,
         world: &impl CollisionWorld,
@@ -248,7 +251,7 @@ impl VehiclePrediction {
         let wave_draw = next_draw(&mut self.wave_seed);
         let steer = session
             .state
-            .steer(vehicle.body, controls, wave_draw, world)?;
+            .steer(completed, vehicle.body, controls, wave_draw, world)?;
         // A continued session renders from its last tick. A new one renders at its first
         // stepped pose, where its rider is seated, rather than easing across the restart.
         let from = if continued { &before } else { &session.state };
@@ -262,6 +265,7 @@ impl VehiclePrediction {
                 steer,
                 motion,
                 placed,
+                continued,
             },
         ));
         Ok(Some(seat))
@@ -311,7 +315,7 @@ impl VehiclePrediction {
     pub(super) fn continued(&self) -> bool {
         matches!(
             (&self.pending, &self.session),
-            (Some((pending, _)), Some(session)) if pending.owner == session.owner
+            (Some((_, tick)), Some(_)) if tick.continued
         )
     }
 

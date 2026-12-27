@@ -220,7 +220,7 @@ fn steered_vehicle(stream: &impl crate::GameplayWorld) -> Option<super::vehicle:
     let [width, height] = body_size(vehicle)?;
     let boat = vehicle.entity_fact.native_class == NativeEntityClass::Boat;
     // A boat starts from where the server put it, a horse from where its motion has it.
-    let (body, position, yaw, velocity) = if boat {
+    let (body, position, yaw) = if boat {
         let body = sim::BoatBody {
             width,
             height,
@@ -230,7 +230,6 @@ fn steered_vehicle(stream: &impl crate::GameplayWorld) -> Option<super::vehicle:
             SteeredBody::Boat(body),
             vehicle.last_received_native_position(),
             vehicle.last_received_pose().yaw,
-            vehicle.native_velocity(),
         )
     } else {
         let body = sim::MountBody { width, height };
@@ -246,7 +245,6 @@ fn steered_vehicle(stream: &impl crate::GameplayWorld) -> Option<super::vehicle:
             },
             vehicle.native_position(),
             vehicle.yaw,
-            [0.0; 3],
         )
     };
     Some(super::vehicle::SteeredVehicle {
@@ -255,7 +253,7 @@ fn steered_vehicle(stream: &impl crate::GameplayWorld) -> Option<super::vehicle:
         body,
         position,
         yaw,
-        velocity,
+        velocity: vehicle.native_velocity(),
         seat,
         revision: stream.local_vehicle_revision(),
     })
@@ -277,16 +275,24 @@ fn horse_attributes(horse: &client_world::ActorSnapshot) -> sim::HorseAttributes
             .get(attribute.wire_name())
             .map_or(default, |attribute| attribute.current)
     };
+    // The simulation rejects speeds outside this range, which would stop the rider's movement.
+    let speed = |value: f32| {
+        value.clamp(
+            0.0,
+            super::speed_authority::MAX_SIMULABLE_MOVEMENT_SPEED as f32,
+        )
+    };
     let liquid = sim::DEFAULT_LIQUID_MOVEMENT_SPEED as f32;
     let effects = horse.status.movement_effects;
     sim::HorseAttributes {
-        speed: horse
-            .status
-            .movement_speed
-            .map_or(0.0, |speed| speed.current as f32),
+        speed: horse.status.movement_speed.map_or_else(
+            // A spawn packet names the speed without the default that modifiers need.
+            || speed(current(Attribute::Movement, 0.0)),
+            |movement| speed(movement.current as f32),
+        ),
         jump_strength: current(Attribute::HorseJumpStrength, 0.0),
-        underwater_speed: current(Attribute::UnderwaterMovement, liquid),
-        lava_speed: current(Attribute::LavaMovement, liquid),
+        underwater_speed: speed(current(Attribute::UnderwaterMovement, liquid)),
+        lava_speed: speed(current(Attribute::LavaMovement, liquid)),
         effects: sim::MovementEffects {
             jump_boost: effects.jump_boost,
             levitation: effects.levitation,
@@ -643,6 +649,58 @@ mod tests {
         assert_eq!(speed(1, Some(Add), 4).speed, 0.25 * 1.4);
         assert_eq!(speed(1, Some(Remove), 5).speed, 0.25);
         assert_eq!(speed(8, Some(Add), 6).effects.jump_boost, Some(1));
+
+        authority
+            .apply_ordered_event(
+                protocol::WorldEvent::ActorMotion(protocol::ActorMotionEvent {
+                    actor_runtime_id: 7,
+                    motion: [0.3, 0.4, -0.2],
+                    tick: 0,
+                }),
+                Some(7),
+            )
+            .unwrap();
+        let pushed = read(Some(&player), &authority, false).vehicle.unwrap();
+        assert_eq!(pushed.velocity, [0.3, 0.4, -0.2]);
+        assert_eq!(pushed.revision.motion, 1);
+    }
+
+    /// The simulation refuses speeds below zero or without bound, which would stop the rider.
+    #[test]
+    fn a_horse_s_odd_speeds_stay_simulable() {
+        use protocol_ids::Attribute;
+        for (sent, usable) in [(-0.5, 0.0), (1.0e30, 32.0), (0.3, 0.3)] {
+            let attribute = |attribute: Attribute| protocol::ActorAttribute {
+                name: attribute.wire_name().into(),
+                min: -f32::MAX,
+                max: f32::MAX,
+                current: sent,
+                default: Some(sent),
+                modifiers: [].into(),
+            };
+            let horse = protocol::ActorKind::Entity {
+                identifier: "minecraft:horse".into(),
+            };
+            let authority = authority_with(protocol::ActorSpawnEvent {
+                attributes: [
+                    protocol::ActorAttribute {
+                        default: None,
+                        ..attribute(Attribute::Movement)
+                    },
+                    attribute(Attribute::UnderwaterMovement),
+                    attribute(Attribute::LavaMovement),
+                ]
+                .into(),
+                ..spawn_event(70, 7, horse, [0.5, 64.0, 0.5])
+            });
+            let horse = authority.actor_by_unique_id(70).unwrap();
+            let attributes = super::horse_attributes(horse);
+            assert_eq!(attributes.speed, usable, "the speed a spawn packet names");
+            assert_eq!(
+                [attributes.underwater_speed, attributes.lava_speed],
+                [usable; 2]
+            );
+        }
     }
 
     #[test]

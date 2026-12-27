@@ -731,7 +731,8 @@ impl LocomotionState {
 
     /// Retains riding input even when transport admission pauses physics, preserving server links.
     pub fn observe_dismount(&mut self, frame: &PhysicsFrameInput, session: u64) {
-        // A boat maps both jump and sneak to dismount; other mounts keep jump for themselves.
+        // A boat maps both jump and sneak to dismount. A jump that leaves another mount ends its
+        // ride with the jumping tick instead.
         // A press counts through whichever pressed button its locks still allow.
         let boat = frame.facts.ride == Some(super::RideKind::Boat);
         let allowed = |lock| !frame.facts.input_locks.blocks(lock);

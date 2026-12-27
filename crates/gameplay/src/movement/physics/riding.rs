@@ -39,7 +39,7 @@ pub(super) fn seat_rider(
         yaw: input.yaw_degrees as f32,
         jump_down: input.jumping,
     };
-    let seat = match vehicle.step(intent.vehicle, controls, world) {
+    let seat = match vehicle.step(state.tick, intent.vehicle, controls, world) {
         // The tick retains the predicted seat, so a player replay seats the rider there.
         Ok(Some(seat)) => Some(*intent.ride_seat.insert(seat)),
         Ok(None) => intent.ride_seat,
@@ -518,6 +518,7 @@ mod tests {
         let strafe = diagonal.processed_controls().move_vector[0] as f32;
         let expected = VehiclePrediction::default()
             .step(
+                0,
                 Some(steered),
                 RiderControls::steering([strafe, 1.0]),
                 &Ground,

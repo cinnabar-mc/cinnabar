@@ -43,7 +43,7 @@ fn drive(
     let mut sample = None;
     for tick in first..first + ticks {
         prediction
-            .step(Some(vehicle), FORWARD, &Lake)
+            .step(0, Some(vehicle), FORWARD, &Lake)
             .unwrap()
             .unwrap();
         sample = prediction.commit(tick, HISTORY);
@@ -62,7 +62,7 @@ fn rowing_moves_the_boat_and_seats_the_rider_on_it() {
     assert_eq!(sample.rotation, [0.0, 0.0]);
 
     let seat = prediction
-        .step(Some(boat()), FORWARD, &Lake)
+        .step(0, Some(boat()), FORWARD, &Lake)
         .unwrap()
         .unwrap();
     let after = prediction.commit(22, HISTORY).unwrap();
@@ -166,7 +166,7 @@ fn a_server_move_nudges_a_steered_boat() {
 fn leaving_the_boat_stops_predicting_it() {
     let mut prediction = VehiclePrediction::default();
     drive(&mut prediction, boat(), 1, 3);
-    assert_eq!(prediction.step(None, FORWARD, &Lake), Ok(None));
+    assert_eq!(prediction.step(0, None, FORWARD, &Lake), Ok(None));
     assert_eq!(prediction.commit(4, HISTORY), None);
     assert_eq!(prediction.feed(1.0), None);
 }
@@ -178,7 +178,7 @@ fn a_boat_on_unloaded_terrain_fails_the_tick_instead_of_seating_the_rider_elsewh
         position: [150.5, 62.6, 0.5],
         ..boat()
     };
-    assert!(prediction.step(Some(far), FORWARD, &EdgeLake).is_err());
+    assert!(prediction.step(0, Some(far), FORWARD, &EdgeLake).is_err());
     assert_eq!(prediction.commit(4, HISTORY), None);
 }
 
@@ -248,7 +248,7 @@ fn drive_turning(
     (first..=last)
         .map(|tick| {
             prediction
-                .step(Some(boat()), RiderControls::steering([-1.0, 1.0]), &Lake)
+                .step(0, Some(boat()), RiderControls::steering([-1.0, 1.0]), &Lake)
                 .unwrap()
                 .unwrap();
             prediction.commit(tick, HISTORY).unwrap();
@@ -540,7 +540,7 @@ fn a_new_session_starts_from_the_boat_s_retained_motion() {
         ..boat()
     };
     prediction
-        .step(Some(drifting), RiderControls::steering([0.0; 2]), &Lake)
+        .step(0, Some(drifting), RiderControls::steering([0.0; 2]), &Lake)
         .unwrap();
     let sample = prediction.commit(1, HISTORY).unwrap();
     // Without paddling, the boat keeps gliding instead of starting from a standstill.
@@ -580,7 +580,7 @@ fn the_fed_boat_renders_between_its_last_two_ticks() {
     assert_eq!(prediction.feed(0.5), None);
     for tick in 1..=6 {
         prediction
-            .step(Some(boat()), RiderControls::steering([-1.0, 1.0]), &Lake)
+            .step(0, Some(boat()), RiderControls::steering([-1.0, 1.0]), &Lake)
             .unwrap();
         prediction.commit(tick, HISTORY);
     }
@@ -607,7 +607,7 @@ fn the_rendered_heading_eases_through_the_current_tick() {
     assert_eq!(prediction.render_yaw(0.5), None);
     for tick in 1..=6 {
         prediction
-            .step(Some(boat()), RiderControls::steering([-1.0, 0.0]), &Lake)
+            .step(0, Some(boat()), RiderControls::steering([-1.0, 0.0]), &Lake)
             .unwrap();
         prediction.commit(tick, HISTORY);
     }
@@ -848,7 +848,7 @@ fn horse(pose_revision: u64, placed: Placement) -> SteeredVehicle {
 
 fn gallop(prediction: &mut VehiclePrediction, vehicle: SteeredVehicle, tick: u64) -> [f32; 3] {
     prediction
-        .step(Some(vehicle), FORWARD, &Meadow)
+        .step(0, Some(vehicle), FORWARD, &Meadow)
         .unwrap()
         .unwrap();
     prediction.commit(tick, HISTORY).unwrap().position
@@ -910,4 +910,46 @@ fn a_correction_replays_a_steered_horse() {
         assert!((feed.position[0] - drawn[0] - shift).abs() < 1.0e-5);
         assert!((feed.position[2] - drawn[2]).abs() < 1.0e-5);
     }
+}
+
+/// The server's push moves a galloping horse on from where it is, and a new ride starts at rest.
+#[test]
+fn a_server_push_carries_a_steered_horse() {
+    let mut predicted = VehiclePrediction::default();
+    let mut vehicle = horse(0, Placement::default());
+    vehicle.velocity = [0.0, 0.0, -5.0];
+    let first = gallop(&mut predicted, vehicle, 1);
+    assert!(first[2] > 0.5, "the old motion is not taken: {first:?}");
+    vehicle.velocity = [0.4, 0.0, 0.0];
+    vehicle.revision.motion = 1;
+    let pushed = gallop(&mut predicted, vehicle, 2);
+    assert!((pushed[0] - first[0] - 0.4).abs() < 1.0e-5, "{pushed:?}");
+}
+
+/// Flat ground that notes the ticks it is read at.
+struct Clocked(std::sync::Mutex<Vec<u64>>);
+
+impl CollisionWorld for Clocked {
+    fn begin_tick(&self, tick: u64) {
+        self.0.lock().unwrap().push(tick);
+    }
+
+    fn collision_boxes(&self, query: Aabb) -> Result<CollisionQuery<Vec<Aabb>>, WorldQueryError> {
+        Meadow.collision_boxes(query)
+    }
+}
+
+/// Pistons move with the tick a query names, so a horse reads them at its rider's.
+#[test]
+fn a_steered_horse_reads_the_world_at_its_riders_tick() {
+    let world = Clocked(Default::default());
+    let mut predicted = VehiclePrediction::default();
+    let vehicle = horse(0, Placement::default());
+    for completed in [500, 501] {
+        predicted
+            .step(completed, Some(vehicle), FORWARD, &world)
+            .unwrap();
+        predicted.commit(completed + 1, HISTORY).unwrap();
+    }
+    assert_eq!(*world.0.lock().unwrap(), [501, 502]);
 }

@@ -1,7 +1,7 @@
 use client_world::{MovementSpeedAttribute, SpeedEffect};
 
 /// Largest effective speed that stays inside the collision query extent.
-const MAX_SIMULABLE_MOVEMENT_SPEED: f64 = sim::MAX_COLLISION_QUERY_EXTENT / 4.0;
+pub(super) const MAX_SIMULABLE_MOVEMENT_SPEED: f64 = sim::MAX_COLLISION_QUERY_EXTENT / 4.0;
 
 /// Attribute current and the native sprint modifier currently installed on it.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]

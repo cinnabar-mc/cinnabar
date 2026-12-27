@@ -105,15 +105,19 @@ pub(super) enum VehicleState {
 }
 
 impl VehicleState {
-    /// A vehicle at a network position with its motion.
+    /// A vehicle at a network position. A boat keeps its motion, a horse starts at rest.
     pub(super) fn start(
         body: SteeredBody,
         position: [f32; 3],
         yaw: f32,
         velocity: [f32; 3],
     ) -> Self {
-        let mut state = match body {
-            SteeredBody::Boat(body) => Self::Boat(BoatState::at_rest(body, position, yaw)),
+        match body {
+            SteeredBody::Boat(body) => {
+                let mut boat = BoatState::at_rest(body, position, yaw);
+                boat.velocity = velocity;
+                Self::Boat(boat)
+            }
             SteeredBody::Horse {
                 body, attributes, ..
             } => Self::Horse(Box::new(HorseState::at_rest(
@@ -122,9 +126,7 @@ impl VehicleState {
                 yaw,
                 attributes.speed,
             ))),
-        };
-        state.set_velocity(velocity);
-        state
+        }
     }
 
     /// Whether `body` steers the same kind of vehicle.
@@ -221,9 +223,10 @@ impl VehicleState {
         self.set_velocity(correction.velocity);
     }
 
-    /// Runs one live tick. `wave_draw` rolls the wave a floating boat meets.
+    /// Runs the live tick after `completed`. `wave_draw` rolls the wave a floating boat meets.
     pub(super) fn steer(
         &mut self,
+        completed: u64,
         body: SteeredBody,
         controls: RiderControls,
         wave_draw: f32,
@@ -259,6 +262,8 @@ impl VehicleState {
                 } else {
                     HorseBuoyancy::Sinks
                 };
+                // Pistons stand where the rider's tick has them.
+                state.body.tick = completed;
                 let tick = sim::tick_horse(world, state, &input, &attributes, source)?;
                 **state = tick.state;
                 Ok(SteerInput::Horse {
