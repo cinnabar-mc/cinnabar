@@ -216,6 +216,12 @@ impl<'a> ActorAnimationVariables<'a> {
         self.assets
     }
 
+    /// Only reuse a rig's prepared models while its geometry indices name the same catalog.
+    pub(crate) fn layer_models(self) -> Option<&'a rest_pivots::LayerModels> {
+        let models = &self.rig?.1.layer_models;
+        std::ptr::eq(models.catalog.as_ptr(), self.assets?).then_some(models)
+    }
+
     /// Copies declared owner variables into the attachable catalog by name.
     pub(crate) fn copy_to(
         self,

@@ -19,6 +19,8 @@ pub(super) struct RestPivots {
 /// The models a rig's render controllers draw instead of its own.
 #[derive(Debug)]
 pub(super) struct LayerModels {
+    /// Identifies the catalog that supplied the skeletons even if a pack is replaced mid-rig.
+    pub(super) catalog: std::sync::Weak<RuntimeEntityAssets>,
     /// Covers every drawable candidate and controller model.
     pub(super) bounds: Option<rig_plans::LayerBounds>,
     /// By geometry.
