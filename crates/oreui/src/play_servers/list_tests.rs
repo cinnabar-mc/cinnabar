@@ -50,6 +50,88 @@ fn render(view: &MenuView) -> Vec<(MenuAction, ui::UiRect)> {
 }
 
 #[test]
+fn server_pins_follow_hover_visible_focus_and_touch_without_changing_hits() {
+    use crate::icons::{Icon, draw_centred};
+    use crate::theme::{OUTLINE, Rgba, SUCCESS_TINT, TEXT_DIMMEST};
+    use MenuAction::{SelectFeatured, SelectSaved, ToggleCatalogPin, ToggleFavorite};
+
+    let mut view = view();
+    view.feeds.select_saved(0);
+    let idle_hits = render(&view);
+    let check = |view: &MenuView, expected: [Option<(Icon, Rgba)>; 3]| {
+        let (_, hits, nodes) = paint(HashMap::new(), |canvas| {
+            draw(
+                canvas,
+                view,
+                &Grid::new(canvas.rem, 1280.0),
+                [20.0, 100.0, 1260.0, 700.0],
+                &HashMap::new(),
+            )
+            .unwrap();
+        });
+        assert_eq!(hits, idle_hits);
+        let fills = solids(&nodes);
+        let pins = [ToggleFavorite(0), ToggleCatalogPin(0), ToggleCatalogPin(1)];
+        for (pin, icon) in pins.into_iter().zip(expected) {
+            let slot = hits.iter().find(|(a, _)| *a == pin).unwrap().1;
+            let (min, max) = (slot.min(), slot.max());
+            let bounds = [min.x(), min.y(), max.x(), max.y()];
+            let actual: Vec<_> = fills
+                .iter()
+                .copied()
+                .filter(|(b, _)| {
+                    b[0] > min.x() && b[1] > min.y() && b[2] < max.x() && b[3] < max.y()
+                })
+                .collect();
+            let mut wanted = Vec::new();
+            if let Some((icon, color)) = icon {
+                let (_, _, nodes) = paint(HashMap::new(), |canvas| {
+                    draw_centred(canvas, icon, bounds, color).unwrap();
+                });
+                wanted = solids(&nodes);
+                assert!(!wanted.is_empty());
+            }
+            assert_eq!(actual, wanted, "{pin:?}");
+            let outlined = fills.iter().any(|(b, color)| {
+                b[0] == min.x() && b[1] == min.y() && b[2] == max.x() && *color == OUTLINE
+            });
+            assert_eq!(
+                outlined,
+                view.navigation_focus_visible && view.focused_action == Some(pin)
+            );
+        }
+    };
+
+    let pin = Some((Icon::Pin, TEXT_DIMMEST));
+    view.focused_action = Some(SelectSaved(0));
+    view.navigation_focus_visible = false;
+    check(&view, [None; 3]);
+    view.hovered = Some(SelectSaved(0));
+    check(&view, [pin, None, None]);
+    view.hovered = Some(ToggleFavorite(0));
+    check(&view, [Some((Icon::Pin, TEXT)), None, None]);
+    view.hovered = None;
+    view.navigation_focus_visible = true;
+    view.focused_action = Some(SelectFeatured(0));
+    check(&view, [None, pin, None]);
+    view.focused_action = Some(ToggleCatalogPin(1));
+    check(&view, [None, None, pin]);
+    view.focused_action = None;
+    view.touch_input = true;
+    check(&view, [pin; 3]);
+
+    view.touch_input = false;
+    view.servers[0].favorite = true;
+    for server in &view.featured {
+        std::sync::Arc::make_mut(&mut view.settings_options).toggle_catalog_pin(&server.address);
+    }
+    let pinned = Some((Icon::Pinned, SUCCESS_TINT));
+    check(&view, [pinned; 3]);
+    view.hovered = Some(ToggleCatalogPin(0));
+    check(&view, [pinned, Some((Icon::Pinned, TEXT)), pinned]);
+}
+
+#[test]
 fn pins_move_rows_within_their_section_and_keep_separate_hit_targets() {
     let mut view = view();
     view.feeds.select_saved(0);
