@@ -5,7 +5,6 @@ use {super::*, client_presentation::camera::AutoFly};
 
 use launcher::menu::settings_options::BindingId;
 
-#[cfg(not(target_arch = "wasm32"))]
 mod form_touch;
 
 /// Builds the production focus/capture boundary without a windowing plugin or OS input.
