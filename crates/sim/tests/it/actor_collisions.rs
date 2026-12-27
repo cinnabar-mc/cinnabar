@@ -285,7 +285,7 @@ fn floor() -> (ChunkStore, CollisionRegistry) {
 
 #[test]
 fn a_free_drop_ends_at_the_highest_floor_below() {
-    let (store, registry) = place(&[([8, 2, 8], CUBE), ([8, 4, 8], CUBE)]);
+    let (store, registry) = place(&[([8, 6, 8], CUBE), ([8, 8, 8], CUBE)]);
     let world = PaletteWorld::for_movement(&store, &registry, 0);
     let drop = |x: f64, bottom: f64| {
         let body = Aabb::new(

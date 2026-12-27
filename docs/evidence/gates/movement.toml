@@ -690,9 +690,9 @@ closes_when = "A second client matches retail for each."
 id = "movement-falling-block-motion"
 kind = "provisional"
 gate = "P3-MOVEMENT"
-paths = ["crates/client-world/src/actor_store/colliders.rs"]
-summary = "Falling blocks move only with server updates, while vanilla also moves them itself between updates, so a player landing on one can meet it at a slightly different height."
-closes_when = "Falling blocks move by their own physics between updates and a landing on one matches retail."
+paths = ["crates/client-world/src/actor_store/falling_block.rs"]
+summary = "A falling block's own tick moves it only vertically and leaves one that overlaps terrain in place, where vanilla pushes it out, and no landing on one has been compared with retail."
+closes_when = "Falling blocks leave overlapped terrain like vanilla and a landing on one matches retail."
 
 [[gap]]
 id = "movement-falling-block-retail-comparison"
