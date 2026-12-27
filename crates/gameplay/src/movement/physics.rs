@@ -347,6 +347,8 @@ struct MoveEasing {
     network_height: Option<movement_lerp::NetworkHeight>,
     /// Completed interpolation aim awaiting publication to the view.
     eased_rotation: Option<[f32; 2]>,
+    /// The last eased aim published, which ticks start from until the view turns.
+    shown_aim: Option<movement_lerp::ShownAim>,
 }
 
 /// Locally predicted fixed-tick player state and render interpolation.
@@ -449,6 +451,7 @@ impl Default for LocalPhysicsController {
                 movement_lerp: None,
                 network_height: None,
                 eased_rotation: None,
+                shown_aim: None,
             },
             riptide_pending: None,
             boosts: Default::default(),

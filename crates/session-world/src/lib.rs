@@ -9,7 +9,7 @@ pub mod interaction_authority;
 mod live_world;
 pub mod visibility;
 
-pub use camera::{bedrock_camera_rotation, camera_sub_chunk_key};
+pub use camera::{bedrock_camera_rotation, camera_sub_chunk_key, server_view_rotation};
 pub use live_world::{
     ClientWorld, ConnectionFacts, FatalError, TransferNotice, WorldSession, WorldStreamFramePoll,
     record_fatal_error, synchronize_biome_tints, world_stream_fatal_message,

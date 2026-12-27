@@ -92,6 +92,7 @@ impl LocalPhysicsController {
                     movement_lerp: _,
                     network_height: _,
                     eased_rotation: _,
+                    shown_aim: _,
                 },
             riptide_pending,
             boosts: _,
@@ -738,6 +739,8 @@ impl LocalPhysicsController {
             .pending_climber
             .complete_replay(tick, last.tick);
         self.easing.movement_lerp = movement_lerp;
+        // Replayed steps count down the turn too, and can end it before it lands.
+        self.easing.settle_aims();
         self.replayed_speed = Some(movement_speed);
         self.easing.network_height = network_height;
         // Without replayed ticks, no producer superseded the live size or its owner.

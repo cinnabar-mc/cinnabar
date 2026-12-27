@@ -96,8 +96,7 @@ pub(crate) fn advance_local_physics(
     let movement = input.movement();
     let raw_movement = input.raw_movement();
     let analogue_movement = input.analogue_movement();
-    let (bevy_yaw, bevy_pitch, _) = view.rotation().to_euler(EulerRot::YXZ);
-    let yaw = sim::wrap_degrees(180.0 - bevy_yaw.to_degrees());
+    let [yaw, pitch] = view_aim(&view);
     let facts = gameplay::movement::local_facts::read(
         player.as_deref().map(|player| &**player),
         stream.authority(),
@@ -142,7 +141,7 @@ pub(crate) fn advance_local_physics(
             .map_or_else(Default::default, |snapshot| snapshot.movement_buttons),
         touch_steering: semantic.is_some_and(|snapshot| snapshot.touch_steering),
         yaw,
-        pitch: -bevy_pitch.to_degrees(),
+        pitch,
         camera_orientation: (view.rotation() * Vec3::NEG_Z).to_array(),
         input_mode,
         jump: input.phase(Action::Jump),
@@ -326,11 +325,21 @@ pub(super) fn settle_passed_through_vehicle(
     }
 }
 
+/// The view's `[yaw, pitch]` in Bedrock degrees, as physics takes it every frame.
+fn view_aim(view: &LocalViewPose) -> [f32; 2] {
+    let (yaw, pitch, _) = view.rotation().to_euler(EulerRot::YXZ);
+    [
+        sim::wrap_degrees(180.0 - yaw.to_degrees()),
+        -pitch.to_degrees(),
+    ]
+}
+
 /// Publishes retained physics while the shared presentation source resolves visual overrides.
 fn publish_physics_view(physics: &mut LocalPhysicsController, view: &mut LocalViewPose) {
-    if let Some([yaw, pitch]) = physics.take_eased_rotation() {
-        view.set_rotation(session_world::bedrock_camera_rotation(yaw, pitch));
-    }
+    physics.publish_eased_rotation(|[yaw, pitch]| {
+        view.set_rotation(session_world::server_view_rotation(yaw, pitch));
+        view_aim(view)
+    });
     if let (Some(eye), Some(feet)) = (
         physics.render_eye_position(),
         physics.render_feet_position(),
@@ -386,6 +395,133 @@ mod tests {
         view.set_rotation(mouse_rotation);
         super::publish_physics_view(&mut physics, &mut view);
         assert_eq!(view.rotation(), mouse_rotation);
+    }
+
+    /// Runs one frame of `ticks` ticks through the movement system and returns the inputs it sends,
+    /// whose last aim the frame's view must show upright.
+    fn send_frame(
+        world: &mut bevy::prelude::World,
+        ticks: u32,
+    ) -> Vec<protocol::PlayerAuthInputTraceSample> {
+        world
+            .resource_mut::<super::Time<super::Real>>()
+            .advance_by(simulation_clock::TICK_DURATION * ticks);
+        world
+            .run_system_cached(super::advance_local_physics)
+            .unwrap();
+        let (mut identities, mut sent) = (Vec::new(), Vec::new());
+        let mut ticker = world.resource_mut::<super::MovementTicker>();
+        gameplay::movement::flush_player_auth_inputs(
+            &mut ticker,
+            usize::MAX,
+            Some(crate::movement::integration_tests::evidence_context()),
+            |identity, packet| {
+                identities.push(identity);
+                sent.push(protocol::player_auth_input_trace_sample(&packet).unwrap());
+                Ok::<_, ()>(())
+            },
+        )
+        .unwrap();
+        for identity in identities {
+            assert!(ticker.acknowledge_physics_send(identity));
+        }
+        assert_eq!(sent.len(), ticks as usize, "the frame dropped ticks");
+        let last = sent.last().unwrap();
+        let view = world.resource::<super::LocalViewPose>().rotation();
+        let aimed =
+            session_world::bedrock_camera_rotation(last.yaw, last.pitch) * super::Vec3::NEG_Z;
+        let looked = view * super::Vec3::NEG_Z;
+        assert!(looked.abs_diff_eq(aimed, 1.0e-5), "{looked} for {last:?}");
+        assert!((view * super::Vec3::Y).y > 0.0, "{last:?} turned over");
+        sent
+    }
+
+    /// The inputs sent while a view at 80 degrees of pitch eases to 170 and rests, with `frames`
+    /// ticks in each frame. With `corrected`, the server moves the tick before the ease.
+    fn sent_past_vertical(
+        frames: &[u32],
+        corrected: bool,
+    ) -> Vec<protocol::PlayerAuthInputTraceSample> {
+        let start = [4.5, 2.620_01, 8.5];
+        let (mut world, _packets) =
+            crate::block_use::published_tests::floor_fixture(start, bevy::prelude::Quat::IDENTITY);
+        world
+            .resource_mut::<super::LocalViewPose>()
+            .set_rotation(session_world::bedrock_camera_rotation(30.0, 80.0));
+        let before = send_frame(&mut world, 1).remove(0);
+        world.resource_scope(
+            |world, mut ticker: bevy::prelude::Mut<super::MovementTicker>| {
+                let mut physics = world.resource_mut::<super::LocalPhysicsController>();
+                if corrected {
+                    let [x, y, z] = before.position;
+                    let outcome = gameplay::movement::reconcile_prediction_correction(
+                        &mut ticker,
+                        &mut physics,
+                        [x + 0.5, y, z],
+                        before.tick,
+                        true,
+                        [0.0; 3],
+                        &Air,
+                    );
+                    assert_eq!(outcome, Ok(None), "it waits for the next tick");
+                }
+                assert!(physics.start_server_movement_lerp(start, true, Default::default(), &Air));
+                physics.set_server_movement_lerp_rotation([30.0, 170.0]);
+            },
+        );
+        frames
+            .iter()
+            .flat_map(|&ticks| send_frame(&mut world, ticks))
+            .collect()
+    }
+
+    /// The `[yaw, pitch]` of each input.
+    fn aims(sent: &[protocol::PlayerAuthInputTraceSample]) -> Vec<[f32; 2]> {
+        sent.iter().map(|input| [input.yaw, input.pitch]).collect()
+    }
+
+    /// The upright view must not feed back into an ease, or its sent aims would depend on how many
+    /// ticks each frame ran.
+    #[test]
+    fn an_ease_past_vertical_sends_the_same_aims_however_frames_group_its_ticks() {
+        let sent = aims(&sent_past_vertical(&[1, 1, 1, 1, 1], false));
+        let expected = [
+            [30.0, 110.0],
+            [30.0, 140.0],
+            [30.0, 170.0],
+            [-150.0, 10.0],
+            [-150.0, 10.0],
+        ];
+        assert_eq!(sent.len(), expected.len());
+        for (aim, expected) in sent.iter().zip(expected) {
+            for axis in 0..2 {
+                assert!((aim[axis] - expected[axis]).abs() < 1.0e-4, "{sent:?}");
+            }
+        }
+        for frames in [
+            &[2, 2, 1][..],
+            &[1, 2, 2],
+            &[2, 1, 2],
+            &[2, 1, 1, 1],
+            &[1, 1, 2, 1],
+        ] {
+            let grouped = aims(&sent_past_vertical(frames, false));
+            assert_eq!(grouped, sent, "{frames:?}");
+        }
+    }
+
+    /// A held correction rewinds between a frame's two ticks, before the view shows the first
+    /// one's eased aim. The second must still ease on from it.
+    #[test]
+    fn a_correction_between_a_frames_ticks_leaves_the_eased_aims_alone() {
+        let plain = sent_past_vertical(&[2, 2, 1], false);
+        let corrected = sent_past_vertical(&[2, 2, 1], true);
+        assert_eq!(corrected[0].position, plain[0].position);
+        assert!(
+            corrected[1].position[0] > plain[1].position[0] + 0.1,
+            "the correction applies before the frame's second tick: {corrected:?}"
+        );
+        assert_eq!(aims(&corrected), aims(&plain));
     }
 
     /// The published view keeps what 32-bit rounding takes from a player far from the origin and
