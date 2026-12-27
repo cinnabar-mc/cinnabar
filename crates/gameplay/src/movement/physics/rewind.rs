@@ -236,8 +236,8 @@ impl LocalPhysicsController {
             } else {
                 &mut frame.spatial
             };
+            frame.settled &= !matches!(write, SpatialEdit::Correction(_));
             keep_spatial(writes, write);
-            frame.settled = false;
         } else if self.oldest_frame().is_some() {
             keep_spatial(&mut self.corrections.writes.next_spatial, write);
         }
@@ -367,7 +367,8 @@ impl LocalPhysicsController {
     }
 
     /// Where the newest position write left the player, for a rewind that cannot replay to it.
-    /// `None` if an earlier rewind already covered that write, as the live player moved on from it.
+    /// `None` if no correction waits for one, as every other write moved the live player when it
+    /// arrived, or if an earlier rewind already covered the newest.
     /// A placement keeps the velocity of the motion write before it.
     pub(in crate::movement) fn latest_position_write(&self) -> Option<PhysicsAnchor> {
         /// The newest position write and the velocity the player has after it.
@@ -406,6 +407,18 @@ impl LocalPhysicsController {
             if let (Some(on_ground), Some(anchor)) = (on_ground, &mut latest.anchor) {
                 anchor.on_ground = on_ground;
             }
+        }
+        let corrects = |writes: &[SpatialEdit]| {
+            writes
+                .iter()
+                .any(|write| matches!(write, SpatialEdit::Correction(_)))
+        };
+        let waiting = corrects(&self.corrections.writes.next_spatial)
+            || self.retained.controller_history.iter().any(|frame| {
+                !frame.settled && (corrects(&frame.spatial) || corrects(&frame.overtaking))
+            });
+        if !waiting {
+            return None;
         }
         let mut latest = Written::default();
         for frame in &self.retained.controller_history {

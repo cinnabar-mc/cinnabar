@@ -343,20 +343,42 @@ fn a_correction_leaves_an_unstarted_push_for_the_next_tick() {
 }
 
 /// A rewind that cannot run keeps the live player, who already moved on from the corrections an
-/// earlier rewind covered.
+/// earlier rewind covered and from the placements that moved the player as they arrived.
 #[test]
-fn a_failed_rewind_does_not_return_to_a_replayed_correction() {
-    let (mut physics, mut ticker) = walked_physics(3);
-    correct(&mut ticker, &mut physics, [0.0, 2.620_01, 6.0], 101);
-    for _ in 0..4 {
-        tick_then_settle(&mut ticker, &mut physics, forward_physics_input(), &WORLD);
+fn a_failed_rewind_does_not_return_to_where_the_player_moved_on_from() {
+    let target = [0.0, 2.620_01, 6.0];
+    for (placed, knocked) in [
+        ("correction", 104),
+        ("correction", 101),
+        ("teleport", 104),
+        ("actor move", 104),
+    ] {
+        let (mut physics, mut ticker) = walked_physics(3);
+        match placed {
+            "correction" => correct(&mut ticker, &mut physics, target, 101),
+            "teleport" => {
+                crate::movement::reconcile_move_player_teleport(
+                    &mut ticker,
+                    &mut physics,
+                    target,
+                    102,
+                    true,
+                    &WORLD,
+                )
+                .unwrap();
+            }
+            _ => physics.apply_server_actor_position(target, Some(true)),
+        }
+        for _ in 0..4 {
+            tick_then_settle(&mut ticker, &mut physics, forward_physics_input(), &WORLD);
+        }
+        let live = physics.network_position().unwrap();
+        assert!((live[2] - 6.0).abs() > 0.2, "{placed}: {live:?}");
+        physics.queue_server_motion([0.0, 0.42, 0.0], knocked);
+        assert!(physics.rewind_is_due(), "{placed}");
+        crate::movement::settle_server_writes(&mut ticker, &mut physics, &UnavailableWorld);
+        assert_eq!(physics.network_position(), Some(live), "{placed} {knocked}");
     }
-    let live = physics.network_position().unwrap();
-    assert!((live[2] - 6.0).abs() > 0.2, "{live:?}");
-    physics.queue_server_motion([0.0, 0.42, 0.0], 104);
-    assert!(physics.rewind_is_due());
-    crate::movement::settle_server_writes(&mut ticker, &mut physics, &UnavailableWorld);
-    assert_eq!(physics.network_position(), Some(live));
 }
 
 /// Flags still queued when a life or world ends never reach the next one, and a game-mode change
