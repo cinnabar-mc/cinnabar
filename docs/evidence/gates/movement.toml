@@ -510,6 +510,14 @@ summary = "Boats are accepted only for straight and turning rows; whether vanill
 closes_when = "Retail captures settle each."
 
 [[gap]]
+id = "movement-boat-current"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/sim/src/simulator/boat.rs"]
+summary = "The push of flowing water on a steered boat lacks a retail recording."
+closes_when = "A boat drifting and rowing in a flow matches retail."
+
+[[gap]]
 id = "movement-boat-gaps"
 kind = "defect"
 gate = "P3-MOVEMENT"
