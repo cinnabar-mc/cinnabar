@@ -18,7 +18,7 @@ use render_scene::{
     TransparentSortMetrics, chunk::build_presented_frame_ack,
 };
 
-fn target_expectation(
+pub(in crate::chunk) fn target_expectation(
     now: Instant,
     manifest: impl IntoIterator<Item = (SubChunkKey, u64)>,
 ) -> TargetRenderExpectation {

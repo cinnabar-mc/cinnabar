@@ -4,7 +4,7 @@ use super::{
     HeldPlacementInventory, LocalUse, PlacementContext, UsePose, UseSurroundings, VesselUse,
     VesselWorld, block_takes_use_press, candle_cake, eaten_cake, held_block_store_id,
     paired_item_block, paired_item_fits, predicted_placement, predicted_toggle, repeats_while_held,
-    seed_planting_cell,
+    seed_planting_cell, surroundings::placement_fact,
 };
 use crate::{
     interaction_authority::FrozenBlockObservation, mining::FrozenMiningSelection,
@@ -106,8 +106,7 @@ impl UsePlan {
         Some(inventory.prepare_swap(selected, result, request_id))
     }
 
-    /// Whether the use starts the item's cooldown, which vanilla's `GameMode::useItemOn` does
-    /// after a successful item use that leaves something in the hand.
+    /// A successful item use starts its cooldown only if something remains in hand.
     pub fn starts_cooldown(&self, change: Option<&PredictedSlotChange>) -> bool {
         match self.outcome {
             LocalUse::UseItem => true,
@@ -166,8 +165,7 @@ impl UseScene<'_, '_> {
         if !ready && outcome != LocalUse::Interact {
             outcome = LocalUse::Nothing;
         }
-        // Door and bed items are not block items; native `DoorItem` and `BedItem` place through
-        // the item's own use and report the same success, which starts the repeat delay.
+        // Doors and beds place through item use. Success starts the placement repeat delay.
         let paired = identifier
             .filter(|_| item.block_runtime_id() == 0)
             .and_then(|identifier| paired_item_block(collisions, mode, identifier));
@@ -224,7 +222,14 @@ impl UseScene<'_, '_> {
                 build_height,
                 |cell| {
                     let block = palette.primary_runtime_id(cell).ok()?;
-                    Some(collisions.block_facts(mode, block))
+                    Some(placement_fact(
+                        collisions,
+                        mode,
+                        palette,
+                        cell,
+                        block,
+                        surroundings.held.placement,
+                    ))
                 },
             )
         {

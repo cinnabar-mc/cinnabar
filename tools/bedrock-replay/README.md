@@ -64,6 +64,32 @@ packets arrive as session batches. The first report burst covers startup as one
 handoff, independent of the play burst limits. Later bursts use the requested
 packet and byte limits. No second Minecraft login runs on the local connection.
 
+## Check client replies
+
+By default the helper drains client frames without inspecting them. Add
+`-outgoing-summary` for a packet count and counts by ID under `outgoing` in the
+report. Either file flag below also enables the summary.
+
+```sh
+-record-outgoing "$EVIDENCE/replies.cnbrcap" \
+  -expect-outgoing "$FIXTURES/reference.cnbrcap" -outgoing-id 45
+```
+
+`-record-outgoing` writes a new serverbound-only v3 file. `-expect-outgoing` reads
+serverbound records from a complete v2/v3 capture, which can be the input capture
+or a previous reply recording. Both observe Batch frames after Connect through
+client exit or the end of `-hold`. Repeat `-outgoing-id` to select decimal packet
+IDs on both sides. Omit it to compare every reply. ID 45 selects Respawn in the
+[fog reset fixture](../localserver/fixtures/fog_reset/README.md).
+
+Assertions compare ordered packet IDs and exact body bytes after the header varint.
+Timestamps, sequence numbers, subclient bits and batch boundaries are excluded.
+A missing, extra, reordered or differing reply fails the run. The report identifies
+the first mismatch by zero-based packet index and, for body differences, byte offset.
+`BEDROCK_REPLAY_DELIVERED` only confirms server packet delivery. Require a successful
+exit and `complete` before using a recording as a reference. Assertions reject gaps,
+truncation and empty selections.
+
 ## Fidelity and report interpretation
 
 The helper reads legacy raw captures and versioned captures, identified by their magic.
@@ -92,7 +118,7 @@ The helper reads legacy raw captures and versioned captures, identified by their
   Relay replacements omit pick diagnostics when identical input packet bytes carry different
   frozen states, because the surviving producer cannot be identified.
 
-Serverbound records are counted and ignored. The report's `capture` section gives the
+The delivery schedule skips serverbound records. The report's `capture` section gives the
 `format`, `serverbound_records_ignored`, `dropped_packets` from gap records and whether
 the capture was `truncated`: stopped by its size limit, or ending inside a record because
 the client crashed or was killed while writing. A capture with gaps or truncation replays
@@ -124,7 +150,7 @@ each burst's source record range, scheduled time and actual flush time. Repeat
 the same capture, packs, burst settings, client build, carrier hashes, cache state,
 presentation settings and focus/occlusion conditions for before/after work.
 
-With a v2 capture, `-original-timing` replaces the fixed schedule with the recorded
+With a v2/v3 capture, `-original-timing` replaces the fixed schedule with the recorded
 times: each play burst is due when its first packet was received, counted from
 StartGame's, and packets received within 1 ms of it join the burst within the packet
 and byte limits. The report sets `original_timing`. The client records a packet when its

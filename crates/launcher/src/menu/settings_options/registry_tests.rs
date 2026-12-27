@@ -51,6 +51,21 @@ fn cinnabar_badge_display_is_independent_and_defaults_on() {
 }
 
 #[test]
+fn retired_unastar_override_is_ignored_without_losing_other_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(super::SETTINGS_FILE);
+    let bytes = br#"{"values":{"experimental_unastar_server":1,"verbose_logging":1}}"#;
+    std::fs::write(&path, bytes).unwrap();
+    let loaded = SettingsOptions::load(&path);
+    assert_eq!(loaded, SettingsOptions::decode(bytes).unwrap());
+    assert!(loaded.verbose_logging());
+    assert_eq!(SettingId::from_name("experimental_unastar_server"), None);
+    loaded.save(&path).unwrap();
+    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert!(saved["values"].get("experimental_unastar_server").is_none());
+}
+
+#[test]
 fn registered_ids_keep_names_and_indices_unique_at_string_boundaries() {
     let mut names = BTreeSet::new();
     for (index, option) in SETTINGS_OPTIONS.iter().enumerate() {

@@ -6,12 +6,8 @@ use super::*;
 const BRUSH_EFFECTS_COOLDOWN_TICKS: u64 = 8;
 
 impl ItemUseRuntime {
-    /// Starts the held use an admitted item use on a block begins on its build tick, as
-    /// vanilla's `BrushItem::_useOn` starts using the brush with its maximum use duration.
-    /// A running use of the same selection is kept, since vanilla's start ignores the item it
-    /// is already using; a stale use of another selection is replaced. The use button owns
-    /// the use, so button-up sends the release. Returns whether a use started, so the caller
-    /// can flag that tick's input.
+    /// Starts a held use on the build tick for up to `max_ticks`, released on button-up.
+    /// Returns false and keeps the original timer if the same selection is already in use.
     pub fn start_use_on(
         &mut self,
         selection: FrozenMiningSelection,
@@ -47,9 +43,7 @@ impl ItemUseRuntime {
         true
     }
 
-    /// Whether a brush's successful use on a block at `tick` draws its dust, as vanilla's
-    /// `BrushItem::_useOn` does once its `BrushEffectsCooldownComponent` tick has passed;
-    /// drawing restarts that cooldown.
+    /// Returns true after the brush's dust cooldown expires and restarts it for that stroke.
     pub fn brush_effects_due(&mut self, tick: u64) -> bool {
         if self.brush_effects_until >= tick {
             return false;

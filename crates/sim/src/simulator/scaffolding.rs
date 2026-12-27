@@ -152,9 +152,8 @@ fn measure(
     }
 }
 
-/// Whether the single cell at the feet is climbable, as vanilla's
-/// `Actor::onClimbableBlock` reads it: the column under the actor's position
-/// at the box's feet height. A cell without usable facts is not climbable.
+/// Checks only the cell under the actor's position at the feet of its collision box.
+/// A cell without usable facts counts as unclimbable.
 fn feet_climbable(
     world: &(impl CollisionWorld + ?Sized),
     feet: crate::Vec3,

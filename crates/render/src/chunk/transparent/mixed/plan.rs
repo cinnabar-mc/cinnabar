@@ -1,6 +1,20 @@
 use super::*;
 use crate::chunk::transparent::face_metric::TransparentFaceMetric;
+use meshing::liquid::{TRANSPARENT_WATER_DRAW_FLAG, TRANSPARENT_WATER_RECORD_FLAG};
 use render_scene::{ChunkRenderInstance, ChunkTextureAssets};
+
+/// Instance and base vertex consumed by the ordered face vertex entry point.
+pub(in crate::chunk) fn model_reference(draw: u32, metadata: u32) -> [u32; 2] {
+    [draw, metadata * 4]
+}
+
+/// Direct record addressing avoids a second lookup through the sorted water table.
+pub(in crate::chunk) fn water_reference(record: u32) -> [u32; 2] {
+    [
+        record | TRANSPARENT_WATER_DRAW_FLAG | TRANSPARENT_WATER_RECORD_FLAG,
+        0,
+    ]
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum MixedStream {

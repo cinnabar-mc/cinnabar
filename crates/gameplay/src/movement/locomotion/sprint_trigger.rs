@@ -56,7 +56,12 @@ impl SprintTrigger {
         } else {
             observed
         };
-        self.double_tap_ticks = self.double_tap_ticks.saturating_sub(1);
+        // Item slowdown clears the first tap before the reduced forward input looks like key-up.
+        self.double_tap_ticks = if intent.sprint_start_blocked {
+            0
+        } else {
+            self.double_tap_ticks.saturating_sub(1)
+        };
         let forward = observed.move_forward >= SPRINT_THRESHOLD;
         let admission = forward
             && !intent.sprint_blocked

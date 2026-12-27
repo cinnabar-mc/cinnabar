@@ -27,6 +27,7 @@ mod store;
 mod test_support;
 mod translated;
 mod translated_setup;
+mod unastar;
 mod unpack;
 mod world;
 
@@ -107,6 +108,7 @@ pub fn open(layout: &InstallLayout) -> Result<Manager, WorldError> {
     let mut bds = bds::BdsRunner::new(Arc::clone(&provisioner), pin.bds_container_image.clone());
     bds.translation = translation;
     parts.runner = Some(Arc::new(bds));
+    parts.unastar = Some(Arc::new(unastar::UnastarRunner::new(layout)));
     parts.setup = Some(Arc::clone(&provisioner));
     let manager = Manager::from_parts(parts);
     tracing::info!(

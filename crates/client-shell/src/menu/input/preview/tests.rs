@@ -21,11 +21,16 @@ use {
 const PHYSICAL: [u32; 2] = [1280, 720];
 
 fn fixture() -> (App, Entity) {
+    let mut menu = MenuRuntime::new(true, 2, "Player".into());
+    menu.activate(MenuAction::Navigate(MenuScreen::DressingRoom));
+    menu_fixture(menu)
+}
+
+/// Runs the menu against a focused window with a draggable character.
+fn menu_fixture(menu: MenuRuntime) -> (App, Entity) {
     let mut presentation =
         UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap();
     presentation.set_player_preview_skin(None, Default::default());
-    let mut menu = MenuRuntime::new(true, 2, "Player".into());
-    menu.activate(MenuAction::Navigate(MenuScreen::DressingRoom));
     let mut app = App::new();
     app.add_plugins(MinimalPlugins)
         .add_message::<KeyboardInput>()
@@ -61,6 +66,11 @@ fn fixture() -> (App, Entity) {
 
 fn frame(app: &mut App) -> [f32; 4] {
     let view = app.world().resource::<MenuRuntime>().view();
+    paint(app, view, 1.0)
+}
+
+/// Builds the live hit targets and returns the character pose drawn with them.
+fn paint(app: &mut App, view: launcher::menu::MenuView, dpi: f32) -> [f32; 4] {
     app.world_mut()
         .resource_scope(|world, mut presentation: Mut<UiPresentationResource>| {
             presentation.set_menu_view(Some(view));
@@ -71,7 +81,7 @@ fn frame(app: &mut App) -> [f32; 4] {
                     &UiRuntime::new(1),
                     0,
                     PHYSICAL,
-                    DpiScale::new(1.0).unwrap(),
+                    DpiScale::new(dpi).unwrap(),
                 )
                 .unwrap();
             presentation.menu_player_preview_angles()
@@ -151,6 +161,121 @@ fn touch(app: &mut App, window: Entity, phase: TouchPhase, position: Vec2) {
         id: 17,
     });
     app.update();
+}
+
+#[test]
+fn back_on_home_keeps_head_tracking_and_a_simultaneous_click() {
+    use launcher::menu::settings_options::SettingsOptions;
+
+    let mut menu = MenuRuntime::new(true, 2, "Player".into());
+    menu.preferences.settings_options =
+        SettingsOptions::decode(br#"{"keys":{"key.menuCancel":258}}"#)
+            .unwrap()
+            .into();
+    let (mut app, window) = menu_fixture(menu);
+    let presentation = app.world().resource::<UiPresentationResource>();
+    let character = centre(presentation.menu_player_preview_bounds().unwrap());
+    let play = centre(
+        presentation
+            .menu_action_bounds(MenuAction::Navigate(MenuScreen::Play))
+            .unwrap(),
+    );
+    let neutral = frame(&mut app);
+    pointer(&mut app, window, play, None);
+    let looking = frame(&mut app);
+    assert_ne!(looking, neutral);
+    let back = |app: &mut App| {
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Right);
+    };
+    back(&mut app);
+    app.update();
+    assert_eq!(frame(&mut app), looking);
+
+    pointer(&mut app, window, character, Some(ButtonState::Pressed));
+    pointer(&mut app, window, play, None);
+    assert_ne!(frame(&mut app)[0], looking[0]);
+    pointer(&mut app, window, play, Some(ButtonState::Released));
+    let menu = app.world().resource::<MenuRuntime>();
+    assert_eq!(menu.screen(), MenuScreen::Home, "dragging across Play");
+
+    back(&mut app);
+    pointer(&mut app, window, play, Some(ButtonState::Pressed));
+    assert_eq!(
+        app.world().resource::<MenuRuntime>().screen(),
+        MenuScreen::Play
+    );
+    back(&mut app);
+    pointer(&mut app, window, play, Some(ButtonState::Released));
+    assert_eq!(
+        app.world().resource::<MenuRuntime>().screen(),
+        MenuScreen::Home
+    );
+    app.world_mut()
+        .resource_mut::<MenuRuntime>()
+        .activate(MenuAction::OpenExitDialog);
+    back(&mut app);
+    app.update();
+    let menu = app.world().resource::<MenuRuntime>();
+    assert!(menu.view().dialog.is_none());
+}
+
+#[test]
+fn a_finger_turning_the_home_character_does_not_claim_a_mouse_click_on_a_button() {
+    use launcher::menu::{settings_options::SettingsOptions, updates};
+
+    let dpi = 1.25;
+    for action in [
+        MenuAction::Navigate(MenuScreen::Play),
+        MenuAction::Navigate(MenuScreen::Settings),
+        MenuAction::Navigate(MenuScreen::DressingRoom),
+        MenuAction::Update(updates::Action::Restart),
+    ] {
+        let mut menu = MenuRuntime::new(true, 1, "Player".into());
+        menu.preferences.settings_options =
+            SettingsOptions::decode(br#"{"keys":{"key.menuCancel":257}}"#)
+                .unwrap()
+                .into();
+        let (mut app, window) = menu_fixture(menu);
+        app.world_mut()
+            .get_mut::<Window>(window)
+            .unwrap()
+            .resolution
+            .set_scale_factor_override(Some(dpi));
+        let menu = app.world().resource::<MenuRuntime>();
+        let scale = menu.gui_scale_preference();
+        let mut view = menu.view();
+        view.updates.ready = Some(updates::Ready {
+            release: view.updates.running.clone(),
+            switching: false,
+            writable: true,
+            protocol_required: false,
+        });
+        let mut presentation = app.world_mut().resource_mut::<UiPresentationResource>();
+        presentation.set_safe_area(ui::SafeArea::new(32.0, 12.0, 8.0, 0.0).unwrap());
+        presentation.set_gui_scale_preference(scale);
+        paint(&mut app, view, dpi);
+        let presentation = app.world().resource::<UiPresentationResource>();
+        let start = centre(presentation.menu_player_preview_bounds().unwrap());
+        let button = centre(presentation.menu_action_bounds(action).unwrap());
+        touch(&mut app, window, TouchPhase::Started, start);
+        touch(&mut app, window, TouchPhase::Moved, start + Vec2::X * 16.0);
+        let presentation = app.world().resource::<UiPresentationResource>();
+        let rotation = presentation.menu_player_preview_input().1;
+        assert_ne!(rotation, 0.0);
+        pointer(&mut app, window, button, Some(ButtonState::Pressed));
+        let menu = app.world().resource::<MenuRuntime>();
+        assert_eq!(menu.view().pressed, Some(action));
+        if let MenuAction::Navigate(screen) = action {
+            assert_eq!(menu.screen(), screen);
+        } else {
+            // Update leaves this fixture on Home. The old finger must no longer turn the body.
+            touch(&mut app, window, TouchPhase::Moved, start);
+        }
+        let presentation = app.world().resource::<UiPresentationResource>();
+        assert_eq!(presentation.menu_player_preview_input().1, rotation);
+    }
 }
 
 #[test]

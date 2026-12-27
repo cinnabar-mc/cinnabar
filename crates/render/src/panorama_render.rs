@@ -135,8 +135,7 @@ fn panorama_visible(gpu: Option<Res<PanoramaGpu>>) -> bool {
 struct PanoramaGpu {
     uniform: Buffer,
     sampler: Sampler,
-    _texture: Texture,
-    texture_view: TextureView,
+    faces: Option<(Texture, TextureView)>,
     faces_revision: Option<u64>,
     /// Frames to wait before retrying faces the device had no memory for.
     upload_backoff: u8,
@@ -148,13 +147,15 @@ struct PanoramaGpu {
 const FACES_LABEL: &str = "menu panorama faces";
 const UPLOAD_RETRY_FRAMES: u8 = 60;
 
+/// Builds the six layers and their array view as one fallible upload.
 fn texture_array(
     device: &RenderDevice,
     queue: &RenderQueue,
     side: u32,
     pixels: &[u8],
-) -> (Texture, TextureView) {
-    let texture = device.create_texture_with_data(
+) -> Option<(Texture, TextureView)> {
+    crate::gpu_allocation::texture_with_data(
+        device,
         queue,
         &TextureDescriptor {
             label: Some(FACES_LABEL),
@@ -173,17 +174,15 @@ fn texture_array(
         },
         TextureDataOrder::LayerMajor,
         pixels,
-    );
-    let view = texture.create_view(&TextureViewDescriptor {
-        label: Some("menu panorama face layers"),
-        dimension: Some(TextureViewDimension::D2Array),
-        ..default()
-    });
-    (texture, view)
+        &TextureViewDescriptor {
+            label: Some("menu panorama face layers"),
+            dimension: Some(TextureViewDimension::D2Array),
+            ..default()
+        },
+    )
 }
 
 fn init_gpu(mut commands: Commands, device: Res<RenderDevice>, queue: Res<RenderQueue>) {
-    let (texture, texture_view) = texture_array(&device, &queue, 1, &[0; 24]);
     commands.insert_resource(PanoramaGpu {
         uniform: device.create_buffer_with_data(&BufferInitDescriptor {
             label: Some("menu panorama view"),
@@ -200,8 +199,7 @@ fn init_gpu(mut commands: Commands, device: Res<RenderDevice>, queue: Res<Render
             mipmap_filter: wgpu::MipmapFilterMode::Nearest,
             ..default()
         }),
-        _texture: texture,
-        texture_view,
+        faces: texture_array(&device, &queue, 1, &[0; 24]),
         faces_revision: None,
         upload_backoff: 0,
         visible: false,
@@ -219,21 +217,14 @@ fn prepare_panorama(
     gpu.upload_backoff = gpu.upload_backoff.saturating_sub(1);
     if gpu.faces_revision != Some(scene.faces_revision) && gpu.upload_backoff == 0 {
         let uploaded = match &scene.faces {
-            Some(faces) => {
-                let bytes = faces.layer_major().len() as u64;
-                let uploaded = crate::gpu_allocation::checked(&device, FACES_LABEL, bytes, || {
-                    texture_array(&device, &queue, faces.side(), faces.layer_major())
-                });
-                if uploaded.is_some() {
-                    scene.mark_uploaded(scene.faces_revision);
-                }
-                uploaded
-            }
-            None => Some(texture_array(&device, &queue, 1, &[0; 24])),
+            Some(faces) => texture_array(&device, &queue, faces.side(), faces.layer_major()),
+            None => texture_array(&device, &queue, 1, &[0; 24]),
         };
-        if let Some((texture, view)) = uploaded {
-            gpu._texture = texture;
-            gpu.texture_view = view;
+        if let Some(faces) = uploaded {
+            gpu.faces = Some(faces);
+            if scene.faces.is_some() {
+                scene.mark_uploaded(scene.faces_revision);
+            }
             gpu.faces_revision = Some(scene.faces_revision);
             gpu.bind_group = None;
         } else {
@@ -385,6 +376,9 @@ fn prepare_bind_group(
     if gpu.bind_group.is_some() {
         return;
     }
+    let Some((_, view)) = &gpu.faces else {
+        return;
+    };
     gpu.bind_group = Some(device.create_bind_group(
         "menu panorama bind group",
         &pipeline_cache.get_bind_group_layout(&pipeline.bind_group_layout),
@@ -395,7 +389,7 @@ fn prepare_bind_group(
             },
             BindGroupEntry {
                 binding: 1,
-                resource: BindingResource::TextureView(&gpu.texture_view),
+                resource: BindingResource::TextureView(view),
             },
             BindGroupEntry {
                 binding: 2,
@@ -548,7 +542,14 @@ mod review_tests {
         let (mut app, _) = fixture::app();
         app.init_resource::<PanoramaScene>();
         app.world_mut().run_system_once(init_gpu).unwrap();
-        let initial = app.world().resource::<PanoramaGpu>().texture_view.id();
+        let initial = app
+            .world()
+            .resource::<PanoramaGpu>()
+            .faces
+            .as_ref()
+            .unwrap()
+            .1
+            .id();
         app.world_mut()
             .resource_mut::<PanoramaScene>()
             .set_faces(Some(std::sync::Arc::new(
@@ -559,15 +560,65 @@ mod review_tests {
             app.world_mut().run_system_once(prepare_panorama).unwrap();
         }
         let gpu = app.world().resource::<PanoramaGpu>();
-        assert_eq!(gpu.texture_view.id(), initial);
+        assert_eq!(gpu.faces.as_ref().unwrap().1.id(), initial);
         assert_eq!(gpu.faces_revision, None);
+        app.world_mut()
+            .resource_mut::<PanoramaScene>()
+            .release_uploaded_faces();
+        assert!(app.world().resource::<PanoramaScene>().faces.is_some());
         for _ in 0..UPLOAD_RETRY_FRAMES {
             app.world_mut().run_system_once(prepare_panorama).unwrap();
         }
         let revision = app.world().resource::<PanoramaScene>().faces_revision;
         let gpu = app.world().resource::<PanoramaGpu>();
-        assert_ne!(gpu.texture_view.id(), initial);
+        assert_ne!(gpu.faces.as_ref().unwrap().1.id(), initial);
         assert_eq!(gpu.faces_revision, Some(revision));
+        app.world_mut()
+            .resource_mut::<PanoramaScene>()
+            .release_uploaded_faces();
+        assert!(app.world().resource::<PanoramaScene>().faces.is_none());
+    }
+
+    /// A rejected texture also fails subsequent writes and view creation inside the upload.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn invalid_face_array_does_not_leak_validation_errors() {
+        let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor {
+            required_limits: wgpu::Limits {
+                max_texture_array_layers: 1,
+                ..default()
+            },
+            ..default()
+        });
+        let device = RenderDevice::from(device);
+        let outer = device
+            .wgpu_device()
+            .push_error_scope(wgpu::ErrorFilter::Validation);
+        let faces = texture_array(&device, &RenderQueue::new(queue), 1, &[0; 24]);
+        assert!(bevy::tasks::block_on(outer.pop()).is_none());
+        assert!(faces.is_none());
+    }
+
+    /// A failed startup cover has no view to bind and can be prepared later.
+    #[test]
+    fn missing_cover_retries_without_binding_an_invalid_view() {
+        let (mut app, _) = fixture::app();
+        app.init_resource::<PanoramaScene>()
+            .init_resource::<PanoramaPipeline>();
+        let world = app.world_mut();
+        {
+            let _failure = crate::gpu_allocation::inject(|label, _| label == FACES_LABEL);
+            world.run_system_once(init_gpu).unwrap();
+            world.run_system_once(prepare_panorama).unwrap();
+            world.run_system_once(prepare_bind_group).unwrap();
+            let gpu = world.resource::<PanoramaGpu>();
+            assert!(gpu.faces.is_none() && gpu.bind_group.is_none());
+        }
+        for _ in 0..UPLOAD_RETRY_FRAMES {
+            world.run_system_once(prepare_panorama).unwrap();
+        }
+        world.run_system_once(prepare_bind_group).unwrap();
+        assert!(world.resource::<PanoramaGpu>().bind_group.is_some());
     }
 
     #[test]

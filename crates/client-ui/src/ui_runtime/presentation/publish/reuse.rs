@@ -206,10 +206,11 @@ impl UiPresentationRuntime {
             .engine
             .as_deref()
             .is_some_and(ui_engine::engine::FormEngine::texture_completions_waiting);
-        // Closed-inventory preparation runs on a worker that only builds service; it finishes
-        // during idle frames rather than on the frame that opens the inventory.
-        let preparing = self.engine_inventory_preparation_pending();
-        artwork | images | decodes | preparing | self.images.session_icons.packing()
+        artwork
+            | images
+            | decodes
+            | self.projections.preparing_inventory
+            | self.images.session_icons.packing()
     }
 
     /// Records the frame just built from `inputs` for later repeats.

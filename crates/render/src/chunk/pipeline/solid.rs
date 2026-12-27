@@ -23,6 +23,7 @@ pub(in crate::chunk) fn solid_cull_camera(view: &ExtractedView) -> Option<[f64; 
     Some(exact.to_array())
 }
 
+#[derive(Default)]
 pub(in crate::chunk) struct ChunkSolidIndirectBatch {
     pub(in crate::chunk) camera: Option<[f64; 3]>,
     /// The [`meshing::facing_cell`] of the camera `cubes`' commands were built for.
@@ -30,22 +31,12 @@ pub(in crate::chunk) struct ChunkSolidIndirectBatch {
     pub(in crate::chunk) cubes: ChunkIndirectBatch,
 }
 
-impl ChunkSolidIndirectBatch {
-    /// A batch over `cubes` whose commands the next prepare builds for its camera.
-    pub(in crate::chunk) fn new(cubes: Vec<Entity>) -> Self {
-        Self {
-            camera: None,
-            facing: None,
-            cubes: ChunkIndirectBatch::new(cubes),
-        }
-    }
-}
-
 #[derive(Resource, Default)]
 pub(in crate::chunk) struct ChunkSolidIndirectBatches(
     pub(in crate::chunk) HashMap<Entity, ChunkSolidIndirectBatch>,
 );
 
+#[cfg(test)]
 /// Every valid cube stream counts as drawn, even when none of its solid runs face the camera.
 pub(in crate::chunk) fn prepare_solid_indirect_batch_draws<'a>(
     allocations: impl IntoIterator<Item = (Entity, &'a GpuChunkAllocation)>,

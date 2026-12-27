@@ -361,6 +361,15 @@ fn input_modes_follow_their_source_gates() {
 }
 
 #[test]
+fn absent_devices_need_no_sample_buffers() {
+    for limit in [MAX_CONTROLLERS, MAX_TOUCH_CONTACTS] {
+        let empty = select_lowest_by_key(std::iter::empty::<u64>(), limit, |id| *id);
+        assert_eq!(empty.samples.capacity(), 0);
+        assert_eq!(empty.ignored, 0);
+    }
+}
+
+#[test]
 fn device_sampling_keeps_lowest_stable_ids_and_counts_overflow() {
     let controllers = (0..=MAX_CONTROLLERS)
         .rev()

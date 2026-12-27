@@ -652,6 +652,54 @@ fn remote_layer(
     frame.layers_with_skin(1).unwrap().render[0].clone()
 }
 
+#[test]
+fn remote_worn_overrides_reuse_samples_unless_the_script_or_condition_reads_live_inputs() {
+    use crate::test_support::{scalar, setup_program};
+    use MolangOp::*;
+    use assets::MolangSymbolKind::{Query, Variable};
+    let constant = setup_program(
+        &[(Variable, "variable.attack_time")],
+        &[Push(scalar(0.0)), StoreVariable(0), Push(scalar(0.0))],
+    );
+    let live = setup_program(
+        &[
+            (Query, "query.frame_alpha"),
+            (Variable, "variable.attack_time"),
+        ],
+        &[LoadQuery(0), StoreVariable(1), Push(scalar(0.0))],
+    );
+    for (program, live_condition, expected) in [
+        (None, false, 0.1),
+        (Some(constant.clone()), false, 0.1),
+        (Some(constant), true, 0.2),
+        (Some(live), false, 0.2),
+    ] {
+        let (mut store, actors) = moving_fixture();
+        let mut compiled = crate::test_support::compiled_fixture();
+        if live_condition {
+            compiled.molang_symbols[1].identifier = "query.distance_from_camera".into();
+            compiled.molang_ops[13] = LoadQuery(1);
+            compiled.rig_bindings[0].item_condition = Some(3);
+        }
+        let mut pack = RuntimeEntityAssets::from_compiled(compiled).unwrap();
+        pack.bind_parent_setup("minecraft:elytra", 0, program);
+        store.set_pack(Some((Arc::new(pack), vec![])));
+        store.insert(1, 0, &actors[&1]);
+        let mut items = SlotItems::default();
+        items.armor[1] = Some("minecraft:elytra".into());
+        store.advance_tick(&actors, None, None, true, false, |_| ActorTickContext {
+            slot_items: Some(Arc::new(items.clone())),
+            ..Default::default()
+        });
+        let camera = ([0.0; 2], [0.0, 0.0, 90.0]);
+        assert_eq!(remote_layer(&store, &actors, camera, 0.1).color[0], 0.1);
+        assert_eq!(
+            remote_layer(&store, &actors, camera, 0.2).color[0],
+            expected
+        );
+    }
+}
+
 /// Moves the frame-fraction tint to the next query slot so `query.distance_from_camera` can
 /// take its ordered place.
 fn camera_symbol_before_tint(compiled: &mut assets::CompiledEntityAssets) {

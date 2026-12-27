@@ -138,12 +138,10 @@ bindings! {
         None, false, None;
     DebugOverlay => "key.debugOverlay", None, Some(DeviceRow::Extra(8, Some(PhysicalControl::KeyboardUsage(0x3c)))), None,
         None, false, Some("Debug Overlay");
-    // Vanilla's keyboard default (`_populateKeyboardDefaults`) puts Mob Effects on Z.
+    // Mob Effects defaults to Z.
     MobEffects => "key.mobEffects", None, Some(DeviceRow::Extra(9, Some(PhysicalControl::KeyboardUsage(0x1d)))), None,
         None, false, None;
-    // Vanilla's keyboard default (`_populateKeyboardDefaults`) puts Menu Cancel on the Back mouse
-    // button (mouse code 4 here), after Mob Effects. Screens also cancel on the fixed Escape and
-    // platform Back keys, which are not part of this binding.
+    // Menu Cancel defaults to mouse Back (button 4). Escape and platform Back always cancel.
     MenuCancel => "key.menuCancel", None, Some(DeviceRow::Extra(10, Some(PhysicalControl::MouseButton(4)))), None,
         None, true, None;
     // Iris's "Reload Shaders" on R.

@@ -157,8 +157,7 @@ pub(in crate::chunk) struct ChunkGpuArena {
     pub(in crate::chunk) pending_removals: BTreeSet<Entity>,
     pub(in crate::chunk) retirement_budget: TransparentRetirementBudget,
     pub(in crate::chunk) migration: Option<ArenaMigration>,
-    /// A failed speculative allocation waits until arena storage has been released.
-    pub(in crate::chunk) growth_blocked: bool,
+    pub(in crate::chunk) growth: super::layout::GrowthBackoff,
     /// Advances only when owned ranges become reusable.
     pub(in crate::chunk) release_revision: u64,
     /// The per-quad tint cache, its fallback binding and the allocations awaiting a bake.
@@ -837,7 +836,7 @@ pub(in crate::chunk) fn allocate_origin(arena: &mut ChunkGpuArena) -> Option<u32
 /// Returns a retired slot and makes blocked growth eligible for retry.
 pub(in crate::chunk) fn release_origin(arena: &mut ChunkGpuArena, index: u32) {
     arena.release_revision = arena.release_revision.wrapping_add(1);
-    arena.growth_blocked = false;
+    arena.growth.speculative_blocked = false;
     arena.free_origins.release(index);
     arena.origin_len = arena.free_origins.positions.len();
 }
@@ -886,7 +885,7 @@ pub(in crate::chunk) fn release_completed_transparent_retirements(
         }
         let bytes = retirement.owned_bytes();
         arena.release_revision = arena.release_revision.wrapping_add(1);
-        arena.growth_blocked = false;
+        arena.growth.speculative_blocked = false;
         if let Some((range, capacity)) = retirement.quad {
             release_quad_range(
                 &mut arena.quad_len,

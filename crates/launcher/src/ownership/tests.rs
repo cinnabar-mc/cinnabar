@@ -66,22 +66,29 @@ fn an_unusable_store_drops_only_the_local_source() {
 /// Only AtlasOS missing both the game and Gaming Services drops the store source, and then only it.
 #[test]
 fn atlas_os_without_gaming_services_leaves_only_the_account_source() {
-    for atlas_os in [false, true] {
-        for gaming_services in [false, true] {
-            let found = LocalProbe::windows(true, atlas_os, gaming_services);
-            assert!(found.store_usable);
-            assert_eq!(found.install, LocalInstall::Found);
-            let missing = LocalProbe::windows(false, atlas_os, gaming_services);
-            assert_eq!(missing.install, LocalInstall::NotFound);
-            assert_eq!(missing.store_usable, !atlas_os || gaming_services);
-        }
+    use LocalInstall::{Found, NotFound, Unreadable};
+    for (services, usable, expected) in [
+        (None, true, NotFound),
+        (Some(Found), true, NotFound),
+        (Some(NotFound), false, NotFound),
+        (Some(Unreadable), true, Unreadable),
+    ] {
+        let found = LocalProbe::windows(Found, services);
+        assert!(found.store_usable);
+        assert_eq!(found.install, Found);
+        let unreadable = LocalProbe::windows(Unreadable, services);
+        assert!(unreadable.store_usable);
+        assert_eq!(unreadable.install, Unreadable);
+        let missing = LocalProbe::windows(NotFound, services);
+        assert_eq!((missing.store_usable, missing.install), (usable, expected));
     }
     for account in [false, true] {
         let windows = Sources {
             local_install: Some(Store::Microsoft),
             account,
         };
-        let atlas = windows.with_store_usable(LocalProbe::windows(false, true, false).store_usable);
+        let atlas =
+            windows.with_store_usable(LocalProbe::windows(NotFound, Some(NotFound)).store_usable);
         assert_eq!(atlas.local_install, None);
         assert_eq!(atlas.gated(), account);
     }
@@ -151,7 +158,7 @@ fn verifying_after_the_clock_moves_back_restores_fast_starts() {
 }
 
 #[test]
-fn a_clock_problem_never_blocks_by_itself() {
+fn a_clock_rollback_requires_verification_even_offline() {
     let seen = Pass {
         latest_clock: T0 + 5 * DAY,
         ..pass(T0)
@@ -160,7 +167,7 @@ fn a_clock_problem_never_blocks_by_itself() {
     assert!(!pass_valid(Some(&seen), now));
     assert_eq!(
         record(Some(seen), Check::Unverifiable, "", now).1,
-        Verdict::Allow
+        Verdict::Deny(Check::Unverifiable)
     );
 }
 
@@ -186,11 +193,23 @@ fn failures_never_extend_a_pass() {
 }
 
 #[test]
-fn a_prior_pass_survives_unverifiable_checks_even_after_it_expires() {
-    let later = T0 + PASS_LIFETIME_SECS * 3;
-    let (next, verdict) = record(Some(pass(T0)), Check::Unverifiable, "", later);
+fn offline_checks_allow_only_a_current_pass() {
+    let expires = T0 + PASS_LIFETIME_SECS;
+    let (current, verdict) = record(Some(pass(T0)), Check::Unverifiable, "", expires - 1);
     assert_eq!(verdict, Verdict::Allow);
-    assert_eq!(next.map(|pass| pass.latest_clock), Some(later));
+    let (expired, verdict) = record(current, Check::Unverifiable, "", expires);
+    assert_eq!(verdict, Verdict::Deny(Check::Unverifiable));
+    assert_eq!(
+        expired,
+        Some(Pass {
+            latest_clock: expires,
+            ..pass(T0)
+        })
+    );
+    assert_eq!(
+        record(expired, Check::Unverifiable, "", expires + DAY).1,
+        Verdict::Deny(Check::Unverifiable)
+    );
 }
 
 #[test]

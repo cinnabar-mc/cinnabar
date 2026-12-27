@@ -248,7 +248,7 @@ fn contact(
             continue;
         }
         if draining.len() >= super::cosmetics::MAX_COSMETIC_EMITTERS
-            || system.emitter_count() >= particles::MAX_EMITTERS
+            || system.ordinary_emitters_full()
         {
             break;
         }

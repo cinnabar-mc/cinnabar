@@ -37,10 +37,7 @@ pub fn admit(files: &[(&str, u64)], cape: bool) -> Result<(), SkinImportError> {
             }
             resource_pack::MAX_PACK_TEXTURE_BYTES
         } else if let Some(stem) = lower.strip_suffix(".json").filter(|_| !cape) {
-            if json
-                .replace(stem.strip_suffix(".geo").unwrap_or(stem).to_owned())
-                .is_some()
-            {
+            if json.replace(stem.to_owned()).is_some() {
                 return Err(SkinImportError::Metadata);
             }
             render_api::MAX_SKIN_GEOMETRY_SOURCE_BYTES as u64
@@ -53,8 +50,11 @@ pub fn admit(files: &[(&str, u64)], cape: bool) -> Result<(), SkinImportError> {
             return Err(SkinImportError::TooLarge);
         }
     }
-    if json.is_some() && json != png {
-        return Err(SkinImportError::MissingFile);
+    if let Some(json) = json {
+        let png = png.as_deref().ok_or(SkinImportError::MissingFile)?;
+        if json != png && json.strip_suffix(".geo") != Some(png) {
+            return Err(SkinImportError::MissingFile);
+        }
     }
     Ok(())
 }
@@ -111,6 +111,17 @@ mod tests {
         assert!(admit(&[("skin.mcpack", 1)], false).is_ok());
         assert!(admit(&[("skin.mcpack", 1)], true).is_err());
         assert!(admit(&[("cape.png", 1)], true).is_ok());
+    }
+
+    #[test]
+    fn geo_can_be_part_of_the_png_name_or_a_geometry_suffix() {
+        for name in ["Robot.geo.json", "robot.geo.geo.JSON"] {
+            let files = [("robot.GEO.png", 1), (name, 1)];
+            assert!(admit(&files, false).is_ok());
+            assert!(admit(&[files[1], files[0]], false).is_ok());
+        }
+        assert!(admit(&[("robot.geo.png", 1), ("robot.json", 1)], false).is_err());
+        assert!(admit(&[("robot.geo.json", 1)], false).is_err());
     }
 
     #[test]

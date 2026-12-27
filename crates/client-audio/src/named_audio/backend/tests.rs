@@ -1,5 +1,45 @@
 use super::*;
+use crate::audio::engine::MAX_VOICES;
 use std::sync::atomic::{AtomicBool, Ordering};
+
+#[test]
+fn short_resampled_voices_hold_hardware_slots_until_the_mixer_pulls() {
+    use crate::audio::voice::{Pcm, VoiceShared};
+
+    let (controller, mut hardware) = mixer(2, 44_100);
+    let mut device = AudioDevice {
+        test_output: Some(controller),
+        ..AudioDevice::disabled()
+    };
+    let _capture = device.start_capture();
+    device.stop_capture();
+    assert!(!device.is_capturing());
+
+    let pcm = Arc::new(Pcm {
+        channels: 1,
+        rate: MIXER_RATE,
+        samples: Arc::new([512]),
+    });
+    let mut staged = Vec::new();
+    for batch in 0..4 {
+        staged.extend(
+            (0..MAX_VOICES).map(|_| {
+                VoiceSource::new(Arc::clone(&pcm), VoiceShared::new(1.0, 0.0, 1.0), false)
+            }),
+        );
+        assert!(device.submit_hardware_voices(&mut staged));
+        assert_eq!(staged.len(), batch * MAX_VOICES);
+    }
+
+    let expected = MAX_VOICES as f32 * (512.0 / 32768.0);
+    assert_eq!(hardware.next(), Some(expected));
+    assert_eq!(hardware.next(), Some(expected));
+    assert_eq!(hardware.next(), None);
+    assert_eq!(hardware.next(), None);
+    assert!(device.submit_hardware_voices(&mut staged));
+    assert_eq!(staged.len(), 2 * MAX_VOICES);
+    assert_eq!(hardware.next(), Some(expected));
+}
 
 #[test]
 fn an_output_opens_on_its_own_thread_and_drops_there_once_released() {

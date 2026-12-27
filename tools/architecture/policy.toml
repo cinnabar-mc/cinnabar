@@ -151,6 +151,10 @@ ownership_record = "THIRD_PARTY_NOTICES.md"
 path = "tools/localserver/testdata/player-preview-layers/textures/"
 ownership_record = "tools/localserver/testdata/player-preview-layers/README.md"
 
+[[owned_artifacts]]
+path = "tools/localserver/fixtures/fog_reset/pack/textures/"
+ownership_record = "tools/localserver/fixtures/fog_reset/README.md"
+
 # Generated metadata owned by assets, rather than runtime pack content.
 [[owned_artifacts]]
 path = "crates/assets/data/entity-facts-v2259.bin"
@@ -768,7 +772,17 @@ forbidden_dependencies = ["asset-compiler"]
 [[crates]]
 name = "architecture"
 path = "tools/architecture"
-allowed_dependencies = ["workspace-declarations"]
+allowed_dependencies = ["parity", "workspace-declarations"]
+
+[[crates]]
+name = "parity"
+path = "crates/parity"
+allowed_dependencies = ["json-ui", "protocol", "simulation-clock"]
+
+[[crates]]
+name = "parity-cli"
+path = "tools/parity"
+allowed_dependencies = ["architecture", "parity"]
 
 [[crates]]
 name = "devtool"
@@ -1177,6 +1191,7 @@ clock_free_crates = [
     "crates/java-resource-pack",
     "crates/json-ui",
     "crates/pack-json",
+    "crates/parity",
     "crates/meshing",
     "crates/player-state",
     "crates/render-api",
@@ -1398,7 +1413,7 @@ reason = "Java 1.21.2+ equipment texture file name renamed to the Bedrock turtle
 [[identifier_literal_exceptions]]
 path = "crates/pack-compiler/input/src/pack/block.rs"
 literal = "missing_tile"
-reason = "terrain_texture.json key that native BlockGraphics uses for blocks without graphics, not a block identifier."
+reason = "terrain_texture.json key for blocks without graphics, not a block identifier."
 
 [identifier_literals]
 owners = [

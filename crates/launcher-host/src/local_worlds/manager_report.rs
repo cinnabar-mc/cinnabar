@@ -1,7 +1,7 @@
 //! What the menu and the core learn about the open world.
 
-use bridge::{LocalTarget, LocalWorld, LocalWorldInfo, Transport, WorldState};
-use launcher::local_worlds::world::{World, WorldStatus};
+use bridge::{Backend, LocalTarget, LocalWorld, LocalWorldInfo, Transport, WorldState};
+use launcher::local_worlds::world::{BdsStatus, World, WorldStatus};
 
 use super::Manager;
 use crate::local_worlds::{lock, process::Instance};
@@ -26,12 +26,24 @@ impl Manager {
                     .and_then(|instance| instance.max_players()),
             }
         };
-        if let Some(setup) = &self.inner.setup {
-            let (setup, unavailable) = setup.status();
-            status.setup = Some(setup);
+        if status.backend != Some(Backend::Unastar) {
+            let BdsStatus { setup, unavailable } = self.bds_status();
+            status.setup = setup;
             status.backend_unavailable_reason = unavailable;
         }
         status
+    }
+
+    /// Returns the dedicated server's setup and availability even while another server is open.
+    pub fn bds_status(&self) -> BdsStatus {
+        let Some(provisioner) = &self.inner.setup else {
+            return BdsStatus::default();
+        };
+        let (setup, unavailable) = provisioner.status();
+        BdsStatus {
+            setup: Some(setup),
+            unavailable,
+        }
     }
 
     /// The open world as the core routes and hosts it.
@@ -50,9 +62,10 @@ impl Manager {
                 name: world.name.clone(),
                 game_mode: world.game_mode,
                 backend: world.backend,
-                multiplayer_disabled: !world
-                    .options
-                    .enabled(launcher::local_worlds::options::WorldOption::Multiplayer),
+                multiplayer_disabled: world.backend != Backend::Bds
+                    || !world
+                        .options
+                        .enabled(launcher::local_worlds::options::WorldOption::Multiplayer),
             }),
             target,
             error: life.failure.clone(),
@@ -60,8 +73,7 @@ impl Manager {
     }
 }
 
-/// Where the core dials the running BDS world: NetherNet, through its
-/// LAN advertisement when the server publishes one.
+/// The core dials NetherNet directly unless the server advertises over LAN.
 pub(super) fn target_for(world: &World, instance: &dyn Instance) -> LocalTarget {
     let address = instance.address().to_owned();
     match instance.lan_address() {

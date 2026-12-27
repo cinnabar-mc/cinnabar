@@ -2,14 +2,14 @@
 //! control (keyed by its layout key), ticking its active instances as
 //! vanilla does and keeping the values they write.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use super::def::{AnimKind, AnimNode};
 use super::fade::{self, Fade};
 use super::paint::{ControlAnims, Motion, NodeAnim};
 use crate::sidecar::TextureSource;
-use transition::Chain;
+use transition::{Chain, artwork_loaded};
 
 /// Floor under a duration when normalizing elapsed time.
 const MIN_DURATION: f32 = 0.01;
@@ -144,6 +144,8 @@ pub struct Animator {
     destroyed_before: usize, // Removed roots when that recording started.
     /// What the last screen's layout sampled, for the paint that follows it.
     laid_out: AnimationRecord,
+    /// Artwork waits that the initial hit positions already used.
+    hit_render_waits: HashSet<String>,
     /// Button events fired so far; any of them may restart a settled animation.
     events_fired: u64,
     /// Samples for a draw that paints nothing, which may keep running without changing it.
@@ -226,11 +228,13 @@ impl Animator {
         clocks: Option<&BTreeMap<String, f64>>,
         textures: &dyn TextureSource,
     ) -> LayoutSamples {
+        let waiting = self.hit_render_waits.contains(&anims.key);
         let ready = || {
-            anims
-                .render_texture
-                .as_deref()
-                .is_none_or(|path| textures.texture(path).is_some() && !textures.loading(path))
+            !waiting
+                && anims
+                    .render_texture
+                    .as_deref()
+                    .is_none_or(|path| textures.texture(path).is_some() && !textures.loading(path))
         };
         if anims.graph.flips() && !self.components.contains_key(&anims.key) && !ready() {
             return LayoutSamples::default();
@@ -320,12 +324,9 @@ impl Animator {
         clocks: Option<&BTreeMap<String, f64>>,
         textures: Option<&dyn TextureSource>,
     ) -> Written {
+        let waiting = self.hit_render_waits.contains(&anims.key);
         self.sample_when(anims, now, clocks, || {
-            anims
-                .render_texture
-                .as_deref()
-                .zip(textures)
-                .is_none_or(|(path, source)| !source.loading(path))
+            !waiting && artwork_loaded(anims, textures)
         })
     }
 
@@ -335,7 +336,7 @@ impl Animator {
         anims: &Arc<ControlAnims>,
         now: f64,
         clocks: Option<&BTreeMap<String, f64>>,
-        loaded: impl Fn() -> bool,
+        loaded: impl FnOnce() -> bool,
     ) -> Written {
         if !anims.graph.valid() {
             return Written::default();
@@ -461,6 +462,7 @@ impl Animator {
             .retain(|_, removed| std::mem::replace(&mut removed.met, false));
         self.fired.clear();
         self.laid_out.clear();
+        self.finish_hit_sample();
         self.holds_next = false;
         self.fade_moved = false;
     }

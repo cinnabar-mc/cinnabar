@@ -340,17 +340,6 @@ pub fn parse_pack_json(bytes: &[u8]) -> Option<Value> {
     parse_jsonc(bytes).ok()
 }
 
-/// Decodes bounded pack image bytes by content for a caller that already resolved the file,
-/// only when their dimensions and allocation fit the established limits.
-pub(crate) fn decode_image(bytes: &[u8]) -> Option<DecodedTexture> {
-    decode_image_with_policy(
-        bytes,
-        detect_image_format(bytes),
-        TexturePolicy::for_device(LEGACY_TEXTURE_SIDE),
-        false,
-    )
-}
-
 /// Rejects source area and decoder allocations before retaining the decoded RGBA8 pixels.
 fn decode_image_with_policy(
     bytes: &[u8],

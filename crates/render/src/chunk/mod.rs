@@ -195,15 +195,14 @@ use pipeline::commands::{
     DrawDepthLiquidIndirectCommands, DrawModelCommands, DrawModelIndirectCommands,
     DrawTransparentLiquidCommands, DrawTransparentLiquidDirectCommands,
     DrawTransparentLiquidIndirectCommands, DrawTransparentModelCommands, OpaqueChunkViewQuery,
-    drawable_allocation_identity, front_to_back_cube_entities,
-    prepare_depth_liquid_indirect_batch_draws, prepare_indirect_batch_draws,
-    prepare_model_indirect_batch_draws, record_visibility_direct_submission,
+    drawable_allocation_identity, front_to_back_cube_entities, record_visibility_direct_submission,
     record_visibility_mdi_submissions, sorted_visible_entities,
     upload_indirect_commands_if_changed,
 };
 #[cfg(test)]
 use pipeline::commands::{
-    DrawPackedChunksIndirect, indirect_batch_draw_args, reserve_indirect_commands,
+    DrawPackedChunksIndirect, indirect_batch_draw_args, prepare_depth_liquid_indirect_batch_draws,
+    prepare_indirect_batch_draws, prepare_model_indirect_batch_draws, reserve_indirect_commands,
 };
 use pipeline::layouts::{ChunkPipeline, ChunkPipelineKey};
 use plugin::ChunkEntities;

@@ -9,6 +9,53 @@ fn vertex_lists_track_counts_without_a_device() {
 }
 
 #[test]
+fn cloth_and_dye_queue_together_before_translucent_terrain_on_the_first_frame() {
+    use bevy::render::batching::gpu_preprocessing::GpuPreprocessingMode;
+
+    let (mut app, view) = crate::queue_review_support::app();
+    app.init_resource::<BlockEntityPipeline>()
+        .init_resource::<render_scene::BlockEntityFrameResource>()
+        .init_resource::<DrawFunctions<Opaque3d>>()
+        .init_resource::<ViewBinnedRenderPhases<Opaque3d>>()
+        .add_render_command::<Opaque3d, DrawSolidCommands>()
+        .add_render_command::<Opaque3d, DrawDecalCommands>()
+        .add_render_command::<Opaque3d, DrawPortalCommands>();
+    app.world_mut()
+        .resource_mut::<ViewBinnedRenderPhases<Opaque3d>>()
+        .prepare_for_new_frame(view, GpuPreprocessingMode::None);
+    {
+        let mut frame = app
+            .world_mut()
+            .resource_mut::<render_scene::BlockEntityFrameResource>();
+        frame.solid = Arc::from([BlockEntityVertex::default(); 6]);
+        frame.decal = Arc::from([BlockEntityVertex::default(); 12]);
+    }
+    app.world_mut().run_system_once(queue_solid).unwrap();
+    let decal_pipeline = {
+        let functions = app.world().resource::<DrawFunctions<Opaque3d>>().read();
+        let phases = app.world().resource::<ViewBinnedRenderPhases<Opaque3d>>();
+        let draws: Vec<_> = phases[&view]
+            .non_mesh_items
+            .keys()
+            .map(|(key, _)| key)
+            .collect();
+        assert_eq!(draws.len(), 2);
+        assert_eq!(draws[0].draw_function, functions.id::<DrawSolidCommands>());
+        assert_eq!(draws[1].draw_function, functions.id::<DrawDecalCommands>());
+        draws[1].pipeline
+    };
+    let mut cache = app.world_mut().resource_mut::<PipelineCache>();
+    let descriptor = crate::queue_review_support::queued_descriptor(&mut cache, decal_pipeline);
+    let depth = descriptor.depth_stencil.as_ref().unwrap();
+    assert_eq!(depth.depth_compare, Some(CompareFunction::GreaterEqual));
+    assert_eq!(depth.depth_write_enabled, Some(false));
+    let target = descriptor.fragment.as_ref().unwrap().targets[0]
+        .as_ref()
+        .unwrap();
+    assert_eq!(target.blend, Some(BlendState::ALPHA_BLENDING));
+}
+
+#[test]
 fn cracks_start_on_the_same_frame_when_a_selection_highlight_already_exists() {
     let (mut app, view) = crate::queue_review_support::app();
     app.init_resource::<BlockEntityPipeline>()

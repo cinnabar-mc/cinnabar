@@ -89,8 +89,8 @@ impl Builder<'_> {
             .overlay
             .material_overrides
             .iter()
-            .map(|replacement| replacement.material)
-            .collect::<HashSet<_>>();
+            .map(|replacement| (replacement.material, replacement.animation))
+            .collect::<HashMap<_, _>>();
         for source in keys.block_sources() {
             let block = base.resolve(assets::NetworkIdMode::Sequential, source.visual);
             if !source.cube_binding_eligible
@@ -150,10 +150,10 @@ impl Builder<'_> {
                     .as_deref()
                     .or(source.carried_fallback_keys[index].as_deref())
                     .or_else(|| keys.material_source(id).map(|source| source.key.as_ref()));
-                overridden.contains(&block.face(face).material_id())
+                overridden.contains_key(&id)
                     || (material.variation_start
                         ..material.variation_start + material.variation_count)
-                        .any(|id| overridden.contains(&id))
+                        .any(|id| overridden.contains_key(&id))
                     || world_bindings[index].is_some()
                     || carried_keys[index] != base_carried
             });
@@ -170,16 +170,23 @@ impl Builder<'_> {
             if !affected && !carried_changed {
                 continue;
             }
-            if carried_keys.iter().enumerate().any(|(index, key)| {
+            let rebinds_world = world_bindings.iter().any(Option::is_some);
+            if carried_keys.iter().enumerate().any(|(index, &key)| {
                 let material = block.face(assets::BlockFace::ALL[index]).material_id();
-                let variant = keys
-                    .material_source(material)
-                    .map_or(0, |source| source.variant);
+                let original = keys.material_source(material);
+                let variant = original.map_or(0, |source| source.variant);
+                // The shared static terrain image already includes its fixed tint.
+                // An animated material cannot supply the six-face held sheet.
+                let inherits_terrain = || {
+                    !rebinds_world
+                        && original.is_some_and(|source| Some(source.key.as_ref()) == key)
+                        && overridden.get(&material) == Some(&NO_ANIMATION)
+                };
                 key.and_then(|key| self.catalog.choices(key, variant))
                     .is_some_and(|choices| {
-                        choices
-                            .iter()
-                            .any(|choice| choice.tint.is_some() || choice.overlay_color)
+                        choices.iter().any(|choice| {
+                            choice.overlay_color || (choice.tint.is_some() && !inherits_terrain())
+                        })
                     })
             }) {
                 continue;

@@ -33,6 +33,7 @@ pub struct ActorAnimationStore {
 
 #[derive(Debug)]
 pub(super) struct PackCatalog {
+    parent_setups: Option<Arc<evaluation::parent_setup::Setups>>,
     /// Rig geometry bindings with pack artwork; players may use session skin artwork instead.
     pub(super) artwork: std::collections::BTreeSet<u32>,
     pub(super) assets: Arc<RuntimeEntityAssets>,
@@ -110,8 +111,16 @@ impl ActorAnimationStore {
             if let Some(vanilla) = &self.assets {
                 layout.plans.bind_attachments(vanilla);
             }
+            let layout = Arc::new(layout);
             PackCatalog {
-                layout: Arc::new(layout),
+                parent_setups: evaluation::parent_setup::Setups::bind(
+                    &assets,
+                    &layout,
+                    self.assets
+                        .as_deref()
+                        .map(|assets| (assets, self.layout.as_ref())),
+                ),
+                layout,
                 artwork: artwork.into_iter().collect(),
                 assets,
             }
@@ -185,6 +194,10 @@ impl ActorAnimationStore {
                 .local_body
                 .set_authority(Some(authority), &mut state.java.motion);
         }
+        state.parent_setups = self
+            .pack
+            .as_ref()
+            .and_then(|pack| pack.parent_setups.clone());
         state.reset_generation = self.next_reset_generation;
         state.rest_reset_generation = self.take_rest_generation().unwrap_or(0);
         self.bump_generation();
@@ -414,6 +427,12 @@ impl ActorAnimationStore {
     pub fn get(&self, runtime_id: u64) -> Option<ActorRigSnapshot<'_>> {
         let lifetime = *self.runtime_to_lifetime.get(&runtime_id)?;
         self.snapshot(lifetime, self.rigs.get(&lifetime)?)
+    }
+
+    /// Returns the body's completed simulation yaw, including for rigs outside the view.
+    pub fn tick_body_yaw(&self, runtime_id: u64) -> Option<f32> {
+        let lifetime = self.runtime_to_lifetime.get(&runtime_id)?;
+        Some(self.rigs.get(lifetime)?.motion.body_yaw)
     }
 
     /// The local actor's full-body pose while the main evaluation drives first-person hands.

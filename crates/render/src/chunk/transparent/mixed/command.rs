@@ -56,10 +56,11 @@ impl RenderCommand<Transparent3d> for DrawMixedTerrain {
         ) else {
             return RenderCommandResult::Skip;
         };
-        let identity = &draw.identity;
+        let identity = &draw.plan.identity;
         if draw.view_entity != view_entity
             || water.view_entity != Some(view_entity)
             || identity.model.entity != item.entity()
+            || identity.water.metadata_index != allocation.metadata_index
             || identity.model.generation != allocation.generation
             || identity.model.key != allocation.key
             || allocation.model_range.as_ref() != Some(&identity.model.model_range)
@@ -84,39 +85,49 @@ impl RenderCommand<Transparent3d> for DrawMixedTerrain {
         if !frame_probe.accepts(item.entity(), frame_identity) {
             return RenderCommandResult::Skip;
         }
-        let (Some(pipeline), Some(model_args)) = (
-            pipelines.get_render_pipeline(draw.pipeline),
-            transparent_model_direct_draw_command(allocation),
-        ) else {
+        let Some(model_args) = transparent_model_direct_draw_command(allocation) else {
+            return RenderCommandResult::Skip;
+        };
+        let (pipeline, instances) = if let Some((id, range)) = &draw.batch
+            && let Some(pipeline) = pipelines.get_render_pipeline(*id)
+        {
+            (pipeline, Some(range.clone()))
+        } else if let Some(pipeline) = pipelines.get_render_pipeline(item.pipeline) {
+            (pipeline, None)
+        } else {
             return RenderCommandResult::Skip;
         };
         pass.set_render_pipeline(pipeline);
         pass.set_bind_group(0, bind_group, &[view_offset.offset]);
         pass.set_index_buffer(arena.index_buffer.slice(..), IndexFormat::Uint32);
-        for segment in draw.segments.iter() {
-            match segment.stream {
-                MixedStream::Model => {
-                    pass.draw_indexed(
-                        model_args.first_index..model_args.first_index + model_args.index_count,
-                        model_args.base_vertex,
-                        model_args.first_instance + segment.range.start
-                            ..model_args.first_instance + segment.range.end,
-                    );
-                }
-                MixedStream::Water => {
-                    let start = draw.water_range.start;
-                    let Some(args) = transparent_draw_range_args(
-                        draw.water_slot,
-                        arena.transparent_slot_refs,
-                        start + segment.range.start..start + segment.range.end,
-                    ) else {
-                        return RenderCommandResult::Skip;
-                    };
-                    pass.draw_indexed(
-                        args.first_index..args.first_index + args.index_count,
-                        args.base_vertex,
-                        args.first_instance..args.first_instance + args.instance_count,
-                    );
+        if let Some(instances) = instances {
+            pass.draw_indexed(0..STATIC_QUAD_INDICES.len() as u32, 0, instances);
+        } else {
+            for segment in &draw.plan.segments {
+                match segment.stream {
+                    MixedStream::Model => {
+                        pass.draw_indexed(
+                            model_args.first_index..model_args.first_index + model_args.index_count,
+                            model_args.base_vertex,
+                            model_args.first_instance + segment.range.start
+                                ..model_args.first_instance + segment.range.end,
+                        );
+                    }
+                    MixedStream::Water => {
+                        let start = draw.water_range.start;
+                        let Some(args) = transparent_draw_range_args(
+                            draw.water_slot,
+                            arena.transparent_slot_refs,
+                            start + segment.range.start..start + segment.range.end,
+                        ) else {
+                            return RenderCommandResult::Skip;
+                        };
+                        pass.draw_indexed(
+                            args.first_index..args.first_index + args.index_count,
+                            args.base_vertex,
+                            args.first_instance..args.first_instance + args.instance_count,
+                        );
+                    }
                 }
             }
         }

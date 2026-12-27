@@ -4,7 +4,8 @@
 use crate::queue_writes::ProfiledQueue as _;
 use bevy::render::{
     render_resource::{
-        Buffer, BufferDescriptor, BufferInitDescriptor, BufferUsages, Texture, TextureDescriptor,
+        Buffer, BufferDescriptor, BufferInitDescriptor, BufferUsages, Texture, TextureDataOrder,
+        TextureDescriptor, TextureView, TextureViewDescriptor,
     },
     renderer::{RenderDevice, RenderQueue},
 };
@@ -162,30 +163,6 @@ pub(crate) enum Requirement {
 }
 
 impl Requirement {
-    /// Marks required terrain as failed only after all allocation placements have failed.
-    pub(crate) fn attempt<T>(
-        self,
-        device: &RenderDevice,
-        allocate: impl FnOnce() -> Option<T>,
-    ) -> Option<T> {
-        let observer = (self == Self::Required)
-            .then(|| terrain_observer(device))
-            .flatten();
-        if observer
-            .as_ref()
-            .is_some_and(|flag| flag.load(Ordering::Acquire))
-        {
-            return None;
-        }
-        let resource = allocate();
-        if resource.is_none()
-            && let Some(observer) = observer
-        {
-            observer.store(true, Ordering::Release);
-        }
-        resource
-    }
-
     /// Invalidates terrain only when the allocation is required by a draw.
     pub(crate) fn checked<T>(
         self,
@@ -272,9 +249,20 @@ pub(crate) fn terrain_checked<T>(
     bytes: u64,
     create: impl FnOnce() -> T,
 ) -> Option<T> {
-    Requirement::Required.attempt(device, || {
-        checked_with_owner(device, label, bytes, true, create)
-    })
+    let observer = terrain_observer(device);
+    if observer
+        .as_ref()
+        .is_some_and(|flag| flag.load(Ordering::Acquire))
+    {
+        return None;
+    }
+    let resource = checked_with_owner(device, label, bytes, true, create);
+    if resource.is_none()
+        && let Some(observer) = observer
+    {
+        observer.store(true, Ordering::Release);
+    }
+    resource
 }
 
 /// Finds the active candidate or live renderer that owns required terrain allocations.
@@ -382,6 +370,23 @@ impl UploadRetry {
         self.wait = self.interval;
         true
     }
+}
+
+/// Publishes the texture and view together, catching validation errors from a failed allocation.
+pub(crate) fn texture_with_data(
+    device: &RenderDevice,
+    queue: &RenderQueue,
+    descriptor: &TextureDescriptor<'_>,
+    order: TextureDataOrder,
+    pixels: &[u8],
+    view: &TextureViewDescriptor<'_>,
+) -> Option<(Texture, TextureView)> {
+    let label = descriptor.label.unwrap_or("texture upload");
+    fallible(device, label, pixels.len() as u64, || {
+        let texture = device.create_texture_with_data(queue, descriptor, order, pixels);
+        let view = texture.create_view(view);
+        (texture, view)
+    })
 }
 
 /// Creates a texture in its own scope; an out-of-memory texture is invalid, so nothing may

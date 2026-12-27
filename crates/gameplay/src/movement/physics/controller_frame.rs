@@ -1,16 +1,11 @@
 use super::*;
 
 impl PhysicsSampleContext {
-    /// The context of the frame's fixed tick `index`, after `completed_tick`: release slowdown
-    /// and sprint blocking expire together, and the rider sits where its mount is by then.
-    pub(super) fn for_next_tick(mut self, completed_tick: u64, index: usize) -> Self {
+    /// The context of the frame's fixed tick `index`, the rider sitting where its mount is by then.
+    pub(super) fn for_tick(mut self, index: usize) -> Self {
         if let Some(seat) = self.ride_seats.and_then(|seats| seats.get(index).copied()) {
             self.mode_intent.ride_seat = Some(seat);
         }
-        self.release_use_modifier = self
-            .release_use_modifier
-            .filter(|(through_tick, _)| completed_tick < *through_tick);
-        self.mode_intent.sprint_start_blocked |= self.release_use_modifier.is_some();
         self
     }
 }

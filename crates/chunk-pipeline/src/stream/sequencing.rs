@@ -617,6 +617,7 @@ impl WorldStream {
                         sequence,
                         dimension: self.authority.current_dimension(),
                         event,
+                        actor_origin: None,
                     });
             }
             WorldEvent::BlockCrack(event) => {

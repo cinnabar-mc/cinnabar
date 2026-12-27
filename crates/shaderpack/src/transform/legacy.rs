@@ -210,13 +210,21 @@ pub(super) const SIGNED_BUILTINS: &[(&str, &str)] = &[
     ("gl_BaseInstance", "gl_BaseInstance"),
 ];
 
+/// Compatibility color pairs share a single inter-stage name.
+pub(super) const COLOR_VARYINGS: [(&str, &str, &str); 2] = [
+    ("gl_FrontColor", "gl_Color", "iris_FrontColor"),
+    (
+        "gl_FrontSecondaryColor",
+        "gl_SecondaryColor",
+        "iris_FrontSecondaryColor",
+    ),
+];
+
 /// Legacy built-in variables and their translated names.
 fn builtin_variable(name: &str, stage: StageKind) -> Option<&'static str> {
     Some(match (name, stage) {
         ("gl_Vertex", StageKind::Vertex) => "iris_Vertex",
         ("gl_Color", StageKind::Vertex) => "iris_Color",
-        ("gl_Color", StageKind::Fragment) => "iris_FrontColor",
-        ("gl_FrontColor", _) => "iris_FrontColor",
         ("gl_Normal", _) => "iris_Normal",
         ("gl_MultiTexCoord0", _) => "iris_MultiTexCoord0",
         ("gl_MultiTexCoord1", _) => "iris_MultiTexCoord1",
@@ -224,6 +232,11 @@ fn builtin_variable(name: &str, stage: StageKind) -> Option<&'static str> {
         ("gl_MultiTexCoord3", _) => "iris_MultiTexCoord3",
         ("gl_FogFragCoord", _) => "iris_FogFragCoord",
         _ => {
+            if let Some((_, _, translated)) = COLOR_VARYINGS.into_iter().find(|(out, input, _)| {
+                *out == name || (stage == StageKind::Fragment && *input == name)
+            }) {
+                return Some(translated);
+            }
             return crate::reflection::LEGACY_UNIFORMS
                 .iter()
                 .find(|(g, _, _)| *g == name)

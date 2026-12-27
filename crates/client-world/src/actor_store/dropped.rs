@@ -33,8 +33,7 @@ pub(super) struct PickupVisual {
 pub struct DroppedItemView {
     pub runtime_id: u64,
     pub spawn_revision: u64,
-    /// Native interpolated ItemActor origin (not collision feet), including pickup
-    /// flight, before renderer bob/lift.
+    /// Interpolated item origin, including pickup flight, before renderer bob and lift.
     pub position: [f32; 3],
     /// What 32-bit rounding took from `position`, for drawing only.
     pub position_remainder: [f32; 3],

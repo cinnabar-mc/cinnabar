@@ -113,7 +113,7 @@ impl Growable {
 pub(super) enum Dispatch {
     /// Rig jobs `first..first + count` of the actors (`hand == false`) or the hand.
     Rig { hand: bool, first: u32, count: u32 },
-    /// Block-entity list `list` (0 solid, 1 overlay, 2 additive) into `first_output`.
+    /// Index into `BlockEntitySource::layers`, writing at `first_output`.
     BlockEntities {
         list: usize,
         first_output: u64,
@@ -537,15 +537,11 @@ impl ViewActors {
             layer: 0,
             compose: LayerCompose::Plain,
         });
-        let lists = [
-            (source.solid, DrawKind::Block, true),
-            (source.overlay, DrawKind::BlockTranslucent, false),
-        ];
-        for (list_index, (list, kind, casts)) in lists.into_iter().enumerate() {
+        for (list_index, (kind, list)) in source.layers().into_iter().enumerate() {
             let Some(list) = list.filter(|list| list.count >= 3) else {
                 continue;
             };
-            let shadow = casts && drawn(DrawKind::ShadowBlock);
+            let shadow = kind == DrawKind::Block && drawn(DrawKind::ShadowBlock);
             if !drawn(kind) && !shadow {
                 continue;
             }

@@ -3,6 +3,11 @@
   "family": "Cinnangles Sans",
   "style": "Regular",
   "font_file": "CinnanglesSans.ttf",
-  "font_size_bytes": 11768488,
-  "font_sha256": "348391b6c4eeabc28e36717f6bcc149ad655efa98b9854155d9d60a48d452f0a"
+  "font_size_bytes": 10205060,
+  "font_sha256": "56f0ad01dcef159f3861c79dc1cbec982f00da7e7760c9014ada269bd2baca3f",
+  "license_file": "Unifont-OFL-1.1.txt",
+  "glyph_source": {
+    "url": "https://unifoundry.com/pub/unifont/unifont-16.0.04/font-builds/unifont-16.0.04.otf",
+    "sha256": "0e3981ab552231b5a2a870f2b61741903a4bf25c23ef5aeb05fdced1b3c7af4d"
+  }
 }

@@ -300,6 +300,20 @@ fn potion(identifier: &str, metadata: u32) -> NetworkItemStack {
 fn potion_lang_runtime() -> UiRuntime {
     let mut runtime = UiRuntime::new(1);
     let input = "item.splash_potion.name=Splash Potion\n\
+        item.arrow.name=Arrow\n\
+        tipped_arrow.effect.water=Arrow of Splashing\n\
+        tipped_arrow.effect.fireResistance=Arrow of Fire Resistance\n\
+        tipped_arrow.effect.moveSpeed=Arrow of Swiftness\n\
+        tipped_arrow.effect.moveSlowdown=Arrow of Slowness\n\
+        tipped_arrow.effect.heal=Arrow of Healing\n\
+        tipped_arrow.effect.harm=Arrow of Harming\n\
+        tipped_arrow.effect.poison=Arrow of Poison\n\
+        tipped_arrow.effect.damageBoost=Arrow of Strength\n\
+        tipped_arrow.effect.turtleMaster=Arrow of the Turtle Master\n\
+        potion.empty=No Effects\n\
+        potion.moveSpeed=Speed\n\
+        potion.harm=Instant Damage\n\
+        potion.damageBoost=Strength\n\
         potion.fireResistance=Fire Resistance\n\
         potion.fireResistance.splash.name=Splash Potion of Fire Resistance\n\
         potion.poison=Poison\n\
@@ -309,6 +323,7 @@ fn potion_lang_runtime() -> UiRuntime {
         potion.turtleMaster.name=Potion of the Turtle Master\n\
         potion.heal=Instant Health\n\
         potion.heal.splash.name=Splash Potion of Healing\n\
+        potion.potency.0=I\n\
         potion.potency.1=II\n\
         potion.potency.3=IV\n\
         potion.potency.5=VI\n";
@@ -371,6 +386,68 @@ fn potion_tooltips_name_the_potion_and_list_its_effects() {
     assert_eq!(
         tooltip(&runtime, "minecraft:splash_potion", 200),
         [("Splash Potion§r".to_owned(), white)]
+    );
+}
+
+#[test]
+fn tipped_arrow_tooltips_scale_timed_effects_and_keep_instant_potency() {
+    let runtime = potion_lang_runtime();
+    let white = [255, 255, 255, 255];
+    let blue = [85, 85, 255, 255];
+    let red = [255, 85, 85, 255];
+    let arrow = |aux| tooltip(&runtime, assets::facts::ARROW_IDENTIFIER, aux);
+    for (aux, name, effect, color) in [
+        (
+            13,
+            "Arrow of Fire Resistance",
+            "Fire Resistance (0:22)",
+            blue,
+        ),
+        (15, "Arrow of Swiftness", "Speed I (0:22)", blue),
+        (16, "Arrow of Swiftness", "Speed I (1:00)", blue),
+        (17, "Arrow of Swiftness", "Speed II (0:11)", blue),
+        (18, "Arrow of Slowness", "Slowness I (0:11)", red),
+        (19, "Arrow of Slowness", "Slowness I (0:30)", red),
+        (22, "Arrow of Healing", "Instant Health I", blue),
+        (25, "Arrow of Harming", "Instant Damage II", red),
+        (28, "Arrow of Poison", "Poison II (0:02)", red),
+        (34, "Arrow of Strength", "Strength II (0:11)", blue),
+    ] {
+        assert_eq!(
+            arrow(aux),
+            [(format!("{name}§r"), white), (effect.to_owned(), color)],
+            "arrow aux {aux}"
+        );
+    }
+    assert_eq!(
+        arrow(40),
+        [
+            ("Arrow of the Turtle Master§r".to_owned(), white),
+            ("Slowness VI (0:02)".to_owned(), red),
+            ("Resistance IV (0:02)".to_owned(), blue),
+        ]
+    );
+}
+
+#[test]
+fn only_known_tipped_arrows_get_potion_lines() {
+    let runtime = potion_lang_runtime();
+    let white = [255, 255, 255, 255];
+    let arrow = |aux| tooltip(&runtime, assets::facts::ARROW_IDENTIFIER, aux);
+    let max = assets::potion::MAX_TIPPED_ARROW_AUXILIARY;
+    for aux in [0, max, max + 1, u32::MAX] {
+        assert_eq!(
+            arrow(aux),
+            [("Arrow§r".to_owned(), white)],
+            "arrow aux {aux}"
+        );
+    }
+    assert_eq!(
+        arrow(1),
+        [
+            ("Arrow of Splashing§r".to_owned(), white),
+            ("No Effects".to_owned(), [85, 85, 255, 255]),
+        ]
     );
 }
 

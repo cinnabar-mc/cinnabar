@@ -17,6 +17,7 @@ pub(in crate::chunk) struct TransparentSnapshotLayout {
     pub(in crate::chunk) classes: Arc<[Option<FaceOrderClass>]>,
     /// Unused ranges below the slot's length, sorted and coalesced.
     pub(in crate::chunk) free: Arc<[Range<u32>]>,
+    live_refs: usize,
 }
 
 impl TransparentSnapshotLayout {
@@ -26,6 +27,7 @@ impl TransparentSnapshotLayout {
         classes: Vec<Option<FaceOrderClass>>,
     ) -> Self {
         Self {
+            live_refs: groups.iter().map(|group| group.ref_range.len()).sum(),
             groups: groups.into(),
             classes: classes.into(),
             free: Arc::from([]),
@@ -33,8 +35,8 @@ impl TransparentSnapshotLayout {
     }
 
     /// Refs the groups draw, excluding free space.
-    pub(in crate::chunk) fn live_refs(&self) -> usize {
-        self.groups.iter().map(|group| group.ref_range.len()).sum()
+    pub(in crate::chunk) const fn live_refs(&self) -> usize {
+        self.live_refs
     }
 }
 
@@ -272,6 +274,7 @@ fn patch_slot(
             groups: groups.into(),
             classes: classes.into(),
             free: free.iter().collect(),
+            live_refs: live,
         },
         patch: Some(patch),
         sorted_refs,

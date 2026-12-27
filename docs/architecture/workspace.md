@@ -215,6 +215,8 @@ the SDK for their own host contract; they do not import client runtime authority
 | `tools/dist` | `dist-local` | Distribution staging, layout and hashes; use its CLI to assemble distributable bundles. | `launcher` owns install layout; `release-manifest` signs the published update manifest. |
 | `tools/release-manifest` | `release-manifest` | Release key generation and manifest signing; use its CLI in release publishing. | `update-manifest` owns the format and verification; `dist-local` stages artifacts. |
 | `tools/cxb` | `cinnabar-cxb` | Paired mod packaging, installation, development runs, bundle signing and cache seeding; use its publisher CLI. | `server-experience` owns formats, domains and limits; server tooling consumes its fixtures. |
+| `crates/parity` | `parity` | Scenario and witness contracts, packet comparisons and RGBA probes. | `protocol` reads captures and `json-ui` owns draw nodes. |
+| `tools/parity` | `parity-cli` | Compare offline captures, images and draw lists or verify a witness. | `parity` compares runs and `architecture` resolves repository evidence. |
 | `tools/bedrock-replay` | `bedrock-replay` | Offline replay of saved server packets through a local session endpoint; use its replay CLI. | `bridge` owns framing; `protocol` owns packets; `client-session` consumes the replay. |
 | `tools/jsonui-editor` | `jsonui-editor` | Shared JSON-UI editor API and browser frontend; use its editing, layout, rasterization and export APIs. | `ui-engine` owns screen resources; `json-ui` owns resolution; `jsonui-mcp` wraps the API. |
 | `tools/jsonui-mcp` | `jsonui-mcp` | Stdio MCP frontend for JSON-UI editing and rendering; use its editor tools. | `jsonui-editor` owns editing operations; `mcp-stdio` owns the wire protocol. |

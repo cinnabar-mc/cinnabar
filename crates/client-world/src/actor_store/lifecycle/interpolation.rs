@@ -169,7 +169,7 @@ impl ActorStore {
                 self.effect_members.collidable.update(actor);
             }
             actor.advance_creeper_swell();
-            actor.status.tick();
+            actor.tick_status();
             actor.advance_loyalty_return();
             actor.tick_boat_hurt();
             actor.finish_player_death(self.facts.world_default_game_mode);
@@ -216,7 +216,6 @@ impl ActorStore {
                 self.advance_dragon_animation();
                 self.advance_dragon_beams();
                 self.advance_dragon_particles();
-                self.advance_mob_effect_particles();
                 self.advance_synchronized_audio();
             }
             let (session_id, dimension) = (self.session_id, self.dimension);
@@ -519,6 +518,8 @@ impl ActorStore {
                     motion,
                     complete,
                 );
+                self.advance_wither_particles();
+                self.advance_mob_effect_particles();
                 self.actions_this_tick = 0;
             }
         }

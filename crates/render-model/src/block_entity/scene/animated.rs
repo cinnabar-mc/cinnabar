@@ -5,20 +5,21 @@ use std::{ops::Range, sync::Arc};
 use super::{
     BlockEntityFrame, BlockEntitySubmission, BlockEntityVertex, CrackInstance, LayerBuffers,
     MeshBuilder,
-    cache::{CachedSubmission, vertex_counts},
+    cache::{CachedSubmission, LAYER_COUNT, vertex_counts},
 };
 
 /// Where one clock-driven submission's vertices sit in every draw layer.
 #[derive(Debug)]
 struct AnimatedSpan {
     submission: usize,
-    layers: [Range<usize>; 5],
+    layers: [Range<usize>; LAYER_COUNT],
 }
 
 /// The same allocation identifies all frames with identical settled vertices and span offsets.
 #[derive(Debug)]
 pub struct AnimatedRanges {
     pub solid: Vec<Range<usize>>,
+    pub decal: Vec<Range<usize>>,
     pub overlay: Vec<Range<usize>>,
     pub portal: Vec<Range<usize>>,
     pub additive: Vec<Range<usize>>,
@@ -44,7 +45,7 @@ impl RebuiltLayout {
     pub(super) fn record_animated(
         &mut self,
         submission: usize,
-        start: [usize; 5],
+        start: [usize; LAYER_COUNT],
         builder: &MeshBuilder,
     ) {
         let end = vertex_counts(builder);
@@ -76,6 +77,7 @@ impl RebuiltLayout {
             overlay: ranges(1),
             portal: ranges(3),
             additive: ranges(4),
+            decal: ranges(5),
         }))
     }
 
@@ -147,6 +149,7 @@ impl RebuiltLayout {
             (&mut frame.crack, &builder.crack),
             (&mut frame.portal, &builder.portal),
             (&mut frame.additive, &builder.additive),
+            (&mut frame.decal, &builder.decal),
         ]
         .into_iter()
         .enumerate()

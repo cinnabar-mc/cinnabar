@@ -11,6 +11,9 @@ use protocol::{RecipeCatalog, RecipeHandle, ScreenRecipe, ScreenRecipeKind, Wind
 
 pub(crate) use book_cache::Cache as BookCache;
 
+/// Identity returned by [`protocol::RecipeOutput::book_key`], independent of stack count.
+pub(crate) type BookOutputKey = (i32, u16, u32, Option<[u8; 32]>);
+
 use super::inventory_ledger::{InventoryTarget, PlayerInventoryLedger};
 use crate::InventorySession;
 
@@ -248,7 +251,9 @@ impl InventorySession {
                 };
                 listing.groups[index]
             })
-            .filter(|group| (!filtering || group.held) && (!group.locked || show_locked))
+            .filter(|group| {
+                (!filtering || group.show_when_filtered) && (!group.locked || show_locked)
+            })
             .filter_map(|group| {
                 Some(BookRecipe {
                     recipe: catalog.recipe(group.recipe)?,

@@ -105,7 +105,7 @@ fn missing_or_empty_indirect_batch_has_no_draw_arguments() {
         view,
         ChunkIndirectBatch {
             indirect_offset: 40,
-            ..ChunkIndirectBatch::new(Vec::new())
+            ..default()
         },
     );
     assert_eq!(indirect_batch_draw_args(&batches, view), None);

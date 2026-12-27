@@ -1,0 +1,16 @@
+# Synthetic two-pixel readout. The retail reset rule remains unverified.
+schema = 1
+id = "example_fog_reset_offline"
+gap_ids = ["rendering-fog-stack-reset"]
+protocol_version = 2259
+retail_build = "offline"
+status = "offline"
+test = "crates/parity/src/tests.rs::fog_reset_offline_detects_wrong_color"
+mutant = "wrong_fog_color"
+fixture_sha256 = "fa8fbbffcbeb3fc37c043b3f6995b5693f84bee7d95c967b48d7b7e0e44a9bbd"
+expected_packets = []
+expected_rects = []
+expected_probes = [
+    { id = "fog_panel", region = [0, 0, 2, 1], rgba = [32, 64, 96, 255], tolerance = [0, 0, 0, 0] },
+]
+waivers = []

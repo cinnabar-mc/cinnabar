@@ -1,6 +1,6 @@
 //! Translates one backend arrival stream without combining independently ordered readers.
 
-use std::time::Duration;
+use std::{borrow::Cow, time::Duration};
 
 use super::*;
 use bevy::{
@@ -36,12 +36,10 @@ pub(super) fn collect(
     let mut output = DesktopEvents::default();
     let mut lost = false;
     let mut wheel_stepped = false; // Bedrock's HUD cycles at most one slot per frame.
-    let reserved = |name: &str| {
-        inputs
-            .reserved
-            .as_ref()
-            .is_some_and(|reserved| reserved.keys.iter().any(|key| key == name))
-    };
+    let reserved = inputs
+        .reserved
+        .as_ref()
+        .filter(|controls| !controls.keys.is_empty());
     // Platform buttons carry their own event-time modifiers, in the order they were written. They
     // are matched against every event, before reservations filter the batch.
     let mut platform_buttons = inputs
@@ -62,10 +60,15 @@ pub(super) fn collect(
             WindowEvent::KeyboardInput(event) => {
                 event.window == window
                     && !event.repeat
-                    && !reserved(&format!("{:?}", event.key_code))
+                    && !reserved.is_some_and(|controls| {
+                        controls.keys.contains(&format!("{:?}", event.key_code))
+                    })
             }
             WindowEvent::MouseButtonInput(event) => {
-                event.window == window && !reserved(&format!("Mouse{:?}", event.button))
+                event.window == window
+                    && !reserved.is_some_and(|controls| {
+                        controls.keys.contains(&format!("Mouse{:?}", event.button))
+                    })
             }
             WindowEvent::MouseWheel(event) => {
                 event.window == window
@@ -89,14 +92,14 @@ pub(super) fn collect(
             _ => false,
         };
         if relevant {
-            batch.push((event.clone(), platform_modifiers));
+            batch.push((event, platform_modifiers));
         }
     }
-    let mut keys = (*inputs.keys).clone();
+    let mut keys = Cow::Borrowed(&*inputs.keys);
     for (event, _) in batch.iter().rev() {
         if let WindowEvent::KeyboardInput(event) = event {
             change_key(
-                &mut keys,
+                keys.to_mut(),
                 event.key_code,
                 event.state != ButtonState::Pressed,
             );
@@ -107,7 +110,7 @@ pub(super) fn collect(
         let button = match event {
             WindowEvent::KeyboardInput(event) => {
                 let pressed = event.state == ButtonState::Pressed;
-                change_key(&mut keys, event.key_code, pressed);
+                change_key(keys.to_mut(), event.key_code, pressed);
                 keyboard_usage(event.key_code)
                     .map(|code| (PhysicalControl::KeyboardUsage(code), pressed))
             }

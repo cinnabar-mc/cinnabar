@@ -18,8 +18,7 @@ use crate::{
     contributors::{packed_palette_index, palette_entry_of_block},
 };
 
-/// Native cached solid-render bit: the registered visual occludes a full face and is not
-/// TopSnow, whose constructor clears solid-render for every height.
+/// Full-face occluders count as solid for shading except layered snow at any height.
 pub(crate) const SOLID_RENDER: u8 = 1 << 0;
 /// The registered visual is a leaf, which darkens shade whatever its solidity.
 pub(crate) const SHADE_LEAF: u8 = 1 << 1;
@@ -29,7 +28,7 @@ pub(crate) const ENTRY_LEAF: u8 = 1 << 2;
 pub(crate) const ENTRY_OCCLUDES: u8 = 1 << 3;
 /// The resolved variant is a seasonal or non-seasonal native leaf.
 pub(crate) const ENTRY_LEAF_VARIANT: u8 = 1 << 4;
-/// The resolved variant carries TopSnow.
+/// The resolved variant carries layered snow.
 pub(crate) const ENTRY_TOP_SNOW: u8 = 1 << 5;
 /// Memo state: the value is unregistered, so every query resolves it again and is
 /// counted as a registry miss exactly as an unmemoized query would be.

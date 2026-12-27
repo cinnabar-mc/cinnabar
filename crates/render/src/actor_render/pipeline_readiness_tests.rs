@@ -2,6 +2,72 @@ use super::*;
 use bevy::prelude::Mut;
 use std::collections::HashSet;
 
+/// Synchronous compilation makes each cache transition observable without a GPU or timers.
+fn actor_warmup_app() -> App {
+    let (mut app, _) = crate::queue_review_support::app();
+    let world = app.world_mut();
+    let cache = PipelineCache::new(world.resource::<RenderDevice>().clone(), true);
+    world.insert_resource(cache);
+    world.init_resource::<ActorPipeline>();
+    world.init_resource::<render_scene::ActorPipelineReadiness>();
+    app
+}
+
+/// A rejected shader leaves no pipeline to draw and no compile for world entry to await.
+#[test]
+fn terminal_actor_shader_errors_release_world_entry() {
+    use crate::pipeline_warmup::PendingPipelines;
+    use bevy::ecs::system::RunSystemOnce;
+
+    let mut app = actor_warmup_app();
+    let world = app.world_mut();
+    world.resource_mut::<PipelineCache>().set_shader(
+        ACTOR_SHADER_HANDLE.id(),
+        crate::shader_safety::from_wesl("fn actor_vertex() { let x = ; }", "rejected_actor.wesl"),
+    );
+    let readiness = world
+        .resource::<render_scene::ActorPipelineReadiness>()
+        .clone();
+    world.run_system_once(prepare_actor_pipelines).unwrap();
+    assert!(readiness.pending());
+
+    // The synchronous cache compiles once, then retires terminal errors on its next pass.
+    world.resource_mut::<PipelineCache>().process_queue();
+    world.resource_mut::<PipelineCache>().process_queue();
+    let cache = world.resource::<PipelineCache>();
+    assert!(cache.waiting_pipelines().next().is_none());
+    let pipeline = world.resource::<ActorPipeline>();
+    assert!(!pipeline.motion_ids.is_empty());
+    assert!(pipeline.motion_ids.values().all(|&id| matches!(
+        cache.get_render_pipeline_state(id),
+        bevy::render::render_resource::CachedPipelineState::Err(_)
+    )));
+    world.run_system_once(prepare_actor_pipelines).unwrap();
+    assert!(readiness.is_ready());
+    assert!(!readiness.pending());
+
+    world
+        .resource_mut::<PipelineCache>()
+        .remove_shader(ACTOR_SHADER_HANDLE.id());
+    world.run_system_once(prepare_actor_pipelines).unwrap();
+    assert!(readiness.pending(), "reloading queues fresh work");
+}
+
+/// Bevy retries missing shaders, so their materials must stay in the warmup set.
+#[test]
+fn unloaded_actor_shaders_hold_world_entry_without_falling_back() {
+    use bevy::ecs::system::RunSystemOnce;
+
+    let mut app = actor_warmup_app();
+    let world = app.world_mut();
+    world.run_system_once(prepare_actor_pipelines).unwrap();
+    world.resource_mut::<PipelineCache>().process_queue();
+    world.run_system_once(prepare_actor_pipelines).unwrap();
+    let readiness = world.resource::<render_scene::ActorPipelineReadiness>();
+    assert!(!readiness.is_ready());
+    assert_eq!(readiness.material_fallbacks(), 0);
+}
+
 #[test]
 fn multisampled_views_prepare_performance_actor_materials_before_switching() {
     use bevy::ecs::system::RunSystemOnce;

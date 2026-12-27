@@ -517,10 +517,8 @@ impl PlayerInventoryLedger {
         }
     }
 
-    /// The cell a response's one-byte `slot` means. Cells past the one-byte range share that byte
-    /// with lower ones, so the `nth` entry naming it answers the `nth` storage cell its request
-    /// predicted with that byte, as `ItemStackNetManagerClient::_processResponseSlot` consumes one
-    /// prediction per entry. A slot with no such cell means its own number.
+    /// Each storage response takes the next predicted cell with the same low byte in request
+    /// order. Unmatched slots and non-storage cells keep the container's usual mapping.
     fn response_cell(
         &self,
         request: &PendingRequest,

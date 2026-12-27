@@ -321,6 +321,8 @@ impl ScrollMetrics {
 /// Side results gathered while laying out.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LayoutReport {
+    /// The viewport's width and height in virtual pixels.
+    pub viewport: [f64; 2],
     /// The root control's placed `[x, y, width, height]` in virtual pixels.
     pub root_rect: [f64; 4],
     pub scrolls: BTreeMap<String, ScrollMetrics>,

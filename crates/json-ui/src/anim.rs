@@ -1,10 +1,6 @@
-//! Animations as the 1.26.60 `UIAnimationComponent` runs them. Resolution links
-//! each control's `@ns.anim` references (in `alpha`/`offset`/`size`/`uv`/`color`/
-//! `clip_ratio` or `anims`, by name or inline) into an [`AnimGraph`]; layout gives
-//! offset/size ends pixels for standalone paint sampling. [`GeometryLayout`], or a screen's
-//! [`crate::MeasureCache::sample_animations`], samples dimensional expressions before
-//! measurement and placement; a caller-held [`Animator`] supplies the same retained timeline
-//! to layout and paint, without reading a clock.
+//! In 1.26.60, named and inline animations form an [`AnimGraph`] for each control.
+//! [`GeometryLayout`] or [`crate::MeasureCache::sample_animations`] resolves dimensional
+//! expressions before measurement and placement. Layout and paint share the caller's [`Animator`].
 
 use serde_json::{Map, Value};
 

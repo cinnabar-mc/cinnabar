@@ -207,11 +207,8 @@ pub(in crate::compiler) const fn toward(orientation: u32, x: usize, z: usize) ->
     }
 }
 
-/// One half-block cell face of a stair template.
-///
-/// `BlockTessellator::tessellateStairsInWorld` draws each stair box with the cube face UVs of
-/// its world bounds and no rotation, so planks line up with neighbouring blocks whichever way
-/// the stair faces.
+/// Each half-block cell uses unrotated cube UVs cropped to its world bounds.
+/// This keeps planks aligned with neighbouring blocks whichever way the stair faces.
 pub(in crate::compiler) fn stair_cell_quad(
     materials: [u32; 6],
     face: BlockFace,

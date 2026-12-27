@@ -75,7 +75,7 @@ pub struct ValidatedPack {
     pub(crate) files: HashMap<Box<str>, EntryIndex>,
     pub(crate) folded: HashMap<Box<str>, Box<str>>,
     pub(crate) file_order: Box<[Box<str>]>,
-    pub(crate) keys: Arc<[ContentKey]>,
+    pub(crate) keys: Arc<Vec<ContentKey>>,
     /// ZIP entries plus logical files added by `__brarchive` containers.
     pub(crate) admitted_entry_count: usize,
     pub(crate) skipped_entries: usize,

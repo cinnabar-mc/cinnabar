@@ -323,6 +323,14 @@ pub struct CommittedParticleEvent {
     pub sequence: u64,
     pub dimension: i32,
     pub event: protocol::ParticleEvent,
+    /// Lifetime and precise placement of a client-generated world-space spawn.
+    pub actor_origin: Option<ActorParticleOrigin>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ActorParticleOrigin {
+    pub actor: actor_animation::ActorLifetimeId,
+    pub position_remainder: [f32; 3],
 }
 
 /// One packet-order-preserving server camera command committed by the world stream.

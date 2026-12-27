@@ -103,6 +103,12 @@ pub(in crate::chunk) fn build(compact: bool, tint_cache: bool) -> [RenderPipelin
         .expect("depth-writing liquid fragment");
     depth_fragment.shader = LIQUID_SHADER_HANDLE;
     depth_fragment.entry_point = Some("fragment_depth".into());
+    for defs in [
+        &mut depth_liquid_descriptor.vertex.shader_defs,
+        &mut depth_fragment.shader_defs,
+    ] {
+        defs.push("DEPTH_WRITING_LIQUID".into());
+    }
     depth_liquid_descriptor.primitive.cull_mode = None;
     depth_liquid_descriptor.primitive.front_face = LIQUID_FRONT_FACE;
     if tint_cache {
@@ -127,6 +133,14 @@ pub(in crate::chunk) fn build(compact: bool, tint_cache: bool) -> [RenderPipelin
         transparent_descriptor,
         depth_liquid_descriptor,
     ]
+}
+
+pub(super) const ORDERED_FACES_DEF: &str = "MOD_BLOCKS";
+
+/// Fetches each face's instance and base vertex from the shared transparent reference table.
+pub(in crate::chunk) fn ordered_faces(descriptor: &mut RenderPipelineDescriptor) {
+    descriptor.vertex.entry_point = Some("vertex_blocks".into());
+    descriptor.vertex.shader_defs.push(ORDERED_FACES_DEF.into());
 }
 
 /// The cube and model index buffers use the same winding.

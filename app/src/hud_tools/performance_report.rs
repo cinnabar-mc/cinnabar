@@ -57,7 +57,7 @@ fn copy_report(world: &mut World) {
     let text = sample(world).text(crash_report::redact::home().as_deref());
     let copied = world
         .get_resource_mut::<MenuClipboard>()
-        .is_some_and(|mut clipboard| clipboard.write_text(text));
+        .is_some_and(|mut clipboard| clipboard.write_performance_report(text));
     let outcome = if copied { COPIED } else { NOT_COPIED };
     // A visible menu covers chat, and a notice would replace a dialog already open there.
     if let Some(mut menu) = world.get_resource_mut::<MenuRuntime>()
@@ -473,8 +473,13 @@ mod tests {
                 SupportAction::CopyPerformanceReport,
             ));
         app.update();
-        assert_eq!(copied.lock().unwrap().len(), 1);
-        assert!(app.world().resource::<MenuRuntime>().dialog_open());
+        app.update();
+        let copied = copied.lock().unwrap();
+        assert_eq!(copied.len(), 1);
+        assert!(copied[0].contains(env!("CARGO_PKG_VERSION")));
+        let menu = app.world().resource::<MenuRuntime>();
+        assert!(menu.dialog_open());
+        assert_eq!(menu.view().message.as_deref(), Some(COPIED));
         assert!(
             app.world()
                 .resource::<UiRuntimeResource>()
@@ -482,6 +487,22 @@ mod tests {
                 .messages()
                 .is_empty()
         );
+    }
+
+    /// A rejected clipboard write must be visible while Settings covers chat.
+    #[test]
+    fn failed_settings_copy_shows_a_failure_notice() {
+        let (mut app, _) = report_app(Some(MenuRuntime::new(true, 2, "Player".into())));
+        app.insert_resource(MenuClipboard::with_access(|_| None, |_| false));
+        app.world_mut()
+            .resource_mut::<MenuRuntime>()
+            .activate(MenuAction::SettingsSupport(
+                SupportAction::CopyPerformanceReport,
+            ));
+        app.update();
+        let menu = app.world().resource::<MenuRuntime>();
+        assert!(menu.dialog_open());
+        assert_eq!(menu.view().message.as_deref(), Some(NOT_COPIED));
     }
 
     /// Platforms without a clipboard must not claim the report was copied.

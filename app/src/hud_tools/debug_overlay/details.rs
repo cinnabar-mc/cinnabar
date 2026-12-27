@@ -263,9 +263,7 @@ impl DebugContext<'_, '_> {
         {
             right.push(format_args!("GPU: {}", graphics.adapter));
             right.push(format_args!("Renderer: {}", graphics.backend));
-            if !graphics.driver.is_empty() {
-                right.push(format_args!("Driver: {}", graphics.driver));
-            }
+            right.push(format_args!("Driver: {}", graphics.driver_label()));
             right.push(format_args!(
                 "Present: {}{}",
                 if graphics.present_mode_proven {

@@ -4,7 +4,7 @@ use crate::dressing_room::SkinModel;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
-    collections::HashSet,
+    collections::HashMap,
     io::{Cursor, Read},
     sync::Arc,
 };
@@ -79,6 +79,7 @@ pub fn parse_skin_pack(bytes: &[u8]) -> Result<Vec<SkinPackEntry>, SkinImportErr
 /// A validated archive whose entries can be decoded separately between browser frames.
 pub struct SkinPackReader<T: AsRef<[u8]>> {
     zip: ZipArchive<Cursor<T>>,
+    paths: HashMap<String, usize>,
     entries: std::vec::IntoIter<Entry>,
     root: String,
     data: Option<Vec<u8>>,
@@ -97,9 +98,8 @@ impl<T: AsRef<[u8]>> SkinPackReader<T> {
         if zip.len() > resource_pack::MAX_ENTRIES_PER_PACK {
             return Err(SkinImportError::TooLarge);
         }
-        let mut paths = HashSet::new();
+        let mut paths = HashMap::new();
         let mut total = 0u64;
-        let mut catalogs = Vec::new();
         for index in 0..zip.len() {
             let file = zip
                 .by_index_raw(index)
@@ -109,7 +109,7 @@ impl<T: AsRef<[u8]>> SkinPackReader<T> {
                 continue;
             }
             if !safe_path(name)
-                || !paths.insert(name.to_ascii_lowercase())
+                || paths.insert(name.to_ascii_lowercase(), index).is_some()
                 || file.encrypted()
                 || file.is_symlink()
             {
@@ -123,19 +123,21 @@ impl<T: AsRef<[u8]>> SkinPackReader<T> {
             {
                 return Err(SkinImportError::TooLarge);
             }
-            if name == "skins.json" || name.ends_with("/skins.json") {
-                catalogs.push(name.to_owned());
-            }
         }
-        if catalogs.len() != 1 {
+        let mut catalogs = paths
+            .keys()
+            .filter(|path| path.as_str() == "skins.json" || path.ends_with("/skins.json"));
+        let catalog_path = catalogs.next().ok_or(SkinImportError::Metadata)?;
+        if catalogs.next().is_some() {
             return Err(SkinImportError::Metadata);
         }
-        let catalog_path = &catalogs[0];
         let root = catalog_path
             .strip_suffix("skins.json")
-            .ok_or(SkinImportError::Metadata)?;
+            .ok_or(SkinImportError::Metadata)?
+            .to_owned();
         let manifest = read(
             &mut zip,
+            &paths,
             &format!("{root}manifest.json"),
             resource_pack::MAX_MANIFEST_BYTES,
         )?;
@@ -159,6 +161,7 @@ impl<T: AsRef<[u8]>> SkinPackReader<T> {
         }
         let catalog = read(
             &mut zip,
+            &paths,
             catalog_path,
             render_api::MAX_SKIN_GEOMETRY_SOURCE_BYTES,
         )?;
@@ -170,10 +173,12 @@ impl<T: AsRef<[u8]>> SkinPackReader<T> {
         if catalog.skins.len() > MAX_IMPORTED_SKINS {
             return Err(SkinImportError::TooManySkins(catalog.skins.len()));
         }
-        let data = if paths.contains(&format!("{root}geometry.json").to_ascii_lowercase()) {
+        let geometry_path = format!("{root}geometry.json");
+        let data = if paths.contains_key(&geometry_path) {
             Some(read(
                 &mut zip,
-                &format!("{root}geometry.json"),
+                &paths,
+                &geometry_path,
                 render_api::MAX_SKIN_GEOMETRY_SOURCE_BYTES,
             )?)
         } else {
@@ -182,8 +187,9 @@ impl<T: AsRef<[u8]>> SkinPackReader<T> {
 
         Ok(Self {
             zip,
+            paths,
             entries: catalog.skins.into_iter(),
-            root: root.to_owned(),
+            root,
             data,
             engine_version,
             retained: 0,
@@ -233,6 +239,7 @@ impl<T: AsRef<[u8]>> SkinPackReader<T> {
         };
         let png = read(
             &mut self.zip,
+            &self.paths,
             &format!("{root}{}", entry.texture),
             resource_pack::MAX_PACK_TEXTURE_BYTES as usize,
         )?;
@@ -245,6 +252,7 @@ impl<T: AsRef<[u8]>> SkinPackReader<T> {
             |path| {
                 read(
                     &mut self.zip,
+                    &self.paths,
                     &format!("{root}{path}"),
                     resource_pack::MAX_PACK_TEXTURE_BYTES as usize,
                 )
@@ -365,15 +373,17 @@ fn safe_path(name: &str) -> bool {
         && name.split('/').all(|part| !matches!(part, "" | "." | ".."))
 }
 
-/// Bounded decompression also detects truncated content and CRC errors.
+/// Uses the same case-insensitive index that rejected duplicates before decompression.
 fn read<T: AsRef<[u8]>>(
     zip: &mut ZipArchive<Cursor<T>>,
+    paths: &HashMap<String, usize>,
     path: &str,
     limit: usize,
 ) -> Result<Vec<u8>, SkinImportError> {
-    let file = zip
-        .by_name(path)
-        .map_err(|_| SkinImportError::MissingFile)?;
+    let index = paths
+        .get(&path.to_ascii_lowercase())
+        .ok_or(SkinImportError::MissingFile)?;
+    let file = zip.by_index(*index).map_err(|_| SkinImportError::Archive)?;
     if file.size() > limit as u64 {
         return Err(SkinImportError::TooLarge);
     }

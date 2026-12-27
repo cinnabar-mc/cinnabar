@@ -542,7 +542,7 @@ fn mesh_sub_chunk_core<
                                     part_template,
                                     entry.variant & 3,
                                     visible_quad_mask,
-                                    emission > 0,
+                                    crate::lighting::TemplateLighting::Stored(emission > 0),
                                     &mut model_streams.lighting,
                                 )
                             };

@@ -1,5 +1,4 @@
 use crate::chunk::*;
-use crate::gpu_allocation::Requirement;
 use crate::queue_writes::ProfiledQueue as _;
 use crate::upload_staging::{BufferWrite, TerrainUploadStaging};
 use render_scene::ChunkUploadBudget;
@@ -270,6 +269,37 @@ impl ArenaStream {
     }
 }
 
+/// Failed growth delays further allocations without stalling uploads that fit.
+#[derive(Default)]
+pub(in crate::chunk) struct GrowthBackoff {
+    /// A failed speculative allocation waits until arena storage has been released.
+    pub(in crate::chunk) speculative_blocked: bool,
+    attempts: u32,
+    wait: u32,
+}
+
+impl GrowthBackoff {
+    /// Charges one frame of backoff regardless of how many uploads need space.
+    pub(super) fn waiting(&mut self) -> bool {
+        let waiting = self.wait != 0;
+        self.wait = self.wait.saturating_sub(1);
+        waiting
+    }
+
+    /// Delays the next attempt only when even the minimum replacement failed.
+    pub(super) fn failed(&mut self) {
+        self.speculative_blocked = true;
+        self.attempts = self.attempts.saturating_add(1);
+        self.wait = crate::gpu_allocation::retry_frames(self.attempts);
+    }
+
+    /// A successful minimum allocation does not prove that spare capacity fits.
+    pub(in crate::chunk) fn reset_minimum(&mut self) {
+        self.attempts = 0;
+        self.wait = 0;
+    }
+}
+
 /// A buffer replacement copied across frames; the old buffer keeps serving
 /// draws until the final slice lands and the two are swapped.
 pub(in crate::chunk) struct ArenaMigration {
@@ -341,12 +371,8 @@ pub(in crate::chunk) fn begin_arena_migration(
     render_device: &RenderDevice,
     stream: ArenaStream,
     growth: ArenaGrowthPlan,
-    requirement: Requirement,
 ) -> bool {
     debug_assert!(arena.migration.is_none());
-    if requirement == Requirement::Optional && arena.growth_blocked {
-        return false;
-    }
     #[cfg(feature = "tracy")]
     let _span = bevy::log::info_span!(
         "terrain.arena_allocate",
@@ -355,28 +381,22 @@ pub(in crate::chunk) fn begin_arena_migration(
     )
     .entered();
     let bytes = growth.new_capacity as u64 * stream.item_bytes();
-    let allocated = requirement.attempt(render_device, || {
-        let buffer = super::allocation::terrain_buffer(
-            render_device,
-            super::arena::storage_buffer_descriptor(stream.label(), bytes),
-            &mut arena.memory,
-        )?;
-        let offsets = if stream == ArenaStream::Origins {
-            Some(super::allocation::try_identity_vertex_offsets(
-                render_device,
-                growth.new_capacity,
-                &mut arena.memory,
-            )?)
-        } else {
-            None
-        };
-        Some((buffer, offsets))
-    });
-    let Some(((buffer, host_visible), offsets)) = allocated else {
-        arena.growth_blocked |= requirement == Requirement::Optional;
+    // Neither replacement is live until both allocations succeed.
+    let Some((buffer, host_visible)) = super::allocation::terrain_buffer(
+        render_device,
+        super::arena::storage_buffer_descriptor(stream.label(), bytes),
+        &mut arena.memory,
+    ) else {
         return false;
     };
-    if let Some((offsets, host_visible)) = offsets {
+    if stream == ArenaStream::Origins {
+        let Some((offsets, host_visible)) = super::allocation::try_identity_vertex_offsets(
+            render_device,
+            growth.new_capacity,
+            &mut arena.memory,
+        ) else {
+            return false;
+        };
         if host_visible {
             arena.memory.record_host_visible_allocation(
                 super::allocation::IDENTITY_VERTEX_OFFSETS_LABEL,
@@ -412,18 +432,21 @@ pub(in crate::chunk) fn begin_arena_migration_or_minimum(
     growth: ArenaGrowthPlan,
     minimum: ArenaGrowthPlan,
 ) -> bool {
-    (minimum.new_capacity < growth.new_capacity
-        && begin_arena_migration(arena, render_device, stream, growth, Requirement::Optional))
-        || begin_arena_migration(
-            arena,
-            render_device,
-            stream,
-            ArenaGrowthPlan {
-                new_capacity: minimum.new_capacity,
-                gpu_copy_bytes: growth.gpu_copy_bytes,
-            },
-            Requirement::Required,
-        )
+    if !arena.growth.speculative_blocked && minimum.new_capacity < growth.new_capacity {
+        if begin_arena_migration(arena, render_device, stream, growth) {
+            return true;
+        }
+        arena.growth.speculative_blocked = true;
+    }
+    begin_arena_migration(
+        arena,
+        render_device,
+        stream,
+        ArenaGrowthPlan {
+            new_capacity: minimum.new_capacity,
+            gpu_copy_bytes: growth.gpu_copy_bytes,
+        },
+    )
 }
 
 /// Render device, queue and retained terrain staging, the path every arena write takes.

@@ -687,10 +687,8 @@ fn distance_fog_amount(world_position: vec3<f32>) -> f32 {
     );
 }
 
-// Current TopSnow tessellator -> ordinary terrain ->
-// AO/flat lighting. A bounded world model is not an entity material:
-// RenderChunk multiplies atlas/palette, vertex AO and lightmap in gamma RGB.
-// Encode only at our existing Bevy sRGB framebuffer boundary.
+// Layered snow uses ordinary terrain lighting. Multiply the tinted atlas, vertex AO and
+// lightmap in gamma RGB, then encode at Bevy's sRGB framebuffer boundary.
 // Callers supply the UV derivatives from uniform control flow, as browsers require.
 fn ordinary_world_model_gamma_colour(in: VertexOutput, sampled_gamma: vec4<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f32> {
     // Alpha-masked tint: alpha weights the tint and the face stays opaque, as on cube faces.

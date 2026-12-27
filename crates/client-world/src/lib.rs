@@ -9,6 +9,7 @@ pub mod game_mode_capabilities;
 pub mod ingestion;
 mod item;
 mod local_player_facts;
+mod particle_queue;
 pub mod server_position;
 pub mod sub_chunk_requests;
 mod timing;
@@ -18,6 +19,7 @@ pub use block_cracks::{ActiveBlockCrack, BlockCrackSnapshot, BlockCrackStatus};
 pub use dimension_handshake::DimensionTransfer;
 
 pub use local_player_facts::{LocalPlayerFacts, LocalPlayerStat};
+pub use particle_queue::ParticleQueue;
 
 pub use actor_store::{
     ACTOR_INTERPOLATION_TICKS, ActorCollider, ActorCollisionBounds, ActorDamageState,
@@ -48,11 +50,11 @@ pub use authority::{
     BiomeCommitReport, BlockPaletteIdentity, MAX_ACTOR_LIVES, PreparedBlockIdentities,
 };
 pub use authority::{
-    BlockEventCue, COMMITTED_AUDIO_CAPACITY, COMMITTED_CAMERA_CAPACITY, COMMITTED_CONTROL_CAPACITY,
-    COMMITTED_PARTICLE_CAPACITY, COMMITTED_UI_CAPACITY, CommitSlots, CommittedAudioEvent,
-    CommittedCameraEvent, CommittedControlEvent, CommittedParticleEvent, CommittedUiEvent,
-    MapImage, MovementModifiers, MovementSpeedAttribute, PublisherViewGeometry, SignEditRequest,
-    SpeedEffect, ViewCohort, WorldAuthority, approach,
+    ActorParticleOrigin, BlockEventCue, COMMITTED_AUDIO_CAPACITY, COMMITTED_CAMERA_CAPACITY,
+    COMMITTED_CONTROL_CAPACITY, COMMITTED_PARTICLE_CAPACITY, COMMITTED_UI_CAPACITY, CommitSlots,
+    CommittedAudioEvent, CommittedCameraEvent, CommittedControlEvent, CommittedParticleEvent,
+    CommittedUiEvent, MapImage, MovementModifiers, MovementSpeedAttribute, PublisherViewGeometry,
+    SignEditRequest, SpeedEffect, ViewCohort, WorldAuthority, approach,
 };
 pub use protocol::ItemAttackTiming;
 

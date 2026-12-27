@@ -65,14 +65,9 @@ fn start_view_intent(env: &mut JNIEnv, context: &JObject, url: &str) -> jni::err
     Ok(())
 }
 
-/// Opens the Storage Access Framework picker over every document and blocks until the user
-/// chooses or cancels; the caller checks filename extensions.
-///
-/// Returns private copies of the chosen documents, an empty list on cancellation, `None` when no
-/// activity or document provider could show the picker, or an error when a document exceeds
-/// `max_bytes` or could not be copied.
+/// Returns bounded private copies, an empty selection on cancellation or `None` without a picker.
 pub(super) fn pick_documents(
-    multiple: bool,
+    max_files: Option<usize>,
     max_bytes: Option<u64>,
 ) -> Result<Option<Vec<PathBuf>>, String> {
     let context = ndk_context::android_context();
@@ -81,9 +76,10 @@ pub(super) fn pick_documents(
     let mut env = vm.attach_current_thread().map_err(|e| e.to_string())?;
     // SAFETY: As above, the application context is a live global reference.
     let application = unsafe { JObject::from_raw(context.context().cast()) };
-    // Java has no unsigned long; a negative limit means unlimited.
+    // Negative limits mean unlimited in the Java picker.
+    let max_files = max_files.map_or(-1, |count| i32::try_from(count).unwrap_or(i32::MAX));
     let max_bytes = max_bytes.map_or(-1, |bytes| i64::try_from(bytes).unwrap_or(i64::MAX));
-    let result = call_picker(&mut env, &application, multiple, max_bytes);
+    let result = call_picker(&mut env, &application, max_files, max_bytes);
     result.map_err(|error| pending_exception(&mut env).unwrap_or_else(|| error.to_string()))
 }
 
@@ -92,7 +88,7 @@ pub(super) fn pick_documents(
 fn call_picker(
     env: &mut JNIEnv,
     application: &JObject,
-    multiple: bool,
+    max_files: i32,
     max_bytes: i64,
 ) -> jni::errors::Result<Option<Vec<PathBuf>>> {
     let package = env
@@ -120,8 +116,8 @@ fn call_picker(
         .call_static_method(
             JClass::from(class),
             "pick",
-            "(ZJ)[Ljava/lang/String;",
-            &[multiple.into(), max_bytes.into()],
+            "(IJ)[Ljava/lang/String;",
+            &[max_files.into(), max_bytes.into()],
         )?
         .l()?;
     if paths.is_null() {

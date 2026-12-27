@@ -100,7 +100,7 @@ impl VariableLayout {
 }
 
 /// A direct reload reads the value just computed unless a branch can skip the store.
-fn expression_reads(
+pub(super) fn expression_reads(
     ops: &[MolangOp],
     symbol: impl Fn(u32) -> PresentationReads,
 ) -> PresentationReads {

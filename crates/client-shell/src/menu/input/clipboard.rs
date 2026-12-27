@@ -4,12 +4,14 @@ use bevy::prelude::Resource;
 use client_ui::ui_runtime::PlatformClipboard;
 use ui::ChatClipboard;
 
-/// Clipboard access used by menu fields and chat-style text editing.
+type ClipboardWriter = Box<dyn FnMut(String) -> bool + Send + Sync>;
+
+/// Clipboard access for text editing and performance reports.
 #[derive(Resource)]
-pub struct MenuClipboard(
-    Box<dyn FnMut(usize) -> Option<String> + Send + Sync + 'static>,
-    Box<dyn FnMut(String) -> bool + Send + Sync + 'static>,
-);
+pub struct MenuClipboard {
+    reader: Box<dyn FnMut(usize) -> Option<String> + Send + Sync>,
+    writer_override: Option<ClipboardWriter>,
+}
 
 impl MenuClipboard {
     /// Uses the supplied bounded reader, and a writer that returns whether the text was copied.
@@ -17,18 +19,38 @@ impl MenuClipboard {
         reader: impl FnMut(usize) -> Option<String> + Send + Sync + 'static,
         writer: impl FnMut(String) -> bool + Send + Sync + 'static,
     ) -> Self {
-        Self(Box::new(reader), Box::new(writer))
+        Self {
+            reader: Box::new(reader),
+            writer_override: Some(Box::new(writer)),
+        }
     }
 
     /// Passes the byte limit to the reader without changing the returned text.
     pub(super) fn read_text_bounded(&mut self, maximum_bytes: usize) -> Option<String> {
-        (self.0)(maximum_bytes)
+        (self.reader)(maximum_bytes)
     }
 
     /// Copies the full text and returns whether the clipboard accepted it.
     #[must_use]
     pub fn write_text(&mut self, text: String) -> bool {
-        (self.1)(text)
+        match &mut self.writer_override {
+            Some(write) => write(text),
+            None => PlatformClipboard.write_text(text).is_ok(),
+        }
+    }
+
+    /// Copies a redacted report even on phones without a text editing clipboard.
+    #[must_use]
+    pub fn write_performance_report(&mut self, text: String) -> bool {
+        #[cfg(target_os = "android")]
+        if self.writer_override.is_none() {
+            return copy_android_text("Performance report", &text);
+        }
+        #[cfg(target_os = "ios")]
+        if self.writer_override.is_none() {
+            return copy_ios_report(&text);
+        }
+        self.write_text(text)
     }
 }
 
@@ -36,18 +58,51 @@ impl Default for MenuClipboard {
     /// Uses the host clipboard and treats read failures as unavailable text.
     fn default() -> Self {
         let mut reader = PlatformClipboard;
-        let mut writer = PlatformClipboard;
-        Self::with_access(
-            move |maximum_bytes| {
+        Self {
+            reader: Box::new(move |maximum_bytes| {
                 reader
                     .read_text_bounded(maximum_bytes)
                     .ok()
                     .flatten()
                     .map(|text| text.to_string())
-            },
-            move |text| writer.write_text(text).is_ok(),
-        )
+            }),
+            writer_override: None,
+        }
     }
+}
+
+/// Uses the activity's clipboard without reading the previous selection.
+#[cfg(target_os = "android")]
+pub(in crate::menu) fn copy_android_text(label: &str, text: &str) -> bool {
+    use crate::mobile_input::android::with_activity;
+    use jni::objects::JValue;
+    with_activity(|env, activity| {
+        let label = env.new_string(label)?;
+        let text = env.new_string(text)?;
+        env.call_method(
+            activity,
+            "copyPlainText",
+            "(Ljava/lang/String;Ljava/lang/String;)Z",
+            &[JValue::Object(&label), JValue::Object(&text)],
+        )?
+        .z()
+    })
+    .unwrap_or(false)
+}
+
+/// Writes on the UIKit thread without requesting access to the previous pasteboard contents.
+#[cfg(target_os = "ios")]
+fn copy_ios_report(text: &str) -> bool {
+    use objc2_foundation::NSString;
+    use objc2_ui_kit::UIPasteboard;
+
+    let Some(_main_thread) = objc2::MainThreadMarker::new() else {
+        return false;
+    };
+    let board = UIPasteboard::generalPasteboard();
+    // SAFETY: The non-atomic string setter runs on the main thread and copies the string.
+    unsafe { board.setString(Some(&NSString::from_str(text))) };
+    true
 }
 
 impl ChatClipboard for MenuClipboard {

@@ -5,8 +5,8 @@
 //! turning the resulting screen events into form values and answers.
 
 use json_ui::{
-    ButtonEvent, ButtonInput as EngineButton, Dispatch, HitKind, HitRegion, InputMode,
-    PointerInput, ScreenEvent, hit_test,
+    ButtonEvent, ButtonInput as EngineButton, HitKind, HitRegion, InputMode, PointerInput, Rect,
+    ScreenEvent, ViewState, hit_test,
 };
 use protocol::{CustomFormElement, MenuElement, ServerFormModel};
 use semantic_input::{KeyboardKey, ScrollUnit};
@@ -26,7 +26,9 @@ const MAX_UTF8_BYTES_PER_CHAR: usize = 4;
 /// Animation end events one input frame relays at most.
 const MAX_END_EVENTS: usize = 64;
 /// The input button a primary pointer press is.
-const SELECT: &str = "button.menu_select";
+pub(super) const SELECT: &str = "button.menu_select";
+const OK: &str = "button.menu_ok";
+pub(super) const FORM_BUTTON_CLICK: &str = "button.form_button_click";
 
 #[cfg(test)]
 mod idle_tests;
@@ -42,6 +44,15 @@ pub(crate) const fn engine_mode(mode: semantic_input::InputMode) -> InputMode {
         semantic_input::InputMode::Touch => InputMode::Touch,
         semantic_input::InputMode::GamePad => InputMode::Gamepad,
     }
+}
+
+/// A touch-emulated window cursor can remain after the player switches to their gamepad.
+pub(crate) fn menu_pointer(
+    cursor: Option<UiPoint>,
+    touch: bool,
+    mode: Option<InputMode>,
+) -> Option<UiPoint> {
+    cursor.filter(|_| !(touch && mode == Some(InputMode::Gamepad)))
 }
 
 /// The primary pointer button's edges this frame and whether it is down.
@@ -110,9 +121,10 @@ pub fn activates(button: &ButtonEvent, pressed: Option<&str>) -> bool {
 /// Dispatches one captured frame through the retained form controller. Whether it may have
 /// changed the form, as [`DispatchedInput::changed`] reports.
 pub fn drive(runtime: &mut UiRuntime, frame: &EngineFrame, input: EngineInput<'_>) -> bool {
-    let Some(identity) = runtime.server_forms().active().map(|entry| entry.identity) else {
+    let Some(entry) = runtime.server_forms().active() else {
         return false;
     };
+    let identity = entry.identity;
     let now = input.now;
     // Controls `destroy_at_end` removed take no input.
     let survivors = input.animator.as_ref().and_then(|animator| {
@@ -131,7 +143,10 @@ pub fn drive(runtime: &mut UiRuntime, frame: &EngineFrame, input: EngineInput<'_
             })
     });
     let frame = survivors.as_ref().unwrap_or(frame);
-    let dispatched = dispatch(runtime.server_forms_mut().engine_mut(), frame, input);
+    let menu_mode =
+        engine_focus::is_action_menu(&entry.model).then(|| engine_mode(runtime.input_mode()));
+    let engine = runtime.server_forms_mut().engine_mut();
+    let dispatched = dispatch_frame(engine, frame, input, menu_mode);
     let Some(entry) = runtime
         .server_forms()
         .active()
@@ -177,29 +192,49 @@ fn pointer_moved(rested: Option<[f64; 2]>, point: Option<[f64; 2]>) -> bool {
 pub fn dispatch(
     engine: &mut FormEngineState,
     frame: &EngineFrame,
-    mut input: EngineInput<'_>,
+    input: EngineInput<'_>,
 ) -> DispatchedInput {
-    let point = input.cursor.map(|cursor| frame.to_virtual(cursor));
+    dispatch_frame(engine, frame, input, None)
+}
+
+/// Routes input, letting a newly opened action menu establish focus before the first key press.
+fn dispatch_frame(
+    engine: &mut FormEngineState,
+    frame: &EngineFrame,
+    mut input: EngineInput<'_>,
+    menu_mode: Option<InputMode>,
+) -> DispatchedInput {
+    let [width, height] = frame.report.viewport;
+    let viewport = Rect::new(0.0, 0.0, width, height);
+    let primary_active = input.pointer.pressed
+        || input.pointer.released
+        || input.pointer.held
+        || !input.pointer_edges.is_empty();
+    let menu_mode = menu_mode.map(|mode| {
+        if input.touch && primary_active {
+            InputMode::Touch
+        } else {
+            mode
+        }
+    });
+    let action_focus = menu_mode.is_some_and(|mode| mode != InputMode::Touch);
+    let point = menu_pointer(input.cursor, input.touch, menu_mode)
+        .map(|cursor| frame.to_virtual(cursor))
+        .filter(|&point| !action_focus || point_in_viewport(point, frame.report.viewport));
     let control = is_chat_edit_shortcut(input.keys);
     let mut events = Vec::new();
     let delta = (input.now - engine.clock).max(0.0);
     engine.clock = input.now;
     let mut changed = engine.dispatcher.tick(&frame.hits, &mut engine.view, delta);
-    let pointer_acted = input.pointer.pressed
-        || input.pointer.released
-        || input.pointer.held
-        || !input.pointer_edges.is_empty()
-        || !input.wheel.is_empty();
+    let pointer_acted = primary_active || !input.wheel.is_empty();
     changed |= pointer_acted || !input.typed.is_empty();
-    if let Some(rested) = engine.keyboard_hover
-        && (pointer_acted || pointer_moved(rested, point))
-    {
-        engine.keyboard_hover = None;
-    }
+    let follow_pointer = engine
+        .keyboard_hover
+        .is_none_or(|rested| pointer_acted || pointer_moved(rested, point));
     engine.pointer_at = point;
     let pointer = PointerInput {
         // A pointer resting where it was when the keyboard took focus hovers nothing.
-        point: point.filter(|_| engine.keyboard_hover.is_none()),
+        point: point.filter(|_| follow_pointer),
         held: input.pointer.held,
         mode: if input.touch {
             InputMode::Touch
@@ -212,23 +247,26 @@ pub fn dispatch(
     let pointed = engine
         .dispatcher
         .pointer(&frame.hits, &mut engine.view, pointer);
+    if engine.keyboard_hover.is_some() && follow_pointer {
+        let keep_focus = action_focus
+            && !pointer_acted
+            && !engine_focus::hovered_target(&engine.view, &frame.hits, viewport, true)
+                .is_some_and(|region| region.takes_focus() || region.widget.hover_without_focus);
+        engine.keyboard_hover = keep_focus.then_some(None);
+    }
     changed |= pointed.pointer_changed;
     events.extend(pointed.events);
-    // Focus follows the pointer onto a focusable control, so leaving the controls keeps the last
-    // one the pointer was over, and keys continue from it.
-    if engine.keyboard_hover.is_none()
-        && let Some(key) = engine.view.hovered.clone()
-        && frame
-            .hits
-            .iter()
-            .any(|region| region.key == key && region.takes_focus())
-    {
-        changed |= engine.view.focused.as_ref() != Some(&key);
-        json_ui::set_focus(&mut engine.view, &frame.hits, Some(key));
-    }
-    // Keyboard focus shows as hover while the pointer rests on nothing.
-    if engine.view.hovered.is_none() {
-        engine.view.hovered = engine.view.focused.clone();
+    if menu_mode == Some(InputMode::Touch) {
+        changed |= engine.view.focused.take().is_some();
+        changed |= engine.view.focus_memory.held.take().is_some();
+    } else {
+        changed |= engine_focus::follow_hover(
+            &mut engine.view,
+            &frame.hits,
+            viewport,
+            engine.keyboard_hover.is_none(),
+            menu_mode.is_some(),
+        );
     }
     changed |= engine.view.hovered != hovered;
     changed |= engine_scroll::step(engine, frame);
@@ -260,14 +298,26 @@ pub fn dispatch(
     }
     // Each release answers only for the control its press went down on.
     let mut releases = Vec::new();
+    let route_pointer = |engine: &mut FormEngineState, down| {
+        engine.dispatcher.button_with_focus_filter(
+            &frame.hits,
+            &mut engine.view,
+            EngineButton {
+                id: SELECT,
+                down,
+                point,
+                now: input.now,
+                mode: pointer.mode,
+            },
+            |region| !action_focus || point.is_some_and(|point| region.contains(point)),
+        )
+    };
     for down in edges {
         if down {
             if let Some(point) = point {
                 let region = hit_test(&frame.hits, point);
                 engine_scroll::press(engine, frame, region, point);
-                events.extend(
-                    pointer_button(engine, frame, true, Some(point), input.now, input.touch).events,
-                );
+                events.extend(route_pointer(engine, true).events);
             }
         } else {
             engine.drag = None;
@@ -278,7 +328,7 @@ pub fn dispatch(
                 continue;
             }
             let pressed = engine.view.pressed.clone().filter(|_| tapped);
-            let up = pointer_button(engine, frame, false, point, input.now, input.touch).events;
+            let up = route_pointer(engine, false).events;
             releases.push((events.len()..events.len() + up.len(), pressed));
             events.extend(up);
         }
@@ -302,7 +352,7 @@ pub fn dispatch(
             key,
             text.as_deref(),
             control,
-            input.now,
+            action_focus,
             &mut PlatformClipboard,
         ));
     }
@@ -314,6 +364,35 @@ pub fn dispatch(
         events,
         releases,
     }
+}
+
+/// Projects first-paint hover without modifying the input dispatcher's retained state.
+pub(crate) fn initial_menu_view(
+    view: &mut ViewState,
+    hits: &[HitRegion],
+    viewport: [f64; 2],
+    point: Option<[f64; 2]>,
+    now: f64,
+) {
+    let mut hovered = ViewState::default();
+    json_ui::Dispatcher::default().pointer(
+        hits,
+        &mut hovered,
+        PointerInput {
+            point: point.filter(|&point| point_in_viewport(point, viewport)),
+            held: false,
+            mode: InputMode::Mouse,
+            now,
+        },
+    );
+    view.hovered = hovered.hovered;
+    let [width, height] = viewport;
+    engine_focus::follow_hover(view, hits, Rect::new(0.0, 0.0, width, height), true, true);
+}
+
+/// A pointer hits the viewport before it can hit a control inside it.
+fn point_in_viewport([x, y]: [f64; 2], [width, height]: [f64; 2]) -> bool {
+    x >= 0.0 && x < width && y >= 0.0 && y < height
 }
 
 /// Fire each button event into the animator; its `end_event`s come back as
@@ -356,53 +435,6 @@ fn append_animation_ends(
             }));
         }
     }
-}
-
-/// One input button edge through the dispatcher.
-fn button(
-    engine: &mut FormEngineState,
-    frame: &EngineFrame,
-    id: &str,
-    down: bool,
-    point: Option<[f64; 2]>,
-    now: f64,
-) -> Dispatch {
-    let input = EngineButton {
-        id,
-        down,
-        point,
-        mode: InputMode::Mouse,
-        now,
-    };
-    engine
-        .dispatcher
-        .button(&frame.hits, &mut engine.view, input)
-}
-
-/// Dispatches a pointer edge with its original device, so touch controls activate on release.
-fn pointer_button(
-    engine: &mut FormEngineState,
-    frame: &EngineFrame,
-    down: bool,
-    point: Option<[f64; 2]>,
-    now: f64,
-    touch: bool,
-) -> Dispatch {
-    engine.dispatcher.button(
-        &frame.hits,
-        &mut engine.view,
-        EngineButton {
-            id: SELECT,
-            down,
-            point,
-            now,
-            mode: if touch {
-                InputMode::Touch
-            } else {
-                InputMode::Mouse
-            },
-        },
-    )
 }
 
 /// The key a press raises: the Menu Cancel key acts as Escape unless a selected edit box owns
@@ -456,7 +488,7 @@ fn keyboard<C: ChatClipboard>(
     key: KeyboardKey,
     text: Option<&str>,
     control: bool,
-    now: f64,
+    action_menu: bool,
     clipboard: &mut C,
 ) -> Vec<ScreenEvent> {
     let typed = editing(engine, frame)
@@ -473,7 +505,7 @@ fn keyboard<C: ChatClipboard>(
     }
     let id = match key {
         KeyboardKey::Escape => "button.menu_cancel",
-        KeyboardKey::Enter | KeyboardKey::NumpadEnter | KeyboardKey::Space => "button.menu_ok",
+        KeyboardKey::Enter | KeyboardKey::NumpadEnter | KeyboardKey::Space => OK,
         KeyboardKey::ArrowUp => "button.menu_up",
         KeyboardKey::ArrowDown => "button.menu_down",
         KeyboardKey::ArrowLeft => "button.menu_left",
@@ -484,10 +516,33 @@ fn keyboard<C: ChatClipboard>(
         }
         _ => return Vec::new(),
     };
-    let down = button(engine, frame, id, true, None, now);
+    let button = |engine: &mut FormEngineState, down| {
+        let input = EngineButton {
+            id,
+            down,
+            point: None,
+            mode: InputMode::Mouse,
+            now: engine.clock,
+        };
+        if !action_menu || id != OK {
+            return engine
+                .dispatcher
+                .button(&frame.hits, &mut engine.view, input);
+        }
+        let highlighted = engine.view.hovered.clone();
+        let [width, height] = frame.report.viewport;
+        let viewport = Rect::new(0.0, 0.0, width, height);
+        engine
+            .dispatcher
+            .button_with_focus_filter(&frame.hits, &mut engine.view, input, |region| {
+                highlighted.as_deref() == Some(region.key.as_str())
+                    && engine_focus::visible(region, viewport)
+            })
+    };
+    let down = button(engine, true);
     let consumed = down.consumed;
     let mut events = down.events;
-    events.extend(button(engine, frame, id, false, None, now).events);
+    events.extend(button(engine, false).events);
     // Content subtrees omit the screen's global cancel mapping.
     if !consumed && key == KeyboardKey::Escape
         && let Some(target) = &frame.cancel_target
@@ -691,7 +746,7 @@ fn controller(
 fn mapped_action(model: &ServerFormModel, button: &ButtonEvent) -> Option<LocalFormAction> {
     let index = button.collection_index;
     match button.id.as_str() {
-        "button.form_button_click" => {
+        FORM_BUTTON_CLICK => {
             let index = index?;
             let ordinal = match model {
                 // Decorations share the collection; answers count buttons only.
@@ -707,12 +762,19 @@ fn mapped_action(model: &ServerFormModel, button: &ButtonEvent) -> Option<LocalF
         "button.submit_custom_form" => Some(LocalFormAction::CustomElements),
         // NPC dialogue: a student button answers its action, exiting closes.
         "button.student_button" => Some(LocalFormAction::SubmitButton(index? as u32)),
-        "button.exit_student" => Some(LocalFormAction::Dismiss),
         "popup_dialog.left_button" => Some(LocalFormAction::SubmitButton(0)),
         "popup_dialog.rightcancel_button" => Some(LocalFormAction::SubmitButton(1)),
-        "button.menu_exit" | "popup_dialog.escape" => Some(LocalFormAction::Dismiss),
+        id if is_form_dismissal(id) => Some(LocalFormAction::Dismiss),
         _ => None,
     }
+}
+
+/// Whether a mapped button dismisses a server form.
+pub(super) fn is_form_dismissal(id: &str) -> bool {
+    matches!(
+        id,
+        "button.menu_exit" | "popup_dialog.escape" | "button.exit_student"
+    )
 }
 
 /// Finds the owning custom control, including for an option in its nested collection.

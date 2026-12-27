@@ -66,6 +66,7 @@ impl ActorStore {
             );
             self.effect_members.update(actor);
             if actor.entity_fact != previous_fact {
+                actor.sync_wither_death();
                 actor
                     .status
                     .terrain_interlock

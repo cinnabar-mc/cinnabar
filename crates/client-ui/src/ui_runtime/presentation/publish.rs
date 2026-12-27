@@ -146,9 +146,12 @@ pub fn capture_hud_frame(
     changed |= store(&mut frame.hotbar_stacks, hotbar.stacks);
     changed |= store(&mut frame.offhand_durability, equipment.offhand_durability);
     changed |= store(&mut frame.hotbar_icons, hotbar.icons);
+    // Keep hidden slots current for the next open. The hotbar and offhand have their own icons.
+    let mut inventory_icons_changed = store(&mut frame.cursor_icon, cursor_icon)
+        | store(&mut frame.armor_icons, equipment.armor_icons);
     if let Some(contents) = projections.contents {
-        changed |= store(&mut frame.inventory_icons, contents.inventory_icons);
-        changed |= store(&mut frame.storage_icons, contents.storage_icons);
+        inventory_icons_changed |= store(&mut frame.inventory_icons, contents.inventory_icons);
+        inventory_icons_changed |= store(&mut frame.storage_icons, contents.storage_icons);
         changed |= store(&mut frame.crafting, contents.crafting);
     }
     if let Some(names) = projections.item_names {
@@ -163,9 +166,7 @@ pub fn capture_hud_frame(
         changed |= store(&mut frame.durability, durability);
     }
     changed |= store(&mut frame.window_text, window_text);
-    changed |= store(&mut frame.cursor_icon, cursor_icon);
     changed |= store(&mut frame.cursor_durability, cursor_durability);
-    changed |= store(&mut frame.armor_icons, equipment.armor_icons);
     changed |= store(&mut frame.armor_durability, equipment.armor_durability);
     changed |= store(&mut frame.offhand_icon, equipment.offhand_icon);
     // The preview, hand and viewmodel carriers are publication's: it sets them before every
@@ -182,6 +183,10 @@ pub fn capture_hud_frame(
     changed |= store(&mut frame.holding_filled_map, equipment.holding_filled_map);
     changed |= store(&mut frame.mount_jump, mount_jump);
     changed |= store(&mut frame.attack_indicator_charge, Some(1.0));
+    changed |= inventory_icons_changed
+        && (runtime.inventory_open()
+            || presentation.mod_ui().has_experience_modal()
+            || presentation.inventory_preparation_needed(player_runtime, runtime));
     // Logging only; no frame reads it.
     observations::note_diagnostics(runtime, presentation);
     HudCapture {

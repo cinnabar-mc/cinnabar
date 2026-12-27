@@ -254,8 +254,14 @@ fn named_cursor_capture_uses_the_requested_resource_pack() {
     let state = fixtures::states()
         .find(|s| s.name == "crosshair-coverage")
         .unwrap();
-    let bytes =
-        render::png_at(state, std::path::Path::new("unused"), 1., Some(pack.path())).unwrap();
+    let bytes = render::png_at(
+        state,
+        std::path::Path::new("unused"),
+        1.,
+        Some(pack.path()),
+        &mut render::Capture::default(),
+    )
+    .unwrap();
     let image = image::load_from_memory(&bytes).unwrap().to_rgba8();
     assert_eq!(
         image.get_pixel(66, 80).0,
@@ -288,4 +294,90 @@ fn coverage_font_expansion_does_not_consume_extra_fixed_texture_capacity() {
         .sum::<usize>();
     assert!(pages.iter().map(|page| page.rgba.len()).sum::<usize>() > font_bytes + 4);
     assert_eq!(carriers::fixed_texture_bytes(&font, &pages), font_bytes + 4);
+}
+
+#[test]
+fn server_form_exports_the_painted_layout_without_installed_assets() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("form.png");
+    let dump = dir.path().join("rects.json");
+    let render = || {
+        super::run(
+            [
+                "--state",
+                "server_form_parity",
+                "--carriers",
+                dir.path().to_str().unwrap(),
+                "--calibration-font",
+                "--dump-rects",
+                dump.to_str().unwrap(),
+                "--out",
+                out.to_str().unwrap(),
+            ]
+            .into_iter()
+            .map(str::to_owned),
+        )
+        .unwrap();
+        (std::fs::read(&out).unwrap(), std::fs::read(&dump).unwrap())
+    };
+    let first = render();
+    assert_eq!(first, render());
+    let metadata: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(out.with_extension("json")).unwrap()).unwrap();
+    assert_eq!(metadata["calibration_font"], true);
+    let pixels = image::load_from_memory(&first.0).unwrap().to_rgba8();
+    assert_eq!(pixels.get_pixel(0, 0)[3], 0);
+    assert!(pixels.pixels().any(|pixel| (1..255).contains(&pixel[3])));
+    let rects: Vec<serde_json::Value> = serde_json::from_slice(&first.1).unwrap();
+    for (index, node) in rects.iter().enumerate() {
+        assert_eq!(node["index"], index);
+        assert!(node["control_id"].as_str().is_some_and(|id| !id.is_empty()));
+        for field in ["dest", "clip"] {
+            for axis in ["x", "y", "w", "h"] {
+                assert!(node[field][axis].is_number());
+            }
+        }
+    }
+    assert!(
+        rects
+            .windows(2)
+            .all(|pair| pair[0]["layer"].as_i64().unwrap() <= pair[1]["layer"].as_i64().unwrap())
+    );
+    let count = |name: &str| {
+        rects
+            .iter()
+            .filter(|node| node["control_id"].as_str().unwrap().contains(name))
+            .count()
+    };
+    assert_eq!(count("/frame"), 9);
+    assert_eq!(count("/caption"), 2);
+    let stripe = rects
+        .iter()
+        .find(|node| node["control_id"].as_str().unwrap().ends_with("/stripe"))
+        .unwrap();
+    assert_eq!(stripe["alpha"], 0.5);
+    assert!(stripe["dest"]["w"].as_f64().unwrap() > stripe["clip"]["w"].as_f64().unwrap());
+    assert!(stripe["dest"]["h"].as_f64().unwrap() > stripe["clip"]["h"].as_f64().unwrap());
+
+    let state = fixtures::states()
+        .find(|s| s.name == "server_form_parity")
+        .unwrap();
+    assert_ne!(render::png(state, dir.path()).unwrap(), first.0);
+}
+
+#[test]
+fn rectangle_dump_cannot_replace_snapshot_metadata() {
+    let result = super::run(
+        [
+            "--state",
+            "server_form_parity",
+            "--out",
+            "form.png",
+            "--dump-rects",
+            "./form.json",
+        ]
+        .into_iter()
+        .map(str::to_owned),
+    );
+    assert!(result.unwrap_err().contains("distinct"));
 }

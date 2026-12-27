@@ -106,7 +106,7 @@ fn pasted(max_length: i64, clipboard: &mut Clipboard) -> Option<String> {
         KeyboardKey::KeyV,
         None,
         true,
-        0.0,
+        false,
         clipboard,
     )
     .into_iter()

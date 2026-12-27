@@ -5,6 +5,121 @@ use protocol::MAX_BOOK_PAGE_BYTES;
 #[path = "book_screen_tests/backing.rs"]
 mod backing;
 
+/// Opens a read-only book without a backing inventory or resource pack.
+fn reader(source: BookSource, pages: usize) -> (player_state::PlayerState, UiRuntime) {
+    let mut runtime = UiRuntime::new(1);
+    runtime.open_book(BookState::new(
+        source,
+        vec![String::new(); pages],
+        false,
+        String::new(),
+        String::new(),
+    ));
+    (player_state::PlayerState::new(1), runtime)
+}
+
+#[test]
+fn lectern_buttons_and_keys_send_one_update_per_spread_and_repeat_it_on_exit() {
+    use crate::ui_runtime::inventory_drag::PointerAction;
+    use ui_screens::container_actions::{InventoryCellHit, ReaderButton, Widget};
+
+    let position = [-7, 68, 12];
+    let (mut player, mut runtime) = reader(BookSource::Lectern(position), 5);
+    let click = |button| PointerAction::Click(InventoryCellHit::Widget(Widget::Reader(button)));
+    runtime.perform_pointer_action(&mut player, click(ReaderButton::PrevSpread));
+    runtime.perform_pointer_action(&mut player, click(ReaderButton::NextSpread));
+    assert_eq!(runtime.screen_state().book.as_ref().unwrap().page, 2);
+    assert!(runtime.book_key(&mut player, KeyboardKey::PageDown));
+    assert_eq!(runtime.screen_state().book.as_ref().unwrap().page, 4);
+    assert!(runtime.book_key(&mut player, KeyboardKey::ArrowRight));
+    assert!(runtime.book_key(&mut player, KeyboardKey::PageUp));
+    runtime.perform_pointer_action(&mut player, click(ReaderButton::Done));
+    assert!(!runtime.inventory_open());
+    assert!(runtime.commit_book(false));
+    for spread in [1, 2, 1, 1] {
+        assert_eq!(
+            runtime.take_client_packet(),
+            Some(protocol::lectern_update_packet(spread, 5, position))
+        );
+    }
+    assert!(!runtime.has_client_packet());
+}
+
+#[test]
+fn a_two_page_lectern_only_sends_on_close_while_held_books_still_turn_one_page() {
+    let position = [3, 4, 5];
+    let (mut player, mut runtime) = reader(BookSource::Lectern(position), 2);
+    assert!(runtime.book_key(&mut player, KeyboardKey::ArrowRight));
+    assert!(!runtime.has_client_packet());
+    runtime.finish_book(&mut player, false);
+    assert_eq!(
+        runtime.take_client_packet(),
+        Some(protocol::lectern_update_packet(0, 2, position))
+    );
+
+    let (mut player, mut runtime) = reader(BookSource::Held(0), 2);
+    assert!(runtime.book_key(&mut player, KeyboardKey::ArrowRight));
+    assert_eq!(runtime.screen_state().book.as_ref().unwrap().page, 1);
+    runtime.finish_book(&mut player, false);
+    assert!(!runtime.has_client_packet());
+}
+
+#[test]
+fn a_reopened_lectern_cannot_turn_ahead_of_the_previous_close() {
+    let position = [-1, 65, 0];
+    let (mut player, mut runtime) = reader(BookSource::Lectern(position), 3);
+    let reopen = runtime.screen_state().book.clone().unwrap();
+    runtime.finish_book(&mut player, false);
+    runtime.open_book(reopen);
+    assert!(runtime.book_key(&mut player, KeyboardKey::PageDown));
+    runtime.finish_book(&mut player, false);
+    for spread in [0, 1, 1] {
+        assert_eq!(
+            runtime.take_client_packet(),
+            Some(protocol::lectern_update_packet(spread, 3, position))
+        );
+    }
+    assert!(!runtime.has_client_packet());
+}
+
+#[test]
+fn previous_spread_steps_once_at_the_largest_even_page() {
+    let (_, mut runtime) = reader(BookSource::Lectern([0; 3]), 1);
+    let book = runtime.screen_state_mut().book.as_mut().unwrap();
+    book.page = usize::MAX - 1;
+    assert!(book.prev_spread());
+    assert_eq!(book.page, usize::MAX - 3);
+}
+
+#[test]
+fn lectern_exit_follows_all_turns_even_when_the_screen_packet_queue_is_full() {
+    let position = [7, 8, 9];
+    let (mut player, mut runtime) = reader(BookSource::Lectern(position), 3);
+    for index in 0..MAX_QUEUED_CLIENT_PACKETS {
+        let key = if index.is_multiple_of(2) {
+            KeyboardKey::ArrowRight
+        } else {
+            KeyboardKey::ArrowLeft
+        };
+        assert!(runtime.book_key(&mut player, key));
+    }
+    runtime.finish_book(&mut player, false);
+    assert!(!runtime.inventory_open());
+    let mut spread = 0;
+    for _ in 0..MAX_QUEUED_CLIENT_PACKETS {
+        spread ^= 1;
+        assert_eq!(
+            runtime.take_client_packet(),
+            Some(protocol::lectern_update_packet(spread, 3, position))
+        );
+    }
+    assert_eq!(
+        runtime.take_client_packet(),
+        Some(protocol::lectern_update_packet(spread, 3, position))
+    );
+    assert!(!runtime.has_client_packet());
+}
+
 /// Allocates this fixture's written-book ID after the protocol test registry.
 fn written_book_network_id() -> i32 {
     protocol::vanilla_item_registry()

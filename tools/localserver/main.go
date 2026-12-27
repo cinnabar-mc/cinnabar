@@ -45,7 +45,7 @@ func main() {
 	}
 }
 
-func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) (runErr error) {
 	if len(args) > 0 && args[0] == "list-mod-clients" {
 		return listModClients(args[1:], stdout)
 	}
@@ -63,6 +63,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	cfg, err := parseSettings(args, stderr)
 	if err != nil {
 		return err
+	}
+	var tap *parityTap
+	if cfg.parityCapture != "" {
+		tap, err = openParityTap(cfg.parityCapture, time.Now)
+		if err != nil {
+			return fmt.Errorf("open parity capture: %w", err)
+		}
+		defer func() { runErr = errors.Join(runErr, tap.close()) }()
 	}
 	if err := cfg.loadMods(); err != nil {
 		return err
@@ -111,12 +119,24 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	} else if err := experience.CheckDisabled(filepath.Join(cfg.dir, experienceDataDir)); err != nil {
 		return err
 	}
-	conf, err := cfg.userConfig().Config(logger)
+	uc := cfg.userConfig()
+	conf, err := uc.Config(logger)
 	if err != nil {
 		if exps != nil {
 			err = errors.Join(err, exps.closeSupervisors())
 		}
 		return fmt.Errorf("configure server: %w", err)
+	}
+	if tap != nil {
+		conf.Listeners[0] = tap.listener(uc)
+	}
+	if cfg.fogReset {
+		if err := configureFogReset(&conf); err != nil {
+			if exps != nil {
+				err = errors.Join(err, exps.closeSupervisors())
+			}
+			return fmt.Errorf("prepare fog reset: %w", err)
+		}
 	}
 	if cfg.actorBurstArtwork > 0 {
 		pack, err := actorBurstArtworkPack(cfg.actorBurstArtwork)
@@ -291,6 +311,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		defer close(accepting)
 		for p := range srv.Accept() {
 			handler := &localPlayerHandler{}
+			if cfg.fogReset {
+				handler.fog = &fogResetFixture{log: logger}
+			}
 			if host != nil {
 				handler.host = host
 			}

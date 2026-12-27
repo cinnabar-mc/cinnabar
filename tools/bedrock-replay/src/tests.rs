@@ -1,5 +1,6 @@
 mod capture_v2;
 mod fixtures;
+mod outgoing;
 mod session;
 use super::{
     capture::read_capture,

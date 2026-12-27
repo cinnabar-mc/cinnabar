@@ -283,6 +283,7 @@ fn draw(
                 controller,
                 tooltip: None,
                 clocks: &scrolls,
+                dynamic_renderer: |_| false,
                 id_aux: &[],
             },
             frame,

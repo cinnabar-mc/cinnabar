@@ -99,15 +99,9 @@ pub(super) fn query_at(
         })
     };
     match name {
-        Q::IsSpectator => MolangValue::Number(truth(match evaluator.actor.player_game_mode() {
-            Some(protocol::GameModeUpdate::Explicit(mode)) => {
-                mode == protocol::PlayerGameMode::Spectator
-            }
-            Some(protocol::GameModeUpdate::WorldDefault) => {
-                evaluator.context.world_game_mode == Some(protocol::PlayerGameMode::Spectator)
-            }
-            _ => false,
-        })),
+        Q::IsSpectator => {
+            MolangValue::Number(truth(is_spectator(evaluator.actor, evaluator.context)))
+        }
         Q::GetEquippedItemName => {
             text(hand_item(evaluator.context, arguments.first()).map(item_name))
         }
@@ -159,6 +153,20 @@ pub(super) fn owner_identifier(actor: &dyn AnimatedActor) -> &Arc<str> {
         ActorKind::Player { .. } => &PLAYER,
         ActorKind::Entity { identifier } => identifier,
     }
+}
+
+/// The invulnerability timer accepted by the Wither's animation queries.
+pub fn wither_invulnerable_ticks(actor: &dyn AnimatedActor) -> f32 {
+    metadata_number(actor, ActorDataKey::InvulnerableTicks.wire_value()).unwrap_or_default()
+}
+
+/// Whether the Wither shows its armor and shield particles.
+pub fn wither_shield_powered(actor: &dyn AnimatedActor) -> bool {
+    actor.entity_fact().is_wither()
+        && !matches!(
+            actor.metadata().get(&ActorDataKey::AerialAttack.wire_value()),
+            Some(ActorMetadataValue::Short(value)) if *value != 0
+        )
 }
 
 fn has_owner(actor: &dyn AnimatedActor) -> bool {
@@ -381,7 +389,15 @@ fn number(
             _ => 0.0,
         },
         Q::TextureFrameIndex => texture_frame_index(actor),
-        // Client-derived from the Hurt event; streamed metadata is not authoritative.
+        Q::OverlayAlpha if actor.entity_fact().is_wither() => {
+            let death_ticks = actor.death_ticks();
+            if death_ticks > 0 || actor.is_dead() {
+                wither_death_overlay_alpha(death_ticks)
+            } else {
+                let age = actor.age_ticks().map_or(evaluator.life_tick, u64::from);
+                wither_spawn_overlay_alpha(actor, age)
+            }
+        }
         Q::OverlayAlpha => actor.overlay_alpha(),
         Q::HurtTime => f32::from(actor.hurt_time()),
         // 26.50 returns the signed actor shake counter as float.
@@ -423,12 +439,7 @@ fn number(
             .unwrap_or_else(|| actor.creeper_swell_amount(frame.alpha)),
         Q::SwellAmount => metadata_number(actor, ActorDataKey::Swell.wire_value())
             .map_or(0.0, |swell| (swell / actor.swell_full_ticks()).max(0.0)),
-        // Wither armor shows below half health.
-        Q::IsShieldPowered => truth(
-            actor
-                .health()
-                .is_some_and(|health| health.max > 0.0 && health.current <= health.max * 0.5),
-        ),
+        Q::IsShieldPowered => truth(wither_shield_powered(actor)),
         Q::SwimAmount => input.swim_amount,
         // Unsmoothed 0/1 stand-in for the pose blend.
         Q::StandingScale => truth(actor_flag(actor, ActorFlag::Standing.wire_value())),
@@ -455,6 +466,7 @@ fn number(
         Q::ArmorTextureSlot => argument(0).map_or(0.0, |slot| armor_texture_slot(context, slot)),
         Q::ArmorColorSlot => armor_color_slot(context, argument(0), argument(1)),
         Q::EquipmentCount => f32::from(context.equipment_count),
+        Q::HasHeadGear => truth(context.worn_item(0).is_some()),
         Q::HasArmorSlot => truth(match arguments {
             [slot] => {
                 let slot = slot.number().floor();
@@ -564,6 +576,19 @@ pub(super) fn has_zero_body_yaw(actor: &dyn AnimatedActor) -> bool {
     is_arrow(actor) || super::shulker::is_shulker(actor)
 }
 
+/// Resolves a player's effective game mode, including the level default.
+pub(super) fn is_spectator(actor: &dyn AnimatedActor, context: &ActorTickContext) -> bool {
+    match actor.player_game_mode() {
+        Some(protocol::GameModeUpdate::Explicit(mode)) => {
+            mode == protocol::PlayerGameMode::Spectator
+        }
+        Some(protocol::GameModeUpdate::WorldDefault) => {
+            context.world_game_mode == Some(protocol::PlayerGameMode::Spectator)
+        }
+        _ => false,
+    }
+}
+
 fn worn_armor(context: &ActorTickContext, slot: f32) -> Option<&super::tick::WornArmor> {
     if !(0.0..5.0).contains(&slot) {
         return None;
@@ -571,7 +596,7 @@ fn worn_armor(context: &ActorTickContext, slot: f32) -> Option<&super::tick::Wor
     context.armor[slot as usize].as_ref()
 }
 
-/// Elytra suppresses the player's cape and outer chest skin layer while equipped.
+/// Gliders use a distinct chest texture index.
 pub(super) fn wearing_elytra(context: &ActorTickContext) -> bool {
     worn_armor(context, 1.0).is_some_and(|armor| {
         armor
@@ -665,12 +690,6 @@ fn slot_item<'a>(
     slot: &str,
     index: Option<usize>,
 ) -> Option<&'a str> {
-    let worn = |slot: usize| match &context.slot_items {
-        Some(items) => items.armor[slot].as_deref(),
-        None => context.armor[slot]
-            .as_ref()
-            .map(|armor| armor.item.as_ref()),
-    };
     let own = |slots: fn(&crate::SlotItems) -> &[Option<Arc<str>>]| {
         slots(context.slot_items.as_deref()?)
             .get(index?)?
@@ -679,11 +698,11 @@ fn slot_item<'a>(
     match slot {
         "slot.weapon.mainhand" => context.main_hand.as_deref(),
         "slot.weapon.offhand" => context.off_hand.as_deref(),
-        "slot.armor.head" => worn(0),
-        "slot.armor.chest" => worn(1),
-        "slot.armor.legs" => worn(2),
-        "slot.armor.feet" => worn(3),
-        "slot.armor.body" => worn(4),
+        "slot.armor.head" => context.worn_item(0),
+        "slot.armor.chest" => context.worn_item(1),
+        "slot.armor.legs" => context.worn_item(2),
+        "slot.armor.feet" => context.worn_item(3),
+        "slot.armor.body" => context.worn_item(4),
         "slot.hotbar" => own(|items| &items.hotbar),
         "slot.inventory" => own(|items| &items.inventory),
         _ => None,
@@ -786,6 +805,16 @@ fn carries_block(actor: &dyn AnimatedActor, context: &ActorTickContext) -> bool 
     context
         .air_block_network_id
         .is_some_and(|air| *runtime_id as u32 != air)
+}
+
+/// Samples the white spawn fade for a living Wither at its completed actor age.
+#[must_use]
+pub fn wither_spawn_overlay_alpha(actor: &dyn AnimatedActor, age_ticks: u64) -> f32 {
+    if wither_invulnerable_ticks(actor) > 0.0 {
+        (1.0 - age_ticks as f32 * 0.0075).max(0.0)
+    } else {
+        0.0
+    }
 }
 
 fn metadata_number(actor: &dyn AnimatedActor, key: u32) -> Option<f32> {

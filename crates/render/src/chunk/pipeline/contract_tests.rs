@@ -1,5 +1,78 @@
 use super::*;
 
+/// Only transparent water needs the biome lattice and distance fade.
+#[test]
+fn depth_writing_liquids_skip_water_vertex_work() {
+    for compact in [false, true] {
+        let [.., transparent, depth] = descriptors::build(compact, false);
+        let liquid = include_str!("../../liquid.wesl");
+        for (descriptor, source, water) in [
+            (unit_descriptor(&depth), liquid, false),
+            (depth, liquid, false),
+            (
+                transparent,
+                include_str!("../../transparent_terrain.wesl"),
+                true,
+            ),
+        ] {
+            let vertex = &descriptor.vertex;
+            let definitions: Vec<&str> = vertex
+                .shader_defs
+                .iter()
+                .filter_map(|def| match def {
+                    bevy::shader::ShaderDefVal::Bool(name, true) => Some(name.as_ref()),
+                    _ => None,
+                })
+                .collect();
+            let source = crate::shader_source::composed(source, &definitions);
+            let module = naga::front::wgsl::parse_str(&source).unwrap();
+            let info = naga::valid::Validator::new(
+                naga::valid::ValidationFlags::all(),
+                naga::valid::Capabilities::all(),
+            )
+            .validate(&module)
+            .unwrap();
+            let reads = |entry: &str, group, binding| {
+                let index = module
+                    .entry_points
+                    .iter()
+                    .position(|ep| ep.name == entry)
+                    .unwrap();
+                module.global_variables.iter().any(|(handle, global)| {
+                    global.binding == Some(naga::ResourceBinding { group, binding })
+                        && !info.get_entry_point(index)[handle].is_empty()
+                })
+            };
+            let name = vertex.entry_point.as_deref().unwrap();
+            for binding in [7, crate::material_shader::BIOME_QUERY_TABLES_BINDING, 15] {
+                assert_eq!(
+                    reads(name, 0, binding),
+                    water,
+                    "{name} {definitions:?} binding {binding}"
+                );
+            }
+            if !water {
+                let fragment = descriptor.fragment.as_ref().unwrap();
+                assert_eq!(vertex.shader_defs, fragment.shader_defs);
+                assert!(!reads(name, 1, 0), "lighting uses the fragment lightmap");
+                assert!(reads(name, 0, 11), "animation clock");
+                let fragment = fragment.entry_point.as_deref().unwrap();
+                assert!(
+                    module
+                        .entry_points
+                        .iter()
+                        .filter(|ep| ep.stage == naga::ShaderStage::Fragment)
+                        .map(|ep| ep.name.as_str())
+                        .eq([fragment]),
+                    "the depth-writing module should omit the transparent fragment"
+                );
+                assert!(reads(fragment, 1, 0), "lightmap");
+                assert!(reads(fragment, 0, 15), "fog");
+            }
+        }
+    }
+}
+
 #[test]
 fn liquid_vertex_shader_avoids_dynamic_constant_array_access() {
     let source = crate::shader_source::composed(include_str!("../../liquid.wesl"), &[]);
@@ -40,6 +113,7 @@ fn cutout_cube_offset_does_not_move_adjacent_opaque_models_or_liquids() {
                 (&mut pipelines.model_variants, false),
                 (&mut pipelines.depth_liquid_variants, false),
                 (&mut pipelines.transparent_variants, false),
+                (&mut pipelines.mixed_variants, false),
             ]
             .into_iter()
             .chain(
@@ -99,6 +173,12 @@ fn vanilla_base_pipeline_construction_matches_baseline() {
                     true,
                 ),
                 (
+                    &mut pipelines.mixed_variants,
+                    TRANSPARENT_SHADER_HANDLE,
+                    include_str!("../../transparent_terrain.wesl"),
+                    true,
+                ),
+                (
                     &mut pipelines.depth_liquid_variants,
                     LIQUID_SHADER_HANDLE,
                     include_str!("../../liquid.wesl"),
@@ -127,7 +207,16 @@ fn vanilla_base_pipeline_construction_matches_baseline() {
                 // The transparent shader composes the liquid and model modules; only the
                 // composer can resolve their shared names.
                 let module = if shader == TRANSPARENT_SHADER_HANDLE {
-                    crate::shader_source::composed(source, &[])
+                    let def = descriptors::ORDERED_FACES_DEF;
+                    let ordered = descriptor.vertex.shader_defs.contains(&def.into());
+                    crate::shader_source::composed(
+                        source,
+                        if ordered {
+                            std::slice::from_ref(&def)
+                        } else {
+                            &[]
+                        },
+                    )
                 } else {
                     crate::shader_source::standalone(source, &[])
                 };

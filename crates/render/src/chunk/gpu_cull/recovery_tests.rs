@@ -276,7 +276,7 @@ fn terrain_app(culling: bool, direct: bool, hardware: bool) -> Option<App> {
     Some(app)
 }
 
-/// Required terrain growth retries a complete generation after backoff.
+/// A recovered publication matches one that never ran out of memory.
 #[test]
 fn every_growth_site_recovers_to_the_fresh_publication() {
     recovery_table(false);
@@ -288,14 +288,16 @@ fn terrain_recovery_matches_fresh_gpu_bytes() {
     recovery_table(true);
 }
 
-/// Exercises required publication allocations and optional late staging growth.
+/// Exercises arena growth, required publication allocations and optional late staging growth.
 fn recovery_table(hardware: bool) {
+    let growth_sites = [
+        "packed chunk quads",
+        "packed chunk geometry streams",
+        "packed chunk origins",
+        "packed chunk biome records",
+        "terrain identity vertex offsets",
+    ];
     let sites = [
-        ("packed chunk quads", false, false),
-        ("packed chunk geometry streams", false, false),
-        ("packed chunk origins", false, false),
-        ("packed chunk biome records", false, false),
-        ("terrain identity vertex offsets", false, false),
         ("packed chunk indirect commands", false, false),
         ("packed chunk indirect offsets", false, false),
         ("terrain cull storage", true, false),
@@ -318,7 +320,12 @@ fn recovery_table(hardware: bool) {
     ];
     let observed = Rc::new(RefCell::new(HashSet::new()));
     let mut covered = HashSet::new();
-    for &(site, culling, direct) in &sites {
+    for (site, culling, direct) in growth_sites
+        .map(|site| (site, false, false))
+        .into_iter()
+        .chain(sites)
+    {
+        let growth = growth_sites.contains(&site);
         let Some(mut fresh) = terrain_app(culling, direct, hardware) else {
             eprintln!("missing-fixture: terrain recovery GPU adapter");
             return;
@@ -380,13 +387,16 @@ fn recovery_table(hardware: bool) {
             });
             for _ in 0..4 {
                 frame(&mut recovering);
-                if recovering
-                    .sub_app(RenderApp)
-                    .world()
-                    .resource::<crate::chunk::recovery::TerrainGpuRecovery>()
-                    .waiting()
-                {
+                let world = recovering.sub_app(RenderApp).world();
+                let recovery = world.resource::<crate::chunk::recovery::TerrainGpuRecovery>();
+                if recovery.waiting() {
                     assert!(!drawable(&recovering), "{site} exposed a failed generation");
+                }
+                if growth {
+                    assert!(!recovery.waiting() && !recovery.recovering, "{site}");
+                    if !world.resource::<ChunkGpuArena>().allocations.is_empty() {
+                        assert!(drawable(&recovering), "{site} hid resident terrain");
+                    }
                 }
                 if site == "double-buffered transparent draw refs" {
                     let world = recovering.sub_app_mut(RenderApp).world_mut();
@@ -416,15 +426,23 @@ fn recovery_table(hardware: bool) {
             assert!(failures.get() > 0, "{site} was never allocated");
         }
         covered.insert(site.to_owned());
+        let retained = if growth {
+            recovering
+                .sub_app(RenderApp)
+                .world()
+                .resource::<ChunkGpuArena>()
+                .allocations
+                .len()
+        } else if site == "retained terrain upload staging" {
+            KEYS.len()
+        } else {
+            0
+        };
         recover(&mut recovering);
         assert_eq!(
             updates(&recovering),
-            if site == "retained terrain upload staging" {
-                0
-            } else {
-                KEYS.len()
-            },
-            "{site} did not republish CPU geometry"
+            KEYS.len() - retained,
+            "{site} must upload only missing geometry"
         );
         assert_eq!(
             recovering
@@ -726,6 +744,7 @@ fn recover(app: &mut App) {
         frame(app);
         let world = app.sub_app(RenderApp).world();
         if world.resource::<ChunkGpuArena>().bind_group.is_some()
+            && world.resource::<ChunkGpuUploadStats>().publication_complete
             && !world
                 .resource::<crate::chunk::recovery::TerrainGpuRecovery>()
                 .recovering

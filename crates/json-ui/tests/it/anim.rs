@@ -1,5 +1,5 @@
-//! Animation parity against the 1.26.60 `UIAnimationComponent`: every type,
-//! chains, events, lifecycle flags, flip-book geometry and property writes.
+//! JSON-UI animation behavior in 1.26.60, including chains, events, lifecycle flags,
+//! flip-book geometry and property writes.
 
 use json_ui::{
     AnimEvent, Animated, Animator, AsepriteFrame, AsepriteSheet, Catalog, Context, Draw, DrawNode,

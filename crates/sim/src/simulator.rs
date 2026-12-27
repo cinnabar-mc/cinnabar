@@ -260,6 +260,7 @@ impl Simulator {
             .checked_add(1)
             .ok_or(SimulationError::TickOverflow)?;
 
+        // Pistons skip spectators because they cannot interact with other actors.
         let bounced_by = if input.spectator {
             None
         } else {

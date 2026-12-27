@@ -29,6 +29,7 @@ protocol = { path = "../protocol" }
 protocol-ids = { path = "../protocol-ids" }
 resource-pack = { path = "../resource-pack" }
 rodio = { version = "=0.20.1", default-features = false }
+scoped-tls = "1.0.1"
 serde_json = "1"
 tokio.workspace = true
 sim = { path = "../sim" }

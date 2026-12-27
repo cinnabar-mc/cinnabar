@@ -214,9 +214,10 @@ pub(super) fn build(
     {
         return None;
     }
+    let is_pet = item.slot == "pet";
     let companion = match definition.companion.take() {
         Some(controller) => {
-            if item.slot != "pet"
+            if !is_pet
                 || definition.cloth.is_some()
                 || definition.tip_flex.is_some()
                 || definition.wind.is_some()
@@ -261,6 +262,7 @@ pub(super) fn build(
     original.revalidate().ok()?;
     let mut rig = HatRig {
         slot_layer: super::ACTOR_LAYER_HAT + cosmetics::slot_index(&item.slot)? as u8,
+        is_pet,
         playback,
         companion,
         geometry: original,

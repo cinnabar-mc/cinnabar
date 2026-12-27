@@ -141,7 +141,7 @@ tests = "Preparation tests move with it; menu integration tests stay in `app`; a
 [[gate.area]]
 title = "Local worlds"
 paths = ["docs/local-worlds.md"]
-built = "Creation and import use BDS only. Legacy Dragonfly saves are listed and editable but cannot open."
+built = "Create New World offers BDS by default or Rust BDS (Experimental) per world. Legacy Dragonfly saves are listed and editable but cannot open."
 open = ["Android export and conversion", "settings, offline-play and platform acceptance"]
 
 [[area]]
@@ -250,6 +250,14 @@ gate = "P5.1-UI"
 paths = ["crates/launcher/src/menu/settings_options/bindings.rs"]
 summary = "Vanilla unassigns Menu Cancel duplicates on remap and reset; ours can share a control or refuse the reset. Its text-box handling and closing containers with a controller are unverified."
 closes_when = "Both match on a physical device."
+
+[[gap]]
+id = "ui-home-pointer"
+kind = "unverified"
+gate = "P5.1-UI"
+paths = ["crates/client-shell/src/menu/input.rs"]
+summary = "Home clicks during a touch drag on the character or a simultaneous mouse Back press lack a live comparison."
+closes_when = "Matched runs confirm button activation, head tracking and drag release."
 
 [[gap]]
 id = "ui-offhand-swap"
@@ -628,7 +636,7 @@ id = "ui-form-acceptance"
 kind = "unverified"
 gate = "P5.6-FORMS"
 paths = ["crates/client-ui/src/ui_runtime/forms.rs", "crates/client-ui/src/ui_runtime/presentation/forms.rs"]
-summary = "Form navigation, validation, cancellation, responses, structured text, custom controls and scaling lack matched native views, including extreme live forms."
+summary = "Form navigation, validation, cancellation, responses, structured text, custom controls and scaling lack matched native views, including first-paint focus on restyled and touch forms, touch-to-gamepad focus, confirmation over dismiss backdrops or mouse-only rows and during sliding entrances, same-frame clicks outside menus, focus recovery after a button animates away, dismissal under reply backpressure and extreme live forms."
 closes_when = "Matched views and responses pass."
 
 [[gap]]

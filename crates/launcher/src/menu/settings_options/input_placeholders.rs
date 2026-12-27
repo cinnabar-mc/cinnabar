@@ -1,7 +1,7 @@
 //! Server text names controls with `:_input_<binding>:`, such as `:_input_key.forward:`, and
 //! gamepad buttons with `:_gamepad_<button>:`. The client replaces each placeholder with the
 //! player's bound control for the current input mode, then turns `:name:` emoticons into their
-//! glyphs, as vanilla's `ClientInstance::emoticonifyText` does.
+//! glyphs.
 
 use std::borrow::Cow;
 

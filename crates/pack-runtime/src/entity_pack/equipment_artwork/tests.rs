@@ -64,7 +64,7 @@ fn fixture() -> (LayeredPackView, RuntimeEquipmentCatalog) {
 fn mixed_equipment_artwork_reuses_compiler_pixels_and_decodes_only_missing_paths() {
     let (view, base) = fixture();
     let mut files = super::super::collect_files(&view, None, None);
-    let sources = collect(&view, Some(&base), &mut files);
+    let sources = collect(&view, Some(&base), &mut files, &|| false).unwrap();
     let mut compiled = pack_entity_compiler::compile_actor_pack(files)
         .unwrap()
         .unwrap();
@@ -117,7 +117,7 @@ fn png_pixels_in_a_tga_equipment_path_decode_by_content() {
         &png,
     )]));
     let mut files = Vec::new();
-    let sources = collect(&view, Some(&base), &mut files);
+    let sources = collect(&view, Some(&base), &mut files, &|| false).unwrap();
     let mut textures = Vec::new();
     let mut drops = pack_entity_compiler::EquipmentRasterDrops::default();
     merge(&view, &mut textures, sources, &mut drops);
@@ -127,6 +127,49 @@ fn png_pixels_in_a_tga_equipment_path_decode_by_content() {
         .find(|texture| texture.identifier.as_ref() == EXTRA)
         .expect("PNG bytes in a .tga path decode");
     assert_eq!(&texture.rgba8[..4], &[70, 80, 90, 255]);
+}
+
+// A texture-only spear pack has no authored attachable to collect its colour layer.
+#[test]
+fn held_spear_resolves_pack_art_under_the_startup_texture_name() {
+    let stem = "textures/entity/spear/iron_spear";
+    let base = RuntimeEquipmentCatalog::from_parts(
+        [1; 32],
+        Vec::new(),
+        vec![EquipmentTexture {
+            identifier: stem.into(),
+            width: 4,
+            height: 2,
+            rgba8: Arc::from([10, 20, 30, 255].repeat(8)),
+        }],
+    )
+    .unwrap();
+    let set = format!("{stem}.texture_set.json");
+    let png = format!("{stem}.png");
+    let colour = [80, 100, 200, 255];
+    let pixels = raster(colour, image::ImageFormat::Png);
+    let fallback = [50, 60, 70, 255];
+    let plain = raster(fallback, image::ImageFormat::Png);
+    let definition = br#"{"format_version":"1.16.100","minecraft:texture_set":{"color":"blade"}}"#;
+    let check = |files: &[(&str, &[u8])], expected: [u8; 4]| {
+        let view = LayeredPackView::new(crate::test_support::stack(files));
+        let pack =
+            super::super::compile_encoded(&view, None, None, Some(&base), true, false, &|| false)
+                .unwrap()
+                .0
+                .expect("the texture alone retains the pack");
+        let equipment = pack.equipment.as_ref().unwrap();
+        assert!(equipment.bindings().is_empty());
+        let texture = equipment.texture(stem).unwrap();
+        assert_eq!((texture.width, texture.height), (4, 2));
+        assert_eq!(texture.rgba8.as_ref(), expected.repeat(8));
+    };
+    let blade = ("textures/entity/spear/blade.png", pixels.as_slice());
+    check(&[(&set, definition), blade], colour);
+    check(&[(&set, definition), blade, (&png, &plain)], colour);
+    check(&[(&set, definition), (&png, &plain)], fallback);
+    check(&[(stem, &pixels)], colour);
+    check(&[(stem, &pixels), (&png, &plain)], fallback);
 }
 
 #[test]

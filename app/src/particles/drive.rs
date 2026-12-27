@@ -9,7 +9,7 @@ use bevy::prelude::{
     Update, With, resource_exists,
 };
 use chunk_pipeline::WorldStream;
-use client_world::{ActorStatusNotice, CommittedParticleEvent};
+use client_world::{ActorParticleOrigin, ActorStatusNotice, ParticleQueue};
 use particles::{
     Fluid, ITEM_ICON_PARTICLES, LevelParticle, ParticleSystem, ParticleWorld, SpawnRequest,
     block_break_request, block_crack_request, burst_requests, classify_level_event,
@@ -79,13 +79,17 @@ mod fishing_tests;
 #[path = "drive/worldless_tests.rs"]
 mod worldless_tests;
 
+#[cfg(test)]
+#[path = "drive/wither_tests.rs"]
+mod wither_tests;
+
 /// Committed particle triggers and actor status notices waiting for the next frame's drive.
 #[derive(Resource, Debug, Default)]
 pub(crate) struct ParticleInbox {
     actor_commands: Vec<ActorParticleCommand>,
     /// Sounds and particles actor animations passed since the last drive.
     clip_effects: Vec<ActorClipEffects>,
-    events: Vec<CommittedParticleEvent>,
+    events: ParticleQueue,
     notices: Vec<ActorStatusNotice>,
     /// Level events `(id, position, data)` the audio runtime drains; separate so particles can consume theirs.
     level_audio: Vec<(i32, [f32; 3], i32)>,
@@ -110,7 +114,7 @@ impl ParticleInbox {
         self.actor_commands.clear();
         self.clip_effects
             .retain(|span| (span.actor.session_id, span.actor.dimension) == identity);
-        self.events.retain(|event| event.dimension == identity.1);
+        self.events.retain_dimension(identity.1);
     }
 
     pub(crate) fn take_status_audio(&mut self) -> Vec<ActorStatusNotice> {
@@ -144,8 +148,8 @@ pub(crate) fn drain_committed_particles(stream: &mut WorldStream, inbox: &mut Pa
     inbox.clip_effects.extend(stream.take_actor_clip_effects());
     let clip_excess = inbox.clip_effects.len().saturating_sub(MAX_QUEUED_INBOX);
     inbox.clip_effects.drain(..clip_excess);
-    let committed = stream.take_committed_particles();
-    for committed in &committed {
+    let committed = stream.take_committed_particle_queue();
+    for committed in committed.bounded_events() {
         if let ParticleEvent::Level(level) = &committed.event
             && inbox.level_audio.len() < MAX_QUEUED_INBOX
         {
@@ -154,15 +158,13 @@ pub(crate) fn drain_committed_particles(stream: &mut WorldStream, inbox: &mut Pa
                 .push((level.event_id, level.position, level.data));
         }
     }
-    inbox.events.extend(committed);
+    inbox.events.append(committed);
     let notices = stream.take_actor_status_notices();
     let room = MAX_QUEUED_INBOX.saturating_sub(inbox.status_audio.len());
     inbox
         .status_audio
         .extend(notices.iter().take(room).cloned());
     inbox.notices.extend(notices);
-    let events_excess = inbox.events.len().saturating_sub(MAX_QUEUED_INBOX);
-    inbox.events.drain(..events_excess);
     let notices_excess = inbox.notices.len().saturating_sub(MAX_QUEUED_INBOX);
     inbox.notices.drain(..notices_excess);
 }
@@ -187,10 +189,12 @@ fn floor_cell(position: [f32; 3]) -> [i32; 3] {
     position.map(|c| c.floor() as i32)
 }
 
-fn spawn_spawn_packet(
+/// Routes either a wire spawn or a client-generated spawn from a completed actor tick.
+fn route_spawn(
     system: &mut ParticleSystem,
     stream: &WorldStream,
     event: &SpawnParticleEffectEvent,
+    origin: Option<ActorParticleOrigin>,
 ) {
     let mut position = event.position;
     let mut bound = None;
@@ -209,13 +213,23 @@ fn spawn_spawn_packet(
         .as_deref()
         .map(parse_molang_variables)
         .unwrap_or_default();
-    system.spawn(&SpawnRequest {
+    let request = SpawnRequest {
         effect: event.effect.to_string(),
         position,
+        position_remainder: origin.map_or([0.0; 3], |origin| origin.position_remainder),
         variables,
         bound,
         ..SpawnRequest::default()
-    });
+    };
+    if let Some(origin) = origin {
+        system.spawn_actor_tick(
+            &request,
+            origin.actor.runtime_id,
+            origin.actor.spawn_revision,
+        );
+    } else {
+        system.spawn(&request);
+    }
 }
 
 /// Everything a trigger needs to resolve blocks and items.
@@ -757,6 +771,15 @@ fn drive_particles(
         ambient.reset();
         cosmetics.reset();
     }
+    inbox.events.retain_live_sources(|lifetime| {
+        stream.authority().actor_lifetime(lifetime.runtime_id) == Some(lifetime)
+    });
+    system.stop_retired_actor_ticks(|runtime_id, revision| {
+        stream
+            .authority()
+            .actor(runtime_id)
+            .is_some_and(|actor| actor.spawn_revision == revision)
+    });
     let mode = stream.network_id_mode();
     let world = StreamParticleWorld::with_scratch(
         stream,
@@ -807,7 +830,10 @@ fn drive_particles(
     for stroke in brush_strokes.read() {
         brush_dust::spawn_brush_dust(&mut system, &routing, stroke);
     }
-    for committed in inbox.events.drain(..) {
+    let mut ready = inbox
+        .events
+        .take_ready(system.actor_tick_slots(time.delta_secs()));
+    for committed in ready.drain() {
         match &committed.event {
             ParticleEvent::Level(level) => {
                 route_level_event(
@@ -819,7 +845,9 @@ fn drive_particles(
                     committed.sequence,
                 );
             }
-            ParticleEvent::Spawn(spawn) => spawn_spawn_packet(&mut system, stream, spawn),
+            ParticleEvent::Spawn(spawn) => {
+                route_spawn(&mut system, stream, spawn, committed.actor_origin)
+            }
             ParticleEvent::ActorCritical {
                 actor_runtime_id,
                 magic,

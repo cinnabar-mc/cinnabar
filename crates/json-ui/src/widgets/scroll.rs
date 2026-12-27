@@ -7,7 +7,7 @@ use crate::widgets::prop_str;
 /// Touch overscroll allowed past either end, as a fraction of the viewport.
 pub(crate) const OVERSCROLL: f64 = 0.25;
 
-/// `draggable` on a layout component (`ui::Draggable`).
+/// The axes along which a control's `draggable` property allows movement.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Draggable {
     #[default]

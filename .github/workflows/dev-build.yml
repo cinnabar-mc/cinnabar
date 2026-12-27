@@ -30,6 +30,7 @@ jobs:
     outputs:
       published: ${{ steps.published.outputs.published }}
     env:
+      CINNABAR_PACKAGED_BUILD: "1"
       # As in Package, so the build's account ownership check matches the nightly's.
       CINNABAR_MSA_CLIENT_ID: ${{ vars.CINNABAR_MSA_CLIENT_ID }}
       CARGO_BUILD_BUILD_DIR: "{workspace-root}/target"

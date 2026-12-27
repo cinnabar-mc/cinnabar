@@ -114,7 +114,7 @@ fn ticks_as_mob(actor: &ActorSnapshot) -> bool {
     }
     match actor.entity_fact.native_class {
         Unresolved | Ordinary | Player | Horse | Creeper | EnderDragon | Wolf | Sheep
-        | Tropicalfish | Shulker | HappyGhast | Camel => true,
+        | Tropicalfish | Shulker | HappyGhast | Camel | Wither => true,
         Arrow | Boat | Minecart | EnderCrystal | FallingBlock | Tnt | Painting | FishingHook
         | LightningBolt | Item | XpOrb | SplashPotion | LingeringPotion | DragonFireball
         | FireworksRocket | AreaEffectCloud | ThrownTrident => false,
@@ -157,7 +157,7 @@ fn roll_mob_effect_swirl(actor: &ActorSnapshot, dimension: u8) -> Option<SpawnPa
         .unwrap_or(&EFFECT_SWIRLS[0]);
     let [_, red, green, blue] = swirl.color.to_be_bytes();
     Some(SpawnParticleEffectEvent {
-        dimension,
+        dimension: dimension.into(),
         actor_unique_id: None,
         position,
         effect: if ambient {

@@ -137,6 +137,7 @@ pub(super) fn resolve_binding(
         || matches!(actor.kind(), ActorKind::Player { .. }))
     .then(|| layout.motion_plan(assets, rig_binding, geometry_binding, &controllers, &[]));
     Some(ActorRigState {
+        parent_setups: None,
         placement_frame,
         pack: false,
         // The renderer needs the resolved geometry candidate, not only the

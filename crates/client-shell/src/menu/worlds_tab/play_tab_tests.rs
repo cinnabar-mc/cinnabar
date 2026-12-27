@@ -52,7 +52,7 @@ fn importing_blocks_focus_behind_its_modal() {
 /// Back during a saved world's Docker probe must reach the module, or a late verdict joins it.
 #[test]
 fn back_during_the_docker_probe_reaches_the_module() {
-    use launcher::local_worlds::world::{Prefs, UnavailableReason, World, WorldStatus};
+    use launcher::local_worlds::world::{BdsStatus, Prefs, UnavailableReason, World};
     use launcher::local_worlds::{Event, Input, WorldsMenu};
 
     let mut worlds = WorldsMenu::default();
@@ -72,16 +72,9 @@ fn back_during_the_docker_probe_reaches_the_module() {
     }]));
     worlds.apply(Event::Prefs(
         Prefs::default(),
-        WorldStatus {
-            state: bridge::WorldState::Idle,
-            world_id: None,
-            backend: None,
-            paused: false,
-            pause_supported: true,
-            error: None,
+        BdsStatus {
             setup: None,
-            backend_unavailable_reason: Some(UnavailableReason::DockerMissing),
-            max_players: None,
+            unavailable: Some(UnavailableReason::DockerMissing),
         },
     ));
     assert!(!worlds.update(Input::Play).is_empty());

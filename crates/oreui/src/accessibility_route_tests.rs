@@ -3,6 +3,66 @@
 use super::*;
 
 #[test]
+fn hovering_the_lower_cape_import_keeps_the_scrolled_button_under_the_pointer() {
+    use crate::test_support::{add_capes, centre, dressing_room_view};
+    use launcher::dressing_room::{Action, DressingRoomSection, STARTER_SKIN_NAMES};
+
+    let import = MenuAction::DressingRoom(Action::ImportCape);
+    let first = MenuAction::DressingRoom(Action::SelectCape(None));
+    for size in [[1280.0, 720.0], [320.0, 480.0]] {
+        let mut view = dressing_room_view(STARTER_SKIN_NAMES.len());
+        add_capes(&mut view);
+        let room = Arc::make_mut(&mut view.dressing_room);
+        room.section = DressingRoomSection::Capes;
+        room.capes = vec![room.capes[0].clone(); 12].into();
+        view.navigation_focus_visible = false;
+        let metrics = TextMetrics::for_viewport(
+            size.map(|value| value as u32),
+            DpiScale::new(1.0).unwrap(),
+            Some(2),
+        );
+        let mut screen = OreUiScreen::default();
+        let mut scrolls = MenuScrolls::default();
+        paint_with_scrolls(&mut screen, &view, metrics, size, &mut scrolls);
+        let areas = screen.take_paint().unwrap().scrolls;
+        let area = areas.iter().find(|area| area.max > 0.0).unwrap();
+        let (viewport, max) = (area.viewport, area.max);
+        scrolls.set_areas(areas);
+        assert!(scrolls.wheel(centre(viewport), -max, true));
+        let frame = paint_with_scrolls(&mut screen, &view, metrics, size, &mut scrolls);
+        let pointer = frame
+            .hits
+            .iter()
+            .find_map(|(action, bounds)| {
+                (*action == import && viewport.contains(centre(*bounds))).then(|| centre(*bounds))
+            })
+            .expect("the empty collection offers Import cape");
+        assert!(!frame.hits.iter().any(|(action, _)| *action == first));
+        let offsets = scrolls.offsets().clone();
+        view.focused_action = Some(import);
+        view.hovered = Some(import);
+        for pressed in [None, Some(import)] {
+            view.pressed = pressed;
+            let frame = paint_with_scrolls(&mut screen, &view, metrics, size, &mut scrolls);
+            assert_eq!(scrolls.offsets(), &offsets);
+            assert!(
+                frame
+                    .hits
+                    .iter()
+                    .any(|(action, bounds)| { *action == import && bounds.contains(pointer) })
+            );
+        }
+
+        view.hovered = None;
+        view.pressed = None;
+        view.navigation_focus_visible = true;
+        view.focused_action = Some(first);
+        let frame = paint_with_scrolls(&mut screen, &view, metrics, size, &mut scrolls);
+        assert!(frame.hits.iter().any(|(action, _)| *action == first));
+    }
+}
+
+#[test]
 fn realm_focus_reveals_overflowing_rows_in_both_directions() {
     for size in [[1280.0, 720.0], [640.0, 320.0]] {
         for enlarged in [0, 1] {

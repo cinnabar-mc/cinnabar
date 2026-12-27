@@ -33,6 +33,8 @@ const maxPlayers = 4 // one local player plus a reconnect overlapping its predec
 
 // settings are the per-world options the core passes on the command line.
 type settings struct {
+	parityCapture                           string
+	fogReset                                bool
 	totemTest, totemTexture                 bool
 	primitiveShapes, cameraTest, actorBurst bool
 	containerTitleTest                      bool
@@ -70,6 +72,8 @@ func parseSettings(args []string, stderr io.Writer) (settings, error) {
 	var s settings
 	flags := flag.NewFlagSet("bedrock-local-server", flag.ContinueOnError)
 	flags.SetOutput(stderr)
+	flags.StringVar(&s.parityCapture, "parity-capture", "", "write the first play session to a new CNBRCAP2 file")
+	flags.BoolVar(&s.fogReset, "fog-reset", false, "run the fog stack fixture on join")
 	flags.BoolVar(&s.terrainFixture, "terrain-fixture", false, "serve deterministic synthetic hills, caves, trees and water")
 	flags.BoolVar(&s.blockGallery, "block-gallery", false, "serve every selected palette state in a labelled rendering gallery")
 	flags.StringVar(&s.blockGalleryFilter, "block-gallery-filter", "*", "comma-separated block identifier globs, for example *stairs,*glass*")
@@ -125,6 +129,9 @@ func parseSettings(args []string, stderr io.Writer) (settings, error) {
 	}
 	if s.terrainFixtureRadius < terrainMinRadius || s.terrainFixtureRadius > terrainMaxRadius {
 		return settings{}, fmt.Errorf("terrain fixture radius must be %d..%d", terrainMinRadius, terrainMaxRadius)
+	}
+	if s.fogReset && (s.opaqueOverdraw || s.terrainFixture || s.terrainFixtureGenerate || s.blockGallery || s.gameMode == "creative") {
+		return settings{}, errors.New("-fog-reset needs a damageable game mode and its own generator")
 	}
 	if s.opaqueOverdraw && (s.terrainFixture || s.terrainFixtureGenerate) {
 		return settings{}, errors.New("-opaque-overdraw and -terrain-fixture select different generators")
@@ -225,7 +232,7 @@ func (s settings) userConfig() server.UserConfig {
 	uc.Players.MaxCount = maxPlayers
 	uc.Players.MaximumChunkRadius = 255
 	uc.Resources.Folder = s.resourcesDir()
-	if s.opaqueOverdraw || s.blockGallery {
+	if s.opaqueOverdraw || s.blockGallery || s.fogReset {
 		uc.World.SaveData = false
 		uc.Players.SaveData = false
 	}
@@ -250,6 +257,10 @@ func (s settings) applyTo(worlds ...*world.World) {
 	for _, w := range worlds {
 		w.SetDefaultGameMode(mode)
 		w.SetDifficulty(difficulty)
+		if s.fogReset {
+			freezeTerrainFixture(w)
+			w.SetSpawn(fogSpawn)
+		}
 		if s.terrainFixture {
 			freezeTerrainFixture(w)
 		}

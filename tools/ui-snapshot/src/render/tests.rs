@@ -167,3 +167,22 @@ fn custom_panel_texture_collection_resolves_static_template_parameters() {
         vec![("textures/icon.png".into(), b"original-artwork".to_vec())]
     );
 }
+
+#[test]
+fn calibration_glyphs_have_square_ink_and_an_empty_space_of_equal_advance() {
+    let font = super::parity::font(true).unwrap();
+    let advance = font.glyph(' ').unwrap().advance_64;
+    for glyph in font.glyphs() {
+        let [x0, y0, x1, y1] = glyph.uv.map(usize::from);
+        assert_eq!(x1 - x0, y1 - y0);
+        assert_eq!(glyph.advance_64, advance);
+        assert_eq!(advance as usize, (x1 - x0) * 64);
+        let page = &font.pages()[usize::from(glyph.page)];
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let alpha = page.pixels.texel(y * page.width as usize + x).unwrap()[3];
+                assert_eq!(alpha, if glyph.codepoint == ' ' { 0 } else { 255 });
+            }
+        }
+    }
+}

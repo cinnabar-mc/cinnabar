@@ -682,6 +682,39 @@ fn cape_tab_offers_no_cape_import_selection_and_imported_management() {
 }
 
 #[test]
+fn import_error_stays_above_the_viewport_when_the_collection_is_scrolled_down() {
+    let message = "Choose a PNG with supported cape dimensions.";
+    for size in [[1280.0, 720.0], [480.0, 720.0]] {
+        let mut view = view(STARTER_SKIN_NAMES.len());
+        add_capes(&mut view);
+        let room = Arc::make_mut(&mut view.dressing_room);
+        room.section = DressingRoomSection::Capes;
+        room.capes = vec![room.capes[0].clone(); 12].into();
+        let (areas, _, _) = paint(HashMap::new(), |canvas| {
+            draw(canvas, &view, size).unwrap();
+        });
+        let area = areas.iter().find(|area| area.max > 0.0).unwrap();
+        let offsets = HashMap::from([(area.key.clone(), area.max)]);
+        Arc::make_mut(&mut view.dressing_room).message = Some(message.into());
+        let mut error_key = None;
+        let (areas, _, nodes) = paint(offsets, |canvas| {
+            let request = canvas
+                .text_request(message, 100_000, super::super::theme::CAPTION)
+                .unwrap();
+            error_key = Some(canvas.layouts.layout(request).unwrap().key().content_sha256);
+            draw(canvas, &view, size).unwrap();
+        });
+        let scrolled = areas.iter().find(|item| item.key == area.key).unwrap();
+        assert_eq!(scrolled.offset, area.max);
+        let (_, error) = text_bounds(nodes, size)
+            .into_iter()
+            .find(|(key, _)| Some(*key) == error_key)
+            .expect("the import failure must remain visible");
+        assert!(error.min().y() >= 0.0 && error.max().y() <= scrolled.viewport.min().y());
+    }
+}
+
+#[test]
 fn editor_errors_remain_visible_inside_the_modal_without_covering_controls() {
     let message = "Could not save the wardrobe change. The collection file could not be written. Check that the destination is writable, then try again; your existing skin and cape are unchanged.";
     for target in [SkinEditorTarget::Skin, SkinEditorTarget::Cape] {

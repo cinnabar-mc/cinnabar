@@ -53,7 +53,6 @@ pub(super) fn pack(set: &ArtworkSet, cache: &DecodeCache, id: u64, complete: boo
         )
         .chain(rest)
         .collect();
-    let page_bytes = side as usize * side as usize * 4;
     let mut buffers: Vec<Vec<u8>> = Vec::new();
     let mut refs = HashMap::with_capacity(decoded.len());
     let mut cursor = (None, GUTTER, GUTTER, 0u32);
@@ -73,7 +72,7 @@ pub(super) fn pack(set: &ArtworkSet, cache: &DecodeCache, id: u64, complete: boo
                 omitted.push(index);
                 continue;
             }
-            buffers.push(vec![0; page_bytes]);
+            buffers.push(Vec::new());
             copy_image(&mut buffers[dedicated], side, [0, 0], art, *clamp_edges);
             refs.insert(path.clone(), icon(dedicated, [0, 0], art));
             continue;
@@ -97,7 +96,7 @@ pub(super) fn pack(set: &ArtworkSet, cache: &DecodeCache, id: u64, complete: boo
                     omitted.push(index);
                     continue;
                 }
-                buffers.push(vec![0; page_bytes]);
+                buffers.push(Vec::new());
                 next
             }
         };
@@ -130,7 +129,8 @@ pub(super) fn pack(set: &ArtworkSet, cache: &DecodeCache, id: u64, complete: boo
     let pages = buffers
         .into_iter()
         .map(|pixels| {
-            render_model::UiTexturePage::owned([side, side], Arc::from(pixels))
+            let rows = pixels.len() / (side as usize * 4);
+            render_model::UiTexturePage::owned([side, rows as u32], Arc::from(pixels))
                 .expect("art pages have exact checked dimensions")
         })
         .collect();
@@ -144,7 +144,10 @@ pub(super) fn pack(set: &ArtworkSet, cache: &DecodeCache, id: u64, complete: boo
 }
 
 /// Copies texels and, for model textures, extends the far edges into their point-sampling gutter.
-fn copy_image(page: &mut [u8], side: u32, [x, y]: [u32; 2], art: &Artwork, clamp_edges: bool) {
+fn copy_image(page: &mut Vec<u8>, side: u32, [x, y]: [u32; 2], art: &Artwork, clamp_edges: bool) {
+    // Grow by powers of two so partial packs can add rows without resizing the texture each time.
+    let rows = (y + art.height + GUTTER).next_power_of_two().min(side);
+    page.resize(page.len().max((rows * side * 4) as usize), 0);
     let row_bytes = art.width as usize * 4;
     for row in 0..art.height as usize {
         let target = ((y as usize + row) * side as usize + x as usize) * 4;

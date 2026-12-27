@@ -193,6 +193,10 @@ impl WorldStream {
     pub fn take_committed_particles(&mut self) -> Vec<CommittedParticleEvent> {
         self.authority.take_committed_particles()
     }
+    /// Transfers committed particle events with their queue admission information.
+    pub fn take_committed_particle_queue(&mut self) -> client_world::ParticleQueue {
+        self.authority.take_committed_particle_queue()
+    }
     pub fn take_committed_camera(&mut self) -> Vec<CommittedCameraEvent> {
         self.authority.take_committed_camera()
     }

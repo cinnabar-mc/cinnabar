@@ -24,17 +24,20 @@ pub(crate) fn ui_present(
 ) {
     let entity = view.entity();
     let (output, _, camera, layer, native, scene) = view.into_inner();
+    let native = native.filter(|native| native.is_ready());
     if let Some(layer) = layer {
         layer.presented.store(false, Ordering::Relaxed);
         layer.content_presented.store(false, Ordering::Relaxed);
         layer.composited.store(false, Ordering::Relaxed);
-        if let Some(direct) = scene.and_then(|scene| scene.direct_output()) {
+        if let Some(direct) = scene.and_then(|scene| scene.hud_output(native.is_some())) {
             direct.present(world, &mut context, output, layer);
+            if let Some(native) = native {
+                native.mark_presented();
+            }
             layer.presented.store(true, Ordering::Relaxed);
             return;
         }
     }
-    let native = native.filter(|native| native.is_ready());
     let target = UiTarget::new(output, native);
     let resources = world
         .get_resource::<UiGpu>()

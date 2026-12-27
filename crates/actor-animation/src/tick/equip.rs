@@ -24,6 +24,17 @@ pub struct SlotItems {
     pub inventory: [Option<Arc<str>>; 27],
 }
 
+impl ActorTickContext {
+    /// Local inventory slots take precedence over replicated equipment, including empty slots.
+    pub(crate) fn worn_item(&self, slot: usize) -> Option<&str> {
+        match &self.slot_items {
+            Some(items) => items.armor[slot].as_deref(),
+            None => self.armor[slot].as_ref().map(|armor| armor.item.as_ref()),
+        }
+        .filter(|item| !item.is_empty() && *item != assets::facts::block::AIR_IDENTIFIER)
+    }
+}
+
 /// Items whose tag changes still dip in latest Bedrock. Maps and firework stars there compare only
 /// their map id and colours, a narrower check than the whole tag digest used here.
 const TAG_COMPARED_ITEMS: [&str; 3] = [

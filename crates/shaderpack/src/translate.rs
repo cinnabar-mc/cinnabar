@@ -285,9 +285,9 @@ pub(crate) fn translate_program(
             .position(|s| s.stage == StageKind::Fragment)
     {
         let [vertex, fragment] = out.stages.get_disjoint_mut([vertex, fragment]).unwrap();
-        if let Err(message) = crate::reflect_link::supply_vertex_outputs(
+        if let Err(message) = crate::reflect_link::link_varyings(
             vertex.result.as_mut().unwrap(),
-            fragment.result.as_ref().unwrap(),
+            fragment.result.as_mut().unwrap(),
         ) {
             out.diagnostics.push(Diagnostic::new(Phase::Link, message));
             return out;

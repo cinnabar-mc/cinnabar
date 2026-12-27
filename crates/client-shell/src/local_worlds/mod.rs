@@ -1,4 +1,4 @@
-//! Local single-player worlds on BDS, run by the launcher.
+//! Local single-player worlds run by the launcher.
 //!
 //! [`WorldsMenu`] is a pure screen model; [`LocalWorlds`] wires it to the world manager and tells
 //! the attached core where the open world is. The menu module embeds it by calling `attach`,

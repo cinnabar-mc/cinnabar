@@ -91,17 +91,21 @@ pub enum LocalInstall {
 }
 
 impl LocalProbe {
-    /// A Windows probe. AtlasOS can strip Gaming Services, without which the Store can't install
-    /// the game; there a missing game leaves only the account source.
+    /// On AtlasOS, only confirmed absence of both packages rules out the Store.
     #[must_use]
-    pub const fn windows(found: bool, atlas_os: bool, gaming_services: bool) -> Self {
+    pub const fn windows(
+        install: LocalInstall,
+        atlas_gaming_services: Option<LocalInstall>,
+    ) -> Self {
+        use LocalInstall::{NotFound, Unreadable};
+        let (store_usable, install) = match (install, atlas_gaming_services) {
+            (NotFound, Some(NotFound)) => (false, NotFound),
+            (NotFound, Some(Unreadable)) => (true, Unreadable),
+            _ => (true, install),
+        };
         Self {
-            store_usable: found || !atlas_os || gaming_services,
-            install: if found {
-                LocalInstall::Found
-            } else {
-                LocalInstall::NotFound
-            },
+            store_usable,
+            install,
             store_app: None,
         }
     }
@@ -288,15 +292,14 @@ pub fn record(
                 Verdict::Allow,
             ),
         },
-        (Check::SignInRequired, Some(pass)) => {
+        (Check::SignInRequired | Check::Unverifiable, Some(pass)) => {
             let verdict = if pass_valid(Some(&pass), now) {
                 Verdict::Allow
             } else {
-                Verdict::Deny(Check::SignInRequired)
+                Verdict::Deny(check)
             };
             (Some(pass), verdict)
         }
-        (Check::Unverifiable, Some(pass)) => (Some(pass), Verdict::Allow),
         (check, None) => (None, Verdict::Deny(check)),
     }
 }

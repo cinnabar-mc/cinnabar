@@ -266,3 +266,185 @@ fn recipe_book_display_retains_the_output_block_identity() {
         output.block_runtime_id
     );
 }
+
+/// Checks the toggle and the cells as published to the crafting screen.
+fn assert_missing_rows(
+    player: &player_state::PlayerState,
+    runtime: &UiRuntime,
+    filtering: bool,
+    count: usize,
+) {
+    use crate::ui_runtime::presentation::forms::containers::{ContainerAuthority, container_frame};
+    use json_ui::{DataSource, Scalar};
+    use ui_screens::recipe_book::book_data;
+
+    let mut data = DataSource::new();
+    let mut cache = None;
+    book_data(
+        &ContainerAuthority::new(player, runtime),
+        &mut data,
+        &container_frame(&presentation::HudFrame::default()),
+        &mut Vec::new(),
+        true,
+        &mut cache,
+    );
+    assert_eq!(
+        data.global_value("#filtering_enabled"),
+        Some(&Scalar::Bool(filtering))
+    );
+    let rows = cache.as_ref().unwrap().rows();
+    assert_eq!(rows.len(), count);
+    for row in rows.iter() {
+        assert_eq!(
+            row.values["#container_item_background_texture"],
+            Scalar::Text("textures/ui/recipe_book_red_button".into())
+        );
+        assert_eq!(
+            row.values["#recipe_craftable_count"],
+            Scalar::Text(String::new())
+        );
+    }
+}
+
+/// Both books show unlocked recipes with no ingredients and keep partial matches when filtered.
+#[test]
+fn missing_ingredients_allow_preview_but_never_a_quick_craft() {
+    use protocol::test_support::recipes::recipe_unlock_event;
+
+    for workbench in [false, true] {
+        let (mut player, mut runtime, output) = session(workbench);
+        let log = player
+            .inventory
+            .ledger()
+            .displayed_stack(0)
+            .unwrap()
+            .network_id;
+        let diamond = IngredientFixture::named("minecraft:diamond", 0);
+        let oak = IngredientFixture::named("minecraft:oak_log", 0);
+        let recipes = vec![
+            RecipeFixture {
+                net_id: 1,
+                ..RecipeFixture::shapeless(
+                    "test:missing",
+                    vec![diamond.clone()],
+                    vec![OutputFixture::new(log, 2)],
+                )
+            },
+            RecipeFixture {
+                net_id: 2,
+                ..RecipeFixture::shapeless(
+                    "test:partial",
+                    vec![oak, diamond],
+                    vec![OutputFixture::new(output.network_id, 4)],
+                )
+            },
+        ];
+        for (sequence, event) in [
+            (
+                3,
+                InventoryEvent::Recipes(CraftingDataFixture::clearing(recipes).update()),
+            ),
+            (4, recipe_unlock_event(1, &["test:missing", "test:partial"])),
+        ] {
+            runtime
+                .enqueue_inventory_event(&mut player, 1, sequence, event)
+                .unwrap();
+        }
+        runtime.synchronize_crafting_frontier(&mut player, 1, Some((1, 0, Some(4))));
+        runtime.drain_pending_inventory(&mut player);
+        assert_missing_rows(&player, &runtime, false, 2);
+        let toggle = InventoryCellHit::Widget(Widget::RecipeFilter);
+        runtime
+            .try_pointer_action(&mut player, PointerAction::Click(toggle))
+            .unwrap();
+        assert_missing_rows(&player, &runtime, true, 1);
+        assert_eq!(
+            recipe_book_entries(&player, &runtime)[0].stack().network_id,
+            output.network_id
+        );
+        let cell = InventoryCellHit::RecipeBook(0);
+        for click in [
+            PointerAction::SecondaryClick(cell),
+            PointerAction::QuickMove(cell),
+        ] {
+            assert!(runtime.try_pointer_action(&mut player, click).is_err());
+        }
+        assert_eq!(player.inventory.ledger().pending_request_count(), 0);
+        runtime
+            .try_pointer_action(&mut player, PointerAction::Click(cell))
+            .unwrap();
+        let ledger = player.inventory.ledger();
+        assert_eq!(
+            ledger.crafting_ghost_output().unwrap().network_id,
+            output.network_id
+        );
+        assert!(
+            ledger
+                .crafting_grid()
+                .slots()
+                .any(|slot| ledger.crafting_ghost_stack(slot).is_some())
+        );
+        runtime
+            .try_pointer_action(&mut player, PointerAction::Click(toggle))
+            .unwrap();
+        assert!(player.inventory.ledger().crafting_ghost_output().is_none());
+        assert_missing_rows(&player, &runtime, false, 2);
+    }
+}
+
+/// The filtered book keeps the last crafted result in red until a tab change.
+#[test]
+fn spending_the_last_ingredient_keeps_the_recipe_on_its_tab() {
+    for workbench in [false, true] {
+        for from_grid in [false, true] {
+            let (mut player, mut runtime, output) = session(workbench);
+            let toggle = InventoryCellHit::Widget(Widget::RecipeFilter);
+            let cell = InventoryCellHit::RecipeBook(0);
+            runtime
+                .try_pointer_action(&mut player, PointerAction::Click(toggle))
+                .unwrap();
+            if from_grid {
+                runtime
+                    .try_pointer_action(&mut player, PointerAction::Click(cell))
+                    .unwrap();
+                runtime
+                    .try_pointer_action(
+                        &mut player,
+                        PointerAction::Click(InventoryCellHit::CraftOutput),
+                    )
+                    .unwrap();
+            } else {
+                runtime
+                    .try_pointer_action(&mut player, PointerAction::SecondaryClick(cell))
+                    .unwrap();
+            }
+            assert_missing_rows(&player, &runtime, true, 1);
+            assert_eq!(
+                recipe_book_entries(&player, &runtime)[0].stack(),
+                output.stack()
+            );
+            let pending = player.inventory.ledger().pending_request_count();
+            runtime.perform_pointer_action(&mut player, PointerAction::QuickMove(cell));
+            assert_eq!(player.inventory.ledger().pending_request_count(), pending);
+            for filtering in [false, true] {
+                runtime
+                    .try_pointer_action(&mut player, PointerAction::Click(toggle))
+                    .unwrap();
+                assert_missing_rows(&player, &runtime, filtering, 1);
+            }
+            for tab in [
+                InventoryCellHit::CreativeTab(0),
+                InventoryCellHit::CreativeSearch,
+            ] {
+                runtime
+                    .try_pointer_action(&mut player, PointerAction::Click(tab))
+                    .unwrap();
+            }
+            assert!(recipe_book_entries(&player, &runtime).is_empty());
+            runtime
+                .try_pointer_action(&mut player, PointerAction::Click(toggle))
+                .unwrap();
+            assert_missing_rows(&player, &runtime, false, 1);
+        }
+    }
+}

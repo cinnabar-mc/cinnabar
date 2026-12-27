@@ -192,6 +192,7 @@ impl ActorRenderFrame<'_> {
             || context.is_local_player
             || context.is_local_first_person
             || frame.samples_camera_poses()
+            || state.samples_worn_setup(context)
             || frame
                 .motion
                 .sampling

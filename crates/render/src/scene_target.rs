@@ -118,7 +118,7 @@ impl SceneTarget {
 
     /// Selects the material's blend colour space without changing the underlying samples.
     pub(crate) fn color_view(&self, encoded: bool) -> &TextureView {
-        if let Some(output) = &self.frame.output
+        if let Some(output) = self.direct_output()
             && self.texture.sample_count() == 1
         {
             return if encoded {
@@ -227,7 +227,7 @@ impl SceneTarget {
         lazy: bool,
     ) {
         if lazy
-            && self.frame.output.is_none()
+            && self.direct_output().is_none()
             && !self.resolved.load(Ordering::Relaxed)
             && self.texture.sample_count() == 2
         {
@@ -263,7 +263,7 @@ impl SceneTarget {
             return;
         }
         if self.texture.sample_count() == 1 {
-            if self.frame.output.is_none() {
+            if self.direct_output().is_none() {
                 self.copy_to_main(context, target);
             }
             self.resolved.store(true, Ordering::Relaxed);

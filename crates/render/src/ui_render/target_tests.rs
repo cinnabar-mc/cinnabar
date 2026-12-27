@@ -101,6 +101,16 @@ fn view(world: &mut World, output: [u32; 2], internal: [u32; 2]) -> Entity {
 
 /// Builds the world/output pair without requesting any upscale pipeline.
 fn view_target(world: &mut World, output: [u32; 2], internal: [u32; 2]) -> Entity {
+    view_with_formats(world, output, internal, &[])
+}
+
+/// An alternate UNORM view lets the sparse HUD blend into the acquired image.
+fn view_with_formats(
+    world: &mut World,
+    output: [u32; 2],
+    internal: [u32; 2],
+    view_formats: &[TextureFormat],
+) -> Entity {
     let entity = world.spawn_empty().id();
     let target = RenderTarget::Window(bevy::window::WindowRef::Entity(entity))
         .normalize(None)
@@ -120,7 +130,7 @@ fn view_target(world: &mut World, output: [u32; 2], internal: [u32; 2]) -> Entit
         // Deliberately not sampleable: the production path must never read its output.
         usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
         texture_binding_view_dimension: None,
-        view_formats: &[],
+        view_formats,
     });
     world.init_resource::<ViewTargetAttachments>();
     world.resource_mut::<ViewTargetAttachments>().insert(
@@ -650,7 +660,7 @@ fn native_one_pixel_hud(mode: UpscalingMode) {
             let target = world.get::<ViewTarget>(entity).unwrap();
             let native = world.get::<NativeUiTarget>(entity).unwrap();
             assert!(!native.present(world, context, entity, target));
-            assert!(native.seed(world, context, target));
+            assert!(native.seed(world, context, target, None));
             if draw_hud {
                 let view = UiTarget::new(target, Some(native)).main_texture_view();
                 let attachments = [Some(wgpu::RenderPassColorAttachment {
@@ -857,7 +867,7 @@ fn native_ui_supports_scaled_hdr_views() {
                         multiview_mask: None,
                     });
             }
-            assert!(native.seed(world, context, target));
+            assert!(native.seed(world, context, target, None));
             assert!(native.present(world, context, entity, target));
         });
         world.resource::<RenderQueue>().submit(commands);
@@ -905,9 +915,22 @@ fn reconstruct(world: &mut World, entity: Entity, bilinear: bool) -> Vec<[u8; 4]
             );
             native.ready.store(true, Ordering::Relaxed);
         } else {
-            assert!(native.seed(world, context, target));
+            assert!(native.seed(world, context, target, None));
         }
         assert!(native.present(world, context, entity, target));
+    });
+    world.resource::<RenderQueue>().submit(commands);
+    pixels(world, entity)
+}
+
+/// Reads the acquired image without a presentation blit to catch a misdirected final stage.
+fn reconstruct_direct(world: &mut World, entity: Entity) -> Vec<[u8; 4]> {
+    world.run_system_once(prepare_native_ui_targets).unwrap();
+    let device = world.resource::<RenderDevice>().clone();
+    let (_, commands) = crate::render_test_support::record(world, &device, |world, context| {
+        let target = world.get::<ViewTarget>(entity).unwrap();
+        let native = world.get::<NativeUiTarget>(entity).unwrap();
+        assert!(native.seed(world, context, target, target.out_texture()));
     });
     world.resource::<RenderQueue>().submit(commands);
     pixels(world, entity)
@@ -955,7 +978,10 @@ fn fast_is_bilinear_easu_keeps_edges_sharper_and_rcas_changes_only_detail() {
     );
     let mut upscaled = |mode| {
         world.insert_resource(RenderScaleUpscaling(mode));
-        reconstruct(world, entity, false)
+        let direct = reconstruct_direct(world, entity);
+        let composited = reconstruct(world, entity, false);
+        assert_eq!(direct, composited, "{mode:?} must preserve output bytes");
+        composited
     };
     let easu = upscaled(UpscalingMode::Fsr1);
     let rcas = upscaled(UpscalingMode::Fsr1Sharp);

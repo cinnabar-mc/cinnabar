@@ -1,5 +1,4 @@
-//! Profile layout from the version-matched OreUI `p2`, `bZ`, `g2` and `h2` components.
-//! Remaining parity gaps and exact references are recorded in docs/profile-parity.md.
+//! Profile navigation, player card and tab content. See `docs/profile-parity.md` for layout rules.
 
 mod achievements;
 mod card;

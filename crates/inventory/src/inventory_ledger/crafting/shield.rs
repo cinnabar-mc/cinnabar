@@ -117,6 +117,8 @@ impl PlayerInventoryLedger {
             },
             sink,
         )?;
-        self.submit(submission)
+        let request = self.submit(submission)?;
+        self.record_book_result(None);
+        Ok(request)
     }
 }

@@ -1,17 +1,18 @@
 # Potion tooltips
 
-Potion stacks carry their potion type in the item auxiliary value. The
-inventory tooltip and selected-item HUD name the type, and the tooltip lists the
-effects it grants.
+Bottles store the potion type in their auxiliary value. Tipped arrows store
+the potion type plus one. An arrow with aux zero is plain and has no potion lines.
 
 ## Rules
 
 | Rule | Behavior |
 | --- | --- |
-| Name | `potion.<type>.name`, `.splash.name` or `.linger.name` for potion, splash and lingering stacks; a custom name still wins. |
-| Effect line | Effect name, then the `potion.potency.<amplifier>` numeral when the amplifier is above zero, then `(m:ss)` unless the effect is instant. |
+| Name | Bottles use `potion.<type>.name`, `.splash.name` or `.linger.name`. Tipped arrows use `tipped_arrow.effect.<type>`. A custom name wins in the inventory and selected-item HUD. |
+| Effect line | The localized effect name precedes the `potion.potency.<amplifier>` numeral and the duration in `(m:ss)`. Instant effects omit the duration. |
+| Level | Both forms show levels above I. Tipped arrows also show I when a stronger variant exists, as in `Speed I` and `Slowness I`. |
 | Colour | Blue (`§9`) for beneficial effects, red (`§c`) for harmful ones, following each effect's pinned harmful flag. |
 | Splash duration | Equal to the drinkable duration. |
+| Tipped arrows | Divide the drinkable duration by eight and truncate to whole seconds. A known potion with no effects uses `potion.empty` (No Effects). |
 | Unknown type | An auxiliary value outside the vanilla table keeps the generic item name and adds no effect lines. |
 
 The potion table lives in `crates/assets/src/potion.rs`. Tests check its
@@ -26,9 +27,7 @@ follow the Minecraft wiki's Bedrock potion tables: Regeneration II and Poison II
 last 450 ticks (0:22), Decay grants Wither II for 0:40, and Turtle Master II
 grants Slowness VI and Resistance IV.
 
-The following are provisional and remain incomplete in [the gameplay ledger](../evidence/gates/gameplay.toml):
-
-- Lingering effect durations are divided by four, as the cloud applies them, without native tooltip evidence.
-- Base potions show no `No Effects` line.
-- Tipped arrows keep their generic name.
-- Attribute modifier lines are not shown.
+[Open gaps](../evidence/gates/gameplay.toml) include missing level I and
+`No Effects` text on bottles and missing attribute modifier lines. Lingering
+potions show a quarter of the drinkable duration. All forms still need a
+matched retail comparison.

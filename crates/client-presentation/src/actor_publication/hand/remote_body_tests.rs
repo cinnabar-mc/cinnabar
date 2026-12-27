@@ -728,9 +728,14 @@ fn shared_hats_render_multiple_catalog_slots_on_one_actor() {
             hat,
         })
         .collect();
-    let bodies = sample_shared_bodies(&stream, &artwork, &local_equipment, false, Vec::new());
-    let mut batch =
-        crate::presentation::actors::select_actor_presentations(1, false, None, bodies.remotes);
+    let mut batch = {
+        let bodies = sample_shared_bodies(&stream, &artwork, &local_equipment, false, Vec::new());
+        crate::presentation::actors::select_actor_presentations(1, false, None, bodies.remotes)
+    };
+    let tint = render_model::pack_overlay_rgba8([0.2, 0.4, 0.6, 0.8]);
+    for draw in &mut batch.submissions {
+        draw.overlay_rgba8 = tint;
+    }
     let before = batch.submissions.len();
     let mut state = super::super::hats::HatState::default();
     state.advance(&[], 0.0, 0.0);
@@ -750,16 +755,31 @@ fn shared_hats_render_multiple_catalog_slots_on_one_actor() {
         .collect();
     assert_eq!(layers.len(), items.len());
     for item in items {
-        assert!(
-            batch.submissions[before..]
-                .iter()
-                .any(|draw| draw.input.rig == render_model::hats::rig(item).geometry.id)
-        );
+        let draw = batch.submissions[before..]
+            .iter()
+            .find(|draw| draw.input.rig == render_model::hats::rig(item).geometry.id)
+            .unwrap();
+        if item == render_model::hats::fixture::shoulder_parrot() {
+            assert_eq!(draw.overlay_rgba8, 0);
+            assert!(!draw.material.allows_overlay());
+        } else {
+            assert_eq!(draw.overlay_rgba8, tint);
+        }
     }
     let initial: std::collections::HashMap<_, _> = batch.submissions[before..]
         .iter()
         .map(|draw| (draw.input.rig, draw.input.current_bones.clone()))
         .collect();
+    stream
+        .submit(
+            stream.committed_sequence() + 1,
+            protocol::WorldEvent::Actor(protocol::ActorEvent::Status(protocol::ActorStatusEvent {
+                runtime_id: 2,
+                kind: protocol::ActorStatusKind::Hurt,
+                data: 0,
+            })),
+        )
+        .unwrap();
     let bodies = sample_shared_bodies(&stream, &artwork, &local_equipment, false, Vec::new());
     let mut next =
         crate::presentation::actors::select_actor_presentations(1, false, None, bodies.remotes);
@@ -773,12 +793,24 @@ fn shared_hats_render_multiple_catalog_slots_on_one_actor() {
         0.5,
         Default::default(),
     );
+    let hit = next.submissions[..bodies]
+        .iter()
+        .find(|draw| draw.input.identity.runtime_id == 2)
+        .unwrap()
+        .overlay_rgba8;
+    assert_ne!(hit, 0);
     for item in items {
         let model = render_model::hats::rig(item);
         let draw = next.submissions[bodies..]
             .iter()
             .find(|draw| draw.input.rig == model.geometry.id)
             .unwrap();
+        let expected = if item == render_model::hats::fixture::shoulder_parrot() {
+            0
+        } else {
+            hit
+        };
+        assert_eq!(draw.overlay_rgba8, expected, "{}", item.id());
         if ["back", "pet"].contains(&item.descriptor().slot.as_str()) {
             assert_ne!(
                 initial[&model.geometry.id], draw.input.current_bones,

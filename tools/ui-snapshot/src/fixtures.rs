@@ -46,6 +46,8 @@ pub struct State {
 
 /// Inputs borrowed by the same screen painters the client uses.
 pub enum Fixture {
+    /// An original action form with a server pack and no installed assets.
+    ServerFormParity,
     /// Worn and inventory armor with and without trims.
     #[cfg(feature = "test-support")]
     ArmorTrims {

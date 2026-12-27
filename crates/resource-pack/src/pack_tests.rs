@@ -59,10 +59,7 @@ fn encrypted_archive() -> Vec<u8> {
 /// Encrypts the supplied language file and its key index.
 fn encrypted_language(mut lang: Vec<u8>) -> Vec<u8> {
     let index = format!(r#"{{"content":[{{"path":"texts/en_US.lang","key":"{FILE_KEY}"}}]}}"#);
-    let mut contents = vec![0u8; 256];
-    let mut body = index.into_bytes();
-    crate::crypto::tests::encrypt(PACK_KEY, &mut body);
-    contents.extend_from_slice(&body);
+    let contents = crate::crypto::tests::encrypted_index(PACK_KEY, index.as_bytes());
     crate::crypto::tests::encrypt(FILE_KEY.as_bytes(), &mut lang);
     zip_files(&[("contents.json", &contents), ("texts/en_US.lang", &lang)])
 }
@@ -388,7 +385,9 @@ fn any_observable_difference_makes_stacks_differ() {
 fn a_different_file_key_makes_the_same_bytes_differ() {
     let reference = admit(encrypted_archive(), "", ContentKey::new(PACK_KEY));
     let mut rekeyed = admit(encrypted_archive(), "", ContentKey::new(PACK_KEY));
-    rekeyed.keys = Arc::from([ContentKey::new(b"vutsrqponmlkjihgfedcba9876543210").unwrap()]);
+    rekeyed.keys = Arc::new(vec![
+        ContentKey::new(b"vutsrqponmlkjihgfedcba9876543210").unwrap(),
+    ]);
     assert_ne!(
         reference.read_file("texts/en_US.lang").unwrap(),
         rekeyed.read_file("texts/en_US.lang").unwrap()

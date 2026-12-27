@@ -262,6 +262,7 @@ impl<'a> LabelMetrics<'a> {
         request.wrap = TextWrap {
             effect_scale_1024: self.effect_scale_1024(),
             allow_vertical_overflow: true,
+            label_inset_64: (px * 64.0).round() as u32,
             line_padding_65536: (shape.line_padding * f64::from(px) * 65_536.0).round() as i32,
             chop: if shape.hide_hyphen {
                 WordChop::Bare

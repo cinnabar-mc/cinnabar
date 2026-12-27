@@ -446,6 +446,10 @@ impl HatState {
                 submission.input.current_bones = current;
                 submission.texture_layer = texture_layer;
                 submission.tint = 0;
+                if model.is_pet {
+                    submission.material.suppress_overlay = true;
+                    submission.overlay_rgba8 = 0;
+                }
                 if model.emissive() {
                     submission.material = emissive_material(submission.material);
                 }

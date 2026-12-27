@@ -388,12 +388,8 @@ fn parse_block_item_routes() -> Result<ReviewedRoutes, AssetError> {
     })
 }
 
-/// Registry items named after a registry block the reviewed table omits (saplings, mushrooms,
-/// torchflower, command blocks) are that block's block item, drawn from its first canonical state.
-///
-/// Returns the registry blocks that no named item claims. Vanilla registers a plain block item
-/// under each such block's name once named items are in place (`ItemRegistry::
-/// finishedRegistration`), and that item's icon is its block (`BlockItem::getIconInfo`).
+/// Adds missing item icons from each block's first canonical state and returns the blocks
+/// that have no named item.
 fn add_registry_block_items(
     routes: &mut BTreeMap<ItemVisualKey, BlockVisualId>,
     reviewed_blocks: &BTreeSet<Box<str>>,

@@ -140,7 +140,8 @@ impl InventorySession {
                     self.set_furnace_options(update.kind, update.options);
                 }
                 if !matches!(event, InventoryEvent::CraftingRules(_)) {
-                    self.ledger_mut().apply(event);
+                    self.ledger_mut()
+                        .apply_sequenced(event, sequenced.fifo_sequence);
                 }
                 if let InventoryEvent::SelectedSlot(selected) = event
                     && selected.select_slot

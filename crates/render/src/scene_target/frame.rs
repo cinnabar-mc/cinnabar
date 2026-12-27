@@ -1,5 +1,6 @@
 //! The acquired output and last depth writer are known only after all view preparation.
 use super::*;
+use crate::render_scale::RenderScaleOutput;
 use crate::ui_render::composite::sparse::{BatchUse, DirectOutput};
 use bevy::{
     anti_alias::smaa::Smaa,
@@ -24,15 +25,41 @@ use render_scene::{
 
 #[derive(Default)]
 pub(super) struct Frame {
-    pub(super) output: Option<DirectOutput>,
+    output: Option<Output>,
     depth: Option<WorldPass>,
     resolve: Option<WorldPass>,
+}
+
+/// Only the pass that produces native pixels can write the acquired image.
+enum Output {
+    Scene(DirectOutput),
+    Upscale(DirectOutput),
 }
 
 impl SceneTarget {
     /// The acquired output, if the scene bypasses Bevy's main texture this frame.
     pub(crate) fn direct_output(&self) -> Option<&DirectOutput> {
-        self.frame.output.as_ref()
+        match &self.frame.output {
+            Some(Output::Scene(output)) => Some(output),
+            _ => None,
+        }
+    }
+
+    /// A reduced world keeps its own colour and depth until the final upscale pass.
+    pub(crate) fn upscale_output(&self) -> Option<&DirectOutput> {
+        match &self.frame.output {
+            Some(Output::Upscale(output)) => Some(output),
+            _ => None,
+        }
+    }
+
+    /// A failed upscale leaves the HUD on the ordinary fallback path.
+    pub(crate) fn hud_output(&self, upscaled: bool) -> Option<&DirectOutput> {
+        match &self.frame.output {
+            Some(Output::Scene(output)) => Some(output),
+            Some(Output::Upscale(output)) if upscaled => Some(output),
+            _ => None,
+        }
     }
 
     /// Both destinations use the same linear-light sRGB resolve.
@@ -251,7 +278,16 @@ fn mod_consumers(world: &World) -> bool {
     })
 }
 
-/// Excludes any pass that samples the resolved scene or needs its own colour transform.
+/// Both direct paths use the window's sRGB attachment with no intervening filter.
+fn direct_sdr(world: &World, view: Entity) -> bool {
+    nodes::sdr_output(world, view)
+        && ResolvedCompositingSpace::space(world.get(view)).is_none_or(|space| space.is_linear())
+        && world.get::<Smaa>(view).is_none()
+        && world.get::<CameraMotionBlur>(view).is_none()
+        && world.get::<MainPassResolutionOverride>(view).is_none()
+}
+
+/// A world drawn on the window cannot supply a resolved scene to later passes.
 fn direct_view(world: &World, view: Entity, samples: u32, format: TextureFormat) -> bool {
     matches!(samples, 1 | 2)
         && (samples == 1
@@ -259,11 +295,8 @@ fn direct_view(world: &World, view: Entity, samples: u32, format: TextureFormat)
                 .get_resource::<resolve_lut::ResolveLut>()
                 .and_then(|lut| lut.get(format))
                 .is_some())
-        && nodes::plain_output(world, view)
-        && ResolvedCompositingSpace::space(world.get(view)).is_none_or(|space| space.is_linear())
-        && world.get::<Smaa>(view).is_none()
-        && world.get::<CameraMotionBlur>(view).is_none()
-        && world.get::<MainPassResolutionOverride>(view).is_none()
+        && world.get::<RenderScaleOutput>(view).is_none()
+        && direct_sdr(world, view)
         && world
             .get_resource::<render_scene::ScreenOverlayScene>()
             .is_none_or(|overlay| overlay.layers.is_empty())
@@ -271,14 +304,23 @@ fn direct_view(world: &World, view: Entity, samples: u32, format: TextureFormat)
         && crate::hand_rig_render::node::permits_direct(world, samples, format)
 }
 
-/// Both the camera and the acquired texture must still match the prepared full-size scene.
+/// The upscaler reads the resolved world and writes the same SDR format at native size.
+fn direct_upscale(world: &World, view: Entity, samples: u32, extent: [u32; 2]) -> bool {
+    samples == 1
+        && world
+            .get::<RenderScaleOutput>(view)
+            .is_some_and(|scaled| scaled.0.to_array() == extent)
+        && direct_sdr(world, view)
+}
+
+/// Validate the acquired image before routing either the world or its upscale into it.
 fn direct_output(
     world: &World,
     view: Entity,
     camera: &ExtractedCamera,
     scene: &SceneTarget,
     ui: BatchUse,
-) -> Option<DirectOutput> {
+) -> Option<Output> {
     if !matches!(camera.target, Some(NormalizedRenderTarget::Window(_)))
         || camera.viewport.is_some()
         || matches!(camera.clear_color, ClearColorConfig::None)
@@ -295,8 +337,7 @@ fn direct_output(
         encoded_format(texture)?,
         target.out_texture_view_format(),
         texture.usage(),
-    ) || texture.size() != scene.texture.size()
-        || texture.sample_count() != 1
+    ) || texture.sample_count() != 1
         || texture.mip_level_count() != 1
         || surface_format(
             world.get_resource::<RenderAdapterInfo>()?.backend,
@@ -306,11 +347,19 @@ fn direct_output(
                 .flags,
             scene.format(),
         ) != Some(scene.format())
-        || !direct_view(world, view, scene.texture.sample_count(), scene.format())
     {
         return None;
     }
-    DirectOutput::prepare(world, view, output, ui)
+    let samples = scene.texture.sample_count();
+    if direct_upscale(world, view, samples, crate::render_bounds::extent(output)) {
+        DirectOutput::prepare(world, view, output, ui).map(Output::Upscale)
+    } else if texture.size() == scene.texture.size()
+        && direct_view(world, view, samples, scene.format())
+    {
+        DirectOutput::prepare(world, view, output, ui).map(Output::Scene)
+    } else {
+        None
+    }
 }
 
 /// Later consumers of this view's depth in the native 3D schedule.
@@ -418,7 +467,7 @@ pub(super) fn plan(world: &mut World, mut cameras: Local<Option<Cameras>>) {
         _ => None,
     };
     // Colour can outlive world depth. Even a depth-free projected batch needs the samples.
-    let resolve = if output.is_some()
+    let resolve = if matches!(output, Some(Output::Scene(_)))
         && scene.texture.sample_count() == 2
         && world
             .get_resource::<render_scene::HandRigScene>()

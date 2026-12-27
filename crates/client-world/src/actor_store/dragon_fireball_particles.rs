@@ -26,7 +26,7 @@ impl ActorStore {
                 self.latest_sequence,
                 self.dimension,
                 SpawnParticleEffectEvent {
-                    dimension,
+                    dimension: dimension.into(),
                     actor_unique_id: None,
                     position,
                     effect: TRAIL_EFFECT.into(),

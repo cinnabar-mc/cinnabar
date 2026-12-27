@@ -7,6 +7,8 @@ pub use android::configure_android;
 pub use ios::configure_ios;
 
 const APP_DIR: &str = crate::PRODUCT_NAME;
+// Local release-profile runs still use the checkout. Only packagers set this at compile time.
+const PACKAGED_BUILD: bool = option_env!("CINNABAR_PACKAGED_BUILD").is_some();
 
 /// The pinned vanilla resource pack below a resource root, which mirrors `.local/`.
 pub fn vanilla_pack_relative() -> String {
@@ -70,6 +72,7 @@ pub struct InstallLayout {
     pub user_data_root: PathBuf,
     pub runtime_root: PathBuf,
     transient_runtime_root: PathBuf,
+    installed: bool, // Prepared assets can share the resource root, even in an install.
 }
 
 impl InstallLayout {
@@ -77,16 +80,28 @@ impl InstallLayout {
         platform: Platform,
         environment: &InstallEnvironment,
     ) -> Result<Self, LayoutError> {
+        Self::resolve_for_build::<PACKAGED_BUILD>(platform, environment, None)
+    }
+
+    /// The manifest locates the checkout for development binaries built outside it.
+    fn resolve_for_build<const PACKAGED: bool>(
+        platform: Platform,
+        environment: &InstallEnvironment,
+        manifest_dir: Option<&Path>,
+    ) -> Result<Self, LayoutError> {
         if environment.executable.as_os_str().is_empty() {
             return Err(LayoutError::MissingExecutable);
         }
-        if let Some((root, binary_dir)) = development_root(&environment.executable) {
+        if let Some((root, binary_dir)) =
+            development_root::<PACKAGED>(&environment.executable, manifest_dir)
+        {
             let local = root.join(".local");
             let isolated = isolated_user_roots(platform, environment)?;
             let custom = isolated.is_some();
             let (config, data, runtime) = isolated
                 .unwrap_or_else(|| (local.join("cinnabar"), local.clone(), local.join("run")));
             return Ok(Self {
+                installed: false,
                 resource_root: local.clone(),
                 compiled_assets: local.join("assets/compiled"),
                 physics_registry: local
@@ -150,6 +165,7 @@ impl InstallLayout {
         };
         let (user_config_root, user_data_root, runtime_root) = user_roots(platform, environment)?;
         Ok(Self {
+            installed: true,
             shaderpack_worker: executable_dir.join(shaderpack_worker_filename(platform)),
             compiled_assets: resource_root.join("assets"),
             physics_registry: resource_root
@@ -173,15 +189,15 @@ impl InstallLayout {
         }
         let platform = current_platform();
         let home = std::env::var_os(home_variable(platform)).map(PathBuf::from);
-        let layout = Self::resolve(
+        let manifest_dir = if PACKAGED_BUILD {
+            None
+        } else {
+            std::env::var_os("CARGO_MANIFEST_DIR").map(PathBuf::from)
+        };
+        let layout = Self::resolve_for_build::<PACKAGED_BUILD>(
             platform,
             &InstallEnvironment {
-                executable: cargo_artifact_path(
-                    std::env::current_exe().map_err(|_| LayoutError::MissingExecutable)?,
-                    std::env::var_os("CARGO_MANIFEST_DIR")
-                        .map(PathBuf::from)
-                        .as_deref(),
-                ),
+                executable: std::env::current_exe().map_err(|_| LayoutError::MissingExecutable)?,
                 user_root: std::env::var_os(render_api::USER_ROOT_ENV).map(PathBuf::from),
                 home,
                 local_app_data: std::env::var_os("LOCALAPPDATA").map(PathBuf::from),
@@ -189,15 +205,15 @@ impl InstallLayout {
                 xdg_data_home: std::env::var_os("XDG_DATA_HOME").map(PathBuf::from),
                 xdg_runtime_dir: std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from),
             },
+            manifest_dir.as_deref(),
         )?;
         Ok(layout.with_prepared_assets())
     }
 
-    /// True for a packaged install (not a `target/` checkout), where Mojang-derived carriers are
-    /// prepared per user instead of shipped.
+    /// Whether this layout uses first-run setup and per-user carriers.
     #[must_use]
-    pub fn is_installed(&self) -> bool {
-        self.compiled_assets != self.resource_root.join("assets/compiled")
+    pub const fn is_installed(&self) -> bool {
+        self.installed
     }
 
     /// Redirects carrier loading to the per-user prepared directory when the bundle ships none.
@@ -449,24 +465,14 @@ impl InstallLayout {
     }
 }
 
-/// Cargo runs tests from its build directory, which `build-dir` puts outside the
-/// checkout; such a binary resolves as if it ran from its workspace's `target/debug`.
-fn cargo_artifact_path(executable: PathBuf, manifest_dir: Option<&Path>) -> PathBuf {
-    if development_root(&executable).is_some() {
-        return executable;
+/// Returns the checkout and its helper directory only for developer builds.
+fn development_root<const PACKAGED: bool>(
+    executable: &Path,
+    manifest_dir: Option<&Path>,
+) -> Option<(PathBuf, PathBuf)> {
+    if PACKAGED {
+        return None;
     }
-    let workspace = manifest_dir.and_then(|manifest| {
-        manifest
-            .ancestors()
-            .find(|directory| directory.join("Cargo.lock").is_file())
-    });
-    match (workspace, executable.file_name()) {
-        (Some(root), Some(name)) => root.join("target/debug/deps").join(name),
-        _ => executable,
-    }
-}
-
-fn development_root(executable: &Path) -> Option<(PathBuf, PathBuf)> {
     for ancestor in executable.ancestors() {
         if ancestor.file_name().is_some_and(|name| name == "target") {
             let profile = executable
@@ -490,7 +496,11 @@ fn development_root(executable: &Path) -> Option<(PathBuf, PathBuf)> {
             return Some((root, binary_dir));
         }
     }
-    None
+    // Cargo can run tests from a shared build directory outside the checkout.
+    let root = manifest_dir?
+        .ancestors()
+        .find(|directory| directory.join("Cargo.lock").is_file())?;
+    Some((root.to_owned(), root.join("target/debug")))
 }
 
 fn isolated_user_roots(

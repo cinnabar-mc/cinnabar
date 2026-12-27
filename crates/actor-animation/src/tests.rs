@@ -3,6 +3,7 @@ use protocol_ids::{ActorDataKey, ActorFlag};
 
 mod hud;
 mod life_span;
+mod wither;
 
 #[test]
 fn player_session_artwork_does_not_require_a_pack_body_image() {
@@ -859,7 +860,7 @@ fn hurt_queries_read_the_client_countdown() {
 }
 
 #[test]
-fn state_queries_read_target_swell_shield_and_death() {
+fn state_queries_read_target_swell_and_death() {
     let mut actor = actor_with_metadata(HashMap::from([
         (6, ActorMetadataValue::Long(42)),
         (19, ActorMetadataValue::Int(14)),
@@ -871,19 +872,6 @@ fn state_queries_read_target_swell_shield_and_death() {
     assert_eq!(read(&actor, &input, 0, "query.has_target"), 0.0);
     actor.status.death_ticks = 9;
     assert_eq!(read(&actor, &input, 0, "query.death_ticks"), 9.0);
-    assert_eq!(read(&actor, &input, 0, "query.is_shield_powered"), 0.0);
-    actor.attributes.insert(
-        "minecraft:health".into(),
-        protocol::ActorAttribute {
-            name: "minecraft:health".into(),
-            min: 0.0,
-            max: 300.0,
-            current: 150.0,
-            default: None,
-            modifiers: Arc::from([]),
-        },
-    );
-    assert_eq!(read(&actor, &input, 0, "query.is_shield_powered"), 1.0);
 }
 
 #[test]

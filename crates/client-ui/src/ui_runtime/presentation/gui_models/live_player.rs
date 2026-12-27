@@ -15,6 +15,7 @@ pub(super) struct ModelGeometry {
     pub(super) texture_key: Option<String>,
     /// A cosmetic anchored to the head turns with it in a screen's live renderer.
     pub(super) follows_head: bool,
+    pub(super) is_pet: bool,
 }
 
 impl ModelGeometry {
@@ -588,7 +589,8 @@ impl UiPresentationRuntime {
         live.hat_pose
             .retain(|item, _| self.preview.menu_preview_model.cosmetics.contains(item));
         for &hat in &self.preview.menu_preview_model.cosmetics {
-            if render_model::hats::rig(hat).is_ground_effect() {
+            let hat_rig = render_model::hats::rig(hat);
+            if hat_rig.is_ground_effect() {
                 continue;
             }
             let cache = live.hat_pose.entry(hat).or_default();
@@ -613,18 +615,18 @@ impl UiPresentationRuntime {
                     translation[row],
                 ]
             });
-            for index in 0..render_model::hats::rig(hat).emitters().len() {
-                if let Some(transform) =
-                    render_model::hats::rig(hat).emitter_transform(index, &pose, &pose, world, 1.0)
+            for index in 0..hat_rig.emitters().len() {
+                if let Some(transform) = hat_rig.emitter_transform(index, &pose, &pose, world, 1.0)
                 {
                     live.emitters.push((hat, index, transform));
                 }
             }
             let model = live.hats.entry(hat).or_insert_with(|| ModelGeometry {
                 texture_key: Some(hat.texture_key()),
+                is_pet: hat_rig.is_pet,
                 ..Default::default()
             });
-            model.capture(&render_model::hats::rig(hat).geometry, &pose, frame);
+            model.capture(&hat_rig.geometry, &pose, frame);
             model.follows_head = live.head_bones.get(index).copied().unwrap_or(false);
         }
         if draw_cape && let Some(cape) = &self.gui_models.sources.cape {

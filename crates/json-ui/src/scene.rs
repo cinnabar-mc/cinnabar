@@ -1,5 +1,4 @@
-//! Screen-level `ScreenSettings` and the scene-stack rules that read them, after
-//! 1.26.60 `UIControlFactory` (screen branch), `UIScene` and `SceneStack`.
+//! Screen settings control which stacked screens draw, receive input and capture the mouse.
 
 use std::collections::{BTreeMap, VecDeque};
 
@@ -113,7 +112,7 @@ impl ScreenSettings {
     }
 }
 
-/// One scene on a [`SceneStack`].
+/// A screen and the settings it contributes to the stack.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SceneEntry<K> {
     pub key: K,
@@ -236,8 +235,7 @@ enum NavOp<K> {
     PopExpecting(Vec<K>),
 }
 
-/// A navigation history of screens with `SceneStack`'s immediate and scheduled
-/// push/pop operations; scheduled ones apply on the next [`ScreenNav::update`].
+/// Screen history applies pushes and pops immediately or on the next [`ScreenNav::update`].
 #[derive(Debug)]
 pub struct ScreenNav<K> {
     stack: Vec<K>,

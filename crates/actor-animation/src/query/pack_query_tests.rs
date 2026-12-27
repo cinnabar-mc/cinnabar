@@ -392,3 +392,38 @@ fn owner_identifiers_match_until_an_argument_is_no_string() {
     };
     assert_eq!(any(&actor, &[pig, player]), 1.0);
 }
+
+#[test]
+fn headgear_reads_any_nonempty_head_stack_and_prefers_local_slots() {
+    let mut context = ActorTickContext::default();
+    let query = |context: &ActorTickContext| read(context, "query.has_head_gear", &[]);
+    for name in [
+        "minecraft:iron_helmet",
+        "minecraft:carved_pumpkin",
+        "minecraft:zombie_head",
+        "pack:crown",
+        "minecraft:stone",
+    ] {
+        context.armor[0] = Some(WornArmor {
+            item: name.into(),
+            fact: Default::default(),
+            dye_rgb: None,
+        });
+        assert_eq!(query(&context), 1.0, "{name}");
+    }
+    context.slot_items = Some(Arc::default());
+    assert_eq!(query(&context), 0.0);
+    context.armor.swap(0, 1);
+    let mut local = SlotItems::default();
+    local.armor[0] = Some("pack:visor".into());
+    context.slot_items = Some(Arc::new(local));
+    assert_eq!(query(&context), 1.0);
+    context.slot_items = None;
+    assert_eq!(query(&context), 0.0);
+    context.armor[0] = Some(WornArmor {
+        item: assets::facts::block::AIR_IDENTIFIER.into(),
+        fact: Default::default(),
+        dye_rgb: None,
+    });
+    assert_eq!(query(&context), 0.0);
+}

@@ -169,7 +169,9 @@ impl PlayerInventoryLedger {
                 }
             }
         }
-        self.submit(submission?)
+        let request = self.submit(submission?)?;
+        self.record_book_result(Some(recipe));
+        Ok(request)
     }
 
     /// Plans one recipe-book request of `crafts` without reserving an ID or changing cells;

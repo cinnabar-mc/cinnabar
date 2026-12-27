@@ -496,6 +496,77 @@ fn actionbar_requests_reset_stateful_server_labels_after_default_expiry() {
 }
 
 #[test]
+fn a_server_menu_hides_the_centered_controls_and_hotbar() {
+    let mut fixture = Fixture::default();
+    let mut cache = SemanticHud::default();
+    fixture.check(&mut cache);
+    assert!(cache.model.hotbar_visible && !cache.model.hide_centered);
+    crate::ui_runtime::presentation::forms::pack_harness::admit_action_form(
+        &mut fixture.runtime,
+        &mut fixture.player,
+        "Shop",
+        &["Buy"],
+    );
+    let changes = fixture.check(&mut cache);
+    assert!(changes.status && changes.hotbar);
+    assert!(!cache.model.hotbar_visible && cache.model.hide_centered);
+    assert_eq!(fixture.check(&mut cache), HudChanges::default());
+    fixture.runtime.server_forms_mut().clear();
+    let changes = fixture.check(&mut cache);
+    assert!(changes.status && changes.hotbar);
+    assert!(cache.model.hotbar_visible && !cache.model.hide_centered);
+    assert_eq!(fixture.check(&mut cache), HudChanges::default());
+}
+
+#[test]
+fn action_menu_dismissal_restores_hotbar_while_the_reply_waits() {
+    use crate::ui_runtime::{FormTransportError, LocalFormAction, flush_form_response};
+
+    let mut fixture = Fixture::default();
+    crate::ui_runtime::presentation::forms::pack_harness::admit_action_form(
+        &mut fixture.runtime,
+        &mut fixture.player,
+        "Shop",
+        &["Buy"],
+    );
+    let mut cache = SemanticHud::default();
+    fixture.check(&mut cache);
+    assert!(!cache.model.hotbar_visible && cache.model.hide_centered);
+
+    let identity = fixture.runtime.server_forms().active().unwrap().identity;
+    fixture
+        .runtime
+        .respond_to_server_form_at(identity, LocalFormAction::Dismiss, 0)
+        .unwrap();
+    let result = flush_form_response(
+        &mut fixture.runtime,
+        |_| false,
+        |_| Err(FormTransportError::Full),
+    );
+    assert!(matches!(result, Err(FormTransportError::Full)));
+    assert!(fixture.runtime.server_forms().has_responses());
+    assert!(fixture.runtime.server_forms().owns_input());
+    let changes = fixture.check(&mut cache);
+    assert!(changes.status && changes.hotbar);
+    assert!(cache.model.hotbar_visible && !cache.model.hide_centered);
+    assert!(
+        flush_form_response(
+            &mut fixture.runtime,
+            |_| false,
+            |packet| {
+                assert_eq!(
+                    packet,
+                    protocol::modal_form_cancel_response(identity.form_id)
+                );
+                Ok(())
+            }
+        )
+        .unwrap()
+    );
+    assert_eq!(fixture.check(&mut cache), HudChanges::default());
+}
+
+#[test]
 fn creative_hides_hud_durability_bars_until_the_mode_changes_back() {
     let mut fixture = Fixture::default();
     fixture.frame.hotbar_stacks[0] = Some(stack(1));

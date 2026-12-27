@@ -46,6 +46,7 @@ pub enum Host {
 pub(crate) struct Parts {
     pub store: Arc<Store>,
     pub runner: Option<Arc<dyn Runner>>,
+    pub unastar: Option<Arc<dyn Runner>>,
     /// The dedicated-server installer whose status is reported and whose EULA gates BDS worlds.
     pub setup: Option<Arc<Provisioner>>,
     pub stop_timeout: Duration,
@@ -60,6 +61,7 @@ impl Parts {
         Self {
             store,
             runner: None,
+            unastar: None,
             setup: None,
             stop_timeout: DEFAULT_STOP_TIMEOUT,
             runtime_wait: DEFAULT_RUNTIME_WAIT,
@@ -77,6 +79,7 @@ pub struct Manager {
 struct Inner {
     store: Arc<Store>,
     runner: Option<Arc<dyn Runner>>,
+    unastar: Option<Arc<dyn Runner>>,
     setup: Option<Arc<Provisioner>>,
     stop_timeout: Duration,
     runtime_wait: Duration,
@@ -146,6 +149,7 @@ impl Manager {
                 },
                 store: parts.store,
                 runner: parts.runner,
+                unastar: parts.unastar,
                 setup: parts.setup,
                 stop_timeout: parts.stop_timeout,
                 runtime_wait: parts.runtime_wait,
@@ -199,7 +203,7 @@ impl Manager {
         self.inner.store.save_thumbnail(id, image)
     }
 
-    /// Saves a BDS world after any runtime detection completes; unsupported hosts save nothing.
+    /// Saves a world after any required runtime detection completes.
     /// A world whose packs cannot be installed is not kept.
     pub fn create(&self, world: &NewWorld) -> Result<World, WorldError> {
         let mut world = world.clone();
@@ -246,8 +250,10 @@ impl Manager {
 
     /// The backend a new world runs on, or why none can be saved yet.
     fn creatable_backend(&self, requested: Option<Backend>) -> Result<Backend, WorldError> {
-        if requested == Some(Backend::LegacyDragonfly) {
-            return Err(WorldError::LegacyWorld);
+        match requested.unwrap_or_default() {
+            Backend::LegacyDragonfly => return Err(WorldError::LegacyWorld),
+            Backend::Unastar => return Ok(Backend::Unastar),
+            Backend::Bds => {}
         }
         if let Some(setup) = &self.inner.setup
             && !setup.await_runtime(self.inner.runtime_wait)
@@ -373,9 +379,10 @@ impl Manager {
     /// The server folder of world `id`, once no server is using it.
     fn idle_level_dir(&self, id: &str) -> Result<std::path::PathBuf, WorldError> {
         let dir = self.inner.store.dir(id)?.join(super::store::LEVEL_DIR);
-        if !dir.is_dir() {
-            // A world BDS has never opened has no server folder, and so no packs.
-            self.inner.store.get(id)?;
+        if self.inner.store.get(id)?.backend == Backend::Unastar {
+            return Err(WorldError::Rejected(
+                "Rust BDS does not support world packs".into(),
+            ));
         }
         Self::ensure_idle(&lock(&self.inner.life), id)?;
         Ok(dir)
@@ -502,24 +509,26 @@ impl Manager {
         }
         let world = self.inner.store.get(id)?;
         let dir = self.inner.store.dir(id)?;
-        if world.backend == Backend::LegacyDragonfly {
-            return Err(WorldError::LegacyWorld);
-        }
-        {
-            let setup = self
-                .inner
-                .setup
-                .as_ref()
-                .ok_or(WorldError::BackendUnavailable)?
-                .status()
-                .0;
-            if setup.state == SetupState::Unsupported {
-                return Err(WorldError::BackendUnavailable);
+        let runner = match world.backend {
+            Backend::LegacyDragonfly => return Err(WorldError::LegacyWorld),
+            Backend::Unastar => self.inner.unastar.clone(),
+            Backend::Bds => {
+                let setup = self
+                    .inner
+                    .setup
+                    .as_ref()
+                    .ok_or(WorldError::BackendUnavailable)?
+                    .status()
+                    .0;
+                if setup.state == SetupState::Unsupported {
+                    return Err(WorldError::BackendUnavailable);
+                }
+                if !setup.eula_accepted {
+                    return Err(WorldError::EulaRequired);
+                }
+                self.inner.runner.clone()
             }
-            if !setup.eula_accepted {
-                return Err(WorldError::EulaRequired);
-            }
-        }
+        };
         let (handle, cancel) = cancel_pair();
         let (start_running, start_done) = crossbeam_channel::bounded::<()>(0);
         life.retiring.retain(|retiring| !retiring.done());
@@ -546,7 +555,7 @@ impl Manager {
             local_terrain: self.inner.local_terrain.clone(),
         };
         let started = self.background(move |manager| {
-            manager.start(&spec, &cancel, generation, after);
+            manager.start(&spec, &cancel, generation, after, runner.as_deref());
             drop(start_running);
         });
         if !started {
@@ -557,7 +566,14 @@ impl Manager {
     }
 
     /// Starts `spec`'s server once every server in `after` has finished stopping.
-    fn start(&self, spec: &StartSpec, cancel: &Cancel, generation: u64, after: Vec<Receiver<()>>) {
+    fn start(
+        &self,
+        spec: &StartSpec,
+        cancel: &Cancel,
+        generation: u64,
+        after: Vec<Receiver<()>>,
+        runner: Option<&dyn Runner>,
+    ) {
         for retiring in after {
             let cancelled = crossbeam_channel::select! {
                 recv(retiring) -> _ => false,
@@ -567,11 +583,7 @@ impl Manager {
                 break;
             }
         }
-        let grant = self
-            .inner
-            .runner
-            .as_ref()
-            .map_or(HostGrant::None, |runner| runner.host_grant());
+        let grant = runner.map_or(HostGrant::None, Runner::host_grant);
         // Set before launch, so a new world's creation run counts against the host's wait.
         let host_deadline = Instant::now() + self.inner.host_wait;
         let host_xuid = match grant {
@@ -595,10 +607,7 @@ impl Manager {
                         host_xuid: host_xuid.clone(),
                         local_terrain: spec.local_terrain.clone(),
                     };
-                    let started = self
-                        .inner
-                        .runner
-                        .as_ref()
+                    let started = runner
                         .ok_or(WorldError::BackendUnavailable)
                         .and_then(|runner| runner.start(&fresh, cancel));
                     fresh_world = Some(fresh.world);

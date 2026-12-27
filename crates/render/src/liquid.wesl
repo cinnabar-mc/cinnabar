@@ -8,6 +8,7 @@ import render::chunk_bindings::{
 };
 import render::material::{MaterialGpu, materials, positional_material_id, texture_layer, texture_page, texture_uv_scale, texture_gradient_scale};
 import render::world_projection::{section_camera_offset, camera_offset_clip};
+@if(!DEPTH_WRITING_LIQUID)
 import render::biome_tint::blended_biome_tint;
 import render::lighting::{light_ao_factor, light_colour, face_shade, point_lit_terrain_light_colour, tint_to_gamma, tint_to_linear, terrain_light_levels};
 
@@ -32,7 +33,9 @@ struct VertexOutput {
     // Current and next animation frames share one flat slot.
     @location(1) @interpolate(flat) textures: vec2<u32>,
     @location(3) @interpolate(flat) frame_blend: f32,
+    @if(!DEPTH_WRITING_LIQUID)
     @location(4) water_tint: vec4<f32>,
+    @if(!DEPTH_WRITING_LIQUID)
     @location(5) lighting: vec3<f32>,
     @location(8) @interpolate(flat) depth_write_route: u32,
     @location(9) world_position: vec3<f32>,
@@ -258,6 +261,7 @@ fn vertex_for_record(record_index: u32, vertex_index: u32) -> VertexOutput {
     let packed_material = decoded.packed_material;
     let face = decoded.face;
     let local_position = decoded.local_position;
+    @if(!DEPTH_WRITING_LIQUID)
     let block_coordinate = decoded.block_coordinate;
     let world_position = vec3<f32>(decoded.chunk_origin.xyz) + local_position;
     let camera_offset = section_camera_offset(decoded.chunk_origin.xyz, local_position, view.world_position);
@@ -270,6 +274,8 @@ fn vertex_for_record(record_index: u32, vertex_index: u32) -> VertexOutput {
     out.textures.x = frame.current;
     out.textures.y = frame.next;
     out.frame_blend = frame.blend;
+    // Depth-writing liquids use white tint, full opacity and fragment lighting.
+    @if(!DEPTH_WRITING_LIQUID)
     out.water_tint = blended_biome_tint(
         0x30u,
         0u,
@@ -277,7 +283,9 @@ fn vertex_for_record(record_index: u32, vertex_index: u32) -> VertexOutput {
         vec3<f32>(block_coordinate),
         vec3<f32>(decoded.chunk_origin.xyz),
     );
+    @if(!DEPTH_WRITING_LIQUID)
     out.water_tint.a = liquid_vertex_alpha(out.water_tint.a, distance(world_position, view.world_position), atmosphere.liquid_distance.x);
+    @if(!DEPTH_WRITING_LIQUID)
     out.lighting = light_colour(light_sample) * light_ao_factor((light_sample >> 8u) & 7u) * face_shade(face_normal(face), (light_sample & 2048u) != 0u);
     out.native_light_levels = terrain_light_levels(light_sample);
     out.native_face_shade = face_shade(face_normal(face), (light_sample & 2048u) != 0u);
@@ -322,6 +330,7 @@ fn native_liquid_colour(sampled_gamma: vec3<f32>, tint_linear: vec3<f32>, in: Ve
     return mix(base_gamma, atmosphere.fog_gamma.rgb, fog);
 }
 
+@if(!DEPTH_WRITING_LIQUID)
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
     return shade_liquid(in, front_facing, dpdx(in.uv), dpdy(in.uv));
@@ -329,6 +338,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front_facing: bool) -> @loc
 
 // Ordinary transparent liquid colour; `front_facing` follows the packed clockwise winding and
 // `dx`/`dy` are the UV derivatives, taken by the caller in uniform control flow.
+@if(!DEPTH_WRITING_LIQUID)
 fn shade_liquid(in: VertexOutput, front_facing: bool, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f32> {
     if (in.depth_write_route != 0u) { discard; }
     // Vanilla duplicates only faces marked by the liquid tessellator.

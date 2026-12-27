@@ -430,31 +430,6 @@ TOUCH = tile(
     body="dsrWk",
 )
 
-PARTY = tile(
-    [
-        "ssssssssss",
-        "sRRsssBBss",
-        "RrRRsBbBBs",
-        "RRRRsBBBBs",
-        "sRRssBBBBs",
-        "ssRYYsBBss",
-        "sslYyYlBss",
-        "sslYYYslss",
-        "ssslYsslss",
-        "sssslllsss",
-    ],
-    {
-        "s": rgb("#3c3454"),
-        "R": rgb("#e04c5c"),
-        "r": rgb("#f6a0a8"),
-        "B": rgb("#44b4e4"),
-        "b": rgb("#b0e4f8"),
-        "Y": rgb("#f0c838"),
-        "y": rgb("#fff0a0"),
-        "l": rgb("#c8c0d8"),
-    },
-)
-
 WORK_BENCH = tile(
     [
         "bbbbbbbbbb",
@@ -633,7 +608,6 @@ SETTINGS = [
     KEYBOARD_MOUSE,
     CONTROLS,
     TOUCH,
-    PARTY,
     WORK_BENCH,
     PAINTING,
     SOUND,

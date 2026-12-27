@@ -7,7 +7,7 @@
 #[cfg(test)]
 mod tests;
 
-/// Native `PistonBlockActor` states as the actor data's `State` byte reports them.
+/// The piston arm's `State` byte in block actor data.
 const RETRACTED: u8 = 0;
 const EXPANDING: u8 = 1;
 const EXPANDED: u8 = 2;
@@ -135,9 +135,8 @@ impl PistonMotion {
     }
 }
 
-/// One native client update (`PistonBlockActor::tick` when the level is client side): an
-/// expanding arm gains and a retracting arm loses half a block until it reaches its end, then
-/// takes the resting state; a resting arm snaps to its end. Unknown states hold.
+/// Each tick moves the arm half a block toward its endpoint. Resting states snap to
+/// their endpoints and unknown states keep their progress.
 const fn client_update(state: u8, steps: u8) -> (u8, u8) {
     match state {
         RETRACTED => (RETRACTED, 0),

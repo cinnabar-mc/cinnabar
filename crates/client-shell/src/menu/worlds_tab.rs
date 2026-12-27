@@ -120,7 +120,7 @@ impl Default for LocalWorldsUi {
 }
 
 impl MenuRuntime {
-    /// The local world the player is in, by id; `None` outside one.
+    /// The active local save whose thumbnail can be refreshed.
     #[must_use]
     pub fn playing_local_world(&self) -> Option<&str> {
         self.play
@@ -453,6 +453,11 @@ impl MenuRuntime {
                 match view.tab {
                     Tab::General => {
                         actions.push(A::NameField);
+                        if !editing {
+                            actions.extend(
+                                launcher::local_worlds::form::CREATE_BACKENDS.map(A::Backend),
+                            );
+                        }
                         actions.extend(
                             [GameMode::Survival, GameMode::Creative]
                                 .into_iter()
@@ -472,7 +477,10 @@ impl MenuRuntime {
                             .map(A::Difficulty),
                         );
                         if editing {
-                            actions.extend([A::Delete, A::Export]);
+                            actions.push(A::Delete);
+                            if view.export_available() {
+                                actions.push(A::Export);
+                            }
                         }
                     }
                     Tab::Advanced if !editing => {
@@ -731,11 +739,15 @@ mod tests {
         menu.activate(MenuAction::LocalWorld(LocalWorldAction::NameField));
         assert_eq!(menu.text.field, Some(MenuField::WorldName));
         menu.worlds.local_ui.name.set_text("Castle");
+        let server = MenuAction::LocalWorld(LocalWorldAction::Backend(Backend::Unastar));
+        assert!(menu.local_focus_actions().unwrap().contains(&server));
+        menu.activate(server);
         menu.activate(MenuAction::LocalWorld(LocalWorldAction::GameMode(
             GameMode::Creative,
         )));
         menu.sync_local_worlds(&mut worlds, false);
         let form = worlds.menu().create_form();
+        assert_eq!(form.backend, Backend::Unastar);
         assert_eq!(
             (form.name.as_str(), form.game_mode),
             ("Castle", GameMode::Creative)

@@ -55,3 +55,5 @@ assets/geyser-mappings-source.json text eol=lf
 assets/licenses/GeyserMC-mappings-MIT.txt text eol=lf
 assets/licenses/GeyserMC-Geyser-MIT.txt text eol=lf
 crates/render-model/src/hats/**/*.json text eol=lf
+# Preserve the release archive's CRLF and trailing spaces byte for byte.
+assets/licenses/Unifont-OFL-1.1.txt -text whitespace=-blank-at-eol

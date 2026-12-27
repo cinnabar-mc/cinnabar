@@ -1,6 +1,6 @@
 //! Scene-stack policy from the active pack's resolved screen roots.
 
-use json_ui::ScreenSettings;
+use json_ui::{ScreenSettings, vanilla::Reference};
 
 use ui_screens::menu_screens;
 use {
@@ -31,6 +31,61 @@ pub trait MenuScene {
 }
 
 impl UiPresentationRuntime {
+    /// Whether the HUD can paint under the live pack and current scene stack.
+    pub fn hud_scene_may_draw(
+        &mut self,
+        player: &player_state::PlayerState,
+        runtime: &UiRuntime,
+        menu: Option<&dyn MenuScene>,
+    ) -> bool {
+        let Some(engine) = self.engine.as_deref() else {
+            return false;
+        };
+        // A pack arriving at publication can reveal the HUD on this frame.
+        if !self.server_ui_pack_is_current(runtime.server_ui()) {
+            return true;
+        }
+        if !self.scene_draws(player, runtime, menu, Scene::Hud) {
+            return false;
+        }
+        if !runtime.chat_focused() {
+            return true;
+        }
+        let placement = self.hud_placement();
+        let context = self.screens.hud.context(engine.context(), placement);
+        engine
+            .scene_settings(Reference::HudHudScreen.as_str(), &context)
+            .renders(false)
+    }
+
+    /// Whether the bed scene takes part in this frame's full paint pass.
+    pub fn bed_scene_draws(
+        &self,
+        player: &player_state::PlayerState,
+        runtime: &UiRuntime,
+        menu: Option<&dyn MenuScene>,
+    ) -> bool {
+        self.scene_draws(player, runtime, menu, Scene::Bed)
+    }
+
+    /// Matches frame construction with the latest loading cover and launcher state.
+    fn scene_draws(
+        &self,
+        player: &player_state::PlayerState,
+        runtime: &UiRuntime,
+        menu: Option<&dyn MenuScene>,
+        scene: Scene,
+    ) -> bool {
+        let host = SceneHost {
+            loading: self.loading_stage,
+            ..SceneHost::of(menu, runtime)
+        };
+        runtime
+            .scenes_in(player, host, &self.screen_settings)
+            .visible(false)
+            .contains(&scene)
+    }
+
     /// Input-absorbing screens stop gameplay independently of their background policy. A client
     /// part's open modal is one: like a vanilla container screen it keeps the wheel, hotbar,
     /// movement and attack/use from the player until it closes.

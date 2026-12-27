@@ -1,5 +1,4 @@
-//! Vault interiors: inward quads just inside the cutout shell
-//! (`BlockTessellator::tessellateVaultInWorld`).
+//! Inward-facing quads line the inside of the vault's cutout shell.
 
 use {super::super::*, assets::BlockFace};
 

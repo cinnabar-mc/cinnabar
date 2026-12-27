@@ -38,10 +38,11 @@ use bevy::{
 };
 use ui::{ChatEditor, UiPoint};
 
+use super::{MenuRuntime, settings_options::control_bindings::menu_cancel_mouse};
 use crate::ui_resources::{UiPresentationResource, UiRuntimeResource, update};
 use client_ui::ui_runtime::{presentation::UiPresentationRuntime, scene_stack::Scene};
+use launcher::menu::MenuField;
 use launcher::menu::view::MenuCaret;
-use {super::MenuRuntime, launcher::menu::MenuField};
 
 /// Vanilla's fixed desktop option hotkeys.
 pub const HOTKEY_OPTIONS: [(KeyCode, SettingId); 2] = [
@@ -76,6 +77,15 @@ pub struct GuiScaleDrag {
 }
 
 impl MenuRuntime {
+    /// Back has no destination on Home until a dialog or another flow takes input.
+    fn at_home_root(&self) -> bool {
+        self.screen() == launcher::menu::MenuScreen::Home
+            && self.nav.history.screens().len() == 1
+            && !self.is_connecting()
+            && !self.worlds.local_ui.progress_open()
+            && self.input_owner() == launcher::menu::flow::MenuInputOwner::Screen
+    }
+
     /// Focus `field` with its caret after the text, as a newly selected box.
     pub(super) fn focus_field(&mut self, field: MenuField) {
         if let MenuField::WorldOption(id) = field {
@@ -485,12 +495,7 @@ pub fn drive_menu_input(
         return;
     }
 
-    if crate::menu::settings_options::control_bindings::menu_cancel_mouse(
-        Some(&*menu),
-        &mouse_buttons,
-    )
-    .is_some()
-    {
+    if menu_cancel_mouse(Some(&menu), &mouse_buttons).is_some() && !menu.at_home_root() {
         menu.go_back_from_input();
         gui_scale_drag.cancel_pointer(&mut menu, &mut presentation);
         modifiers.capture_pressed(&keys);
@@ -569,8 +574,11 @@ pub fn drive_menu_input(
     let mut preview_owns_pointer = false;
     update(&mut presentation, |presentation| {
         let before = presentation.menu_player_preview_input();
+        // A new mouse press on a Home button takes over from a finger rotating the character.
+        let home_click = pointer_just_pressed && menu.nav.hovered.is_some() && menu.at_home_root();
         if menu.nav.dialog.is_some()
             || (menu.is_connecting() && menu.catalog.feeds.server_trust.is_some())
+            || home_click
         {
             gui_scale_drag.preview_touch = None;
             presentation.menu_player_preview_pointer(Some(menu.screen()), pointer, false, false);

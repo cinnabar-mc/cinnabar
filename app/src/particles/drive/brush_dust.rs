@@ -5,8 +5,7 @@ use particles::{ParticleSystem, brush_dust_request};
 
 use super::{BLOCK_BREAK_EFFECT, Routing, block_tile};
 
-/// One local brush stroke whose use on a block draws dust, as vanilla's client does from
-/// `BrushItem::_useOn` once its effects cooldown has passed.
+/// A local brush stroke that hit a block after the dust cooldown expired.
 #[derive(Message, Debug, Clone, Copy, PartialEq)]
 pub(crate) struct LocalBrushDust {
     /// The brushed block.

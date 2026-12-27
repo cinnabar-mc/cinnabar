@@ -4,6 +4,7 @@
 //!
 //! Entries keep Bevy's visible order, main entity order, on which model preparation's stable
 //! identity ties and the queue's choice among duplicate keys depend.
+use super::MAX_LISTED_CHANGES;
 use crate::chunk::*;
 use bevy::ecs::{
     change_detection::{DetectChanges, Ref},
@@ -13,9 +14,6 @@ use bevy::ecs::{
 };
 use bevy::render::view::RenderVisibleEntitiesClass;
 use render_scene::ChunkRenderInstance;
-
-/// Past this many unconsumed changes the next update rebuilds instead of applying each.
-const MAX_LISTED_CHANGES: usize = 4096;
 
 /// One visible sub-chunk with transparent water.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,11 +49,13 @@ struct TransparentChunk {
 impl TransparentChunk {
     /// `allocation`'s transparent content, or `None` when it has neither models nor water.
     fn new(entity: Entity, allocation: &GpuChunkAllocation) -> Option<Self> {
+        let sorted_models = has_transparent_model_streams(allocation);
         let chunk = Self {
             entity,
             key: allocation.key,
-            sorted_models: has_transparent_model_streams(allocation),
-            drawn_models: transparent_model_direct_draw_command(allocation).is_some(),
+            sorted_models,
+            drawn_models: sorted_models
+                && transparent_model_direct_draw_command(allocation).is_some(),
             water_tint: transparent_liquid_direct_draw_command(allocation)
                 .map(|_| allocation.tint_identity),
             order_independent: allocation.order_independent_liquid,
@@ -124,9 +124,15 @@ impl VisibleTransparentChunks {
         &self.water
     }
 
-    /// Notes that `entity`'s allocation or mesh was inserted or removed.
-    fn record_change(&mut self, entity: Entity) {
-        if self.rebuild {
+    /// Dry uploads must not overflow the change list and force a full visibility scan.
+    fn record_change(&mut self, entity: Entity, next: Option<&GpuChunkAllocation>) {
+        if self.rebuild
+            || self.changed.last() == Some(&entity)
+            || (!self.mains.contains_key(&entity)
+                && !next.is_some_and(|gpu| {
+                    gpu.has_transparent_liquid || has_transparent_model_streams(gpu)
+                }))
+        {
             return;
         }
         if self.changed.len() >= MAX_LISTED_CHANGES {
@@ -373,14 +379,15 @@ pub(in crate::chunk) fn install_visible_transparent_tracking(world: &mut World) 
     world.init_resource::<VisibleTransparentChunks>();
     world.add_observer(
         |insert: On<Insert<(GpuChunkAllocation, ChunkRenderInstance)>>,
+         allocations: Query<&GpuChunkAllocation>,
          mut chunks: ResMut<VisibleTransparentChunks>| {
-            chunks.record_change(insert.entity);
+            chunks.record_change(insert.entity, allocations.get(insert.entity).ok());
         },
     );
     world.add_observer(
         |remove: On<Remove<(GpuChunkAllocation, ChunkRenderInstance)>>,
          mut chunks: ResMut<VisibleTransparentChunks>| {
-            chunks.record_change(remove.entity);
+            chunks.record_change(remove.entity, None);
         },
     );
 }

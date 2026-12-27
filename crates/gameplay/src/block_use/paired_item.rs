@@ -9,7 +9,7 @@ use assets::{
 use super::{UseSurroundings, placement_cell};
 use crate::{movement::PhysicsCollisionRegistries, placement_state::yaw_quadrant};
 
-/// Native `BedItem::_tryUseOn` scans this many cells above and below the foot for another bed.
+/// Bed placement checks this many cells above and below the foot for another bed.
 const BED_COLUMN_REACH: i32 = 3;
 
 /// The default state of the door or bed block named by a non-block item, or `None` for every
@@ -24,13 +24,8 @@ pub fn paired_item_block(
     (fact.traits.contains(T::DOOR) || fact.family == ModelFamily::Bed).then_some(block)
 }
 
-/// Whether a click has room for `placed`, the block of a door or bed item, with every cell
-/// inside `build_height`. `read` returns the facts of a cell, and `None` when unreadable; this
-/// refuses the use rather than guess.
-///
-/// Follows the cell choices of native `DoorItem::_useOn` and `BedItem::_tryUseOn`. Facts here
-/// do not settle every support rule, so any non-empty support is accepted; the server's result
-/// still decides the cells drawn.
+/// Checks room for both halves of a door or bed. Unreadable support, air and liquids
+/// fail the local check. The server decides the final placement.
 pub fn paired_item_fits(
     placed: BlockFact,
     clicked: [i32; 3],

@@ -313,9 +313,7 @@ pub(super) fn collect_files_for_graphics_unless(
             if cancelled() {
                 return None;
             }
-            let colour = crate::pack_textures::PackTextureSet::find(view, stem)
-                .and_then(|set| texture_set_colour(&set, stem, &mut colours));
-            resolved.push(colour);
+            resolved.push(texture_set_colour(view, stem, &mut colours));
         }
         let rasters: Vec<_> = resolved
             .into_par_iter()
@@ -333,7 +331,7 @@ pub(super) fn collect_files_for_graphics_unless(
 }
 
 /// Validated source images or converted PNGs, including failures, shared across texture sets.
-type TextureSetColours = HashMap<(image::ImageFormat, [u8; 32]), Option<Vec<u8>>>;
+pub(super) type TextureSetColours = HashMap<(image::ImageFormat, [u8; 32]), Option<Vec<u8>>>;
 
 /// Resolves an isolated texture for the single-raster fixtures.
 #[cfg(test)]
@@ -345,12 +343,7 @@ fn texture_file(
 ) -> Option<(Box<str>, Vec<u8>)> {
     // A valid texture set whose colour resolves wins over the plain image, as for terrain;
     // outside Vibrant Visuals an entity draws only its colour layer.
-    if let Some(set) = crate::pack_textures::PackTextureSet::find(view, stem)
-        && let Some(file) = texture_set_colour(&set, stem, colours)
-    {
-        return Some(file);
-    }
-    plain_texture(view, vanilla_pack_dir, stem)
+    texture_set_colour(view, stem, colours).or_else(|| plain_texture(view, vanilla_pack_dir, stem))
 }
 
 /// All server formats have precedence over the installed vanilla layer.
@@ -413,12 +406,13 @@ fn declared_texture_stem(path: &str) -> Option<String> {
 
 /// A texture set's colour layer as the entity raster at `{stem}.png` or `{stem}.tga`: a PNG or
 /// TGA image as authored, any other image or a uniform colour encoded as PNG.
-fn texture_set_colour(
-    set: &crate::pack_textures::PackTextureSet<'_>,
+pub(super) fn texture_set_colour(
+    view: &LayeredPackView,
     stem: &str,
     colours: &mut TextureSetColours,
 ) -> Option<(Box<str>, Vec<u8>)> {
     use pack_compile_input::texture_set::TextureSetLayer;
+    let set = crate::pack_textures::PackTextureSet::find(view, stem)?;
     let png = |image: image::RgbaImage| {
         let mut bytes = std::io::Cursor::new(Vec::new());
         image.write_to(&mut bytes, image::ImageFormat::Png).ok()?;

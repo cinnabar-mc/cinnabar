@@ -43,9 +43,10 @@ impl HandRigAtlas {
         atlas: &HandItemAtlas,
         format: TextureFormat,
         raw_views: ArtworkRawViews,
-    ) -> Self {
+    ) -> Option<Self> {
         let size = atlas_size(atlas);
-        let texture = device.create_texture_with_data(
+        let (texture, view) = crate::gpu_allocation::texture_with_data(
+            device,
             queue,
             &TextureDescriptor {
                 label: Some("first-person item atlas"),
@@ -68,19 +69,19 @@ impl HandRigAtlas {
             },
             TextureDataOrder::LayerMajor,
             &atlas.rgba8.joined(),
-        );
-        let view = texture.create_view(&TextureViewDescriptor {
-            label: Some("first-person item atlas layers"),
-            dimension: Some(TextureViewDimension::D2Array),
-            ..default()
-        });
-        Self {
+            &TextureViewDescriptor {
+                label: Some("first-person item atlas layers"),
+                dimension: Some(TextureViewDimension::D2Array),
+                ..default()
+            },
+        )?;
+        Some(Self {
             _texture: texture,
             view,
             pixels: atlas.rgba8.clone(),
             size,
             raw_views,
-        }
+        })
     }
 
     /// Whether this texture shows `atlas` as a new upload would. Shared pixels match by storage;
@@ -294,9 +295,14 @@ pub(super) fn prepare(
         deactivate(&mut gpu);
         return;
     }
-    upload_skin(&mut gpu, &uploads.device, &uploads.queue, frame);
-    upload_atlas(&mut gpu, &uploads.device, &uploads.queue, frame);
-    upload_glint(&mut gpu, &uploads.device, &uploads.queue, frame);
+    if !upload_skin(&mut gpu, &uploads.device, &uploads.queue, frame)
+        || !upload_atlas(&mut gpu, &uploads.device, &uploads.queue, frame)
+        || !upload_glint(&mut gpu, &uploads.device, &uploads.queue, frame)
+    {
+        gpu.idle_atlases.clear();
+        deactivate(&mut gpu);
+        return;
+    }
     let aspect = viewport.z as f32 / viewport.w as f32;
     let projection = glam::camera::rh::proj::directx::perspective_infinite_reverse(
         frame.fov_radians,
@@ -412,22 +418,24 @@ pub(super) fn upload_geometry(
 }
 
 /// Reuses the skin texture until its artwork changes.
+#[must_use]
 pub(super) fn upload_skin(
     gpu: &mut HandRigGpu,
     device: &RenderDevice,
     queue: &RenderQueue,
     frame: &HandRigFrame,
-) {
+) -> bool {
     let format = bindings::hand_artwork_format(&frame.light);
     if gpu.skin.as_ref().is_some_and(|skin| {
         skin.pixels == frame.skin
             && skin.raw_views == gpu.raw_views
             && skin._texture.format() == format
     }) {
-        return;
+        return true;
     }
     let side = render_model::actor_skin_side(&frame.skin).expect("admitted hand skin") as u32;
-    let texture = device.create_texture_with_data(
+    let Some((texture, view)) = crate::gpu_allocation::texture_with_data(
+        device,
         queue,
         &TextureDescriptor {
             label: Some("first-person rig skin"),
@@ -450,12 +458,14 @@ pub(super) fn upload_skin(
         },
         TextureDataOrder::LayerMajor,
         &frame.skin,
-    );
-    let view = texture.create_view(&TextureViewDescriptor {
-        label: Some("first-person rig skin layer"),
-        dimension: Some(TextureViewDimension::D2Array),
-        ..default()
-    });
+        &TextureViewDescriptor {
+            label: Some("first-person rig skin layer"),
+            dimension: Some(TextureViewDimension::D2Array),
+            ..default()
+        },
+    ) else {
+        return false;
+    };
     gpu.skin = Some(HandRigSkin {
         _texture: texture,
         view,
@@ -463,15 +473,17 @@ pub(super) fn upload_skin(
         raw_views: gpu.raw_views,
     });
     gpu.bind_group = None;
+    true
 }
 
 /// Binds each hand's atlas, uploading only artwork neither bound nor recently held.
+#[must_use]
 pub(super) fn upload_atlas(
     gpu: &mut HandRigGpu,
     device: &RenderDevice,
     queue: &RenderQueue,
     frame: &HandRigFrame,
-) {
+) -> bool {
     let raw_views = gpu.raw_views;
     let format = bindings::hand_artwork_format(&frame.light);
     let limits = device.limits();
@@ -493,13 +505,21 @@ pub(super) fn upload_atlas(
         if unchanged {
             continue;
         }
-        let next = atlas.map(|atlas| {
-            gpu.idle_atlases
+        let next = if let Some(atlas) = atlas {
+            let cached = gpu
+                .idle_atlases
                 .iter()
                 .position(|idle| idle.holds(atlas, format, raw_views))
-                .map(|index| gpu.idle_atlases.remove(index))
-                .unwrap_or_else(|| HandRigAtlas::upload(device, queue, atlas, format, raw_views))
-        });
+                .map(|index| gpu.idle_atlases.remove(index));
+            let Some(next) =
+                cached.or_else(|| HandRigAtlas::upload(device, queue, atlas, format, raw_views))
+            else {
+                return false;
+            };
+            Some(next)
+        } else {
+            None
+        };
         gpu.idle_atlases.extend(std::mem::replace(slot, next));
         gpu.bind_group = None;
     }
@@ -507,16 +527,18 @@ pub(super) fn upload_atlas(
     while gpu.idle_atlases.len() > MAX_IDLE_ATLASES || bytes > MAX_IDLE_ATLAS_BYTES {
         bytes -= gpu.idle_atlases.remove(0).pixels.len();
     }
+    true
 }
 
 /// Uploads the frame's held-item glint, or a transparent texel without one, keeping the texture
 /// while its dimensions and pixels are unchanged.
+#[must_use]
 pub(super) fn upload_glint(
     gpu: &mut HandRigGpu,
     device: &RenderDevice,
     queue: &RenderQueue,
     frame: &HandRigFrame,
-) {
+) -> bool {
     let raster = frame.item_glint.as_ref();
     let size = raster.map_or([1, 1], |raster| {
         [u32::from(raster.width), u32::from(raster.height)]
@@ -531,7 +553,7 @@ pub(super) fn upload_glint(
             _ => false,
         }
     {
-        return;
+        return true;
     }
     let fitted = raster.map(|raster| raster.fit_within(device.limits().max_texture_dimension_2d));
     let (width, height, data): (u32, u32, &[u8]) = match fitted.as_deref() {
@@ -542,7 +564,8 @@ pub(super) fn upload_glint(
         ),
         None => (1, 1, &[0; 4]),
     };
-    let texture = device.create_texture_with_data(
+    let Some((texture, view)) = crate::gpu_allocation::texture_with_data(
+        device,
         queue,
         &TextureDescriptor {
             label: Some("first-person item glint"),
@@ -561,8 +584,10 @@ pub(super) fn upload_glint(
         },
         TextureDataOrder::LayerMajor,
         data,
-    );
-    let view = texture.create_view(&TextureViewDescriptor::default());
+        &TextureViewDescriptor::default(),
+    ) else {
+        return false;
+    };
     gpu.glint = Some(HandRigGlint {
         _texture: texture,
         view,
@@ -571,6 +596,7 @@ pub(super) fn upload_glint(
         raw_views: gpu.raw_views,
     });
     gpu.bind_group = None;
+    true
 }
 
 /// Matches the private hand depth attachment to the scene extent and sample count.

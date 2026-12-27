@@ -236,24 +236,26 @@ impl ActorPipeline {
         self.motion_ids.get(&key.contract()).copied()
     }
 
-    /// Loading completes only when both color and eligible motion pipelines are compiled.
+    /// World entry waits only while the cache can still produce a color or motion pipeline.
     pub(super) fn ready(&self, cache: &PipelineCache, msaa: Msaa, format: TextureFormat) -> bool {
-        self.ready_with((msaa, format), |id| cache.get_render_pipeline(id).is_some())
+        self.ready_with((msaa, format), |id| {
+            !crate::pipeline_warmup::cache_pending(cache, id)
+        })
     }
 
     /// Polls each distinct pipeline once, including pipelines invalidated by a shader reload.
     pub(super) fn ready_with(
         &self,
         view: (Msaa, TextureFormat),
-        mut compiled: impl FnMut(CachedRenderPipelineId) -> bool,
+        mut settled: impl FnMut(CachedRenderPipelineId) -> bool,
     ) -> bool {
         self.prewarmed
             .get(&view)
-            .is_some_and(|ids| ids.iter().copied().all(&mut compiled))
+            .is_some_and(|ids| ids.iter().copied().all(&mut settled))
             && self
                 .session_prewarmed
                 .get(&view)
-                .is_none_or(|ids| ids.iter().copied().all(&mut compiled))
+                .is_none_or(|ids| ids.iter().copied().all(&mut settled))
     }
 }
 

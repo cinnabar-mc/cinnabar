@@ -177,7 +177,7 @@ impl ChunkGpuArena {
                 MAX_TRANSPARENT_RETIRED_BYTES,
             ),
             migration: None,
-            growth_blocked: false,
+            growth: default(),
             release_revision: 0,
             tint_cache: Default::default(),
             memory: Default::default(),

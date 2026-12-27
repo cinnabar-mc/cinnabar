@@ -51,6 +51,7 @@ pub(super) fn draw(
     let grid = Grid::new(canvas.rem, size[0]);
     if grid.narrow || bottom - top < canvas.r(44.0) {
         let [left, right] = grid.span(0, if grid.narrow { 8 } else { 12 });
+        let top = library::message(canvas, view, [left, top, right, bottom])?;
         let viewport = [left, top, right, bottom.max(top + canvas.r(4.0))];
         let scroll = canvas.begin_scroll(&scroll_key(view, true), viewport)?;
         let start = top - scroll.offset;
@@ -96,12 +97,13 @@ pub(super) fn draw(
             bottom,
         ],
     )?;
-    let viewport = [
+    let mut viewport = [
         library_left + pad,
         body_top,
         library_right - pad,
         bottom - pad,
     ];
+    viewport[1] = library::message(canvas, view, viewport)?;
     let scroll = canvas.begin_scroll(&scroll_key(view, false), viewport)?;
     let start = viewport[1] - scroll.offset;
     let end = library::collection(

@@ -265,11 +265,9 @@ fn passive_clients_keep_mod_checks_without_app_update_controls() {
     }
 }
 
-/// General ends with an Advanced heading holding both diagnostics toggles, off by default,
-/// and the capture caption says what a recording holds and that it stays local.
+/// Advanced toggles default off and the capture caption explains what stays local.
 #[test]
 fn general_advanced_rows_toggle_diagnostics_and_explain_the_capture() {
-    use launcher::menu::settings_options::SettingId;
     let view = MenuView::new(true, "Player".into());
     let (_, hits, nodes) = paint(HashMap::new(), |canvas| {
         let mut content = Content {
@@ -309,13 +307,15 @@ fn general_advanced_rows_toggle_diagnostics_and_explain_the_capture() {
     ] {
         assert!(text.contains(expected), "missing {expected}");
     }
+    assert!(!text.contains("Unastar"));
     // Section headings draw in capitals.
     let heading = text.find("ADVANCED").expect("missing the Advanced heading");
     assert!(
         heading < text.find("Verboselogging").unwrap(),
         "the toggles sit under the Advanced heading"
     );
-    for id in [SettingId::VerboseLogging, SettingId::RecordNetworkSession] {
+    for row in SettingPanel::GeneralAdvanced.options() {
+        let id = row.id;
         assert!(
             hits.iter()
                 .any(|(action, _)| *action == MenuAction::SettingsOption(id.index() as u16, 1)),

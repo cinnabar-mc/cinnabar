@@ -6,7 +6,11 @@ use jsonui_editor::scene::{Session, View};
 use crate::carriers::Error;
 
 /// Repeats an original two-pixel checker across the entire capture viewport.
-pub(super) fn png(size: [u32; 2], scale: f64) -> Result<Vec<u8>, Error> {
+pub(super) fn png(
+    size: [u32; 2],
+    scale: f64,
+    capture: &mut super::Capture,
+) -> Result<Vec<u8>, Error> {
     let encode = |pixels: &[u8], size: [u32; 2]| {
         let mut png = Vec::new();
         image::codecs::png::PngEncoder::new(&mut png)
@@ -48,6 +52,7 @@ pub(super) fn png(size: [u32; 2], scale: f64) -> Result<Vec<u8>, Error> {
         gui_scale: Some(1),
         ..Default::default()
     });
+    capture.record(&frame.nodes);
     let pixels = session.paint(&frame, 0.0).map_err(Error::Invalid)?;
     encode(&pixels, size)
 }

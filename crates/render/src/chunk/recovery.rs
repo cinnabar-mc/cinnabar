@@ -203,8 +203,9 @@ impl ChunkGpuArena {
     /// Reuses physical buffers after all previous frame commands have been submitted.
     fn invalidate_publication(&mut self) {
         if !self.allocations.is_empty() || self.migration.is_some() {
-            self.growth_blocked = false;
+            self.growth.speculative_blocked = false;
         }
+        self.growth.reset_minimum();
         self.allocations.clear();
         self.transparent_liquids = default();
         self.transparent_model_changes = TransparentModelResidentChanges::all_changed();

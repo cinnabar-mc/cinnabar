@@ -176,8 +176,7 @@ fn storage_tabs_start_on_their_default_and_switch_when_pressed() {
     assert_eq!(switches_tabs(&screen), 1);
 }
 
-/// A negative or absent forced index reads the named collection, as `ToggleComponent::_setChecked`
-/// reports it.
+/// A negative or absent forced index falls back to the named collection's row.
 #[test]
 fn storage_tabs_without_a_forced_index_use_their_cell() {
     let tab = r#""toggle_grid_collection_name": "container_items","#;

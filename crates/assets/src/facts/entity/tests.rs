@@ -109,6 +109,23 @@ fn pinned_facts_preserve_classes_components_and_equipment() {
 }
 
 #[test]
+fn admitted_entity_facts_preserve_wither_identity_through_serde() {
+    let facts = EntityFacts::pinned();
+    for (identifier, wither) in [
+        (super::super::VanillaEntity::Wither.identifier(), true),
+        ("minecraft:witch", false),
+        ("fixture:unknown", false),
+    ] {
+        let admitted = facts.get(identifier);
+        assert_eq!(admitted.is_wither(), wither, "{identifier}");
+        let bytes = serde_json::to_vec(&admitted).unwrap();
+        let restored: EntityFact = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(restored.is_wither(), wither, "{identifier}");
+        assert_eq!(restored, admitted, "{identifier}");
+    }
+}
+
+#[test]
 fn corrupt_stale_or_trailing_carriers_are_rejected() {
     let protocol = crate::active_content_registry_protocol();
     assert!(EntityFacts::decode(SOURCE_BYTES, protocol + 1).is_err());
@@ -141,6 +158,7 @@ fn entity_pick_radius_must_be_finite_and_nonnegative() {
 #[test]
 fn a_valid_carrier_with_different_facts_cannot_replace_the_startup_pin() {
     assert!(EntityFacts::validate_pinned(SOURCE_BYTES).is_ok());
+    assert!(EntityFacts::pinned().encode().unwrap() == SOURCE_BYTES);
     let mut changed =
         EntityFacts::decode(SOURCE_BYTES, crate::active_content_registry_protocol()).unwrap();
     changed.records[0].fact.provisional = !changed.records[0].fact.provisional;

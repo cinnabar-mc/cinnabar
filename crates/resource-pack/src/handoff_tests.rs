@@ -225,24 +225,101 @@ fn required_plaintext_stack_with_advertised_keys_applies_every_layer() {
 
 #[test]
 fn plaintext_key_advertisement_still_rejects_invalid_key_lengths() {
-    let stack = validate_handoff(
-        handoff(vec![ResourcePackArchive::with_content_key(
+    for files in [&[][..], &[("CoNTENTS.json", b"{}".as_slice())][..]] {
+        for key in [b"short".as_slice(), b"0123456789abcdefghijklmnopqrstuv!"] {
+            let stack = validate_handoff(
+                handoff(vec![ResourcePackArchive::with_content_key(
+                    PACK_ID,
+                    "1.2.3".into(),
+                    String::new(),
+                    pack_zip(PACK_ID, files),
+                    key.to_vec(),
+                )])
+                .with_required(true),
+            );
+            assert!(stack.packs().is_empty());
+            assert_eq!(
+                stack.rejections(),
+                [PackRejection {
+                    stack_index: 0,
+                    reason: AdmissionError::InvalidContentKey
+                }]
+            );
+        }
+    }
+}
+
+#[test]
+fn encrypted_index_keeps_the_first_32_advertised_key_bytes() {
+    use crate::crypto::tests::{encrypt, encrypted_index};
+
+    const KEY: &[u8; 32] = b"0123456789abcdefghijklmnopqrstuv";
+    let index = encrypted_index(
+        KEY,
+        br#"{"content":[{"path":"data.txt","key":"0123456789abcdefghijklmnopqrstuv"}]}"#,
+    );
+    let mut data = b"encrypted pack".to_vec();
+    encrypt(KEY, &mut data);
+    let archive = ResourcePackArchive::with_content_key(
+        PACK_ID,
+        "1.2.3".into(),
+        String::new(),
+        pack_zip(PACK_ID, &[("contents.json", &index), ("data.txt", &data)]),
+        b"0123456789abcdefghijklmnopqrstuv!".to_vec(),
+    );
+    let stack = validate_handoff(handoff(vec![archive]).with_required(true));
+    assert!(stack.rejections().is_empty());
+    let view = LayeredPackView::new(stack);
+    assert_eq!(
+        view.read("data.txt").as_deref(),
+        Some(b"encrypted pack".as_slice())
+    );
+}
+
+#[test]
+fn required_encrypted_pack_preserves_whitespace_padded_legacy_keys() {
+    use crate::crypto::tests::{encrypt, encrypted_index};
+
+    const PACK_KEY: &str = "0123456789abcdef";
+    const FILE_KEY: &str = "legacy-file-key-24-bytes";
+    const EXACT_KEY: &str = "0123456789abcdefghijklmnopqrstu ";
+    let index = encrypted_index(
+        PACK_KEY.as_bytes(),
+        format!(
+            r#"{{"content":[{{"path":"data.bin","key":"{FILE_KEY:>32}"}},{{"path":"exact.bin","key":"{EXACT_KEY}"}}]}}"#,
+        )
+        .as_bytes(),
+    );
+    let mut data = b"legacy asset\0\xff".to_vec();
+    encrypt(FILE_KEY.as_bytes(), &mut data);
+    let mut exact = b"byte-exact asset\0\xff".to_vec();
+    encrypt(EXACT_KEY.as_bytes(), &mut exact);
+    for advertised in [PACK_KEY.to_owned(), format!("{PACK_KEY:<32}")] {
+        let archive = ResourcePackArchive::with_content_key(
             PACK_ID,
             "1.2.3".into(),
             String::new(),
-            pack_zip(PACK_ID, &[]),
-            b"short".to_vec(),
-        )])
-        .with_required(true),
-    );
-    assert!(stack.packs().is_empty());
-    assert_eq!(
-        stack.rejections(),
-        [PackRejection {
-            stack_index: 0,
-            reason: AdmissionError::InvalidContentKey
-        }]
-    );
+            pack_zip(
+                PACK_ID,
+                &[
+                    ("contents.json", &index),
+                    ("data.bin", &data),
+                    ("exact.bin", &exact),
+                ],
+            ),
+            advertised.into_bytes(),
+        );
+        let stack = validate_handoff(handoff(vec![archive]).with_required(true));
+        assert!(stack.rejections().is_empty(), "{:?}", stack.rejections());
+        assert_eq!(
+            stack.packs()[0].read_file("data.bin").unwrap().as_deref(),
+            Some(b"legacy asset\0\xff".as_slice())
+        );
+        assert_eq!(
+            stack.packs()[0].read_file("exact.bin").unwrap().as_deref(),
+            Some(b"byte-exact asset\0\xff".as_slice())
+        );
+    }
 }
 
 #[test]
@@ -401,4 +478,48 @@ fn rejection_indexes_and_first_pack_priority_survive_normalization() {
         view.read("fallback.txt").as_deref(),
         Some(b"fallback".as_slice())
     );
+}
+
+#[test]
+fn required_stack_reads_all_layers_with_padded_encrypted_indexes() {
+    use crate::crypto::tests::{encrypt, encrypted_index};
+
+    const PACK_KEY: &[u8; 32] = b"0123456789abcdefghijklmnopqrstuv";
+    const FILE_KEY: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz012345";
+    let mut archives = Vec::new();
+    for layer in 0u8..12 {
+        let id = Uuid::from_u128(u128::from(layer) + 1);
+        let path = "texts/en_US.lang";
+        if layer >= 8 {
+            archives.push(archive(id, pack_zip(id, &[(path, &[layer])])));
+            continue;
+        }
+        let suffix = match layer {
+            1 => "\0\0\0",
+            7 => "trailing data",
+            _ => "",
+        };
+        let index = format!(
+            r#"{{"content":[{{"path":"{path}","key":"{}"}}]}}{suffix}"#,
+            std::str::from_utf8(FILE_KEY).unwrap()
+        );
+        let contents = encrypted_index(PACK_KEY, index.as_bytes());
+        let mut data = [layer];
+        encrypt(FILE_KEY, &mut data);
+        archives.push(ResourcePackArchive::with_content_key(
+            id,
+            "1.2.3".into(),
+            String::new(),
+            pack_zip(id, &[("contents.json", &contents), (path, &data)]),
+            PACK_KEY.to_vec(),
+        ));
+    }
+    let stack = validate_handoff(handoff(archives).with_required(true));
+    assert!(stack.rejections().is_empty(), "{:?}", stack.rejections());
+    let view = LayeredPackView::new(stack);
+    let layers = view.read_layers("texts/en_US.lang");
+    assert_eq!(layers.len(), 12);
+    for (bytes, layer) in layers.iter().zip((0u8..12).rev()) {
+        assert_eq!(bytes.as_ref(), &[layer]);
+    }
 }

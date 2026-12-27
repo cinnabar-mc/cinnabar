@@ -82,6 +82,11 @@ impl ControlAnims {
         self.motions().contains(&Motion::Paint)
     }
 
+    /// Whether a draw still applies this control's animated dimensions or offset.
+    pub(super) fn moves_at_paint(&self) -> bool {
+        self.motions().into_iter().any(Motion::painted)
+    }
+
     /// Whether `other` runs the same animations, whatever their pixel ends.
     pub(crate) fn same_program(&self, other: &ControlAnims) -> bool {
         let graph = (&self.graph, &other.graph);
@@ -121,7 +126,7 @@ impl ControlAnims {
         let motions = self.motions();
         self.graph.moves()
             && (!motions.contains(&Motion::Layout)
-                || motions.into_iter().any(Motion::painted)
+                || self.moves_at_paint()
                 || self.render_texture.is_some())
     }
 }

@@ -104,12 +104,11 @@ fn poll(world: &mut World) {
             .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
         match result {
             Ok(mut queue) => queue.apply(world),
-            Err(error) => {
-                session_world::record_fatal_error(
-                    &mut world.resource_mut::<session_world::FatalError>().0,
-                    format!("World startup failed: {error:#}"),
-                );
-            }
+            Err(error) => crate::runtime::shutdown::world_startup_failed(
+                world,
+                error,
+                cfg!(target_os = "ios"),
+            ),
         }
     } else {
         world.insert_resource(pending);

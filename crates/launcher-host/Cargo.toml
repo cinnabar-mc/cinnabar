@@ -42,6 +42,7 @@ sha2.workspace = true
 thiserror.workspace = true
 time = { version = "0.3", default-features = false, features = ["std"] }
 tokio.workspace = true
+toml = "0.9"
 tracing.workspace = true
 update-installer = { path = "../update-installer" }
 update-manifest = { path = "../update-manifest" }
@@ -105,6 +106,7 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [dev-dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation"] }
 tokio = { workspace = true, features = ["test-util"] }
 test-time = { path = "../test-time" }
 launcher = { path = "../launcher", features = ["test-support"] }

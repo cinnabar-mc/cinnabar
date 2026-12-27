@@ -220,6 +220,30 @@ closes_when = "Conformance cases from the version-matched client pass."
 
 # Equipment and attachables
 [[gap]]
+id = "actors-worn-parent-setup"
+kind = "unverified"
+gate = "P4.3-RIGS"
+paths = ["crates/actor-animation/src/evaluation/parent_setup.rs", "crates/actor-animation/src/query.rs"]
+summary = "Skin layer visibility under armor, elytra, pumpkins, mob heads and pack overrides lacks a matched retail comparison."
+closes_when = "Matched player frames agree through equipping and removing each piece."
+
+[[gap]]
+id = "actors-parent-setup-coverage"
+kind = "defect"
+gate = "P4.3-RIGS"
+paths = ["crates/actor-animation/src/evaluation/parent_setup.rs"]
+summary = "Main-hand and off-hand parent_setup scripts do not run, and writes to variables absent from the owner's catalog are lost."
+closes_when = "Both hands run after worn items and later scripts can read newly introduced variables."
+
+[[gap]]
+id = "actors-hidden-armor"
+kind = "provisional"
+gate = "P4.3-RIGS"
+paths = ["crates/actor-animation/src/query.rs", "crates/actor-animation/src/tick/equip.rs"]
+summary = "Headgear and worn setup use occupied slots without the newer client's timed armor visibility filter."
+closes_when = "Both follow the visibility state through its transitions on versions that support it."
+
+[[gap]]
 id = "actors-trim-icon-masks"
 kind = "defect"
 gate = "P4.5-ITEM-ACTIONS"
@@ -279,8 +303,8 @@ closes_when = "The native default is read and captures match."
 id = "actors-texture-only-spears"
 kind = "unverified"
 gate = "P4.5-ITEM-ACTIONS"
-paths = ["docs/reference/spear-actions.md", "crates/client-presentation/src/presentation/equipment/runtime/native.rs"]
-summary = "Texture-only spears and tridents draw through their stock attachable, with no native capture to compare."
+paths = ["docs/reference/spear-actions.md", "crates/client-presentation/src/presentation/equipment/runtime/native.rs", "crates/pack-runtime/src/entity_pack/equipment_artwork.rs"]
+summary = "Texture-only spears and tridents draw through their stock attachable but lack matched captures for plain images, extensionless files and texture sets."
 closes_when = "A native capture matches."
 
 [[gap]]
@@ -638,6 +662,30 @@ summary = "Player death visibility has no acceptance on the original Zeqa scenar
 closes_when = "That scenario passes."
 
 [[gap]]
+id = "actors-wither-death-overlay"
+kind = "unverified"
+gate = "P4.4-LIVE-ACTOR"
+paths = ["crates/client-world/src/actor_store/hurt.rs", "crates/actor-animation/src/query.rs", "crates/client-presentation/src/presentation/combat.rs"]
+summary = "The Wither death overlay curve lacks a version-matched retail capture."
+closes_when = "Matched frames confirm the full death overlay sequence."
+
+[[gap]]
+id = "actors-wither-pack-spawn-overlay"
+kind = "unverified"
+gate = "P4.4-LIVE-ACTOR"
+paths = ["crates/client-presentation/src/presentation/combat.rs"]
+summary = "The Wither spawn fade on a pack body controller without an authored overlay lacks a version-matched retail capture."
+closes_when = "Matched frames confirm the white fade using the same replacement body controller."
+
+[[gap]]
+id = "actors-wither-smoke"
+kind = "unverified"
+gate = "P4.4-LIVE-ACTOR"
+paths = ["crates/client-world/src/actor_store/wither_particles.rs"]
+summary = "Wither particles use a local random sequence, and their origins during turns and scale changes, spawn spread, custom-dimension rendering, frame timing and particle admission during boss waves lack matched retail measurements."
+closes_when = "Matched captures confirm the particle origins, spread, emission rates and admission through spawn, flight, turns, scale changes and shield activation in built-in and custom dimensions."
+
+[[gap]]
 id = "actors-potion-swirls"
 kind = "defect"
 gate = "P4.4-LIVE-ACTOR"
@@ -786,8 +834,8 @@ closes_when = "Each draws as native."
 id = "actors-held-item-acceptance"
 kind = "unverified"
 gate = "P4.5-ITEM-ACTIONS"
-paths = ["docs/reference/held-block-items.md"]
-summary = "Held stairs, slabs, carpets, trapdoors, buttons, plates, fences, walls, gates and panes, animated carried materials, held lighting, large catalogues, cache pressure, decorated-pot pose and diagnostic art fallbacks lack acceptance."
+paths = ["docs/reference/held-block-items.md", "crates/block-overlay/src/compiler/vanilla.rs"]
+summary = "Fixed terrain tints on inventory and held cubes, held stairs, slabs, carpets, trapdoors, buttons, plates, fences, walls, gates and panes, animated carried materials, held lighting, large catalogues, cache pressure, decorated-pot pose and diagnostic art fallbacks lack acceptance."
 closes_when = "Matched frames pass for each."
 
 [[gap]]
@@ -925,8 +973,16 @@ id = "actors-depth-ties"
 kind = "unverified"
 gate = "P4.3-RIGS"
 paths = ["crates/render/src/actor_render.rs"]
-summary = "The first of two layers at one depth stays, which drops a shielded wither's blue layer; flat planes are unverified, and in the first-person hand the later layer wins."
+summary = "Flat planes and equal-depth layer order remain unverified for actors (first layer wins) and first-person hands (last layer wins)."
 closes_when = "A native side-by-side settles each."
+
+[[gap]]
+id = "actors-wither-armor-overlap"
+kind = "unverified"
+gate = "P4.3-RIGS"
+paths = ["crates/assets/data/entity-material-states.json"]
+summary = "Equal-depth additive Wither armor passes lack a matched retail capture of their overlapping pixels."
+closes_when = "A matched grounded Wither capture confirms both armor passes where they overlap."
 
 [[gap]]
 id = "actors-bone-selectors"

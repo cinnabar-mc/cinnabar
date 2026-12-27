@@ -29,7 +29,7 @@ pub(super) struct Listing {
 pub(super) struct ListedGroup {
     pub(super) recipe: u32,
     pub(super) craftable: bool,
-    pub(super) held: bool,
+    pub(super) show_when_filtered: bool,
     /// Discovery has not unlocked the preferred candidate.
     pub(super) locked: bool,
 }
@@ -40,6 +40,7 @@ struct Inputs {
     small: bool,
     registry: Option<Arc<BTreeMap<i32, ItemRegistryEntry>>>,
     materials: AutoCraftMaterials,
+    last_crafted: Option<super::BookOutputKey>,
     discovery: crate::crafting_authority::BookDiscoveryKey,
 }
 
@@ -47,6 +48,7 @@ impl Inputs {
     fn same(&self, other: &Self) -> bool {
         self.catalog == other.catalog
             && self.small == other.small
+            && self.last_crafted == other.last_crafted
             && self.materials == other.materials
             && self.discovery == other.discovery
             && match (&self.registry, &other.registry) {
@@ -57,7 +59,7 @@ impl Inputs {
     }
 }
 
-/// The current listing, rebuilt only after a catalog, discovery, registry or material change.
+/// Shares a listing while the inventory and the book's last crafted result still match.
 pub(super) fn listing(inventory: &InventorySession) -> Arc<Listing> {
     let ledger = inventory.ledger();
     let inputs = Inputs {
@@ -67,6 +69,7 @@ pub(super) fn listing(inventory: &InventorySession) -> Arc<Listing> {
         small: ledger.window_kind() != Some(WindowKind::Workbench),
         registry: ledger.item_registry_snapshot().cloned(),
         materials: ledger.auto_craft_materials(),
+        last_crafted: ledger.last_crafted_output(),
         discovery: inventory.crafting_authority.book_discovery_key(),
     };
     let mut cache = inventory.book_cache.lock().unwrap();
@@ -75,14 +78,14 @@ pub(super) fn listing(inventory: &InventorySession) -> Arc<Listing> {
         .as_ref()
         .is_some_and(|previous| previous.same(&inputs))
     {
-        cache.listing = Arc::new(build(inventory, inputs.small));
+        cache.listing = Arc::new(build(inventory, &inputs));
         cache.inputs = Some(inputs);
     }
     Arc::clone(&cache.listing)
 }
 
 /// Groups every fitting crafting recipe by output item, item data included, ranking each group's preferred candidate.
-fn build(inventory: &InventorySession, small: bool) -> Listing {
+fn build(inventory: &InventorySession, snapshot: &Inputs) -> Listing {
     let Some(catalog) = inventory.screen_catalog() else {
         return Listing::default();
     };
@@ -93,7 +96,7 @@ fn build(inventory: &InventorySession, small: bool) -> Listing {
     let mut outputs: std::collections::HashMap<_, usize> = std::collections::HashMap::new();
     for recipe in catalog.crafting_recipes().filter(|recipe| {
         let (width, height) = recipe.dimensions();
-        !small
+        !snapshot.small
             || if recipe.is_shapeless() {
                 recipe.ingredient_counts().count() <= 4
             } else {
@@ -111,12 +114,16 @@ fn build(inventory: &InventorySession, small: bool) -> Listing {
             groups.push(candidate);
         }
     }
+    let last = snapshot
+        .last_crafted
+        .and_then(|output| outputs.get(&output).copied());
     let groups: Vec<ListedGroup> = groups
         .into_iter()
-        .map(|group| ListedGroup {
+        .enumerate()
+        .map(|(index, group)| ListedGroup {
             recipe: group.entry.recipe.network_id(),
             craftable: group.entry.craftable,
-            held: group.held,
+            show_when_filtered: group.held || last == Some(index),
             locked: group.rank.0,
         })
         .collect();
