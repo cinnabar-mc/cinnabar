@@ -41,7 +41,7 @@ fn predict(
 fn full_window_replay_matches_on_time_states_and_unsent_packet_bytes() {
     let ticks = u64::from(MAX_REWIND_HISTORY_SIZE) + 7;
     let (mut late, mut ticker) = predict(ticks, None);
-    let anchor = late.retained.history.oldest_tick().unwrap();
+    let anchor = late.oldest_retained_tick().unwrap();
     let motion = [0.45, 0.0, -0.35];
     let (expected, on_time) = predict(ticks, Some((anchor, motion)));
     assert_eq!(late.queue_server_motion(motion, anchor), Some(anchor));

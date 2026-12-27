@@ -632,7 +632,7 @@ impl LocalPhysicsController {
 
     #[must_use]
     pub fn history_len(&self) -> usize {
-        self.retained.history.len()
+        self.retained.history.len().min(self.addressable_ticks())
     }
 
     #[must_use]

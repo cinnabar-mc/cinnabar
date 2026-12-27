@@ -90,10 +90,12 @@ impl LocalPhysicsController {
         let view_aim = [input.yaw_degrees as f32, context.pitch];
         let mut rotation = self.easing.tick_aim(view_aim);
         let mut rotation_changed = rotation != view_aim;
+        // One tick more than writes can name: a rewind to the oldest frame starts from it.
         let retained_ticks = self
-            .retained
-            .history_capacity
-            .max(1 + usize::from(self.corrections.writes.holds_next_frame()));
+            .corrections
+            .writes
+            .addressable_ticks(self.retained.history_capacity)
+            + 1;
         self.retained.history.set_capacity(retained_ticks);
         for tick_index in 0..allowed {
             world.begin_tick(state.tick.saturating_add(1));

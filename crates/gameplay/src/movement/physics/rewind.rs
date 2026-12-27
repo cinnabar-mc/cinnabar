@@ -164,6 +164,11 @@ impl PendingWrites {
         self.next.is_some()
     }
 
+    /// How many of the newest ticks a write can name with a window of `capacity`.
+    pub(super) fn addressable_ticks(&self, capacity: usize) -> usize {
+        capacity.max(1 + usize::from(self.holds_next_frame()))
+    }
+
     /// Drops the writes of discarded frames. Actor data belongs to the live actor and stays.
     pub(super) fn forget_frames(&mut self) {
         *self = Self {
@@ -182,11 +187,19 @@ fn keep_spatial(writes: &mut Vec<SpatialEdit>, write: SpatialEdit) {
 }
 
 impl LocalPhysicsController {
-    /// The oldest tick a stamped write can name.
+    /// How many of the newest ticks a stamped write can name.
+    pub(super) fn addressable_ticks(&self) -> usize {
+        self.corrections
+            .writes
+            .addressable_ticks(self.retained.history_capacity)
+    }
+
+    /// The oldest tick a stamped write can name. An older one may be retained, but only as the
+    /// start of a rewind.
     pub(super) fn oldest_frame(&self) -> Option<u64> {
-        self.retained
-            .controller_history
-            .front()
+        let frames = &self.retained.controller_history;
+        frames
+            .get(frames.len().saturating_sub(self.addressable_ticks()))
             .map(|frame| frame.tick)
     }
 
@@ -304,10 +317,11 @@ impl LocalPhysicsController {
 
     /// The tick before the first frame changed since the last rewind.
     fn first_edit(&self) -> Option<u64> {
+        let oldest = self.oldest_frame()?;
         self.retained
             .controller_history
             .iter()
-            .find(|frame| frame.edited)
+            .find(|frame| frame.edited && frame.tick >= oldest)
             .and_then(|frame| frame.tick.checked_sub(1))
     }
 

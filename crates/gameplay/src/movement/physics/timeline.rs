@@ -41,7 +41,7 @@ impl LocalPhysicsController {
 
     /// Whether `tick` names a retained frame a correction can edit.
     pub(in crate::movement) fn retains_tick(&self, tick: u64) -> bool {
-        tick != 0
+        self.names_a_frame(tick)
             && self.retained.history.state_at(tick).is_some()
             && self.sample_at(tick).is_some()
     }
@@ -290,7 +290,7 @@ impl LocalPhysicsController {
     /// The oldest retained tick, which a full replay rewinds to.
     #[cfg(test)]
     pub(in crate::movement) fn oldest_retained_tick(&self) -> Option<u64> {
-        self.retained.history.oldest_tick()
+        self.oldest_frame()
     }
 
     fn next_boost_tick(&self) -> u64 {
@@ -306,7 +306,7 @@ impl LocalPhysicsController {
 
     /// The tick before the first retained tick whose recorded boosts differ from the boost timeline.
     fn first_boost_change(&self) -> Option<u64> {
-        let oldest = self.retained.history.oldest_tick()?;
+        let oldest = self.oldest_frame()?;
         let newest = self.retained.history.newest_tick()?;
         (oldest + 1..=newest).find_map(|tick| {
             let recorded = self.retained.history.input_at(tick)?.effects;
