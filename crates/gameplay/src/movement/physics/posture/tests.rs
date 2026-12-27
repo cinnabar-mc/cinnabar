@@ -137,6 +137,15 @@ fn a_body_the_server_sizes_shrinks_only_when_the_server_says_so() {
         Some(upright),
         "standing up is immediate"
     );
+
+    sync.accept_poses(Default::default(), true);
+    assert_eq!(
+        sync.body_height(),
+        Some(upright),
+        "a riptide spin waits too"
+    );
+    sync.receive_dimensions(height(0.6, 3));
+    assert_eq!(sync.body_height(), Some(lying));
 }
 
 #[test]
@@ -193,10 +202,10 @@ fn a_future_server_pose_keeps_the_size_of_the_intervening_local_stop() {
     );
     let live = physics.posture.sync_state;
     assert_eq!(live.body_height(), Some((sim::PLAYER_HEIGHT as f32).into()));
-    // The replayed tick meets the spin, so its glide stop sizes the body lying down.
+    // The replayed tick meets the spin, which keeps the height the server sent last.
     let replayed = SyncState {
-        size: Some([sim::PLAYER_WIDTH as f32; 2]),
-        body: Some([sim::PLAYER_WIDTH as f32; 2]),
+        size: Some([sim::PLAYER_WIDTH as f32, 0.7]),
+        body: Some([sim::PLAYER_WIDTH as f32, 0.7]),
         ..live
     };
     physics

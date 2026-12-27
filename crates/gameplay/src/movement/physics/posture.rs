@@ -390,8 +390,7 @@ impl SyncState {
     /// then until the server sends the new height, while it stands up at once.
     fn waits_for_size(&self, poses: BodyPoses) -> bool {
         self.dimensions.height.is_some()
-            && !poses.spinning
-            && poses.lying.horizontal()
+            && (poses.spinning || poses.lying.horizontal())
             && self
                 .body_height()
                 .is_some_and(|height| height > sim::PLAYER_WIDTH)
