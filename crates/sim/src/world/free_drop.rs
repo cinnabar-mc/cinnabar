@@ -13,7 +13,15 @@ pub fn free_drop(world: &impl CollisionWorld, body: Aabb) -> f32 {
         body.min - Vec3::new(0.0, MAX_DROP, 0.0),
         Vec3::new(body.max.x, body.min.y, body.max.z),
     );
-    let drop: Result<_, WorldQueryError> = world.collision_boxes(path).map(|floor| {
+    let feet = Vec3::new(
+        (body.min.x + body.max.x) * 0.5,
+        body.min.y,
+        (body.min.z + body.max.z) * 0.5,
+    );
+    let floors = world
+        .ensure_movement_origin(feet)
+        .and_then(|()| world.collision_boxes(path));
+    let drop: Result<_, WorldQueryError> = floors.map(|floor| {
         floor
             .value
             .iter()
