@@ -59,6 +59,20 @@ fn pack_tabs_open_only_for_a_bds_world() {
     );
 }
 
+/// A background list cannot release the form while its pack is being read.
+#[test]
+fn leave_refresh_keeps_the_form_busy() {
+    let mut menu = loaded(&["a"]);
+    menu.update(Input::BeginCreate);
+    menu.update(Input::SetName("New".into()));
+    assert!(!menu.update(Input::AddPack(PackKind::Resource)).is_empty());
+    menu.apply(Event::Listed(vec![world("id0", "a")]));
+    assert_eq!(menu.screen(), Screen::Create);
+    assert_eq!(menu.create_form().name, "New");
+    assert!(menu.busy());
+    assert!(menu.update(Input::SubmitCreate).is_empty());
+}
+
 #[test]
 fn pack_edits_hold_the_form_until_the_worker_answers() {
     let mut menu = editing_packs();

@@ -15,6 +15,7 @@ use launcher::local_worlds::{
 use launcher_host::desktop::picker::{self, Filter};
 use launcher_host::local_worlds::{
     CoreLink, CoreRoute, MAX_PACK_ARCHIVE_BYTES, Manager, WORLD_ARCHIVE_EXTENSION, WorldError,
+    WorldList,
 };
 
 use super::model::{Effect, Event};
@@ -134,7 +135,13 @@ impl WorldsClient {
                 manager.reclaim_abandoned_imports();
                 let mut loaded = HashSet::new();
                 let mut queued = None;
-                while let Ok(request) = queued.take().map_or_else(|| effect_rx.recv(), Ok) {
+                let mut pending_list = crossbeam_channel::never();
+                while let Some(request) = queued.take().or_else(|| {
+                    crossbeam_channel::select! {
+                        recv(effect_rx) -> request => request.ok(),
+                        recv(pending_list) -> _ => Some(Request::Effect(Effect::List)),
+                    }
+                }) {
                     let effect = match request {
                         Request::Effect(effect) => effect,
                         Request::SaveThumbnail { id, image } => {
@@ -170,7 +177,7 @@ impl WorldsClient {
                     // while slow requests (a Docker probe) never delay a detach.
                     let gate = matches!(effect, Effect::Open(_)).then_some(gate);
                     let cancelled = || *lock(&worker_revoked);
-                    let event = execute(&manager, &route, effect, &cancelled);
+                    let event = execute(&manager, &route, effect, &cancelled, &mut pending_list);
                     drop(gate);
                     let event = event.map(|event| match event {
                         Event::Failed(message) if preferences => Event::FailedPrefs(message),
@@ -233,9 +240,24 @@ fn execute(
     route: &CoreRoute,
     effect: Effect,
     cancelled: &(dyn Fn() -> bool + Sync),
+    pending_list: &mut Receiver<()>,
 ) -> Option<Event> {
     Some(match effect {
-        Effect::List => manager.list().map_or_else(failed, Event::Listed),
+        Effect::List => {
+            // Coalesce refreshes and keep reads ordered with mutations on this worker.
+            *pending_list = crossbeam_channel::never();
+            match manager.try_list() {
+                Ok(WorldList::Ready(worlds)) => Event::Listed(worlds),
+                Ok(WorldList::Waiting(done)) => {
+                    *pending_list = done;
+                    return None;
+                }
+                Err(error) => {
+                    bevy::log::warn!(%error, "could not refresh local worlds");
+                    Event::ListFailed(error.public_message())
+                }
+            }
+        }
         Effect::Create(world) => manager.create(&world).map_or_else(failed, Event::Created),
         Effect::Delete(id) => match manager.delete(&id) {
             Ok(()) => Event::Deleted(id),
@@ -473,7 +495,17 @@ mod tests {
         let effect = menu.update(input.clone()).pop().unwrap();
         std::fs::rename(&root, dir.path().join("saved-worlds")).unwrap();
         std::fs::write(&root, b"blocks the store directory").unwrap();
-        let event = execute(&manager, &route, effect, &|| false).unwrap();
+        let run = |effect| {
+            execute(
+                &manager,
+                &route,
+                effect,
+                &|| false,
+                &mut crossbeam_channel::never(),
+            )
+            .unwrap()
+        };
+        let event = run(effect);
         assert!(matches!(&event, Event::ApplyFailed { id, .. } if id == &world.id));
         menu.apply(event);
         assert_eq!(
@@ -487,7 +519,7 @@ mod tests {
         assert_eq!(retry.len(), 1, "the same choice can retry");
         std::fs::remove_file(&root).unwrap();
         std::fs::rename(dir.path().join("saved-worlds"), &root).unwrap();
-        menu.apply(execute(&manager, &route, retry.pop().unwrap(), &|| false).unwrap());
+        menu.apply(run(retry.pop().unwrap()));
         assert_eq!(menu.worlds()[0].difficulty, Difficulty::Hard);
         assert!(menu.in_world_view(&world.id).unwrap().error.is_none());
     }

@@ -78,6 +78,24 @@ fn refresh_selects_first_world_and_keeps_selection_by_id() {
     assert_eq!(menu.selected().map(|w| w.id.as_str()), Some("id2"));
 }
 
+/// A late list or read error cannot interrupt the pending open.
+#[test]
+fn leave_refresh_keeps_the_active_request() {
+    let mut menu = loaded(&["a", "b"]);
+    menu.update(Input::Select(1));
+    menu.update(Input::Play);
+    menu.apply(Event::Listed(vec![world("id1", "b"), world("id0", "a")]));
+    menu.apply(Event::ListFailed("unavailable".into()));
+    assert_eq!(menu.screen(), Screen::Opening);
+    assert_eq!(menu.selected().unwrap().id, "id1");
+    menu.apply(Event::Status(status(WorldState::Running, "id1")));
+    assert_eq!(menu.take_ready().as_deref(), Some("id1"));
+    menu.update(Input::Refresh);
+    menu.apply(Event::ListFailed("unavailable".into()));
+    assert_eq!(menu.screen(), Screen::Error);
+    assert!(!menu.busy());
+}
+
 #[test]
 fn empty_list_has_no_selection_and_ignores_actions() {
     let mut menu = loaded(&[]);

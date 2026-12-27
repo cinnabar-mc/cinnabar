@@ -162,6 +162,7 @@ pub enum Effect {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Event {
     Listed(Vec<World>),
+    ListFailed(String),
     Created(World),
     Deleted(String),
     Updated(World),
@@ -226,6 +227,8 @@ pub struct WorldsMenu {
     ready: Option<String>,
     error: Option<String>,
     busy: bool,
+    /// Only an explicit refresh holds input. Leaving also refreshes the list.
+    listing: bool,
     /// A submitted disk mutation still owns the busy state after navigation.
     mutation_pending: bool,
     setup: Option<Setup>,
@@ -277,7 +280,7 @@ impl WorldsMenu {
             error: self.error.clone(),
             prompt: self.prompt(),
             progress: self.progress(),
-            busy: self.busy,
+            busy: self.busy(),
             bds_can_run: self.bds_can_run(),
             bds_unavailable: self.unavailable,
             exported: self.exported.clone(),
@@ -300,7 +303,7 @@ impl WorldsMenu {
 
     /// True while a request is in flight; the UI should disable its buttons.
     pub fn busy(&self) -> bool {
-        self.busy
+        self.busy || self.listing
     }
 
     /// Takes the id of a world that finished opening; the caller then joins the session endpoint.
@@ -466,6 +469,7 @@ impl WorldsMenu {
         self.error = Some(message.into());
         self.screen = Screen::Error;
         self.busy = false;
+        self.listing = false;
     }
 
     pub fn update(&mut self, input: Input) -> Vec<Effect> {
@@ -477,12 +481,12 @@ impl WorldsMenu {
                 .into_iter()
                 .collect();
         }
-        if self.busy && !matches!(input, Input::Back) {
+        if self.busy() && !matches!(input, Input::Back) {
             return Vec::new();
         }
         match input {
             Input::Refresh => {
-                self.busy = true;
+                self.listing = true;
                 vec![Effect::List]
             }
             Input::Select(index) => {
@@ -748,7 +752,7 @@ impl WorldsMenu {
             Screen::Edit if self.exporting() => Vec::new(),
             Screen::Edit => {
                 self.after_save = AfterSave::Close;
-                if self.busy {
+                if self.busy() {
                     Vec::new()
                 } else {
                     self.submit_edit()
@@ -802,13 +806,12 @@ impl WorldsMenu {
     pub fn apply(&mut self, event: Event) -> Vec<Effect> {
         match event {
             Event::Listed(worlds) => {
-                let keep = self.selected().map(|w| w.id.clone());
+                let keep = self
+                    .selected()
+                    .and_then(|old| worlds.iter().position(|w| w.id == old.id));
                 self.worlds = worlds;
-                let index = keep
-                    .and_then(|id| self.worlds.iter().position(|w| w.id == id))
-                    .or(Some(0));
-                self.select_clamped(index);
-                self.busy = self.mutation_pending;
+                self.select_clamped(keep.or(Some(0)));
+                self.listing = false;
                 Vec::new()
             }
             Event::Created(world) => {
@@ -941,7 +944,8 @@ impl WorldsMenu {
                 self.error = Some(message);
                 Vec::new()
             }
-            Event::Failed(message) | Event::FailedPrefs(message) => {
+            Event::ListFailed(_) if !self.listing => Vec::new(),
+            Event::Failed(message) | Event::FailedPrefs(message) | Event::ListFailed(message) => {
                 self.mutation_pending = false;
                 self.after_save = AfterSave::Close;
                 self.opening = None;

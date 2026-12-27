@@ -200,10 +200,8 @@ impl LocalWorlds {
 
     /// Leaves the local world and asks its server to save and stop.
     pub fn leave_world(&mut self) {
-        self.dispatch(vec![Effect::Leave]);
-        if self.client.is_some() {
-            self.input(Input::Refresh);
-        }
+        // Keep the current cards interactive while the server saves.
+        self.dispatch(vec![Effect::Leave, Effect::List]);
     }
 
     fn dispatch(&self, effects: Vec<Effect>) {
