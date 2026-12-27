@@ -147,6 +147,7 @@ impl CommittedGameplayState<'_> {
                     .invalidate_reported(self.session_generation, sequence, dimension);
             }
             let authorized = self.movement.physics_is_authorized();
+            let live = self.speed.attribute();
             if let Some(attribute) = movement {
                 if authorized && self.physics.recorded_speed_matches(tick, &attribute) {
                     self.speed
@@ -165,6 +166,10 @@ impl CommittedGameplayState<'_> {
                         self.speed.note_recorded();
                     } else if !self.physics.names_a_frame(tick) {
                         self.speed.note_unstamped();
+                    } else {
+                        // The tick about to run keeps it, so the next rewind starts there even
+                        // if one before that tick overtakes it.
+                        edited |= !live.is_some_and(|live| live.same_value(&attribute));
                     }
                 }
             }

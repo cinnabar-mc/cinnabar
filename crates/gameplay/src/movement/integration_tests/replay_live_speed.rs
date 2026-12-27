@@ -250,6 +250,53 @@ fn a_rewind_overtakes_a_speed_attribute_that_no_tick_has_run_with() {
     }
 }
 
+/// The next correction brings back a stamped speed attribute that a rewind overtook, because the
+/// tick after its stamp counts as changed.
+#[test]
+fn the_next_correction_restores_an_overtaken_speed_attribute() {
+    let (mut physics, mut ticker) = walked_physics(0);
+    let mut locals = super::super::LocomotionState::default();
+    let mut effects = super::super::LocalMovementEffectTimeline::default();
+    let mut speed = super::super::LocalMovementSpeedAuthority::default();
+    speed.begin_session(7, 0);
+    assert!(speed.apply(7, 1, 0, attribute(f64::from(0.1_f32), 0.1, None)));
+    let mut received = None;
+    for index in 0..5 {
+        assert!(locals.advance(
+            speed_frame(Default::default()),
+            &mut physics,
+            &mut ticker,
+            &mut effects,
+            &mut speed,
+            &VersionedFloor(1),
+        ));
+        let newest = ticker.completed_tick();
+        if index == 1 {
+            let update = CommittedControlEvent::LocalMovementSpeed {
+                sequence: 2,
+                dimension: 0,
+                movement: Some(attribute(f64::from(0.2_f32), 0.2, None)),
+                movement_received: true,
+                underwater: None,
+                lava: None,
+                modifiers: Default::default(),
+                tick: newest,
+            };
+            apply_control(update, &mut ticker, &mut physics, &mut effects, &mut speed);
+            received = speed.current();
+            let anchor = physics.sample_at(newest - 1).unwrap().clone();
+            let control = replay_control(ReplayTrigger::Correction, &anchor);
+            apply_control(control, &mut ticker, &mut physics, &mut effects, &mut speed);
+        } else if index == 2 {
+            assert_ne!(speed.current(), received);
+            let anchor = physics.sample_at(newest).unwrap().clone();
+            let control = replay_control(ReplayTrigger::Correction, &anchor);
+            apply_control(control, &mut ticker, &mut physics, &mut effects, &mut speed);
+        }
+    }
+    assert_eq!(speed.current(), received);
+}
+
 #[test]
 fn pending_speed_effect_survives_correction_and_frame_replay_adoption() {
     for trigger in [
