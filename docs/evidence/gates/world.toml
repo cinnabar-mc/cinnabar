@@ -146,6 +146,13 @@ summary = "Transfers between custom dimensions have no live acceptance."
 closes_when = "A live server transfer through custom dimensions renders and plays correctly."
 
 [[gap]]
+id = "world-blocks-outside-height"
+kind = "unverified"
+paths = ["crates/chunk-pipeline/src/stream/construction.rs"]
+summary = "Dropping plain and synchronized block updates outside a dimension's height lacks a retail comparison."
+closes_when = "A retail client given such updates in the Nether treats the player as if the blocks were not there."
+
+[[gap]]
 id = "world-legacy-dimension-range"
 kind = "defect"
 paths = ["crates/client-world/src/authority/dimension_ranges.rs"]

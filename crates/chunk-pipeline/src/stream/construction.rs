@@ -386,6 +386,23 @@ impl WorldStream {
         }
     }
 
+    /// Whether `update` lies within its dimension's height, counting one that does not.
+    fn admit_block_height(&mut self, update: &BlockUpdateEvent) -> bool {
+        let admitted = self
+            .authority
+            .admit_dimension_range(update.dimension)
+            .is_none_or(|range| range.contains_block_y(update.position[1]));
+        if !admitted {
+            self.record_normalization_error(NormalizationErrorReason::BlockUpdateOutsideHeight);
+            tracing::debug!(
+                dimension = update.dimension,
+                y = update.position[1],
+                "skipped a block update outside the dimension's height"
+            );
+        }
+        admitted
+    }
+
     fn prepare_admitted(
         &mut self,
         sequence: u64,
@@ -406,19 +423,10 @@ impl WorldStream {
             }
             // A dimension has no block above or below its height, whatever a server writes there.
             WorldEvent::BlockUpdates(updates) => {
-                updates.retain(|update| {
-                    self.authority
-                        .admit_dimension_range(update.dimension)
-                        .is_none_or(|range| range.contains_block_y(update.position[1]))
-                });
+                updates.retain(|update| self.admit_block_height(update));
             }
             WorldEvent::SyncedBlockUpdates(updates) => {
-                updates.retain(|update| {
-                    let update = &update.update;
-                    self.authority
-                        .admit_dimension_range(update.dimension)
-                        .is_none_or(|range| range.contains_block_y(update.position[1]))
-                });
+                updates.retain(|update| self.admit_block_height(&update.update));
             }
             WorldEvent::BlockEntityUpdate(update) => {
                 self.authority.admit_dimension_range(update.dimension);

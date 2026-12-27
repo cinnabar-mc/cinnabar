@@ -83,6 +83,11 @@ fn blocks_outside_the_height_are_ignored() {
     };
     assert_eq!([block(0, 0), block(15, 15)], [Some(7); 2]);
     assert_eq!([block(-1, 15), block(16, 0)], [None; 2]);
+    let skipped = stream
+        .stats()
+        .normalization_reasons
+        .block_updates_outside_height;
+    assert_eq!(skipped, 2);
 }
 
 #[test]
