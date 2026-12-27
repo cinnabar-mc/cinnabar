@@ -46,9 +46,11 @@ The launcher verifies SHA-256 before installing each download. It passes these p
 
 - `UNASTAR_BDS_DIR` and `UNASTAR_DATA_DIR` point to `bds/<version>-<sha256>/`. Only `behavior_packs/`
   and `definitions/` are extracted from the Linux archive pinned in `assets/bedrock-target.json`.
-  If a pack directory is damaged, close the launcher, remove that directory and reopen the save.
-- `UNASTAR_JAVA_SERVER_JAR` points to `java/<version>/server.jar` from
+  If either tree is damaged, close the launcher, remove the entire `bds/<version>-<sha256>/`
+  directory and reopen the save.
+- `UNASTAR_JAVA_SERVER_JAR` points to `java/<version>-<sha256>/server.jar` from
   `assets/java-worldgen-source.json`. The launcher never executes the JAR.
+  To replace a damaged JAR, close the launcher, remove that file and reopen the save.
 
 To pin a release, copy the official `unastar-release-manifest.json` fields into
 `assets/unastar-source.json`, keeping `manifest_url` and `artifact_policy`. Each target

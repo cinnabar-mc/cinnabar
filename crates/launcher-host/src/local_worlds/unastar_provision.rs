@@ -309,12 +309,19 @@ impl UnastarProvision {
             .join(format!("{}-{}", self.downloads.version, sources.bds.sha256));
         let jar = data
             .join("java")
-            .join(&sources.java.version)
+            .join(format!(
+                "{}-{}",
+                sources.java.version, sources.java.jar.sha256
+            ))
             .join("server.jar");
-        let present = bds.try_exists().map_err(io_error)?;
-        let has_bds = present && packs_ready(&bds, &sources.bds);
+        let present = |path: &Path| match path.try_exists() {
+            Err(_) if !required => Ok(false),
+            result => result.map_err(io_error),
+        };
+        let has_bds_dir = present(&bds)?;
+        let has_bds = has_bds_dir && packs_ready(&bds, &sources.bds);
         if required && !has_bds {
-            if present {
+            if has_bds_dir {
                 return Err(failed(format!(
                     "incomplete Bedrock cache at {}",
                     bds.display()
@@ -327,18 +334,35 @@ impl UnastarProvision {
                 .env("UNASTAR_BDS_DIR", &bds)
                 .env("UNASTAR_DATA_DIR", &bds);
         }
-        let has_jar = verified(&jar, &sources.java.jar, cancel)?;
+        let has_jar_file = present(&jar)?;
+        let has_jar = has_jar_file && verified(&jar, &sources.java.jar, cancel)?;
         if required && !has_jar {
-            let label = format!("Java {}", sources.java.version);
-            let file = self.fetch(&sources.java.jar, &label, cancel)?;
-            create_private_dir(jar.parent().expect("Java cache folder")).map_err(io_error)?;
-            check_cancel(cancel)?;
-            file.persist(&jar).map_err(|error| io_error(error.error))?;
+            if has_jar_file {
+                return Err(failed(format!("invalid Java cache at {}", jar.display())));
+            }
+            self.install_jar(&jar, &sources.java, cancel)?;
         }
         if required || has_jar {
             command.env("UNASTAR_JAVA_SERVER_JAR", jar);
         }
         Ok(())
+    }
+
+    /// A competing publisher wins only if its file matches this pin.
+    fn install_jar(&self, dest: &Path, java: &Java, cancel: &Cancel) -> Result<(), WorldError> {
+        let file = self.fetch(&java.jar, &format!("Java {}", java.version), cancel)?;
+        create_private_dir(dest.parent().expect("Java cache folder")).map_err(io_error)?;
+        check_cancel(cancel)?;
+        match file.persist_noclobber(dest) {
+            Ok(()) => Ok(()),
+            Err(error)
+                if error.error.kind() == io::ErrorKind::AlreadyExists
+                    && verified(dest, &java.jar, cancel)? =>
+            {
+                Ok(())
+            }
+            Err(error) => Err(io_error(error.error)),
+        }
     }
 
     /// Publish just the two data trees after validating the entire archive and the selected files.

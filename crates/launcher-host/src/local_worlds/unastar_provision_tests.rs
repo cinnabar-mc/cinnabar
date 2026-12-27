@@ -223,7 +223,10 @@ fn local_builds_skip_release_downloads_and_reuse_verified_worldgen_data() {
     ));
     let jar = data
         .join("java")
-        .join(&sources.java.version)
+        .join(format!(
+            "{}-{}",
+            sources.java.version, sources.java.jar.sha256
+        ))
         .join("server.jar");
     for _ in 0..2 {
         let (command, _) = runner.configure(&spec, 1, &Cancel::never()).unwrap();
@@ -242,18 +245,45 @@ fn local_builds_skip_release_downloads_and_reuse_verified_worldgen_data() {
     assert!(bds.join("definitions/fixture.json").is_file());
     assert!(!bds.join("resource_packs").exists());
     assert!(!bds.join("bedrock_server").exists());
-    let bytes = fs::read(&jar).unwrap();
-    fs::write(&jar, vec![0; bytes.len()]).unwrap();
-    runner.configure(&spec, 1, &Cancel::never()).unwrap();
+    let publish = || {
+        runner
+            .provision
+            .install_jar(&jar, &sources.java, &Cancel::never())
+    };
+    publish().unwrap();
+    let damaged = vec![0; fs::read(&jar).unwrap().len()];
+    fs::write(&jar, &damaged).unwrap();
+    assert!(runner.configure(&spec, 1, &Cancel::never()).is_err());
     assert_eq!(hits(&servers), [0, 1, 2]);
-    assert_eq!(fs::read(&jar).unwrap(), bytes);
+    assert!(publish().is_err());
+    assert_eq!(fs::read(&jar).unwrap(), damaged);
+    fs::remove_file(&jar).unwrap();
+    runner.configure(&spec, 1, &Cancel::never()).unwrap();
+    assert!(verified(&jar, &sources.java.jar, &Cancel::never()).unwrap());
     fs::remove_dir_all(bds.join(DEFINITIONS)).unwrap();
     assert!(runner.configure(&spec, 1, &Cancel::never()).is_err());
     assert!(bds.join(PACKS).is_dir());
-    assert_eq!(hits(&servers), [0, 1, 2]);
+    assert_eq!(hits(&servers), [0, 1, 4]);
     fs::remove_dir_all(&bds).unwrap();
     runner.configure(&spec, 1, &Cancel::never()).unwrap();
-    assert_eq!(hits(&servers), [0, 2, 2]);
+    assert_eq!(hits(&servers), [0, 2, 4]);
+}
+
+#[cfg(unix)]
+#[test]
+fn only_required_data_propagates_bedrock_cache_lookup_errors() {
+    let dir = scratch();
+    let (runner, servers) = fixture(dir.path());
+    let cache = &runner.provision;
+    cache.downloads.accept_eula().unwrap();
+    let data = cache.root.join("worldgen-data");
+    fs::create_dir_all(&data).unwrap();
+    std::os::unix::fs::symlink("bds", data.join("bds")).unwrap();
+    let configure =
+        |required| cache.configure_data(&mut Command::new("unused"), required, &Cancel::never());
+    configure(false).unwrap();
+    assert!(configure(true).is_err());
+    assert_eq!(hits(&servers), [0, 0, 0]);
 }
 
 #[test]
@@ -396,14 +426,14 @@ fn bad_hashes_never_replace_a_cache_or_publish_a_binary() {
     let key = triple(cache.downloads.platform).unwrap();
     let pins = cache.sources.get_mut().unwrap();
     pins.release.targets.get_mut(key).unwrap().archive.sha256 = "0".repeat(64);
-    pins.java.jar.sha256 = "0".repeat(64);
     let jar = cache
         .root
         .join("worldgen-data/java")
-        .join(&pins.java.version)
+        .join(format!("{}-{}", pins.java.version, pins.java.jar.sha256))
         .join("server.jar");
     create_private_dir(jar.parent().unwrap()).unwrap();
     fs::write(&jar, b"old cache").unwrap();
+    pins.java.jar.sha256 = "0".repeat(64);
     assert!(
         cache
             .managed_binary(&Cancel::never())
