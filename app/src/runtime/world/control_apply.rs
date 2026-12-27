@@ -3,7 +3,7 @@ use client_world::CommittedControlEvent;
 
 use client_presentation::camera::CameraSettingsAuthority;
 use client_presentation::local_player::LocalViewPose;
-use session_world::bedrock_camera_rotation;
+use session_world::server_view_rotation;
 
 /// A local-player MovePlayer rotation offered to granted mods, in Bedrock degrees.
 pub(crate) struct MovePlayerRotation {
@@ -63,7 +63,7 @@ pub(crate) fn apply_committed_control(
             resolved,
             ..
         } => {
-            view.set_rotation(bedrock_camera_rotation(yaw, pitch));
+            view.set_rotation(server_view_rotation(yaw, pitch));
             resolved
         }
         CommittedControlEvent::MovePlayer {
@@ -167,7 +167,7 @@ fn apply_move_player_rotation(
 ) -> Option<[f32; 2]> {
     let applied = filtered_move_player_rotation(movement, view, rotation_filter)?;
     if applied != bedrock_view_degrees(view.rotation()) {
-        view.set_rotation(bedrock_camera_rotation(applied[0], applied[1]));
+        view.set_rotation(server_view_rotation(applied[0], applied[1]));
     }
     Some(applied)
 }
@@ -198,7 +198,7 @@ fn filtered_move_player_rotation(
     }
 }
 
-/// Bedrock yaw and pitch degrees of a view rotation; the inverse of [`bedrock_camera_rotation`].
+/// Bedrock yaw and pitch degrees of a view rotation; the inverse of [`session_world::bedrock_camera_rotation`].
 fn bedrock_view_degrees(rotation: bevy::prelude::Quat) -> [f32; 2] {
     let (yaw, pitch, _) = rotation.to_euler(bevy::prelude::EulerRot::YXZ);
     [
@@ -212,7 +212,7 @@ mod tests {
     use bevy::prelude::{EulerRot, Quat, Vec3};
     use {
         super::*, client_presentation::camera::CameraSettingsAuthority,
-        client_presentation::local_player::LocalViewPose,
+        client_presentation::local_player::LocalViewPose, session_world::bedrock_camera_rotation,
     };
 
     /// Passes every control through unchanged, as a client without teleport filters does.

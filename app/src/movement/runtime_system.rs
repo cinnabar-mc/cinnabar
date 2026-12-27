@@ -329,7 +329,7 @@ pub(super) fn settle_passed_through_vehicle(
 /// Publishes retained physics while the shared presentation source resolves visual overrides.
 fn publish_physics_view(physics: &mut LocalPhysicsController, view: &mut LocalViewPose) {
     if let Some([yaw, pitch]) = physics.take_eased_rotation() {
-        view.set_rotation(session_world::bedrock_camera_rotation(yaw, pitch));
+        view.set_rotation(session_world::server_view_rotation(yaw, pitch));
     }
     if let (Some(eye), Some(feet)) = (
         physics.render_eye_position(),

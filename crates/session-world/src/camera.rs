@@ -12,16 +12,20 @@ pub fn camera_sub_chunk_key(dimension: i32, position: Vec3) -> SubChunkKey {
     )
 }
 
-/// The camera facing a yaw and pitch in Bedrock degrees. A pitch counts within half a turn of
-/// level, so 350 is slightly up. One beyond straight up or down stops there, as past it the view
-/// would turn over and stay that way.
-pub fn bedrock_camera_rotation(yaw_degrees: f32, pitch_degrees: f32) -> Quat {
+/// The player's view for a yaw and pitch a server sent, in Bedrock degrees. A pitch counts within
+/// half a turn of level, so 350 is slightly up. One beyond straight up or down stops there, as
+/// past it the view would turn over and stay that way.
+pub fn server_view_rotation(yaw_degrees: f32, pitch_degrees: f32) -> Quat {
     // Wrapping rounds, which an ordinary pitch must not see.
     let pitch_degrees = if pitch_degrees.abs() > 90.0 {
         sim::wrap_degrees(pitch_degrees).clamp(-90.0, 90.0)
     } else {
         pitch_degrees
     };
+    bedrock_camera_rotation(yaw_degrees, pitch_degrees)
+}
+
+pub fn bedrock_camera_rotation(yaw_degrees: f32, pitch_degrees: f32) -> Quat {
     Quat::from_euler(
         EulerRot::YXZ,
         (180.0 - yaw_degrees).to_radians(),
@@ -45,13 +49,8 @@ mod tests {
             (-286.0, 74.0),
         ] {
             for yaw in [0.0_f32, 11.2, -170.0] {
-                let view = bedrock_camera_rotation(yaw, sent);
-                let expected = Quat::from_euler(
-                    EulerRot::YXZ,
-                    (180.0 - yaw).to_radians(),
-                    -(shown as f32).to_radians(),
-                    0.0,
-                );
+                let view = server_view_rotation(yaw, sent);
+                let expected = bedrock_camera_rotation(yaw, shown);
                 assert!((view * Vec3::Y).y > -1.0e-6, "{sent} turns the view over");
                 assert!(view.angle_between(expected) < 1.0e-3, "{sent}");
             }

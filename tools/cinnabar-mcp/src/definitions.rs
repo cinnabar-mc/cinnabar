@@ -15,7 +15,7 @@ pub fn definitions() -> Value {
             "t": { "type": "number", "description": "Seconds of game time after the path starts" },
             "position": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
             "yaw": { "type": "number", "description": "Bedrock yaw in degrees (0 faces +Z/south, 90 faces -X/west)" },
-            "pitch": { "type": "number", "description": "Bedrock pitch in degrees; positive looks down, negative up. It stops at straight up and straight down. This is the camera aim, not the additive picture tilt in state.view_tilt.pitch_degrees." },
+            "pitch": { "type": "number", "description": "Bedrock pitch in degrees; positive looks down, negative up. Used as given: unlike input.look, it is not clamped. This is the camera aim, not the additive picture tilt in state.view_tilt.pitch_degrees." },
             "fov": { "type": "number", "description": "Field of view in degrees; omitted keeps the player's" },
             "easing": { "enum": ["linear", "ease_in", "ease_out", "ease_in_out", "step"] }
         },
