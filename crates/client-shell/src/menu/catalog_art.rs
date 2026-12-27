@@ -283,7 +283,8 @@ mod tests {
 
     #[test]
     fn failing_downloads_do_not_starve_other_saved_avatars() {
-        let mut catalog = saved_menu().catalog;
+        let mut menu = saved_menu();
+        let catalog = &mut menu.catalog;
         let mut now = Instant::now();
         for index in 0..MAX_IN_FLIGHT * 2 + 1 {
             catalog.avatars.pending.insert(
