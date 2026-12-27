@@ -626,3 +626,11 @@ gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
 paths = ["app/src/semantic_controls/physical/ordered.rs", "crates/client-interaction/src/hotbar.rs"]
 summary = "In Bedrock 26.30 any hotbar selection, digit keys included, uses up the frame's wheel step, but the one-step limit here counts wheel events only."
 closes_when = "A wheel event after a digit key in the same frame leaves the digit's slot selected."
+
+[[gap]]
+id = "gameplay-air-labelled-recipe-results"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/protocol/src/inventory/air_blocks.rs", "crates/inventory/src/inventory_ledger/crafting/placement.rs"]
+summary = "A recipe result a server labels with its air block keeps that label, so it does not stack onto the same item in the inventory until the server settles the craft."
+closes_when = "Crafting compares results and settled stacks by the same block rule."
