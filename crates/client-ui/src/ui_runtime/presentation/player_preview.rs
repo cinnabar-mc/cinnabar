@@ -16,7 +16,7 @@ pub(super) mod controller;
 pub(super) mod dress_reuse;
 pub use dress_reuse::DressUnchanged;
 pub(in crate::ui_runtime::presentation) mod equipment;
-mod fitting;
+pub(super) mod fitting;
 pub mod geometry;
 pub(super) mod hats;
 pub(super) mod model;
@@ -419,6 +419,23 @@ impl Default for PreviewView {
 }
 
 impl PreviewView {
+    /// Fits a second silhouette inside the control while preserving the native solo frame.
+    pub(super) fn fit_pair(
+        self,
+        frame: [f32; 4],
+        control: [f32; 4],
+        pixel: f32,
+        pair: Option<fitting::OrbitBounds>,
+    ) -> [f32; 4] {
+        match (self, pair) {
+            (Self::Hud, _) | (_, None) => frame,
+            (Self::Live { .. }, Some(bounds)) => {
+                bounds.inventory_frame(fitting::inventory_panel(control, pixel), frame)
+            }
+            (_, Some(bounds)) => bounds.frame(control, self.angles()[3]),
+        }
+    }
+
     /// `(body yaw, head yaw, head pitch, model pitch)` in degrees. A live renderer
     /// turns the body `atan(dx / 40) * 20`, head
     /// `atan(dx / 40) * 40` and `atan(dy / 40) * -20`, the whole model tilted by

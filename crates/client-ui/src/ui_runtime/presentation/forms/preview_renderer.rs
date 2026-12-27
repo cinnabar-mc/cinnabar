@@ -22,6 +22,7 @@ use ui_engine::engine::{
 #[derive(Default)]
 pub(in crate::ui_runtime::presentation) struct PreviewRenderer<'a> {
     pub(super) preview: Option<IconRef>,
+    pub(super) pair: Option<super::super::player_preview::fitting::OrbitBounds>,
     /// Where a drawn player renderer records how it wants the model posed.
     pub(super) view: Option<&'a Cell<Option<PreviewView>>>,
     pub(super) control: Option<&'a Cell<Option<PreviewControl>>>,
@@ -68,6 +69,7 @@ impl PreviewRenderer<'_> {
             canvas.pointer(),
         );
         let view = view.with_menu_rotation(self.rotation);
+        let frame = view.fit_pair(frame, dest, canvas.px(), self.pair);
         if let Some(request) = self.view {
             request.set(Some(view));
         }

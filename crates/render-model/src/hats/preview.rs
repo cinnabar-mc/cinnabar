@@ -61,15 +61,17 @@ impl HatRig {
 
     /// Evaluates the shared attachment pose at its preview pivot.
     fn preview_pose(&self, motion: Motion) -> Arc<[RenderBoneTransform]> {
-        let root = self.geometry.bone_pivots[self.head];
-        self.pose(
-            RenderBoneTransform {
-                rotation: Quat::IDENTITY.to_array(),
-                translation_scale: [root[0], root[1], root[2], 1.0],
-                axis_scale: crate::UNIT_AXIS_SCALE,
-            },
-            motion,
-        )
+        self.pose(self.preview_anchor(), motion)
+    }
+
+    /// Anchors a standalone preview at the authored pivot, independent of any player pose.
+    pub fn preview_anchor(&self) -> RenderBoneTransform {
+        let [x, y, z] = self.geometry.bone_pivots[self.head];
+        RenderBoneTransform {
+            rotation: Quat::IDENTITY.to_array(),
+            translation_scale: [x, y, z, 1.0],
+            axis_scale: crate::UNIT_AXIS_SCALE,
+        }
     }
 }
 

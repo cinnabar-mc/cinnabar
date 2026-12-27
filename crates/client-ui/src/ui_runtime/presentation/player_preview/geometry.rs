@@ -128,15 +128,7 @@ pub(in crate::ui_runtime::presentation) fn mesh_from_sources(
     let mut vertices = Vec::new();
     let mut batches = Vec::new();
     for layer in &sources.layers {
-        append(
-            &mut vertices,
-            &mut batches,
-            &rig,
-            &layer.vertices,
-            layer.icon,
-            layer.tint,
-            fancy,
-        )?;
+        append(&mut vertices, &mut batches, &rig, layer, fancy)?;
     }
     for vertex in &mut vertices {
         vertex.overlay_color = overlay_color;
@@ -187,11 +179,10 @@ fn append(
     vertices: &mut Vec<UiMeshVertex>,
     batches: &mut Vec<UiMeshBatch>,
     rig: &Rig,
-    source: &[ActorVertex],
-    icon: IconRef,
-    tint: Option<[u8; 3]>,
+    layer: &sources::Layer<'_>,
     fancy: bool,
 ) -> Option<()> {
+    let (source, icon, tint) = (layer.vertices.as_ref(), layer.icon, layer.tint);
     let [left, top, right, bottom] = icon.uv;
     if left >= right || top >= bottom || !source.len().is_multiple_of(3) {
         return None;
@@ -202,7 +193,13 @@ fn append(
     #[cfg(test)]
     BODY_PROJECTED_VERTICES.with(|count| count.set(count.get() + source.len()));
     for triangle in source.as_chunks::<3>().0 {
-        let projected = [0, 1, 2].map(|corner| rig.project(triangle[corner]));
+        let projected = triangle.map(|mut vertex| {
+            if let Some(offset) = layer.offset {
+                vertex.position = (glam::Vec3::from(vertex.position) + offset).into();
+                vertex.part = render_model::STANDARD_BIPED_BONES.len() as u32;
+            }
+            rig.project(vertex)
+        });
         let model_light = lighting::triangle_light(
             triangle,
             projected.map(|vertex| vertex.world),

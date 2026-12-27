@@ -22,7 +22,11 @@ impl UiPresentationRuntime {
             .gui_models
             .screen_model_drawn
             .load(std::sync::atomic::Ordering::Relaxed);
-        if on_screen || !self.doll_draws_captured_actor(view, true) {
+        if on_screen
+            || !self.doll_draws_captured_actor(view, true)
+            || (view != PreviewView::Hud
+                && self.hud.hud_renderers[0].pair != self.live_pair_bounds())
+        {
             return None;
         }
         // The controls around the doll did not change, so the build's admission still stands.
@@ -89,6 +93,11 @@ impl UiPresentationRuntime {
                          optional: Option<Optional>|
          -> Option<()> {
             let geometry = model.geometry.as_ref()?;
+            let screen = if model.companion {
+                screen * Mat4::from_translation(live.pair?.companion_offset(view)?)
+            } else {
+                screen
+            };
             let posed = |(bone, frame): (usize, &Affine3A)| {
                 if layer
                     .is_some_and(|layer| layer.hidden_bones.binary_search(&(bone as u32)).is_ok())
