@@ -21,6 +21,8 @@ pub(crate) const META_FILE: &str = "world.json";
 const PREFS_FILE: &str = "prefs.json";
 /// The Bedrock world folder (`level.dat`, `db/`) inside a world's directory.
 pub(crate) const LEVEL_DIR: &str = "db";
+/// The folder a Rust BDS world uses instead, holding its own `level.dat`.
+pub(crate) const UNASTAR_LEVEL_DIR: &str = "unastar";
 /// A world's menu thumbnail, beside its metadata, named as vanilla names its world icon.
 pub(crate) const THUMBNAIL_FILE: &str = "world_icon.jpeg";
 /// Scratch folders of imports in progress; ids never start with it, so listings skip them.
@@ -204,7 +206,7 @@ impl Store {
         Ok(saved)
     }
 
-    /// Combines metadata edits with the latest settings saved by BDS.
+    /// Combines metadata edits with the latest settings saved by the world's server.
     fn read(&self, id: &str) -> Result<World, WorldError> {
         let saved = self.saved(id)?;
         let corrupt = || failed(format!("corrupt world metadata for {id}"));
@@ -220,11 +222,12 @@ impl Store {
             "normal" => Generator::Normal,
             _ => return Err(corrupt()),
         };
-        let level = if backend == Backend::Unastar {
-            Ok(LevelData::Missing)
+        let folder = if backend == Backend::Unastar {
+            UNASTAR_LEVEL_DIR
         } else {
-            super::level_dat::read(&self.root.join(id).join(LEVEL_DIR).join("level.dat"))
+            LEVEL_DIR
         };
+        let level = super::level_dat::read(&self.root.join(id).join(folder).join("level.dat"));
         let options_unavailable = matches!(level, Ok(LevelData::Oversized));
         let current = match &level {
             Ok(LevelData::Read(bytes)) => super::level_dat::options_from(bytes),
@@ -234,7 +237,7 @@ impl Store {
         let current = current.filter(|_| !saved.options_unapplied);
         let mut options = match (saved.options, current) {
             (Some(mut options), Some(current)) => {
-                options.merge_server_rules(&current);
+                options.merge_server_rules(&current, backend);
                 options
             }
             (Some(options), None) => options,

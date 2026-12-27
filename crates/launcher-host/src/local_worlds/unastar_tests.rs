@@ -13,7 +13,7 @@ use crate::local_worlds::{
     manager::Parts,
     provision::{Provisioner, RuntimeInfo, RuntimeKind},
     store::{LEVEL_DIR, META_FILE, Store},
-    test_support::{FakeRunner, scratch, spec},
+    test_support::{FakeInstance, FakeRunner, scratch, spec, write_created_level_dat},
 };
 
 /// Isolate both overrides without changing the environment of other tests.
@@ -298,6 +298,9 @@ fn launch_files_agree_on_the_level_ports_options_and_current_operator() {
     assert_eq!(server["compression_threshold"].as_integer(), Some(0));
     assert_eq!(server["max_chunk_radius"].as_integer(), Some(24));
     assert_eq!(server["max_players"].as_integer(), Some(3));
+    assert_eq!(server["allow_cheats"].as_bool(), Some(false));
+    assert_eq!(server["tick_distance"].as_integer(), Some(4));
+    assert_eq!(value["world"]["generation_threads"].as_integer(), Some(0));
     assert_eq!(
         value["players"]["data_dir"].as_str().unwrap(),
         format!("worlds/{}/playerdata", spec.world.id)
@@ -325,8 +328,19 @@ fn launch_files_agree_on_the_level_ports_options_and_current_operator() {
         serde_json::json!([{"permission":"operator","xuid":xuid}])
     );
     spec.host_xuid = None;
+    for (id, value) in [
+        (O::ActivateCheats, 1),
+        (O::SimulationDistance, 12),
+        (O::GenerationThreads, 64),
+    ] {
+        spec.world.options.set(id, value);
+    }
     runner.configure(&spec, 1, &Cancel::never()).unwrap();
     assert_eq!(permissions(), serde_json::json!([]));
+    let value: toml::Value = toml::from_str(&read(CONFIG_FILE)).unwrap();
+    assert_eq!(value["server"]["allow_cheats"].as_bool(), Some(true));
+    assert_eq!(value["server"]["tick_distance"].as_integer(), Some(12));
+    assert_eq!(value["world"]["generation_threads"].as_integer(), Some(64));
     #[cfg(unix)]
     for file in [CONFIG_FILE, bds::PROPERTIES_FILE, bds::PERMISSIONS_FILE] {
         use std::os::unix::fs::PermissionsExt;
@@ -672,4 +686,129 @@ fn standalone_server_links_only_its_own_save_and_stops_gracefully() {
         Err(WorldError::Rejected(_))
     ));
     assert!(!destination.exists());
+}
+
+/// Starts `spec` on a server that records its console, returning what it was sent before stopping.
+#[cfg(unix)]
+fn console_of_a_start(runner: &UnastarRunner, spec: &StartSpec, console: &Path) -> String {
+    let instance = runner.start(spec, &Cancel::never()).expect("start");
+    instance.stop(test_time::DEFAULT_TIMEOUT).expect("stop");
+    let sent = fs::read_to_string(console).unwrap_or_default();
+    let _ = fs::remove_file(console);
+    sent
+}
+
+/// A new world has no level data to write its rules into, so its server is told them; later starts
+/// write them into the level data instead.
+#[cfg(unix)]
+#[test]
+fn chosen_rules_reach_new_and_saved_worlds() {
+    let dir = scratch();
+    let binary = dir.path().join("server");
+    crate::local_worlds::test_support::write_script(
+        &binary,
+        b"#!/bin/sh\n[ \"$1\" = --capabilities ] && exit 1\necho 'Server ready, entering tick loop'\nwhile IFS= read -r line; do\n  [ \"$line\" = stop ] && exit 0\n  echo \"$line\" >> \"${0%/*}/console\"\ndone\n",
+    );
+    let console = dir.path().join("console");
+    let mut runner = runner(dir.path());
+    runner.binary_override = Some(binary);
+    let mut spec = spec(&dir.path().join("world"));
+    spec.world.backend = Backend::Unastar;
+    for (id, value) in [
+        (O::AlwaysDay, 1),
+        (O::RandomTickSpeed, 3),
+        (O::PlayerWaypoints, 0),
+        (O::SimulationDistance, 6),
+    ] {
+        spec.world.options.set(id, value);
+    }
+    assert_eq!(
+        console_of_a_start(&runner, &spec, &console),
+        "alwaysday true\ngamerule dodaylightcycle false\ngamerule randomtickspeed 3\n"
+    );
+
+    let level = spec.dir.join(UNASTAR_LEVEL_DIR);
+    write_created_level_dat(&level);
+    assert_eq!(console_of_a_start(&runner, &spec, &console), "");
+    let saved = level_dat::try_read_options(&level.join("level.dat")).unwrap();
+    assert!(saved.enabled(O::AlwaysDay));
+    assert_eq!(saved.get(O::RandomTickSpeed), 3);
+    assert!(
+        saved.enabled(O::PlayerWaypoints),
+        "a rule the launcher does not offer here stays the server's own"
+    );
+}
+
+/// Opens a world on `backend` with cheats as given and no player in it yet.
+fn open_with_cheats(
+    backend: Backend,
+    cheats: i32,
+) -> (tempfile::TempDir, Manager, World, Arc<FakeInstance>) {
+    let dir = scratch();
+    let mut parts = Parts::new(Arc::new(Store::open(dir.path().join("worlds")).unwrap()));
+    let runner = Arc::new(FakeRunner::default());
+    let setup = Provisioner::new(dir.path().join("bds"), String::new());
+    setup.set_runtime(RuntimeInfo::native());
+    parts.setup = Some(Arc::new(setup));
+    parts.runner = Some(runner.clone());
+    parts.unastar = Some(runner.clone());
+    let manager = Manager::from_parts(parts);
+    manager.accept_eula().unwrap();
+    let mut new = NewWorld {
+        name: "world".into(),
+        backend: Some(backend),
+        ..Default::default()
+    };
+    new.options.set(O::ActivateCheats, cheats);
+    let world = manager.create(&new).unwrap();
+    manager.open(&world.id, None).unwrap();
+    test_time::eventually("the server started", || {
+        manager.status().state == WorldState::Running
+    });
+    (dir, manager, world, runner.last())
+}
+
+/// Rust BDS trusts no XUID while offline, so its host is made an operator by name once per join.
+#[test]
+fn a_joining_host_operates_a_rust_world_with_cheats() {
+    for (backend, cheats, expected) in [
+        (Backend::Unastar, 1, 2),
+        (Backend::Unastar, 0, 0),
+        (Backend::Bds, 1, 0),
+    ] {
+        let (_dir, manager, _, instance) = open_with_cheats(backend, cheats);
+        // The name repeats while the host plays and empties when it leaves.
+        for name in ["", "Local Player", "Local Player", "", "Local Player"] {
+            manager.set_player_name(name);
+        }
+        let console = lock(&instance.console).clone();
+        assert_eq!(console.len(), expected, "{backend:?}: {console:?}");
+        assert!(console.iter().all(|line| line == "op \"Local Player\""));
+        manager.shutdown();
+    }
+}
+
+/// Turning cheats on in a running Rust BDS world lets its host use them at once.
+#[test]
+fn live_cheats_make_the_host_of_a_rust_world_an_operator() {
+    use launcher::local_worlds::in_world::{Action, update};
+    let (_dir, manager, world, instance) = open_with_cheats(Backend::Unastar, 0);
+    manager.set_player_name("Local Player");
+    let on = update(&world, Action::Option(O::ActivateCheats, 1)).unwrap();
+    let applied = manager.apply(&world.id, &on).unwrap();
+    assert!(!applied.missed);
+    let keep = update(&applied.world, Action::Option(O::KeepInventory, 1)).unwrap();
+    let applied = manager.apply(&world.id, &keep).unwrap();
+    let off = update(&applied.world, Action::Option(O::ActivateCheats, 0)).unwrap();
+    manager.apply(&world.id, &off).unwrap();
+    assert_eq!(
+        *lock(&instance.console),
+        [
+            "changesetting allow-cheats true",
+            "op \"Local Player\"",
+            "gamerule keepinventory true",
+            "changesetting allow-cheats false",
+        ]
+    );
+    manager.shutdown();
 }

@@ -494,7 +494,7 @@ impl MenuRuntime {
                 }
                 for &id in launcher::local_worlds::options::WorldOption::ALL {
                     let definition = id.definition();
-                    if !view.options_available()
+                    if !view.option_supported(id)
                         || definition.tab != view.tab
                         || !options.editable(id, editing)
                     {

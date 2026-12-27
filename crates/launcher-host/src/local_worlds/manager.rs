@@ -8,7 +8,7 @@ use bridge::{Backend, WorldState};
 use crossbeam_channel::{Receiver, Sender, TryRecvError, TrySendError};
 use launcher::local_worlds::{
     in_world::{Applied, Timing, timing},
-    options::OptionChanges,
+    options::{OptionChanges, WorldOption},
     packs::{PackKind, WorldPack, WorldPacks},
     world::{NewWorld, Prefs, PrefsUpdate, SetupState, World, WorldUpdate},
 };
@@ -278,9 +278,35 @@ impl Manager {
         self.inner.store.update(id, update)
     }
 
-    /// Sets the connected host's login name for targeted server commands.
+    /// Sets the login name of the host the open world's server has spawned, for targeted commands;
+    /// empty while there is none. Each host joining a Rust BDS world with cheats becomes its
+    /// operator, since that server trusts no XUID while offline.
     pub fn set_player_name(&self, name: &str) {
-        *lock(&self.inner.player_name) = name.to_owned();
+        {
+            let mut current = lock(&self.inner.player_name);
+            if *current == name {
+                return;
+            }
+            name.clone_into(&mut current);
+        }
+        if name.is_empty() {
+            return;
+        }
+        let instance = {
+            let life = lock(&self.inner.life);
+            life.instance.clone().filter(|_| {
+                life.state == WorldState::Running
+                    && life.world.as_ref().is_some_and(|world| {
+                        world.backend == Backend::Unastar
+                            && world.options.enabled(WorldOption::ActivateCheats)
+                    })
+            })
+        };
+        if let Some(instance) = instance
+            && let Err(error) = instance.console(&targeting("op", name))
+        {
+            tracing::warn!("make the local world's host an operator: {error}");
+        }
     }
 
     /// Saves `update` to world `id` and sends the running server the commands that apply it at
@@ -309,21 +335,20 @@ impl Manager {
             });
         };
         let mut commands = super::bds::live_commands(&world, update);
-        let target_missing = if update.game_mode.is_some() {
-            let name = lock(&self.inner.player_name);
-            if name.is_empty() {
-                true
-            } else {
-                commands.push(format!(
-                    "gamemode {} {}",
-                    super::world::wire_name(world.game_mode),
-                    serde_json::to_string(name.as_str()).expect("player name serializes")
-                ));
-                false
-            }
-        } else {
-            false
-        };
+        let name = lock(&self.inner.player_name).clone();
+        let cheats_on = update
+            .options
+            .as_ref()
+            .is_some_and(|changes| changes.get(WorldOption::ActivateCheats) == Some(1));
+        // Without a host yet, `set_player_name` does this once one joins.
+        if world.backend == Backend::Unastar && cheats_on && !name.is_empty() {
+            commands.push(targeting("op", &name));
+        }
+        let target_missing = update.game_mode.is_some() && name.is_empty();
+        if update.game_mode.is_some() && !name.is_empty() {
+            let mode = super::world::wire_name(world.game_mode);
+            commands.push(targeting(&format!("gamemode {mode}"), &name));
+        }
         let sent = commands
             .iter()
             .all(|command| match instance.console(command) {
@@ -919,6 +944,12 @@ impl Manager {
 mod host;
 #[path = "manager_report.rs"]
 mod report;
+
+/// The console `command` aimed at the player called `name`.
+fn targeting(command: &str, name: &str) -> String {
+    let name = serde_json::to_string(name).expect("player name serializes");
+    format!("{command} {name}")
+}
 
 /// The XUID `host` names, `None` while signed out or loading.
 fn host_xuid_of(host: &Host) -> Option<String> {

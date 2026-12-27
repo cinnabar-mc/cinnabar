@@ -12,7 +12,13 @@ use std::{
 };
 
 use bridge::contract::HOSTED_WORLD_MAX_PLAYERS;
-use launcher::{install_layout::InstallLayout, local_worlds::world::Generator};
+use launcher::{
+    install_layout::InstallLayout,
+    local_worlds::{
+        options::{Storage, WorldOption as O, WorldOptions},
+        world::{Generator, World, WorldUpdate},
+    },
+};
 use serde::Deserialize;
 
 use crate::lifecycle::children;
@@ -24,11 +30,13 @@ mod unastar_provision;
 use super::{
     Cancel,
     bds::{self, BDS_START_TIMEOUT, BDS_TRANSPORT, WORLDS_DIR},
-    create_private_dir,
+    create_private_dir, level_dat,
     ports::{free_bds_port, loopback, udp_port_range},
     process::{
-        HostGrant, Instance, Launch, Runner, SAVE_BUDGET, StartSpec, launch, launch_observed,
+        HostGrant, Instance, Launch, Process, Runner, SAVE_BUDGET, StartSpec, launch,
+        launch_observed,
     },
+    store::UNASTAR_LEVEL_DIR,
     world::{WorldError, failed, wire_name},
     write_private,
 };
@@ -263,9 +271,12 @@ impl Runner for UnastarRunner {
 
         create_private_dir(&self.cache_dir()?)
             .map_err(|error| failed(format!("create Unastar cache: {error}")))?;
-        let level = spec.dir.join("unastar");
+        let level = spec.dir.join(UNASTAR_LEVEL_DIR);
         create_private_dir(&level)
             .map_err(|error| failed(format!("create Unastar world: {error}")))?;
+        // A new world has no level data to write its rules into until the server first saves.
+        let unsaved = !level.join("level.dat").exists();
+        level_dat::configure(&spec.world, &level, false)?;
         let link = self.runtime.join(WORLDS_DIR).join(&spec.world.id);
         bds::link_world(&link, &level)?;
         let startup = Launch {
@@ -277,26 +288,20 @@ impl Runner for UnastarRunner {
             on_exit: Some(Box::new(move |_| bds::unlink_world(&link))),
             tap: None,
         };
-        if let Some(pending) = pending {
+        let process = if let Some(pending) = pending {
             let process = launch(command, startup, cancel)?;
             self.provision.activate(pending);
-            return Ok(process);
+            process
+        } else {
+            launch_local(command, startup, cancel)?
+        };
+        if unsaved {
+            for command in rule_commands(&spec.world) {
+                if let Err(error) = process.send(&command) {
+                    tracing::warn!("new Unastar world: `{command}` failed: {error}");
+                }
+            }
         }
-        let rejected_level = Arc::new(AtomicBool::new(false));
-        let seen = Arc::clone(&rejected_level);
-        let process = launch_observed(command, startup, cancel, move |line| {
-            if line.contains("compression_level") {
-                seen.store(true, Ordering::Relaxed);
-            }
-        }).map_err(|error| {
-            if matches!(error, WorldError::Failed(_)) && rejected_level.load(Ordering::Relaxed) {
-                WorldError::Invalid(format!(
-                    "Local Unastar rejected compression_level = 0. Update or rebuild Unastar, or unset {BIN_ENV} and remove local overrides to use the managed release."
-                ))
-            } else {
-                error
-            }
-        })?;
         Ok(process)
     }
 
@@ -305,10 +310,52 @@ impl Runner for UnastarRunner {
     }
 }
 
+/// Launches a local build, naming the remedy when it is too old for uncompressed batches.
+fn launch_local(
+    command: Command,
+    startup: Launch,
+    cancel: &Cancel,
+) -> Result<Arc<Process>, WorldError> {
+    let rejected_level = Arc::new(AtomicBool::new(false));
+    let seen = Arc::clone(&rejected_level);
+    launch_observed(command, startup, cancel, move |line| {
+        if line.contains("compression_level") {
+            seen.store(true, Ordering::Relaxed);
+        }
+    })
+    .map_err(|error| {
+        if matches!(error, WorldError::Failed(_)) && rejected_level.load(Ordering::Relaxed) {
+            WorldError::Invalid(format!(
+                "Local Unastar rejected compression_level = 0. Update or rebuild Unastar, or unset {BIN_ENV} and remove local overrides to use the managed release."
+            ))
+        } else {
+            error
+        }
+    })
+}
+
+/// The console commands that give a running new world the rules it was created with.
+fn rule_commands(world: &World) -> Vec<String> {
+    let rules = world
+        .options
+        .changes_from(&WorldOptions::default())
+        .filtered(|id| {
+            matches!(
+                id.definition().storage,
+                Storage::Rule(_) | Storage::Combined
+            )
+        });
+    let update = WorldUpdate {
+        options: Some(rules),
+        ..Default::default()
+    };
+    bds::live_commands(world, &update)
+}
+
 /// Unastar's default player database is shared across worlds unless scoped to the level.
 fn config(spec: &StartSpec, port: u16, max_players: u32, kind: &str) -> Result<String, WorldError> {
     let world = &spec.world;
-    let (view, _) = bds::view_and_tick(spec);
+    let (view, tick) = bds::view_and_tick(spec);
     let table = toml::toml! {
         [server]
         transport = BDS_TRANSPORT
@@ -323,10 +370,15 @@ fn config(spec: &StartSpec, port: u16, max_players: u32, kind: &str) -> Result<S
         default_gamemode = (wire_name(world.game_mode))
         difficulty = (wire_name(world.difficulty))
         max_chunk_radius = view
+        tick_distance = tick
+        allow_cheats = (world.options.enabled(O::ActivateCheats))
         level_name = (world.id.as_str())
         online_mode = false
         allow_legacy_auth = true
         encryption_enabled = false
+
+        [world]
+        generation_threads = (world.options.get(O::GenerationThreads))
 
         [world.generator]
         kind = kind

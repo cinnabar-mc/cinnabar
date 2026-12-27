@@ -506,6 +506,10 @@ impl Instance for Process {
         self.has_exited() && lock(&self.status).is_some_and(|status| status.success())
     }
 
+    fn console(&self, command: &str) -> io::Result<()> {
+        self.send(command)
+    }
+
     /// The BDS wrapper owns operator reconciliation; a raw child cannot grant it.
     fn grant_host(&self, _xuid: Option<&str>, _cancel: &Cancel) -> Result<(), WorldError> {
         Err(failed("this local server grants no operator"))

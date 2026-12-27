@@ -637,3 +637,40 @@ fn world_options_survive_a_first_start_that_failed_after_bds_created_the_world()
     store.touch(&created.id, &Default::default()).unwrap();
     assert!(!store.snapshot(&created.id).unwrap().2);
 }
+
+/// Rules changed inside a Rust BDS world come back from its own level data, while settings that
+/// server never saves there keep the launcher's values.
+#[test]
+fn world_options_follow_a_rust_worlds_own_level_data() {
+    use launcher::local_worlds::options::WorldOption as O;
+    let dir = scratch();
+    let store = store(&dir);
+    let mut new = new_world("Rust");
+    new.backend = Some(Backend::Unastar);
+    for (id, value) in [
+        (O::KeepInventory, 1),
+        (O::SimulationDistance, 8),
+        (O::GenerationThreads, 6),
+    ] {
+        new.options.set(id, value);
+    }
+    let world = store.create(&new).unwrap();
+    assert_eq!(store.get(&world.id).unwrap().options, new.options);
+    let level = store.dir(&world.id).unwrap().join(UNASTAR_LEVEL_DIR);
+    fs::create_dir_all(&level).unwrap();
+    crate::local_worlds::test_support::write_created_level_dat(&level);
+    let mut played = world.clone();
+    played.options.set(O::KeepInventory, 0);
+    played.options.set(O::RandomTickSpeed, 42);
+    super::super::level_dat::configure(&played, &level, false).unwrap();
+    let options = store.get(&world.id).unwrap().options;
+    for (id, value) in [
+        (O::KeepInventory, 0),
+        (O::RandomTickSpeed, 42),
+        (O::ActivateCheats, 1),
+        (O::SimulationDistance, 8),
+        (O::GenerationThreads, 6),
+    ] {
+        assert_eq!(options.get(id), value, "{id:?}");
+    }
+}
