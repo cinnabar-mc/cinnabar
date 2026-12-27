@@ -739,6 +739,32 @@ fn chosen_rules_reach_new_and_saved_worlds() {
     );
 }
 
+/// A new world never opens without the rules it was created with.
+#[cfg(unix)]
+#[test]
+fn a_new_world_whose_rules_cannot_be_sent_fails_to_start() {
+    let dir = scratch();
+    let binary = dir.path().join("server");
+    crate::local_worlds::test_support::write_script(
+        &binary,
+        b"#!/bin/sh\n[ \"$1\" = --capabilities ] && exit 1\nexec 0<&-\necho 'Server ready, entering tick loop'\nkill -STOP $$\n",
+    );
+    let mut runner = runner(dir.path());
+    runner.binary_override = Some(binary);
+    let mut spec = spec(&dir.path().join("world"));
+    spec.world.backend = Backend::Unastar;
+    spec.world.options.set(O::KeepInventory, 1);
+    let Err(WorldError::Failed(message)) = runner.start(&spec, &Cancel::never()) else {
+        panic!("the server took no rules");
+    };
+    assert!(message.contains("gamerule keepinventory true"), "{message}");
+    let link = runner.runtime.join(WORLDS_DIR).join(&spec.world.id);
+    assert!(
+        fs::symlink_metadata(link).is_err(),
+        "the server was stopped"
+    );
+}
+
 /// Opens a world on `backend` with cheats as given and no player in it yet.
 fn open_with_cheats(
     backend: Backend,

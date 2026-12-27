@@ -298,7 +298,9 @@ impl Runner for UnastarRunner {
         if unsaved {
             for command in rule_commands(&spec.world) {
                 if let Err(error) = process.send(&command) {
-                    tracing::warn!("new Unastar world: `{command}` failed: {error}");
+                    // Nothing is saved yet, so the next open sends every rule again.
+                    let _ = process.stop(Duration::ZERO);
+                    return Err(failed(format!("send a new world's `{command}`: {error}")));
                 }
             }
         }
