@@ -1,8 +1,22 @@
 //! Generation-fenced join progress independent of the menu and process owner.
 
-use std::{ffi::OsStr, path::PathBuf, process::ExitStatus, time::Instant};
+use std::{borrow::Cow, ffi::OsStr, path::PathBuf, process::ExitStatus, time::Instant};
 
 use bridge::bridge_endpoint_exists;
+
+/// Marks server-directed hops as explicit HTTP targets so even a fresh core checks their keys.
+#[must_use]
+pub fn core_target(address: &str, transfer_hops_remaining: u32) -> Cow<'_, str> {
+    use bridge::contract::{NETHERNET_SIGNALING_HTTP, NETHERNET_TARGET_PREFIX};
+
+    if transfer_hops_remaining == crate::MAX_TRANSFER_CHAIN_HOPS {
+        Cow::Borrowed(address)
+    } else {
+        Cow::Owned(format!(
+            "{NETHERNET_TARGET_PREFIX}{NETHERNET_SIGNALING_HTTP}/{address}"
+        ))
+    }
+}
 
 /// Whether a session may negotiate the chunk blob cache. A capture needs the complete chunks a
 /// cached session replaces with hashes; `disable` is [`crate::markers::DISABLE_CHUNK_CACHE`].
@@ -153,6 +167,25 @@ mod tests {
         Arc,
         atomic::{AtomicUsize, Ordering},
     };
+
+    #[test]
+    fn only_player_selections_reach_the_core_as_plain_addresses() {
+        use crate::MAX_TRANSFER_CHAIN_HOPS;
+        use bridge::contract::{NETHERNET_SIGNALING_HTTP, NETHERNET_TARGET_PREFIX};
+
+        for address in [
+            "127.0.0.1:19132",
+            "localhost:19132",
+            "[::1]:19132",
+            "play.example:19132",
+        ] {
+            assert_eq!(core_target(address, MAX_TRANSFER_CHAIN_HOPS), address);
+            let expected = format!("{NETHERNET_TARGET_PREFIX}{NETHERNET_SIGNALING_HTTP}/{address}");
+            for remaining in 0..MAX_TRANSFER_CHAIN_HOPS {
+                assert_eq!(core_target(address, remaining), expected);
+            }
+        }
+    }
 
     /// Counts directory release without creating a core process or a socket.
     #[derive(Debug)]

@@ -8,6 +8,7 @@ use super::{
 use crate::{game_session::EndCause, runtime::network::session::NetworkConfig};
 use bevy::prelude::Commands;
 use bridge::CORE_START_TIMEOUT;
+use client_session::connection::core_target;
 use client_shell::{menu::MenuRuntime, presence_target::presence_target};
 use client_state::JoinIntent;
 use launcher::menu::settings_options::SettingId;
@@ -51,7 +52,7 @@ impl SessionController {
         let child = spawn_core_for_address(
             menu.layout(),
             &socket_dir,
-            address,
+            &core_target(address, self.transfer_hops_remaining),
             auth_cache,
             // Upstream advertisement and downstream login share this captured cache mode.
             self.blob_cache.enables_upstream_client_cache(),
@@ -138,7 +139,7 @@ fn provision_join(menu: &mut MenuRuntime, session: &mut SessionResources<'_, '_>
     let generation = session.controller.generation;
     let launcher = session.launcher.as_deref().and_then(|slot| {
         slot.begin_join(
-            &address,
+            &core_target(&address, session.controller.transfer_hops_remaining),
             local_world,
             auth_cache.is_some(),
             menu.is_launcher(),

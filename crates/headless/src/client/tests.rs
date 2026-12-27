@@ -117,6 +117,8 @@ fn unknown_servers_are_trusted_only_on_this_machine() -> Result<()> {
 /// A followed transfer keeps the process but nothing the old server sent.
 #[test]
 fn a_server_transfer_starts_a_clean_session_on_the_same_core() -> Result<()> {
+    use bridge::contract::{NETHERNET_SIGNALING_HTTP, NETHERNET_TARGET_PREFIX};
+
     let root = tempfile::tempdir()?;
     let mut client = Client::new(root.path().to_owned(), stand_in);
     client.command(connect("127.0.0.1:19132"))?;
@@ -133,7 +135,11 @@ fn a_server_transfer_starts_a_clean_session_on_the_same_core() -> Result<()> {
     assert_eq!(client.core.id(), core);
     assert_eq!(
         requests(client.core.core_mut()),
-        ["127.0.0.1:19132", LEAVING, "127.0.0.1:19134"]
+        [
+            "127.0.0.1:19132",
+            LEAVING,
+            &format!("{NETHERNET_TARGET_PREFIX}{NETHERNET_SIGNALING_HTTP}/127.0.0.1:19134"),
+        ]
     );
     Ok(())
 }

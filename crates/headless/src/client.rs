@@ -6,7 +6,7 @@ use crate::{
     session::Session,
 };
 use anyhow::{Context, Result, bail, ensure};
-use client_session::{MAX_TRANSFER_CHAIN_HOPS, SessionTransferTarget};
+use client_session::{MAX_TRANSFER_CHAIN_HOPS, SessionTransferTarget, connection::core_target};
 use developer_control::protocol::{Command, InputCommand};
 use gameplay::movement::PhysicsCollisionRegistries;
 use serde_json::{Value, json};
@@ -152,7 +152,8 @@ impl Client {
     fn join(&mut self, address: String) -> Result<()> {
         self.session = None;
         self.generation += 1;
-        let core = self.core.select(&self.root, &address)?;
+        let target = core_target(&address, self.transfers_left);
+        let core = self.core.select(&self.root, &target)?;
         self.session = Some(Session::start(core, address, self.generation)?);
         Ok(())
     }

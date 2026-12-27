@@ -27,10 +27,24 @@ func TestLoopbackServerAddresses(t *testing.T) {
 		"127.0.0.1:19132": true, "127.8.9.1:1": true, "[::1]:19132": true, "[::ffff:127.0.0.1]:19132": true,
 		"localhost:19132": true, "LocalHost:19132": true,
 		"localhost.example:19132": false, "127.0.0.1.example:19132": false, "192.168.0.2:19132": false,
+		"localho\u017ft:19132": false, "localhost.:19132": false, "[::2]:19132": false, "localhost:0": false,
+		"localhost:19132@play.example": false, netherNetHTTPPrefix + "localhost:19132": false,
 		"0.0.0.0:19132": false, "play.example:19132": false, "127.0.0.1": false, ":19132": false, "": false,
 	} {
 		if got := isLoopbackServer(address); got != want {
 			t.Errorf("isLoopbackServer(%q) = %v, want %v", address, got, want)
+		}
+	}
+}
+
+// The socket check accepts only numeric loopback destinations after name resolution.
+func TestLoopbackSignalingRequiresLocalIP(t *testing.T) {
+	for address, want := range map[string]bool{
+		"127.0.0.2:19132": true, "[::1]:19132": true,
+		"localhost:19132": false, "192.0.2.1:19132": false, "[2001:db8::1]:19132": false,
+	} {
+		if err := requireLoopbackIP("tcp", address, nil); (err == nil) != want {
+			t.Errorf("destination %q: %v, want allowed = %v", address, err, want)
 		}
 	}
 }

@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
-	"strings"
 	"time"
 
 	"github.com/df-mc/go-nethernet"
@@ -131,7 +130,7 @@ func (handler *SessionHandler) Close() error {
 
 // hopNetwork retains the relay's egress policy on transfer hops.
 func (connections *preparedConnections) hopNetwork(target *resolvedUpstreamTarget, address string) minecraft.Network {
-	if connections.addressNetwork != nil && !strings.EqualFold(address, target.address) {
+	if connections.addressNetwork != nil && !target.matchesAddress(address) {
 		return connections.addressNetwork
 	}
 	return networkForAddress(target, address, connections.serverTrust)

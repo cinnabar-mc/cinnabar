@@ -112,6 +112,13 @@ summary = "Server, Realm and friend-world joins, transfers, reconnects, account 
 closes_when = "Each passes live with session identity kept."
 
 [[gap]]
+id = "networking-loopback-trust"
+kind = "unverified"
+paths = ["core/proxy/targets.go", "crates/client-session/src/connection.rs"]
+summary = "Direct and transferred loopback joins lack a live launcher check of trust prompts and saved keys."
+closes_when = "A direct join leaves the key file unchanged and a transfer to the same unknown key prompts and honors refusal."
+
+[[gap]]
 id = "networking-transfer-matrix"
 kind = "unverified"
 paths = ["core/proxy/transfer_state.go", "crates/bridge/src/leave_profile.rs"]
