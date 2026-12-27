@@ -40,6 +40,8 @@ pub(super) struct ControllerFrame {
     pub teleported_view: Option<[f32; 2]>,
     /// Whether a server write changed how this frame starts since the last rewind.
     pub edited: bool,
+    /// Whether a rewind already carried this frame's position writes to the live player.
+    pub settled: bool,
     /// Modifier state and actor flag after this tick, including ticks before an attribute arrives.
     pub speed: crate::movement::speed_authority::EffectiveMovementSpeed,
     pub start_sprinting: bool,

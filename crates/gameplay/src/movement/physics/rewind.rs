@@ -173,6 +173,14 @@ impl PendingWrites {
     }
 }
 
+/// Adds a write to those of its frame. A motion replaces the one right before it.
+fn keep_spatial(writes: &mut Vec<SpatialEdit>, write: SpatialEdit) {
+    match (writes.last_mut(), &write) {
+        (Some(last @ SpatialEdit::Motion(_)), SpatialEdit::Motion(_)) => *last = write,
+        _ => writes.push(write),
+    }
+}
+
 impl LocalPhysicsController {
     /// The oldest tick a stamped write can name.
     pub(super) fn oldest_frame(&self) -> Option<u64> {
@@ -228,9 +236,10 @@ impl LocalPhysicsController {
             } else {
                 &mut frame.spatial
             };
-            writes.push(write);
+            keep_spatial(writes, write);
+            frame.settled = false;
         } else if self.oldest_frame().is_some() {
-            self.corrections.writes.next_spatial.push(write);
+            keep_spatial(&mut self.corrections.writes.next_spatial, write);
         }
         self.note_edit(tick, edit);
     }
@@ -323,6 +332,7 @@ impl LocalPhysicsController {
         self.corrections.writes.attributes_unsettled = false;
         for frame in &mut self.retained.controller_history {
             frame.edited = false;
+            frame.settled = true;
         }
     }
 
@@ -344,7 +354,20 @@ impl LocalPhysicsController {
         std::mem::take(&mut self.corrections.writes.actor_data)
     }
 
+    /// Discards the queued data of an actor that was replaced.
+    pub(super) fn discard_actor_data(&mut self) {
+        self.corrections.writes.actor_data.clear();
+    }
+
+    /// Lets a stop of item use supersede the queued flags that arrived before it.
+    pub(super) fn supersede_queued_item_use(&mut self) {
+        for data in &mut self.corrections.writes.actor_data {
+            data.flags.using_item = None;
+        }
+    }
+
     /// Where the newest position write left the player, for a rewind that cannot replay to it.
+    /// `None` if an earlier rewind already covered that write, as the live player moved on from it.
     /// A placement keeps the velocity of the motion write before it.
     pub(in crate::movement) fn latest_position_write(&self) -> Option<PhysicsAnchor> {
         /// The newest position write and the velocity the player has after it.
@@ -352,6 +375,8 @@ impl LocalPhysicsController {
         struct Written {
             anchor: Option<PhysicsAnchor>,
             velocity: Option<[f32; 3]>,
+            /// Whether the frame being read wrote the anchor.
+            renewed: bool,
         }
         fn follow(latest: &mut Written, writes: &[SpatialEdit]) {
             for write in writes {
@@ -366,6 +391,7 @@ impl LocalPhysicsController {
                 };
                 latest.velocity = anchor.velocity.or(latest.velocity);
                 latest.anchor = Some(anchor);
+                latest.renewed = true;
             }
         }
         fn place(
@@ -375,6 +401,7 @@ impl LocalPhysicsController {
         ) {
             if let Some(placed) = placed {
                 latest.anchor = Some(placed.anchor());
+                latest.renewed = true;
             }
             if let (Some(on_ground), Some(anchor)) = (on_ground, &mut latest.anchor) {
                 anchor.on_ground = on_ground;
@@ -382,9 +409,13 @@ impl LocalPhysicsController {
         }
         let mut latest = Written::default();
         for frame in &self.retained.controller_history {
+            latest.renewed = false;
             follow(&mut latest, &frame.spatial);
             place(&mut latest, frame.actor_position, frame.server_ground);
             follow(&mut latest, &frame.overtaking);
+            if latest.renewed && frame.settled {
+                latest.anchor = None;
+            }
         }
         let pending = &self.corrections;
         follow(&mut latest, &pending.writes.next_spatial);
@@ -402,6 +433,22 @@ impl LocalPhysicsController {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Motion writes are absolute, so a run of them keeps only the last.
+    #[test]
+    fn a_run_of_motions_keeps_the_last() {
+        let mut writes = Vec::new();
+        for speed in 0..1_000 {
+            keep_spatial(
+                &mut writes,
+                SpatialEdit::Motion(Vec3::new(f64::from(speed), 0.0, 0.0)),
+            );
+        }
+        assert!(
+            matches!(writes[..], [SpatialEdit::Motion(motion)] if motion.x == 999.0),
+            "{writes:?}"
+        );
+    }
 
     fn replayed(views: &[[f32; 2]]) -> Vec<[f32; 2]> {
         let mut writes = PendingWrites::default();

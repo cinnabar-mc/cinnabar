@@ -341,3 +341,96 @@ fn a_correction_leaves_an_unstarted_push_for_the_next_tick() {
     let eased = run_one_tick(&mut physics, &WORLD).position;
     assert!((eased[0] - 1.0).abs() < 1e-5, "{eased:?}");
 }
+
+/// A rewind that cannot run keeps the live player, who already moved on from the corrections an
+/// earlier rewind covered.
+#[test]
+fn a_failed_rewind_does_not_return_to_a_replayed_correction() {
+    let (mut physics, mut ticker) = walked_physics(3);
+    correct(&mut ticker, &mut physics, [0.0, 2.620_01, 6.0], 101);
+    for _ in 0..4 {
+        tick_then_settle(&mut ticker, &mut physics, forward_physics_input(), &WORLD);
+    }
+    let live = physics.network_position().unwrap();
+    assert!((live[2] - 6.0).abs() > 0.2, "{live:?}");
+    physics.queue_server_motion([0.0, 0.42, 0.0], 104);
+    assert!(physics.rewind_is_due());
+    crate::movement::settle_server_writes(&mut ticker, &mut physics, &UnavailableWorld);
+    assert_eq!(physics.network_position(), Some(live));
+}
+
+/// Flags still queued when a life or world ends never reach the next one, and a game-mode change
+/// that stops item use outlasts the flags before it.
+#[test]
+fn queued_flags_end_with_the_world_they_arrived_in() {
+    for crossed in [false, true] {
+        let (mut physics, mut ticker) = walked_physics(3);
+        let flags = client_world::MovementFlagUpdate {
+            gliding: Some(true),
+            ..Default::default()
+        };
+        let mut small = client_world::ExplicitDimensions::for_spawn(1);
+        small.height = Some(client_world::DimensionWrite {
+            sequence: 1,
+            value: 1.0,
+        });
+        physics.defer_actor_data(0, flags, Some(small));
+        if crossed {
+            physics.discard_server_flag_writes();
+        }
+        crate::movement::settle_server_writes(&mut ticker, &mut physics, &WORLD);
+        assert_eq!(physics.mode() == sim::MovementMode::Gliding, !crossed);
+        assert_eq!(
+            physics.collision_size(),
+            Some([sim::PLAYER_WIDTH as f32, 1.0]),
+            "the size stays"
+        );
+    }
+    for stopped in [false, true] {
+        let (mut physics, mut ticker) = walked_physics(3);
+        let flags = client_world::MovementFlagUpdate {
+            using_item: Some(true),
+            ..Default::default()
+        };
+        physics.defer_actor_data(0, flags, None);
+        if stopped {
+            physics.stop_item_use_for_game_mode();
+        }
+        crate::movement::settle_server_writes(&mut ticker, &mut physics, &WORLD);
+        assert_eq!(physics.live_using_item(), !stopped);
+    }
+}
+
+/// An attack between ticks names where the server has just put the player, not the last input's
+/// position.
+#[test]
+fn an_attack_after_a_teleport_reports_the_new_position() {
+    let target = [40.0, 2.620_01, 3.0];
+    for teleport in [false, true] {
+        let (mut physics, mut ticker) = walked_physics(3);
+        crate::movement::flush_player_auth_inputs(
+            &mut ticker,
+            3,
+            Some(crate::test_support::survival_mining::evidence()),
+            |_, _| Ok::<(), ()>(()),
+        )
+        .unwrap();
+        let sent = ticker.between_ticks_sample().unwrap();
+        assert_ne!(sent.position, target);
+        if teleport {
+            crate::movement::reconcile_move_player_teleport(
+                &mut ticker,
+                &mut physics,
+                target,
+                0,
+                true,
+                &WORLD,
+            )
+            .unwrap();
+        } else {
+            ticker.move_tick_end(target);
+        }
+        let sample = ticker.between_ticks_sample().unwrap();
+        assert_eq!((sample.tick, sample.position), (sent.tick, target));
+    }
+}

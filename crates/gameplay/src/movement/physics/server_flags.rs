@@ -503,11 +503,17 @@ impl LocalPhysicsController {
         }
     }
 
-    /// Discards server writes waiting for the next tick when respawn or a
+    /// Discards server flag writes waiting for the next tick when respawn or a
     /// dimension change replaces the old life or world, and ends the old
     /// life's Riptide spin with its saved counter; the spatial snap that
     /// follows keeps flag state as it finds it.
     pub fn discard_server_flag_writes(&mut self) {
+        // The actor outlives its world and life, and so does its size.
+        for data in self.take_actor_data() {
+            if let Some(dimensions) = data.dimensions {
+                self.note_server_dimensions(dimensions);
+            }
+        }
         self.posture.server_flags.queued = None;
         self.posture.server_flags.cleared_spin = None;
         self.posture.server_flags.pending_using_item = None;
@@ -522,6 +528,7 @@ impl LocalPhysicsController {
     /// writes: vanilla's change stops item use and clears the flag, superseding
     /// earlier writes, while later writes still reconcile.
     pub fn stop_item_use_for_game_mode(&mut self) {
+        self.supersede_queued_item_use();
         self.posture.server_flags.live_using_item = false;
         self.posture.server_flags.pending_using_item = None;
         self.posture.server_flags.pending_item_use_stop = true;

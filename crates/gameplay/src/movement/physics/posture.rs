@@ -419,6 +419,7 @@ impl LocalPhysicsController {
         flags: client_world::MovementFlagUpdate,
         dimensions: client_world::ExplicitDimensions,
     ) {
+        self.discard_actor_data();
         self.posture.sync_state.replace_actor(flags, dimensions);
         self.replace_climber_authority(flags);
         self.posture

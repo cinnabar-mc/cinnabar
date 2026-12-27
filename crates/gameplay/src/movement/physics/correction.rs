@@ -18,6 +18,12 @@ fn suffix_rollback<T: Clone, F: Fn(&T) -> u64>(
     }
 }
 
+/// The controller frame of `tick`.
+fn frame_at(frames: &mut VecDeque<ControllerFrame>, tick: u64) -> Option<&mut ControllerFrame> {
+    let index = sim::retained_tick_index(frames, tick, |frame| frame.tick)?;
+    frames.get_mut(index)
+}
+
 impl LocalPhysicsController {
     /// Restores a failed replay before fallback or retry, including any preparatory rewind.
     pub(in crate::movement) fn replay_rollback(
@@ -399,9 +405,7 @@ impl LocalPhysicsController {
                 &[],
                 |state, input, world, previous| {
                     if let Some(previous) = previous {
-                        let frame = controller_frames
-                            .iter_mut()
-                            .find(|frame| frame.tick == previous.tick_result.tick)
+                        let frame = frame_at(&mut controller_frames, previous.tick_result.tick)
                             .expect("controller and prediction histories retain the same ticks");
                         network_height =
                             network_height.filter(|height| height.matches(state.position.y));
@@ -419,9 +423,7 @@ impl LocalPhysicsController {
                     }
                     input.liquid_attach_height = Some(f64::from(eye.height(1.0)));
                     let next_tick = state.tick + 1;
-                    let frame = controller_frames
-                        .iter_mut()
-                        .find(|frame| frame.tick == next_tick)
+                    let frame = frame_at(&mut controller_frames, next_tick)
                         .expect("controller and prediction histories retain the same ticks");
                     if frame.tick != tick + 1 {
                         frame.entry = controller_frame::FrameEntry {
@@ -521,9 +523,7 @@ impl LocalPhysicsController {
             return Err(PhysicsCorrectionError::ReplayFailed);
         }
         if let Some(last) = replayed_ticks.last() {
-            let frame = controller_frames
-                .iter_mut()
-                .find(|frame| frame.tick == last.tick_result.tick)
+            let frame = frame_at(&mut controller_frames, last.tick_result.tick)
                 .expect("controller and prediction histories retain the same ticks");
             let state = self
                 .state
@@ -560,16 +560,17 @@ impl LocalPhysicsController {
         );
         for output in replayed_ticks {
             let result = output.tick_result;
-            let Some(retained) = self
-                .retained
-                .sample_history
-                .iter_mut()
-                .find(|sample| sample.tick == result.tick)
+            let samples = &mut self.retained.sample_history;
+            let Some(retained) =
+                sim::retained_tick_index(samples, result.tick, |sample| sample.tick)
+                    .and_then(|index| samples.get_mut(index))
             else {
                 return Err(PhysicsCorrectionError::NotRetained { tick: result.tick });
             };
-            if let Some((_, mode, poses, spinning, sneaking)) =
-                baselines.iter().find(|(tick, ..)| *tick == result.tick)
+            if let Some((_, mode, poses, spinning, sneaking)) = baselines
+                .binary_search_by_key(&result.tick, |(tick, ..)| *tick)
+                .ok()
+                .map(|index| &baselines[index])
             {
                 retained.input.server_mode = Some(*mode);
                 retained.input.server_pose_flags = Some(*poses);
@@ -582,9 +583,7 @@ impl LocalPhysicsController {
             }
             retained.world_identity = result.world_identity.clone();
             retained.position = movement_lerp::NetworkHeight::position(
-                controller_frames
-                    .iter()
-                    .find(|frame| frame.tick == result.tick)
+                frame_at(&mut controller_frames, result.tick)
                     .and_then(|frame| frame.network_height),
                 result.position,
             );
@@ -614,19 +613,19 @@ impl LocalPhysicsController {
                 jump_fold = ReplayJumpArcFold::seed(true, false, false);
             }
             let (initiated, arc_active) = jump_fold.step(output.jump_initiated, result.on_ground);
-            let frame = controller_frames
-                .iter()
-                .find(|frame| frame.tick == result.tick);
+            let frame = frame_at(&mut controller_frames, result.tick);
             retained.sprinting = frame_input.sprinting;
             retained.processed.sprinting = frame_input.sprinting;
-            retained.processed.sprinting_before = frame.map(|frame| frame.sprinting_before);
+            retained.processed.sprinting_before =
+                frame.as_ref().map(|frame| frame.sprinting_before);
             // A tick without terrain still reports the other controls and the pose it held live,
             // whatever the server has set since.
             if !frame_input.terrain_wait {
                 retained.sneaking = frame_input.sneaking;
                 retained.processed.sneaking = frame_input.sneaking;
                 retained.processed.mode = frame_input.mode;
-                retained.processed.pose_flags = frame.map(|frame| frame.modes.pose_flags());
+                retained.processed.pose_flags =
+                    frame.as_ref().map(|frame| frame.modes.pose_flags());
                 retained.processed.spin_started = frame_input.riptide.is_some()
                     && frame_input.mode != sim::MovementMode::Riding
                     && !frame_input.spectator;
@@ -635,7 +634,8 @@ impl LocalPhysicsController {
                     .history
                     .state_at(result.tick)
                     .is_some_and(|state| state.spin_attack_ticks.is_some());
-                retained.input.server_sprinting = frame.and_then(|frame| frame.server_sprinting);
+                retained.input.server_sprinting =
+                    frame.as_ref().and_then(|frame| frame.server_sprinting);
             }
             if let Some(frame) = frame {
                 retained.grounded_before_tick = frame.grounded_before_tick;

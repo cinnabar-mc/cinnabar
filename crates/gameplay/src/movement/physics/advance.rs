@@ -399,6 +399,7 @@ impl LocalPhysicsController {
                         turn: self.corrections.writes.record_turn(view),
                         teleported_view: None,
                         edited,
+                        settled: false,
                         speed: movement_speed,
                         start_sprinting,
                         sprinting_live: previous_modes.sprinting(),
