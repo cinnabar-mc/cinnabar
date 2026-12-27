@@ -282,6 +282,7 @@ fn a_kept_body_overrules_the_pose_until_a_spin_starts_or_ends() {
         kept_body: Some(super::KeptBody {
             height: 0.6,
             spinning: false,
+            server_sized: false,
         }),
         ..Default::default()
     };
@@ -289,9 +290,15 @@ fn a_kept_body_overrules_the_pose_until_a_spin_starts_or_ends() {
     input.kept_body = Some(super::KeptBody {
         height: 0.9,
         spinning: false,
+        server_sized: false,
     });
     state.spin_attack_ticks = Some(3);
     assert_eq!(state.hitbox_height(input), crate::PLAYER_WIDTH);
+    input.kept_body = input.kept_body.map(|kept| super::KeptBody {
+        server_sized: true,
+        ..kept
+    });
+    assert_eq!(state.hitbox_height(input), 0.9, "the server sizes the body");
     input.kept_body = None;
     state.spin_attack_ticks = None;
     assert_eq!(state.hitbox_height(input), crate::PLAYER_HEIGHT);

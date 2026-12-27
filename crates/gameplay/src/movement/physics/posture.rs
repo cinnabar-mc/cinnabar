@@ -366,7 +366,11 @@ impl SyncState {
         };
         self.body_height()
             .filter(|_| self.last_poses == poses || self.waits_for_size(poses))
-            .map(|height| sim::KeptBody { height, spinning })
+            .map(|height| sim::KeptBody {
+                height,
+                spinning,
+                server_sized: self.dimensions.height.is_some(),
+            })
     }
 
     /// Whether the accepted sneak bit requests a crouching upright size.

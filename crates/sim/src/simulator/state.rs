@@ -127,10 +127,10 @@ impl PlayerState {
     pub(super) fn hitbox_height(&self, input: super::MovementInput) -> f64 {
         if let Some(mount) = self.mount {
             f64::from(mount.height)
-        } else if let Some(kept) = input
-            .kept_body
-            .filter(|kept| kept.spinning == self.spin_attack_ticks.is_some())
-        {
+        } else if let Some(kept) = input.kept_body.filter(|kept| {
+            let spinning = self.spin_attack_ticks.is_some();
+            kept.spinning == spinning || (spinning && kept.server_sized)
+        }) {
             kept.height
         } else if self.spin_attack_ticks.is_some() || input.horizontal_pose {
             crate::PLAYER_WIDTH

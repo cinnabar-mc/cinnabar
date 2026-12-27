@@ -9,6 +9,9 @@ pub struct KeptBody {
     pub height: f64,
     /// Whether the body is in a spin attack, whose start or end sizes it anew.
     pub spinning: bool,
+    /// The server sizes the body, so a spin that starts in the tick does not.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub server_sized: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
