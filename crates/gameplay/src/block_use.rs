@@ -332,8 +332,8 @@ pub struct BlockUseRuntime {
     interacted_tick: Option<u64>,
     /// The latest press was consumed by a block interaction or placement.
     press_consumed: bool,
-    /// Unlike the repeat timer, this survives a screen interrupting the hold.
-    repeat_interacted: bool,
+    /// A target's claim on the pose survives a screen interrupting the hold.
+    interaction_suppresses_pose: bool,
     position_authority: Option<(SessionGeneration, PositionAuthorityGeneration)>,
     pub intention: BuildIntention,
     selected_item: Option<(u8, i32, i32)>,
@@ -529,13 +529,21 @@ impl BlockUseRuntime {
     /// Withhold the held-item pose until the press resolves, and for the rest of
     /// the hold if the target took the press or a repeat interacted.
     pub const fn suppresses_held_pose(&self) -> bool {
-        self.latched_press || self.stop_repress || self.press_consumed || self.repeat_interacted
+        self.latched_press
+            || self.stop_repress
+            || self.press_consumed
+            || self.interaction_suppresses_pose
+    }
+
+    /// Suppresses the pose when a target takes Use, independently of packet admission.
+    pub fn suppress_held_pose_for_interaction(&mut self) {
+        self.interaction_suppresses_pose = true;
     }
 
     /// A new press edge starts without the previous press's resolution.
     pub fn forget_press_resolution(&mut self) {
         self.press_consumed = false;
-        self.repeat_interacted = false;
+        self.interaction_suppresses_pose = false;
     }
 
     /// Records an attempt. As in vanilla, a failed repeat keeps its schedule, so it
@@ -553,13 +561,13 @@ impl BlockUseRuntime {
         self.rejected_tick = None;
         self.latched_press = false;
         if trigger == ItemUseTrigger::PlayerInput {
-            self.repeat_interacted = false;
+            self.interaction_suppresses_pose = false;
             self.press_consumed = takes_press || local_use != LocalUse::Nothing;
             if local_use == LocalUse::Interact {
                 self.interacted_tick = Some(tick);
             }
         } else if local_use == LocalUse::Interact {
-            self.repeat_interacted = true;
+            self.suppress_held_pose_for_interaction();
         }
         if local_use == LocalUse::Nothing {
             return;

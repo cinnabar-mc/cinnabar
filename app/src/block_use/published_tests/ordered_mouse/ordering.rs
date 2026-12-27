@@ -435,6 +435,59 @@ fn ordered_mouse_refused_use_and_attack_expire_with_their_frame() {
 }
 
 #[test]
+fn ordered_mouse_refused_actor_use_suppresses_the_pose_until_a_fresh_press() {
+    let (mut world, _) = mouse_fixture();
+    item_use_tests::hold_air_item(&mut world, "minecraft:iron_sword", 1, [].into());
+    actor_use_tests::sync_local_player(
+        &mut world,
+        protocol_ids::ActorDataKey::InteractText,
+        protocol::ActorMetadataValue::String("action.interact.fixture".into()),
+    );
+    mouse_frame(&mut world, MouseButton::Right, &[]);
+    let (network, mut captured) =
+        NetworkHandle::<PackApplication>::stub_capturing_packets_with_capacity(2);
+    let filler = protocol::swing_arm_packet(42, protocol::SwingSource::Build);
+    for _ in 0..2 {
+        network.send_inventory_packet(filler.clone()).unwrap();
+    }
+    world.insert_resource(network);
+
+    mouse_frame(&mut world, MouseButton::Right, &[ButtonState::Pressed]);
+    assert_eq!(captured.drain(), [filler.clone(), filler]);
+    let runtime = world.resource::<BlockUseRuntime>();
+    assert!(!runtime.press_pending());
+    assert!(!runtime.press_consumed(), "the send was refused");
+    assert!(runtime.suppresses_held_pose(), "the actor took the pose");
+
+    mouse_frame(&mut world, MouseButton::Right, &[]);
+    assert!(captured.drain().is_empty(), "the refused press must expire");
+    assert!(world.resource::<BlockUseRuntime>().suppresses_held_pose());
+    assert!(
+        world
+            .resource::<SemanticInputSnapshot>()
+            .phase(Action::Use)
+            .held
+    );
+
+    mouse_frame(
+        &mut world,
+        MouseButton::Right,
+        &[ButtonState::Released, ButtonState::Pressed],
+    );
+    assert_eq!(actor_order(&mut captured), [(ActorUseAction::Interact, 0)]);
+    assert!(world.resource::<BlockUseRuntime>().press_consumed());
+
+    actor_use_tests::remove(&mut world);
+    actor_use_tests::clear_line(&mut world);
+    mouse_frame(
+        &mut world,
+        MouseButton::Right,
+        &[ButtonState::Released, ButtonState::Pressed],
+    );
+    assert!(!world.resource::<BlockUseRuntime>().suppresses_held_pose());
+}
+
+#[test]
 fn ordered_mouse_backend_keyboard_focus_reset_discards_the_whole_batch() {
     let (mut world, mut captured) = mouse_fixture();
     world

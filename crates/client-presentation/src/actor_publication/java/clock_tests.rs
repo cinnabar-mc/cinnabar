@@ -72,6 +72,7 @@ fn local_item_use_moves_between_physics_ticks_when_the_actor_fraction_wraps() {
                 consume,
                 actor_alpha,
                 Some(&timing),
+                true,
             );
             let expected = if item == BOW {
                 JavaUse::Bow {
@@ -99,8 +100,15 @@ fn local_item_use_moves_between_physics_ticks_when_the_actor_fraction_wraps() {
             use_elapsed_ticks: Some(elapsed + 1),
             ..Default::default()
         };
-        let next_hand =
-            first_person_hand(&rig, Some(item), Some(item), consume, 0.7, Some(&next_tick));
+        let next_hand = first_person_hand(
+            &rig,
+            Some(item),
+            Some(item),
+            consume,
+            0.7,
+            Some(&next_tick),
+            true,
+        );
         assert_eq!(
             java::first_person_item(next_hand, java::JavaItemMesh::Sprite, false),
             previous.unwrap(),
@@ -124,7 +132,16 @@ fn local_use_stop_and_retained_items_ignore_a_stale_actor_use_counter() {
     };
     for item in ["minecraft:golden_apple", BOW] {
         assert_eq!(
-            first_person_hand(&rig, Some(item), Some(item), Some(32), 0.2, Some(&timing)).using,
+            first_person_hand(
+                &rig,
+                Some(item),
+                Some(item),
+                Some(32),
+                0.2,
+                Some(&timing),
+                false,
+            )
+            .using,
             None,
         );
     }
@@ -137,6 +154,7 @@ fn local_use_stop_and_retained_items_ignore_a_stale_actor_use_counter() {
             Some(32),
             0.2,
             Some(&timing),
+            true,
         )
         .using,
         None,
@@ -150,6 +168,7 @@ fn local_use_stop_and_retained_items_ignore_a_stale_actor_use_counter() {
             None,
             0.2,
             Some(&timing),
+            true,
         )
         .using,
         Some(JavaUse::Block),
@@ -180,6 +199,7 @@ fn local_use_does_not_move_equip_or_unpredicted_use_to_the_physics_clock() {
             Some(32),
             0.25,
             Some(&timing),
+            true,
         );
         assert!((hand.equip - 0.3).abs() < 1e-6);
         assert_eq!(

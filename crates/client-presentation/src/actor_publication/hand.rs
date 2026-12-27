@@ -868,6 +868,7 @@ pub(super) struct SourceKey {
     sampled_consume: Option<(f32, f32)>,
     sampled_body_yaw: f32,
     equipped: Option<actor_animation::JavaHeldItem>,
+    sword_blocking: bool,
     use_frame: (Option<u32>, Option<AnimationFrameKey>),
 }
 
@@ -878,9 +879,9 @@ pub(super) fn source_key(
     animation: Option<actor_animation::AttachableAnimationInput<'_>>,
     alpha: f32,
 ) -> Option<SourceKey> {
-    let rig = stream
-        .authority()
-        .actor_rig(stream.local_player_runtime_id())?;
+    let authority = stream.authority();
+    let runtime_id = stream.local_player_runtime_id();
+    let rig = authority.actor_rig(runtime_id)?;
     let mut java = rig.java;
     java.local_swing_alpha = None;
     java.body_frame_alpha = None;
@@ -901,6 +902,12 @@ pub(super) fn source_key(
         hand: rig.hand,
         java,
         equipped: rig.java_equipped.cloned(),
+        sword_blocking: rig.java_equipped.is_some_and(|item| {
+            render_model::java_animation::is_java_sword(&item.identifier)
+                && authority
+                    .actor(runtime_id)
+                    .is_some_and(client_world::ActorSnapshot::is_using_item)
+        }),
         use_frame: (
             consume,
             animation.map(|input| {

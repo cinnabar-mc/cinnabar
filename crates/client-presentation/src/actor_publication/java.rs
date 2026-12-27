@@ -86,7 +86,7 @@ pub(super) fn java_bow_frame(use_ticks: u32) -> u32 {
 }
 
 /// Java's first-person hand, using the physics clock for local item use and the actor clock
-/// for equip progress. Sword blocking keeps the actor's use flag.
+/// for equip progress. Sword blocking samples the actor's current use flag.
 pub(super) fn first_person_hand(
     rig: &ActorRigSnapshot<'_>,
     main: Option<&str>,
@@ -94,6 +94,7 @@ pub(super) fn first_person_hand(
     consume_ticks: Option<u32>,
     alpha: f32,
     item_animation: Option<&actor_animation::AttachableAnimationInput<'_>>,
+    using_item: bool,
 ) -> JavaHand {
     let [previous, current] = rig.java.equip;
     let (use_ticks, use_alpha) = use_clock(rig.hand[1].use_ticks, alpha, item_animation);
@@ -102,7 +103,7 @@ pub(super) fn first_person_hand(
         equip: previous + (current - previous) * alpha,
         using: main.and_then(|item| {
             let ticks = if is_java_sword(item) {
-                rig.hand[1].use_ticks
+                u32::from(using_item)
             } else {
                 use_ticks
             };
@@ -643,7 +644,8 @@ pub(super) fn hand_source(
     let artwork = inputs.artwork;
     let motion = inputs.motion;
     let runtime_id = inputs.presentation.submission.input.identity.runtime_id;
-    let mut rig = stream.authority().actor_rig(runtime_id)?;
+    let authority = stream.authority();
+    let mut rig = authority.actor_rig(runtime_id)?;
     if rig.held_item_scale.is_some() {
         cache.native_pose.apply(&mut inputs);
         rig.held_item_scale = cache.native_pose.held_item_scale;
@@ -651,6 +653,7 @@ pub(super) fn hand_source(
     if render_model::is_pack_rig_id(render_model::EntityRigId(rig.rig.0)) {
         return None;
     }
+    let actor = authority.actor(runtime_id)?;
     let main = cache.displayed_main(rig.java_equipped, equipment_input.main.as_ref());
     let selected = owner_equipment
         .main
@@ -665,6 +668,7 @@ pub(super) fn hand_source(
         consume_ticks,
         alpha,
         item_animation.as_ref(),
+        actor.is_using_item(),
     );
     let retained_equipment = ActorEquipmentInput {
         main: main.clone(),
@@ -680,15 +684,9 @@ pub(super) fn hand_source(
         },
         false,
     );
-    let main_selection = main.as_ref().and_then(|item| {
-        Some(equipment.select_held_item(
-            item,
-            stream.authority().actor(runtime_id)?,
-            &rig,
-            main_attachable_input,
-            true,
-        ))
-    });
+    let main_selection = main
+        .as_ref()
+        .map(|item| equipment.select_held_item(item, actor, &rig, main_attachable_input, true));
     if vanilla_draws(main.as_ref(), equipment_input.off.as_ref(), |item| {
         main_selection
             .as_ref()
@@ -739,7 +737,6 @@ pub(super) fn hand_source(
                 animation_frame: java_bow_frame(use_ticks),
                 ..main_attachable_input
             };
-            let actor = stream.authority().actor(runtime_id)?;
             cache.native_pose.apply(&mut inputs);
             let layer = equipment.first_person_selected_attachable(
                 &inputs.presentation.submission,
@@ -795,7 +792,6 @@ pub(super) fn hand_source(
             input.frame_alpha = alpha;
             let input =
                 super::hand::attachable_hand_input(equipment_input, owner_equipment, input, true);
-            let actor = stream.authority().actor(runtime_id)?;
             let selected = equipment.select_held_item(item, actor, &rig, input, true);
             icon_fallback = selected.uses_icon_fallback();
             if icon_fallback {
