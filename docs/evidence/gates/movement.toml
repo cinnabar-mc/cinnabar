@@ -203,6 +203,14 @@ summary = "Surface-exit and wet-jump sprint stops, server sprint resets and thei
 closes_when = "Both pass."
 
 [[gap]]
+id = "movement-replayed-water-sprint"
+kind = "defect"
+gate = "P3-MOVEMENT"
+paths = ["crates/gameplay/src/movement/physics/controller_frame.rs"]
+summary = "Against a wall in shallow water with sprint held, one recorded replay used the sprinting water drag for a tick where Cinnabar uses the walking drag, which moved four ticks by up to 0.0015 blocks."
+closes_when = "The recording replays exactly."
+
+[[gap]]
 id = "movement-elytra-ascent"
 kind = "unverified"
 gate = "P3-MOVEMENT"
