@@ -23,11 +23,12 @@ struct Bitmap {
     chars: Vec<String>,
 }
 
-/// A complete overlay, ready to precede outline pages in source-path order.
+/// Trimmed bitmap glyphs on the same raster grid as the outline.
 pub struct JavaFont {
     pub(super) pixel_height: u32,
-    pub(super) glyphs: BTreeMap<char, GlyphMetrics>,
-    pub(super) pages: Vec<FontTexturePage>,
+    pub(super) glyphs: BTreeMap<char, RasterizedGlyph>,
+    pub(super) source_bytes: u64,
+    pub(super) source_hash: Sha256,
 }
 
 impl JavaFont {
@@ -46,31 +47,28 @@ impl JavaFont {
         let mut font = Self {
             pixel_height: face.raster_em_pixels(),
             glyphs: BTreeMap::new(),
-            pages: Vec::new(),
+            source_bytes: files.providers.len() as u64,
+            source_hash: Sha256::new().chain_update(&files.providers),
         };
         let mut sheets = files.sheets;
+        let mut charge = 0;
         for bitmap in definition.providers {
             let bytes = sheets
                 .remove(&bitmap.file)
                 .ok_or_else(|| invalid("missing or repeated Java font sheet"))?;
-            let name = bitmap
-                .file
-                .strip_prefix("minecraft:font/")
-                .filter(|name| name.ends_with(".png") && !name.contains(['/', '\\']))
-                .ok_or_else(|| invalid("invalid Java font sheet name"))?;
-            let page = font.pages.len();
-            if bitmap.kind != "bitmap" || page >= assets::MAX_FONT_PAGES {
+            if bitmap.kind != "bitmap"
+                || !bitmap
+                    .file
+                    .strip_prefix("minecraft:font/")
+                    .is_some_and(|name| name.ends_with(".png") && !name.contains(['/', '\\']))
+            {
                 return Err(invalid("invalid Java bitmap provider"));
             }
             let coverage = bitmap.coverage(&bytes, pixel)?;
-            bitmap.map(&coverage, pixel, page as u16, &mut font.glyphs)?;
-            let size = coverage.dimensions();
-            font.pages.push(providers::page(
-                &format!("font/java-{page:03}-{name}"),
-                &bytes,
-                coverage.into_raw().into_boxed_slice(),
-                size,
-            )?);
+            charge = providers::add_charge(charge, coverage.as_raw().len())?;
+            bitmap.map(&coverage, pixel, &mut font.glyphs)?;
+            font.source_hash.update(&bytes);
+            font.source_bytes += bytes.len() as u64;
         }
         if !sheets.is_empty() || font.glyphs.is_empty() {
             return Err(invalid("incomplete Java font providers"));
@@ -136,8 +134,7 @@ impl Bitmap {
         &self,
         sheet: &GrayImage,
         pixel: u32,
-        page: u16,
-        glyphs: &mut BTreeMap<char, GlyphMetrics>,
+        glyphs: &mut BTreeMap<char, RasterizedGlyph>,
     ) -> Result<(), FontCompileError> {
         let w = sheet.width() / self.chars[0].chars().count() as u32;
         let h = sheet.height() / self.chars.len() as u32;
@@ -153,14 +150,17 @@ impl Bitmap {
                 let Some(ink) = trim_to_ink(cell.as_raw(), w as usize, h as usize) else {
                     continue;
                 };
-                let (left, top) = (x + ink.x, y + ink.y);
+                if glyphs.len() == assets::MAX_FONT_GLYPHS {
+                    return Err(invalid("Java font exceeds the glyph bound"));
+                }
                 let bearing_y = ink.y as i32 - i32::from(self.ascent) * pixel as i32;
                 glyphs.insert(
                     codepoint,
-                    GlyphMetrics {
+                    RasterizedGlyph {
                         codepoint,
-                        page,
-                        uv: [left, top, left + ink.width, top + ink.height].map(|v| v as u16),
+                        width: ink.width,
+                        height: ink.height,
+                        alpha: ink.alpha,
                         bearing: [
                             ink.x as i16,
                             i16::try_from(bearing_y)

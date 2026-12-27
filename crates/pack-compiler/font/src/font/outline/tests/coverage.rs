@@ -256,9 +256,19 @@ fn java_cells_keep_exact_ink_and_unmapped_outline_glyphs_in_one_catalog() {
     let compiled =
         compile_outline_with_overlay(&path, &bytes, manifest, config, Some(&java)).unwrap();
     let catalog = assets::RuntimeFontCatalog::decode(&compiled.bytes, manifest).unwrap();
-    let page = |ch| &catalog.pages()[usize::from(catalog.glyph(ch).unwrap().page)];
+    // A transparent space still draws a quad and must not split an ASCII batch.
+    assert_latin_on_first_page(&catalog);
     let a = catalog.glyph('A').unwrap();
-    assert!(page('A').source_path.starts_with("font/java-"));
+    let page = &catalog.pages()[usize::from(a.page)];
+    assert!(page.source_path.starts_with("font/java-outline-"));
+    let [left, top, right, bottom] = a.uv.map(usize::from);
+    for y in top - 1..=bottom {
+        for x in left - 1..=right {
+            if x < left || x == right || y < top || y == bottom {
+                assert_eq!(page.pixels.bytes()[y * page.width as usize + x], 0);
+            }
+        }
+    }
     assert_eq!(a.bearing, [2, -12]);
     assert_eq!(a.advance_64, 10 * 64);
     assert_eq!(
@@ -273,7 +283,6 @@ fn java_cells_keep_exact_ink_and_unmapped_outline_glyphs_in_one_catalog() {
     for ch in ['世', 'ب', 'Ж', ' ', REQUIRED_REPLACEMENT] {
         let original = rasterize(&font, ch, config.pixel_height).unwrap();
         let actual = catalog.glyph(ch).unwrap();
-        assert!(page(ch).source_path.starts_with("font/provider-"));
         assert_eq!(actual.advance_64, original.advance_64);
         assert_eq!(actual.bearing, original.bearing);
         assert_eq!(glyph_pixels(&catalog, ch), original.alpha.as_ref());

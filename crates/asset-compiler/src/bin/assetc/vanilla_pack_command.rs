@@ -1,6 +1,6 @@
 //! `assetc vanilla-pack`: the development path to the bounded unpack first-run setup uses.
 
-use std::{error::Error, fs, io::Write, path::Path, time::Duration};
+use std::{error::Error, fs, io::Write, path::Path};
 
 use assets::{
     VanillaSource, java_font,
@@ -68,12 +68,12 @@ fn download(url: &str, file: &mut fs::File, limit: Option<u64>) -> Result<(), Bo
         .enable_all()
         .build()?;
     runtime.block_on(async {
-        let client = reqwest::Client::builder().https_only(true).build()?;
-        let mut request = client.get(url);
-        if limit.is_some() {
-            request = request.timeout(Duration::from_secs(60));
-        }
-        let mut response = request.send().await?.error_for_status()?;
+        let client = reqwest::Client::builder()
+            .https_only(true)
+            .connect_timeout(vanilla_pack::CONNECT_TIMEOUT)
+            .read_timeout(vanilla_pack::READ_TIMEOUT)
+            .build()?;
+        let mut response = client.get(url).send().await?.error_for_status()?;
         let mut remaining = limit.unwrap_or(u64::MAX);
         while let Some(chunk) = response.chunk().await? {
             remaining = remaining

@@ -39,14 +39,21 @@ pub(super) fn compile(
     let add_bed = config.include_original_symbols
         && !codepoints.contains_key(&symbols::BED_CODEPOINT)
         && !overlay.is_some_and(|font| font.glyphs.contains_key(&symbols::BED_CODEPOINT));
-    if add_bed && codepoints.len() == assets::MAX_FONT_GLYPHS {
-        return Err(invalid("original symbols exceed the glyph bound"));
+    let glyph_count =
+        codepoints.len() + usize::from(add_bed) + overlay.map_or(0, |font| font.glyphs.len());
+    if glyph_count > assets::MAX_FONT_GLYPHS {
+        return Err(invalid("complete font exceeds the glyph bound"));
     }
     let mut charge = if add_bed {
         providers::add_charge(0, symbols::bed_alpha_charge(config.pixel_height)?)?
     } else {
         0
     };
+    if let Some(java) = overlay {
+        for glyph in java.glyphs.values() {
+            charge = providers::add_charge(charge, glyph.alpha.len())?;
+        }
+    }
     let mut selected = Vec::with_capacity(codepoints.len());
     for (codepoint, (base, style)) in codepoints {
         let metrics = if font.lookup_glyph_index(base) == 0 {
@@ -85,8 +92,13 @@ pub(super) fn compile(
     if add_bed {
         rasterized.push(symbols::bed(config.pixel_height)?);
     }
-    // Tallest-first shelves within a tier waste the least room.
-    rasterized.sort_unstable_by_key(|glyph| {
+    // Pack both sources together so spaces and letters share a padded atlas page.
+    let mut ordered: Vec<&RasterizedGlyph> = Vec::with_capacity(glyph_count);
+    ordered.extend(&rasterized);
+    if let Some(java) = overlay {
+        ordered.extend(java.glyphs.values());
+    }
+    ordered.sort_unstable_by_key(|glyph| {
         (
             packing_tier(glyph.codepoint),
             std::cmp::Reverse(glyph.height),
@@ -94,8 +106,9 @@ pub(super) fn compile(
         )
     });
     let side = config.atlas_side;
-    let ranges = page_ranges(&rasterized, side)?;
-    let source_total = source_bytes.len() as u64 * ranges.len() as u64;
+    let ranges = page_ranges(&ordered, side)?;
+    let source_length = source_bytes.len() as u64 + overlay.map_or(0, |font| font.source_bytes);
+    let source_total = source_length * ranges.len() as u64;
     let decoded_bytes = coverage_len(side)? as u64 * ranges.len() as u64;
     if source_total > MAX_FONT_SOURCE_BYTES {
         return Err(FontCompileError::SourceTooLarge {
@@ -105,24 +118,29 @@ pub(super) fn compile(
     if decoded_bytes > MAX_FONT_SOURCE_BYTES || ranges.len() > assets::MAX_FONT_PAGES {
         return Err(invalid("complete outline pages exceed carrier bounds"));
     }
-    let mut glyphs = Vec::new();
-    let mut pages = Vec::new();
-    if let Some(java) = overlay {
-        glyphs.extend(java.glyphs.values().copied());
-        pages.extend_from_slice(&java.pages);
-    }
+    // The mixed atlas binds the provider JSON, sheets in provider order and outline bytes.
+    let (prefix, hash) = match overlay {
+        Some(java) => ("java-outline", java.source_hash.clone()),
+        None => ("provider-0", Sha256::new()),
+    };
+    let source_sha256 = hash.chain_update(source_bytes).finalize().into();
+    let mut glyphs = Vec::with_capacity(glyph_count);
+    let mut pages = Vec::with_capacity(ranges.len());
     for (index, (first, last)) in ranges.into_iter().enumerate() {
-        let (mut next, pixels) = pack(&rasterized[first..last], side)?;
+        let (mut next, pixels) = pack(&ordered[first..last], side)?;
         for glyph in &mut next {
-            glyph.page = pages.len() as u16;
+            glyph.page = index as u16;
         }
         glyphs.extend(next);
-        pages.push(providers::page(
-            &format!("font/provider-0-{}px-{index:03}.png", config.pixel_height),
-            source_bytes,
-            pixels,
-            (side, side),
-        )?);
+        pages.push(FontTexturePage {
+            source_path: format!("font/{prefix}-{}px-{index:03}.png", config.pixel_height).into(),
+            source_bytes: source_length as u32,
+            source_sha256,
+            pixels_sha256: Sha256::digest(&pixels).into(),
+            width: side,
+            height: side,
+            pixels: FontPixels::Coverage(pixels.into()),
+        });
     }
     glyphs.sort_unstable_by_key(|glyph| glyph.codepoint);
     let bytes = encode_font_catalog(manifest, &glyphs, &pages)?;
@@ -134,11 +152,8 @@ pub(super) fn compile(
             schema: FONT_CARRIER_SCHEMA,
             glyphs: glyphs.len(),
             pages: pages.len(),
-            source_bytes: pages.iter().map(|page| u64::from(page.source_bytes)).sum(),
-            decoded_bytes: pages
-                .iter()
-                .map(|page| page.pixels.bytes().len() as u64)
-                .sum(),
+            source_bytes: source_total,
+            decoded_bytes,
             source_manifest_sha256: manifest,
             carrier_sha256,
         },
@@ -163,7 +178,7 @@ fn packing_tier(codepoint: char) -> u8 {
 
 /// Splits shelves at page boundaries and rejects oversized glyphs before page allocation.
 fn page_ranges(
-    glyphs: &[RasterizedGlyph],
+    glyphs: &[&RasterizedGlyph],
     side: u32,
 ) -> Result<Vec<(usize, usize)>, FontCompileError> {
     let mut ranges = Vec::new();

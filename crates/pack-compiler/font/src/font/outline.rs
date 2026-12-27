@@ -302,7 +302,7 @@ fn synthetic_replacement(pixel_height: u32) -> Result<RasterizedGlyph, FontCompi
 
 /// Packs raster coverage without retaining unused RGB channels.
 fn pack(
-    rasterized: &[RasterizedGlyph],
+    rasterized: &[&RasterizedGlyph],
     side: u32,
 ) -> Result<(Vec<GlyphMetrics>, Box<[u8]>), FontCompileError> {
     let mut coverage = vec![0; coverage_len(side)?];

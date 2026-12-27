@@ -149,8 +149,8 @@ async fn download_to(
     progress: &mut impl FnMut(u64, Option<u64>),
 ) -> Result<()> {
     let client = reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(30))
-        .read_timeout(Duration::from_secs(60))
+        .connect_timeout(vanilla_pack::CONNECT_TIMEOUT)
+        .read_timeout(vanilla_pack::READ_TIMEOUT)
         .build()?;
     let resume_from = fs::metadata(partial).map_or(0, |meta| meta.len());
     let mut request = client.get(url);
