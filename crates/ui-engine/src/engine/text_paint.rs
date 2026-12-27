@@ -146,15 +146,25 @@ pub(super) struct LabelMetrics<'a> {
 }
 
 /// Line metrics for a fallback face of default-font texel glyphs, such as private-use sheet
-/// glyphs, behind a label face with `face` metrics. [`label_metrics`] then draws each fallback
-/// texel at the same size as in a default-font label, or `None` when the face has no height.
-pub fn default_texel_fallback_metrics(face: FontLineMetrics) -> Option<FontLineMetrics> {
-    let height = u64::from(face.ascent_64) + u64::from(face.descent_64);
-    if height == 0 {
+/// glyphs, behind a label face with `face` metrics and the face's `smooth` sizing rule.
+/// [`label_metrics`] then draws each fallback texel at the same size as in a default-font label,
+/// or `None` when the face has no height.
+pub fn default_texel_fallback_metrics(
+    face: FontLineMetrics,
+    smooth: bool,
+) -> Option<FontLineMetrics> {
+    let (numerator, denominator) = if smooth {
+        (u64::from(FONT_INK_TEXELS) * 64, u64::from(face.em_64))
+    } else {
+        (
+            u64::from(FONT_DESIGN_PIXEL_TEXELS) * OUTLINE_LABEL_HEIGHT_GUI as u64 * 64,
+            u64::from(face.ascent_64) + u64::from(face.descent_64),
+        )
+    };
+    if denominator == 0 {
         return None;
     }
-    let label_64 = u64::from(FONT_DESIGN_PIXEL_TEXELS) * OUTLINE_LABEL_HEIGHT_GUI as u64 * 64;
-    let scale = |value: u32| u32::try_from(u64::from(value) * label_64 / height).ok();
+    let scale = |value: u32| u32::try_from(u64::from(value) * numerator / denominator).ok();
     Some(FontLineMetrics {
         em_64: scale(face.em_64)?,
         ascent_64: scale(face.ascent_64)?,

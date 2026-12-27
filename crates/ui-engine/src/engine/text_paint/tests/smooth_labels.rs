@@ -157,3 +157,72 @@ fn smooth_labels_size_to_an_eight_gui_pixel_em_and_one_em_line_box() {
         "smooth layout width {width}, expected {expected_width}"
     );
 }
+
+/// Sheet glyphs a smooth label draws through its fallback keep their default-font texel size.
+#[test]
+fn smooth_sheet_fallbacks_keep_default_texel_size() {
+    let (font, profile) = smooth_font();
+    let alias = profile.json_ui_alias.unwrap();
+    let metrics = TextMetrics::for_viewport([1280, 720], DpiScale::new(1.0).unwrap(), Some(2));
+    let px = metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
+    let selected = font.font_named(alias);
+    let source = selected.line_metrics().unwrap();
+    let fallback_metrics = default_texel_fallback_metrics(source, true).unwrap();
+    assert_eq!(fallback_metrics.em_64, FONT_INK_TEXELS * 64);
+
+    let em: u32 = 26;
+    let pixels: Arc<[u8]> = vec![255; (em * em) as usize].into();
+    let page = FontTexturePage {
+        source_path: "font/smooth-sheet-fallback.png".into(),
+        source_bytes: pixels.len() as u32,
+        source_sha256: [5; 32],
+        pixels_sha256: Sha256::digest(&pixels).into(),
+        width: em,
+        height: em,
+        pixels: FontPixels::Coverage(pixels),
+    };
+    let glyphs = [GlyphMetrics {
+        codepoint: '\u{e100}',
+        page: 0,
+        uv: [0, 0, em as u16, em as u16],
+        bearing: [0, -10],
+        advance_64: em as i16 * 64,
+    }];
+    let manifest = [6; 32];
+    let bytes = encode_font_catalog(manifest, &glyphs, &[page]).unwrap();
+    let sheets = Arc::new(
+        RuntimeFontCatalog::decode(&bytes, manifest)
+            .unwrap()
+            .with_rendering(FontRendering::NativeSdf)
+            .with_line_metrics(fallback_metrics)
+            .unwrap(),
+    );
+    let face = font
+        .font_named(alias)
+        .with_first_fallback(&|_| Some(Arc::clone(&sheets)));
+    let catalog = fixture_font().with_named_font(profile.name, &face).unwrap();
+    let options = TextOptions {
+        font_type: Some(alias.into()),
+        ..Default::default()
+    };
+    let mut layouts = TextLayoutCache::new(8, 1 << 20);
+    let request = painted_label_request(
+        metrics,
+        "\u{e100}",
+        [0.0, 0.0, 400.0, 40.0],
+        &catalog,
+        1.0,
+        &options,
+        TextAlign::Left,
+        px,
+    );
+    let layout = layouts.layout(request).unwrap();
+    let glyph = &layout.glyphs()[0];
+    assert_eq!(glyph.resolved_codepoint, '\u{e100}');
+    let expected_advance = f64::from(em as i32 * 64) * f64::from(metrics.scale.get());
+    let advance = f64::from(glyph.pen_64[1] - glyph.pen_64[0]);
+    assert!(
+        (advance - expected_advance).abs() <= 4.0,
+        "smooth sheet fallback advance {advance}, expected {expected_advance}"
+    );
+}
