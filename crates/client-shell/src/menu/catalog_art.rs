@@ -57,8 +57,7 @@ enum Attempt {
 impl MenuCatalog {
     /// Queues only the first advertised avatar, independently of later status changes.
     pub(super) fn apply_ping(&mut self, ping: bridge::ServerPing) {
-        if ping.online
-            && let Some(url) = ping.avatar_url
+        if let Some(url) = ping.avatar_url
             && !self.feeds.server_avatars.contains_key(&ping.address)
             && self
                 .servers
@@ -270,7 +269,11 @@ mod tests {
     fn saved_avatar_survives_changed_urls_and_offline_pings_until_removed() {
         let mut menu = saved_menu();
         let cached = seed_launcher_art(&menu, FIRST);
-        menu.catalog.apply_ping(ping(FIRST));
+        menu.catalog.apply_ping(bridge::ServerPing {
+            online: false,
+            ..ping(FIRST)
+        });
+        assert!(!menu.catalog.feeds.pings[ADDRESS].online);
         menu.catalog.apply_ping(ping(SECOND));
         test_time::eventually("the first advertised avatar", || {
             menu.poll_catalog_art();

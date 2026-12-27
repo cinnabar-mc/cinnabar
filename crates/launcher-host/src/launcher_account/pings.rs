@@ -85,7 +85,7 @@ where
             });
         pong.avatar_url = pong
             .avatar_url
-            .filter(|url| crate::remote_images::LAUNCHER_ART.accepts(url));
+            .filter(|url| crate::catalog_art::accepts_avatar_url(url));
         publish(shared, |snapshot| {
             let unread = snapshot.pings.get_or_insert_default();
             if let Some(old) = unread.iter_mut().find(|old| old.address == pong.address) {
@@ -175,6 +175,7 @@ mod tests {
         let first = "https://example.test/first.png";
         for url in [
             Some("http://example.test/invalid"),
+            Some("https:example.test/invalid"),
             Some(first),
             Some("https://example.test/new.png"),
             None,
