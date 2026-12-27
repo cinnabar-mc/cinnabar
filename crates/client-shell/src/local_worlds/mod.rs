@@ -21,6 +21,7 @@ use bevy::{
 };
 
 use launcher::local_worlds::world::WorldThumbnail;
+use launcher::menu::{LocalWorldCard, MenuList, worlds_tab::world_card};
 use model::{Effect, Event, Input, Screen, WorldsMenu};
 
 use client::WorldsClient;
@@ -39,9 +40,14 @@ pub struct LocalWorlds {
     client: Option<WorldsClient>,
     /// Saved worlds' menu thumbnails by id, read as the list arrives.
     thumbnails: HashMap<String, WorldThumbnail>,
+    /// The Play list we last filled, valid until a model edit or thumbnail change.
+    published_cards: Option<MenuList<LocalWorldCard>>,
     /// The signed-in account, kept for a manager attached later.
     host: Host,
 }
+
+/// The install's world manager and catalog survive joining and leaving individual sessions.
+impl session_scope::ProcessScoped for LocalWorlds {}
 
 impl Default for LocalWorlds {
     fn default() -> Self {
@@ -50,6 +56,7 @@ impl Default for LocalWorlds {
             manager: None,
             client: None,
             thumbnails: HashMap::new(),
+            published_cards: None,
             host: Host::SignedOut,
         }
     }
@@ -87,8 +94,9 @@ impl LocalWorlds {
 
     /// Resets the attached menu and requests its initial data from the worker.
     fn attachment_effects(&mut self) -> Vec<Effect> {
-        self.menu = WorldsMenu::default();
-        let mut effects = self.menu.update(Input::Refresh);
+        let menu = self.menu_mut();
+        *menu = WorldsMenu::default();
+        let mut effects = menu.update(Input::Refresh);
         effects.push(Effect::LoadPrefs);
         effects
     }
@@ -138,8 +146,37 @@ impl LocalWorlds {
         &self.menu
     }
 
+    /// Inputs and replies can both change saved worlds, including optimistic settings edits.
+    fn menu_mut(&mut self) -> &mut WorldsMenu {
+        self.published_cards = None;
+        &mut self.menu
+    }
+
+    /// Rebuilds Play cards if the catalog or the destination changed. Returns whether it ran.
+    pub(crate) fn sync_cards(&mut self, cards: &mut MenuList<LocalWorldCard>) -> bool {
+        if self
+            .published_cards
+            .as_ref()
+            .is_some_and(|published| published.shares_storage(cards))
+        {
+            return false;
+        }
+        cards.replace(
+            self.menu
+                .worlds()
+                .iter()
+                .map(|world| LocalWorldCard {
+                    thumbnail: self.thumbnail(&world.id),
+                    ..world_card(world)
+                })
+                .collect(),
+        );
+        self.published_cards = Some(cards.clone());
+        true
+    }
+
     pub fn input(&mut self, input: Input) {
-        let effects = self.menu.update(input);
+        let effects = self.menu_mut().update(input);
         self.dispatch(effects);
         if self.client.is_none() {
             self.end_transfer();
@@ -158,7 +195,7 @@ impl LocalWorlds {
         } else {
             return;
         };
-        let effects = self.menu.apply(event);
+        let effects = self.menu_mut().apply(event);
         self.dispatch(effects);
     }
 
@@ -172,7 +209,7 @@ impl LocalWorlds {
             if let Event::Deleted(id) = &reply.event {
                 self.thumbnails.remove(id);
             }
-            let effects = self.menu.apply(reply.event);
+            let effects = self.menu_mut().apply(reply.event);
             self.dispatch(effects);
         }
     }
@@ -185,6 +222,7 @@ impl LocalWorlds {
 
     /// Keeps `image` as world `id`'s thumbnail and saves it beside the world.
     pub fn save_thumbnail(&mut self, id: &str, image: Vec<u8>) {
+        self.published_cards = None;
         let image = Arc::from(image);
         if let Some(client) = &self.client {
             client.save_thumbnail(id.to_owned(), Arc::clone(&image));
@@ -240,7 +278,7 @@ impl Plugin for LocalWorldsPlugin {
 impl LocalWorlds {
     /// Delivers a core event without a core, dropping the effects it would send back.
     pub(crate) fn apply(&mut self, event: model::Event) {
-        self.menu.apply(event);
+        self.menu_mut().apply(event);
     }
 }
 
