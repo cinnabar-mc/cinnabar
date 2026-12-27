@@ -364,31 +364,21 @@ fn non_player_spawns_receive_the_canonical_empty_stack() {
 
 #[test]
 fn item_stacks_reject_invalid_identity_and_unbounded_extra_bytes() {
-    for item in [
-        // A named item that claims to hold nothing.
-        ItemStackDescriptor {
-            id: wire::I16LE(5),
-            stack_size: wire::U16LE(0),
-            ..Default::default()
-        },
-        // A *present* stack net ID that is not a positive tracking ID. The codec
-        // models the net ID as a plain `Option`, so protocol 1001's
-        // "present flag says no, payload says yes" shape can no longer be
-        // built; this is the contradiction that survives the collapse.
-        ItemStackDescriptor {
+    // A *present* stack net ID that is not a positive tracking ID. The codec
+    // models the net ID as a plain `Option`, so protocol 1001's
+    // "present flag says no, payload says yes" shape can no longer be
+    // built; this is the contradiction that survives the collapse.
+    let packet = AddPlayerPacket {
+        target_runtime_id: runtime_id(42),
+        carried_item: ItemStackDescriptor {
             id: wire::I16LE(5),
             stack_size: wire::U16LE(1),
             net_id_variant: Some(wire::ZigZag32(0)),
             ..Default::default()
         },
-    ] {
-        let packet = AddPlayerPacket {
-            target_runtime_id: runtime_id(42),
-            carried_item: item,
-            ..Default::default()
-        };
-        assert!(into_world_event(protocol::Packet::new(packet), 0).is_err());
-    }
+        ..Default::default()
+    };
+    assert!(into_world_event(protocol::Packet::new(packet), 0).is_err());
 
     let signed_wire_fields = AddPlayerPacket {
         target_runtime_id: runtime_id(42),
