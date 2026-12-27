@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use super::{EditForm, Effect, Pending, Screen, WorldsMenu};
+use super::{EditForm, Effect, PromptFor, Screen, WorldsMenu};
 
 /// What the edit form does once its settings are saved.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -39,7 +39,7 @@ impl WorldsMenu {
         self.edit = None;
         self.screen = Screen::List;
         match std::mem::take(&mut self.after_save) {
-            AfterSave::Play => self.gate(Pending::Play),
+            AfterSave::Play => self.gate(PromptFor::Play),
             AfterSave::Close | AfterSave::Export => Vec::new(),
         }
     }

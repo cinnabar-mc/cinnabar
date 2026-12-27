@@ -100,7 +100,7 @@ pub struct NewWorld {
     pub game_mode: GameMode,
     pub generator: Generator,
     pub difficulty: Difficulty,
-    /// Older callers may send a host identity; only BDS is accepted.
+    /// Omitting the server selects BDS.
     pub backend: Option<Backend>,
     pub seed: Option<i64>,
     pub options: super::options::WorldOptions,
@@ -145,6 +145,13 @@ pub struct Setup {
     /// `native`, `container`, `translated` or `none`.
     pub runtime: String,
     pub reason: Option<String>,
+}
+
+/// BDS availability for the world menu, independent of the open world.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct BdsStatus {
+    pub setup: Option<Setup>,
+    pub unavailable: Option<UnavailableReason>,
 }
 
 /// Status of the open local world; `error` is a short reason with no local paths.

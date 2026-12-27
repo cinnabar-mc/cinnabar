@@ -197,7 +197,8 @@
       "doc": "Local-world host identity, including the marker retained for older saved worlds.",
       "derive": ["Clone", "Copy", "Debug", "Default", "Deserialize", "Eq", "PartialEq", "Serialize"],
       "variants": [
-        {"rust_name": "Bds", "go_name": "BackendBds", "value": "bds", "doc": "Bedrock Dedicated Server, the only supported local-world host.", "default": true},
+        {"rust_name": "Bds", "go_name": "BackendBds", "value": "bds", "doc": "Bedrock Dedicated Server.", "default": true},
+        {"rust_name": "Unastar", "go_name": "BackendUnastar", "value": "unastar", "doc": "Experimental local Rust server."},
         {"rust_name": "LegacyDragonfly", "go_name": "BackendLegacyDragonfly", "value": "dragonfly", "doc": "Saved-world marker only; conversion is required before opening on BDS."}
       ]
     },

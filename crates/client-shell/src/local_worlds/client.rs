@@ -220,10 +220,10 @@ fn failed(error: WorldError) -> Event {
     Event::Failed(error.public_message())
 }
 
-fn prefs_event(manager: &Manager, route: &CoreRoute, update: PrefsUpdate) -> Event {
+fn prefs_event(manager: &Manager, update: PrefsUpdate) -> Event {
     manager
         .prefs(update)
-        .map_or_else(failed, |prefs| Event::Prefs(prefs, route.status(manager)))
+        .map_or_else(failed, |prefs| Event::Prefs(prefs, manager.bds_status()))
 }
 
 /// Runs one effect; reported statuses hold a running world at starting until the core routes it.
@@ -261,15 +261,12 @@ fn execute(
             Err(WorldError::EulaRequired) => Event::EulaRequired,
             Err(error) => failed(error),
         },
-        Effect::LoadPrefs | Effect::PollPrefs => {
-            prefs_event(manager, route, PrefsUpdate::default())
-        }
+        Effect::LoadPrefs | Effect::PollPrefs => prefs_event(manager, PrefsUpdate::default()),
         Effect::SetPrefs {
             dismiss_docker_prompt,
             redetect,
         } => prefs_event(
             manager,
-            route,
             PrefsUpdate {
                 docker_prompt_dismissed: dismiss_docker_prompt.then_some(true),
                 redetect,

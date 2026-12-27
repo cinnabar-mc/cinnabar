@@ -14,6 +14,9 @@ pub(super) fn draw(
     mut y: f32,
     editing: bool,
 ) -> Result<f32, PaintError> {
+    if let Some(error) = local_view.form_error {
+        y = caption(canvas, error, area, y)? + space(canvas, 1);
+    }
     if !local_view.options_available() {
         return Ok(y);
     }
@@ -22,9 +25,6 @@ pub(super) fn draw(
         .as_ref()
         .filter(|_| editing)
         .map_or(&local_view.create.options, |edit| &edit.options);
-    if let Some(error) = local_view.form_error {
-        y = caption(canvas, error, area, y)? + space(canvas, 1);
-    }
     for &id in O::ALL {
         let definition = id.definition();
         if definition.tab != local_view.tab || (editing && definition.creation_only) {

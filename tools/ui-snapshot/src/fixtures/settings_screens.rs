@@ -412,7 +412,7 @@ pub(super) fn settings_general_diagnostics_on() -> Fixture {
     }
     view.settings_options = Arc::new(options);
     view.focused_action = Some(MenuAction::SettingsOption(
-        SettingId::ExperimentalUnastarServer.index() as u16,
+        SettingId::RecordNetworkSession.index() as u16,
         0,
     ));
     Fixture::Menu(Box::new(view))

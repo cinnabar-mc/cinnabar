@@ -7,9 +7,12 @@ work: [the platform ledger](evidence/gates/platform.toml).
 
 ## Local server
 
-New and imported worlds default to Minecraft's official Bedrock Dedicated Server (BDS).
-Infinite and Flat terrain use the same host. Creation waits for runtime detection and refuses
-unsupported hosts. Accepting the Minecraft EULA is required before downloading or opening BDS.
+Choose **Server** under **Create New World → General**. Each new form defaults to **BDS**.
+The launcher saves the choice in `world.json` and uses it every time the world opens.
+Imported worlds and existing BDS saves use Minecraft's official Bedrock Dedicated Server (BDS).
+
+Creating a BDS world waits for runtime detection and refuses unsupported hosts.
+Accepting the Minecraft EULA is required before downloading or opening BDS.
 
 | Runtime | Where |
 | --- | --- |
@@ -22,16 +25,20 @@ The exact server version and container image come from `assets/bedrock-target.js
 Linux server and pinned guest runtime on first use and does not offer Docker installation.
 See [Android](android.md) for the remaining device and lifecycle acceptance work.
 
-### Experimental Unastar server
+### Rust BDS (Experimental)
 
-Enable **Settings → General → Advanced → Experimental Unastar server (dev)** to run a
-protocol-matched NetherNet build of Unastar offline without Docker or BDS setup.
+Choose **Rust BDS (Experimental)** to play offline without Docker or BDS setup.
+Install a NetherNet build of Unastar that matches the client's protocol.
+If the binary is missing, the world stays saved and you can retry after installing it.
 Set `CINNABAR_UNASTAR_BIN` before starting Cinnabar or install `unastar` (`unastar.exe` on
 Windows) in `<user_data_root>/unastar/` or beside the core executable, in that order.
 
-Each world gets separate terrain and player data under `unastar/` in its save folder.
-BDS levels and packs stay separate. Turn the option off to reopen the BDS save.
-Both world types default to `super_flat`. For Infinite worlds, set
+Rust BDS stores terrain and player data under `unastar/` in the world's save folder.
+Older launchers skip Rust BDS saves. Keep the folder and reopen it with a version that supports Rust BDS.
+The old global setting is ignored. Any experimental data in an existing BDS folder stays
+there and is not migrated. World packs, multiplayer and `.mcworld` export require a Bedrock level.
+
+Both Rust BDS world types default to `super_flat`. For Infinite worlds, set
 `CINNABAR_UNASTAR_GENERATOR=bedrock` with a server built with `bedrock-worldgen`.
 
 ### Saved Dragonfly worlds

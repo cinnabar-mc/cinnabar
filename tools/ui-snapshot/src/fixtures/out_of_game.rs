@@ -338,15 +338,9 @@ pub(super) fn play_worlds_importing() -> Fixture {
 
 /// Drives Create World through the real menu while the Docker probe reports `reason`.
 pub(super) fn docker_prompt(reason: launcher::local_worlds::world::UnavailableReason) -> Fixture {
-    use launcher::local_worlds::world::{Prefs, Setup, SetupState, WorldStatus};
+    use launcher::local_worlds::world::{BdsStatus, Prefs, Setup, SetupState};
     use launcher::local_worlds::{Event, Input, WorldsMenu};
-    let status = WorldStatus {
-        state: bridge::WorldState::Idle,
-        world_id: None,
-        backend: None,
-        paused: false,
-        pause_supported: true,
-        error: None,
+    let status = BdsStatus {
         setup: Some(Setup {
             state: SetupState::Unsupported,
             version: None,
@@ -359,8 +353,7 @@ pub(super) fn docker_prompt(reason: launcher::local_worlds::world::UnavailableRe
             runtime: "none".into(),
             reason: None,
         }),
-        backend_unavailable_reason: Some(reason),
-        max_players: None,
+        unavailable: Some(reason),
     };
     let mut worlds = WorldsMenu::default();
     let _ = worlds.apply(Event::Prefs(Prefs::default(), status.clone()));
@@ -538,6 +531,18 @@ pub(super) const WORLD_FORM_STATES: &[State] = &[
         size: SIZE,
         gui_scale: GUI_SCALE,
         fixture: || world_create(0),
+    },
+    State {
+        name: "world-create-unastar",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: || {
+            let Fixture::Menu(mut view) = world_create(0) else {
+                unreachable!("world_create is a menu fixture")
+            };
+            view.local.create.backend = bridge::Backend::Unastar;
+            Fixture::Menu(view)
+        },
     },
     State {
         name: "world-create-advanced",

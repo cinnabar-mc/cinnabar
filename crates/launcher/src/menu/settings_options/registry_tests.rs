@@ -51,30 +51,18 @@ fn cinnabar_badge_display_is_independent_and_defaults_on() {
 }
 
 #[test]
-fn unastar_is_a_local_opt_in_under_general_advanced() {
-    let id = SettingId::ExperimentalUnastarServer;
-    assert_eq!(
-        SettingPanel::GeneralAdvanced.options().nth(2).unwrap().id,
-        id
-    );
-    assert!(id.definition().reset_group.is_empty());
-    let mut settings = SettingsOptions::default();
-    assert!(!settings.experimental_unastar_server());
-    assert!(settings.set(id.index(), 1));
-    let saved = serde_json::to_value(&settings).unwrap();
-    assert_eq!(saved["values"]["experimental_unastar_server"], 1);
-    let loaded = SettingsOptions::decode(&serde_json::to_vec(&saved).unwrap()).unwrap();
-    assert!(loaded.experimental_unastar_server());
-    assert!(
-        loaded.encode_transfer().unwrap()["values"]
-            .get(id.name())
-            .is_none()
-    );
-    assert!(
-        !SettingsOptions::decode_transfer(&saved)
-            .unwrap()
-            .experimental_unastar_server()
-    );
+fn retired_unastar_override_is_ignored_without_losing_other_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(super::SETTINGS_FILE);
+    let bytes = br#"{"values":{"experimental_unastar_server":1,"verbose_logging":1}}"#;
+    std::fs::write(&path, bytes).unwrap();
+    let loaded = SettingsOptions::load(&path);
+    assert_eq!(loaded, SettingsOptions::decode(bytes).unwrap());
+    assert!(loaded.verbose_logging());
+    assert_eq!(SettingId::from_name("experimental_unastar_server"), None);
+    loaded.save(&path).unwrap();
+    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert!(saved["values"].get("experimental_unastar_server").is_none());
 }
 
 #[test]
