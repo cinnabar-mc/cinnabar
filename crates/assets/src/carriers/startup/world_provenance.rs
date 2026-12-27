@@ -10,8 +10,10 @@
 use std::path::Path;
 
 use crate::{
-    RuntimeAssets, RuntimeAtmosphereAssets, canonical_source_manifest_sha256,
-    registry_header_protocol,
+    BlockFace, DIAGNOSTIC_MATERIAL, NetworkIdMode, RuntimeAssets, RuntimeAtmosphereAssets,
+    VisualKind, canonical_source_manifest_sha256,
+    facts::{block::RESERVED_BLOCK_NAME, pack::PINNED_BEHAVIOR_CUBES},
+    pinned_block_state_by_name, registry_header_protocol,
 };
 
 use super::{ATMOSPHERE_COMPILE_COMMAND, AssetStartupError, COMPILE_COMMAND, format_sha256};
@@ -66,6 +68,42 @@ pub(crate) fn verify_world_carrier(
                 actual: format_sha256(actual),
                 rebuild_command,
             });
+        }
+    }
+    verify_world_textures(path, runtime)
+}
+
+/// Rejects carriers built without the pinned cube bindings even when their input hashes match.
+fn verify_world_textures(path: &Path, runtime: &RuntimeAssets) -> Result<(), AssetStartupError> {
+    let error = |block, detail| AssetStartupError::WorldBlockTexture {
+        path: path.to_path_buf(),
+        block,
+        detail,
+    };
+    let cube = |name| {
+        pinned_block_state_by_name(name)
+            .and_then(|id| runtime.resolve_known(NetworkIdMode::Sequential, id))
+            .filter(|block| block.kind() == VisualKind::Cube)
+            .ok_or_else(|| error(name, "no known cube visual"))
+    };
+    let fallback = cube(RESERVED_BLOCK_NAME)?
+        .face(BlockFace::Down)
+        .material_id();
+    if fallback == DIAGNOSTIC_MATERIAL {
+        return Err(error(
+            RESERVED_BLOCK_NAME,
+            "no missing_tile fallback texture",
+        ));
+    }
+    let missing_tile = runtime.material(fallback).texture;
+    for name in PINNED_BEHAVIOR_CUBES {
+        let block = cube(name)?;
+        for face in BlockFace::ALL {
+            let material = block.face(face).material_id();
+            if material == DIAGNOSTIC_MATERIAL || runtime.material(material).texture == missing_tile
+            {
+                return Err(error(name, "a fallback face texture"));
+            }
         }
     }
     Ok(())

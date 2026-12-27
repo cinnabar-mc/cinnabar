@@ -156,6 +156,43 @@ fn compile(
 }
 
 #[test]
+fn vanilla_bedrock_binding_prefers_pack_layer_then_spelling() {
+    let base = base();
+    let mut bedrock = keys().block_sources()[0].clone();
+    bedrock.name = "minecraft:bedrock".into();
+    bedrock.binding_name = "bedrock".into();
+    let keys = MaterialKeys::from_entries([(1, "state")]).with_sources([], [], [bedrock]);
+    let dirt = [114, 79, 53, 255];
+    let custom = [20, 30, 200, 255];
+    let terrain = json!({"texture_data":{
+        "dirt":{"textures":"textures/dirt"},
+        "custom":{"textures":"textures/custom"}
+    }});
+    let pixels = vec![("textures/dirt", dirt), ("textures/custom", custom)];
+    let qualified = json!({"minecraft:bedrock":{"textures":"dirt"}});
+    let lower = (terrain, qualified, pixels);
+    let bare = json!({"bedrock":{"textures":"custom"}});
+    let higher = (json!({}), bare, vec![]);
+    let same_layer = (
+        lower.0.clone(),
+        json!({"minecraft:bedrock":{"textures":"dirt"}, "bedrock":{"textures":"custom"}}),
+        lower.2.clone(),
+    );
+    for (view, pixel) in [
+        (stack(&[lower, higher]), custom),
+        (stack(&[same_layer]), dirt),
+    ] {
+        let compiled = compile(&view, &base, &keys);
+        let runtime = base.with_block_overlay(2, &compiled.overlay).unwrap();
+        let block = runtime.resolve(NetworkIdMode::Sequential, 0);
+        assert_eq!(
+            material_color(&runtime, block.face(BlockFace::Up).material_id()),
+            pixel
+        );
+    }
+}
+
+#[test]
 fn terrain_state_variants_and_removal_preserve_their_own_rasters() {
     let base = base();
     let keys = keys();

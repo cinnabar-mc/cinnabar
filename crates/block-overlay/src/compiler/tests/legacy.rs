@@ -174,6 +174,35 @@ fn legacy_texture_bindings_do_not_alias_unrelated_custom_namespaces() {
     }
 }
 
+#[test]
+fn applying_legacy_textures_prefers_pack_layer_then_spelling() {
+    let qualified = json!({"minecraft:bedrock":{"textures":"brick"}});
+    let bare = json!({"bedrock":{"textures":"other"}});
+    let same_layer =
+        json!({"minecraft:bedrock":{"textures":"brick"}, "bedrock":{"textures":"other"}});
+    for (view, name, expected) in [
+        (
+            legacy_view(&[qualified, bare]),
+            "minecraft:bedrock",
+            "other",
+        ),
+        (legacy_view(&[same_layer]), "minecraft:bedrock", "brick"),
+        (
+            legacy_view(&[
+                json!({"minecraft:sea_lantern":{"textures":"brick"}}),
+                json!({"seaLantern":{"textures":"other"}}),
+            ]),
+            "minecraft:sea_lantern",
+            "other",
+        ),
+    ] {
+        let bindings = super::super::legacy::TextureBindings::new(&view);
+        let mut components = CustomVisualComponents::default();
+        assert!(bindings.apply(name, &mut components));
+        assert_eq!(components.materials.unwrap()[0].texture.as_ref(), expected);
+    }
+}
+
 fn legacy_view(layers: &[Value]) -> LayeredPackView {
     let archives = layers
         .iter()

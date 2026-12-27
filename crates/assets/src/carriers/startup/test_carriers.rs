@@ -31,6 +31,70 @@ fn manifest() -> [u8; 32] {
     super::canonical_source_manifest_sha256(super::VANILLA_SOURCE_JSON)
 }
 
+/// A world carrier with distinct cube art and a reserved fallback texture.
+pub fn synthetic_world_assets() -> crate::CompiledAssets {
+    use crate::{
+        BlockFlags, BlockVisual, CompiledAssets, CompiledBiomeAssets, ContributorRole,
+        LightProperties, Material, TextureArray, TextureMip, TexturePage, TextureRef, VisualKind,
+        VisualSupport,
+        facts::{block::RESERVED_BLOCK_NAME, pack::PINNED_BEHAVIOR_CUBES},
+        pinned_block_state_by_name,
+    };
+
+    let reserved = pinned_block_state_by_name(RESERVED_BLOCK_NAME).unwrap() as usize;
+    let cubes =
+        PINNED_BEHAVIOR_CUBES.map(|name| pinned_block_state_by_name(name).unwrap() as usize);
+    let count = 1 + reserved.max(cubes.into_iter().max().unwrap());
+    let diagnostic = BlockVisual::diagnostic(BlockFlags::CUBE_GEOMETRY, ContributorRole::Primary);
+    let cube = BlockVisual {
+        faces: [1; 6],
+        kind: VisualKind::Cube,
+        support: VisualSupport::Exact,
+        ..diagnostic
+    };
+    let mut visuals = vec![diagnostic; count];
+    visuals[0] = cube;
+    for id in cubes {
+        visuals[id] = cube;
+    }
+    visuals[reserved] = BlockVisual {
+        faces: [2; 6],
+        ..cube
+    };
+    let mips = [16_u32, 8, 4, 2, 1]
+        .into_iter()
+        .map(|size| TextureMip {
+            size,
+            rgba8: [0x11, 0x77, 0xaa]
+                .into_iter()
+                .flat_map(|color| std::iter::repeat_n(color, (size * size * 4) as usize))
+                .collect(),
+        })
+        .collect::<Vec<_>>();
+    CompiledAssets {
+        visuals: visuals.into(),
+        light_properties: vec![LightProperties::new(0, 15).unwrap(); count].into(),
+        hashed: vec![(0xdbf4_4120, 0)].into(),
+        materials: (0..3)
+            .map(|layer| Material {
+                texture: TextureRef::new(0, layer).unwrap(),
+                ..Material::unvaried()
+            })
+            .collect(),
+        model_templates: Box::new([]),
+        model_quads: Box::new([]),
+        animations: Box::new([]),
+        animation_frames: Box::new([]),
+        texture_pages: vec![TexturePage::new(TextureArray {
+            layers: 3,
+            mips: mips.into(),
+        })]
+        .into(),
+        biomes: CompiledBiomeAssets::diagnostic(),
+        provenance: *crate::pinned_world_provenance(),
+    }
+}
+
 /// An entity carrier with one original source; `seed` varies its identity.
 pub fn synthetic_entity_blob(seed: u8) -> Box<[u8]> {
     crate::encode_entity_blob(&synthetic_entity_assets(seed)).unwrap()

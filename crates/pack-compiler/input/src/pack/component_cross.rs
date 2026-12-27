@@ -33,16 +33,7 @@ pub(super) fn install(
             ModelFamily::Cross => record.canonical_state.as_ref() == "{}",
             // Cubes take a behavior material only where the resource pack is silent; a
             // legacy-alias binding (sea_lantern's `seaLantern`) already textures the block.
-            ModelFamily::Cube => {
-                let name = record
-                    .name
-                    .strip_prefix("minecraft:")
-                    .unwrap_or(&record.name);
-                ![Some(name), legacy_resource_pack_block_alias(name)]
-                    .into_iter()
-                    .flatten()
-                    .any(|key| blocks.entries.contains_key(key))
-            }
+            ModelFamily::Cube => blocks.world_binding_name(&record.name).is_none(),
             _ => false,
         })
         .map(|record| (record.name.as_ref(), record.model_family))
@@ -80,7 +71,10 @@ pub(super) fn install(
         let name = if cross.is_none() {
             legacy_resource_pack_block_alias(name).unwrap_or(name)
         } else {
-            name
+            blocks
+                .world_binding_name(identifier)
+                .filter(|&key| key == identifier)
+                .unwrap_or(name)
         };
         if !blocks.entries.contains_key(name) && blocks.entries.len() >= MAX_TEXTURE_KEYS {
             return Err(AssetError::TooManyTextureKeys {

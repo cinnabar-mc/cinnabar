@@ -2,6 +2,35 @@ use super::support::*;
 use pack_compile_input::read_pack;
 
 #[test]
+fn qualified_block_entry_supplies_exact_textures_and_leaf_metadata() {
+    let directory = tempfile::tempdir().expect("qualified block pack");
+    write_pack(
+        directory.path(),
+        r#"{
+            "minecraft:oak_leaves":{"textures":"qualified", "isotropic":{"up":true},
+                                     "ambient_occlusion_exponent":0.5},
+            "oak_leaves":{"textures":"bare", "isotropic":true}
+        }"#,
+        r#"{"texture_data":{
+            "qualified":{"textures":"textures/blocks/leaf_qualified"},
+            "bare":{"textures":"textures/blocks/leaf_bare"}
+        }}"#,
+        EMPTY_FLIPBOOKS,
+    );
+    let pack = read_pack(directory.path()).expect("read qualified block entry");
+    let leaves = record("minecraft:oak_leaves", "{}");
+    for name in ["oak_leaves", "minecraft:oak_leaves"] {
+        assert_eq!(pack.blocks.get_exact_scalar(name), Some("qualified"));
+    }
+    let flags = [0, 0, 0, assets::MATERIAL_FLAG_ISOTROPIC, 0, 0];
+    assert_eq!(pack.blocks.isotropic_face_flags(&leaves), flags);
+    assert_eq!(
+        pack.blocks.leaf_world_metadata(&leaves).unwrap(),
+        (flags, Some(0.5_f32.to_bits()))
+    );
+}
+
+#[test]
 fn exact_side_caps_and_static_terrain_accessors_fail_closed() {
     let valid = tempfile::tempdir().expect("valid cactus pack");
     write_pack(

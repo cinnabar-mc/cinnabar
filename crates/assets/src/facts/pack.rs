@@ -1,12 +1,28 @@
 //! Typed pack rules shared by registry validation and cold asset compilation.
 
 use super::rules::BLOCK_POLICY_BYTES;
-use crate::EntityRenderMaterial;
+use crate::{EntityRenderMaterial, VisualKind};
 use serde::Deserialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::OnceLock,
 };
+
+/// Pinned full cubes whose textures come from behavior-pack block definitions.
+pub const PINNED_BEHAVIOR_CUBES: [&str; 6] = [
+    "minecraft:polished_calcite_bricks",
+    "minecraft:polished_calcite",
+    "minecraft:snow_bricks",
+    "minecraft:chiseled_packed_ice",
+    "minecraft:chiseled_soulshale",
+    "minecraft:packed_ice_bricks",
+];
+
+/// Pinned non-cube visuals that require behavior-pack block definitions.
+pub const PINNED_BEHAVIOR_NON_CUBES: [(&str, VisualKind); 2] = [
+    ("minecraft:red_shrub", VisualKind::Cross),
+    ("minecraft:shelf_mushroom", VisualKind::Model),
+];
 
 macro_rules! domain {
     ($name:ident { $($variant:ident),+ $(,)? }) => {

@@ -15,9 +15,8 @@ use ::assets::{
     AtmosphereRole, AtmosphereTexture, BlobProvenance, BlockFlags, BlockVisual, CompiledAssets,
     CompiledAtmosphereAssets, CompiledBiomeAssets, CompiledEntityAssets, EntityAssetKind,
     EntityAssetSource, EntityAssetSymbol, FontPixels, FontTexturePage, GlyphMetrics, Material,
-    NO_ANIMATION, NO_MODEL_TEMPLATE, NetworkIdMode, TextureArray, TextureMip, TexturePage,
-    TextureRef, VisualKind, encode_atmosphere_blob, encode_blob, encode_entity_blob,
-    encode_font_catalog,
+    NO_ANIMATION, NetworkIdMode, TextureArray, TextureMip, TexturePage, TextureRef,
+    encode_atmosphere_blob, encode_blob, encode_entity_blob, encode_font_catalog,
 };
 use cinnabar::args::{ClientArgs, ParseOutcome};
 use diagnostics::metrics::{DiagnosticQuadTracker, MetricsCollector};
@@ -61,65 +60,9 @@ const FIXTURE_PROVENANCE: BlobProvenance = BlobProvenance {
     biome_registry_sha256: [0x3C; 32],
 };
 
+/// Encodes a world carrier with valid pinned provenance and distinct fallback art.
 fn synthetic_blob() -> Box<[u8]> {
-    let mips = [16_u32, 8, 4, 2, 1]
-        .into_iter()
-        .map(|size| {
-            let bytes_per_layer = (size * size * 4) as usize;
-            let mut rgba8 = vec![0_u8; bytes_per_layer * 2];
-            rgba8[..bytes_per_layer].fill(0x11);
-            rgba8[bytes_per_layer..].fill(0x77);
-            TextureMip {
-                size,
-                rgba8: rgba8.into_boxed_slice(),
-            }
-        })
-        .collect::<Vec<_>>()
-        .into_boxed_slice();
-    encode_blob(&CompiledAssets {
-        visuals: vec![BlockVisual {
-            native_material: assets::native_material::NativeMaterialFacts::Unresolved,
-            faces: [1; 6],
-            flags: BlockFlags::CUBE_GEOMETRY,
-            kind: VisualKind::Cube,
-            support: ::assets::VisualSupport::Exact,
-            contributor_role: ::assets::ContributorRole::Primary,
-            model_template: NO_MODEL_TEMPLATE,
-            animation: NO_ANIMATION,
-            variant: 0,
-            destroy: assets::compiled::block_destroy::BlockDestroyFacts::Unresolved,
-        }]
-        .into_boxed_slice(),
-        light_properties: vec![::assets::LightProperties::new(0, 15).unwrap()].into_boxed_slice(),
-        hashed: vec![(0xdbf4_4120, 0)].into_boxed_slice(),
-        materials: vec![
-            Material {
-                texture: TextureRef::DIAGNOSTIC,
-                flags: 0,
-                animation: NO_ANIMATION,
-                ..assets::Material::unvaried()
-            },
-            Material {
-                texture: TextureRef::new(0, 1).unwrap(),
-                flags: 0,
-                animation: NO_ANIMATION,
-                ..assets::Material::unvaried()
-            },
-        ]
-        .into_boxed_slice(),
-        model_templates: Box::new([]),
-        model_quads: Box::new([]),
-        animations: Box::new([]),
-        animation_frames: Box::new([]),
-        texture_pages: vec![TexturePage::new(TextureArray {
-            layers: 2,
-            mips: mips.into(),
-        })]
-        .into_boxed_slice(),
-        biomes: CompiledBiomeAssets::diagnostic(),
-        provenance: *pinned_world_provenance(),
-    })
-    .unwrap()
+    encode_blob(&assets::carriers::startup::test_carriers::synthetic_world_assets()).unwrap()
 }
 
 fn synthetic_atmosphere_blob(seed: u8) -> Box<[u8]> {
@@ -420,9 +363,9 @@ fn valid_blob_decodes_once_and_reports_identity_and_counts() {
     assert_eq!(loaded.metrics.source_tag, pinned.tag.as_ref());
     assert_eq!(loaded.metrics.source_sha256, pinned.sha256.as_ref());
     assert_eq!(loaded.metrics.blob_sha256, expected_hash);
-    assert_eq!(loaded.metrics.texture_layers, 2);
-    assert_eq!(loaded.metrics.texture_bytes_including_mips, 2_728);
-    assert_eq!(loaded.metrics.material_count, 2);
+    assert_eq!(loaded.metrics.texture_layers, 3);
+    assert_eq!(loaded.metrics.texture_bytes_including_mips, 4_092);
+    assert_eq!(loaded.metrics.material_count, 3);
     assert!(loaded.notice.is_none());
     assert_eq!(loaded.atmosphere.selected_path(), atmosphere_path);
     assert_eq!(loaded.entities.selected_path(), entity_path);

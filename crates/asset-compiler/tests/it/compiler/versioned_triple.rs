@@ -48,8 +48,10 @@ fn write_minimal_pack(resource_pack: &Path) {
     write_biome_fixture(resource_pack);
 }
 
+/// Runs the world compiler with the selected source manifest and registry fixtures.
 fn run_assetc_compile(
     directory: &Path,
+    manifest: &str,
     resource_pack: &Path,
     registry: &Path,
     light_registry: &Path,
@@ -57,7 +59,7 @@ fn run_assetc_compile(
     let source_manifest = directory.join("vanilla-source.json");
     let biome_registry = directory.join("biome-registry.bin");
     let output_blob = directory.join("vanilla-out.mcbea");
-    fs::write(&source_manifest, br#"{"schema":1}"#).expect("write source manifest fixture");
+    fs::write(&source_manifest, manifest).expect("write source manifest fixture");
     fs::write(&biome_registry, biome_registry_bytes(0, "minecraft:plains"))
         .expect("write biome registry fixture");
     Command::new(env!("CARGO_BIN_EXE_assetc"))
@@ -120,7 +122,13 @@ fn assetc_compiles_a_v2259_triple_whose_air_sits_at_an_arbitrary_identity() {
     fs::write(&registry, &registry_fixture).expect("write v2259 block registry fixture");
     fs::write(&light_registry, &light_fixture).expect("write v2259 light registry fixture");
 
-    let output = run_assetc_compile(directory.path(), &resource_pack, &registry, &light_registry);
+    let output = run_assetc_compile(
+        directory.path(),
+        r#"{"schema":1}"#,
+        &resource_pack,
+        &registry,
+        &light_registry,
+    );
     assert!(
         output.status.success(),
         "assetc failed: {}",
@@ -173,8 +181,13 @@ fn assetc_rejects_a_registry_from_another_protocol_naming_its_file() {
         fs::write(&registry, &block_fixture).expect("write block registry fixture");
         fs::write(&light_registry, &light_fixture).expect("write light registry fixture");
 
-        let output =
-            run_assetc_compile(directory.path(), &resource_pack, &registry, &light_registry);
+        let output = run_assetc_compile(
+            directory.path(),
+            r#"{"schema":1}"#,
+            &resource_pack,
+            &registry,
+            &light_registry,
+        );
         assert!(!output.status.success(), "{stale} must be rejected");
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(stderr.contains(stale), "{stderr}");
@@ -183,4 +196,67 @@ fn assetc_rejects_a_registry_from_another_protocol_naming_its_file() {
             "{stderr}"
         );
     }
+}
+
+#[test]
+fn pinned_compile_rejects_missing_tile_before_publishing_either_output() {
+    let directory = TempDir::new().unwrap();
+    let root = directory.path();
+    let pack = root.join("resource_pack");
+    write_minimal_pack(&pack);
+    fs::write(pack.join("blocks.json"), b"{}").unwrap();
+    fs::write(
+        pack.join("textures/terrain_texture.json"),
+        br#"{"texture_data":{"missing_tile":{"textures":"textures/blocks/stone"}}}"#,
+    )
+    .unwrap();
+    fs::create_dir_all(root.join(assets::vanilla_pack::BEHAVIOR_BLOCKS_DIR)).unwrap();
+
+    let name = assets::facts::pack::PINNED_BEHAVIOR_CUBES[0];
+    let mut cube = arbitrary_stone(1, 0x00b1_6c7b);
+    cube.name = name.into();
+    let records = [arbitrary_air(0, 0x00a1_7e57), cube];
+    let protocol = assets::active_content_registry_protocol();
+    let blocks = registry_bytes_for_protocol(protocol, &records);
+    let registry = root.join("registry.bin");
+    let light = root.join("light-registry.bin");
+    fs::write(&registry, &blocks).unwrap();
+    fs::write(
+        &light,
+        light_registry_bytes_for_protocol(protocol, &blocks, records.len()),
+    )
+    .unwrap();
+
+    let synthetic = run_assetc_compile(root, "{}", &pack, &registry, &light);
+    assert!(
+        synthetic.status.success(),
+        "{}",
+        String::from_utf8_lossy(&synthetic.stderr)
+    );
+    let blob = root.join("vanilla-out.mcbea");
+    let keys = blob.with_extension("matkeys.json");
+    let runtime = RuntimeAssets::decode(&fs::read(&blob).unwrap()).unwrap();
+    let cube = runtime.resolve(NetworkIdMode::Sequential, 1);
+    assert_eq!(cube.kind(), VisualKind::Cube);
+    assert_ne!(
+        cube.face(assets::BlockFace::Up).material_id(),
+        assets::DIAGNOSTIC_MATERIAL
+    );
+    fs::remove_file(&blob).unwrap();
+    fs::remove_file(&keys).unwrap();
+
+    let pinned = run_assetc_compile(
+        root,
+        assets::VANILLA_SOURCE_MANIFEST,
+        &pack,
+        &registry,
+        &light,
+    );
+    let stderr = String::from_utf8_lossy(&pinned.stderr);
+    assert!(!pinned.status.success(), "{stderr}");
+    assert!(
+        stderr.contains(name) && stderr.contains("fallback texture"),
+        "{stderr}"
+    );
+    assert!(!blob.exists() && !keys.exists());
 }
