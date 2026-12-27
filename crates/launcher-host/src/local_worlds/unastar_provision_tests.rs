@@ -215,9 +215,16 @@ fn local_builds_skip_release_downloads_and_reuse_verified_worldgen_data() {
     let mut spec = spec(dir.path());
     spec.world.backend = Backend::Unastar;
     let data = runner.provision.root.join("worldgen-data");
-    let bds = data.join("bds").join(&server_pin().server_version);
-    let java = &runner.provision.sources.get().unwrap().java;
-    let jar = data.join("java").join(&java.version).join("server.jar");
+    let sources = runner.provision.sources.get().unwrap();
+    let bds = data.join("bds").join(format!(
+        "{}-{}",
+        server_pin().server_version,
+        sources.bds.sha256
+    ));
+    let jar = data
+        .join("java")
+        .join(&sources.java.version)
+        .join("server.jar");
     for _ in 0..2 {
         let (command, _) = runner.configure(&spec, 1, &Cancel::never()).unwrap();
         assert_eq!(command.get_program(), local.as_os_str());
@@ -241,8 +248,33 @@ fn local_builds_skip_release_downloads_and_reuse_verified_worldgen_data() {
     assert_eq!(hits(&servers), [0, 1, 2]);
     assert_eq!(fs::read(&jar).unwrap(), bytes);
     fs::remove_dir_all(bds.join(DEFINITIONS)).unwrap();
+    assert!(runner.configure(&spec, 1, &Cancel::never()).is_err());
+    assert!(bds.join(PACKS).is_dir());
+    assert_eq!(hits(&servers), [0, 1, 2]);
+    fs::remove_dir_all(&bds).unwrap();
     runner.configure(&spec, 1, &Cancel::never()).unwrap();
     assert_eq!(hits(&servers), [0, 2, 2]);
+}
+
+#[test]
+fn a_late_publisher_keeps_the_winning_pack_directory_and_checks_its_digest() {
+    let dir = scratch();
+    let (runner, servers) = fixture(dir.path());
+    let cache = &runner.provision;
+    cache.downloads.accept_eula().unwrap();
+    let source = &cache.sources.get().unwrap().bds;
+    let dest = cache.root.join("fixture");
+    let publish = || cache.install_packs(&dest, source, &Cancel::never());
+    publish().unwrap();
+    let sentinel = dest.join("winner");
+    fs::write(&sentinel, b"original").unwrap();
+    publish().unwrap();
+    assert_eq!(hits(&servers), [0, 2, 0]);
+    assert_eq!(fs::read(&sentinel).unwrap(), b"original");
+    fs::write(dest.join(INSTALL_MANIFEST), b"{}").unwrap();
+    assert!(publish().is_err());
+    assert_eq!(fs::read(&sentinel).unwrap(), b"original");
+    assert_eq!(fs::read_dir(&cache.root).unwrap().count(), 1);
 }
 
 #[test]
@@ -272,15 +304,16 @@ fn both_release_formats_publish_only_the_verified_binary() {
     let dir = scratch();
     let (mut runner, servers) = fixture(dir.path());
     let cache = &mut runner.provision;
-    let dest = &runner.installed;
     assert!(matches!(
-        cache.install_binary(dest, &Cancel::never()),
+        cache.managed_binary(&Cancel::never()),
         Err(WorldError::EulaRequired)
     ));
     assert_eq!(hits(&servers), [0, 0, 0]);
     cache.downloads.accept_eula().unwrap();
-    assert!(cache.install_binary(dest, &Cancel::never()).unwrap());
-    assert_eq!(fs::read(dest).unwrap(), mock_binary(true));
+    let dest = cache.managed_binary(&Cancel::never()).unwrap().unwrap();
+    assert!(!runner.installed.exists());
+    assert!(dest.starts_with(cache.root.join("releases")));
+    assert_eq!(fs::read(&dest).unwrap(), mock_binary(true));
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -311,10 +344,47 @@ fn both_release_formats_publish_only_the_verified_binary() {
             archive,
         },
     );
-    let windows = cache.root.join("fixture.exe");
-    assert!(cache.install_binary(&windows, &Cancel::never()).unwrap());
-    assert_eq!(fs::read(windows).unwrap(), b"server");
-    assert!(!cache.root.join("LICENSE").exists());
+    let windows = cache.managed_binary(&Cancel::never()).unwrap().unwrap();
+    assert_eq!(fs::read(&windows).unwrap(), b"server");
+    assert!(!windows.with_file_name("LICENSE").exists());
+}
+
+#[test]
+fn upgrading_and_rolling_back_resolve_the_current_pin_after_local_installs() {
+    let dir = scratch();
+    let (mut runner, servers) = fixture(dir.path());
+    runner.provision.downloads.accept_eula().unwrap();
+    let cancel = Cancel::never();
+    let (first, managed) = runner.binary(&cancel).unwrap();
+    assert!(managed);
+    let release = &mut runner.provision.sources.get_mut().unwrap().release;
+    let original = std::mem::replace(&mut release.tag, "unastar-vnext".into());
+    let (next, managed) = runner.binary(&cancel).unwrap();
+    assert!(managed);
+    assert_ne!(first, next);
+    assert_eq!(hits(&servers), [2, 0, 0]);
+    runner.provision.sources.get_mut().unwrap().release.tag = original;
+    assert_eq!(runner.binary(&cancel).unwrap(), (first, true));
+    let key = triple(runner.provision.downloads.platform).unwrap();
+    let release = &mut runner.provision.sources.get_mut().unwrap().release;
+    release.targets.get_mut(key).unwrap().archive.sha256 = "0".repeat(64);
+    assert!(
+        runner
+            .binary(&cancel)
+            .unwrap_err()
+            .to_string()
+            .contains("SHA-256")
+    );
+    assert_eq!(hits(&servers), [3, 0, 0]);
+    fs::create_dir_all(runner.sibling.parent().unwrap()).unwrap();
+    fs::write(&runner.sibling, b"sibling").unwrap();
+    assert_eq!(
+        runner.binary(&cancel).unwrap(),
+        (runner.sibling.clone(), false)
+    );
+    fs::write(&runner.installed, b"manual").unwrap();
+    assert_eq!(runner.binary(&cancel).unwrap(), (runner.installed, false));
+    assert_eq!(hits(&servers), [3, 0, 0]);
 }
 
 #[test]
@@ -336,7 +406,7 @@ fn bad_hashes_never_replace_a_cache_or_publish_a_binary() {
     fs::write(&jar, b"old cache").unwrap();
     assert!(
         cache
-            .install_binary(&runner.installed, &Cancel::never())
+            .managed_binary(&Cancel::never())
             .unwrap_err()
             .to_string()
             .contains("SHA-256")
@@ -399,6 +469,42 @@ fn cancellation_mid_data_download_leaves_no_partial_install() {
 
 #[cfg(unix)]
 #[test]
+fn managed_retries_require_a_successful_probe_and_finish_interrupted_data_setup() {
+    use crate::local_worlds::test_support::write_script;
+
+    let dir = scratch();
+    let (runner, servers) = fixture(dir.path());
+    runner.provision.downloads.accept_eula().unwrap();
+    let mut spec = spec(dir.path());
+    spec.world.backend = Backend::Unastar;
+    spec.world.generator = launcher::local_worlds::world::Generator::Normal;
+    servers[1].stall_after.store(15, Ordering::SeqCst);
+    let (handle, cancel) = cancel_pair();
+    std::thread::scope(|scope| {
+        let task = scope.spawn(|| runner.configure(&spec, 1, &cancel));
+        test_time::eventually("managed release started downloading packs", || {
+            hits(&servers)[1] == 1 && runner.setup_progress().is_some_and(|s| s.bytes_done == 15)
+        });
+        drop(handle);
+        assert!(matches!(task.join().unwrap(), Err(WorldError::Cancelled)));
+    });
+    servers[1].stall_after.store(0, Ordering::SeqCst);
+    let (binary, managed) = runner.binary(&Cancel::never()).unwrap();
+    assert!(managed);
+    write_script(&binary, b"#!/bin/sh\nexit 1\n");
+    let error = runner.configure(&spec, 1, &Cancel::never()).unwrap_err();
+    assert!(error.to_string().contains("--capabilities"));
+    assert_eq!(hits(&servers), [1, 1, 0]);
+    write_script(&binary, &mock_binary(false));
+    let (command, _) = runner.configure(&spec, 1, &Cancel::never()).unwrap();
+    assert_eq!(command.get_program(), binary.as_os_str());
+    assert!(env_path(&command, "UNASTAR_BDS_DIR").is_dir());
+    assert!(env_path(&command, "UNASTAR_JAVA_SERVER_JAR").is_file());
+    assert_eq!(hits(&servers), [1, 2, 1]);
+}
+
+#[cfg(unix)]
+#[test]
 fn a_cold_open_installs_once_then_reuses_every_artifact_offline() {
     let dir = scratch();
     let (runner, servers) = fixture(dir.path());
@@ -407,10 +513,75 @@ fn a_cold_open_installs_once_then_reuses_every_artifact_offline() {
     spec.world.backend = Backend::Unastar;
     for _ in 0..2 {
         let (command, _) = runner.configure(&spec, 1, &Cancel::never()).unwrap();
-        assert_eq!(command.get_program(), runner.installed.as_os_str());
+        assert!(
+            Path::new(command.get_program()).starts_with(runner.provision.root.join("releases"))
+        );
+        assert!(!runner.installed.exists());
         assert!(env_path(&command, "UNASTAR_BDS_DIR").is_dir());
         assert!(env_path(&command, "UNASTAR_JAVA_SERVER_JAR").is_file());
         assert_eq!(hits(&servers), [1, 1, 1]);
+    }
+}
+
+/// Place the executable name in PAX metadata and force a GNU long name for a notice.
+fn extended_tar(archive: &Path, path: &[u8], kind: tar::EntryType) {
+    let encoder =
+        flate2::write::GzEncoder::new(File::create(archive).unwrap(), flate2::Compression::fast());
+    let mut tar = tar::Builder::new(encoder);
+    let mut append = |kind, name: &str, bytes: &[u8]| {
+        let mut header = tar::Header::new_ustar();
+        header.set_entry_type(kind);
+        header.set_size(bytes.len() as u64);
+        tar.append_data(&mut header, name, bytes).unwrap();
+    };
+    append(tar::EntryType::XGlobalHeader, "GlobalHead", b"11 uid=123\n");
+    append(tar::EntryType::Directory, "notices/", b"");
+    append(
+        tar::EntryType::Regular,
+        &format!("notices/{}", "a".repeat(140)),
+        b"text",
+    );
+    tar.append_pax_extensions([("path", path)]).unwrap();
+    let mut header = tar::Header::new_ustar();
+    header.set_entry_type(kind);
+    header.set_size(6);
+    tar.append_data(&mut header, "placeholder", b"server".as_slice())
+        .unwrap();
+    tar.into_inner().unwrap().finish().unwrap();
+}
+
+#[test]
+fn tar_resolves_extensions_and_accepts_a_dot_prefixed_root_binary() {
+    let dir = scratch();
+    let archive = dir.path().join("release");
+    let binary = dir.path().join("unastar");
+    extended_tar(&archive, b"./unastar", tar::EntryType::Regular);
+    extract_tar(&archive, &binary, &Cancel::never()).unwrap();
+    assert_eq!(fs::read(binary).unwrap(), b"server");
+    assert!(!dir.path().join("notices").exists());
+}
+
+#[test]
+fn resolved_tar_entries_still_reject_traversal_links_and_special_files() {
+    use tar::EntryType;
+
+    let dir = scratch();
+    let archive = dir.path().join("release");
+    let binary = dir.path().join("unastar");
+    for (path, kind) in [
+        ("../unastar", EntryType::Regular),
+        ("unastar", EntryType::Link),
+        ("unastar", EntryType::Symlink),
+        ("unastar", EntryType::Fifo),
+        ("unastar", EntryType::Char),
+        ("unastar", EntryType::Block),
+    ] {
+        extended_tar(&archive, path.as_bytes(), kind);
+        assert!(matches!(
+            extract_tar(&archive, &binary, &Cancel::never()),
+            Err(WorldError::Rejected(_))
+        ));
+        assert!(!binary.exists());
     }
 }
 

@@ -247,17 +247,21 @@ impl UnastarProvision {
         Ok(file.into_temp_path())
     }
 
-    /// A missing pin leaves discovery to local installs. Never overwrite a user's binary.
-    pub(super) fn install_binary(
-        &self,
-        destination: &Path,
-        cancel: &Cancel,
-    ) -> Result<bool, WorldError> {
+    /// Each pin owns a separate executable so upgrades and rollbacks never shadow local installs.
+    pub(super) fn managed_binary(&self, cancel: &Cancel) -> Result<Option<PathBuf>, WorldError> {
         let release = &self.sources.get_or_init(Sources::pinned).release;
         let Some(target) = triple(self.downloads.platform).and_then(|key| release.targets.get(key))
         else {
-            return Ok(false);
+            return Ok(None);
         };
+        let dir = self
+            .root
+            .join("releases")
+            .join(format!("{}-{}", release.tag, target.archive.sha256));
+        let destination = dir.join(&target.binary);
+        if destination.is_file() {
+            return Ok(Some(destination));
+        }
         let archive = self.fetch(&target.archive, &release.tag, cancel)?;
         let stage = tempfile::tempdir_in(&self.root).map_err(io_error)?;
         let binary = stage.path().join(&target.binary);
@@ -281,11 +285,14 @@ impl UnastarProvision {
             fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).map_err(io_error)?;
         }
         check_cancel(cancel)?;
-        TempPath::try_from_path(binary)
-            .map_err(io_error)?
-            .persist_noclobber(destination)
-            .map_err(|error| io_error(error.error))?;
-        Ok(true)
+        create_private_dir(&dir).map_err(io_error)?;
+        let staged = TempPath::try_from_path(binary).map_err(io_error)?;
+        if let Err(error) = staged.persist_noclobber(&destination)
+            && !(error.error.kind() == io::ErrorKind::AlreadyExists && destination.is_file())
+        {
+            return Err(io_error(error.error));
+        }
+        Ok(Some(destination))
     }
 
     /// Legacy builds accept an existing cache but never initiate a data download.
@@ -297,14 +304,22 @@ impl UnastarProvision {
     ) -> Result<(), WorldError> {
         let sources = self.sources.get_or_init(Sources::pinned);
         let data = std::path::absolute(self.root.join("worldgen-data")).map_err(io_error)?;
-        let bds = data.join("bds").join(&self.downloads.version);
+        let bds = data
+            .join("bds")
+            .join(format!("{}-{}", self.downloads.version, sources.bds.sha256));
         let jar = data
             .join("java")
             .join(&sources.java.version)
             .join("server.jar");
-        let has_bds =
-            has_packs(&bds) && unpack::install_digest(&bds).as_ref() == Some(&sources.bds.sha256);
+        let present = bds.try_exists().map_err(io_error)?;
+        let has_bds = present && packs_ready(&bds, &sources.bds);
         if required && !has_bds {
+            if present {
+                return Err(failed(format!(
+                    "incomplete Bedrock cache at {}",
+                    bds.display()
+                )));
+            }
             self.install_packs(&bds, &sources.bds, cancel)?;
         }
         if required || has_bds {
@@ -356,18 +371,18 @@ impl UnastarProvision {
         )
         .map_err(io_error)?;
         check_cancel(cancel)?;
-        let old = stage.path().join("old");
-        if dest.exists() {
-            fs::rename(dest, &old).map_err(io_error)?;
+        // A competing launcher may have published the same nonempty directory first.
+        match fs::rename(packs, dest) {
+            Ok(()) => Ok(()),
+            Err(_) if packs_ready(dest, source) => Ok(()),
+            Err(error) => Err(io_error(error)),
         }
-        if let Err(error) = fs::rename(packs, dest) {
-            if old.exists() {
-                let _ = fs::rename(old, dest);
-            }
-            return Err(io_error(error));
-        }
-        Ok(())
     }
+}
+
+/// A completed publication has both data trees and the requested archive digest.
+fn packs_ready(dir: &Path, source: &Artifact) -> bool {
+    has_packs(dir) && unpack::install_digest(dir).as_ref() == Some(&source.sha256)
 }
 
 /// A lone empty archive directory does not supply runtime data.
@@ -395,24 +410,27 @@ fn verified(path: &Path, artifact: &Artifact, cancel: &Cancel) -> Result<bool, W
 fn extract_tar(archive: &Path, binary: &Path, cancel: &Cancel) -> Result<(), WorldError> {
     let reader = flate2::read::GzDecoder::new(File::open(archive).map_err(io_error)?);
     let mut tar = tar::Archive::new(reader.take(BINARY_LIMITS.max_total_bytes));
+    let executable = Component::Normal(binary.file_name().expect("release binary"));
     let mut total = 0u64;
-    for (index, entry) in tar.entries().map_err(io_error)?.raw(true).enumerate() {
+    for (index, entry) in tar.entries().map_err(io_error)?.enumerate() {
         check_cancel(cancel)?;
         let mut entry = entry.map_err(io_error)?;
+        let kind = entry.header().entry_type();
         let path = entry.path().map_err(io_error)?;
+        let parts = path.components().filter(|part| *part != Component::CurDir);
         let size = entry.size();
         total = total.saturating_add(size);
         if index as u64 >= BINARY_LIMITS.max_entries
-            || !entry.header().entry_type().is_file()
             || size > BINARY_LIMITS.max_file_bytes
             || total > BINARY_LIMITS.max_total_bytes
-            || path
-                .components()
-                .any(|part| !matches!(part, Component::Normal(_) | Component::CurDir))
+            || parts
+                .clone()
+                .any(|part| !matches!(part, Component::Normal(_)))
+            || !(kind.is_file() || kind.is_dir() || kind.is_pax_global_extensions())
         {
             return Err(WorldError::Rejected("invalid Unastar release entry".into()));
         }
-        if path.as_os_str() == binary.file_name().expect("release binary") {
+        if kind.is_file() && parts.eq([executable]) {
             let mut file = File::create_new(binary).map_err(io_error)?;
             copy_checked(&mut entry, &mut file, cancel)?;
             if file.metadata().map_err(io_error)?.len() != size {

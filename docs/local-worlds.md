@@ -34,15 +34,19 @@ reopen the save to retry.
 
 The launcher looks for `CINNABAR_UNASTAR_BIN`, then `unastar` (`unastar.exe` on Windows)
 in `<user_data_root>/unastar/`, then beside the core executable. An explicit path must exist.
-If none is installed, the launcher can fetch a pinned release for the host. Until the first
-release is pinned, install a matching NetherNet build locally. No other backend opens the save.
+If none is installed, the launcher looks up the current pin under
+`<user_data_root>/unastar/releases/<tag>-<sha256>/` and downloads it if missing.
+Until the first release is pinned, install a matching NetherNet build locally.
+No other backend opens the save.
 
-New releases and local builds reporting `runtime_data: true` in `--capabilities` use
-`<user_data_root>/unastar/worldgen-data/`. Older builds can use cached files offline.
+Managed releases require a successful `--capabilities` probe and worldgen data on every open.
+Local builds reporting `runtime_data: true` also require the data. Older local builds can
+use cached files offline. The cache lives under `<user_data_root>/unastar/worldgen-data/`.
 The launcher verifies SHA-256 before installing each download. It passes these paths to Unastar.
 
-- `UNASTAR_BDS_DIR` and `UNASTAR_DATA_DIR` point to `bds/<version>/`. Only `behavior_packs/`
+- `UNASTAR_BDS_DIR` and `UNASTAR_DATA_DIR` point to `bds/<version>-<sha256>/`. Only `behavior_packs/`
   and `definitions/` are extracted from the Linux archive pinned in `assets/bedrock-target.json`.
+  If a pack directory is damaged, close the launcher, remove that directory and reopen the save.
 - `UNASTAR_JAVA_SERVER_JAR` points to `java/<version>/server.jar` from
   `assets/java-worldgen-source.json`. The launcher never executes the JAR.
 

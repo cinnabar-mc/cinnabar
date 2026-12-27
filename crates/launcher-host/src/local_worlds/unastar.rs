@@ -101,10 +101,9 @@ impl UnastarRunner {
         }
     }
 
-    /// An explicit path is authoritative, including when the selected build has disappeared.
+    /// Return the executable and whether the launcher manages it. Local paths always win.
     fn binary(&self, cancel: &Cancel) -> Result<(PathBuf, bool), WorldError> {
-        let mut downloaded = false;
-        let binary = match self.binary_override.as_deref() {
+        let (binary, managed) = match self.binary_override.as_deref() {
             Some(path) if !path.as_os_str().is_empty() => {
                 if !path.is_file() {
                     return Err(failed(format!(
@@ -112,26 +111,25 @@ impl UnastarRunner {
                         path.display()
                     )));
                 }
-                path
+                (path.to_owned(), false)
             }
-            _ if self.installed.is_file() => &self.installed,
-            _ if self.sibling.is_file() => &self.sibling,
-            _ if self.provision.install_binary(&self.installed, cancel)? => {
-                downloaded = true;
-                &self.installed
-            }
+            _ if self.installed.is_file() => (self.installed.clone(), false),
+            _ if self.sibling.is_file() => (self.sibling.clone(), false),
             _ => {
-                return Err(failed(format!(
-                    "Unastar not found. Set {BIN_ENV} or install it at {} or {}",
-                    self.installed.display(),
-                    self.sibling.display()
-                )));
+                let path = self.provision.managed_binary(cancel)?.ok_or_else(|| {
+                    failed(format!(
+                        "Unastar not found. Set {BIN_ENV} or install it at {} or {}",
+                        self.installed.display(),
+                        self.sibling.display()
+                    ))
+                })?;
+                (path, true)
             }
         };
         // The child changes directories, so even a bare relative override must bypass PATH lookup.
         let path = std::path::absolute(binary)
             .map_err(|error| failed(format!("locate Unastar: {error}")))?;
-        Ok((path, downloaded))
+        Ok((path, managed))
     }
 
     /// Unastar uses this choice only when the save has no generator record.
@@ -162,12 +160,17 @@ impl UnastarRunner {
         generator: Generator,
         cancel: &Cancel,
     ) -> Result<(Command, &str), WorldError> {
-        let (binary, downloaded) = self.binary(cancel)?;
+        let (binary, managed) = self.binary(cancel)?;
         create_private_dir(&self.runtime)
             .map_err(|error| failed(format!("prepare Unastar runtime: {error}")))?;
         let build = match probe_capabilities(&binary, &self.runtime, cancel, PROBE_TIMEOUT) {
             Ok(build) => Some(build),
             Err(_) if cancel.is_cancelled() => return Err(WorldError::Cancelled),
+            Err(error) if managed => {
+                return Err(failed(format!(
+                    "Unastar --capabilities failed. Reopen the world to retry: {error}"
+                )));
+            }
             Err(error) => {
                 tracing::warn!("Unastar --capabilities failed ({error}), assuming a legacy build");
                 None
@@ -175,7 +178,7 @@ impl UnastarRunner {
         };
         let kind = self.generator_kind(generator, build.as_ref());
         let mut command = Command::new(binary);
-        let required = downloaded || build.is_some_and(|build| build.runtime_data);
+        let required = managed || build.is_some_and(|build| build.runtime_data);
         self.provision
             .configure_data(&mut command, required, cancel)?;
         Ok((command, kind))
