@@ -747,6 +747,17 @@ impl WorldAuthority {
         )
     }
 
+    /// The runtime ids and boxes of the falling blocks, for [`Self::set_fall_room`].
+    pub fn falling_blocks(&self) -> impl Iterator<Item = (u64, crate::ActorCollisionBounds)> + '_ {
+        self.actors.falling_blocks()
+    }
+
+    /// Lets one falling block fall by up to `room` blocks during this frame's ticks. The player
+    /// meets it where its next tick takes it.
+    pub fn set_fall_room(&mut self, runtime: u64, room: f32) {
+        self.actors.set_fall_room(runtime, room);
+    }
+
     /// Every tracked actor except the local player, in no particular order.
     pub fn remote_actors(&self) -> impl Iterator<Item = &ActorSnapshot> {
         let local = self.local.local_player_runtime_id;

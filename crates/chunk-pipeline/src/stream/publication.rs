@@ -223,6 +223,10 @@ impl WorldStream {
     pub fn advance_actor_interpolation_ticks(&mut self, ticks: u32) {
         self.authority.advance_actor_interpolation_ticks(ticks)
     }
+    /// Lets one falling block fall by up to `room` blocks during this frame's ticks.
+    pub fn set_fall_room(&mut self, runtime: u64, room: f32) {
+        self.authority.set_fall_room(runtime, room)
+    }
     /// Stages remote motion for vehicle and collision queries without advancing live actors.
     pub fn predict_remote_actor_motion(&mut self, ticks: u32) {
         self.authority.predict_remote_actor_motion(ticks)

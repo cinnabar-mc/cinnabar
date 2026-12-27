@@ -52,5 +52,5 @@ pub use world::{
     ParticleCollisionScratch, PhysicsLayers, PistonPush, ProvenancedCollider, RegistryError,
     SurfaceResponse, TERRAIN_EMPTY_SHAPE, TERRAIN_NO_LAYER, TerrainColumn, TerrainGeometry,
     TerrainSample, TerrainSampleError, TerrainSampler, TerrainShape, TerrainShapeBinding,
-    TerrainShapeOverride, TerrainState, WorldCollisionIdentity, WorldQueryError,
+    TerrainShapeOverride, TerrainState, WorldCollisionIdentity, WorldQueryError, free_drop,
 };

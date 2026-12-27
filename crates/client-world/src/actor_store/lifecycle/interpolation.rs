@@ -161,6 +161,7 @@ impl ActorStore {
     fn step_motion(&mut self) {
         for actor in self.actors.values_mut() {
             actor.previous_pose = actor.current_pose();
+            actor.fall();
             // Vanilla's interpolation tick clears velocity
             // before decrementing any positive interpolation count, including its last tick.
             if actor.interpolation_ticks_remaining > 0 {
@@ -168,9 +169,12 @@ impl ActorStore {
             }
             let mut state = actor.motion_state();
             state.tick();
+            let before = actor.position[1];
             actor.apply_motion_state(state);
+            actor.keep_fall_room(before);
             let reshaped = actor.advance_shulker();
             if reshaped
+                || actor.status.fall_room.is_some()
                 || actor.position.map(f32::to_bits)
                     != actor.previous_pose.position.map(f32::to_bits)
             {

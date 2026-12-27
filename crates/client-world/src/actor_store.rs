@@ -856,6 +856,7 @@ mod dragon_fireball_particles;
 mod dragon_particles;
 mod dropped;
 mod entities;
+mod falling_block;
 mod fire;
 mod hitbox;
 mod hurt;

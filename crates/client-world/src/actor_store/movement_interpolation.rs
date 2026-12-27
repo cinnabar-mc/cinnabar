@@ -114,6 +114,14 @@ impl ActorSnapshot {
         self.teleported = false;
     }
 
+    /// Keeps an actor that moves by itself from returning to its spawn pose while no server
+    /// move is eased.
+    pub(super) fn keep_current_target(&mut self) {
+        let received = self.received_pose;
+        let state = &mut self.status.movement_interpolation;
+        state.last_received.get_or_insert(received);
+    }
+
     /// Applies a native height displacement and keeps its collision-feet projection coherent.
     pub(super) fn translate_native_height(&mut self, delta: f32) {
         let mut pose = self.current_pose();

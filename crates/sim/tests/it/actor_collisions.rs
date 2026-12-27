@@ -284,6 +284,25 @@ fn floor() -> (ChunkStore, CollisionRegistry) {
 }
 
 #[test]
+fn a_free_drop_ends_at_the_highest_floor_below() {
+    let (store, registry) = place(&[([8, 2, 8], CUBE), ([8, 4, 8], CUBE)]);
+    let world = PaletteWorld::for_movement(&store, &registry, 0);
+    let drop = |x: f64, bottom: f64| {
+        let body = Aabb::new(
+            Vec3::new(x + 0.01, bottom, 8.01),
+            Vec3::new(x + 0.99, bottom + 0.98, 8.99),
+        );
+        sim::free_drop(&world, body)
+    };
+    assert_eq!(drop(8.0, 11.25), 2.25);
+    assert_eq!(drop(8.0, 9.0), 0.0);
+    // The block around the body does not hold it, the one below does.
+    assert_eq!(drop(8.0, 8.5), 1.5);
+    assert_eq!(drop(10.0, 9.0), 4.0, "nothing below within reach");
+    assert_eq!(drop(500.0, 5.0), 0.0, "unloaded terrain");
+}
+
+#[test]
 fn an_uncollidable_falling_block_is_solid_only_under_the_feet() {
     let (store, registry) = terrain();
     let height_after = |top| {

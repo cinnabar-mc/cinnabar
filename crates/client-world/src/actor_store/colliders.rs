@@ -33,7 +33,7 @@ pub struct ActorCollider {
 impl ActorCollider {
     fn of(actor: &ActorSnapshot) -> Option<Self> {
         Some(Self {
-            bounds: actor.movement_collision_bounds()?,
+            bounds: actor.fallen_bounds()?,
             collidable: actor.is_collidable(),
             stackable: actor.is_stackable(),
             falling_block: actor.entity_fact.native_class == NativeEntityClass::FallingBlock,
