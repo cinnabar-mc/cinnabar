@@ -702,9 +702,14 @@ pub fn view_paths(view: &launcher::menu::MenuView) -> Vec<(String, u32)> {
                     .map(move |game| (game.image_path.clone(), side)),
             )
         });
+        let avatars = view.servers.iter().filter_map(|server| {
+            let path = view.feeds.server_avatars.get(&server.address)?.as_ref()?;
+            Some((path.clone(), THUMBNAIL_SIDE))
+        });
         return portraits
             .chain(thumbnails)
             .chain(server_art)
+            .chain(avatars)
             .filter(|(path, _)| !path.is_empty())
             .collect();
     }

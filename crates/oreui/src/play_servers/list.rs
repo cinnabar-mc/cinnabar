@@ -230,8 +230,8 @@ fn entry(
             super::super::theme::OUTLINE,
         )?;
     }
-    let pad = canvas.r(1.6);
-    if group == ServerGroup::Saved {
+    let featured_caption;
+    let (name, caption, avatar) = if group == ServerGroup::Saved {
         let server = &view.servers[index];
         let caption = view
             .feeds
@@ -239,46 +239,49 @@ fn entry(
             .get(&server.address)
             .filter(|p| !p.motd.is_empty())
             .map_or(server.address.as_str(), |p| p.motd.as_str());
-        return server_text(
-            canvas,
-            [b[0] + pad, b[1], right, b[3]],
+        let avatar = view
+            .feeds
+            .server_avatars
+            .get(&server.address)
+            .and_then(Option::as_ref);
+        (&server.name, caption, avatar)
+    } else {
+        let server = &view.featured[index];
+        featured_caption = server_caption(view, server);
+        (
             &server.name,
-            caption,
-        );
-    }
-    let server = &view.featured[index];
-    let mut text_left = b[0] + pad;
-    if let Some(icon) = images.get(&server.image_path) {
+            featured_caption.as_str(),
+            Some(&server.image_path),
+        )
+    };
+    let mut text_left = b[0] + canvas.r(1.6);
+    if let Some(avatar) = avatar.and_then(|path| images.get(path)) {
         let side = 40.0 * super::super::icons::native_scale(canvas);
         let top = (b[1] + b[3] - side) * 0.5;
-        let icon_bounds = [text_left, top, text_left + side, top + side];
-        canvas.icon_ref(*icon, icon_bounds)?;
+        let avatar_bounds = [text_left, top, text_left + side, top + side];
+        canvas.icon_ref(*avatar, avatar_bounds)?;
         canvas.frame(
-            icon_bounds,
+            avatar_bounds,
             super::super::theme::EDGE,
             super::super::theme::BORDER,
         )?;
-        if let Some(frame) = canvas
-            .transitions
-            .as_deref()
-            .and_then(|t| t.server_icon_frame(index))
+        if group != ServerGroup::Saved
+            && let Some(frame) = canvas
+                .transitions
+                .as_deref()
+                .and_then(|t| t.server_icon_frame(index))
         {
             canvas.sprite_frame(
                 crate::images::SETTINGS_ICON_HIGHLIGHT_IMAGE,
-                icon_bounds,
+                avatar_bounds,
                 [255; 4],
                 frame,
                 super::super::transitions::ICON_HIGHLIGHT_FRAMES,
             )?;
         }
-        text_left = icon_bounds[2] + canvas.r(0.8);
+        text_left = avatar_bounds[2] + canvas.r(0.8);
     }
-    server_text(
-        canvas,
-        [text_left, b[1], right, b[3]],
-        &server.name,
-        &server_caption(view, server),
-    )
+    server_text(canvas, [text_left, b[1], right, b[3]], name, caption)
 }
 
 fn header(

@@ -22,6 +22,7 @@ type PingResult struct {
 	MaxPlayers int    `json:"max_players"`
 	PingMillis int64  `json:"ping_ms"`
 	MOTD       string `json:"motd,omitempty"`
+	AvatarURL  string `json:"avatar_url,omitempty"`
 }
 
 const (
@@ -40,7 +41,7 @@ func PingServers(ctx context.Context, addresses []string) []PingResult {
 }
 
 // pingFunc returns the status a server advertises and the round trip it took.
-type pingFunc func(ctx context.Context, address string) (endpoint.Status, time.Duration, error)
+type pingFunc func(ctx context.Context, address string) (endpoint.Status, time.Duration, string, error)
 
 // pingTransport connects afresh for every ping, so each one times a connection, and gives up on a
 // stalled one early enough for the probe to go on from HTTPS to HTTP.
@@ -60,7 +61,7 @@ func newPingTransport() *http.Transport {
 }
 
 // pingServer asks the server's NetherNet signaling endpoint, as joining address does.
-func pingServer(ctx context.Context, address string) (endpoint.Status, time.Duration, error) {
+func pingServer(ctx context.Context, address string) (endpoint.Status, time.Duration, string, error) {
 	const signaled = bridgecontract.NetherNetTargetPrefix + bridgecontract.NetherNetSignalingHTTP + "/"
 	if n := len(signaled); len(address) > n && strings.EqualFold(address[:n], signaled) {
 		address = address[n:]
@@ -70,8 +71,9 @@ func pingServer(ctx context.Context, address string) (endpoint.Status, time.Dura
 		ConnectStart: func(_, address string) { connects.start(address, time.Now()) },
 		ConnectDone:  func(_, address string, err error) { connects.done(address, err, time.Now()) },
 	})
-	status, err := minecraft.NetherNetHTTP{HTTPClient: &http.Client{Transport: pingTransport}}.Status(ctx, address)
-	return status, connects.roundTrip(), err
+	avatars := &avatarTransport{base: pingTransport}
+	status, err := minecraft.NetherNetHTTP{HTTPClient: &http.Client{Transport: avatars}}.Status(ctx, address)
+	return status, connects.roundTrip(), avatars.forStatus(status), err
 }
 
 // connectTimer measures a server's round trip as its fastest TCP connect. A whole HTTPS request
@@ -142,10 +144,11 @@ func pingOne(ctx context.Context, address string, ping pingFunc) PingResult {
 	}
 	pingContext, cancel := context.WithTimeout(ctx, pingTimeout)
 	defer cancel()
-	status, roundTrip, err := ping(pingContext, target)
+	status, roundTrip, avatar, err := ping(pingContext, target)
 	if err != nil {
 		return result
 	}
+	result.AvatarURL = avatar
 	result.PingMillis = roundTrip.Milliseconds()
 	result.MOTD, result.Online = strings.TrimSpace(status.ServerName), true
 	result.Players, result.MaxPlayers = max(status.PlayerCount, 0), max(status.MaxPlayerCount, 0)

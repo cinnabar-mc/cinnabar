@@ -235,6 +235,7 @@ pub struct ServerPing {
     pub ping_ms: u32,
     #[serde(default)]
     pub motd: String,
+    pub avatar_url: Option<String>,
 }
 
 #[derive(Serialize)]

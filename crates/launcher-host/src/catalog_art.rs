@@ -1,4 +1,4 @@
-//! Featured thumbnails cached off the frame loop.
+//! Featured thumbnails and saved server avatars cached off the frame loop.
 use crate::{
     launcher_account::ARTWORK_BUDGET,
     remote_images::{ImageDirectory, LAUNCHER_ART},
@@ -12,7 +12,11 @@ pub struct CatalogArt(Receiver<Vec<(String, String)>>);
 impl CatalogArt {
     /// Takes completed thumbnail paths without waiting for downloads.
     pub fn poll(&self) -> Option<Vec<(String, String)>> {
-        self.0.try_recv().ok()
+        match self.0.try_recv() {
+            Ok(paths) => Some(paths),
+            Err(crossbeam_channel::TryRecvError::Empty) => None,
+            Err(crossbeam_channel::TryRecvError::Disconnected) => Some(Vec::new()),
+        }
     }
 }
 

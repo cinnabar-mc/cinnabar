@@ -6,7 +6,7 @@ use launcher::menu::{
     auth::AuthState,
     view::{
         JoinStage, MenuFriendCard, MenuHome, MenuLanCard, MenuProfile, MenuRealmCard,
-        MenuServerCard, PingInfo, ServerDetails, ServerTrustPrompt,
+        MenuServerCard, ServerDetails, ServerTrustPrompt,
     },
 };
 
@@ -70,8 +70,8 @@ pub trait AccountControl {
     fn report_message(&mut self, _event: bridge::MessageEvent) {}
     /// The server rows `ping.v1` keeps fresh while the launcher shows them, sent every frame.
     fn set_ping_targets(&mut self, _targets: Arc<[String]>) {}
-    /// Pongs from the latest ping round, keyed by address.
-    fn pings(&mut self) -> Option<Vec<(String, PingInfo)>> {
+    /// Pongs received since the last poll.
+    fn pings(&mut self) -> Option<Vec<bridge::ServerPing>> {
         None
     }
     /// The core's stage of preparing the current join; `None` once it hands over.

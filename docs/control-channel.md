@@ -22,11 +22,16 @@ upstream text. Rust clients: `crates/bridge`, re-exported by `protocol::launcher
 | `profile.v1` | none | `profile: {gamertag, xuid, gamerpic, real_name?, presence_text?, gamerscore, friends, followers}` |
 | `home.v1` | none | `home: {messages, inbox, treatments, realm_invites, persona_head}` |
 | `message_event.v1` | `event_type`, `instance_id?`, `report_id?`, `button_id?` | empty |
-| `ping.v1` | `addresses` (at most 64) | `servers: [{address, online, players, max_players, ping_ms, motd?}]` |
+| `ping.v1` | `addresses` (at most 64) | `servers: [{address, online, players, max_players, ping_ms, motd?, avatar_url?}]` |
 | `cinnabar_api.v1` | `client_version`, `channel`, `visible` | empty; see `docs/cinnabar-api.md` |
 | `cinnabar_lookup.v1` | `xuids` (at most 128) | `cinnabar`: the visible Cinnabar players among them |
 
-Artwork fields are `{url, path?}`: an HTTPS URL the client downloads and caches; `path` is set only
+`ping.v1` returns `avatar_url` as a plain HTTPS URL when a successful NetherNet status
+response advertises a valid [server avatar](server-avatars.md). The core resolves relative
+URLs against the responding endpoint and omits invalid or missing values. If several
+completed probes match the returned status, the first avatar URL in lexical order wins.
+
+Other artwork fields are `{url, path?}`: an HTTPS URL the client downloads and caches; `path` is set only
 for persona art the core renders. Realms also
 carry `owner`, `motd`, `world_type`, `online_players`, `max_players`, `days_left`, `expired`, `member`.
 The service never reports `member`; the core sets it for a Realm whose `ownerUUID` is another

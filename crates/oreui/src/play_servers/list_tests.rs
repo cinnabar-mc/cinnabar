@@ -345,3 +345,76 @@ fn server_list_highlights_fade_for_hover_selection_and_focus_and_can_be_disabled
     view.hovered = Some(action);
     assert_eq!(alpha(&frame(&view, false, 3.0, false)), alpha(&end));
 }
+
+#[test]
+fn saved_avatar_matches_featured_thumbnail_only_when_ready() {
+    let mut view = view();
+    view.featured[0].image_path = "featured".into();
+    let avatar = IconRef {
+        page: 111,
+        uv: [0, 0, 32, 32],
+        color_mask: None,
+        glint: false,
+    };
+    let render_rows = |view: &MenuView| {
+        paint(HashMap::new(), |canvas| {
+            draw(
+                canvas,
+                view,
+                &Grid::new(canvas.rem, 1280.0),
+                [20.0, 100.0, 1260.0, 700.0],
+                &HashMap::from([("featured".into(), avatar), ("saved".into(), avatar)]),
+            )
+            .unwrap();
+        })
+        .2
+    };
+    let plain = render_rows(&view);
+    let address = view.servers[0].address.clone();
+    std::sync::Arc::make_mut(&mut view.feeds.server_avatars)
+        .insert(address.clone(), Some("unavailable".into()));
+    assert_eq!(plain, render_rows(&view));
+    std::sync::Arc::make_mut(&mut view.feeds.server_avatars).insert(address, Some("saved".into()));
+    let loaded = render_rows(&view);
+    let thumbnails = |nodes: &[ui::UiNode]| {
+        nodes
+            .iter()
+            .filter_map(|node| match node.visual() {
+                ui::UiVisual::Sprite {
+                    texture_page: 111, ..
+                } => Some(node.bounds()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let title_left = |nodes: &[ui::UiNode], text: &str| {
+        nodes
+            .iter()
+            .find_map(|node| match node.visual() {
+                ui::UiVisual::Text { layout, .. }
+                    if layout
+                        .glyphs()
+                        .iter()
+                        .map(|glyph| glyph.codepoint)
+                        .eq(text.chars()) =>
+                {
+                    Some(node.bounds().min().x())
+                }
+                _ => None,
+            })
+            .unwrap()
+    };
+    let [saved, featured] = thumbnails(&loaded)[..] else {
+        panic!("expected both thumbnails")
+    };
+    assert_eq!(thumbnails(&plain), [featured]);
+    assert_eq!(saved.min().x(), featured.min().x());
+    assert_eq!(saved.width(), featured.width());
+    assert_eq!(saved.height(), featured.height());
+    assert_eq!(title_left(&plain, "Home"), saved.min().x());
+    assert_eq!(
+        title_left(&loaded, "Home"),
+        title_left(&loaded, "Experience")
+    );
+    assert!(title_left(&loaded, "Home") > saved.max().x());
+}
