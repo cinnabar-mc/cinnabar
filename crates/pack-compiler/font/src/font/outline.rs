@@ -88,6 +88,9 @@ pub fn compile_outline_with_overlay(
     overlay: Option<&JavaFont>,
 ) -> Result<CompiledFontCarrier, FontCompileError> {
     validate_config(source_bytes, source_manifest_sha256, config)?;
+    if overlay.is_some_and(|font| font.pixel_height != config.pixel_height) {
+        return Err(invalid("Java bitmap and outline raster heights differ"));
+    }
     let font = source::parse(source_path, source_bytes)?;
     complete::compile(
         (source_path, source_bytes, &font),

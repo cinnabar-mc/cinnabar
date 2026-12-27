@@ -25,6 +25,7 @@ struct Bitmap {
 
 /// A complete overlay, ready to precede outline pages in source-path order.
 pub struct JavaFont {
+    pub(super) pixel_height: u32,
     pub(super) glyphs: BTreeMap<char, GlyphMetrics>,
     pub(super) pages: Vec<FontTexturePage>,
 }
@@ -43,6 +44,7 @@ impl JavaFont {
         let definition: Definition = serde_json::from_slice(&files.providers)
             .map_err(|source| FontCompileError::DescriptorJson { source })?;
         let mut font = Self {
+            pixel_height: face.raster_em_pixels(),
             glyphs: BTreeMap::new(),
             pages: Vec::new(),
         };

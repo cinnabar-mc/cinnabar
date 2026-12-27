@@ -281,6 +281,21 @@ fn java_cells_keep_exact_ink_and_unmapped_outline_glyphs_in_one_catalog() {
 }
 
 #[test]
+fn java_overlay_rejects_a_different_outline_raster_height() {
+    let carrier = assets::carriers::FONT;
+    let face = carrier.font_face.unwrap();
+    let (path, bytes, _) = source(carrier);
+    let manifest = assets::canonical_source_manifest_sha256(face.manifest);
+    let java = JavaFont::parse(bitmaps(), face).unwrap();
+    let config = OutlineFontConfig {
+        pixel_height: face.raster_em_pixels() + 1,
+        atlas_side: 2048,
+        ..Default::default()
+    };
+    assert!(compile_outline_with_overlay(&path, &bytes, manifest, config, Some(&java)).is_err());
+}
+
+#[test]
 fn bad_or_missing_java_sources_leave_no_partial_overlay() {
     let face = assets::carriers::FONT.font_face.unwrap();
     let mut missing = bitmaps();
