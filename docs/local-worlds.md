@@ -36,16 +36,15 @@ The launcher looks for `CINNABAR_UNASTAR_BIN`, then `unastar` (`unastar.exe` on 
 in `<user_data_root>/unastar/`, then beside the core executable. An explicit path must exist.
 These local builds skip release checks. Otherwise, opening the world checks the latest
 Unastar release on GitHub for a newer build matching the protocol, game version and host.
-The check times out after three seconds. Reopens reuse the result for 15 minutes in the
-same launcher session, or 30 seconds when no release is offered. A failed first install
-can retry immediately.
+The check times out after three seconds. After a successful start, reopens reuse the
+result for 15 minutes in the same session. A failed first open can retry immediately.
 
 For updates and bundled pins, the launcher verifies the archive size and SHA-256, then
 checks the executable's protocol, game version, NetherNet, generators and runtime data
 support with `--capabilities`. It installs passing builds under
-`<user_data_root>/unastar/releases/<tag>-<sha256>/` and records the newest in
-`latest-protocol-<protocol>.json`. Failed updates leave the previous build available
-offline. No other backend opens the save.
+`<user_data_root>/unastar/releases/<tag>-<sha256>/`. Only after the server signals
+readiness does the launcher record the newest build in `latest-protocol-<protocol>.json`.
+Failed updates leave the previous build available offline. No other backend opens the save.
 
 Every open rechecks the managed binary and tries to replace it if damaged.
 Local builds reporting `runtime_data: true` also require the data. Older local builds can

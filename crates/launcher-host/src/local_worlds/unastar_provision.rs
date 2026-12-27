@@ -34,7 +34,6 @@ const LATEST: &str = "/latest/download/unastar-release-manifest.json";
 const MAX_MANIFEST_BYTES: usize = 64 * 1024;
 const CHECK_TIMEOUT: Duration = Duration::from_secs(3);
 const CHECK_INTERVAL: Duration = Duration::from_secs(15 * 60);
-const RETRY_INTERVAL: Duration = Duration::from_secs(30);
 const JAVA: &str = include_str!("../../../../assets/java-worldgen-source.json");
 const PACKS: &str = "behavior_packs";
 const DEFINITIONS: &str = "definitions";
@@ -44,14 +43,14 @@ const BINARY_LIMITS: UnpackLimits = UnpackLimits {
     ..BDS_LIMITS
 };
 
-#[derive(Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 struct Artifact {
     url: String,
     sha256: String,
     size: Option<u64>,
 }
 
-#[derive(Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct Target {
     asset: String,
@@ -68,7 +67,7 @@ struct Pin {
     release: Release,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Release {
     schema: u32,
@@ -77,6 +76,13 @@ struct Release {
     protocol: i32,
     game_version: String,
     targets: BTreeMap<String, Target>,
+}
+
+/// Dropping a launch before readiness leaves the last working manifest intact.
+#[derive(Debug)]
+pub(super) struct PendingActivation {
+    replacement: Option<Release>,
+    first_check: bool,
 }
 
 #[derive(Deserialize)]
@@ -173,13 +179,18 @@ impl Release {
             .join(&target.binary)
     }
 
-    /// Pins and updates share the bounded wire format, without launcher-only settings.
-    fn record(&self, dir: &Path, name: &str) -> io::Result<()> {
+    /// Pins and updates share one offline selection per protocol.
+    fn manifest_name(&self) -> String {
+        format!("latest-protocol-{}.json", self.protocol)
+    }
+
+    /// Store only the bounded wire format, without launcher-only settings.
+    fn record(&self, dir: &Path) -> io::Result<()> {
         let bytes = serde_json::to_vec(self)?;
         if bytes.len() > MAX_MANIFEST_BYTES {
             return Err(io::Error::other("Unastar manifest too large"));
         }
-        write_atomic(dir, name, &bytes)
+        write_atomic(dir, &self.manifest_name(), &bytes)
     }
 }
 
@@ -383,8 +394,11 @@ impl UnastarProvision {
         result.map_err(Fetch::into_error)?
     }
 
-    /// Probe in descending version order. A failed candidate never advances the offline pointer.
-    pub(super) fn managed_binary(&self, cancel: &Cancel) -> Result<Option<PathBuf>, WorldError> {
+    /// Probe in descending version order. The child still has to reach its ready marker.
+    pub(super) fn managed_binary(
+        &self,
+        cancel: &Cancel,
+    ) -> Result<Option<(PathBuf, PendingActivation)>, WorldError> {
         check_cancel(cancel)?;
         let Some(key) = triple(self.downloads.platform) else {
             return Ok(None);
@@ -395,19 +409,11 @@ impl UnastarProvision {
         let sources = self.sources.get_or_init(Sources::pinned);
         let pin = &sources.release;
         let dir = self.root.join("releases");
-        let name = format!("latest-protocol-{}.json", pin.protocol);
-        let cached = sources.installed(key, &dir.join(&name));
-        let (preferred, fallback) = match cached.as_ref() {
-            Some(previous) if previous.newer_than(pin) => (previous, Some(pin)),
-            Some(previous) if pin.targets.get(key) != previous.targets.get(key) => {
-                (pin, Some(previous))
-            }
-            _ => (pin, None),
-        };
+        let cached = sources.installed(key, &dir.join(pin.manifest_name()));
         let due = lock(&self.next_check).is_none_or(|deadline| Instant::now() >= deadline);
-        let update = if due {
+        let latest = if due {
             match self.latest(sources, key, cancel) {
-                Ok(release) => Some(release).filter(|release| release.newer_than(preferred)),
+                Ok(release) => Some(release),
                 Err(error) => {
                     tracing::debug!("Unastar release check failed: {error}");
                     None
@@ -417,6 +423,23 @@ impl UnastarProvision {
             None
         };
         check_cancel(cancel)?;
+        let (preferred, fallback) = match cached.as_ref() {
+            Some(previous) if pin.targets.get(key) != previous.targets.get(key) => {
+                // A staged pin may have crashed before readiness. Keep the working build offline.
+                let unconfirmed = latest.is_none()
+                    && pin
+                        .targets
+                        .get(key)
+                        .is_some_and(|target| installed_binary(&pin.binary(&dir, target)));
+                if previous.newer_than(pin) || unconfirmed {
+                    (previous, Some(pin))
+                } else {
+                    (pin, Some(previous))
+                }
+            }
+            _ => (pin, None),
+        };
+        let update = latest.filter(|release| release.newer_than(preferred));
         let mut failure = None;
         for release in [update.as_ref(), Some(preferred), fallback]
             .into_iter()
@@ -429,19 +452,18 @@ impl UnastarProvision {
             check_cancel(cancel)?;
             match result {
                 Ok(path) => {
-                    if cached.as_ref().is_none_or(|old| {
-                        old.targets.get(key) != Some(target) && !old.newer_than(release)
-                    }) && let Err(error) = release.record(&dir, &name)
-                    {
-                        *lock(&self.next_check) = None;
-                        if cached.is_none() && !pin.targets.contains_key(key) {
-                            return Err(io_error(error));
-                        }
-                        tracing::warn!("could not cache Unastar release manifest: {error}");
-                    } else if due {
-                        *lock(&self.next_check) = Some(Instant::now() + CHECK_INTERVAL);
+                    // A failed upgrade should reopen the working build before trying GitHub again.
+                    if due && cached.is_some() {
+                        self.defer_check();
                     }
-                    return Ok(Some(path));
+                    let replace = cached.as_ref().is_none_or(|old| {
+                        old.targets.get(key) != Some(target) && !old.newer_than(release)
+                    });
+                    let pending = PendingActivation {
+                        replacement: replace.then(|| release.clone()),
+                        first_check: due && cached.is_none(),
+                    };
+                    return Ok(Some((path, pending)));
                 }
                 Err(error) => {
                     tracing::warn!(tag = %release.tag, "Unastar release unavailable: {error}");
@@ -449,14 +471,25 @@ impl UnastarProvision {
                 }
             }
         }
-        if let Some(error) = failure {
+        *lock(&self.next_check) = None;
+        failure.map_or(Ok(None), Err)
+    }
+
+    /// A cache write failure must not stop a running world or delay the next attempt.
+    pub(super) fn activate(&self, pending: PendingActivation) {
+        if let Some(release) = pending.replacement
+            && let Err(error) = release.record(&self.root.join("releases"))
+        {
+            tracing::warn!("could not cache Unastar release manifest: {error}");
             *lock(&self.next_check) = None;
-            return Err(error);
+        } else if pending.first_check {
+            self.defer_check();
         }
-        if due {
-            *lock(&self.next_check) = Some(Instant::now() + RETRY_INTERVAL);
-        }
-        Ok(None)
+    }
+
+    /// Measure the interval from completion so a slow download cannot exhaust it.
+    fn defer_check(&self) {
+        *lock(&self.next_check) = Some(Instant::now() + CHECK_INTERVAL);
     }
 
     /// Stage and verify the executable before making the versioned path visible.
@@ -714,3 +747,7 @@ fn io_error(error: io::Error) -> WorldError {
 #[cfg(test)]
 #[path = "unastar_provision_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "unastar_provision_update_tests.rs"]
+mod update_tests;

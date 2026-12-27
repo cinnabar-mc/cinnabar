@@ -16,7 +16,7 @@ use launcher::{install_layout::InstallLayout, local_worlds::world::Generator};
 use serde::Deserialize;
 
 use crate::lifecycle::children;
-use unastar_provision::UnastarProvision;
+use unastar_provision::{PendingActivation, UnastarProvision};
 
 #[path = "unastar_provision.rs"]
 mod unastar_provision;
@@ -126,9 +126,9 @@ impl UnastarRunner {
         }
     }
 
-    /// Return the executable and whether the launcher manages it. Local paths always win.
-    fn binary(&self, cancel: &Cancel) -> Result<(PathBuf, bool), WorldError> {
-        let (binary, managed) = match self.binary_override.as_deref() {
+    /// Local paths always win and never participate in managed activation.
+    fn binary(&self, cancel: &Cancel) -> Result<(PathBuf, Option<PendingActivation>), WorldError> {
+        let (binary, pending) = match self.binary_override.as_deref() {
             Some(path) if !path.as_os_str().is_empty() => {
                 if !path.is_file() {
                     return Err(failed(format!(
@@ -136,25 +136,26 @@ impl UnastarRunner {
                         path.display()
                     )));
                 }
-                (path.to_owned(), false)
+                (path.to_owned(), None)
             }
-            _ if self.installed.is_file() => (self.installed.clone(), false),
-            _ if self.sibling.is_file() => (self.sibling.clone(), false),
+            _ if self.installed.is_file() => (self.installed.clone(), None),
+            _ if self.sibling.is_file() => (self.sibling.clone(), None),
             _ => {
-                let path = self.provision.managed_binary(cancel)?.ok_or_else(|| {
-                    failed(format!(
-                        "Unastar not found. Set {BIN_ENV} or install it at {} or {}",
-                        self.installed.display(),
-                        self.sibling.display()
-                    ))
-                })?;
-                (path, true)
+                let (path, activation) =
+                    self.provision.managed_binary(cancel)?.ok_or_else(|| {
+                        failed(format!(
+                            "Unastar not found. Set {BIN_ENV} or install it at {} or {}",
+                            self.installed.display(),
+                            self.sibling.display()
+                        ))
+                    })?;
+                (path, Some(activation))
             }
         };
         // The child changes directories, so even a bare relative override must bypass PATH lookup.
         let path = std::path::absolute(binary)
             .map_err(|error| failed(format!("locate Unastar: {error}")))?;
-        Ok((path, managed))
+        Ok((path, pending))
     }
 
     /// Unastar uses this choice only when the save has no generator record.
@@ -173,12 +174,12 @@ impl UnastarRunner {
         &self,
         generator: Generator,
         cancel: &Cancel,
-    ) -> Result<(Command, &str, bool), WorldError> {
-        let (binary, managed) = self.binary(cancel)?;
+    ) -> Result<(Command, &str, Option<PendingActivation>), WorldError> {
+        let (binary, pending) = self.binary(cancel)?;
         create_private_dir(&self.runtime)
             .map_err(|error| failed(format!("prepare Unastar runtime: {error}")))?;
-        let (bedrock, required) = if managed {
-            // Provisioning already checked both capabilities before activation.
+        let (bedrock, required) = if pending.is_some() {
+            // Provisioning already checked both capabilities.
             (true, true)
         } else {
             match probe_capabilities(&binary, &self.runtime, cancel, PROBE_TIMEOUT) {
@@ -199,7 +200,7 @@ impl UnastarRunner {
         let mut command = Command::new(binary);
         self.provision
             .configure_data(&mut command, required, cancel)?;
-        Ok((command, kind, managed))
+        Ok((command, kind, pending))
     }
 
     /// The child changes working directories before reading its environment.
@@ -214,13 +215,13 @@ impl UnastarRunner {
         spec: &StartSpec,
         max_players: u32,
         cancel: &Cancel,
-    ) -> Result<(Command, u16, bool), WorldError> {
+    ) -> Result<(Command, u16, Option<PendingActivation>), WorldError> {
         if cancel.is_cancelled() {
             return Err(WorldError::Cancelled);
         }
         let prepared = self.prepare(spec.world.generator, cancel);
         self.provision.downloads.set_op(None, None, 0, 0);
-        let (mut command, kind, managed) = prepared?;
+        let (mut command, kind, pending) = prepared?;
         if cancel.is_cancelled() {
             return Err(WorldError::Cancelled);
         }
@@ -244,7 +245,7 @@ impl UnastarRunner {
             .env("UNASTAR_CONFIG", self.runtime.join(CONFIG_FILE))
             .env("UNASTAR_CACHE_DIR", self.cache_dir()?)
             .env("RUST_LOG", "info");
-        Ok((command, port, managed))
+        Ok((command, port, pending))
     }
 }
 
@@ -255,7 +256,7 @@ impl Runner for UnastarRunner {
 
     fn start(&self, spec: &StartSpec, cancel: &Cancel) -> Result<Arc<dyn Instance>, WorldError> {
         let max_players = bds::world_player_limit(spec, HOSTED_WORLD_MAX_PLAYERS);
-        let (command, port, managed) = self.configure(spec, max_players, cancel)?;
+        let (command, port, pending) = self.configure(spec, max_players, cancel)?;
         if cancel.is_cancelled() {
             return Err(WorldError::Cancelled);
         }
@@ -276,8 +277,9 @@ impl Runner for UnastarRunner {
             on_exit: Some(Box::new(move |_| bds::unlink_world(&link))),
             tap: None,
         };
-        if managed {
+        if let Some(pending) = pending {
             let process = launch(command, startup, cancel)?;
+            self.provision.activate(pending);
             return Ok(process);
         }
         let rejected_level = Arc::new(AtomicBool::new(false));
