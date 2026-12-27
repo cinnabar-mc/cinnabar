@@ -424,9 +424,16 @@ impl PreviewView {
         self,
         frame: [f32; 4],
         control: [f32; 4],
+        pixel: f32,
         pair: Option<fitting::OrbitBounds>,
     ) -> [f32; 4] {
-        pair.map_or(frame, |bounds| bounds.frame(control, self.angles()[3]))
+        match (self, pair) {
+            (Self::Hud, _) | (_, None) => frame,
+            (Self::Live { .. }, Some(bounds)) => {
+                bounds.inventory_frame(fitting::inventory_panel(control, pixel), frame)
+            }
+            (_, Some(bounds)) => bounds.frame(control, self.angles()[3]),
+        }
     }
 
     /// `(body yaw, head yaw, head pitch, model pitch)` in degrees. A live renderer

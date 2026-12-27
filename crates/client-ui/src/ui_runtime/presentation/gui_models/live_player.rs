@@ -569,7 +569,24 @@ impl UiPresentationRuntime {
             .preview
             .menu_preview_model
             .companion_bounds()
-            .map(|bounds| bounds.with_actor(geometry, &live.body.transforms));
+            .map(|bounds| {
+                let lying = swimming
+                    || live.glide.is_some()
+                    || local.actor().is_some_and(|actor| {
+                        actor_animation::AnimatedActor::flag(
+                            actor,
+                            protocol_ids::ActorFlag::Crawling.wire_value(),
+                        )
+                    });
+                bounds.with_actor(
+                    geometry,
+                    live.part_bindings
+                        .map(|binding| binding.map(|(index, _)| index)),
+                    rig.scale * glam::Vec3::from(rig.axis_scale).abs().max_element()
+                        / super::super::player_preview::PLAYER_MODEL_SCALE,
+                    lying,
+                )
+            });
         let head_index = live.part_bindings[0].map(|(index, _)| index);
         live.head_bone = head_index.and_then(|index| live.bones.get(index).copied());
         live.head = head_index.and_then(|index| {

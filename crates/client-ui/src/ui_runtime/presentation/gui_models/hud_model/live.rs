@@ -24,7 +24,8 @@ impl UiPresentationRuntime {
             .load(std::sync::atomic::Ordering::Relaxed);
         if on_screen
             || !self.doll_draws_captured_actor(view, true)
-            || self.hud.hud_renderers[0].pair != self.live_pair_bounds()
+            || (view != PreviewView::Hud
+                && self.hud.hud_renderers[0].pair != self.live_pair_bounds())
         {
             return None;
         }

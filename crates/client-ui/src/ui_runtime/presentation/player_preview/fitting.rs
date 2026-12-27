@@ -14,6 +14,7 @@ pub(in crate::ui_runtime::presentation) struct OrbitBounds {
     low: f32,
     high: f32,
     companion: Option<Companion>,
+    depth: f32,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -30,6 +31,34 @@ impl Companion {
     }
 }
 
+/// The classic inventory's renderer sits 14 GUI pixels above its panel centre.
+pub(super) fn inventory_panel(control: [f32; 4], pixel: f32) -> [f32; 4] {
+    let [left, top, right, bottom] = control;
+    if (right - left - 30.0 * pixel).abs() > 1.0 || (bottom - top - 30.0 * pixel).abs() > 1.0 {
+        return control;
+    }
+    let x = (left + right) * 0.5;
+    let y = (top + bottom) * 0.5 + 14.0 * pixel;
+    [
+        x - 26.0 * pixel,
+        y - 35.0 * pixel,
+        x + 26.0 * pixel,
+        y + 35.0 * pixel,
+    ]
+}
+
+/// Maximum projection of two perpendicular extents across the live renderer's pointer range.
+fn live_extent(axis: f32, depth: f32) -> f32 {
+    let (sin, cos) = (std::f32::consts::FRAC_PI_2 * super::POINTER_ANGLE_FACTOR)
+        .to_radians()
+        .sin_cos();
+    if depth * cos > axis * sin {
+        axis * cos + depth * sin
+    } else {
+        axis.hypot(depth)
+    }
+}
+
 impl OrbitBounds {
     /// Fits the posed body and its animated layers over their full idle sway.
     pub(super) fn new<'a>(
@@ -41,6 +70,7 @@ impl OrbitBounds {
             low: f32::INFINITY,
             high: f32::NEG_INFINITY,
             companion: None,
+            depth: 0.0,
         };
         let bob = bob_degrees(0.0).to_radians();
         for vertex in vertices {
@@ -127,30 +157,79 @@ impl OrbitBounds {
         self
     }
 
-    /// Allows an extended live pose to clear the follower without moving its ground plane.
+    /// Extends the resting silhouette across a whole swing and the live renderer's limited yaw.
     pub(in crate::ui_runtime::presentation) fn with_actor(
         mut self,
         geometry: &render_model::ActorRigGeometry,
-        transforms: &[glam::Affine3A],
+        parts: [Option<usize>; 6],
+        scale: f32,
+        lying: bool,
     ) -> Self {
-        for (index, transform) in transforms.iter().enumerate() {
+        let mut depth = self.radius;
+        for (part, index) in parts.into_iter().enumerate() {
+            let Some(index) = index else { continue };
             let Some((low, high)) = geometry.bone_bounds(index) else {
                 continue;
             };
-            let pivot = glam::Vec3::from(geometry.bone_pivots[index]);
-            for x in [low[0], high[0]] {
-                for y in [low[1], high[1]] {
-                    for z in [low[2], high[2]] {
-                        self.include(
-                            transform
-                                .transform_point3(pivot + glam::Vec3::new(x, y, z))
-                                .into(),
-                        );
-                    }
-                }
+            let [x, y, z] = geometry.bone_pivots[index];
+            let extent = glam::Vec3::from(low)
+                .abs()
+                .max(glam::Vec3::from(high).abs());
+            if part == 0 {
+                let radius = extent.length();
+                self.radius = self.radius.max((x.hypot(z) + radius) * scale);
+                self.high = self.high.max((y + radius) * scale);
+                continue;
             }
+            let side = (x + low[0]).abs().max((x + high[0]).abs());
+            let swing = extent.y.hypot(extent.z);
+            let reach = z.abs() + if part == 1 { extent.z } else { swing };
+            self.radius = self.radius.max(live_extent(side, reach) * scale);
+            self.high = self
+                .high
+                .max((y + if part == 1 { high[1] } else { swing }) * scale);
+            self.low = self.low.min((y - swing) * scale);
+            depth = depth.max(side.hypot(reach) * scale);
         }
+        if lying {
+            let length = self.high.hypot(depth);
+            self.radius = live_extent(self.radius, length);
+            self.low = -length;
+            self.high = length + super::HUD_SWIM_OFFSET / PLAYER_MODEL_SCALE;
+            depth = length;
+        }
+        self.depth = depth;
         self
+    }
+
+    /// The inventory's resting foot line stays fixed through pointer pitch and yaw.
+    pub(super) fn inventory_frame(self, panel: [f32; 4], native: [f32; 4]) -> [f32; 4] {
+        let Some(pet) = self.companion else {
+            return native;
+        };
+        let left = self.radius * PLAYER_MODEL_SCALE;
+        let right = (pet.distance(self.radius) + pet.radius) * PLAYER_MODEL_SCALE;
+        let depth = self.depth.max(self.radius).max(pet.radius) * PLAYER_MODEL_SCALE;
+        let eye = PLAYER_EYE_HEIGHT;
+        let high = eye + live_extent(self.high.max(pet.height) * PLAYER_MODEL_SCALE - eye, depth);
+        let low = eye - live_extent(eye - self.low * PLAYER_MODEL_SCALE, depth);
+        let native_scale = (native[2] - native[0]) / PREVIEW_WIDTH as f32;
+        let block = (native_scale * PREVIEW_PIXELS_PER_BLOCK)
+            .min((panel[2] - panel[0]) / (left + right))
+            .min((panel[3] - panel[1]) / (high - low));
+        let scale = block / PREVIEW_PIXELS_PER_BLOCK;
+        let centre = (panel[0] + panel[2] - (right - left) * block) * 0.5;
+        let feet = (native[1] + PREVIEW_FEET_Y * native_scale)
+            .min(panel[3] + low * block)
+            .max(panel[1] + high * block);
+        let x = centre - PREVIEW_WIDTH as f32 * 0.5 * scale;
+        let y = feet - PREVIEW_FEET_Y * scale;
+        [
+            x,
+            y,
+            x + PREVIEW_WIDTH as f32 * scale,
+            y + PREVIEW_HEIGHT as f32 * scale,
+        ]
     }
 
     /// Reports whether a second, independent silhouette shares the control.

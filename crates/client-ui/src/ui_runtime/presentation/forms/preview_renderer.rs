@@ -69,7 +69,7 @@ impl PreviewRenderer<'_> {
             canvas.pointer(),
         );
         let view = view.with_menu_rotation(self.rotation);
-        let frame = view.fit_pair(frame, dest, self.pair);
+        let frame = view.fit_pair(frame, dest, canvas.px(), self.pair);
         if let Some(request) = self.view {
             request.set(Some(view));
         }
