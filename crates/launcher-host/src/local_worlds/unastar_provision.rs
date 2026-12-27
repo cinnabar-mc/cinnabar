@@ -6,7 +6,8 @@ use std::{
     io::{self, Read, Write},
     path::{Component, Path, PathBuf},
     process::Command,
-    sync::{Arc, OnceLock},
+    sync::{Arc, Mutex, OnceLock},
+    time::{Duration, Instant},
 };
 
 use launcher::{install_layout::InstallLayout, local_worlds::world::SetupState};
@@ -18,14 +19,22 @@ use url::Url;
 use crate::local_worlds::{
     Cancel, create_private_dir,
     download::{self, Fetch},
+    lock,
     provision::{Platform, Provisioner},
     server_pin,
+    store::write_atomic,
     unpack::{self, BDS_LIMITS, INSTALL_MANIFEST, UnpackLimits},
     world::{WorldError, failed},
     write_private,
 };
 
 const RELEASE: &str = include_str!("../../../../assets/unastar-source.json");
+const RELEASES: &str = "https://github.com/cinnabar-mc/axolotl-stack/releases";
+const LATEST: &str = "/latest/download/unastar-release-manifest.json";
+const MAX_MANIFEST_BYTES: usize = 64 * 1024;
+const CHECK_TIMEOUT: Duration = Duration::from_secs(3);
+const CHECK_INTERVAL: Duration = Duration::from_secs(15 * 60);
+const RETRY_INTERVAL: Duration = Duration::from_secs(30);
 const JAVA: &str = include_str!("../../../../assets/java-worldgen-source.json");
 const PACKS: &str = "behavior_packs";
 const DEFINITIONS: &str = "definitions";
@@ -43,6 +52,7 @@ struct Artifact {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Target {
     asset: String,
     binary: String,
@@ -51,10 +61,17 @@ struct Target {
 }
 
 #[derive(Deserialize)]
-struct Release {
-    schema: u32,
+struct Pin {
     artifact_policy: String,
     manifest_url: String,
+    #[serde(flatten)]
+    release: Release,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Release {
+    schema: u32,
     tag: String,
     commit: String,
     protocol: i32,
@@ -72,6 +89,7 @@ struct Java {
 }
 
 struct Sources {
+    releases: String,
     release: Release,
     bds: Artifact,
     java: Java,
@@ -90,10 +108,9 @@ fn triple(platform: Platform) -> Option<&'static str> {
 }
 
 impl Release {
-    /// The client pins the release locally and never resolves a mutable tag at launch.
-    fn valid(&self) -> bool {
+    /// Every target belongs to the same tag in the launcher's trusted repository.
+    fn valid(&self, releases: &str) -> bool {
         if self.schema != 1
-            || self.artifact_policy != "local-only"
             || self.protocol != protocol::PROTOCOL_VERSION
             || self.game_version != protocol::GAME_VERSION
         {
@@ -102,37 +119,62 @@ impl Release {
         if self.targets.is_empty() {
             return self.tag.is_empty() && self.commit.is_empty();
         }
-        let Some(prefix) = self
-            .manifest_url
-            .strip_suffix("/unastar-release-manifest.json")
-        else {
+        let Some(version) = self.tag.strip_prefix("unastar-v") else {
             return false;
         };
         let encoded = self.tag.replace('+', "%2B");
-        let prefix = prefix.replace("{tag}", &encoded);
-        self.tag.starts_with("unastar-v")
-            && self
-                .tag
+        let prefix = format!("{releases}/download/{encoded}");
+        version.starts_with(|c: char| c.is_ascii_alphanumeric())
+            && version
                 .bytes()
                 .all(|c| c.is_ascii_alphanumeric() || b"._+-".contains(&c))
             && self.commit.len() == 40
             && self.commit.bytes().all(|c| c.is_ascii_hexdigit())
-            && prefix
-                == format!(
-                    "https://github.com/cinnabar-mc/axolotl-stack/releases/download/{encoded}"
-                )
             && self.targets.iter().all(|(triple, target)| {
                 let (suffix, binary) = if triple.ends_with("-windows-msvc") {
                     ("zip", "unastar.exe")
                 } else {
                     ("tar.gz", "unastar")
                 };
-                target.asset == format!("unastar-{triple}.{suffix}")
+                !triple.is_empty()
+                    && triple
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c))
+                    && target.asset == format!("unastar-{triple}.{suffix}")
                     && target.binary == binary
                     && target.archive.url == format!("{prefix}/{}", target.asset)
                     && target.archive.size.is_some_and(|size| size > 0)
                     && valid_digest(&target.archive.sha256)
             })
+    }
+
+    /// Unastar's fourth numeric component is a build number, before any SemVer suffix.
+    fn version(&self) -> (String, u64) {
+        let version = self.tag.strip_prefix("unastar-v").unwrap_or_default();
+        let (core, suffix) = version.split_at(version.find(['-', '+']).unwrap_or(version.len()));
+        if let Some((base, build)) = core.rsplit_once('.')
+            && base.matches('.').count() == 2
+            && let Ok(build) = build.parse()
+        {
+            return (format!("{base}{suffix}"), build);
+        }
+        (version.to_owned(), 0)
+    }
+
+    /// An empty pin has no version floor. Unorderable tags never displace an installation.
+    fn newer_than(&self, other: &Self) -> bool {
+        if other.tag.is_empty() {
+            return true;
+        }
+        let (version, build) = self.version();
+        let (current, installed) = other.version();
+        update_manifest::select::newer_build(&version, build, &current, installed).unwrap_or(false)
+    }
+
+    /// The archive digest keeps distinct builds of a tag in separate directories.
+    fn binary(&self, dir: &Path, target: &Target) -> PathBuf {
+        dir.join(format!("{}-{}", self.tag, target.archive.sha256))
+            .join(&target.binary)
     }
 }
 
@@ -147,10 +189,16 @@ fn valid_digest(value: &str) -> bool {
 impl Sources {
     /// Use the same exact Linux archive for data on every host, including hosts without Docker.
     fn pinned() -> Self {
-        let release: Release = serde_json::from_str(RELEASE).expect("Unastar source manifest");
+        let pin: Pin = serde_json::from_str(RELEASE).expect("Unastar source manifest");
+        let releases = pin
+            .manifest_url
+            .strip_suffix(LATEST)
+            .expect("Unastar latest manifest");
+        assert_eq!(releases, RELEASES);
+        assert_eq!(pin.artifact_policy, "local-only");
         let java: Java = serde_json::from_str(JAVA).expect("Java worldgen source manifest");
         let server = server_pin();
-        assert!(release.valid());
+        assert!(pin.release.valid(releases));
         assert!(
             java.schema == 1
                 && java.artifact_policy == "local-only"
@@ -158,7 +206,8 @@ impl Sources {
         );
         assert!(valid_digest(&server.bds_linux_sha256));
         Self {
-            release,
+            releases: releases.to_owned(),
+            release: pin.release,
             bds: Artifact {
                 url: download::direct_url("linux", &server.server_version),
                 sha256: server.bds_linux_sha256.clone(),
@@ -167,27 +216,72 @@ impl Sources {
             java,
         }
     }
+
+    /// Disk and network manifests have the same size, compatibility and URL requirements.
+    fn compatible(&self, bytes: &[u8], key: &str) -> Option<Release> {
+        if bytes.len() > MAX_MANIFEST_BYTES {
+            return None;
+        }
+        let release: Release = serde_json::from_slice(bytes).ok()?;
+        (release.protocol == self.release.protocol
+            && release.targets.contains_key(key)
+            && release.valid(&self.releases))
+        .then_some(release)
+    }
+
+    /// A cached manifest can select an installed binary, never initiate a download.
+    fn installed(&self, key: &str, dir: &Path, name: &str) -> Option<(Release, PathBuf)> {
+        let manifest = dir.join(name);
+        let metadata = manifest.symlink_metadata().ok()?;
+        if !metadata.is_file() || metadata.len() > MAX_MANIFEST_BYTES as u64 {
+            return None;
+        }
+        let mut bytes = Vec::new();
+        File::open(manifest)
+            .ok()?
+            .take(MAX_MANIFEST_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        let release = self.compatible(&bytes, key)?;
+        let path = release.binary(dir, &release.targets[key]);
+        installed_binary(&path).then_some((release, path))
+    }
+}
+
+/// Only a nonempty regular file can serve as an offline fallback.
+fn installed_binary(path: &Path) -> bool {
+    path.symlink_metadata()
+        .is_ok_and(|meta| meta.is_file() && meta.len() > 0)
 }
 
 /// GitHub redirects public release assets to its signed object storage URLs.
-fn allowed(url: &Url) -> bool {
-    download::official_host(url)
-        || (url.scheme() == "https"
-            && matches!(
+fn github_release(url: &Url) -> bool {
+    url.scheme() == "https"
+        && url.port().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && (url
+            .as_str()
+            .strip_prefix(RELEASES)
+            .is_some_and(|path| path == LATEST || path.starts_with("/download/"))
+            || matches!(
                 url.host_str(),
-                Some(
-                    "github.com"
-                        | "release-assets.githubusercontent.com"
-                        | "objects.githubusercontent.com"
-                        | "piston-data.mojang.com"
-                )
+                Some("release-assets.githubusercontent.com" | "objects.githubusercontent.com")
             ))
+}
+
+/// Mojang hosts serve worldgen data only.
+fn allowed(url: &Url) -> bool {
+    github_release(url)
+        || download::official_host(url)
+        || (url.scheme() == "https" && url.host_str() == Some("piston-data.mojang.com"))
 }
 
 /// The manager serializes world launches. Only an active start touches this cache.
 pub(super) struct UnastarProvision {
     pub(super) downloads: Provisioner,
     sources: OnceLock<Sources>,
+    next_check: Mutex<Option<Instant>>,
     pub(super) root: PathBuf,
 }
 
@@ -199,6 +293,7 @@ impl UnastarProvision {
         Self {
             downloads,
             sources: OnceLock::new(),
+            next_check: Mutex::default(),
             root: layout.user_data_root.join("unastar"),
         }
     }
@@ -220,20 +315,24 @@ impl UnastarProvision {
             .enable_all()
             .build()
             .map_err(io_error)?;
-        let client = self.downloads.client()?;
+        let client = if artifact.url.starts_with(RELEASES) {
+            Provisioner::client_with_redirects(Arc::new(github_release))?
+        } else {
+            self.downloads.client()?
+        };
         let mut hash = Sha256::new();
         self.downloads
             .set_op(Some(SetupState::Downloading), Some(label), 0, 0);
-        let size = runtime
-            .block_on(self.downloads.fetch_into(
-                &client,
-                file.as_file_mut(),
-                &mut hash,
-                label,
-                &artifact.url,
-                cancel,
-            ))
-            .map_err(Fetch::into_error)?;
+        let result = runtime.block_on(self.downloads.fetch_into(
+            &client,
+            file.as_file_mut(),
+            &mut hash,
+            label,
+            &artifact.url,
+            cancel,
+        ));
+        runtime.shutdown_background();
+        let size = result.map_err(Fetch::into_error)?;
         check_cancel(cancel)?;
         if artifact.size.is_some_and(|expected| size != expected)
             || format!("{:x}", hash.finalize()) != artifact.sha256
@@ -247,20 +346,111 @@ impl UnastarProvision {
         Ok(file.into_temp_path())
     }
 
-    /// Each pin owns a separate executable so upgrades and rollbacks never shadow local installs.
+    /// The timeout covers redirects and the whole body, even if the peer keeps sending bytes.
+    fn latest(&self, sources: &Sources, cancel: &Cancel) -> Option<Vec<u8>> {
+        let client = Provisioner::client_with_redirects(Arc::new(github_release)).ok()?;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .ok()?;
+        let read = async {
+            let url = format!("{}{LATEST}", sources.releases);
+            let mut response = self.downloads.get(&client, &url, 0, cancel).await.ok()?;
+            let mut body = Vec::new();
+            while let Some(chunk) = response.chunk().await.ok()? {
+                if body.len() + chunk.len() > MAX_MANIFEST_BYTES {
+                    return None;
+                }
+                body.extend_from_slice(&chunk);
+            }
+            Some(body)
+        };
+        let result = runtime.block_on(download::bounded(read, CHECK_TIMEOUT, cancel));
+        // A cancelled DNS lookup may still be running on the blocking pool.
+        runtime.shutdown_background();
+        result.ok().flatten()
+    }
+
+    /// Only a completed installation advances the offline pointer for this protocol.
     pub(super) fn managed_binary(&self, cancel: &Cancel) -> Result<Option<PathBuf>, WorldError> {
-        let release = &self.sources.get_or_init(Sources::pinned).release;
-        let Some(target) = triple(self.downloads.platform).and_then(|key| release.targets.get(key))
-        else {
+        check_cancel(cancel)?;
+        let Some(key) = triple(self.downloads.platform) else {
             return Ok(None);
         };
-        let dir = self
-            .root
-            .join("releases")
-            .join(format!("{}-{}", release.tag, target.archive.sha256));
-        let destination = dir.join(&target.binary);
-        if destination.is_file() {
-            return Ok(Some(destination));
+        let sources = self.sources.get_or_init(Sources::pinned);
+        let pin = &sources.release;
+        let dir = self.root.join("releases");
+        let name = format!("latest-protocol-{}.json", pin.protocol);
+        let cached = sources.installed(key, &dir, &name);
+        let preferred = cached
+            .as_ref()
+            .filter(|(release, _)| release.newer_than(pin));
+        let current = preferred.map_or(pin, |(release, _)| release);
+        let now = Instant::now();
+        if self.downloads.eula_accepted() && lock(&self.next_check).is_none_or(|due| now >= due) {
+            let bytes = self.latest(sources, cancel);
+            check_cancel(cancel)?;
+            if let Some(bytes) = bytes
+                && let Some(update) = sources.compatible(&bytes, key)
+                && update.newer_than(current)
+            {
+                let result = self.install(&update, &update.targets[key], &dir, cancel);
+                check_cancel(cancel)?;
+                match result {
+                    Ok(path) => {
+                        if let Err(error) = write_atomic(&dir, &name, &bytes) {
+                            tracing::warn!("could not cache Unastar release manifest: {error}");
+                        }
+                        *lock(&self.next_check) = Some(now + CHECK_INTERVAL);
+                        return Ok(Some(path));
+                    }
+                    Err(error) if !current.targets.contains_key(key) && cached.is_none() => {
+                        *lock(&self.next_check) = Some(now + RETRY_INTERVAL);
+                        return Err(error);
+                    }
+                    Err(_) => {}
+                }
+            }
+            let interval = if current.targets.contains_key(key) {
+                CHECK_INTERVAL
+            } else {
+                RETRY_INTERVAL
+            };
+            *lock(&self.next_check) = Some(now + interval);
+        }
+        check_cancel(cancel)?;
+        if let Some((_, path)) = preferred {
+            return Ok(Some(path.clone()));
+        }
+        let Some(target) = pin.targets.get(key) else {
+            return Ok(cached.map(|(_, path)| path));
+        };
+        match self.install(pin, target, &dir, cancel) {
+            Ok(path) => Ok(Some(path)),
+            Err(error) => {
+                check_cancel(cancel)?;
+                // A newer client pin may not be available on the first offline open.
+                if let Some((release, path)) = cached
+                    && pin.newer_than(&release)
+                {
+                    return Ok(Some(path));
+                }
+                Err(error)
+            }
+        }
+    }
+
+    /// Stage and verify the executable before making the versioned path visible.
+    fn install(
+        &self,
+        release: &Release,
+        target: &Target,
+        releases: &Path,
+        cancel: &Cancel,
+    ) -> Result<PathBuf, WorldError> {
+        let destination = release.binary(releases, target);
+        if installed_binary(&destination) {
+            return Ok(destination);
         }
         let archive = self.fetch(&target.archive, &release.tag, cancel)?;
         let stage = tempfile::tempdir_in(&self.root).map_err(io_error)?;
@@ -285,14 +475,15 @@ impl UnastarProvision {
             fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).map_err(io_error)?;
         }
         check_cancel(cancel)?;
-        create_private_dir(&dir).map_err(io_error)?;
+        create_private_dir(destination.parent().expect("release folder")).map_err(io_error)?;
         let staged = TempPath::try_from_path(binary).map_err(io_error)?;
         if let Err(error) = staged.persist_noclobber(&destination)
-            && !(error.error.kind() == io::ErrorKind::AlreadyExists && destination.is_file())
+            && !(error.error.kind() == io::ErrorKind::AlreadyExists
+                && installed_binary(&destination))
         {
             return Err(io_error(error.error));
         }
-        Ok(Some(destination))
+        Ok(destination)
     }
 
     /// Legacy builds accept an existing cache but never initiate a data download.

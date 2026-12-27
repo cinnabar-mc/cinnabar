@@ -88,7 +88,8 @@ fn fixture(root: &Path) -> (UnastarRunner, [FakeMojang; 3]) {
     let mut sources = Sources::pinned();
     sources.bds = bds;
     sources.java.jar = java;
-    sources.release.tag = "unastar-vfixture".into();
+    sources.release.tag = "unastar-v1.2.0".into();
+    sources.release.targets.clear();
     sources.release.targets.insert(
         key.into(),
         Target {
@@ -122,6 +123,25 @@ fn release_pins_match_the_target_and_exclude_untrusted_redirects() {
     assert!(allowed(&Url::parse(&pins.java.jar.url).unwrap()));
     assert!(pins.java.jar.size.is_some_and(|size| size > 0));
     assert!(allowed(&Url::parse(&pins.bds.url).unwrap()));
+    assert!(github_release(
+        &Url::parse(&format!("{RELEASES}{LATEST}")).unwrap()
+    ));
+    for url in [
+        "https://objects.githubusercontent.com/release",
+        "https://release-assets.githubusercontent.com/release",
+    ] {
+        assert!(github_release(&Url::parse(url).unwrap()));
+    }
+    for url in [
+        "https://github.com/other/axolotl-stack/releases/download/tag/file",
+        "https://github.com/cinnabar-mc/axolotl-stack/releases-extra/download/tag/file",
+        "https://objects.githubusercontent.com:8443/release",
+        "http://release-assets.githubusercontent.com/release",
+        &pins.java.jar.url,
+        &pins.bds.url,
+    ] {
+        assert!(!github_release(&Url::parse(url).unwrap()));
+    }
     for url in [
         "http://github.com/cinnabar-mc/axolotl-stack",
         "https://piston-data.mojang.com.invalid/server.jar",
@@ -139,22 +159,346 @@ fn release_pins_match_the_target_and_exclude_untrusted_redirects() {
     let asset = format!("unastar-{key}.zip");
     release.tag = "unastar-vfixture".into();
     release.commit = "a".repeat(40);
-    let url = format!(
-        "https://github.com/cinnabar-mc/axolotl-stack/releases/download/{}/{asset}",
-        release.tag
-    );
+    let url = format!("{RELEASES}/download/{}/{asset}", release.tag);
     release.targets = serde_json::from_value(serde_json::json!({
         (key): {"asset": asset, "binary": "unastar.exe", "size": 123, "url": url, "sha256": "0".repeat(64)}
     })).unwrap();
-    assert!(release.valid());
+    assert!(release.valid(RELEASES));
     release.targets.get_mut(key).unwrap().archive.sha256.clear();
-    assert!(!release.valid());
+    assert!(!release.valid(RELEASES));
+}
+
+/// Use the fixture's archive server for both the latest document and tagged assets.
+fn update_fixture(root: &Path) -> (UnastarRunner, [FakeMojang; 3]) {
+    let (mut runner, servers) = fixture(root);
+    let sources = runner.provision.sources.get_mut().unwrap();
+    sources.releases = format!("{}/bin-linux", servers[0].base);
+    runner.provision.downloads.accept_eula().unwrap();
+    (runner, servers)
+}
+
+/// Build the publisher's wire document without any launcher-only pin fields.
+fn manifest(cache: &UnastarProvision, tag: &str, archive: &[u8]) -> serde_json::Value {
+    let sources = cache.sources.get().unwrap();
+    let key = triple(cache.downloads.platform).unwrap();
+    let asset = format!("unastar-{key}.tar.gz");
+    let encoded = tag.replace('+', "%2B");
+    serde_json::json!({
+        "schema": 1, "tag": tag, "commit": "a".repeat(40),
+        "protocol": sources.release.protocol, "game_version": sources.release.game_version,
+        "targets": {(key): {
+            "asset": asset, "binary": "unastar", "size": archive.len(),
+            "url": format!("{}/download/{encoded}/{asset}", sources.releases),
+            "sha256": format!("{:x}", Sha256::digest(archive)),
+        }}
+    })
+}
+
+/// Make a new check due without sleeping or reopening the fake server.
+fn publish(cache: &UnastarProvision, server: &FakeMojang, status: &'static str, body: Vec<u8>) {
+    server.reply(&format!("/bin-linux{LATEST}"), status, body);
+    *lock(&cache.next_check) = None;
+}
+
+/// Each archive has different bytes from the pin and from every other tag.
+fn offer(cache: &UnastarProvision, server: &FakeMojang, tag: &str) -> Vec<u8> {
+    let archive = release_tar(tag.as_bytes());
+    let document = manifest(cache, tag, &archive);
+    let key = triple(cache.downloads.platform).unwrap();
+    let url = document["targets"][key]["url"].as_str().unwrap();
+    server.reply(url.strip_prefix(&server.base).unwrap(), "200 OK", archive);
+    let bytes = serde_json::to_vec(&document).unwrap();
+    publish(cache, server, "200 OK", bytes.clone());
+    bytes
+}
+
+/// The offline pointer survives launcher restarts and is scoped to one protocol.
+fn pointer(cache: &UnastarProvision) -> PathBuf {
+    let protocol = cache.sources.get().unwrap().release.protocol;
+    cache
+        .root
+        .join("releases")
+        .join(format!("latest-protocol-{protocol}.json"))
+}
+
+#[test]
+fn a_newer_compatible_release_upgrades_once_and_reopens_from_disk_offline() {
+    let dir = scratch();
+    let (mut runner, servers) = update_fixture(dir.path());
+    let cache = &runner.provision;
+    let cancel = Cancel::never();
+    publish(cache, &servers[0], "500 Internal Server Error", vec![]);
+    let pinned = cache.managed_binary(&cancel).unwrap().unwrap();
+    assert_eq!(hits(&servers), [2, 0, 0]);
+    assert_eq!(cache.managed_binary(&cancel).unwrap().unwrap(), pinned);
+    assert_eq!(hits(&servers), [2, 0, 0]);
+
+    let tag = "unastar-v1.10.0+build.2";
+    let bytes = offer(cache, &servers[0], tag);
+    let path = cache.managed_binary(&cancel).unwrap().unwrap();
+    let hash = format!("{:x}", Sha256::digest(release_tar(tag.as_bytes())));
+    assert_eq!(
+        path,
+        cache
+            .root
+            .join("releases")
+            .join(format!("{tag}-{hash}/unastar"))
+    );
+    assert_eq!(fs::read(&path).unwrap(), tag.as_bytes());
+    assert_eq!(fs::read(pinned).unwrap(), mock_binary(true));
+    assert_eq!(fs::read(pointer(cache)).unwrap(), bytes);
+    assert_eq!(cache.managed_binary(&cancel).unwrap().unwrap(), path);
+    assert_eq!(hits(&servers), [4, 0, 0]);
+
+    let (mut reopened, _) = fixture(dir.path());
+    reopened.provision.sources = std::mem::take(&mut runner.provision.sources);
+    reopened.provision.downloads.allow_host = Arc::new(|_| false);
+    assert_eq!(reopened.binary(&cancel).unwrap(), (path, true));
+    assert_eq!(hits(&servers), [4, 0, 0]);
+}
+
+#[test]
+fn an_empty_pin_can_bootstrap_and_never_forgets_a_working_binary_on_update_failure() {
+    let dir = scratch();
+    let (mut runner, servers) = update_fixture(dir.path());
+    let cache = &mut runner.provision;
+    let pin = &mut cache.sources.get_mut().unwrap().release;
+    pin.tag.clear();
+    pin.commit.clear();
+    pin.targets.clear();
+    let open = || cache.managed_binary(&Cancel::never()).unwrap();
+    publish(cache, &servers[0], "200 OK", b"{}".to_vec());
+    assert!(open().is_none());
+    let bytes = offer(cache, &servers[0], "unastar-v1.0.0");
+    let installed = open().unwrap();
+    assert_eq!(hits(&servers), [3, 0, 0]);
+    let mut mismatch = manifest(cache, "unastar-v2.0.0", b"unused");
+    mismatch["protocol"] = (protocol::PROTOCOL_VERSION + 11).into();
+    let mut oversized = bytes.clone();
+    oversized.resize(MAX_MANIFEST_BYTES + 1, b' ');
+    for (status, body) in [
+        ("500 Internal Server Error", Vec::new()),
+        ("200 OK", serde_json::to_vec(&mismatch).unwrap()),
+        ("200 OK", b"{".to_vec()),
+        ("200 OK", oversized),
+    ] {
+        publish(cache, &servers[0], status, body);
+        assert_eq!(open().unwrap(), installed);
+    }
+    assert_eq!(hits(&servers), [7, 0, 0]);
+    // A valid newer document with a mismatched archive must leave the old pointer intact.
+    let broken = manifest(cache, "unastar-v2.0.0", b"corrupt");
+    publish(
+        cache,
+        &servers[0],
+        "200 OK",
+        serde_json::to_vec(&broken).unwrap(),
+    );
+    assert_eq!(open().unwrap(), installed);
+    assert_eq!(hits(&servers), [9, 0, 0]);
+    assert_eq!(fs::read(pointer(cache)).unwrap(), bytes);
+    let newer = offer(cache, &servers[0], "unastar-v2.1.0");
+    assert_ne!(open().unwrap(), installed);
+    assert_eq!(fs::read(pointer(cache)).unwrap(), newer);
+}
+
+#[test]
+fn neither_the_pin_nor_an_installed_update_can_be_displaced_by_an_older_version() {
+    let dir = scratch();
+    let (mut runner, servers) = update_fixture(dir.path());
+    let cache = &mut runner.provision;
+    let cancel = Cancel::never();
+    offer(cache, &servers[0], "unastar-v1.1.9");
+    let pinned = cache.managed_binary(&cancel).unwrap().unwrap();
+    assert_eq!(fs::read(pinned).unwrap(), mock_binary(true));
+    assert!(!pointer(cache).exists());
+    let latest = offer(cache, &servers[0], "unastar-v2.0.0");
+    let upgraded = cache.managed_binary(&cancel).unwrap().unwrap();
+    for tag in [
+        "unastar-v1.9.0",
+        "unastar-v2.0.0-rc.1",
+        "unastar-v2.0.0+rebuilt",
+    ] {
+        offer(cache, &servers[0], tag);
+        assert_eq!(cache.managed_binary(&cancel).unwrap().unwrap(), upgraded);
+    }
+    assert_eq!(hits(&servers), [7, 0, 0]);
+    assert_eq!(fs::read(pointer(cache)).unwrap(), latest);
+    cache.sources.get_mut().unwrap().release.tag = "unastar-v3.0.0".into();
+    let next_pin = cache.managed_binary(&cancel).unwrap().unwrap();
+    assert_eq!(fs::read(next_pin).unwrap(), mock_binary(true));
+    assert_eq!(hits(&servers), [8, 0, 0]);
+}
+
+#[test]
+fn four_part_tags_order_builds_numerically_and_a_missing_new_pin_keeps_offline_play() {
+    let dir = scratch();
+    let (mut runner, servers) = update_fixture(dir.path());
+    let cache = &mut runner.provision;
+    let game = protocol::GAME_VERSION;
+    cache.sources.get_mut().unwrap().release.tag = format!("unastar-v{game}.1");
+    let open = |cache: &UnastarProvision| cache.managed_binary(&Cancel::never()).unwrap().unwrap();
+    for build in [2, 10] {
+        let tag = format!("unastar-v{game}.{build}");
+        offer(cache, &servers[0], &tag);
+        assert_eq!(fs::read(open(cache)).unwrap(), tag.as_bytes());
+    }
+    let installed = open(cache);
+    offer(cache, &servers[0], &format!("unastar-v{game}.9"));
+    assert_eq!(open(cache), installed);
+    assert_eq!(hits(&servers), [5, 0, 0]);
+    cache.sources.get_mut().unwrap().release.tag = format!("unastar-v{game}.11");
+    cache.downloads.allow_host = Arc::new(|_| false);
+    assert_eq!(open(cache), installed);
+}
+
+#[test]
+fn invalid_wire_and_disk_manifests_fall_back_to_the_pin_without_fetching_assets() {
+    let dir = scratch();
+    let (runner, servers) = update_fixture(dir.path());
+    let cache = &runner.provision;
+    let key = triple(cache.downloads.platform).unwrap();
+    let tag = "unastar-v3.0.0";
+    let valid = offer(cache, &servers[0], tag);
+    let cancel = Cancel::never();
+    let installed = cache.managed_binary(&cancel).unwrap().unwrap();
+    let json = |value| serde_json::to_vec(&value).unwrap();
+    let mut invalid = Vec::new();
+    for (field, value) in [
+        ("protocol", (protocol::PROTOCOL_VERSION + 11).into()),
+        ("game_version", "wrong".into()),
+        ("schema", 2.into()),
+        ("commit", "not a commit".into()),
+        ("targets", serde_json::json!({})),
+        ("manifest_url", "https://example.invalid".into()),
+    ] {
+        let mut bad: serde_json::Value = serde_json::from_slice(&valid).unwrap();
+        bad[field] = value;
+        invalid.push(json(bad));
+    }
+    for (field, value) in [
+        (
+            "url",
+            serde_json::json!("https://github.com/other/repo/releases/download/unastar-v3.0.0/x"),
+        ),
+        ("asset", "different.tar.gz".into()),
+        ("binary", "../unastar".into()),
+        ("size", 0.into()),
+        ("sha256", "a".repeat(63).into()),
+        ("extra", true.into()),
+    ] {
+        let mut bad: serde_json::Value = serde_json::from_slice(&valid).unwrap();
+        bad["targets"][key][field] = value;
+        invalid.push(json(bad));
+    }
+    let mut oversized = valid.clone();
+    oversized.resize(MAX_MANIFEST_BYTES + 1, b' ');
+    invalid.push(oversized);
+    invalid.push(b"broken".to_vec());
+    let checks = invalid.len();
+    for bytes in invalid {
+        fs::write(pointer(cache), &bytes).unwrap();
+        publish(cache, &servers[0], "200 OK", bytes);
+        let path = cache.managed_binary(&cancel).unwrap().unwrap();
+        assert_ne!(path, installed);
+        assert_eq!(fs::read(path).unwrap(), mock_binary(true));
+    }
+    assert_eq!(hits(&servers), [checks + 3, 0, 0]);
+}
+
+#[test]
+fn explicit_installed_and_sibling_binaries_never_check_for_updates() {
+    let dir = scratch();
+    let (mut runner, servers) = update_fixture(dir.path());
+    offer(&runner.provision, &servers[0], "unastar-v2.0.0");
+    let explicit = dir.path().join("override");
+    for path in [&runner.sibling, &runner.installed, &explicit] {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, b"local").unwrap();
+    }
+    runner.binary_override = Some(explicit.clone());
+    let cancel = Cancel::never();
+    assert_eq!(runner.binary(&cancel).unwrap(), (explicit, false));
+    runner.binary_override = None;
+    assert_eq!(
+        runner.binary(&cancel).unwrap(),
+        (runner.installed.clone(), false)
+    );
+    fs::remove_file(&runner.installed).unwrap();
+    assert_eq!(
+        runner.binary(&cancel).unwrap(),
+        (runner.sibling.clone(), false)
+    );
+    assert_eq!(hits(&servers), [0, 0, 0]);
+    assert!(!pointer(&runner.provision).exists());
+}
+
+#[test]
+fn cancelling_a_stalled_manifest_never_starts_the_pin_and_allows_an_immediate_retry() {
+    let dir = scratch();
+    let (runner, servers) = update_fixture(dir.path());
+    let cache = &runner.provision;
+    servers[0].stall_after.store(1, Ordering::SeqCst);
+    let (handle, cancel) = cancel_pair();
+    std::thread::scope(|scope| {
+        let task = scope.spawn(|| runner.binary(&cancel));
+        test_time::eventually("manifest requested", || hits(&servers)[0] == 1);
+        drop(handle);
+        assert!(matches!(task.join().unwrap(), Err(WorldError::Cancelled)));
+    });
+    assert_eq!(hits(&servers), [1, 0, 0]);
+    assert!(!pointer(cache).exists());
+    assert!(lock(&cache.next_check).is_none());
+    servers[0].stall_after.store(0, Ordering::SeqCst);
+    offer(cache, &servers[0], "unastar-v2.0.0");
+    assert!(runner.binary(&Cancel::never()).unwrap().1);
+    assert_eq!(hits(&servers), [3, 0, 0]);
+}
+
+#[cfg(unix)]
+#[test]
+fn manifest_request_timeout_still_prepares_the_cached_server_and_worldgen_data() {
+    let dir = scratch();
+    let (mut runner, servers) = update_fixture(dir.path());
+    let archive = release_tar(&mock_binary(true));
+    let release = manifest(&runner.provision, "unastar-v2.0.0", &archive);
+    publish(
+        &runner.provision,
+        &servers[0],
+        "200 OK",
+        serde_json::to_vec(&release).unwrap(),
+    );
+    let mut spec = spec(dir.path());
+    spec.world.backend = Backend::Unastar;
+    let (first, _) = runner.configure(&spec, 1, &Cancel::never()).unwrap();
+    assert!(Path::new(first.get_program()).starts_with(runner.provision.root.join("releases")));
+    assert!(pointer(&runner.provision).is_file());
+    assert_eq!(hits(&servers), [2, 1, 1]);
+
+    runner.provision.downloads.stall_timeout = Duration::ZERO;
+    *lock(&runner.provision.next_check) = None;
+    let (offline, _) = runner.configure(&spec, 1, &Cancel::never()).unwrap();
+    assert_eq!(offline.get_program(), first.get_program());
+    assert!(env_path(&offline, "UNASTAR_BDS_DIR").is_dir());
+    assert!(env_path(&offline, "UNASTAR_JAVA_SERVER_JAR").is_file());
+    assert_eq!(
+        env_path(&offline, "UNASTAR_CACHE_DIR"),
+        runner.provision.root.join("cache")
+    );
+    assert_eq!(hits(&servers), [2, 1, 1]);
 }
 
 #[test]
 fn opening_controls_consent_progress_and_cancellation_even_without_docker() {
     let dir = scratch();
-    let (runner, servers) = fixture(dir.path());
+    let (mut runner, servers) = fixture(dir.path());
+    runner.provision.sources.get_mut().unwrap().releases = format!("{}/bin-linux", servers[0].base);
+    publish(
+        &runner.provision,
+        &servers[0],
+        "500 Internal Server Error",
+        Vec::new(),
+    );
     let cache = runner.provision.root.clone();
     let setup = Arc::new(Provisioner::new(
         runner.provision.downloads.root.clone(),
@@ -195,7 +539,7 @@ fn opening_controls_consent_progress_and_cancellation_even_without_docker() {
     );
     manager.leave();
     manager.shutdown();
-    assert_eq!(hits(&servers), [1, 0, 0]);
+    assert_eq!(hits(&servers), [2, 0, 0]);
     assert_eq!(fs::read_dir(cache).unwrap().count(), 0);
 }
 

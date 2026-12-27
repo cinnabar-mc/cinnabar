@@ -215,9 +215,12 @@ impl UnastarRunner {
         );
         bds::write_properties(&self.runtime, &properties)?;
         bds::write_host_permissions(&self.runtime, spec.host_xuid.as_deref())?;
+        let cache = std::path::absolute(self.provision.root.join("cache"))
+            .map_err(|error| failed(format!("locate Unastar cache: {error}")))?;
         command
             .current_dir(&self.runtime)
             .env("UNASTAR_CONFIG", self.runtime.join(CONFIG_FILE))
+            .env("UNASTAR_CACHE_DIR", cache)
             .env("RUST_LOG", "info");
         Ok((command, port))
     }
@@ -268,6 +271,10 @@ fn config(spec: &StartSpec, port: u16, max_players: u32, kind: &str) -> Result<S
     let table = toml::toml! {
         [server]
         transport = BDS_TRANSPORT
+        // Negotiate the batch header but send uncompressed payloads in both directions.
+        compression_algorithm = "snappy"
+        compression_level = 0
+        compression_threshold = 0
         bind_address = (loopback(port))
         bind_address_v6 = ""
         lan_visibility = false

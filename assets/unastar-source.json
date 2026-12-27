@@ -5,6 +5,6 @@
   "protocol": 2259,
   "game_version": "1.26.70",
   "targets": {},
-  "manifest_url": "https://github.com/cinnabar-mc/axolotl-stack/releases/download/{tag}/unastar-release-manifest.json",
+  "manifest_url": "https://github.com/cinnabar-mc/axolotl-stack/releases/latest/download/unastar-release-manifest.json",
   "artifact_policy": "local-only"
 }
