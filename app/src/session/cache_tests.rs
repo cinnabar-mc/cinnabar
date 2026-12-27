@@ -29,7 +29,7 @@ fn started_core_cache(cache: BlobCache) -> (bool, bool) {
     );
     let mut controller = SessionController::default().with_blob_cache(cache);
     let started = controller
-        .start_core(&menu, "fixture.invalid", None, 1)
+        .start_core(&menu, "fixture.invalid", false, None, 1)
         .unwrap();
     test_time::eventually("the session core records its login flags", || {
         args_path.is_file()

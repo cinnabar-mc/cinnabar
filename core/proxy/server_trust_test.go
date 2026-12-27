@@ -384,6 +384,20 @@ func TestLoopbackHopDoesNotReuseTrustForLookalike(t *testing.T) {
 	}
 }
 
+// A transfer to a different hostname must keep the session's peer filter.
+func TestTransferAddressComparison(t *testing.T) {
+	target := resolvedUpstreamTarget{address: "link.example:19132"}
+	for address, want := range map[string]bool{
+		"LINK.example:19132":      true,
+		"l\u0130nk.example:19132": false,
+		"lin\u212a.example:19132": false,
+	} {
+		if got := target.matchesAddress(address); got != want {
+			t.Errorf("matchesAddress(%q) = %v, want %v", address, got, want)
+		}
+	}
+}
+
 // A targetless session follows the recorded transfer even when it names the selected address.
 func TestPendingLoopbackTransferRequiresServerTrust(t *testing.T) {
 	address := netip.MustParseAddrPort(trustedListenerAddress(t))

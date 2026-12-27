@@ -1,13 +1,11 @@
 //! Retains a remote destination after its transient join intent is consumed.
 
-use std::path::{Path, PathBuf};
-
 use super::MenuRuntime;
+use client_state::JoinIntent;
 
 #[derive(Debug)]
 pub(super) struct RetryTarget {
-    address: String,
-    auth_cache: Option<PathBuf>,
+    intent: JoinIntent,
     account_id: Option<String>,
     featured: bool,
 }
@@ -18,7 +16,7 @@ impl MenuRuntime {
         self.play
             .retry_target
             .as_ref()
-            .map(|target| target.address.as_str())
+            .map(|target| target.intent.address.as_str())
     }
 
     /// Retains the selected card's featured status without mapping server identities.
@@ -50,20 +48,14 @@ impl MenuRuntime {
     }
 
     /// Remembers the actual selected destination, including automatic transfer replacements.
-    pub fn remember_retry_target(
-        &mut self,
-        address: &str,
-        auth_cache: Option<&Path>,
-        local_world: bool,
-    ) {
+    pub fn remember_retry_target(&mut self, intent: &JoinIntent) {
         let featured = self
             .play
             .retry_target
             .as_ref()
-            .is_some_and(|target| target.address == address && target.featured);
-        self.play.retry_target = (!local_world).then(|| RetryTarget {
-            address: address.to_owned(),
-            auth_cache: auth_cache.map(Path::to_path_buf),
+            .is_some_and(|target| target.intent.address == intent.address && target.featured);
+        self.play.retry_target = (!intent.local_world).then(|| RetryTarget {
+            intent: intent.clone(),
             account_id: self.catalog.feeds.account_active_id.clone(),
             featured,
         });
@@ -78,7 +70,7 @@ impl MenuRuntime {
             && !self.account_change_pending()
             && self.play.retry_target.as_ref().is_some_and(|target| {
                 target.account_id == self.catalog.feeds.account_active_id
-                    && target.auth_cache == self.launcher_auth_cache()
+                    && target.intent.auth_cache == self.launcher_auth_cache()
             })
     }
 
@@ -91,8 +83,8 @@ impl MenuRuntime {
         {
             return;
         }
-        let address = self.play.retry_target.as_ref().unwrap().address.clone();
-        self.request_connect(address);
+        let intent = &self.play.retry_target.as_ref().unwrap().intent;
+        self.request_connect_with_trust(intent.address.clone(), intent.requires_server_trust);
         self.nav.focused = 0;
         self.nav.hovered = None;
     }

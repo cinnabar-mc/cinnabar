@@ -148,9 +148,9 @@ type realmJoinError struct{ err error }
 func (e *realmJoinError) Error() string { return e.err.Error() }
 func (e *realmJoinError) Unwrap() error { return e.err }
 
-// matchesAddress uses the transfer cycle key. Unicode folding also equates long s with ASCII s.
+// matchesAddress checks byte length too so Unicode folds cannot match an ASCII host.
 func (target *resolvedUpstreamTarget) matchesAddress(address string) bool {
-	return strings.ToLower(address) == strings.ToLower(target.address)
+	return len(address) == len(target.address) && strings.EqualFold(address, target.address)
 }
 
 // close leaves the joined session before shutting down its Xbox services.

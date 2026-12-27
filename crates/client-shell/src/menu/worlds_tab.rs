@@ -531,6 +531,7 @@ impl MenuRuntime {
         self.play.intents.join = Some(client_state::JoinIntent {
             address: name,
             auth_cache: None,
+            requires_server_trust: false,
             local_world: true,
         });
         self.show_connecting();
