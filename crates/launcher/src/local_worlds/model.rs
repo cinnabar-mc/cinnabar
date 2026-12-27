@@ -513,6 +513,9 @@ impl WorldsMenu {
                     && super::form::CREATE_BACKENDS.contains(&backend) =>
             {
                 self.create.backend = backend;
+                if !self.view().tab_available(self.tab) {
+                    self.tab = Tab::General;
+                }
                 self.form_error = None;
                 Vec::new()
             }

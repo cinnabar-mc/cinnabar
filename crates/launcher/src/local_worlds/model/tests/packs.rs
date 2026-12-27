@@ -230,12 +230,15 @@ fn packs_chosen_while_creating_ride_with_the_new_world() {
 fn switching_to_rust_bds_excludes_staged_bds_packs() {
     let mut menu = loaded(&[]);
     menu.update(Input::BeginCreate);
+    menu.update(Input::SelectTab(Tab::ResourcePacks));
+    assert_eq!(menu.view().tab, Tab::ResourcePacks);
     menu.update(Input::AddPack(PackKind::Resource));
     menu.apply(Event::PackStaged(
         menu.packs.form(),
         Some(staged(PackKind::Resource, "a.mcpack", "a")),
     ));
     menu.update(Input::SetBackend(Backend::Unastar));
+    assert_eq!(menu.view().tab, Tab::General);
     assert!(menu.update(Input::AddPack(PackKind::Resource)).is_empty());
     menu.update(Input::SetBackend(Backend::Bds));
     assert_eq!(ids(&menu, PackKind::Resource), ["a"]);

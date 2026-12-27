@@ -34,6 +34,7 @@ Set `CINNABAR_UNASTAR_BIN` before starting Cinnabar or install `unastar` (`unast
 Windows) in `<user_data_root>/unastar/` or beside the core executable, in that order.
 
 Rust BDS stores terrain and player data under `unastar/` in the world's save folder.
+Older launchers skip Rust BDS saves. Keep the folder and reopen it with a version that supports Rust BDS.
 The old global setting is ignored. Any experimental data in an existing BDS folder stays
 there and is not migrated. World packs, multiplayer and `.mcworld` export require a Bedrock level.
 

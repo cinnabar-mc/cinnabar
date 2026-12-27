@@ -332,9 +332,13 @@ fn a_missing_unastar_binary_never_falls_back_to_bds() {
         .unwrap();
     let mut parts = Parts::new(Arc::new(Store::open(root).unwrap()));
     let bds = Arc::new(FakeRunner::default());
+    let setup = Arc::new(Provisioner::new(dir.path().join("bds"), String::new()));
+    setup.set_runtime(RuntimeInfo::native());
+    parts.setup = Some(setup);
     parts.runner = Some(bds.clone());
     parts.unastar = Some(Arc::new(runner(dir.path())));
     let manager = Manager::from_parts(parts);
+    manager.accept_eula().unwrap();
     manager.open(&world.id, None).unwrap();
     test_time::eventually("missing server failed", || {
         manager.status().state == WorldState::Failed
