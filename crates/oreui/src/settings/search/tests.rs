@@ -251,6 +251,7 @@ fn every_available_video_row_can_be_reached_from_its_tab() {
     let mut view = settings_view("video_forced_index");
     view.touch_input = true;
     view.settings.advanced_graphics = true;
+    std::sync::Arc::make_mut(&mut view.settings_options).set(SettingId::Animations.index(), 0);
     for tab in VideoTab::ALL {
         view.settings.video_tab = tab;
         let rows = rendered_actions(&view, &|_| None);
@@ -605,6 +606,47 @@ fn choice_labels_find_the_setting_in_its_tab() {
 }
 
 #[test]
+fn sword_blocking_only_appears_for_java_in_perspective_and_search() {
+    let mut view = settings_view("video_forced_index");
+    view.settings.video_tab = launcher::menu::settings_options::layout::VideoTab::Camera;
+    let toggle = SettingId::SwordBlocking;
+    for style in [1, 0, 2] {
+        std::sync::Arc::make_mut(&mut view.settings_options)
+            .set(SettingId::Animations.index(), style);
+        view.settings_query.clear();
+        let action = MenuAction::SettingsOption(toggle.index() as u16, 0);
+        let (_, hits, _) = crate::review_tests::paint(HashMap::new(), |canvas| {
+            canvas.capture_focus = true;
+            super::super::draw(
+                canvas,
+                &view,
+                [1280.0, 20000.0],
+                &|_| None,
+                None,
+                &mut Default::default(),
+            )
+            .unwrap();
+            assert_eq!(
+                canvas.focus_hits.iter().any(|(a, _)| *a == action),
+                style == 0
+            );
+        });
+        assert_eq!(hits.iter().any(|(a, _)| *a == action), style == 0);
+        let hits = located(&mut view, "blocking");
+        let expected = if style == 0 {
+            toggle
+        } else {
+            SettingId::Animations
+        };
+        assert_eq!(hits.first(), Some(&(SettingPanel::VideoCamera, expected)));
+        assert_eq!(
+            hits.contains(&(SettingPanel::VideoCamera, toggle)),
+            style == 0
+        );
+    }
+}
+
+#[test]
 fn translated_choice_labels_are_searchable() {
     let actions = actions("détaillés", &|key| {
         (key == "options.graphicsMode.fancy").then(|| "Graphismes détaillés".into())
@@ -643,6 +685,7 @@ fn hidden_choice_labels_do_not_match() {
 #[test]
 fn panel_headings_find_their_settings() {
     let mut view = settings_view("accessibility_forced_index");
+    std::sync::Arc::make_mut(&mut view.settings_options).set(SettingId::Animations.index(), 0);
     let perspective = located(&mut view, "perspective");
     for option in SettingPanel::VideoCamera.options() {
         assert!(
@@ -673,6 +716,7 @@ fn every_displayed_video_row_is_searchable_outside_overview() {
     let mut view = settings_view("video_forced_index");
     view.touch_input = true;
     view.settings.advanced_graphics = true;
+    std::sync::Arc::make_mut(&mut view.settings_options).set(SettingId::Animations.index(), 0);
     for tab in VideoTab::ALL {
         view.settings.video_tab = tab;
         view.settings_query.clear();

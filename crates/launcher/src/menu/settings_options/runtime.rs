@@ -49,6 +49,11 @@ impl SettingsOptions {
         }
     }
 
+    /// Whether the Animations selector is set to Java 1.7.
+    pub fn java_animations(&self) -> bool {
+        self.value(ANIMATIONS_OPTION.id) == 0
+    }
+
     /// Builds the existing subsystem settings from the controller's saved values.
     pub fn user_settings(&self) -> ui::UserSettings {
         let mut settings = ui::UserSettings {
@@ -89,9 +94,9 @@ impl SettingsOptions {
         settings.video.view_bobbing =
             ui::ViewBobbing::from_value(self.value(SettingId::ViewBobbing));
         // The Animations choices are Java 1.7, Bedrock 1.12, then Latest Bedrock.
-        let animations = self.value(ANIMATIONS_OPTION.id);
-        settings.video.java_animations = animations == 0;
-        settings.video.combat_visuals = if animations == 2 {
+        settings.video.java_animations = self.java_animations();
+        settings.video.sword_blocking = self.value(SettingId::SwordBlocking) != 0;
+        settings.video.combat_visuals = if self.value(ANIMATIONS_OPTION.id) == 2 {
             render_api::CombatVisuals::Modern
         } else {
             render_api::CombatVisuals::Legacy112

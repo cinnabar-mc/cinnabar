@@ -7,6 +7,7 @@ pub use view_bobbing::ViewBobbing;
 
 pub const CURRENT_SETTINGS_SCHEMA: u32 = 2;
 pub const DEFAULT_OUTLINE_SELECTION: bool = true;
+pub const DEFAULT_SWORD_BLOCKING: bool = true;
 /// Server-pack held models are enabled until the player chooses item icons.
 pub const DEFAULT_SHOW_CUSTOM_ITEM_MODELS: bool = true;
 /// Other players' catalog cosmetics are visible until the player opts out.
@@ -281,6 +282,7 @@ pub struct VideoSettings {
     pub damage_bob: f32,
     /// Java Edition 1.7 player animations instead of vanilla Bedrock's.
     pub java_animations: bool,
+    pub sword_blocking: bool,
     /// Attack swing, hurt, glint and view-bob rules.
     pub combat_visuals: render_api::CombatVisuals,
     /// Bedrock's Fancy Graphics: server packs load `materials/fancy.json` as their entity
@@ -327,6 +329,7 @@ impl Default for VideoSettings {
             outline_selection: DEFAULT_OUTLINE_SELECTION,
             damage_bob: 1.0,
             java_animations: false,
+            sword_blocking: DEFAULT_SWORD_BLOCKING,
             combat_visuals: render_api::DEFAULT_COMBAT_VISUALS,
             fancy_graphics: true,
             show_custom_item_models: DEFAULT_SHOW_CUSTOM_ITEM_MODELS,
@@ -417,6 +420,11 @@ mod tests {
             UserSettings::default().video.vrr,
             render_api::VrrPreference::Automatic
         );
+    }
+
+    #[test]
+    fn sword_blocking_defaults_on() {
+        assert!(UserSettings::default().video.sword_blocking);
     }
 
     #[test]

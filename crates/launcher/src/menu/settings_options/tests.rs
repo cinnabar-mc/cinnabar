@@ -772,6 +772,20 @@ fn animations_default_to_bedrock_112_and_persist_every_choice() {
     assert_eq!(resolved(&settings), default);
 }
 
+#[test]
+fn sword_blocking_defaults_on_and_survives_style_changes_and_reload() {
+    let mut settings = SettingsOptions::decode(br#"{"values":{"animations":0}}"#).unwrap();
+    assert!(settings.user_settings().video.sword_blocking);
+    settings.set(SettingId::SwordBlocking.index(), 0);
+    for style in [1, 2, 0] {
+        settings.set(SettingId::Animations.index(), style);
+        settings = SettingsOptions::decode(&serde_json::to_vec(&settings).unwrap()).unwrap();
+        assert!(!settings.user_settings().video.sword_blocking);
+    }
+    settings.reset_group(super::SettingsGroup::Video);
+    assert!(settings.user_settings().video.sword_blocking);
+}
+
 /// Old toggle values retain their meaning, Minimal persists and Video reset restores Full.
 #[test]
 fn view_bobbing_preserves_toggle_values_and_persists_minimal() {
