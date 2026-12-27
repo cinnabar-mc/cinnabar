@@ -14,7 +14,7 @@ pub fn scratch(label: &str) -> InstallLayout {
         "cinnabar-layout-{label}-{}-{nonce}-{call}",
         std::process::id()
     ));
-    scratch_at(host_platform(), &base)
+    scratch_in(&base)
 }
 
 /// The checkout's development layout. Resolved from the crate source, not the test binary, so a
@@ -48,6 +48,11 @@ fn host_platform() -> Platform {
     } else {
         Platform::Linux
     }
+}
+
+/// Resolves a test installation under `base` using the current host's path rules.
+pub fn scratch_in(base: &std::path::Path) -> InstallLayout {
+    scratch_at(host_platform(), base)
 }
 
 /// Resolves a test installation under an explicit root for platform coverage.
