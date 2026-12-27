@@ -3,6 +3,7 @@ package launcher
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -220,6 +221,35 @@ func TestPublishSignedInIncludesGamertag(t *testing.T) {
 	f.service.PublishSignedIn(context.Background())
 	if got := f.store.Auth(); got.State != control.AuthSignedIn || got.Gamertag != "Steve" {
 		t.Fatalf("auth = %+v", got)
+	}
+}
+
+// A local world waits for its host's XUID, so it is published before the slower gamertag lookup.
+func TestPublishSignedInNamesTheAccountBeforeItsGamertag(t *testing.T) {
+	const xuid = "2535400000000001"
+	for _, cached := range []bool{true, false} {
+		t.Run(fmt.Sprintf("cached token %v", cached), func(t *testing.T) {
+			f := newFixture(t, testAccount())
+			known := cached
+			f.service.cfg.AccountXUID = func(context.Context, *authcache.Account) string {
+				if known {
+					return xuid
+				}
+				return ""
+			}
+			var during control.AuthV1
+			f.service.cfg.Gamertag = func(context.Context, *authcache.Account) (string, error) {
+				during, known = f.store.Auth(), true
+				return "", errors.New("Xbox is unreachable")
+			}
+			f.service.PublishSignedIn(context.Background())
+			if named := during.State == control.AuthSignedIn && during.XUID == xuid; named != cached {
+				t.Fatalf("auth during the gamertag lookup = %+v", during)
+			}
+			if got := f.store.Auth(); got.State != control.AuthSignedIn || got.XUID != xuid {
+				t.Fatalf("auth = %+v", got)
+			}
+		})
 	}
 }
 

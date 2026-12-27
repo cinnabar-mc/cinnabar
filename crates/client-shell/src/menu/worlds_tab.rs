@@ -538,13 +538,14 @@ impl MenuRuntime {
     }
 
     /// The account that hosts local worlds, from the menu's account state.
-    fn local_world_host(&self) -> Host {
+    pub(super) fn local_world_host(&self) -> Host {
         let state = self
             .account
             .auth_process
             .as_ref()
             .map(|process| process.state());
         local_world_host(
+            self.account.control_xuid.as_deref(),
             &self.catalog.feeds.profile,
             matches!(state, Some(AuthState::Checking | AuthState::Authenticated)),
         )
@@ -576,11 +577,12 @@ impl MenuRuntime {
     }
 }
 
-/// The loaded profile's XUID; a signed-in account whose profile has not loaded yet is loading, and
-/// an unavailable profile grants nobody.
-fn local_world_host(profile: &MenuProfile, signed_in: bool) -> Host {
-    if profile.loaded && !profile.xuid.is_empty() {
-        Host::Xuid(profile.xuid.clone())
+/// The XUID the core named, else the loaded profile's. Without either, a signed-in account is
+/// loading until its profile settles, and an unavailable profile grants nobody.
+fn local_world_host(named: Option<&str>, profile: &MenuProfile, signed_in: bool) -> Host {
+    let loaded = (profile.loaded && !profile.xuid.is_empty()).then_some(profile.xuid.as_str());
+    if let Some(xuid) = named.or(loaded) {
+        Host::Xuid(xuid.to_owned())
     } else if signed_in && !profile.loaded {
         Host::Loading
     } else {
@@ -654,16 +656,16 @@ mod tests {
     #[test]
     fn the_local_world_host_follows_the_account() {
         let mut profile = MenuProfile::default();
-        assert_eq!(local_world_host(&profile, false), Host::SignedOut);
-        assert_eq!(local_world_host(&profile, true), Host::Loading);
+        assert_eq!(local_world_host(None, &profile, false), Host::SignedOut);
+        assert_eq!(local_world_host(None, &profile, true), Host::Loading);
         assert_eq!(
-            local_world_host(&MenuProfile::unavailable(), true),
+            local_world_host(None, &MenuProfile::unavailable(), true),
             Host::SignedOut
         );
         profile.loaded = true;
         profile.xuid = "2535400000000002".to_owned();
         assert_eq!(
-            local_world_host(&profile, true),
+            local_world_host(None, &profile, true),
             Host::Xuid("2535400000000002".to_owned())
         );
     }

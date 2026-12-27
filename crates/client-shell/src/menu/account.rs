@@ -51,6 +51,8 @@ pub(super) struct MenuAccount {
     pub(super) account_core: Option<launcher_core::AccountCore>,
     /// Sign-in state reported by the core's account control, when bound.
     pub(super) control_auth: Option<AuthState>,
+    /// The bound core's account, renewed every service pass so a retired core's never lingers.
+    pub(super) control_xuid: Option<String>,
     /// Tracks the current browser handoff and suppresses repeated automatic opens.
     pub(super) sign_in_browser: sign_in_browser::SignInBrowser,
     /// Interactive prompts take focus; cached validation keeps the home status label.

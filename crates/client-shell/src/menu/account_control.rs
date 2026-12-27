@@ -223,6 +223,7 @@ impl MenuRuntime {
             control.sign_out();
             self.finish_sign_out();
         }
+        self.account.control_xuid = control.account_xuid();
         self.sync_invites(control);
         self.sync_realm_membership(control);
         self.sync_realm_leave(control);

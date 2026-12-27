@@ -39,7 +39,8 @@ XUID than the signed-in account's, and leaves every Realm owned when that XUID i
 Feed sources: `docs/menus-services.md`.
 
 `account` / `auth`: `state` is `offline | signed_out | awaiting_code | signed_in | failed`, with
-`verification_uri` and `user_code` while awaiting a code, `gamertag` when signed in, `reason` on failure.
+`verification_uri` and `user_code` while awaiting a code, `gamertag` and `xuid` when signed in, `reason` on
+failure. `xuid` can arrive first, before `profile.v1` or any service answers.
 `disconnect`: `{reason, message, sequence}` and `transfer`: `{host, port, sequence}` stay until the next
 connection attempt begins; poll and compare `sequence`. `pack_download`: `{received_bytes, total_bytes}` while the
 newest attempt downloads the server's packs (chunk bytes against the admitted offer).

@@ -676,6 +676,10 @@ impl AccountControl for LauncherAccount {
         self.with(|snapshot| snapshot.account.as_ref().and_then(auth_state))
     }
 
+    fn account_xuid(&mut self) -> Option<String> {
+        self.with(|snapshot| snapshot.account.as_ref()?.xuid.clone())
+    }
+
     fn join_stage(&mut self) -> Option<JoinStage> {
         self.with(|snapshot| snapshot.connect.as_ref().map(join_stage))
     }

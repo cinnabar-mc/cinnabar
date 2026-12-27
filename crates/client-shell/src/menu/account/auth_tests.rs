@@ -1,6 +1,55 @@
 use super::tests::remove_fixture;
 use launcher::menu::auth::AuthState;
+use launcher::menu::view::{MenuFriendCard, MenuRealmCard};
+use launcher_host::account_control::{AccountControl, AccountEvent};
 use launcher_host::auth::test_support::{cancellation_requested, event_child_holding, supervisor};
+use launcher_host::local_worlds::Host;
+
+/// A signed-in core that names its account, or not yet, and never finishes loading its profile.
+struct LoadingProfile(Option<String>);
+
+impl AccountControl for LoadingProfile {
+    fn account_status(&mut self) -> Option<AuthState> {
+        Some(AuthState::Authenticated)
+    }
+    fn account_xuid(&mut self) -> Option<String> {
+        self.0.clone()
+    }
+    fn realms(&mut self) -> Option<Vec<MenuRealmCard>> {
+        None
+    }
+    fn friends(&mut self) -> Option<Vec<MenuFriendCard>> {
+        None
+    }
+    fn sign_out(&mut self) -> bool {
+        false
+    }
+    fn poll_event(&mut self) -> Option<AccountEvent> {
+        None
+    }
+}
+
+/// A local world start waits until the account is named, not until its friends, achievements and
+/// screenshots load, and a core that has not named its account inherits nobody.
+#[test]
+fn the_local_world_host_is_known_before_the_profile_loads() {
+    use crate::menu::MenuRuntime;
+    let (child, directory) = event_child_holding(&[]);
+    let mut menu = MenuRuntime::new(true, 2, "Offline Player".into());
+    menu.account.auth_process = Some(supervisor(child, AuthState::Authenticated, true));
+    let xuid = "2535400000000001".to_owned();
+    for (named, host) in [
+        (None, Host::Loading),
+        (Some(xuid.clone()), Host::Xuid(xuid)),
+        (None, Host::Loading),
+    ] {
+        menu.sync_account_control(&mut LoadingProfile(named));
+        assert!(!menu.catalog.feeds.profile.loaded);
+        assert_eq!(menu.local_world_host(), host);
+    }
+    drop(menu);
+    remove_fixture(&directory);
+}
 
 #[test]
 fn retry_waits_for_helper_cleanup_with_a_preparing_prompt() {

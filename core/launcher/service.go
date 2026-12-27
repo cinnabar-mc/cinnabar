@@ -395,19 +395,31 @@ func (s *Service) SignOut() error {
 	return nil
 }
 
-// PublishSignedIn reports the signed-in state with the gamertag when it can be read.
+// PublishSignedIn reports the signed-in state with the XUID as soon as a cached token names it, then
+// again with the gamertag when it can be read.
 func (s *Service) PublishSignedIn(ctx context.Context) {
 	if s.cfg.Store == nil || s.cfg.Account == nil {
 		return
 	}
-	state := control.AuthV1{State: control.AuthSignedIn}
+	state := control.AuthV1{State: control.AuthSignedIn, XUID: s.cfg.AccountXUID(ctx, s.cfg.Account)}
+	if state.XUID != "" {
+		s.setSignedIn(state)
+	}
 	if tag, err := s.cfg.Gamertag(ctx, s.cfg.Account); err == nil {
 		state.Gamertag = tag
 	}
-	if _, err := s.source(); err != nil {
-		return
+	// A first sign-in has no token naming the account until the gamertag lookup fetches one.
+	state.XUID = s.cfg.AccountXUID(ctx, s.cfg.Account)
+	s.setSignedIn(state)
+}
+
+// setSignedIn publishes state unless the account signed out or ended.
+func (s *Service) setSignedIn(state control.AuthV1) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, err := s.source(); err == nil {
+		s.cfg.Store.SetAuth(state)
 	}
-	s.cfg.Store.SetAuth(state)
 }
 
 // ReportRejectedSignIn waits until Microsoft rejects the account's saved sign-in and then reports

@@ -21,6 +21,7 @@ import (
 	"github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
 	"github.com/hashimthearab/rust-mcbe/core/localworld"
+	"github.com/pion/ice/v5"
 	"github.com/pion/webrtc/v5"
 	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/login"
@@ -76,13 +77,17 @@ func withLocalTarget(local LocalTargetFunc, online func(context.Context) (*resol
 			if portErr != nil || portNumber == 0 {
 				return nil, fmt.Errorf("local NetherNet target has invalid port: %q", target.Address)
 			}
+			api := localNetherNetAPI()
+			if target.LoopbackOnly {
+				api = loopbackNetherNetAPI()
+			}
 			client := endpoint.ClientConfig{HTTPClient: loopbackSignalingClient}.New()
 			return &resolvedUpstreamTarget{
 				address:         "http://" + target.Address,
 				keylessFallback: true,
 				network: localNetherNetNetwork{NetherNet: minecraft.NetherNet{
 					Signaling: localSignaling{client},
-					Dialer:    nethernet.Dialer{API: localNetherNetAPI()},
+					Dialer:    nethernet.Dialer{API: api},
 				}, status: client},
 			}, nil
 		default:
@@ -96,6 +101,18 @@ func withLocalTarget(local LocalTargetFunc, online func(context.Context) (*resol
 func localNetherNetAPI() *webrtc.API {
 	settings := nethernet.NewSettingEngine()
 	settings.SetIncludeLoopbackCandidate(true)
+	return webrtc.NewAPI(webrtc.WithSettingEngine(settings))
+}
+
+// loopbackNetherNetAPI gathers and checks loopback routes alone, for a server on this host. ICE
+// nominates at once only when its best pair succeeds, so a LAN or VPN pair ranked above loopback
+// costs the join a 200 ms check interval.
+func loopbackNetherNetAPI() *webrtc.API {
+	settings := nethernet.NewSettingEngine()
+	settings.SetIncludeLoopbackCandidate(true)
+	settings.SetIPFilter(func(info webrtc.IPFilterInfo) bool { return info.IP.IsLoopback() })
+	settings.SetRemoteIPFilter(net.IP.IsLoopback)
+	settings.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled)
 	return webrtc.NewAPI(webrtc.WithSettingEngine(settings))
 }
 
