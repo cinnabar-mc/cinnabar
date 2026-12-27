@@ -679,6 +679,14 @@ summary = "The tick on which a Riptide mob strike lands is unverified; BDS bounc
 closes_when = "A retail recording sets the tick."
 
 [[gap]]
+id = "movement-first-view-angles"
+kind = "defect"
+gate = "P3-MOVEMENT"
+paths = ["crates/gameplay/src/movement/encoding.rs"]
+summary = "Until the view first moves after a join, vanilla's inputs carry pitch and yaw 0 and only the head yaw takes the server's angle; Cinnabar sends the server's angles from the first tick."
+closes_when = "The first inputs carry vanilla's angles, with a test."
+
+[[gap]]
 id = "movement-remote-movement-acceptance"
 kind = "unverified"
 gate = "P3-MOVEMENT"
