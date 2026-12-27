@@ -181,7 +181,7 @@ impl LocalPhysicsController {
             input.sprinting = sprint_request;
             input.movement_speed = requested_movement_speed;
             input.liquid_contact_height =
-                Some(self.posture.sync_state.server_height().unwrap_or_else(|| {
+                Some(self.posture.sync_state.body_height().unwrap_or_else(|| {
                     self.modes
                         .spin_aware_contact_height(state.spin_attack_ticks.is_some())
                 }));
@@ -260,6 +260,11 @@ impl LocalPhysicsController {
             if input.mode == sim::MovementMode::Riding {
                 input.sneaking = false;
             }
+            input.kept_body = self.posture.sync_state.kept_body(
+                &input,
+                self.modes.pose_flags(),
+                state.spin_attack_ticks.is_some(),
+            );
             speed::apply_sprint_speed(&mut movement_speed, &mut input, start_sprinting);
             self.modes.record_controls(input, context.input.sneak_down);
             // A rider's position is its seat on the mount, not a simulated result.

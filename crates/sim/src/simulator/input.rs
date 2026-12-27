@@ -2,6 +2,15 @@ use serde::{Deserialize, Serialize};
 
 use super::{MovementEffects, MovementMode, SimulationError, SneakProfile, VerticalPhysics};
 
+/// A body height that stays until the pose changes, however the height came about.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KeptBody {
+    pub height: f64,
+    /// Whether the body is in a spin attack, whose start or end sizes it anew.
+    pub spinning: bool,
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MovementInput {
@@ -21,6 +30,10 @@ pub struct MovementInput {
     /// Independent pose flags request a compact body even when flight owns travel.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub horizontal_pose: bool,
+    /// The body size this tick keeps because its pose is the previous one. `None` sizes the
+    /// body for its pose.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept_body: Option<KeptBody>,
     /// The swimming flag, which ability flight keeps and still steers by in water.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub swim_flag: bool,

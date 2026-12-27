@@ -29,6 +29,7 @@ mod frame_sprint_speed;
 mod geyser;
 mod held_correction;
 mod input_lock_sources;
+mod kept_body;
 mod refused_sprint;
 mod replay_live_speed;
 mod riptide;

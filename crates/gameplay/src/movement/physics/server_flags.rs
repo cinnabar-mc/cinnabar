@@ -393,13 +393,12 @@ impl LocalPhysicsController {
         self.posture.server_flags.pending_using_item = Some(using);
     }
 
-    /// Applies a correction live and retains whether accepting it caused a resize.
-    fn correct_live(&mut self, correction: FlagCorrection) -> posture::PoseWrite {
+    /// Applies a correction to the live player.
+    fn correct_live(&mut self, correction: FlagCorrection) {
         let live = self.live_flag_word();
         if correction.mask & USING_ITEM != 0 {
             self.write_server_using_item(correction.value & USING_ITEM != 0);
         }
-        let mut resized = false;
         if let Some(state) = self.state.as_mut() {
             apply_live_correction(
                 correction,
@@ -408,14 +407,9 @@ impl LocalPhysicsController {
                 state,
                 &mut self.posture.server_flags,
             );
-            resized = self
-                .posture
+            self.posture
                 .sync_state
-                .accept_poses(self.modes.pose_flags(), state.spin_attack_ticks.is_some());
-        }
-        posture::PoseWrite {
-            correction,
-            resized,
+                .accept_server_poses(self.modes.pose_flags(), state.spin_attack_ticks.is_some());
         }
     }
 
@@ -434,14 +428,13 @@ impl LocalPhysicsController {
         if correction.is_empty() {
             return;
         }
-        let write = self.correct_live(correction);
+        self.correct_live(correction);
         if tick == 0 {
             self.posture
                 .sync_pending
-                .push(posture::ServerWrite::LivePose(write));
+                .push(posture::ServerWrite::LivePose(correction));
             return;
         }
-        let sync_write = posture::ServerWrite::PoseCorrection(write);
         let Some(current) = self.state.as_ref().map(|state| state.tick) else {
             return;
         };
@@ -454,14 +447,14 @@ impl LocalPhysicsController {
             {
                 frame.flags.pose_correction = frame.flags.pose_correction.then(correction);
             }
-            // Its flag correction belongs to the completed frame, while the
-            // accepted resize follows that frame and any pending dimensions.
             self.posture
                 .sync_pending
-                .push(posture::ServerWrite::LivePose(write));
+                .push(posture::ServerWrite::LivePose(correction));
             return;
         }
-        self.posture.sync_pending.push(sync_write);
+        self.posture
+            .sync_pending
+            .push(posture::ServerWrite::PoseCorrection(correction));
         let Some(next) = current.checked_add(1) else {
             return;
         };
@@ -494,18 +487,10 @@ impl LocalPhysicsController {
         }
         let frame = &mut self.retained.controller_history[index];
         frame.flags.pose_correction = frame.flags.pose_correction.then(correction);
-        let write = self.correct_live(correction);
+        self.correct_live(correction);
         self.retained.controller_history[index]
             .sync_server
-            .push(posture::ServerWrite::PoseCorrection(write));
-        if write.resized {
-            self.posture
-                .sync_pending
-                .push(posture::ServerWrite::LivePose(posture::PoseWrite {
-                    correction: Default::default(),
-                    ..write
-                }));
-        }
+            .push(posture::ServerWrite::PoseCorrection(correction));
         true
     }
 

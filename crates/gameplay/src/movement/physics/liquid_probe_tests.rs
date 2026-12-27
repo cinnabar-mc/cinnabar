@@ -204,7 +204,13 @@ fn riptide_liquid_probe_changes_at_start_and_expiry_without_a_stale_glide_gate()
         } else {
             sim::PLAYER_HEIGHT
         };
-        assert_eq!(frame.input.liquid_contact_height, Some(height));
+        assert_eq!(
+            frame
+                .input
+                .liquid_contact_height
+                .map(|height| height as f32),
+            Some(height as f32)
+        );
         if !sample.processed.spinning {
             assert!(index > 0, "the launch must start a retained spin");
             break;
@@ -225,7 +231,7 @@ fn riptide_liquid_probe_changes_at_start_and_expiry_without_a_stale_glide_gate()
             .unwrap()
             .input
             .liquid_contact_height,
-        Some(sim::PLAYER_HEIGHT)
+        Some((sim::PLAYER_HEIGHT as f32).into())
     );
     assert_replay(&mut physics, &mut ticker, &anchor.unwrap());
 }

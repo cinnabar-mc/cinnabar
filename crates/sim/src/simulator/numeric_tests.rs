@@ -253,3 +253,46 @@ fn ground_speed_cubes_the_friction_ratio_before_scaling_speed() {
         assert_eq!((speed as f32).to_bits(), expected, "{surface:?}");
     }
 }
+
+/// The x faces decide how the feet round, so a resize that recenters them shows in the position.
+#[test]
+fn only_a_new_height_recenters_the_body() {
+    let drifted = || {
+        let mut state = super::PlayerState::new(Vec3::new(0.5, 4.0, 0.5));
+        state.retain_collision_box(state.standing_box(0.6), 0.6);
+        let mut bounds = state.collision_box(0.6);
+        bounds.min.x = f64::from((bounds.min.x as f32).next_up());
+        state.retain_collision_box(bounds, 0.6);
+        state
+    };
+    let centered = drifted().standing_box(0.6).min.x;
+    for (height, recentered) in [(0.6, false), (f64::from(0.6_f32), false), (1.8, true)] {
+        let mut state = drifted();
+        state.resize_body(height);
+        let bounds = state.collision_box(height);
+        assert_eq!(bounds.min.x == centered, recentered, "{height}");
+        assert_eq!(bounds.max.y as f32, 4.0 + height as f32);
+    }
+}
+
+#[test]
+fn a_kept_body_overrules_the_pose_until_a_spin_starts_or_ends() {
+    let mut state = super::PlayerState::new(Vec3::ZERO);
+    let mut input = super::MovementInput {
+        kept_body: Some(super::KeptBody {
+            height: 0.6,
+            spinning: false,
+        }),
+        ..Default::default()
+    };
+    assert_eq!(state.hitbox_height(input), 0.6);
+    input.kept_body = Some(super::KeptBody {
+        height: 0.9,
+        spinning: false,
+    });
+    state.spin_attack_ticks = Some(3);
+    assert_eq!(state.hitbox_height(input), crate::PLAYER_WIDTH);
+    input.kept_body = None;
+    state.spin_attack_ticks = None;
+    assert_eq!(state.hitbox_height(input), crate::PLAYER_HEIGHT);
+}

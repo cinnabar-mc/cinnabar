@@ -577,11 +577,11 @@ impl LocalPhysicsController {
         self.state.as_ref()
     }
 
-    /// The player's width and height before the server's scale: the size the server last gave
-    /// it, or a standing player's.
+    /// The width and height of the player's collision box before the server's scale, or a
+    /// standing player's.
     #[must_use]
     pub fn body_size(&self) -> [f32; 2] {
-        self.prediction_sync_size()
+        self.collision_size()
             .unwrap_or([sim::PLAYER_WIDTH as f32, sim::PLAYER_HEIGHT as f32])
     }
 

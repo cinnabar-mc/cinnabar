@@ -32,7 +32,7 @@ pub use prediction::{
 pub use simulator::{
     AxisCollisions, BoatBody, BoatBuoyancy, BoatPaddles, BoatRecord, BoatState, BoatTick,
     ControlledTickResult, DEFAULT_LIQUID_MOVEMENT_SPEED, DEFAULT_MOVEMENT_SPEED, FloatDecision,
-    HorseAttributes, HorseBuoyancy, HorseInput, HorseState, HorseTick, JUMP_DELAY_TICKS,
+    HorseAttributes, HorseBuoyancy, HorseInput, HorseState, HorseTick, JUMP_DELAY_TICKS, KeptBody,
     MAX_BLOCK_SAMPLES_PER_TICK, MountBody, MountJump, MountTravel, MovementEffects,
     MovementEnvironment, MovementInput, MovementMode, NORMAL_GRAVITY, PLAYER_NETWORK_OFFSET,
     PlayerState, ProcessedControls, RiptideLaunch, SNEAKING_HEIGHT_CHANGE_VERSION,

@@ -462,7 +462,13 @@ impl LocalPhysicsController {
                     replayed_using = Some(frame.flags.pose_word().using_item());
                     // Accepted pose changes resize before local producers can end them.
                     // Replay them with dimensions in their original arrival order.
-                    sync_state.replay_server(&frame.sync_server);
+                    let height = sync_state.body_height();
+                    sync_state.replay_server(&frame.sync_server, frame.tick == tick + 1);
+                    if let Some(resized) = sync_state.body_height().filter(|_| height.is_some())
+                        && Some(resized) != height
+                    {
+                        state.resize_body(resized);
+                    }
                     // A tick without terrain reports its held controls against no baseline.
                     if !input.terrain_wait {
                         let mut entry_modes = modes;
@@ -486,7 +492,7 @@ impl LocalPhysicsController {
                         environment,
                         state,
                         input,
-                        sync_state.server_height(),
+                        sync_state,
                         &mut movement_lerp,
                         world,
                     )?;
@@ -718,8 +724,14 @@ impl LocalPhysicsController {
         self.easing.network_height = network_height;
         // Without replayed ticks, no producer superseded the live size or its owner.
         if !keep_live_flags {
+            let replayed = sync_state.body_height();
             sync_state.replay_pending(&mut self.posture.sync_pending);
             self.posture.sync_state = sync_state;
+            if let (Some(state), Some(height)) = (self.state.as_mut(), sync_state.body_height())
+                && Some(height) != replayed
+            {
+                state.resize_body(height);
+            }
         }
         self.posture.live_climber = self
             .posture

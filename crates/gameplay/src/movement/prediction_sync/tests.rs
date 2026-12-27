@@ -58,12 +58,9 @@ fn local_walking_size_uses_the_latest_resize() {
     let standing = [1.0, sim::PLAYER_WIDTH as f32, sim::PLAYER_HEIGHT as f32];
     let crouching =
         sim::MovementMode::Walking.hitbox_height(true, sim::SneakProfile::Current) as f32;
+    assert_eq!(predicted_bounding_box(&metadata, None, [0; 3]), standing);
     assert_eq!(
-        predicted_bounding_box(&metadata, None, false, [0; 3]),
-        standing
-    );
-    assert_eq!(
-        predicted_bounding_box(&metadata, Some([standing[1], crouching]), false, [0; 3]),
+        predicted_bounding_box(&metadata, Some([standing[1], crouching]), [0; 3]),
         [1.0, standing[1], crouching]
     );
     for height in [0.6, 1.5, 2.0] {
@@ -72,7 +69,7 @@ fn local_walking_size_uses_the_latest_resize() {
             ActorMetadataValue::Float(height),
         )]);
         assert_eq!(
-            predicted_bounding_box(&explicit, None, true, [0; 3]),
+            predicted_bounding_box(&explicit, None, [0; 3]),
             [1.0, standing[1], height]
         );
     }
@@ -81,7 +78,7 @@ fn local_walking_size_uses_the_latest_resize() {
         ActorMetadataValue::Float(2.0),
     )]);
     assert_eq!(
-        predicted_bounding_box(&scaled, Some([standing[1], crouching]), false, [0; 3]),
+        predicted_bounding_box(&scaled, Some([standing[1], crouching]), [0; 3]),
         [2.0, standing[1], crouching]
     );
 }
@@ -1055,7 +1052,7 @@ fn correction_sync_retry_preserves_server_posture_without_a_completed_tick() {
                                 1.0,
                                 sim::PLAYER_WIDTH as f32,
                                 sim::MovementMode::Walking
-                                    .hitbox_height(accepted.0, sim::SneakProfile::Current)
+                                    .hitbox_height(completed.0, sim::SneakProfile::Current)
                                     as f32,
                             ],
                             attributes: [0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 1.0, 0.0, 1.0],
@@ -1100,7 +1097,7 @@ fn correction_sync_posture_replaces_only_supplied_flags_until_the_next_tick() {
     assert_eq!(physics.prediction_sync_posture(), Some((false, true)));
     assert_eq!(
         physics.prediction_sync_walking_height(),
-        Some(sim::PLAYER_HEIGHT as f32),
+        Some(sim::SneakProfile::Current.height() as f32),
     );
     physics.take_server_control_flags();
     let frame = physics.advance(std::time::Duration::from_millis(50), input, &OpenWorld);

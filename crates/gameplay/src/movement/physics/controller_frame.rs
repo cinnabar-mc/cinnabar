@@ -139,16 +139,16 @@ impl ControllerFrame {
     }
 
     /// Re-evaluates pose, jump edges and ride placement from the corrected pre-tick state,
-    /// stepping the ease this frame retained or, without one, `movement_lerp`. Liquid contact
-    /// uses `server_height` while a server write owns the body size. A tick without terrain
-    /// keeps its input, apart from the replayed sprint flag, and steps nothing.
+    /// stepping the ease this frame retained or, without one, `movement_lerp`. `body` holds the
+    /// size the body starts the tick with. A tick without terrain keeps its input, apart from
+    /// the replayed sprint flag, and steps nothing.
     pub(super) fn prepare(
         &mut self,
         modes: &mut ModeTracker,
         environment: sim::MovementEnvironment,
         state: &mut PlayerState,
         input: &mut MovementInput,
-        server_height: Option<f64>,
+        body: posture::SyncState,
         movement_lerp: &mut Option<super::movement_lerp::MovementLerp>,
         world: &dyn CollisionWorld,
     ) -> Result<(), SimulationError> {
@@ -189,7 +189,7 @@ impl ControllerFrame {
             self.sneak_override = Some(input.sneaking);
         }
         input.liquid_contact_height =
-            Some(server_height.unwrap_or_else(|| {
+            Some(body.body_height().unwrap_or_else(|| {
                 modes.spin_aware_contact_height(state.spin_attack_ticks.is_some())
             }));
         input.liquid_flow_enabled = Some(modes.mode() != sim::MovementMode::Flying);
@@ -272,6 +272,8 @@ impl ControllerFrame {
         if input.mode == sim::MovementMode::Riding {
             input.sneaking = false;
         }
+        input.kept_body =
+            body.kept_body(input, modes.pose_flags(), state.spin_attack_ticks.is_some());
         modes.restore_controls(input.sprinting, input.sneaking);
         if self.speed.attribute().is_none()
             && (input.sprinting != previous_sprinting || self.mode_override.is_some())

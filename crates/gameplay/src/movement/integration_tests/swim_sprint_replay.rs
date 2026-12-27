@@ -1,7 +1,7 @@
 use super::*;
 
 /// Water three blocks deep above the floor for `z < 3`; dry floor beyond.
-struct SidePool;
+pub(super) struct SidePool;
 
 impl SidePool {
     fn water(block: [i32; 3]) -> bool {

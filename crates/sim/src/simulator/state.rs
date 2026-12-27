@@ -124,10 +124,15 @@ impl PlayerState {
         self.kept_shapes = first.kept_shapes.clone();
     }
 
-    /// Uses the compact collision pose throughout a spin attack.
+    /// The height the tick keeps, or else the one its pose asks for.
     pub(super) fn hitbox_height(&self, input: super::MovementInput) -> f64 {
         if let Some(mount) = self.mount {
             f64::from(mount.height)
+        } else if let Some(kept) = input
+            .kept_body
+            .filter(|kept| kept.spinning == self.spin_attack_ticks.is_some())
+        {
+            kept.height
         } else if self.spin_attack_ticks.is_some() || input.horizontal_pose {
             crate::PLAYER_WIDTH
         } else {
@@ -273,9 +278,16 @@ impl PlayerState {
     pub(super) fn reshape_collision_box(&mut self, height: f64) {
         if self
             .collision_shape
-            .is_some_and(|shape| shape.height != height)
+            .is_some_and(|shape| shape.height as f32 != height as f32)
         {
             self.reset_collision_box(height);
+        }
+    }
+
+    /// Resizes the body on foot to a height the server set.
+    pub fn resize_body(&mut self, height: f64) {
+        if self.mount.is_none() {
+            self.reshape_collision_box(height);
         }
     }
 
@@ -313,7 +325,7 @@ impl PlayerState {
             return self.standing_box(height);
         };
         let mut bounds = shape.bounds;
-        if shape.height != height {
+        if shape.height as f32 != height as f32 {
             bounds.max.y = f64::from(bounds.min.y as f32 + height as f32);
         }
         bounds
