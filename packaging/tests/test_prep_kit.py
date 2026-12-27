@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import json
+import json
 import os
 import shutil
 import subprocess
@@ -50,6 +51,14 @@ class PrepKitTests(unittest.TestCase):
         self.assertEqual(LISTED, sorted(set(LISTED), key=str.encode))
         for file in LISTED:
             self.assertTrue((ROOT / file).is_file(), file)
+
+    def test_java_font_kit_ships_only_the_pin(self):
+        pin = "assets/java-font-source.json"
+        self.assertIn(pin, LISTED)
+        source = json.loads((ROOT / pin).read_text())
+        local = {source["archive"], *(Path(name).name for name in source["members"])}
+        self.assertFalse(local.intersection(Path(name).name for name in LISTED))
+        self.assertFalse(any(name.startswith(".local/") or name.endswith(".jar") for name in LISTED))
 
     def test_every_carrier_text_input_checks_out_with_lf_endings(self):
         # Carriers hash these bytes, so a CRLF checkout would compile carriers that builds

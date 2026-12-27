@@ -108,7 +108,7 @@ fn discard(layout: &InstallLayout) {
 }
 
 /// Builds `source`'s carriers into `building` from a private copy of the kit, renaming the set to
-/// `ready` once complete. A new pack pin is left to launch-time setup, which shows its download.
+/// `ready` once complete. Only foreground setup can request consent and download missing inputs.
 pub(super) fn build(layout: &InstallLayout, source: &Path, cancel: &AtomicBool) -> Result<()> {
     let next = next_dir(layout);
     let kit = next.join(KIT);
@@ -150,7 +150,9 @@ fn build_from(layout: &InstallLayout, next: &Path, kit: &Path, cancel: &AtomicBo
         seed(&prepared, &next.join(SEEDING), &building, &selection.stale)?;
     }
     let selection = compiler.check(&building)?;
-    if selection.needs_pack && !download::pack_cached(kit, &workspace)? {
+    if selection.needs_java_font
+        || (selection.needs_pack && !download::pack_cached(kit, &workspace)?)
+    {
         return Ok(());
     }
     if !selection.is_current() {
@@ -238,7 +240,8 @@ pub(super) fn promote(layout: &InstallLayout) -> bool {
     let ready = next.join(READY);
     if !ready.is_dir()
         || !carriers::required_present(&ready)
-        || !prepare::check(layout, &ready).is_ok_and(|selection| selection.is_current())
+        || !prepare::check(layout, &ready)
+            .is_ok_and(|selection| selection.is_current() && !selection.needs_java_font)
     {
         return false;
     }

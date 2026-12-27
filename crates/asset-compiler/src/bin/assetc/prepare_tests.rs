@@ -97,6 +97,7 @@ fn build_all(root: &Path) {
             Entry {
                 fingerprint: plan.fingerprints[carrier.name].clone(),
                 failed: false,
+                java_font_missing: false,
             },
         );
     }
@@ -648,4 +649,142 @@ fn a_kit_staged_from_the_packaged_list_prepares_every_required_carrier_from_the_
     )
     .unwrap();
     assert!(carriers::required_present(&context.out));
+}
+
+/// One original bitmap suffices to exercise the same admission path as a verified cache.
+fn cached_font() -> assets::java_font::Files {
+    let mut image = image::RgbaImage::new(8, 8);
+    image.put_pixel(1, 2, image::Rgba([255; 4]));
+    let mut png = std::io::Cursor::new(Vec::new());
+    image.write_to(&mut png, image::ImageFormat::Png).unwrap();
+    assets::java_font::Files {
+        providers: br#"{"providers":[{"type":"bitmap","file":"minecraft:font/test.png","ascent":7,"chars":["A"]}]}"#.to_vec(),
+        sheets: [("minecraft:font/test.png".to_owned(), png.into_inner())].into(),
+    }
+}
+
+#[test]
+fn java_font_is_only_fetched_by_consented_builds_and_an_offline_fallback_stays_current() {
+    let dir = tempfile::tempdir().unwrap();
+    let kit = dir.path().join("kit");
+    stage_kit(&kit);
+    let out = dir.path().join("out");
+    let only = [FONT.name.to_owned()];
+    let options = |check, accept_eula| super::Options {
+        root: dir.path().to_owned(),
+        workspace: None,
+        kit: Some(kit.clone()),
+        out: Some(out.clone()),
+        only: only.to_vec(),
+        check,
+        accept_eula,
+        json: true,
+        clouds_override: None,
+        jobs: Some(1),
+        lifeline: false,
+    };
+    for (check, consent) in [(true, true), (true, false), (false, false)] {
+        super::prepare_with(options(check, consent), |_| panic!("unexpected download")).unwrap();
+        assert_eq!(out.exists(), !check);
+    }
+    let context = Context::new(
+        Sources::Kit(kit.clone()),
+        dir.path().into(),
+        out.clone(),
+        None,
+    )
+    .unwrap();
+    let stamp = read_stamp(&out);
+    assert!(stamp.carriers[FONT.name].java_font_missing);
+    assert!(!stamp.carriers[FONT.name].failed);
+    let offline = plan(&context, super::COMPILER, &only, &stamp).unwrap();
+    assert!(offline.stale.is_empty() && offline.needs_java_font());
+    let manifest = assets::canonical_source_manifest_sha256(FONT.font_face.unwrap().manifest);
+    let catalog = || {
+        assets::RuntimeFontCatalog::decode(&fs::read(out.join(FONT.output)).unwrap(), manifest)
+            .unwrap()
+    };
+    assert!(
+        catalog()
+            .pages()
+            .iter()
+            .all(|page| page.source_path.starts_with("font/provider-"))
+    );
+
+    let attempted = std::cell::Cell::new(false);
+    super::prepare_with(options(false, true), |_| {
+        attempted.set(true);
+        Err("offline".into())
+    })
+    .unwrap();
+    assert!(attempted.get());
+    assert_eq!(read_stamp(&out).carriers, stamp.carriers);
+    let upgraded =
+        crate::prepare_plan::plan_with_cache(&context, super::COMPILER, &only, &stamp, || {
+            Ok(cached_font())
+        })
+        .unwrap();
+    assert_eq!(upgraded.stale.len(), 1);
+    assert_eq!(upgraded.stale[0].name, FONT.name);
+    execute(
+        &context,
+        &upgraded,
+        stamp,
+        &Reporter { json: true },
+        Some(1),
+    )
+    .unwrap();
+    let ready = read_stamp(&out);
+    assert!(!ready.carriers[FONT.name].java_font_missing);
+    assert!(catalog().pages()[0].source_path.starts_with("font/java-"));
+    let after_eviction = plan(&context, super::COMPILER, &only, &ready).unwrap();
+    assert!(after_eviction.stale.is_empty() && !after_eviction.needs_java_font());
+    super::prepare_with(options(false, true), |_| panic!("refetch after eviction")).unwrap();
+}
+
+#[test]
+fn corrupt_java_data_builds_the_full_outline_carrier() {
+    let dir = tempfile::tempdir().unwrap();
+    let context = Context::new(
+        Sources::Checkout(repository()),
+        dir.path().into(),
+        dir.path().join("out"),
+        None,
+    )
+    .unwrap();
+    let planned = crate::prepare_plan::plan_with_cache(
+        &context,
+        COMPILER,
+        &[FONT.name.to_owned()],
+        &Stamp::default(),
+        || {
+            let mut files = cached_font();
+            files.sheets.values_mut().next().unwrap().clear();
+            Ok(files)
+        },
+    )
+    .unwrap();
+    fs::create_dir_all(&context.out).unwrap();
+    execute(
+        &context,
+        &planned,
+        Stamp::default(),
+        &Reporter { json: true },
+        Some(1),
+    )
+    .unwrap();
+    let stamp = read_stamp(&context.out);
+    assert!(stamp.carriers[FONT.name].java_font_missing && !stamp.carriers[FONT.name].failed);
+    let manifest = assets::canonical_source_manifest_sha256(FONT.font_face.unwrap().manifest);
+    let font = assets::RuntimeFontCatalog::decode(
+        &fs::read(context.out.join(FONT.output)).unwrap(),
+        manifest,
+    )
+    .unwrap();
+    assert!(font.draws('A') && font.draws('世'));
+    assert!(
+        font.pages()
+            .iter()
+            .all(|page| page.source_path.starts_with("font/provider-"))
+    );
 }

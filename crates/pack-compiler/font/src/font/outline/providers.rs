@@ -58,7 +58,7 @@ pub(super) fn page(
     path: &str,
     source: &[u8],
     coverage: Box<[u8]>,
-    side: u32,
+    (width, height): (u32, u32),
 ) -> Result<FontTexturePage, FontCompileError> {
     Ok(FontTexturePage {
         source_path: path.into(),
@@ -66,8 +66,8 @@ pub(super) fn page(
             .map_err(|_| invalid("font source length overflows"))?,
         source_sha256: Sha256::digest(source).into(),
         pixels_sha256: Sha256::digest(&coverage).into(),
-        width: side,
-        height: side,
+        width,
+        height,
         pixels: FontPixels::Coverage(coverage.into()),
     })
 }

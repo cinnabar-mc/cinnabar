@@ -8,6 +8,7 @@ pub(super) fn compile(
     (source_path, source_bytes, font): (&Path, &[u8], &Font),
     manifest: [u8; 32],
     config: OutlineFontConfig,
+    overlay: Option<&JavaFont>,
 ) -> Result<CompiledFontCarrier, FontCompileError> {
     let mut codepoints = BTreeMap::new();
     codepoints.insert(
@@ -32,8 +33,12 @@ pub(super) fn compile(
             }
         }
     }
-    let add_bed =
-        config.include_original_symbols && !codepoints.contains_key(&symbols::BED_CODEPOINT);
+    if let Some(java) = overlay {
+        codepoints.retain(|ch, _| !java.glyphs.contains_key(ch));
+    }
+    let add_bed = config.include_original_symbols
+        && !codepoints.contains_key(&symbols::BED_CODEPOINT)
+        && !overlay.is_some_and(|font| font.glyphs.contains_key(&symbols::BED_CODEPOINT));
     if add_bed && codepoints.len() == assets::MAX_FONT_GLYPHS {
         return Err(invalid("original symbols exceed the glyph bound"));
     }
@@ -102,17 +107,21 @@ pub(super) fn compile(
     }
     let mut glyphs = Vec::new();
     let mut pages = Vec::new();
+    if let Some(java) = overlay {
+        glyphs.extend(java.glyphs.values().copied());
+        pages.extend_from_slice(&java.pages);
+    }
     for (index, (first, last)) in ranges.into_iter().enumerate() {
         let (mut next, pixels) = pack(&rasterized[first..last], side)?;
         for glyph in &mut next {
-            glyph.page = index as u16;
+            glyph.page = pages.len() as u16;
         }
         glyphs.extend(next);
         pages.push(providers::page(
             &format!("font/provider-0-{}px-{index:03}.png", config.pixel_height),
             source_bytes,
             pixels,
-            side,
+            (side, side),
         )?);
     }
     glyphs.sort_unstable_by_key(|glyph| glyph.codepoint);
@@ -125,8 +134,11 @@ pub(super) fn compile(
             schema: FONT_CARRIER_SCHEMA,
             glyphs: glyphs.len(),
             pages: pages.len(),
-            source_bytes: source_total,
-            decoded_bytes,
+            source_bytes: pages.iter().map(|page| u64::from(page.source_bytes)).sum(),
+            decoded_bytes: pages
+                .iter()
+                .map(|page| page.pixels.bytes().len() as u64)
+                .sum(),
             source_manifest_sha256: manifest,
             carrier_sha256,
         },

@@ -158,3 +158,37 @@ fn cancelling_a_background_build_leaves_nothing_to_promote() {
         "v1"
     );
 }
+
+#[test]
+fn an_uncached_java_font_waits_for_foreground_consent() {
+    let data = Dir::new("next-java-font");
+    let layout = layout(&data);
+    let kit = layout.prep_kit();
+    let compiler = carriers::kit_compiler(&kit);
+    fs::create_dir_all(compiler.parent().unwrap()).unwrap();
+    fs::write(
+        &compiler,
+        r#"#!/bin/sh
+case " $* " in
+    *" --accept-eula "*) exit 1;;
+    *" --check "*) echo '{"stale":["font"],"needs_pack":false,"needs_java_font":true}';;
+    *) exit 1;;
+esac
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&compiler, fs::Permissions::from_mode(0o755)).unwrap();
+    build(&layout, &kit, &AtomicBool::new(false)).unwrap();
+    let next = next_dir(&layout);
+    assert!(next.join(BUILDING).is_dir());
+    assert!(!next.join(READY).exists());
+
+    // An earlier updater may already have prepared a fallback without the new consent.
+    write_set(&next.join(READY), "fallback");
+    fs::write(
+        &compiler,
+        "#!/bin/sh\necho '{\"stale\":[],\"needs_pack\":false,\"needs_java_font\":true}'\n",
+    )
+    .unwrap();
+    assert!(!promote(&layout));
+}

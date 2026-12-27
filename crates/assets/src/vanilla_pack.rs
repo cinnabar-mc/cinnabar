@@ -3,7 +3,7 @@
 
 mod entries;
 mod extract;
-mod publish;
+pub(crate) mod publish;
 #[cfg(test)]
 mod tests;
 

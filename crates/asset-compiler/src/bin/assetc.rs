@@ -181,6 +181,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 /// Dispatches a parsed command after its inputs and destinations are checked.
 fn run(command: Command) -> Result<(), Box<dyn std::error::Error>> {
+    run_with_font(command, None)
+}
+
+/// Only preparation supplies a local overlay. Standalone exports use the pinned outline.
+fn run_with_font(
+    command: Command,
+    overlay: Option<&pack_font_compiler::JavaFont>,
+) -> Result<(), Box<dyn std::error::Error>> {
     command_outputs::validate_command_outputs(&command)?;
     match command {
         Command::EntityFacts { source, out } => entity_facts_command::compile(&source, &out)?,
@@ -276,6 +284,7 @@ fn run(command: Command) -> Result<(), Box<dyn std::error::Error>> {
             compile_font_assets_command(
                 pack.as_deref(),
                 font.as_deref(),
+                overlay,
                 &source_manifest,
                 &out,
                 &report,
@@ -509,6 +518,7 @@ fn run(command: Command) -> Result<(), Box<dyn std::error::Error>> {
 fn compile_font_assets_command(
     pack: Option<&Path>,
     font: Option<&Path>,
+    overlay: Option<&pack_font_compiler::JavaFont>,
     source_manifest: &Path,
     out: &Path,
     report: &Path,
@@ -528,7 +538,9 @@ fn compile_font_assets_command(
     let source_manifest_sha256 = assets::canonical_source_manifest_sha256(&manifest_bytes);
     let compiled = match (pack, font) {
         (Some(pack), None) => compile_fonts(pack)?,
-        (None, Some(font)) => font_command::compile_pinned(font, &source, source_manifest_sha256)?,
+        (None, Some(font)) => {
+            font_command::compile_pinned(font, &source, source_manifest_sha256, overlay)?
+        }
         _ => return Err("font-assets takes exactly one of --pack or --font".into()),
     };
     if compiled.report.source_manifest_sha256 != source_manifest_sha256 {

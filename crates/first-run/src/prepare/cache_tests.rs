@@ -84,3 +84,65 @@ fn a_new_client_compiler_rebuilds_offline_from_the_cached_resource_version() {
         );
     }
 }
+
+#[test]
+fn a_failed_java_download_is_logged_and_setup_publishes_the_outline() {
+    let data = Dir::new("java-font-fallback");
+    let mut layout = installed_layout(&data, "/opt/cinnabar/bin/cinnabar");
+    layout.resource_root = data.path().join("resources");
+    let kit = layout.prep_kit();
+    let hash = "a".repeat(64);
+    write_vanilla_manifest(&kit, "https://example.invalid/pack.zip", &hash, "pack.zip");
+    let kept = layout.vanilla_pack_dir();
+    fs::create_dir_all(kept.join("textures")).unwrap();
+    fs::write(kept.join(download::PACK_STAMP), hash).unwrap();
+    let compiler = carriers::kit_compiler(&kit);
+    fs::create_dir_all(compiler.parent().unwrap()).unwrap();
+    let mut script = String::from(
+        r#"#!/bin/sh
+set -eu
+accept=0
+check=0
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --out) out="$2"; shift;;
+        --check) check=1;;
+        --accept-eula) accept=1;;
+    esac
+    shift
+done
+if [ "$check" = 1 ]; then
+    test "$accept" = 0
+    echo '{"stale":["font"],"needs_pack":false,"needs_java_font":true}'
+    exit 0
+fi
+test "$accept" = 1
+echo 'warning: Java font unavailable, offline' >&2
+"#,
+    );
+    for carrier in carriers::required().chain([&carriers::FONT]) {
+        script.push_str(&format!("echo outline > \"$out/{}\"\n", carrier.output));
+    }
+    fs::write(&compiler, script).unwrap();
+    fs::set_permissions(&compiler, fs::Permissions::from_mode(0o755)).unwrap();
+    let outcome = crate::prepare_headless(
+        &layout,
+        &AtomicBool::new(false),
+        |_, body| {
+            assert!(body.contains("Java Edition") && body.contains("font"));
+            true
+        },
+        |_| {},
+    )
+    .unwrap();
+    assert_eq!(outcome, crate::Outcome::Prepared);
+    assert!(
+        fs::read_to_string(log_path(&layout))
+            .unwrap()
+            .contains("Java font unavailable")
+    );
+    assert_eq!(
+        fs::read_to_string(layout.prepared_assets_dir().join(carriers::FONT.output)).unwrap(),
+        "outline\n"
+    );
+}

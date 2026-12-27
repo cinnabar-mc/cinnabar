@@ -10,6 +10,8 @@ use sha2::{Digest, Sha256};
 use super::{CompiledFontCarrier, FontCompileError, FontCompileReport, invalid};
 
 mod complete;
+mod java;
+pub use java::JavaFont;
 mod mathematical;
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
@@ -68,12 +70,30 @@ pub fn compile_outline_font(
     source_manifest_sha256: [u8; 32],
     config: OutlineFontConfig,
 ) -> Result<CompiledFontCarrier, FontCompileError> {
+    compile_outline_with_overlay(
+        source_path,
+        source_bytes,
+        source_manifest_sha256,
+        config,
+        None,
+    )
+}
+
+/// Replaces mapped glyphs without changing the outline manifest or the carrier format.
+pub fn compile_outline_with_overlay(
+    source_path: &Path,
+    source_bytes: &[u8],
+    source_manifest_sha256: [u8; 32],
+    config: OutlineFontConfig,
+    overlay: Option<&JavaFont>,
+) -> Result<CompiledFontCarrier, FontCompileError> {
     validate_config(source_bytes, source_manifest_sha256, config)?;
     let font = source::parse(source_path, source_bytes)?;
     complete::compile(
         (source_path, source_bytes, &font),
         source_manifest_sha256,
         config,
+        overlay,
     )
 }
 

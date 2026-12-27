@@ -1,9 +1,9 @@
 //! `assetc vanilla-pack`: the development path to the bounded unpack first-run setup uses.
 
-use std::{error::Error, fs, io::Write, path::Path};
+use std::{error::Error, fs, io::Write, path::Path, time::Duration};
 
 use assets::{
-    VanillaSource,
+    VanillaSource, java_font,
     vanilla_pack::{self, UnpackLimits, sha256_file},
 };
 
@@ -39,7 +39,7 @@ pub(super) fn acquire(
             fs::create_dir_all(parent)?;
         }
         println!("Downloading {}", source.url);
-        download(&source.url, &paths.partial)?;
+        download(&source.url, &mut fs::File::create(&paths.partial)?, None)?;
         let actual = sha256_file(&paths.partial)?;
         if actual != expected {
             let _ = fs::remove_file(&paths.partial);
@@ -52,14 +52,33 @@ pub(super) fn acquire(
     Ok(())
 }
 
-fn download(url: &str, partial: &Path) -> Result<(), Box<dyn Error>> {
+/// An anonymous temporary file releases the JAR on success, error or process exit.
+pub(super) fn acquire_java_font(
+    source: &java_font::Source,
+) -> Result<java_font::Files, Box<dyn Error>> {
+    let mut file = tempfile::tempfile_in(source.staging_root()?)?;
+    download(source.url(), &mut file, Some(java_font::ARCHIVE_LIMIT))?;
+    source.install(file)?;
+    Ok(source.cached()?)
+}
+
+/// Streams an HTTPS download, optionally bounding a disposable client archive.
+fn download(url: &str, file: &mut fs::File, limit: Option<u64>) -> Result<(), Box<dyn Error>> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
     runtime.block_on(async {
-        let mut response = reqwest::get(url).await?.error_for_status()?;
-        let mut file = fs::File::create(partial)?;
+        let client = reqwest::Client::builder().https_only(true).build()?;
+        let mut request = client.get(url);
+        if limit.is_some() {
+            request = request.timeout(Duration::from_secs(60));
+        }
+        let mut response = request.send().await?.error_for_status()?;
+        let mut remaining = limit.unwrap_or(u64::MAX);
         while let Some(chunk) = response.chunk().await? {
+            remaining = remaining
+                .checked_sub(chunk.len() as u64)
+                .ok_or("download is too large")?;
             file.write_all(&chunk)?;
         }
         file.sync_all()?;

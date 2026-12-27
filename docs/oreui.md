@@ -36,7 +36,10 @@ Their outlines use a 1000-unit em; the runtime loader applies generated pair spa
 raster em. The carrier table owns line metrics; source glyphs supply word
 spacing and bearings. Sans pixel-grid text snaps its final unrotated
 glyph edges to device pixels; face rasters draw filtered at their semantic size.
-No game fonts are read by the client.
+With consent, preparation overlays the [pinned Java bitmap font](../assets/java-font-source.json)
+on Sans only. Unmapped characters keep their outlines. A failed download leaves a complete
+open-font carrier, and a later preparation can upgrade it. Direct `font-assets --font`
+exports for the JSON-UI editor and Figma plugin always use the open font.
 
 Five and Five Bold are registered as optional OreUI roles for future screens. Build them with
 `make font-five-assets` and `make font-five-bold-assets`. JSON-UI `font_type: "smooth"` labels

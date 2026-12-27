@@ -1,5 +1,5 @@
 //! Resumable download of the pinned sample-pack archive with byte progress, and its bounded
-//! unpack into the workspace cache.
+//! unpack into the workspace cache. The foreground compiler fetches the optional Java font.
 
 use std::{
     fs::{self, File, OpenOptions},

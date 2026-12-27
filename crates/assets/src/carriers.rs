@@ -73,6 +73,8 @@ pub enum Input {
     File(&'static str),
     /// The font file the given font manifest names, below `assets/fonts/`.
     FontFile(&'static str),
+    /// Optional bitmap inputs cached locally after consent.
+    JavaFont,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -215,6 +217,7 @@ pub const FONT: Carrier = Carrier {
         native_raster: false,
         name: "Cinnangles Sans",
         json_ui_alias: None,
+        java_pixel_units: Some(128),
         ascii_bearing: None,
         space_em_1000: None,
         manifest: include_bytes!("../../../assets/cinnangles-sans-source.json"),
@@ -226,6 +229,7 @@ pub const FONT: Carrier = Carrier {
     inputs: &[
         Input::Manifest(FONT_MANIFEST),
         Input::FontFile(FONT_MANIFEST),
+        Input::JavaFont,
     ],
     ..carrier(
         "font",
@@ -241,6 +245,7 @@ pub const FONT_TEN: Carrier = Carrier {
         native_raster: true,
         name: "Cinnangles Ten",
         json_ui_alias: Some("MinecraftTen"),
+        java_pixel_units: None,
         ascii_bearing: None,
         space_em_1000: None,
         manifest: include_bytes!("../../../assets/cinnangles-ten-source.json"),
@@ -267,6 +272,7 @@ pub const FONT_SEVEN: Carrier = Carrier {
         native_raster: true,
         name: "Cinnangles Seven",
         json_ui_alias: None,
+        java_pixel_units: None,
         ascii_bearing: None,
         space_em_1000: None,
         manifest: include_bytes!("../../../assets/cinnangles-seven-source.json"),
@@ -293,6 +299,7 @@ pub const FONT_FIVE: Carrier = Carrier {
         native_raster: true,
         name: "Cinnangles Five",
         json_ui_alias: None,
+        java_pixel_units: None,
         ascii_bearing: None,
         space_em_1000: None,
         manifest: include_bytes!("../../../assets/cinnangles-five-source.json"),
@@ -319,6 +326,7 @@ pub const FONT_FIVE_BOLD: Carrier = Carrier {
         native_raster: true,
         name: "Cinnangles Five Bold",
         json_ui_alias: None,
+        java_pixel_units: None,
         ascii_bearing: None,
         space_em_1000: None,
         manifest: include_bytes!("../../../assets/cinnangles-five-bold-source.json"),
@@ -348,6 +356,7 @@ pub const FONT_SMOOTH: Carrier = Carrier {
         native_raster: true,
         name: "Noto Sans (smooth)",
         json_ui_alias: Some("smooth"),
+        java_pixel_units: None,
         ascii_bearing: None,
         space_em_1000: None,
         manifest: include_bytes!("../../../assets/noto-sans-source.json"),
@@ -662,6 +671,9 @@ mod tests {
             assert!(!carrier.required);
             assert_eq!(carrier.recipe, Recipe::Font);
             assert!(!carrier.inputs.contains(&Input::Pack));
+            let java = carrier.inputs.contains(&Input::JavaFont);
+            assert_eq!(java, carrier.name == FONT.name);
+            assert_eq!(java, carrier.font_face.unwrap().java_pixel_units.is_some());
         }
     }
 
