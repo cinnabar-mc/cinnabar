@@ -37,14 +37,17 @@ in `<user_data_root>/unastar/`, then beside the core executable. An explicit pat
 These local builds skip release checks. Otherwise, opening the world checks the latest
 Unastar release on GitHub for a newer build matching the protocol, game version and host.
 The check times out after three seconds. Reopens reuse the result for 15 minutes in the
-same launcher session, or 30 seconds without a matching build.
+same launcher session, or 30 seconds when no release is offered. A failed first install
+can retry immediately.
 
-The launcher verifies the archive size and SHA-256, installs it under
-`<user_data_root>/unastar/releases/<tag>-<sha256>/` and saves the manifest as
-`latest-protocol-<protocol>.json` in `releases/`. Failed checks leave the last compatible
-installation and the bundled pin available. No other backend opens the save.
+For updates and bundled pins, the launcher verifies the archive size and SHA-256, then
+checks the executable's protocol, game version, NetherNet, generators and runtime data
+support with `--capabilities`. It installs passing builds under
+`<user_data_root>/unastar/releases/<tag>-<sha256>/` and records the newest in
+`latest-protocol-<protocol>.json`. Failed updates leave the previous build available
+offline. No other backend opens the save.
 
-Managed releases require a successful `--capabilities` probe and worldgen data on every open.
+Every open rechecks the managed binary and tries to replace it if damaged.
 Local builds reporting `runtime_data: true` also require the data. Older local builds can
 use cached files offline. The cache lives under `<user_data_root>/unastar/worldgen-data/`.
 The launcher verifies SHA-256 before installing each download. It passes these paths to Unastar.

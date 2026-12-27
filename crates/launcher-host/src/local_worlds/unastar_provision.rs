@@ -11,7 +11,7 @@ use std::{
 };
 
 use launcher::{install_layout::InstallLayout, local_worlds::world::SetupState};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tempfile::{NamedTempFile, TempPath};
 use url::Url;
@@ -44,14 +44,14 @@ const BINARY_LIMITS: UnpackLimits = UnpackLimits {
     ..BDS_LIMITS
 };
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize, PartialEq)]
 struct Artifact {
     url: String,
     sha256: String,
     size: Option<u64>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct Target {
     asset: String,
@@ -68,7 +68,7 @@ struct Pin {
     release: Release,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Release {
     schema: u32,
@@ -119,15 +119,11 @@ impl Release {
         if self.targets.is_empty() {
             return self.tag.is_empty() && self.commit.is_empty();
         }
-        let Some(version) = self.tag.strip_prefix("unastar-v") else {
-            return false;
-        };
+        let (version, build) = self.version();
         let encoded = self.tag.replace('+', "%2B");
         let prefix = format!("{releases}/download/{encoded}");
-        version.starts_with(|c: char| c.is_ascii_alphanumeric())
-            && version
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || b"._+-".contains(&c))
+        version.starts_with(|c: char| c.is_ascii_digit())
+            && update_manifest::select::newer_build(&version, build, "0.0.0", 0).is_ok()
             && self.commit.len() == 40
             && self.commit.bytes().all(|c| c.is_ascii_hexdigit())
             && self.targets.iter().all(|(triple, target)| {
@@ -175,6 +171,15 @@ impl Release {
     fn binary(&self, dir: &Path, target: &Target) -> PathBuf {
         dir.join(format!("{}-{}", self.tag, target.archive.sha256))
             .join(&target.binary)
+    }
+
+    /// Pins and updates share the bounded wire format, without launcher-only settings.
+    fn record(&self, dir: &Path, name: &str) -> io::Result<()> {
+        let bytes = serde_json::to_vec(self)?;
+        if bytes.len() > MAX_MANIFEST_BYTES {
+            return Err(io::Error::other("Unastar manifest too large"));
+        }
+        write_atomic(dir, name, &bytes)
     }
 }
 
@@ -229,9 +234,8 @@ impl Sources {
         .then_some(release)
     }
 
-    /// A cached manifest can select an installed binary, never initiate a download.
-    fn installed(&self, key: &str, dir: &Path, name: &str) -> Option<(Release, PathBuf)> {
-        let manifest = dir.join(name);
+    /// Retain the verified archive identity even when the installation needs repair.
+    fn installed(&self, key: &str, manifest: &Path) -> Option<Release> {
         let metadata = manifest.symlink_metadata().ok()?;
         if !metadata.is_file() || metadata.len() > MAX_MANIFEST_BYTES as u64 {
             return None;
@@ -242,9 +246,7 @@ impl Sources {
             .take(MAX_MANIFEST_BYTES as u64 + 1)
             .read_to_end(&mut bytes)
             .ok()?;
-        let release = self.compatible(&bytes, key)?;
-        let path = release.binary(dir, &release.targets[key]);
-        installed_binary(&path).then_some((release, path))
+        self.compatible(&bytes, key)
     }
 }
 
@@ -282,6 +284,8 @@ pub(super) struct UnastarProvision {
     pub(super) downloads: Provisioner,
     sources: OnceLock<Sources>,
     next_check: Mutex<Option<Instant>>,
+    check_timeout: Duration,
+    probe: fn(&Path, &Cancel) -> Result<(), WorldError>,
     pub(super) root: PathBuf,
 }
 
@@ -294,6 +298,8 @@ impl UnastarProvision {
             downloads,
             sources: OnceLock::new(),
             next_check: Mutex::default(),
+            check_timeout: CHECK_TIMEOUT,
+            probe: super::validate_managed,
             root: layout.user_data_root.join("unastar"),
         }
     }
@@ -347,97 +353,110 @@ impl UnastarProvision {
     }
 
     /// The timeout covers redirects and the whole body, even if the peer keeps sending bytes.
-    fn latest(&self, sources: &Sources, cancel: &Cancel) -> Option<Vec<u8>> {
-        let client = Provisioner::client_with_redirects(Arc::new(github_release)).ok()?;
+    fn latest(&self, sources: &Sources, key: &str, cancel: &Cancel) -> anyhow::Result<Release> {
+        let client = Provisioner::client_with_redirects(Arc::new(github_release))?;
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
-            .build()
-            .ok()?;
+            .build()?;
         let read = async {
             let url = format!("{}{LATEST}", sources.releases);
-            let mut response = self.downloads.get(&client, &url, 0, cancel).await.ok()?;
+            let mut response = self
+                .downloads
+                .get(&client, &url, 0, cancel)
+                .await
+                .map_err(Fetch::into_error)?;
             let mut body = Vec::new();
-            while let Some(chunk) = response.chunk().await.ok()? {
-                if body.len() + chunk.len() > MAX_MANIFEST_BYTES {
-                    return None;
-                }
+            while let Some(chunk) = response.chunk().await? {
+                anyhow::ensure!(
+                    body.len() + chunk.len() <= MAX_MANIFEST_BYTES,
+                    "Unastar manifest too large"
+                );
                 body.extend_from_slice(&chunk);
             }
-            Some(body)
+            sources
+                .compatible(&body, key)
+                .ok_or_else(|| anyhow::anyhow!("invalid or incompatible Unastar manifest"))
         };
-        let result = runtime.block_on(download::bounded(read, CHECK_TIMEOUT, cancel));
+        let result = runtime.block_on(download::bounded(read, self.check_timeout, cancel));
         // A cancelled DNS lookup may still be running on the blocking pool.
         runtime.shutdown_background();
-        result.ok().flatten()
+        result.map_err(Fetch::into_error)?
     }
 
-    /// Only a completed installation advances the offline pointer for this protocol.
+    /// Probe in descending version order. A failed candidate never advances the offline pointer.
     pub(super) fn managed_binary(&self, cancel: &Cancel) -> Result<Option<PathBuf>, WorldError> {
         check_cancel(cancel)?;
         let Some(key) = triple(self.downloads.platform) else {
             return Ok(None);
         };
+        if !self.downloads.eula_accepted() {
+            return Err(WorldError::EulaRequired);
+        }
         let sources = self.sources.get_or_init(Sources::pinned);
         let pin = &sources.release;
         let dir = self.root.join("releases");
         let name = format!("latest-protocol-{}.json", pin.protocol);
-        let cached = sources.installed(key, &dir, &name);
-        let preferred = cached
-            .as_ref()
-            .filter(|(release, _)| release.newer_than(pin));
-        let current = preferred.map_or(pin, |(release, _)| release);
-        let now = Instant::now();
-        if self.downloads.eula_accepted() && lock(&self.next_check).is_none_or(|due| now >= due) {
-            let bytes = self.latest(sources, cancel);
-            check_cancel(cancel)?;
-            if let Some(bytes) = bytes
-                && let Some(update) = sources.compatible(&bytes, key)
-                && update.newer_than(current)
-            {
-                let result = self.install(&update, &update.targets[key], &dir, cancel);
-                check_cancel(cancel)?;
-                match result {
-                    Ok(path) => {
-                        if let Err(error) = write_atomic(&dir, &name, &bytes) {
-                            tracing::warn!("could not cache Unastar release manifest: {error}");
-                        }
-                        *lock(&self.next_check) = Some(now + CHECK_INTERVAL);
-                        return Ok(Some(path));
-                    }
-                    Err(error) if !current.targets.contains_key(key) && cached.is_none() => {
-                        *lock(&self.next_check) = Some(now + RETRY_INTERVAL);
-                        return Err(error);
-                    }
-                    Err(_) => {}
+        let cached = sources.installed(key, &dir.join(&name));
+        let (preferred, fallback) = match cached.as_ref() {
+            Some(previous) if previous.newer_than(pin) => (previous, Some(pin)),
+            Some(previous) if pin.targets.get(key) != previous.targets.get(key) => {
+                (pin, Some(previous))
+            }
+            _ => (pin, None),
+        };
+        let due = lock(&self.next_check).is_none_or(|deadline| Instant::now() >= deadline);
+        let update = if due {
+            match self.latest(sources, key, cancel) {
+                Ok(release) => Some(release).filter(|release| release.newer_than(preferred)),
+                Err(error) => {
+                    tracing::debug!("Unastar release check failed: {error}");
+                    None
                 }
             }
-            let interval = if current.targets.contains_key(key) {
-                CHECK_INTERVAL
-            } else {
-                RETRY_INTERVAL
-            };
-            *lock(&self.next_check) = Some(now + interval);
-        }
-        check_cancel(cancel)?;
-        if let Some((_, path)) = preferred {
-            return Ok(Some(path.clone()));
-        }
-        let Some(target) = pin.targets.get(key) else {
-            return Ok(cached.map(|(_, path)| path));
+        } else {
+            None
         };
-        match self.install(pin, target, &dir, cancel) {
-            Ok(path) => Ok(Some(path)),
-            Err(error) => {
-                check_cancel(cancel)?;
-                // A newer client pin may not be available on the first offline open.
-                if let Some((release, path)) = cached
-                    && pin.newer_than(&release)
-                {
+        check_cancel(cancel)?;
+        let mut failure = None;
+        for release in [update.as_ref(), Some(preferred), fallback]
+            .into_iter()
+            .flatten()
+        {
+            let Some(target) = release.targets.get(key) else {
+                continue;
+            };
+            let result = self.install(release, target, &dir, cancel);
+            check_cancel(cancel)?;
+            match result {
+                Ok(path) => {
+                    if cached.as_ref().is_none_or(|old| {
+                        old.targets.get(key) != Some(target) && !old.newer_than(release)
+                    }) && let Err(error) = release.record(&dir, &name)
+                    {
+                        *lock(&self.next_check) = None;
+                        if cached.is_none() && !pin.targets.contains_key(key) {
+                            return Err(io_error(error));
+                        }
+                        tracing::warn!("could not cache Unastar release manifest: {error}");
+                    } else if due {
+                        *lock(&self.next_check) = Some(Instant::now() + CHECK_INTERVAL);
+                    }
                     return Ok(Some(path));
                 }
-                Err(error)
+                Err(error) => {
+                    tracing::warn!(tag = %release.tag, "Unastar release unavailable: {error}");
+                    failure = Some(error);
+                }
             }
         }
+        if let Some(error) = failure {
+            *lock(&self.next_check) = None;
+            return Err(error);
+        }
+        if due {
+            *lock(&self.next_check) = Some(Instant::now() + RETRY_INTERVAL);
+        }
+        Ok(None)
     }
 
     /// Stage and verify the executable before making the versioned path visible.
@@ -450,7 +469,13 @@ impl UnastarProvision {
     ) -> Result<PathBuf, WorldError> {
         let destination = release.binary(releases, target);
         if installed_binary(&destination) {
-            return Ok(destination);
+            match (self.probe)(&destination, cancel) {
+                Ok(()) => return Ok(destination),
+                Err(error) => {
+                    check_cancel(cancel)?;
+                    tracing::warn!(tag = %release.tag, "repairing unusable Unastar binary: {error}");
+                }
+            }
         }
         let archive = self.fetch(&target.archive, &release.tag, cancel)?;
         let stage = tempfile::tempdir_in(&self.root).map_err(io_error)?;
@@ -475,14 +500,13 @@ impl UnastarProvision {
             fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).map_err(io_error)?;
         }
         check_cancel(cancel)?;
+        (self.probe)(&binary, cancel)?;
+        check_cancel(cancel)?;
         create_private_dir(destination.parent().expect("release folder")).map_err(io_error)?;
-        let staged = TempPath::try_from_path(binary).map_err(io_error)?;
-        if let Err(error) = staged.persist_noclobber(&destination)
-            && !(error.error.kind() == io::ErrorKind::AlreadyExists
-                && installed_binary(&destination))
-        {
-            return Err(io_error(error.error));
-        }
+        TempPath::try_from_path(binary)
+            .map_err(io_error)?
+            .persist(&destination)
+            .map_err(|error| io_error(error.error))?;
         Ok(destination)
     }
 

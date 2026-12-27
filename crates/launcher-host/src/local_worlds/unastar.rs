@@ -4,7 +4,10 @@ use std::{
     env,
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -23,7 +26,9 @@ use super::{
     bds::{self, BDS_START_TIMEOUT, BDS_TRANSPORT, WORLDS_DIR},
     create_private_dir,
     ports::{free_bds_port, loopback, udp_port_range},
-    process::{HostGrant, Instance, Launch, Runner, SAVE_BUDGET, StartSpec, launch},
+    process::{
+        HostGrant, Instance, Launch, Runner, SAVE_BUDGET, StartSpec, launch, launch_observed,
+    },
     world::{WorldError, failed, wire_name},
     write_private,
 };
@@ -47,6 +52,26 @@ struct Capabilities {
     runtime_data: bool,
     #[serde(default)]
     transports: Vec<String>,
+}
+
+/// Managed releases must support both world types regardless of the save being opened.
+fn validate_managed(binary: &Path, cancel: &Cancel) -> Result<(), WorldError> {
+    let binary =
+        std::path::absolute(binary).map_err(|error| failed(format!("locate Unastar: {error}")))?;
+    let scratch = binary.parent().expect("managed release directory");
+    let build = probe_capabilities(&binary, scratch, cancel, PROBE_TIMEOUT)
+        .map_err(|error| failed(format!("Unastar --capabilities failed: {error}")))?;
+    if build.protocol != protocol::PROTOCOL_VERSION
+        || build.game_version != protocol::GAME_VERSION
+        || !build.runtime_data
+        || !build.transports.iter().any(|name| name == BDS_TRANSPORT)
+        || ![BEDROCK, FLAT]
+            .into_iter()
+            .all(|kind| build.generators.iter().any(|name| name == kind))
+    {
+        return Err(failed("Unastar --capabilities does not match this client"));
+    }
+    Ok(())
 }
 
 /// Older builds ignore arguments and may write a default config unless its parent is absent.
@@ -133,25 +158,14 @@ impl UnastarRunner {
     }
 
     /// Unastar uses this choice only when the save has no generator record.
-    fn generator_kind(&self, generator: Generator, build: Option<&Capabilities>) -> &str {
+    fn generator_kind(&self, generator: Generator, bedrock: bool) -> &str {
         if generator == Generator::Flat {
             return FLAT;
         }
         if let Some(kind) = self.generator.as_deref().filter(|kind| !kind.is_empty()) {
             return kind;
         }
-        if let Some(build) = build {
-            if build.generators.iter().any(|kind| kind == BEDROCK) {
-                return BEDROCK;
-            }
-            tracing::info!(
-                game_version = %build.game_version,
-                protocol = build.protocol,
-                transports = ?build.transports,
-                "Unastar does not advertise {BEDROCK} generation, using {FLAT} for new Infinite worlds"
-            );
-        }
-        FLAT
+        if bedrock { BEDROCK } else { FLAT }
     }
 
     /// Data requirements apply to every generator, including Flat and explicit overrides.
@@ -159,29 +173,39 @@ impl UnastarRunner {
         &self,
         generator: Generator,
         cancel: &Cancel,
-    ) -> Result<(Command, &str), WorldError> {
+    ) -> Result<(Command, &str, bool), WorldError> {
         let (binary, managed) = self.binary(cancel)?;
         create_private_dir(&self.runtime)
             .map_err(|error| failed(format!("prepare Unastar runtime: {error}")))?;
-        let build = match probe_capabilities(&binary, &self.runtime, cancel, PROBE_TIMEOUT) {
-            Ok(build) => Some(build),
-            Err(_) if cancel.is_cancelled() => return Err(WorldError::Cancelled),
-            Err(error) if managed => {
-                return Err(failed(format!(
-                    "Unastar --capabilities failed. Reopen the world to retry: {error}"
-                )));
-            }
-            Err(error) => {
-                tracing::warn!("Unastar --capabilities failed ({error}), assuming a legacy build");
-                None
+        let (bedrock, required) = if managed {
+            // Provisioning already checked both capabilities before activation.
+            (true, true)
+        } else {
+            match probe_capabilities(&binary, &self.runtime, cancel, PROBE_TIMEOUT) {
+                Ok(build) => (
+                    build.generators.iter().any(|kind| kind == BEDROCK),
+                    build.runtime_data,
+                ),
+                Err(_) if cancel.is_cancelled() => return Err(WorldError::Cancelled),
+                Err(error) => {
+                    tracing::warn!(
+                        "Unastar --capabilities failed ({error}), assuming a legacy build"
+                    );
+                    (false, false)
+                }
             }
         };
-        let kind = self.generator_kind(generator, build.as_ref());
+        let kind = self.generator_kind(generator, bedrock);
         let mut command = Command::new(binary);
-        let required = managed || build.is_some_and(|build| build.runtime_data);
         self.provision
             .configure_data(&mut command, required, cancel)?;
-        Ok((command, kind))
+        Ok((command, kind, managed))
+    }
+
+    /// The child changes working directories before reading its environment.
+    fn cache_dir(&self) -> Result<PathBuf, WorldError> {
+        std::path::absolute(self.provision.root.join("cache"))
+            .map_err(|error| failed(format!("locate Unastar cache: {error}")))
     }
 
     /// Prepare the selected binary and its private launch files, clearing the previous host's grant.
@@ -190,13 +214,13 @@ impl UnastarRunner {
         spec: &StartSpec,
         max_players: u32,
         cancel: &Cancel,
-    ) -> Result<(Command, u16), WorldError> {
+    ) -> Result<(Command, u16, bool), WorldError> {
         if cancel.is_cancelled() {
             return Err(WorldError::Cancelled);
         }
         let prepared = self.prepare(spec.world.generator, cancel);
         self.provision.downloads.set_op(None, None, 0, 0);
-        let (mut command, kind) = prepared?;
+        let (mut command, kind, managed) = prepared?;
         if cancel.is_cancelled() {
             return Err(WorldError::Cancelled);
         }
@@ -215,14 +239,12 @@ impl UnastarRunner {
         );
         bds::write_properties(&self.runtime, &properties)?;
         bds::write_host_permissions(&self.runtime, spec.host_xuid.as_deref())?;
-        let cache = std::path::absolute(self.provision.root.join("cache"))
-            .map_err(|error| failed(format!("locate Unastar cache: {error}")))?;
         command
             .current_dir(&self.runtime)
             .env("UNASTAR_CONFIG", self.runtime.join(CONFIG_FILE))
-            .env("UNASTAR_CACHE_DIR", cache)
+            .env("UNASTAR_CACHE_DIR", self.cache_dir()?)
             .env("RUST_LOG", "info");
-        Ok((command, port))
+        Ok((command, port, managed))
     }
 }
 
@@ -233,29 +255,46 @@ impl Runner for UnastarRunner {
 
     fn start(&self, spec: &StartSpec, cancel: &Cancel) -> Result<Arc<dyn Instance>, WorldError> {
         let max_players = bds::world_player_limit(spec, HOSTED_WORLD_MAX_PLAYERS);
-        let (command, port) = self.configure(spec, max_players, cancel)?;
+        let (command, port, managed) = self.configure(spec, max_players, cancel)?;
         if cancel.is_cancelled() {
             return Err(WorldError::Cancelled);
         }
 
+        create_private_dir(&self.cache_dir()?)
+            .map_err(|error| failed(format!("create Unastar cache: {error}")))?;
         let level = spec.dir.join("unastar");
         create_private_dir(&level)
             .map_err(|error| failed(format!("create Unastar world: {error}")))?;
         let link = self.runtime.join(WORLDS_DIR).join(&spec.world.id);
         bds::link_world(&link, &level)?;
-        let process = launch(
-            command,
-            Launch {
-                address: loopback(port),
-                timeout: BDS_START_TIMEOUT,
-                save_budget: SAVE_BUDGET,
-                ready: |line| line.contains(UNASTAR_READY_MARKER),
-                label: format!("unastar {}", spec.world.id),
-                on_exit: Some(Box::new(move |_| bds::unlink_world(&link))),
-                tap: None,
-            },
-            cancel,
-        )?;
+        let startup = Launch {
+            address: loopback(port),
+            timeout: BDS_START_TIMEOUT,
+            save_budget: SAVE_BUDGET,
+            ready: |line| line.contains(UNASTAR_READY_MARKER),
+            label: format!("unastar {}", spec.world.id),
+            on_exit: Some(Box::new(move |_| bds::unlink_world(&link))),
+            tap: None,
+        };
+        if managed {
+            let process = launch(command, startup, cancel)?;
+            return Ok(process);
+        }
+        let rejected_level = Arc::new(AtomicBool::new(false));
+        let seen = Arc::clone(&rejected_level);
+        let process = launch_observed(command, startup, cancel, move |line| {
+            if line.contains("compression_level") {
+                seen.store(true, Ordering::Relaxed);
+            }
+        }).map_err(|error| {
+            if matches!(error, WorldError::Failed(_)) && rejected_level.load(Ordering::Relaxed) {
+                WorldError::Invalid(format!(
+                    "Local Unastar rejected compression_level = 0. Update or rebuild Unastar, or unset {BIN_ENV} and remove local overrides to use the managed release."
+                ))
+            } else {
+                error
+            }
+        })?;
         Ok(process)
     }
 
