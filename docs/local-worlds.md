@@ -75,6 +75,11 @@ To pin a release, copy the official `unastar-release-manifest.json` fields into
 pins its archive URL, size, SHA-256 and executable name. With empty targets, the first
 managed install needs a compatible release online.
 
+New and saved Rust BDS worlds offer game rules, cheats, simulation distance and **Generation
+threads** (0 lets the server choose). While playing, **Settings → Game** changes cheats and rules
+at once. With cheats on, the launcher makes the host an operator by name on each join, because an
+offline server trusts no XUID.
+
 Rust BDS stores terrain and player data under `unastar/` in the world's save folder.
 Older launchers skip Rust BDS saves. Keep the folder and reopen it with a version that supports Rust BDS.
 The old global setting is ignored. Any experimental data in an existing BDS folder stays

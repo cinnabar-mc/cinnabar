@@ -80,3 +80,36 @@ fn world_options_numeric_bounds_reject_values_the_server_cannot_apply() {
     assert!(!WorldOption::SimulationDistance.accepts(3));
     assert!(!WorldOption::SimulationDistance.accepts(13));
 }
+
+#[test]
+fn world_options_generation_threads_accept_automatic_through_sixty_four() {
+    let threads = WorldOption::GenerationThreads;
+    assert_eq!(WorldOptions::default().get(threads), 0);
+    assert!(threads.accepts(0) && threads.accepts(64));
+    assert!(!threads.accepts(-1) && !threads.accepts(65));
+}
+
+/// Unastar never updates the tag that tells always day from a stopped cycle, so the launcher's
+/// own record decides while the cycle is stopped.
+#[test]
+fn world_options_keep_always_day_only_while_a_rust_world_stops_its_cycle() {
+    let always_day = |own: i32, tag: i32, cycle: i32| {
+        let mut options = WorldOptions::default();
+        options.0.insert(WorldOption::AlwaysDay, own);
+        let mut server = WorldOptions::default();
+        server.0.insert(WorldOption::AlwaysDay, tag);
+        server.0.insert(WorldOption::DaylightCycle, cycle);
+        server.0.insert(WorldOption::PlayerWaypoints, 0);
+        let mut bds = options.clone();
+        bds.merge_server_rules(&server, Backend::Bds);
+        assert_eq!(bds.get(WorldOption::AlwaysDay), tag);
+        assert_eq!(bds.get(WorldOption::PlayerWaypoints), 0);
+        options.merge_server_rules(&server, Backend::Unastar);
+        assert_eq!(options.get(WorldOption::DaylightCycle), cycle);
+        assert_eq!(options.get(WorldOption::PlayerWaypoints), 1);
+        options.get(WorldOption::AlwaysDay)
+    };
+    assert_eq!(always_day(1, 0, 0), 1);
+    assert_eq!(always_day(0, 1, 0), 0);
+    assert_eq!(always_day(1, 0, 1), 0);
+}

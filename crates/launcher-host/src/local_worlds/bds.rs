@@ -508,8 +508,9 @@ pub(crate) fn option_properties(spec: &StartSpec) -> Vec<(&'static str, String)>
         .collect()
 }
 
-/// BDS console commands that make the running server match `world` after `update` changed it.
-/// Settings BDS reads only at startup, the default game mode among them, yield none.
+/// Console commands that make the running server match `world` after `update` changed it; both
+/// servers take the same ones. Settings read only at startup, the default game mode among them,
+/// yield none.
 pub(crate) fn live_commands(world: &World, update: &WorldUpdate) -> Vec<String> {
     let options = &world.options;
     let mut commands = Vec::new();
@@ -517,10 +518,11 @@ pub(crate) fn live_commands(world: &World, update: &WorldUpdate) -> Vec<String> 
         commands.push(format!("difficulty {}", wire_name(world.difficulty)));
     }
     let changed = |id: O| {
-        update
-            .options
-            .as_ref()
-            .is_some_and(|changes| changes.get(id).is_some())
+        id.supported_by(world.backend)
+            && update
+                .options
+                .as_ref()
+                .is_some_and(|changes| changes.get(id).is_some())
     };
     // Cheats first, so the rules they gate apply after them.
     for &id in O::ALL.iter().filter(|&&id| changed(id)) {
@@ -561,7 +563,10 @@ pub(crate) fn live_commands(world: &World, update: &WorldUpdate) -> Vec<String> 
                     Control::Number { .. } => options.get(id).to_string(),
                 },
             )),
-            (_, Storage::Level(_) | Storage::Property(..) | Storage::Combined) => {}
+            (
+                _,
+                Storage::Level(_) | Storage::Property(..) | Storage::Combined | Storage::Config,
+            ) => {}
         }
     }
     commands.dedup();

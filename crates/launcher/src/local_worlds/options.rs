@@ -1,6 +1,7 @@
 //! Shared metadata and values for local-world options.
 
 use super::Tab;
+use bridge::Backend;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -53,12 +54,14 @@ const WAYPOINTS: &[Choice] = &[
     },
 ];
 
-/// Where BDS reads an option.
+/// Where the server reads an option.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Storage {
     Rule(&'static str),
     Level(&'static str),
     Property(&'static str, &'static str),
+    /// The server's own configuration file, never its level data.
+    Config,
     /// Composes with another setting before writing the world.
     Combined,
 }
@@ -95,7 +98,7 @@ macro_rules! options {
 }
 
 use Control::{Number, Toggle};
-use Storage::{Combined, Level, Property, Rule};
+use Storage::{Combined, Config, Level, Property, Rule};
 options! {
     StartingMap: "Starting map", Advanced, 0, Toggle, false, Level("startWithMapEnabled"), true;
     BonusChest: "Bonus chest", Advanced, 0, Toggle, false, Level("bonusChestEnabled"), true;
@@ -115,6 +118,7 @@ options! {
     SleepPercentage: "Players sleeping percentage", Advanced, 100, Number { min: 0, max: 100 }, false, Rule("playerssleepingpercentage"), false;
     RespawnRadius: "Respawn radius", Advanced, 10, Number { min: 0, max: 128 }, false, Rule("spawnradius"), false;
     SimulationDistance: "Simulation distance", Advanced, 4, Number { min: 4, max: 12 }, false, Property("tick-distance", "serverChunkTickRange"), false;
+    GenerationThreads: "Generation threads", Advanced, 0, Number { min: 0, max: 64 }, false, Config, false;
     Multiplayer: "Multiplayer game", Multiplayer, 1, Toggle, false, Level("MultiplayerGame"), false;
     PlayerPermissions: "Default player permission", Multiplayer, 1, Control::Choice(PERMISSIONS), false, Property("default-player-permission-level", "playerPermissionsLevel"), false;
     PlayerWaypoints: "Player waypoints", Multiplayer, 1, Control::Choice(WAYPOINTS), false, Rule("playerwaypoints"), false;
@@ -171,6 +175,11 @@ impl WorldOptions {
         true
     }
 
+    /// Drops saved values of options `keep` refuses.
+    pub fn retain(&mut self, keep: impl Fn(WorldOption) -> bool) {
+        self.0.retain(|id, _| keep(*id));
+    }
+
     /// Restores the recorded cheats flag without changing existing world rules.
     pub fn restore_cheats(&mut self, enabled: bool) {
         self.0
@@ -188,6 +197,22 @@ impl WorldOptions {
 }
 
 impl WorldOption {
+    /// Whether worlds on `backend` have this option.
+    pub const fn supported_by(self, backend: Backend) -> bool {
+        match backend {
+            Backend::Bds => !matches!(self, Self::GenerationThreads),
+            Backend::Unastar => !matches!(
+                self,
+                Self::StartingMap
+                    | Self::BonusChest
+                    | Self::Multiplayer
+                    | Self::PlayerPermissions
+                    | Self::PlayerWaypoints
+            ),
+            Backend::LegacyDragonfly => false,
+        }
+    }
+
     /// Whether changing this toggle resets `other` ([`WorldOptions::set`]) or decides whether
     /// it can be edited ([`WorldOptions::editable`]).
     pub fn gates(self, other: WorldOption) -> bool {
@@ -282,15 +307,21 @@ impl WorldOptions {
             }
         }
     }
-    /// Refreshes active game rules while retaining launcher preferences and inactive values.
-    pub fn merge_server_rules(&mut self, saved: &Self) {
+    /// Refreshes the active game rules `backend` saved, retaining launcher preferences and
+    /// inactive values.
+    pub fn merge_server_rules(&mut self, saved: &Self, backend: Backend) {
         for &id in WorldOption::ALL {
-            if matches!(
+            let rule = matches!(
                 id.definition().storage,
                 Storage::Rule(_) | Storage::Combined
-            ) && (id != WorldOption::SleepPercentage
-                || saved.enabled(WorldOption::SleepSkipNight))
-            {
+            );
+            let inactive =
+                id == WorldOption::SleepPercentage && !saved.enabled(WorldOption::SleepSkipNight);
+            // Unastar records always day only as a stopped daylight cycle.
+            let unrecorded = backend == Backend::Unastar
+                && id == WorldOption::AlwaysDay
+                && !saved.enabled(WorldOption::DaylightCycle);
+            if rule && id.supported_by(backend) && !inactive && !unrecorded {
                 self.0.insert(id, saved.get(id));
             }
         }

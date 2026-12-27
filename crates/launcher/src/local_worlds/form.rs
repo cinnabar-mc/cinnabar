@@ -132,15 +132,13 @@ impl CreateForm {
         if self.seed_text.chars().count() > MAX_SEED_CHARS {
             return Err(FormError::SeedTooLong);
         }
-        // Keep edits from BDS-only tabs on the form in case the player switches back.
-        let options = if self.backend == Backend::Unastar {
-            let mut options = WorldOptions::default();
+        // The form keeps the other server's choices in case the player switches back.
+        let mut options = self.options.clone();
+        options.retain(|id| id.supported_by(self.backend));
+        if self.backend == Backend::Unastar {
+            // Rust BDS worlds are single-player, unlike the option's default.
             options.set(WorldOption::Multiplayer, 0);
-            options.restore_cheats(self.game_mode == GameMode::Creative);
-            options
-        } else {
-            self.options.clone()
-        };
+        }
         Ok(NewWorld {
             name: validate_name(&self.name)?,
             game_mode: self.game_mode,
@@ -249,23 +247,29 @@ mod tests {
     }
 
     #[test]
-    fn server_choice_keeps_bds_only_options_out_of_rust_worlds() {
+    fn each_server_gets_only_the_options_it_has() {
         let mut form = CreateForm::default();
-        form.options.set(WorldOption::ActivateCheats, 1);
-        form.backend = Backend::Unastar;
-        let rust = form.build().unwrap();
-        assert!(!rust.options.enabled(WorldOption::ActivateCheats));
-        assert!(!rust.options.enabled(WorldOption::Multiplayer));
-        form.backend = Backend::Bds;
-        assert_eq!(form.build().unwrap().options, form.options);
-        form.backend = Backend::Unastar;
-        form.game_mode = GameMode::Creative;
-        assert!(
-            form.build()
-                .unwrap()
-                .options
-                .enabled(WorldOption::ActivateCheats)
-        );
+        for id in [
+            WorldOption::ActivateCheats,
+            WorldOption::BonusChest,
+            WorldOption::GenerationThreads,
+        ] {
+            form.options.set(id, 1);
+        }
+        let mut build = |backend| {
+            form.backend = backend;
+            form.build().unwrap().options
+        };
+        let rust = build(Backend::Unastar);
+        assert!(rust.enabled(WorldOption::ActivateCheats));
+        assert!(rust.enabled(WorldOption::GenerationThreads));
+        assert!(!rust.enabled(WorldOption::BonusChest));
+        assert!(!rust.enabled(WorldOption::Multiplayer));
+        let bds = build(Backend::Bds);
+        assert!(bds.enabled(WorldOption::ActivateCheats));
+        assert!(bds.enabled(WorldOption::BonusChest));
+        assert!(bds.enabled(WorldOption::Multiplayer));
+        assert!(!bds.enabled(WorldOption::GenerationThreads));
     }
 
     #[test]

@@ -17,9 +17,6 @@ pub(super) fn draw(
     if let Some(error) = local_view.form_error {
         y = caption(canvas, error, area, y)? + space(canvas, 1);
     }
-    if !local_view.options_available() {
-        return Ok(y);
-    }
     let options = local_view
         .edit
         .as_ref()
@@ -27,7 +24,10 @@ pub(super) fn draw(
         .map_or(&local_view.create.options, |edit| &edit.options);
     for &id in O::ALL {
         let definition = id.definition();
-        if definition.tab != local_view.tab || (editing && definition.creation_only) {
+        if definition.tab != local_view.tab
+            || !local_view.option_supported(id)
+            || (editing && definition.creation_only)
+        {
             continue;
         }
         y = sections::row(canvas, area, y, |canvas, inner| {
@@ -103,7 +103,9 @@ pub(super) fn draw(
                     let range = format!("{min}–{max}");
                     caption(
                         canvas,
-                        &if valid {
+                        &if valid && id == O::GenerationThreads {
+                            format!("{range}. 0 picks a number for this device.")
+                        } else if valid {
                             range
                         } else {
                             format!("Enter a number in the range {range}")

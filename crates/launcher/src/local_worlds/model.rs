@@ -569,7 +569,7 @@ impl WorldsMenu {
             }
             Input::SetOption(id, value)
                 if matches!(self.screen, Screen::Create | Screen::Edit)
-                    && self.view().options_available() =>
+                    && self.view().option_supported(id) =>
             {
                 self.form_error = None;
                 let options = match (&mut self.edit, self.screen) {
@@ -591,7 +591,7 @@ impl WorldsMenu {
             }
             Input::SetOptionText(id, text)
                 if matches!(self.screen, Screen::Create | Screen::Edit)
-                    && self.view().options_available() =>
+                    && self.view().option_supported(id) =>
             {
                 let value = text.parse::<i32>().ok().filter(|value| id.accepts(*value));
                 self.option_text.insert(id, text);
@@ -609,7 +609,7 @@ impl WorldsMenu {
                 Vec::new()
             }
             Input::SubmitCreate if self.screen == Screen::Create => {
-                if self.create.backend == Backend::Bds && self.refuse_option_text() {
+                if self.refuse_option_text() {
                     return Vec::new();
                 }
                 self.gate(PromptFor::CreateBds)
@@ -723,8 +723,10 @@ impl WorldsMenu {
             (Some(edit), Screen::Edit) => (&edit.options, true),
             _ => (&self.create.options, false),
         };
+        let view = self.view();
         let invalid = self.option_text.iter().any(|(&id, text)| {
-            options.editable(id, editing)
+            view.option_supported(id)
+                && options.editable(id, editing)
                 && !text.parse::<i32>().is_ok_and(|value| id.accepts(value))
         });
         if invalid {

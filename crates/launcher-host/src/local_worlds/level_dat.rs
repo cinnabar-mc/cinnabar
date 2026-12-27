@@ -1,4 +1,4 @@
-//! Applies saved world options before BDS opens its little-endian level data.
+//! Applies saved world options before a server opens its little-endian level data.
 
 use super::{
     world::{WorldError, failed},
@@ -42,9 +42,9 @@ pub(super) fn read(path: &Path) -> io::Result<LevelData> {
     })
 }
 
-/// Replaces only owned fields in level data BDS created; `fresh` level data from its first start
-/// also takes the creation-only settings. Never writes level data BDS has not created, and leaves
-/// an oversized file untouched for BDS to read itself.
+/// Replaces only owned fields in level data the server created; `fresh` level data from its first
+/// start also takes the creation-only settings. Never writes level data the server has not
+/// created, and leaves an oversized file untouched for it to read itself.
 pub(super) fn configure(world: &World, dir: &Path, fresh: bool) -> Result<(), WorldError> {
     let path = dir.join("level.dat");
     let bytes = match read(&path) {
@@ -100,12 +100,12 @@ fn configured_fields(world: &World, bytes: &[u8], fresh: bool) -> Option<([u8; 4
     let options = &world.options;
     for &id in O::ALL {
         let definition = id.definition();
-        if definition.creation_only && !fresh {
+        if !id.supported_by(world.backend) || (definition.creation_only && !fresh) {
             continue;
         }
         let key = match definition.storage {
             Storage::Rule(key) | Storage::Level(key) | Storage::Property(_, key) => key,
-            Storage::Combined => continue,
+            Storage::Combined | Storage::Config => continue,
         };
         let value = if id == O::SleepPercentage && !options.enabled(O::SleepSkipNight) {
             super::bds::SLEEP_DISABLED_PERCENTAGE
@@ -301,7 +301,7 @@ pub(super) fn options_from(bytes: &[u8]) -> Option<launcher::local_worlds::optio
     for &id in O::ALL {
         let key = match id.definition().storage {
             Storage::Rule(key) | Storage::Level(key) | Storage::Property(_, key) => key,
-            Storage::Combined => continue,
+            Storage::Combined | Storage::Config => continue,
         };
         if let Some((_, tag)) = fields.iter().find(|(name, _)| name == key.as_bytes()) {
             let data = &tag[3 + key.len()..];

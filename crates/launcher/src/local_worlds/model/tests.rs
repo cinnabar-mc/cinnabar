@@ -533,15 +533,6 @@ fn server_choice_is_per_world_even_without_docker() {
     menu.update(Input::Back);
     menu.update(Input::SetBackend(Backend::Unastar));
     assert!(!menu.bds_can_run());
-    assert!(menu.view().tab_available(Tab::Advanced));
-    for tab in [
-        Tab::ResourcePacks,
-        Tab::BehaviourPacks,
-        Tab::Multiplayer,
-        Tab::Cheats,
-    ] {
-        assert!(!menu.view().tab_available(tab));
-    }
     let effects = menu.update(Input::SubmitCreate);
     let [Effect::Create(spec)] = effects.as_slice() else {
         panic!("expected create, got {effects:?}");
@@ -1173,3 +1164,4 @@ fn world_options_toggles_drop_invalid_text_in_gated_fields() {
 }
 
 mod packs;
+mod unastar;

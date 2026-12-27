@@ -96,6 +96,32 @@ done
     process.stop(test_time::DEFAULT_TIMEOUT).expect("stopped");
 }
 
+/// In-game settings reach any launched server as whole lines on its console.
+#[cfg(unix)]
+#[test]
+fn a_launched_server_takes_console_commands() {
+    let dir = scratch();
+    let binary = dir.path().join("server");
+    write_script(
+        &binary,
+        b"#!/bin/sh\necho ready\nwhile IFS= read -r line; do\n  [ \"$line\" = stop ] && exit 0\n  echo \"$line\" >> \"${0%/*}/console\"\ndone\n",
+    );
+    let (launched, _) = launch_recorded(&binary, test_time::DEFAULT_TIMEOUT, &Cancel::never());
+    let instance: Arc<dyn Instance> = launched.expect("ready");
+    for command in ["changesetting allow-cheats true", "op \"Local Player\""] {
+        instance.console(command).expect("sent");
+    }
+    assert_eq!(
+        instance.console("one\ntwo").unwrap_err().kind(),
+        io::ErrorKind::InvalidInput
+    );
+    instance.stop(test_time::DEFAULT_TIMEOUT).expect("stop");
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("console")).unwrap(),
+        "changesetting allow-cheats true\nop \"Local Player\"\n"
+    );
+}
+
 /// A child that announces readiness and exits on its own stop protocol.
 #[cfg(unix)]
 const FAKE_SERVER: &[u8] =

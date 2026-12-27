@@ -33,7 +33,7 @@ pub fn timing(id: WorldOption) -> Timing {
         (WorldOption::ActivateCheats, _) | (_, Storage::Rule(_) | Storage::Combined) => {
             Timing::Live
         }
-        (_, Storage::Level(_) | Storage::Property(..)) => Timing::NextStart,
+        (_, Storage::Level(_) | Storage::Property(..) | Storage::Config) => Timing::NextStart,
     }
 }
 
@@ -127,8 +127,11 @@ pub const GAME_SECTION: &[Row] = {
 };
 
 /// Catalog options vanilla's Game section does not show.
-pub const OUTSIDE_GAME_SECTION: &[WorldOption] =
-    &[WorldOption::LimitedCrafting, WorldOption::Multiplayer];
+pub const OUTSIDE_GAME_SECTION: &[WorldOption] = &[
+    WorldOption::LimitedCrafting,
+    WorldOption::GenerationThreads,
+    WorldOption::Multiplayer,
+];
 
 /// A press in the in-game world settings.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -161,9 +164,11 @@ pub struct View {
 }
 
 impl View {
-    /// The in-game settings of `world`; only dedicated-server worlds with readable options have them.
+    /// The in-game settings of `world`; only worlds a server here runs, with readable options,
+    /// have them.
     pub fn of(world: &World) -> Option<Self> {
-        (world.backend == Backend::Bds && !world.options_unavailable).then(|| Self {
+        let runs = matches!(world.backend, Backend::Bds | Backend::Unastar);
+        (runs && !world.options_unavailable).then(|| Self {
             world: world.clone(),
             missed: false,
             error: None,
@@ -182,7 +187,8 @@ impl View {
     /// Whether the control for `id` accepts changes in the running world; cheat rules wait
     /// for cheats.
     pub fn editable(&self, id: WorldOption) -> bool {
-        timing(id) != Timing::Locked
+        id.supported_by(self.world.backend)
+            && timing(id) != Timing::Locked
             && self.world.options.editable(id, true)
             && (!id.definition().cheats || self.cheats())
     }
