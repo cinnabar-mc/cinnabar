@@ -458,16 +458,24 @@ impl UnastarProvision {
                 .then(|| release.clone()),
             first_check,
         };
-        let staged = Self::take_staged(sources, key, &dir)
-            .filter(|staged| cached.as_ref().is_none_or(|old| staged.newer_than(old)));
-        for release in [staged.as_ref(), cached.as_ref()].into_iter().flatten() {
+        let manifest = dir.join(pin.manifest_name(STAGED));
+        let update = sources
+            .installed(key, &manifest)
+            .filter(|update| cached.as_ref().is_none_or(|old| update.newer_than(old)));
+        for (release, staged) in [(update.as_ref(), true), (cached.as_ref(), false)] {
+            let Some(release) = release else {
+                continue;
+            };
             let target = &release.targets[key];
             // This client may rely on a server at least as new as its pin.
             if pin.targets.get(key) != Some(target) && !release.newer_than(pin) {
                 continue;
             }
             let path = release.binary(&dir, target);
-            if self.usable(release, &path, cancel)? {
+            let usable = self.usable(release, &path, cancel)?;
+            // Claimed only after an uncancelled probe, so an update that crashes fails one open.
+            let claimed = !staged || fs::remove_file(&manifest).is_ok();
+            if usable && claimed {
                 self.update_in_background(key, release);
                 return Ok(Some((path, pending(release, false))));
             }
@@ -552,14 +560,6 @@ impl UnastarProvision {
     /// Without a deadline, the next open checks again.
     fn check_due(&self) -> bool {
         lock(&self.next_check).is_none_or(|deadline| Instant::now() >= deadline)
-    }
-
-    /// Claim the staged update before its launch, so one that crashes cannot fail every open.
-    fn take_staged(sources: &Sources, key: &str, dir: &Path) -> Option<Release> {
-        let manifest = dir.join(sources.release.manifest_name(STAGED));
-        let staged = sources.installed(key, &manifest);
-        fs::remove_file(manifest).ok()?;
-        staged
     }
 
     /// Run at most one due update, on a thread that outlives the open but not this provisioner.

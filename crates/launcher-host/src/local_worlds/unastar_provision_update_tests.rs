@@ -1,6 +1,6 @@
 //! Release selection and activation against loopback manifests and synthetic executables.
 
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[cfg(unix)]
 use bridge::Backend;
@@ -677,6 +677,37 @@ fn a_staged_update_survives_a_restart_and_a_missing_one_falls_back_without_downl
     assert_eq!(open_managed(cache).unwrap(), updated);
     assert!(!selection(cache, "staged").exists());
     assert_eq!(fs::read(pointer(cache)).unwrap(), staged);
+    assert_eq!(hits(&servers), [4, 0, 0]);
+}
+
+#[test]
+fn cancelling_a_staged_updates_probe_keeps_it_for_the_next_open() {
+    static PROBING: AtomicBool = AtomicBool::new(false);
+
+    let dir = scratch();
+    let (mut runner, servers) = update_fixture(dir.path());
+    let cache = &mut runner.provision;
+    let installed = open_managed(cache).unwrap();
+    let staged = offer(cache, &servers[0], "unastar-v2.0.0");
+    assert_eq!(open_managed(cache).unwrap(), installed);
+    settle(cache);
+
+    let probe = std::mem::replace(&mut cache.probe, |_, cancel| {
+        PROBING.store(true, Ordering::SeqCst);
+        let _ = cancel.receiver().recv();
+        Err(failed("probe stopped"))
+    });
+    let (handle, cancel) = cancel_pair();
+    std::thread::scope(|scope| {
+        let task = scope.spawn(|| cache.managed_binary(&cancel));
+        test_time::eventually("staged probe", || PROBING.load(Ordering::SeqCst));
+        drop(handle);
+        assert!(matches!(task.join().unwrap(), Err(WorldError::Cancelled)));
+    });
+    cache.probe = probe;
+    assert_ne!(open_managed(cache).unwrap(), installed);
+    assert_eq!(fs::read(pointer(cache)).unwrap(), staged);
+    assert!(!selection(cache, "staged").exists());
     assert_eq!(hits(&servers), [4, 0, 0]);
 }
 
