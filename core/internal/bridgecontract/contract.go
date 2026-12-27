@@ -9,6 +9,10 @@ const (
 	MaxControlFrameLen = 65536
 	// MaxPingTargets: Most server addresses admitted in one ping request.
 	MaxPingTargets = 64
+	// MaxServerAvatarURLBytes: Largest resolved server avatar URL in bytes.
+	MaxServerAvatarURLBytes = 2048
+	// PingResponseMaxFrameLen: Response budget for a full ping batch with JSON-escaped avatar URLs.
+	PingResponseMaxFrameLen = 1048576
 	// SessionKindConnect: Client session setup carrying JSON login data.
 	SessionKindConnect = 1
 	// SessionKindBatch: A batch of length-prefixed packets in either direction.

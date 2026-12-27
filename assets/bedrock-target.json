@@ -9,6 +9,7 @@
     "world_assets": ".local/assets/compiled/vanilla-v2259.mcbea"
   },
   "bds_container_image": "itzg/minecraft-bedrock-server:2026.9.2@sha256:244e72a36a3e3d69c588cbeefe6d8f6f97c48869b801718a4023570654e3b3d9",
+  "bds_linux_sha256": "495b0440c31fe2eb721fe9a3c57144456dda202e70c464fac96dc501670560fb",
   "codec_contract": 2,
   "codec_crate": "bedrock-protocol-1-26-70",
   "codec_manifest_sha256": "723e3305f5809e9f209323f5576101ec116d544dad466a59cafe4a9c0e9567ec",

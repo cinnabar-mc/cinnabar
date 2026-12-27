@@ -480,6 +480,7 @@ impl UiPresentationRuntime {
             .and_then(|_| tooltip_text(&window_text.tooltip));
         let preview_view = std::cell::Cell::new(None);
         let mut preview = PreviewRenderer {
+            pair: self.live_pair_bounds(),
             preview: self.hud.hud_frame.player_preview,
             view: Some(&preview_view),
             ..PreviewRenderer::default()

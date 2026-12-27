@@ -192,6 +192,7 @@ impl SessionController {
             generation: self.generation,
             address: address.to_owned(),
             auth_cache: None,
+            requires_server_trust: false,
             local_world,
             stage,
         };
@@ -424,7 +425,7 @@ fn drive_intents(
         menu.show_world();
     }
     if let Some(intent) = menu.take_join_intent() {
-        // A user-initiated join always starts a fresh transfer chain.
+        // Reconnect resets the hop budget but preserves who chose the address.
         session.controller.begin_fresh_transfer_chain();
         attempt_connect(menu, session, cache, intent);
     }
@@ -518,6 +519,7 @@ fn follow_transfer(
         JoinIntent {
             address: address.clone(),
             auth_cache,
+            requires_server_trust: true,
             local_world: false,
         },
     );

@@ -112,6 +112,13 @@ summary = "Server, Realm and friend-world joins, transfers, reconnects, account 
 closes_when = "Each passes live with session identity kept."
 
 [[gap]]
+id = "networking-loopback-trust"
+kind = "unverified"
+paths = ["core/proxy/targets.go", "crates/client-session/src/connection.rs", "crates/client-shell/src/menu/reconnect.rs", "crates/client-shell/src/discord_presence.rs"]
+summary = "Loopback joins, transfers, retries and Discord invites lack a live launcher check of trust prompts and saved keys."
+closes_when = "A direct join leaves the key file unchanged and transfers, invites and their retries prompt for the same unknown key and honor refusal."
+
+[[gap]]
 id = "networking-transfer-matrix"
 kind = "unverified"
 paths = ["core/proxy/transfer_state.go", "crates/bridge/src/leave_profile.rs"]
@@ -131,6 +138,20 @@ kind = "unverified"
 paths = ["core/proxy/addressed_relay.go", "core/proxy/nethernet_gathering.go"]
 summary = "Addressed-server joins and refusing gatherings assigned DEFAULT are unverified against retail."
 closes_when = "A retail comparison settles both."
+
+[[gap]]
+id = "networking-ice-lite-nomination"
+kind = "unverified"
+paths = ["core/go.mod", "core/proxy/nethernet_ice_test.go"]
+summary = "ICE-lite nomination and retry timing lack a retail comparison."
+closes_when = "Version-matched captures agree on STUN messages, order and timing with and without a lost check."
+
+[[gap]]
+id = "networking-bundled-ice-probes"
+kind = "defect"
+paths = ["core/go.mod"]
+summary = "A candidate bundled in the answer can trigger two simultaneous initial ICE checks for one pair."
+closes_when = "Repeated dials with a bundled candidate send one initial check for the pair."
 
 [[gap]]
 id = "networking-relay-config-bound"

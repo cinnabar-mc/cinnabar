@@ -441,6 +441,23 @@ impl Provisioner {
         (setup, runtime.unavailable)
     }
 
+    /// Report only the active transfer, independent of the host's BDS runtime and Docker probe.
+    pub(super) fn active_download(&self) -> Option<Setup> {
+        let state = lock(&self.state);
+        Some(Setup {
+            state: state.op?,
+            version: state.version.clone(),
+            bytes_done: state.done,
+            bytes_total: state.total,
+            layers_done: 0,
+            layers_total: 0,
+            eula_accepted: true,
+            runtime: "unastar".into(),
+            error: None,
+            reason: None,
+        })
+    }
+
     /// Reports the step in progress; `None` ends it.
     pub(crate) fn set_op(
         &self,

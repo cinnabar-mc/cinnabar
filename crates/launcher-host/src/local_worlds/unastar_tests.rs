@@ -1,13 +1,10 @@
 use std::{fs, path::Path};
 
 use bridge::{Backend, Transport, WorldState};
-use launcher::{
-    install_layout::Platform,
-    local_worlds::{
-        Effect, Event, Input, WorldsMenu,
-        prompt::{PromptButton, PromptFor, PromptKind},
-        world::{NewWorld, PrefsUpdate, SetupState, UnavailableReason},
-    },
+use launcher::local_worlds::{
+    Effect, Event, Input, WorldsMenu,
+    prompt::{PromptButton, PromptFor, PromptKind},
+    world::{NewWorld, PrefsUpdate, UnavailableReason},
 };
 
 use super::*;
@@ -21,19 +18,23 @@ use crate::local_worlds::{
 
 /// Isolate both overrides without changing the environment of other tests.
 fn runner(root: &Path) -> UnastarRunner {
-    let layout = launcher::test_support::scratch_at(Platform::Linux, root);
-    UnastarRunner {
+    let layout = launcher::test_support::scratch_in(root);
+    let mut runner = UnastarRunner {
         binary_override: None,
         generator: None,
         ..UnastarRunner::new(&layout)
-    }
+    };
+    // Keep the missing-release cases offline even after desktop releases ship.
+    runner.provision.downloads.platform.os = "fixture";
+    runner.provision.downloads.allow_host = Arc::new(|_| false);
+    runner
 }
 
 #[test]
 fn explicit_binary_must_exist_and_precedes_install_then_core_sibling() {
     let dir = scratch();
     let mut runner = runner(dir.path());
-    let WorldError::Failed(message) = runner.binary().unwrap_err() else {
+    let WorldError::Failed(message) = runner.binary(&Cancel::never()).unwrap_err() else {
         panic!("missing Unastar must explain where to install it");
     };
     assert!(message.contains(BIN_ENV));
@@ -43,60 +44,237 @@ fn explicit_binary_must_exist_and_precedes_install_then_core_sibling() {
     } else {
         "unastar"
     };
-    let layout = launcher::test_support::scratch_at(Platform::Linux, dir.path());
+    let layout = launcher::test_support::scratch_in(dir.path());
     let sibling = layout.core_executable.with_file_name(name);
     let installed = layout.user_data_root.join("unastar").join(name);
     fs::create_dir_all(sibling.parent().unwrap()).unwrap();
     fs::write(&sibling, []).unwrap();
-    assert_eq!(runner.binary().unwrap(), sibling);
+    assert_eq!(runner.binary(&Cancel::never()).unwrap().0, sibling);
     fs::create_dir_all(installed.parent().unwrap()).unwrap();
     fs::write(&installed, []).unwrap();
     runner.binary_override = Some(PathBuf::new());
-    assert_eq!(runner.binary().unwrap(), installed);
+    assert_eq!(runner.binary(&Cancel::never()).unwrap().0, installed);
     let explicit = dir.path().join("my build");
     runner.binary_override = Some(explicit.clone());
-    let message = runner.binary().unwrap_err().to_string();
+    let message = runner.binary(&Cancel::never()).unwrap_err().to_string();
     assert!(message.contains(BIN_ENV) && message.contains(&explicit.display().to_string()));
     fs::write(&explicit, []).unwrap();
-    assert_eq!(runner.binary().unwrap(), explicit);
+    assert_eq!(runner.binary(&Cancel::never()).unwrap().0, explicit);
+}
+
+/// Report a build's capabilities and leave evidence of every probe beside the executable.
+fn mock_capabilities(root: &Path, generators: &[&str]) -> PathBuf {
+    let json = serde_json::json!({
+        "game_version": protocol::GAME_VERSION,
+        "protocol": protocol::PROTOCOL_VERSION,
+        "generators": generators,
+        "transports": ["raknet", BDS_TRANSPORT],
+        "future": {"enabled": true},
+    });
+    #[cfg(unix)]
+    {
+        let path = root.join("server");
+        crate::local_worlds::test_support::write_script(
+            &path,
+            format!(
+                r#"#!/bin/sh
+set -eu
+echo probed > "${{0%/*}}/probed"
+test "$1" = --capabilities
+test -n "$UNASTAR_CONFIG"
+test ! -e "$UNASTAR_CONFIG"
+test ! -e server.properties
+echo '{json}'
+"#
+            )
+            .as_bytes(),
+        );
+        path
+    }
+    #[cfg(windows)]
+    {
+        let path = root.join("server.cmd");
+        fs::write(
+            &path,
+            format!(
+                r#"@echo off
+echo probed > "%~dp0probed"
+if not "%~1"=="--capabilities" exit /b 1
+if not defined UNASTAR_CONFIG exit /b 1
+if exist "%UNASTAR_CONFIG%" exit /b 1
+if exist server.properties exit /b 1
+echo {json}
+"#
+            )
+            .replace('\n', "\r\n"),
+        )
+        .unwrap();
+        path
+    }
+}
+
+/// Read the effective generator from the same TOML the server receives.
+fn configured_kind(runner: &UnastarRunner, generator: Generator) -> String {
+    let mut spec = spec(&runner.runtime);
+    spec.world.generator = generator;
+    spec.world.backend = Backend::Unastar;
+    runner.configure(&spec, 1, &Cancel::never()).unwrap();
+    let config = fs::read_to_string(runner.runtime.join(CONFIG_FILE)).unwrap();
+    let value: toml::Value = toml::from_str(&config).unwrap();
+    assert_eq!(value["server"]["online_mode"].as_bool(), Some(false));
+    value["world"]["generator"]["kind"]
+        .as_str()
+        .unwrap()
+        .to_owned()
 }
 
 #[test]
-fn normal_world_generator_is_opt_in_and_cannot_inject_config() {
+fn infinite_detects_bedrock_and_picks_up_a_replaced_binary() {
     let dir = scratch();
+    let mut runner = runner(dir.path());
+    let binary = mock_capabilities(
+        dir.path(),
+        &["super_flat", "void_spawn_platform", "bedrock"],
+    );
+    runner.binary_override = Some(binary.clone());
+    assert_eq!(configured_kind(&runner, Generator::Normal), "bedrock");
+    runner.generator = Some(String::new());
+    assert_eq!(configured_kind(&runner, Generator::Normal), "bedrock");
+
+    runner.generator = None;
+    let len = binary.metadata().unwrap().len();
+    let replaced = mock_capabilities(dir.path(), &["super_flat", "void_spawn_platform"]);
+    assert_eq!(replaced, binary);
+    assert_ne!(replaced.metadata().unwrap().len(), len);
+    assert_eq!(configured_kind(&runner, Generator::Normal), "super_flat");
+}
+
+#[test]
+fn infinite_probes_legacy_servers_with_a_missing_config_even_after_a_launch() {
+    let dir = scratch();
+    let mut runner = runner(dir.path());
+    runner.binary_override = Some(mock_server(dir.path()));
+    assert_eq!(configured_kind(&runner, Generator::Flat), "super_flat");
+    assert_eq!(configured_kind(&runner, Generator::Normal), "super_flat");
+    assert!(dir.path().join("missing-config").is_file());
+}
+
+#[test]
+fn only_the_generator_list_is_required_for_selection() {
+    let build: Capabilities = serde_json::from_str(r#"{"generators":["bedrock"]}"#).unwrap();
+    assert_eq!(build.generators, ["bedrock"]);
+    assert!(!build.runtime_data);
+    assert!(serde_json::from_str::<Capabilities>("{}").is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn infinite_rejects_failed_or_oversized_probes_even_after_valid_json() {
+    use std::io::Write;
+
+    let dir = scratch();
+    let mut runner = runner(dir.path());
+    let padding = format!("printf '%{MAX_CAPABILITIES_BYTES}s' ''");
+    for tail in ["exit 1", "echo garbage", &padding] {
+        let binary = mock_capabilities(dir.path(), &["bedrock"]);
+        let mut script = fs::OpenOptions::new().append(true).open(&binary).unwrap();
+        writeln!(script, "{tail}").unwrap();
+        drop(script);
+        runner.binary_override = Some(binary);
+        assert_eq!(
+            configured_kind(&runner, Generator::Normal),
+            "super_flat",
+            "{tail}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_stalled_probe_can_time_out_or_be_cancelled_before_launch() {
+    let dir = scratch();
+    let binary = dir.path().join("server");
+    crate::local_worlds::test_support::write_script(
+        &binary,
+        br#"#!/bin/sh
+echo '{"generators":["bedrock"]}'
+echo started > "${0%/*}/started"
+kill -STOP $$
+"#,
+    );
+    let (handle, cancel) = crate::local_worlds::cancel_pair();
+    let mut runner = runner(dir.path());
+    runner.binary_override = Some(binary.clone());
     let mut spec = spec(dir.path());
+    spec.world.generator = Generator::Normal;
+    std::thread::scope(|scope| {
+        let task = scope.spawn(|| runner.configure(&spec, 1, &cancel));
+        test_time::eventually("probe started", || dir.path().join("started").is_file());
+        drop(handle);
+        assert!(matches!(task.join().unwrap(), Err(WorldError::Cancelled)));
+    });
+    assert!(!runner.runtime.join(CONFIG_FILE).exists());
+    let timeout =
+        probe_capabilities(&binary, dir.path(), &Cancel::never(), Duration::ZERO).unwrap_err();
+    assert_eq!(
+        timeout.downcast_ref::<std::io::Error>().unwrap().kind(),
+        std::io::ErrorKind::TimedOut
+    );
+}
+
+#[test]
+fn an_already_cancelled_start_never_executes_the_binary() {
+    let dir = scratch();
+    let mut runner = runner(dir.path());
+    runner.binary_override = Some(mock_capabilities(dir.path(), &["bedrock"]));
+    let mut spec = spec(dir.path());
+    spec.world.generator = Generator::Normal;
+    let (handle, cancel) = crate::local_worlds::cancel_pair();
+    drop(handle);
+    assert!(matches!(
+        runner.start(&spec, &cancel),
+        Err(WorldError::Cancelled)
+    ));
+    assert!(!dir.path().join("probed").exists());
+}
+
+#[test]
+fn flat_and_explicit_generators_take_precedence_over_the_data_probe_and_cannot_inject_config() {
+    let dir = scratch();
+    let mut runner = runner(dir.path());
+    runner.binary_override = Some(mock_capabilities(dir.path(), &["super_flat", "bedrock"]));
     let quoted = "bedrock\"\n[server]\nonline_mode = true\n#\\";
     for (generator, choice, expected) in [
+        (Generator::Flat, None, "super_flat"),
         (Generator::Flat, Some("bedrock"), "super_flat"),
-        (Generator::Normal, None, "super_flat"),
-        (Generator::Normal, Some(""), "super_flat"),
+        (Generator::Normal, Some("java"), "java"),
         (Generator::Normal, Some("bedrock"), "bedrock"),
         (Generator::Normal, Some(quoted), quoted),
     ] {
-        spec.world.generator = generator;
-        let value: toml::Value = toml::from_str(&config(&spec, 5050, 1, choice).unwrap()).unwrap();
-        assert_eq!(value["world"]["generator"]["kind"].as_str(), Some(expected));
-        assert_eq!(value["server"]["online_mode"].as_bool(), Some(false));
+        runner.generator = choice.map(str::to_owned);
+        assert_eq!(configured_kind(&runner, generator), expected);
     }
+    assert!(dir.path().join("probed").exists());
 }
 
 #[test]
 fn launch_files_agree_on_the_level_ports_options_and_current_operator() {
     let dir = scratch();
-    let runner = runner(dir.path());
+    let mut runner = runner(dir.path());
+    runner.binary_override = Some(mock_server(dir.path()));
     let mut spec = spec(dir.path());
     let xuid = "2535400000000001";
     spec.host_xuid = Some(xuid.into());
     spec.view_distance = Some(24);
     spec.world.name = "test;save".into();
     assert_eq!(runner.host_grant(), HostGrant::AtLaunch);
-    runner.configure(&spec, 5050, 3).unwrap();
+    let (_, port) = runner.configure(&spec, 3, &Cancel::never()).unwrap();
     let read = |name| fs::read_to_string(runner.runtime.join(name)).unwrap();
     let value: toml::Value = toml::from_str(&read(CONFIG_FILE)).unwrap();
     let server = &value["server"];
     for (key, expected) in [
         ("transport", "nethernet"),
-        ("bind_address", "127.0.0.1:5050"),
+        ("bind_address", loopback(port).as_str()),
         ("bind_address_v6", ""),
         ("default_gamemode", "survival"),
         ("difficulty", "easy"),
@@ -123,7 +301,7 @@ fn launch_files_agree_on_the_level_ports_options_and_current_operator() {
         "difficulty=easy",
         "view-distance=24",
         "online-mode=false",
-        "server-udp-ports=5050-5052",
+        &format!("server-udp-ports={port}-{}", port + 2),
     ] {
         assert!(
             properties.lines().any(|property| property == line),
@@ -137,7 +315,7 @@ fn launch_files_agree_on_the_level_ports_options_and_current_operator() {
         serde_json::json!([{"permission":"operator","xuid":xuid}])
     );
     spec.host_xuid = None;
-    runner.configure(&spec, 5050, 1).unwrap();
+    runner.configure(&spec, 1, &Cancel::never()).unwrap();
     assert_eq!(permissions(), serde_json::json!([]));
     #[cfg(unix)]
     for file in [CONFIG_FILE, bds::PROPERTIES_FILE, bds::PERMISSIONS_FILE] {
@@ -196,6 +374,12 @@ fn saved_backend_alone_selects_the_runner_and_bds_gates() {
     assert_eq!(manager.get(&rust.id).unwrap().backend, Backend::Unastar);
     let xuid = "2535400000000001";
     manager.set_host(Host::Xuid(xuid.into()));
+    assert!(matches!(
+        manager.open(&rust.id, None),
+        Err(WorldError::EulaRequired)
+    ));
+    assert!(lock(&unastar.started).is_empty());
+    manager.accept_eula().unwrap();
     manager.open(&rust.id, None).unwrap();
     test_time::eventually("Unastar started", || {
         manager.status().state == WorldState::Running
@@ -216,16 +400,9 @@ fn saved_backend_alone_selects_the_runner_and_bds_gates() {
         manager.open(&bds_world.id, None),
         Err(WorldError::BackendUnavailable)
     ));
+    // The Rust BDS prompt already recorded the same Minecraft EULA.
     setup.set_runtime(RuntimeInfo::native());
-    assert!(matches!(
-        manager.open(&bds_world.id, None),
-        Err(WorldError::EulaRequired)
-    ));
-    assert_eq!(
-        manager.status().setup.unwrap().state,
-        SetupState::EulaRequired
-    );
-    manager.accept_eula().unwrap();
+    assert!(manager.status().setup.unwrap().eula_accepted);
     manager.open(&bds_world.id, None).unwrap();
     test_time::eventually("BDS started", || {
         manager.status().state == WorldState::Running
@@ -277,6 +454,7 @@ fn rust_bds_keeps_docker_detection_and_retry_available_for_bds() {
     };
     let mut menu = WorldsMenu::default();
     assert_eq!(menu.apply(read_prefs(false)), vec![Effect::PollPrefs]);
+    manager.accept_eula().unwrap();
     manager.open(&rust.id, None).unwrap();
     test_time::eventually("Rust server started", || {
         manager.status().state == WorldState::Running
@@ -355,7 +533,12 @@ fn mock_server(root: &Path) -> PathBuf {
     fs::write(
         &path,
         r#"@echo off
-if not exist "%UNASTAR_CONFIG%" exit /b 1
+if not defined UNASTAR_CONFIG exit /b 1
+if not exist "%UNASTAR_CONFIG%" (
+    for %%F in ("%UNASTAR_CONFIG%") do if exist "%%~dpF" exit /b 2
+    echo missing > "%~dp0missing-config"
+    exit /b 1
+)
 if not "%RUST_LOG%"=="info" exit /b 2
 if not exist server.properties exit /b 3
 echo [INFO] Server ready, entering tick loop
@@ -378,7 +561,12 @@ fn mock_server(root: &Path) -> PathBuf {
         &path,
         br#"#!/bin/sh
 set -eu
-test -f "$UNASTAR_CONFIG"
+test -n "$UNASTAR_CONFIG"
+if ! test -f "$UNASTAR_CONFIG"; then
+    test ! -d "${UNASTAR_CONFIG%/*}"
+    echo missing > "${0%/*}/missing-config"
+    exit 1
+fi
 test "$RUST_LOG" = info
 test -f server.properties
 echo '[INFO] Server ready, entering tick loop'
@@ -399,7 +587,12 @@ fn standalone_server_links_only_its_own_save_and_stops_gracefully() {
     let store = Arc::new(Store::open(dir.path().join("worlds")).unwrap());
     let mut parts = Parts::new(store.clone());
     parts.unastar = Some(Arc::new(runner));
+    parts.setup = Some(Arc::new(Provisioner::new(
+        dir.path().join("bds"),
+        String::new(),
+    )));
     let manager = Manager::from_parts(parts);
+    manager.accept_eula().unwrap();
     let world = manager
         .create(&NewWorld {
             name: "world".into(),

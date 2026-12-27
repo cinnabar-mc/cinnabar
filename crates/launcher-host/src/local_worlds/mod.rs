@@ -57,6 +57,7 @@ const BEDROCK_TARGET_JSON: &str = include_str!("../../../../assets/bedrock-targe
 struct ServerPin {
     server_version: String,
     bds_container_image: String,
+    bds_linux_sha256: String,
 }
 
 fn server_pin() -> &'static ServerPin {

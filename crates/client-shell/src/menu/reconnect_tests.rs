@@ -78,6 +78,7 @@ fn reconnect_retries_the_consumed_destination_twice_and_preserves_origin() {
                 .expect("reconnect queues a fresh join");
             assert_eq!(retry.address, first.address);
             assert_eq!(retry.auth_cache, first.auth_cache);
+            assert!(!retry.requires_server_trust);
             assert!(!retry.local_world);
             assert!(menu.view().disconnect_message.is_none());
         }
@@ -225,12 +226,14 @@ fn dismiss_and_escape_return_to_the_origin_without_a_stale_retry() {
 fn featured_presence_survives_join_adoption_and_clears_on_transfer() {
     let mut menu = MenuRuntime::new(true, 2, "Player".into());
     menu.request_featured_connect("example.invalid".into());
-    let intent = menu.take_join_intent().unwrap();
-    menu.remember_retry_target(&intent.address, intent.auth_cache.as_deref(), false);
+    let mut intent = menu.take_join_intent().unwrap();
+    menu.remember_retry_target(&intent);
     assert!(menu.presence_is_featured());
-    menu.remember_retry_target("other.invalid", intent.auth_cache.as_deref(), false);
+    intent.address = "other.invalid".into();
+    menu.remember_retry_target(&intent);
     assert!(!menu.presence_is_featured());
-    menu.remember_retry_target("Local world", None, true);
+    intent.local_world = true;
+    menu.remember_retry_target(&intent);
     assert!(menu.presence_address().is_none());
 }
 

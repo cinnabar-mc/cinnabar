@@ -264,6 +264,7 @@ impl UiPresentationRuntime {
         let preview_view = std::cell::Cell::new(None);
         let preview_control = std::cell::Cell::new(None);
         let mut preview = PreviewRenderer {
+            pair: self.preview.menu_preview_model.companion_bounds(),
             preview: self.hud.hud_frame.player_preview,
             view: Some(&preview_view),
             control: Some(&preview_control),

@@ -13,6 +13,8 @@ use std::{
 };
 
 use assets::carriers::{self, COMPILED_DIR, Carrier, Input, Recipe, Sources, VANILLA_MANIFEST};
+use assets::java_font;
+use pack_font_compiler::JavaFont;
 use serde_json::json;
 
 use super::{
@@ -38,6 +40,14 @@ pub(super) struct Options {
 }
 
 pub(super) fn prepare(options: Options) -> Result<(), Box<dyn Error>> {
+    prepare_with(options, super::vanilla_pack_command::acquire_java_font)
+}
+
+/// Only an explicitly consented build may turn a cache miss into a download.
+fn prepare_with(
+    options: Options,
+    fetch: impl Fn(&java_font::Source) -> Result<java_font::Files, Box<dyn Error>>,
+) -> Result<(), Box<dyn Error>> {
     if options.lifeline {
         exit_when_stdin_closes();
     }
@@ -55,15 +65,28 @@ pub(super) fn prepare(options: Options) -> Result<(), Box<dyn Error>> {
         .unwrap_or_else(|| workspace.join(COMPILED_DIR));
     let context = Context::new(sources, workspace, out, options.clouds_override.clone())?;
     let mut stamp = read_stamp(&context.out);
-    let plan = plan(&context, COMPILER, &options.only, &stamp)?;
+    let plan = if options.accept_eula && !options.check {
+        super::prepare_plan::plan_with_cache(&context, COMPILER, &options.only, &stamp, || {
+            let source = java_font::Source::read(&context.sources, &context.workspace)?;
+            match source.cached() {
+                Ok(files) => Ok(files),
+                Err(_) => fetch(&source),
+            }
+        })?
+    } else {
+        plan(&context, COMPILER, &options.only, &stamp)?
+    };
     let report = Reporter { json: options.json };
     if options.check {
         let stale: Vec<_> = plan.stale.iter().map(|carrier| carrier.name).collect();
         println!(
             "{}",
-            json!({"current": stale.is_empty(), "stale": stale, "needs_pack": plan.needs_pack()})
+            json!({"current": stale.is_empty(), "stale": stale, "needs_pack": plan.needs_pack(), "needs_java_font": plan.needs_java_font()})
         );
         return Ok(());
+    }
+    if let Some(Err(error)) = &plan.java_font {
+        eprintln!("warning: Java font unavailable, keeping the Cinnangles Sans outline: {error}");
     }
     let started = Instant::now();
     report.plan(&plan);
@@ -153,11 +176,33 @@ fn execute(
                     let carrier = jobs[index];
                     report.start(carrier);
                     let started = Instant::now();
-                    let result = match blocked {
+                    let java = carrier.inputs.contains(&Input::JavaFont);
+                    let mut overlay = plan
+                        .java_font
+                        .as_ref()
+                        .and_then(|font| font.as_ref().ok())
+                        .filter(|_| java);
+                    let mut result = match blocked {
                         Some(dependency) => Err(format!("needs {dependency}, which failed")),
-                        None => build(carrier, context),
+                        None => build(carrier, context, overlay),
                     };
-                    let recorded = record(context, &stamp, plan, carrier, &result);
+                    if overlay.is_some()
+                        && let Err(error) = &result
+                    {
+                        eprintln!(
+                            "warning: Java overlay failed, rebuilding Cinnangles Sans: {error}"
+                        );
+                        overlay = None;
+                        result = build(carrier, context, None);
+                    }
+                    let recorded = record(
+                        context,
+                        &stamp,
+                        plan,
+                        carrier,
+                        &result,
+                        java && overlay.is_none(),
+                    );
                     report.finish(carrier, &result, started.elapsed());
                     let mut queue = queue.lock().unwrap();
                     queue.finished.insert(carrier.name, result.is_ok());
@@ -224,6 +269,7 @@ fn record(
     plan: &Plan,
     carrier: &Carrier,
     result: &Result<(), String>,
+    java_font_missing: bool,
 ) -> Result<(), String> {
     if result.is_err() {
         clear_outputs(carrier, context);
@@ -237,15 +283,16 @@ fn record(
         Entry {
             fingerprint: plan.fingerprints[carrier.name].clone(),
             failed: result.is_err(),
+            java_font_missing: result.is_ok() && java_font_missing,
         },
     );
     write_stamp(&context.out, &stamp).map_err(|error| format!("write the stamp: {error}"))
 }
 
-fn build(carrier: &Carrier, context: &Context) -> Result<(), String> {
+fn build(carrier: &Carrier, context: &Context, overlay: Option<&JavaFont>) -> Result<(), String> {
     let command = command(carrier, context).map_err(|error| error.to_string())?;
     panic::catch_unwind(AssertUnwindSafe(|| {
-        super::run(command).map_err(|error| error.to_string())
+        super::run_with_font(command, overlay).map_err(|error| error.to_string())
     }))
     .unwrap_or_else(|payload| {
         let message = payload

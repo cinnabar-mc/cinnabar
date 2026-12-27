@@ -19,11 +19,11 @@ use tokio::sync::Semaphore;
 use super::{Surface, client, download, image_extension};
 
 /// Downloads in flight at once per folder, across every cache instance using it.
-const MAX_IN_FLIGHT: usize = 8;
+pub const MAX_IN_FLIGHT: usize = 8;
 /// Callers waiting for a download slot per folder; later ones are refused rather than queued.
 const MAX_WAITING: usize = 256;
 /// How long a failed URL is answered from memory before it is downloaded again.
-const RETRY_AFTER: Duration = Duration::from_secs(5 * 60);
+pub const RETRY_AFTER: Duration = Duration::from_secs(5 * 60);
 /// Failed URLs remembered per folder; the oldest are forgotten first.
 const MAX_FAILED: usize = 256;
 /// Extensions a signature-named file may carry.

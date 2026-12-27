@@ -12,6 +12,7 @@ pub(super) struct Layer<'a> {
     pub(super) vertices: Cow<'a, [ActorVertex]>,
     pub(super) icon: IconRef,
     pub(super) tint: Option<[u8; 3]>,
+    pub(super) offset: Option<glam::Vec3>,
 }
 
 /// Source layers are prepared once, counted without projection, then drawn with admitted hands.
@@ -44,12 +45,14 @@ impl<'a> MeshSources<'a> {
             vertices,
             icon: skin,
             tint: None,
+            offset: None,
         }];
         if let Some((vertices, icon)) = cape {
             layers.push(Layer {
                 vertices: Cow::Borrowed(vertices),
                 icon,
                 tint: None,
+                offset: None,
             });
         }
         for (slot, icon) in armor.into_iter().enumerate() {
@@ -58,6 +61,7 @@ impl<'a> MeshSources<'a> {
                     vertices: Cow::Owned(equipment::armor_vertices(slot)),
                     icon,
                     tint: texture.tint,
+                    offset: None,
                 });
             }
         }
@@ -69,16 +73,18 @@ impl<'a> MeshSources<'a> {
         }
     }
 
-    /// Adds an independently textured head attachment to the shared depth pass.
+    /// Borrows the shared gallery surface, placing independent layers outside the biped pose.
     pub(in crate::ui_runtime::presentation) fn with_attachment(
         mut self,
         vertices: &'a [ActorVertex],
         icon: IconRef,
+        offset: Option<glam::Vec3>,
     ) -> Self {
         self.layers.push(Layer {
             vertices: Cow::Borrowed(vertices),
             icon,
             tint: None,
+            offset,
         });
         self
     }

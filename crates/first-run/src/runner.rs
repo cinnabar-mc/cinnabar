@@ -39,6 +39,9 @@ impl std::error::Error for Cancelled {}
 pub(super) struct Selection {
     pub stale: Vec<String>,
     pub needs_pack: bool,
+    /// A retry opportunity during foreground setup, never a reason to block launch.
+    #[serde(default)]
+    pub needs_java_font: bool,
 }
 
 impl Selection {
@@ -112,9 +115,17 @@ impl Compiler<'_> {
     }
 
     /// Rebuilds the stale carriers in `out`, handing each progress event to `progress`.
-    pub(super) fn prepare(&self, out: &Path, progress: impl FnMut(&Event)) -> Result<()> {
+    pub(super) fn prepare(
+        &self,
+        out: &Path,
+        fetch_font: bool,
+        progress: impl FnMut(&Event),
+    ) -> Result<()> {
         let mut args = self.prepare_args(out);
         args.push("--json".into());
+        if fetch_font {
+            args.push("--accept-eula".into());
+        }
         self.prepare_with(&args, progress)
     }
 
@@ -536,7 +547,11 @@ mod tests {
         let check: Selection =
             serde_json::from_str(r#"{"current":false,"stale":["font"],"needs_pack":false}"#)
                 .unwrap();
-        assert!(!check.is_current() && !check.needs_pack);
+        assert!(!check.is_current() && !check.needs_pack && !check.needs_java_font);
+        let fallback: Selection =
+            serde_json::from_str(r#"{"stale":[],"needs_pack":false,"needs_java_font":true}"#)
+                .unwrap();
+        assert!(fallback.is_current() && fallback.needs_java_font);
     }
 
     #[test]

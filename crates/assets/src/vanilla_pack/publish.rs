@@ -18,7 +18,7 @@ fn staging_prefix(cache: &Path) -> Option<String> {
 }
 
 /// A new, empty staging directory beside `cache`, on the same volume so publication is a rename.
-pub(super) fn create_staging(cache: &Path) -> Result<PathBuf, UnpackError> {
+pub(crate) fn create_staging(cache: &Path) -> Result<PathBuf, UnpackError> {
     let prefix = staging_prefix(cache).ok_or_else(|| rejected("cache directory has no name"))?;
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)

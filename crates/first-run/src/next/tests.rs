@@ -158,3 +158,42 @@ fn cancelling_a_background_build_leaves_nothing_to_promote() {
         "v1"
     );
 }
+
+#[test]
+fn java_font_fallback_builds_offline_but_preserves_the_first_consent_prompt() {
+    let data = Dir::new("next-java-font");
+    let layout = layout(&data);
+    let kit = layout.prep_kit();
+    let compiler = carriers::kit_compiler(&kit);
+    fs::create_dir_all(compiler.parent().unwrap()).unwrap();
+    let mut script = String::from(
+        r#"#!/bin/sh
+set -eu
+case " $* " in
+    *" --accept-eula "*) exit 1;;
+    *" --check "*) echo '{"stale":["font"],"needs_pack":false,"needs_java_font":true}'; exit 0;;
+esac
+while [ "$1" != --out ]; do shift; done
+out="$2"
+"#,
+    );
+    script.push_str(&completing("fallback"));
+    fs::write(&compiler, script).unwrap();
+    fs::set_permissions(&compiler, fs::Permissions::from_mode(0o755)).unwrap();
+    build(&layout, &kit, &AtomicBool::new(false)).unwrap();
+    let next = next_dir(&layout);
+    assert!(carriers::required_present(&next.join(READY)));
+
+    fs::write(
+        &compiler,
+        "#!/bin/sh\necho '{\"stale\":[],\"needs_pack\":false,\"needs_java_font\":true}'\n",
+    )
+    .unwrap();
+    assert!(!promote(&layout));
+    crate::record_consent(&layout).unwrap();
+    assert!(promote(&layout));
+    assert_eq!(
+        read(&layout.prepared_assets_dir().join(STAMP_FILE)),
+        "fallback"
+    );
+}

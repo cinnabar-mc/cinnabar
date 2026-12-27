@@ -3,6 +3,7 @@
 use super::super::icons::{self, Icon};
 use super::super::motion::{Feedback, Kind, mix, opacity};
 use super::super::theme::TEXT_DIMMEST;
+use super::super::widgets::Interaction;
 use crate::images::CHEVRON_DOWN_IMAGE;
 use launcher::menu::server_list::{ServerGroup, ServerListAction};
 use {
@@ -216,22 +217,26 @@ fn entry(
         ServerGroup::Featured | ServerGroup::Creator => Selection::Featured(index),
     };
     server_row(canvas, view, b, selected == Some(selection), action)?;
-    let state = canvas.interaction(view, Some(pin));
-    let (icon, color) = if pinned(view, group, index) {
-        (Icon::Pinned, super::super::theme::SUCCESS_TINT)
-    } else {
-        (Icon::Pin, TEXT_DIMMEST)
-    };
-    icons::draw_centred(canvas, icon, slot, if state.hovered { TEXT } else { color })?;
-    if state.focused {
+    let row = Interaction::of(view, Some(action));
+    let pin = canvas.interaction(view, Some(pin));
+    let pinned = pinned(view, group, index);
+    if pinned || view.touch_input || row.hovered || row.focused || pin.hovered || pin.focused {
+        let (icon, color) = if pinned {
+            (Icon::Pinned, super::super::theme::SUCCESS_TINT)
+        } else {
+            (Icon::Pin, TEXT_DIMMEST)
+        };
+        icons::draw_centred(canvas, icon, slot, if pin.hovered { TEXT } else { color })?;
+    }
+    if pin.focused {
         canvas.frame(
             slot,
             super::super::theme::EDGE,
             super::super::theme::OUTLINE,
         )?;
     }
-    let pad = canvas.r(1.6);
-    if group == ServerGroup::Saved {
+    let featured_caption;
+    let (name, caption, avatar) = if group == ServerGroup::Saved {
         let server = &view.servers[index];
         let caption = view
             .feeds
@@ -239,46 +244,43 @@ fn entry(
             .get(&server.address)
             .filter(|p| !p.motd.is_empty())
             .map_or(server.address.as_str(), |p| p.motd.as_str());
-        return server_text(
-            canvas,
-            [b[0] + pad, b[1], right, b[3]],
+        (&server.name, caption, saved_avatar(view, index))
+    } else {
+        let server = &view.featured[index];
+        featured_caption = server_caption(view, server);
+        (
             &server.name,
-            caption,
-        );
-    }
-    let server = &view.featured[index];
-    let mut text_left = b[0] + pad;
-    if let Some(icon) = images.get(&server.image_path) {
+            featured_caption.as_str(),
+            Some(server.image_path.as_str()),
+        )
+    };
+    let mut text_left = b[0] + canvas.r(1.6);
+    if let Some(avatar) = avatar.and_then(|path| images.get(path)) {
         let side = 40.0 * super::super::icons::native_scale(canvas);
         let top = (b[1] + b[3] - side) * 0.5;
-        let icon_bounds = [text_left, top, text_left + side, top + side];
-        canvas.icon_ref(*icon, icon_bounds)?;
+        let avatar_bounds = [text_left, top, text_left + side, top + side];
+        canvas.icon_ref(*avatar, avatar_bounds)?;
         canvas.frame(
-            icon_bounds,
+            avatar_bounds,
             super::super::theme::EDGE,
             super::super::theme::BORDER,
         )?;
         if let Some(frame) = canvas
             .transitions
             .as_deref()
-            .and_then(|t| t.server_icon_frame(index))
+            .and_then(|t| t.server_icon_frame(selection))
         {
             canvas.sprite_frame(
                 crate::images::SETTINGS_ICON_HIGHLIGHT_IMAGE,
-                icon_bounds,
+                avatar_bounds,
                 [255; 4],
                 frame,
                 super::super::transitions::ICON_HIGHLIGHT_FRAMES,
             )?;
         }
-        text_left = icon_bounds[2] + canvas.r(0.8);
+        text_left = avatar_bounds[2] + canvas.r(0.8);
     }
-    server_text(
-        canvas,
-        [text_left, b[1], right, b[3]],
-        &server.name,
-        &server_caption(view, server),
-    )
+    server_text(canvas, [text_left, b[1], right, b[3]], name, caption)
 }
 
 fn header(

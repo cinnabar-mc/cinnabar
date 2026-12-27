@@ -493,6 +493,14 @@ summary = "Only 16 Xbox and 3 mouse emoticons exist, from community code points;
 closes_when = "The game's own list resolves."
 
 [[gap]]
+id = "ui-java-font-sheets"
+kind = "unverified"
+gate = "P5.2-HUD"
+paths = ["crates/pack-compiler/font/src/font/outline/java.rs"]
+summary = "The Java ascii.png, accented.png and nonlatin_european.png sheets lack a matched retail Bedrock comparison, including 14 punctuation marks that differ from default8.png."
+closes_when = "Matched chat captures verify the shapes, spacing and baselines."
+
+[[gap]]
 id = "ui-smooth-font"
 kind = "unverified"
 gate = "P5.2-HUD"
@@ -555,6 +563,17 @@ gate = "P5.2-HUD"
 paths = ["crates/mod-ui/src/mod_hud_editor.rs"]
 summary = "HUD editing lacks live acceptance."
 closes_when = "A live edit passes."
+
+[[gap]]
+id = "ui-backward-server-ticks"
+kind = "unverified"
+gate = "P5.2-HUD"
+paths = [
+    "crates/client-ui/src/ui_runtime/event_apply.rs",
+    "crates/client-ui/src/ui_runtime/gameplay_authority.rs",
+]
+summary = "Retail Bedrock handling of lagging or backward server ticks on attribute and HUD effect packets has not been live-compared against version-matched Bedrock."
+closes_when = "Matched retail runs confirm how lagging and backward server ticks affect HUD attributes, effects and presentation timing."
 
 # Chat
 [[gap]]

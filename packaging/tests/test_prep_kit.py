@@ -51,6 +51,27 @@ class PrepKitTests(unittest.TestCase):
         for file in LISTED:
             self.assertTrue((ROOT / file).is_file(), file)
 
+    def test_java_font_kit_ships_only_the_pin(self):
+        pin = "assets/java-font-source.json"
+        self.assertIn(pin, LISTED)
+        source = json.loads((ROOT / pin).read_text())
+        local = {source["archive"], *(Path(name).name for name in source["members"])}
+        self.assertFalse(local.intersection(Path(name).name for name in LISTED))
+        self.assertFalse(any(name.startswith(".local/") or name.endswith(".jar") for name in LISTED))
+
+    def test_rust_bds_and_worldgen_are_outside_first_run_and_player_packages(self):
+        for name in ("unastar", "java-worldgen"):
+            pin = f"assets/{name}-source.json"
+            source = json.loads((ROOT / pin).read_text())
+            self.assertEqual(source["artifact_policy"], "local-only")
+            self.assertNotIn(pin, LISTED)
+        forbidden = {"unastar", "unastar.exe", "server.jar"}
+        self.assertFalse(forbidden.intersection(BINARIES))
+        for platform in ("macos", "linux", "windows"):
+            manifest = bash('resource_manifest "$1"', platform)
+            self.assertEqual(manifest.returncode, 0, manifest.stderr)
+            self.assertFalse(forbidden.intersection(Path(entry).name for entry in manifest.stdout.splitlines()))
+
     def test_every_carrier_text_input_checks_out_with_lf_endings(self):
         # Carriers hash these bytes, so a CRLF checkout would compile carriers that builds
         # from LF checkouts reject. Binary content is never converted and needs no attribute.

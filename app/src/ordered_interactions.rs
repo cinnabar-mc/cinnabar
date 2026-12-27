@@ -424,10 +424,18 @@ pub(crate) fn drain(world: &mut World, phase: DispatchPhase, windows: &mut Prima
     {
         // A blocked suffix expires only at its final opportunity, without replay next frame.
         if active && !snapshot.authority_released && !runtime.frames.quarantined() {
-            for edge in ordered.events().iter().copied().skip(runtime.ingested) {
+            for (index, &edge) in ordered.events().iter().enumerate().skip(runtime.ingested) {
                 runtime
                     .frames
                     .observe_build_button(edge.action, edge.pressed);
+                if edge.action == Action::Use
+                    && edge.pressed
+                    && !ordered.buttons_at(index).held(Action::Use)
+                {
+                    world
+                        .resource_mut::<BlockUseRuntime>()
+                        .forget_held_pose_suppression();
+                }
                 // Native selection has no pending-work gate. An accepted release keeps the
                 // charge it belongs to, so only that press still expires.
                 if selects_slot(edge)

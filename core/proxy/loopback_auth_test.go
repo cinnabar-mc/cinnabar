@@ -27,6 +27,8 @@ func TestLoopbackServerAddresses(t *testing.T) {
 		"127.0.0.1:19132": true, "127.8.9.1:1": true, "[::1]:19132": true, "[::ffff:127.0.0.1]:19132": true,
 		"localhost:19132": true, "LocalHost:19132": true,
 		"localhost.example:19132": false, "127.0.0.1.example:19132": false, "192.168.0.2:19132": false,
+		"localho\u017ft:19132": false, "localhost.:19132": false, "[::2]:19132": false, "localhost:0": false,
+		"localhost:19132@play.example": false, netherNetHTTPPrefix + "localhost:19132": false,
 		"0.0.0.0:19132": false, "play.example:19132": false, "127.0.0.1": false, ":19132": false, "": false,
 	} {
 		if got := isLoopbackServer(address); got != want {
@@ -35,13 +37,31 @@ func TestLoopbackServerAddresses(t *testing.T) {
 	}
 }
 
-// Only servers on this device may fall back to a local identity; none loses the transfer relay.
+// The socket check accepts only numeric loopback destinations after name resolution.
+func TestLoopbackSignalingRequiresLocalIP(t *testing.T) {
+	for address, want := range map[string]bool{
+		"127.0.0.2:19132": true, "[::1]:19132": true,
+		"localhost:19132": false, "192.0.2.1:19132": false, "[2001:db8::1]:19132": false,
+	} {
+		if err := requireLoopbackIP("tcp", address, nil); (err == nil) != want {
+			t.Errorf("destination %q: %v, want allowed = %v", address, err, want)
+		}
+	}
+}
+
+// Only a direct loopback join may fall back to a local identity. All targets keep the transfer relay.
 func TestSignedInTargetsFallBackOnlyOnLoopback(t *testing.T) {
 	account := authcache.NewAccount(t.Context(), "", oauth2.StaticTokenSource(&oauth2.Token{AccessToken: "unused"}), nil)
 	defer account.Close()
 	relay := newTestRelay(func(context.Context) (*nethernet.Credentials, error) { return relayConfig(), nil })
 	defer relay.signOut()
-	for address, want := range map[string]bool{"127.0.0.1:19132": true, "192.168.0.2:19132": false, "play.example:19132": false} {
+	const loopback = "127.0.0.1:19132"
+	for address, want := range map[string]bool{
+		loopback:                       true,
+		netherNetHTTPPrefix + loopback: false,
+		"192.168.0.2:19132":            false,
+		"play.example:19132":           false,
+	} {
 		target, err := resolveUpstreamTarget(t.Context(), address, account, slog.New(slog.DiscardHandler), nil, relay.shared)
 		if err != nil {
 			t.Fatal(err)

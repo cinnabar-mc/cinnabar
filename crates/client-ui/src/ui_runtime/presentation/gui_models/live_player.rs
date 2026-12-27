@@ -1,6 +1,6 @@
 //! The HUD uses the same geometry and evaluated bones as the world player.
 
-use super::super::UiPresentationRuntime;
+use super::super::{UiPresentationRuntime, player_preview::fitting::OrbitBounds};
 use glam::{Affine3A, Mat3, Quat, Vec3, Vec4};
 #[cfg(any(test, feature = "test-support"))]
 use render_model::ActorVertex;
@@ -16,6 +16,7 @@ pub(super) struct ModelGeometry {
     /// A cosmetic anchored to the head turns with it in a screen's live renderer.
     pub(super) follows_head: bool,
     pub(super) is_pet: bool,
+    pub(super) companion: bool,
 }
 
 impl ModelGeometry {
@@ -96,6 +97,7 @@ pub(super) struct LivePlayer {
     part_bindings: [Option<(usize, Affine3A)>; 6],
     pub(super) fire_size: Option<[f32; 2]>,
     pub(super) outer_y: f32,
+    pub(super) pair: Option<OrbitBounds>,
     /// `[pitch, yaw]` of the gliding body in degrees, applied about the feet.
     pub(super) glide: Option<[f32; 2]>,
     /// Whether this frame's publication captured the actor, so a screen may draw it.
@@ -467,6 +469,7 @@ impl UiPresentationRuntime {
         live.head_bone = None;
         live.frame = Affine3A::IDENTITY;
         live.body.geometry = None;
+        live.pair = None;
         live.cape.geometry = None;
         live.hats.retain(|item, model| {
             model.geometry = None;
@@ -562,6 +565,28 @@ impl UiPresentationRuntime {
             live.bones.get(index).copied()
         });
         live.body.capture(geometry, &live.bones, frame);
+        live.pair = self
+            .preview
+            .menu_preview_model
+            .companion_bounds()
+            .map(|bounds| {
+                let lying = swimming
+                    || live.glide.is_some()
+                    || local.actor().is_some_and(|actor| {
+                        actor_animation::AnimatedActor::flag(
+                            actor,
+                            protocol_ids::ActorFlag::Crawling.wire_value(),
+                        )
+                    });
+                bounds.with_actor(
+                    geometry,
+                    live.part_bindings
+                        .map(|binding| binding.map(|(index, _)| index)),
+                    rig.scale * glam::Vec3::from(rig.axis_scale).abs().max_element()
+                        / super::super::player_preview::PLAYER_MODEL_SCALE,
+                    lying,
+                )
+            });
         let head_index = live.part_bindings[0].map(|(index, _)| index);
         live.head_bone = head_index.and_then(|index| live.bones.get(index).copied());
         live.head = head_index.and_then(|index| {
@@ -594,15 +619,24 @@ impl UiPresentationRuntime {
                 continue;
             }
             let cache = live.hat_pose.entry(hat).or_default();
-            let Some(index) = cache.anchor(hat, rig.attachments, rig.bone_names) else {
-                continue;
-            };
-            let Some(head) = live.bones.get(index) else {
-                continue;
+            let (anchor, frame, follows_head) = if hat_rig.companion().is_some() {
+                (hat_rig.preview_anchor(), basis, false)
+            } else {
+                let Some(index) = cache.anchor(hat, rig.attachments, rig.bone_names) else {
+                    continue;
+                };
+                let Some(head) = live.bones.get(index) else {
+                    continue;
+                };
+                (
+                    *head,
+                    frame,
+                    live.head_bones.get(index).copied().unwrap_or(false),
+                )
             };
             let pose = cache.pose(
                 hat,
-                *head,
+                anchor,
                 live.hat_motion.get(&hat).copied().unwrap_or_default(),
             );
             let world = frame.matrix3.to_cols_array_2d();
@@ -624,10 +658,11 @@ impl UiPresentationRuntime {
             let model = live.hats.entry(hat).or_insert_with(|| ModelGeometry {
                 texture_key: Some(hat.texture_key()),
                 is_pet: hat_rig.is_pet,
+                companion: hat_rig.companion().is_some(),
                 ..Default::default()
             });
             model.capture(&hat_rig.geometry, &pose, frame);
-            model.follows_head = live.head_bones.get(index).copied().unwrap_or(false);
+            model.follows_head = follows_head;
         }
         if draw_cape && let Some(cape) = &self.gui_models.sources.cape {
             let bindings = if let Some(bindings) =

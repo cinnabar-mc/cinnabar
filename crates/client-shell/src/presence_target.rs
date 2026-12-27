@@ -118,9 +118,10 @@ pub fn presence_target(address: &str, local_world: bool) -> rich_presence::Targe
     }
 }
 
-/// Whether a received invite names a destination Cinnabar itself makes joinable.
-pub fn invite_joinable(address: &str) -> bool {
-    presence_target(address, false).join.as_deref() == Some(address)
+/// Accepts only destinations Cinnabar itself makes joinable.
+pub(crate) fn invite_destination(address: &str) -> Option<rich_presence::Destination> {
+    let target = presence_target(address, false);
+    (target.join.as_deref() == Some(address)).then_some(target.destination)
 }
 
 #[cfg(test)]
@@ -188,9 +189,9 @@ mod tests {
                 })
             )
         );
-        assert!(invite_joinable("play.example.net:19132"));
-        assert!(invite_joinable(&experience));
-        assert!(invite_joinable("friend_xuid/2535400000000000"));
-        assert!(!invite_joinable("realm_id/123"));
+        assert!(invite_destination("play.example.net:19132").is_some());
+        assert!(invite_destination(&experience).is_some());
+        assert!(invite_destination("friend_xuid/2535400000000000").is_some());
+        assert!(invite_destination("realm_id/123").is_none());
     }
 }

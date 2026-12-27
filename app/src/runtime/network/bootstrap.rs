@@ -260,7 +260,7 @@ pub(super) fn apply(
         view,
         avatar,
     );
-    view.set_rotation(session_world::bedrock_camera_rotation(
+    view.set_rotation(session_world::server_view_rotation(
         player_rotation[1],
         player_rotation[0],
     ));

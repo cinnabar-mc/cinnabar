@@ -313,7 +313,13 @@ func writeResponse(writer io.Writer, value any) error {
 	if err != nil {
 		return err
 	}
-	if len(payload) == 0 || len(payload) > MaxFrameLen {
+	maximum := MaxFrameLen
+	if reply, ok := value.(response); ok {
+		if _, ping := reply.Result.(pingResultV1); ping {
+			maximum = bridgecontract.PingResponseMaxFrameLen
+		}
+	}
+	if len(payload) == 0 || len(payload) > maximum {
 		return errors.New("control: invalid response length")
 	}
 	var header [4]byte

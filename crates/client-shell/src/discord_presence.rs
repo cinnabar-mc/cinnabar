@@ -121,13 +121,22 @@ fn update(
     // A direct `--address` session has no launcher to join through.
     if let Some(address) = presence.take_join()
         && menu.is_launcher()
-        && crate::presence_target::invite_joinable(&address)
         && !already_there(world.target.as_ref(), &address)
     {
-        // The address stays out of the log, which crash reports copy.
-        info!("joining a server from a Discord invite");
-        menu.request_connect(address);
+        join_invite(&mut menu, address);
     }
+}
+
+/// Only a plain server address needs an explicit trust check added to its route.
+fn join_invite(menu: &mut MenuRuntime, address: String) {
+    let Some(destination) = crate::presence_target::invite_destination(&address) else {
+        return;
+    };
+    let requires_server_trust = matches!(destination, rich_presence::Destination::Server(_))
+        && !launcher::menu::is_nethernet_target(&address);
+    // The address stays out of the log, which crash reports copy.
+    info!("joining a server from a Discord invite");
+    menu.request_connect_with_trust(address, requires_server_trust);
 }
 
 /// Moves Discord's new join requests into the menu and sends the host's answers back.
@@ -152,6 +161,53 @@ pub fn shutdown(app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn loopback_invites_keep_server_trust_until_the_player_selects_the_address() {
+        use bridge::contract::{NETHERNET_SIGNALING_HTTP, NETHERNET_TARGET_PREFIX};
+        use client_session::connection::core_target;
+
+        let mut menu = MenuRuntime::new(true, 2, "Player".into());
+        let address = "127.0.0.1:19132";
+        let expected = format!("{NETHERNET_TARGET_PREFIX}{NETHERNET_SIGNALING_HTTP}/{address}");
+        join_invite(&mut menu, address.into());
+        let invite = menu.take_join_intent().unwrap();
+        assert_eq!(invite.address, address);
+        assert_eq!(
+            core_target(&invite.address, invite.requires_server_trust),
+            expected
+        );
+        menu.show_join_failure("Could not connect".into());
+        menu.activate(launcher::menu::MenuAction::Reconnect);
+        let retry = menu.take_join_intent().unwrap();
+        assert_eq!(
+            core_target(&retry.address, retry.requires_server_trust),
+            expected
+        );
+        menu.cancel_join();
+        menu.request_connect(address.into());
+        assert!(!menu.take_join_intent().unwrap().requires_server_trust);
+    }
+
+    #[test]
+    fn invites_keep_service_and_explicit_nethernet_routes() {
+        use bridge::contract::{NETHERNET_SIGNALING_JSONRPC, NETHERNET_TARGET_PREFIX};
+        use client_session::connection::core_target;
+
+        for address in [
+            "friend_xuid/42".to_owned(),
+            format!("{}fixture", launcher::menu::EXPERIENCE_ADDRESS_PREFIX),
+            format!("{NETHERNET_TARGET_PREFIX}{NETHERNET_SIGNALING_JSONRPC}/1234"),
+        ] {
+            let mut menu = MenuRuntime::new(true, 2, "Player".into());
+            join_invite(&mut menu, address.clone());
+            let intent = menu.take_join_intent().unwrap();
+            assert_eq!(
+                core_target(&intent.address, intent.requires_server_trust),
+                address
+            );
+        }
+    }
 
     #[test]
     fn session_activity_follows_join_play_disconnect_and_direct_startup() {

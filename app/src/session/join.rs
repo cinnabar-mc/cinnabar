@@ -8,6 +8,7 @@ use super::{
 use crate::{game_session::EndCause, runtime::network::session::NetworkConfig};
 use bevy::prelude::Commands;
 use bridge::CORE_START_TIMEOUT;
+use client_session::connection::core_target;
 use client_shell::{menu::MenuRuntime, presence_target::presence_target};
 use client_state::JoinIntent;
 use launcher::menu::settings_options::SettingId;
@@ -34,6 +35,7 @@ impl SessionController {
         &mut self,
         menu: &MenuRuntime,
         address: &str,
+        requires_server_trust: bool,
         auth_cache: Option<&Path>,
         generation: u64,
     ) -> Result<(JoinStage, SessionTrust), String> {
@@ -51,7 +53,7 @@ impl SessionController {
         let child = spawn_core_for_address(
             menu.layout(),
             &socket_dir,
-            address,
+            &core_target(address, requires_server_trust),
             auth_cache,
             // Upstream advertisement and downstream login share this captured cache mode.
             self.blob_cache.enables_upstream_client_cache(),
@@ -90,7 +92,7 @@ pub(super) fn attempt_connect(
     bridge::join_profile::JoinProfile::current().mark("session_controller");
     let address = intent.address.as_str();
     let local_world = intent.local_world;
-    menu.remember_retry_target(address, intent.auth_cache.as_deref(), local_world);
+    menu.remember_retry_target(&intent);
     // A replacement owns no route back into the old session, even when
     // provisioning the new endpoint fails before the connecting screen opens.
     menu.show_home();
@@ -133,12 +135,13 @@ fn provision_join(menu: &mut MenuRuntime, session: &mut SessionResources<'_, '_>
     let JoinIntent {
         address,
         auth_cache,
+        requires_server_trust,
         local_world,
     } = intent;
     let generation = session.controller.generation;
     let launcher = session.launcher.as_deref().and_then(|slot| {
         slot.begin_join(
-            &address,
+            &core_target(&address, requires_server_trust),
             local_world,
             auth_cache.is_some(),
             menu.is_launcher(),
@@ -156,7 +159,13 @@ fn provision_join(menu: &mut MenuRuntime, session: &mut SessionResources<'_, '_>
             controller.fail_join(menu, format!("Could not open {address}: no launcher core"));
             return;
         }
-        None => match controller.start_core(menu, &address, auth_cache.as_deref(), generation) {
+        None => match controller.start_core(
+            menu,
+            &address,
+            requires_server_trust,
+            auth_cache.as_deref(),
+            generation,
+        ) {
             Ok((stage, trust)) => (stage, Some(trust)),
             Err(message) => {
                 controller.fail_join(menu, message);
@@ -168,6 +177,7 @@ fn provision_join(menu: &mut MenuRuntime, session: &mut SessionResources<'_, '_>
         generation,
         address,
         auth_cache,
+        requires_server_trust,
         local_world,
         stage,
     };
@@ -249,6 +259,7 @@ pub(super) fn poll_join(
             match controller.start_core(
                 menu,
                 &attempt.address,
+                attempt.requires_server_trust,
                 attempt.auth_cache.as_deref(),
                 attempt.generation,
             ) {

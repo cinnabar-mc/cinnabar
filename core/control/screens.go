@@ -122,6 +122,7 @@ type PingResult struct {
 	MaxPlayers int    `json:"max_players"`
 	PingMillis int64  `json:"ping_ms"`
 	MOTD       string `json:"motd,omitempty"`
+	AvatarURL  string `json:"avatar_url,omitempty"`
 }
 
 // Home is what the start screen shows from services; a failed part is named in Errors.

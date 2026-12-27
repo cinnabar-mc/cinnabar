@@ -130,6 +130,53 @@ fn a_refused_actor_press_remains_pending_without_consuming_air_use() {
     assert!(world.resource::<BlockUseRuntime>().press_consumed());
 }
 
+#[test]
+fn a_refused_actor_use_retry_over_air_keeps_the_pose_suppressed_until_a_fresh_press() {
+    let (mut world, mut captured) = fixture_with_network(
+        NetworkHandle::<PackApplication>::stub_capturing_packets_with_capacity(1),
+    );
+    item_use_tests::hold_air_item(&mut world, "minecraft:iron_sword", 1, [].into());
+    spawn(&mut world, 7.5);
+    sync_local_player(
+        &mut world,
+        protocol_ids::ActorDataKey::InteractText,
+        ActorMetadataValue::String("action.interact.fixture".into()),
+    );
+    let filler = protocol::swing_arm_packet(42, protocol::SwingSource::Build);
+    world
+        .resource::<NetworkHandle<PackApplication>>()
+        .send_inventory_packet(filler.clone())
+        .unwrap();
+
+    world.run_system_cached(produce_block_use).unwrap();
+    assert_eq!(captured.drain(), [filler]);
+    assert!(world.resource::<BlockUseRuntime>().press_pending());
+
+    remove(&mut world);
+    clear_line(&mut world);
+    hold_use(&mut world);
+    world.run_system_cached(produce_block_use).unwrap();
+    assert!(captured.drain().is_empty());
+    let runtime = world.resource::<BlockUseRuntime>();
+    assert!(!runtime.press_pending());
+    assert!(!runtime.press_consumed());
+    assert!(runtime.suppresses_held_pose());
+
+    for menu_visible in [true, false] {
+        world
+            .resource_mut::<client_state::ScreenFocus>()
+            .menu_visible = menu_visible;
+        world.run_system_cached(produce_block_use).unwrap();
+        assert!(world.resource::<BlockUseRuntime>().suppresses_held_pose());
+    }
+    assert!(captured.drain().is_empty());
+
+    let mut router = crate::semantic_controls::SemanticInputRuntime::default();
+    hold(&mut world, &mut router, vec![], vec![2]);
+    world.run_system_cached(produce_block_use).unwrap();
+    assert!(!world.resource::<BlockUseRuntime>().suppresses_held_pose());
+}
+
 /// Syncs data to the local player through the committed world events the server sends.
 pub(super) fn sync_local_player(
     world: &mut World,

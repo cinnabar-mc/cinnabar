@@ -219,8 +219,41 @@ pub(super) fn reset_settings() -> Fixture {
     ))
 }
 
-/// Play keyboard focus, joined Realm selection and leave confirmation.
+/// Two saved servers before and after the first avatar finishes downloading.
+fn server_avatars(loaded: bool) -> Fixture {
+    let mut view = menu();
+    view.screen = MenuScreen::Servers;
+    view.servers = ["Meadow", "Harbour"]
+        .into_iter()
+        .map(|name| launcher::menu::SavedServer {
+            name: name.into(),
+            address: format!("{}.invalid", name.to_lowercase()),
+            favorite: false,
+            last_joined_unix: 0,
+        })
+        .collect();
+    view.feeds.select_saved(0);
+    if loaded {
+        Arc::make_mut(&mut view.feeds.server_avatars)
+            .insert(view.servers[0].address.clone(), Some("meadow.png".into()));
+    }
+    Fixture::Menu(Box::new(view))
+}
+
+/// Saved servers, Play keyboard focus, joined Realm selection and leave confirmation.
 pub(super) const STATES: &[State] = &[
+    State {
+        name: "server-avatars-before",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: || server_avatars(false),
+    },
+    State {
+        name: "server-avatars",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: || server_avatars(true),
+    },
     State {
         name: "play-worlds-keyboard-focus",
         size: SIZE,

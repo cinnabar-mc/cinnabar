@@ -32,6 +32,7 @@ impl MenuRuntime {
             ..Default::default()
         });
         self.catalog.servers.replace(servers);
+        self.catalog.retain_saved_avatars();
         self.display.gui_scale_preference = None;
         self.display.gui_scale_offset = gui_scale_offset;
         self.display.gui_scale_display_offset = gui_scale_offset;
@@ -164,26 +165,22 @@ impl MenuRuntime {
     }
 
     /// Queues addressed joins without a native account cache or helper cleanup barrier.
-    pub(super) fn request_external_connect(&mut self, address: String) {
+    pub(super) fn request_external_connect(&mut self, intent: client_state::JoinIntent) {
         if !matches!(
-            super::target_for(&address),
+            super::target_for(&intent.address),
             bridge::contract::ConnectTarget::Server(_)
         ) {
             self.show_notice(SERVICE_JOINS_UNAVAILABLE);
             return;
         }
-        if address.trim().is_empty() {
+        if intent.address.trim().is_empty() {
             self.show_notice("That server has no address.");
             return;
         }
         bridge::join_profile::JoinProfile::begin();
         self.remember_session_origin();
-        self.remember_retry_target(&address, None, false);
-        self.play.intents.join = Some(client_state::JoinIntent {
-            address,
-            auth_cache: None,
-            local_world: false,
-        });
+        self.remember_retry_target(&intent);
+        self.play.intents.join = Some(intent);
         self.play.disconnect_message = None;
         self.show_connecting();
     }

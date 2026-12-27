@@ -90,6 +90,11 @@ pub(crate) trait Instance: Send + Sync {
 
 /// Launches local servers; `start` returns once the server accepts connections.
 pub(crate) trait Runner: Send + Sync {
+    /// Acquisition in progress outside the official BDS installation.
+    fn setup_progress(&self) -> Option<launcher::local_worlds::world::Setup> {
+        None
+    }
+
     fn start(&self, spec: &StartSpec, cancel: &Cancel) -> Result<Arc<dyn Instance>, WorldError>;
     /// When this runner's next start applies the host's operator grant.
     fn host_grant(&self) -> HostGrant;

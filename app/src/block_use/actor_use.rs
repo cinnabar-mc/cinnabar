@@ -79,6 +79,10 @@ pub(crate) fn advance(
     runtime: &mut BlockUseRuntime,
     attempt: &ActorUse,
 ) -> bool {
+    let outcome = attempt.decision.outcome;
+    if outcome.takes_press() {
+        runtime.suppress_held_pose_for_interaction();
+    }
     match context
         .network
         .send_inventory_packets(vec![attempt.packet.clone()])
@@ -92,7 +96,6 @@ pub(crate) fn advance(
                 attempt.actor_runtime_id,
                 context.time.elapsed(),
             );
-            let outcome = attempt.decision.outcome;
             runtime.admit(
                 ItemUseTrigger::PlayerInput,
                 attempt.due,

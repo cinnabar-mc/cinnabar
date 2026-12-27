@@ -238,3 +238,316 @@ fn the_head_turn_holds_under_non_uniform_model_scale() {
     let ahead = frame * Affine3A::from_translation(pivot);
     assert!(turned.abs_diff_eq(ahead, 1e-4), "{turned:?} != {ahead:?}");
 }
+
+/// Equips the original independent rig without loading a catalog or waiting for artwork.
+fn with_companion() -> UiPresentationRuntime {
+    let mut ui = UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap();
+    ui.gui_models.enabled = true;
+    ui.set_player_preview_skin(Some(&[255; 64 * 64 * 4]), Default::default());
+    let pet = render_model::hats::fixture::ground_companion();
+    ui.set_preview_cosmetics(&[pet]);
+    ui.menu.menu_artwork.refs.insert(
+        pet.texture_key(),
+        IconRef {
+            color_mask: None,
+            page: 3,
+            uv: [0, 0, 64, 32],
+            glint: false,
+        },
+    );
+    ui
+}
+
+/// Measures both projected silhouettes in the control's pixel coordinates.
+fn assert_pair(
+    vertices: &[ui::UiMeshVertex],
+    split: usize,
+    frame: [f32; 4],
+    control: [f32; 4],
+    view: PreviewView,
+) {
+    let bounds = |slice: &[ui::UiMeshVertex]| {
+        let mut min = glam::Vec2::splat(f32::INFINITY);
+        let mut max = -min;
+        for vertex in slice {
+            let [x, y] = vertex.position;
+            let point = glam::Vec2::new(
+                frame[0] + x * (frame[2] - frame[0]),
+                frame[1] + y * (frame[3] - frame[1]),
+            );
+            min = min.min(point);
+            max = max.max(point);
+        }
+        [min.x, min.y, max.x, max.y]
+    };
+    let body = bounds(&vertices[..split]);
+    let pet = bounds(&vertices[split..]);
+    assert!(
+        body[2] < pet[0],
+        "{view:?}: body {body:?} overlaps pet {pet:?}"
+    );
+    for rect in [body, pet] {
+        assert!(
+            rect[0] >= control[0] - 0.001
+                && rect[1] >= control[1] - 0.001
+                && rect[2] <= control[2] + 0.001
+                && rect[3] <= control[3] + 0.001,
+            "{view:?}: {rect:?} escapes {control:?}"
+        );
+    }
+    assert!(split > 0 && split < vertices.len());
+}
+
+#[test]
+fn ground_companion_fits_beside_rotating_menu_dolls() {
+    use super::super::super::player_preview::MenuPreviewConfig;
+    let mut ui = with_companion();
+    let metrics = ui_engine::text_metrics::TextMetrics::for_viewport(
+        [1280, 720],
+        ui::DpiScale::new(1.0).unwrap(),
+        Some(2),
+    );
+    let control = [0., 0., 80., 150.];
+    for config in [MenuPreviewConfig::DRESSING_ROOM, MenuPreviewConfig::MENU] {
+        for yaw in [0., 45., 90., 180., 270.] {
+            let mut nodes = vec![];
+            ui.append_menu_player_preview(
+                &mut nodes,
+                &mut 1,
+                metrics,
+                control,
+                control,
+                MenuPreviewConfig {
+                    starting_rotation: yaw,
+                    ..config
+                },
+            )
+            .unwrap();
+            let rect = nodes.last().unwrap().bounds();
+            let frame = [
+                rect.min().x(),
+                rect.min().y(),
+                rect.max().x(),
+                rect.max().y(),
+            ];
+            let mesh = ui.gui_player_mesh().unwrap();
+            assert_eq!(mesh.batches().len(), 2);
+            assert_pair(
+                mesh.vertices(),
+                mesh.batches()[1].index_range.start as usize,
+                frame,
+                control,
+                ui.preview.player_preview_view,
+            );
+        }
+    }
+}
+
+#[test]
+fn ground_companion_clipping_does_not_resize_the_menu_doll() {
+    use super::super::super::player_preview::MenuPreviewConfig;
+    let mut ui = with_companion();
+    let metrics = ui_engine::text_metrics::TextMetrics::for_viewport(
+        [1280, 720],
+        ui::DpiScale::new(1.0).unwrap(),
+        Some(2),
+    );
+    let mut frame = |bottom| {
+        let mut nodes = vec![];
+        ui.append_menu_player_preview(
+            &mut nodes,
+            &mut 1,
+            metrics,
+            [0., 0., 80., 150.],
+            [0., 0., 80., bottom],
+            MenuPreviewConfig::DRESSING_ROOM,
+        )
+        .unwrap();
+        nodes.last().unwrap().bounds()
+    };
+    assert_eq!(frame(150.), frame(60.));
+}
+
+/// Walk, strike and crouch on a full biped with an independently swinging arm.
+pub(super) fn moving_player() -> chunk_pipeline::WorldStream {
+    let motion = br#"{"format_version":"1.8.0","animations":{"animation.test.motion":{"loop":true,"bones":{
+        "root":{"rotation":["query.is_swimming * 90",0,0]},
+        "head":{"rotation":["math.sin(query.life_time * 360) * 25",0,0]},
+        "body":{"rotation":["query.is_sneaking * 25",0,0]},
+        "rightArm":{"rotation":["math.sin(query.life_time * 360) * 72 - variable.attack_time * 110",0,0]},
+        "leftLeg":{"rotation":["math.sin(query.life_time * 360) * 60",0,0]}
+    }}}}"#;
+    let catalog = tests::player_catalog_with_animation(br#"{"format_version":"1.12.0","minecraft:geometry":[{
+      "description":{"identifier":"geometry.test_player","texture_width":64,"texture_height":64},"bones":[
+      {"name":"root","pivot":[0,0,0]},
+      {"name":"body","parent":"root","pivot":[0,24,0],"cubes":[{"origin":[-4,12,-2],"size":[8,12,4],"uv":[16,16]}]},
+      {"name":"head","parent":"body","pivot":[0,24,0],"cubes":[{"origin":[-4,24,-4],"size":[8,8,8],"uv":[0,0]}]},
+      {"name":"rightArm","parent":"body","pivot":[-5,22,0],"cubes":[{"origin":[-8,12,-2],"size":[4,12,4],"uv":[40,16]}]},
+      {"name":"leftArm","parent":"body","pivot":[5,22,0],"cubes":[{"origin":[4,12,-2],"size":[4,12,4],"uv":[40,16]}]},
+      {"name":"rightLeg","parent":"root","pivot":[-2,12,0],"cubes":[{"origin":[-4,0,-2],"size":[4,12,4],"uv":[16,48]}]},
+      {"name":"leftLeg","parent":"root","pivot":[2,12,0],"cubes":[{"origin":[0,0,-2],"size":[4,12,4],"uv":[16,48]}]}]}]}"#.to_vec(),Some(motion));
+    player_stream(Arc::clone(&catalog), catalog)
+}
+
+/// Reads the renderer's actual palette and the boundary between player and pet.
+fn projected(ui: &UiPresentationRuntime, view: PreviewView) -> (Vec<ui::UiMeshVertex>, usize) {
+    let hud = view == PreviewView::Hud;
+    let mesh = ui
+        .live_player_mesh(view, hud, [None, None], |_, _, _, _| true)
+        .unwrap();
+    let vertices = ui
+        .gui_models
+        .doll_model(hud)
+        .lock()
+        .unwrap()
+        .reference_vertices(&mesh);
+    (vertices, mesh.batches()[0].index_range.end as usize)
+}
+
+/// Native HUD and classic survival inventory control rectangles in GUI pixels.
+fn layout(ui: &UiPresentationRuntime, hud: bool, pointer: [f32; 2]) -> (PreviewView, [f32; 4]) {
+    let (renderer, control) = if hud {
+        ("hud_player_renderer", [15., 15., 30., 30.])
+    } else {
+        ("live_player_renderer", [11., 6., 41., 36.])
+    };
+    let (view, frame) = super::super::super::player_preview::renderer_frame(
+        renderer,
+        &Default::default(),
+        control,
+        1.,
+        Some(pointer),
+    );
+    (
+        view,
+        view.fit_pair(frame, control, 1., ui.live_pair_bounds()),
+    )
+}
+
+#[test]
+fn ground_companion_preserves_native_hud_player() {
+    let mut ui = with_companion();
+    let stream = moving_player();
+    ui.capture_hud_player(Some(stream.authority().local_player_ui()), false);
+    let (view, paired) = layout(&ui, true, [0.; 2]);
+    let (vertices, split) = projected(&ui, view);
+    let bottom = |slice: &[ui::UiMeshVertex]| {
+        slice
+            .iter()
+            .map(|v| v.position[1])
+            .fold(f32::NEG_INFINITY, f32::max)
+    };
+    assert!((bottom(&vertices[..split]) - bottom(&vertices[split..])).abs() < 1e-5);
+    ui.set_preview_cosmetics(&[]);
+    ui.capture_hud_player(Some(stream.authority().local_player_ui()), false);
+    let (_, native) = layout(&ui, true, [0.; 2]);
+    assert_eq!(paired, native);
+    let (solo, _) = projected(&ui, view);
+    assert_eq!(split, solo.len());
+    for (a, b) in vertices[..split].iter().zip(&solo) {
+        assert_eq!(a.position, b.position);
+    }
+}
+
+#[test]
+fn ground_companion_uses_the_full_inventory_panel() {
+    let mut ui = with_companion();
+    let stream = moving_player();
+    ui.capture_hud_player(Some(stream.authority().local_player_ui()), false);
+    let (view, frame) = layout(&ui, false, [26., 21.]);
+    let (vertices, split) = projected(&ui, view);
+    let ys = vertices[..split].iter().map(|v| v.position[1]);
+    let height = (ys.clone().fold(f32::NEG_INFINITY, f32::max) - ys.fold(f32::INFINITY, f32::min))
+        * (frame[3] - frame[1]);
+    assert!(height > 30., "player only occupies {height} of 70 pixels");
+    assert_pair(&vertices, split, frame, [0., 0., 52., 70.], view);
+}
+
+#[test]
+fn ground_companion_keeps_animated_layout_still() {
+    let mut ui = with_companion();
+    let mut stream = moving_player();
+    let mut feed = cape_tests::feed();
+    feed.velocity[2] = 0.24;
+    let mut previous = None;
+    let mut previous_body = None;
+    for tick in 0..10 {
+        feed.sneaking = tick >= 7;
+        feed.position[2] += feed.velocity[2];
+        stream.sync_local_player_pose(&feed);
+        if tick == 2 {
+            stream.start_local_player_swing(actor_animation::ACTOR_SWING_TICKS);
+        }
+        stream.advance_actor_interpolation_ticks(1);
+        ui.capture_hud_player(Some(stream.authority().local_player_ui()), false);
+        let body = &ui.gui_models.live_player.body.transforms;
+        assert_ne!(previous_body.as_ref(), Some(body));
+        previous_body = Some(body.clone());
+        let pair = ui.live_pair_bounds().unwrap();
+        let (_, inventory) = layout(&ui, false, [26., 21.]);
+        let (_, hud) = layout(&ui, true, [0.; 2]);
+        let sample = (
+            inventory,
+            hud,
+            pair.companion_offset(PreviewView::Hud).unwrap(),
+        );
+        assert_eq!(*previous.get_or_insert(sample), sample, "tick {tick}");
+        for (is_hud, pointer) in [
+            (true, [0.; 2]),
+            (false, [26., 21.]),
+            (false, [-500., 21.]),
+            (false, [500., 21.]),
+            (false, [-500., -500.]),
+            (false, [500., 500.]),
+        ] {
+            let (view, frame) = layout(&ui, is_hud, pointer);
+            assert_eq!(frame, if is_hud { hud } else { inventory });
+            let (vertices, split) = projected(&ui, view);
+            let panel = if is_hud {
+                [0., 0., 640., 360.]
+            } else {
+                [0., 0., 52., 70.]
+            };
+            assert_pair(&vertices, split, frame, panel, view);
+        }
+    }
+}
+
+#[test]
+fn ground_companion_clears_swimming_and_gliding_players() {
+    let mut ui = with_companion();
+    let mut stream = moving_player();
+    let mut feed = cape_tests::feed();
+    let item = render_model::hats::fixture::ground_companion();
+    ui.capture_hud_player(Some(stream.authority().local_player_ui()), false);
+    let companion = ui.gui_models.live_player.hats[&item].transforms.clone();
+    let mut placement = None;
+    for glide in [None, Some([-85., 20.]), Some([-70., -30.])] {
+        feed.swimming = glide.is_none();
+        stream.sync_local_player_pose(&feed);
+        stream.advance_actor_interpolation_ticks(1);
+        ui.set_hud_glide(glide);
+        ui.capture_hud_player(Some(stream.authority().local_player_ui()), feed.swimming);
+        let sample = (
+            layout(&ui, false, [26., 21.]).1,
+            ui.live_pair_bounds()
+                .unwrap()
+                .companion_offset(PreviewView::Hud)
+                .unwrap(),
+        );
+        assert_eq!(*placement.get_or_insert(sample), sample);
+        let live = &ui.gui_models.live_player;
+        assert_eq!(companion, live.hats[&item].transforms);
+        assert!(!live.hats[&item].follows_head);
+        for (is_hud, pointer) in [(true, [0.; 2]), (false, [-500., 21.]), (false, [500., 21.])] {
+            let (view, frame) = layout(&ui, is_hud, pointer);
+            let (vertices, split) = projected(&ui, view);
+            let panel = if is_hud {
+                [0., 0., 640., 360.]
+            } else {
+                [0., 0., 52., 70.]
+            };
+            assert_pair(&vertices, split, frame, panel, view);
+        }
+    }
+}

@@ -433,5 +433,11 @@ fn local_world_failure_retries_on_the_next_setup_without_rebuilding_current_asse
 #[test]
 fn desktop_setup_has_no_local_world_preparation_requirement() {
     let data = Dir::new("desktop-headless");
-    assert!(!local_worlds_needed(&layout(&data)));
+    let layout = layout(&data);
+    assert!(!local_worlds_needed(&layout));
+    let mut fixture = Fixture::new(true, local_worlds_needed(&layout));
+    let outcome = attempt(&layout, &mut fixture, &AtomicBool::new(false), true).unwrap();
+    assert_eq!(outcome, Outcome::Prepared);
+    assert!(!fixture.events.borrow().contains(&Event::LocalWorlds));
+    assert!(!layout.user_data_root.join("unastar").exists());
 }

@@ -128,6 +128,7 @@ struct MenuCatalog {
     saves: ServerWriter,
     featured: MenuList<MenuServerCard>,
     ping_targets: account_control::PingTargets,
+    avatars: catalog_art::SavedAvatars,
     realms: MenuList<MenuRealmCard>,
     friends: MenuList<MenuFriendCard>,
     lan_worlds: MenuList<MenuLanCard>,
@@ -821,17 +822,32 @@ impl MenuRuntime {
         }
     }
 
-    /// Queues a join to `address` for the session controller.
+    /// Queues a destination chosen by the player.
     pub fn request_connect(&mut self, address: String) {
+        self.request_connect_with_trust(address, false);
+    }
+
+    /// Keeps the server's trust requirement across invites and retries.
+    pub(crate) fn request_connect_with_trust(
+        &mut self,
+        address: String,
+        requires_server_trust: bool,
+    ) {
+        let mut intent = JoinIntent {
+            address,
+            auth_cache: None,
+            requires_server_trust,
+            local_world: false,
+        };
         if self.external.is_some() {
-            self.request_external_connect(address);
+            self.request_external_connect(intent);
             return;
         }
         if self.account_change_pending() {
             self.message = Some("Please wait for the account change to finish.".into());
             return;
         }
-        if address.trim().is_empty() {
+        if intent.address.trim().is_empty() {
             self.message = Some("That server has no address.".to_owned());
             return;
         }
@@ -839,14 +855,10 @@ impl MenuRuntime {
         self.remember_session_origin();
         self.stop_catalog();
         self.hold_join_for_sign_in();
-        let auth_cache = self.launcher_auth_cache();
-        self.remember_retry_target(&address, auth_cache.as_deref(), false);
+        intent.auth_cache = self.launcher_auth_cache();
+        self.remember_retry_target(&intent);
         self.play.local_world_joined = false;
-        self.play.intents.join = Some(JoinIntent {
-            address,
-            auth_cache,
-            local_world: false,
-        });
+        self.play.intents.join = Some(intent);
         self.play.disconnect_message = None;
         self.show_connecting();
     }
@@ -854,10 +866,10 @@ impl MenuRuntime {
     /// Supplies one authorized test join's private cache without changing the selected account.
     #[cfg(feature = "developer-control")]
     pub fn use_auth_cache_for_pending_join(&mut self, auth_cache: PathBuf) {
-        if let Some(join) = self.play.intents.join.as_mut() {
-            join.auth_cache = Some(auth_cache.clone());
-            let address = join.address.clone();
-            self.remember_retry_target(&address, Some(&auth_cache), false);
+        if let Some(mut join) = self.play.intents.join.take() {
+            join.auth_cache = Some(auth_cache);
+            self.remember_retry_target(&join);
+            self.play.intents.join = Some(join);
         }
     }
 }

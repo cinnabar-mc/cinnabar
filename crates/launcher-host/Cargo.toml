@@ -9,6 +9,8 @@ publish = false
 platform-specific = ["macos", "windows"]
 reads = [
     "assets/bedrock-target.json",
+    "assets/java-worldgen-source.json",
+    "assets/unastar-source.json",
     "core",
     "packaging/android/runtime.json",
     "packaging/flatpak/io.github.cinnabar_mc.cinnabar.json",
@@ -26,6 +28,7 @@ bridge = { path = "../bridge" }
 crash-report = { path = "../crash-report" }
 crossbeam-channel = "0.5"
 ctrlc = { version = "3.4", features = ["termination"] }
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 launcher = { path = "../launcher" }
 memmap2 = "0.9"
 mod-api = { path = "../mod-api" }
@@ -33,6 +36,7 @@ resource-pack = { path = "../resource-pack" }
 getrandom = "0.3"
 protocol = { path = "../protocol" }
 render-api = { path = "../render-api" }
+tar = { version = "0.4", default-features = false }
 tempfile = "3"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 serde = { version = "1", features = ["derive"] }
@@ -84,15 +88,19 @@ zbus = "5"
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
+    "Win32_Security",
     "Win32_Storage_FileSystem",
     "Win32_Storage_Packaging_Appx",
     "Win32_System_ApplicationInstallationAndServicing",
     "Win32_System_Com",
     "Win32_System_Diagnostics_Debug",
+    "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_IO",
     "Win32_System_Ioctl",
+    "Win32_System_JobObjects",
     "Win32_System_Kernel",
     "Win32_System_LibraryLoader",
+    "Win32_System_Pipes",
     "Win32_System_Power",
     "Win32_System_ProcessStatus",
     "Win32_System_Registry",

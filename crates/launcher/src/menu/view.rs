@@ -232,6 +232,8 @@ pub struct MenuFeeds {
     pub selected_realm: Option<usize>,
     /// Server statuses keyed by the address the row joins.
     pub pings: HashMap<String, PingInfo>,
+    /// Saved addresses that advertised an avatar, with the cache path once available.
+    pub server_avatars: std::sync::Arc<HashMap<String, Option<String>>>,
     pub home: MenuHome,
     /// The join the progress screen reports while connecting.
     pub join: JoinProgress,

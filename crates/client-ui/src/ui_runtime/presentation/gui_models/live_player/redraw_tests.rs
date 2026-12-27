@@ -800,3 +800,44 @@ fn hud_and_emote_dolls_share_admission_near_the_frame_budget() {
     assert!(Arc::ptr_eq(&expected[0], &actual[0]));
     assert_eq!(allocations, 0, "shared fallback rebuilt per control");
 }
+
+/// Counts retained HUD paints while the same player strides with and without a companion.
+#[test]
+fn ground_companion_does_not_repaint_the_animated_hud() {
+    let paints = |equipped| {
+        let mut ui = presentation();
+        let mut stream = super::hud_doll_tests::moving_player();
+        ui.enable_player_preview();
+        ui.set_player_preview_skin(None, Default::default());
+        ui.hud.hud_frame.player_preview = ui.player_preview_icon();
+        ui.hud.hud_frame.paper_doll_visible = true;
+        if equipped {
+            ui.set_preview_cosmetics(&[hats::fixture::ground_companion()]);
+            ui.finish_menu_artwork();
+        }
+        let mut player = player_state::PlayerState::new(1);
+        player
+            .facts
+            .publish_player_game_mode(protocol::PlayerGameMode::Survival);
+        let runtime = UiRuntime::new(1);
+        let mut feed = cape_tests::feed();
+        feed.velocity[2] = 0.24;
+        let mut prior = None;
+        let mut initial = 0;
+        for tick in 0..10 {
+            feed.sneaking = tick >= 7;
+            feed.position[2] += feed.velocity[2];
+            stream.sync_local_player_pose(&feed);
+            stream.advance_actor_interpolation_ticks(1);
+            let next = frame(&mut ui, &stream, &player, &runtime, 0.);
+            assert_eq!(next.models.len(), 1);
+            assert_ne!(prior.as_ref(), Some(&next.models));
+            prior = Some(next.models);
+            if tick == 1 {
+                initial = ui.hud_paints()[0];
+            }
+        }
+        ui.hud_paints()[0] - initial
+    };
+    assert_eq!(paints(true), paints(false));
+}

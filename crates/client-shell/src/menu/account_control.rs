@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use super::MenuRuntime;
+use super::{MenuCatalog, MenuRuntime};
 use launcher::menu::MenuList;
 #[cfg(test)]
 use launcher::menu::view::{JoinStage, ServerDetails, ServerTrustPrompt};
@@ -20,24 +20,21 @@ pub(super) struct PingTargets {
     addresses: Arc<[String]>,
 }
 
-impl PingTargets {
-    /// The addresses for these lists, collected again only when a list has new storage.
-    fn refresh(
-        &mut self,
-        featured: &MenuList<MenuServerCard>,
-        saved: &MenuList<SavedServer>,
-    ) -> Arc<[String]> {
-        if !self.featured.shares_storage(featured) || !self.saved.shares_storage(saved) {
-            self.addresses = ping_targets(
-                featured
+impl MenuCatalog {
+    /// Updates ping addresses when a server list changes.
+    fn refresh_ping_targets(&mut self) -> Arc<[String]> {
+        let saved_changed = !self.ping_targets.saved.shares_storage(&self.servers);
+        if saved_changed || !self.ping_targets.featured.shares_storage(&self.featured) {
+            self.ping_targets.addresses = ping_targets(
+                self.featured
                     .iter()
                     .map(|server| server.address.as_str())
-                    .chain(saved.iter().map(|server| server.address.as_str())),
+                    .chain(self.servers.iter().map(|server| server.address.as_str())),
             );
-            self.featured = featured.clone();
-            self.saved = saved.clone();
+            self.ping_targets.featured = self.featured.clone();
+            self.ping_targets.saved = self.servers.clone();
         }
-        Arc::clone(&self.addresses)
+        Arc::clone(&self.ping_targets.addresses)
     }
 }
 
@@ -181,9 +178,7 @@ impl MenuRuntime {
             control.report_message(event);
         }
         let targets = if self.nav.visible && !self.is_connecting() {
-            self.catalog
-                .ping_targets
-                .refresh(&self.catalog.featured, &self.catalog.servers)
+            self.catalog.refresh_ping_targets()
         } else {
             Arc::default()
         };
@@ -192,7 +187,9 @@ impl MenuRuntime {
         control.set_player_counts_visible(self.experience_counts_visible());
         // A round updates the rows it covered; others keep their last pong.
         if let Some(pings) = control.pings() {
-            self.catalog.feeds.pings.extend(pings);
+            for ping in pings {
+                self.catalog.apply_ping(ping);
+            }
         }
         control.set_joining(self.is_connecting());
         if self.is_connecting() {
@@ -222,6 +219,7 @@ impl MenuRuntime {
                 }
             }
         }
+        self.account.control_xuid = control.account_xuid();
         if std::mem::take(&mut self.account.sign_out_requested) {
             control.sign_out();
             self.finish_sign_out();
@@ -249,6 +247,7 @@ impl MenuRuntime {
         self.account.auth_process = None;
         self.account.auth_attempted = true;
         self.account.control_auth = None;
+        self.account.control_xuid = None;
         self.stop_catalog();
         self.catalog.catalog_started = false;
         self.catalog.realms.replace(Vec::new());

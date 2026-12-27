@@ -141,6 +141,13 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 <!-- END BEDSIM-MIT -->
 
+## Minecraft Java Edition font
+
+After consent, setup downloads the Mojang client pinned in
+[`assets/java-font-source.json`](assets/java-font-source.json) for its bitmap font.
+The sheets, provider definitions and resulting mixed Sans carrier stay local.
+Cinnabar distributes only the source pin and the open fonts below.
+
 ## Cinnangles fonts
 
 Cinnangles Sans, Ten, Seven, Five and Five Bold in `assets/fonts/` are distributed

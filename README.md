@@ -26,9 +26,9 @@ client.
 
 ## What you need
 
-**Your own copy of Minecraft.** Cinnabar is for players who own the game. It ships no Minecraft
-files: on first launch it downloads Mojang's public resource pack after you accept the Minecraft
-EULA.
+**Your own copy of Minecraft.** Cinnabar ships no Minecraft files. After you accept the Minecraft
+EULA, setup downloads Mojang's sample resource pack and the Java Edition client for its bitmap
+font. It discards the client archive and uses the bundled open font if the download fails.
 
 ## Download
 
@@ -99,6 +99,7 @@ Vanilla behaviour is the default. Everything below is extra:
 | **1.12 PvP feel** | Ships with Bedrock 1.12-style combat visuals: the classic attack swing, hurt flash, enchantment glint and view bob, plus Java-style first-person hand sway and nametags. Java 1.7 and latest Bedrock animations are a Video setting away. |
 | **Live resource packs** | Add, remove or reorder packs without leaving the world. |
 | **Multi-account manager** | Sign in with several Microsoft accounts and switch between them from the launcher, no signing out. |
+| **Server avatars** | Show a logo beside a saved server with one [HTTP response header](docs/server-avatars.md). |
 | **Custom skins** | Import custom-geometry (4D/5D) skins and skin packs. See [docs/custom-skins.md](docs/custom-skins.md). |
 | **Discord** | Rich presence, plus joining and inviting friends through Discord. See [docs/discord.md](docs/discord.md). |
 | **Cinnabar players** | A badge on other Cinnabar players in the tab list, and update notices as soon as a release ships. See [docs/cinnabar-api.md](docs/cinnabar-api.md). |

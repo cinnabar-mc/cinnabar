@@ -1,4 +1,4 @@
-//! Shared raster admission and hash-bound coverage pages.
+//! Shared limits for raster scratch space.
 
 use super::*;
 
@@ -51,25 +51,6 @@ pub(super) fn metric_charge(
     pixels
         .checked_add(pixels.max(1))
         .ok_or_else(|| invalid("alpha accounting overflows"))
-}
-
-/// Builds a hash-bound coverage page for an outline source.
-pub(super) fn page(
-    path: &str,
-    source: &[u8],
-    coverage: Box<[u8]>,
-    side: u32,
-) -> Result<FontTexturePage, FontCompileError> {
-    Ok(FontTexturePage {
-        source_path: path.into(),
-        source_bytes: u32::try_from(source.len())
-            .map_err(|_| invalid("font source length overflows"))?,
-        source_sha256: Sha256::digest(source).into(),
-        pixels_sha256: Sha256::digest(&coverage).into(),
-        width: side,
-        height: side,
-        pixels: FontPixels::Coverage(coverage.into()),
-    })
 }
 
 #[cfg(test)]
