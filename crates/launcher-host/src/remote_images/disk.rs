@@ -19,7 +19,7 @@ use tokio::sync::Semaphore;
 use super::{Surface, client, download, image_extension};
 
 /// Downloads in flight at once per folder, across every cache instance using it.
-const MAX_IN_FLIGHT: usize = 8;
+pub const MAX_IN_FLIGHT: usize = 8;
 /// Callers waiting for a download slot per folder; later ones are refused rather than queued.
 const MAX_WAITING: usize = 256;
 /// How long a failed URL is answered from memory before it is downloaded again.

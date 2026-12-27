@@ -3,7 +3,7 @@ use super::{MenuCatalog, MenuRuntime};
 use launcher::menu::view::{CatalogServer, MenuServerCard};
 use launcher_host::{
     catalog_art::{CatalogArt, accepts_avatar_url, apply, start},
-    remote_images::RETRY_AFTER,
+    remote_images::{MAX_IN_FLIGHT, RETRY_AFTER},
 };
 use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Instant};
 
@@ -52,6 +52,30 @@ enum Attempt {
     Ready,
     InFlight,
     RetryAt(Instant),
+}
+
+impl SavedAvatars {
+    /// Takes only as many due URLs as can download at once, new ones first and then the oldest
+    /// failures, so slow servers can't keep the others waiting.
+    fn next_batch(&mut self, now: Instant) -> Vec<(String, String)> {
+        let mut due: Vec<_> = self
+            .pending
+            .iter_mut()
+            .filter_map(|(address, avatar)| match avatar.attempt {
+                Attempt::Ready => Some((None, address, avatar)),
+                Attempt::RetryAt(at) if now >= at => Some((Some(at), address, avatar)),
+                _ => None,
+            })
+            .collect();
+        due.sort_by_key(|(retry_at, ..)| *retry_at);
+        due.into_iter()
+            .take(MAX_IN_FLIGHT)
+            .map(|(_, address, avatar)| {
+                avatar.attempt = Attempt::InFlight;
+                (address.clone(), avatar.url.clone())
+            })
+            .collect()
+    }
 }
 
 impl MenuCatalog {
@@ -107,15 +131,7 @@ impl MenuCatalog {
             self.avatars.worker = None;
             self.apply_avatars(paths, now);
         }
-        let mut wanted = Vec::new();
-        for (address, avatar) in &mut self.avatars.pending {
-            if matches!(avatar.attempt, Attempt::Ready)
-                || matches!(avatar.attempt, Attempt::RetryAt(at) if now >= at)
-            {
-                avatar.attempt = Attempt::InFlight;
-                wanted.push((address.clone(), avatar.url.clone()));
-            }
-        }
+        let wanted = self.avatars.next_batch(now);
         if !wanted.is_empty() {
             self.avatars.worker = start(artwork_dir(), wanted);
             if self.avatars.worker.is_none() {
@@ -263,6 +279,30 @@ mod tests {
                 .poll_avatars(now + RETRY_AFTER, || directory.clone());
             menu.catalog.feeds.server_avatars[ADDRESS].as_deref() == Some(cached.as_str())
         });
+    }
+
+    #[test]
+    fn failing_downloads_do_not_starve_other_saved_avatars() {
+        let mut catalog = saved_menu().catalog;
+        let mut now = Instant::now();
+        for index in 0..MAX_IN_FLIGHT * 2 + 1 {
+            catalog.avatars.pending.insert(
+                format!("s{index}.test"),
+                PendingAvatar {
+                    url: FIRST.into(),
+                    attempt: Attempt::Ready,
+                },
+            );
+        }
+        let mut tried = std::collections::HashSet::new();
+        for _ in 0..3 {
+            let batch = catalog.avatars.next_batch(now);
+            assert_eq!(batch.len(), MAX_IN_FLIGHT);
+            tried.extend(batch.into_iter().map(|(address, _)| address));
+            catalog.apply_avatars(Vec::new(), now);
+            now += RETRY_AFTER;
+        }
+        assert_eq!(tried.len(), MAX_IN_FLIGHT * 2 + 1);
     }
 
     #[test]

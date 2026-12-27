@@ -71,6 +71,7 @@ func TestPingAvatar(t *testing.T) {
 		{"https://", ""},
 		{"https://example.test/%zz", ""},
 		{"https://example.test:99999", ""},
+		{"https://example.test" + strings.Repeat("/.", maxAvatarURL) + "/logo.png", avatar},
 		{"not a URL", ""},
 		{"/relative-over-http", ""},
 		{avatar + strings.Repeat("a", maxAvatarURL), ""},
@@ -103,6 +104,10 @@ func TestAvatarURL(t *testing.T) {
 		{"//", ""},
 		{"logo.png?v=%zz", ""},
 		{"https://user@example.test", ""},
+		{"//cdn.example.com:8443:443/logo.png", ""},
+		{"//cdn.example.com:443/logo.png", "https://cdn.example.com:443/logo.png"},
+		{"https://[2001:db8::1]:443/logo.png", "https://[2001:db8::1]:443/logo.png"},
+		{"https://[example.test]:443/logo.png", ""},
 	} {
 		if got := avatarURL(base, tt.header); got != tt.want {
 			t.Errorf("header %.60q: got %q, want %q", tt.header, got, tt.want)

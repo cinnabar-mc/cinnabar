@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -18,7 +19,7 @@ const maxAvatarURL = bridgecontract.MaxServerAvatarURLBytes
 
 // avatarURL resolves a plain Avatar header at the endpoint that answered the probe.
 func avatarURL(base *url.URL, raw string) string {
-	if raw == "" || len(raw) > maxAvatarURL || strings.ContainsAny(raw, `\<>"`) || strings.IndexFunc(raw, unicode.IsSpace) >= 0 {
+	if raw == "" || strings.ContainsAny(raw, `\<>"`) || strings.IndexFunc(raw, unicode.IsSpace) >= 0 {
 		return ""
 	}
 	ref, err := url.Parse(raw)
@@ -29,7 +30,16 @@ func avatarURL(base *url.URL, raw string) string {
 		return ""
 	}
 	u := base.ResolveReference(ref)
-	if u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
+	host := u.Hostname()
+	if u.Scheme != "https" || host == "" || u.User != nil {
+		return ""
+	}
+	if strings.HasPrefix(u.Host, "[") {
+		ip, err := netip.ParseAddr(host)
+		if err != nil || !ip.Is6() || ip.Zone() != "" {
+			return ""
+		}
+	} else if strings.ContainsAny(host, ":[]") {
 		return ""
 	}
 	if port := u.Port(); port != "" {
