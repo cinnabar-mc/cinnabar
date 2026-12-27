@@ -521,6 +521,7 @@ fn loading_stop_preserves_the_speed_baseline_across_zero_tick_holds() {
         loading.hold = Some(super::super::PhysicsFrameHold {
             registry: VersionedFloor(1).registry_identity(),
             withhold_input: false,
+            joining: false,
         });
         assert!(locals.advance(
             loading,

@@ -101,6 +101,9 @@ impl PhysicsFrameInput {
 pub struct PhysicsFrameHold {
     pub registry: sim::CollisionRegistryIdentity,
     pub withhold_input: bool,
+    /// The client has not reported itself loaded, so inputs carry a pitch and yaw of zero.
+    /// Only their head yaw follows the view.
+    pub joining: bool,
 }
 
 /// Persistent movement-mode input latches and collision-blocker diagnostics.
@@ -492,12 +495,17 @@ impl LocomotionState {
             self.reset();
             movement_speed.stop_for_loading();
             requested_speed = movement_speed.prediction_speed();
+            let [yaw, pitch] = if hold.joining {
+                [0.0; 2]
+            } else {
+                [yaw, frame.pitch]
+            };
             physics.advance_dimension_wait(
                 delta,
                 yaw,
                 PhysicsSampleContext {
                     movement_speed_attribute,
-                    pitch: frame.pitch,
+                    pitch,
                     head_yaw,
                     camera_orientation: frame.camera_orientation,
                     input_mode,

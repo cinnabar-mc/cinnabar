@@ -55,6 +55,7 @@ fn loading_and_spawn_search_share_stationary_ticks_but_differ_in_wire_admission(
         frame.hold = Some(super::PhysicsFrameHold {
             registry: sim::CollisionRegistry::new().identity(),
             withhold_input,
+            joining: false,
         });
         assert!(locals.advance(
             frame,
@@ -83,6 +84,42 @@ fn loading_and_spawn_search_share_stationary_ticks_but_differ_in_wire_admission(
     ));
     assert_eq!(ticker.completed_tick(), 103);
     assert_ne!(physics.network_position(), Some(position));
+}
+
+/// While the client joins, its inputs carry a pitch and yaw of zero and only the head follows
+/// the view. Other waits and the first tick after joining report the view.
+#[test]
+fn inputs_report_the_view_only_once_the_client_is_loaded() {
+    let (mut physics, mut ticker) = walked_physics(0);
+    let mut locals = super::LocomotionState::default();
+    let mut speed = super::LocalMovementSpeedAuthority::default();
+    let mut effects = super::LocalMovementEffectTimeline::default();
+    for hold in [Some(true), Some(false), None] {
+        let mut frame = speed_frame(Default::default());
+        [frame.pitch, frame.yaw] = [15.0, 64.0];
+        frame.hold = hold.map(|joining| super::PhysicsFrameHold {
+            registry: sim::CollisionRegistry::new().identity(),
+            withhold_input: false,
+            joining,
+        });
+        assert!(locals.advance(
+            frame,
+            &mut physics,
+            &mut ticker,
+            &mut effects,
+            &mut speed,
+            &VersionedFloor(1),
+        ));
+    }
+    let views: Vec<_> = ticker
+        .pending_snapshots()
+        .iter()
+        .map(|input| [input.pitch, input.yaw, input.head_yaw])
+        .collect();
+    assert_eq!(
+        views,
+        [[0.0, 0.0, 64.0], [15.0, 64.0, 64.0], [15.0, 64.0, 64.0]]
+    );
 }
 
 /// A player that dies with its controls held respawns over missing terrain with them let go,
@@ -125,6 +162,7 @@ fn respawning_without_terrain_sends_none_of_the_controls_held_at_death() {
                 dead.hold = Some(super::PhysicsFrameHold {
                     registry: sim::CollisionRegistry::new().identity(),
                     withhold_input: true,
+                    joining: false,
                 });
                 advance(dead, &mut physics, &mut ticker);
             }

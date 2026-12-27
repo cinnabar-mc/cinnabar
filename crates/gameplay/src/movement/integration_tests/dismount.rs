@@ -179,6 +179,7 @@ fn dismount_press_without_a_tick_survives_backpressure_but_loading_cancels_it() 
     frame.hold = Some(super::PhysicsFrameHold {
         registry: sim::CollisionRegistry::new().identity(),
         withhold_input: true,
+        joining: false,
     });
     assert!(locals.advance(
         frame,
