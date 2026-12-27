@@ -22,9 +22,21 @@ impl ActorSnapshot {
         Some((wanted, wanted.max(-room)))
     }
 
+    /// The collision box. A falling block's is centred on its native position, so it starts a
+    /// little above the feet the block is drawn from.
+    fn solid_bounds(&self) -> Option<ActorCollisionBounds> {
+        let (mut min, mut max) = self.movement_collision_bounds()?;
+        if self.entity_fact.native_class == NativeEntityClass::FallingBlock {
+            let height = max[1] - min[1];
+            min[1] = self.current_native_position()[1] - height * 0.5;
+            max[1] = min[1] + height;
+        }
+        Some((min, max))
+    }
+
     /// The box the player meets in its next move.
     pub(super) fn fallen_bounds(&self) -> Option<ActorCollisionBounds> {
-        let (mut min, mut max) = self.movement_collision_bounds()?;
+        let (mut min, mut max) = self.solid_bounds()?;
         if let Some((_, drop)) = self.next_fall() {
             min[1] += drop;
             max[1] += drop;
@@ -59,7 +71,7 @@ impl ActorStore {
             if actor.entity_fact.native_class != NativeEntityClass::FallingBlock {
                 return None;
             }
-            Some((*runtime, actor.movement_collision_bounds()?))
+            Some((*runtime, actor.solid_bounds()?))
         })
     }
 

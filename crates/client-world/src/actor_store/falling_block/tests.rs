@@ -36,6 +36,19 @@ fn assert_met(store: &ActorStore, bottom: f32, speed: f32) {
 }
 
 #[test]
+fn the_box_is_centred_on_the_position_the_server_sends() {
+    let mut store = ActorStore::new(1, 0);
+    let height = protocol::ActorMetadata {
+        key: protocol_ids::ActorDataKey::Height.wire_value(),
+        value: protocol::ActorMetadataValue::Float(0.98),
+    };
+    let spawned = entity_spawn(BLOCK, 10, "minecraft:falling_block", [height].into());
+    store.apply(1, 1, spawned);
+    let (bottom, _) = met(&store);
+    assert!((bottom - 63.51).abs() < 1.0e-5, "{bottom}");
+}
+
+#[test]
 fn a_block_falls_by_itself_before_the_player_meets_it() {
     let mut store = falling();
     let bottom = met(&store).0;
