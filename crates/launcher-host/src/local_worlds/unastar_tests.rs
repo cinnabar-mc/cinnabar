@@ -13,7 +13,7 @@ use crate::local_worlds::{
     manager::Parts,
     provision::{Provisioner, RuntimeInfo, RuntimeKind},
     store::{LEVEL_DIR, META_FILE, Store},
-    test_support::{FakeInstance, FakeRunner, scratch, spec, write_created_level_dat},
+    test_support::{FakeRunner, scratch, spec},
 };
 
 /// Isolate both overrides without changing the environment of other tests.
@@ -728,9 +728,9 @@ fn chosen_rules_reach_new_and_saved_worlds() {
     );
 
     let level = spec.dir.join(UNASTAR_LEVEL_DIR);
-    write_created_level_dat(&level);
+    crate::local_worlds::test_support::write_created_level_dat(&level);
     assert_eq!(console_of_a_start(&runner, &spec, &console), "");
-    let saved = level_dat::try_read_options(&level.join("level.dat")).unwrap();
+    let saved = crate::local_worlds::level_dat::try_read_options(&level.join("level.dat")).unwrap();
     assert!(saved.enabled(O::AlwaysDay));
     assert_eq!(saved.get(O::RandomTickSpeed), 3);
     assert!(
@@ -769,7 +769,7 @@ fn a_new_world_whose_rules_cannot_be_sent_fails_to_start() {
 fn open_with_cheats(
     backend: Backend,
     cheats: i32,
-) -> (tempfile::TempDir, Manager, World, Arc<FakeInstance>) {
+) -> (tempfile::TempDir, Manager, World, Arc<FakeRunner>) {
     let dir = scratch();
     let mut parts = Parts::new(Arc::new(Store::open(dir.path().join("worlds")).unwrap()));
     let runner = Arc::new(FakeRunner::default());
@@ -791,7 +791,7 @@ fn open_with_cheats(
     test_time::eventually("the server started", || {
         manager.status().state == WorldState::Running
     });
-    (dir, manager, world, runner.last())
+    (dir, manager, world, runner)
 }
 
 /// Rust BDS trusts no XUID while offline, so its host is made an operator by name once per join.
@@ -802,23 +802,60 @@ fn a_joining_host_operates_a_rust_world_with_cheats() {
         (Backend::Unastar, 0, 0),
         (Backend::Bds, 1, 0),
     ] {
-        let (_dir, manager, _, instance) = open_with_cheats(backend, cheats);
+        let (_dir, manager, _, runner) = open_with_cheats(backend, cheats);
         // The name repeats while the host plays and empties when it leaves.
         for name in ["", "Local Player", "Local Player", "", "Local Player"] {
             manager.set_player_name(name);
         }
-        let console = lock(&instance.console).clone();
+        let console = lock(&runner.last().console).clone();
         assert_eq!(console.len(), expected, "{backend:?}: {console:?}");
         assert!(console.iter().all(|line| line == "op \"Local Player\""));
         manager.shutdown();
     }
 }
 
+/// A grant stays due until a running server takes it: after a failed write, and again for a world
+/// that restarts under a host whose name never changed.
+#[test]
+fn an_operator_grant_is_retried_until_the_running_server_takes_it() {
+    let (_dir, manager, world, runner) = open_with_cheats(Backend::Unastar, 1);
+    let ops = || lock(&runner.last().console).len();
+    let failing = |fails| {
+        let server = runner.last();
+        server.console_fails.store(fails, Ordering::SeqCst);
+    };
+    failing(true);
+    manager.set_player_name("Local Player");
+    failing(false);
+    assert_eq!(ops(), 0);
+    for _ in 0..2 {
+        manager.set_player_name("Local Player");
+        assert_eq!(ops(), 1);
+    }
+
+    manager.close();
+    test_time::eventually("the server stopped", || {
+        manager.status().state == WorldState::Idle
+    });
+    manager.set_player_name("Local Player");
+    assert_eq!(ops(), 1, "a stopped server takes no grant");
+    manager.open(&world.id, None).unwrap();
+    test_time::eventually("the server restarted", || {
+        manager.status().state == WorldState::Running
+    });
+    assert_eq!(ops(), 0);
+    for _ in 0..2 {
+        manager.set_player_name("Local Player");
+        assert_eq!(*lock(&runner.last().console), ["op \"Local Player\""]);
+    }
+    manager.shutdown();
+}
+
 /// Turning cheats on in a running Rust BDS world lets its host use them at once.
 #[test]
 fn live_cheats_make_the_host_of_a_rust_world_an_operator() {
     use launcher::local_worlds::in_world::{Action, update};
-    let (_dir, manager, world, instance) = open_with_cheats(Backend::Unastar, 0);
+    let (_dir, manager, world, runner) = open_with_cheats(Backend::Unastar, 0);
     manager.set_player_name("Local Player");
     let on = update(&world, Action::Option(O::ActivateCheats, 1)).unwrap();
     let applied = manager.apply(&world.id, &on).unwrap();
@@ -828,7 +865,7 @@ fn live_cheats_make_the_host_of_a_rust_world_an_operator() {
     let off = update(&applied.world, Action::Option(O::ActivateCheats, 0)).unwrap();
     manager.apply(&world.id, &off).unwrap();
     assert_eq!(
-        *lock(&instance.console),
+        *lock(&runner.last().console),
         [
             "changesetting allow-cheats true",
             "op \"Local Player\"",

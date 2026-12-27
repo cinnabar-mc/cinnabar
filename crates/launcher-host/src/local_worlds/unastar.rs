@@ -30,7 +30,7 @@ mod unastar_provision;
 use super::{
     Cancel,
     bds::{self, BDS_START_TIMEOUT, BDS_TRANSPORT, WORLDS_DIR},
-    create_private_dir, level_dat,
+    create_private_dir,
     ports::{free_bds_port, loopback, udp_port_range},
     process::{
         HostGrant, Instance, Launch, Process, Runner, SAVE_BUDGET, StartSpec, launch,
@@ -276,7 +276,7 @@ impl Runner for UnastarRunner {
             .map_err(|error| failed(format!("create Unastar world: {error}")))?;
         // A new world has no level data to write its rules into until the server first saves.
         let unsaved = !level.join("level.dat").exists();
-        level_dat::configure(&spec.world, &level, false)?;
+        super::level_dat::configure(&spec.world, &level, false)?;
         let link = self.runtime.join(WORLDS_DIR).join(&spec.world.id);
         bds::link_world(&link, &level)?;
         let startup = Launch {

@@ -175,9 +175,9 @@ impl WorldOptions {
         true
     }
 
-    /// Drops saved values of options `backend` does not have.
-    pub fn retain_supported(&mut self, backend: Backend) {
-        self.0.retain(|id, _| id.supported_by(backend));
+    /// Drops saved values of options `keep` refuses.
+    pub fn retain(&mut self, keep: impl Fn(WorldOption) -> bool) {
+        self.0.retain(|id, _| keep(*id));
     }
 
     /// Restores the recorded cheats flag without changing existing world rules.

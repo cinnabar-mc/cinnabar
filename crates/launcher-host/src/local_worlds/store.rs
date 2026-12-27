@@ -6,7 +6,10 @@ use std::{
 };
 
 use bridge::{Backend, GameMode};
-use launcher::local_worlds::world::{Difficulty, Generator, NewWorld, Prefs, World, WorldUpdate};
+use launcher::local_worlds::{
+    options::WorldOption,
+    world::{Difficulty, Generator, NewWorld, Prefs, World, WorldUpdate},
+};
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -92,6 +95,10 @@ struct Record<'a> {
     seed: i64,
     options: &'a launcher::local_worlds::options::WorldOptions,
     pending_options: &'a launcher::local_worlds::options::OptionChanges,
+    /// Kept out of the option maps, where a key they do not know makes earlier launchers reject
+    /// the world.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    generation_threads: Option<i32>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     options_unapplied: bool,
     created_unix: i64,
@@ -118,6 +125,8 @@ struct Saved {
     options: Option<launcher::local_worlds::options::WorldOptions>,
     #[serde(default)]
     pending_options: launcher::local_worlds::options::OptionChanges,
+    #[serde(default)]
+    generation_threads: Option<i32>,
     /// A created world whose options no successful start has written to its level data yet.
     #[serde(default)]
     options_unapplied: bool,
@@ -243,6 +252,9 @@ impl Store {
             (Some(options), None) => options,
             (None, current) => current.unwrap_or_default(),
         };
+        if let Some(threads) = saved.generation_threads {
+            options.set(WorldOption::GenerationThreads, threads);
+        }
         options.apply_changes(&saved.pending_options);
         Ok(World {
             id: saved.id,
@@ -518,6 +530,10 @@ fn write_record(
     pending_options: &launcher::local_worlds::options::OptionChanges,
     options_unapplied: bool,
 ) -> Result<(), WorldError> {
+    let separate = WorldOption::GenerationThreads;
+    let threads = world.options.get(separate);
+    let mut options = world.options.clone();
+    options.retain(|id| id != separate);
     let raw = serde_json::to_vec_pretty(&Record {
         id: &world.id,
         name: &world.name,
@@ -526,8 +542,9 @@ fn write_record(
         difficulty: world.difficulty,
         backend: world.backend,
         seed: world.seed,
-        options: &world.options,
-        pending_options,
+        options: &options,
+        pending_options: &pending_options.filtered(|id| id != separate),
+        generation_threads: (threads != separate.definition().default).then_some(threads),
         options_unapplied,
         created_unix: world.created_unix,
         last_played_unix: world.last_played_unix,

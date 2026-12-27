@@ -674,3 +674,57 @@ fn world_options_follow_a_rust_worlds_own_level_data() {
         assert_eq!(options.get(id), value, "{id:?}");
     }
 }
+
+/// Earlier launchers ignore fields they do not know but reject a world with an unknown option, so
+/// the thread count stays out of both option maps.
+#[test]
+fn generation_threads_keep_worlds_readable_to_earlier_launchers() {
+    use launcher::local_worlds::options::{OptionChanges, WorldOption as O};
+    let dir = scratch();
+    let store = store(&dir);
+    let mut new = new_world("Threads");
+    new.backend = Some(Backend::Unastar);
+    new.options.set(O::GenerationThreads, 6);
+    new.options.set(O::KeepInventory, 1);
+    let id = store.create(&new).unwrap().id;
+    let path = store.dir(&id).unwrap().join(META_FILE);
+    let record = || serde_json::from_slice::<serde_json::Value>(&fs::read(&path).unwrap()).unwrap();
+    let threads = |expected: i32| {
+        assert_eq!(
+            store.get(&id).unwrap().options.get(O::GenerationThreads),
+            expected
+        );
+        let record = record();
+        for map in ["options", "pending_options"] {
+            assert!(record[map].is_object());
+            assert_eq!(record[map].get("generation_threads"), None, "{map}");
+        }
+        let field = record.get("generation_threads").cloned();
+        assert_eq!(field, (expected != 0).then(|| expected.into()));
+    };
+    threads(6);
+    for value in [12, 0, 64] {
+        let mut options = OptionChanges::default();
+        options.insert(O::GenerationThreads, value);
+        options.insert(O::RandomTickSpeed, 3);
+        let update = WorldUpdate {
+            options: Some(options),
+            ..Default::default()
+        };
+        store.update(&id, &update).unwrap();
+        threads(value);
+    }
+    assert_eq!(record()["pending_options"]["random_tick_speed"], 3);
+    let (_, applied, _) = store.snapshot(&id).unwrap();
+    store.touch(&id, &applied).unwrap();
+    threads(64);
+
+    // A count saved among the options is read, then moved out by the next save.
+    let mut early = record();
+    early.as_object_mut().unwrap().remove("generation_threads");
+    early["options"]["generation_threads"] = 5.into();
+    fs::write(&path, serde_json::to_vec(&early).unwrap()).unwrap();
+    assert_eq!(store.get(&id).unwrap().options.get(O::GenerationThreads), 5);
+    store.touch(&id, &Default::default()).unwrap();
+    threads(5);
+}

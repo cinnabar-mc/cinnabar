@@ -134,7 +134,7 @@ impl CreateForm {
         }
         // The form keeps the other server's choices in case the player switches back.
         let mut options = self.options.clone();
-        options.retain_supported(self.backend);
+        options.retain(|id| id.supported_by(self.backend));
         if self.backend == Backend::Unastar {
             // Rust BDS worlds are single-player, unlike the option's default.
             options.set(WorldOption::Multiplayer, 0);

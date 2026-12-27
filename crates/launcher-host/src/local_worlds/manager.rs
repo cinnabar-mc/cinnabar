@@ -8,7 +8,7 @@ use bridge::{Backend, WorldState};
 use crossbeam_channel::{Receiver, Sender, TryRecvError, TrySendError};
 use launcher::local_worlds::{
     in_world::{Applied, Timing, timing},
-    options::{OptionChanges, WorldOption},
+    options::OptionChanges,
     packs::{PackKind, WorldPack, WorldPacks},
     world::{NewWorld, Prefs, PrefsUpdate, SetupState, World, WorldUpdate},
 };
@@ -119,6 +119,8 @@ struct Life {
     generation: u64,
     /// Pending edits applied live by one server generation; only that server can save them.
     live_applied: Option<(u64, OptionChanges)>,
+    /// The host this server took an operator grant for; see [`Manager::grant_operator`].
+    op_granted_to: Option<String>,
 }
 
 /// A world whose exited or closing server has not finished backend cleanup, or that is exporting.
@@ -278,37 +280,6 @@ impl Manager {
         self.inner.store.update(id, update)
     }
 
-    /// Sets the login name of the host the open world's server has spawned, for targeted commands;
-    /// empty while there is none. Each host joining a Rust BDS world with cheats becomes its
-    /// operator, since that server trusts no XUID while offline.
-    pub fn set_player_name(&self, name: &str) {
-        {
-            let mut current = lock(&self.inner.player_name);
-            if *current == name {
-                return;
-            }
-            name.clone_into(&mut current);
-        }
-        if name.is_empty() {
-            return;
-        }
-        let instance = {
-            let life = lock(&self.inner.life);
-            life.instance.clone().filter(|_| {
-                life.state == WorldState::Running
-                    && life.world.as_ref().is_some_and(|world| {
-                        world.backend == Backend::Unastar
-                            && world.options.enabled(WorldOption::ActivateCheats)
-                    })
-            })
-        };
-        if let Some(instance) = instance
-            && let Err(error) = instance.console(&targeting("op", name))
-        {
-            tracing::warn!("make the local world's host an operator: {error}");
-        }
-    }
-
     /// Saves `update` to world `id` and sends the running server the commands that apply it at
     /// once; settings the server reads only at startup, or that it failed to take, apply on the
     /// next start.
@@ -336,14 +307,6 @@ impl Manager {
         };
         let mut commands = super::bds::live_commands(&world, update);
         let name = lock(&self.inner.player_name).clone();
-        let cheats_on = update
-            .options
-            .as_ref()
-            .is_some_and(|changes| changes.get(WorldOption::ActivateCheats) == Some(1));
-        // Without a host yet, `set_player_name` does this once one joins.
-        if world.backend == Backend::Unastar && cheats_on && !name.is_empty() {
-            commands.push(targeting("op", &name));
-        }
         let target_missing = update.game_mode.is_some() && name.is_empty();
         if update.game_mode.is_some() && !name.is_empty() {
             let mode = super::world::wire_name(world.game_mode);
@@ -374,6 +337,8 @@ impl Manager {
                     .extend(&changes.filtered(|id| timing(id) == Timing::Live));
             }
         }
+        // Cheats may just have come on. A failed grant is retried, so it is not a missed change.
+        self.grant_operator(&name);
         Ok(Applied {
             world,
             missed: !sent,
@@ -574,6 +539,7 @@ impl Manager {
             .collect();
         life.generation += 1;
         life.live_applied = None;
+        life.op_granted_to = None;
         let generation = life.generation;
         life.world = Some(world.clone());
         life.instance = None;
