@@ -215,16 +215,27 @@ fn the_account_xuid_precedes_the_profile_and_ends_at_sign_out() {
     let snapshot = Arc::new(Mutex::new(Snapshot::default()));
     let (mut account, _requests) = unpolled_account(&snapshot);
     assert_eq!(account.account_xuid(), None);
-    publish(&snapshot, |snapshot| {
-        snapshot.set_account(Account {
-            state: CoreAuth::SignedIn,
-            gamertag: None,
-            xuid: Some("2535400000000001".into()),
-            verification_uri: None,
-            user_code: None,
-            reason: None,
+    let report = |state, xuid: &str| {
+        publish(&snapshot, |snapshot| {
+            snapshot.set_account(Account {
+                state,
+                gamertag: None,
+                xuid: Some(xuid.into()),
+                verification_uri: None,
+                user_code: None,
+                reason: None,
+            });
         });
-    });
+    };
+    for (state, xuid) in [
+        (CoreAuth::SignedIn, ""),
+        (CoreAuth::Failed, "2535400000000001"),
+        (CoreAuth::SignedOut, "2535400000000001"),
+    ] {
+        report(state, xuid);
+        assert_eq!(account.account_xuid(), None, "{state:?} names nobody");
+    }
+    report(CoreAuth::SignedIn, "2535400000000001");
     assert!(account.profile().is_none(), "the profile is still loading");
     assert_eq!(account.account_xuid().as_deref(), Some("2535400000000001"));
     assert!(account.sign_out());

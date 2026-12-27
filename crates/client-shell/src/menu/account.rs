@@ -164,8 +164,8 @@ impl MenuRuntime {
         self.begin_sign_in(false);
     }
 
-    /// Checks the saved account again after the account core reported its sign-in rejected; a
-    /// sign-in Microsoft still refuses then prompts the player.
+    /// Checks the saved account again after the account core reported that its sign-in ended; one
+    /// Microsoft still refuses then prompts the player.
     pub(super) fn recheck_saved_sign_in(&mut self) {
         self.account.auth_process = None;
         self.account.auth_restart_requested = false; // It waited on the helper dropped above.

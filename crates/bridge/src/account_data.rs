@@ -79,7 +79,7 @@ pub struct Account {
     pub user_code: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gamertag: Option<String>,
-    /// Known before the profile loads, and from cached tokens while offline.
+    /// Known before the profile loads, without a request while the saved access token is valid.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub xuid: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

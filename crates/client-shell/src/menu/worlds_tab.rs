@@ -544,11 +544,12 @@ impl MenuRuntime {
             .auth_process
             .as_ref()
             .map(|process| process.state());
-        local_world_host(
-            self.account.control_xuid.as_deref(),
-            &self.catalog.feeds.profile,
-            matches!(state, Some(AuthState::Checking | AuthState::Authenticated)),
-        )
+        let signed_in = matches!(state, Some(AuthState::Checking | AuthState::Authenticated));
+        let profile = &self.catalog.feeds.profile;
+        // A profile can fail before the core has reported the account, whose status may name it.
+        let settled = self.account.control_auth.is_some() && profile.loaded;
+        let named = self.account.control_xuid.as_deref();
+        local_world_host(named, profile, signed_in && !settled)
     }
 
     /// The open world is hosted for Xbox friends under the signed-in account.
@@ -577,13 +578,14 @@ impl MenuRuntime {
     }
 }
 
-/// The XUID the core named, else the loaded profile's. Without either, a signed-in account is
-/// loading until its profile settles, and an unavailable profile grants nobody.
-fn local_world_host(named: Option<&str>, profile: &MenuProfile, signed_in: bool) -> Host {
-    let loaded = (profile.loaded && !profile.xuid.is_empty()).then_some(profile.xuid.as_str());
-    if let Some(xuid) = named.or(loaded) {
+/// The XUID the core named, else the loaded profile's. Without either, an account that is no longer
+/// loading grants nobody.
+fn local_world_host(named: Option<&str>, profile: &MenuProfile, loading: bool) -> Host {
+    let loaded = profile.loaded.then_some(profile.xuid.as_str());
+    let known = |xuid: &&str| !xuid.is_empty();
+    if let Some(xuid) = named.filter(known).or(loaded.filter(known)) {
         Host::Xuid(xuid.to_owned())
-    } else if signed_in && !profile.loaded {
+    } else if loading {
         Host::Loading
     } else {
         Host::SignedOut
@@ -658,10 +660,10 @@ mod tests {
         let mut profile = MenuProfile::default();
         assert_eq!(local_world_host(None, &profile, false), Host::SignedOut);
         assert_eq!(local_world_host(None, &profile, true), Host::Loading);
-        assert_eq!(
-            local_world_host(None, &MenuProfile::unavailable(), true),
-            Host::SignedOut
-        );
+        for named in [None, Some("")] {
+            let host = local_world_host(named, &MenuProfile::unavailable(), false);
+            assert_eq!(host, Host::SignedOut);
+        }
         profile.loaded = true;
         profile.xuid = "2535400000000002".to_owned();
         assert_eq!(

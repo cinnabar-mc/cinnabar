@@ -219,11 +219,11 @@ impl MenuRuntime {
                 }
             }
         }
+        self.account.control_xuid = control.account_xuid();
         if std::mem::take(&mut self.account.sign_out_requested) {
             control.sign_out();
             self.finish_sign_out();
         }
-        self.account.control_xuid = control.account_xuid();
         self.sync_invites(control);
         self.sync_realm_membership(control);
         self.sync_realm_leave(control);
@@ -247,6 +247,7 @@ impl MenuRuntime {
         self.account.auth_process = None;
         self.account.auth_attempted = true;
         self.account.control_auth = None;
+        self.account.control_xuid = None;
         self.stop_catalog();
         self.catalog.catalog_started = false;
         self.catalog.realms.replace(Vec::new());

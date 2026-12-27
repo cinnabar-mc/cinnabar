@@ -677,7 +677,11 @@ impl AccountControl for LauncherAccount {
     }
 
     fn account_xuid(&mut self) -> Option<String> {
-        self.with(|snapshot| snapshot.account.as_ref()?.xuid.clone())
+        self.with(|snapshot| {
+            let account = snapshot.account.as_ref()?;
+            let xuid = account.xuid.as_ref().filter(|xuid| !xuid.is_empty())?;
+            (account.state == CoreAuth::SignedIn).then(|| xuid.clone())
+        })
     }
 
     fn join_stage(&mut self) -> Option<JoinStage> {
