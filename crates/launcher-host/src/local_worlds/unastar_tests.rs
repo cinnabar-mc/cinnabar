@@ -6,7 +6,7 @@ use launcher::{
     local_worlds::{
         Effect, Event, Input, WorldsMenu,
         prompt::{PromptButton, PromptFor, PromptKind},
-        world::{NewWorld, PrefsUpdate, SetupState, UnavailableReason},
+        world::{NewWorld, PrefsUpdate, UnavailableReason},
     },
 };
 
@@ -22,18 +22,22 @@ use crate::local_worlds::{
 /// Isolate both overrides without changing the environment of other tests.
 fn runner(root: &Path) -> UnastarRunner {
     let layout = launcher::test_support::scratch_at(Platform::Linux, root);
-    UnastarRunner {
+    let mut runner = UnastarRunner {
         binary_override: None,
         generator: None,
         ..UnastarRunner::new(&layout)
-    }
+    };
+    // Keep the missing-release cases offline even after desktop releases ship.
+    runner.provision.downloads.platform.os = "fixture";
+    runner.provision.downloads.allow_host = Arc::new(|_| false);
+    runner
 }
 
 #[test]
 fn explicit_binary_must_exist_and_precedes_install_then_core_sibling() {
     let dir = scratch();
     let mut runner = runner(dir.path());
-    let WorldError::Failed(message) = runner.binary().unwrap_err() else {
+    let WorldError::Failed(message) = runner.binary(&Cancel::never()).unwrap_err() else {
         panic!("missing Unastar must explain where to install it");
     };
     assert!(message.contains(BIN_ENV));
@@ -48,17 +52,17 @@ fn explicit_binary_must_exist_and_precedes_install_then_core_sibling() {
     let installed = layout.user_data_root.join("unastar").join(name);
     fs::create_dir_all(sibling.parent().unwrap()).unwrap();
     fs::write(&sibling, []).unwrap();
-    assert_eq!(runner.binary().unwrap(), sibling);
+    assert_eq!(runner.binary(&Cancel::never()).unwrap().0, sibling);
     fs::create_dir_all(installed.parent().unwrap()).unwrap();
     fs::write(&installed, []).unwrap();
     runner.binary_override = Some(PathBuf::new());
-    assert_eq!(runner.binary().unwrap(), installed);
+    assert_eq!(runner.binary(&Cancel::never()).unwrap().0, installed);
     let explicit = dir.path().join("my build");
     runner.binary_override = Some(explicit.clone());
-    let message = runner.binary().unwrap_err().to_string();
+    let message = runner.binary(&Cancel::never()).unwrap_err().to_string();
     assert!(message.contains(BIN_ENV) && message.contains(&explicit.display().to_string()));
     fs::write(&explicit, []).unwrap();
-    assert_eq!(runner.binary().unwrap(), explicit);
+    assert_eq!(runner.binary(&Cancel::never()).unwrap().0, explicit);
 }
 
 /// Report a build's capabilities and leave evidence of every probe beside the executable.
@@ -162,6 +166,7 @@ fn infinite_probes_legacy_servers_with_a_missing_config_even_after_a_launch() {
 fn only_the_generator_list_is_required_for_selection() {
     let build: Capabilities = serde_json::from_str(r#"{"generators":["bedrock"]}"#).unwrap();
     assert_eq!(build.generators, ["bedrock"]);
+    assert!(!build.runtime_data);
     assert!(serde_json::from_str::<Capabilities>("{}").is_err());
 }
 
@@ -237,7 +242,7 @@ fn an_already_cancelled_start_never_executes_the_binary() {
 }
 
 #[test]
-fn flat_and_explicit_generators_skip_probing_and_cannot_inject_config() {
+fn flat_and_explicit_generators_take_precedence_over_the_data_probe_and_cannot_inject_config() {
     let dir = scratch();
     let mut runner = runner(dir.path());
     runner.binary_override = Some(mock_capabilities(dir.path(), &["super_flat", "bedrock"]));
@@ -252,7 +257,7 @@ fn flat_and_explicit_generators_skip_probing_and_cannot_inject_config() {
         runner.generator = choice.map(str::to_owned);
         assert_eq!(configured_kind(&runner, generator), expected);
     }
-    assert!(!dir.path().join("probed").exists());
+    assert!(dir.path().join("probed").exists());
 }
 
 #[test]
@@ -372,6 +377,12 @@ fn saved_backend_alone_selects_the_runner_and_bds_gates() {
     assert_eq!(manager.get(&rust.id).unwrap().backend, Backend::Unastar);
     let xuid = "2535400000000001";
     manager.set_host(Host::Xuid(xuid.into()));
+    assert!(matches!(
+        manager.open(&rust.id, None),
+        Err(WorldError::EulaRequired)
+    ));
+    assert!(lock(&unastar.started).is_empty());
+    manager.accept_eula().unwrap();
     manager.open(&rust.id, None).unwrap();
     test_time::eventually("Unastar started", || {
         manager.status().state == WorldState::Running
@@ -392,16 +403,9 @@ fn saved_backend_alone_selects_the_runner_and_bds_gates() {
         manager.open(&bds_world.id, None),
         Err(WorldError::BackendUnavailable)
     ));
+    // The Rust BDS prompt already recorded the same Minecraft EULA.
     setup.set_runtime(RuntimeInfo::native());
-    assert!(matches!(
-        manager.open(&bds_world.id, None),
-        Err(WorldError::EulaRequired)
-    ));
-    assert_eq!(
-        manager.status().setup.unwrap().state,
-        SetupState::EulaRequired
-    );
-    manager.accept_eula().unwrap();
+    assert!(manager.status().setup.unwrap().eula_accepted);
     manager.open(&bds_world.id, None).unwrap();
     test_time::eventually("BDS started", || {
         manager.status().state == WorldState::Running
@@ -453,6 +457,7 @@ fn rust_bds_keeps_docker_detection_and_retry_available_for_bds() {
     };
     let mut menu = WorldsMenu::default();
     assert_eq!(menu.apply(read_prefs(false)), vec![Effect::PollPrefs]);
+    manager.accept_eula().unwrap();
     manager.open(&rust.id, None).unwrap();
     test_time::eventually("Rust server started", || {
         manager.status().state == WorldState::Running
@@ -585,7 +590,12 @@ fn standalone_server_links_only_its_own_save_and_stops_gracefully() {
     let store = Arc::new(Store::open(dir.path().join("worlds")).unwrap());
     let mut parts = Parts::new(store.clone());
     parts.unastar = Some(Arc::new(runner));
+    parts.setup = Some(Arc::new(Provisioner::new(
+        dir.path().join("bds"),
+        String::new(),
+    )));
     let manager = Manager::from_parts(parts);
+    manager.accept_eula().unwrap();
     let world = manager
         .create(&NewWorld {
             name: "world".into(),

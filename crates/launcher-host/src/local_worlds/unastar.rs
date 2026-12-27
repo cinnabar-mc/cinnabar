@@ -1,4 +1,4 @@
-//! The separately installed server for Rust BDS worlds.
+//! Resolve the local server, select the generator and launch a Rust BDS world.
 
 use std::{
     env,
@@ -13,6 +13,10 @@ use launcher::{install_layout::InstallLayout, local_worlds::world::Generator};
 use serde::Deserialize;
 
 use crate::lifecycle::children;
+use unastar_provision::UnastarProvision;
+
+#[path = "unastar_provision.rs"]
+mod unastar_provision;
 
 use super::{
     Cancel,
@@ -39,6 +43,8 @@ struct Capabilities {
     #[serde(default)]
     protocol: i32,
     generators: Vec<String>,
+    #[serde(default)]
+    runtime_data: bool,
     #[serde(default)]
     transports: Vec<String>,
 }
@@ -72,6 +78,7 @@ fn probe_capabilities(
 }
 
 pub(super) struct UnastarRunner {
+    provision: UnastarProvision,
     binary_override: Option<PathBuf>,
     installed: PathBuf,
     sibling: PathBuf,
@@ -83,18 +90,20 @@ impl UnastarRunner {
     /// Capture the launch environment without probing the filesystem until the first open.
     pub(super) fn new(layout: &InstallLayout) -> Self {
         let name = format!("unastar{}", env::consts::EXE_SUFFIX);
+        let provision = UnastarProvision::new(layout);
         Self {
+            installed: provision.root.join(&name),
+            provision,
             binary_override: env::var_os(BIN_ENV).map(PathBuf::from),
-            installed: layout.user_data_root.join("unastar").join(&name),
             sibling: layout.core_executable.with_file_name(name),
             runtime: layout.user_data_root.join("unastar-runtime"),
             generator: env::var("CINNABAR_UNASTAR_GENERATOR").ok(),
         }
     }
 
-    /// An explicit path is authoritative, including when the selected build has disappeared.
-    fn binary(&self) -> Result<PathBuf, WorldError> {
-        let binary = match self.binary_override.as_deref() {
+    /// Return the executable and whether the launcher manages it. Local paths always win.
+    fn binary(&self, cancel: &Cancel) -> Result<(PathBuf, bool), WorldError> {
+        let (binary, managed) = match self.binary_override.as_deref() {
             Some(path) if !path.as_os_str().is_empty() => {
                 if !path.is_file() {
                     return Err(failed(format!(
@@ -102,53 +111,77 @@ impl UnastarRunner {
                         path.display()
                     )));
                 }
-                path
+                (path.to_owned(), false)
             }
-            _ if self.installed.is_file() => &self.installed,
-            _ if self.sibling.is_file() => &self.sibling,
+            _ if self.installed.is_file() => (self.installed.clone(), false),
+            _ if self.sibling.is_file() => (self.sibling.clone(), false),
             _ => {
-                return Err(failed(format!(
-                    "Unastar not found. Set {BIN_ENV} or install it at {} or {}",
-                    self.installed.display(),
-                    self.sibling.display()
-                )));
+                let path = self.provision.managed_binary(cancel)?.ok_or_else(|| {
+                    failed(format!(
+                        "Unastar not found. Set {BIN_ENV} or install it at {} or {}",
+                        self.installed.display(),
+                        self.sibling.display()
+                    ))
+                })?;
+                (path, true)
             }
         };
         // The child changes directories, so even a bare relative override must bypass PATH lookup.
-        std::path::absolute(binary).map_err(|error| failed(format!("locate Unastar: {error}")))
+        let path = std::path::absolute(binary)
+            .map_err(|error| failed(format!("locate Unastar: {error}")))?;
+        Ok((path, managed))
     }
 
     /// Unastar uses this choice only when the save has no generator record.
-    fn generator_kind(
-        &self,
-        generator: Generator,
-        binary: &Path,
-        cancel: &Cancel,
-    ) -> Result<&str, WorldError> {
+    fn generator_kind(&self, generator: Generator, build: Option<&Capabilities>) -> &str {
         if generator == Generator::Flat {
-            return Ok(FLAT);
+            return FLAT;
         }
         if let Some(kind) = self.generator.as_deref().filter(|kind| !kind.is_empty()) {
-            return Ok(kind);
+            return kind;
         }
-        match probe_capabilities(binary, &self.runtime, cancel, PROBE_TIMEOUT) {
-            Ok(build) if build.generators.iter().any(|kind| kind == BEDROCK) => return Ok(BEDROCK),
-            Ok(build) => {
-                tracing::info!(
-                    game_version = %build.game_version,
-                    protocol = build.protocol,
-                    transports = ?build.transports,
-                    "Unastar does not advertise {BEDROCK} generation, using {FLAT} for new Infinite worlds"
-                );
+        if let Some(build) = build {
+            if build.generators.iter().any(|kind| kind == BEDROCK) {
+                return BEDROCK;
             }
+            tracing::info!(
+                game_version = %build.game_version,
+                protocol = build.protocol,
+                transports = ?build.transports,
+                "Unastar does not advertise {BEDROCK} generation, using {FLAT} for new Infinite worlds"
+            );
+        }
+        FLAT
+    }
+
+    /// Data requirements apply to every generator, including Flat and explicit overrides.
+    fn prepare(
+        &self,
+        generator: Generator,
+        cancel: &Cancel,
+    ) -> Result<(Command, &str), WorldError> {
+        let (binary, managed) = self.binary(cancel)?;
+        create_private_dir(&self.runtime)
+            .map_err(|error| failed(format!("prepare Unastar runtime: {error}")))?;
+        let build = match probe_capabilities(&binary, &self.runtime, cancel, PROBE_TIMEOUT) {
+            Ok(build) => Some(build),
             Err(_) if cancel.is_cancelled() => return Err(WorldError::Cancelled),
-            Err(error) => {
-                tracing::warn!(
-                    "Unastar --capabilities failed ({error}), using {FLAT} for new Infinite worlds"
-                );
+            Err(error) if managed => {
+                return Err(failed(format!(
+                    "Unastar --capabilities failed. Reopen the world to retry: {error}"
+                )));
             }
-        }
-        Ok(FLAT)
+            Err(error) => {
+                tracing::warn!("Unastar --capabilities failed ({error}), assuming a legacy build");
+                None
+            }
+        };
+        let kind = self.generator_kind(generator, build.as_ref());
+        let mut command = Command::new(binary);
+        let required = managed || build.is_some_and(|build| build.runtime_data);
+        self.provision
+            .configure_data(&mut command, required, cancel)?;
+        Ok((command, kind))
     }
 
     /// Prepare the selected binary and its private launch files, clearing the previous host's grant.
@@ -161,10 +194,9 @@ impl UnastarRunner {
         if cancel.is_cancelled() {
             return Err(WorldError::Cancelled);
         }
-        let binary = self.binary()?;
-        create_private_dir(&self.runtime)
-            .map_err(|error| failed(format!("prepare Unastar runtime: {error}")))?;
-        let kind = self.generator_kind(spec.world.generator, &binary, cancel)?;
+        let prepared = self.prepare(spec.world.generator, cancel);
+        self.provision.downloads.set_op(None, None, 0, 0);
+        let (mut command, kind) = prepared?;
         if cancel.is_cancelled() {
             return Err(WorldError::Cancelled);
         }
@@ -183,7 +215,6 @@ impl UnastarRunner {
         );
         bds::write_properties(&self.runtime, &properties)?;
         bds::write_host_permissions(&self.runtime, spec.host_xuid.as_deref())?;
-        let mut command = Command::new(binary);
         command
             .current_dir(&self.runtime)
             .env("UNASTAR_CONFIG", self.runtime.join(CONFIG_FILE))
@@ -193,6 +224,10 @@ impl UnastarRunner {
 }
 
 impl Runner for UnastarRunner {
+    fn setup_progress(&self) -> Option<launcher::local_worlds::world::Setup> {
+        self.provision.downloads.active_download()
+    }
+
     fn start(&self, spec: &StartSpec, cancel: &Cancel) -> Result<Arc<dyn Instance>, WorldError> {
         let max_players = bds::world_player_limit(spec, HOSTED_WORLD_MAX_PLAYERS);
         let (command, port) = self.configure(spec, max_players, cancel)?;

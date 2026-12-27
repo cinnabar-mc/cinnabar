@@ -86,7 +86,7 @@ fn a_new_client_compiler_rebuilds_offline_from_the_cached_resource_version() {
 }
 
 #[test]
-fn a_failed_java_download_is_logged_and_setup_publishes_the_outline() {
+fn first_run_falls_back_to_the_outline_without_fetching_rust_bds_or_the_java_server() {
     let data = Dir::new("java-font-fallback");
     let mut layout = installed_layout(&data, "/opt/cinnabar/bin/cinnabar");
     layout.resource_root = data.path().join("resources");
@@ -136,6 +136,9 @@ echo 'warning: Java font unavailable, offline' >&2
     )
     .unwrap();
     assert_eq!(outcome, crate::Outcome::Prepared);
+    // Every server transfer stages inside this root before sending the first request.
+    assert!(!layout.user_data_root.join("unastar").exists());
+    assert!(!layout.user_data_root.join("unastar-runtime").exists());
     assert!(
         fs::read_to_string(log_path(&layout))
             .unwrap()
