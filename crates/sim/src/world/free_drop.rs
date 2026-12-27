@@ -3,8 +3,8 @@
 use super::{CollisionWorld, WorldQueryError};
 use crate::{Aabb, Vec3};
 
-/// Deepest drop measured, more than a falling block covers in one frame.
-const MAX_DROP: f64 = 8.0;
+/// Deepest drop measured. A falling block covers less than two blocks in a tick.
+const MAX_DROP: f64 = 4.0;
 
 /// The height in blocks that `body` can fall before it lands, or zero where the world is not
 /// readable. Boxes it already overlaps do not hold it.
