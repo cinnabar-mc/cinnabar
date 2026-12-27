@@ -205,20 +205,22 @@ fn release_pins_match_the_target_and_exclude_untrusted_redirects() {
         assert!(!allowed(&Url::parse(url).unwrap()));
     }
     let release = &mut pins.release;
-    let key = triple(Platform {
-        os: "windows",
-        arch: "amd64",
-    })
-    .unwrap();
-    let asset = format!("unastar-{key}.zip");
-    release.tag = "unastar-v1.2.3".into();
-    release.commit = "a".repeat(40);
-    let url = format!("{RELEASES}/download/{}/{asset}", release.tag);
-    release.targets = serde_json::from_value(serde_json::json!({
-        (key): {"asset": asset, "binary": "unastar.exe", "size": 123, "url": url, "sha256": "0".repeat(64)}
-    })).unwrap();
+    let platforms = [
+        ("darwin", "arm64"),
+        ("darwin", "amd64"),
+        ("linux", "amd64"),
+        ("linux", "arm64"),
+        ("windows", "amd64"),
+    ];
+    assert_eq!(release.version().0, release.game_version);
+    assert_eq!(release.targets.len(), platforms.len());
+    for (os, arch) in platforms {
+        let key = triple(Platform { os, arch }).unwrap();
+        assert!(release.targets.contains_key(key), "missing {key}");
+    }
     assert!(release.valid(RELEASES));
-    release.targets.get_mut(key).unwrap().archive.sha256.clear();
+    let target = release.targets.values_mut().next().unwrap();
+    target.archive.sha256.clear();
     assert!(!release.valid(RELEASES));
 }
 
