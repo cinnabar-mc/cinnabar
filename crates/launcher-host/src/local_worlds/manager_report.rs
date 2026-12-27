@@ -1,11 +1,10 @@
 //! What the menu and the core learn about the open world.
 
-use bridge::{LocalTarget, LocalWorld, LocalWorldInfo, Transport, WorldState};
+use bridge::{Backend, LocalTarget, LocalWorld, LocalWorldInfo, Transport, WorldState};
 use launcher::local_worlds::world::{World, WorldStatus};
 
 use super::Manager;
 use crate::local_worlds::{lock, process::Instance};
-use std::sync::atomic::Ordering;
 
 impl Manager {
     /// The open world's lifecycle and the dedicated server's setup.
@@ -27,7 +26,7 @@ impl Manager {
                     .and_then(|instance| instance.max_players()),
             }
         };
-        if !self.inner.use_unastar.load(Ordering::Relaxed)
+        if status.backend != Some(Backend::Unastar)
             && let Some(setup) = &self.inner.setup
         {
             let (setup, unavailable) = setup.status();
@@ -53,7 +52,7 @@ impl Manager {
                 name: world.name.clone(),
                 game_mode: world.game_mode,
                 backend: world.backend,
-                multiplayer_disabled: life.unastar
+                multiplayer_disabled: world.backend != Backend::Bds
                     || !world
                         .options
                         .enabled(launcher::local_worlds::options::WorldOption::Multiplayer),

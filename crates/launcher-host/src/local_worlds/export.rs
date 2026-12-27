@@ -31,6 +31,11 @@ pub(super) fn export(
     cancelled: &(dyn Fn() -> bool + Sync),
 ) -> Result<(), WorldError> {
     let (world, _, options_unapplied) = store.snapshot(id)?;
+    if world.backend == Backend::Unastar {
+        return Err(WorldError::Rejected(
+            "Rust BDS worlds cannot be exported as .mcworld files".into(),
+        ));
+    }
     let world_dir = store.dir(id)?;
     let level_dir = world_dir.join(LEVEL_DIR);
     let level = match level_dat::read(&level_dir.join(LEVEL_DAT)) {

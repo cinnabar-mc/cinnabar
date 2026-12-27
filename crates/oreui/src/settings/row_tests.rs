@@ -302,12 +302,12 @@ fn general_advanced_rows_toggle_diagnostics_and_explain_the_capture() {
     for expected in [
         "Verboselogging",
         "Recordnetworksession",
-        "ExperimentalUnastarserver(dev)",
         "containschatmessagesandplayernames",
         "neveruploaded",
     ] {
         assert!(text.contains(expected), "missing {expected}");
     }
+    assert!(!text.contains("Unastar"));
     // Section headings draw in capitals.
     let heading = text.find("ADVANCED").expect("missing the Advanced heading");
     assert!(

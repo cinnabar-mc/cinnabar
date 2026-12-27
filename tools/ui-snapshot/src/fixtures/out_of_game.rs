@@ -540,6 +540,18 @@ pub(super) const WORLD_FORM_STATES: &[State] = &[
         fixture: || world_create(0),
     },
     State {
+        name: "world-create-unastar",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: || {
+            let Fixture::Menu(mut view) = world_create(0) else {
+                unreachable!("world_create is a menu fixture")
+            };
+            view.local.create.backend = bridge::Backend::Unastar;
+            Fixture::Menu(view)
+        },
+    },
+    State {
         name: "world-create-advanced",
         size: SIZE,
         gui_scale: GUI_SCALE,

@@ -37,7 +37,6 @@ pub(super) struct LocalWorldsUi {
     /// The world being joined, for the loading screen's connect stage.
     joining: Option<String>,
     world_id: Option<String>,
-    unastar: bool,
     /// The joined world runs on the dedicated server, which the core hosts for Xbox friends.
     hosted: bool,
     /// The open world's player limit, as its server reported it.
@@ -110,7 +109,6 @@ impl Default for LocalWorldsUi {
                 .collect(),
             joining: None,
             world_id: None,
-            unastar: false,
             hosted: false,
             max_players: None,
             editing: Default::default(),
@@ -122,10 +120,11 @@ impl Default for LocalWorldsUi {
 }
 
 impl MenuRuntime {
-    /// The active BDS save whose thumbnail can be refreshed.
+    /// The active local save whose thumbnail can be refreshed.
     #[must_use]
     pub fn playing_local_world(&self) -> Option<&str> {
-        (self.play.local_world_active && !self.worlds.local_ui.unastar)
+        self.play
+            .local_world_active
             .then_some(self.worlds.local_ui.world_id.as_deref())
             .flatten()
     }
@@ -171,11 +170,6 @@ impl MenuRuntime {
     /// Mirror the module's worlds and screens, forward presses and typed text, join a world
     /// that finished opening, and track whether a local-world session is live.
     pub fn sync_local_worlds(&mut self, worlds: &mut LocalWorlds, in_session: bool) {
-        worlds.set_use_unastar(
-            self.preferences
-                .settings_options
-                .experimental_unastar_server(),
-        );
         worlds.set_host(self.local_world_host());
         self.sync_storage_worlds(worlds);
         self.push_local_text(worlds);
@@ -205,11 +199,9 @@ impl MenuRuntime {
             view = worlds.menu().view();
         }
         if let Some(id) = worlds.take_ready() {
-            self.worlds.local_ui.unastar = worlds.unastar_active();
             let world = worlds.menu().worlds().iter().find(|world| world.id == id);
             let hosted = world.is_some_and(|world| {
                 world.backend == Backend::Bds
-                    && !self.worlds.local_ui.unastar
                     && world
                         .options
                         .enabled(launcher::local_worlds::options::WorldOption::Multiplayer)
@@ -226,10 +218,7 @@ impl MenuRuntime {
         self.finish_storage_world(view.screen);
         self.worlds.local_ui.view = view;
         let active = self.play.local_world_joined && (in_session || self.is_connecting());
-        self.sync_world_settings(
-            worlds,
-            active && in_session && !self.worlds.local_ui.unastar,
-        );
+        self.sync_world_settings(worlds, active && in_session);
         if active != self.play.local_world_active {
             self.play.local_world_active = active;
             if !active {
@@ -464,6 +453,11 @@ impl MenuRuntime {
                 match view.tab {
                     Tab::General => {
                         actions.push(A::NameField);
+                        if !editing {
+                            actions.extend(
+                                launcher::local_worlds::form::CREATE_BACKENDS.map(A::Backend),
+                            );
+                        }
                         actions.extend(
                             [GameMode::Survival, GameMode::Creative]
                                 .into_iter()
@@ -483,7 +477,10 @@ impl MenuRuntime {
                             .map(A::Difficulty),
                         );
                         if editing {
-                            actions.extend([A::Delete, A::Export]);
+                            actions.push(A::Delete);
+                            if view.export_available() {
+                                actions.push(A::Export);
+                            }
                         }
                     }
                     Tab::Advanced if !editing => {
@@ -742,11 +739,15 @@ mod tests {
         menu.activate(MenuAction::LocalWorld(LocalWorldAction::NameField));
         assert_eq!(menu.text.field, Some(MenuField::WorldName));
         menu.worlds.local_ui.name.set_text("Castle");
+        let server = MenuAction::LocalWorld(LocalWorldAction::Backend(Backend::Unastar));
+        assert!(menu.local_focus_actions().unwrap().contains(&server));
+        menu.activate(server);
         menu.activate(MenuAction::LocalWorld(LocalWorldAction::GameMode(
             GameMode::Creative,
         )));
         menu.sync_local_worlds(&mut worlds, false);
         let form = worlds.menu().create_form();
+        assert_eq!(form.backend, Backend::Unastar);
         assert_eq!(
             (form.name.as_str(), form.game_mode),
             ("Castle", GameMode::Creative)

@@ -1,4 +1,4 @@
-//! An opt-in, separately installed server for local development.
+//! The separately installed server for Rust BDS worlds.
 
 use std::{env, path::PathBuf, process::Command, sync::Arc};
 
@@ -98,10 +98,11 @@ impl Runner for UnastarRunner {
             .env("UNASTAR_CONFIG", self.runtime.join(CONFIG_FILE))
             .env("RUST_LOG", "info");
 
-        create_private_dir(&spec.dir)
+        let level = spec.dir.join("unastar");
+        create_private_dir(&level)
             .map_err(|error| failed(format!("create Unastar world: {error}")))?;
         let link = self.runtime.join(WORLDS_DIR).join(&spec.world.id);
-        bds::link_world(&link, &spec.dir)?;
+        bds::link_world(&link, &level)?;
         let process = launch(
             command,
             Launch {

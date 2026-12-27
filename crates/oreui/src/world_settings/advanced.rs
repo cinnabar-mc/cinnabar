@@ -1,4 +1,4 @@
-//! Terrain and advanced world options for a new BDS world.
+//! Terrain and advanced world options for a new world.
 
 use {
     super::*,

@@ -520,30 +520,56 @@ fn retry_redetects_and_continues_once_docker_is_up() {
 }
 
 #[test]
-fn unastar_bypasses_cached_docker_failures_for_play_and_create() {
-    let mut menu = docker_menu(UnavailableReason::DockerMissing, &["a"]);
+fn server_choice_is_per_world_even_without_docker() {
+    let mut menu = docker_menu(UnavailableReason::DockerNotRunning, &["BDS"]);
     menu.worlds[0].backend = Backend::Bds;
     assert!(!menu.bds_can_run());
-    menu.set_use_unastar(true);
-    assert!(menu.bds_can_run());
-    assert_eq!(menu.view().bds_unavailable, None);
-    assert_eq!(menu.update(Input::Play), vec![Effect::Open("id0".into())]);
-    menu.apply(Event::Status(status(WorldState::Starting, "id0")));
-    menu.update(Input::Back);
-    menu.set_use_unastar(false);
-    assert_eq!(menu.update(Input::Play), vec![REDETECT]);
-
-    let mut menu = loaded(&[]);
-    menu.set_use_unastar(true);
-    menu.apply(Event::Prefs(
-        Prefs::default(),
-        with_reason(UnavailableReason::DockerNotRunning),
-    ));
     menu.update(Input::BeginCreate);
-    assert!(matches!(
-        menu.update(Input::SubmitCreate).as_slice(),
-        [Effect::Create(_)]
-    ));
+    assert_eq!(menu.screen(), Screen::Create);
+    menu.update(Input::SetBackend(Backend::LegacyDragonfly));
+    assert_eq!(menu.create_form().backend, Backend::Bds);
+    submit_against(&mut menu, UnavailableReason::DockerNotRunning);
+    menu.update(Input::Back);
+    menu.update(Input::SetBackend(Backend::Unastar));
+    assert!(!menu.bds_can_run());
+    assert!(menu.view().tab_available(Tab::Advanced));
+    for tab in [
+        Tab::ResourcePacks,
+        Tab::BehaviourPacks,
+        Tab::Multiplayer,
+        Tab::Cheats,
+    ] {
+        assert!(!menu.view().tab_available(tab));
+    }
+    let effects = menu.update(Input::SubmitCreate);
+    let [Effect::Create(spec)] = effects.as_slice() else {
+        panic!("expected create, got {effects:?}");
+    };
+    assert_eq!(spec.backend, Some(Backend::Unastar));
+    let mut created = world("rust", &spec.name);
+    created.backend = spec.backend.unwrap();
+    let open = vec![Effect::Open(created.id.clone())];
+    assert_eq!(menu.apply(Event::Created(created)), open);
+    let mut failed = status(WorldState::Failed, "rust");
+    failed.backend = Some(Backend::Unastar);
+    failed.error = Some("Missing server".into());
+    assert_eq!(menu.apply(Event::Status(failed)), vec![Effect::Close]);
+    assert_eq!(menu.screen(), Screen::Error);
+    assert_eq!(menu.error(), Some("Missing server"));
+    menu.update(Input::Back);
+    assert_eq!(menu.update(Input::Play), open);
+    menu.update(Input::Back);
+    menu.update(Input::BeginEdit(0));
+    menu.update(Input::SetBackend(Backend::Bds));
+    assert!(!menu.view().export_available());
+    assert!(menu.update(Input::Export).is_empty());
+    assert_eq!(menu.update(Input::PlayFromEdit), open);
+    menu.update(Input::Back);
+    menu.update(Input::BeginCreate);
+    assert_eq!(menu.create_form().backend, Backend::Bds);
+    menu.update(Input::Back);
+    menu.update(Input::Select(1));
+    assert_eq!(menu.update(Input::Play), vec![REDETECT]);
 }
 
 #[test]

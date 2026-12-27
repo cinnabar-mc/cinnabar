@@ -1,4 +1,7 @@
-use super::world::{Difficulty, Generator, NewWorld, World, WorldUpdate};
+use super::{
+    options::{WorldOption, WorldOptions},
+    world::{Difficulty, Generator, NewWorld, World, WorldUpdate},
+};
 use bridge::{Backend, GameMode};
 
 /// Vanilla's world name field limit (`CreateNewWorld.general`, 30 characters); the core allows 64.
@@ -7,21 +10,26 @@ pub const MAX_WORLD_NAME_CHARS: usize = 30;
 pub const MAX_SEED_CHARS: usize = 32;
 const DEFAULT_WORLD_NAME: &str = "My World";
 
+/// Servers offered when creating a world, in display order.
+pub const CREATE_BACKENDS: [Backend; 2] = [Backend::Bds, Backend::Unastar];
+
 /// Editable settings of the create-world screen.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CreateForm {
+    pub backend: Backend,
     pub name: String,
     pub game_mode: GameMode,
     pub generator: Generator,
     pub difficulty: Difficulty,
     /// Blank means random; digits are used as-is and other text uses a character hash.
     pub seed_text: String,
-    pub options: super::options::WorldOptions,
+    pub options: WorldOptions,
 }
 
 impl Default for CreateForm {
     fn default() -> Self {
         Self {
+            backend: Backend::default(),
             name: DEFAULT_WORLD_NAME.to_owned(),
             game_mode: GameMode::Survival,
             generator: Generator::Normal,
@@ -88,9 +96,9 @@ pub struct EditForm {
     pub name: String,
     pub game_mode: GameMode,
     pub difficulty: Difficulty,
-    pub options: super::options::WorldOptions,
+    pub options: WorldOptions,
     /// The values shown when this form opened, used to isolate user edits.
-    pub(super) original_options: super::options::WorldOptions,
+    pub(super) original_options: WorldOptions,
 }
 
 impl EditForm {
@@ -124,14 +132,23 @@ impl CreateForm {
         if self.seed_text.chars().count() > MAX_SEED_CHARS {
             return Err(FormError::SeedTooLong);
         }
+        // Keep edits from BDS-only tabs on the form in case the player switches back.
+        let options = if self.backend == Backend::Unastar {
+            let mut options = WorldOptions::default();
+            options.set(WorldOption::Multiplayer, 0);
+            options.restore_cheats(self.game_mode == GameMode::Creative);
+            options
+        } else {
+            self.options.clone()
+        };
         Ok(NewWorld {
             name: validate_name(&self.name)?,
             game_mode: self.game_mode,
             generator: self.generator,
             difficulty: self.difficulty,
-            backend: Some(Backend::Bds),
+            backend: Some(self.backend),
             seed: seed_from_text(&self.seed_text),
-            options: self.options.clone(),
+            options,
             packs: Vec::new(),
         })
     }
@@ -145,6 +162,7 @@ pub fn backend_label(backend: Backend) -> &'static str {
     match backend {
         Backend::LegacyDragonfly => "Conversion required",
         Backend::Bds => "BDS",
+        Backend::Unastar => "Rust BDS (Experimental)",
     }
 }
 
@@ -216,7 +234,9 @@ mod tests {
 
     #[test]
     fn defaults_build_a_random_seed_survival_world() {
-        let world = CreateForm::default().build().expect("valid defaults");
+        let form = CreateForm::default();
+        assert_eq!(form.backend, Backend::Bds);
+        let world = form.build().expect("valid defaults");
         assert_eq!(world.name, "My World");
         assert_eq!(world.game_mode, GameMode::Survival);
         assert_eq!(world.seed, None);
@@ -226,6 +246,26 @@ mod tests {
             ..CreateForm::default()
         };
         assert_eq!(flat.build().map(|w| w.backend), Ok(Some(Backend::Bds)));
+    }
+
+    #[test]
+    fn server_choice_keeps_bds_only_options_out_of_rust_worlds() {
+        let mut form = CreateForm::default();
+        form.options.set(WorldOption::ActivateCheats, 1);
+        form.backend = Backend::Unastar;
+        let rust = form.build().unwrap();
+        assert!(!rust.options.enabled(WorldOption::ActivateCheats));
+        assert!(!rust.options.enabled(WorldOption::Multiplayer));
+        form.backend = Backend::Bds;
+        assert_eq!(form.build().unwrap().options, form.options);
+        form.backend = Backend::Unastar;
+        form.game_mode = GameMode::Creative;
+        assert!(
+            form.build()
+                .unwrap()
+                .options
+                .enabled(WorldOption::ActivateCheats)
+        );
     }
 
     #[test]

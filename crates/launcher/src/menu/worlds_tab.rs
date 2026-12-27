@@ -5,7 +5,7 @@ use crate::local_worlds::world::{Difficulty, World};
 use crate::local_worlds::{
     Input, PromptButton, Tab, backend_label, game_mode_label, world_type_label,
 };
-use bridge::GameMode;
+use bridge::{Backend, GameMode};
 
 /// A press on a local-world screen or modal; the menu forwards it to the module.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -22,6 +22,7 @@ pub enum LocalWorldAction {
     SeedField,
     OptionField(crate::local_worlds::options::WorldOption),
     Option(crate::local_worlds::options::WorldOption, i32),
+    Backend(Backend),
     GameMode(GameMode),
     Difficulty(Difficulty),
     Flat(bool),
@@ -109,6 +110,7 @@ impl LocalWorldAction {
             Self::Tab(tab) => Input::SelectTab(tab),
             Self::NameField | Self::SeedField | Self::OptionField(_) => return None,
             Self::Option(id, value) => Input::SetOption(id, value),
+            Self::Backend(backend) => Input::SetBackend(backend),
             Self::GameMode(mode) => Input::SetGameMode(mode),
             Self::Difficulty(difficulty) => Input::SetDifficulty(difficulty),
             Self::Flat(flat) => Input::SetFlat(flat),

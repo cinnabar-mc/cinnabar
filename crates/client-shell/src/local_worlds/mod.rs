@@ -122,22 +122,6 @@ impl LocalWorlds {
         self.host = host;
     }
 
-    /// Keep the menu and worker on the same runner before forwarding world actions.
-    pub(crate) fn set_use_unastar(&mut self, enabled: bool) {
-        self.menu.set_use_unastar(enabled);
-        if let Some(manager) = &self.manager
-            && manager.set_use_unastar(enabled)
-            && !enabled
-        {
-            self.dispatch(vec![Effect::LoadPrefs]);
-        }
-    }
-
-    /// The running server keeps its launch policy even if the setting changes mid-session.
-    pub(crate) fn unastar_active(&self) -> bool {
-        self.manager.as_ref().is_some_and(Manager::unastar_active)
-    }
-
     /// Supplies the connected host's login name for commands targeting that player.
     pub fn set_player_name(&self, name: &str) {
         if let Some(manager) = &self.manager {

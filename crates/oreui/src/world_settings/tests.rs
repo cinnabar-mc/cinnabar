@@ -18,6 +18,8 @@ fn world_choices_use_green_selected_and_light_unselected_faces() {
     });
     let fills = solids(&nodes);
     for (action, color) in [
+        (A::Backend(bridge::Backend::Bds), PRIMARY_ROLE.fill),
+        (A::Backend(bridge::Backend::Unastar), SECONDARY.fill),
         (A::GameMode(GameMode::Survival), PRIMARY_ROLE.fill),
         (A::GameMode(GameMode::Creative), SECONDARY.fill),
         (A::Difficulty(Difficulty::Normal), PRIMARY_ROLE.fill),
@@ -214,8 +216,17 @@ fn world_options_edit_shows_the_saved_seed_without_generation_inputs() {
     let mut menu = WorldsMenu::default();
     menu.apply(Event::Listed(vec![world]));
     menu.update(Input::BeginEdit(0));
-    menu.update(Input::SelectTab(Tab::Advanced));
     let mut view = MenuView::new(true, "Fixture".into());
+    view.local = menu.view();
+    let (_, hits, _) = paint(Default::default(), |canvas| {
+        draw(canvas, &view, [1280.0, 900.0], Screen::Edit).unwrap();
+    });
+    assert!(
+        !hits
+            .iter()
+            .any(|(action, _)| matches!(action, MenuAction::LocalWorld(A::Backend(_))))
+    );
+    menu.update(Input::SelectTab(Tab::Advanced));
     view.local = menu.view();
     let (_, hits, nodes) = paint(Default::default(), |canvas| {
         draw(canvas, &view, [1280.0, 900.0], Screen::Edit).unwrap();

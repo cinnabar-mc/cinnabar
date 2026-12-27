@@ -48,32 +48,39 @@ impl WorldsView {
             .to_string()
     }
 
-    /// Whether the sidebar can open `tab`: pack tabs need a BDS world, the rest need options.
+    /// The seed and terrain remain available when creating a world on either server.
     pub fn tab_available(&self, tab: Tab) -> bool {
-        if tab == Tab::General {
+        if tab == Tab::General || (tab == Tab::Advanced && self.edit.is_none()) {
             return true;
         }
         if tab.pack_kind().is_some() {
-            return if self.edit.is_some() {
-                self.edited
-                    .as_ref()
-                    .is_some_and(|world| world.backend == Backend::Bds)
-            } else {
-                true
-            };
+            return self.backend() == Some(Backend::Bds);
         }
         tab.supported() && self.options_available()
     }
 
-    /// Whether the active form uses the BDS backend that supports world options, with level
-    /// data small enough to read and write them.
-    pub fn options_available(&self) -> bool {
+    /// The server for the current form, once the edited world is known.
+    fn backend(&self) -> Option<Backend> {
         if self.edit.is_some() {
-            self.edited
-                .as_ref()
-                .is_some_and(|world| world.backend == Backend::Bds && !world.options_unavailable)
+            self.edited.as_ref().map(|world| world.backend)
         } else {
-            true
+            Some(self.create.backend)
         }
+    }
+
+    /// Whether BDS can read and write the active form's level settings.
+    pub fn options_available(&self) -> bool {
+        self.backend() == Some(Backend::Bds)
+            && self
+                .edited
+                .as_ref()
+                .is_none_or(|world| !world.options_unavailable)
+    }
+
+    /// Unastar keeps its own save format outside the Bedrock level directory.
+    pub fn export_available(&self) -> bool {
+        self.edited
+            .as_ref()
+            .is_some_and(|world| world.backend != Backend::Unastar)
     }
 }

@@ -208,10 +208,10 @@ impl Store {
     fn read(&self, id: &str) -> Result<World, WorldError> {
         let saved = self.saved(id)?;
         let corrupt = || failed(format!("corrupt world metadata for {id}"));
-        let backend = match saved.backend.as_str() {
-            "" | "dragonfly" => Backend::LegacyDragonfly,
-            "bds" => Backend::Bds,
-            _ => return Err(corrupt()),
+        let backend = if saved.backend.is_empty() {
+            Backend::LegacyDragonfly
+        } else {
+            serde_json::from_value(saved.backend.into()).map_err(|_| corrupt())?
         };
         let generator = match saved.generator.as_str() {
             // The original local server created flat worlds; BDS always generated natural ones.
@@ -220,7 +220,11 @@ impl Store {
             "normal" => Generator::Normal,
             _ => return Err(corrupt()),
         };
-        let level = super::level_dat::read(&self.root.join(id).join(LEVEL_DIR).join("level.dat"));
+        let level = if backend == Backend::Unastar {
+            Ok(LevelData::Missing)
+        } else {
+            super::level_dat::read(&self.root.join(id).join(LEVEL_DIR).join("level.dat"))
+        };
         let options_unavailable = matches!(level, Ok(LevelData::Oversized));
         let current = match &level {
             Ok(LevelData::Read(bytes)) => super::level_dat::options_from(bytes),
@@ -273,7 +277,7 @@ impl Store {
         let id = format!("{:016x}", u64::from_be_bytes(random_bytes()?));
         let state = self.lock();
         let world = new_record(&state, id, world)?;
-        self.write(&world, &Default::default(), true)?;
+        self.write(&world, &Default::default(), world.backend == Backend::Bds)?;
         Ok(world)
     }
 
@@ -543,7 +547,7 @@ fn new_record(state: &StoreState, id: String, world: &NewWorld) -> Result<World,
         game_mode: world.game_mode,
         generator: world.generator,
         difficulty: world.difficulty,
-        backend: Backend::Bds,
+        backend: world.backend.unwrap_or_default(),
         seed,
         options: world.options.clone(),
         created_unix: now,

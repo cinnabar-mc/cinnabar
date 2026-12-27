@@ -100,7 +100,7 @@ pub struct NewWorld {
     pub game_mode: GameMode,
     pub generator: Generator,
     pub difficulty: Difficulty,
-    /// Older callers may send a host identity; only BDS is accepted.
+    /// Omitting the server selects BDS.
     pub backend: Option<Backend>,
     pub seed: Option<i64>,
     pub options: super::options::WorldOptions,
