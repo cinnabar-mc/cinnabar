@@ -360,7 +360,7 @@ id = "movement-pitch-limit"
 kind = "unverified"
 gate = "P3.4-INPUT-CAMERA"
 paths = ["crates/client-presentation/src/camera.rs"]
-summary = "Pitch clamps at 89.9 degrees, unmeasured against native's 90."
+summary = "Pitch clamps at 89.9 degrees, unmeasured against native's 90, and vanilla's handling of a server pitch beyond 90, which eased moves and server cameras here do not limit, is unverified."
 closes_when = "A retail capture sets the limit."
 
 [[gap]]
