@@ -751,7 +751,7 @@ fn a_correction_replays_across_an_edit_of_the_oldest_frame() {
     let window = 5;
     for age in [window - 2, window - 1, window] {
         let mut physics = LocalPhysicsController::default();
-        physics.set_rewind_history_size(window as i32);
+        physics.set_rewind_history_size(window);
         physics.reanchor_network_position([0.0, 2.620_01, 0.0], 100, true);
         let mut ticker = MovementTicker::default();
         ticker.reset(7, 100, [0.0, 2.620_01, 0.0]);
