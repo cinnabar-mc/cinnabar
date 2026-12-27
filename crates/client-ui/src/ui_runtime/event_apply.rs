@@ -45,7 +45,6 @@ impl UiRuntime {
             envelope.session_id,
             envelope.fifo_sequence,
             envelope.local_millis,
-            envelope.server_tick,
         )?;
         let timed_event = matches!(
             envelope.event,

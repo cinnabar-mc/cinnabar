@@ -103,13 +103,9 @@ impl UiRuntime {
         Some(tick.saturating_add(steps))
     }
 
-    /// Retains specified wire ticks and advances the presentation clock when they lead it.
-    /// Zero timestamps leave the last nonzero ordering fence intact.
+    /// Advances the presentation clock when a wire tick leads it. Servers and proxies may stamp
+    /// packets out of order, so a lagging tick changes nothing.
     pub(super) fn observe_presentation_tick(&mut self, tick: u64, now_millis: u64) -> u64 {
-        if tick != 0 {
-            self.session.last_server_tick =
-                Some(self.session.last_server_tick.unwrap_or(0).max(tick));
-        }
         let estimated = self.estimated_server_tick(now_millis);
         if estimated.is_none_or(|estimated| tick > estimated) {
             self.session.presentation_tick_anchor = Some((tick, now_millis));
@@ -345,7 +341,6 @@ impl UiRuntime {
             envelope.session_id,
             envelope.fifo_sequence,
             envelope.local_millis,
-            Some(envelope.server_tick),
         )?;
         let mut health = self.session.hud.health();
         let mut hunger = self.session.hud.hunger();
