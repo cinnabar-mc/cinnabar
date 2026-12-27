@@ -67,6 +67,7 @@ impl MenuRuntime {
         };
         // The server just saved replaces whichever one was selected before.
         self.catalog.feeds.select_saved(saved);
+        self.catalog.retain_saved_avatars();
         if let Some(external) = &mut self.external {
             external.preferences_dirty = true;
             return true;
@@ -80,6 +81,7 @@ impl MenuRuntime {
 
     /// Queues the list for writing; a schema refusal leaves only the log.
     pub(super) fn save_servers(&mut self) {
+        self.catalog.retain_saved_avatars();
         if let Some(external) = &mut self.external {
             external.preferences_dirty = true;
             return;

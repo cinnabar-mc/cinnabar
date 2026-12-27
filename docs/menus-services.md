@@ -56,7 +56,8 @@ The launcher downloads remote artwork over HTTPS into a bounded disk cache. The 
 loads and decodes the cached files off the frame loop.
 
 For saved servers, Cinnabar reads an optional [`Avatar` response header](server-avatars.md)
-from the NetherNet status request. The first accepted URL per saved address queues one
-download per run. Later pings update status independently, even when a server goes offline.
+from the NetherNet status request. Each saved address keeps its first accepted URL for
+the run. Failed downloads retry after the artwork cache's cooldown. Later pings update
+status independently, even when a server goes offline.
 Saved avatars use the featured thumbnail layout and fill only the artwork slots left after
 portraits, featured thumbnails and server details.

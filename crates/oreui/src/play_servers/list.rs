@@ -239,19 +239,14 @@ fn entry(
             .get(&server.address)
             .filter(|p| !p.motd.is_empty())
             .map_or(server.address.as_str(), |p| p.motd.as_str());
-        let avatar = view
-            .feeds
-            .server_avatars
-            .get(&server.address)
-            .and_then(Option::as_ref);
-        (&server.name, caption, avatar)
+        (&server.name, caption, saved_avatar(view, index))
     } else {
         let server = &view.featured[index];
         featured_caption = server_caption(view, server);
         (
             &server.name,
             featured_caption.as_str(),
-            Some(&server.image_path),
+            Some(server.image_path.as_str()),
         )
     };
     let mut text_left = b[0] + canvas.r(1.6);
@@ -265,11 +260,10 @@ fn entry(
             super::super::theme::EDGE,
             super::super::theme::BORDER,
         )?;
-        if group != ServerGroup::Saved
-            && let Some(frame) = canvas
-                .transitions
-                .as_deref()
-                .and_then(|t| t.server_icon_frame(index))
+        if let Some(frame) = canvas
+            .transitions
+            .as_deref()
+            .and_then(|t| t.server_icon_frame(selection))
         {
             canvas.sprite_frame(
                 crate::images::SETTINGS_ICON_HIGHLIGHT_IMAGE,

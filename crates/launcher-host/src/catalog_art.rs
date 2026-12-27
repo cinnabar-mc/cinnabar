@@ -20,6 +20,29 @@ impl CatalogArt {
     }
 }
 
+/// Checks a resolved ping avatar before it can reserve the saved address's slot.
+pub fn accepts_avatar_url(raw: &str) -> bool {
+    let Some((scheme, tail)) = raw.split_once("://") else {
+        return false;
+    };
+    let authority = tail.split(['/', '?', '#']).next().unwrap_or_default();
+    raw.len() <= bridge::contract::MAX_SERVER_AVATAR_URL_BYTES
+        && scheme.eq_ignore_ascii_case("https")
+        && !authority.is_empty()
+        && !authority.contains('@')
+        && !raw.contains(['\\', '<', '>', '"'])
+        && !raw
+            .chars()
+            .any(|ch| ch.is_whitespace() || ch.is_ascii_control())
+        && raw.split('%').skip(1).all(|escape| {
+            escape
+                .as_bytes()
+                .get(..2)
+                .is_some_and(|digits| digits.iter().all(u8::is_ascii_hexdigit))
+        })
+        && LAUNCHER_ART.accepts(raw)
+}
+
 /// Starts bounded thumbnail downloads on a worker.
 pub fn start(directory: PathBuf, wanted: Vec<(String, String)>) -> Option<CatalogArt> {
     let (sender, receiver) = crossbeam_channel::bounded(1);

@@ -1,15 +1,66 @@
 package catalog
 
 import (
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
 	"testing"
-
-	"github.com/df-mc/go-nethernet/endpoint"
 )
+
+type dualAvatarProbe struct {
+	loserRead chan struct{}
+	avatar    string
+}
+
+func (p dualAvatarProbe) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Scheme != "https" {
+		return nil, errors.New("fixture only serves HTTPS")
+	}
+	body := io.NopCloser(strings.NewReader(netherNetStatus))
+	avatar := p.avatar
+	if req.URL.Port() == defaultPort {
+		body = losingAvatarBody{body, func() {
+			close(p.loserRead)
+			<-req.Context().Done()
+		}}
+		avatar = "https://a.example.test/loser.png"
+	} else {
+		select {
+		case <-p.loserRead:
+		case <-req.Context().Done():
+			return nil, req.Context().Err()
+		}
+	}
+	return &http.Response{StatusCode: http.StatusOK, Body: body, Header: http.Header{"Avatar": {avatar}}}, nil
+}
+
+type losingAvatarBody struct {
+	io.ReadCloser
+	closeBody func()
+}
+
+func (b losingAvatarBody) Close() error {
+	b.closeBody()
+	return b.ReadCloser.Close()
+}
+
+func TestPingAvatarComesFromWinningPortWithIdenticalStatus(t *testing.T) {
+	previous := pingTransport
+	t.Cleanup(func() { pingTransport = previous })
+	for _, header := range []string{"/winner.png", ""} {
+		pingTransport = dualAvatarProbe{make(chan struct{}), header}
+		result := PingServers(t.Context(), []string{"dual.example.test"})[0]
+		want := ""
+		if header != "" {
+			want = "https://dual.example.test" + header
+		}
+		if !result.Online || result.MOTD != "NetherNet Server" || result.AvatarURL != want {
+			t.Errorf("winning header %q: result %+v, want avatar %q", header, result, want)
+		}
+	}
+}
 
 func TestPingAvatar(t *testing.T) {
 	const avatar = "https://example.test/logo.png"
@@ -75,27 +126,28 @@ func TestAvatarFollowsMatchingSuccessfulProbe(t *testing.T) {
 		_, _ = io.WriteString(w, `{"name":"Winner"}`)
 	}))
 	defer server.Close()
-	client := server.Client()
-	transport := &avatarTransport{base: client.Transport}
-	client.Transport = transport
-	status := endpoint.Status{ServerName: "Winner"}
-	var wait sync.WaitGroup
-	for _, path := range []string{"/v1/join?a", "/v1/join?b", "/v1/join?c", "/other?d", "/v1/join?e", "/v1/join?f"} {
-		wait.Go(func() {
-			res, err := client.Get(server.URL + path)
-			if err != nil {
-				t.Error(err)
-				return
-			}
-			defer res.Body.Close()
-			if _, err := io.Copy(io.Discard, res.Body); err != nil {
-				t.Error(err)
-			}
-			_ = transport.forStatus(status)
-		})
-	}
-	wait.Wait()
-	if got := transport.forStatus(status); got != server.URL+"/v1/e.png" {
-		t.Fatalf("avatar = %q", got)
+	for _, tt := range []struct{ path, name, avatar string }{
+		{"/v1/join?a", "", ""},
+		{"/v1/join?b", "", ""},
+		{"/v1/join?c", "Other", server.URL + "/v1/c.png"},
+		{"/other?d", "Winner", ""},
+		{"/v1/join?e", "Winner", server.URL + "/v1/e.png"},
+	} {
+		client := server.Client()
+		transport := &avatarTransport{base: client.Transport}
+		wrapped := &http.Client{Transport: transport}
+		res, err := wrapped.Get(server.URL + tt.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = io.Copy(io.Discard, res.Body)
+		res.Body.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		answer := transport.forEndpoint(server.URL)
+		if answer.status.ServerName != tt.name || answer.avatar != tt.avatar {
+			t.Errorf("%s: got %+v, want name %q and avatar %q", tt.path, answer, tt.name, tt.avatar)
+		}
 	}
 }

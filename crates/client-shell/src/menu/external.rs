@@ -32,6 +32,7 @@ impl MenuRuntime {
             ..Default::default()
         });
         self.catalog.servers.replace(servers);
+        self.catalog.retain_saved_avatars();
         self.display.gui_scale_preference = None;
         self.display.gui_scale_offset = gui_scale_offset;
         self.display.gui_scale_display_offset = gui_scale_offset;

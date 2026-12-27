@@ -11,9 +11,10 @@ import (
 	"unicode"
 
 	"github.com/df-mc/go-nethernet/endpoint"
+	"github.com/hashimthearab/rust-mcbe/core/internal/bridgecontract"
 )
 
-const maxAvatarURL = 2048
+const maxAvatarURL = bridgecontract.MaxServerAvatarURLBytes
 
 // avatarURL resolves a plain Avatar header at the endpoint that answered the probe.
 func avatarURL(base *url.URL, raw string) string {
@@ -42,35 +43,58 @@ func avatarURL(base *url.URL, raw string) string {
 	return ""
 }
 
-// avatarTransport observes just one ping's concurrent probes.
+type probeOrigin struct{ scheme, host string }
+
+type probeAnswer struct {
+	status endpoint.Status
+	avatar string
+}
+
+type probeResponse struct {
+	body   []byte
+	avatar string
+}
+
+// avatarTransport keeps the response for each origin in a single uncached probe race.
 type avatarTransport struct {
 	base    http.RoundTripper
 	mu      sync.Mutex
-	answers map[endpoint.Status]string
+	answers map[probeOrigin]probeResponse
 }
 
-// RoundTrip lets the probe consume its own response, observing only eligible status bodies.
+// RoundTrip records status and avatar from the same successful response as the probe reads it.
 func (t *avatarTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	res, err := t.base.RoundTrip(req)
-	if err == nil && req.Method == http.MethodGet && req.URL.Path == "/v1/join" && res.StatusCode/100 == 2 {
-		if avatar := avatarURL(req.URL, res.Header.Get("Avatar")); avatar != "" {
-			res.Body = &avatarBody{ReadCloser: res.Body, transport: t, avatar: avatar}
+	if err == nil && res.Body != nil && req.Method == http.MethodGet && res.StatusCode/100 == 2 {
+		body := &avatarBody{ReadCloser: res.Body, transport: t, origin: probeOrigin{req.URL.Scheme, req.URL.Host}}
+		if req.URL.Path == "/v1/join" {
+			body.avatar = avatarURL(req.URL, res.Header.Get("Avatar"))
 		}
+		res.Body = body
 	}
 	return res, err
 }
 
-// forStatus excludes websites and losing probes with different status data. Status exposes
-// no winning URL, so identical completed statuses use the lexicographically first avatar URL.
-func (t *avatarTransport) forStatus(status endpoint.Status) string {
+// forEndpoint returns only the response for the origin selected by NetherNet.
+func (t *avatarTransport) forEndpoint(base string) probeAnswer {
+	u, err := url.Parse(base)
+	if err != nil {
+		return probeAnswer{}
+	}
 	t.mu.Lock()
-	defer t.mu.Unlock()
-	return t.answers[status]
+	response := t.answers[probeOrigin{u.Scheme, u.Host}]
+	t.mu.Unlock()
+	var status endpoint.Status
+	if err := json.Unmarshal(response.body, &status); err != nil || status == (endpoint.Status{}) {
+		return probeAnswer{}
+	}
+	return probeAnswer{status, response.avatar}
 }
 
 type avatarBody struct {
 	io.ReadCloser
 	transport *avatarTransport
+	origin    probeOrigin
 	avatar    string
 	body      []byte
 }
@@ -83,19 +107,13 @@ func (b *avatarBody) Read(p []byte) (int, error) {
 	if err != io.EOF || len(b.body) == 0 {
 		return n, err
 	}
-	var status endpoint.Status
-	decodeErr := json.Unmarshal(b.body, &status)
-	b.body = nil
-	if decodeErr == nil && status != (endpoint.Status{}) {
-		t := b.transport
-		t.mu.Lock()
-		if t.answers == nil {
-			t.answers = make(map[endpoint.Status]string)
-		}
-		if old := t.answers[status]; old == "" || b.avatar < old {
-			t.answers[status] = b.avatar
-		}
-		t.mu.Unlock()
+	t := b.transport
+	t.mu.Lock()
+	if t.answers == nil {
+		t.answers = make(map[probeOrigin]probeResponse)
 	}
+	t.answers[b.origin] = probeResponse{b.body, b.avatar}
+	t.mu.Unlock()
+	b.body = nil
 	return n, err
 }

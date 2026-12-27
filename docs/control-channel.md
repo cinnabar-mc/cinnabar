@@ -26,10 +26,10 @@ upstream text. Rust clients: `crates/bridge`, re-exported by `protocol::launcher
 | `cinnabar_api.v1` | `client_version`, `channel`, `visible` | empty; see `docs/cinnabar-api.md` |
 | `cinnabar_lookup.v1` | `xuids` (at most 128) | `cinnabar`: the visible Cinnabar players among them |
 
-`ping.v1` returns `avatar_url` as a plain HTTPS URL when a successful NetherNet status
-response advertises a valid [server avatar](server-avatars.md). The core resolves relative
-URLs against the responding endpoint and omits invalid or missing values. If several
-completed probes match the returned status, the first avatar URL in lexical order wins.
+`ping.v1` returns `avatar_url` as a plain HTTPS URL when the NetherNet probe that supplied
+the status advertises a valid [server avatar](server-avatars.md). The core resolves relative
+URLs against that endpoint and omits invalid or missing values. A ping reply may use up to
+1 MiB so a full batch can carry its avatar URLs.
 
 Other artwork fields are `{url, path?}`: an HTTPS URL the client downloads and caches; `path` is set only
 for persona art the core renders. Realms also

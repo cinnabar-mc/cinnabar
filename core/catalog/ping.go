@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptrace"
@@ -45,7 +46,7 @@ type pingFunc func(ctx context.Context, address string) (endpoint.Status, time.D
 
 // pingTransport connects afresh for every ping, so each one times a connection, and gives up on a
 // stalled one early enough for the probe to go on from HTTPS to HTTP.
-var pingTransport = newPingTransport()
+var pingTransport http.RoundTripper = newPingTransport()
 
 // newPingTransport builds an independent transport instead of asserting on http.DefaultTransport,
 // which build tags such as joinprofile wrap in a custom http.RoundTripper during package init.
@@ -72,8 +73,16 @@ func pingServer(ctx context.Context, address string) (endpoint.Status, time.Dura
 		ConnectDone:  func(_, address string, err error) { connects.done(address, err, time.Now()) },
 	})
 	avatars := &avatarTransport{base: pingTransport}
-	status, err := minecraft.NetherNetHTTP{HTTPClient: &http.Client{Transport: avatars}}.Status(ctx, address)
-	return status, connects.roundTrip(), avatars.forStatus(status), err
+	network := minecraft.NetherNetHTTP{HTTPClient: &http.Client{Transport: avatars}}
+	selected, err := network.Select(ctx, address)
+	if err != nil {
+		return endpoint.Status{}, 0, "", err
+	}
+	answer := avatars.forEndpoint(selected.(minecraft.NetherNetHTTP).URL)
+	if answer.status == (endpoint.Status{}) {
+		return endpoint.Status{}, 0, "", fmt.Errorf("%s: NetherNet endpoint returned no status", address)
+	}
+	return answer.status, connects.roundTrip(), answer.avatar, nil
 }
 
 // connectTimer measures a server's round trip as its fastest TCP connect. A whole HTTPS request

@@ -4,6 +4,8 @@
     {"rust_name": "MAX_FRAME_LEN", "go_name": "MaxFrameLen", "value": 67108864, "rust_type": "usize", "doc": "Largest session frame payload in bytes."},
     {"rust_name": "CONTROL_MAX_FRAME_LEN", "go_name": "MaxControlFrameLen", "value": 65536, "rust_type": "usize", "doc": "Largest control request or response payload in bytes."},
     {"rust_name": "MAX_PING_TARGETS", "go_name": "MaxPingTargets", "value": 64, "rust_type": "usize", "doc": "Most server addresses admitted in one ping request."},
+    {"rust_name": "MAX_SERVER_AVATAR_URL_BYTES", "go_name": "MaxServerAvatarURLBytes", "value": 2048, "rust_type": "usize", "doc": "Largest resolved server avatar URL in bytes."},
+    {"rust_name": "PING_RESPONSE_MAX_FRAME_LEN", "go_name": "PingResponseMaxFrameLen", "value": 1048576, "rust_type": "usize", "doc": "Response budget for a full ping batch with JSON-escaped avatar URLs."},
     {"rust_name": "KIND_CONNECT", "go_name": "SessionKindConnect", "value": 1, "rust_type": "u8", "doc": "Client session setup carrying JSON login data."},
     {"rust_name": "KIND_BATCH", "go_name": "SessionKindBatch", "value": 2, "rust_type": "u8", "doc": "A batch of length-prefixed packets in either direction."},
     {"rust_name": "KIND_HANDOFF", "go_name": "SessionKindHandoff", "value": 3, "rust_type": "u8", "doc": "Core handoff containing JSON and startup packets."},

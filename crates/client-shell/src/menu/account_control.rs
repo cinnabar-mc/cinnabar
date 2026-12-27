@@ -21,12 +21,9 @@ pub(super) struct PingTargets {
 }
 
 impl MenuCatalog {
-    /// Updates ping addresses and retires avatars when a server list changes.
+    /// Updates ping addresses when a server list changes.
     fn refresh_ping_targets(&mut self) -> Arc<[String]> {
         let saved_changed = !self.ping_targets.saved.shares_storage(&self.servers);
-        if saved_changed {
-            self.retain_saved_avatars();
-        }
         if saved_changed || !self.ping_targets.featured.shares_storage(&self.featured) {
             self.ping_targets.addresses = ping_targets(
                 self.featured
