@@ -3,6 +3,7 @@
 use super::super::icons::{self, Icon};
 use super::super::motion::{Feedback, Kind, mix, opacity};
 use super::super::theme::TEXT_DIMMEST;
+use super::super::widgets::Interaction;
 use crate::images::CHEVRON_DOWN_IMAGE;
 use launcher::menu::server_list::{ServerGroup, ServerListAction};
 use {
@@ -216,14 +217,18 @@ fn entry(
         ServerGroup::Featured | ServerGroup::Creator => Selection::Featured(index),
     };
     server_row(canvas, view, b, selected == Some(selection), action)?;
-    let state = canvas.interaction(view, Some(pin));
-    let (icon, color) = if pinned(view, group, index) {
-        (Icon::Pinned, super::super::theme::SUCCESS_TINT)
-    } else {
-        (Icon::Pin, TEXT_DIMMEST)
-    };
-    icons::draw_centred(canvas, icon, slot, if state.hovered { TEXT } else { color })?;
-    if state.focused {
+    let row = Interaction::of(view, Some(action));
+    let pin = canvas.interaction(view, Some(pin));
+    let pinned = pinned(view, group, index);
+    if pinned || view.touch_input || row.hovered || row.focused || pin.hovered || pin.focused {
+        let (icon, color) = if pinned {
+            (Icon::Pinned, super::super::theme::SUCCESS_TINT)
+        } else {
+            (Icon::Pin, TEXT_DIMMEST)
+        };
+        icons::draw_centred(canvas, icon, slot, if pin.hovered { TEXT } else { color })?;
+    }
+    if pin.focused {
         canvas.frame(
             slot,
             super::super::theme::EDGE,
