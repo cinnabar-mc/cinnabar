@@ -1,7 +1,7 @@
 //! What the menu and the core learn about the open world.
 
 use bridge::{Backend, LocalTarget, LocalWorld, LocalWorldInfo, Transport, WorldState};
-use launcher::local_worlds::world::{World, WorldStatus};
+use launcher::local_worlds::world::{BdsStatus, World, WorldStatus};
 
 use super::Manager;
 use crate::local_worlds::{lock, process::Instance};
@@ -26,14 +26,24 @@ impl Manager {
                     .and_then(|instance| instance.max_players()),
             }
         };
-        if status.backend != Some(Backend::Unastar)
-            && let Some(setup) = &self.inner.setup
-        {
-            let (setup, unavailable) = setup.status();
-            status.setup = Some(setup);
+        if status.backend != Some(Backend::Unastar) {
+            let BdsStatus { setup, unavailable } = self.bds_status();
+            status.setup = setup;
             status.backend_unavailable_reason = unavailable;
         }
         status
+    }
+
+    /// Returns the dedicated server's setup and availability even while another server is open.
+    pub fn bds_status(&self) -> BdsStatus {
+        let Some(provisioner) = &self.inner.setup else {
+            return BdsStatus::default();
+        };
+        let (setup, unavailable) = provisioner.status();
+        BdsStatus {
+            setup: Some(setup),
+            unavailable,
+        }
     }
 
     /// The open world as the core routes and hosts it.

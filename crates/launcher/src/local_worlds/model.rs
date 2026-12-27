@@ -1,5 +1,5 @@
 use super::world::{
-    Difficulty, Generator, NewWorld, Prefs, Setup, SetupState, UnavailableReason, World,
+    BdsStatus, Difficulty, Generator, NewWorld, Prefs, Setup, SetupState, UnavailableReason, World,
     WorldStatus, WorldUpdate,
 };
 use bridge::{Backend, GameMode, WorldState};
@@ -192,7 +192,7 @@ pub enum Event {
     /// A pack file chosen for the new world of the given Create form was refused.
     PackStageFailed(u64, String),
     Status(WorldStatus),
-    Prefs(Prefs, WorldStatus),
+    Prefs(Prefs, BdsStatus),
     EulaRequired,
     EulaAccepted,
     /// Where an export was saved, or `None` when the dialog was cancelled.
@@ -371,13 +371,11 @@ impl WorldsMenu {
         }
     }
 
-    fn note_status(&mut self, status: &WorldStatus) {
-        if status.backend == Some(Backend::Unastar) {
-            return;
-        }
-        self.unavailable = status.backend_unavailable_reason;
-        if status.setup.is_some() {
-            self.setup.clone_from(&status.setup);
+    /// Updates BDS menu availability even when a Rust BDS world is open.
+    fn note_setup(&mut self, setup: &Option<Setup>, unavailable: Option<UnavailableReason>) {
+        self.unavailable = unavailable;
+        if setup.is_some() {
+            self.setup.clone_from(setup);
         }
     }
 
@@ -873,12 +871,14 @@ impl WorldsMenu {
                 Vec::new()
             }
             Event::Status(status) => {
-                self.note_status(&status);
+                if status.backend != Some(Backend::Unastar) {
+                    self.note_setup(&status.setup, status.backend_unavailable_reason);
+                }
                 self.apply_status(status)
             }
             Event::Prefs(_, status) => {
                 self.checking = false;
-                self.note_status(&status);
+                self.note_setup(&status.setup, status.unavailable);
                 self.busy = self.mutation_pending;
                 // The Docker probe outlives startup; keep reading until it reports a verdict.
                 let detecting = status

@@ -3,14 +3,18 @@ use std::{fs, path::Path};
 use bridge::{Backend, Transport, WorldState};
 use launcher::{
     install_layout::Platform,
-    local_worlds::world::{NewWorld, SetupState, UnavailableReason},
+    local_worlds::{
+        Effect, Event, Input, WorldsMenu,
+        prompt::{PromptButton, PromptFor, PromptKind},
+        world::{NewWorld, PrefsUpdate, SetupState, UnavailableReason},
+    },
 };
 
 use super::*;
 use crate::local_worlds::{
     Host, Manager, lock,
     manager::Parts,
-    provision::{Provisioner, RuntimeInfo},
+    provision::{Provisioner, RuntimeInfo, RuntimeKind},
     store::{LEVEL_DIR, META_FILE, Store},
     test_support::{FakeRunner, scratch, spec},
 };
@@ -239,6 +243,79 @@ fn saved_backend_alone_selects_the_runner_and_bds_gates() {
     let starts = lock(&unastar.started);
     assert_eq!(starts.len(), 2);
     assert!(starts.iter().all(|world| world.id == rust.id));
+}
+
+#[test]
+fn rust_bds_keeps_docker_detection_and_retry_available_for_bds() {
+    let dir = scratch();
+    let store = Arc::new(Store::open(dir.path().join("worlds")).unwrap());
+    let setup = Arc::new(Provisioner::new(dir.path().join("bds"), String::new()));
+    let (answer, probe) = crossbeam_channel::bounded(1);
+    setup.set_detector(Arc::new(move || probe.recv().unwrap()));
+    setup.detect_in_background(RuntimeInfo::checking());
+    let mut parts = Parts::new(store);
+    parts.setup = Some(setup.clone());
+    parts.unastar = Some(Arc::new(FakeRunner::default()));
+    let manager = Manager::from_parts(parts);
+    let rust = manager
+        .create(&NewWorld {
+            name: "Rust world".into(),
+            backend: Some(Backend::Unastar),
+            ..Default::default()
+        })
+        .unwrap();
+    let read_prefs = |redetect| {
+        Event::Prefs(
+            manager
+                .prefs(PrefsUpdate {
+                    redetect,
+                    ..Default::default()
+                })
+                .unwrap(),
+            manager.bds_status(),
+        )
+    };
+    let mut menu = WorldsMenu::default();
+    assert_eq!(menu.apply(read_prefs(false)), vec![Effect::PollPrefs]);
+    manager.open(&rust.id, None).unwrap();
+    test_time::eventually("Rust server started", || {
+        manager.status().state == WorldState::Running
+    });
+    assert_eq!(menu.apply(read_prefs(false)), vec![Effect::PollPrefs]);
+
+    let reason = UnavailableReason::DockerNotRunning;
+    answer
+        .send(RuntimeInfo::none("Docker stopped", Some(reason)))
+        .unwrap();
+    assert!(setup.await_runtime(test_time::DEFAULT_TIMEOUT));
+    assert!(menu.apply(read_prefs(false)).is_empty());
+    assert!(manager.status().setup.is_none());
+    manager.leave();
+
+    assert!(menu.update(Input::BeginCreate).is_empty());
+    let redetect = vec![Effect::SetPrefs {
+        dismiss_docker_prompt: false,
+        redetect: true,
+    }];
+    assert_eq!(menu.update(Input::SubmitCreate), redetect);
+    setup.set_detector(Arc::new(move || {
+        RuntimeInfo::none("Docker stopped", Some(reason))
+    }));
+    assert!(menu.apply(read_prefs(true)).is_empty());
+    let prompt = menu.prompt().expect("BDS offers Docker Retry");
+    assert_eq!(prompt.kind, PromptKind::DockerNotRunning);
+    assert_eq!(prompt.blocking, PromptFor::CreateBds);
+    assert_eq!(menu.update(Input::Prompt(PromptButton::Retry)), redetect);
+    setup.set_detector(Arc::new(|| RuntimeInfo {
+        kind: RuntimeKind::Container,
+        reason: "Docker started".into(),
+        unavailable: None,
+    }));
+    let effects = menu.apply(read_prefs(true));
+    let [Effect::Create(spec)] = effects.as_slice() else {
+        panic!("Docker is available: {effects:?}");
+    };
+    assert_eq!(manager.create(spec).unwrap().backend, Backend::Bds);
 }
 
 #[test]

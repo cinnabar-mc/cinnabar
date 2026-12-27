@@ -147,6 +147,13 @@ pub struct Setup {
     pub reason: Option<String>,
 }
 
+/// BDS availability for the world menu, independent of the open world.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct BdsStatus {
+    pub setup: Option<Setup>,
+    pub unavailable: Option<UnavailableReason>,
+}
+
 /// Status of the open local world; `error` is a short reason with no local paths.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WorldStatus {
