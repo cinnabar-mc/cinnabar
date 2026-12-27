@@ -21,6 +21,7 @@ pub(super) struct PoseView {
     pub partial_tick: f32,
     pub first_person: bool,
     pub java_mode: bool,
+    pub sword_blocking: bool,
     pub combat_visuals: render_api::CombatVisuals,
     pub sampling_camera: Option<([f32; 2], [f32; 3])>,
     /// Viewport width over height the first-person hand reads.
@@ -111,6 +112,7 @@ pub(super) fn sample<'a>(
             partial_tick,
             first_person,
             java_mode,
+            sword_blocking,
             combat_visuals,
             sampling_camera,
             aspect: _,
@@ -419,6 +421,7 @@ pub(super) fn sample<'a>(
                                 partial_tick,
                                 java_poses,
                                 animation_lod.map(|lod| lod.frame),
+                                sword_blocking,
                             )
                         })
                         .flatten();

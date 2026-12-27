@@ -407,6 +407,7 @@ pub(super) fn hand_source_for_mode(
     .unwrap();
     source(
         HandInputs {
+            sword_blocking: ui::DEFAULT_SWORD_BLOCKING,
             stream,
             presentation,
             equipment_input: input,
@@ -1005,6 +1006,7 @@ fn legacy_bare_arm_reuses_its_rest_pose_without_sampling_or_allocating() {
     for alpha in [0.1, 0.9] {
         equipment.begin_frame();
         let inputs = HandInputs {
+            sword_blocking: ui::DEFAULT_SWORD_BLOCKING,
             stream: &stream,
             presentation: source.presentation.clone(),
             equipment_input: &input,

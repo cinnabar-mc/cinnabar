@@ -389,6 +389,7 @@ pub(super) fn is_ready(
 /// Inputs shared by the built-in hand stacks and authored attachables.
 #[derive(Clone)]
 pub(super) struct HandInputs<'a> {
+    pub(super) sword_blocking: bool,
     pub(super) stream: &'a WorldStream,
     pub(super) presentation: ActorRigPresentation,
     pub(super) equipment_input: &'a ActorEquipmentInput,

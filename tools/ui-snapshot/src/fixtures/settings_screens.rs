@@ -324,6 +324,17 @@ pub(super) const PAGE_STATES: &[State] = &[
         fixture: || video_tab(VideoTab::Camera),
     },
     State {
+        name: "settings-video-camera-java",
+        size: [1280, 1300],
+        gui_scale: GUI_SCALE,
+        fixture: || {
+            let mut view = settings(SettingSection::Video.definition().name);
+            view.settings.video_tab = VideoTab::Camera;
+            Arc::make_mut(&mut view.settings_options).set(SettingId::Animations.index(), 0);
+            Fixture::Menu(Box::new(view))
+        },
+    },
+    State {
         name: "settings-video-graphics",
         size: [1280, 1370],
         gui_scale: GUI_SCALE,

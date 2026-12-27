@@ -517,6 +517,8 @@ settings! {
         [(SettingPanel::VideoAccessibility, 0)], [SettingsGroup::Video], None, None;
     Animations => "animations", dropdown("Animations", ANIMATION_CHOICES, 1),
         [(SettingPanel::VideoCamera, 3)], [SettingsGroup::Video], None, None;
+    SwordBlocking => "sword_blocking", toggle("Sword Blocking", ui::DEFAULT_SWORD_BLOCKING),
+        [(SettingPanel::VideoCamera, 4)], [SettingsGroup::Video], None, None;
     CameraShake => "camera_shake", toggle("options.screenShake", true),
         [(SettingPanel::AccessibilityGameplay, 0), (SettingPanel::VideoAccessibility, 2)], [SettingsGroup::Video, SettingsGroup::Accessibility], None, None;
     TransparentLeaves => "transparent_leaves", toggle("options.transparentleaves", true),

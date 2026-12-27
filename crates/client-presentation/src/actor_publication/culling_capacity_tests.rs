@@ -358,6 +358,7 @@ impl Caches {
             &input,
             (
                 bodies::PoseView {
+                    sword_blocking: ui::DEFAULT_SWORD_BLOCKING,
                     partial_tick: alpha,
                     first_person: true,
                     java_mode: false,

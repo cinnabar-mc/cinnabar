@@ -29,6 +29,7 @@ fn java_offhand_shield_retains_its_banner_cloth() {
         crate::presentation::actors::entity_rig_presentation(&rig, actor, &artwork, 0.5).unwrap();
     let source = crate::actor_publication::java::hand_source(
         HandInputs {
+            sword_blocking: ui::DEFAULT_SWORD_BLOCKING,
             stream: &stream,
             presentation,
             equipment_input: &input,

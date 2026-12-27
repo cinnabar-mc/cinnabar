@@ -81,6 +81,7 @@ fn aliases(id: SettingId) -> &'static str {
         SettingId::DynamicResolution => "lag fps drs adaptive automatic resolution scaling",
         SettingId::EntityDistance => "lag mobs items",
         SettingId::FieldOfView => "fov zoom",
+        SettingId::Animations => "sword blocking",
         SettingId::Gamma => "brightness luminosité",
         SettingId::GuiScale => "ui size interface scale",
         SettingId::Vsync => "vertical sync screen tearing",

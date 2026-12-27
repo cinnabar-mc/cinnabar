@@ -243,7 +243,7 @@ fn local_head_tracks_between_tick_look_while_moving_without_committing_a_pose() 
             ..rig
         };
         for alpha in [0.0, 0.25, 0.75, 1.0] {
-            let input = third_person_input(&rig, actor, None, alpha, true);
+            let input = third_person_input(&rig, actor, None, alpha, true, JavaGrip::default());
             let body = lerp_degrees(rig.java.body_yaw[0], rig.java.body_yaw[1], alpha);
             assert_eq!(input.head_pitch, pitch);
             assert!(wrap_degrees(input.head_yaw + body - head_yaw).abs() < 1e-4);
@@ -284,7 +284,7 @@ fn nonlocal_head_keeps_tick_interpolation_and_takes_the_short_yaw_path() {
         ..rig
     };
     for alpha in [0.0, 0.25, 0.75, 1.0] {
-        let input = third_person_input(&rig, &actor, None, alpha, false);
+        let input = third_person_input(&rig, &actor, None, alpha, false, JavaGrip::default());
         let body = lerp_degrees(rig.java.body_yaw[0], rig.java.body_yaw[1], alpha);
         assert_eq!(input.head_pitch, 10.0 + 20.0 * alpha);
         assert!(wrap_degrees(input.head_yaw + body - (179.0 + 2.0 * alpha)).abs() < 1e-4);
@@ -304,7 +304,7 @@ fn nonlocal_head_pitch_takes_the_short_path_across_the_signed_boundary() {
         actor.previous_pose.pitch = previous;
         actor.pitch = current;
         for alpha in [0.0, 0.25, 0.5, 0.75, 1.0] {
-            let input = third_person_input(&rig, &actor, None, alpha, false);
+            let input = third_person_input(&rig, &actor, None, alpha, false, JavaGrip::default());
             assert_eq!(input.head_pitch, previous + delta * alpha);
         }
     }
@@ -568,6 +568,7 @@ fn mixed_native_map_swaps_publish_the_outgoing_mesh_until_adoption() {
                     .unwrap();
             let source = hand_source(
                 HandInputs {
+                    sword_blocking: ui::DEFAULT_SWORD_BLOCKING,
                     stream: &stream,
                     presentation,
                     equipment_input: &selected,
@@ -637,7 +638,7 @@ fn partial_layers_skip_missing_parts() {
 }
 
 /// Builds a sprite stack for the hand transition tests.
-fn worn(identifier: &str) -> WornItem {
+pub(in crate::actor_publication) fn worn(identifier: &str) -> WornItem {
     WornItem {
         trim: None,
         variant: Default::default(),
@@ -945,7 +946,14 @@ fn retained_java_poses_match_fresh_retargeting_across_ticks() {
             let actor = stream.authority().actor(1).unwrap();
             let posed =
                 third_person(&stream, &rig, actor, None, true, alpha, &mut scratch).unwrap();
-            let pose = java::java_biped(&third_person_input(&posed.rig, actor, None, alpha, true));
+            let pose = java::java_biped(&third_person_input(
+                &posed.rig,
+                actor,
+                None,
+                alpha,
+                true,
+                JavaGrip::default(),
+            ));
             let fresh = retargeted(&stream, &posed.rig, &pose, &parts, alpha).unwrap();
             assert_eq!(
                 render_bits(&posed.bones),
@@ -1039,6 +1047,7 @@ fn remote_java_pose_follows_the_controller_hold() {
         0.1,
         &mut scratch,
         Some(1),
+        true,
     )
     .unwrap();
     let old_skin = Arc::clone(&first.posed.skin_layers[0].current);
@@ -1057,6 +1066,7 @@ fn remote_java_pose_follows_the_controller_hold() {
             0.75,
             &mut scratch,
             Some(frame),
+            true,
         )
         .unwrap();
         body.current_bones = next.bones;
@@ -1070,8 +1080,18 @@ fn remote_java_pose_follows_the_controller_hold() {
         assert!(next.posed.reusable());
         scratch.previous.insert(1, next.posed);
     }
-    let local =
-        third_person_at(&stream, &rig, actor, None, true, 0.9, &mut scratch, Some(4)).unwrap();
+    let local = third_person_at(
+        &stream,
+        &rig,
+        actor,
+        None,
+        true,
+        0.9,
+        &mut scratch,
+        Some(4),
+        true,
+    )
+    .unwrap();
     assert!(!local.posed.reusable());
     assert!(!Arc::ptr_eq(&local.bones, &body.current_bones));
 }
@@ -1103,6 +1123,7 @@ fn a_held_java_pose_updates_for_a_new_grip_or_bow_aim() {
             0.5,
             &mut scratch,
             Some(frame),
+            true,
         )
         .unwrap();
         body.current_bones = next.bones;

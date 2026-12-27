@@ -40,6 +40,7 @@ fn readiness_and_prepare_reuse_sampling_without_allocating() {
             custom_emote: None,
         };
         let view = PoseView {
+            sword_blocking: ui::DEFAULT_SWORD_BLOCKING,
             partial_tick: 0.5,
             first_person: true,
             java_mode,
@@ -53,6 +54,7 @@ fn readiness_and_prepare_reuse_sampling_without_allocating() {
         let allocations = test_alloc::thread_allocations();
         let repeated = source(
             HandInputs {
+                sword_blocking: ui::DEFAULT_SWORD_BLOCKING,
                 stream: &stream,
                 presentation: canonical.as_ref().unwrap().clone(),
                 equipment_input: &input,
@@ -163,6 +165,7 @@ fn advancing_frame_inputs_reuse_nonempty_layer_storage() {
             let allocations = test_alloc::thread_allocations();
             let selected = source(
                 HandInputs {
+                    sword_blocking: ui::DEFAULT_SWORD_BLOCKING,
                     stream: &stream,
                     presentation: presentation.clone(),
                     equipment_input: &input,
@@ -239,6 +242,7 @@ fn posed_source(
     drawn: &HandSource,
 ) -> HandSource {
     let mut inputs = HandInputs {
+        sword_blocking: ui::DEFAULT_SWORD_BLOCKING,
         stream,
         presentation: drawn.presentation.clone(),
         equipment_input: input,

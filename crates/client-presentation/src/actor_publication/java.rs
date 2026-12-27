@@ -20,8 +20,8 @@ use super::hand::{
 use crate::presentation::{
     actors::{ActorRigPresentation, convert_bones, convert_bones_with, lerp_degrees, wrap_degrees},
     equipment::{
-        ActorEquipmentInput, EquipmentRuntime, FirstPersonArms, FirstPersonHand, WornItem,
-        java_draws_attachable,
+        ActorEquipmentInput, EquipmentRuntime, FirstPersonArms, FirstPersonHand, JavaGrip,
+        WornItem, java_draws_attachable,
     },
 };
 
@@ -94,6 +94,7 @@ pub(super) fn first_person_hand(
     consume_ticks: Option<u32>,
     alpha: f32,
     item_animation: Option<&actor_animation::AttachableAnimationInput<'_>>,
+    sword_blocking: bool,
 ) -> JavaHand {
     let [previous, current] = rig.java.equip;
     let (use_ticks, use_alpha) = use_clock(rig.hand[1].use_ticks, alpha, item_animation);
@@ -102,6 +103,9 @@ pub(super) fn first_person_hand(
         equip: previous + (current - previous) * alpha,
         using: main.and_then(|item| {
             let ticks = if is_java_sword(item) {
+                if !sword_blocking {
+                    return None;
+                }
                 rig.hand[1].use_ticks
             } else {
                 use_ticks
@@ -249,6 +253,7 @@ pub(super) struct ThirdPerson<'a> {
 pub(super) type PosedPlayers = bevy::platform::collections::HashMap<u64, Posed>;
 
 pub(super) struct Posed {
+    pub(super) grip: JavaGrip,
     pub(super) skin_layers: Vec<SkinRenderLayer>,
     pub(super) cape: JavaCapeInput,
     retained: Option<Retained>,
@@ -326,7 +331,17 @@ pub(super) fn third_person<'a>(
     alpha: f32,
     scratch: &mut PoseScratch,
 ) -> Option<ThirdPerson<'a>> {
-    third_person_at(stream, rig, actor, main, local, alpha, scratch, None)
+    third_person_at(
+        stream,
+        rig,
+        actor,
+        main,
+        local,
+        alpha,
+        scratch,
+        None,
+        ui::DEFAULT_SWORD_BLOCKING,
+    )
 }
 
 /// Keeps placement and cape motion at frame rate even when the controller holds the biped.
@@ -340,6 +355,7 @@ pub(super) fn third_person_at<'a>(
     alpha: f32,
     scratch: &mut PoseScratch,
     frame: Option<u64>,
+    sword_blocking: bool,
 ) -> Option<ThirdPerson<'a>> {
     if !eligible(rig) {
         return None;
@@ -359,7 +375,10 @@ pub(super) fn third_person_at<'a>(
         java_rig.previous_body_yaw = body_yaw;
         java_rig.body_yaw = body_yaw;
     }
-    let input = third_person_input(&java_rig, actor, main, alpha, local);
+    let grip = JavaGrip {
+        blocking: sword_blocking && actor.is_using_item() && main.is_some_and(is_java_sword),
+    };
+    let input = third_person_input(&java_rig, actor, main, alpha, local, grip);
     let frame = frame.filter(|_| !local);
     let prior = frame.and_then(|frame| {
         let posed = scratch.previous.remove(&actor.runtime_id)?;
@@ -394,6 +413,7 @@ pub(super) fn third_person_at<'a>(
         rig: java_rig,
         bones,
         posed: Posed {
+            grip,
             skin_layers,
             cape,
             retained,
@@ -486,6 +506,7 @@ fn third_person_input(
     main_hand: Option<&str>,
     alpha: f32,
     local: bool,
+    grip: JavaGrip,
 ) -> JavaBipedInput {
     let motion = rig.java;
     let (limb_swing, limb_amount) = motion.limb_motion(alpha);
@@ -503,7 +524,7 @@ fn third_person_input(
         riding: motion.riding,
         held_right: match main_hand {
             None => 0,
-            Some(item) if using && is_java_sword(item) => 3,
+            Some(_) if grip.blocking => 3,
             Some(_) => 1,
         },
         aimed_bow: using && main_hand == Some(BOW),
@@ -665,6 +686,7 @@ pub(super) fn hand_source(
         consume_ticks,
         alpha,
         item_animation.as_ref(),
+        inputs.sword_blocking,
     );
     let retained_equipment = ActorEquipmentInput {
         main: main.clone(),
@@ -871,7 +893,7 @@ pub(super) fn hand_source(
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 #[cfg(test)]
 #[path = "java/hand_tests.rs"]

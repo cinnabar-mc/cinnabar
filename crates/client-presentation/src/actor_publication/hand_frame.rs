@@ -38,6 +38,7 @@ pub(super) fn prepare(
         partial_tick,
         first_person,
         java_mode,
+        sword_blocking,
         combat_visuals: _,
         sampling_camera,
         aspect,
@@ -96,6 +97,7 @@ pub(super) fn prepare(
                 .flatten()
                 .any(|item| item.identifier.as_ref() == assets::facts::FILLED_MAP_IDENTIFIER);
             let inputs = hand::HandInputs {
+                sword_blocking,
                 stream,
                 presentation,
                 equipment_input: &equipment_input,

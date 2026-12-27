@@ -341,6 +341,7 @@ fn source_with_equipment_and_map(
     cache.remember(&rig, input.main.as_ref());
     let source = hand_source(
         HandInputs {
+            sword_blocking: ui::DEFAULT_SWORD_BLOCKING,
             stream: &stream,
             presentation,
             equipment_input: &input,
@@ -813,6 +814,7 @@ fn retained_native_bow_stays_idle_when_the_newly_selected_food_is_used() {
     assert_ne!(idle.presentation.location, pulling.presentation.location);
     let source = hand_source(
         HandInputs {
+            sword_blocking: ui::DEFAULT_SWORD_BLOCKING,
             stream: &stream,
             presentation,
             equipment_input: &selected,

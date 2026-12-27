@@ -660,6 +660,9 @@ impl Content<'_, '_> {
         use launcher::graphics_backend::Platform;
         use launcher::menu::settings_options::layout::SettingPanel;
         let platform = Platform::current();
+        if id == SettingId::SwordBlocking && !self.view.settings_options.java_animations() {
+            return false;
+        }
         if id == SettingId::BorderlessFullscreen && platform != Platform::Macos {
             return false;
         }
