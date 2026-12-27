@@ -756,7 +756,7 @@ fn timed_toast_event_with_server_tick_is_rejected_instead_of_clock_mixing() {
 }
 
 #[test]
-fn nontimed_objective_event_with_server_tick_keeps_tick_ordering_authority() {
+fn objective_events_apply_in_arrival_order_whatever_their_server_tick() {
     let mut player_runtime = player_state::PlayerState::new(1);
 
     let mut runtime = UiRuntime::new(1);
@@ -779,13 +779,9 @@ fn nontimed_objective_event_with_server_tick_keeps_tick_ordering_authority() {
 
     let mut stale = envelope(1, 3, display("kills"));
     stale.server_tick = Some(19);
-    assert_eq!(
-        runtime.apply(&mut player_runtime, stale),
-        Err(UiRuntimeError::NonMonotonicServerTick {
-            previous: 20,
-            actual: 19
-        })
-    );
+    runtime.apply(&mut player_runtime, stale).unwrap();
+    let shown = runtime.scoreboards().sidebar().unwrap();
+    assert_eq!(&*shown.display_name, "kills");
 }
 
 #[test]

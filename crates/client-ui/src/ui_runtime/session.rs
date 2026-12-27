@@ -30,7 +30,6 @@ pub struct SessionUi {
     pub(super) last_fifo_sequence: Option<u64>,
     pub(super) last_block_crack_sequence: Option<u64>,
     pub(super) last_local_millis: Option<u64>,
-    pub(super) last_server_tick: Option<u64>,
     /// Presentation tick and real millis anchor, independent of packet ordering.
     pub(super) presentation_tick_anchor: Option<(u64, u64)>,
     pub(super) chat_focused: bool,
@@ -122,7 +121,6 @@ impl SessionUi {
             last_fifo_sequence: None,
             last_block_crack_sequence: None,
             last_local_millis: None,
-            last_server_tick: None,
             presentation_tick_anchor: None,
             chat_focused: false,
             inventory_open: false,
