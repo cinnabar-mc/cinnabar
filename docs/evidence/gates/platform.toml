@@ -142,15 +142,15 @@ closes_when = "Each platform passes."
 id = "platform-unastar-acceptance"
 kind = "unverified"
 paths = ["crates/launcher-host/src/local_worlds/unastar.rs"]
-summary = "Rust BDS needs desktop acceptance for Docker-free creation, Infinite generator selection with and without bedrock-worldgen, offline joins, host permissions, save and reload, shutdown and reopening a separate BDS world."
+summary = "Rust BDS needs desktop acceptance for Docker-free creation, Infinite generator selection with and without bedrock-worldgen, uncompressed loopback batches in both directions, offline joins, host permissions, save and reload, shutdown and reopening a separate BDS world."
 closes_when = "Windows, macOS and Linux pass with a matching NetherNet server."
 
 [[gap]]
 id = "platform-unastar-provisioning"
 kind = "unverified"
 paths = ["assets/unastar-source.json", "crates/launcher-host/src/local_worlds/unastar_provision.rs"]
-summary = "Automatic Rust BDS installation awaits a published Unastar release and desktop acceptance of consent, cancellation, data loading and offline reuse."
-closes_when = "A pinned release opens a new world and reopens it offline on Windows, macOS and Linux."
+summary = "Rust BDS needs desktop acceptance of consent, cancellation, data loading, protocol-matched updates, startup cache use and offline fallback with published releases."
+closes_when = "A pinned release opens a new world, upgrades and reopens it offline on Windows, macOS and Linux."
 
 [[gap]]
 id = "platform-local-world-options"

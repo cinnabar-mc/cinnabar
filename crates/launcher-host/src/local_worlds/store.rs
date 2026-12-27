@@ -610,7 +610,7 @@ fn dir_size(dir: &Path) -> u64 {
 }
 
 /// Replaces `dir/name` through a temporary sibling, so readers never see a partial file.
-fn write_atomic(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
+pub(super) fn write_atomic(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
     let mut file = tempfile::Builder::new()
         .prefix(&format!("{name}."))
         .suffix(".tmp")

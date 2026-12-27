@@ -46,17 +46,20 @@ done
 "#,
     );
     let start = || {
-        let spawned = spawn(
+        launch(
             Command::new(&binary),
-            String::new(),
-            |line| line.trim() == "ready",
-            "console fixture".into(),
-            None,
-            None,
-            SAVE_BUDGET,
+            Launch {
+                address: String::new(),
+                timeout: test_time::DEFAULT_TIMEOUT,
+                ready: |line| line.trim() == "ready",
+                label: "console fixture".into(),
+                on_exit: None,
+                tap: None,
+                save_budget: SAVE_BUDGET,
+            },
+            &Cancel::never(),
         )
-        .expect("spawn");
-        await_ready(spawned, test_time::DEFAULT_TIMEOUT, &Cancel::never()).expect("ready")
+        .expect("ready")
     };
     let process = start();
     process

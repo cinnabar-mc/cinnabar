@@ -268,12 +268,20 @@ fn launch_files_agree_on_the_level_ports_options_and_current_operator() {
     spec.view_distance = Some(24);
     spec.world.name = "test;save".into();
     assert_eq!(runner.host_grant(), HostGrant::AtLaunch);
-    let (_, port) = runner.configure(&spec, 3, &Cancel::never()).unwrap();
+    let (command, port, _) = runner.configure(&spec, 3, &Cancel::never()).unwrap();
+    let cache = command
+        .get_envs()
+        .find(|(name, _)| *name == "UNASTAR_CACHE_DIR");
+    assert_eq!(
+        cache.and_then(|(_, path)| path).map(Path::new),
+        Some(runner.provision.root.join("cache").as_path())
+    );
     let read = |name| fs::read_to_string(runner.runtime.join(name)).unwrap();
     let value: toml::Value = toml::from_str(&read(CONFIG_FILE)).unwrap();
     let server = &value["server"];
     for (key, expected) in [
         ("transport", "nethernet"),
+        ("compression_algorithm", "snappy"),
         ("bind_address", loopback(port).as_str()),
         ("bind_address_v6", ""),
         ("default_gamemode", "survival"),
@@ -286,6 +294,8 @@ fn launch_files_agree_on_the_level_ports_options_and_current_operator() {
         assert_eq!(server[key].as_bool(), Some(false), "{key}");
     }
     assert_eq!(server["allow_legacy_auth"].as_bool(), Some(true));
+    assert_eq!(server["compression_level"].as_integer(), Some(0));
+    assert_eq!(server["compression_threshold"].as_integer(), Some(0));
     assert_eq!(server["max_chunk_radius"].as_integer(), Some(24));
     assert_eq!(server["max_players"].as_integer(), Some(3));
     assert_eq!(
@@ -541,6 +551,7 @@ if not exist "%UNASTAR_CONFIG%" (
 )
 if not "%RUST_LOG%"=="info" exit /b 2
 if not exist server.properties exit /b 3
+if not exist "%UNASTAR_CACHE_DIR%\" exit /b 5
 echo [INFO] Server ready, entering tick loop
 set /p line=
 if not "%line%"=="stop" exit /b 4
@@ -569,6 +580,7 @@ if ! test -f "$UNASTAR_CONFIG"; then
 fi
 test "$RUST_LOG" = info
 test -f server.properties
+test -d "$UNASTAR_CACHE_DIR"
 echo '[INFO] Server ready, entering tick loop'
 IFS= read -r line
 test "$line" = stop
@@ -576,6 +588,29 @@ echo saved > stopped
 "#,
     );
     path
+}
+
+#[cfg(unix)]
+#[test]
+fn a_local_build_rejecting_level_zero_reports_the_remedy_without_leaking_its_output() {
+    for stream in ["stdout", "stderr"] {
+        let dir = scratch();
+        let mut runner = runner(dir.path());
+        let binary = dir.path().join("old-server");
+        let redirect = if stream == "stderr" { ">&2" } else { "" };
+        crate::local_worlds::test_support::write_script(
+            &binary,
+            format!("#!/bin/sh\necho '/private/config: server.compression_level must be 1..=9' {redirect}\nexit 1\n").as_bytes(),
+        );
+        runner.binary_override = Some(binary);
+        let Err(error) = runner.start(&spec(dir.path()), &Cancel::never()) else {
+            panic!("the server rejected its configuration");
+        };
+        let message = error.status_text();
+        assert!(message.contains("compression_level"), "{message}");
+        assert!(message.contains(BIN_ENV) && message.contains("rebuild"));
+        assert!(!message.contains("/private/config"));
+    }
 }
 
 #[test]

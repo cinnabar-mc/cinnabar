@@ -5,7 +5,7 @@ use std::sync::atomic::Ordering;
 use bridge::Backend;
 use launcher::local_worlds::world::{NewWorld, UnavailableReason};
 
-use super::super::UnastarRunner;
+use super::super::{BDS_TRANSPORT, BEDROCK, FLAT, UnastarRunner};
 use super::*;
 use crate::local_worlds::{
     Manager, cancel_pair,
@@ -26,7 +26,7 @@ fn serve(bytes: Vec<u8>) -> (FakeMojang, Artifact) {
 }
 
 /// Match the Unix release layout, including a nested notice that is not an executable.
-fn release_tar(binary: &[u8]) -> Vec<u8> {
+pub(super) fn release_tar(binary: &[u8]) -> Vec<u8> {
     let encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
     let mut tar = tar::Builder::new(encoder);
     for (name, bytes) in [
@@ -42,11 +42,35 @@ fn release_tar(binary: &[u8]) -> Vec<u8> {
     tar.into_inner().unwrap().finish().unwrap()
 }
 
+/// A complete capability report from a managed server.
+pub(super) fn capabilities() -> serde_json::Value {
+    serde_json::json!({
+        "runtime_data": true, "generators": [BEDROCK, FLAT],
+        "protocol": protocol::PROTOCOL_VERSION, "game_version": protocol::GAME_VERSION,
+        "transports": [BDS_TRANSPORT]
+    })
+}
+
 /// Stand in for a release binary with and without runtime loading.
-fn mock_binary(runtime_data: bool) -> Vec<u8> {
-    let output = serde_json::json!({"runtime_data": runtime_data, "generators": ["bedrock"]});
+pub(super) fn mock_binary(runtime_data: bool) -> Vec<u8> {
+    let mut output = capabilities();
+    output["runtime_data"] = runtime_data.into();
+    script(&output)
+}
+
+/// A real subprocess that reports the supplied capabilities and can serve an offline open.
+pub(super) fn script(output: &serde_json::Value) -> Vec<u8> {
     #[cfg(unix)]
-    let script = format!("#!/bin/sh\ntest \"$1\" = --capabilities || exit 1\necho '{output}'\n");
+    let script = format!(
+        r#"#!/bin/sh
+if test "$1" = --capabilities; then echo '{output}'; exit 0; fi
+test -d "$UNASTAR_CACHE_DIR" || exit 1
+echo '{}'
+read -r line
+test "$line" = stop
+"#,
+        super::super::UNASTAR_READY_MARKER
+    );
     #[cfg(windows)]
     let script =
         format!("@echo off\r\nif not \"%~1\"==\"--capabilities\" exit /b 1\r\necho {output}\r\n");
@@ -54,7 +78,7 @@ fn mock_binary(runtime_data: bool) -> Vec<u8> {
 }
 
 /// Use a release target even on hosts that cannot execute official BDS.
-fn fixture(root: &Path) -> (UnastarRunner, [FakeMojang; 3]) {
+pub(super) fn fixture(root: &Path) -> (UnastarRunner, [FakeMojang; 3]) {
     let layout = launcher::test_support::scratch_in(root);
     let mut runner = UnastarRunner {
         binary_override: None,
@@ -85,7 +109,9 @@ fn fixture(root: &Path) -> (UnastarRunner, [FakeMojang; 3]) {
     let mut sources = Sources::pinned();
     sources.bds = bds;
     sources.java.jar = java;
-    sources.release.tag = "unastar-vfixture".into();
+    sources.releases = format!("{}/bin-linux", binary.base);
+    sources.release.commit = "a".repeat(40);
+    sources.release.targets.clear();
     sources.release.targets.insert(
         key.into(),
         Target {
@@ -95,18 +121,50 @@ fn fixture(root: &Path) -> (UnastarRunner, [FakeMojang; 3]) {
         },
     );
     setup.sources = OnceLock::from(sources);
+    repin(setup, "unastar-v1.2.0");
+    *lock(&setup.next_check) = Some(Instant::now() + CHECK_INTERVAL);
+    #[cfg(windows)]
+    {
+        // Windows needs a .cmd extension to run the archived fixture script.
+        setup.probe = |path, cancel| {
+            let dir = scratch();
+            let cmd = dir.path().join("unastar.cmd");
+            fs::copy(path, &cmd).unwrap();
+            super::super::validate_managed(&cmd, cancel)
+        };
+    }
     (runner, [binary, packs, jar])
 }
 
+/// Keep the archive URL tied to the simulated client pin.
+pub(super) fn repin(cache: &mut UnastarProvision, tag: &str) {
+    let sources = cache.sources.get_mut().unwrap();
+    sources.release.tag = tag.into();
+    for target in sources.release.targets.values_mut() {
+        target.archive.url = format!("{}/download/{tag}/{}", sources.releases, target.asset);
+    }
+}
+
+/// Make a new check due without sleeping or reopening the fake server.
+pub(super) fn publish(
+    cache: &UnastarProvision,
+    server: &FakeMojang,
+    status: &'static str,
+    body: Vec<u8>,
+) {
+    server.reply(&format!("/bin-linux{LATEST}"), status, body);
+    *lock(&cache.next_check) = None;
+}
+
 /// Count requests independently for each source.
-fn hits(servers: &[FakeMojang; 3]) -> [usize; 3] {
+pub(super) fn hits(servers: &[FakeMojang; 3]) -> [usize; 3] {
     servers
         .each_ref()
         .map(|server| server.hits.load(Ordering::SeqCst))
 }
 
 /// The runner must set each path explicitly, independently of the test process's environment.
-fn env_path(command: &Command, name: &str) -> PathBuf {
+pub(super) fn env_path(command: &Command, name: &str) -> PathBuf {
     command
         .get_envs()
         .find_map(|(key, value)| (key == name).then(|| PathBuf::from(value.unwrap())))
@@ -119,6 +177,25 @@ fn release_pins_match_the_target_and_exclude_untrusted_redirects() {
     assert!(allowed(&Url::parse(&pins.java.jar.url).unwrap()));
     assert!(pins.java.jar.size.is_some_and(|size| size > 0));
     assert!(allowed(&Url::parse(&pins.bds.url).unwrap()));
+    assert!(github_release(
+        &Url::parse(&format!("{RELEASES}{LATEST}")).unwrap()
+    ));
+    for url in [
+        "https://objects.githubusercontent.com/release",
+        "https://release-assets.githubusercontent.com/release",
+    ] {
+        assert!(github_release(&Url::parse(url).unwrap()));
+    }
+    for url in [
+        "https://github.com/other/axolotl-stack/releases/download/tag/file",
+        "https://github.com/cinnabar-mc/axolotl-stack/releases-extra/download/tag/file",
+        "https://objects.githubusercontent.com:8443/release",
+        "http://release-assets.githubusercontent.com/release",
+        &pins.java.jar.url,
+        &pins.bds.url,
+    ] {
+        assert!(!github_release(&Url::parse(url).unwrap()));
+    }
     for url in [
         "http://github.com/cinnabar-mc/axolotl-stack",
         "https://piston-data.mojang.com.invalid/server.jar",
@@ -128,30 +205,35 @@ fn release_pins_match_the_target_and_exclude_untrusted_redirects() {
         assert!(!allowed(&Url::parse(url).unwrap()));
     }
     let release = &mut pins.release;
-    let key = triple(Platform {
-        os: "windows",
-        arch: "amd64",
-    })
-    .unwrap();
-    let asset = format!("unastar-{key}.zip");
-    release.tag = "unastar-vfixture".into();
-    release.commit = "a".repeat(40);
-    let url = format!(
-        "https://github.com/cinnabar-mc/axolotl-stack/releases/download/{}/{asset}",
-        release.tag
-    );
-    release.targets = serde_json::from_value(serde_json::json!({
-        (key): {"asset": asset, "binary": "unastar.exe", "size": 123, "url": url, "sha256": "0".repeat(64)}
-    })).unwrap();
-    assert!(release.valid());
-    release.targets.get_mut(key).unwrap().archive.sha256.clear();
-    assert!(!release.valid());
+    let platforms = [
+        ("darwin", "arm64"),
+        ("darwin", "amd64"),
+        ("linux", "amd64"),
+        ("linux", "arm64"),
+        ("windows", "amd64"),
+    ];
+    assert_eq!(release.version().0, release.game_version);
+    assert_eq!(release.targets.len(), platforms.len());
+    for (os, arch) in platforms {
+        let key = triple(Platform { os, arch }).unwrap();
+        assert!(release.targets.contains_key(key), "missing {key}");
+    }
+    assert!(release.valid(RELEASES));
+    let target = release.targets.values_mut().next().unwrap();
+    target.archive.sha256.clear();
+    assert!(!release.valid(RELEASES));
 }
 
 #[test]
 fn opening_controls_consent_progress_and_cancellation_even_without_docker() {
     let dir = scratch();
     let (runner, servers) = fixture(dir.path());
+    publish(
+        &runner.provision,
+        &servers[0],
+        "500 Internal Server Error",
+        Vec::new(),
+    );
     let cache = runner.provision.root.clone();
     let setup = Arc::new(Provisioner::new(
         runner.provision.downloads.root.clone(),
@@ -192,7 +274,7 @@ fn opening_controls_consent_progress_and_cancellation_even_without_docker() {
     );
     manager.leave();
     manager.shutdown();
-    assert_eq!(hits(&servers), [1, 0, 0]);
+    assert_eq!(hits(&servers), [2, 0, 0]);
     assert_eq!(fs::read_dir(cache).unwrap().count(), 0);
 }
 
@@ -226,7 +308,7 @@ fn local_builds_skip_release_downloads_and_reuse_verified_worldgen_data() {
         ))
         .join("server.jar");
     for _ in 0..2 {
-        let (command, _) = runner.configure(&spec, 1, &Cancel::never()).unwrap();
+        let (command, _, _) = runner.configure(&spec, 1, &Cancel::never()).unwrap();
         assert_eq!(command.get_program(), local.as_os_str());
         assert_eq!(env_path(&command, "UNASTAR_BDS_DIR"), bds);
         assert_eq!(env_path(&command, "UNASTAR_DATA_DIR"), bds);
@@ -337,7 +419,7 @@ fn both_release_formats_publish_only_the_verified_binary() {
     ));
     assert_eq!(hits(&servers), [0, 0, 0]);
     cache.downloads.accept_eula().unwrap();
-    let dest = cache.managed_binary(&Cancel::never()).unwrap().unwrap();
+    let (dest, _) = cache.managed_binary(&Cancel::never()).unwrap().unwrap();
     assert!(!runner.installed.exists());
     assert!(dest.starts_with(cache.root.join("releases")));
     assert_eq!(fs::read(&dest).unwrap(), mock_binary(true));
@@ -352,7 +434,7 @@ fn both_release_formats_publish_only_the_verified_binary() {
     assert_eq!(hits(&servers), [1, 0, 0]);
 
     let (zip, archive) = serve(build_zip(&[
-        ("unastar.exe", b"server"),
+        ("unastar.exe", &mock_binary(true)),
         ("LICENSE", b"text"),
     ]));
     let port = zip.port();
@@ -371,47 +453,9 @@ fn both_release_formats_publish_only_the_verified_binary() {
             archive,
         },
     );
-    let windows = cache.managed_binary(&Cancel::never()).unwrap().unwrap();
-    assert_eq!(fs::read(&windows).unwrap(), b"server");
+    let (windows, _) = cache.managed_binary(&Cancel::never()).unwrap().unwrap();
+    assert_eq!(fs::read(&windows).unwrap(), mock_binary(true));
     assert!(!windows.with_file_name("LICENSE").exists());
-}
-
-#[test]
-fn upgrading_and_rolling_back_resolve_the_current_pin_after_local_installs() {
-    let dir = scratch();
-    let (mut runner, servers) = fixture(dir.path());
-    runner.provision.downloads.accept_eula().unwrap();
-    let cancel = Cancel::never();
-    let (first, managed) = runner.binary(&cancel).unwrap();
-    assert!(managed);
-    let release = &mut runner.provision.sources.get_mut().unwrap().release;
-    let original = std::mem::replace(&mut release.tag, "unastar-vnext".into());
-    let (next, managed) = runner.binary(&cancel).unwrap();
-    assert!(managed);
-    assert_ne!(first, next);
-    assert_eq!(hits(&servers), [2, 0, 0]);
-    runner.provision.sources.get_mut().unwrap().release.tag = original;
-    assert_eq!(runner.binary(&cancel).unwrap(), (first, true));
-    let key = triple(runner.provision.downloads.platform).unwrap();
-    let release = &mut runner.provision.sources.get_mut().unwrap().release;
-    release.targets.get_mut(key).unwrap().archive.sha256 = "0".repeat(64);
-    assert!(
-        runner
-            .binary(&cancel)
-            .unwrap_err()
-            .to_string()
-            .contains("SHA-256")
-    );
-    assert_eq!(hits(&servers), [3, 0, 0]);
-    fs::create_dir_all(runner.sibling.parent().unwrap()).unwrap();
-    fs::write(&runner.sibling, b"sibling").unwrap();
-    assert_eq!(
-        runner.binary(&cancel).unwrap(),
-        (runner.sibling.clone(), false)
-    );
-    fs::write(&runner.installed, b"manual").unwrap();
-    assert_eq!(runner.binary(&cancel).unwrap(), (runner.installed, false));
-    assert_eq!(hits(&servers), [3, 0, 0]);
 }
 
 #[test]
@@ -517,17 +561,18 @@ fn managed_retries_require_a_successful_probe_and_finish_interrupted_data_setup(
     });
     servers[1].stall_after.store(0, Ordering::SeqCst);
     let (binary, managed) = runner.binary(&Cancel::never()).unwrap();
-    assert!(managed);
+    assert!(managed.is_some());
     write_script(&binary, b"#!/bin/sh\nexit 1\n");
-    let error = runner.configure(&spec, 1, &Cancel::never()).unwrap_err();
-    assert!(error.to_string().contains("--capabilities"));
-    assert_eq!(hits(&servers), [1, 1, 0]);
-    write_script(&binary, &mock_binary(false));
-    let (command, _) = runner.configure(&spec, 1, &Cancel::never()).unwrap();
+    let (repaired, _) = runner.binary(&Cancel::never()).unwrap();
+    assert_eq!(repaired, binary);
+    assert_eq!(fs::read(&repaired).unwrap(), mock_binary(true));
+    assert_eq!(hits(&servers), [2, 1, 0]);
+    fs::write(&binary, []).unwrap();
+    let (command, _, _) = runner.configure(&spec, 1, &Cancel::never()).unwrap();
     assert_eq!(command.get_program(), binary.as_os_str());
     assert!(env_path(&command, "UNASTAR_BDS_DIR").is_dir());
     assert!(env_path(&command, "UNASTAR_JAVA_SERVER_JAR").is_file());
-    assert_eq!(hits(&servers), [1, 2, 1]);
+    assert_eq!(hits(&servers), [3, 2, 1]);
 }
 
 #[cfg(unix)]
@@ -539,7 +584,7 @@ fn a_cold_open_installs_once_then_reuses_every_artifact_offline() {
     let mut spec = spec(dir.path());
     spec.world.backend = Backend::Unastar;
     for _ in 0..2 {
-        let (command, _) = runner.configure(&spec, 1, &Cancel::never()).unwrap();
+        let (command, _, _) = runner.configure(&spec, 1, &Cancel::never()).unwrap();
         assert!(
             Path::new(command.get_program()).starts_with(runner.provision.root.join("releases"))
         );

@@ -34,12 +34,19 @@ reopen the save to retry.
 
 The launcher looks for `CINNABAR_UNASTAR_BIN`, then `unastar` (`unastar.exe` on Windows)
 in `<user_data_root>/unastar/`, then beside the core executable. An explicit path must exist.
-If none is installed, the launcher looks up the current pin under
-`<user_data_root>/unastar/releases/<tag>-<sha256>/` and downloads it if missing.
-Until the first release is pinned, install a matching NetherNet build locally.
-No other backend opens the save.
+These local builds skip release checks. Otherwise, opening the world checks the latest
+Unastar release on GitHub for a newer build matching the protocol, game version and host.
+The check times out after three seconds. After a successful start, reopens reuse the
+result for 15 minutes in the same session. A failed first open can retry immediately.
 
-Managed releases require a successful `--capabilities` probe and worldgen data on every open.
+For updates and bundled pins, the launcher verifies the archive size and SHA-256, then
+checks the executable's protocol, game version, NetherNet, generators and runtime data
+support with `--capabilities`. It installs passing builds under
+`<user_data_root>/unastar/releases/<tag>-<sha256>/`. Only after the server signals
+readiness does the launcher record the newest build in `latest-protocol-<protocol>.json`.
+Failed updates leave the previous build available offline. No other backend opens the save.
+
+Every open rechecks the managed binary and tries to replace it if damaged.
 Local builds reporting `runtime_data: true` also require the data. Older local builds can
 use cached files offline. The cache lives under `<user_data_root>/unastar/worldgen-data/`.
 The launcher verifies SHA-256 before installing each download. It passes these paths to Unastar.
@@ -51,10 +58,15 @@ The launcher verifies SHA-256 before installing each download. It passes these p
 - `UNASTAR_JAVA_SERVER_JAR` points to `java/<version>-<sha256>/server.jar` from
   `assets/java-worldgen-source.json`. The launcher never executes the JAR.
   To replace a damaged JAR, close the launcher, remove that file and reopen the save.
+- `UNASTAR_CACHE_DIR` points to `<user_data_root>/unastar/cache/` for the server's startup cache.
+
+Loopback sessions negotiate Snappy framing with compression level and threshold both zero.
+Both peers send uncompressed batches. Local builds must accept compression level zero.
 
 To pin a release, copy the official `unastar-release-manifest.json` fields into
 `assets/unastar-source.json`, keeping `manifest_url` and `artifact_policy`. Each target
-pins its archive URL, size, SHA-256 and executable name. Empty targets disable binary downloads.
+pins its archive URL, size, SHA-256 and executable name. With empty targets, the first
+managed install needs a compatible release online.
 
 Rust BDS stores terrain and player data under `unastar/` in the world's save folder.
 Older launchers skip Rust BDS saves. Keep the folder and reopen it with a version that supports Rust BDS.
