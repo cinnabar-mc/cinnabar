@@ -474,6 +474,13 @@ impl MovementTicker {
         });
     }
 
+    /// Moves the completed tick's end to where a server actor move put the player.
+    pub(crate) fn move_tick_end(&mut self, position: [f32; 3]) {
+        if let Some(end) = self.tick_ends.get(self.completed_tick()) {
+            self.tick_ends.record(UnsentSampleView { position, ..end });
+        }
+    }
+
     /// The tick a break made now rides, whose movement is the first to miss the block.
     pub(crate) fn next_break_tick(&self) -> Option<u64> {
         if self.release.held_release.is_some() || !self.accepts_block_interactions() {
@@ -483,7 +490,8 @@ impl MovementTicker {
     }
 
     /// A frame-time interaction once every completed tick has entered the outbound FIFO.
-    /// It reports the newest admitted tick's position and precedes the next tick's input.
+    /// It reports where the newest admitted tick, or a server placement since, left the player
+    /// and precedes the next tick's input.
     pub fn between_ticks_sample(&self) -> Option<InteractionSample> {
         if !self.queues.outbox.is_empty() || self.release.held_release.is_some() {
             return None;
@@ -507,7 +515,10 @@ impl MovementTicker {
             })?;
         (tick == self.completed_tick()).then_some(InteractionSample {
             tick: tick.checked_add(1)?,
-            position,
+            position: self
+                .tick_ends
+                .get(tick)
+                .map_or(position, |end| end.position),
         })
     }
 

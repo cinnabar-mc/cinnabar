@@ -493,6 +493,7 @@ impl CommittedGameplayState<'_> {
                 resolved,
                 ..
             } => {
+                self.movement.move_tick_end(resolved.position);
                 self.physics
                     .apply_server_actor_position(resolved.position, correction.on_ground);
                 SpatialReset::Correction
