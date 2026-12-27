@@ -140,6 +140,39 @@ class SourceReuseTests(unittest.TestCase):
         for output in ["debug", "release", "wasm32-unknown-unknown/release"]:
             self.assertIn(str(self.root / "target" / output), paths)
 
+    def test_packed_build_drops_test_executables_and_reuses_libraries_and_build_script(self):
+        """A real Cargo test build must drop linked executables while keeping libraries and build scripts fresh."""
+        (self.root / "src/lib.rs").write_text("pub fn answer() -> u32 { 42 }\n#[test] fn ok() { assert_eq!(answer(), 42); }\n")
+        cache.command("git", "add", "src/lib.rs", cwd=self.root)
+        cache.restore_inputs(self.root)
+        env = {**os.environ, "CARGO_INCREMENTAL": "0", "CARGO_BUILD_BUILD_DIR": "{workspace-root}/target"}
+        env.pop("CARGO_TARGET_DIR", None)
+        first = subprocess.run(
+            ["cargo", "test", "--no-run", "--offline", "--locked", "--message-format=json"],
+            cwd=self.root, env=env, capture_output=True, text=True, check=True,
+        )
+        live = cache.live_units(first.stdout)
+        self.assertIsNotNone(live)
+        archive = self.root / "cache.tar.gz"
+        paths = [str(self.root / "target/debug"), str(self.root / "target/.ci-inputs.json")]
+        sizes = cache.pack(paths, archive, live)
+        self.assertGreater(sum(sizes.left_out.values()), 0, "linked test executables were not pruned")
+        shutil.rmtree(self.root / "target")
+        with open(archive, "rb") as stream:
+            cache.unpack(paths, stream)
+        self.fresh_checkout()
+        cache.restore_inputs(self.root)
+        second = subprocess.run(
+            ["cargo", "test", "--no-run", "--offline", "--locked", "--message-format=json"],
+            cwd=self.root, env=env, capture_output=True, text=True, check=True,
+        )
+        artifacts = [event for line in second.stdout.splitlines()
+                     if (event := json.loads(line))["reason"] == "compiler-artifact"]
+        libs = [event for event in artifacts if "lib" in event["target"]["kind"] and not event["profile"]["test"]]
+        scripts = [event for event in artifacts if "custom-build" in event["target"]["kind"]]
+        self.assertTrue(libs and all(event["fresh"] for event in libs))
+        self.assertTrue(scripts and all(event["fresh"] for event in scripts))
+
 
 class CrossTargetTests(unittest.TestCase):
     """Keep cross-compiled artifacts and their caches separate on the same runner."""
@@ -530,6 +563,128 @@ class ArchiveTests(unittest.TestCase):
                     (profile / name).write_bytes(b"x" * 10)
                 (Path(temp) / "units.jsonl").write_text(messages)
                 units = cache.read_live_units({"CACHE_CARGO_MESSAGES": str(Path(temp) / "units.jsonl")})
+                if store == "artifact":
+                    cache.pack([str(profile)], archive, units)
+                    shutil.rmtree(source)
+                    with open(archive, "rb") as stream:
+                        cache.unpack([str(profile)], stream)
+                else:
+                    cache.drop_linked_outputs([str(profile)], units)
+                restored = {path.relative_to(profile).as_posix()
+                            for path in profile.rglob("*") if path.is_file()}
+                self.assertEqual(restored, set(kept))
+
+    def test_cargo_1_100_layout_drops_linked_outputs_while_keeping_build_scripts(self):
+        """Cargo 1.100 puts every unit under `build/<pkg>/<hash>/` with no top-level `.fingerprint`."""
+        lib, macro, script = "0123456789abcdef", "1111111111111111", "2222222222222222"
+        run, test_unit, bin_unit = "3333333333333333", "4444444444444444", "5555555555555555"
+        kept = [
+            f"build/demo/{lib}/fingerprint/lib-demo",
+            f"build/demo/{lib}/out/libdemo-{lib}.rlib",
+            f"build/demo/{lib}/out/libdemo-{lib}.rmeta",
+            f"build/demo/{lib}/out/demo-{lib}.d",
+            f"build/mac/{macro}/fingerprint/lib-mac",
+            f"build/mac/{macro}/out/libmac-{macro}.so",
+            f"build/mac/{macro}/out/libmac-{macro}.dylib",
+            f"build/mac/{macro}/out/mac-{macro}.dll",
+            f"build/mac/{macro}/out/mac-{macro}.dll.lib",
+            f"build/sys/{script}/fingerprint/build-script-build-script-build",
+            f"build/sys/{script}/out/build_script_build",
+            f"build/sys/{script}/out/build_script_build.exe",
+            f"build/sys/{script}/out/build_script_build.d",
+            f"build/sys/{run}/fingerprint/run-build-script-build-script-build",
+            f"build/sys/{run}/run/root-output",
+            f"build/sys/{run}/out/libnative.a",
+            f"build/sys/{run}/out/generated-data",
+            f"build/sys/{run}/out/native.o",
+            f"build/demo/{test_unit}/fingerprint/test-lib-demo",
+            f"build/demo/{test_unit}/out/demo-{test_unit}.d",
+            f"build/demo/{bin_unit}/fingerprint/bin-demo",
+            f"build/demo/{bin_unit}/out/demo.d",
+            "libdemo.rlib", "demo.d",
+        ]
+        left_out = [
+            f"build/demo/{test_unit}/out/demo-{test_unit}",
+            f"build/demo/{test_unit}/out/demo-{test_unit}.exe",
+            f"build/demo/{test_unit}/out/demo-{test_unit}.pdb",
+            f"build/demo/{test_unit}/out/demo-{test_unit}.demo.abc-cgu.0.rcgu.o",
+            f"build/demo/{test_unit}/out/demo-{test_unit}.dSYM/Contents/Info.plist",
+            f"build/demo/{bin_unit}/out/demo",
+            f"build/demo/{bin_unit}/out/demo.exe",
+            f"build/demo/{bin_unit}/out/demo.pdb",
+            "demo", "demo.exe", "demo.pdb", "demo.dSYM/Contents/Info.plist",
+            "examples/sample", "incremental/demo/s-1/query-cache.bin",
+        ]
+        go_cache = ["00/0011-a", "00/0011-d"]
+        for store, with_locks in (("artifact", True), ("cache", True), ("artifact", False)):
+            with self.subTest(store=store, with_locks=with_locks), tempfile.TemporaryDirectory() as temp:
+                source, archive = Path(temp) / "runner", Path(temp) / "cache.tar.gz"
+                profile, go = source / "target/debug", source / "go-build"
+                for name in kept + left_out:
+                    (profile / name).parent.mkdir(parents=True, exist_ok=True)
+                    (profile / name).write_bytes(b"x" * 10)
+                if with_locks:
+                    (profile / ".cargo-lock").write_bytes(b"")
+                    (profile / ".cargo-build-lock").write_bytes(b"")
+                for name in go_cache:
+                    (go / name).parent.mkdir(parents=True, exist_ok=True)
+                    (go / name).write_bytes(b"go")
+                paths = [str(profile), str(go)]
+                if store == "artifact":
+                    sizes = cache.pack(paths, archive)
+                    shutil.rmtree(source)
+                    with open(archive, "rb") as stream:
+                        cache.unpack(paths, stream)
+                else:
+                    sizes = cache.drop_linked_outputs(paths)
+                restored = {path.relative_to(profile).as_posix()
+                            for path in profile.rglob("*") if path.is_file()}
+                self.assertEqual(restored, set(kept))
+                self.assertTrue(all((go / name).exists() for name in go_cache))
+                self.assertEqual(sum(sizes.left_out.values()), 10 * len(left_out))
+
+    def test_cargo_1_100_layout_prunes_superseded_units(self):
+        """Superseded Cargo 1.100 unit directories under `build/<pkg>/<hash>` must be dropped."""
+        live, script, run = "0123456789abcdef", "1111111111111111", "2222222222222222"
+        win_run, stale, stale_run = "3333333333333333", "fedcba9876543210", "aaaaaaaaaaaaaaaa"
+        messages = "\n".join(json.dumps(message) for message in [
+            {"reason": "compiler-artifact", "fresh": True,
+             "filenames": [f"/a/target/debug/build/demo/{live}/out/libdemo-{live}.rlib"]},
+            {"reason": "compiler-artifact",
+             "filenames": [f"/a/target/debug/build/sys/{script}/out/build_script_build"]},
+            {"reason": "build-script-executed", "out_dir": f"/a/target/debug/build/sys/{run}/out"},
+            {"reason": "build-script-executed", "out_dir": f"D:\\a\\target\\debug\\build\\win\\{win_run}\\out"},
+            {"reason": "compiler-message",
+             "message": {"rendered": f"build/demo/{stale}/out/libdemo-{stale}.rlib"}},
+            {"reason": "build-finished", "success": True},
+        ])
+        self.assertEqual(cache.live_units(messages), {live, script, run, win_run})
+        kept = [
+            f"build/demo/{live}/fingerprint/lib-demo",
+            f"build/demo/{live}/out/libdemo-{live}.rlib",
+            f"build/sys/{script}/fingerprint/build-script-build-script-build",
+            f"build/sys/{script}/out/build_script_build",
+            f"build/sys/{run}/fingerprint/run-build-script-build-script-build",
+            f"build/sys/{run}/run/root-output",
+            f"build/sys/{run}/out/libnative.a",
+            "libdemo.rlib",
+        ]
+        left_out = [
+            f"build/demo/{stale}/fingerprint/lib-demo",
+            f"build/demo/{stale}/out/libdemo-{stale}.rlib",
+            f"build/sys/{stale_run}/fingerprint/run-build-script-build-script-build",
+            f"build/sys/{stale_run}/run/root-output",
+            f"build/sys/{stale_run}/out/libnative.a",
+        ]
+        for store in ("artifact", "cache"):
+            with self.subTest(store=store), tempfile.TemporaryDirectory() as temp:
+                source, archive = Path(temp) / "runner", Path(temp) / "cache.tar.gz"
+                profile = source / "target/debug"
+                for name in kept + left_out:
+                    (profile / name).parent.mkdir(parents=True, exist_ok=True)
+                    (profile / name).write_bytes(b"x" * 10)
+                (profile / ".cargo-build-lock").write_bytes(b"")
+                units = cache.live_units(messages)
                 if store == "artifact":
                     cache.pack([str(profile)], archive, units)
                     shutil.rmtree(source)
