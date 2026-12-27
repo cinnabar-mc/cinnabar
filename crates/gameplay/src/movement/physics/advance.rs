@@ -246,17 +246,10 @@ impl LocalPhysicsController {
                 input.sneaking = false;
             }
             speed::apply_sprint_speed(&mut movement_speed, &mut input, start_sprinting);
-            // Use this tick's speed without synthesizing a button press for flight or raw input.
-            if context.touch_auto_jump
-                && can_auto_jump
-                && !input.jumping
-                && !input.immobile
-                && !input.skip_travel
-                && state.approaching_ledge(&input, world)
-            {
-                input.jumping = true;
-                input.jump_pressed = true;
-                jump_repeated = true;
+            let touch_auto_jump = context.touch_auto_jump && !input.jumping;
+            if touch_auto_jump {
+                jump_repeated =
+                    input_requests::apply_auto_jump(state, &mut input, can_auto_jump, world);
             }
             self.modes.record_controls(input, context.input.sneak_down);
             // A rider's position is its seat on the mount, not a simulated result.
@@ -393,6 +386,7 @@ impl LocalPhysicsController {
                         intent: context.mode_intent,
                         jump_edge: self.jump.jump_edge_pending,
                         jump_down: observed.jump_down,
+                        touch_auto_jump,
                         requested_sneak: sneak_request,
                         sneak_down: context.input.sneak_down,
                         requested_sprint: sprint_request,

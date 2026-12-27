@@ -182,24 +182,83 @@ fn touch_auto_jump_uses_updated_speed_without_extending_sprint_reach() {
         (0.2, false, 0.76, false),
     ] {
         let (mut physics, _) = walked_physics(0);
-        let frame = physics.advance_with_context(
-            Duration::from_millis(50),
-            physics_movement_input([0.0, 1.0], 0.0, true, false, false, sprint, None),
-            PhysicsSampleContext {
-                touch_auto_jump: true,
-                input_mode: PlayerInputMode::Touch,
-                movement_speed_attribute: Some(client_world::MovementSpeedAttribute::unmodified(
-                    speed,
-                )),
-                ..Default::default()
-            },
-            &ledge(distance, 1.0),
-        );
-        assert_eq!(frame.samples[0].sprinting, sprint);
-        assert_eq!(
-            frame.samples[0].processed.jump_initiated, expected,
-            "{speed}, {sprint}, {distance}"
-        );
+        let world = ledge(distance, 1.0);
+        let input = physics_movement_input([0.0, 1.0], 0.0, true, false, false, sprint, None);
+        let mut context = PhysicsSampleContext {
+            touch_auto_jump: true,
+            input_mode: PlayerInputMode::Touch,
+            movement_speed_attribute: Some(client_world::MovementSpeedAttribute::unmodified(speed)),
+            ..Default::default()
+        };
+        for tick in 0..30 {
+            let frame =
+                physics.advance_with_context(Duration::from_millis(50), input, context, &world);
+            context.movement_speed_attribute = None;
+            let sample = &frame.samples[0];
+            if tick == 0 {
+                assert_eq!(sample.sprinting, sprint);
+                assert_eq!(
+                    sample.processed.jump_initiated, expected,
+                    "{speed}, {sprint}, {distance}"
+                );
+            }
+            if !expected || sample.grounded_after_tick {
+                break;
+            }
+        }
+        if expected {
+            let state = physics.state().unwrap();
+            assert!(
+                state.on_ground && state.position.y > 1.9,
+                "{speed}, {sprint}, {distance}"
+            );
+        }
+    }
+}
+
+#[test]
+fn touch_auto_jump_rechecks_the_ledge_after_a_position_correction() {
+    let world = ledge(0.8, 1.0);
+    for manual in [false, true] {
+        let (mut physics, mut ticker) = walked_physics(0);
+        let mut locals = LocomotionState::default();
+        let mut effects = Default::default();
+        let mut speed = Default::default();
+        let mut frame = touch_frame();
+        for tick in 0..2 {
+            frame.jump.held = manual && tick == 1;
+            frame.jump.pressed = frame.jump.held;
+            assert!(locals.advance(
+                frame.clone(),
+                &mut physics,
+                &mut ticker,
+                &mut effects,
+                &mut speed,
+                &world
+            ));
+            frame.now += frame.delta;
+        }
+        let jump = ticker.completed_tick();
+        let anchor = physics.sample_at(jump - 1).unwrap().position;
+        assert!(physics.sample_at(jump).unwrap().processed.jump_initiated);
+        // Replay the same input first out of reach and then back at the ledge.
+        for position in [[anchor[0], anchor[1], -0.5], anchor] {
+            reconcile_candidate_physics_correction(
+                &mut ticker,
+                &mut physics,
+                position,
+                jump - 1,
+                true,
+                PhysicsCorrectionMode::ReplayIfRetained,
+                &world,
+            )
+            .unwrap();
+            let sample = physics.sample_at(jump).unwrap();
+            let expected = manual || position == anchor;
+            assert_eq!(sample.processed.jump_initiated, expected);
+            assert_eq!(sample.jumping, expected);
+            assert_eq!(sample.movement[1] > 0.0, expected);
+        }
     }
 }
 

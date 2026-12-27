@@ -28,7 +28,11 @@ const fn jump_rise(mut speed: f32, retention: f32) -> f64 {
 impl PlayerState {
     /// Look for a ledge above step height with room to stand on its actual top.
     /// A low ceiling can clip the jump arc without preventing the landing.
-    pub fn approaching_ledge(&self, input: &MovementInput, world: &impl CollisionWorld) -> bool {
+    pub fn approaching_ledge(
+        &self,
+        input: &MovementInput,
+        world: &(impl CollisionWorld + ?Sized),
+    ) -> bool {
         if !self.on_ground
             || self.jump_delay != 0
             || !input.vertical_physics.has_gravity
