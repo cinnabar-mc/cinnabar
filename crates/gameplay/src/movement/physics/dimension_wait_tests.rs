@@ -164,6 +164,38 @@ fn loading_discards_previous_movement_and_deferred_corrections() {
     assert!(!physics.has_pending_prediction_corrections());
 }
 
+/// The tick a teleport keeps from travelling passes while the client loads, so the first tick
+/// after the wait falls. A teleport after the last waiting tick still holds the next one.
+#[test]
+fn a_waiting_tick_uses_up_the_travel_a_teleport_skips() {
+    for (waited, speed) in [(1, -0.0784), (0, 0.0)] {
+        let position = [0.5, 72.0 + PLAYER_NETWORK_OFFSET, 0.5];
+        let mut physics = LocalPhysicsController::default();
+        physics.reanchor_network_position(position, 100, false);
+        physics.skip_next_travel_tick();
+        for _ in 0..waited {
+            physics.advance_dimension_wait(
+                simulation_clock::TICK_DURATION,
+                0.0,
+                PhysicsSampleContext::default(),
+                registry(),
+                &mut NoMovementEffects,
+            );
+        }
+        let first = physics.advance(
+            simulation_clock::TICK_DURATION,
+            MovementInput::default(),
+            &EmptyWorld,
+        );
+        assert_eq!(first.completed_ticks, 1);
+        assert!(
+            (first.samples[0].velocity[1] - speed).abs() < 1.0e-6,
+            "{waited}: {:?}",
+            first.samples[0].velocity
+        );
+    }
+}
+
 #[test]
 fn loading_preserves_climber_authority_until_a_server_clear_or_contact_scan() {
     for snapped in [false, true] {

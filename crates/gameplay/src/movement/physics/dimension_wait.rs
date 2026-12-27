@@ -56,6 +56,10 @@ impl LocalPhysicsController {
         let allowed = frame
             .due_ticks
             .min(MAX_LOCAL_PHYSICS_TICKS_PER_FRAME as u64) as usize;
+        if allowed > 0 {
+            // A waiting tick is the one a teleport keeps from travelling.
+            self.skip_travel_pending = false;
+        }
         // No collision/environment query occurs while immobile. Empty chunk
         // provenance records exactly that, retaining the selected registry.
         let world_identity =
