@@ -67,11 +67,10 @@ impl LocalPhysicsController {
         self.retained.last_world_identity = Some(world_identity.clone());
         let neutral = PhysicsMovementSample {
             tick: state.tick,
-            position: [
-                state.position.x as f32,
-                state.position.y as f32 + PLAYER_NETWORK_OFFSET,
-                state.position.z as f32,
-            ],
+            position: movement_lerp::NetworkHeight::position(
+                self.easing.network_height,
+                state.position,
+            ),
             movement: [0.0; 3],
             velocity: [0.0; 3],
             move_vector: [0.0; 2],

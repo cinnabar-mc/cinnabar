@@ -71,6 +71,26 @@ fn loading_keeps_destination_stationary_and_input_ticks_contiguous() {
     assert!(physics.retained.history.is_empty());
 }
 
+/// Feet and offset do not add up to every height a server can name.
+#[test]
+fn loading_reports_the_height_the_server_sent() {
+    let position = [0.5, -1.0, 0.5];
+    assert_ne!(
+        (position[1] - PLAYER_NETWORK_OFFSET) + PLAYER_NETWORK_OFFSET,
+        position[1]
+    );
+    let mut physics = LocalPhysicsController::default();
+    physics.reanchor_network_position(position, 100, false);
+    let frame = physics.advance_dimension_wait(
+        Duration::from_millis(50),
+        0.0,
+        PhysicsSampleContext::default(),
+        registry(),
+        &mut NoMovementEffects,
+    );
+    assert_eq!(frame.samples[0].position, position);
+}
+
 #[test]
 fn physics_resumes_immediately_after_loading_ends() {
     let mut physics = LocalPhysicsController::default();
