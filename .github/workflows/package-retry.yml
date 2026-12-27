@@ -32,8 +32,8 @@ jobs:
             exit
           fi
 
-          # Compare original run numbers within the same track immediately before rerunning.
-          # Older manual runs without a track in their title cannot establish supersession.
+          # Check newer publish-eligible runs on the same track just before rerunning.
+          # For an unnamed failed run, check all publish-eligible tracks.
           created="$(jq -er '.workflow_run.created_at' "$GITHUB_EVENT_PATH")"
           newer="$(gh api "repos/$GH_REPO/actions/workflows/package.yml/runs" --method GET \
             -f "created=>=$created" -F per_page=100 --paginate --slurp |
@@ -46,12 +46,15 @@ jobs:
                   elif .display_title == "Package Beta" then "beta"
                   else null end
                 else null end;
+              $event[0].repository.default_branch as $default |
               $event[0].workflow_run as $failed | ($failed | track) as $track |
               [.[] | .workflow_runs[] |
-                select(.run_number > $failed.run_number and $track != null and track == $track)] |
+                select(.run_number > $failed.run_number
+                  and (.head_branch == $default or (.event == "push" and (.head_branch // "" | startswith("v"))))
+                  and ($track == null or track == $track))] |
               max_by(.run_number) | .id // empty')"
           if [[ -n "$newer" ]]; then
-            echo "Run $newer is newer on the same release track; not retrying."
+            echo "Run $newer supersedes this run; not retrying."
             exit
           fi
           gh run rerun "$RUN_ID" --failed
