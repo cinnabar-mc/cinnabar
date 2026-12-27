@@ -9,7 +9,7 @@ use simulation_clock::MAX_TICKS_PER_FRAME;
 use protocol_ids::ActorFlag;
 
 use super::{
-    ActorPose, ActorSnapshot, ActorStore,
+    ActorStore,
     placement::{reared_seat, seat_world_offset, wrap_degrees},
 };
 
@@ -32,33 +32,6 @@ impl Default for DrawnMount {
             alpha: 1.0,
             yaw: None,
         }
-    }
-}
-
-impl ActorSnapshot {
-    /// The pose a rider getting off is placed from: the target the mount still moves toward,
-    /// or where it stands.
-    fn exit_pose(&self) -> ActorPose {
-        if self.interpolation_ticks_remaining > 0 {
-            self.received_pose
-        } else {
-            self.current_pose()
-        }
-    }
-
-    /// The native origin a rider getting off is placed from.
-    #[must_use]
-    pub fn exit_origin(&self) -> [f32; 3] {
-        self.exit_pose()
-            .native_position(self.network_position_offset())
-    }
-
-    /// The way from where the mount last stood to [`Self::exit_origin`], whose heading orders
-    /// the sides a rider gets off on.
-    #[must_use]
-    pub fn exit_motion(&self) -> [f32; 3] {
-        let to = self.exit_pose().position;
-        std::array::from_fn(|axis| to[axis] - self.previous_pose.position[axis])
     }
 }
 
