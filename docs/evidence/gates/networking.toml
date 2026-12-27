@@ -140,6 +140,20 @@ summary = "Addressed-server joins and refusing gatherings assigned DEFAULT are u
 closes_when = "A retail comparison settles both."
 
 [[gap]]
+id = "networking-ice-lite-nomination"
+kind = "unverified"
+paths = ["core/go.mod", "core/proxy/nethernet_ice_test.go"]
+summary = "ICE-lite nomination and retry timing lack a retail comparison."
+closes_when = "Version-matched captures agree on STUN messages, order and timing with and without a lost check."
+
+[[gap]]
+id = "networking-bundled-ice-probes"
+kind = "defect"
+paths = ["core/go.mod"]
+summary = "A candidate bundled in the answer can trigger two simultaneous initial ICE checks for one pair."
+closes_when = "Repeated dials with a bundled candidate send one initial check for the pair."
+
+[[gap]]
 id = "networking-relay-config-bound"
 kind = "provisional"
 paths = ["core/proxy/addressed_relay.go"]
