@@ -57,15 +57,8 @@ fn zero_tick_health_after_timestamped_updates_keeps_the_session_and_effect_clock
     assert_eq!(health.current(), 18 * health.scale());
     assert_eq!(runtime.estimated_server_tick(1_050), Some(15_080));
     assert_eq!(remaining(&runtime, 1, 1_050), Some(Some(99)));
-    assert!(matches!(
-        runtime.apply_local_attributes(&mut player, health_attributes(4, 1_100, 15_078, 1.0)),
-        Err(UiRuntimeError::NonMonotonicServerTick {
-            previous: 15_079,
-            actual: 15_078,
-        })
-    ));
     runtime
-        .apply_local_attributes(&mut player, health_attributes(4, 1_100, 15_080, 17.0))
+        .apply_local_attributes(&mut player, health_attributes(4, 1_100, 15_078, 17.0))
         .unwrap();
     let health = runtime.hud().health().unwrap();
     assert_eq!(health.current(), 17 * health.scale());
@@ -147,7 +140,7 @@ fn zero_tick_add_update_remove_and_infinite_effects_keep_independent_durations()
 }
 
 #[test]
-fn presentation_estimate_does_not_replace_incoming_tick_ordering_or_survive_session_reset() {
+fn a_backward_tick_neither_rewinds_the_clock_nor_ends_the_session() {
     let mut runtime = UiRuntime::new(1);
     let mut player = player_state::PlayerState::new(1);
     runtime
@@ -161,13 +154,9 @@ fn presentation_estimate_does_not_replace_incoming_tick_ordering_or_survive_sess
         .unwrap();
     assert_eq!(runtime.estimated_server_tick(3_020), Some(80));
     assert_eq!(remaining(&runtime, 1, 3_020), Some(Some(60)));
-    assert!(matches!(
-        runtime.apply_local_attributes(&mut player, attributes(4, 3_030, 40)),
-        Err(UiRuntimeError::NonMonotonicServerTick {
-            previous: 41,
-            actual: 40
-        })
-    ));
+    runtime
+        .apply_local_attributes(&mut player, attributes(4, 3_030, 40))
+        .unwrap();
     assert_eq!(runtime.estimated_server_tick(3_030), Some(80));
     assert!(matches!(
         runtime.apply_local_effect(1, 3, effect(ActorEffectAction::Remove, 1, 0, 0), 3_040),

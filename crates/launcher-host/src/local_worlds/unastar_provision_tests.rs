@@ -3,10 +3,7 @@
 use std::sync::atomic::Ordering;
 
 use bridge::Backend;
-use launcher::{
-    install_layout::Platform as LayoutPlatform,
-    local_worlds::world::{NewWorld, UnavailableReason},
-};
+use launcher::local_worlds::world::{NewWorld, UnavailableReason};
 
 use super::super::{BDS_TRANSPORT, BEDROCK, FLAT, UnastarRunner};
 use super::*;
@@ -82,7 +79,7 @@ test "$line" = stop
 
 /// Use a release target even on hosts that cannot execute official BDS.
 pub(super) fn fixture(root: &Path) -> (UnastarRunner, [FakeMojang; 3]) {
-    let layout = launcher::test_support::scratch_at(LayoutPlatform::Linux, root);
+    let layout = launcher::test_support::scratch_in(root);
     let mut runner = UnastarRunner {
         binary_override: None,
         generator: None,

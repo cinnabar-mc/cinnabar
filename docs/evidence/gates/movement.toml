@@ -359,9 +359,9 @@ closes_when = "A native capture sets it."
 id = "movement-pitch-limit"
 kind = "unverified"
 gate = "P3.4-INPUT-CAMERA"
-paths = ["crates/client-presentation/src/camera.rs"]
-summary = "Pitch clamps at 89.9 degrees, unmeasured against native's 90."
-closes_when = "A retail capture sets the limit."
+paths = ["crates/client-presentation/src/camera.rs", "crates/session-world/src/camera.rs"]
+summary = "Look input clamps pitch at 89.9 degrees, unmeasured against native's 90; a server pitch beyond 90 turns the view upright along the same look direction, is sent wrapped but not turned upright while an eased move runs, and is not turned upright for server cameras, none of it compared with a retail capture."
+closes_when = "Retail captures set the limit and match each case."
 
 [[gap]]
 id = "movement-mouse-recapture"

@@ -87,8 +87,9 @@ impl LocalPhysicsController {
         input.sneak_profile = self.modes.sneak_profile();
         input.can_stand_on_snow = context.mode_intent.can_stand_on_snow;
         let item_use_modifier = input.item_use_movement_modifier;
-        let mut rotation = [input.yaw_degrees as f32, context.pitch];
-        let mut rotation_changed = false;
+        let view_aim = [input.yaw_degrees as f32, context.pitch];
+        let mut rotation = self.easing.tick_aim(view_aim);
+        let mut rotation_changed = rotation != view_aim;
         let retained_ticks = self
             .retained
             .history_capacity
@@ -341,9 +342,9 @@ impl LocalPhysicsController {
                         .network_height
                         .filter(|height| height.matches(state.position.y));
                     if let Some(eased) = eased_rotation {
-                        rotation = eased;
+                        rotation = self.easing.carried_aim(eased);
                         rotation_changed = true;
-                        self.easing.eased_rotation = Some(eased);
+                        self.easing.eased_rotation = Some(rotation);
                     }
                     // Only a tick with terrain uses up a teleport's skipped travel.
                     self.skip_travel_pending &= held.is_some();

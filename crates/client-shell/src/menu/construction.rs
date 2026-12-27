@@ -194,6 +194,7 @@ impl MenuRuntime {
                 auth_restart_requested: false,
                 account_core: None,
                 control_auth: None,
+                control_xuid: None,
                 sign_in_browser: Default::default(),
                 sign_in_requested: false,
                 sign_in_cancelled: false,

@@ -100,6 +100,29 @@ pub fn wrap_degrees(degrees: f32) -> f32 {
     wrapped - 180.0
 }
 
+/// The same look direction written from the other side of straight up or down: a `[yaw, pitch]`
+/// in degrees, with the pitch within half a turn of level.
+#[must_use]
+pub fn mirrored_aim([yaw, pitch]: [f32; 2]) -> [f32; 2] {
+    [wrap_degrees(yaw + 180.0), 180.0_f32.copysign(pitch) - pitch]
+}
+
+/// A `[yaw, pitch]` in degrees with the same look direction and a pitch within 90 of level, so a
+/// view along it is upright. An aim already within that is returned unchanged.
+#[must_use]
+pub fn upright_aim([yaw, pitch]: [f32; 2]) -> [f32; 2] {
+    // Wrapping rounds, which an ordinary pitch must not see.
+    if pitch.abs() <= 90.0 {
+        return [yaw, pitch];
+    }
+    let pitch = wrap_degrees(pitch);
+    if pitch.abs() > 90.0 {
+        mirrored_aim([yaw, pitch])
+    } else {
+        [yaw, pitch]
+    }
+}
+
 /// Vanilla look vector, quantized by the sine table that aim and the swimming trigger share.
 #[must_use]
 pub fn view_direction(pitch_degrees: f32, yaw_degrees: f32) -> Vec3 {
@@ -175,6 +198,45 @@ impl IndexMut<usize> for Vec3 {
             1 => &mut self.y,
             2 => &mut self.z,
             _ => panic!("Vec3 index {index} is out of range"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_upright_aim_carries_a_pitch_past_vertical_over_to_the_opposite_yaw() {
+        for (sent, upright) in [
+            ([30.0, 90.0], [30.0, 90.0]),
+            ([30.0, -90.0], [30.0, -90.0]),
+            ([30.0, 180.0], [-150.0, 0.0]),
+            ([30.0, -180.0], [-150.0, 0.0]),
+            ([30.0, 150.37], [-150.0, 29.63]),
+            ([30.0, -150.37], [-150.0, -29.63]),
+            ([30.0, 270.0], [30.0, -90.0]),
+            ([30.0, 350.0], [30.0, -10.0]),
+            ([30.0, -286.0], [30.0, 74.0]),
+            ([-170.0, 100.0], [10.0, 80.0]),
+        ] {
+            let aim = upright_aim(sent);
+            for (actual, expected) in aim.into_iter().zip(upright) {
+                assert!((actual - expected).abs() < 1.0e-4, "{sent:?} gave {aim:?}");
+            }
+            assert_eq!(upright_aim(aim), aim, "{sent:?}");
+        }
+        // An ordinary aim keeps every bit, whatever its yaw.
+        assert_eq!(upright_aim([725.3, -12.345_678]), [725.3, -12.345_678]);
+        for pitch in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert!(upright_aim([30.0, pitch])[1].is_nan(), "{pitch}");
+        }
+    }
+
+    #[test]
+    fn mirroring_an_aim_twice_returns_it() {
+        for aim in [[0.0, 110.0], [30.0, -150.0], [-90.0, 25.0], [175.0, -70.0]] {
+            assert_eq!(mirrored_aim(mirrored_aim(aim)), aim);
         }
     }
 }

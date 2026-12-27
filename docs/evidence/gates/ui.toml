@@ -564,6 +564,17 @@ paths = ["crates/mod-ui/src/mod_hud_editor.rs"]
 summary = "HUD editing lacks live acceptance."
 closes_when = "A live edit passes."
 
+[[gap]]
+id = "ui-backward-server-ticks"
+kind = "unverified"
+gate = "P5.2-HUD"
+paths = [
+    "crates/client-ui/src/ui_runtime/event_apply.rs",
+    "crates/client-ui/src/ui_runtime/gameplay_authority.rs",
+]
+summary = "Retail Bedrock handling of lagging or backward server ticks on attribute and HUD effect packets has not been live-compared against version-matched Bedrock."
+closes_when = "Matched retail runs confirm how lagging and backward server ticks affect HUD attributes, effects and presentation timing."
+
 # Chat
 [[gap]]
 id = "ui-chat-completion"

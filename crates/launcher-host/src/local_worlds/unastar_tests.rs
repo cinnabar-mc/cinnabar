@@ -1,13 +1,10 @@
 use std::{fs, path::Path};
 
 use bridge::{Backend, Transport, WorldState};
-use launcher::{
-    install_layout::Platform,
-    local_worlds::{
-        Effect, Event, Input, WorldsMenu,
-        prompt::{PromptButton, PromptFor, PromptKind},
-        world::{NewWorld, PrefsUpdate, UnavailableReason},
-    },
+use launcher::local_worlds::{
+    Effect, Event, Input, WorldsMenu,
+    prompt::{PromptButton, PromptFor, PromptKind},
+    world::{NewWorld, PrefsUpdate, UnavailableReason},
 };
 
 use super::*;
@@ -21,7 +18,7 @@ use crate::local_worlds::{
 
 /// Isolate both overrides without changing the environment of other tests.
 fn runner(root: &Path) -> UnastarRunner {
-    let layout = launcher::test_support::scratch_at(Platform::Linux, root);
+    let layout = launcher::test_support::scratch_in(root);
     let mut runner = UnastarRunner {
         binary_override: None,
         generator: None,
@@ -47,7 +44,7 @@ fn explicit_binary_must_exist_and_precedes_install_then_core_sibling() {
     } else {
         "unastar"
     };
-    let layout = launcher::test_support::scratch_at(Platform::Linux, dir.path());
+    let layout = launcher::test_support::scratch_in(dir.path());
     let sibling = layout.core_executable.with_file_name(name);
     let installed = layout.user_data_root.join("unastar").join(name);
     fs::create_dir_all(sibling.parent().unwrap()).unwrap();

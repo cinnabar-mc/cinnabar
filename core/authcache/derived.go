@@ -568,11 +568,22 @@ func (s *Account) Closed() bool { return s.ctx.Err() != nil }
 // WaitRejected waits until this runtime or ctx ends and reports whether the runtime ended because
 // Microsoft rejected its sign-in.
 func (s *Account) WaitRejected(ctx context.Context) bool {
+	return errors.Is(s.waitEnd(ctx), errSignInRejected)
+}
+
+// WaitSignInEnded waits until this runtime or ctx ends and reports whether the runtime ended because
+// its saved sign-in was rejected, replaced or removed.
+func (s *Account) WaitSignInEnded(ctx context.Context) bool {
+	return signInEnded(s.waitEnd(ctx))
+}
+
+// waitEnd returns why this runtime ended, or nil once ctx ends.
+func (s *Account) waitEnd(ctx context.Context) error {
 	select {
 	case <-ctx.Done():
-		return false
+		return nil
 	case <-s.ctx.Done():
-		return errors.Is(context.Cause(s.ctx), errSignInRejected)
+		return context.Cause(s.ctx)
 	}
 }
 

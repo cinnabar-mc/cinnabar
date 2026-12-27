@@ -771,11 +771,12 @@ mod tests {
         assert_eq!(body.account.state, AuthState::AwaitingCode);
         assert_eq!(body.account.user_code.as_deref(), Some("AB12"));
         let events = br#"{"jsonrpc":"2.0","id":1,"result":{"schema_version":1,
-            "auth":{"state":"signed_in","gamertag":"Steve"},
+            "auth":{"state":"signed_in","gamertag":"Steve","xuid":"2535400000000001"},
             "disconnect":{"reason":7,"message":"banned","sequence":2},
             "transfer":{"host":"n.example","port":19133,"sequence":1}}}"#;
         let events: Events = parse_response(events).expect("events");
         assert_eq!(events.auth.gamertag.as_deref(), Some("Steve"));
+        assert_eq!(events.auth.xuid.as_deref(), Some("2535400000000001"));
         assert_eq!(events.disconnect.expect("disconnect").sequence, 2);
         assert_eq!(events.transfer.expect("transfer").port, 19133);
         let quiet =

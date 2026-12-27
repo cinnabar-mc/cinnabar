@@ -1,4 +1,7 @@
-use std::net::{TcpListener, UdpSocket};
+use std::{
+    net::{TcpListener, UdpSocket},
+    sync::atomic::{AtomicU32, Ordering},
+};
 
 use super::world::{WorldError, failed};
 
@@ -9,7 +12,10 @@ pub(crate) const BDS_CONTAINER_UDP_PORT: u16 = 32000;
 /// go-nethernet's LAN discovery port, where BDS answers discovery requests.
 pub(crate) const LAN_DISCOVERY_PORT: u16 = 7551;
 const MAX_PORT: u32 = 65_535;
+const DYNAMIC_PORT_START: u32 = 49_152;
+const REGISTERED_PORT_START: u32 = 10_000;
 const AUTOMATIC_ATTEMPTS: usize = 32;
+const STRIDED_ATTEMPTS: u32 = 64;
 
 /// The loopback `host:port` of `port`.
 pub(crate) fn loopback(port: u16) -> String {
@@ -37,7 +43,45 @@ pub(crate) fn free_bds_port(players: u32, port: u16) -> Result<u16, WorldError> 
         }
         return reserve(players, port);
     }
-    automatic_bds_port(players, || TcpListener::bind((LOCAL_SERVER_HOST, 0)))
+    automatic_bds_port(players, || TcpListener::bind((LOCAL_SERVER_HOST, 0))).or_else(|_| {
+        // Sequential OS ephemeral ports can stay trapped inside a 100-port Windows Hyper-V/WinNAT
+        // UDP excluded range; step widely across the dynamic range to leave the blocked band.
+        static NEXT_SEED: AtomicU32 = AtomicU32::new(0);
+        let seed = std::process::id()
+            .wrapping_add(NEXT_SEED.fetch_add(1, Ordering::Relaxed).wrapping_mul(17));
+        strided_bds_port(players, seed, |candidate| reserve(players, candidate))
+    })
+}
+
+/// Probes widely spaced candidate ports when sequential OS ephemeral picks all hit a blocked band.
+fn strided_bds_port(
+    players: u32,
+    seed: u32,
+    mut try_port: impl FnMut(u16) -> Result<u16, WorldError>,
+) -> Result<u16, WorldError> {
+    let max_start = MAX_PORT - players + 1;
+    let range_start = if max_start >= DYNAMIC_PORT_START + STRIDED_ATTEMPTS {
+        DYNAMIC_PORT_START
+    } else {
+        REGISTERED_PORT_START.min(max_start)
+    };
+    let span = max_start - range_start + 1;
+    let attempts = span.min(STRIDED_ATTEMPTS);
+    let step = (span / attempts).max(1);
+    let offset = seed % span;
+    let mut last_error = None;
+    for attempt in 0..attempts {
+        let candidate = range_start + (offset + attempt * step) % span;
+        let candidate = u16::try_from(candidate).expect("strided candidate fits u16");
+        match try_port(candidate) {
+            Ok(port) => return Ok(port),
+            Err(error) => last_error = Some(error),
+        }
+    }
+    Err(failed(format!(
+        "no available loopback NetherNet port range for {players} players: {}",
+        last_error.expect("at least one strided candidate was attempted")
+    )))
 }
 
 /// Tries bounded ephemeral candidates while checking the complete UDP window.

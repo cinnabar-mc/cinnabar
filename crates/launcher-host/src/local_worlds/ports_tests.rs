@@ -199,3 +199,47 @@ fn udp_windows_name_every_port() {
         "127.0.0.1:5000-5007:32000-32007"
     );
 }
+
+#[test]
+fn strided_fallback_escapes_a_contiguous_excluded_port_block() {
+    let players = 3;
+    let excluded = 50_800u16..=50_999u16;
+    let start_in_block = u32::from(50_829u16) - DYNAMIC_PORT_START;
+    let mut tried = Vec::new();
+    let selected = strided_bds_port(players, start_in_block, |candidate| {
+        tried.push(candidate);
+        let end = candidate + u16::try_from(players - 1).expect("window fits");
+        if excluded.contains(&candidate) || excluded.contains(&end) {
+            Err(failed(format!(
+                "reserve UDP transport port {candidate}: permission denied"
+            )))
+        } else {
+            Ok(candidate)
+        }
+    })
+    .expect("strided probe leaves the 200-port excluded block");
+    assert_eq!(tried[0], 50_829);
+    assert!(tried.len() <= 2, "expected immediate leap: {tried:?}");
+    assert!(!excluded.contains(&selected));
+
+    let mut seen = std::collections::HashSet::new();
+    let error = strided_bds_port(players, 0, |candidate| {
+        assert!(seen.insert(candidate), "duplicate candidate {candidate}");
+        assert!(u32::from(candidate) >= DYNAMIC_PORT_START);
+        assert!(u32::from(candidate) <= MAX_PORT - players + 1);
+        Err(failed(format!("reserve UDP transport port {candidate}")))
+    })
+    .expect_err("all candidates blocked");
+    assert_eq!(seen.len(), STRIDED_ATTEMPTS as usize);
+    assert!(
+        error
+            .to_string()
+            .contains("no available loopback NetherNet port range"),
+        "{error}"
+    );
+
+    let large_players = 20_000;
+    let large = strided_bds_port(large_players, 0, Ok).expect("large player window");
+    assert!(u32::from(large) >= REGISTERED_PORT_START);
+    assert!(u32::from(large) <= MAX_PORT - large_players + 1);
+}
