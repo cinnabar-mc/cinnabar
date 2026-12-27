@@ -219,6 +219,14 @@ summary = "When the server starts a swim while jump is held, one tick's 0.04 upw
 closes_when = "A scripted server-started swim with jump held draws no correction."
 
 [[gap]]
+id = "movement-knock-beside-correction"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/gameplay/src/movement/physics/rewind.rs"]
+summary = "A knock for the newest tick that arrives with a correction due loses its speed to that rewind until the next one, which draws a second correction; no vanilla recording covers it."
+closes_when = "A vanilla recording with a knock beside a correction replays exactly."
+
+[[gap]]
 id = "movement-landed-piston-rows"
 kind = "unverified"
 gate = "P3-MOVEMENT"
