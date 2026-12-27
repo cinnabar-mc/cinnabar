@@ -290,8 +290,11 @@ def without_symlinks(member):
 LINKED_SUFFIXES = {"", ".exe", ".pdb", ".o", ".dwo", ".dwp"}
 
 
-# The hash Cargo appends to a unit's output files and build directories.
-UNIT_HASH = re.compile(r"-([0-9a-f]{16})(?=[./\\]|$)")
+# A 16-hex Cargo unit hash directory name (Cargo 1.100+ `build/<pkg>/<hash>/`).
+HEX_HASH = re.compile(r"^[0-9a-f]{16}$")
+
+# The hash Cargo puts in legacy names (`-<hash>`) and 1.100+ paths (`build/<pkg>/<hash>/`).
+UNIT_HASH = re.compile(r"(?:-|(?:^|[/\\])build[/\\][^/\\]+[/\\])([0-9a-f]{16})(?=[./\\]|$)")
 
 
 def live_units(messages):
@@ -333,11 +336,43 @@ def read_live_units(env):
     return live
 
 
-def linked_output(relative, is_dir, live=None):
+def is_cargo_profile(path):
+    """Whether `path` is a Cargo profile directory in legacy or Cargo 1.100+ layout."""
+    if not path.is_dir():
+        return False
+    if (
+        (path / ".fingerprint").is_dir()
+        or (path / ".cargo-build-lock").is_file()
+        or (path / ".cargo-lock").is_file()
+    ):
+        return True
+    build = path / "build"
+    return build.is_dir() and any(
+        (unit / "fingerprint").is_dir()
+        for pkg in build.iterdir() if pkg.is_dir()
+        for unit in pkg.iterdir() if unit.is_dir()
+    )
+
+
+def is_build_script_unit(unit_dir):
+    """Whether a Cargo 1.100+ unit directory under `build/<pkg>/<hash>` belongs to a build script."""
+    if (unit_dir / "run").is_dir():
+        return True
+    fingerprint = unit_dir / "fingerprint"
+    if not fingerprint.is_dir():
+        return False
+    return any(
+        entry.name.startswith(("build-script-", "run-build-script-"))
+        for entry in fingerprint.iterdir()
+    )
+
+
+def linked_output(relative, is_dir, live=None, build_script=False):
     """Whether a path relative to a Cargo profile directory is left out of saved caches.
 
-    With `live` unit hashes, `deps/` files and `build/` directories of other units are left out
-    too: Cargo never deletes superseded units, so they would otherwise grow every saved cache.
+    With `live` unit hashes, superseded units in `deps/` and `build/` (both legacy
+    `build/<pkg>-<hash>` and Cargo 1.100+ `build/<pkg>/<hash>`) are left out too: Cargo never
+    deletes superseded units, so they would otherwise grow every saved cache.
     """
     parts = relative.split("/")
     if parts[0] in ("examples", "incremental"):
@@ -346,6 +381,14 @@ def linked_output(relative, is_dir, live=None):
         unit = UNIT_HASH.search(parts[1])
         if unit and unit.group(1) not in live:
             return True
+    if live is not None and len(parts) == 3 and parts[0] == "build" and HEX_HASH.fullmatch(parts[2]):
+        if parts[2] not in live:
+            return True
+    if len(parts) == 5 and parts[0] == "build" and parts[3] == "out" and HEX_HASH.fullmatch(parts[2]):
+        if build_script:
+            return False
+        suffix = PurePosixPath(parts[-1]).suffix
+        return suffix == ".dSYM" if is_dir else suffix in LINKED_SUFFIXES
     if len(parts) > (2 if parts[0] == "deps" else 1):
         return False
     suffix = PurePosixPath(parts[-1]).suffix
@@ -379,14 +422,32 @@ def cache_entries(paths, live=None, pinned=None):
     for index, root, matches in archive_roots(paths):
         for match in matches:
             yield index, root, match, True
-            # Only Cargo profile directories have fingerprints; Go's cache names have no suffix.
-            profile = (match / ".fingerprint").is_dir()
+            # Only Cargo profile directories have fingerprints or lock files; Go caches do not.
+            profile = is_cargo_profile(match)
+            build_scripts = {}
             for directory, dirs, files in os.walk(match):
                 for name in sorted(dirs) + sorted(files):
                     path = Path(directory, name)
                     relative = path.relative_to(match).as_posix()
-                    kept = not (profile and linked_output(relative, name in dirs, live)
-                                or match.name == "git" and stale_checkout(relative, pinned))
+                    build_script = False
+                    if profile:
+                        parts = relative.split("/")
+                        if (
+                            len(parts) == 5
+                            and parts[0] == "build"
+                            and parts[3] == "out"
+                            and HEX_HASH.fullmatch(parts[2])
+                        ):
+                            unit_key = (parts[1], parts[2])
+                            if unit_key not in build_scripts:
+                                build_scripts[unit_key] = is_build_script_unit(
+                                    match / "build" / parts[1] / parts[2]
+                                )
+                            build_script = build_scripts[unit_key]
+                    kept = not (
+                        profile and linked_output(relative, name in dirs, live, build_script)
+                        or match.name == "git" and stale_checkout(relative, pinned)
+                    )
                     if not kept and name in dirs:
                         dirs.remove(name)
                     yield index, root, path, kept
