@@ -25,6 +25,7 @@ use super::{
     Cancel,
     bds::{self, BDS_START_TIMEOUT, BDS_TRANSPORT, WORLDS_DIR},
     create_private_dir,
+    file_cache::FileCache,
     ports::{free_bds_port, loopback, udp_port_range},
     process::{
         HostGrant, Instance, Launch, Runner, SAVE_BUDGET, StartSpec, launch, launch_observed,
@@ -35,7 +36,7 @@ use super::{
 
 const BIN_ENV: &str = "CINNABAR_UNASTAR_BIN";
 const CONFIG_FILE: &str = "unastar.toml";
-const UNASTAR_READY_MARKER: &str = "Server ready, entering tick loop";
+pub(super) const UNASTAR_READY_MARKER: &str = "Server ready, entering tick loop";
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_CAPABILITIES_BYTES: usize = 16 * 1024;
 const FLAT: &str = "super_flat";
@@ -109,6 +110,8 @@ pub(super) struct UnastarRunner {
     sibling: PathBuf,
     runtime: PathBuf,
     generator: Option<String>,
+    /// Whether each probed local build has the Bedrock generator and needs runtime data.
+    local_builds: FileCache<(bool, bool)>,
 }
 
 impl UnastarRunner {
@@ -123,6 +126,7 @@ impl UnastarRunner {
             sibling: layout.core_executable.with_file_name(name),
             runtime: layout.user_data_root.join("unastar-runtime"),
             generator: env::var("CINNABAR_UNASTAR_GENERATOR").ok(),
+            local_builds: FileCache::default(),
         }
     }
 
@@ -182,19 +186,22 @@ impl UnastarRunner {
             // Provisioning already checked both capabilities.
             (true, true)
         } else {
-            match probe_capabilities(&binary, &self.runtime, cancel, PROBE_TIMEOUT) {
-                Ok(build) => (
+            let probe = || match probe_capabilities(&binary, &self.runtime, cancel, PROBE_TIMEOUT) {
+                Ok(build) => Ok(Some((
                     build.generators.iter().any(|kind| kind == BEDROCK),
                     build.runtime_data,
-                ),
-                Err(_) if cancel.is_cancelled() => return Err(WorldError::Cancelled),
+                ))),
+                Err(_) if cancel.is_cancelled() => Err(WorldError::Cancelled),
                 Err(error) => {
                     tracing::warn!(
                         "Unastar --capabilities failed ({error}), assuming a legacy build"
                     );
-                    (false, false)
+                    Ok(None)
                 }
-            }
+            };
+            self.local_builds
+                .get_or_check(&binary, probe)?
+                .unwrap_or_default()
         };
         let kind = self.generator_kind(generator, bedrock);
         let mut command = Command::new(binary);

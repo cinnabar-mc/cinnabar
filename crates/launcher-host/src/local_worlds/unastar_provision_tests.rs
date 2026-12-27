@@ -156,6 +156,14 @@ pub(super) fn publish(
     *lock(&cache.next_check) = None;
 }
 
+/// Change a file in place at a time of its own, however coarse the filesystem's clock is.
+pub(super) fn rewrite(path: &Path, bytes: &[u8]) {
+    fs::write(path, bytes).unwrap();
+    let file = File::options().write(true).open(path).unwrap();
+    file.set_modified(std::time::SystemTime::now() - CHECK_INTERVAL)
+        .unwrap();
+}
+
 /// Count requests independently for each source.
 pub(super) fn hits(servers: &[FakeMojang; 3]) -> [usize; 3] {
     servers
@@ -331,7 +339,7 @@ fn local_builds_skip_release_downloads_and_reuse_verified_worldgen_data() {
     };
     publish().unwrap();
     let damaged = vec![0; fs::read(&jar).unwrap().len()];
-    fs::write(&jar, &damaged).unwrap();
+    rewrite(&jar, &damaged);
     assert!(runner.configure(&spec, 1, &Cancel::never()).is_err());
     assert_eq!(hits(&servers), [0, 1, 2]);
     assert!(publish().is_err());

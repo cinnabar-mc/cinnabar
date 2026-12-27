@@ -138,8 +138,11 @@ fn infinite_detects_bedrock_and_picks_up_a_replaced_binary() {
     );
     runner.binary_override = Some(binary.clone());
     assert_eq!(configured_kind(&runner, Generator::Normal), "bedrock");
+    let probed = dir.path().join("probed");
+    fs::remove_file(&probed).unwrap();
     runner.generator = Some(String::new());
     assert_eq!(configured_kind(&runner, Generator::Normal), "bedrock");
+    assert!(!probed.exists(), "an unchanged binary was probed again");
 
     runner.generator = None;
     let len = binary.metadata().unwrap().len();
@@ -147,6 +150,7 @@ fn infinite_detects_bedrock_and_picks_up_a_replaced_binary() {
     assert_eq!(replaced, binary);
     assert_ne!(replaced.metadata().unwrap().len(), len);
     assert_eq!(configured_kind(&runner, Generator::Normal), "super_flat");
+    assert!(probed.exists());
 }
 
 #[test]
