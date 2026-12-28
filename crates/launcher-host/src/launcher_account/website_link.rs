@@ -25,7 +25,7 @@ pub(super) async fn submit(dir: &Path, xuid: &str, code: &str) -> Option<Website
     }
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let seq = NEXT
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
         .ok()?;
     let secret = crate::launcher_core::website_link_key(dir)?;
     let key = LessSafeKey::new(UnboundKey::new(&aead::AES_256_GCM, secret.as_ref()).ok()?);
