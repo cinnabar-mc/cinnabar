@@ -381,12 +381,38 @@ fn desktop_step(
     run_frame(world, captured)
 }
 
+/// Replaces the server's say on whether the player may use doors and switches.
+fn permit_switches(world: &mut World, permitted: bool) {
+    use client_world::game_mode_capabilities::{ability_bit::DOORS_AND_SWITCHES, ability_layer};
+    let mut player = world.resource_mut::<client_state::PlayerRuntime>();
+    player.facts.bind_local_abilities(7, 1, 1, true);
+    let layer = protocol::AbilityLayerEvidence {
+        layer_type: ability_layer::BASE as u16,
+        abilities: DOORS_AND_SWITCHES,
+        values: if permitted { DOORS_AND_SWITCHES } else { 0 },
+        fly_speed_bits: 0,
+        vertical_fly_speed_bits: 0,
+        walk_speed_bits: 0,
+    };
+    let update = protocol::AbilitiesUpdate {
+        actor_unique_id: 1,
+        player_permission: 0,
+        command_permission: 0,
+        layers: protocol::AbilityLayersEvidence::Received(vec![layer].into()),
+    };
+    player.facts.apply_local_abilities(7, 1, 1, update);
+    let caps = player.facts.game_mode_capabilities().unwrap();
+    assert_eq!((caps.can_use_switches, caps.can_build), (permitted, true));
+}
+
 /// A tap on a block while a server release waits brushes that block once the release is out, even
-/// though the button is up again by then. It never reaches another item, block or actor.
+/// though the button is up again by then. It never reaches another item, block or actor, nor
+/// turns into the block's own use.
 #[test]
 fn a_tap_behind_a_waiting_server_release_brushes_only_its_own_block() {
     type Change = fn(&mut World);
-    let changes: [(&str, Change); 6] = [
+    const LEVER: &str = "lever becoming usable";
+    let changes: [(&str, Change); 7] = [
         ("nothing", |_| {}),
         ("slot", |world| {
             world
@@ -415,10 +441,16 @@ fn a_tap_behind_a_waiting_server_release_brushes_only_its_own_block() {
         ("jukebox instead", |world| {
             set_blocks(world, EYE, &[(FLOOR, "minecraft:jukebox")]);
         }),
+        (LEVER, |world| permit_switches(world, true)),
     ];
     let mut wrong = Vec::new();
     for (name, change) in changes {
         let (mut world, mut captured) = brush_fixture(None);
+        if name == LEVER {
+            let above_floor = [FLOOR[0], FLOOR[1] + 1, FLOOR[2]];
+            set_blocks(&mut world, EYE, &[(above_floor, "minecraft:lever")]);
+            permit_switches(&mut world, false);
+        }
         world.init_resource::<crate::melee::MeleeTarget>();
         world.init_resource::<client_state::GameplayScreenControls>();
         world.resource_scope(|world, mut ui: Mut<UiRuntimeResource>| {
@@ -443,6 +475,10 @@ fn a_tap_behind_a_waiting_server_release_brushes_only_its_own_block() {
         let edges = [false, true, false];
         let waiting = desktop_step(&mut world, &mut router, &mut captured, &edges);
         assert_eq!(waiting, Sent::default(), "{name}");
+        assert!(
+            world.resource::<BlockUseRuntime>().press_pending(),
+            "{name}"
+        );
 
         change(&mut world);
         world.resource_scope(
@@ -455,6 +491,8 @@ fn a_tap_behind_a_waiting_server_release_brushes_only_its_own_block() {
         let mut sent = Sent::default();
         for _ in 0..3 {
             let frame = desktop_step(&mut world, &mut router, &mut captured, &[]);
+            sent.swings += frame.swings;
+            sent.started_using |= frame.started_using;
             sent.uses.extend(frame.uses);
             sent.releases += frame.releases;
             sent.actors += frame.actors;
@@ -463,6 +501,7 @@ fn a_tap_behind_a_waiting_server_release_brushes_only_its_own_block() {
             Sent {
                 uses: vec![(Some(ItemUseTrigger::PlayerInput), FLOOR, true)],
                 releases: 1,
+                started_using: true,
                 ..Sent::default()
             }
         } else {
