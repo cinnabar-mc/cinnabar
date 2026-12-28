@@ -5,7 +5,10 @@ use json_ui::{
     vanilla::{Control, Renderer},
 };
 use std::sync::{Arc, Weak};
-use ui::mod_hud::VanillaElement::{self, *};
+use ui::mod_hud::VanillaElement::{
+    self, Actionbar, AirBubbles, Armor, BossBars, Experience, Health, Hotbar, MountHealth,
+    PaperDoll, SelectedItemName, Title,
+};
 
 /// Classifications share the lifetime of the emitted layout, including animated relayouts.
 /// A weak identity prevents address reuse without keeping any old draw nodes alive.
