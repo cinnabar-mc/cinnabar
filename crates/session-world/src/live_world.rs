@@ -84,6 +84,7 @@ pub struct WorldSession {
     /// without moving them until then.
     pub joining: bool,
     pub respawn: gameplay::respawn::RespawnLifecycle,
+    pub requested_items: gameplay::transaction_reply::RequestedItems,
     /// StartGame's cache candidate, including worlds with an empty level ID.
     pub level_identity: Option<u64>,
 }
@@ -112,6 +113,7 @@ impl WorldSession {
             dimension_transfer: Default::default(),
             joining: false,
             respawn: Default::default(),
+            requested_items: Default::default(),
             level_identity: None,
         }
     }

@@ -23,6 +23,7 @@ mod rockets;
 mod server_flag;
 mod server_flag_model;
 mod server_repeat;
+mod server_transaction;
 mod use_on;
 
 fn crossbow_duration() -> u32 {

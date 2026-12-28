@@ -632,6 +632,62 @@ pub fn use_actor_packet(request: ActorUseRequest) -> Result<crate::Packet, Actor
     }))
 }
 
+/// Reads the transactions the native client answers. It runs each one it receives, and only these
+/// actions send a transaction of their own: block use, destruction, actor item interaction and
+/// use completion apply without one. It refuses the offhand.
+pub(crate) fn transaction_request(
+    packet: &InventoryTransaction,
+) -> Option<crate::TransactionRequestEvent> {
+    use crate::TransactionRequestEvent as Request;
+    let hotbar = |slot: wire::ZigZag32| {
+        u8::try_from(slot.0)
+            .ok()
+            .filter(|slot| *slot < crate::HOTBAR_SLOT_COUNT)
+    };
+    match &packet.transaction {
+        InventoryTransactionPacketData::ItemUseOnActorInventoryTransaction {
+            runtime_id,
+            action_type,
+            hand: HandSlot::Mainhand,
+            hit_position,
+            ..
+        } => Some(Request::Actor {
+            actor_runtime_id: runtime_id.0,
+            action: match action_type {
+                ItemUseOnActorInventoryTransactionActionType::Interact => ActorUseAction::Interact,
+                ItemUseOnActorInventoryTransactionActionType::Attack => ActorUseAction::Attack,
+                _ => return None,
+            },
+            hit_position: hit_position.to_array(),
+        }),
+        InventoryTransactionPacketData::ItemUseInventoryTransaction(transaction)
+            if transaction.hand == HandSlot::Mainhand =>
+        {
+            let slot = hotbar(transaction.slot)?;
+            match transaction.action_type {
+                ItemUseInventoryTransactionActionType::Use => Some(Request::UseItem { slot }),
+                ItemUseInventoryTransactionActionType::UseAsAttack
+                    if transaction.client_cooldown_state
+                        == ItemUseInventoryTransactionClientCooldownState::Off =>
+                {
+                    Some(Request::UseItemAsAttack {
+                        slot,
+                        direction: (transaction.click_position - transaction.from_position)
+                            .to_array(),
+                    })
+                }
+                _ => None,
+            }
+        }
+        InventoryTransactionPacketData::ItemReleaseInventoryTransaction {
+            action_type: ItemReleaseInventoryTransactionActionType::Release,
+            hand: HandSlot::Mainhand,
+            ..
+        } => Some(Request::ReleaseItem),
+        _ => None,
+    }
+}
+
 /// Why the local arm swung, as carried by an outbound swing animation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]

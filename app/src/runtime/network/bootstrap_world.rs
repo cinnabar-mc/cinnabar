@@ -173,6 +173,7 @@ pub(super) fn build(
         dimension_transfer: Default::default(),
         joining: true,
         respawn: Default::default(),
+        requested_items: Default::default(),
         level_identity,
         stream,
     }

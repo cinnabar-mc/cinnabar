@@ -668,6 +668,30 @@ summary = "In Bedrock 26.30 any hotbar selection, digit keys included, uses up t
 closes_when = "A wheel event after a digit key in the same frame leaves the digit's slot selected."
 
 [[gap]]
+id = "gameplay-server-transaction-reply"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["app/src/runtime/world.rs", "crates/gameplay/src/transaction_reply.rs"]
+summary = "Replies to server inventory transactions have not been compared with retail packets."
+closes_when = "Matching requests give the same reply bytes on retail and here."
+
+[[gap]]
+id = "gameplay-server-transaction-item-effects"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/gameplay/src/transaction_reply.rs"]
+summary = "Server item use, item attack and release transactions are answered without running the item's local effects."
+closes_when = "Each action has the same local effects as on retail."
+
+[[gap]]
+id = "gameplay-server-transaction-block-effects"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/protocol/src/interaction.rs"]
+summary = "Server block use and destruction transactions are ignored instead of changing the block locally."
+closes_when = "Both actions change the block as on retail."
+
+[[gap]]
 id = "gameplay-mislabelled-item-blocks"
 kind = "defect"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"

@@ -205,6 +205,7 @@ pub(crate) fn reconcile_world_stream_before_physics(
         pending_surface_spawn,
         dimension_transfer,
         respawn,
+        requested_items,
         ..
     }) = client_world.session.as_mut()
     else {
@@ -275,8 +276,10 @@ pub(crate) fn reconcile_world_stream_before_physics(
         stream.current_dimension(),
         &mut server_camera,
     );
+    // A cooldown behind a waiting item attack must not show in its reply.
     crate::item_use::server_cooldowns::apply(
         stream,
+        requested_items.next_item_attack(),
         movement.completed_tick(),
         item_use.as_deref_mut(),
         melee.as_deref_mut(),
@@ -293,6 +296,12 @@ pub(crate) fn reconcile_world_stream_before_physics(
     respawn.synchronize_session(Some(clock.session_generation()));
     let controls = stream.take_committed_controls();
     respawn.retain_committed_input_hold(&controls);
+    requested_items.retire(stream.committed_sequence(), &controls);
+    if let Some(item_use) = item_use.as_deref_mut() {
+        for (sequence, held) in requested_items.releases() {
+            item_use.receive_server_release(sequence, held);
+        }
+    }
     let latency_blocked = network
         .as_ref()
         .is_some_and(|network| network.flush_latency_reply().is_err());
@@ -339,7 +348,11 @@ pub(crate) fn reconcile_world_stream_before_physics(
             dimension_transfer.acknowledge(dimension_epoch);
             continue;
         }
-        if let CommittedControlEvent::NetworkStackLatency { creation_time, .. } = control {
+        if matches!(
+            control,
+            CommittedControlEvent::NetworkStackLatency { .. }
+                | CommittedControlEvent::TransactionRequest { .. }
+        ) {
             // Earlier controls already applied; the reply and later ones wait for older inputs to send.
             if movement.has_unsent_inputs() {
                 movement.set_control_fence_pending(true);
@@ -351,9 +364,45 @@ pub(crate) fn reconcile_world_stream_before_physics(
                 stream.restore_committed_controls(std::iter::once(control).chain(controls));
                 return;
             };
-            match network.send_latency_reply(creation_time) {
+            let reply = || match control {
+                CommittedControlEvent::NetworkStackLatency { creation_time, .. } => {
+                    Some(protocol::network_stack_latency_reply(creation_time))
+                }
+                CommittedControlEvent::TransactionRequest { sequence, request } => {
+                    let held = requested_items.take(sequence)?;
+                    // Vanilla refuses every transaction while the player is dead. The death
+                    // itself already cleared what a release behind it owes.
+                    if respawn.awaiting_respawn()
+                        && request != protocol::TransactionRequestEvent::ReleaseItem
+                    {
+                        return None;
+                    }
+                    gameplay::transaction_reply::transaction_reply(
+                        request,
+                        gameplay::transaction_reply::ReplyContext {
+                            sequence,
+                            held,
+                            player_position: movement.completed_position(),
+                            tick: movement.completed_tick(),
+                            world: stream.authority(),
+                            physics: &mut local_physics,
+                            item_use: item_use.as_deref_mut().map(|item_use| &mut **item_use),
+                            melee: melee.as_deref_mut().map(|melee| &mut **melee),
+                        },
+                    )
+                }
+                _ => None,
+            };
+            match network.send_control_reply(reply) {
                 Ok(()) => {
                     movement.set_control_fence_pending(network.has_pending_latency_reply());
+                    crate::item_use::server_cooldowns::apply(
+                        stream,
+                        requested_items.next_item_attack(),
+                        movement.completed_tick(),
+                        item_use.as_deref_mut(),
+                        melee.as_deref_mut(),
+                    );
                     gameplay::movement::trace_server_control(&movement, &local_physics, &control)
                 }
                 Err(protocol::BatchSendError::Full) => {
