@@ -128,7 +128,7 @@ impl State {
         presentation.begin();
         facts.begin();
         files.begin();
-        *storage = Default::default();
+        storage.revoke();
         controls.rollback();
         environment.rollback();
         inventory.begin();

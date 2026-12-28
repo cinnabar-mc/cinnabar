@@ -34,13 +34,13 @@ Use `storage::write("notes", bytes)` to save opaque bytes. Each accepted request
 | `write(name, data)` | `Done` after atomic replacement |
 | `remove(name)` | `Done` or `Missing` |
 
-The worker runs requests in submission order. You can submit a write and a read together, then poll the read first. The worker decodes the file once per batch and atomically saves changed bytes once. An identical write succeeds without a replacement. If publication fails, the first change and subsequent requests in that batch report errors.
+The worker runs requests in submission order. You can submit a write and a read together, then poll the read first. The worker decodes the file once per batch and atomically saves all its changes together. It saves first when a request would change a document that the batch already changed, so every result describes bytes that reached disk. An identical write succeeds without a replacement. If a save fails, its first change and all subsequent requests in that batch report errors.
 
-Up to eight requests may be outstanding, including unconsumed results. Another request returns an error. Polling an unknown or consumed ID also returns an error. More than 32 calls per callback, including polls and refusals, trap the guest. World changes preserve pending requests and results while the guest survives. A guest restart discards the IDs. Committed disk work still drains on normal exit.
+Up to eight requests may be outstanding, including unconsumed results. Another request returns an error. Polling an unknown or consumed ID also returns an error. More than 32 calls per callback, including polls and refusals, trap the guest. World changes preserve pending requests and results while the guest survives. A guest restart discards the IDs. Requests committed by a successful callback still finish, even if a later callback traps or the client exits normally.
 
 Use visible ASCII names of up to 128 bytes. Letter case is ignored, so `Notes` and `notes` replace the same value. The [output folder](#output-folders) name restrictions apply to each name, and separators are forbidden. Each document can hold 512 KiB. The component may keep 128 documents totaling at most 8 MiB. See the [limits](../reference/limits.md) for the SDK constants.
 
-The host stores all names and bytes in one file beside the JSON companion, replacing its final `.json` with `.documents`. It follows the same marketplace transfers and removal rules as settings. Reinstalling at the same path reuses surviving companions. Removing the mod through the library deletes its unshared companions. Move both files when moving the component yourself.
+The host stores all names and bytes in one file beside the component, named after its whole file name with `.documents` added, such as `notes.wasm.documents`. Components that differ only by extension share a settings file but never documents. The file follows the same marketplace transfers and removal rules as settings. Reinstalling at the same path reuses surviving companions. Removing the mod through the library deletes its unshared companions. If one of the files is locked, the mod and its data stay installed so you can remove it again. Move both files when moving the component yourself.
 
 ## Writing settings that survive your own updates
 

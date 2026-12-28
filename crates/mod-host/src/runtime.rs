@@ -629,7 +629,7 @@ impl Instance {
         state.hud.revoke();
         state.presentation = Default::default();
         state.files.revoke();
-        state.storage = Default::default();
+        state.storage.revoke();
         state.player_state.revoke();
         state.terrain = Default::default();
         state.environment.revoke();

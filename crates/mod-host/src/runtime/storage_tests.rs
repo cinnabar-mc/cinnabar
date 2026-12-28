@@ -1,6 +1,6 @@
 use super::*;
 use crate::{ModGrants, settings_companion};
-use std::fs;
+use std::{cell::RefCell, fs, io};
 
 /// Start with an isolated guest and no outstanding request.
 fn state(settings: bool) -> State {
@@ -125,7 +125,7 @@ fn storage_only_commits_successful_callbacks_and_isolates_components() {
 fn storage_rejects_corruption_and_over_quota_updates_without_replacement() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("a.wasm");
-    let file = companion(&settings_companion(&path));
+    let file = companion(&path);
     let mut guest = state(true);
     for (count, size) in [
         (MAX_DOCUMENTS, 0),
@@ -161,13 +161,13 @@ fn storage_refuses_linked_companions() {
     let path = dir.path().join("a.wasm");
     let target = dir.path().join("other");
     fs::write(&target, STORAGE_MAGIC).unwrap();
-    std::os::unix::fs::symlink(&target, companion(&settings_companion(&path))).unwrap();
+    std::os::unix::fs::symlink(&target, companion(&path)).unwrap();
     let mut guest = state(true);
     guest.list().unwrap().unwrap();
     assert!(finish(&mut guest, &path).is_err());
     guest.write("a".into(), vec![0]).unwrap().unwrap();
     assert!(finish(&mut guest, &path).is_err());
-    let file = companion(&settings_companion(&path));
+    let file = companion(&path);
     fs::remove_file(&file).unwrap();
     fs::hard_link(&target, file).unwrap();
     guest.list().unwrap().unwrap();
@@ -196,7 +196,7 @@ fn storage_world_change_keeps_jobs_and_quarantine_drops_replies() {
     assert_eq!(guest.poll(id).unwrap().unwrap(), Completion::Pending);
     Job::run(
         std::mem::take(&mut guest.storage.committed),
-        &settings_companion(&path),
+        &companion(&path),
     );
     assert_eq!(guest.poll(id).unwrap().unwrap(), Completion::Names(vec![]));
     guest.storage.begin();
@@ -204,30 +204,34 @@ fn storage_world_change_keeps_jobs_and_quarantine_drops_replies() {
     assert!(host.instance.store.data_mut().poll(id).unwrap().is_err());
 }
 
+/// A guest whose frame can call `$write` with a pointer and length for the name and the data.
+fn writer_guest(frame: &str) -> String {
+    crate::tests::fixture(frame, "Doc")
+        .replace("/hud@", "/storage@")
+        .replacen("(result (error string))", "(result u32 (error string))", 1)
+        .replace("set-label", "write")
+        .replace(
+            "(param \"text\" string)",
+            "(param \"name\" string) (param \"data\" (list u8))",
+        )
+        .replace(
+            "(func $label (param i32 i32 i32))",
+            "(func $write (param i32 i32 i32 i32 i32))",
+        )
+        .replace("i32.const 0 i32.const 3 i32.const 512 call $label", "")
+}
+
 #[test]
 fn storage_guest_write_survives_exit_only_after_success() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("guest.wat");
-    let file = companion(&settings_companion(&path));
+    let file = companion(&path);
     for trap in [true, false] {
         let frame = format!(
             "i32.const 0 i32.const 3 i32.const 0 i32.const 3 i32.const 512 call $write {}",
             if trap { "unreachable" } else { "" }
         );
-        let guest = crate::tests::fixture(&frame, "Doc")
-            .replace("/hud@", "/storage@")
-            .replacen("(result (error string))", "(result u32 (error string))", 1)
-            .replace("set-label", "write")
-            .replace(
-                "(param \"text\" string)",
-                "(param \"name\" string) (param \"data\" (list u8))",
-            )
-            .replace(
-                "(func $label (param i32 i32 i32))",
-                "(func $write (param i32 i32 i32 i32 i32))",
-            )
-            .replace("i32.const 0 i32.const 3 i32.const 512 call $label", "");
-        fs::write(&path, guest).unwrap();
+        fs::write(&path, writer_guest(&frame)).unwrap();
         let mut host = crate::ModHost::load_with_grants(
             &path,
             ModGrants {
@@ -287,7 +291,7 @@ fn storage_identical_writes_keep_the_existing_file() {
     use std::os::unix::fs::MetadataExt;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("guest.wasm");
-    let file = companion(&settings_companion(&path));
+    let file = companion(&path);
     let mut guest = state(true);
     guest.write("a".into(), vec![1]).unwrap().unwrap();
     finish(&mut guest, &path).unwrap();
@@ -298,4 +302,100 @@ fn storage_identical_writes_keep_the_existing_file() {
         fs::metadata(file).unwrap().ino(),
         original.metadata().unwrap().ino()
     );
+}
+
+#[test]
+fn storage_trap_before_submission_keeps_an_earlier_callbacks_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("guest.wat");
+    let frame = "i32.const 1024 i32.load if unreachable end \
+        i32.const 1024 i32.const 1 i32.store \
+        i32.const 0 i32.const 3 i32.const 0 i32.const 3 i32.const 512 call $write";
+    fs::write(&path, writer_guest(frame)).unwrap();
+    let mut host = crate::ModHost::load_with_grants(
+        &path,
+        ModGrants {
+            settings: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    // One dispatch runs several callbacks before the host submits their requests.
+    let run = |host: &mut crate::ModHost| host.instance.frame(crate::CallbackOutcome::Executed);
+    run(&mut host).unwrap();
+    assert!(run(&mut host).is_err());
+    assert!(!host.is_active());
+    assert!(host.dispatch(Vec::new()).is_ok());
+    drop(host);
+    let file = fs::read(companion(&path)).unwrap();
+    assert_eq!(decode(&file).unwrap()["doc"], b"Doc");
+}
+
+#[test]
+fn storage_components_differing_only_by_extension_stay_apart() {
+    let dir = tempfile::tempdir().unwrap();
+    let grants = ModGrants {
+        settings: true,
+        ..Default::default()
+    };
+    let [first, second] = ["notes.wat", "notes.WAT"].map(|name| dir.path().join(name));
+    fs::write(&first, writer_guest("")).unwrap();
+    let source = fs::read(&first).unwrap();
+    let mut old = crate::ModHost::load_with_grants(&first, grants.clone()).unwrap();
+    let mut next =
+        crate::ModHost::prepare_snapshot_with_grants(&second, &source, grants, None).unwrap();
+    assert_eq!(old.settings_path(), next.settings_path());
+    let write = |host: &mut crate::ModHost, value| {
+        let state = host.instance.store.data_mut();
+        state.write("a".into(), vec![value]).unwrap().unwrap();
+        state.storage.commit();
+        host.queue_settings();
+    };
+    write(&mut old, 1);
+    // Switching components hands over the settings lane, never the documents.
+    next.activate_settings(Some(&mut old));
+    write(&mut next, 2);
+    drop(old);
+    drop(next);
+    for (path, value) in [(first, 1), (second, 2)] {
+        let file = fs::read(companion(&path)).unwrap();
+        assert_eq!(decode(&file).unwrap()["a"], [value]);
+    }
+}
+
+#[test]
+fn storage_results_describe_only_saved_bytes() {
+    for refused in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut guest = state(true);
+        guest.write("a".into(), vec![1]).unwrap().unwrap();
+        guest.read("a".into()).unwrap().unwrap();
+        guest.write("a".into(), vec![2]).unwrap().unwrap();
+        guest.read("a".into()).unwrap().unwrap();
+        guest.storage.commit();
+        let saved = RefCell::new(Vec::new());
+        Job::run_with(
+            std::mem::take(&mut guest.storage.committed),
+            &dir.path().join("a.wasm.documents"),
+            |rows| {
+                if refused && !saved.borrow().is_empty() {
+                    return Err(io::Error::other("refused"));
+                }
+                saved.borrow_mut().push(rows["a"].to_vec());
+                Ok(())
+            },
+        );
+        guest.storage.begin();
+        let results = [1, 2, 3, 4].map(|id| guest.poll(id).unwrap());
+        assert_eq!(results[0], Ok(Completion::Done));
+        assert_eq!(results[1], Ok(Completion::Data(vec![1])));
+        if refused {
+            assert_eq!(*saved.borrow(), [[1]]);
+            assert!(results[2].is_err() && results[3].is_err());
+        } else {
+            assert_eq!(*saved.borrow(), [[1], [2]]);
+            assert_eq!(results[2], Ok(Completion::Done));
+            assert_eq!(results[3], Ok(Completion::Data(vec![2])));
+        }
+    }
 }

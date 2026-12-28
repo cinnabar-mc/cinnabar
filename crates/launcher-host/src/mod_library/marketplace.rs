@@ -115,22 +115,20 @@ fn migrate<B: Backend>(
     Ok(())
 }
 
-/// Atomically replaces stale destination settings while admission is fenced; retries copy again.
+/// Atomically replaces destination companions while admission is fenced; retries copy again.
 fn copy_settings<B: Backend>(previous: &Path, successor: &Path) -> Result<(), String> {
     let companion = B::settings_companion(previous);
     let next = B::settings_companion(successor);
-    if super::paths::resolved_component(&companion) == super::paths::resolved_component(&next) {
-        return Ok(());
-    }
     copy_companion(&companion, &next, mod_api::MAX_SETTINGS_BYTES)?;
     copy_companion(
-        &mod_api::storage::companion(&companion),
-        &mod_api::storage::companion(&next),
+        &mod_api::storage::companion(previous),
+        &mod_api::storage::companion(successor),
         mod_api::storage::MAX_STORAGE_FILE_BYTES,
     )
 }
 
-/// A missing predecessor clears stale successor data. Never follow a companion link.
+/// A missing source leaves the target alone, since an earlier transfer from this or another
+/// predecessor may have left the only copy there. Never follow a companion link.
 fn copy_companion(source: &Path, target: &Path, limit: usize) -> Result<(), String> {
     match crate::marketplace::read_companion(source, limit) {
         Ok(bytes) => crate::marketplace::save(target, &bytes).map_err(|e| e.to_string()),
@@ -139,11 +137,7 @@ fn copy_companion(source: &Path, target: &Path, limit: usize) -> Result<(), Stri
                 .downcast_ref::<std::io::Error>()
                 .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
         {
-            match std::fs::remove_file(target) {
-                Ok(()) => Ok(()),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-                Err(error) => Err(error.to_string()),
-            }
+            Ok(())
         }
         Err(error) => Err(error.to_string()),
     }
@@ -180,9 +174,8 @@ pub(super) fn retire<B: Backend>(
             !same_path(entry.component(), previous)
                 && same_path(&B::settings_companion(entry.component()), &companion)
         });
-    // Keep the source until companion cleanup succeeds, so recovery can retry every file.
+    // A locked file keeps the source and its companions, so recovery can retry every file.
     files::remove::<B>(
-        files::Removal::Retirement,
         previous,
         (!shared).then_some(&companion),
         registration,

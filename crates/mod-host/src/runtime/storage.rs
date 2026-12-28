@@ -35,9 +35,18 @@ pub(crate) struct Job {
 
 impl Job {
     /// Publish replies only after all changes in the ordered batch reach disk.
-    pub(crate) fn run(jobs: Vec<Self>, settings: &Path) {
+    pub(crate) fn run(jobs: Vec<Self>, documents: &Path) {
+        Self::run_with(jobs, documents, |rows| save(documents, rows));
+    }
+
+    /// Separates publication so tests can observe and refuse each saved state.
+    fn run_with(
+        jobs: Vec<Self>,
+        documents: &Path,
+        save: impl FnMut(&Rows<'_>) -> std::io::Result<()>,
+    ) {
         let mut results = Vec::with_capacity(jobs.len());
-        if let Err(error) = execute(&companion(settings), &jobs, &mut results) {
+        if let Err(error) = execute(documents, &jobs, &mut results, save) {
             // Reads after an unpersisted write must never expose its tentative bytes.
             results.resize_with(jobs.len(), || Err(error.to_string()));
         }
@@ -77,6 +86,15 @@ impl Storage {
         self.last_id = frame.last_id;
         self.staged = frame.staged;
         self.consumed = frame.consumed;
+    }
+
+    /// End the guest's access to its requests. Jobs committed by its successful callbacks still
+    /// go to the worker, even when a later callback stops the guest before submission.
+    pub(super) fn revoke(&mut self) {
+        *self = Self {
+            committed: std::mem::take(&mut self.committed),
+            ..Default::default()
+        };
     }
 
     /// Roll back an unfinished callback without consuming its result.
@@ -196,8 +214,11 @@ fn valid(name: &str) -> bool {
     name.len() <= MAX_DOCUMENT_NAME_BYTES && name.is_ascii() && crate::file_output::portable(name)
 }
 
+/// Sorted documents borrowed from the file and the batch's writes.
+type Rows<'a> = BTreeMap<&'a str, &'a [u8]>;
+
 /// Decode borrowed rows so a read copies only its result and a replacement counts once.
-fn decode(mut bytes: &[u8]) -> Result<BTreeMap<&str, &[u8]>> {
+fn decode(mut bytes: &[u8]) -> Result<Rows<'_>> {
     bytes = bytes
         .strip_prefix(STORAGE_MAGIC)
         .ok_or_else(|| anyhow::anyhow!("invalid storage file"))?;
@@ -232,15 +253,35 @@ fn decode(mut bytes: &[u8]) -> Result<BTreeMap<&str, &[u8]>> {
     Ok(rows)
 }
 
-/// Replace the entire bounded companion atomically. Names are never resolved as paths.
-fn execute(path: &Path, jobs: &[Job], results: &mut Vec<Result<Completion, String>>) -> Result<()> {
+/// Apply a batch in order. A document changed twice is saved in between, so every result
+/// describes bytes that reached disk. A failed save drops its own results and later ones.
+fn execute(
+    path: &Path,
+    jobs: &[Job],
+    results: &mut Vec<Result<Completion, String>>,
+    mut save: impl FnMut(&Rows<'_>) -> std::io::Result<()>,
+) -> Result<()> {
     let bytes = match crate::local_files::read_private(path, MAX_STORAGE_FILE_BYTES) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => STORAGE_MAGIC.to_vec(),
         Err(_) => anyhow::bail!("cannot read storage"),
     };
     let mut rows = decode(&bytes)?;
-    let mut dirty = None;
+    // Unsaved names with the result index of each change.
+    let mut changed: Vec<(&str, usize)> = Vec::new();
+    let mut flush = |rows: &Rows<'_>,
+                     changed: &mut Vec<(&str, usize)>,
+                     results: &mut Vec<Result<Completion, String>>|
+     -> Result<()> {
+        if let Some(&(_, first)) = changed.first() {
+            save(rows).map_err(|_| {
+                results.truncate(first);
+                anyhow::anyhow!("cannot save storage")
+            })?;
+            changed.clear();
+        }
+        Ok(())
+    };
     for job in jobs {
         let result = match &job.request {
             Request::List => Ok(Completion::Names(
@@ -249,38 +290,41 @@ fn execute(path: &Path, jobs: &[Job], results: &mut Vec<Result<Completion, Strin
             Request::Read(name) => Ok(rows
                 .get(name.as_str())
                 .map_or(Completion::Missing, |v| Completion::Data(v.to_vec()))),
-            Request::Remove(name) => {
-                if rows.remove(name.as_str()).is_some() {
-                    dirty.get_or_insert(results.len());
-                    Ok(Completion::Done)
-                } else {
-                    Ok(Completion::Missing)
-                }
+            Request::Remove(name) if !rows.contains_key(name.as_str()) => Ok(Completion::Missing),
+            Request::Write(name, data) if rows.get(name.as_str()) == Some(&data.as_slice()) => {
+                Ok(Completion::Done)
             }
-            Request::Write(name, data) => {
-                let old = rows.get(name.as_str());
-                if old.copied() == Some(data.as_slice()) {
-                    Ok(Completion::Done)
-                } else if (old.is_none() && rows.len() == MAX_DOCUMENTS)
-                    || rows.values().map(|v| v.len()).sum::<usize>() - old.map_or(0, |v| v.len())
-                        + data.len()
-                        > MAX_STORAGE_BYTES
-                {
-                    Err("storage limit".into())
-                } else {
-                    rows.insert(name, data);
-                    dirty.get_or_insert(results.len());
-                    Ok(Completion::Done)
+            Request::Write(name, data) if !fits(&rows, name, data) => Err("storage limit".into()),
+            Request::Write(name, _) | Request::Remove(name) => {
+                if changed.iter().any(|(old, _)| old == name) {
+                    flush(&rows, &mut changed, results)?;
                 }
+                if let Request::Write(_, data) = &job.request {
+                    rows.insert(name, data);
+                } else {
+                    rows.remove(name.as_str());
+                }
+                changed.push((name.as_str(), results.len()));
+                Ok(Completion::Done)
             }
         };
         results.push(result);
     }
-    let Some(first_change) = dirty else {
-        return Ok(());
-    };
+    flush(&rows, &mut changed, results)
+}
+
+/// Whether replacing or adding one document keeps the component within its quotas.
+fn fits(rows: &Rows<'_>, name: &str, data: &[u8]) -> bool {
+    let old = rows.get(name);
+    let total: usize = rows.values().map(|value| value.len()).sum();
+    (old.is_some() || rows.len() < MAX_DOCUMENTS)
+        && total - old.map_or(0, |value| value.len()) + data.len() <= MAX_STORAGE_BYTES
+}
+
+/// Replace the entire bounded companion atomically. Names are never resolved as paths.
+fn save(path: &Path, rows: &Rows<'_>) -> std::io::Result<()> {
+    use std::io::Write;
     crate::settings::replace(path, |file| {
-        use std::io::Write;
         file.write_all(STORAGE_MAGIC)?;
         for (name, value) in rows {
             file.write_all(&[name.len() as u8])?;
@@ -289,10 +333,6 @@ fn execute(path: &Path, jobs: &[Job], results: &mut Vec<Result<Completion, Strin
             file.write_all(value)?;
         }
         Ok(())
-    })
-    .map_err(|_| {
-        results.truncate(first_change);
-        anyhow::anyhow!("cannot save storage")
     })
 }
 

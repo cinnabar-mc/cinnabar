@@ -285,7 +285,7 @@ fn resent_marketplace_release_drops_a_stale_enabled_entry_and_lands_in_my_mods()
     fs::create_dir_all(&mods).unwrap();
     fs::create_dir_all(&config).unwrap();
     let (download, target) = crate::marketplace::tests::staged(&mods);
-    let documents = mod_api::storage::companion(&Fixture::settings_companion(&target));
+    let documents = mod_api::storage::companion(&target);
     fs::write(&documents, b"saved").unwrap();
     // The earlier copy was enabled, then its file was deleted outside Mods.
     fs::write(config.join("selection"), target.to_str().unwrap()).unwrap();
@@ -537,7 +537,7 @@ fn marketplace_same_or_fewer_grants_replace_retired_files_and_keep_enabled_state
         }
         let companion = Fixture::settings_companion(&old);
         fs::write(&companion, b"saved choices").unwrap();
-        let documents = mod_api::storage::companion(&companion);
+        let documents = mod_api::storage::companion(&old);
         fs::write(&documents, b"saved documents").unwrap();
         let mut retired = false;
         let message = super::marketplace::install::<Fixture>(
@@ -566,10 +566,7 @@ fn marketplace_same_or_fewer_grants_replace_retired_files_and_keep_enabled_state
         );
         assert!(!documents.exists());
         assert_eq!(
-            fs::read(mod_api::storage::companion(&Fixture::settings_companion(
-                &files[0].1
-            )))
-            .unwrap(),
+            fs::read(mod_api::storage::companion(&files[0].1)).unwrap(),
             b"saved documents"
         );
         let receipts: Vec<_> = fs::read_dir(mods.join(".marketplace"))
@@ -593,7 +590,7 @@ fn marketplace_expanded_grants_keep_the_old_version_until_the_new_one_is_enabled
     );
     let guard = download.guard();
     Fixture::apply(Action::Enable(0), &config, Some(&old), "enable".into()).unwrap();
-    let documents = mod_api::storage::companion(&Fixture::settings_companion(&old));
+    let documents = mod_api::storage::companion(&old);
     fs::write(&documents, b"previous").unwrap();
     let message = super::marketplace::install::<Fixture>(
         download,
@@ -611,7 +608,7 @@ fn marketplace_expanded_grants_keep_the_old_version_until_the_new_one_is_enabled
         .find(|(_, path)| path != &old)
         .unwrap();
     assert_eq!(guard.predecessors(&next, 3000), vec![old.clone()]);
-    let successor = mod_api::storage::companion(&Fixture::settings_companion(&next));
+    let successor = mod_api::storage::companion(&next);
     assert!(!successor.exists());
     assert_eq!(fs::read(&documents).unwrap(), b"previous");
     super::marketplace::enable::<Fixture>(
@@ -727,7 +724,7 @@ fn marketplace_successor_init_save_cannot_discard_predecessor_settings() {
 fn storage_removal_clears_documents_before_reinstall() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("zoom.wasm");
-    let documents = mod_api::storage::companion(&Fixture::settings_companion(&path));
+    let documents = mod_api::storage::companion(&path);
     fs::write(&path, b"1.0.0").unwrap();
     fs::write(&documents, b"private").unwrap();
     let id = installed(root.path())[0].0.id;
@@ -753,7 +750,7 @@ fn storage_link_blocks_transfer_and_preserves_the_predecessor() {
     fs::create_dir_all(&mods).unwrap();
     let (download, old) = crate::marketplace::tests::staged_update(&mods, serde_json::json!({}));
     Fixture::apply(Action::Enable(0), &config, Some(&old), "enable".into()).unwrap();
-    let documents = mod_api::storage::companion(&Fixture::settings_companion(&old));
+    let documents = mod_api::storage::companion(&old);
     let unrelated = root.path().join("unrelated");
     fs::write(&unrelated, b"private").unwrap();
     std::os::unix::fs::symlink(&unrelated, &documents).unwrap();
@@ -780,13 +777,12 @@ fn failed_component_removal_preserves_both_companions() {
     // A directory makes remove_file fail on every platform.
     fs::create_dir(&path).unwrap();
     let settings = Fixture::settings_companion(&path);
-    let storage = mod_api::storage::companion(&settings);
+    let storage = mod_api::storage::companion(&path);
     fs::write(&settings, b"settings").unwrap();
     fs::write(&storage, b"documents").unwrap();
     let receipt = Fixture::forget(root.path(), &path, "remove".into()).unwrap();
     assert!(
         super::files::remove::<Fixture>(
-            super::files::Removal::Ordinary,
             &path,
             Some(&settings),
             root.path(),
@@ -797,4 +793,101 @@ fn failed_component_removal_preserves_both_companions() {
     );
     assert_eq!(fs::read(settings).unwrap(), b"settings");
     assert_eq!(fs::read(storage).unwrap(), b"documents");
+}
+
+/// Removes the only installed fixture through the library, as its Remove action does.
+fn remove_installed(mods: &Path) -> Result<String, String> {
+    let id = installed(mods)[0].0.id;
+    worker::perform::<Fixture>(
+        Action::Remove(id),
+        mods,
+        mods,
+        &mut 0,
+        &mut || panic!("no picker"),
+        &mut |_| Ok(Permit(Arc::new(AtomicBool::new(true)))),
+    )
+}
+
+#[test]
+fn locked_companion_keeps_the_mod_and_its_data_until_removal_is_retried() {
+    for documents_locked in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("zoom.wasm");
+        let settings = Fixture::settings_companion(&path);
+        let documents = mod_api::storage::companion(&path);
+        let (locked, kept) = if documents_locked {
+            (&documents, &settings)
+        } else {
+            (&settings, &documents)
+        };
+        fs::write(&path, b"1.0.0").unwrap();
+        fs::write(kept, b"private").unwrap();
+        // A directory stands in for a file that another process keeps open.
+        fs::create_dir(locked).unwrap();
+        assert!(remove_installed(root.path()).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"1.0.0");
+        assert_eq!(fs::read(kept).unwrap(), b"private");
+        assert!(locked.exists());
+        fs::remove_dir(locked).unwrap();
+        fs::write(locked, b"private").unwrap();
+        remove_installed(root.path()).unwrap();
+        for file in [&path, &settings, &documents] {
+            assert!(!file.exists(), "{}", file.display());
+        }
+        let hidden = fs::read_dir(root.path())
+            .unwrap()
+            .flatten()
+            .filter(|entry| entry.file_name().as_encoded_bytes().starts_with(b"."))
+            .count();
+        assert_eq!(hidden, 0, "no staged data survives");
+    }
+}
+
+#[test]
+fn removing_a_mod_keeps_documents_of_another_extension_spelling() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("notes.wasm");
+    let other = mod_api::storage::companion(&root.path().join("notes.WAT"));
+    fs::write(&path, b"1.0.0").unwrap();
+    fs::write(&other, b"private").unwrap();
+    remove_installed(root.path()).unwrap();
+    assert_eq!(fs::read(other).unwrap(), b"private");
+}
+
+#[test]
+fn retried_marketplace_transfer_keeps_the_successors_only_copy() {
+    let root = tempfile::tempdir().unwrap();
+    let mods = root.path().join("mods");
+    let config = root.path().join("config");
+    fs::create_dir_all(&mods).unwrap();
+    fs::create_dir_all(&config).unwrap();
+    let (download, old) = crate::marketplace::tests::staged_update(
+        &mods,
+        serde_json::json!({"hud":true,"camera":true}),
+    );
+    let guard = download.guard();
+    super::marketplace::install::<Fixture>(download, &config, "expanded".into(), 3000, &mut |_| {
+        panic!("no retirement before Enable")
+    });
+    let (_, next) = installed(&mods)
+        .into_iter()
+        .find(|(_, path)| path != &old)
+        .unwrap();
+    // An earlier transfer finished, then its retirement stopped after deleting the sources.
+    let settings = Fixture::settings_companion(&next);
+    let documents = mod_api::storage::companion(&next);
+    fs::write(&settings, b"choices").unwrap();
+    fs::write(&documents, b"only copy").unwrap();
+    super::marketplace::enable::<Fixture>(
+        &next,
+        &config,
+        "retry".into(),
+        &guard,
+        3000,
+        &mut |_| Ok(Permit(Arc::new(AtomicBool::new(true)))),
+    )
+    .unwrap();
+    assert!(!old.exists());
+    assert_eq!(fs::read(settings).unwrap(), b"choices");
+    assert_eq!(fs::read(documents).unwrap(), b"only copy");
 }

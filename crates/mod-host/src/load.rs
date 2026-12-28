@@ -222,10 +222,11 @@ impl ModHost {
     /// This performs no file access, thread creation or joins.
     pub fn activate_settings(&mut self, previous: Option<&mut Self>) {
         if let Some(previous) = previous
-            && self.settings_path().is_some()
-            && self.settings_path() == previous.settings_path()
+            && let (Some(next), Some(old)) =
+                (&mut self.settings_writer, &mut previous.settings_writer)
+            && next.shares_lane(old)
         {
-            std::mem::swap(&mut self.settings_writer, &mut previous.settings_writer);
+            std::mem::swap(next, old);
         }
         if let Some(writer) = self.settings_writer.as_mut() {
             writer.activate();

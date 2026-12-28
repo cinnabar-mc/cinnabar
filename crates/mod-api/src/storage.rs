@@ -19,7 +19,10 @@ pub const MAX_STORAGE_FILE_BYTES: usize = STORAGE_MAGIC.len()
     + MAX_STORAGE_BYTES
     + MAX_DOCUMENTS * (1 + MAX_DOCUMENT_NAME_BYTES + size_of::<u32>());
 
-/// The document file shares the settings file's ownership and retirement fence.
-pub fn companion(settings: &std::path::Path) -> std::path::PathBuf {
-    settings.with_extension("documents")
+/// The document file beside a component or a package's settings anchor. Keeping the whole file
+/// name separates components that differ only by extension and so share a settings file.
+pub fn companion(component: &std::path::Path) -> std::path::PathBuf {
+    let mut name = component.file_name().unwrap_or_default().to_owned();
+    name.push(".documents");
+    component.with_file_name(name)
 }

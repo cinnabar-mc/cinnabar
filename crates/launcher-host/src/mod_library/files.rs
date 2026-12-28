@@ -52,37 +52,64 @@ pub(super) fn publish_component(mods: &Path, name: &str, bytes: &[u8]) -> Result
     })
 }
 
-/// Ordinary deletion preserves data if the component is locked. Marketplace recovery
-/// needs the predecessor present until its companions have been retired.
-pub(super) enum Removal {
-    Ordinary,
-    Retirement,
-}
-
-/// Rechecks the removal's selection before deleting each retired component or owned companion.
+/// Removes a component and its owned companions together, rechecking the removal's selection
+/// before taking each file.
+///
+/// Every file moves into a hidden directory before any is deleted. A locked file therefore puts
+/// the others back, leaving the mod installed with its data so the removal can be retried.
 pub(super) fn remove<B: Backend>(
-    mode: Removal,
     path: &Path,
     companion: Option<&Path>,
     registration: &Path,
     receipt: &B::Receipt,
     permit: &B::Permit,
 ) -> Result<(), String> {
-    let storage = companion.map(mod_api::storage::companion);
-    let files = match mode {
-        Removal::Ordinary => [Some(path), companion, storage.as_deref()],
-        Removal::Retirement => [storage.as_deref(), companion, Some(path)],
-    };
-    for file in files.into_iter().flatten() {
-        B::confirm(receipt, registration)?;
-        permit.confirm()?;
-        match fs::remove_file(file) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound && file != path => {}
-            Err(error) => return Err(format!("Could not remove the mod: {error}")),
+    let failed = |error: std::io::Error| format!("Could not remove the mod: {error}");
+    let documents = companion.map(|_| mod_api::storage::companion(path));
+    let parent = path.parent().ok_or("Missing mods directory.")?;
+    let staging = tempfile::Builder::new()
+        .prefix(".removing-")
+        .tempdir_in(parent)
+        .map_err(failed)?;
+    let mut moved = Vec::new();
+    let result = (|| {
+        let files = [Some(path), companion, documents.as_deref()];
+        for (index, file) in files.into_iter().flatten().enumerate() {
+            B::confirm(receipt, registration)?;
+            permit.confirm()?;
+            match fs::symlink_metadata(file) {
+                Ok(metadata) if metadata.is_dir() => {
+                    return Err(failed(std::io::ErrorKind::IsADirectory.into()));
+                }
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound && file != path => {
+                    continue;
+                }
+                Err(error) => return Err(failed(error)),
+            }
+            let staged = staging.path().join(index.to_string());
+            fs::rename(file, &staged).map_err(failed)?;
+            moved.push((staged, file));
         }
+        // The component goes first: while it cannot be deleted, its data is still restorable.
+        fs::remove_file(&moved[0].0).map_err(failed)
+    })();
+    if let Err(error) = result {
+        for (staged, file) in moved.iter().rev() {
+            if let Err(restore) = fs::rename(staged, file) {
+                // Dropping the directory would delete what could not be put back.
+                let kept = staging.keep();
+                return Err(format!(
+                    "{error} Its files remain in {}: {restore}",
+                    kept.display()
+                ));
+            }
+        }
+        return Err(error);
     }
-    Ok(())
+    staging
+        .close()
+        .map_err(|error| format!("Removed the mod, but could not delete its saved data: {error}"))
 }
 
 /// Recognizes the component extension accepted by the Mods tab.

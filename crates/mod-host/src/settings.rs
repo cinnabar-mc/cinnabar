@@ -83,6 +83,7 @@ pub(super) struct SettingsWriter {
     shared: Arc<Shared>,
     worker: Option<JoinHandle<()>>,
     destination: PathBuf,
+    documents: PathBuf,
     active: bool,
 }
 
@@ -96,13 +97,23 @@ impl SettingsWriter {
 
     /// Creates the disk lane off-frame but permits no writes until publication.
     pub fn prepare(component: &Path) -> io::Result<Self> {
-        let mut writer = Self::start(destination(component)?, write_companion)?;
+        let destination = destination(component)?;
+        let documents = mod_api::storage::companion(
+            &destination.with_file_name(component.file_name().unwrap_or_default()),
+        );
+        let mut writer = Self::start(destination, documents, write_companion)?;
         writer.active = false;
         Ok(writer)
     }
 
     pub fn destination(&self) -> &Path {
         &self.destination
+    }
+
+    /// Components sharing only a settings file must not exchange lanes, or one would write its
+    /// documents into the other's file.
+    pub fn shares_lane(&self, other: &Self) -> bool {
+        self.destination == other.destination && self.documents == other.documents
     }
 
     pub fn activate(&mut self) {
@@ -115,11 +126,13 @@ impl SettingsWriter {
 
     fn start(
         destination: PathBuf,
+        documents: PathBuf,
         write: impl Fn(&Path, &str) -> io::Result<()> + Send + 'static,
     ) -> io::Result<Self> {
         let shared = Arc::new(Shared::default());
         let thread_shared = Arc::clone(&shared);
         let worker_destination = destination.clone();
+        let worker_documents = documents.clone();
         let worker = thread::Builder::new()
             .name("cinnabar-mod-settings".into())
             .spawn(move || {
@@ -144,7 +157,7 @@ impl SettingsWriter {
                         (pending.json.take(), std::mem::take(&mut pending.storage))
                     };
                     if !storage.is_empty() {
-                        crate::runtime::storage::Job::run(storage, &worker_destination);
+                        crate::runtime::storage::Job::run(storage, &worker_documents);
                     }
                     let Some(json) = json else {
                         continue;
@@ -165,6 +178,7 @@ impl SettingsWriter {
             shared,
             worker: Some(worker),
             destination,
+            documents,
             active: true,
         })
     }
@@ -270,6 +284,7 @@ mod tests {
         let recorded = Arc::clone(&writes);
         let writer = SettingsWriter::start(
             PathBuf::from("selected.component.settings.json"),
+            PathBuf::from("selected.component.wasm.documents"),
             move |_, json| {
                 let first = recorded.lock().unwrap().is_empty();
                 if first {
@@ -356,6 +371,7 @@ mod tests {
         let recorded = Arc::clone(&attempts);
         let writer = SettingsWriter::start(
             PathBuf::from("selected.component.settings.json"),
+            PathBuf::from("selected.component.wasm.documents"),
             move |_, _| {
                 recorded.fetch_add(1, Ordering::Relaxed);
                 failed.send(()).unwrap();
