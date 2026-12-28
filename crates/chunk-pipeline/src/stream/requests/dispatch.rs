@@ -2,7 +2,13 @@ use super::*;
 use client_world::sub_chunk_requests::{SubChunkRequestPacker, has_room};
 
 impl WorldStream {
-    /// Prepares the oldest admitted column intents without crossing a reservation.
+    /// Ranks the current frame's ready requests by horizontal distance from the camera.
+    pub fn prioritize_sub_chunk_requests(&mut self, center: [i32; 3]) {
+        self.pump_deferred_retries();
+        self.requests.queue.prioritize(center);
+    }
+
+    /// Prepares the leading column intents without crossing a reservation.
     /// Uses the preferred center when it fits, otherwise a live column's packet origin.
     /// An intent the packet has no room for stays queued for the next one.
     pub fn prepare_sub_chunk_request(

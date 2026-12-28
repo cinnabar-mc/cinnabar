@@ -123,12 +123,36 @@ summary = "Sprint, double-tap and toggle timing (including touch sprint and crou
 closes_when = "A strict live server accepts each without corrections."
 
 [[gap]]
+id = "movement-flight-after-mounting"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/gameplay/src/movement/locomotion.rs"]
+summary = "That getting on a mount ends ordinary flight without a flight input flag was seen in one retail session, without a matched run on both clients, and flight the server renews after the link in the same tick ends too."
+closes_when = "A retail recording that flies onto a mount and loses it matches this revision."
+
+[[gap]]
+id = "movement-flight-same-frame-dismount"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/gameplay/src/movement/frame.rs", "crates/gameplay/src/movement/locomotion.rs"]
+summary = "A mount the player gets on and then off on the client within one frame never reaches mode selection, so ordinary flight continues."
+closes_when = "That boarding ends ordinary flight and a retail recording matches this revision."
+
+[[gap]]
 id = "movement-late-chunk-waits"
 kind = "unverified"
 gate = "P3-MOVEMENT"
 paths = ["crates/gameplay/src/movement/physics/terrain_wait.rs"]
 summary = "Any unloaded chunk a tick queries starts a wait, not only the player's column, and a correction holds recorded waits without rechecking their chunks; dimension changes, corrections and flag writes around a wait, and moving modes into missing chunks, are unverified."
 closes_when = "A retail recording matches this revision byte for byte in each case."
+
+[[gap]]
+id = "movement-dimension-change-position"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/client-world/src/authority/dimension_transfer.rs"]
+summary = "A dimension change places the player's feet at the packet position without a matched retail recording of the inputs sent before the server's next move."
+closes_when = "A retail recording through a dimension change matches this revision's first input positions."
 
 [[gap]]
 id = "movement-auto-step-ceilings"
@@ -381,6 +405,22 @@ closes_when = "Each desktop recaptures without moving the view."
 
 # Touch and aim
 [[gap]]
+id = "movement-touch-auto-jump-reach"
+kind = "provisional"
+gate = "P3-MOVEMENT"
+paths = ["crates/sim/src/simulator/ledge.rs"]
+summary = "Touch auto-jump scales its lookahead with speed up to 0.45 blocks, limits the rise to 2.6 blocks and skips levitation and gravity-free movement."
+closes_when = "Version-matched Bedrock observations establish the lookahead at different speeds, search height and behavior under high Jump Boost, levitation and disabled gravity."
+
+[[gap]]
+id = "movement-touch-auto-jump"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/sim/src/simulator/ledge.rs", "crates/gameplay/src/movement/physics/advance.rs"]
+summary = "Touch auto-jump on land lacks a version-matched retail comparison for timing, input flags, directional rules, movement effects and liquid transitions."
+closes_when = "Retail captures confirm the trigger conditions, tick timing and movement packets on land and at liquid boundaries."
+
+[[gap]]
 id = "movement-touch-third-person-picks"
 kind = "defect"
 gate = "P3.4-INPUT-CAMERA"
@@ -516,6 +556,14 @@ gate = "P3-MOVEMENT"
 paths = ["crates/gameplay/src/movement/vehicle.rs", "crates/sim/src/simulator/boat.rs"]
 summary = "Boats are accepted only for straight and turning rows; whether vanilla sends paddling flags from the keyboard and how it handles server motion of a predicted boat are unverified, and other input devices' steering flags are provisional."
 closes_when = "Retail captures settle each."
+
+[[gap]]
+id = "movement-boat-current"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/sim/src/simulator/boat.rs"]
+summary = "The push of flowing water on a steered boat lacks a retail recording."
+closes_when = "A boat drifting and rowing in a flow matches retail."
 
 [[gap]]
 id = "movement-boat-gaps"
@@ -655,6 +703,22 @@ summary = "Custom items with a short minecraft:use_modifiers duration do not rep
 closes_when = "Each repeats and predicts as retail, with a cadence comparison."
 
 [[gap]]
+id = "movement-riptide-rain-cover"
+kind = "defect"
+gate = "P3-MOVEMENT"
+paths = ["app/src/item_use/riptide.rs"]
+summary = "A riptide treats every block above the player as cover from rain, also plants, torches, carpets and other blocks rain passes."
+closes_when = "Rain passes the blocks Bedrock lets it pass."
+
+[[gap]]
+id = "movement-riptide-rain-height"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["app/src/item_use/riptide.rs"]
+summary = "The height at which a riptide tests for rain lacks a retail recording."
+closes_when = "Retail launches under a low and a high roof match this revision."
+
+[[gap]]
 id = "movement-riptide-strike-tick"
 kind = "unverified"
 gate = "P3-MOVEMENT"
@@ -669,3 +733,19 @@ gate = "P3-MOVEMENT"
 paths = ["crates/client-world/src/actor_store/movement_interpolation.rs"]
 summary = "Live-server pickup, remote stance and remote movement lack acceptance."
 closes_when = "A second client matches retail for each."
+
+[[gap]]
+id = "movement-falling-block-motion"
+kind = "provisional"
+gate = "P3-MOVEMENT"
+paths = ["crates/client-world/src/actor_store/colliders.rs"]
+summary = "Falling blocks move only with server updates, while vanilla also moves them itself between updates, so a player landing on one can meet it at a slightly different height."
+closes_when = "Falling blocks move by their own physics between updates and a landing on one matches retail."
+
+[[gap]]
+id = "movement-falling-block-retail-comparison"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/sim/src/world/actor_collider.rs", "crates/sim/src/simulator/scaffolding.rs"]
+summary = "Standing on, stepping into and jumping through falling blocks, with and without the collidable flag, has no paired retail packet and timing comparison."
+closes_when = "Matched recordings of each agree byte for byte, with order and timing compared separately."

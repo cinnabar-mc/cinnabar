@@ -53,6 +53,8 @@ pub struct ModeIntent {
     pub no_clip: bool,
     /// The mount the player currently rides, if any.
     pub ride: Option<RideKind>,
+    /// Identity of that mount, whose change is the player getting on another one.
+    pub mount_unique_id: Option<i64>,
     /// Feet position of the rider's seat on that mount, when the mount's placement is known.
     pub ride_seat: Option<[f32; 3]>,
     /// The boat the player steers, which the client predicts.
@@ -122,6 +124,8 @@ pub(super) struct ModeObservation {
 /// One tick's selected mode plus whether a low ceiling forces the sneak pose.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct ModeChoice {
+    /// This tick has ordinary walking controls and a surface that permits a ledge jump.
+    pub can_auto_jump: bool,
     pub mode: MovementMode,
     /// Set on a flight toggle tick, whose physics keep the preceding flight state.
     pub travel_mode: Option<MovementMode>,
@@ -162,6 +166,8 @@ pub(super) struct ModeTracker {
     poses: super::PoseFlags,
     /// Effective flight ability, independent of whether a mount owns travel.
     flying: bool,
+    /// The mount ridden on the previous tick.
+    mount_unique_id: Option<i64>,
     last_flight: FlightAuthority,
     last_ability_sequence: Option<u64>,
     /// `Jumping` sent on the previous tick; a flight press needs it clear, and
@@ -359,6 +365,10 @@ impl ModeTracker {
         } else {
             0
         };
+        // Moving straight from one mount to another gets on the second.
+        let boarded =
+            intent.mount_unique_id.is_some() && intent.mount_unique_id != self.mount_unique_id;
+        self.mount_unique_id = intent.mount_unique_id;
         if intent.spectator {
             let sprint =
                 self.sprint_trigger
@@ -377,6 +387,7 @@ impl ModeTracker {
             self.previous_feet = Some(observed.feet);
             self.sneaking = false;
             return Ok(ModeChoice {
+                can_auto_jump: false,
                 mode: self.mode,
                 travel_mode: None,
                 sneaking: false,
@@ -391,7 +402,11 @@ impl ModeTracker {
         // Every ability update overwrites local flight, even when it repeats the previous value.
         let server_update = intent.flight != self.last_flight
             || intent.ability_sequence != self.last_ability_sequence;
-        let held_flight = if server_update {
+        // Getting on ends ordinary flight before the double tap reads it; a higher layer's
+        // value stands.
+        let held_flight = if boarded && matches!(intent.flight, FlightAuthority::Mutable(_)) {
+            false
+        } else if server_update {
             intent.flight.is_flying()
         } else {
             self.flying
@@ -417,6 +432,7 @@ impl ModeTracker {
             self.previous_feet = Some(observed.feet);
             self.fall_fly_ticks = 0;
             return Ok(ModeChoice {
+                can_auto_jump: false,
                 mode: MovementMode::Riding,
                 travel_mode: None,
                 sneaking: false,
@@ -545,6 +561,19 @@ impl ModeTracker {
         self.sprint_request_released =
             (self.sprint_request_released || liquid_stop) && !self.sprinting;
         Ok(ModeChoice {
+            can_auto_jump: mode.is_walking()
+                && travel_mode.is_none()
+                && !intent.no_clip
+                && !observed.sneaking
+                && !pose.sneaking
+                && !observed.spinning
+                && !sampled.value.in_water
+                && !sampled.value.in_lava
+                && !sampled.value.on_climbable
+                && !sampled.value.in_scaffolding
+                && !sampled.value.in_powder_snow
+                && !sampled.value.in_cobweb
+                && sampled.value.surface_response != sim::SurfaceResponse::Honey,
             mode,
             travel_mode,
             sneaking: pose.sneaking,

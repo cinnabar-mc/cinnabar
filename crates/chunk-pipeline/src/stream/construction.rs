@@ -393,10 +393,27 @@ impl WorldStream {
         }
     }
 
+    /// Whether `update` lies within its dimension's height, counting one that does not.
+    fn admit_block_height(&mut self, update: &BlockUpdateEvent) -> bool {
+        let admitted = self
+            .authority
+            .admit_dimension_range(update.dimension)
+            .is_none_or(|range| range.contains_block_y(update.position[1]));
+        if !admitted {
+            self.record_normalization_error(NormalizationErrorReason::BlockUpdateOutsideHeight);
+            tracing::debug!(
+                dimension = update.dimension,
+                y = update.position[1],
+                "skipped a block update outside the dimension's height"
+            );
+        }
+        admitted
+    }
+
     fn prepare_admitted(
         &mut self,
         sequence: u64,
-        event: WorldEvent,
+        mut event: WorldEvent,
         mut level_chunk_payload: Option<Bytes>,
     ) -> Result<(), WorldStreamError> {
         if creates_request(&event) {
@@ -404,23 +421,19 @@ impl WorldStream {
         }
 
         // Immutable definitions precede later decode snapshots; admitted dimensions retain their range.
-        match &event {
+        match &mut event {
             WorldEvent::DimensionHeights(heights) => {
                 self.authority.apply_dimension_heights(heights)
             }
             WorldEvent::SubChunks(batch) => {
                 self.authority.admit_dimension_range(batch.dimension);
             }
+            // A dimension has no block above or below its height, whatever a server writes there.
             WorldEvent::BlockUpdates(updates) => {
-                for update in updates {
-                    self.authority.admit_dimension_range(update.dimension);
-                }
+                updates.retain(|update| self.admit_block_height(update));
             }
             WorldEvent::SyncedBlockUpdates(updates) => {
-                for update in updates {
-                    self.authority
-                        .admit_dimension_range(update.update.dimension);
-                }
+                updates.retain(|update| self.admit_block_height(&update.update));
             }
             WorldEvent::BlockEntityUpdate(update) => {
                 self.authority.admit_dimension_range(update.dimension);

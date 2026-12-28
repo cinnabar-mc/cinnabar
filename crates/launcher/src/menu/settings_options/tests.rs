@@ -617,6 +617,20 @@ fn touch_button_modes_persist_independently() {
 }
 
 #[test]
+fn touch_auto_jump_is_opt_in_and_persists() {
+    let mut settings = SettingsOptions::default();
+    assert!(
+        layout::SettingPanel::Touch
+            .options()
+            .any(|option| option.id == SettingId::TouchAutoJump)
+    );
+    assert!(!settings.user_settings().gameplay.touch_auto_jump);
+    settings.set(index("touch_auto_jump"), 1);
+    let loaded = SettingsOptions::decode(&serde_json::to_vec(&settings).unwrap()).unwrap();
+    assert!(loaded.user_settings().gameplay.touch_auto_jump);
+}
+
+#[test]
 fn vsync_defaults_and_saved_toggle_values_survive_loading() {
     use render_api::VsyncMode;
     assert_eq!(

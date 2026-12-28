@@ -464,6 +464,7 @@ pub struct MenuView {
     pub touch_available: bool,
     /// The touch-control draft is open, though a popup may cover it.
     pub touch_editor_open: bool,
+    pub website_link: super::settings_support::WebsiteLinkView,
     pub touch_layout: super::settings_options::touch_layout::TouchLayoutView,
     pub server_tab: MenuServerTab,
     pub profile_tab: super::ProfileTab,
@@ -766,6 +767,7 @@ impl MenuView {
             touch_input: false,
             touch_available: crate::TOUCH_PRIMARY,
             touch_editor_open: false,
+            website_link: Default::default(),
             touch_layout: Default::default(),
             server_tab: MenuServerTab::Featured,
             profile_tab: super::ProfileTab::default(),

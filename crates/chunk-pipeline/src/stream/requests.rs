@@ -15,6 +15,8 @@ pub(super) struct SubChunkRequests {
     pub(super) correlated_attempts: ColumnRecords<SubChunkKey, CorrelatedSubChunkAttempts>,
     pub(super) admitted_replies: ColumnRecords<SubChunkKey, u8>,
     pub(super) deferred_retries: ColumnQueue<PendingSubChunkRequest>,
+    /// Refusals waiting for retry capacity, at most one per live slot.
+    pub(super) waiting_retries: BTreeSet<SubChunkKey>,
     pub(super) deferred_recovery: ColumnQueue<PendingSubChunkRequest>,
     pub(super) recoveries: BTreeMap<ChunkKey, BTreeMap<i32, SubChunkRecovery>>,
     /// The last recovery column visited, so spent polls resume past it.
@@ -125,6 +127,15 @@ impl SubChunkRequests {
             || self.admitted_replies.contains_column(chunk)
     }
 
+    /// A response during backoff cannot establish which visit it belongs to.
+    fn backing_off(&self, key: SubChunkKey) -> bool {
+        !self.is_expected(key)
+            && self
+                .recoveries
+                .get(&key.chunk())
+                .is_some_and(|slots| slots.contains_key(&key.y))
+    }
+
     /// Cached admission has no terrain to compare. Keep its request active until
     /// the resolver delivers the body with the same identity.
     fn awaits_confirmation(&self, key: SubChunkKey) -> bool {
@@ -144,7 +155,7 @@ impl SubChunkRequests {
             return false;
         }
         if !self.is_expected(key) || self.reply_predates_dispatch(key, sequence, cache_id) {
-            if cache_id == 0 && !self.confirming.contains_key(&key) {
+            if cache_id == 0 && !self.confirming.contains_key(&key) && !self.backing_off(key) {
                 self.retired.consume(key);
             }
             return false;
@@ -196,7 +207,9 @@ impl SubChunkRequests {
             return false;
         }
         if !self.is_expected(key) || self.reply_predates_dispatch(key, sequence, cache_id) {
-            self.retired.consume(key);
+            if !self.backing_off(key) {
+                self.retired.consume(key);
+            }
             return false;
         }
         true
@@ -280,6 +293,37 @@ impl SubChunkRequests {
         }
         true
     }
+    /// Reopens a missing slot for a confirmed reply while the same demand is backing off.
+    pub(super) fn resume_late_reply(&mut self, key: SubChunkKey) -> bool {
+        let Some(recovery) = self
+            .recoveries
+            .get(&key.chunk())
+            .and_then(|column| column.get(&key.y))
+        else {
+            return false;
+        };
+        let Some(attempts) = self.correlated_attempts.get(&key) else {
+            return false;
+        };
+        if self.awaits_confirmation(key)
+            || attempts.demand != recovery.demand
+            || attempts.confirmed_attempts == 0
+        {
+            return false;
+        }
+        self.requested.entry(key.chunk()).or_default().insert(
+            key.y,
+            PendingSubChunk {
+                demand: attempts.demand,
+                answered_transport_packet: attempts.answered_transport_packet,
+                pending_transport_attempts: attempts.pending_transport_attempts,
+                confirmed_attempts: attempts.confirmed_attempts,
+                ..Default::default()
+            },
+        );
+        self.correlated_attempts.remove(&key);
+        true
+    }
     /// Returns the demand that owns an expected slot.
     pub(super) fn demand(&self, key: SubChunkKey) -> Option<u64> {
         self.requested
@@ -303,9 +347,11 @@ impl SubChunkRequests {
             return false;
         };
         self.queue.is_queued(key, demand)
+            || self.waiting_retries.contains(&key)
             || self
                 .deferred_retries
                 .column(key.chunk())
+                .chain(self.deferred_recovery.column(key.chunk()))
                 .any(|request| request.demand == demand && request.contains(key.y))
     }
     /// Adds a height to its demand's unsent retry, outbound first; false when none is waiting.
@@ -318,6 +364,9 @@ impl SubChunkRequests {
     /// Disarms a slot's deadline and drops its height from every unsent intent.
     pub(super) fn cancel_retry(&mut self, key: SubChunkKey) {
         self.disarm_deadline(key);
+        self.waiting_retries.remove(&key);
+        self.deferred_recovery
+            .retain_column(key.chunk(), |request| request.remove(key.y));
         self.deferred_retries
             .retain_column(key.chunk(), |request| request.remove(key.y));
         self.queue.cancel_height(key);
@@ -339,6 +388,7 @@ impl SubChunkRequests {
             if let Some(pending) = &pending_column {
                 for (&y, pending) in pending {
                     let key = SubChunkKey::from_chunk(chunk, y);
+                    self.waiting_retries.remove(&key);
                     let admitted = self.admitted_replies.get(&key).copied().unwrap_or(0);
                     let answered = u8::from(
                         self.transport
@@ -548,36 +598,53 @@ impl WorldStream {
             self.finish_requested_column(key);
             return;
         }
+        if count > world::MAX_COLUMN_SUB_CHUNKS
+            || base_sub_chunk_y.checked_add((count - 1) as i32).is_none()
+        {
+            self.record_normalization_error(NormalizationErrorReason::RequestEncodingFailure);
+            return;
+        }
+
         let demand = self.requests.allocate_identity();
-        match PendingSubChunkRequest::new(key, base_sub_chunk_y, count, demand) {
-            Some(request) => {
-                self.stats.publication_stages.requests_constructed = self
-                    .stats
-                    .publication_stages
-                    .requests_constructed
-                    .saturating_add(1);
+        let mut expected = PendingSubChunkColumn::new();
+        for offset in (0..count).step_by(MAX_SUB_CHUNK_COLUMN_HEIGHT) {
+            let request = PendingSubChunkRequest::new(
+                key,
+                base_sub_chunk_y + offset as i32,
+                (count - offset).min(MAX_SUB_CHUNK_COLUMN_HEIGHT),
+                demand,
+            )
+            .expect("validated column segment");
+            if offset == 0 {
                 if !self.place_outbound_request(sequence, request) {
                     self.record_normalization_error(
                         NormalizationErrorReason::OutboundRequestPlacementFailure,
                     );
                     return;
                 }
-                let expected = (0..count)
-                    .map(|offset| {
-                        let y = base_sub_chunk_y.saturating_add(offset as i32);
-                        (
-                            y,
-                            self.requests
-                                .retired
-                                .new_pending(SubChunkKey::from_chunk(key, y), demand),
-                        )
-                    })
-                    .collect::<PendingSubChunkColumn>();
-                self.requests.requested.insert(key, expected);
+            } else {
+                self.queue_continuation(request);
             }
-            None => {
-                self.record_normalization_error(NormalizationErrorReason::RequestEncodingFailure)
-            }
+            self.stats.publication_stages.requests_constructed = self
+                .stats
+                .publication_stages
+                .requests_constructed
+                .saturating_add(1);
+            expected.extend(
+                request
+                    .keys()
+                    .map(|slot| (slot.y, self.requests.retired.new_pending(slot, demand))),
+            );
+        }
+        self.requests.requested.insert(key, expected);
+    }
+
+    /// The first segment owns the reservation. Further segments wait for queue space.
+    fn queue_continuation(&mut self, request: PendingSubChunkRequest) {
+        if self.requests.queue.len() >= OUTBOUND_REQUEST_CAPACITY {
+            self.requests.deferred_recovery.push_back(request);
+        } else {
+            self.requests.queue.push_ready(request, false);
         }
     }
 
@@ -609,32 +676,35 @@ impl WorldStream {
             }
         }
 
+        if missing.is_empty() {
+            if let Some(sequence) = sequence {
+                self.cancel_request_reservation(sequence);
+            }
+            return;
+        }
         let mut requests: Vec<PendingSubChunkRequest> = Vec::new();
+        let demand = self.requests.allocate_identity();
         for y in missing {
             if requests.last_mut().is_some_and(|request| request.insert(y)) {
                 continue;
             }
-            let demand = self.requests.allocate_identity();
             requests.push(
                 PendingSubChunkRequest::new(key, y, 1, demand)
                     .expect("one missing slot is a valid range"),
             );
         }
 
-        if !requests.is_empty() {
-            self.stats.publication_stages.requests_constructed = self
-                .stats
-                .publication_stages
-                .requests_constructed
-                .saturating_add(requests.len() as u64);
-            let retired = &self.requests.retired;
-            let expected = self.requests.requested.entry(key).or_default();
-            for request in &requests {
-                for sub_chunk in request.keys() {
-                    expected
-                        .entry(sub_chunk.y)
-                        .or_insert_with(|| retired.new_pending(sub_chunk, request.demand));
-                }
+        self.stats.publication_stages.requests_constructed = self
+            .stats
+            .publication_stages
+            .requests_constructed
+            .saturating_add(requests.len() as u64);
+        let expected = self.requests.requested.entry(key).or_default();
+        for request in &requests {
+            for sub_chunk in request.keys() {
+                expected.entry(sub_chunk.y).or_insert_with(|| {
+                    self.requests.retired.new_pending(sub_chunk, request.demand)
+                });
             }
         }
 
@@ -646,14 +716,7 @@ impl WorldStream {
             {
                 continue;
             }
-            if self.requests.queue.len() >= OUTBOUND_REQUEST_CAPACITY {
-                self.requests.deferred_recovery.push_back(request);
-            } else {
-                self.requests.queue.push_ready(request, false);
-            }
-        }
-        if let Some(sequence) = reservation {
-            self.cancel_request_reservation(sequence);
+            self.queue_continuation(request);
         }
     }
 

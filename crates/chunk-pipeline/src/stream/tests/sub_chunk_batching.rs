@@ -991,3 +991,162 @@ fn publication_distinguishes_ready_from_transport_pending_requests() {
     assert_eq!(stream.requests.transport.len(), 0);
     assert_eq!(stream.stats.publication_stages.requests_sent, 1);
 }
+
+/// The upper packet must neither replace the lower demand nor publish a half-column.
+#[test]
+fn tall_dimension_requests_share_completion_across_packet_origins() {
+    for height in [
+        MAX_SUB_CHUNK_COLUMN_HEIGHT + 1,
+        world::MAX_COLUMN_SUB_CHUNKS,
+    ] {
+        let mut stream = request_stream();
+        let range = DimensionRange {
+            base_sub_chunk_y: -128,
+            sub_chunk_count: height,
+        };
+        stream.set_start_game_overworld_range(range);
+        let chunk = ChunkKey::new(0, 0, 0);
+        stream
+            .submit(
+                1,
+                WorldEvent::LevelChunk(LevelChunkEvent {
+                    dimension: 0,
+                    x: 0,
+                    z: 0,
+                    mode: LevelChunkMode::LimitlessRequests,
+                    payload: Vec::new(),
+                }),
+            )
+            .unwrap();
+        complete_pending_decode_jobs(&mut stream);
+        assert_eq!(stream.outstanding_sub_chunk_count(), height);
+        let first = stream
+            .prepare_sub_chunk_request([0; 3], usize::MAX)
+            .unwrap();
+        let split = range.base_sub_chunk_y + MAX_SUB_CHUNK_COLUMN_HEIGHT as i32;
+        let end = range.base_sub_chunk_y + height as i32;
+        assert_encoded_positions(
+            &first,
+            &column_positions(0..1, range.base_sub_chunk_y..split),
+        );
+        send(&mut stream, &first, Instant::now());
+        let upper = stream
+            .prepare_sub_chunk_request([0; 3], usize::MAX)
+            .unwrap();
+        assert_encoded_positions(&upper, &column_positions(0..1, split..end));
+        assert_ne!(upper.center, first.center);
+        stream.retry_sub_chunk_request_front(upper).unwrap();
+        let upper = stream
+            .prepare_sub_chunk_request([0; 3], usize::MAX)
+            .unwrap();
+        send(&mut stream, &upper, Instant::now());
+        for batch in [&upper, &first] {
+            assert!(!stream.authority.terrain().is_chunk_loaded(chunk));
+            for [x, y, z] in positions(batch) {
+                apply_sub_chunk_result(
+                    &mut stream,
+                    SubChunkKey::new(0, x, y, z),
+                    PreparedSubChunkResult::AllAir,
+                );
+            }
+        }
+        assert!(stream.authority.terrain().is_chunk_loaded(chunk));
+        assert_eq!(stream.outstanding_sub_chunk_count(), 0);
+        assert!(stream.requests.deadlines.is_empty());
+    }
+}
+
+/// A transient refusal must wait for capacity without spending a retry or creating air.
+#[test]
+fn full_retry_queues_keep_refused_heights_pending() {
+    let mut stream = request_stream();
+    let key = SubChunkKey::new(0, 0, -4, 0);
+    stream.enqueue_request(key.chunk(), key.y, 1, None);
+    let batch = stream.prepare_sub_chunk_request([0; 3], 1).unwrap();
+    let now = Instant::now();
+    send(&mut stream, &batch, now);
+    for sequence in 0..OUTBOUND_REQUEST_CAPACITY as u64 {
+        stream.requests.queue.reserve(sequence);
+    }
+    for x in 1..=DEFERRED_RETRY_CAPACITY as i32 {
+        let other = ChunkKey::new(0, x, 0);
+        stream
+            .requests
+            .deferred_retries
+            .push_back(PendingSubChunkRequest::new(other, key.y, 1, 0).unwrap());
+    }
+    refuse(&mut stream, key);
+    assert_eq!(
+        stream.requests.demand(key),
+        Some(batch.receipt.members[0].demand)
+    );
+    assert!(!stream.residency.known_air.contains(&key));
+    assert!(stream.requests.recoveries.is_empty());
+    assert_eq!(stream.stats().normalization_errors, 0);
+    assert_eq!(stream.stats().sub_chunk_retries_scheduled, 0);
+    for sequence in 0..OUTBOUND_REQUEST_CAPACITY as u64 {
+        stream.requests.queue.cancel_reservation(sequence);
+    }
+    stream.expire_sub_chunk_deadlines(now + SUB_CHUNK_RESPONSE_TIMEOUT);
+    let retry = stream.prepare_sub_chunk_request([0; 3], 1).unwrap();
+    assert_eq!(retry.receipt.members, batch.receipt.members);
+    assert_eq!(stream.stats().sub_chunk_retries_scheduled, 1);
+    assert_eq!(stream.stats().sub_chunk_timeouts, 0);
+}
+
+/// Only the first segment can rely on the column's reservation.
+#[test]
+fn tall_column_recovery_keeps_the_suffix_when_the_last_slot_is_reserved() {
+    let mut stream = request_stream();
+    let chunk = ChunkKey::new(0, 1, 0);
+    let range = DimensionRange {
+        base_sub_chunk_y: -128,
+        sub_chunk_count: world::MAX_COLUMN_SUB_CHUNKS,
+    };
+    stream.set_start_game_overworld_range(range);
+    for sequence in 0..OUTBOUND_REQUEST_CAPACITY as u64 {
+        stream.requests.queue.reserve(sequence);
+    }
+    stream.enqueue_request(
+        chunk,
+        range.base_sub_chunk_y,
+        range.sub_chunk_count,
+        Some(0),
+    );
+    assert_eq!(
+        stream.pending_request_work_count(),
+        OUTBOUND_REQUEST_CAPACITY
+    );
+    let first = stream
+        .prepare_sub_chunk_request([0; 3], usize::MAX)
+        .unwrap();
+    assert_eq!(first.receipt.members.len(), MAX_SUB_CHUNK_COLUMN_HEIGHT);
+    stream.retry_sub_chunk_request_front(first).unwrap();
+    for sequence in 1..OUTBOUND_REQUEST_CAPACITY as u64 {
+        stream.requests.queue.cancel_reservation(sequence);
+    }
+    let requests = stream.take_requests();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].demand, requests[1].demand);
+    let ys: Vec<_> = requests
+        .into_iter()
+        .flat_map(|request| request.keys().map(|key| key.y))
+        .collect();
+    assert_eq!(ys, (-128..128).collect::<Vec<_>>());
+    stream.requests.purge_columns(&BTreeSet::from([chunk]));
+    stream.enqueue_exact_recovery_requests(chunk, range, &ys, None);
+    let first = stream
+        .prepare_sub_chunk_request([0; 3], usize::MAX)
+        .unwrap();
+    let second = stream
+        .prepare_sub_chunk_request([0; 3], usize::MAX)
+        .unwrap();
+    assert_ne!(first.center, second.center);
+    assert_eq!(
+        first.receipt.members[0].demand,
+        second.receipt.members[0].demand
+    );
+    assert_eq!(positions(&first), column_positions(1..2, -128..0));
+    assert_eq!(positions(&second), column_positions(1..2, 0..128));
+    assert_eq!(stream.outstanding_sub_chunk_count(), range.sub_chunk_count);
+}

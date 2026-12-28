@@ -4,6 +4,35 @@ mod batch_layout;
 mod lazy_compaction;
 mod memory;
 
+/// Dense replay layers must match a uniform layer plus its final writes, even after later edits.
+#[test]
+fn runtime_layers_match_batch_packing_and_retention() {
+    assert!(crate::SubChunk::from_runtime_layers(&[]).has_no_storages());
+    let mut layers = vec![[u32::MAX; BLOCKS_PER_SUB_CHUNK]];
+    for len in [1, 2, 3, 5, 9, 17, 33, 65, 257, BLOCKS_PER_SUB_CHUNK] {
+        layers.push(std::array::from_fn(|i| {
+            ((i % len) as u32).wrapping_mul(0x9e37_79b9)
+        }));
+    }
+    let section = crate::SubChunk::from_runtime_layers(&layers);
+    assert_eq!((section.version(), section.y_index()), (8, None));
+    assert_eq!(section.storages().len(), layers.len());
+    for (storage, values) in section.storages().iter().zip(layers) {
+        let mut expected = PalettedStorage::uniform(values[0]);
+        let updates: Vec<_> = values.into_iter().enumerate().collect();
+        expected.apply_runtime_updates(&updates);
+        let mut actual = storage.clone();
+        assert_eq!(actual.retained_heap_bytes(), expected.retained_heap_bytes());
+        assert_eq!(
+            actual.retained_heap_bytes_bound(),
+            expected.retained_heap_bytes_bound()
+        );
+        assert_storage_matches(&actual, &expected);
+        compare_edit(&mut actual, &mut expected, 0, u32::MAX);
+        compare_edit(&mut actual, &mut expected, BLOCKS_PER_SUB_CHUNK - 1, 0);
+    }
+}
+
 /// Padding must not shift the first or last slot of any packed word.
 #[test]
 fn packed_addresses_match_integer_division() {

@@ -129,6 +129,37 @@ impl WorldStream {
         self.set_connectivity(key, Some(FaceConnectivity::all()));
         became_resident || became_known_air
     }
+    /// Retires sections written before the active dimension had known bounds.
+    pub(super) fn discard_outside_height(&mut self, range: DimensionRange) {
+        let dimension = self.current_dimension();
+        let mut stale = self
+            .residency
+            .resident
+            .iter()
+            .copied()
+            .filter(|key| key.dimension == dimension && !range.contains_sub_chunk_y(key.y))
+            .collect::<Vec<_>>();
+        let now = Instant::now();
+        stale.retain(|&key| {
+            if self.authority.apply_all_air(key).is_err() {
+                self.record_normalization_error(NormalizationErrorReason::BlockMutationFailure);
+                return false;
+            }
+            self.actor_block_syncs.remove_section(key);
+            self.reconcile_block_crack_column(key.chunk());
+            self.residency.resident.remove(&key);
+            self.residency.known_air.remove(&key);
+            self.mesh.sections.retire(key);
+            self.set_connectivity(key, None);
+            // Removing the last section can drop full-detail membership before the scan finishes.
+            self.mark_dirty_exact_ungated(key, now, false);
+            true
+        });
+        if !stale.is_empty() {
+            self.mark_changed_sources(stale, now);
+        }
+    }
+
     pub(super) fn evict_column(&mut self, key: ChunkKey) {
         self.evict_columns(BTreeSet::from([key]));
     }
@@ -141,7 +172,7 @@ impl WorldStream {
         }
         #[cfg(feature = "tracy")]
         let _zone = tracing::info_span!("stream.evict_columns", columns = columns.len()).entered();
-        let far_retiring = self.far_retiring_snapshots(&columns);
+        self.retire_far_columns(&columns);
         self.actor_block_syncs.remove_columns(&columns);
         self.forget_near_drawn(&columns);
         self.forget_full_detail_columns(&columns);
@@ -259,7 +290,6 @@ impl WorldStream {
                 drop((retired, retired_indexes));
             });
         }
-        self.spawn_far_summaries(far_retiring);
     }
 
     /// Proves current air was acknowledged with no newer or unfinished mesh work.
@@ -465,18 +495,22 @@ impl WorldStream {
         self.retention.requested_radius
     }
 
-    /// The radius retention keeps once the server confirms one: the wider of the server's and the
-    /// player's. A server granting less never shrinks the player's view of what it does send, and
-    /// one granting more keeps every column it still considers sent, so none goes missing.
+    /// Keep the requested grid while a grant is pending and either side's wider view afterward.
     pub(super) fn retained_radius(&self) -> Option<i32> {
-        self.retention.chunk_radius.map(|server| {
-            self.retention
-                .requested_radius
-                .map_or(server, |player| server.max(player))
+        self.retention
+            .chunk_radius
+            .max(self.retention.requested_radius)
+    }
+
+    /// Bound early ingress by the device maximum until settings, a publisher or a teleport arrives.
+    fn data_grid_radius(&self) -> Option<i32> {
+        self.retained_radius().or_else(|| {
+            (self.publisher.radius_chunks.is_none() && !self.publisher.provisional_rebase)
+                .then_some(i32::from(render_api::MAX_DEVICE_VIEW_DISTANCE_CHUNKS))
         })
     }
 
-    /// Reports whether the confirmed retention grid keeps `column`: the local
+    /// Reports whether the retention grid keeps `column`: the local
     /// player's view plus the server's published scope. The server does not
     /// resend a column it still publishes, so dropping one here leaves a
     /// permanent hole until the server's own view leaves and returns.
@@ -492,7 +526,7 @@ impl WorldStream {
     /// skipping each retained row interior, then marks each kept column still left unmarked.
     /// Polls resume between columns; no later ordered commit passes unfinished retention.
     pub(super) fn reevaluate_chunk_retention(&mut self) -> bool {
-        let grid_radius = self.retained_radius();
+        let grid_radius = self.data_grid_radius();
         if grid_radius.is_none() && !self.retention.retention_due {
             return false;
         }
@@ -715,7 +749,7 @@ impl WorldStream {
         if !self.budget.between_frames_service {
             return self.reevaluate_chunk_retention();
         }
-        let Some(radius) = self.retained_radius() else {
+        let Some(radius) = self.data_grid_radius() else {
             return false;
         };
         let center = self.player_chunk();
@@ -789,15 +823,13 @@ impl WorldStream {
         i64::from(key.x).abs_diff(i64::from(center_x)) <= radius
             && i64::from(key.z).abs_diff(i64::from(center_z)) <= radius
     }
-    /// Reports whether inbound world data belongs to either server-established
-    /// interest scope. Publisher scope remains the control/rebase authority;
-    /// the confirmed player grid independently retains ordinary world data.
+    /// Inbound data can belong to the publisher scope or the player's moving grid.
     pub(super) fn column_is_data_interesting(&self, key: ChunkKey) -> bool {
         if key.dimension != self.authority.current_dimension() {
             return false;
         }
         self.column_is_active(key)
-            || self.retained_radius().is_some_and(|radius| {
+            || self.data_grid_radius().is_some_and(|radius| {
                 let player = self.player_chunk();
                 chunk_in_view(
                     radius.clamp(0, MAX_VIEW_RADIUS_CHUNKS),

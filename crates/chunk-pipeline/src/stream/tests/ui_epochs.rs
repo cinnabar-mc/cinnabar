@@ -41,6 +41,8 @@ fn transition(dimension: i32) -> WorldEvent {
 #[test]
 fn form_epoch_uses_committed_transition_sequence_even_when_dimension_returns() {
     let mut stream = form_stream();
+    // Exercise both heavy transitions across bounded commit slices, independent of host speed.
+    stream.budget.poll_budget = Duration::ZERO;
     stream.submit(4, form(2)).unwrap();
     stream.submit(3, transition(0)).unwrap();
     stream.submit(2, transition(1)).unwrap();
@@ -50,6 +52,10 @@ fn form_epoch_uses_committed_transition_sequence_even_when_dimension_returns() {
         "uncommitted transitions have no authority"
     );
     stream.submit(1, form(1)).unwrap();
+    test_time::eventually("transitions and forms are committed", || {
+        stream.poll([0.0; 3], 0);
+        stream.committed_sequence() == 4
+    });
     assert_eq!(stream.current_dimension(), 0);
     assert_eq!(stream.form_dimension_epoch(), 3);
     let entries = stream.take_committed_ui();

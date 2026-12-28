@@ -9,11 +9,10 @@ use bevy::{
     prelude::{DetectChangesMut, Local, Res, ResMut, Time, Vec3},
     time::Virtual,
 };
-use chunk_pipeline::{WorldMeshChange, WorldStream};
+use chunk_pipeline::{OUTBOUND_REQUEST_CAPACITY, WorldMeshChange, WorldStream};
 use client_packs::resource_packs::PackApplication;
 use client_presentation::local_player::LocalViewPose;
 use client_runtime::{
-    ingress::OUTBOUND_SEND_BUDGET_PER_FRAME,
     network::NetworkHandle,
     publication::{PublicationController, PublicationFrameWork},
 };
@@ -202,7 +201,7 @@ pub(crate) fn drive_world_stream(
         )?;
         flush_sub_chunk_requests(
             stream,
-            OUTBOUND_SEND_BUDGET_PER_FRAME,
+            OUTBOUND_REQUEST_CAPACITY,
             center,
             |receipt, packet| network.send_sub_chunk_request(receipt, packet),
         )

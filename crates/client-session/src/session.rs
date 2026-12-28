@@ -110,7 +110,7 @@ pub enum NetworkControlEvent<P = ()> {
         packs: P,
         /// Whether the server sent terrain before spawn; Dragonfly sends none until initialized.
         terrain_before_spawn: bool,
-        /// StartGame's hashed world identity, absent when no level ID was supplied.
+        /// StartGame's cache candidate, including worlds with an empty level ID.
         level_identity: Option<u64>,
         /// The level display name supplied at login.
         level_name: Arc<str>,
