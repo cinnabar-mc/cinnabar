@@ -45,6 +45,36 @@ func TestWebsiteLinkUsesOnlyTheVerifiedSocketAndWaitsForConfirmation(t *testing.
 	}
 }
 
+func TestWebsiteLinkRejectsMalformedCodeBeforeQueueing(t *testing.T) {
+	api := newFakeAPI(t)
+	client := newTestClient(t, api, nil)
+	client.Configure(testConfig)
+	receive(t, api.sessions)
+	const xuid = "2535400000000001"
+	testwait.Eventually(t, testwait.DefaultTimeout, "authenticated socket", func() bool { return client.MarketplaceLibrary().XUID == xuid })
+
+	for _, code := range []string{"？", "ABCD-EFG？", "ＡBCD-EFGH", "ABCD\u0085EFGH", "ab-c\u2003d"} {
+		done := make(chan string, 1)
+		go func() { done <- client.LinkWebsite(t.Context(), xuid, code) }()
+		testwait.Eventually(t, testwait.DefaultTimeout, "malformed code rejected locally", func() bool {
+			select {
+			case status := <-done:
+				if status != "invalid" {
+					t.Fatalf("code %q returned %s, want invalid", code, status)
+				}
+				return true
+			default:
+			}
+			client.mu.Lock()
+			defer client.mu.Unlock()
+			if client.live.linkReply != nil {
+				t.Fatalf("malformed code %q queued on the server socket", code)
+			}
+			return false
+		})
+	}
+}
+
 func TestWebsiteLinkAcceptsServerCodeSeparators(t *testing.T) {
 	api := newFakeAPI(t)
 	client := newTestClient(t, api, nil)
@@ -62,7 +92,10 @@ func TestWebsiteLinkAcceptsServerCodeSeparators(t *testing.T) {
 	if client.LinkWebsite(t.Context(), xuid, overlong) != "invalid" {
 		t.Fatal("client accepted a code over the pinned schema limit")
 	}
-	for _, code := range []string{"a b-cd -- e f g-h", "a\u00a0b c\u2003d-e f\tg h", "abcd-e\u017fgh", boundary} {
+	for _, code := range []string{
+		"a b-cd -- e f g-h", "a\u00a0b c\u2003d-e f\tg h", "abcd-e\u017fgh",
+		"\ufeffabcd\u2028-\u00dfgh", boundary,
+	} {
 		done := make(chan string, 1)
 		go func() { done <- client.LinkWebsite(t.Context(), xuid, code) }()
 		testwait.Eventually(t, testwait.DefaultTimeout, "queued website link", func() bool {

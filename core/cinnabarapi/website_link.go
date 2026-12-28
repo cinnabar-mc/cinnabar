@@ -8,27 +8,28 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"golang.org/x/text/cases"
+	"golang.org/x/text/language"
 )
 
 const maxLinkCodeChars = 64 // AccountLink.code in the pinned API schema.
 
-var asciiLinkCode = regexp.MustCompile(`(?i)^[a-hj-np-z2-9]{8}$`)
+var canonicalLinkCode = regexp.MustCompile(`^[A-HJ-NP-Z2-9]{8}$`)
 
-// validLinkCode rejects malformed ASCII codes and leaves Unicode normalization to the server.
+// validLinkCode checks whether the server can normalize the input to an issued code.
 func validLinkCode(code string) bool {
 	if utf8.RuneCountInString(code) > maxLinkCodeChars {
 		return false
 	}
-	if strings.ContainsFunc(code, func(r rune) bool { return r > unicode.MaxASCII }) {
-		return true
-	}
-	compact := strings.Map(func(r rune) rune {
-		if r == '-' || unicode.IsSpace(r) {
+	canonical := strings.Map(func(r rune) rune {
+		// JavaScript's \s includes a BOM and excludes NEL, unlike unicode.IsSpace.
+		if r == '-' || r == '\uFEFF' || (unicode.IsSpace(r) && r != '\u0085') {
 			return -1
 		}
 		return r
-	}, code)
-	return asciiLinkCode.MatchString(compact)
+	}, cases.Upper(language.Und).String(code))
+	return canonicalLinkCode.MatchString(canonical)
 }
 
 // LinkWebsite redeems a code on the current socket while signIn authorizes its account.
