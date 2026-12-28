@@ -747,7 +747,7 @@ fn settings_language_scroll_reveals_the_last_language() {
 fn native_video_settings_exposes_all_vrr_choices() {
     use launcher::menu::settings_options::VRR_OPTION;
     let mut view = settings_view("video_forced_index");
-    view.settings.video_tab = VideoTab::Display;
+    view.settings.video_tab = VideoTab::Performance;
     let index = SETTINGS_OPTIONS
         .iter()
         .position(|option| option.name == VRR_OPTION.name)
@@ -1037,19 +1037,37 @@ fn video_render_resolution_slider_edits_every_integer_percentage() {
     }
 }
 
-/// The caption beside the frame-rate slider names its highest cap, then Unlimited.
+/// The caption reflects launch overrides without changing the saved choice.
 #[test]
-fn max_framerate_slider_captions_the_top_cap_and_unlimited() {
+fn max_framerate_slider_marks_unlimited_when_vsync_is_active() {
     use launcher::menu::settings_options::{FRAME_RATE_UNLIMITED, MAX_FIXED_FRAME_RATE, SettingId};
+    use render_api::VsyncMode::{Off, OffNoTearing, On};
     let index = SettingId::MaxFramerate.index();
     let size = [1280.0, 720.0];
     let mut view = settings_view("video_forced_index");
     let offsets = centered_option(&view, index, size);
-    for (value, caption) in [
-        (MAX_FIXED_FRAME_RATE, MAX_FIXED_FRAME_RATE.to_string()),
-        (FRAME_RATE_UNLIMITED, "Unlimited".to_owned()),
+    for (value, saved, forced, caption) in [
+        (
+            MAX_FIXED_FRAME_RATE,
+            On,
+            None,
+            MAX_FIXED_FRAME_RATE.to_string(),
+        ),
+        (FRAME_RATE_UNLIMITED, Off, None, "Unlimited".into()),
+        (FRAME_RATE_UNLIMITED, OffNoTearing, None, "Unlimited".into()),
+        (FRAME_RATE_UNLIMITED, On, None, "Unlimited (VSync)".into()),
+        (FRAME_RATE_UNLIMITED, On, Some(false), "Unlimited".into()),
+        (
+            FRAME_RATE_UNLIMITED,
+            Off,
+            Some(true),
+            "Unlimited (VSync)".into(),
+        ),
     ] {
-        Arc::make_mut(&mut view.settings_options).set(index, value);
+        let options = Arc::make_mut(&mut view.settings_options);
+        options.set(SettingId::Vsync.index(), saved as i32);
+        options.set(index, value);
+        view.vsync.forced = forced;
         let (_, _, nodes) = super::review_tests::paint(offsets.clone(), |canvas| {
             settings::draw(
                 canvas,
@@ -1064,7 +1082,7 @@ fn max_framerate_slider_captions_the_top_cap_and_unlimited() {
         assert!(
             nodes.iter().any(|node| matches!(node.visual(),
                 ui::UiVisual::Text { layout, .. }
-                    if layout.glyphs().iter().map(|glyph| glyph.codepoint).collect::<String>() == caption
+                    if layout.glyphs().iter().map(|glyph| glyph.codepoint).filter(|c| !c.is_whitespace()).eq(caption.chars().filter(|c| !c.is_whitespace()))
             )),
             "{caption}"
         );
