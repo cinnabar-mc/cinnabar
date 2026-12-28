@@ -330,7 +330,7 @@ fn changed_neighbour_biome_cannot_publish_a_stale_cross_chunk_blend() {
     assert!(stream.pop_mesh_change().is_none());
 }
 
-/// Builds current worker completions held in staging by a zero publication allowance.
+/// Builds current worker completions held in staging by an allowance without byte credit.
 fn stream_with_staged_meshes(count: usize) -> (WorldStream, render_api::PublicationAllowance) {
     let mut stream = WorldStream::new(WorldBootstrap {
         local_player_unique_id: 1,
@@ -362,7 +362,8 @@ fn stream_with_staged_meshes(count: usize) -> (WorldStream, render_api::Publicat
     }
     let config = render_api::PublicationServiceConfig::DEFAULT;
     let allowance = render_api::PublicationAllowance::new(config);
-    allowance.begin_frame(1, 0, 0, 0, 0);
+    // Item credit lets every job dispatch however slow the host is; no byte credit stages it.
+    allowance.begin_frame(1, count, 0, 0, count);
     stream.set_publication_allowance(allowance.clone());
 
     let mut dispatched = 0;
@@ -535,7 +536,7 @@ fn a_mesh_too_large_for_one_frame_publishes_without_being_meshed_again() {
 #[test]
 fn fresh_results_cannot_starve_a_larger_staged_mesh() {
     const FRESH_BYTES: u64 = 64 * 1024;
-    let (mut stream, allowance) = stream_with_staged_meshes(16);
+    let (mut stream, allowance) = stream_with_staged_meshes(8);
     let mut fresh = std::mem::take(&mut stream.mesh.staged_mesh_completions);
     let mut large = fresh.pop_front().unwrap();
     large.mesh = mesh_over(4 * FRESH_BYTES);
