@@ -812,7 +812,6 @@ mod input;
 mod terrain_surfaces;
 use crate::interaction_override as interaction;
 mod inventory;
-mod local_player_facts;
 mod module_observations;
 pub(crate) mod render;
 mod screens;

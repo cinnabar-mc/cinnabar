@@ -13,7 +13,7 @@ Most `player-state` reads need the `player_state` grant; actor and actor-life re
 | `read_world` | Session-fenced feet position, alive state, the stable world identity and the local player's runtime id |
 | `read_motion` | Yaw and pitch (YXZ degrees, yaw left, pitch up), velocity in blocks per tick, on-ground |
 | `read_vitals` | Hunger, maximum hunger and saturation as attribute points, and the held item's server food definition |
-| `read_attributes` | Replicated attribute rows sorted by server name, with current value, minimum, maximum and optional default |
+| `read_attributes` | Current actor attribute rows sorted by server name, with current value, minimum, maximum and optional default |
 | `read_abilities` | Known game mode and names of active abilities |
 | `read_movement_states` | Current physics mode and independent water and fire states |
 | `read_actors`, `read_actors_limited` | The nearest 16 (`MAX_READ_ACTORS`) actors within 128 blocks; the limited form reads the nearest 1 to 64 (`MAX_OBSERVED_ACTORS`) and adds each actor's maximum health and unique ID |
@@ -27,7 +27,7 @@ Most `player-state` reads need the `player_state` grant; actor and actor-life re
 
 Players among actors need the `players` grant, other actors need `entities`; rows you cannot see are filtered before the requested prefix is taken. `read_actor_lives` returns one optional result per requested runtime id, including actors beyond the nearby-actor limit. `read_snapshot` and its revision family are available while a screen owns input, because they carry no camera, interaction or packet authority. All these imports share an allowance of 8 reads (`MAX_PLAYER_STATE_READS` in `mod-api`), including denied calls; a ninth traps the callback. The host renews it with the frame lifecycle, so event callbacks between resets share that allowance too. Prefer the narrow read: check `read_revisions` and only re-read equipment when its token moved, instead of pulling a full snapshot every frame.
 
-The three local reads above work while a menu owns input. Each result includes the session and dimension and is absent outside a live world. Attribute values come from spawn and attribute updates. A separate health message can change the HUD without changing the last replicated `minecraft:health` row. Missing rows stay absent, including experience level and progress when only one arrived.
+The three local reads above work while a menu owns input. Each result includes the session and dimension and is absent outside a live world. Attribute values come from spawn and attribute updates. `SetHealth` also updates `minecraft:health`, clamped to the actor’s range. If no range was supplied, the client’s initial player health uses 0 through 20 and leaves the default value absent. Missing rows stay absent, including experience level and progress when only one arrived.
 
 Game modes are `survival`, `creative`, `adventure` and `spectator`. Ability names include `build`, `mine`, `doors-and-switches`, `open-containers`, `attack-players`, `attack-mobs`, `operator-commands`, `invulnerable`, `flying`, `may-fly`, `instant-build`, `world-builder`, `no-clip` and `privileged-builder`. The client applies its mode and layer rules. A missing name can mean inactive or unknown.
 

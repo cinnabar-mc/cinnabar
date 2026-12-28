@@ -224,22 +224,6 @@ mod tests {
         assert_eq!(seen.len(), 7, "a changed life never returns");
     }
 
-    #[test]
-    fn local_player_facts_exclude_synthetic_health_and_clear_on_transfer() {
-        let mut world = world();
-        local_health(&mut world, 2, 20);
-        health(&mut world, 3, 2, 15.);
-        assert_eq!(world.local_replicated_attributes().count(), 0);
-        health(&mut world, 4, 1, 7.25);
-        local_health(&mut world, 5, 6);
-        assert_eq!(
-            world.local_replicated_attributes().next().unwrap().current,
-            7.25
-        );
-        world.reset_dimension(6, 1);
-        assert_eq!(world.local_replicated_attributes().count(), 0);
-    }
-
     /// The local player's HUD health, attributes and death notices start new lives as remote
     /// deaths do.
     #[test]

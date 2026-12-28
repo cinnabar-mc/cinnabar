@@ -13,9 +13,13 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "local_player_facts.rs"]
+mod local_player_facts;
+
 /// Captures one bounded history and one outstanding asynchronous core status request.
 #[derive(Default)]
 pub(super) struct ModuleObserver {
+    local: local_player_facts::Cache,
     scope: Option<(u64, i32)>,
     server_revision: u64,
     attack_revision: u64,
@@ -451,6 +455,7 @@ impl ModuleObserver {
     /// Fences retained evidence to one session and dimension while keeping cursors unique.
     fn bind_scope(&mut self, scope: (u64, i32), server_revision: u64, attack_revision: u64) {
         if self.scope != Some(scope) {
+            self.local = Default::default();
             self.scope = Some(scope);
             self.history.clear();
             self.server_revision = server_revision;
@@ -473,6 +478,7 @@ impl ModuleObserver {
             self.scope = None;
             self.history.clear();
             self.ping.sample(0, 0, None, Instant::now());
+            self.local = Default::default();
             return (ModuleObservations::default(), BlockPick::Fresh);
         };
         let Some(authority) = gameplay
@@ -481,6 +487,7 @@ impl ModuleObserver {
             .and_then(|world| world.stream())
             .map(|stream| stream.authority())
         else {
+            self.local = Default::default();
             return (ModuleObservations::default(), BlockPick::Fresh);
         };
         let actor_reads = readers.actors;
@@ -589,13 +596,15 @@ impl ModuleObserver {
             ..Default::default()
         };
         if readers.player && player.facts.session_id() == world.session {
-            super::local_player_facts::capture(
+            self.local.capture(
                 &mut modules,
                 world,
                 authority,
                 &player.facts,
                 gameplay.physics.as_deref(),
             );
+        } else {
+            self.local = Default::default();
         }
         (modules, block_pick)
     }

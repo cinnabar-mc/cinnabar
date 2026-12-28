@@ -10,15 +10,6 @@ impl WorldAuthority {
             .actor_authority(self.local.local_player_runtime_id)
     }
 
-    /// Excludes health created or altered by SetHealth, which carries no attribute range.
-    pub fn local_replicated_attributes(&self) -> impl Iterator<Item = &ActorAttribute> {
-        self.local_actor_source()
-            .into_iter()
-            .flat_map(|actor| actor.attributes.values())
-            .filter(|row| row.name.as_ref() != Attribute::Health.wire_name())
-            .chain(self.local.replicated_health.iter())
-    }
-
     /// Publishes complete authority once per source lifetime, including before its body exists.
     pub(super) fn publish_local_actor_replacement(&mut self, sequence: u64) {
         let revision = self.actors.local_actor_revision();
@@ -26,7 +17,6 @@ impl WorldAuthority {
             return;
         }
         self.local.published_local_actor_revision = revision;
-        self.local.replicated_health = None;
         let actor = self.actors.get(self.local.local_player_runtime_id);
         let flags = crate::MovementFlagUpdate::for_replacement(actor);
         let dimensions = actor.map_or_else(

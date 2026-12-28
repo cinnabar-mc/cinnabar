@@ -308,7 +308,7 @@ interface player-state {
     read-motion: func() -> result<option<motion>, string>;
     /// Authoritative current food attributes; unknown fields remain absent, never estimated.
     read-vitals: func() -> result<option<vitals>, string>;
-    /// Replicated values in server units, without HUD rounding.
+    /// Current actor values in server units, without HUD rounding.
     record attribute {
         name: string, current: f32, minimum: f32, maximum: f32, default-value: option<f32>,
     }
@@ -318,7 +318,9 @@ interface player-state {
     record abilities { session: u64, dimension: s32, game-mode: option<string>, names: list<string> }
     /// Active simulation and actor state names in the current world.
     record movement-states { session: u64, dimension: s32, names: list<string> }
-    /// Latest local attribute rows by server name, including while menus own input.
+    /// Current local attributes by server name, including while menus own input.
+    /// SetHealth updates health using the actor's range. Without a supplied range the
+    /// client initializes it to 0 through 20, with no default value.
     read-attributes: func() -> result<option<attributes>, string>;
     /// Known game mode and active local abilities.
     read-abilities: func() -> result<option<abilities>, string>;

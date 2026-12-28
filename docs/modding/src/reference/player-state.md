@@ -364,7 +364,7 @@ Types: [`combat-kind`](player-state.md#type-combat-kind).
 
 ### `attribute`
 
-Replicated values in server units, without HUD rounding.
+Current actor values in server units, without HUD rounding.
 
 ```wit
 record attribute {
@@ -671,7 +671,9 @@ Types: [`vitals`](player-state.md#type-vitals).
 read-attributes: func() -> result<option<attributes>, string>;
 ```
 
-Latest local attribute rows by server name, including while menus own input.
+Current local attributes by server name, including while menus own input.
+SetHealth updates health using the actor's range. Without a supplied range the
+client initializes it to 0 through 20, with no default value.
 
 Types: [`attributes`](player-state.md#type-attributes).
 
