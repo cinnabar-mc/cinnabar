@@ -183,6 +183,8 @@ const (
 	MethodCinnabarAPI = "cinnabar_api.v1"
 	// MethodCinnabarPlayers: Control method for nearby Cinnabar emotes and cosmetics.
 	MethodCinnabarPlayers = "cinnabar_players.v1"
+	// MethodCinnabarLink: Redeem a website code through the current verified game connection.
+	MethodCinnabarLink = "cinnabar_link.v1"
 	// MethodCinnabarMods: Control method for the authenticated marketplace library.
 	MethodCinnabarMods = "cinnabar_mods.v1"
 	// CinnabarModsMaxEntries: Maximum marketplace library selections; checked against the pinned API schema.
