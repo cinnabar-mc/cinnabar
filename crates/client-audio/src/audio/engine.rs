@@ -539,7 +539,7 @@ impl AudioEngine {
             self.pending.clear();
             return;
         };
-        bank.poll();
+        bank.poll_with_memory(settings.low_memory);
         let clock = self.clock;
         for start in std::mem::take(&mut self.pending) {
             if !start.patient && clock - start.queued_at > MAX_DECODE_WAIT_SECONDS {

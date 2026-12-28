@@ -346,22 +346,19 @@ impl SoundBank {
     }
 
     /// Feeds at most one batch per pump and leaves queue space for immediate playback.
-    fn prewarm_server(&mut self) {
-        let Some(pack) = self
-            .server
-            .as_ref()
-            .filter(|pack| self.next_prewarm < pack.prewarm.len())
-            .cloned()
-        else {
+    fn prewarm_server(&mut self, low_memory: bool) {
+        let Some(pack) = &self.server else { return };
+        let end = pack
+            .prewarm_len(low_memory)
+            .min(self.next_prewarm + DECODE_WORKERS);
+        if self.next_prewarm >= end {
             return;
-        };
-        for _ in 0..DECODE_WORKERS {
+        }
+        let pack = Arc::clone(pack);
+        for path in &pack.prewarm[self.next_prewarm..end] {
             if self.in_flight.len() >= DECODE_WORKERS || self.cache_bytes >= CACHE_BUDGET_BYTES {
                 break;
             }
-            let Some(path) = pack.prewarm.get(self.next_prewarm) else {
-                break;
-            };
             if matches!(self.lookup(path, false), PcmLookup::Busy) {
                 break;
             }
@@ -389,7 +386,8 @@ impl SoundBank {
         let mut counts = [0; 3];
         let mut remaining = PREWARM_BYTES;
         let mut paths = Vec::new();
-        for definition in definitions {
+        for def in definitions {
+            let definition = self.inherited.get(&def.identifier).unwrap_or(def);
             let group = if combat.contains(&definition.identifier) {
                 None
             } else if definition.category.as_deref() == Some("ui") {
@@ -407,7 +405,10 @@ impl SoundBank {
                 if group.is_some_and(|group| counts[group] == PREWARM_SOUNDS_PER_GROUP) {
                     break;
                 }
-                if alternative.stream == Some(true) || paths.contains(&alternative.name) {
+                if alternative.stream == Some(true)
+                    || alternative.load_on_low_memory == Some(false)
+                    || paths.contains(&alternative.name)
+                {
                     continue;
                 }
                 let Some(entry) = self
@@ -509,7 +510,8 @@ impl SoundBank {
         self.in_flight_bytes = 0;
         self.next_prewarm = 0;
         self.prewarm_common();
-        self.prewarm_server();
+        // Settings arrive with the first pump. Only queue universally playable paths here.
+        self.prewarm_server(true);
     }
 
     /// Identifies the active definitions across pack swaps and complete bank replacements.
@@ -618,6 +620,11 @@ impl SoundBank {
 
     /// Collects finished decodes.
     pub fn poll(&mut self) {
+        self.poll_with_memory(false);
+    }
+
+    /// Collects decodes and advances speculative work for the active playback settings.
+    pub(super) fn poll_with_memory(&mut self, low_memory: bool) {
         if let Some(decoder) = &self.decoder
             && decoder.external
             && decoder.jobs.is_closed()
@@ -659,7 +666,7 @@ impl SoundBank {
                 Some(pcm) => self.remember(&path, &pcm),
             }
         }
-        self.prewarm_server();
+        self.prewarm_server(low_memory);
     }
 
     /// Drops decoded streams no start claimed, so an abandoned track is not held in memory.

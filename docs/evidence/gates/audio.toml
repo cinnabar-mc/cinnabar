@@ -51,10 +51,17 @@ closes_when = "A matched recording passes."
 
 [[gap]]
 id = "audio-server-pack-prewarming"
-kind = "defect"
+kind = "unverified"
 paths = ["crates/client-audio/src/audio/bank.rs"]
-summary = "Common vanilla paths prewarm their server overrides, but server-only sound paths still decode on first play."
-closes_when = "The first play has no added delay."
+summary = "First-play latency for prewarmed server sounds is unmeasured under normal and low-memory settings."
+closes_when = "Matched captures verify first-play timing in both modes."
+
+[[gap]]
+id = "audio-server-pack-routing"
+kind = "unverified"
+paths = ["crates/client-audio/src/audio/server.rs", "crates/assets/src/sound_events.rs"]
+summary = "Layered shorthand routes and entity default range overrides lack a version-matched listening test."
+closes_when = "The same pack stack produces matching sounds, volumes and pitches on both clients."
 
 [[gap]]
 id = "audio-attack-damage-prediction"

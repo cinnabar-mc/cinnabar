@@ -431,3 +431,115 @@ fn server_definitions_inherit_bank_fields_but_explicit_arrays_replace_all_choice
     assert_eq!(bank.definition("effect").unwrap().pitch, None);
     std::fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn custom_prewarm_respects_low_memory_before_and_during_playback() {
+    use crate::audio::{AudioEngine, AudioSettings};
+    let view = resource_pack::test_support::pack_view(&[
+        ("sounds/large.fsb".into(), tone()),
+        ("sounds/shared.fsb".into(), tone()),
+        (
+            "sounds/sound_definitions.json".into(),
+            br#"{
+            "large":{"sounds":[
+                {"name":"sounds/large","load_on_low_memory":false},
+                {"name":"sounds/shared","load_on_low_memory":false},
+                "sounds/shared"
+            ]}
+        }"#
+            .to_vec(),
+        ),
+    ]);
+    let (bank, file) = bank(
+        "low-memory",
+        &[definition("large", "ui", false)],
+        &[("sounds/large".into(), tone())],
+    );
+    let mut engine = AudioEngine::new(Some(bank));
+    engine.install_server(Some(Arc::new(ServerSoundPack::from_view(&view).unwrap())));
+    let mut settings = AudioSettings::default();
+    settings.low_memory = true;
+    assert!(!engine.bank().unwrap().is_decoding("sounds/large"));
+    test_time::eventually("playable shared effect warmed", || {
+        engine.pump(None, 0.0, &settings);
+        let bank = engine.bank().unwrap();
+        assert!(!bank.is_decoding("sounds/large") && bank.cached("sounds/large").is_none());
+        bank.cached("sounds/shared").is_some()
+    });
+    settings.low_memory = false;
+    test_time::eventually("unrestricted effect warmed", || {
+        engine.pump(None, 0.0, &settings);
+        engine.bank().unwrap().cached("sounds/large").is_some()
+    });
+    drop(engine);
+    std::fs::remove_file(file).unwrap();
+}
+
+#[test]
+fn shorthand_routes_keep_the_sound_across_partial_overlays() {
+    let base = br#"{"individual_event_sounds":{"events":{"deny":"bank.click"}},
+        "entity_sounds":{"entities":{"demo:a":{"events":{"hurt":{"sound":"bank.hurt"}}}}}}"#;
+    let bytes = assets::sound_bank::encode_sound_bank(base, b"{}", b"{}", &[]).unwrap();
+    let mut bank = SoundBank::from_index(SoundBankIndex::decode_prefix(&bytes).unwrap(), None);
+    let view = resource_pack::test_support::layered_pack_view(&[
+        &[("sounds.json".into(), br#"{
+            "entity_sounds":{"entities":{"demo:a":{"events":{"hurt":"custom.hurt","death":""}}}}
+        }"#.to_vec())],
+        &[("sounds.json".into(), br#"{
+            "individual_event_sounds":{"events":{"deny":{"pitch":1.25}}},
+            "entity_sounds":{"entities":{"demo:a":{"events":{"hurt":{"volume":0.3},"death":{"pitch":1.2}}}}}
+        }"#.to_vec())],
+    ]);
+    bank.install_server(Some(Arc::new(ServerSoundPack::from_view(&view).unwrap())));
+    let route = bank.tables().entity("demo:a", "hurt", None).unwrap();
+    assert_eq!((&*route.sound, route.volume.min), ("custom.hurt", 0.3));
+    let route = bank.tables().individual("deny").unwrap();
+    assert_eq!((&*route.sound, route.pitch.min), ("bank.click", 1.25));
+    assert_eq!(
+        bank.tables().entity_lookup("demo:a", "death", None),
+        assets::RouteLookup::Silent
+    );
+}
+
+#[test]
+fn entity_defaults_alone_adjust_bank_events() {
+    let base = br#"{
+        "entity_sounds":{"defaults":{"events":{"hurt":"bank.hurt"}}},
+        "interactive_sounds":{"block_sounds":{"stone":{"events":{"step":"bank.step"}}},
+            "entity_sounds":{"defaults":{"pitch":0.75}}}
+    }"#;
+    let bytes = assets::sound_bank::encode_sound_bank(base, b"{}", b"{}", &[]).unwrap();
+    let mut bank = SoundBank::from_index(SoundBankIndex::decode_prefix(&bytes).unwrap(), None);
+    for (overrides, volume, pitch) in [
+        (
+            r#"{"entity_sounds":{"defaults":{"volume":0.25}}}"#,
+            0.25,
+            0.75,
+        ),
+        (
+            r#"{"interactive_sounds":{"entity_sounds":{"defaults":{"pitch":1.0}}}}"#,
+            1.0,
+            1.0,
+        ),
+    ] {
+        let view =
+            resource_pack::test_support::pack_view(&[("sounds.json".into(), overrides.into())]);
+        bank.install_server(Some(Arc::new(ServerSoundPack::from_view(&view).unwrap())));
+        assert_eq!(
+            bank.tables()
+                .entity("demo:a", "hurt", None)
+                .unwrap()
+                .volume
+                .min,
+            volume
+        );
+        assert_eq!(
+            bank.tables()
+                .interactive("demo:a", "step", "stone")
+                .unwrap()
+                .pitch
+                .min,
+            pitch
+        );
+    }
+}

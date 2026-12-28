@@ -32,6 +32,8 @@ pub struct ServerSoundPack {
     view: Option<LayeredPackView>,
     /// Finite waveform candidates, ordered once on the pack preparation worker.
     pub(super) prewarm: Box<[Box<str>]>,
+    /// Length of the prefix playable even when memory is constrained.
+    low_memory_prewarm: usize,
 }
 
 impl std::fmt::Debug for ServerSoundPack {
@@ -185,9 +187,16 @@ fn waveform<T>(
         .find_map(|layer| names.iter().find_map(|name| read(&layer, name)))
 }
 
-/// Sound objects inherit omitted fields. Arrays and scalar values replace the lower value.
+/// Range overrides inherit shorthand sound names. Material maps still replace a single route.
 fn overlay(lower: &mut Value, higher: Value) {
     match (lower, higher) {
+        (slot @ Value::String(_), Value::Object(mut fields))
+            if !fields.contains_key("sound")
+                && (fields.contains_key("volume") || fields.contains_key("pitch")) =>
+        {
+            fields.insert("sound".into(), slot.take());
+            *slot = Value::Object(fields);
+        }
         (Value::Object(base), Value::Object(fields)) => {
             for (key, value) in fields {
                 overlay(base.entry(key).or_insert(Value::Null), value);
@@ -264,8 +273,9 @@ impl ServerSoundPack {
             files,
             view: Some(LayeredPackView::new(view.shared_stack())),
             prewarm: Box::default(),
+            low_memory_prewarm: 0,
         };
-        pack.prewarm = pack.prewarm_paths();
+        pack.rank_prewarm_paths();
         Some(pack)
     }
 
@@ -297,20 +307,34 @@ impl ServerSoundPack {
             .collect()
     }
 
-    /// Reuse one decode for every event and pitch variant, warming shared paths first.
-    fn prewarm_paths(&self) -> Box<[Box<str>]> {
-        let mut uses = HashMap::<&str, usize>::new();
+    /// Warm playable paths first so constrained clients can stop at the first excluded path.
+    fn rank_prewarm_paths(&mut self) {
+        let mut uses = HashMap::<&str, (usize, bool)>::new();
         for alt in self.definitions.values().flat_map(|def| &def.alternatives) {
             if alt.stream != Some(true) && alt.weight != 0 && self.contains(&alt.name) {
-                *uses.entry(&alt.name).or_default() += 1;
+                let (count, allowed) = uses.entry(&alt.name).or_default();
+                *count += 1;
+                *allowed |= alt.load_on_low_memory != Some(false);
             }
         }
         let mut ranked: Vec<_> = uses.into_iter().collect();
-        ranked.sort_unstable_by_key(|&(path, count)| (std::cmp::Reverse(count), path));
-        ranked
+        ranked.sort_unstable_by_key(|&(path, (count, allowed))| {
+            (!allowed, std::cmp::Reverse(count), path)
+        });
+        self.low_memory_prewarm = ranked.partition_point(|&(_, (_, allowed))| allowed);
+        self.prewarm = ranked
             .into_iter()
             .map(|(path, _)| Box::from(path))
-            .collect()
+            .collect();
+    }
+
+    /// Number of ranked paths eligible under the current memory setting.
+    pub(super) fn prewarm_len(&self, low_memory: bool) -> usize {
+        if low_memory {
+            self.low_memory_prewarm
+        } else {
+            self.prewarm.len()
+        }
     }
 
     /// Completes only affected sets against the bank. Empty sounds still override inherited ones.
