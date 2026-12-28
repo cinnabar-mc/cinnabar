@@ -128,11 +128,14 @@ pub struct SessionHandoff {
     pub client_cache: bool,
     /// Whether the offer or the stack required the packs; a client that cannot apply one must leave.
     pub packs_required: bool,
+    /// The stack's own requirement, when the sender distinguishes it from the offer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stack_required: Option<bool>,
+    /// Archives to apply, in application order.
+    pub packs: Vec<HandoffPack>,
     /// Absent in older handoffs and recordings that only describe selected archives.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pack_metadata: Option<Box<bridge::PackMetadata>>,
-    /// Archives to apply, in application order.
-    pub packs: Vec<HandoffPack>,
     /// The core's latency-trace ID for this connection, stamped on both processes' records; 0
     /// when the core is not tracing.
     #[serde(default, skip_serializing_if = "is_zero")]

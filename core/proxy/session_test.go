@@ -550,7 +550,7 @@ func testSessionServerHandsOffAndRelaysARealJoin(t *testing.T) {
 		handoff.Packs[0].Size != uint64(pack.Size()) || handoff.Identity.DisplayName != "Steve" {
 		t.Fatalf("handoff = %+v", handoff)
 	}
-	if meta := handoff.PackMetadata; meta == nil || !meta.OfferRequired || !meta.StackRequired || meta.Experiments == nil || len(meta.Experiments) != 0 {
+	if meta := handoff.PackMetadata; meta == nil || !meta.OfferRequired || handoff.StackRequired == nil || !*handoff.StackRequired || meta.Experiments == nil || len(meta.Experiments) != 0 {
 		t.Fatalf("pack metadata = %+v, want both requirements and an empty experiment list", meta)
 	}
 	if last := startup[len(startup)-1]; last[0] != packet.IDStartGame {

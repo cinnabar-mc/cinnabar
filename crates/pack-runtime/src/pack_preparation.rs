@@ -6,8 +6,8 @@ use std::{collections::HashSet, sync::Arc};
 /// Session facts needed to compile visuals again without another StartGame.
 #[derive(Clone, Debug, Default)]
 pub struct PackInputs {
-    /// This join's negotiation, even when a previous join compiled the same archives.
-    pub pack_metadata: Option<Arc<bridge::PackMetadata>>,
+    /// Whether the server's stack suppresses global resource packs.
+    pub stack_required: bool,
     pub blocks: protocol::CustomBlocks,
     pub icons: Vec<(Arc<str>, Arc<str>)>,
     pub block_items: Vec<(Arc<str>, Arc<str>)>,
@@ -15,6 +15,8 @@ pub struct PackInputs {
     /// has no readable image.
     pub declared_icon_blocks: Vec<Arc<str>>,
     pub hashed: bool,
+    /// This join's negotiation, even when a previous join compiled the same archives.
+    pub pack_metadata: Option<Arc<bridge::PackMetadata>>,
 }
 
 impl PackInputs {
@@ -108,6 +110,7 @@ pub fn prepare_session_packs(
         "START_GAME_BLOCK_IDS"
     );
     let required = handoff.required();
+    let stack_required = handoff.stack_required();
     let added = handoff.take_relay_packs();
     let stack = resource_pack::validate_handoff_for_device(handoff, physical_memory_bytes);
     let server_packs = !stack.packs().is_empty();
@@ -119,12 +122,13 @@ pub fn prepare_session_packs(
     };
     PackPreparation {
         inputs: Arc::new(PackInputs {
-            pack_metadata: game_data.pack_metadata.clone(),
+            stack_required,
             blocks,
             icons: game_data.items.icon_keys.to_vec(),
             block_items: block_items.to_vec(),
             declared_icon_blocks,
             hashed,
+            pack_metadata: game_data.pack_metadata.clone(),
         }),
         admission,
         required,

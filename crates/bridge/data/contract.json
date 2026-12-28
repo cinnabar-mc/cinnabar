@@ -340,7 +340,6 @@
         {"name": "force_disable_vibrant_visuals", "go_name": "ForceDisableVibrantVisuals", "type": "bool", "doc": "The server requests that Vibrant Visuals be disabled."},
         {"name": "world_template_uuid", "go_name": "WorldTemplateUUID", "type": "string", "doc": "Template identifier from the offer."},
         {"name": "world_template_version", "go_name": "WorldTemplateVersion", "type": "string", "doc": "Template version from the offer."},
-        {"name": "stack_required", "go_name": "StackRequired", "type": "bool", "doc": "Whether the stack required application."},
         {"name": "base_game_version", "go_name": "BaseGameVersion", "type": "string", "doc": "Base game version for pack loading."},
         {"name": "experiments", "go_name": "Experiments", "type": "list:PackExperiment", "doc": "Stack toggles in packet order, including duplicates and disabled entries."},
         {"name": "experiments_previously_toggled", "go_name": "ExperimentsPreviouslyToggled", "type": "bool", "doc": "Experiment history supplied with the stack."},

@@ -150,6 +150,10 @@ async fn injected_web_join_verifies_packs_and_preserves_play_order_and_trace() {
             "the underlying host receives the handoff identity"
         );
         assert!(packs.required());
+        assert!(
+            packs.stack_required(),
+            "legacy handoffs use the combined flag"
+        );
         let archives = packs.into_archives();
         assert_eq!(archives.len(), 1);
         assert_eq!(&*archives[0].archive, b"abc");

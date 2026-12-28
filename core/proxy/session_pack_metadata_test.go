@@ -36,11 +36,15 @@ func TestSessionHandoffPreservesPackMetadataWithoutArchives(t *testing.T) {
 			t.Fatalf("expected handoff, got %q", frame)
 		}
 		var handoff struct {
-			Metadata any  `json:"pack_metadata"`
-			Required bool `json:"packs_required"`
+			Metadata      any   `json:"pack_metadata"`
+			Required      bool  `json:"packs_required"`
+			StackRequired *bool `json:"stack_required"`
 		}
 		if err := json.Unmarshal(frame[5:5+binary.BigEndian.Uint32(frame[1:5])], &handoff); err != nil {
 			t.Fatal(err)
+		}
+		if handoff.StackRequired == nil || *handoff.StackRequired {
+			t.Fatal("required offer lost the stack's explicit false flag")
 		}
 		if !handoff.Required || !reflect.DeepEqual(handoff.Metadata, want) {
 			t.Fatalf("required = %t, metadata = %+v, want true and %+v", handoff.Required, handoff.Metadata, want)

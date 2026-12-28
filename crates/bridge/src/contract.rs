@@ -636,8 +636,6 @@ pub struct PackMetadata {
     pub world_template_uuid: String,
     /// Template version from the offer.
     pub world_template_version: String,
-    /// Whether the stack required application.
-    pub stack_required: bool,
     /// Base game version for pack loading.
     pub base_game_version: String,
     /// Stack toggles in packet order, including duplicates and disabled entries.

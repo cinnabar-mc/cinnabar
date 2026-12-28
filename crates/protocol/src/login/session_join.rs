@@ -318,7 +318,9 @@ fn resource_pack_handoff(
             ))
         })
         .collect::<Result<Vec<_>, ProtocolError>>()?;
-    Ok(ResourcePackHandoff::from_archives(archives).with_required(handoff.packs_required))
+    Ok(ResourcePackHandoff::from_archives(archives)
+        .with_required(handoff.packs_required)
+        .with_stack_required(handoff.stack_required.unwrap_or(handoff.packs_required)))
 }
 
 #[cfg(all(test, unix))]

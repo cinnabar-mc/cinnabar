@@ -399,8 +399,6 @@ type PackMetadata struct {
 	WorldTemplateUUID string `json:"world_template_uuid"`
 	// WorldTemplateVersion: Template version from the offer.
 	WorldTemplateVersion string `json:"world_template_version"`
-	// StackRequired: Whether the stack required application.
-	StackRequired bool `json:"stack_required"`
 	// BaseGameVersion: Base game version for pack loading.
 	BaseGameVersion string `json:"base_game_version"`
 	// Experiments: Stack toggles in packet order, including duplicates and disabled entries.
