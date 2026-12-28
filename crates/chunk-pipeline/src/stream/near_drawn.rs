@@ -103,6 +103,16 @@ impl WorldStream {
         )
     }
 
+    /// Sections whose latest publication receipts may still be used by this stream.
+    #[cfg(any(test, feature = "publication-test-support"))]
+    pub fn terrain_publication_sections(&self) -> impl Iterator<Item = SubChunkKey> + '_ {
+        self.residency
+            .resident
+            .iter()
+            .chain(self.residency.known_air.iter())
+            .copied()
+    }
+
     /// Consumes changed columns, including empty deletions, or bootstraps a new consumer.
     /// A replaced cursor or bulk retirement returns a full snapshot instead of a partial delta.
     pub fn take_terrain_publication_columns(

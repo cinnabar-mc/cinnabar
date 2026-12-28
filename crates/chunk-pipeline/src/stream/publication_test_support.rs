@@ -22,16 +22,6 @@ pub struct PublicationFixtureSnapshot {
 }
 
 impl WorldStream {
-    /// Sections whose latest publication receipts may still be used by this stream.
-    #[doc(hidden)]
-    pub fn terrain_publication_sections(&self) -> impl Iterator<Item = SubChunkKey> + '_ {
-        self.residency
-            .resident
-            .iter()
-            .chain(self.residency.known_air.iter())
-            .copied()
-    }
-
     /// Marks a fixture column complete; its sections still need real upload acknowledgements.
     #[doc(hidden)]
     pub fn load_publication_fixture_column(&mut self, column: ChunkKey) {
