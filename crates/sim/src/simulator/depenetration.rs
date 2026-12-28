@@ -103,7 +103,7 @@ pub(super) fn finish_tick(
     let pushing = nearby
         .value
         .iter()
-        .filter(|collider| collider.block.is_some() || !actors.contains(&collider.aabb))
+        .filter(|collider| is_terrain(collider, &actors))
         .map(|collider| collider.aabb)
         .filter(|shape| !entered.iter().any(|ignored| encloses(ignored.aabb, *shape)))
         .collect::<Vec<_>>();
@@ -111,6 +111,11 @@ pub(super) fn finish_tick(
     next.velocity.x = f64::from(nudged_speed(next.velocity.x as f32, x));
     next.velocity.z = f64::from(nudged_speed(next.velocity.z as f32, z));
     Ok(())
+}
+
+/// Whether `collider` is none of the solid `actors` around it.
+pub(super) fn is_terrain(collider: &ProvenancedCollider, actors: &[Aabb]) -> bool {
+    collider.block.is_some() || !actors.contains(&collider.aabb)
 }
 
 pub(super) fn encloses(outer: Aabb, inner: Aabb) -> bool {

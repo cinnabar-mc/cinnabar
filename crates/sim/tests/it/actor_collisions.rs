@@ -270,3 +270,26 @@ fn a_solid_actor_around_the_player_never_nudges() {
         assert_eq!([state.position.x, state.position.z], [feet.x, feet.z]);
     }
 }
+
+/// A boat over the head leaves room to stand, so a wet player below it does not start to swim.
+#[test]
+fn a_solid_actor_never_forces_a_lower_pose() {
+    let (store, registry) = terrain();
+    let feet = Vec3::new(8.0, 4.0, 8.0);
+    let overhead = Aabb::new(Vec3::new(7.3, 5.2, 7.3), Vec3::new(8.7, 5.65, 8.7));
+    let world = PaletteWorld::for_movement(&store, &registry, 0)
+        .with_actor_colliders(vec![solid(overhead)]);
+    assert!(!world.collision_boxes(overhead).unwrap().value.is_empty());
+    for sneaking in [false, true] {
+        assert!(
+            sim::pose_fits(
+                &world,
+                feet,
+                sim::MovementMode::Walking,
+                sneaking,
+                sim::SneakProfile::Current,
+            )
+            .unwrap()
+        );
+    }
+}
