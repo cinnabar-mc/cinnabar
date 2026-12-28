@@ -15,8 +15,11 @@ use std::{
 pub const QUAD_BYTES: u64 = size_of::<PackedQuad>() as u64;
 /// GPU bytes of one tile's record.
 pub const TILE_RECORD_BYTES: u64 = 16;
-/// GPU bytes of one tile's RGBA8 colour layer.
-pub const TILE_LAYER_BYTES: u64 = (TILE_CELLS * TILE_CELLS * 4) as u64;
+/// Each RGBA8 texel below the immutable colours holds four column presentation bytes.
+pub const TILE_LAYER_ROWS: usize = TILE_CELLS + MAX_TILE_COLUMNS.div_ceil(TILE_CELLS * 4);
+const MAX_TILE_COLUMNS: usize = ((TILE_CELLS << (LEVEL_COUNT - 1)) / COLUMN_SIDE).pow(2);
+pub const TILE_LAYER_BYTES: u64 = (TILE_CELLS * TILE_LAYER_ROWS * 4) as u64;
+const _: () = assert!((TILE_CELLS / COLUMN_SIDE).is_multiple_of(4));
 
 /// The most tiles and quads the far pass stores, whatever the scene asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,16 +29,22 @@ pub struct FarTerrainCapacity {
 }
 
 impl FarTerrainCapacity {
-    /// Capacity whose storage stays within the tier's GPU budget. Slots and quads each stop
-    /// at a power of two within a quarter of it: every smaller buffer their doubling copied
-    /// from adds up to less than the last one, so all of them fit at once.
+    /// Each pool gets half the budget, including every growth copy. Quads double. Slots
+    /// quadruple up to a power-of-two ceiling, so their copies cost at most 2/3 extra.
     #[must_use]
     pub const fn for_tier(tier: HardwareTier) -> Self {
         let share = tier.far_terrain_gpu_bytes() / 4;
         Self {
-            slots: 1 << (share / (TILE_RECORD_BYTES + TILE_LAYER_BYTES)).ilog2(),
+            slots: 1 << (share * 6 / 5 / (TILE_RECORD_BYTES + TILE_LAYER_BYTES)).ilog2(),
             quads: 1 << (share / QUAD_BYTES).ilog2(),
         }
+    }
+
+    /// Rounds layer growth to powers of four, except for the final device limit.
+    #[must_use]
+    pub fn slots_for(self, required: u32) -> u32 {
+        let power = u64::from(required.max(1)).next_power_of_two().ilog2();
+        (1_u64 << power.next_multiple_of(2)).min(u64::from(self.slots)) as u32
     }
 
     /// This capacity within what one device's bindings and texture arrays allow.
@@ -154,8 +163,13 @@ mod tests {
                     .map(|size| u64::from(size) * bytes)
                     .sum()
             };
-            let peak = grown(capacity.slots, TILE_RECORD_BYTES + TILE_LAYER_BYTES)
-                + grown(capacity.quads, QUAD_BYTES);
+            let layers: u64 = std::iter::successors(Some(1), |&size| {
+                (size < capacity.slots).then(|| capacity.slots_for(size + 1))
+            })
+            .map(u64::from)
+            .sum();
+            let peak =
+                layers * (TILE_RECORD_BYTES + TILE_LAYER_BYTES) + grown(capacity.quads, QUAD_BYTES);
             assert!(
                 peak <= tier.far_terrain_gpu_bytes(),
                 "{tier:?} takes {peak}"

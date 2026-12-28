@@ -44,18 +44,10 @@ impl WorldStream {
                     let removed = expected.remove(&key.y);
                     (removed, expected.is_empty())
                 });
-        if let Some(pending) = removed
-            && (pending.pending_transport_attempts != 0 || pending.confirmed_attempts != 0)
+        if let Some(attempts) = removed.and_then(PendingSubChunk::unanswered)
+            && !self.requests.correlated_attempts.contains_key(&key)
         {
-            self.requests.correlated_attempts.insert(
-                key,
-                CorrelatedSubChunkAttempts {
-                    demand: pending.demand,
-                    answered_transport_packet: pending.answered_transport_packet,
-                    pending_transport_attempts: pending.pending_transport_attempts,
-                    confirmed_attempts: pending.confirmed_attempts,
-                },
-            );
+            self.requests.correlated_attempts.insert(key, attempts);
         }
         if completed {
             self.requests.requested.remove(&chunk);
@@ -139,10 +131,8 @@ impl WorldStream {
                 false
             }
             RetrySchedule::CapacityFull => {
-                self.record_normalization_error(
-                    NormalizationErrorReason::DeferredRetryCapacityFailure,
-                );
-                true
+                self.requests.waiting_retries.insert(key);
+                false
             }
             RetrySchedule::NotExpected => true,
         }
@@ -200,6 +190,15 @@ impl WorldStream {
         let mut checked = 0;
         while checked == 0 || !self.poll_budget_exhausted() {
             checked += 1;
+            if let Some(&key) = self.requests.waiting_retries.first() {
+                match self.try_schedule_exact_retry(key) {
+                    RetrySchedule::Scheduled => self.record_retry_scheduled(key),
+                    RetrySchedule::CapacityFull => break,
+                    RetrySchedule::NotExpected => {}
+                }
+                self.requests.waiting_retries.remove(&key);
+                continue;
+            }
             let Some(&(deadline, key)) = self.requests.deadlines.first() else {
                 break;
             };
@@ -269,6 +268,9 @@ impl WorldStream {
     /// Marks sub-chunk `key` abandoned; the next recovery pass asks for it again after a delay
     /// that doubles each time it is abandoned, up to [`MAX_SUB_CHUNK_RECOVERY_DELAY`].
     fn schedule_sub_chunk_recovery(&mut self, key: SubChunkKey) {
+        let Some(demand) = self.requests.demand(key) else {
+            return;
+        };
         let recovery = self
             .requests
             .recoveries
@@ -276,6 +278,16 @@ impl WorldStream {
             .or_default()
             .entry(key.y)
             .or_default();
+        // Supersede the previous round, but keep any older column's conflicting write.
+        if self
+            .requests
+            .correlated_attempts
+            .get(&key)
+            .is_some_and(|old| old.demand == recovery.demand)
+        {
+            self.requests.correlated_attempts.remove(&key);
+        }
+        recovery.demand = demand;
         recovery.rounds = recovery.rounds.saturating_add(1);
         recovery.due = None;
     }
@@ -314,7 +326,12 @@ impl WorldStream {
             let recoveries = self.requests.recoveries.get_mut(&chunk).unwrap();
             let mut due = Vec::new();
             for (&y, recovery) in recoveries {
-                if expected.is_some_and(|column| column.contains_key(&y)) {
+                if expected.is_some_and(|column| column.contains_key(&y))
+                    || self
+                        .requests
+                        .admitted_replies
+                        .contains_key(&SubChunkKey::from_chunk(chunk, y))
+                {
                     continue;
                 }
                 let at = *recovery.due.get_or_insert_with(|| {

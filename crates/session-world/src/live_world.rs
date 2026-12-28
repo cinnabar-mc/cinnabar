@@ -80,7 +80,7 @@ pub struct WorldSession {
     pub dimension_transfer: client_world::DimensionTransfer,
     pub respawn: gameplay::respawn::RespawnLifecycle,
     pub requested_items: gameplay::transaction_reply::RequestedItems,
-    /// StartGame's hashed world identity, absent when no level ID was supplied.
+    /// StartGame's cache candidate, including worlds with an empty level ID.
     pub level_identity: Option<u64>,
 }
 

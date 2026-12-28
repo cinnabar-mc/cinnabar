@@ -26,7 +26,7 @@ impl From<&PendingSubChunkRequest> for RequestIdentity {
     }
 }
 
-/// Rollback identity kept beside a request; it never changes dispatch order.
+/// Admission age survives transport rollback and breaks distance ties.
 #[derive(Debug, Clone, Copy)]
 struct RequestPriority {
     sequence: u64,
@@ -158,6 +158,33 @@ impl RequestQueue {
                 retry: false,
             });
         self.slots.push_front(Slot::Ready { request, priority });
+    }
+
+    /// Orders only the ready prefix and keeps the age of unsent work across camera changes.
+    pub(super) fn prioritize(&mut self, [x, _, z]: [i32; 3]) {
+        let mut ready: Vec<_> = self
+            .slots
+            .entries()
+            .map_while(|(index, slot)| {
+                let Slot::Ready { request, priority } = slot else {
+                    return None;
+                };
+                let dx = u128::from(request.chunk.x.abs_diff(x));
+                let dz = u128::from(request.chunk.z.abs_diff(z));
+                Some((dx * dx + dz * dz, priority.sequence, index))
+            })
+            .collect();
+        if ready.is_sorted() {
+            return;
+        }
+        ready.sort_unstable();
+        for (_, _, index) in ready.into_iter().rev() {
+            let slot = self
+                .slots
+                .remove(index)
+                .expect("ready prefix is still queued");
+            self.slots.push_front(slot);
+        }
     }
 
     /// Counts the positions of the intent `pop_next` would return.

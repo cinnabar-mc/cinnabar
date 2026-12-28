@@ -11,6 +11,19 @@ The socket connects before a token is minted. The key and token are reused until
 and each handshake signs a fresh challenge. Tokens, challenges and lookup contents are not logged.
 Server addresses and names are not sent, but roster lookups can reveal which players share a server.
 
+**Website linking.** On an explicit submission in Settings → Account, the local
+`cinnabar_link.v1` call checks the expected signed-in Xbox account. On Windows the
+control endpoint uses loopback TCP, so the launcher passes a separate key to each account core through
+the child environment. AES-GCM protects the request and reply. The core accepts each sequence
+at most once, and the two directions use distinct nonces. The key stays off the socket.
+The core sends
+only `account_link` and the one-time code through its authenticated connection.
+The API derives the identity from that connection and confirms with `account_link_result`.
+One attempt can be outstanding per connection. An unanswered request closes the socket
+because a late answer has no request ID. The client never resends the code automatically.
+Leaving the page drops the local reply but cannot undo a request already sent.
+Use the website to check the result or unlink.
+
 **Visibility:** Settings → General → **Show me as a Cinnabar player** is on by default and changes
 live. Turning it off removes your visibility from the API immediately; other clients' badges can
 remain until their cached answers expire. A badge means the account uses Cinnabar, rather than

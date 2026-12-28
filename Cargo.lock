@@ -2845,6 +2845,7 @@ dependencies = [
  "serde",
  "serde_json",
  "server-experience",
+ "session-scope",
  "sha2",
  "tempfile",
  "test-time",
