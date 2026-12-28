@@ -8,6 +8,12 @@ pub(super) trait ColumnOwned {
     fn column(&self) -> Option<ChunkKey>;
 }
 
+impl ColumnOwned for ChunkKey {
+    fn column(&self) -> Option<ChunkKey> {
+        Some(*self)
+    }
+}
+
 impl ColumnOwned for SubChunkKey {
     fn column(&self) -> Option<ChunkKey> {
         Some(self.chunk())

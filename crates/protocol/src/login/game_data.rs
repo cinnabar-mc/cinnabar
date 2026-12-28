@@ -35,8 +35,7 @@ pub struct GameData {
     pub custom_blocks: CustomBlocks,
     /// Every block definition StartGame carried, including vanilla and skipped ones.
     pub block_definition_count: usize,
-    /// Hash of StartGame's seed, level ID and name, when the server supplies a level ID.
-    /// An absent ID cannot establish which world a later connection visits.
+    /// Cache candidate from the seed, level ID and name. Terrain probes establish a match.
     pub level_identity: Option<u64>,
 }
 
@@ -137,7 +136,7 @@ impl GameData {
             items: StartupItems::from_wire(&with_block_items(item_registry, start_game)),
             custom_blocks: CustomBlocks::from_start_game(start_game),
             block_definition_count: start_game.block_properties.len(),
-            level_identity: level_identity(start_game),
+            level_identity: Some(level_identity(start_game)),
         }
     }
 }
@@ -170,16 +169,13 @@ fn generator_overworld_range(
 }
 
 /// Length-framed so the seed, ID and name cannot run into one another.
-fn level_identity(start_game: &StartGame) -> Option<u64> {
-    if start_game.level_id.is_empty() {
-        return None;
-    }
+fn level_identity(start_game: &StartGame) -> u64 {
     let mut bytes = start_game.settings.seed.0.to_le_bytes().to_vec();
     for text in [&start_game.level_id, &start_game.level_name] {
         bytes.extend_from_slice(&(text.len() as u64).to_le_bytes());
         bytes.extend_from_slice(text.as_bytes());
     }
-    Some(xxhash_rust::xxh64::xxh64(&bytes, 0))
+    xxhash_rust::xxh64::xxh64(&bytes, 0)
 }
 
 impl Default for GameData {
@@ -274,7 +270,7 @@ mod tests {
         };
         let data = GameData::from_wire(&start, &ItemRegistry::default());
         assert_eq!(&*data.level_name, "Example World");
-        assert!(data.level_identity.is_none());
+        assert!(data.level_identity.is_some());
         assert!(GameData::default().level_name.is_empty());
     }
 
@@ -308,16 +304,22 @@ mod tests {
         assert_ne!(base, identity(1, "ab", "d"));
     }
 
-    /// Names and seeds alone may be shared by unrelated worlds on the same endpoint.
+    /// The empty ID still frames a stable candidate for terrain probes.
     #[test]
-    fn missing_level_id_does_not_claim_a_stable_world_identity() {
-        let mut start_game = StartGame::default();
-        start_game.settings.seed = wire::U64LE(42);
-        start_game.level_name = "Shared world name".into();
-        assert_eq!(
-            GameData::from_wire(&start_game, &ItemRegistry::default()).level_identity,
-            None
-        );
+    fn lod_empty_level_id_preserves_seed_and_name() {
+        let mut start = StartGame::default();
+        let key = |start: &StartGame| {
+            GameData::from_wire(start, &ItemRegistry::default())
+                .level_identity
+                .unwrap()
+        };
+        let empty = key(&start);
+        assert_eq!(empty, key(&StartGame::default()));
+        start.settings.seed = wire::U64LE(42);
+        let seeded = key(&start);
+        assert_ne!(empty, seeded);
+        start.level_name = "Shared world name".into();
+        assert_ne!(seeded, key(&start));
     }
 
     /// Old Pocket Edition worlds report the Legacy generator and only 128 blocks of height.

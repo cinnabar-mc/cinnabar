@@ -798,8 +798,8 @@ id = "rendering-shader-pack-streaming"
 kind = "unmeasured"
 gate = "P5.7-PARITY-PERF"
 paths = ["crates/render/src/shaderpack/geometry/residency.rs", "crates/render/src/chunk/gpu/upload.rs"]
-summary = "Shader-pack fill time and frame pacing under memory pressure lack matched shared and discrete GPU captures."
-closes_when = "Hardware runs measure time to full terrain, page use and frame deadlines during streaming and compaction."
+summary = "Shader-pack fill time, cave visibility changes and frame pacing under memory pressure lack matched shared and discrete GPU captures."
+closes_when = "Hardware runs measure fill time, page use and frame deadlines during streaming, cave reveals and compaction, including mobile memory pressure."
 
 [[gap]]
 id = "rendering-shader-pack-acceptance"

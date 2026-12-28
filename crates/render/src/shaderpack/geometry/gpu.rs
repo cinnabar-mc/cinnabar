@@ -42,6 +42,7 @@ use crate::chunk::shaderpack_sources::{
 };
 use crate::shaderpack::atlas::ShaderpackAtlas;
 use crate::shaderpack::buffer_groups::BufferGroups;
+use crate::shaderpack::plugin::TerrainViews;
 use wgpu::BindGroup;
 
 /// Camera travel, in blocks, after which sections waiting for room are tried again.
@@ -314,9 +315,7 @@ impl ShaderpackGeometry {
         self.layout
     }
 
-    /// Builds (or keeps, when the sections it lists are unchanged) `view`'s shadow-pass list:
-    /// the resident sections `frustum` keeps. While neither the residency nor the frustum
-    /// moved, the list stands without walking the sections.
+    /// Reuses the shadow list until its frustum or residency changes.
     pub(crate) fn prepare_shadow_view(
         &mut self,
         view: Entity,
@@ -402,9 +401,7 @@ impl ShaderpackGeometry {
         );
     }
 
-    /// Writes the draw origin of the section in residency slot `slot`, at block `section`,
-    /// for positions relative to `anchor`; a full table is replaced by one twice the size
-    /// holding every resident section's origin.
+    /// Grows the origin table if this placement needs a new slot.
     fn write_draw_origin(
         &mut self,
         device: &RenderDevice,
@@ -539,8 +536,6 @@ pub(crate) struct GeometryInputs<'w> {
     textures: Option<Res<'w, ChunkTextureAssets>>,
     atlas: Option<Res<'w, ShaderpackAtlas>>,
     block_ids: Option<Res<'w, ShaderpackBlockIds>>,
-    /// The pack's `far`, the client render distance in blocks.
-    frame: Option<Res<'w, render_scene::shaderpack::ShaderPackFrameInputs>>,
     time: Option<Res<'w, Time>>,
     pipelines: Option<Res<'w, ExpansionPipelines>>,
     cache: Option<Res<'w, super::super::kernels::Kernels>>,
@@ -567,6 +562,7 @@ pub(crate) fn prepare_shaderpack_geometry(
     sources: PackedChunkSources,
     mut sections: ResidentSections,
     views: GeometryViews,
+    terrain: TerrainViews,
 ) {
     let Some(mut geometry) = geometry else {
         return;
@@ -602,9 +598,7 @@ pub(crate) fn prepare_shaderpack_geometry(
     geometry
         .residency
         .observe_frame(freed || !changed.is_empty());
-    for changed in changed {
-        geometry.residency.enqueue(changed);
-    }
+    geometry.residency.enqueue_all(changed.iter().copied());
     let camera = views
         .iter()
         .find(|(.., camera)| *camera)
@@ -668,15 +662,20 @@ pub(crate) fn prepare_shaderpack_geometry(
             current = ?expansion_inputs,
             "shader-pack terrain re-expands every resident section"
         );
-        let resident: Vec<_> = sections.entities().collect();
         expansion_inputs.refresh_residency(
             geometry.inputs.as_ref(),
             reexpand_rebased,
             &mut geometry.residency,
-            resident,
+            sections.entities(),
         );
         geometry.inputs = Some(expansion_inputs);
     }
+    geometry.residency.update_caves(
+        terrain.shadow_bounds(),
+        sections.entities(),
+        changed.into_iter().chain(sources.visibility_changes()),
+        |entity| sections.hidden_origin(entity, &sources),
+    );
     let mut expanded = 0;
     if kernels_ready && let Some(origin) = geometry.residency.origin {
         expanded = plan_frame(
@@ -693,11 +692,7 @@ pub(crate) fn prepare_shaderpack_geometry(
     } else {
         geometry.residency.start_draining();
     }
-    let far = inputs
-        .frame
-        .as_deref()
-        .map(|frame| frame.render_distance)
-        .filter(|far| *far > 0.0);
+    let far = terrain.render_distance();
     if let Some(eye) = camera {
         let seconds = inputs.time.as_deref().map_or(0.0, |time| time.delta_secs());
         geometry.settle_horizon(eye, far.unwrap_or(0.0), seconds);

@@ -58,8 +58,7 @@ use render_model::{DroppedItemModel, MIN_ITEM_ATLAS_SIDE};
 use std::ops::Range;
 use {
     render_model::{
-        DYNAMIC_LIGHT_LEVELS, ItemMeshVertex, MAX_DROPPED_ITEM_INSTANCES,
-        MAX_DYNAMIC_ITEM_VERTICES,
+        DYNAMIC_LIGHT_LEVELS, ItemMeshVertex, MAX_DYNAMIC_ITEM_VERTICES,
         dropped_item::{DroppedItemBounds, DroppedItemCullView, ITEM_MESH_VERTEX_BYTES},
     },
     render_scene::DroppedItemScene,
@@ -148,6 +147,7 @@ struct ItemGpu {
     sampler: Sampler,
     environment: Buffer,
     instance_buffer: Buffer,
+    instance_growth: crate::gpu_allocation::UploadRetry,
     mesh_buffer: Option<Buffer>,
     dynamic_buffer: Buffer,
     /// Vertex range of each model's mesh; empty for rejected models.
@@ -283,10 +283,10 @@ fn init_gpu(mut commands: Commands, device: Res<RenderDevice>) {
             usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         }),
+        instance_growth: default(),
         instance_buffer: device.create_buffer(&BufferDescriptor {
-            label: Some("bounded dropped item instances"),
-            size: ((MAX_DROPPED_ITEM_INSTANCES + DYNAMIC_LIGHT_LEVELS)
-                * size_of::<GpuItemInstance>()) as u64,
+            label: Some("dropped item instances"),
+            size: (2 * DYNAMIC_LIGHT_LEVELS * size_of::<GpuItemInstance>()) as u64,
             usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         }),
@@ -385,7 +385,14 @@ fn prepare_items(
     instances.clear();
     let mut draws = std::mem::take(&mut gpu.draws);
     draws.clear();
-    batching::collect(&scene, &terrain, &mut gpu, &mut draws, &mut instances);
+    batching::collect(
+        &scene,
+        &terrain,
+        &uploads.device,
+        &mut gpu,
+        &mut draws,
+        &mut instances,
+    );
     dynamic_light_draws(&scene, &mut instances, &mut gpu.dynamic_draws);
     uploads.write(
         &gpu.instance_buffer,
@@ -429,7 +436,7 @@ fn prepare_items(
             gpu.upload_calls += 1;
         }
     }
-    gpu.prepared = !gpu.upload.failed();
+    gpu.prepared = !gpu.upload.failed() && !gpu.instance_growth.failed();
 }
 
 struct ItemPipelineSpecializer;

@@ -79,7 +79,7 @@ pub struct WorldSession {
     pub pending_surface_spawn: Option<[i32; 2]>,
     pub dimension_transfer: client_world::DimensionTransfer,
     pub respawn: gameplay::respawn::RespawnLifecycle,
-    /// StartGame's hashed world identity, absent when no level ID was supplied.
+    /// StartGame's cache candidate, including worlds with an empty level ID.
     pub level_identity: Option<u64>,
 }
 

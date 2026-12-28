@@ -83,6 +83,65 @@ impl Scene {
         }
     }
 
+    /// A packet can select the same clip by global name or by its zero-weight rig alias.
+    fn server(mode: EntityAnimationLoop) -> Self {
+        let mut scene = Self::configured(
+            mode,
+            0.08,
+            [0.0, 0.0, 0.04],
+            EntityOffscreenUpdate::Hold,
+            |compiled| {
+                let zero = expression(compiled, &[MolangOp::Push(scalar(0.0))]);
+                compiled.rig_animations[0].weight = Some(zero);
+                compiled.animation_keyframes[0].value[0] = scalar(16.0);
+            },
+        );
+        scene.store.set_server_animation_compiler(|source, _| {
+            assert_eq!(source, "1");
+            Some(crate::test_support::setup_program(
+                &[],
+                &[MolangOp::Push(scalar(1.0))],
+            ))
+        });
+        scene.tick(None);
+        scene
+    }
+
+    /// Leaves the finished clip first in line for eviction when the history is full.
+    fn after_one_shot(blend: f32, full: bool) -> Self {
+        let mut scene = Self::server(EntityAnimationLoop::Once);
+        scene.play("c", "animation.item", "", "", blend);
+        assert_eq!(scene.ticks(2), [1, 0]);
+        if full {
+            for i in 1..MAX_ACTOR_ACTION_HISTORY {
+                scene.play(&format!("other.{i}"), "animation.item", "1", "", 0.0);
+            }
+            scene.tick(None);
+        }
+        scene
+    }
+
+    /// Sends one server animation to the fixture actor.
+    fn play(&mut self, controller: &str, animation: &str, stop: &str, next: &str, blend: f32) {
+        let request = self
+            .store
+            .prepare_server_animation(&protocol::ActorActionEvent {
+                actor_runtime_ids: Arc::from([self.runtime_id()]),
+                kind: protocol::ActorActionKind::Custom {
+                    animation: animation.into(),
+                    controller: controller.into(),
+                    next_state: next.into(),
+                    stop_expression: stop.into(),
+                    stop_expression_version: 0,
+                },
+                data: blend,
+                swing_source: None,
+            })
+            .unwrap();
+        self.store
+            .start_server_animation(self.runtime_id(), request);
+    }
+
     /// Advances one tick and returns how many scheduled effects became due.
     fn tick(&mut self, view: Option<&ActorAnimationView>) -> usize {
         self.store
@@ -348,6 +407,52 @@ fn a_replacing_evaluation_with_a_later_clock_adds_only_the_effects_it_newly_pass
     assert_eq!([0.1, 0.5].map(|time| due(&spans, time)), [1, 1]);
 }
 
+#[test]
+fn stopped_server_controllers_leave_room_for_new_animations() {
+    for mode in [
+        EntityAnimationLoop::HoldOnLastFrame,
+        EntityAnimationLoop::Once,
+    ] {
+        let mut scene = Scene::server(mode);
+        for i in 0..=MAX_ACTOR_ACTION_HISTORY {
+            let stop = mode == EntityAnimationLoop::HoldOnLastFrame && i < MAX_ACTOR_ACTION_HISTORY;
+            scene.play(
+                &format!("fixture.{i}"),
+                "animation.item",
+                if stop { "1" } else { "" },
+                "",
+                0.0,
+            );
+            assert_eq!(
+                scene.tick(None),
+                usize::from(!stop),
+                "{mode:?} controller {i}"
+            );
+            assert_eq!(scene.tick(None), 0);
+        }
+    }
+}
+
+#[test]
+fn a_finished_one_shot_can_be_the_next_state_of_a_later_packet() {
+    for full in [false, true] {
+        let mut scene = Scene::after_one_shot(0.0, full);
+        scene.play("c", "wield", "1", "animation.item", 0.0);
+        assert_eq!(scene.ticks(2), [0, 1]);
+    }
+}
+
+#[test]
+fn a_finished_one_shot_still_controls_the_incoming_blend() {
+    for full in [false, true] {
+        let mut scene = Scene::after_one_shot(0.2, full);
+        scene.play("c", "wield", "", "", 0.0);
+        scene.tick(None);
+        let rig = scene.store.get(scene.runtime_id()).unwrap();
+        assert_eq!(rig.current[0].translation_scale[0], -4.0);
+    }
+}
+
 /// A server animation's clock outlives an actor reset, so the replay must also take the clock
 /// from before the tick, or its script counts as run while the script's write is replaced.
 #[test]
@@ -360,24 +465,7 @@ fn a_replaced_reset_tick_keeps_the_writes_of_a_server_animation() {
         unbind_animation,
     );
     scene.local_tick();
-    let request = scene
-        .store
-        .prepare_server_animation(&protocol::ActorActionEvent {
-            actor_runtime_ids: Arc::from([scene.runtime_id()]),
-            kind: protocol::ActorActionKind::Custom {
-                animation: "animation.item".into(),
-                controller: "fixture.server".into(),
-                next_state: "".into(),
-                stop_expression: "".into(),
-                stop_expression_version: 0,
-            },
-            data: 0.0,
-            swing_source: None,
-        })
-        .unwrap();
-    scene
-        .store
-        .start_server_animation(scene.runtime_id(), request);
+    scene.play("fixture.server", "animation.item", "", "", 0.0);
     for _ in 0..2 {
         scene.local_tick();
     }
