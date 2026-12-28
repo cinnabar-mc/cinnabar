@@ -387,7 +387,7 @@ fn tall_columns_use_multiple_packets_without_draining_the_queue() {
     complete_world_stream_decodes(&mut stream);
     let intents = stream.pending_request_count();
     let sent = flush_sub_chunk_requests(&mut stream, intents, [0; 3], |_, _| Ok(())).unwrap();
-    assert!(sent > 1 && sent < intents);
+    assert_eq!(sent, 4, "each tall segment requires a separate packet");
     assert_eq!(stream.pending_request_count(), intents - sent);
     let next = flush_sub_chunk_requests(&mut stream, 1, [0; 3], |_, _| Ok(())).unwrap();
     assert_eq!(next, 1);

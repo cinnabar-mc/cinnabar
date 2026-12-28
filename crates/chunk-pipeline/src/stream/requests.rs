@@ -82,6 +82,36 @@ impl SubChunkRequests {
         }
         true
     }
+    /// Preserve unanswered writes across an in-place replacement. Wire replies carry no demand ID.
+    pub(super) fn take_column_attempts(
+        &mut self,
+        chunk: ChunkKey,
+    ) -> BTreeMap<SubChunkKey, CorrelatedSubChunkAttempts> {
+        let mut attempts = self.correlated_attempts.remove_column(chunk);
+        if let Some(column) = self.requested.get(&chunk) {
+            for (&y, pending) in column {
+                if let Some(sent) = pending.unanswered() {
+                    attempts
+                        .entry(SubChunkKey::from_chunk(chunk, y))
+                        .or_insert(sent);
+                }
+            }
+        }
+        attempts
+    }
+
+    /// Only overlapping heights can be mistaken for a reply to the replacement.
+    pub(super) fn restore_column_attempts(
+        &mut self,
+        attempts: BTreeMap<SubChunkKey, CorrelatedSubChunkAttempts>,
+    ) {
+        for (key, sent) in attempts {
+            if self.is_expected(key) {
+                self.correlated_attempts.insert(key, sent);
+            }
+        }
+    }
+
     /// Reopens a missing slot for a confirmed reply while the same demand is backing off.
     pub(super) fn resume_late_reply(&mut self, key: SubChunkKey) -> bool {
         let Some(recovery) = self

@@ -12,6 +12,20 @@ pub(super) struct PendingSubChunk {
     pub(super) response_deadline: Option<Instant>,
 }
 
+impl PendingSubChunk {
+    /// A reply can precede its transport receipt, including during column replacement.
+    pub(super) fn unanswered(self) -> Option<CorrelatedSubChunkAttempts> {
+        (self.pending_transport_attempts != 0 || self.confirmed_attempts != 0).then_some(
+            CorrelatedSubChunkAttempts {
+                demand: self.demand,
+                answered_transport_packet: self.answered_transport_packet,
+                pending_transport_attempts: self.pending_transport_attempts,
+                confirmed_attempts: self.confirmed_attempts,
+            },
+        )
+    }
+}
+
 pub(super) type PendingSubChunkColumn = BTreeMap<i32, PendingSubChunk>;
 
 /// A sub-chunk whose request was abandoned, unanswered or refused. It is asked for again once

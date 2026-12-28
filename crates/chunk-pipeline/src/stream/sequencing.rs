@@ -506,8 +506,10 @@ impl WorldStream {
                         .requested_sub_chunks
                         .unwrap_or(range.sub_chunk_count)
                         .min(range.sub_chunk_count);
+                    let replaced = self.requests.take_column_attempts(key);
                     self.requests.purge_columns(&BTreeSet::from([key]));
                     self.enqueue_request(key, range.base_sub_chunk_y, count, sequence);
+                    self.requests.restore_column_attempts(replaced);
                 }
             }
             WorldEvent::BlockUpdates(_) | WorldEvent::SyncedBlockUpdates(_) => {
@@ -679,6 +681,7 @@ impl WorldStream {
             .requests(range.sub_chunk_count)
             .expect("inline LevelChunk packets are prepared on workers");
         let (biomes, block_entities) = decoded;
+        let replaced = self.requests.take_column_attempts(key);
         let biome_dirty = {
             #[cfg(feature = "tracy")]
             let _zone = tracing::info_span!("stream.request_column_replace").entered();
@@ -709,6 +712,7 @@ impl WorldStream {
             return;
         }
         self.enqueue_request(key, range.base_sub_chunk_y, count, sequence);
+        self.requests.restore_column_attempts(replaced);
         if has_authoritative_upper_air {
             let first_air_y = range
                 .base_sub_chunk_y
