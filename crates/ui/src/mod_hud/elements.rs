@@ -90,6 +90,9 @@ pub struct ElementState {
     pub visible: bool,
     /// `[x, y, width, height]` in GUI units from the HUD root's top left, when laid out.
     pub bounds: Option<[f32; 4]>,
+    /// Painted extent for reads by name, where it differs from the layout rule `bounds` follows.
+    /// The enum interface never reports it.
+    pub artwork: Option<[f32; 4]>,
 }
 
 impl ElementState {
@@ -105,20 +108,23 @@ impl ElementState {
                     (bottom - top) / px,
                 ]
             }),
+            artwork: None,
         }
         .sanitized()
     }
 
     /// Keeps finite, non-negative extents; anything else reports no bounds.
     pub fn sanitized(self) -> Self {
+        let valid = |rect: &[f32; 4]| {
+            rect.iter()
+                .all(|value| value.is_finite() && value.abs() <= 1_000_000.)
+                && rect[2] >= 0.
+                && rect[3] >= 0.
+        };
         Self {
             visible: self.visible,
-            bounds: self.bounds.filter(|rect| {
-                rect.iter()
-                    .all(|value| value.is_finite() && value.abs() <= 1_000_000.)
-                    && rect[2] >= 0.
-                    && rect[3] >= 0.
-            }),
+            bounds: self.bounds.filter(valid),
+            artwork: self.artwork.filter(valid),
         }
     }
 }
@@ -256,12 +262,14 @@ mod tests {
         let state = ElementState {
             visible: true,
             bounds: Some([0., 0., f32::NAN, 1.]),
+            artwork: None,
         };
         assert_eq!(state.sanitized().bounds, None);
         assert!(state.sanitized().visible);
         let state = ElementState {
             visible: false,
             bounds: Some([1., 2., 3., 4.]),
+            artwork: None,
         };
         assert_eq!(state.sanitized(), state);
     }

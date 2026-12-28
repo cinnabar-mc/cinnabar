@@ -159,6 +159,24 @@ impl UiPresentationRuntime {
         self.screens.touch.enabled
     }
 
+    /// Whether mods hide the gameplay touch controls.
+    pub fn touch_controls_hidden(&self) -> bool {
+        self.screens
+            .mod_ui
+            .hidden_hud_elements()
+            .contains(ui::mod_hud::VanillaElement::TouchControls)
+    }
+
+    /// Whether mods hide the control `hit_id`, which then takes and holds no finger. HUD and mod
+    /// buttons stay.
+    pub fn touch_control_hidden(&self, hit_id: u16) -> bool {
+        self.touch_controls_hidden()
+            && CONTROLS
+                .iter()
+                .chain(UTILITY_ACTIONS)
+                .any(|&(_, id)| id == hit_id)
+    }
+
     /// Sets on-screen touch control opacity as a bounded percentage (`15..=100`).
     pub(super) fn set_touch_controls_opacity(&mut self, percent: u8) -> bool {
         let opacity = TouchOpacityPercent(percent.clamp(

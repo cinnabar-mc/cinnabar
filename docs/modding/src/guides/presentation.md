@@ -24,7 +24,7 @@ Use these exact names:
 - `crosshair`, `status-effects`, `sidebar`, `hunger`, `position`
 - `health`, `armor`, `air-bubbles`, `experience` (bar and level), `mount-health`
 - `hotbar` (including the offhand slot), `selected-item-name`, `paper-doll`
-- `item-tooltips` (inventory hover text), `boss-bars`, `title` (including subtitle), `actionbar`, `touch-controls`
+- `item-tooltips` (inventory item hover text, including a pack's own), `boss-bars`, `title` (including subtitle), `actionbar`, `touch-controls`
 
 `hud.set-hidden-element-names` replaces your named set when the callback succeeds.
 Pass an empty list to clear it. It combines with `hud.set-hidden-elements` and with
@@ -33,11 +33,12 @@ unload, quarantine or revocation.
 Both named calls reject the entire list for an unknown name or a [limit](../reference/limits.md)
 violation. Both consume the shared import write budget. Exceeding that budget traps the callback.
 
-Hiding leaves vanilla visibility readable. The five enum elements keep their existing
-[layout rules](../reference/hud.md). For the additional names, bounds cover the clipped
+Hiding leaves vanilla visibility readable. The first five names follow the enum elements'
+[layout rules](../reference/hud.md), except that `crosshair` covers everything its overlay
+painted, including a pack's image. For the additional names, bounds cover the clipped
 artwork before hiding. A pack that replaces a control with unrelated artwork can put that
 artwork outside the named element. Hidden gameplay touch controls lose their touch regions,
-including the look surface. Mod buttons and the layout editor stay available. Hiding the
+including the look surface, and let go of fingers already on them. Mod buttons and the layout editor stay available. Hiding the
 hotbar alone leaves slot selection active.
 
 ## Nametag style

@@ -204,7 +204,7 @@ pub(in super::super) fn set_named(
     }))
 }
 
-/// Reads the same frozen observations as the enum interface.
+/// Reads the same frozen observations as the enum interface, but prefers the painted artwork.
 pub(in super::super) fn read_named(
     state: &mut State,
     names: Vec<String>,
@@ -221,12 +221,15 @@ pub(in super::super) fn read_named(
                 wit::NamedElementState {
                     name,
                     visible: observed.visible,
-                    bounds: observed.bounds.map(|[x, y, width, height]| wit::Rect {
-                        x,
-                        y,
-                        width,
-                        height,
-                    }),
+                    bounds: observed
+                        .artwork
+                        .or(observed.bounds)
+                        .map(|[x, y, width, height]| wit::Rect {
+                            x,
+                            y,
+                            width,
+                            height,
+                        }),
                 }
             })
             .collect()

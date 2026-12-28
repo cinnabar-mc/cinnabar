@@ -514,8 +514,12 @@ impl UiPresentationRuntime {
             id_aux: &id_aux,
         };
         let element = ui::mod_hud::VanillaElement::ItemTooltips;
-        self.screens.containers.hide_item_tooltips =
-            self.screens.mod_ui.hidden_hud_elements().contains(element);
+        // The hover text over a tab or button names no item.
+        self.screens.containers.hide_item_tooltip = runtime
+            .screen_state()
+            .hover
+            .is_none_or(|hit| hit.is_item_cell())
+            .then(|| self.screens.mod_ui.hidden_hud_elements().contains(element));
         let drawn = if prepare {
             let translator = runtime.translator();
             let resources = ui_engine::engine::layout_task::LayoutResources {

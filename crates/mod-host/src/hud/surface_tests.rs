@@ -328,6 +328,7 @@ fn element_reads_follow_enum_order_and_hiding_replaces_the_set() {
     state.hud.elements[ui::mod_hud::VanillaElement::Hunger.index()] = ElementState {
         visible: true,
         bounds: Some([10., 20., 81., 9.]),
+        ..Default::default()
     };
     let elements = surface::elements(&state).unwrap();
     assert_eq!(
@@ -423,6 +424,28 @@ fn named_elements_validate_before_replacing_and_share_the_callback_budget() {
     );
 }
 
+/// A pack-image reticle has artwork but no native cursor, which the enum interface measures.
+#[test]
+fn named_reads_prefer_painted_artwork_and_enum_reads_ignore_it() {
+    use ui::mod_hud::VanillaElement::Crosshair;
+    let mut state = state(hud());
+    for bounds in [None, Some([1., 2., 3., 4.])] {
+        state.hud.elements[Crosshair.index()] = ElementState {
+            visible: true,
+            bounds,
+            artwork: Some([5., 6., 7., 8.]),
+        };
+        let named = surface::read_named(&mut state, vec!["crosshair".into()])
+            .unwrap()
+            .unwrap();
+        let edges = |rect: wit::Rect| [rect.x, rect.y, rect.width, rect.height];
+        assert!(named[0].visible);
+        assert_eq!(named[0].bounds.map(edges), Some([5., 6., 7., 8.]));
+        let elements = surface::elements(&state).unwrap();
+        assert_eq!(elements[0].bounds.map(edges), bounds);
+    }
+}
+
 #[test]
 fn named_elements_commit_independently_and_survive_until_revoked() {
     use ui::mod_hud::VanillaElement::{Health, Hunger};
@@ -431,6 +454,7 @@ fn named_elements_commit_independently_and_survive_until_revoked() {
     state.hud.elements[Health.index()] = ElementState {
         visible: true,
         bounds: Some([1., 2., 3., 4.]),
+        ..Default::default()
     };
     surface::set_hidden(&mut state, vec![wit::VanillaElement::Hunger])
         .unwrap()

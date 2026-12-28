@@ -133,7 +133,8 @@ fn install_java_hud(catalog: &mut Catalog) {
 pub struct HudScreens {
     /// Visibility applied only when the main HUD paints.
     pub hidden: ui::mod_hud::HiddenElements,
-    /// Element states retained alongside the main HUD paint.
+    /// Element states retained alongside the paint that drew them. The crosshair's covers
+    /// everything its overlay painted, relative to that overlay.
     pub elements: ui::mod_hud::ElementStates,
     element_map: ElementMap,
     pub hud: CachedScreen,
@@ -383,19 +384,20 @@ impl HudScreens {
         let bounds: [ui_engine::engine::PaintBounds; ui::mod_hud::VanillaElement::ALL.len()] =
             Default::default();
         let map = std::cell::RefCell::new(&mut self.element_map);
+        let reticle = ui::mod_hud::VanillaElement::Crosshair;
         let select = |position, _: &json_ui::DrawNode| {
+            if crosshair {
+                // The caller hides the overlay whole.
+                return Some((reticle.index(), false));
+            }
             let element = map.borrow().get(position)?;
             Some((element.index(), hidden.contains(element)))
         };
         let art = ScreenArt {
-            select_paint: if crosshair {
-                None
-            } else {
-                Some(ui_engine::engine::PaintSelection {
-                    bounds: &bounds,
-                    select: &select,
-                })
-            },
+            select_paint: Some(ui_engine::engine::PaintSelection {
+                bounds: &bounds,
+                select: &select,
+            }),
             text_format: Some(&text_format),
             nearest_sampling: true,
             clocks: Some(clocks),
@@ -460,10 +462,14 @@ impl HudScreens {
                 hunger_animation.advance(&control.key, control.instance);
             }
         } else {
-            if !crosshair {
-                retained.hidden = hidden;
-                self.elements =
-                    bounds.map(|bounds| ui::mod_hud::ElementState::from_paint(bounds.get(), px));
+            retained.hidden = hidden;
+            // Each screen keeps the other's states, which its own paint retains.
+            for element in ui::mod_hud::VanillaElement::ALL {
+                if (element == reticle) == crosshair {
+                    let index = element.index();
+                    self.elements[index] =
+                        ui::mod_hud::ElementState::from_paint(bounds[index].get(), px);
+                }
             }
             retained.effect_bounds = effect_bounds.get();
             retained.cursors = cursors.into_inner();
