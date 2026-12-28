@@ -220,9 +220,50 @@ func (budget *resourcePackAcquisitionBudget) admit(_ uuid.UUID, _ string, index,
 	return total == len(budget.accepted) && index >= 0 && index < total && budget.accepted[index]
 }
 
+const packSizeCorrection = "handle ResourcePackDataInfo: pack had a different size in ResourcePacksInfo than in ResourcePackDataInfo"
+
+// packTransferLog keeps the dialer's transfer-size correction at debug level
+// when the advertised pack expands to more bytes than its archive.
+type packTransferLog struct{ slog.Handler }
+
+func (log packTransferLog) Handle(ctx context.Context, record slog.Record) error {
+	if record.Level == slog.LevelWarn && record.Message == packSizeCorrection {
+		var offer, archive uint64
+		record.Attrs(func(attr slog.Attr) bool {
+			if attr.Value.Kind() == slog.KindUint64 {
+				switch attr.Key {
+				case "packs_info_size":
+					offer = attr.Value.Uint64()
+				case "data_info_size":
+					archive = attr.Value.Uint64()
+				}
+			}
+			return true
+		})
+		if archive > 0 && archive < offer {
+			if !log.Enabled(ctx, slog.LevelDebug) {
+				return nil
+			}
+			record.Level = slog.LevelDebug
+		}
+	}
+	return log.Handler.Handle(ctx, record)
+}
+
+func (log packTransferLog) WithAttrs(attrs []slog.Attr) slog.Handler {
+	return packTransferLog{log.Handler.WithAttrs(attrs)}
+}
+
+func (log packTransferLog) WithGroup(name string) slog.Handler {
+	return packTransferLog{log.Handler.WithGroup(name)}
+}
+
 // withResourcePackAcquisitionBudget routes pack admission, acquisition events and
 // ResourcePacksInfo observation through budget, preserving existing observers.
 func withResourcePackAcquisitionBudget(dialer minecraft.Dialer, budget *resourcePackAcquisitionBudget) minecraft.Dialer {
+	if dialer.ErrorLog != nil {
+		dialer.ErrorLog = slog.New(packTransferLog{dialer.ErrorLog.Handler()})
+	}
 	dialer.DownloadResourcePack = budget.admit
 	dialer.ResourcePackProgress = budget.event
 	return withPacketObserver(dialer, minecraft.PacketObserver{
