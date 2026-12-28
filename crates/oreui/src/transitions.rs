@@ -323,6 +323,14 @@ impl Transitions {
         state.position.sample(seconds)
     }
 
+    /// Tracks a direct pointer drag even when it starts at an in-flight tween's target.
+    pub(super) fn drag_slider(&mut self, index: u16, target: f32, seconds: f64) -> f32 {
+        if let Some(state) = self.sliders.get_mut(&(self.section, index)) {
+            state.active = false;
+        }
+        self.slider(index, target, true, seconds)
+    }
+
     pub(super) fn slider(&mut self, index: u16, target: f32, immediate: bool, seconds: f64) -> f32 {
         if !self.motion.enabled() {
             return target.clamp(0.0, 1.0);
@@ -340,15 +348,14 @@ impl Transitions {
             visible: true,
         });
         state.touched = true;
-        if immediate || !state.visible {
+        if !state.visible {
             state.visible = true;
             state.target = target;
             state.active = false;
-            return target as f32;
         }
         let current = state.sample(seconds);
         if target != state.target {
-            if current == target {
+            if immediate || current == target {
                 state.active = false;
             } else {
                 let reversing = state.active && target == state.reversing_start;

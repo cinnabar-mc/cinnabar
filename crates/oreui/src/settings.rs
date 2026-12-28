@@ -127,8 +127,13 @@ pub(super) fn draw(
     {
         return shader_catalog::preview(canvas, view, size, preview);
     }
-    // Compact filters and two rows of tabs leave room for the scrolling controls.
-    let scale = (size[0] / canvas.r(36.0))
+    // Extra Large UI can use narrower columns to keep its controls larger on compact windows.
+    let width = if view.settings_options.extra_large_ui() {
+        36.0
+    } else {
+        40.0
+    };
+    let scale = (size[0] / canvas.r(width))
         .min(size[1] / canvas.r(24.0))
         .min(1.0);
     let rem = canvas.r(scale);

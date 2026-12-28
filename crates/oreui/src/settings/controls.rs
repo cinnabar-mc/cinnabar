@@ -202,12 +202,15 @@ pub(super) fn slider(
         pointer.fraction.clamp(0.0, 1.0)
     });
     let fraction = match (canvas.transitions.as_deref_mut(), index) {
+        (Some(transitions), Some(index))
+            if pointer.is_some() && matches!(actions[0], MenuAction::SettingsScale(_)) =>
+        {
+            transitions.drag_slider(index, target, canvas.seconds)
+        }
         (Some(transitions), Some(index)) => transitions.slider(
             index,
             target,
-            pointer.is_some_and(|pointer| {
-                pointer.mouse_input || matches!(actions[0], MenuAction::SettingsScale(_))
-            }),
+            pointer.is_some_and(|pointer| pointer.mouse_input),
             canvas.seconds,
         ),
         _ => target,

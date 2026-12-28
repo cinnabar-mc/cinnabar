@@ -174,16 +174,22 @@ fn slider_drag_geometry_retains_full_endpoints_and_clips_only_its_animated_thumb
 fn gui_scale_thumb_tracks_touch_without_tweening_during_relayout() {
     use launcher::{GuiScalePercent, menu::view::SettingsSliderPointer};
 
-    let actions =
-        [1, 200].map(|value| MenuAction::SettingsScale(GuiScalePercent::new(value).unwrap()));
+    let actions: Vec<_> = (GuiScalePercent::MIN..=GuiScalePercent::MAX)
+        .map(|value| MenuAction::SettingsScale(GuiScalePercent::new(value).unwrap()))
+        .collect();
     let option = actions[0].settings_slider_row().unwrap();
     let mut view = MenuView::new(true, "Player".into());
     let mut transitions = Transitions::default();
-    for (step, (fraction, right)) in [(0.0, 500.0), (0.153, 500.0), (0.627, 450.0)]
-        .into_iter()
-        .enumerate()
-    {
-        view.settings.slider_pointer = (step > 0).then_some(SettingsSliderPointer {
+    let anchor = GuiScalePercent::new(41).unwrap().fraction();
+    let frames = [
+        (0, None, 500.0, 0.0),
+        (40, None, 500.0, 0.0),
+        (40, Some(anchor), 500.0, anchor),
+        (30, Some(0.153), 500.0, 0.153),
+        (125, Some(0.627), 450.0, 0.627),
+    ];
+    for (step, (selected, pointer, right, expected_fraction)) in frames.into_iter().enumerate() {
+        view.settings.slider_pointer = pointer.map(|fraction| SettingsSliderPointer {
             option,
             fraction,
             mouse_input: false,
@@ -203,13 +209,13 @@ fn gui_scale_thumb_tracks_touch_without_tweening_during_relayout() {
             &view,
             [100.0, 100.0, right, 140.0],
             &actions,
-            0,
+            selected,
             false,
         )
         .unwrap();
         let (_, track, thumb) = canvas.slider_tracks[0];
         let painted = crate::test_support::centre(thumb.unwrap()).x();
-        let expected = track.min().x() + fraction * track.width();
+        let expected = track.min().x() + expected_fraction * track.width();
         assert!(
             (painted - expected).abs() < 0.001,
             "{painted} != {expected}"
