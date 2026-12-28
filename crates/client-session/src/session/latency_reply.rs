@@ -12,12 +12,17 @@ impl<P> NetworkHandle<P> {
 
     /// Retains one committed echo until the outbound FIFO has room.
     pub fn send_latency_reply(&self, creation_time: u64) -> Result<(), BatchSendError> {
+        self.send_control_reply(protocol::network_stack_latency_reply(creation_time))
+    }
+
+    /// Sends `reply` in the order of the control it answers, retaining it like a latency echo.
+    pub fn send_control_reply(&self, reply: protocol::Packet) -> Result<(), BatchSendError> {
         let mut pending = self
             .pending_latency_reply
             .lock()
             .expect("latency reply lock");
         self.flush_latency_reply_locked(&mut pending)?;
-        *pending = Some(protocol::network_stack_latency_reply(creation_time));
+        *pending = Some(reply);
         match self.flush_latency_reply_locked(&mut pending) {
             Err(BatchSendError::Full) => Ok(()),
             result => result,

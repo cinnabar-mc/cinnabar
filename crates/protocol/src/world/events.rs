@@ -410,6 +410,26 @@ pub struct ActorMotionEvent {
     pub tick: u64,
 }
 
+/// A server's `InventoryTransaction` whose action makes the client send its own.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TransactionRequestEvent {
+    Actor {
+        actor_runtime_id: u64,
+        action: crate::ActorUseAction,
+        hit_position: [f32; 3],
+    },
+    /// Uses the item in hotbar slot `slot` on the air.
+    UseItem {
+        slot: u8,
+    },
+    UseItemAsAttack {
+        slot: u8,
+        direction: [f32; 3],
+    },
+    /// Releases the item in use, if any.
+    ReleaseItem,
+}
+
 /// Server-predicted movement effect kind (`MovementEffect` packet type).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MovementEffectKind {
@@ -561,6 +581,7 @@ pub enum WorldEvent {
     MovementEffect(MovementEffectEvent),
     /// A server probe echoed only after preceding world controls are applied.
     NetworkStackLatency(u64),
+    TransactionRequest(TransactionRequestEvent),
     SetTime(SetTimeEvent),
     WorldSpawn(WorldSpawnEvent),
     /// The server's fog stack, lowest first. It replaces the previous stack.

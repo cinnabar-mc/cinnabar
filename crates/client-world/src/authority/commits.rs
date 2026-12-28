@@ -48,6 +48,17 @@ impl WorldAuthority {
                     creation_time,
                 });
             }
+            // Vanilla drops a transaction whose actor does not exist.
+            WorldEvent::TransactionRequest(request) => {
+                if !matches!(request, protocol::TransactionRequestEvent::Actor { actor_runtime_id, .. }
+                    if self.actors.get(actor_runtime_id).is_none())
+                {
+                    self.push_committed_control(CommittedControlEvent::TransactionRequest {
+                        sequence: sequence.expect("transaction requests commit through submit"),
+                        request,
+                    });
+                }
+            }
             WorldEvent::ActorMotion(motion) => {
                 let sequence = sequence.expect("sequenced actor motion commits through submit");
                 if motion.actor_runtime_id != self.local.local_player_runtime_id {

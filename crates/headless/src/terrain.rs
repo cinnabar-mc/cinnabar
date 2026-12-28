@@ -596,6 +596,7 @@ impl Terrain {
             | WorldEvent::ArmorEquipment(_)
             | WorldEvent::Inventory(_)
             | WorldEvent::ItemActor(_)
+            | WorldEvent::TransactionRequest(_)
             | WorldEvent::Particle(_)
             | WorldEvent::PrimitiveShapes(_)) => self.ignore(&event),
             WorldEvent::Ui(UiEvent::Form(form)) if Forms::shows(form.kind) => {

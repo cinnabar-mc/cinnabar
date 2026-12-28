@@ -73,8 +73,8 @@ pub use self::events::{
     OpenSignEvent, PLAYER_NETWORK_OFFSET, PlayerMovementCorrectionEvent, PublisherUpdateEvent,
     RespawnEvent, STANDING_PLAYER_EYE_HEIGHT, SetTimeEvent, SubChunkBatchEvent, SubChunkEntryEvent,
     SubChunkReplyAdmissionEvent, SubChunkResult, SubChunkUnavailable, SyncedBlockUpdateEvent,
-    WeatherChannel, WeatherUpdateEvent, WorldEvent, WorldSpawnEvent, air_network_id,
-    vanilla_dimension_range,
+    TransactionRequestEvent, WeatherChannel, WeatherUpdateEvent, WorldEvent, WorldSpawnEvent,
+    air_network_id, vanilla_dimension_range,
 };
 pub use self::game_mode::PlayerGameMode;
 use self::game_rules::{
@@ -476,6 +476,9 @@ world_packets! {
         WorldEvent::Inventory(crate::inventory::normalize_armor_damage(packet))
     },
     InventoryTransaction(packet) => {
+        if let Some(request) = crate::interaction::transaction_request(&packet) {
+            return Ok(Some(WorldEvent::TransactionRequest(request)));
+        }
         let Some(event) = crate::inventory::normalize_transaction(packet) else {
             return Ok(None);
         };

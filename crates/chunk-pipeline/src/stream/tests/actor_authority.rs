@@ -900,3 +900,44 @@ fn remote_projectile_motion_replaces_the_retained_velocity() {
     );
     assert!(stream.take_committed_controls().is_empty());
 }
+
+/// Only an actor spawned earlier in the stream makes the client owe a reply.
+#[test]
+fn actor_transactions_commit_only_for_existing_actors() {
+    const ACTOR: u64 = (-77_i64) as u64;
+    let mut stream = WorldStream::new(WorldBootstrap {
+        dimension: 0,
+        local_player_runtime_id: 1,
+        local_player_unique_id: 1,
+        player_position: [0.0; 3],
+        world_spawn_position: [0; 3],
+        air_network_id: protocol_ids::SEQUENTIAL_AIR_NETWORK_ID,
+        block_network_ids_are_hashes: false,
+    });
+    let request = protocol::TransactionRequestEvent::Actor {
+        actor_runtime_id: ACTOR,
+        action: protocol::ActorUseAction::Interact,
+        hit_position: [0.0; 3],
+    };
+    stream
+        .submit(1, WorldEvent::TransactionRequest(request))
+        .unwrap();
+    stream
+        .submit(2, super::lane_footprints::mob_spawn(ACTOR))
+        .unwrap();
+    stream
+        .submit(3, WorldEvent::TransactionRequest(request))
+        .unwrap();
+
+    let controls = stream.take_committed_controls();
+    assert!(
+        matches!(
+            controls.as_slice(),
+            [super::CommittedControlEvent::TransactionRequest {
+                sequence: 3,
+                request: committed,
+            }] if *committed == request
+        ),
+        "{controls:?}"
+    );
+}

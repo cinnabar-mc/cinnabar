@@ -318,7 +318,7 @@ fn classify_event(event: &WorldEvent, context: LaneContext) -> Footprint {
             consumers: C::UI,
             ..Footprint::terrain([column(event.dimension, event.position)], false)
         },
-        WorldEvent::NetworkStackLatency(_) => Footprint {
+        WorldEvent::NetworkStackLatency(_) | WorldEvent::TransactionRequest(_) => Footprint {
             local_authority: true,
             // The reply acknowledges earlier actor positions and collision metadata too.
             ..Footprint::session(C::CONTROLS.with(C::ACTORS))

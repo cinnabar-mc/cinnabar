@@ -317,3 +317,140 @@ fn latency_reply_shares_the_frame_that_applies_its_predecessor() {
     );
     assert!(packets.take_flushed_frame().is_none());
 }
+
+/// The interact reply waits for older input and keeps its place before the next echo.
+#[test]
+fn interact_reply_follows_old_input_and_precedes_the_next_echo() {
+    let mut app = app();
+    let (network, mut packets) = NetworkHandle::<PackApplication>::stub_capturing_packets();
+    app.insert_resource(network);
+    let anchor = [0.0, 70.0, 0.0];
+    let sample = {
+        let mut physics = app.world_mut().resource_mut::<LocalPhysicsController>();
+        physics.reanchor_network_position(anchor, 0, false);
+        physics
+            .advance(
+                Duration::from_millis(50),
+                MovementInput::default(),
+                &EmptyWorld,
+            )
+            .samples
+            .remove(0)
+    };
+    {
+        let mut ticker = app.world_mut().resource_mut::<MovementTicker>();
+        ticker.reset(1, 0, anchor);
+        ticker.set_source(MovementSource::Physics);
+        ticker.enqueue_completed_physics(sample).unwrap();
+    }
+    let actor_runtime_id = (-77_i64) as u64;
+    let hit_position = [0.25, 1.5, -0.25];
+    {
+        let mut world = app.world_mut().resource_mut::<ClientWorld>();
+        let stream = world.stream_mut().unwrap();
+        for (sequence, event) in [
+            WorldEvent::Actor(protocol::ActorEvent::Spawn(protocol::ActorSpawnEvent {
+                dimension: 0,
+                unique_id: -77,
+                runtime_id: actor_runtime_id,
+                kind: protocol::ActorKind::Entity {
+                    identifier: "minecraft:player".into(),
+                },
+                position: anchor,
+                velocity: [0.0; 3],
+                pitch: 0.0,
+                yaw: 0.0,
+                head_yaw: 0.0,
+                body_yaw: 0.0,
+                held_item: Default::default(),
+                metadata: [].into(),
+                attributes: [].into(),
+                properties: [].into(),
+                links: [].into(),
+            })),
+            WorldEvent::TransactionRequest(protocol::TransactionRequestEvent::Actor {
+                actor_runtime_id,
+                action: protocol::ActorUseAction::Interact,
+                hit_position,
+            }),
+            WorldEvent::NetworkStackLatency(777),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            stream.submit(sequence as u64 + 1, event).unwrap();
+        }
+    }
+    app.world_mut()
+        .run_system_once(reconcile_world_stream_before_physics)
+        .unwrap();
+    assert!(packets.drain().is_empty());
+    flush_inputs(&mut app);
+    assert_eq!(packets.drain().len(), 1);
+
+    app.world_mut()
+        .run_system_once(reconcile_world_stream_before_physics)
+        .unwrap();
+    let replies = packets.drain();
+    let empty = NetworkItemStack::empty();
+    let digest = empty.nbt_digest;
+    let player_position = app
+        .world()
+        .resource::<MovementTicker>()
+        .build_action_state()
+        .unwrap()
+        .position;
+    let expected = [
+        protocol::use_actor_packet(protocol::ActorUseRequest {
+            actor_runtime_id,
+            action: protocol::ActorUseAction::Interact,
+            selected_slot: 0,
+            selected_item: protocol::VerifiedNetworkItemStack::try_new(empty, digest).unwrap(),
+            player_position,
+            hit_position,
+        })
+        .unwrap(),
+        protocol::network_stack_latency_reply(777),
+    ];
+    let encode = |packets: &[protocol::Packet]| -> Vec<_> {
+        packets
+            .iter()
+            .map(|packet| protocol::encode(packet).unwrap())
+            .collect()
+    };
+    assert_eq!(encode(&replies), encode(&expected));
+}
+
+/// Vanilla refuses a server's transaction while dead, but still echoes the probe behind it.
+#[test]
+fn a_dead_player_answers_only_the_latency_probe() {
+    for (dead, replies) in [(false, 2), (true, 1)] {
+        let mut app = app();
+        let (network, mut packets) = NetworkHandle::<PackApplication>::stub_capturing_packets();
+        app.insert_resource(network);
+        let mut world = app.world_mut().resource_mut::<ClientWorld>();
+        let stream = world.stream_mut().unwrap();
+        // State 0 searches for a spawn; state 2 is the client's own and changes nothing.
+        let respawn = WorldEvent::Respawn(protocol::RespawnEvent {
+            state: if dead { 0 } else { 2 },
+            runtime_entity_id: 0,
+            position: [0.0, 70.0, 0.0],
+        });
+        let request =
+            WorldEvent::TransactionRequest(protocol::TransactionRequestEvent::UseItem { slot: 0 });
+        stream.submit(1, respawn).unwrap();
+        stream.submit(2, request).unwrap();
+        stream
+            .submit(3, WorldEvent::NetworkStackLatency(777))
+            .unwrap();
+        app.world_mut()
+            .run_system_once(reconcile_world_stream_before_physics)
+            .unwrap();
+        let sent = packets.drain();
+        assert_eq!(sent.len(), replies, "dead: {dead}, {sent:?}");
+        assert_eq!(
+            protocol::encode(sent.last().unwrap()).unwrap(),
+            protocol::encode(&protocol::network_stack_latency_reply(777)).unwrap()
+        );
+    }
+}

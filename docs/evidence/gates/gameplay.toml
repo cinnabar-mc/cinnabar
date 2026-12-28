@@ -634,3 +634,11 @@ gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
 paths = ["app/src/semantic_controls/physical/ordered.rs", "crates/client-interaction/src/hotbar.rs"]
 summary = "In Bedrock 26.30 any hotbar selection, digit keys included, uses up the frame's wheel step, but the one-step limit here counts wheel events only."
 closes_when = "A wheel event after a digit key in the same frame leaves the digit's slot selected."
+
+[[gap]]
+id = "gameplay-server-transaction-reply"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["app/src/runtime/world.rs", "crates/gameplay/src/transaction_reply.rs"]
+summary = "Server inventory transactions get vanilla's replies, but their local effects (item use, block use and destruction) are not run and reply fields lack a retail packet comparison."
+closes_when = "Matching requests give the same replies and local effects on retail and here."

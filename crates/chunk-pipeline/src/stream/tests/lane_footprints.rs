@@ -19,7 +19,7 @@ const REMOTE: u64 = 9;
 const ITEM: u64 = 10;
 
 /// Wire kinds; adding a `WorldEvent` variant fails to compile here until it gets a sample.
-const KINDS: usize = 51;
+const KINDS: usize = 52;
 
 /// Assigns every wire event a coverage index without accepting unknown variants.
 fn kind(event: &WorldEvent) -> usize {
@@ -77,6 +77,7 @@ fn kind(event: &WorldEvent) -> usize {
         WorldEvent::OpenCommandBlock(_) => 48,
         WorldEvent::ServerFog(_) => 49,
         WorldEvent::ServerPolicy(_) => 50,
+        WorldEvent::TransactionRequest(_) => 51,
         WorldEvent::Equipment(_)
         | WorldEvent::ArmorEquipment(_)
         | WorldEvent::Inventory(_)
@@ -133,7 +134,7 @@ fn item_spawn(runtime_id: u64) -> WorldEvent {
     }))
 }
 
-fn mob_spawn(runtime_id: u64) -> WorldEvent {
+pub(super) fn mob_spawn(runtime_id: u64) -> WorldEvent {
     WorldEvent::Actor(ActorEvent::Spawn(ActorSpawnEvent {
         dimension: 0,
         unique_id: runtime_id as i64,
@@ -404,6 +405,11 @@ fn samples() -> Vec<WorldEvent> {
         movement_effect(LOCAL),
         movement_effect(REMOTE),
         WorldEvent::NetworkStackLatency(1),
+        WorldEvent::TransactionRequest(protocol::TransactionRequestEvent::Actor {
+            actor_runtime_id: REMOTE,
+            action: protocol::ActorUseAction::Interact,
+            hit_position: [0.0; 3],
+        }),
         WorldEvent::SetTime(SetTimeEvent { time: 1 }),
         WorldEvent::WorldSpawn(protocol::WorldSpawnEvent {
             position: [12, 64, -8],

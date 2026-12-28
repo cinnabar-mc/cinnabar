@@ -339,7 +339,11 @@ pub(crate) fn reconcile_world_stream_before_physics(
             dimension_transfer.acknowledge(dimension_epoch);
             continue;
         }
-        if let CommittedControlEvent::NetworkStackLatency { creation_time, .. } = control {
+        if matches!(
+            control,
+            CommittedControlEvent::NetworkStackLatency { .. }
+                | CommittedControlEvent::TransactionRequest { .. }
+        ) {
             // Earlier controls already applied; the reply and later ones wait for older inputs to send.
             if movement.has_unsent_inputs() {
                 movement.set_control_fence_pending(true);
@@ -351,7 +355,28 @@ pub(crate) fn reconcile_world_stream_before_physics(
                 stream.restore_committed_controls(std::iter::once(control).chain(controls));
                 return;
             };
-            match network.send_latency_reply(creation_time) {
+            let reply = match control {
+                CommittedControlEvent::NetworkStackLatency { creation_time, .. } => {
+                    Some(protocol::network_stack_latency_reply(creation_time))
+                }
+                // Vanilla refuses every transaction while the player is dead.
+                CommittedControlEvent::TransactionRequest { request, .. }
+                    if !respawn.awaiting_respawn() =>
+                {
+                    let position = movement
+                        .build_action_state()
+                        .map_or(view.eye_translation().to_array(), |state| state.position);
+                    gameplay::transaction_reply::transaction_reply(
+                        &player_runtime,
+                        item_use.as_deref_mut().map(|item_use| &mut **item_use),
+                        request,
+                        position,
+                    )
+                }
+                _ => None,
+            };
+            let Some(reply) = reply else { continue };
+            match network.send_control_reply(reply) {
                 Ok(()) => {
                     movement.set_control_fence_pending(network.has_pending_latency_reply());
                     gameplay::movement::trace_server_control(&movement, &local_physics, &control)
