@@ -342,10 +342,10 @@ fn transaction_app(capacity: usize) -> (App, client_session::CapturedPackets) {
     (app, packets)
 }
 
-/// Receives `events`, numbered from one, through the real world ingress.
-fn receive(app: &mut App, events: impl IntoIterator<Item = WorldEvent>) {
+/// Receives `events`, numbered from `first`, through the real world ingress.
+fn receive(app: &mut App, first: u64, events: impl IntoIterator<Item = WorldEvent>) {
     let (sender, receiver) = tokio::sync::mpsc::channel(16);
-    for (sequence, event) in (1..).zip(events) {
+    for (sequence, event) in (first..).zip(events) {
         sender
             .try_send(client_session::WorldIngress::Event(SequencedWorldEvent {
                 session_generation: SessionGeneration::new(1),
@@ -510,8 +510,10 @@ fn encoded(packets: &[protocol::Packet]) -> Vec<Vec<u8>> {
         .collect()
 }
 
-/// Starts using `stack` from slot 0.
+/// Holds `stack` in slot 0, applied in an earlier frame, and starts using it.
 fn start_use(app: &mut App, stack: &NetworkItemStack) {
+    receive(app, 1, [slot(0, stack)]);
+    app.update();
     let frame = gameplay::item_use::UseFrame {
         riptide: None,
         riptide_facing: Default::default(),
@@ -545,6 +547,7 @@ fn interact_reply_follows_old_input_and_precedes_the_next_echo() {
     queue_old_input(&mut app);
     receive(
         &mut app,
+        1,
         [
             remote_player(),
             interact(),
@@ -605,7 +608,7 @@ fn a_reply_names_the_item_held_when_its_request_arrived() {
             }
             let request = [interact()];
             let events = before.iter().chain(&request).chain(after).cloned();
-            receive(&mut app, [remote_player()].into_iter().chain(events));
+            receive(&mut app, 1, [remote_player()].into_iter().chain(events));
             app.update();
             if waits {
                 assert!(packets.drain().is_empty(), "{name}");
@@ -633,8 +636,8 @@ fn a_release_refused_by_a_full_queue_is_answered_when_it_drains() {
         .unwrap();
     receive(
         &mut app,
+        2,
         [
-            slot(0, &stack),
             WorldEvent::NetworkStackLatency(2),
             WorldEvent::TransactionRequest(TransactionRequestEvent::ReleaseItem),
         ],
@@ -660,8 +663,8 @@ fn a_server_use_start_after_a_release_survives_it() {
     start_use(&mut app, &stack);
     receive(
         &mut app,
+        2,
         [
-            slot(0, &stack),
             WorldEvent::TransactionRequest(TransactionRequestEvent::ReleaseItem),
             WorldEvent::Actor(protocol::ActorEvent::Metadata(
                 protocol::ActorMetadataUpdateEvent {
@@ -710,6 +713,7 @@ fn a_dead_player_answers_only_the_latency_probe() {
         let request = WorldEvent::TransactionRequest(TransactionRequestEvent::UseItem { slot: 0 });
         receive(
             &mut app,
+            1,
             [respawn, request, WorldEvent::NetworkStackLatency(777)],
         );
         app.update();
