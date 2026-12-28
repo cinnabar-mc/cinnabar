@@ -299,6 +299,22 @@ impl ValidatedPack {
             .collect()
     }
 
+    /// Lists matching loose files in ZIP order. Mounted subpacks and container members
+    /// combine multiple namespaces, so those listings keep their logical path order.
+    #[must_use]
+    pub fn archive_files<'a>(&'a self, prefix: &str, suffix: &str) -> Vec<&'a str> {
+        let mut paths: Vec<_> = self
+            .file_paths()
+            .filter(|path| path.starts_with(prefix) && path.ends_with(suffix))
+            .collect();
+        if self.sub_pack_name.is_empty()
+            && paths.iter().all(|path| self.files[*path].member.is_none())
+        {
+            paths.sort_by_cached_key(|path| self.files[*path].archive_index);
+        }
+        paths
+    }
+
     /// [`Self::files_under`] with the prefix matched as reads match paths, ignoring ASCII case.
     #[must_use]
     pub fn files_under_any_case<'a>(&'a self, prefix: &str) -> Box<[&'a str]> {

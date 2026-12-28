@@ -254,7 +254,7 @@ impl PrefixTrie {
         let mut buckets = 0;
         for input in inputs {
             let prefix = match input {
-                PackDependency::File { .. } => continue,
+                PackDependency::File { .. } | PackDependency::ArchiveDirectory { .. } => continue,
                 PackDependency::Directory(prefix)
                 | PackDependency::Contents(prefix)
                 | PackDependency::DirectoryWithSuffixes { prefix, .. } => prefix,
@@ -386,6 +386,15 @@ fn layer_fingerprint(
                 path,
                 limit: *limit,
             }),
+            PackDependency::ArchiveDirectory { prefix, suffix } => {
+                parts.extend(pack.archive_files(prefix, suffix).into_iter().map(|path| {
+                    Part::Listed {
+                        tag: 5,
+                        prefix,
+                        path,
+                    }
+                }));
+            }
             PackDependency::Directory(prefix) => {
                 parts.extend(
                     layer

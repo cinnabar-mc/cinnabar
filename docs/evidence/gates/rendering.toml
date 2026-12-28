@@ -368,6 +368,13 @@ summary = "Legacy particle events without a native handler run the pack emitter,
 closes_when = "The current handlers are read and each type matches."
 
 [[gap]]
+id = "rendering-particle-pack-admission"
+kind = "unverified"
+paths = ["crates/client-packs/src/reload_environment/particles.rs", "crates/client-packs/src/reload_environment.rs", "crates/pack-compiler/src/particle.rs"]
+summary = "Large particle catalogs and duplicate identifiers in differently ordered archives and directories lack a matched retail comparison."
+closes_when = "Matched reloads agree on the available effects and the winning definitions across layers and file orders."
+
+[[gap]]
 id = "rendering-particle-frames"
 kind = "unverified"
 paths = ["crates/particles/src/emitter.rs", "docs/reference/particle-materials.md"]

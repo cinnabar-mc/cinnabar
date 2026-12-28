@@ -60,16 +60,7 @@ pub fn compile_particle_assets(
         &mut json_paths,
         &mut budget,
     )?;
-    let mut effects = Vec::new();
-    let mut effects_skipped = 0usize;
-    for relative in &json_paths {
-        match read_effect(pack, relative)? {
-            Some(effect) => effects.push(effect),
-            None => effects_skipped += 1,
-        }
-    }
-    effects.sort_by(|a, b| a.identifier.cmp(&b.identifier));
-    effects.dedup_by(|a, b| a.identifier == b.identifier);
+    let (effects, effects_skipped) = read_effects(pack, &json_paths)?;
 
     let mut png_paths = std::collections::BTreeSet::new();
     for effect in &effects {
@@ -112,6 +103,24 @@ pub fn compile_particle_assets(
         },
         bytes,
     })
+}
+
+/// Resolves duplicate identifiers in traversal order and returns the catalog sorted by identifier.
+fn read_effects(
+    pack: &Path,
+    json_paths: &[String],
+) -> Result<(Vec<ParticleEffectFile>, usize), AssetError> {
+    let mut effects = std::collections::BTreeMap::new();
+    let mut effects_skipped = 0usize;
+    for relative in json_paths {
+        match read_effect(pack, relative)? {
+            Some(effect) => {
+                effects.insert(effect.identifier.clone(), effect);
+            }
+            None => effects_skipped += 1,
+        }
+    }
+    Ok((effects.into_values().collect(), effects_skipped))
 }
 
 /// Converts a pack-local texture reference to a PNG path; atlas names have no file.
@@ -351,6 +360,27 @@ mod tests {
             .write_to(&mut Cursor::new(&mut buffer), ImageFormat::Png)
             .unwrap();
         buffer
+    }
+
+    #[test]
+    fn duplicate_particle_ids_keep_the_last_directory_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let paths = ["particles/a.json", "particles/z.json"].map(String::from);
+        for path in &paths {
+            let effect = serde_json::json!({"particle_effect":{"description":{
+                "identifier":"test:flash", "basic_render_parameters":{"texture":path}
+            }}});
+            write(root, path, &serde_json::to_vec(&effect).unwrap());
+        }
+        let mut order = paths;
+        for _ in 0..2 {
+            let (effects, skipped) = read_effects(root, &order).unwrap();
+            assert_eq!(skipped, 0);
+            assert_eq!(effects.len(), 1);
+            assert_eq!(effects[0], read_effect(root, &order[1]).unwrap().unwrap());
+            order.reverse();
+        }
     }
 
     #[test]

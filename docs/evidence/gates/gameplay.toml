@@ -436,6 +436,14 @@ summary = "Vanilla keeps some block items, such as slabs and leaves, apart by bl
 closes_when = "A version-matched packet comparison passes."
 
 [[gap]]
+id = "gameplay-creative-capacity"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/protocol/src/inventory/creative.rs"]
+summary = "Creative items and groups share a client record budget whose admission boundary lacks a matched retail comparison."
+closes_when = "Matched clients retain the same catalogs and group assignments across the budget boundary."
+
+[[gap]]
 id = "gameplay-creative-order"
 kind = "unverified"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"

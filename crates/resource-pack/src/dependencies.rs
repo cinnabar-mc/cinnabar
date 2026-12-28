@@ -14,6 +14,11 @@ pub enum PackDependency {
         limit: u64,
     },
     Directory(String),
+    /// Matching names in the order in which a layer supplies its archive entries.
+    ArchiveDirectory {
+        prefix: String,
+        suffix: String,
+    },
     /// Names matching the suffixes under the prefix; unrelated files do not invalidate it.
     DirectoryWithSuffixes {
         prefix: String,
@@ -157,6 +162,11 @@ impl PackDependency {
                     out.push(3);
                     text(out, prefix);
                 }
+                Self::ArchiveDirectory { prefix, suffix } => {
+                    out.push(4);
+                    text(out, prefix);
+                    text(out, suffix);
+                }
             }
         }
     }
@@ -179,6 +189,10 @@ impl PackDependency {
                         .collect::<Option<_>>()?,
                 },
                 3 => Self::Contents(reader.text()?),
+                4 => Self::ArchiveDirectory {
+                    prefix: reader.text()?,
+                    suffix: reader.text()?,
+                },
                 _ => return None,
             };
             inputs.insert(input);
@@ -262,6 +276,10 @@ mod tests {
                 limit: 7,
             },
             PackDependency::Directory("textures/".into()),
+            PackDependency::ArchiveDirectory {
+                prefix: "particles/".into(),
+                suffix: ".json".into(),
+            },
             PackDependency::DirectoryWithSuffixes {
                 prefix: "models/".into(),
                 suffixes: vec![".json".into(), ".geo.json".into()],
