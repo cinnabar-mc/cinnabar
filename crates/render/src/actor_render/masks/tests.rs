@@ -2,6 +2,7 @@ use super::*;
 use crate::actor_render::tests::allocation_fault_tests::{draw_frame, fixture, publication};
 use bevy::{camera::Viewport, prelude::UVec2};
 
+mod hand_replay;
 #[path = "reservation_tests.rs"]
 mod reservation_tests;
 mod viewport_raster;

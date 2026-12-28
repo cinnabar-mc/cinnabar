@@ -507,8 +507,9 @@ fn actor_colour(input: VertexOutput, front: bool) -> vec4<f32> {
 @fragment
 fn actor_fragment(input: VertexOutput, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let output = actor_colour(input, front);
-    @if(HAND_LAYER_MASK && MASK_LAYER_SELECTED) return vec4(vec3(1.0), output.a);
-    @if(HAND_LAYER_MASK && !MASK_LAYER_SELECTED) return vec4(vec3(0.0), output.a);
+    @if(HAND_LAYER_MASK && MASK_LAYER_LIGHT) return vec4(vec3(max(output.r, max(output.g, output.b))), output.a);
+    @if(HAND_LAYER_MASK && !MASK_LAYER_LIGHT && MASK_LAYER_SELECTED) return vec4(vec3(1.0), output.a);
+    @if(HAND_LAYER_MASK && !MASK_LAYER_LIGHT && !MASK_LAYER_SELECTED) return vec4(vec3(0.0), output.a);
     @if(!HAND_LAYER_MASK) return output;
 }
 

@@ -155,6 +155,8 @@ pub(crate) struct MaskTarget {
     remaining_vertices: u64,
     frame_generation: u64,
     ready: bool,
+    /// Whether a selected actor cannot draw yet. A first-person draw still publishes without it.
+    actors_pending: bool,
     encoded: std::sync::Arc<std::sync::atomic::AtomicBool>,
     ledger: Option<mod_render::GpuLedger>,
     _allocation: mod_render::GpuAllocation<()>,
@@ -238,6 +240,7 @@ impl MaskTarget {
             remaining_vertices: 0,
             frame_generation: 0,
             ready: false,
+            actors_pending: false,
             encoded: Default::default(),
             ledger: ledger.cloned(),
             _allocation: allocation,
@@ -247,6 +250,12 @@ impl MaskTarget {
     /// Keeps this attachment group's charge alive while a consumer retains its sampled view.
     pub(crate) fn allocation(&self) -> mod_render::GpuAllocation<()> {
         self._allocation.clone()
+    }
+
+    /// Whether anything can publish. Only a frame without a native first-person draw or selected
+    /// actors is known to be empty; one that cannot draw yet leaves the mask missing.
+    fn part_ready(&self, captured: bool, replayed: bool) -> bool {
+        replayed || !self.actors_pending && (!captured || !self.draws.is_empty())
     }
 
     /// Reallocates on physical size or sample-count changes, never by logical UI dimensions.
@@ -308,7 +317,8 @@ pub(super) fn install(app: &mut SubApp) {
     )
     .add_systems(
         Render,
-        prepare
+        (prepare, hand::warm)
+            .chain()
             .run_if(masks_due)
             .in_set(RenderSystems::PrepareBindGroups)
             .after(prepare_actor_bind_group),
@@ -572,7 +582,10 @@ pub(crate) fn prepare(
             }
             let spans = selection(mask, &gpu);
             let mut draws = BTreeMap::<_, Vec<_>>::new();
-            let mut ready = spans.is_some();
+            let named = mask.subjects != Subjects::default();
+            // Over budget skips the whole mask, but undrawn actors leave a named subject alone.
+            let admitted = spans.is_some() || named && gpu.instance_count == 0;
+            let mut actors_ready = spans.is_some();
             for span in spans.into_iter().flatten() {
                 let actor = ActorPipelineKey {
                     msaa: *msaa,
@@ -587,11 +600,11 @@ pub(crate) fn prepare(
                         depth: mask.depth,
                     },
                 ) else {
-                    ready = false;
+                    actors_ready = false;
                     continue;
                 };
-                ready &= cache.get_render_pipeline(id).is_some();
-                ready &=
+                actors_ready &= cache.get_render_pipeline(id).is_some();
+                actors_ready &=
                     (span.page == 0 || gpu.artwork_current) && gpu.bind_groups(span.page).is_some();
                 let kind = span.material & assets::EntityRenderMaterialState::KIND_MASK;
                 let companion = dissolve_depth(span.material)
@@ -602,12 +615,12 @@ pub(crate) fn prepare(
                 });
                 draws.entry(owner).or_default().push((span, id));
             }
-            if mask.subjects != Subjects::default() && ready {
+            if named && admitted {
                 masks.hands.entry(entity).or_default();
             }
             let target = masks.targets.get_mut(&key).unwrap();
             target.subjects = mask.subjects;
-            if mask.subjects != Subjects::default() {
+            if named {
                 target.remaining_vertices = MAX_MASK_VERTICES
                     - draws
                         .values()
@@ -636,9 +649,14 @@ pub(crate) fn prepare(
                         )
                     });
             }
-            target.draws = draws.into_values().collect();
-            ready &= target.dissolve_binding.is_some();
-            target.ready = ready;
+            actors_ready &= target.dissolve_binding.is_some();
+            target.actors_pending = !actors_ready;
+            target.ready = admitted && (named || actors_ready);
+            target.draws = if actors_ready {
+                draws.into_values().collect()
+            } else {
+                Vec::new()
+            };
             target
                 .encoded
                 .store(false, std::sync::atomic::Ordering::Relaxed);
@@ -724,15 +742,20 @@ fn draw(
             resolution,
             crate::render_bounds::extent(&target.render_view),
         );
-        let hand = (target.subjects != Subjects::default())
+        let captured = (target.subjects != Subjects::default())
             .then(|| masks.hands.get(&entity)?.get())
             .flatten();
         let ready = ready
-            && hand.is_none_or(|frame| {
+            && captured.is_none_or(|frame| {
                 frame
                     .vertices()
                     .is_some_and(|n| n <= target.remaining_vertices)
             });
+        let hand = captured
+            .filter(|_| ready)
+            .and_then(|frame| frame.replay(cache, &masks.hand_pipelines, target.subjects));
+        // Either part of a mixed mask draws while the other compiles or loads.
+        let ready = ready && target.part_ready(captured.is_some(), hand.is_some());
         let Some(viewport) = viewport
             .as_ref()
             .filter(|_| ready && (!target.draws.is_empty() || hand.is_some()))
@@ -753,8 +776,8 @@ fn draw(
             }
             continue;
         };
-        if let Some(frame) = hand
-            && frame
+        if let Some(replay) = &hand
+            && replay
                 .encode(world, &mut context, target, offset.offset)
                 .is_none()
         {

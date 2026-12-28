@@ -31,7 +31,17 @@ including when a shader pack replaces it. In third person, select the player's
 body as an actor. Actor positioning and depth policy apply only to the actor
 part of a mixed mask.
 
-The renderer combines the two silhouettes before styles and post effects.
+A translucent pack model hides the hand by as much as its material's blend does.
+One that only adds light keeps the hand below it and covers as much as it glows.
+
+The first mask that names a subject compiles the pipelines for both, so its
+coverage can start a few frames late, as it can when a new pack material appears.
+After that, changing the names leaves no gap. To be ready for a short
+effect, name a subject beforehand on a mask without a style.
+
+The renderer combines the two silhouettes before styles and post effects. While
+only the actors or only the first-person part of a mixed mask can draw, the mask
+covers that part.
 Its per-mask vertex limit includes the whole first-person draw, even unselected
 parts that can occlude the selection. A frame over budget skips the mask.
 
