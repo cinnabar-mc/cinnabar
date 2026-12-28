@@ -15,7 +15,8 @@ pub(super) fn native_side(canvas: &Canvas<'_>) -> f32 {
 pub(super) fn native_scale(canvas: &Canvas<'_>) -> f32 {
     let dpi = canvas.metrics.dpi_scale.get();
     let gui_scale = canvas.rem * dpi / 5.0;
-    (gui_scale * 0.5).floor().max(0.5) / dpi
+    let s = gui_scale * 0.5;
+    s.floor().max(s.min(0.5)) / dpi
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

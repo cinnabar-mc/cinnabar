@@ -11,6 +11,9 @@ const WINDOW: [u32; 2] = [1280, 720];
 #[test]
 fn a_mod_scale_replaces_the_players_until_cleared() {
     let mut presentation = UiPresentationRuntime::new(fixture_font()).unwrap();
+    let modifier = ui::GuiScaleModifier::Percent(ui::GuiScalePercent::new(175).unwrap());
+    presentation.set_gui_scale_modifier(modifier);
+    assert_eq!(presentation.effective_gui_scale(WINDOW), 3.5);
     presentation.set_gui_scale_preference(Some(1));
     assert_eq!(presentation.effective_gui_scale(WINDOW), 1.0);
     for (scale, effective) in [(1.5, 1.5), (0.5, 0.5), (8.0, 720.0 / 250.0)] {
@@ -32,6 +35,11 @@ fn a_mod_scale_replaces_the_players_until_cleared() {
     assert!(presentation.mod_ui_mut().set_gui_scale(None));
     assert_eq!(presentation.effective_gui_scale(WINDOW), 1.0);
     assert_eq!(presentation.gui_scale_preference(), Some(1));
+    assert_eq!(presentation.gui_scale_modifier(), modifier);
+    presentation.set_gui_scale_preference(None);
+    assert_eq!(presentation.effective_gui_scale(WINDOW), 3.5);
+    presentation.set_gui_scale_modifier(ui::GuiScaleModifier::LegacyOffset(-1));
+    assert_eq!(presentation.effective_gui_scale(WINDOW), 1.0);
 }
 
 /// A retained menu repaints when a mod sets or clears the scale, and settles again after.

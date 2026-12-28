@@ -330,7 +330,7 @@ fn decode(bytes: &[u8]) -> Result<Profile, String> {
     })
 }
 
-/// Decodes a value only if it names every field, so none silently takes its default.
+/// Decodes a value only if it supplies every serialized field, with no null standing in for a value.
 fn complete<T: Serialize + DeserializeOwned>(value: &Value) -> Option<T> {
     let decoded = T::deserialize(value).ok()?;
     let expected = serde_json::to_value(&decoded).ok()?;
@@ -338,7 +338,7 @@ fn complete<T: Serialize + DeserializeOwned>(value: &Value) -> Option<T> {
     expected
         .as_object()?
         .keys()
-        .all(|name| present.contains_key(name))
+        .all(|name| present.get(name).is_some_and(|value| !value.is_null()))
         .then_some(decoded)
 }
 

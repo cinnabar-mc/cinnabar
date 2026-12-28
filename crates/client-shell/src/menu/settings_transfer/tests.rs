@@ -98,7 +98,7 @@ fn other_install() -> PathBuf {
     options.set_macro_command(0, "/home");
     options.set_language("de_DE");
     other.display.fullscreen = true;
-    other.display.gui_scale_offset = -1;
+    other.display.gui_scale = ui::GuiScaleModifier::LegacyOffset(-1);
     export(&mut other)
 }
 
@@ -137,7 +137,10 @@ fn a_confirmed_import_applies_and_saves_another_installs_settings() {
         assert_eq!(menu.text.macro_commands[0].as_str(), "/local");
         assert!(menu.language_pending());
         assert_eq!(menu.take_fullscreen_change(), Some(true));
-        assert_eq!(menu.gui_scale_offset(), -1);
+        assert_eq!(
+            menu.gui_scale_modifier(),
+            ui::GuiScaleModifier::LegacyOffset(-1)
+        );
         assert_eq!(
             video_settings::load(&menu.layout.user_config_root).unwrap(),
             menu.video_preferences()
@@ -166,7 +169,7 @@ fn failure_of_either_save_preserves_live_preferences_and_allows_the_same_import_
         let path = root.join(blocked);
         std::fs::create_dir_all(&path).unwrap();
         let before = Arc::clone(&menu.preferences.settings_options);
-        menu.display.gui_scale_offset = 1;
+        menu.display.gui_scale = ui::GuiScaleModifier::LegacyOffset(1);
         let video = menu.video_preferences();
         if blocked == SETTINGS_FILE {
             video_settings::save(&root, video).unwrap();
@@ -196,7 +199,10 @@ fn failure_of_either_save_preserves_live_preferences_and_allows_the_same_import_
             video_settings::load(&root).unwrap(),
             menu.video_preferences()
         );
-        assert_eq!(menu.gui_scale_offset(), -1);
+        assert_eq!(
+            menu.gui_scale_modifier(),
+            ui::GuiScaleModifier::LegacyOffset(-1)
+        );
     }
 }
 
@@ -212,7 +218,10 @@ fn shutdown_drains_earlier_edits_before_the_confirmed_import() {
     let root = &menu.layout.user_config_root;
     let saved = SettingsOptions::load(&root.join(SETTINGS_FILE));
     assert_eq!(saved.value(SettingId::FieldOfView), 91);
-    assert_eq!(video_settings::load(root).unwrap().gui_scale_offset, -1);
+    assert_eq!(
+        video_settings::load(root).unwrap().gui_scale,
+        ui::GuiScaleModifier::LegacyOffset(-1)
+    );
 }
 
 #[test]

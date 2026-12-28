@@ -233,7 +233,7 @@ impl MenuRuntime {
     pub(super) fn video_preferences(&self) -> SavedVideoSettings {
         SavedVideoSettings {
             fullscreen: self.display.fullscreen,
-            gui_scale_offset: self.display.gui_scale_offset,
+            gui_scale: self.display.gui_scale,
         }
     }
 
@@ -262,7 +262,7 @@ impl MenuRuntime {
         self.preferences.settings_options = Arc::new(settings);
         self.display.fullscreen = video.fullscreen;
         self.display.fullscreen_change = Some(video.fullscreen);
-        self.display.gui_scale_offset = video.gui_scale_offset;
+        self.display.gui_scale = video.gui_scale;
         self.preferences.settings_dirty = true;
         self.preferences.settings_apply = true;
         self.preferences.settings_retry_at = None;

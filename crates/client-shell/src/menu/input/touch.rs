@@ -107,9 +107,11 @@ pub(super) fn drive(
         {
             menu.nav.input_mode = MenuInputMode::Touch;
             {
-                if is_captured_slider(presentation, action, position) {
+                if is_captured_slider(presentation, action, position, None) {
                     focus_touch(menu, presentation, action, position, native_settings);
-                    capture.gui_scale_track = presentation.gui_scale_slider_track();
+                    if matches!(action, launcher::menu::MenuAction::SettingsScale(_)) {
+                        capture.gui_scale_track = presentation.gui_scale_slider_track();
+                    }
                 }
                 menu.nav.pressed = Some(action);
                 if let launcher::menu::MenuAction::SettingsOption(index, _) = action
@@ -161,7 +163,7 @@ pub(super) fn drive(
     if let Some((id, action, start)) = capture.touch_press
         && let Some(touch) = touches.get_pressed(id).or_else(|| touches.get_released(id))
         && let Ok(point) = UiPoint::new(touch.position().x, touch.position().y)
-        && !is_captured_slider(presentation, action, point)
+        && !is_captured_slider(presentation, action, point, capture.gui_scale_track)
         && (point.x() - start.x()).hypot(point.y() - start.y()) > ui::TOUCH_DRAG_DISTANCE
     {
         capture.touch_press = None;
@@ -218,7 +220,7 @@ pub(super) fn drive(
             }
             let position = touch.position();
             let hovered = UiPoint::new(position.x, position.y).ok().and_then(hit);
-            let shader_dragged = UiPoint::new(position.x, position.y)
+            let slider_dragged = UiPoint::new(position.x, position.y)
                 .ok()
                 .is_some_and(|point| {
                     slider_drag(
@@ -230,7 +232,7 @@ pub(super) fn drive(
                         false,
                     )
                 });
-            if shader_dragged {
+            if slider_dragged {
                 capture.touch_press = Some((id, action, start));
             } else if native_release_action(action, hovered).is_some() {
                 menu.nav.pressed = Some(action);
@@ -285,16 +287,13 @@ fn slider_drag(
     released: bool,
 ) -> bool {
     if matches!(captured, launcher::menu::MenuAction::SettingsScale(_)) {
-        if let Some(action) = presentation.gui_scale_drag_action(point, gui_scale_track) {
-            if released || *captured != action {
-                menu.activate_from_input(action);
-            }
-            *captured = action;
-            menu.nav.pressed = Some(action);
-            true
-        } else {
-            false
-        }
+        let Some(action) =
+            settings_pointer::gui_scale_drag(menu, presentation, point, gui_scale_track, false)
+        else {
+            return false;
+        };
+        *captured = action;
+        true
     } else {
         settings_pointer::shader_touch_drag(menu, presentation, captured, point, released)
     }
@@ -305,13 +304,16 @@ fn is_captured_slider(
     presentation: &UiPresentationRuntime,
     action: launcher::menu::MenuAction,
     point: UiPoint,
+    gui_scale_track: Option<ui::UiRect>,
 ) -> bool {
     use launcher::{
         menu::MenuAction,
         shader_options::{Action, Input},
     };
     match action {
-        MenuAction::SettingsScale(_) => presentation.gui_scale_drag_action(point, None).is_some(),
+        MenuAction::SettingsScale(_) => presentation
+            .gui_scale_drag_fraction(point, gui_scale_track)
+            .is_some(),
         MenuAction::ShaderOptions(Action::Element {
             screen,
             index,

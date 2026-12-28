@@ -63,7 +63,7 @@ fn profile() -> Profile {
         settings,
         video: SavedVideoSettings {
             fullscreen: true,
-            gui_scale_offset: -1,
+            gui_scale: ui::GuiScaleModifier::LegacyOffset(-1),
         },
     }
 }
@@ -264,4 +264,44 @@ fn video_settings_need_every_field_with_its_type() {
         let error = rejection(&document);
         assert!(error.contains("video settings"), "{error}");
     }
+}
+
+#[test]
+fn version_one_imports_both_gui_scale_formats() {
+    use ui::{GuiScaleModifier, GuiScalePercent};
+
+    let mut file = document();
+    for value in 1..=200 {
+        file["video"] =
+            json!({"fullscreen": true, "gui_scale_percent": value, "gui_scale_offset": -1});
+        let video = decode(&serde_json::to_vec(&file).unwrap()).unwrap().video;
+        assert_eq!(
+            video.gui_scale,
+            GuiScaleModifier::Percent(GuiScalePercent::new(value).unwrap())
+        );
+        assert_eq!(
+            serde_json::to_value(video).unwrap(),
+            json!({"fullscreen": true, "gui_scale_percent": value})
+        );
+    }
+    for offset in [0, -1] {
+        file["video"] = json!({"fullscreen": true, "gui_scale_offset": offset});
+        let video = decode(&serde_json::to_vec(&file).unwrap()).unwrap().video;
+        assert_eq!(video.gui_scale, GuiScaleModifier::LegacyOffset(offset));
+        assert_eq!(serde_json::to_value(video).unwrap(), file["video"]);
+    }
+    for invalid in [
+        json!(0),
+        json!(201),
+        json!(100.5),
+        json!("100"),
+        json!(null),
+    ] {
+        file["video"] = json!({"fullscreen": true, "gui_scale_percent": invalid});
+        assert!(rejection(&file).contains("video settings"));
+    }
+    file["video"] = json!({"fullscreen": true, "gui_scale_percent": 201, "gui_scale_offset": 0});
+    assert!(rejection(&file).contains("video settings"));
+    file["video"] = json!({"gui_scale_percent": 100});
+    assert!(rejection(&file).contains("video settings"));
 }

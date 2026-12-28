@@ -27,18 +27,18 @@ pub struct StandalonePainter {
     layouts: TextLayoutCache,
     screen: OreUiScreen,
     gui_scale: Option<u8>,
-    gui_scale_offset: i8,
+    gui_scale_modifier: ui::GuiScaleModifier,
     revision: u64,
 }
 
 impl StandalonePainter {
-    /// Uses the installed OreUI artwork when present and its drawn fallbacks otherwise;
-    /// no `gui_scale` fits one to the window and moves it by `gui_scale_offset`.
+    /// Uses installed OreUI artwork or draws its fallbacks.
+    /// An unset `gui_scale` uses the player's modifier for the window.
     pub fn new(
         font: Arc<RuntimeFontCatalog>,
         images: Option<OreUiImages>,
         gui_scale: Option<u8>,
-        gui_scale_offset: i8,
+        gui_scale_modifier: ui::GuiScaleModifier,
     ) -> Result<Self, UiPresentationError> {
         let (mut textures, solid_page) = font_texture_array(&font)?;
         let mut screen = OreUiScreen::default();
@@ -58,7 +58,7 @@ impl StandalonePainter {
             layouts: TextLayoutCache::new(TEXT_CACHE_ENTRIES, TEXT_CACHE_BYTES),
             screen,
             gui_scale,
-            gui_scale_offset,
+            gui_scale_modifier,
             revision: 0,
         })
     }
@@ -73,10 +73,11 @@ impl StandalonePainter {
     ) -> Result<(UiRenderInput, T), UiPresentationError> {
         let dpi = viewport.dpi_scale;
         let size = viewport.physical_size.map(|side| side as f32 / dpi.get());
-        let gui_scale = self.gui_scale.unwrap_or_else(|| {
-            DesktopGuiScale::for_window(viewport.physical_size)
-                .scale_for_offset(self.gui_scale_offset)
-        });
+        let physical = viewport.physical_size;
+        let gui_scale = self.gui_scale.map_or_else(
+            || DesktopGuiScale::for_window(physical).scale(self.gui_scale_modifier),
+            |fixed| ui::gui_scale(physical, Some(fixed)) as f32,
+        );
         let (mut nodes, mut next) = (Vec::new(), 1);
         let painted = paint(
             &mut self.screen,
@@ -84,7 +85,7 @@ impl StandalonePainter {
             &mut PaintFrame {
                 layouts: &mut self.layouts,
                 font: &self.font,
-                metrics: TextMetrics::for_viewport(viewport.physical_size, dpi, Some(gui_scale)),
+                metrics: TextMetrics::for_gui_scale(dpi, gui_scale),
                 solid_page: self.solid_page,
                 safe_area: viewport.safe_area,
                 content: size,
@@ -124,16 +125,18 @@ mod tests {
             dpi_scale: DpiScale::new(1.0).unwrap(),
             safe_area: SafeArea::ZERO,
         };
-        let drawn = |gui_scale, offset| {
+        let drawn = |gui_scale, modifier| {
             let font = ui_engine::test_support::fixture_font();
-            StandalonePainter::new(font, None, gui_scale, offset)
+            StandalonePainter::new(font, None, gui_scale, modifier)
                 .unwrap()
                 .render(viewport, 0.0, |_, _, frame| Ok(frame.metrics.gui_scale))
                 .unwrap()
                 .1
         };
-        assert_eq!(drawn(None, 0), 2.0);
-        assert_eq!(drawn(None, -1), 1.0);
-        assert_eq!(drawn(Some(1), 0), 1.0);
+        let percent = ui::GuiScaleModifier::Percent(ui::GuiScalePercent::new(135).unwrap());
+        assert_eq!(drawn(None, ui::GuiScaleModifier::default()), 2.0);
+        assert_eq!(drawn(None, ui::GuiScaleModifier::LegacyOffset(-1)), 1.0);
+        assert_eq!(drawn(None, percent), 2.7);
+        assert_eq!(drawn(Some(1), percent), 1.0);
     }
 }

@@ -71,9 +71,19 @@ impl UiPresentationRuntime {
             .find_map(|(action, bounds)| bounds.contains(position).then_some(*action))
     }
 
-    /// Selects a fixed desktop GUI scale; `None` or 0 restores auto.
+    /// Selects a fixed desktop GUI scale; `None` or 0 restores the player's modifier.
     pub fn set_gui_scale_preference(&mut self, preference: Option<u8>) {
         self.gui_scale_preference = preference.filter(|value| *value > 0);
+    }
+
+    /// Updates the player's scale relative to the optimal desktop scale.
+    pub fn set_gui_scale_modifier(&mut self, modifier: ui::GuiScaleModifier) {
+        self.gui_scale_modifier = modifier;
+    }
+
+    /// Reads the player's scale setting independently of any override.
+    pub fn gui_scale_modifier(&self) -> ui::GuiScaleModifier {
+        self.gui_scale_modifier
     }
 
     /// Applies the platform safe area to layout and render clipping.
@@ -221,9 +231,12 @@ impl UiPresentationRuntime {
 
     /// Physical pixels per GUI unit: a mod's scale lowered to fit the window, or the player's.
     pub fn effective_gui_scale(&self, physical_size: [u32; 2]) -> f32 {
-        match self.screens.mod_ui.gui_scale() {
-            Some(scale) => ui::fit_gui_scale(physical_size, scale),
-            None => ui::gui_scale(physical_size, self.gui_scale_preference) as f32,
+        if let Some(scale) = self.screens.mod_ui.gui_scale() {
+            ui::fit_gui_scale(physical_size, scale)
+        } else if let Some(fixed) = self.gui_scale_preference {
+            ui::gui_scale(physical_size, Some(fixed)) as f32
+        } else {
+            ui::DesktopGuiScale::for_window(physical_size).scale(self.gui_scale_modifier)
         }
     }
 
@@ -241,7 +254,7 @@ impl UiPresentationRuntime {
         )
     }
 
-    /// The effective GUI preference consumed by the app scale adapter.
+    /// The fixed GUI override, if one was requested.
     pub fn gui_scale_preference(&self) -> Option<u8> {
         self.gui_scale_preference
     }

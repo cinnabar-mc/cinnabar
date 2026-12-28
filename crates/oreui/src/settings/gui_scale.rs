@@ -1,12 +1,12 @@
-//! The GUI-scale slider steps through viewport-derived percentages and commits signed modifiers.
+//! The GUI-scale slider adjusts the percentage of optimal GUI scale.
 
 use super::super::theme::{BODY, TEXT};
 use super::{Bounds, Content, controls};
-use launcher::menu::MenuAction;
+use launcher::{GuiScalePercent, menu::MenuAction};
 use ui_engine::engine::screen::PaintError;
 use ui_engine::engine::screen::Translate;
 
-fn label(percentage: u16, translate: Translate<'_>) -> String {
+fn label(percentage: u8, translate: Translate<'_>) -> String {
     translate("options.percent.format").map_or_else(
         || format!("{percentage}%"),
         |format| {
@@ -17,28 +17,15 @@ fn label(percentage: u16, translate: Translate<'_>) -> String {
     )
 }
 
-/// Draws the GUI-scale row as a stepped slider, one stop per available modifier. A window
-/// with a single modifier shows the slider disabled at that value.
+/// Draws the GUI-scale row with one selectable value per percentage point.
 pub(super) fn draw(content: &mut Content<'_, '_>) -> Result<Option<Bounds>, PaintError> {
     let view = content.view;
-    let choices = &view.gui_scale_choices;
     let title = content.word("options.guiScale.optionName.name");
-    let description = content.word(if choices.len() > 1 {
-        "options.guiScale.optionName.description"
-    } else {
-        "options.guiScale.disabled"
-    });
-    let selected = choices
-        .iter()
-        .position(|choice| choice.offset == view.gui_scale_offset)
-        .unwrap_or(0);
-    let shown = choices
-        .get(selected)
-        .map(|choice| label(choice.percentage, content.translate))
-        .unwrap_or_default();
-    let actions: Vec<_> = choices
-        .iter()
-        .map(|choice| MenuAction::SettingsScale(choice.offset))
+    let description = content.word("options.guiScale.optionName.description");
+    let selected = usize::from(view.gui_scale_percent.get() - GuiScalePercent::MIN);
+    let shown = label(view.gui_scale_percent.get(), content.translate);
+    let actions: Vec<_> = (GuiScalePercent::MIN..=GuiScalePercent::MAX)
+        .map(|percent| MenuAction::SettingsScale(GuiScalePercent::clamped(percent)))
         .collect();
     let [left, right] = content.inset();
     let amount = content.canvas.measure(&shown, BODY)?;
@@ -65,7 +52,7 @@ pub(super) fn draw(content: &mut Content<'_, '_>) -> Result<Option<Bounds>, Pain
         ],
         &actions,
         selected,
-        true,
+        false,
     )?;
     Ok(star)
 }

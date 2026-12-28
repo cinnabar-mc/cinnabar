@@ -122,6 +122,7 @@ pub struct UiPresentationRuntime {
     debug: DebugPresentation,
     /// Bedrock desktop GUI-scale preference: `None`/0 selects the auto rule.
     gui_scale_preference: Option<u8>,
+    gui_scale_modifier: ui::GuiScaleModifier,
     /// Platform safe-area insets in logical px, applied to the HUD geometry,
     /// the retained tree layout, and the render viewport alike.
     safe_area: SafeArea,

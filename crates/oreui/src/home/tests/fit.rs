@@ -138,8 +138,8 @@ fn fit_survives_compact_breakpoints_and_display_scales() {
             let desktop = ui::DesktopGuiScale::for_window(physical);
             let preferences = [None, Some(1), Some(2)].into_iter().chain(
                 desktop
-                    .choices()
-                    .map(|choice| Some(desktop.scale_for_offset(choice.offset))),
+                    .offsets()
+                    .map(|offset| Some(desktop.scale_for_offset(offset))),
             );
             for preference in preferences {
                 assert_fits(size, dpi, preference, Some(title(300, 100)), false);
@@ -159,8 +159,8 @@ fn every_native_gui_scale_choice_fits_common_window_sizes() {
         for dpi in [1.0, 1.25, 1.5] {
             let physical = size.map(|value| (value * dpi).round() as u32);
             let desktop = ui::DesktopGuiScale::for_window(physical);
-            for choice in desktop.choices() {
-                let preference = Some(desktop.scale_for_offset(choice.offset));
+            for offset in desktop.offsets() {
+                let preference = Some(desktop.scale_for_offset(offset));
                 for artwork in [None, Some(title(400, 80)), Some(title(300, 100))] {
                     for update_ready in [false, true] {
                         assert_fits(size, dpi, preference, artwork, update_ready);

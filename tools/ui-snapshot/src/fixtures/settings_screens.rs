@@ -467,14 +467,11 @@ fn settings_search(query: &str) -> Fixture {
     Fixture::Menu(Box::new(view))
 }
 
-/// Shows the Accessibility GUI-scale slider with a 1440p window's three modifiers, set to the
-/// middle one.
+/// Shows the Accessibility GUI-scale slider above its default.
 pub(super) fn settings_gui_scale() -> Fixture {
     let mut view = settings("accessibility_forced_index");
-    view.gui_scale_choices = ui::DesktopGuiScale::for_window([2560, 1440])
-        .choices()
-        .collect();
-    view.gui_scale_offset = view.gui_scale_choices[1].offset;
+    view.gui_scale_percent = ui::GuiScalePercent::new(135).unwrap();
+    view.gui_scale_modified = true;
     Fixture::Menu(Box::new(view))
 }
 

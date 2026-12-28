@@ -794,3 +794,73 @@ fn video_remembers_keyboard_reveal_on_immediate_exit() {
     paint_with_scrolls(&mut screen, &view, metrics, size, &mut scrolls);
     assert_eq!(scrolls.offsets().get(&key), Some(&offset));
 }
+
+#[test]
+fn gui_scale_percentages_produce_valid_accessibility_metrics_at_every_dpi() {
+    use ui::{DesktopGuiScale, GuiScaleModifier, GuiScalePercent, UiScale};
+
+    let mut screen = OreUiScreen::default();
+    let mut settings = SettingsOptions::default();
+    for enabled in [false, true] {
+        settings.set(option_index(EXTRA_LARGE_UI), i32::from(enabled));
+        screen.configure_accessibility(&settings);
+        for optimal in 1..=8 {
+            let desktop = DesktopGuiScale::for_window([376 * optimal, 250 * optimal]);
+            for value in GuiScalePercent::MIN..=GuiScalePercent::MAX {
+                let modifier = GuiScaleModifier::Percent(GuiScalePercent::new(value).unwrap());
+                let gui = desktop.scale(modifier);
+                for dpi in [DpiScale::MIN, 1.0, 1.5, 2.0, 3.0, DpiScale::MAX] {
+                    let input = TextMetrics::for_gui_scale(DpiScale::new(dpi).unwrap(), gui);
+                    let metrics = screen.accessibility_metrics(input);
+                    let expected = gui + f32::from(u8::from(enabled));
+                    assert_eq!(metrics.gui_scale, expected);
+                    assert_eq!(
+                        metrics.scale.get(),
+                        (expected / (ui::FONT_DESIGN_PIXEL_TEXELS as f32 * dpi))
+                            .clamp(UiScale::DISPLAY_MIN, UiScale::DISPLAY_MAX),
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn settings_keep_painted_controls_clickable_at_small_and_large_percentages() {
+    use ui::{DesktopGuiScale, GuiScaleModifier, GuiScalePercent};
+
+    for (physical, dpi) in [([375, 249], 1.0), ([1280, 720], 8.0), ([3840, 2160], 0.5)] {
+        let size = physical.map(|side| side as f32 / dpi);
+        let desktop = DesktopGuiScale::for_window(physical);
+        let mut view = crate::test_support::settings_view("accessibility_forced_index");
+        for extra_large in [0, 1] {
+            Arc::make_mut(&mut view.settings_options)
+                .set(option_index(EXTRA_LARGE_UI), extra_large);
+            for percent in [1, 2, 50, 100, 150, 200] {
+                view.gui_scale_percent = GuiScalePercent::new(percent).unwrap();
+                let gui = desktop.scale(GuiScaleModifier::Percent(view.gui_scale_percent));
+                let metrics = TextMetrics::for_gui_scale(DpiScale::new(dpi).unwrap(), gui);
+                let frame = paint(&mut OreUiScreen::default(), &view, metrics, size);
+                assert!(!frame.nodes.is_empty());
+                for action in [MenuAction::AddBack, MenuAction::SearchSettings] {
+                    let bounds = frame
+                        .hits
+                        .iter()
+                        .find_map(|(at, bounds)| (*at == action).then_some(*bounds))
+                        .unwrap_or_else(|| panic!("missing {action:?} at {percent}%, DPI {dpi}"));
+                    let point = crate::test_support::centre(bounds);
+                    assert_eq!(
+                        frame
+                            .hits
+                            .iter()
+                            .rev()
+                            .find(|(_, bounds)| bounds.contains(point))
+                            .unwrap()
+                            .0,
+                        action
+                    );
+                }
+            }
+        }
+    }
+}
