@@ -10,10 +10,7 @@ use client_presentation::local_player::{
     InteractionOriginSnapshot, LocalAvatarPresentation, LocalPlayerFrameCarrier,
     LocalPlayerFrameReset,
 };
-use client_runtime::{
-    pack_admission::ResourcePackAdmissionState,
-    session::{begin_session, release_off_frame},
-};
+use client_runtime::{pack_admission::ResourcePackAdmissionState, session::begin_session};
 use client_shell::ui_resources::UiRuntimeResource;
 use client_state::PlayerRuntime;
 use client_ui::ui_runtime::UiRuntime;
@@ -193,7 +190,10 @@ impl SessionWorld<'_, '_> {
         let release = leave.section("world_release");
         self.commands.queue(move |world: &mut World| {
             ended.extend(session_scope::end_session(world));
-            release_off_frame((ended, release));
+            client_packs::host_memory::release_off_frame_trimmed(
+                (ended, release),
+                "session_world_retired",
+            );
         });
     }
 }

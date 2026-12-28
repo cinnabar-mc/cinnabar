@@ -264,7 +264,7 @@ impl SessionResources<'_, '_> {
             && artwork.0.identity() != startup.identity()
         {
             let ended = std::mem::replace(&mut artwork.0, startup.clone());
-            client_runtime::session::release_off_frame(ended);
+            client_packs::host_memory::release_off_frame_trimmed(ended, "session_artwork_retired");
         }
         if let (Some(scene), Some(startup)) = (
             self.block_entity_scene.as_mut(),
