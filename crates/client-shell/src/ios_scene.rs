@@ -22,12 +22,10 @@ use objc2_ui_kit::{
 };
 use winit::raw_window_handle::RawWindowHandle;
 
-// Even while active, odd after an actual background transition. A round trip is
-// observable even when Bevy runs no frames between the two UIKit callbacks.
 static SCENE_PHASE: AtomicU64 = AtomicU64::new(0);
 
 /// The current background/foreground transition number for the application scene.
-pub fn scene_phase() -> u64 {
+pub(super) fn scene_phase() -> u64 {
     SCENE_PHASE.load(Ordering::Acquire)
 }
 

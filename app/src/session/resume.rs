@@ -26,19 +26,22 @@ pub(crate) fn cover_return(
     world: Res<ClientWorld>,
     fatal: Res<FatalError>,
 ) {
-    if world
-        .connection
-        .resume
-        .returning(client_shell::scene_phase())
+    if let Some(phase) = client_shell::scene_phase()
+        && world.connection.resume.returning(phase)
         && eligible(&controller, &menu, &world, &fatal)
     {
         menu.set_checking_connection(true);
     }
 }
 
-pub(super) fn poll_session(session: &mut SessionResources<'_, '_>, menu: &mut MenuRuntime) {
-    let phase = client_shell::scene_phase();
-    if session.controller.retry_on_foreground && phase % 2 == 0 {
+/// Poll a live remote session after input and transport events have been handled.
+pub(crate) fn poll_session(
+    session: &mut SessionResources<'_, '_>,
+    menu: &mut MenuRuntime,
+    phase: u64,
+    now: Instant,
+) {
+    if session.controller.retry_on_foreground && phase.is_multiple_of(2) {
         menu.set_checking_connection(false);
         session.controller.retry_on_foreground = false;
         if session.state.fatal_error.0.is_none() {
@@ -58,10 +61,7 @@ pub(super) fn poll_session(session: &mut SessionResources<'_, '_>, menu: &mut Me
     let id = session.state.runtime.session_id();
     let world = session.state.client_world.bypass_change_detection();
     let (sequence, replies) = session.network.foreground_probe_progress();
-    let action = world
-        .connection
-        .resume
-        .poll(phase, Instant::now(), sequence, replies);
+    let action = world.connection.resume.poll(phase, now, sequence, replies);
     menu.set_checking_connection(
         action == Action::Rejoin || world.connection.resume.covers_gameplay(),
     );

@@ -250,7 +250,6 @@ impl MenuRuntime {
     }
 
     /// Covers the current gameplay or menu without changing the screen to return to.
-    #[cfg(any(target_os = "ios", test))]
     pub fn set_checking_connection(&mut self, checking: bool) {
         self.play.checking_connection = checking;
     }

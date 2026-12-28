@@ -7,7 +7,6 @@ pub mod colliders;
 pub mod digger_registry;
 pub mod interaction_authority;
 mod live_world;
-#[cfg(any(target_os = "ios", test))]
 pub mod resume;
 pub mod visibility;
 

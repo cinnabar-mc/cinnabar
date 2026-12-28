@@ -46,7 +46,8 @@ pub(crate) fn apply_render_distance(
         protocol::request_chunk_radius_packet(radius, render_api::MAX_VIEW_RADIUS_CHUNKS as u8);
     if network.send_settings_packet(revision.0, packet).is_ok() {
         *sent = Some(revision);
-        #[cfg(target_os = "ios")]
-        world.connection.resume.sent_radius_request();
+        if client_shell::scene_phase().is_some() {
+            world.connection.resume.sent_radius_request();
+        }
     }
 }

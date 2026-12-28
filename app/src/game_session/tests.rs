@@ -258,6 +258,7 @@ fn ending_returns_the_whole_world_and_keeps_process_assets() {
     let entity_assets = Arc::clone(&entity_pack().assets);
     world.entity_assets = Some(Arc::clone(&entity_assets));
     world.terrain_resource_identity = [7; 32];
+    world.connection.resume.enter_world(0);
     world.connection.transfer_notice = Some(TransferNotice {
         host: "next.example.net".to_owned(),
         port: 19132,
@@ -276,6 +277,7 @@ fn ending_returns_the_whole_world_and_keeps_process_assets() {
         terrain_resource_identity,
         connection:
             ConnectionFacts {
+                resume,
                 transfer_notice,
                 decode_errors,
                 blob_cache_enabled,
@@ -287,6 +289,7 @@ fn ending_returns_the_whole_world_and_keeps_process_assets() {
     assert!(Arc::ptr_eq(kept_runtime, &runtime_assets));
     assert!(Arc::ptr_eq(kept_entities.as_ref().unwrap(), &entity_assets));
     assert_eq!(*terrain_resource_identity, [7; 32]);
+    assert!(!resume.returning(2));
     assert_eq!(*transfer_notice, None);
     assert_eq!(*decode_errors, 0);
     assert!(!blob_cache_enabled);

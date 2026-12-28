@@ -95,7 +95,6 @@ pub(super) fn apply(
             server_disconnect,
             origin,
         } => {
-            #[cfg(target_os = "ios")]
             if origin != NetworkFailureOrigin::Startup
                 && server_disconnect.as_ref().is_none_or(|event| {
                     launcher::menu::disconnect::is_timeout_reason(&event.reason)

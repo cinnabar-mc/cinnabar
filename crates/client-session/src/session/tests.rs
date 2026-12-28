@@ -75,6 +75,24 @@ fn test_sub_chunk_receipt(x: i32, z: i32) -> SubChunkRequestReceipt {
 }
 
 #[test]
+fn resume_probe_tracks_traffic_independently_of_readiness_and_consumption() {
+    let network = NetworkHandle::disconnected();
+    let mut sequencer = NetworkSequencer::new(SessionGeneration::new(7), 0, 42);
+    let receive = |sequencer: &mut NetworkSequencer, event| {
+        wrap_readiness_tracked_event(sequencer, &network.readiness_ingress, event)
+    };
+    receive(
+        &mut sequencer,
+        WorldEvent::SetTime(SetTimeEvent { time: 6000 }),
+    );
+    assert_eq!(network.foreground_probe_progress(), (1, 0));
+    let reply = receive(&mut sequencer, WorldEvent::ChunkRadiusUpdated(16));
+    assert_eq!(network.foreground_probe_progress(), (2, 1));
+    network.record_readiness_event_consumed(&reply.event);
+    assert_eq!(network.foreground_probe_progress(), (2, 1));
+}
+
+#[test]
 fn readiness_ingress_counter_excludes_transport_only_events() {
     let counter = ReadinessIngressCounter::default();
     let transport_only = WorldEvent::SetTime(SetTimeEvent { time: 6_000 });

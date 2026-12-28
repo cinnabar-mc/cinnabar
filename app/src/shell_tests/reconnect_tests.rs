@@ -45,6 +45,58 @@ fn launcher_app(network: NetworkHandle<PackApplication>) -> App {
 }
 
 #[test]
+fn resume_timeout_retries_once_unless_the_player_cancels() {
+    use crate::session::{SessionResources, recover_session_failure, resume};
+    use bevy::prelude::ResMut;
+    use std::time::{Duration, Instant};
+
+    let address = "fixture.invalid:19132";
+    for cancel in [false, true] {
+        let mut app = launcher_app(NetworkHandle::disconnected());
+        app.insert_resource(SessionController::default().with_address(Some(address)));
+        let mut menu = app.world_mut().resource_mut::<MenuRuntime>();
+        menu.request_connect(address.into());
+        menu.take_join_intent().unwrap();
+        menu.show_world();
+        app.world_mut()
+            .resource_mut::<ClientWorld>()
+            .connection
+            .resume
+            .enter_world(0);
+
+        // Simulate a complete background round trip between frames on a silent connection.
+        let mut now = Instant::now();
+        let poll = move |mut session: SessionResources, mut menu: ResMut<MenuRuntime>| {
+            resume::poll_session(&mut session, &mut menu, 2, now);
+            now += Duration::from_secs(10);
+        };
+        app.add_systems(
+            Update,
+            (poll, recover_session_failure).chain().after(drive_session),
+        );
+        app.update();
+        let mut menu = app.world_mut().resource_mut::<MenuRuntime>();
+        assert!(menu.view().checking_connection);
+        if cancel {
+            menu.activate(MenuAction::AddBack);
+        }
+        app.update();
+        let menu = app.world().resource::<MenuRuntime>();
+        assert!(!menu.view().checking_connection);
+        assert_eq!(menu.view().can_reconnect, !cancel);
+        app.update();
+        let mut menu = app.world_mut().resource_mut::<MenuRuntime>();
+        assert_eq!(
+            menu.take_join_intent().map(|join| join.address),
+            (!cancel).then(|| address.to_owned())
+        );
+        app.update();
+        let mut menu = app.world_mut().resource_mut::<MenuRuntime>();
+        assert!(menu.take_join_intent().is_none());
+    }
+}
+
+#[test]
 fn reconnect_drives_two_fresh_production_attempts_and_retires_old_controls() {
     let mut network = NetworkHandle::<PackApplication>::disconnected();
     let (old_controls, receiver) = tokio::sync::mpsc::channel(1);
