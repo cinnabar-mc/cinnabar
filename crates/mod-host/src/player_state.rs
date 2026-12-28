@@ -1,6 +1,6 @@
 //! Bounded, read-only local player facts with callback-scoped reads and exact content tokens.
 
-use super::{MAX_IMPORT_WRITES, State, cinnabar, observations::Sidebar};
+use super::{State, cinnabar, observations::Sidebar};
 use crate::{PlayerStateItem, PlayerStateSlot, PlayerStateSnapshot};
 use anyhow::{Result, bail, ensure};
 use mod_api::{
@@ -123,7 +123,7 @@ impl PlayerState {
     /// Full snapshot and revision imports consume the same callback read allowance.
     fn read_budget(&mut self) -> Result<()> {
         self.reads += 1;
-        if self.reads > MAX_IMPORT_WRITES {
+        if self.reads > mod_api::MAX_PLAYER_STATE_READS {
             bail!("player-state read budget exhausted");
         }
         Ok(())
@@ -232,6 +232,42 @@ impl cinnabar::extension::player_state::Host for State {
             return Ok(Err("player-state capability denied".into()));
         }
         Ok(Ok(self.player_state.observations.vitals))
+    }
+    fn read_attributes(&mut self) -> Result<Result<Option<crate::Attributes>, String>> {
+        self.player_state.read_budget()?;
+        if !self.grants.player_state {
+            return Ok(Err("player-state capability denied".into()));
+        }
+        Ok(Ok(self
+            .player_state
+            .observations
+            .attributes
+            .as_deref()
+            .cloned()))
+    }
+    fn read_abilities(&mut self) -> Result<Result<Option<crate::Abilities>, String>> {
+        self.player_state.read_budget()?;
+        if !self.grants.player_state {
+            return Ok(Err("player-state capability denied".into()));
+        }
+        Ok(Ok(self
+            .player_state
+            .observations
+            .abilities
+            .as_deref()
+            .cloned()))
+    }
+    fn read_movement_states(&mut self) -> Result<Result<Option<crate::MovementStates>, String>> {
+        self.player_state.read_budget()?;
+        if !self.grants.player_state {
+            return Ok(Err("player-state capability denied".into()));
+        }
+        Ok(Ok(self
+            .player_state
+            .observations
+            .movement_states
+            .as_deref()
+            .cloned()))
     }
     fn read_ping(&mut self) -> Result<Result<Option<u32>, String>> {
         self.player_state.read_budget()?;

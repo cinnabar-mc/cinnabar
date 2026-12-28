@@ -308,6 +308,22 @@ interface player-state {
     read-motion: func() -> result<option<motion>, string>;
     /// Authoritative current food attributes; unknown fields remain absent, never estimated.
     read-vitals: func() -> result<option<vitals>, string>;
+    /// Replicated values in server units, without HUD rounding.
+    record attribute {
+        name: string, current: f32, minimum: f32, maximum: f32, default-value: option<f32>,
+    }
+    /// Local attributes in server name order for the current world.
+    record attributes { session: u64, dimension: s32, rows: list<attribute> }
+    /// Effective ability names and the game mode when known.
+    record abilities { session: u64, dimension: s32, game-mode: option<string>, names: list<string> }
+    /// Active simulation and actor state names in the current world.
+    record movement-states { session: u64, dimension: s32, names: list<string> }
+    /// Latest local attribute rows by server name, including while menus own input.
+    read-attributes: func() -> result<option<attributes>, string>;
+    /// Known game mode and active local abilities.
+    read-abilities: func() -> result<option<abilities>, string>;
+    /// Active local movement and actor states.
+    read-movement-states: func() -> result<option<movement-states>, string>;
     /// Actual upstream round-trip milliseconds; absent before measurement or when unsupported.
     read-ping: func() -> result<option<u32>, string>;
     /// The nearest `MAX_READ_ACTORS` actors within `OBSERVED_ACTOR_RANGE_BLOCKS` (128) of the

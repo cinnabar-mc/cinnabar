@@ -379,6 +379,16 @@ impl WorldAuthority {
                 };
                 if life_accepted {
                     if let Some(attributes) = local_health_attributes {
+                        if let Some(health) = attributes
+                            .iter()
+                            .rev()
+                            .find(|row| row.name.as_ref() == Attribute::Health.wire_name())
+                            && self
+                                .local_actor_source()
+                                .is_some_and(|actor| actor.attributes.contains_key(&health.name))
+                        {
+                            self.local.replicated_health = Some(health.clone());
+                        }
                         if local_spawn {
                             mount_ui_committed = self.publish_spawn_health(sequence, &attributes);
                         }

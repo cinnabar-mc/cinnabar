@@ -467,7 +467,7 @@ impl ModuleObserver {
         world: Option<&WorldObservation>,
         player: &player_state::PlayerState,
         interaction: Option<&super::interaction::ModInteraction>,
-        actor_reads: bool,
+        readers: &super::presentation_facts::Readers,
     ) -> (ModuleObservations, BlockPick) {
         let Some(world) = world else {
             self.scope = None;
@@ -483,6 +483,7 @@ impl ModuleObserver {
         else {
             return (ModuleObservations::default(), BlockPick::Fresh);
         };
+        let actor_reads = readers.actors;
         let scope = (world.session, world.dimension);
         self.bind_scope(
             scope,
@@ -573,7 +574,7 @@ impl ModuleObserver {
             gameplay.core_socket_directory(),
             Instant::now(),
         );
-        let modules = ModuleObservations {
+        let mut modules = ModuleObservations {
             world_time: gameplay.world_time(world),
             motion,
             vitals,
@@ -585,7 +586,17 @@ impl ModuleObserver {
             } else {
                 Default::default()
             },
+            ..Default::default()
         };
+        if readers.player && player.facts.session_id() == world.session {
+            super::local_player_facts::capture(
+                &mut modules,
+                world,
+                authority,
+                &player.facts,
+                gameplay.physics.as_deref(),
+            );
+        }
         (modules, block_pick)
     }
 }
