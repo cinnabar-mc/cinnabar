@@ -21,8 +21,8 @@ pub use cinnabar_api::{
 pub mod contract;
 pub use contract::{
     AuthState, Backend, CinnabarRelease, ConnectStage, ConnectTarget, GameMode, LanWorld,
-    Lifecycle, MAX_FRAME_LEN, PackAcquisition, PackApplication, PackDownstreamOutcome, PackOffer,
-    Transport, WorldState,
+    Lifecycle, MAX_FRAME_LEN, PackAcquisition, PackApplication, PackDownstreamOutcome,
+    PackExperiment, PackMetadata, PackOffer, Transport, WorldState,
 };
 #[cfg(not(target_arch = "wasm32"))]
 mod endpoint;

@@ -28,6 +28,7 @@ impl PhysicsCollisionRegistries {
                 supported: self.has_mode(assets::NetworkIdMode::Hashed),
             }
         } else {
+            self.begin_session_hashed_custom_blocks(&protocol::CustomBlocks::default());
             let registered = self.begin_session_custom_blocks(custom);
             let supported = self.has_mode(assets::NetworkIdMode::Sequential)
                 && (registered.is_some() || custom.blocks.is_empty());

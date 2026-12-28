@@ -55,6 +55,47 @@ impl SemVersion {
     }
 }
 
+impl super::Version {
+    /// Formats the cache key without changing the spelling used on the wire.
+    pub(crate) fn canonical(text: &str) -> Option<String> {
+        let version = SemVersion::parse(text)?;
+        let [major, minor, patch] = version.triple;
+        let mut key = format!("{major}.{minor}.{patch}");
+        if let Some(pre) = version.pre_release {
+            key.push('-');
+            key.push_str(&pre);
+        }
+        Some(key)
+    }
+}
+
+impl super::IdentityPolicy {
+    /// Local catalog selections carry only a triple. Recover any prerelease from the
+    /// validated header, using the version field selected by this manifest's layout.
+    pub(crate) fn cache_version(&self, bytes: &[u8]) -> Result<String, crate::AdmissionError> {
+        use crate::AdmissionError;
+        match self {
+            Self::Manifest(_) => {
+                let root: Value =
+                    pack_json::parse_jsonc(bytes).map_err(|_| AdmissionError::MalformedManifest)?;
+                let layout =
+                    layout(bytes, &root).ok_or(AdmissionError::UnsupportedManifestFormat)?;
+                let (_, key) = layout.identity_keys();
+                match root["header"][key].as_str() {
+                    Some(text) => {
+                        super::Version::canonical(text).ok_or(AdmissionError::InvalidVersion)
+                    }
+                    None => Ok(self.version_text()),
+                }
+            }
+            #[cfg(feature = "handoff")]
+            Self::ServerAdvertisement(text) => {
+                super::Version::canonical(text).ok_or(AdmissionError::InvalidVersion)
+            }
+        }
+    }
+}
+
 /// `0` or one to five digits without a leading zero.
 fn number(part: &str) -> Option<u32> {
     let valid = part == "0"
