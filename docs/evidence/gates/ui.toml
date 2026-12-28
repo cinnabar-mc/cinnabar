@@ -180,6 +180,14 @@ summary = "Text and sliced backgrounds lack matched native frames."
 closes_when = "Frames match."
 
 [[gap]]
+id = "ui-pack-language-glyphs"
+kind = "unverified"
+gate = "P5.1-UI"
+paths = ["crates/pack-json/src/lang.rs", "crates/protocol/src/raw_text.rs", "crates/client-packs/src/glyph_sheets.rs"]
+summary = "Layered pack translations with mixed placeholders and private-use icons lack matching retail chat and form captures."
+closes_when = "Chat and form captures agree on substitutions, spacing and icon color."
+
+[[gap]]
 id = "ui-glyph-sampling"
 kind = "defect"
 gate = "P5.1-UI"
