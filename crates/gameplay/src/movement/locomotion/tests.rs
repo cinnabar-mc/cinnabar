@@ -3,6 +3,8 @@ use sim::{Aabb, BlockPhysicsFacts, BlockPhysicsSample, CollisionQuery};
 
 use super::*;
 
+mod flight_toggles;
+
 struct Ceiling(Option<f64>);
 
 impl CollisionWorld for Ceiling {
@@ -1015,13 +1017,14 @@ fn a_wet_non_swimmer_stops_sprinting_after_a_held_jump() {
     for (previous, jumping, expected) in [
         (MovementMode::Walking, false, true),
         (MovementMode::Walking, true, false),
-        // Flight clears the native jumping state.
+        // Flight leaves no jump behind.
         (MovementMode::Flying, true, true),
     ] {
         let mut tracker = ModeTracker {
             mode: previous,
             sprinting: true,
             previous_jumping: jumping,
+            previous_flight: previous == MovementMode::Flying,
             ..ModeTracker::default()
         };
         let choice = tracker
