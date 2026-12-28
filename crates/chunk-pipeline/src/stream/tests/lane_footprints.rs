@@ -492,7 +492,9 @@ fn samples() -> Vec<WorldEvent> {
             immediate: true,
             rider_initiated: false,
         }),
-        WorldEvent::ActorPropertySync(ActorPropertySyncEvent::SyncActorProperty(Arc::from([]))),
+        WorldEvent::ActorPropertySync(ActorPropertySyncEvent {
+            data: Arc::from([]),
+        }),
         WorldEvent::Ui(UiEvent::ShowCredits(ShowCreditsEvent { runtime_id: LOCAL })),
         WorldEvent::Ui(UiEvent::PlayerGameMode {
             actor_unique_id: LOCAL as i64,
