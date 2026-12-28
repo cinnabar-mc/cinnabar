@@ -307,6 +307,7 @@ pub(super) fn drive_mod(
         &player_runtime,
         Some(&interaction),
         readers.actors,
+        readers.dropped_items,
     );
     let (chat, sidebar) = snapshots.hud(
         &ui,

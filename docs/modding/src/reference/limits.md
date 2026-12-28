@@ -80,6 +80,9 @@ The guest's `budget.remaining-fuel` reports its cumulative invocation allowance 
 | `mod_api::presentation::MAX_ITEM_SCALES` | 64 | Scaled dropped-item identifiers. |
 | `mod_api::presentation::MIN_ITEM_SCALE` | 0.1 | Minimum dropped-item size factor. |
 | `mod_api::presentation::MAX_ITEM_SCALE` | 8 | Maximum dropped-item size factor. |
+| `mod_api::presentation::MAX_ITEM_TRANSFORMS` | 64 | Dropped-item pose overrides. |
+| `mod_api::presentation::MAX_ITEM_TRANSFORM_ANGLE` | 36000 | Degrees bound on one dropped-item pose angle. |
+| `mod_api::presentation::MAX_ITEM_TRANSFORM_OFFSET_Y` | 8 | Blocks bound on one dropped-item pose's vertical offset. |
 | `mod_api::presentation::MIN_GUI_SCALE` | 0.5 | Minimum GUI scale, in physical pixels per GUI unit. |
 | `mod_api::presentation::MAX_GUI_SCALE` | 8 | Maximum GUI scale before the window lowers it. |
 | `mod_api::presentation::MAX_CHAT_ACTIONS` | 32 | Retained chat actions. |

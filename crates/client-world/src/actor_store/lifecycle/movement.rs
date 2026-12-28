@@ -24,6 +24,7 @@ impl ActorStore {
         let Some(actor) = self.actors.get_mut(&movement.runtime_id) else {
             return ActorApplyResult::MissingActor;
         };
+        actor.status.motion_idle_ticks = 0;
         if movement.player_mode == Some(MovePlayerMode::Rotation) {
             actor.apply_player_rotation(&movement, sequence);
             return ActorApplyResult::Updated;

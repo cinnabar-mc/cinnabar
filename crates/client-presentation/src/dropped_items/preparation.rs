@@ -7,8 +7,9 @@ use bevy::{
 };
 use client_world::{DroppedItemView, MAX_DROPPED_ITEM_COPIES};
 use render_model::{
-    ActorCullView, DroppedItemInstance, DroppedItemModel, DroppedItemShape, DroppedItemSpawnPose,
-    dropped_item::DroppedItemFrustum, native_dropped_item_transform,
+    ActorCullView, DroppedItemInstance, DroppedItemModel, DroppedItemPose, DroppedItemShape,
+    DroppedItemSpawnPose, dropped_item::DroppedItemFrustum, mod_dropped_item_transform,
+    native_dropped_item_transform,
 };
 
 /// Sampled frame inputs shared by dropped-item and rope publication.
@@ -114,6 +115,8 @@ pub(super) struct DropPreparation<'a> {
     pub native_origin: [f32; 3],
     pub camera: Option<([f32; 3], f32)>,
     pub frustum: Option<&'a DroppedItemFrustum>,
+    /// A mod's retained pose override; while set it replaces the native bob and spin.
+    pub mod_transform: Option<ui::mod_presentation::ItemTransform>,
 }
 
 /// Successful admission, including items omitted only from this frame's draw list.
@@ -152,9 +155,24 @@ impl DropPreparation<'_> {
             DroppedItemSpawnPose::new(self.native_origin, self.camera)
         });
         let mut position = self.view.position;
-        position[1] +=
-            pose.bob(self.view.age_ticks, self.view.bob_phase, shape) * self.view.bob_multiplier;
-        let yaw = pose.yaw(self.view.yaw_radians);
+        let (mod_pose, yaw) = match self.mod_transform {
+            Some(transform) => {
+                position[1] += transform.offset_y;
+                (
+                    Some(DroppedItemPose {
+                        pitch: transform.pitch_degrees.to_radians(),
+                        yaw: transform.yaw_degrees.to_radians(),
+                        roll: transform.roll_degrees.to_radians(),
+                    }),
+                    0.0,
+                )
+            }
+            None => {
+                position[1] += pose.bob(self.view.age_ticks, self.view.bob_phase, shape)
+                    * self.view.bob_multiplier;
+                (None, pose.yaw(self.view.yaw_radians))
+            }
+        };
         let mut transforms = [[[0.0; 4]; 3]; MAX_DROPPED_ITEM_COPIES];
         let mut remainders = [[0.0; 3]; MAX_DROPPED_ITEM_COPIES];
         let count = if shape == DroppedItemShape::Shield {
@@ -175,7 +193,12 @@ impl DropPreparation<'_> {
             };
             let placed = |origin| {
                 let scale = self.view.render_scale;
-                native_dropped_item_transform(origin, yaw, offset, scale, shape)
+                match mod_pose {
+                    Some(rotation) => {
+                        mod_dropped_item_transform(origin, rotation, offset, scale, shape)
+                    }
+                    None => native_dropped_item_transform(origin, yaw, offset, scale, shape),
+                }
             };
             *rows = placed(position);
             // The copy's offset turns with the item, so it rounds apart from the position.

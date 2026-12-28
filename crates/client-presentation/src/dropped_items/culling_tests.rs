@@ -131,6 +131,7 @@ fn preparation<'a>(
         native_origin: view.position,
         camera: None,
         frustum,
+        mod_transform: None,
     }
 }
 

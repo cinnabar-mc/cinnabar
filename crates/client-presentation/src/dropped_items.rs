@@ -660,7 +660,8 @@ impl DroppedItemPublisher<'_, '_> {
             .as_ref()
             .and_then(|scene| scene.0.held_models());
         stream.authority().dropped_items_into(partial_tick, dropped);
-        preparation::apply_item_scales(dropped, icons.mod_ui().mod_presentation());
+        let mod_presentation = std::sync::Arc::clone(icons.mod_ui().mod_presentation());
+        preparation::apply_item_scales(dropped, &mod_presentation);
         let mut dial_models = dials::DialModels::default();
         let budget = match self.device.as_ref() {
             Some(device) => cached_device_budget(
@@ -737,6 +738,7 @@ impl DroppedItemPublisher<'_, '_> {
                     ),
                     camera,
                     frustum: frustum.as_ref(),
+                    mod_transform: mod_presentation.item_transform(view.runtime_id),
                 };
                 let prepared =
                     Self::dropped_model(cache, icons, assets, held_models, block_id, &preparation);

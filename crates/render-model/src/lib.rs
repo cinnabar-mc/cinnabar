@@ -215,7 +215,10 @@ pub use dropped_item::{
     MIN_ITEM_ATLAS_SIDE, TerrainItemInstance, TerrainItemTransition, WHITE_LAYER,
     dropped_item_transform,
 };
-pub use dropped_item::{DroppedItemShape, DroppedItemSpawnPose, native_dropped_item_transform};
+pub use dropped_item::{
+    DroppedItemPose, DroppedItemShape, DroppedItemSpawnPose, mod_dropped_item_transform,
+    native_dropped_item_transform,
+};
 pub use dropped_item::{rope_color, rope_point, rope_ribbon};
 pub use hand::{
     HAND_ITEM_LAYER_FLAG, HAND_OFFHAND_LAYER_FLAG, HandItemAlphaMode, HandItemAtlas, HandRigLight,

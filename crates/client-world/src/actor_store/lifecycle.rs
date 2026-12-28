@@ -368,6 +368,7 @@ impl ActorStore {
                 &mut changed,
             );
             write(&mut actor.velocity, feed.velocity, &mut changed);
+            actor.status.motion_idle_ticks = 0;
             write(
                 &mut actor.status.native_velocity,
                 feed.velocity,

@@ -17,6 +17,10 @@ pub const DEATH_DURATION_TICKS: u8 = 20;
 /// Squared tip-over fraction gained per death tick after the first.
 const DEATH_TIP_RATE: f32 = 0.08;
 
+/// Ticks a derived `velocity` stays readable after the last applied movement before it
+/// decays to zero; moving actors receive move updates every tick.
+const VELOCITY_IDLE_TICKS: u32 = 10;
+
 /// Ticks a picked-up item presentation takes to reach its collector.
 pub const PICKUP_DURATION_TICKS: u8 = 3;
 
@@ -86,6 +90,8 @@ pub struct ActorStatus {
     pub teleports: u64,
     /// Vanilla velocity per tick, distinct from query-derived movement speed.
     pub(crate) native_velocity: [f32; 3],
+    /// Completed ticks since the last applied movement update.
+    pub(crate) motion_idle_ticks: u32,
     /// Consecutive gliding ticks; vanilla advances them only for the input-driven local player.
     pub fall_fly_ticks: u32,
     /// Ticks of hurt state remaining.
@@ -170,6 +176,7 @@ impl ActorStatus {
 
     pub(super) fn tick(&mut self) {
         self.age_ticks = self.age_ticks.saturating_add(1);
+        self.motion_idle_ticks = self.motion_idle_ticks.saturating_add(1);
         self.fire.tick(self.age_ticks);
         if let Some(pickup) = &mut self.pickup {
             pickup.ticks = pickup.ticks.saturating_add(1).min(PICKUP_DURATION_TICKS);
@@ -216,6 +223,11 @@ impl ActorSnapshot {
     /// Advances the ordinary actor clocks and the Wither's longer death animation.
     pub(super) fn tick_status(&mut self) {
         self.status.tick();
+        // A derived velocity describes the last reported motion; once move updates stop
+        // it decays to zero so a settled actor does not keep reading as moving.
+        if self.status.motion_idle_ticks > VELOCITY_IDLE_TICKS {
+            self.velocity = [0.0; 3];
+        }
         self.sync_wither_death();
     }
 

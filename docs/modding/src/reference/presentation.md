@@ -16,7 +16,8 @@ with a tint rule for that state owns every tint rule for it. For each runtime ID
 the earliest mod whose grants admit the actor's kind owns the annotation: players need the
 players grant, other actors the entities grant. Rules and annotations a mod's grants do not
 admit never apply. Tooltip lines append in load order. Each dropped-item identifier takes the
-scale of the earliest mod naming it, and the GUI scale is the earliest mod's that sets one.
+scale of the earliest mod naming it, each dropped-item runtime ID the transform of the
+earliest entities-admitted mod naming it, and the GUI scale is the earliest mod's that sets one.
 
 **Grants:** `hud`; actor rows additionally require `players` or `entities` for their kind.
 
@@ -295,6 +296,35 @@ record item-scale {
 | `identifier` | `string` |  |
 | `scale` | `f32` |  |
 
+<a id="type-item-transform"></a>
+
+### `item-transform`
+
+A draw-time pose override for the dropped item with one nonzero runtime ID, as
+`read-dropped-items` reports it. While a mod's transform covers an item, the item draws
+with rotation `Ry(yaw) · Rx(pitch) · Rz(roll)` — roll about Z, then pitch about X, then
+yaw about Y, each in degrees and world axes — lifted by `offset-y` blocks and without the
+native bob or spin; copy spread still rotates by `yaw`. Pickup flight, hitboxes and the
+item's position are unchanged. Runtime IDs need the entities grant, as with annotations.
+
+```wit
+record item-transform {
+    runtime-id: u64,
+    pitch-degrees: f32,
+    yaw-degrees: f32,
+    roll-degrees: f32,
+    offset-y: f32,
+}
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `runtime-id` | `u64` |  |
+| `pitch-degrees` | `f32` |  |
+| `yaw-degrees` | `f32` |  |
+| `roll-degrees` | `f32` |  |
+| `offset-y` | `f32` | Vertical draw offset in blocks replacing the native bob lift, `-MAX_ITEM_TRANSFORM_OFFSET_Y`<br>to `MAX_ITEM_TRANSFORM_OFFSET_Y`. |
+
 <a id="type-chat-action"></a>
 
 ### `chat-action`
@@ -396,6 +426,20 @@ Retained; replaces every item scale from this mod, at most `MAX_ITEM_SCALES` row
 distinct identifiers. An empty list restores native sizes.
 
 Types: [`item-scale`](presentation.md#type-item-scale).
+
+<a id="set-item-transforms"></a>
+
+### `set-item-transforms`
+
+```wit
+set-item-transforms: func(transforms: list<item-transform>) -> result<_, string>;
+```
+
+Retained; replaces every item transform from this mod, at most `MAX_ITEM_TRANSFORMS`
+rows with distinct runtime IDs. An empty list restores native poses. For each runtime
+ID the earliest mod whose grants admit entities owns the transform, as with annotations.
+
+Types: [`item-transform`](presentation.md#type-item-transform).
 
 <a id="set-gui-scale"></a>
 

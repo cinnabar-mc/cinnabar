@@ -26,7 +26,10 @@ pub use mesh::{
     ITEM_MESH_VERTEX_BYTES, ItemMeshVertex, cube_mesh, extruded_sprite_mesh,
     native_dropped_sprite_mesh,
 };
-pub use native::{DroppedItemShape, DroppedItemSpawnPose, native_dropped_item_transform};
+pub use native::{
+    DroppedItemPose, DroppedItemShape, DroppedItemSpawnPose, mod_dropped_item_transform,
+    native_dropped_item_transform,
+};
 pub use rope::{rope_color, rope_point, rope_ribbon};
 
 /// Maximum source extent shared by item preparation and texture upload.
@@ -97,11 +100,41 @@ pub struct TerrainItemInstance {
 /// Builds `world_from_item` from a centre, yaw about +Y (radians), and uniform scale.
 #[must_use]
 pub fn dropped_item_transform(center: [f32; 3], yaw_radians: f32, scale: f32) -> [[f32; 4]; 3] {
-    let (sine, cosine) = yaw_radians.sin_cos();
+    dropped_item_transform_oriented(center, 0.0, yaw_radians, 0.0, scale)
+}
+
+/// Builds `world_from_item` from a centre, `Ry(yaw) · Rx(pitch) · Rz(roll)` in radians — roll
+/// about Z, then pitch about X, then yaw about Y, all in world axes — and uniform scale.
+#[must_use]
+pub fn dropped_item_transform_oriented(
+    center: [f32; 3],
+    pitch_radians: f32,
+    yaw_radians: f32,
+    roll_radians: f32,
+    scale: f32,
+) -> [[f32; 4]; 3] {
+    let (pitch_sin, pitch_cos) = pitch_radians.sin_cos();
+    let (yaw_sin, yaw_cos) = yaw_radians.sin_cos();
+    let (roll_sin, roll_cos) = roll_radians.sin_cos();
     [
-        [cosine * scale, 0.0, sine * scale, center[0]],
-        [0.0, scale, 0.0, center[1]],
-        [-sine * scale, 0.0, cosine * scale, center[2]],
+        [
+            (yaw_cos * roll_cos + yaw_sin * pitch_sin * roll_sin) * scale,
+            (-yaw_cos * roll_sin + yaw_sin * pitch_sin * roll_cos) * scale,
+            (yaw_sin * pitch_cos) * scale,
+            center[0],
+        ],
+        [
+            (pitch_cos * roll_sin) * scale,
+            (pitch_cos * roll_cos) * scale,
+            (-pitch_sin) * scale,
+            center[1],
+        ],
+        [
+            (-yaw_sin * roll_cos + yaw_cos * pitch_sin * roll_sin) * scale,
+            (yaw_sin * roll_sin + yaw_cos * pitch_sin * roll_cos) * scale,
+            (yaw_cos * pitch_cos) * scale,
+            center[2],
+        ],
     ]
 }
 

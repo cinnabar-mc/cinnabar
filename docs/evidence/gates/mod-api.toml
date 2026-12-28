@@ -140,9 +140,9 @@ closes_when = "A live client plays granted sounds alongside UI cues and suppress
 [[gap]]
 id = "mod-api-hand-item-gui-scales"
 kind = "unverified"
-paths = ["crates/mod-host/src/presentation_host.rs", "crates/mod-host/src/camera.rs"]
-summary = "Mod hand motion, dropped-item sizes and the GUI scale lack a live client run and rendered captures."
-closes_when = "Captures show each in a populated world, the swing in both perspectives and the scale in the HUD and menus."
+paths = ["crates/mod-host/src/presentation_host.rs", "crates/mod-host/src/camera.rs", "crates/client-presentation/src/dropped_items.rs"]
+summary = "Mod hand motion, dropped-item sizes and poses, dropped-item reads and the GUI scale lack a live client run and rendered captures."
+closes_when = "Captures show each in a populated world, the swing in both perspectives, a resting posed item and the scale in the HUD and menus."
 
 [[gap]]
 id = "mod-api-face-coverage-rules"

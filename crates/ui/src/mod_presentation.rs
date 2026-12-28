@@ -4,8 +4,9 @@
 //! order into one [`Presentation`]: the earliest mod that sets a single policy (nametag style,
 //! nametag rules, the tint rules of one actor state, chat actions) owns it; annotations are
 //! owned per runtime ID and surface by the earliest mod whose grants admit that actor's kind;
-//! dropped-item scales are owned per identifier by the earliest mod naming it; tooltip lines are
-//! appended in load order.
+//! dropped-item scales are owned per identifier by the earliest mod naming it and pose overrides
+//! per runtime ID by the earliest entities-admitted mod naming it; tooltip lines are appended in
+//! load order.
 
 mod rules;
 pub use rules::{
@@ -37,6 +38,12 @@ pub const MAX_ITEM_SCALES: usize = 64;
 /// Bounds of one dropped-item scale.
 pub const MIN_ITEM_SCALE: f32 = 0.1;
 pub const MAX_ITEM_SCALE: f32 = 8.0;
+/// Most dropped-item pose overrides one mod retains.
+pub const MAX_ITEM_TRANSFORMS: usize = 64;
+/// Bounds of one pose angle in degrees; one hundred full turns either way.
+pub const MAX_ITEM_TRANSFORM_ANGLE: f32 = 36_000.0;
+/// Bounds of one pose's vertical offset in blocks.
+pub const MAX_ITEM_TRANSFORM_OFFSET_Y: f32 = 8.0;
 /// Bounds of a mod's GUI scale, which the window's size can lower further.
 pub const MIN_GUI_SCALE: f32 = 0.5;
 pub const MAX_GUI_SCALE: f32 = 8.0;
@@ -85,6 +92,41 @@ pub fn validate_gui_scale(scale: f32) -> Result<(), String> {
         return Err("GUI scale is out of bounds".into());
     }
     Ok(())
+}
+
+/// A draw-time pose override for one dropped item, angles in degrees. The rotation is
+/// `Ry(yaw) · Rx(pitch) · Rz(roll)`: roll about Z, then pitch about X, then yaw about Y, all
+/// in world axes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ItemTransform {
+    /// Rotation about Z, applied first.
+    pub roll_degrees: f32,
+    /// Rotation about X, applied second.
+    pub pitch_degrees: f32,
+    /// Rotation about world Y, applied last; copy spread turns with it.
+    pub yaw_degrees: f32,
+    /// Vertical draw offset in blocks replacing the native bob lift.
+    pub offset_y: f32,
+}
+
+impl ItemTransform {
+    /// Requires every angle within [`MAX_ITEM_TRANSFORM_ANGLE`] and the offset within
+    /// [`MAX_ITEM_TRANSFORM_OFFSET_Y`]; NaN is in no range, so it is rejected.
+    pub fn validate(&self) -> Result<(), String> {
+        let angles = [self.roll_degrees, self.pitch_degrees, self.yaw_degrees];
+        if angles
+            .into_iter()
+            .chain([self.offset_y])
+            .any(|value| !value.is_finite())
+            || angles
+                .into_iter()
+                .any(|angle| angle.abs() > MAX_ITEM_TRANSFORM_ANGLE)
+            || self.offset_y.abs() > MAX_ITEM_TRANSFORM_OFFSET_Y
+        {
+            return Err("invalid item transform".into());
+        }
+        Ok(())
+    }
 }
 
 /// Parameters of the native nametag renderer.
@@ -263,6 +305,8 @@ pub struct ModPresentation {
     pub chat_actions: Vec<ChatAction>,
     /// Dropped-item size factors by item identifier.
     pub item_scales: BTreeMap<Arc<str>, f32>,
+    /// Draw-time pose overrides by dropped-item runtime ID.
+    pub item_transforms: BTreeMap<u64, ItemTransform>,
 }
 
 impl ModPresentation {
@@ -340,6 +384,9 @@ pub struct Presentation {
     pub chat_actions: Vec<ChatAction>,
     /// The factor for each scaled item identifier, from the earliest mod naming it.
     pub item_scales: HashMap<Arc<str>, f32>,
+    /// The pose override for each transformed dropped item, from the earliest entities-admitted
+    /// mod naming its runtime ID.
+    pub item_transforms: HashMap<u64, ItemTransform>,
 }
 
 impl Presentation {
@@ -392,6 +439,14 @@ impl Presentation {
                     .entry(Arc::clone(identifier))
                     .or_insert(scale);
             }
+            if grants.entities {
+                for (&runtime_id, &transform) in &output.item_transforms {
+                    merged
+                        .item_transforms
+                        .entry(runtime_id)
+                        .or_insert(transform);
+                }
+            }
         }
         merged
     }
@@ -423,6 +478,11 @@ impl Presentation {
     /// The dropped-item size factor for one identifier, if any mod sets one.
     pub fn item_scale(&self, identifier: &str) -> Option<f32> {
         self.item_scales.get(identifier).copied()
+    }
+
+    /// The pose override for one dropped item, if any entities-admitted mod sets one.
+    pub fn item_transform(&self, runtime_id: u64) -> Option<ItemTransform> {
+        self.item_transforms.get(&runtime_id).copied()
     }
 
     /// The first [`MAX_ITEM_TOOLTIP_LINES`] lines for one item, in load order.
@@ -636,6 +696,38 @@ mod tests {
         let none = Presentation::merge([(ActorGrants::default(), &output)]);
         assert!(none.nametags.is_empty());
         assert!(none.tint(&actor(3, false), TintState::NotHurt).is_none());
+    }
+
+    /// Dropped-item poses belong to the earliest entities-admitted mod naming each runtime ID.
+    #[test]
+    fn item_transforms_follow_entities_grants_earliest_first() {
+        let pose = |offset_y| ItemTransform {
+            roll_degrees: 0.,
+            pitch_degrees: 90.,
+            yaw_degrees: 15.,
+            offset_y,
+        };
+        let first = ModPresentation {
+            item_transforms: BTreeMap::from([(7, pose(0.1)), (8, pose(0.2))]),
+            ..Default::default()
+        };
+        let second = ModPresentation {
+            item_transforms: BTreeMap::from([(7, pose(0.9)), (9, pose(0.3))]),
+            ..Default::default()
+        };
+        let merged = Presentation::merge([(PLAYERS, &first), (ENTITIES, &second)]);
+        assert_eq!(
+            merged.item_transform(7),
+            Some(pose(0.9)),
+            "the first mod lacks entities, so the second mod's row wins"
+        );
+        assert_eq!(merged.item_transform(8), None);
+        assert_eq!(merged.item_transform(9), Some(pose(0.3)));
+        let merged = Presentation::merge([(ENTITIES, &first), (ENTITIES, &second)]);
+        assert_eq!(merged.item_transform(7), Some(pose(0.1)));
+        assert_eq!(merged.item_transform(8), Some(pose(0.2)));
+        assert_eq!(merged.item_transform(9), Some(pose(0.3)));
+        assert_eq!(merged.item_transform(10), None);
     }
 
     /// Only rules that can draw while the HUD is hidden make the client consider tags then.

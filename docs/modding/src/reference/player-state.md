@@ -379,6 +379,38 @@ record actor-life {
 | `life` | `u64` |  |
 | `dead` | `bool` |  |
 
+<a id="type-dropped-item"></a>
+
+### `dropped-item`
+
+One dropped item stack's draw facts, for `presentation.set-item-transforms`.
+
+```wit
+record dropped-item {
+    session: u64,
+    dimension: s32,
+    runtime-id: u64,
+    identifier: option<string>,
+    metadata: u32,
+    count: u16,
+    position: tuple<f32, f32, f32>,
+    velocity: tuple<f32, f32, f32>,
+    on-ground: option<bool>,
+}
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `session` | `u64` |  |
+| `dimension` | `s32` |  |
+| `runtime-id` | `u64` |  |
+| `identifier` | `option<string>` | The stack's resolved item identifier; none while the registry cannot resolve it. |
+| `metadata` | `u32` |  |
+| `count` | `u16` |  |
+| `position` | `tuple<f32, f32, f32>` | The draw origin the renderer uses before bob and mod offsets, including the item<br>actor's network offset. |
+| `velocity` | `tuple<f32, f32, f32>` | Interpolated movement in blocks per second; near zero once the item settles. |
+| `on-ground` | `option<bool>` | The server's reported ground contact; none until a move reports it. |
+
 <a id="type-chat-message"></a>
 
 ### `chat-message`
@@ -641,6 +673,20 @@ Incremental retained evidence, at most 4 entries per read. Requires player-state
 Attack admission is outbound intent, NOT server confirmation; hurt carries NO attacker attribution.
 
 Types: [`combat-event`](player-state.md#type-combat-event).
+
+<a id="read-dropped-items"></a>
+
+### `read-dropped-items`
+
+```wit
+read-dropped-items: func() -> result<list<dropped-item>, string>;
+```
+
+The nearest `MAX_OBSERVED_ACTORS` dropped item stacks within
+`OBSERVED_ACTOR_RANGE_BLOCKS` (128) of the local feet, nearest first. Requires entities
+authority; shares the actor reads' callback allowance.
+
+Types: [`dropped-item`](player-state.md#type-dropped-item).
 
 <a id="read-combat-lives"></a>
 

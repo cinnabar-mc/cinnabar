@@ -520,6 +520,7 @@ fn dropped_session_cube_uses_session_sprite_under_cache_pressure() {
         native_origin: view.position,
         camera: None,
         frustum: None,
+        mod_transform: None,
     };
     for free in 1..assets::BlockFace::ALL.len() {
         let mut cache = pressured_cache(free);
@@ -586,6 +587,7 @@ fn refused_session_artwork_reuses_resident_startup_sprites() {
         native_origin: view.position,
         camera: None,
         frustum: None,
+        mod_transform: None,
     };
     let placement = render_model::StaticItemPlacement {
         shield_pattern: None,
@@ -703,6 +705,7 @@ fn regression_checkerboard_session_icon_is_validated_once() {
         native_origin: view.position,
         camera: None,
         frustum: None,
+        mod_transform: None,
     };
     for _ in 0..8 {
         cache.begin_frame();
