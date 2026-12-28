@@ -92,6 +92,7 @@ impl CollisionWorld for PowderSnow {
         Ok(sim::CollisionQuery::synthetic(sim::MoverColliders {
             colliders: Vec::new(),
             powder_snow: vec![self.0],
+            falling_blocks: Vec::new(),
         }))
     }
 }

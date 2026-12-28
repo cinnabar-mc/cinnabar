@@ -202,8 +202,8 @@ pub trait CollisionWorld {
     }
 
     /// Colliders for a mover's own move, from the same scan as
-    /// [`Self::collision_boxes_with_provenance`], plus the powder snow cells
-    /// whose collision depends on the mover. The default reports no such cells.
+    /// [`Self::collision_boxes_with_provenance`], plus the powder snow cells and
+    /// falling blocks whose collision depends on the mover. The default reports neither.
     fn collision_boxes_for_mover(
         &self,
         query: Aabb,
@@ -214,6 +214,7 @@ pub trait CollisionWorld {
             value: super::MoverColliders {
                 colliders: colliders.value,
                 powder_snow: Vec::new(),
+                falling_blocks: Vec::new(),
             },
         })
     }
