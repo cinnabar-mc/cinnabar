@@ -40,6 +40,9 @@ use std::{
     time::Duration,
 };
 
+#[path = "event_read_tests.rs"]
+mod event_read_tests;
+
 /// The guest frame, counted from one, on which the changing guest changes its label.
 const CHANGE: u32 = 5;
 
@@ -185,6 +188,18 @@ fn load(guest: &str, grants: ModGrants, connection: u64) -> ModHost {
     .unwrap();
     assert!(host.is_active());
     host
+}
+
+fn live_world() -> WorldStream {
+    WorldStream::new(protocol::WorldBootstrap {
+        dimension: 0,
+        local_player_runtime_id: 1,
+        local_player_unique_id: 1,
+        player_position: [0.0; 3],
+        world_spawn_position: [0; 3],
+        air_network_id: 0,
+        block_network_ids_are_hashes: false,
+    })
 }
 
 /// Puts the UI's session in the live world `stream` serves, as mods observe one.
@@ -445,16 +460,7 @@ fn an_idle_mod_leaves_the_presentation_unchanged() {
 /// Reading a live world's sidebar for the mod leaves the presentation unchanged too.
 #[test]
 fn an_idle_mod_in_a_live_world_leaves_the_presentation_unchanged() {
-    let stream = WorldStream::new(protocol::WorldBootstrap {
-        dimension: 0,
-        local_player_runtime_id: 1,
-        local_player_unique_id: 1,
-        player_position: [0.0; 3],
-        world_spawn_position: [0; 3],
-        air_network_id: 0,
-        block_network_ids_are_hashes: false,
-    });
-    let mut app = app_in(&label_guest(""), hud(), Some(stream));
+    let mut app = app_in(&label_guest(""), hud(), Some(live_world()));
     let observed = |gameplay: GameplayContext, ui: Res<UiRuntimeResource>| {
         gameplay.world_observation(&ui).is_some()
     };

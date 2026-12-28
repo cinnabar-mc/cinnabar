@@ -4,11 +4,11 @@ use std::sync::Arc;
 
 use json_ui::{Catalog, HudChanges, HudModel, HudSlot, HudTitle, Timed};
 use launcher::menu::settings_options::{SettingId, SettingsOptions};
-use ui::{BossBarView, IconRef, TimedText};
+use ui::{BossBarView, IconRef, MAX_SHOWN_BOSS_BARS, TimedText};
 use ui_screens::text::bounded_text;
 
 use super::super::super::{HudFrame, bounded_visible_text, resolve_chat_line};
-use super::{ITEM_NAME_MILLIS, MAX_BOSS_BARS, MAX_CHAT_LINES, popups_allowed};
+use super::{ITEM_NAME_MILLIS, MAX_CHAT_LINES, popups_allowed};
 use crate::ui_runtime::{Translator, UiRuntime, presentation::frame_clock::FrameClock};
 
 mod components;
@@ -103,13 +103,13 @@ impl SemanticHud {
             || !runtime
                 .boss_bars()
                 .stacked_iter()
-                .take(MAX_BOSS_BARS)
+                .take(MAX_SHOWN_BOSS_BARS)
                 .eq(self.bosses.iter().cloned())
         {
             self.bosses = runtime
                 .boss_bars()
                 .stacked_iter()
-                .take(MAX_BOSS_BARS)
+                .take(MAX_SHOWN_BOSS_BARS)
                 .collect();
             self.model.boss_bars = self.bosses.iter().map(boss_model).collect();
             changes.boss_bars = true;
@@ -317,7 +317,7 @@ impl SemanticHud {
         clock: &FrameClock,
     ) -> bool {
         let visible = |text: &&TimedText| clock.before(text.expires_millis);
-        let popups = popups_allowed(player.facts.player_game_mode());
+        let [popup, jukebox] = popups(player, runtime);
         let title = runtime.hud().title().filter(visible);
         let subtitle = runtime.hud().subtitle().filter(visible);
         let mut changed = refresh_title(&mut self.model.title, title, subtitle);
@@ -342,10 +342,8 @@ impl SemanticHud {
         );
         changed |= refresh_timed(
             &mut self.model.jukebox_popup,
-            runtime
-                .hud()
-                .jukebox_popup()
-                .filter(|text| popups && visible(text))
+            jukebox
+                .filter(visible)
                 .map(|text| (text.text.as_ref(), text.started_millis)),
         );
         let item_name = runtime
@@ -354,15 +352,8 @@ impl SemanticHud {
             .zip(frame.selected_item_name.as_deref())
             .filter(|_| self.model.hotbar_visible && player.selected_hotbar_slot().is_some())
             .map(|(changed, name)| (bounded_visible_text(name), changed));
-        let popup = runtime
-            .hud()
-            .popup()
-            .filter(|text| popups && visible(text))
-            .filter(|text| {
-                runtime
-                    .selected_item_changed_millis()
-                    .is_none_or(|changed| text.started_millis >= changed)
-            })
+        let popup = popup
+            .filter(visible)
             .map(|text| (text.text.as_ref(), text.started_millis));
         changed |= refresh_timed(&mut self.model.popup, popup);
         changed |= refresh_timed(
@@ -467,6 +458,23 @@ impl SemanticHud {
     }
 }
 
+/// The popup and jukebox popup gameplay lets show: spectators see neither, and changing the
+/// selected item dismisses an earlier popup.
+pub(super) fn popups<'a>(
+    player: &player_state::PlayerState,
+    runtime: &'a UiRuntime,
+) -> [Option<&'a TimedText>; 2] {
+    if !popups_allowed(player.facts.player_game_mode()) {
+        return [None; 2];
+    }
+    let changed = runtime.selected_item_changed_millis();
+    let popup = runtime
+        .hud()
+        .popup()
+        .filter(|text| changed.is_none_or(|changed| text.started_millis >= changed));
+    [popup, runtime.hud().jukebox_popup()]
+}
+
 /// Replaces a cheap semantic value and reports whether its bindings need refreshing.
 fn replace<T: PartialEq>(value: &mut T, next: T) -> bool {
     if *value == next {
@@ -487,7 +495,7 @@ fn born(clock: &FrameClock, received_millis: u64) -> u64 {
 }
 
 /// Converts the HUD's millisecond clock to template seconds.
-fn seconds(millis: u64) -> f64 {
+pub(super) fn seconds(millis: u64) -> f64 {
     millis as f64 / 1_000.0
 }
 

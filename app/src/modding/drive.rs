@@ -271,6 +271,17 @@ pub(super) fn drive_mod(
             .hosts
             .set_invisible_effects(snapshots.invisible(&ui, &presentation));
     }
+    let world_observation = gameplay.world_observation(&ui);
+    let display = snapshots.display(
+        world_observation.as_ref().filter(|_| readers.player),
+        &player_runtime,
+        &ui,
+        &presentation,
+    );
+    // Screen events run callbacks before the frame's observations arrive.
+    for host in extension.hosts.iter_mut() {
+        host.observe_display(world_observation.as_ref(), display.clone());
+    }
     client_shell::ui_resources::update(&mut presentation, |presentation| {
         screens::drive(
             &mut extension,
@@ -299,7 +310,6 @@ pub(super) fn drive_mod(
         .collect();
     let player_state = gameplay.player_state(readers.player, &player_runtime, &ui);
     extension.hosts.set_food_catalog(ui.food_catalog());
-    let world_observation = gameplay.world_observation(&ui);
     let (mut modules, block_pick) = module_observer.capture(
         &gameplay,
         &ui,
@@ -308,15 +318,7 @@ pub(super) fn drive_mod(
         Some(&interaction),
         readers.actors,
     );
-    modules.display = snapshots.display.capture(
-        world_observation.as_ref().filter(|_| readers.player),
-        ui.hud(),
-        ui.boss_bars(),
-        ui.server_forms().active().map(|entry| {
-            let id = entry.identity;
-            (id.session, id.form_id, id.revision, &entry.json)
-        }),
-    );
+    modules.display = display;
     let (chat, sidebar) = snapshots.hud(
         &ui,
         &mut presentation,

@@ -1,0 +1,183 @@
+//! The server texts other readers see, against HUDs that keep, fade or drop their labels.
+
+use std::sync::Arc;
+
+use serde_json::{Value, json};
+use ui::ShownTexts;
+
+use crate::{
+    test_support::mini_engine_presentation,
+    ui_runtime::{
+        UiRuntime,
+        presentation::{ServerUiPack, UiPresentationRuntime},
+    },
+};
+
+struct Fixture {
+    player: player_state::PlayerState,
+    runtime: UiRuntime,
+    presentation: UiPresentationRuntime,
+}
+
+impl Fixture {
+    /// A survival player under a HUD whose action bar label runs `anims`, with labels bound to the
+    /// tip and the latest title outside the controller's own controls.
+    fn new(anims: Value) -> Self {
+        let created = |factory: &str, ids: Value| {
+            json!({"type":"stack_panel","size":["100%","100%c"],
+                "factory":{"name":factory,"control_ids":ids}})
+        };
+        let label = |text: &str, anims: Value| {
+            json!({"type":"label","text":text,"localize":false,"anims":anims,
+                "bindings":[{"binding_name":text}]})
+        };
+        let hud = json!({"namespace":"hud",
+        "stay":{"anim_type":"wait","duration":1.0,"next":"@hud.fade"},
+        "fade":{"anim_type":"alpha","from":1,"to":0,"duration":0.5},
+        "stay_removed":{"anim_type":"wait","duration":1.0,"next":"@hud.fade_removed"},
+        "fade_removed":{"anim_type":"alpha","from":1,"to":0,"duration":0.5,
+            "destroy_at_end":"hud_actionbar_text"},
+        "message":{"type":"label","text":"$actionbar_text","localize":false,"anims":anims},
+        "popup":label("#item_text", json!([])),
+        "jukebox":label("#jukebox_text", json!([])),
+        "hud_screen":{"type":"screen","controls":[
+            {"actionbars":created("hud_actionbar_text_factory",
+                json!({"hud_actionbar_text":"@hud.message"}))},
+            {"items":created("item_text_factory",
+                json!({"item_text":"@hud.popup","jukebox_text":"@hud.jukebox"}))},
+            {"tip_label":label("#tip_text", json!([]))},
+            {"title_label":label("#hud_title_text_string", json!([]))}
+        ]}});
+        let mut presentation = mini_engine_presentation();
+        presentation.set_server_ui_pack(&ServerUiPack {
+            ui_layers: vec![vec![
+                (
+                    "ui/_ui_defs.json".into(),
+                    br#"{"ui_defs":["ui/hud_screen.json"]}"#.to_vec(),
+                ),
+                ("ui/hud_screen.json".into(), hud.to_string().into_bytes()),
+            ]],
+            ..Default::default()
+        });
+        presentation.startup_mut().release(1);
+        let mut player = player_state::PlayerState::new(1);
+        player
+            .facts
+            .publish_player_game_mode(protocol::PlayerGameMode::Survival);
+        Self {
+            player,
+            runtime: UiRuntime::new(1),
+            presentation,
+        }
+    }
+
+    fn hud(&mut self) -> &mut ui::HudStore {
+        &mut self.runtime.session.hud
+    }
+
+    /// Ticks the UI to `now` and draws it, returning what readers see.
+    fn draw(&mut self, now: u64) -> ShownTexts {
+        self.hud().expire(now);
+        self.presentation
+            .build(
+                &self.player,
+                &self.runtime,
+                now,
+                [1280, 720],
+                ui::DpiScale::new(1.0).unwrap(),
+            )
+            .unwrap();
+        self.tick(now)
+    }
+
+    /// Ticks the UI to `now` without drawing it.
+    fn tick(&mut self, now: u64) -> ShownTexts {
+        self.hud().expire(now);
+        self.presentation.shown_texts(&self.player, &self.runtime)
+    }
+}
+
+#[test]
+fn texts_a_pack_keeps_stay_shown_past_their_timers_until_cleared() {
+    let mut fixture = Fixture::new(json!([]));
+    fixture.hud().set_actionbar("Status".into(), 1, 100);
+    fixture.hud().set_tip("Players".into(), 2, 100);
+    fixture.hud().set_title("Arena".into(), 3, 100);
+    let expected = ShownTexts {
+        title: Some("Arena".into()),
+        actionbar: Some("Status".into()),
+        tip: Some("Players".into()),
+        ..Default::default()
+    };
+    assert_eq!(fixture.tick(100), expected, "before the first paint");
+    for now in [100, 30_000, 60_000] {
+        assert_eq!(fixture.draw(now), expected, "{now}");
+    }
+    assert!(fixture.runtime.hud().actionbar().is_none());
+
+    fixture.hud().set_actionbar("Next".into(), 4, 60_000);
+    assert_eq!(fixture.tick(60_000).actionbar.as_deref(), Some("Next"));
+    fixture.hud().clear_titles();
+    let cleared = fixture.draw(60_016);
+    assert!(cleared.actionbar.is_none() && cleared.tip.is_none());
+    assert_eq!(
+        cleared.title.as_deref(),
+        Some("Arena"),
+        "the pack's own label still draws the latest title"
+    );
+}
+
+#[test]
+fn a_faded_label_ends_its_text_before_the_default_timer() {
+    for anims in ["@hud.stay", "@hud.stay_removed"] {
+        let mut fixture = Fixture::new(json!([anims]));
+        fixture.hud().set_actionbar("Status".into(), 1, 100);
+        assert!(fixture.draw(100).actionbar.is_some());
+        assert!(fixture.tick(1_500).actionbar.is_some(), "still fading");
+        for shown in [fixture.tick(1_700), fixture.draw(1_700)] {
+            assert_eq!(shown.actionbar, None, "{anims}");
+        }
+        assert!(fixture.runtime.hud().actionbar().is_some());
+        fixture.hud().set_actionbar("Status".into(), 2, 1_800);
+        assert!(fixture.draw(1_800).actionbar.is_some(), "a new request");
+    }
+}
+
+#[test]
+fn texts_the_hud_never_drew_last_for_their_timers() {
+    let mut fixture = Fixture::new(json!([]));
+    fixture.hud().set_actionbar("Status".into(), 1, 100);
+    fixture.hud().set_title("Arena".into(), 2, 100);
+    let shown = fixture.tick(5_000);
+    assert!(shown.actionbar.is_some() && shown.title.is_some());
+    assert_eq!(fixture.tick(5_100), ShownTexts::default());
+}
+
+#[test]
+fn popups_end_when_gameplay_hides_them() {
+    let mut fixture = Fixture::new(json!([]));
+    fixture.hud().set_popup("Popup".into(), 1, 100);
+    fixture.hud().set_jukebox_popup("Record".into(), 2, 100);
+    let shown = fixture.draw(100);
+    assert_eq!(shown.popup.as_deref(), Some("\nPopup"));
+    assert_eq!(shown.jukebox_popup.as_deref(), Some("Record\n"));
+
+    fixture
+        .runtime
+        .observe_selected_item_identity_value(Some((1, 2, 0)), 150);
+    let shown = fixture.tick(150);
+    assert_eq!(shown.popup, None, "a new selection dismisses it");
+    assert!(shown.jukebox_popup.is_some());
+
+    fixture.hud().set_popup("Later".into(), 3, 200);
+    assert_eq!(fixture.draw(200).popup.as_deref(), Some("\nLater"));
+    fixture
+        .player
+        .facts
+        .publish_player_game_mode(protocol::PlayerGameMode::Spectator);
+    let shown: [Option<Arc<str>>; 2] = {
+        let shown = fixture.tick(200);
+        [shown.popup, shown.jukebox_popup]
+    };
+    assert_eq!(shown, [None, None]);
+}

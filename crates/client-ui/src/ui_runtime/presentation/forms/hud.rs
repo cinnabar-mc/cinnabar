@@ -21,6 +21,7 @@ use crate::ui_runtime::{UiRuntime, presentation::frame_clock::FrameClock};
 
 mod elements;
 mod semantic;
+mod shown;
 use elements::Drawn;
 pub(in crate::ui_runtime::presentation) use elements::HudElements;
 pub(in crate::ui_runtime::presentation) use semantic::SemanticHud;
@@ -48,8 +49,6 @@ const CHAT_BACKGROUND_OPACITY: f64 = 0.5;
 const MAX_CHAT_LINES: usize = 50;
 /// The selected-item label shows for two seconds after the selection changes.
 const ITEM_NAME_MILLIS: u64 = 2_000;
-/// Display cap for stacked boss bars; the retained store holds more.
-const MAX_BOSS_BARS: usize = 8;
 
 /// Whether server popups may show: spectators never see them, and a mode not yet known allows them.
 fn popups_allowed(mode: Option<protocol::PlayerGameMode>) -> bool {

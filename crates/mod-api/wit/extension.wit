@@ -348,7 +348,8 @@ interface player-state {
     /// Requires player-state authority; none outside a connected session or before the server
     /// sets a time.
     read-world-time: func() -> result<option<world-time>, string>;
-    /// One nonempty resolved HUD channel, present until its display timer expires.
+    /// One nonempty resolved HUD channel, present while the HUD shows it. Text over
+    /// `MAX_DISPLAY_TEXT_BYTES` is cut to a UTF-8 prefix.
     record display-text { kind: string, text: string }
     /// A stacked bar with its signed target entity ID and current style.
     record boss-bar { id: s64, title: string, progress: f32, color: string, overlay: string }
@@ -356,9 +357,9 @@ interface player-state {
     record open-form { session: u64, form-id: u32, revision: u64, json: string, truncated: bool }
     /// Changes with the display texts, bars, open form, session or dimension. None outside a world.
     read-display-revision: func() -> result<option<u64>, string>;
-    /// Active resolved title, subtitle, actionbar, tip, popup and jukebox-popup rows.
+    /// Shown resolved title, subtitle, actionbar, tip, popup and jukebox-popup rows.
     read-display-texts: func() -> result<list<display-text>, string>;
-    /// Active bars in first-show order, identified by target entity ID.
+    /// The bars the HUD draws, in first-show order, identified by target entity ID.
     read-boss-bars: func() -> result<list<boss-bar>, string>;
     /// Original server request, never edited answers. A truncated UTF-8 prefix may be invalid JSON.
     read-open-form: func() -> result<option<open-form>, string>;

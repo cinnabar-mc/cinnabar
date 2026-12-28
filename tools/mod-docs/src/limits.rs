@@ -126,7 +126,7 @@ pub(super) fn render() -> String {
         mod_api::MAX_DISPLAY_READS => "Display revision, text, boss bar and form reads combined per callback.",
         mod_api::MAX_DISPLAY_TEXTS => "Active HUD text rows.",
         mod_api::MAX_DISPLAY_TEXT_BYTES => "Bytes per resolved HUD text.",
-        mod_api::MAX_DISPLAY_BARS => "Active boss bars.",
+        mod_api::MAX_DISPLAY_BARS => "Boss bars the HUD draws.",
         mod_api::MAX_DISPLAY_BAR_TITLE_BYTES => "Bytes per boss bar title.",
         mod_api::MAX_OPEN_FORM_BYTES => "Bytes of original server form content.",
         mod_api::MAX_PLAYER_STATE_EFFECTS => "Effects per player snapshot.",

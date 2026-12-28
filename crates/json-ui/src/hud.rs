@@ -167,6 +167,33 @@ const JUKEBOX_CLOCK: &str = "popup_jukebox_text";
 /// The tip text's own fade clock, named by `hud_tip_text`'s `$destroy_id`.
 const TIP_CLOCK: &str = "popup_tip_text";
 
+/// The factory instance the HUD controller creates for one server text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HudTextInstance {
+    ActionBar,
+    Tip,
+    Popup,
+    JukeboxPopup,
+}
+
+impl HudTextInstance {
+    /// Whether the control laid out at `key` is this instance or lies inside it.
+    pub fn holds(self, key: &str) -> bool {
+        let name = match self {
+            Self::ActionBar => ACTIONBAR_CLOCK,
+            Self::Tip => TIP_CLOCK,
+            Self::Popup => POPUP_CLOCK,
+            Self::JukeboxPopup => JUKEBOX_CLOCK,
+        };
+        // Factory instances end in their collection index.
+        key.split('/').any(|segment| {
+            segment
+                .strip_prefix(name)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(['[', '~']))
+        })
+    }
+}
+
 /// When the title, action bar, and item name were last set, the clocks their
 /// fades read at paint time (so a re-send does not re-bind the screen).
 pub fn hud_clocks(model: &HudModel) -> std::collections::BTreeMap<String, f64> {

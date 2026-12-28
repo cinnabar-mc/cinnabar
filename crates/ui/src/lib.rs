@@ -33,8 +33,9 @@ pub use geometry::{
 };
 pub use hud::{
     BoundedStat, HudExperience, HudPlayerStatus, HudStore, HudViewNode, HudViewRole, LoadingStage,
-    MAX_TOAST_RETAINED_BYTES, MAX_TOASTS, ShownToast, StandingToast, TOAST_DISPLAY_MILLIS,
-    TOAST_SLIDE_IN_MILLIS, TOAST_SLIDE_OUT_MILLIS, TimedText, TitleDurations, Toast, ToastPress,
+    MAX_TOAST_RETAINED_BYTES, MAX_TOASTS, ShownTexts, ShownToast, StandingToast,
+    TOAST_DISPLAY_MILLIS, TOAST_SLIDE_IN_MILLIS, TOAST_SLIDE_OUT_MILLIS, TimedText, TitleDurations,
+    Toast, ToastPress,
 };
 pub use icon::IconRef;
 pub use model::{
@@ -47,9 +48,9 @@ pub use scoreboard::{
     BossAction, BossBarDiagnostics, BossBarEvent, BossBarStore, BossBarView, BossColor,
     BossOverlay, BossStyle, DisplaySlot, MAX_BOSS_BARS, MAX_BOSS_RETAINED_TEXT_BYTES,
     MAX_OBJECTIVES, MAX_RETAINED_UI_TEXT_FIELD_BYTES, MAX_SCOREBOARD_RETAINED_TEXT_BYTES,
-    MAX_SCORES, RetainedUiApply, RetainedUiSequenceError, ScoreAction, ScoreEntry, ScoreIdentity,
-    ScoreOwner, ScoreRenderType, ScoreRow, ScoreSortOrder, ScoreboardDiagnostics, ScoreboardEvent,
-    ScoreboardProjection, ScoreboardStore,
+    MAX_SCORES, MAX_SHOWN_BOSS_BARS, RetainedUiApply, RetainedUiSequenceError, ScoreAction,
+    ScoreEntry, ScoreIdentity, ScoreOwner, ScoreRenderType, ScoreRow, ScoreSortOrder,
+    ScoreboardDiagnostics, ScoreboardEvent, ScoreboardProjection, ScoreboardStore,
 };
 pub use settings::{
     ANTI_ALIASING_SAMPLE_COUNTS, AntiAliasingSupport, CURRENT_SETTINGS_SCHEMA,

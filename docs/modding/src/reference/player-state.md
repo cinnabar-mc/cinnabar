@@ -423,7 +423,8 @@ record world-time {
 
 ### `display-text`
 
-One nonempty resolved HUD channel, present until its display timer expires.
+One nonempty resolved HUD channel, present while the HUD shows it. Text over
+`MAX_DISPLAY_TEXT_BYTES` is cut to a UTF-8 prefix.
 
 ```wit
 record display-text {
@@ -766,7 +767,7 @@ Changes with the display texts, bars, open form, session or dimension. None outs
 read-display-texts: func() -> result<list<display-text>, string>;
 ```
 
-Active resolved title, subtitle, actionbar, tip, popup and jukebox-popup rows.
+Shown resolved title, subtitle, actionbar, tip, popup and jukebox-popup rows.
 
 Types: [`display-text`](player-state.md#type-display-text).
 
@@ -778,7 +779,7 @@ Types: [`display-text`](player-state.md#type-display-text).
 read-boss-bars: func() -> result<list<boss-bar>, string>;
 ```
 
-Active bars in first-show order, identified by target entity ID.
+The bars the HUD draws, in first-show order, identified by target entity ID.
 
 Types: [`boss-bar`](player-state.md#type-boss-bar).
 

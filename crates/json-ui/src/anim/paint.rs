@@ -315,6 +315,25 @@ impl DrawNode {
     }
 }
 
+impl DrawNode {
+    /// Whether this draw shows at `now` or has yet to fade in, once every draw that may remove it
+    /// was sampled: not after an animation destroyed it or left it transparent.
+    pub fn lasts(
+        &self,
+        animator: &mut Animator,
+        now: f64,
+        clocks: Option<&BTreeMap<String, f64>>,
+    ) -> bool {
+        let drawn = self.animate(animator, now, clocks, None);
+        let fading = self.anim.as_ref().is_some_and(|anim| {
+            anim.alpha
+                .iter()
+                .any(|control| animator.playing(&control.key))
+        });
+        !drawn.hidden && !animator.is_destroyed(&self.key) && (drawn.opacity > 0.0 || fading)
+    }
+}
+
 /// The sprite's uv rect once uv or flip-book animations have written it. As in
 /// vanilla, a nonzero `authored` sheet size rescales `uv_size` but never the origin.
 fn sprite_uv(

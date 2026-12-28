@@ -2,9 +2,9 @@
 use crate::{BossBar, DisplayText, OpenForm, WorldObservation};
 use mod_api::{MAX_DISPLAY_TEXT_BYTES, MAX_DISPLAY_TEXTS, MAX_OPEN_FORM_BYTES};
 use std::sync::Arc;
-use ui::{BossBarStore, BossBarView, BossColor, BossOverlay, HudStore};
+use ui::{BossBarStore, BossBarView, BossColor, BossOverlay, ShownTexts};
 
-const _: () = assert!(ui::MAX_BOSS_BARS <= mod_api::MAX_DISPLAY_BARS);
+const _: () = assert!(ui::MAX_SHOWN_BOSS_BARS == mod_api::MAX_DISPLAY_BARS);
 const _: () = assert!(ui::UiLimits::MAX_TEXT_BYTES <= mod_api::MAX_DISPLAY_BAR_TITLE_BYTES);
 
 #[derive(Default)]
@@ -23,11 +23,11 @@ pub struct Display {
 }
 
 impl DisplayCache {
-    /// Compare active rows without copying their strings. Forget all rows on loss of authority.
+    /// Compare shown rows without copying their strings. Forget all rows on loss of authority.
     pub fn capture(
         &mut self,
         world: Option<&WorldObservation>,
-        hud: &HudStore,
+        texts: ShownTexts,
         bars: &BossBarStore,
         form: Option<(u64, u32, u64, &Arc<str>)>,
     ) -> Option<Arc<Display>> {
@@ -36,20 +36,14 @@ impl DisplayCache {
             return None;
         };
         let texts = [
-            ("title", hud.title()),
-            ("subtitle", hud.subtitle()),
-            ("actionbar", hud.actionbar()),
-            ("tip", hud.tip()),
-            ("popup", hud.popup()),
-            ("jukebox-popup", hud.jukebox_popup()),
-        ]
-        .map(|(kind, row)| {
-            (
-                kind,
-                row.filter(|r| !r.text.is_empty() && r.text.len() <= MAX_DISPLAY_TEXT_BYTES)
-                    .map(|r| r.text.clone()),
-            )
-        });
+            ("title", texts.title),
+            ("subtitle", texts.subtitle),
+            ("actionbar", texts.actionbar),
+            ("tip", texts.tip),
+            ("popup", texts.popup),
+            ("jukebox-popup", texts.jukebox_popup),
+        ];
+        let shown_bars = || bars.stacked_iter().take(ui::MAX_SHOWN_BOSS_BARS);
         let form = form
             .filter(|f| f.0 == world.session)
             .map(|(_, id, revision, json)| (id, revision, json.clone()));
@@ -57,7 +51,7 @@ impl DisplayCache {
             !old.matches(world)
                 || old.texts != texts
                 || old.form != form
-                || !bars.stacked_iter().eq(old.bars.iter().cloned())
+                || !shown_bars().eq(old.bars.iter().cloned())
         }) {
             self.revision = self.revision.checked_add(1)?;
             self.current = Some(Arc::new(Display {
@@ -65,7 +59,7 @@ impl DisplayCache {
                 dimension: world.dimension,
                 revision: self.revision,
                 texts,
-                bars: bars.stacked(),
+                bars: shown_bars().collect(),
                 form,
             }));
         }
@@ -79,14 +73,16 @@ impl Display {
         (self.session, self.dimension) == (world.session, world.dimension)
     }
 
-    /// Copy only the active channels into guest strings.
+    /// Copy only the shown channels into guest strings, cut at a character boundary as the HUD
+    /// cuts them.
     pub(crate) fn texts(&self) -> Vec<DisplayText> {
         self.texts
             .iter()
             .filter_map(|(kind, text)| {
+                let text = text.as_ref()?;
                 Some(DisplayText {
                     kind: (*kind).into(),
-                    text: text.as_ref()?.to_string(),
+                    text: text[..text.floor_char_boundary(MAX_DISPLAY_TEXT_BYTES)].into(),
                 })
             })
             .collect()

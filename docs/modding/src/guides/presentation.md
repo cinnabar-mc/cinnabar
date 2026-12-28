@@ -14,10 +14,10 @@ Types below are the generated Rust names for the WIT records in the [presentatio
 
 ## Reading the server display
 
-With `player_state`, call `player-state.read-display-revision` once per callback and skip the following reads while the token is unchanged. Discard cached rows when it returns none. The token covers all three reads and changes across sessions and dimensions. Menus leave these reads available in a live world. The four functions share `MAX_DISPLAY_READS` calls per callback. Exceeding the limit traps the callback.
+With `player_state`, call `player-state.read-display-revision` once per callback and skip the following reads while the token is unchanged. Discard cached rows when it returns none. The token covers all three reads and changes across sessions and dimensions. Menus leave these reads available in a live world, and screen event callbacks can make them too. The four functions share `MAX_DISPLAY_READS` calls per callback. Exceeding the limit traps the callback.
 
-- `read-display-texts` returns resolved, nonempty rows while the HUD timers are active. A pack can draw or hide those rows independently. The kinds are `title`, `subtitle`, `actionbar`, `tip`, `popup` and `jukebox-popup`. Rows over `MAX_DISPLAY_TEXT_BYTES` are omitted.
-- `read-boss-bars` returns bars in first-show order. Each has a signed target entity ID, title, progress, color and overlay. Colors are `pink`, `blue`, `red`, `green`, `yellow`, `purple`, `rebecca-purple` and `white`. Overlays are `progress`, `notched-6`, `notched-10`, `notched-12` and `notched-20`.
+- `read-display-texts` returns resolved, nonempty rows while the HUD shows them. A pack can keep a text past its default timer or fade it sooner, and the row follows. Popups end when the selected hotbar item changes, and spectators have none. The kinds are `title`, `subtitle`, `actionbar`, `tip`, `popup` and `jukebox-popup`. Text over `MAX_DISPLAY_TEXT_BYTES` is cut to a UTF-8 prefix.
+- `read-boss-bars` returns the bars the HUD draws, at most `MAX_DISPLAY_BARS`, in first-show order. Each has a signed target entity ID, title, progress, color and overlay. Colors are `pink`, `blue`, `red`, `green`, `yellow`, `purple`, `rebecca-purple` and `white`. Overlays are `progress`, `notched-6`, `notched-10`, `notched-12` and `notched-20`.
 - `read-open-form` returns none or the active form's session, ID, revision and original request JSON. For NPC dialogue this is the action JSON. Check `truncated` before parsing. The UTF-8 prefix fits `MAX_OPEN_FORM_BYTES`. A form can remain visible briefly after submission. This read exposes no edited answers and sends no response.
 
 ## Nametag style

@@ -29,10 +29,21 @@ impl FrameObservations {
 }
 
 impl crate::ModHost {
+    /// Supplies what the client shows in `world` to event callbacks delivered before this frame's
+    /// observations. Finishing the frame releases it.
+    pub fn observe_display(
+        &mut self,
+        world: Option<&crate::WorldObservation>,
+        display: Option<Arc<crate::display::Display>>,
+    ) {
+        let state = self.instance.store.data_mut();
+        state.player_state.set_display(world, display);
+    }
+
     /// Installs this frame's observations while keeping session and grant checks host-local.
     pub fn observe_shared(&mut self, frame: &FrameObservations) {
         self.instance.publish_presentation(&frame.presentation);
-        self.instance.store.data_mut().player_state.observations = frame.modules.clone();
+        self.instance.publish_modules(frame.modules.clone());
     }
 }
 
@@ -141,8 +152,18 @@ impl Instance {
         observations: crate::module_observations::ModuleObservations,
     ) -> Result<()> {
         crate::module_observations::validate(&observations)?;
-        self.store.data_mut().player_state.observations = observations;
+        self.publish_modules(observations);
         Ok(())
+    }
+
+    /// Replaces the frame's native facts, keeping a display only in the world it was shown in.
+    fn publish_modules(&mut self, mut observations: ModuleObservations) {
+        let state = &mut self.store.data_mut().player_state;
+        let display = observations.display.take();
+        state.observations = observations;
+        let world = state.world.take();
+        state.set_display(world.as_ref(), display);
+        state.world = world;
     }
 
     /// Records the last laid-out HUD root and vanilla element states for later reads.

@@ -9,6 +9,8 @@ use std::{
 pub const MAX_OBJECTIVES: usize = 128;
 pub const MAX_SCORES: usize = 8_192;
 pub const MAX_BOSS_BARS: usize = 64;
+/// How many stacked bars the HUD draws; [`BossBarStore`] retains more.
+pub const MAX_SHOWN_BOSS_BARS: usize = 8;
 pub const MAX_RETAINED_UI_TEXT_FIELD_BYTES: usize = crate::UiLimits::MAX_TEXT_BYTES;
 pub const MAX_SCOREBOARD_RETAINED_TEXT_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_BOSS_RETAINED_TEXT_BYTES: usize = 2 * 1024 * 1024;

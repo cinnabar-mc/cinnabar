@@ -114,6 +114,17 @@ impl PlayerState {
         self.chat = Arc::default();
     }
 
+    /// Installs the display shown in `world`. Event callbacks read it before the frame observes
+    /// that world, so the fence applies here too.
+    pub fn set_display(
+        &mut self,
+        world: Option<&crate::WorldObservation>,
+        display: Option<Arc<crate::display::Display>>,
+    ) {
+        self.observations.display =
+            display.filter(|display| world.is_some_and(|world| display.matches(world)));
+    }
+
     /// Advances an instance-scoped content revision without wrapping the counter.
     fn advance_revision(&mut self) -> Result<()> {
         let Some(revision) = self.revision.checked_add(1) else {
@@ -192,12 +203,13 @@ impl State {
         if !self.grants.player_state {
             return Ok(Err("player-state capability denied".into()));
         }
+        // An event callback has no frame world; `set_display` already fenced what it reads.
         Ok(Ok(player.observations.display.as_deref().filter(
             |display| {
                 player
                     .world
                     .as_ref()
-                    .is_some_and(|world| display.matches(world))
+                    .is_none_or(|world| display.matches(world))
             },
         )))
     }
@@ -536,3 +548,7 @@ impl cinnabar::extension::player_state::Host for State {
 #[cfg(test)]
 #[path = "player_state_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "display_tests.rs"]
+mod display_tests;

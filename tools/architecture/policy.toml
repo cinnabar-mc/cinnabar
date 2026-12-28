@@ -2287,3 +2287,8 @@ reason = "A door texture suffix in the existing provisional PBR name conversion.
 path = "tools/jsonui-editor/src/figma/convert/button.rs"
 literal = "locked"
 reason = "A button state name in the editor conversion contract, independent of pack asset identifiers."
+
+[[identifier_literal_exceptions]]
+path = "crates/mod-host/src/display.rs"
+literal = "tip"
+reason = "The mod API's name for the server's tip text row, independent of pack asset identifiers."

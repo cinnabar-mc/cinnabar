@@ -542,8 +542,7 @@ impl HudScreens {
         self.crosshair_paint = RetainedHud::default();
     }
 
-    /// This frame's fade clocks.
-    #[cfg(any(test, feature = "test-support"))]
+    /// The fade clocks of the last painted frame.
     pub fn clocks(&self) -> &BTreeMap<String, f64> {
         &self.clocks
     }
