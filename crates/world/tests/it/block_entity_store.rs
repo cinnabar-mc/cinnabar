@@ -532,6 +532,53 @@ fn sub_chunk_terrain_commits_when_its_block_entities_pass_the_column_byte_limit(
     assert_eq!(store.skipped_block_entities(), 1);
 }
 
+/// A block entity whose encoded root takes exactly `bytes`.
+fn sized_block_entity(position: [i32; 3], bytes: usize) -> Vec<u8> {
+    let mut out = block_entity("Big", position);
+    assert_eq!(out.pop(), Some(0));
+    out.push(7);
+    string("b", &mut out);
+    let length = bytes - out.len() - 4;
+    zigzag_i32(length as i32, &mut out);
+    out.resize(bytes, 0);
+    out
+}
+
+/// Records the column has no room for must not use up the budget of the ones that would fit.
+#[test]
+fn records_that_do_not_fit_leave_their_room_to_later_ones() {
+    let mut store = ChunkStore::new();
+    for sub_y in [-4, -3] {
+        let key = SubChunkKey::new(0, 0, sub_y, 0);
+        let mut payload = uniform_sub_chunk(sub_y as i8, 7);
+        for local_x in 0..4 {
+            payload.extend(large_block_entity([local_x, sub_y * 16, 0]));
+        }
+        store
+            .commit_decoded_sub_chunk(key, DecodedSubChunk::decode(key, &payload, &IDS))
+            .unwrap();
+    }
+
+    let key = SubChunkKey::new(0, 0, -2, 0);
+    let chest = BlockEntityKey::new(0, 15, -32, 15);
+    let bytes = MAX_BLOCK_ENTITY_NBT_BYTES - 1;
+    let mut payload = uniform_sub_chunk(-2, 9);
+    for local_x in 0..8 {
+        payload.extend(sized_block_entity([local_x, -32, 0], bytes));
+    }
+    let small = block_entity("Chest", chest.position());
+    assert!(8 * bytes + small.len() > MAX_BLOCK_ENTITY_BYTES_PER_CHUNK);
+    payload.extend(small);
+    let decoded = DecodedSubChunk::decode(key, &payload, &IDS);
+    assert_eq!(store.commit_decoded_sub_chunk(key, decoded), Ok(Some(key)));
+    assert!(store.block_entity(chest).is_some());
+    assert_eq!(
+        store.chunk(key.chunk()).unwrap().block_entities().count(),
+        9
+    );
+    assert_eq!(store.skipped_block_entities(), 8);
+}
+
 #[test]
 fn scoped_tails_bound_retained_nbt_and_continue_after_budget_rejections() {
     let chunk = ChunkKey::new(0, 0, 0);

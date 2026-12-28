@@ -563,6 +563,39 @@ fn fresh_results_cannot_starve_a_larger_staged_mesh() {
     assert!(published.len() > 1, "fresh results follow the staged mesh");
 }
 
+/// Urgent results may pass a waiting staged mesh, but a steady flow of them must not keep it
+/// waiting forever.
+#[test]
+fn sustained_urgent_results_cannot_starve_a_larger_staged_mesh() {
+    const FRESH_BYTES: u64 = 64 * 1024;
+    let overtakes = super::URGENT_RESULTS_PER_PASS;
+    let (mut stream, allowance) = stream_with_staged_meshes(overtakes + 8);
+    let mut fresh = std::mem::take(&mut stream.mesh.staged_mesh_completions);
+    let mut large = fresh.pop_front().unwrap();
+    large.mesh = mesh_over(4 * FRESH_BYTES);
+    let key = large.key;
+    stream.mesh.staged_mesh_completions.push_back(large);
+    let config = render_api::PublicationServiceConfig::DEFAULT;
+    let mut published = Vec::new();
+    for (frame, mut completion) in (2..).zip(fresh) {
+        completion.mesh = mesh_over(FRESH_BYTES);
+        completion.urgent = true;
+        let credit = chunk_publication_byte_len(&completion.mesh, &completion.biome);
+        stream.mesh.mesh_tx.send(completion).unwrap();
+        allowance.begin_frame(
+            frame,
+            config.maximum_frame_items,
+            credit,
+            config.maximum_zero_byte_operations_per_frame,
+            config.maximum_frame_items,
+        );
+        stream.poll([0.0; 3], 32);
+        published.extend(stream.take_mesh_changes().iter().map(WorldMeshChange::key));
+    }
+    let turn = published.iter().position(|&published| published == key);
+    assert_eq!(turn, Some(overtakes), "published {published:?} first");
+}
+
 /// An urgent retry publishes before ordinary air even when that ordinary section is closer.
 #[test]
 fn urgent_mesh_completion_retry_precedes_ordinary_air() {

@@ -324,10 +324,12 @@ impl DecodedBlockEntities {
             reader.remaining(),
         );
         decoded.bytes_consumed = payload.len();
+        decoded.fit_column(0);
         decoded
     }
 
-    /// Decodes every block entity after one serialized SubChunkPacket entry.
+    /// Decodes every block entity after one serialized SubChunkPacket entry. Its commit applies
+    /// the column's byte limit, since only the store knows what the other sub-chunks hold.
     pub fn decode_sub_chunk_tail(sub_chunk: SubChunkKey, payload: &[u8]) -> Self {
         decode_scoped_entities(BlockEntityScope::SubChunk(sub_chunk), payload)
     }
@@ -456,7 +458,6 @@ enum BlockEntityScope {
 fn decode_scoped_entities(scope: BlockEntityScope, payload: &[u8]) -> DecodedBlockEntities {
     let mut entities = BTreeMap::new();
     let mut consumed = 0;
-    let mut retained_bytes = 0;
     let mut skipped = 0;
     while consumed < payload.len() {
         let input = &payload[consumed..];
@@ -488,14 +489,8 @@ fn decode_scoped_entities(scope: BlockEntityScope, payload: &[u8]) -> DecodedBlo
             ),
         };
         let key = BlockEntityKey::new(dimension, x, y, z);
-        if in_scope && !entities.contains_key(&key) {
-            let total = retained_bytes + nbt.bytes().len();
-            if total <= MAX_BLOCK_ENTITY_BYTES_PER_CHUNK {
-                entities.insert(key, Arc::new(nbt));
-                retained_bytes = total;
-            } else {
-                skipped += 1;
-            }
+        if in_scope {
+            entities.entry(key).or_insert_with(|| Arc::new(nbt));
         }
     }
     DecodedBlockEntities {

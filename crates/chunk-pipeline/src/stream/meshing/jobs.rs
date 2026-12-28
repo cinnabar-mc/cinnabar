@@ -630,29 +630,28 @@ impl WorldStream {
         {
             self.mesh.mesh_jobs.in_flight.remove(&completion.key);
         }
-        // Credit builds up for the staged front; a smaller fresh payload must not spend it first.
-        let denied = if !completion.urgent
-            && !completion.mesh.is_empty()
-            && self.staged_front_awaits_credit()
-        {
-            Some(completion)
-        } else {
-            self.publish_mesh_completion(completion)
-        };
-        if let Some(denied) = denied {
-            self.stage_denied_mesh_completion(denied);
+        // Credit builds up for the staged front; a smaller fresh payload must not spend it first,
+        // and only one pass of urgent ones may before the next ordinary mesh gets its turn.
+        if !completion.mesh.is_empty() && self.staged_front_awaits_credit() {
+            if !completion.urgent || self.mesh.urgent_overtakes >= URGENT_RESULTS_PER_PASS {
+                self.stage_mesh_completion(completion, false);
+                return;
+            }
+            self.mesh.urgent_overtakes += 1;
+        }
+        if let Some(denied) = self.publish_mesh_completion(completion) {
+            let urgent = denied.urgent;
+            self.stage_mesh_completion(denied, urgent);
         }
     }
-    /// Whether the front staged mesh needs more publication credit than is free now.
+    /// Whether the front staged mesh lacks publication credit that elapsed time will bring.
     fn staged_front_awaits_credit(&self) -> bool {
         self.mesh
             .staged_mesh_completions
             .front()
             .zip(self.mesh.publication_allowance.as_ref())
             .is_some_and(|(front, allowance)| {
-                !front.mesh.is_empty()
-                    && !allowance
-                        .admits_payload(chunk_publication_byte_len(&front.mesh, &front.biome))
+                allowance.awaits_byte_credit(chunk_publication_byte_len(&front.mesh, &front.biome))
             })
     }
     /// Retries at most `limit` permit-denied completions in arrival order.
@@ -690,15 +689,20 @@ impl WorldStream {
         let Some(completion) = self.mesh.staged_mesh_completions.pop_front() else {
             return false;
         };
+        let urgent = completion.urgent;
         if let Some(denied) = self.publish_mesh_completion(completion) {
             self.mesh.staged_mesh_completions.push_front(denied);
             return false;
         }
+        if !urgent {
+            self.mesh.urgent_overtakes = 0;
+        }
         true
     }
-    /// Keeps a current mesh of any size for a later permit instead of meshing it again. Output
-    /// permits bound the staged bytes; past the staged count it falls back to rescheduling.
-    fn stage_denied_mesh_completion(&mut self, completion: MeshCompletion) {
+    /// Keeps a current mesh of any size for a later permit instead of meshing it again, `ahead` of
+    /// the meshes already staged or behind them. Output permits bound the staged bytes; past the
+    /// staged count it falls back to rescheduling.
+    fn stage_mesh_completion(&mut self, completion: MeshCompletion, ahead: bool) {
         if self.mesh.staged_mesh_completions.len() >= MAX_STAGED_MESH_COMPLETIONS {
             self.requeue_current_mesh_completion(
                 completion.key,
@@ -707,7 +711,7 @@ impl WorldStream {
             );
             return;
         }
-        if completion.urgent {
+        if ahead {
             self.mesh.staged_mesh_completions.push_front(completion);
         } else {
             self.mesh.staged_mesh_completions.push_back(completion);

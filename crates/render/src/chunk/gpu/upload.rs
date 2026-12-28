@@ -23,6 +23,8 @@ pub(in crate::chunk) use lighting::packed_lighting_records;
 pub(in crate::chunk) use model_draw_bases::absolutize_model_draw_refs;
 pub(in crate::chunk) use model_draw_bases::absolutize_partitioned_model_draw_refs;
 use publication_removals::prepare_publication_removals;
+mod waiting;
+use waiting::{release_blocked_payloads, release_obsolete_payloads, retire_to_make_room};
 mod marked_instances;
 pub(in crate::chunk) use marked_instances::ChunkInstanceQueries;
 #[derive(SystemParam)]
@@ -136,6 +138,7 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
             })
             .collect()
     };
+    release_obsolete_payloads(&candidates, &instances.queries.p0(), active_tint_identity);
     let urgent_updates = candidates
         .iter()
         .filter(|candidate| candidate.priority.is_urgent())
@@ -271,6 +274,7 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
         }
     }
     let mut time_limited = false;
+    let mut waiting_frames = Vec::new();
     for entity in fairness.examination_order(&selected) {
         if upload_reservation.items >= frame_items {
             break;
@@ -303,6 +307,8 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
             drop(slot.take());
             continue;
         }
+        let fills_frame = instance_bytes >= PublicationServiceConfig::DEFAULT.maximum_frame_bytes;
+        waiting_frames.extend(publication_permit.filter(|_| fills_frame).cloned());
         // This lower bound needs no stream walk, biome copy, or allocation plan.
         // Exact admission below also charges writes mirrored by arena migration.
         let mut preliminary = upload_reservation;
@@ -440,6 +446,15 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
         range_plans += 1;
         let Some(projected_ranges) = plan_fresh_chunk_ranges(&arena, stream_counts, biome_required)
         else {
+            if fills_frame
+                && let Some(resident) = retirement
+                && retire_to_make_room(&mut arena, resident, instance, stream_counts)
+            {
+                commands.entity(entity).remove::<GpuChunkAllocation>();
+                if let Some(coverage) = coverage.as_deref_mut() {
+                    coverage.invalidate_column(instance.key.chunk());
+                }
+            }
             continue;
         };
         let required_lengths = ArenaRequiredLengths {
@@ -709,6 +724,7 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
         }
         successful_updates.push(entity);
     }
+    release_blocked_payloads(&arena, &waiting_frames);
     fairness.finish_frame(&selected, &successful_updates, &urgent_updates);
 
     result = result.and(writes.issue(&arena, uploads));

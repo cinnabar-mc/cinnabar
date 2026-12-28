@@ -388,6 +388,7 @@ struct MeshWork {
     mesh_memory: meshing::memory::MeshMemoryBudget,
     air_removals: AirRemovals,
     staged_mesh_completions: VecDeque<MeshCompletion>,
+    urgent_overtakes: usize, // urgent meshes let past a waiting staged one since the last turn
     publication_allowance: Option<PublicationAllowance>,
     mesh_changes: MeshChangeQueue,
 }

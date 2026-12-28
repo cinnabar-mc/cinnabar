@@ -45,15 +45,8 @@ pub(super) fn prepare_publication_removals(
             retirement_pressure = true;
             continue;
         }
-        arena.record_transparent_model_change(entity, None);
-        arena
-            .allocations
-            .remove(&entity)
-            .expect("pending removal retains its arena allocation");
-        arena.transparent_liquids.forget(entity, allocation_key);
+        retire_resident(arena, retirement);
         physically_removed_keys.insert(allocation_key);
-        assert!(arena.retirement_budget.try_reserve(1, bytes));
-        arena.retired_allocations.push(retirement);
         arena.pending_removals.remove(&entity);
         zero_byte_operations = zero_byte_operations.saturating_add(1);
     }
@@ -108,6 +101,24 @@ pub(super) fn prepare_publication_removals(
         debug_assert!(retired);
     }
     retirement_pressure
+}
+
+/// Moves a resident allocation behind the GPU completion fence that frees its ranges. The
+/// retirement budget must have room for it.
+pub(super) fn retire_resident(arena: &mut ChunkGpuArena, resident: RetiredArenaAllocation) {
+    let (entity, key) = (resident.entity, resident.identity.key);
+    arena.record_transparent_model_change(entity, None);
+    arena
+        .allocations
+        .remove(&entity)
+        .expect("a retiring resident keeps its arena allocation");
+    arena.transparent_liquids.forget(entity, key);
+    assert!(
+        arena
+            .retirement_budget
+            .try_reserve(1, resident.owned_bytes())
+    );
+    arena.retired_allocations.push(resident);
 }
 
 #[cfg(test)]
