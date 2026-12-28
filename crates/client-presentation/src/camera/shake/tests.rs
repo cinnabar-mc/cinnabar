@@ -89,3 +89,16 @@ fn rotational_shake_subtracts_raw_radians_and_resets_roll() {
     let expected = Quat::from_euler(EulerRot::YXZ, 1.0, -1.8, 0.0);
     assert!(pose.rotation.dot(expected).abs() > 0.99999);
 }
+
+#[test]
+fn long_running_shakes_do_not_drop_a_later_burst() {
+    let mut state = ShakeState::default();
+    for _ in 0..4096 {
+        assert!(state.add(ShakeKind::Rotational, 0.0001, 1.0));
+    }
+    assert!(state.add(ShakeKind::Rotational, 0.5, 0.15));
+    state.advance(0.05);
+    assert!((state.rotational.intensity - 0.9096).abs() < 0.0001);
+    state.advance(1.0);
+    assert_eq!(state.offset(), ShakeOffset::NONE);
+}

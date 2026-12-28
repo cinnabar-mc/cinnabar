@@ -154,8 +154,8 @@ id = "rendering-fog-coverage"
 kind = "defect"
 gate = "P2.7-ATMOSPHERE"
 paths = ["crates/client-presentation/src/environment/fog.rs", "crates/render/src/cloud.wesl"]
-summary = "Clouds draw through fog, server fog is ignored in custom dimensions whose camera biome has no visual profile, and shader packs always get the default powder snow fogColor."
-closes_when = "All three follow the active fog."
+summary = "Clouds draw through fog and shader packs always get the default powder snow fogColor."
+closes_when = "Clouds and shader packs follow the active fog."
 
 [[gap]]
 id = "rendering-positional-weather-fog"

@@ -5,7 +5,6 @@ mod noise;
 use bevy::prelude::{EulerRot, Quat, Transform, Vec2, Vec3};
 
 const MAX_INTENSITY: f32 = 4.0;
-const MAX_QUEUED_SHAKES: usize = 4096;
 const DECAY_PER_SECOND: f32 = 1.0;
 const FREQUENCY: f32 = 10.0;
 const AMPLITUDE_RADIANS: f32 = 5.0 * std::f32::consts::PI / 180.0;
@@ -90,7 +89,7 @@ impl ShakeState {
             ShakeKind::Positional => &mut self.positional,
             ShakeKind::Rotational => &mut self.rotational,
         };
-        if queue.events.len() == MAX_QUEUED_SHAKES {
+        if queue.events.try_reserve(1).is_err() {
             return false;
         }
         queue.events.push(ShakeEvent {
