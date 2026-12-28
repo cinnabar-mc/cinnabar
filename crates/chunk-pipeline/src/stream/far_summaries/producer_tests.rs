@@ -657,10 +657,6 @@ fn lod_admission_pipelines_live_columns_during_eviction() {
     let mut out = Vec::new();
     live.drain_far_summaries(&mut out);
     let current = out.iter().filter(|summary| summary.resident).count();
-    eprintln!(
-        "admitted {jobs}, live {current}, retired {}",
-        out.len() - current
-    );
     assert!(current >= 8 && current < out.len());
     assert_eq!(jobs, owner.policy().jobs);
     live.dispatch_far_summaries();
@@ -691,12 +687,31 @@ fn lod_eviction_backlog_is_bounded() {
         live.dispatch_far_summaries();
     }
     let held = live.far_terrain.inbox.producer.sources.len();
-    eprintln!("retained {held} of 4096 evictions");
     assert_eq!(held, admission::RETIRED_COLUMNS);
     assert_eq!(owner.usage().retired_columns, held);
     live.set_far_terrain_enabled(false);
     assert_eq!(owner.usage().retired_columns, 0);
     assert_eq!(owner.usage().retired_bytes, 0);
+}
+
+/// Disconnects bypass a full eviction budget while leaving half the worker slots for live terrain.
+#[test]
+fn disconnect_keeps_final_snapshots_but_shares_retirement_slots() {
+    let owner = owner(4);
+    let manual = Manual::default();
+    let _held = owner.retain(admission::RETIRED_BYTES).unwrap();
+    let mut stream = manual_stream(&owner, &manual);
+    stream
+        .residency
+        .loaded_columns
+        .extend((0..8).map(|x| ChunkKey::new(0, x, 0)));
+    let mut inbox = stream.retire_far_terrain();
+    drop(stream);
+    assert!(manual.run(), "prepare colours");
+    inbox.pump();
+    assert_eq!(manual.len(), 2);
+    assert_eq!(settle(&mut [inbox], &manual, &owner).len(), 8);
+    assert_eq!(owner.usage().retired_bytes, admission::RETIRED_BYTES);
 }
 
 /// A saturated retirement budget still permits same-column replacement and releases on delivery.
@@ -710,11 +725,11 @@ fn retirement_bytes_are_shared_and_live_reloads_supersede_evictions() {
     let source = shrunk_physical_snapshot();
     let bytes = source.retained_payload_bytes();
     let held = owner.retain(admission::RETIRED_BYTES - bytes).unwrap();
-    feeds[0].capture(key, source.clone(), context(&assets), true);
+    feeds[0].capture(key, source.clone(), context(&assets), Capture::Eviction);
     assert_eq!(owner.usage().retired_bytes, admission::RETIRED_BYTES);
-    feeds[1].capture(key, snapshot(0, 1), context(&assets), true);
+    feeds[1].capture(key, snapshot(0, 1), context(&assets), Capture::Eviction);
     assert!(feeds[1].is_idle());
-    feeds[0].capture(key, source, context(&assets), true);
+    feeds[0].capture(key, source, context(&assets), Capture::Eviction);
     assert_eq!(owner.usage().retired_bytes, admission::RETIRED_BYTES);
     feeds[0].enqueue(key, snapshot(0, 1), context(&assets));
     drop(held);
@@ -738,7 +753,7 @@ fn saturated_retirement_invalidates_an_older_in_flight_result() {
     assert!(manual.run());
     feed.pump();
     let _held = owner.retain(admission::RETIRED_BYTES).unwrap();
-    feed.capture(column, snapshot(0, 1), context(&assets), true);
+    feed.capture(column, snapshot(0, 1), context(&assets), Capture::Eviction);
     assert!(manual.run());
     let mut out = Vec::new();
     feed.drain(&mut out);

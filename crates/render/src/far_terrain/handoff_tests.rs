@@ -643,7 +643,6 @@ fn lod_fade_cost_is_independent_of_unrelated_coverage() {
         test_alloc::thread_allocated_bytes() - before
     };
     let (alone, crowded) = (measure(0), measure(6));
-    eprintln!("fade allocations: alone {alone}, crowded {crowded}");
     assert!(crowded <= alone + 1024);
 }
 

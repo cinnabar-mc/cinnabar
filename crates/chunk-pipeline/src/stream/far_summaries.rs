@@ -77,6 +77,12 @@ struct Issued {
     in_flight: u32,
 }
 
+enum Capture {
+    Live,
+    Eviction,
+    Disconnect,
+}
+
 /// Receives finished summaries and drops any older than the newest issued for its column,
 /// since workers may finish a column's jobs out of order.
 pub struct FarSummaryInbox {
@@ -111,36 +117,39 @@ impl FarSummaryInbox {
         }
     }
 
-    /// Captures issue order before admission, so a deferred newer source invalidates old output.
+    /// Injects a live snapshot into the fixture inbox.
+    #[cfg(any(test, feature = "publication-test-support"))]
     fn enqueue(&mut self, column: ChunkKey, snapshot: ColumnSnapshot, context: PendingContext) {
-        self.capture(column, snapshot, context, false);
+        self.capture(column, snapshot, context, Capture::Live);
     }
 
-    /// An eviction supersedes a pending live snapshot in the same generation sequence.
+    /// Final edits supersede pending live snapshots in the same generation sequence.
     fn capture(
         &mut self,
         column: ChunkKey,
         snapshot: ColumnSnapshot,
         context: PendingContext,
-        retiring: bool,
+        capture: Capture,
     ) {
         let generation = self.issue(column);
         if self.producer.supersede(column) {
             self.acknowledge(column);
         }
-        let retention = if retiring {
-            let Some(charge) = self
-                .producer
-                .admission
-                .retain(snapshot.retained_payload_bytes())
-            else {
-                // Invalidate earlier work even if the off-screen refresh cannot be retained.
-                self.acknowledge(column);
-                return;
-            };
-            Some(charge)
-        } else {
-            None
+        let retention = match capture {
+            Capture::Live => None,
+            Capture::Disconnect => Some(admission::Retention::Disconnect),
+            Capture::Eviction => {
+                let Some(charge) = self
+                    .producer
+                    .admission
+                    .retain(snapshot.retained_payload_bytes())
+                else {
+                    // Invalidate earlier work even if the off-screen refresh cannot be retained.
+                    self.acknowledge(column);
+                    return;
+                };
+                Some(charge)
+            }
         };
         self.producer
             .push(column, generation, snapshot, context, retention, &self.tx);
@@ -518,11 +527,13 @@ impl WorldStream {
         self.note_far_summaries_delivered(&out[start..]);
     }
 
-    /// Hands off final cache refreshes before the stream drops its terrain.
+    /// Near edits may only reach the cache here, so keep every complete resident column.
     pub fn retire_far_terrain(&mut self) -> FarSummaryInbox {
         if self.far_terrain.enabled {
-            let columns = self.residency.loaded_columns.clone();
-            self.retire_far_columns(&columns);
+            let columns: Vec<_> = self.residency.loaded_columns.iter().copied().collect();
+            for column in columns {
+                self.capture_far_column(column, Capture::Disconnect);
+            }
             self.far_terrain.inbox.pump();
         }
         self.far_terrain.enabled = false;
@@ -551,11 +562,8 @@ impl WorldStream {
             let Some(column) = self.far_terrain.pending.pop_front() else {
                 break;
             };
-            if self.residency.loaded_columns.contains(&column)
-                && let Some(context) = self.far_context(column)
-            {
-                let snapshot = self.far_snapshot(column);
-                self.far_terrain.inbox.enqueue(column, snapshot, context);
+            if self.residency.loaded_columns.contains(&column) {
+                self.capture_far_column(column, Capture::Live);
             }
         }
         self.far_terrain.inbox.pump();
@@ -569,15 +577,19 @@ impl WorldStream {
         }
         for &column in columns {
             self.far_terrain.pending.retain_column(column, |_| false);
-            if !self.residency.loaded_columns.contains(&column) {
-                continue;
+            if self.residency.loaded_columns.contains(&column) {
+                self.capture_far_column(column, Capture::Eviction);
             }
-            if let Some(context) = self.far_context(column) {
-                let snapshot = self.far_snapshot(column);
-                self.far_terrain
-                    .inbox
-                    .capture(column, snapshot, context, true);
-            }
+        }
+    }
+
+    /// Pairs a complete column with the assets that interpret its block IDs.
+    fn capture_far_column(&mut self, column: ChunkKey, capture: Capture) {
+        if let Some(context) = self.far_context(column) {
+            let snapshot = self.far_snapshot(column);
+            self.far_terrain
+                .inbox
+                .capture(column, snapshot, context, capture);
         }
     }
 

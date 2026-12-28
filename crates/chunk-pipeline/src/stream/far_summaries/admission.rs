@@ -13,7 +13,7 @@ use far_terrain::{SurfaceScan, SurfaceSlice};
 const JOBS: usize = 16;
 const SLICE_BYTES: usize = 256 * 1024;
 
-/// Retired columns pin terrain that would otherwise be freed. Empty columns cost metadata too.
+/// Flight can evict columns indefinitely. Even empty snapshots cost metadata.
 pub(super) const RETIRED_COLUMNS: usize = 1024;
 pub(super) const RETIRED_BYTES: usize = 32 << 20;
 
@@ -86,7 +86,7 @@ impl Admission {
         wake
     }
 
-    /// Keeps a final snapshot charged until its result is delivered or cancelled.
+    /// Charges an eviction until its result is delivered or cancelled.
     pub(super) fn retain(self: &Arc<Self>, bytes: usize) -> Option<Retention> {
         let mut usage = self
             .usage
@@ -97,7 +97,7 @@ impl Admission {
         }
         usage.retired_columns += 1;
         usage.retired_bytes += bytes;
-        Some(Retention {
+        Some(Retention::Eviction {
             owner: Arc::clone(self),
             bytes,
         })
@@ -150,21 +150,23 @@ impl Admission {
     }
 }
 
-/// Accounts immutable terrain separately from the worker's compact copy.
-pub(super) struct Retention {
-    owner: Arc<Admission>,
-    bytes: usize,
+/// Both use retirement slots, but only evictions compete for snapshot space.
+pub(super) enum Retention {
+    Eviction { owner: Arc<Admission>, bytes: usize },
+    Disconnect,
 }
 
 impl Drop for Retention {
     fn drop(&mut self) {
-        let mut usage = self
-            .owner
+        let Self::Eviction { owner, bytes } = self else {
+            return;
+        };
+        let mut usage = owner
             .usage
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
         usage.retired_columns -= 1;
-        usage.retired_bytes -= self.bytes;
+        usage.retired_bytes -= *bytes;
     }
 }
 
