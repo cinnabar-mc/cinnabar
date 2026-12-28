@@ -158,6 +158,8 @@ fn an_invalidating_move_after_a_large_search_publishes_without_showing_everythin
     let large = SubChunkKey::new(0, 0, 0, 0);
     assert!(test.step(large, &graph));
     assert!(test.scratch.work().explored_exits > graph.cell_count() / CELLS_PER_INLINE_EXIT);
+    // Outside the graph no proof survives, so the next search starts over.
+    assert!(test.step(key(-100), &graph));
     assert!(test.step(small, &graph), "published in the same update");
     assert!(!test.allows(large), "the move must not show every section");
     assert_eq!(test.rebuild.stats().started, 0);
@@ -445,14 +447,42 @@ fn outward_crossings_reveal_new_exits_and_reject_old_worker_origins() {
     assert!(!test.allows(back) && !test.allows(pocket));
 }
 
-/// A disconnected move cannot reuse the previous proof or hide the end of a long tunnel.
+/// Openings the last search never reached join it at once; sections hidden before stay hidden
+/// until the worker's exact result, instead of all flashing visible.
+#[test]
+fn entering_an_uncovered_pocket_adds_only_what_it_reaches() {
+    let below = |y: i32| SubChunkKey::new(0, 0, -y, 0);
+    let (ground, hidden) = (below(1), key(200));
+    let mut graph = corridor(128);
+    // The ground's surface and the pocket under it are separate.
+    let [down, up] =
+        [meshing::Face::NegativeY, meshing::Face::PositiveY].map(|face| 1_u64 << (face as u64 * 7));
+    graph.insert(ground, FaceConnectivity::from_bits(down | up));
+    for section in [below(2), below(3), hidden] {
+        graph.insert(section, FaceConnectivity::all());
+    }
+    let mut test = Controlled::new();
+    assert!(test.step(key(0), &graph));
+    assert!(!test.allows(below(3)) && !test.allows(hidden));
+
+    assert!(!test.step(ground, &graph));
+    assert!(!test.scratch.work().rebuilt);
+    assert!(test.allows(below(3)), "the pocket shows in the same update");
+    assert!(!test.allows(hidden));
+    assert_eq!(test.rebuild.stats().started, 1);
+    test.finish();
+    assert!(test.step(ground, &graph));
+    test.assert_exact(ground, &graph);
+}
+
+/// A move from outside the graph cannot reuse the previous proof or hide the end of a long tunnel.
 #[test]
 fn incomplete_local_search_never_publishes_a_partial_cave() {
     let mut graph = corridor(128);
     let outside = key(-100);
     graph.insert(outside, FaceConnectivity::all());
     let mut test = Controlled::new();
-    assert!(test.step(outside, &graph));
+    assert!(test.step(key(-200), &graph));
     assert!(test.step(key(0), &graph));
     assert!(test.scratch.work().explored_exits <= CAMERA_PROOF_BUDGET);
     assert!(test.allows(key(127)));

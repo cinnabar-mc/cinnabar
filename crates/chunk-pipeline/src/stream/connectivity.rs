@@ -1,7 +1,9 @@
-use super::*;
+use super::{full_detail::neighbourhood, *};
 
 impl WorldStream {
+    /// Records a section's matrix, or removes it when `None` or outside the cave graph's columns.
     pub(super) fn set_connectivity(&mut self, key: SubChunkKey, value: Option<FaceConnectivity>) {
+        let value = value.filter(|_| self.wants_connectivity(key.chunk()));
         let changed = match value {
             Some(value) => self.residency.connectivity.insert(key, value) != Some(value),
             None => self.residency.connectivity.remove(&key).is_some(),
@@ -18,7 +20,39 @@ impl WorldStream {
             .max(1);
     }
 
-    /// Reserve dense slots for full detail and its hysteresis band. Overflow stays traversable.
+    /// Whether cave culling covers `column`: it holds near meshes or borders one that does. The
+    /// border keeps sight lines from a camera beside the player's chunk connected at the edge.
+    pub(super) fn wants_connectivity(&self, column: ChunkKey) -> bool {
+        self.full_detail_radius().is_none()
+            || neighbourhood(column).any(|neighbour| self.wants_mesh(neighbour))
+    }
+
+    /// Adds a joining column's air to the cave graph; its terrain follows as it is meshed.
+    pub(super) fn connect_air(&mut self, column: ChunkKey) {
+        let air: Vec<_> = self
+            .sections(column)
+            .filter(|key| self.terrain_removal_kind(*key) == render_api::TerrainRemovalKind::Empty)
+            .collect();
+        for key in air {
+            self.set_connectivity(key, Some(FaceConnectivity::all()));
+        }
+    }
+
+    /// Drops `column`, whose near meshes were withdrawn, and its neighbours from the cave graph
+    /// unless they still border near terrain.
+    pub(super) fn release_connectivity(&mut self, column: ChunkKey) {
+        for column in neighbourhood(column) {
+            if !self.wants_connectivity(column) {
+                let keys: Vec<_> = self.sections(column).collect();
+                for key in keys {
+                    self.set_connectivity(key, None);
+                }
+            }
+        }
+    }
+
+    /// Reserves dense slots for every column [`Self::wants_connectivity`] can cover around a
+    /// settled player; columns still handing over may use the overflow map.
     pub(super) fn reserve_connectivity_for_view(&mut self) {
         let (Some(radius), Some(range)) = (
             self.retained_radius(),
@@ -27,7 +61,8 @@ impl WorldStream {
             return;
         };
         let radius = self.full_detail_radius().map_or(radius, |detail| {
-            radius.min(detail.saturating_add(FULL_DETAIL_HYSTERESIS_CHUNKS))
+            // One more column borders the band.
+            radius.min(detail.saturating_add(FULL_DETAIL_HYSTERESIS_CHUNKS + 1))
         });
         self.residency.connectivity.reserve_view(
             radius.max(0).unsigned_abs(),

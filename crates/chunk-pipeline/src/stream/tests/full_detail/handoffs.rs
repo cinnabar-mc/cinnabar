@@ -106,3 +106,31 @@ fn deferred_detail_target_still_completes_outgoing_handoffs() {
     assert!(meshing(&stream, 5));
     assert!(stream.residency.resident.column(column).next().is_some());
 }
+
+/// Near meshes stay cave-visible until far terrain covers them; then their air leaves the graph.
+#[test]
+fn a_handoff_keeps_its_air_connected_until_far_terrain_covers_it() {
+    let column = ChunkKey::new(0, 5, 0);
+    let connected = |stream: &WorldStream| {
+        stream
+            .residency
+            .resident
+            .column(column)
+            .filter(|key| stream.has_sub_chunk_connectivity(**key))
+            .count()
+    };
+    let mut stream = delivered_handoff();
+    let air = connected(&stream);
+    assert!(air > 1);
+    stream.finish_far_handoff(column);
+    assert_eq!(connected(&stream), 0);
+
+    let mut stream = delivered_handoff();
+    assert_eq!(connected(&stream), air);
+    stream.evict_column(column);
+    assert_eq!(
+        stream.residency.connectivity.len(),
+        air,
+        "column 0 keeps its air"
+    );
+}

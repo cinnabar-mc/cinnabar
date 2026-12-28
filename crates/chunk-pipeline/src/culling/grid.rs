@@ -12,7 +12,8 @@ const INITIAL_Y_BITS: u32 = 5;
 /// Growth stops at 2^20 cells; anything beyond stays in the overflow map.
 const MAX_CELL_BITS: u32 = 20;
 const PRESENT: u64 = 1 << 63;
-const MAX_CHANGES: usize = 4096;
+/// Cells per retained change. A full journal still sends a worker less than copying the grid.
+const CELLS_PER_CHANGE: usize = 8;
 static NEXT_GRID_ID: AtomicU64 = AtomicU64::new(1);
 
 /// A graph change retained for incremental traversals within one slot layout.
@@ -28,17 +29,19 @@ pub(super) enum GraphChange {
     Promoted(SubChunkKey, u32),
 }
 
-/// The latest graph changes, dropping the oldest past [`MAX_CHANGES`].
+/// The latest graph changes, dropping the oldest past its capacity.
 #[derive(Clone, Default)]
 struct ChangeJournal {
     changes: VecDeque<GraphChange>,
+    /// Grows with the grid, so one row of a wide view entering or leaving fits.
+    capacity: usize,
     /// Changes dropped from the front since the layout last changed.
     start: usize,
 }
 
 impl ChangeJournal {
     fn record(&mut self, change: GraphChange) {
-        if self.changes.len() == MAX_CHANGES {
+        if self.changes.len() == self.capacity {
             self.changes.pop_front();
             self.start += 1;
         }
@@ -207,7 +210,10 @@ impl ConnectivityGrid {
     /// Retires incremental readers after a slot-layout change renumbers every cell.
     fn invalidate_traversals(&mut self) {
         self.epoch = self.epoch.wrapping_add(1);
-        self.journal = ChangeJournal::default();
+        self.journal = ChangeJournal {
+            capacity: self.cells.len() / CELLS_PER_CHANGE,
+            ..Default::default()
+        };
     }
 
     /// Lays the grid out once for a view `radius` chunks around its centre and `height`
@@ -553,10 +559,10 @@ impl ConnectivityGrid {
     }
 
     fn reset(&mut self, xz_bits: u32, y_bits: u32) {
-        self.invalidate_traversals();
         self.xz_bits = xz_bits;
         self.y_bits = y_bits;
         self.cells = vec![EMPTY; 1 << (2 * xz_bits + y_bits)];
+        self.invalidate_traversals();
         self.overflow.clear();
         self.overflow_homes.clear();
         self.refused_overflow = 0;
@@ -611,7 +617,7 @@ mod tests {
         assert!(
             matches!(grid.worker_update(Some(replica.checkpoint())), GridUpdate::Delta { changes, .. } if changes.is_empty())
         );
-        for _ in 0..=MAX_CHANGES {
+        for _ in 0..=grid.cell_count() / CELLS_PER_CHANGE {
             grid.insert(home, FaceConnectivity::all());
             grid.remove(&home);
         }
@@ -623,6 +629,25 @@ mod tests {
             .worker_update(Some(replica.checkpoint()))
             .apply(&mut replica);
         assert_eq!(replica.cell_count(), 0);
+    }
+
+    /// A row of a wide view entering while another leaves must not make readers start over.
+    #[test]
+    fn a_wide_grid_retains_a_whole_row_crossing() {
+        let mut grid = ConnectivityGrid::default();
+        grid.reserve_view(64, 24);
+        let row =
+            |x| (-64..64).flat_map(move |z| (-4..20).map(move |y| SubChunkKey::new(0, x, y, z)));
+        for key in row(0) {
+            grid.insert(key, FaceConnectivity::all());
+        }
+        let (_, _, before) = grid.checkpoint();
+        for (left, entered) in row(0).zip(row(1)) {
+            grid.remove(&left);
+            grid.insert(entered, FaceConnectivity::all());
+        }
+        assert!(grid.retains_changes(before));
+        assert_eq!(grid.changes_since(before).len(), 2 * row(0).count());
     }
 
     /// A wrapped plane includes its overflow occupants and excludes its toroidal aliases.

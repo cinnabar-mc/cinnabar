@@ -294,6 +294,7 @@ impl WorldStream {
                 } else {
                     if needs_refresh {
                         self.refresh_full_detail_column(column);
+                        self.connect_air(column);
                         self.full_detail.handoffs.remove(&column);
                     }
                     self.full_detail.insert_column(column);
@@ -349,9 +350,15 @@ impl WorldStream {
         let unlit: Vec<_> = neighbourhood(column)
             .filter(|neighbour| !self.wants_light(*neighbour))
             .collect();
+        let unconnected: Vec<_> = neighbourhood(column)
+            .filter(|neighbour| !self.wants_connectivity(*neighbour))
+            .collect();
         self.full_detail.insert_column(column);
         self.full_detail.handoffs.remove(&column);
         self.refresh_full_detail_column(column);
+        for neighbour in unconnected {
+            self.connect_air(neighbour);
+        }
         for neighbour in unlit {
             if !self.wants_mesh(neighbour) {
                 let keys: Vec<_> = self.residency.resident.column(neighbour).copied().collect();
@@ -415,6 +422,7 @@ impl WorldStream {
         for key in keys {
             self.mark_dirty_exact_ungated(key, now, false);
         }
+        self.release_connectivity(column);
         if self.residency.loaded_columns.contains(&column) {
             self.note_far_column_complete(column);
         }
@@ -506,7 +514,9 @@ impl WorldStream {
     /// Drops handoffs and checkpoint membership that a replacement resident cannot inherit.
     pub(super) fn forget_full_detail_columns(&mut self, columns: &BTreeSet<ChunkKey>) {
         for column in columns {
-            self.full_detail.handoffs.remove(column);
+            if self.full_detail.handoffs.remove(column).is_some() {
+                self.release_connectivity(*column);
+            }
             if self.full_detail.checkpoint.is_some() {
                 self.full_detail.remove_column(*column);
             }
@@ -515,7 +525,7 @@ impl WorldStream {
 }
 
 /// The column and its eight neighbours.
-fn neighbourhood(column: ChunkKey) -> impl Iterator<Item = ChunkKey> {
+pub(super) fn neighbourhood(column: ChunkKey) -> impl Iterator<Item = ChunkKey> {
     (-1..=1).flat_map(move |dx| {
         (-1..=1).map(move |dz| {
             ChunkKey::new(
