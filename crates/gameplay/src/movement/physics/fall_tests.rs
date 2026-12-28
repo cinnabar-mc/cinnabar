@@ -204,6 +204,7 @@ fn flight_actions_clear_fall_distance_before_movement() {
                     sim::MovementEnvironment::default(),
                     &mut state,
                     &mut input,
+                    &mut Default::default(),
                     &mut None,
                     &Air,
                 )

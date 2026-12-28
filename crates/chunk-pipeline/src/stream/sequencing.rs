@@ -466,6 +466,10 @@ impl WorldStream {
     pub(super) fn apply_immediate(&mut self, event: WorldEvent, sequence: Option<u64>) {
         match event {
             WorldEvent::DimensionHeights(heights) => {
+                // Earlier writes may still be decoding when admission installs the range.
+                if let Some(range) = self.authority.committing_custom_range(&heights) {
+                    self.discard_outside_height(range);
+                }
                 self.light_diagnostics.heights = heights;
             }
             WorldEvent::BiomeDefinitions(event) => {

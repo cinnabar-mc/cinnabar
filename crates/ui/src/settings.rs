@@ -353,6 +353,8 @@ pub struct GameplaySettings {
     pub touch_toggle_sprint: bool,
     /// Tap the on-screen crouch button again to stand up.
     pub touch_toggle_sneak: bool,
+    /// Jump onto a reachable ledge while walking with touch controls.
+    pub touch_auto_jump: bool,
     /// How touch controls move and interact.
     pub touch_control_mode: semantic_input::TouchControlMode,
     /// Opacity of on-screen touch controls as a percentage.
@@ -369,6 +371,7 @@ impl Default for GameplaySettings {
             mouse_wheel_hotbar_scrolling: DEFAULT_MOUSE_WHEEL_HOTBAR_SCROLLING,
             touch_toggle_sprint: false,
             touch_toggle_sneak: false,
+            touch_auto_jump: false,
             touch_control_mode: semantic_input::TouchControlMode::default(),
             touch_controls_opacity: DEFAULT_TOUCH_CONTROLS_OPACITY_PERCENT,
         }

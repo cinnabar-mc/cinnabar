@@ -79,6 +79,26 @@ impl WorldAuthority {
         }
     }
 
+    /// Returns the active custom range only if this packet carries its accepted definition.
+    pub fn committing_custom_range(
+        &self,
+        heights: &[DimensionHeightDiagnostic],
+    ) -> Option<DimensionRange> {
+        let dimension = self.current_dimension;
+        if vanilla_dimension_range(dimension).is_some() {
+            return None;
+        }
+        let (name, range) = self.dimensions.dimension_ranges.get(&dimension)?;
+        heights
+            .iter()
+            .any(|height| {
+                height.dimension == dimension
+                    && height.name == *name
+                    && definition_range(height) == Some(*range)
+            })
+            .then_some(*range)
+    }
+
     /// Counts well-formed dimension definitions outside supported bounds.
     pub const fn dimension_range_skip_count(&self) -> u64 {
         self.dimensions.dimension_range_skips
