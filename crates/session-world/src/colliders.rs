@@ -32,6 +32,7 @@ impl MovementColliderCache {
                     bounds: sim::Aabb::new(vector(min), vector(max)),
                     collidable: collider.collidable,
                     stackable: collider.stackable,
+                    falling_block: collider.falling_block,
                     ejection_limit: collider.ejection_limit,
                 }
             })

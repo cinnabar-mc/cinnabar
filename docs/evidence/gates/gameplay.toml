@@ -634,3 +634,11 @@ gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
 paths = ["app/src/semantic_controls/physical/ordered.rs", "crates/client-interaction/src/hotbar.rs"]
 summary = "In Bedrock 26.30 any hotbar selection, digit keys included, uses up the frame's wheel step, but the one-step limit here counts wheel events only."
 closes_when = "A wheel event after a digit key in the same frame leaves the digit's slot selected."
+
+[[gap]]
+id = "gameplay-mislabelled-item-blocks"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/protocol/src/inventory/air_blocks.rs", "app/src/runtime/network/equipment.rs"]
+summary = "Bedrock 26.30 drops any block a server names that is not the item's and restores the item's own, but here only air is dropped, a block item labelled with air is left with none, and a held item known only from its equipment packet keeps the label."
+closes_when = "A mislabelled block item is sent with its own block, and held items known only from equipment follow the same rule."

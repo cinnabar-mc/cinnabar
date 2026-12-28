@@ -794,6 +794,14 @@ summary = "Java sky and fog curves and sunrise colours are provisional, rain use
 closes_when = "Java sources set the curves, texture and light."
 
 [[gap]]
+id = "rendering-shader-pack-streaming"
+kind = "unmeasured"
+gate = "P5.7-PARITY-PERF"
+paths = ["crates/render/src/shaderpack/geometry/residency.rs", "crates/render/src/chunk/gpu/upload.rs"]
+summary = "Shader-pack fill time and frame pacing under memory pressure lack matched shared and discrete GPU captures."
+closes_when = "Hardware runs measure time to full terrain, page use and frame deadlines during streaming and compaction."
+
+[[gap]]
 id = "rendering-shader-pack-acceptance"
 kind = "unverified"
 paths = ["crates/shaderpack/README.md"]

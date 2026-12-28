@@ -1190,4 +1190,5 @@ fn world_options_toggles_drop_invalid_text_in_gated_fields() {
 }
 
 mod packs;
+mod refresh;
 mod unastar;

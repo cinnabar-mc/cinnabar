@@ -10,24 +10,25 @@ use bevy::ecs::entity::{EntityHashMap, EntityHashSet};
 use bevy::log::debug;
 use bevy::math::{DVec3, IVec3};
 use bevy::prelude::Entity;
+use render_scene::device_memory::GraphicsMemory;
 
 use super::allocator::FaceAllocator;
 use super::jobs::{FACING_GROUPS, SectionPlan};
 
-/// Default memory budget of the expanded vertex pages, the most any device gets.
-pub const DEFAULT_GEOMETRY_BUDGET_BYTES: u64 = 1 << 30;
-/// Smallest device-sized budget.
-const MIN_GEOMETRY_BUDGET_BYTES: u64 = 256 << 20;
-/// Budget when the device does not report dedicated memory (shared-memory adapters).
-const SHARED_MEMORY_GEOMETRY_BUDGET_BYTES: u64 = 512 << 20;
+/// Shared-memory floor and fallback before the shell publishes adapter information.
+pub const DEFAULT_GEOMETRY_BUDGET_BYTES: u64 = 512 << 20;
+const MAX_GEOMETRY_BUDGET_BYTES: u64 = 4 << 30;
 
-/// The vertex budget for an adapter with `dedicated` bytes of graphics memory (0 when it
-/// reports none): an eighth of it, within 256 MiB and [`DEFAULT_GEOMETRY_BUDGET_BYTES`].
-pub fn device_geometry_budget(dedicated: u64) -> u64 {
-    if dedicated == 0 {
-        return SHARED_MEMORY_GEOMETRY_BUDGET_BYTES;
-    }
-    (dedicated / 8).clamp(MIN_GEOMETRY_BUDGET_BYTES, DEFAULT_GEOMETRY_BUDGET_BYTES)
+/// Budgets one eighth of RAM or VRAM, with Metal's ceiling taking precedence over the floor.
+pub fn device_geometry_budget(memory: GraphicsMemory) -> u64 {
+    let (bytes, floor) = if memory.dedicated_bytes == 0 {
+        (memory.physical_bytes, DEFAULT_GEOMETRY_BUDGET_BYTES)
+    } else {
+        (memory.dedicated_bytes, 256 << 20)
+    };
+    (bytes / 8)
+        .clamp(floor, MAX_GEOMETRY_BUDGET_BYTES)
+        .min(memory.recommended_working_set_bytes.unwrap_or(u64::MAX))
 }
 
 /// Bytes of one expanded face of `stride`-byte vertices: four vertices.
@@ -103,6 +104,7 @@ pub(crate) struct Placement {
 #[derive(Debug, Default)]
 pub(crate) struct Eviction {
     residents: Option<BinaryHeap<(u64, Entity)>>,
+    candidates: Vec<(u64, Entity)>,
 }
 
 /// A section asking for room.
@@ -236,12 +238,13 @@ impl Residency {
         self.revision
     }
 
-    fn release(&mut self, resident: &ResidentFaces) {
+    /// Returns a resident's draw slot. The caller handles its face range separately.
+    fn retire(&mut self, entity: Entity) -> Option<ResidentFaces> {
+        let resident = self.sections.remove(&entity)?;
         self.failed_drain = None;
-        self.pages[resident.page]
-            .faces
-            .release(resident.faces.clone());
         self.free_slots.push(resident.slot);
+        self.revision += 1;
+        Some(resident)
     }
 
     /// Bytes one face takes in a page.
@@ -308,6 +311,7 @@ impl Residency {
     }
 
     /// Sections queued or waiting for room.
+    #[cfg(test)]
     pub(crate) fn pending_len(&self) -> usize {
         self.queue.len() + self.waiting.len()
     }
@@ -399,6 +403,16 @@ impl Residency {
     /// [`Self::retry_waiting`].
     pub(crate) fn wait(&mut self, entity: Entity, origin: [i32; 3]) {
         if !self.queued.contains(&entity) {
+            // A nearer refusal can park a mover before it has even tried to leave its page.
+            if let Some(page) = self.draining
+                && self
+                    .sections
+                    .get(&entity)
+                    .is_some_and(|resident| resident.page == page)
+            {
+                self.draining = None;
+                self.failed_drain = Some(page);
+            }
             self.waiting.insert(entity, origin);
         }
     }
@@ -438,9 +452,8 @@ impl Residency {
 
     /// Frees a removed section's faces.
     pub(crate) fn remove(&mut self, entity: Entity) {
-        if let Some(resident) = self.sections.remove(&entity) {
-            self.release(&resident);
-            self.revision += 1;
+        if let Some(resident) = self.retire(entity) {
+            self.pages[resident.page].faces.release(resident.faces);
         }
         self.waiting.remove(&entity);
         self.unplaceable.remove(&entity);
@@ -449,13 +462,20 @@ impl Residency {
         }
     }
 
-    /// Frees a resident section's faces to make room for a nearer one; it waits for room.
+    /// Parks a victim after its face range has been released.
+    fn finish_eviction(&mut self, entity: Entity) {
+        let resident = self.retire(entity).expect("resident victim");
+        self.wait(entity, resident.origin);
+    }
+
+    /// Evicts one resident without a replacement request.
+    #[cfg(test)]
     pub(crate) fn evict(&mut self, entity: Entity) {
-        if let Some(resident) = self.sections.remove(&entity) {
-            self.release(&resident);
-            self.wait(entity, resident.origin);
-            self.revision += 1;
-        }
+        let resident = &self.sections[&entity];
+        self.pages[resident.page]
+            .faces
+            .release(resident.faces.clone());
+        self.finish_eviction(entity);
     }
 
     /// Moves the origin when `camera` has left its range; returns whether it moved, in which
@@ -485,12 +505,25 @@ impl Residency {
         self.revision += 1;
     }
 
-    /// Places `plan` for `entity`, replacing its previous faces, growing a page or adding one
-    /// within the budget. `None` when it does not fit; the section then keeps its old faces.
+    /// Places a section without evicting others.
+    #[cfg(test)]
     pub(crate) fn place(&mut self, entity: Entity, plan: &SectionPlan) -> Option<Placement> {
-        if plan.faces > self.page_faces {
+        self.place_nearest(entity, plan, None, &mut Eviction::default())
+    }
+
+    /// Replaces a section, evicting farther residents only if their ranges make room.
+    pub(crate) fn place_nearest(
+        &mut self,
+        entity: Entity,
+        plan: &SectionPlan,
+        near: Option<(DVec3, f64)>,
+        eviction: &mut Eviction,
+    ) -> Option<Placement> {
+        if !self.can_fit(plan.faces) {
+            self.unplaceable.insert(entity);
             return None;
         }
+        self.unplaceable.remove(&entity);
         let previous = self.sections.remove(&entity);
         let draining_move = previous.as_ref().is_some_and(|resident| {
             (Some(resident.page) == self.draining || Some(resident.page) == self.failed_drain)
@@ -500,9 +533,11 @@ impl Residency {
             self.pages[previous.page]
                 .faces
                 .release(previous.faces.clone());
-            self.revision += 1;
         }
-        let placement = self.allocate(plan.faces);
+        let placement = self.allocate(plan.faces).or_else(|| {
+            let (eye, distance) = near?;
+            self.allocate_by_eviction(plan.faces, eye, distance, eviction)
+        });
         let changed_space = placement.as_ref().is_some_and(|placed| {
             previous.as_ref().is_none_or(|resident| {
                 resident.page != placed.page || resident.faces != placed.faces
@@ -520,7 +555,10 @@ impl Residency {
                 debug_assert!(reclaimed, "released faces are free");
                 self.sections.insert(entity, previous);
             }
-            Some(previous) => self.free_slots.push(previous.slot),
+            Some(previous) => {
+                self.revision += 1;
+                self.free_slots.push(previous.slot);
+            }
             None => {}
         }
         if changed_space && !draining_move {
@@ -532,45 +570,49 @@ impl Residency {
         placement
     }
 
-    /// [`Self::place`], making room over budget by evicting resident sections farther from
-    /// the camera than this one, farthest first. `near` is the camera and this section's
-    /// squared distance from it; without it nothing is evicted. Evicted sections wait for
-    /// room. `eviction` carries the resident order across one frame's placements.
-    pub(crate) fn place_nearest(
+    /// Probes the allocator farthest first. Only a contiguous fit commits the evictions.
+    fn allocate_by_eviction(
         &mut self,
-        entity: Entity,
-        plan: &SectionPlan,
-        near: Option<(DVec3, f64)>,
+        faces: u32,
+        eye: DVec3,
+        distance: f64,
         eviction: &mut Eviction,
     ) -> Option<Placement> {
-        if !self.can_fit(plan.faces) {
-            self.unplaceable.insert(entity);
-            return None;
-        }
-        self.unplaceable.remove(&entity);
-        loop {
-            if let Some(placement) = self.place(entity, plan) {
+        let residents = eviction.residents.get_or_insert_with(|| {
+            self.sections
+                .iter()
+                .map(|(entity, faces)| (section_distance(faces.origin, eye).to_bits(), *entity))
+                .collect()
+        });
+        while let Some(&(farthest, candidate)) = residents.peek() {
+            if farthest <= distance.to_bits() {
+                break;
+            }
+            residents.pop();
+            let Some(resident) = self.sections.get(&candidate) else {
+                continue;
+            };
+            eviction.candidates.push((farthest, candidate));
+            let space = &mut self.pages[resident.page].faces;
+            if space.release(resident.faces.clone()) >= faces
+                && let Some(placement) = self.allocate(faces)
+            {
+                for (_, victim) in eviction.candidates.drain(..) {
+                    self.finish_eviction(victim);
+                }
                 return Some(placement);
             }
-            let (eye, distance) = near?;
-            let residents = eviction.residents.get_or_insert_with(|| {
-                self.sections
-                    .iter()
-                    .map(|(entity, faces)| (section_distance(faces.origin, eye).to_bits(), *entity))
-                    .collect()
-            });
-            let victim = loop {
-                let &(farthest, candidate) = residents.peek()?;
-                if farthest <= distance.to_bits() {
-                    return None;
-                }
-                residents.pop();
-                if candidate != entity && self.sections.contains_key(&candidate) {
-                    break candidate;
-                }
-            };
-            self.evict(victim);
         }
+        // The old placement and all candidates retain their slots, draw stamps and priority.
+        for (distance, entity) in eviction.candidates.drain(..) {
+            let resident = &self.sections[&entity];
+            let restored = self.pages[resident.page]
+                .faces
+                .allocate_at(resident.faces.clone());
+            debug_assert!(restored, "probed faces are free");
+            residents.push((distance, entity));
+        }
+        None
     }
 
     /// Whether a request can fit any page without changing the binding limit or budget.
@@ -651,14 +693,14 @@ impl Residency {
         };
     }
 
-    /// Starts emptying the page with the fewest faces once streaming has settled, nothing
-    /// waits and the other pages' free faces hold its faces with a quarter to spare, queueing
-    /// its sections to move. Returns whether it started.
+    /// Drains one sparse page at a time after streaming settles. Under pressure, use
+    /// all free space instead of keeping a quarter in reserve.
     pub(crate) fn start_draining(&mut self) -> bool {
         if self.draining.is_some()
             || self.failed_drain.is_some()
             || self.settled_frames < DRAIN_SETTLED_FRAMES
-            || self.pending_len() > 0
+            || !self.queue.is_empty()
+            || self.retrying
             || self.pages.len() < 2
         {
             return false;
@@ -678,7 +720,8 @@ impl Residency {
         };
         let used = u64::from(space.faces.used());
         let free_elsewhere = free - u64::from(space.faces.capacity() - space.faces.used());
-        if free_elsewhere < used + used / 4 {
+        let reserve = if self.waiting.is_empty() { used / 4 } else { 0 };
+        if free_elsewhere < used + reserve {
             return false;
         }
         self.draining = Some(page);
@@ -707,6 +750,7 @@ impl Residency {
             }
         }
         self.revision += 1;
+        self.retry_waiting();
         Some(page)
     }
 
