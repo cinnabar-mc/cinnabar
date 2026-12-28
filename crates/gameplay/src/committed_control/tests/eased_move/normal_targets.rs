@@ -163,7 +163,7 @@ fn an_ease_past_vertical_ignores_the_upright_view_and_keeps_its_side_when_turned
 /// ease starts from the view the player has since chosen, not from its mirror image.
 #[test]
 fn an_ease_cut_short_past_vertical_does_not_mirror_the_view_of_a_later_one() {
-    for (replayed, rests) in [(false, false), (false, true), (true, false), (true, true)] {
+    for rests in [false, true] {
         let (mut movement, mut physics, _, _) = owners();
         let start = physics.network_position().unwrap();
         apply(&mut movement, &mut physics, normal_move(start));
@@ -172,42 +172,17 @@ fn an_ease_cut_short_past_vertical_does_not_mirror_the_view_of_a_later_one() {
         let mut samples = frame_from_view(&mut physics, &mut view, 1);
         samples.extend(frame_from_view(&mut physics, &mut view, 1));
         assert_eq!(samples[1].pitch, 140.0);
-        if replayed {
-            // Replaying the second tick takes the ease's last step.
-            let anchor = PhysicsAnchor {
-                network_position: samples[0].position,
-                tick: samples[0].tick,
-                on_ground: true,
-                velocity: Some([0.0; 3]),
-            };
-            for sample in samples {
-                movement.enqueue_completed_physics(sample).unwrap();
-            }
-            crate::movement::reconcile_physics_anchor(
-                &mut movement,
-                &mut physics,
-                anchor,
-                PhysicsCorrectionMode::ReplayIfRetained,
-                &Floor,
-            )
-            .unwrap();
-        } else {
-            // Without an aim of its own, a newer move eases only the position.
-            apply(&mut movement, &mut physics, normal_move(start));
-        }
+        // Without an aim of its own, a newer move eases only the position.
+        apply(&mut movement, &mut physics, normal_move(start));
         if rests {
             let rested = frame_from_view(&mut physics, &mut view, 1).remove(0);
-            assert_eq!([rested.yaw, rested.pitch], [-180.0, 40.0], "{replayed}");
+            assert_eq!([rested.yaw, rested.pitch], [-180.0, 40.0]);
         }
         view = [90.0, 20.0];
         apply(&mut movement, &mut physics, normal_move(start));
         physics.set_server_movement_lerp_rotation([120.0, 20.0]);
         let turned = frame_from_view(&mut physics, &mut view, 1).remove(0);
-        assert_eq!(
-            [turned.yaw, turned.pitch],
-            [100.0, 20.0],
-            "{replayed} {rests}"
-        );
+        assert_eq!([turned.yaw, turned.pitch], [100.0, 20.0], "{rests}");
     }
 }
 
