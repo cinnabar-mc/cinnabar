@@ -755,6 +755,11 @@
       "states": 32
     },
     {
+      "name": "minecraft:shelf_mushroom",
+      "behavior": "Bed",
+      "states": 8
+    },
+    {
       "name": "minecraft:slime",
       "behavior": "Slime",
       "states": 1
@@ -862,7 +867,6 @@
       "minecraft:poplar_trapdoor",
       "minecraft:purple_shulker_box",
       "minecraft:red_shulker_box",
-      "minecraft:shelf_mushroom",
       "minecraft:spruce_door",
       "minecraft:spruce_fence_gate",
       "minecraft:spruce_trapdoor",
