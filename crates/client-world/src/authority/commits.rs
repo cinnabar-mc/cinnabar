@@ -154,7 +154,10 @@ impl WorldAuthority {
             }
             WorldEvent::ItemCooldown(event) => {
                 assert!(self.committed.committed_item_cooldowns.len() < WORLD_EVENT_CAPACITY);
-                self.committed.committed_item_cooldowns.push_back(event);
+                let sequence = sequence.expect("item cooldowns commit through submit");
+                self.committed
+                    .committed_item_cooldowns
+                    .push_back((sequence, event));
             }
             WorldEvent::Camera(protocol::CameraEvent::InputLocks(locks)) => {
                 let sequence = sequence.expect("input locks commit through submit");

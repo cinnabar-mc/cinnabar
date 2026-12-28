@@ -66,9 +66,13 @@ impl WorldStream {
         self.authority.pop_primitive_shapes()
     }
 
-    /// Delivers each server-started item cooldown once in network order.
-    pub fn pop_item_cooldown(&mut self) -> Option<client_world::ingestion::ItemCooldownEvent> {
-        self.authority.pop_item_cooldown()
+    /// Delivers each server-started item cooldown received before sequence `before` once, in
+    /// network order.
+    pub fn pop_item_cooldown(
+        &mut self,
+        before: u64,
+    ) -> Option<client_world::ingestion::ItemCooldownEvent> {
+        self.authority.pop_item_cooldown(before)
     }
 
     pub fn set_publication_allowance(&mut self, allowance: PublicationAllowance) {

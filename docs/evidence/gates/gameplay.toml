@@ -692,14 +692,6 @@ summary = "Server block use and destruction transactions are ignored instead of 
 closes_when = "Both actions change the block as on retail."
 
 [[gap]]
-id = "gameplay-server-transaction-cooldown-order"
-kind = "defect"
-gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
-paths = ["app/src/runtime/world.rs", "app/src/item_use/server_cooldowns.rs"]
-summary = "A cooldown the server starts after an item attack transaction can already count in that transaction's reply."
-closes_when = "Server cooldowns apply in packet order with transaction replies."
-
-[[gap]]
 id = "gameplay-mislabelled-item-blocks"
 kind = "defect"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"

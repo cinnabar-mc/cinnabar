@@ -40,11 +40,22 @@ impl RequestedItems {
         self.0.remove(&sequence).map(|(_, item)| item)
     }
 
-    /// Whether a release still waits to end the running use.
-    pub fn release_waits(&self) -> bool {
+    /// The releases still waiting for their turn, with the item each one names.
+    pub fn releases(&self) -> impl Iterator<Item = (u64, &FrozenMiningSelection)> {
         self.0
-            .values()
-            .any(|(request, _)| *request == TransactionRequestEvent::ReleaseItem)
+            .iter()
+            .filter(|(_, (request, _))| *request == TransactionRequestEvent::ReleaseItem)
+            .map(|(sequence, (_, item))| (*sequence, item))
+    }
+
+    /// The first item attack still waiting, whose reply reads the cooldowns before it.
+    pub fn next_item_attack(&self) -> Option<u64> {
+        self.0
+            .iter()
+            .find(|(_, (request, _))| {
+                matches!(request, TransactionRequestEvent::UseItemAsAttack { .. })
+            })
+            .map(|(sequence, _)| *sequence)
     }
 
     /// Forgets requests committed through `committed` that `controls` no longer holds, such as one
@@ -62,6 +73,7 @@ impl RequestedItems {
 
 /// Local state a reply reads, and the use and cooldown its action changes.
 pub struct ReplyContext<'a> {
+    pub sequence: u64,
     pub held: FrozenMiningSelection,
     pub player_position: [f32; 3],
     /// The last completed tick, which item cooldowns run on.
@@ -79,6 +91,7 @@ pub fn transaction_reply(
     context: ReplyContext<'_>,
 ) -> Option<Packet> {
     let ReplyContext {
+        sequence,
         held: selection,
         player_position,
         tick,
@@ -132,11 +145,9 @@ pub fn transaction_reply(
             }
             Some(packet)
         }
-        TransactionRequestEvent::ReleaseItem => {
-            item_use?
-                .release_for_server(&selection, physics)
-                .then(|| protocol::release_item_packet(held).ok())?
-        }
+        TransactionRequestEvent::ReleaseItem => item_use?
+            .settle_server_release(sequence, physics)
+            .then(|| protocol::release_item_packet(held).ok())?,
     }
 }
 

@@ -10,6 +10,10 @@ pub fn step_and_send(
     swing_duration: i32,
     send: impl FnOnce(Vec<protocol::Packet>) -> Result<(), BatchSendError>,
 ) -> bool {
+    if runtime.owes_server_release() {
+        // Sent now, a new use would reach the server ahead of the release and be ended by it.
+        return false;
+    }
     runtime.observe_riptide_release(
         frame.tick,
         frame.held,

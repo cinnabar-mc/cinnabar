@@ -347,11 +347,7 @@ impl ItemUseRuntime {
         selection: Option<&FrozenMiningSelection>,
         facing: RiptideFacing,
     ) -> bool {
-        let Some(active) = self
-            .active
-            .as_ref()
-            .filter(|active| active.riptide && !self.waiting.server)
-        else {
+        let Some(active) = self.active.as_ref().filter(|active| active.riptide) else {
             return false;
         };
         if !self.is_releasing(held) {
@@ -428,9 +424,7 @@ impl ItemUseRuntime {
     /// Drops old-life charges and unsent use actions, preserving inventory and cooldown policy.
     pub fn cancel_for_respawn(&mut self) {
         self.cancel_pending_input();
-        if !self.waiting.server {
-            self.stop_active_use();
-        }
+        self.stop_active_use();
         self.last_frame_tick = None;
         self.release = ReleaseState::Idle;
         self.riptide_launch = None;
@@ -447,7 +441,8 @@ impl ItemUseRuntime {
     /// Clears session-owned use state after disconnect or session replacement.
     fn cancel(&mut self) {
         self.last_air_use = None;
-        self.retire_for_respawn();
+        self.waiting.server.clear();
+        self.cancel_for_respawn();
         self.reported_using_item = None;
         self.rearm_millis = None;
         self.cooldowns.clear();
@@ -565,7 +560,7 @@ impl ItemUseRuntime {
     ) -> bool {
         let release_pending = release.is_captured();
         let release_observed = !matches!(release, ReleaseState::Idle);
-        let Some(active) = self.active.as_ref().filter(|_| !self.waiting.server) else {
+        let Some(active) = &self.active else {
             return false;
         };
         let mut selection = match &frame.selection {

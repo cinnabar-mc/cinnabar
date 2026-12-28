@@ -21,13 +21,13 @@ pub(super) enum ServerUseState {
     StopAfterInput,
 }
 
-/// Releases yet to take their turn, which protect the use from what comes after them.
-#[derive(Debug, Default, Clone, Copy)]
+/// Releases yet to take their turn.
+#[derive(Debug, Default, Clone)]
 pub(super) struct WaitingReleases {
     /// A queued, unresolved button sequence could release the current use.
     pub(super) button: bool,
-    /// A received server release waits for older inputs to send.
-    pub(super) server: bool,
+    /// Received server releases by packet sequence, and whether each owes its transaction.
+    pub(super) server: std::collections::BTreeMap<u64, bool>,
 }
 
 /// An owned release is observed once, then keeps its captured facts through admission retries.
@@ -150,9 +150,6 @@ impl ItemUseRuntime {
             self.server_using,
             ServerUseState::Stop | ServerUseState::StopAfterInput
         ) {
-            if self.waiting.server {
-                return false;
-            }
             // A release observed already, or in this frame's input, ends the use
             // with its transaction, as vanilla's input precedes its tick.
             self.server_using = ServerUseState::StopAfterInput;
@@ -161,6 +158,10 @@ impl ItemUseRuntime {
         }
         if self.active.is_some() {
             self.server_using = ServerUseState::Idle;
+            return false;
+        }
+        // A server release waiting behind this write clears it before any tick.
+        if !self.waiting.server.is_empty() {
             return false;
         }
         // Vanilla's start ignores an empty stack, so the flag stays set and
@@ -213,44 +214,71 @@ impl ItemUseRuntime {
     /// Stops an old use after actor replacement or a spectator change, before later flags.
     /// Movement already applied the flag change, so this publishes no local write.
     pub fn stop_for_server_control(&mut self) {
+        self.revoke_server_releases();
         self.stop_without_release();
         // Movement already cleared the flag in packet order; a local write
         // here would overwrite a later server start's flag.
         self.local_using = None;
     }
 
-    /// Notes whether a received server release still `waits` for its turn. Until then nothing
-    /// received later may end the running use, unless the button already let go of it.
-    pub fn await_server_release(&mut self, waits: bool) {
-        self.waiting.server = waits && (self.waiting.server || !self.has_pending_release());
+    /// Ends the use that the server release at `sequence` finds on arrival, once. A transaction is
+    /// owed when that use still held `held`; it waits for the release's turn, and nothing that
+    /// happens to a use meanwhile changes it.
+    pub fn receive_server_release(&mut self, sequence: u64, held: &FrozenMiningSelection) {
+        if self.waiting.server.contains_key(&sequence) {
+            return;
+        }
+        // A button-up that came first already releases the use.
+        let ends = !self.has_pending_release();
+        let owed = ends
+            && self
+                .active
+                .as_ref()
+                .is_some_and(|active| !active.release_selection_changed(Some(held), true));
+        if ends {
+            self.stop_without_release();
+        }
+        self.waiting.server.insert(sequence, owed);
     }
 
-    /// Applies a death or respawn in packet order, ending even a use that a server release behind
-    /// it names.
-    pub fn retire_for_respawn(&mut self) {
-        self.waiting.server = false;
-        self.cancel_for_respawn();
+    /// Whether a server release still owes its transaction, which any new use must follow.
+    pub fn owes_server_release(&self) -> bool {
+        self.waiting.server.values().any(|owed| *owed)
     }
 
-    /// Ends the use a server releases, returning whether it still held `current` and so owes a
-    /// release transaction. The flag clears here, in packet order, so a later server start keeps it.
-    pub fn release_for_server(
+    /// Takes the turn of the server release at `sequence`, returning whether it owes a transaction.
+    /// A use that started since it arrived keeps running.
+    pub fn settle_server_release(
         &mut self,
-        current: &FrozenMiningSelection,
+        sequence: u64,
         physics: &mut crate::movement::LocalPhysicsController,
     ) -> bool {
         if physics.take_server_item_use_stop() {
             // An earlier control already ended the use.
             self.stop_for_server_control();
         }
-        self.waiting.server = false;
-        let owed = self
-            .active
-            .as_ref()
-            .is_some_and(|active| !active.release_selection_changed(Some(current), true));
-        self.stop_for_server_control();
-        physics.write_local_using_item(false);
+        let owed = self.waiting.server.remove(&sequence).unwrap_or(false);
+        if self.active.is_none() {
+            // The flag clears in packet order: over an earlier server start, not a later one.
+            self.server_using = ServerUseState::Idle;
+            self.local_using = None;
+            physics.write_local_using_item(false);
+        }
         owed
+    }
+
+    /// Applies a death or respawn in packet order, which ends the use before any release behind it.
+    pub fn retire_for_respawn(&mut self) {
+        self.revoke_server_releases();
+        self.cancel_for_respawn();
+    }
+
+    /// Clears what waiting server releases owe, for an earlier control that ended the use.
+    fn revoke_server_releases(&mut self) {
+        self.waiting
+            .server
+            .values_mut()
+            .for_each(|owed| *owed = false);
     }
 
     /// Notes whether gameplay has input focus. Vanilla's focus and chat

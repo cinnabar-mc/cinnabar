@@ -220,6 +220,10 @@ pub(crate) fn advance(
     if !runtime.may_attempt(tick, resolved.outcome, target, swings) {
         return false;
     }
+    // Sent now, the use it starts would reach the server ahead of that release and be ended by it.
+    if resolved.outcome == LocalUse::UseItem && item_use.owes_server_release() {
+        return false;
+    }
     let start_destination = runtime
         .last_success_destination()
         .is_none()

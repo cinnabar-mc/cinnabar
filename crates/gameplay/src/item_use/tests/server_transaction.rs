@@ -98,6 +98,7 @@ fn server_uses_answer_with_the_requested_slot() {
         encoded(transaction_reply(
             request,
             ReplyContext {
+                sequence: 1,
                 held: requested(&player, request),
                 player_position: POSITION,
                 tick: 100,
@@ -153,6 +154,7 @@ fn an_item_attack_reply_reports_the_running_cooldown() {
         let reply = transaction_reply(
             Request::UseItemAsAttack { slot: 2, direction },
             ReplyContext {
+                sequence: 1,
                 held: selection(2, spear),
                 player_position: POSITION,
                 tick,
@@ -175,13 +177,15 @@ fn an_item_attack_reply_reports_the_running_cooldown() {
 #[test]
 fn a_server_release_answers_once_and_only_for_a_running_use() {
     let (player, world) = (player(), world());
-    let mut runtime = ItemUseRuntime::default();
     let mut physics = LocalPhysicsController::default();
-    let mut release = |runtime: &mut _| {
+    let mut release = |runtime: &mut ItemUseRuntime, sequence| {
+        let held = requested(&player, Request::ReleaseItem);
+        runtime.receive_server_release(sequence, &held);
         transaction_reply(
             Request::ReleaseItem,
             ReplyContext {
-                held: requested(&player, Request::ReleaseItem),
+                sequence,
+                held,
                 player_position: POSITION,
                 tick: 100,
                 world: &world,
@@ -191,17 +195,16 @@ fn a_server_release_answers_once_and_only_for_a_running_use() {
             },
         )
     };
-    assert!(release(&mut runtime).is_none());
+    let mut runtime = ItemUseRuntime::default();
+    assert!(release(&mut runtime, 1).is_none());
 
-    runtime.observe_press(true);
-    runtime.step(&frame(100, true));
-    assert!(runtime.is_using());
+    let mut runtime = using_bow();
     assert_eq!(
-        encoded(release(&mut runtime)),
+        encoded(release(&mut runtime, 2)),
         encoded(protocol::release_item_packet(held(2, BOW)).ok()),
     );
     assert!(!runtime.is_using());
-    assert!(release(&mut runtime).is_none());
+    assert!(release(&mut runtime, 3).is_none());
 
     // The use began with another item, so it stops without a release.
     runtime.observe_press(false);
@@ -213,40 +216,23 @@ fn a_server_release_answers_once_and_only_for_a_running_use() {
         "minecraft:trident",
     ));
     assert!(runtime.is_using());
-    assert!(release(&mut runtime).is_none());
+    assert!(release(&mut runtime, 4).is_none());
     assert!(!runtime.is_using());
 }
 
-/// An earlier control that stopped the use leaves nothing to release.
+/// A release answers for the use it finds on arrival, whatever happens before its turn.
 #[test]
-fn a_release_behind_a_server_stop_owes_no_reply() {
-    let mut runtime = using_bow();
-    let mut physics = LocalPhysicsController::default();
-    physics.stop_item_use_for_game_mode();
-    assert!(!runtime.release_for_server(&selection(2, BOW), &mut physics));
-    assert!(!runtime.is_using());
-}
-
-/// Until a received server release takes its turn, neither local play nor later server state ends
-/// the use it names.
-#[test]
-fn a_waiting_server_release_keeps_its_use() {
-    type End = fn(&mut ItemUseRuntime);
-    let ends: [(&str, End); 5] = [
+fn nothing_later_changes_what_a_waiting_server_release_owes() {
+    type Event = fn(&mut ItemUseRuntime);
+    let events: [(&str, Event); 6] = [
         ("input hold", |runtime| runtime.cancel_for_respawn()),
+        ("reselection", |runtime| runtime.retire_reselected_use(5)),
         ("item change", |runtime| {
             runtime.step(&UseFrame {
                 selection: Some(selection(2, MENU_ITEM)),
                 air_use: None,
                 ..frame(101, true)
             });
-        }),
-        ("item change before progress", |runtime| {
-            let eat = Some(assets::facts::ItemUseAnimationFact::Eat);
-            let changed = selection(2, MENU_ITEM);
-            runtime
-                .send_progress_tick(101, 7, Some(&changed), eat, |_| Ok::<(), ()>(()))
-                .unwrap();
         }),
         ("button-up", |runtime| {
             runtime.step(&frame(101, false));
@@ -255,35 +241,116 @@ fn a_waiting_server_release_keeps_its_use() {
             runtime.adopt_server_using_item(Some(false));
             runtime.resolve_server_using_item(&frame(101, true));
         }),
+        ("another frame", |runtime| {
+            runtime.receive_server_release(1, &selection(5, MENU_ITEM));
+        }),
     ];
-    for (name, end) in ends {
-        for waits in [false, true] {
-            let mut runtime = using_bow();
-            runtime.await_server_release(waits);
-            end(&mut runtime);
-            assert_eq!(runtime.is_using(), waits, "{name}, waits: {waits}");
+    for (name, event) in events {
+        let mut runtime = using_bow();
+        runtime.receive_server_release(1, &selection(2, BOW));
+        assert!(!runtime.is_using(), "{name}");
+        event(&mut runtime);
+        assert!(
+            runtime.settle_server_release(1, &mut Default::default()),
+            "{name}"
+        );
+    }
+}
+
+/// A use started since the release arrived is not the one it ends.
+#[test]
+fn a_newer_use_outlives_a_waiting_server_release() {
+    type Start = fn(&mut ItemUseRuntime);
+    let starts: [(&str, Start); 2] = [
+        ("air use", |runtime| {
+            runtime.observe_press(true);
+            runtime.step(&frame(110, true));
+        }),
+        ("block use", |runtime| {
+            assert!(runtime.start_use_on(selection(2, BOW), 200, 1.0, 110));
+        }),
+    ];
+    for (name, start) in starts {
+        for (mut runtime, owed) in [(using_bow(), true), (ItemUseRuntime::default(), false)] {
+            runtime.receive_server_release(1, &selection(2, BOW));
+            start(&mut runtime);
+            let mut physics = LocalPhysicsController::default();
+            physics.write_local_using_item(true);
             assert_eq!(
-                runtime.release_for_server(&selection(2, BOW), &mut Default::default()),
-                waits,
-                "{name}, waits: {waits}"
+                runtime.settle_server_release(1, &mut physics),
+                owed,
+                "{name}"
             );
+            assert!(runtime.is_using(), "{name}, owed: {owed}");
+            assert!(physics.live_using_item(), "{name}, owed: {owed}");
         }
     }
 }
 
-/// A death ahead of the waiting release ends the use, and a button-up ahead of it keeps its own
-/// release.
+/// A new use must not reach the server ahead of the release its predecessor still owes.
 #[test]
-fn earlier_events_still_end_a_use_ahead_of_a_server_release() {
+fn a_press_waits_for_the_owed_server_release() {
     let mut runtime = using_bow();
-    runtime.await_server_release(true);
-    runtime.retire_for_respawn();
-    assert!(!runtime.is_using());
+    runtime.receive_server_release(1, &selection(2, BOW));
+    runtime.observe_press(true);
+    let mut swings = Default::default();
+    let mut admit = |runtime: &mut _| {
+        let mut sent = Vec::new();
+        step_and_send(runtime, &mut swings, &frame(110, true), 7, 6, |packets| {
+            sent.extend(packets.iter().map(use_kind));
+            Ok(())
+        });
+        sent
+    };
+    assert!(admit(&mut runtime).is_empty());
+    assert!(runtime.settle_server_release(1, &mut Default::default()));
+    assert_eq!(admit(&mut runtime), ["use"]);
+    assert!(runtime.is_using());
+}
+
+/// What reached the use ahead of the release still counts: a death or server stop leaves nothing
+/// owed, a button-up keeps its own release, and an earlier server start is cleared.
+#[test]
+fn earlier_events_come_before_a_waiting_server_release() {
+    let bow = selection(2, BOW);
+    type Event = fn(&mut ItemUseRuntime);
+    let stops: [(&str, Event); 2] = [
+        ("death", |runtime| runtime.retire_for_respawn()),
+        ("server stop", |runtime| runtime.stop_for_server_control()),
+    ];
+    for (name, stop) in stops {
+        let mut runtime = using_bow();
+        runtime.receive_server_release(1, &bow);
+        stop(&mut runtime);
+        assert!(
+            !runtime.settle_server_release(1, &mut Default::default()),
+            "{name}"
+        );
+    }
 
     let mut runtime = using_bow();
     runtime.observe_use_button(false);
-    runtime.await_server_release(true);
+    runtime.receive_server_release(1, &bow);
     assert_eq!(kinds(&runtime.step(&frame(101, false))), ["release"]);
+    assert!(!runtime.settle_server_release(1, &mut Default::default()));
+
+    let mut runtime = ItemUseRuntime::default();
+    runtime.adopt_server_using_item(Some(true));
+    runtime.receive_server_release(1, &bow);
+    runtime.adopt_server_using_item(Some(true));
+    assert!(!runtime.resolve_server_using_item(&frame(101, false)));
+    assert!(!runtime.settle_server_release(1, &mut Default::default()));
+    assert!(!runtime.resolve_server_using_item(&frame(102, false)));
+}
+
+/// A server stop applied but not yet observed by item use leaves nothing to release.
+#[test]
+fn a_release_behind_a_server_stop_owes_no_reply() {
+    let mut runtime = using_bow();
+    let mut physics = LocalPhysicsController::default();
+    physics.stop_item_use_for_game_mode();
+    runtime.receive_server_release(1, &selection(2, BOW));
+    assert!(!runtime.settle_server_release(1, &mut physics));
     assert!(!runtime.is_using());
 }
 

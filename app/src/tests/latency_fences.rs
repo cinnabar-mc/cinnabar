@@ -634,6 +634,80 @@ fn a_release_refused_by_a_full_queue_is_answered_when_it_drains() {
     assert_eq!(encoded(&sent), encoded(&expected));
 }
 
+/// An item attack reply reads the cooldowns the server started before it, never a later one.
+#[test]
+fn an_item_attack_reply_reads_server_cooldowns_in_packet_order() {
+    let spear = protocol::vanilla_item_registry()
+        .iter()
+        .find(|item| item.identifier.as_ref() == "minecraft:iron_spear")
+        .unwrap()
+        .network_id;
+    let direction = [0.0, 0.0, 1.0];
+    let attack = || {
+        WorldEvent::TransactionRequest(TransactionRequestEvent::UseItemAsAttack {
+            slot: 0,
+            direction,
+        })
+    };
+    for waits in [false, true] {
+        let (mut app, mut packets) = transaction_app(16);
+        {
+            let mut world = app.world_mut().resource_mut::<ClientWorld>();
+            let stream = world.stream_mut().unwrap();
+            assert!(stream.seed_item_registry(ItemRegistryEvent {
+                entries: protocol::vanilla_item_registry(),
+            }));
+            // Without a piercing weapon only the server starts this timer.
+            let timing = protocol::ItemAttackTiming {
+                attack_cooldown: Some(protocol::ItemAttackCooldown {
+                    category: "fixture:jab".into(),
+                    ticks: 20,
+                }),
+                ..Default::default()
+            };
+            stream.set_item_attack_timings(std::sync::Arc::new(
+                [("minecraft:iron_spear".into(), timing)]
+                    .into_iter()
+                    .collect(),
+            ));
+        }
+        if waits {
+            queue_old_input(&mut app);
+        }
+        let stack = held_stack(spear);
+        let cooldown = WorldEvent::ItemCooldown(protocol::ItemCooldownEvent {
+            category: "fixture:jab".into(),
+            ticks: 20,
+        });
+        receive(&mut app, 1, [slot(0, &stack), attack(), cooldown, attack()]);
+        app.update();
+        if waits {
+            assert!(packets.drain().is_empty());
+            flush_inputs(&mut app);
+            assert_eq!(packets.drain().len(), 1);
+            app.update();
+        }
+        let expected = [false, true].map(|on_cooldown| {
+            protocol::use_item_as_attack_packet(
+                protocol::HeldItemRequest {
+                    hand: protocol::ItemUseHand::Mainhand,
+                    selected_slot: 0,
+                    selected_item: verified(&stack),
+                    player_position: reply_position(&app),
+                },
+                direction,
+                on_cooldown,
+            )
+            .unwrap()
+        });
+        assert_eq!(
+            encoded(&packets.drain()),
+            encoded(&expected),
+            "waits: {waits}"
+        );
+    }
+}
+
 /// The release clears the use flag in packet order, so a server start behind it survives.
 #[test]
 fn a_server_use_start_after_a_release_survives_it() {

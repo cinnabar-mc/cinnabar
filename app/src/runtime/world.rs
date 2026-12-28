@@ -276,8 +276,10 @@ pub(crate) fn reconcile_world_stream_before_physics(
         stream.current_dimension(),
         &mut server_camera,
     );
+    // A cooldown behind a waiting item attack must not show in its reply.
     crate::item_use::server_cooldowns::apply(
         stream,
+        requested_items.next_item_attack(),
         movement.completed_tick(),
         item_use.as_deref_mut(),
         melee.as_deref_mut(),
@@ -296,7 +298,9 @@ pub(crate) fn reconcile_world_stream_before_physics(
     respawn.retain_committed_input_hold(&controls);
     requested_items.retire(stream.committed_sequence(), &controls);
     if let Some(item_use) = item_use.as_deref_mut() {
-        item_use.await_server_release(requested_items.release_waits());
+        for (sequence, held) in requested_items.releases() {
+            item_use.receive_server_release(sequence, held);
+        }
     }
     let latency_blocked = network
         .as_ref()
@@ -366,8 +370,11 @@ pub(crate) fn reconcile_world_stream_before_physics(
                 }
                 CommittedControlEvent::TransactionRequest { sequence, request } => {
                     let held = requested_items.take(sequence)?;
-                    // Vanilla refuses every transaction while the player is dead.
-                    if respawn.awaiting_respawn() {
+                    // Vanilla refuses every transaction while the player is dead. The death
+                    // itself already cleared what a release behind it owes.
+                    if respawn.awaiting_respawn()
+                        && request != protocol::TransactionRequestEvent::ReleaseItem
+                    {
                         return None;
                     }
                     let player_position = movement
@@ -376,6 +383,7 @@ pub(crate) fn reconcile_world_stream_before_physics(
                     gameplay::transaction_reply::transaction_reply(
                         request,
                         gameplay::transaction_reply::ReplyContext {
+                            sequence,
                             held,
                             player_position,
                             tick: movement.completed_tick(),
@@ -391,6 +399,13 @@ pub(crate) fn reconcile_world_stream_before_physics(
             match network.send_control_reply(reply) {
                 Ok(()) => {
                     movement.set_control_fence_pending(network.has_pending_latency_reply());
+                    crate::item_use::server_cooldowns::apply(
+                        stream,
+                        requested_items.next_item_attack(),
+                        movement.completed_tick(),
+                        item_use.as_deref_mut(),
+                        melee.as_deref_mut(),
+                    );
                     gameplay::movement::trace_server_control(&movement, &local_physics, &control)
                 }
                 Err(protocol::BatchSendError::Full) => {

@@ -72,6 +72,14 @@ pub(crate) fn press(
     runtime.observe_use_button(held);
     // A frame with an admitted pulse has no physical use press, so its press edge is the pulse.
     let pressed = allowed && input.edge.pressed;
+    if runtime.owes_server_release() {
+        // The held-use pass starts this press once that release is out.
+        runtime.observe_press(pressed);
+        if context.pulse.as_ref().is_some_and(|policy| policy.pulse) {
+            runtime.mark_pulse();
+        }
+        return;
+    }
     let mut pending = if context.pulse.as_ref().is_some_and(|policy| policy.pulse) {
         gameplay::item_use::PendingUseInput::pulse(pressed)
     } else {

@@ -663,7 +663,7 @@ fn drain(stream: &mut WorldStream) -> (Consumers, String) {
     while let Some(shape) = stream.pop_primitive_shapes() {
         shapes.push(shape);
     }
-    let cooldowns: Vec<_> = std::iter::from_fn(|| stream.pop_item_cooldown()).collect();
+    let cooldowns: Vec<_> = std::iter::from_fn(|| stream.pop_item_cooldown(u64::MAX)).collect();
     // Stream identities differ per fixture instance, not by actor state.
     let contents =
         format!("{controls:?}{ui:?}{audio:?}{camera:?}{particles:?}{shapes:?}{cooldowns:?}")

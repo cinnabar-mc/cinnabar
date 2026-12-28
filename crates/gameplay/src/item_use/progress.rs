@@ -33,9 +33,7 @@ impl ItemUseRuntime {
             return Ok(());
         };
         if active.selection_changed(Some(selection)) || selection.item.is_empty() {
-            if !self.waiting.server {
-                self.stop_without_release();
-            }
+            self.stop_without_release();
             return Ok(());
         }
         if active.last_progress_tick.is_some_and(|last| tick <= last) {

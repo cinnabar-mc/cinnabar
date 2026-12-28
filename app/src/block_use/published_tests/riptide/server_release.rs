@@ -24,9 +24,8 @@ fn hold_use(world: &mut World) {
     ));
 }
 
-/// One production frame: ingress, ordered controls, inventory, then the item-use phases around
-/// the movement flush.
-fn frame(world: &mut World, first: u64, events: Vec<WorldEvent>) {
+/// The start of a production frame: ingress, ordered controls, then inventory.
+fn receive(world: &mut World, first: u64, events: Vec<WorldEvent>) {
     crate::tests::receive_world_events(world, 7, first, events);
     world
         .run_system_cached(crate::runtime::world::reconcile_world_stream_before_physics)
@@ -34,8 +33,27 @@ fn frame(world: &mut World, first: u64, events: Vec<WorldEvent>) {
     world
         .run_system_cached(crate::ui_runtime::drain_inventory_authority)
         .unwrap();
+}
+
+/// One production frame with Use held, ending in the item-use phases around the movement flush.
+fn frame(world: &mut World, first: u64, events: Vec<WorldEvent>) {
+    receive(world, first, events);
     hold_use(world);
     respawn::item_phases(world);
+}
+
+/// The item-use transactions sent so far, in order.
+fn transactions(captured: &mut client_session::CapturedPackets) -> Vec<&'static str> {
+    captured
+        .drain()
+        .iter()
+        .filter_map(observe_transaction)
+        .map(|transaction| match transaction.body {
+            TransactionBody::ItemUse(_) => "use",
+            TransactionBody::Release(_) => "release",
+            _ => "other",
+        })
+        .collect()
 }
 
 /// How many releases the client sends when `events` arrive in one frame behind an older input.
@@ -48,12 +66,8 @@ fn releases(events: Vec<WorldEvent>) -> usize {
     for _ in 0..2 {
         frame(&mut world, 0, Vec::new());
     }
-    captured
-        .drain()
-        .iter()
-        .filter_map(observe_transaction)
-        .filter(|transaction| matches!(transaction.body, TransactionBody::Release(_)))
-        .count()
+    let sent = transactions(&mut captured);
+    sent.iter().filter(|kind| **kind == "release").count()
 }
 
 fn release() -> WorldEvent {
@@ -118,4 +132,96 @@ fn a_release_after_a_death_stays_unanswered() {
     assert_eq!(releases(vec![death(), release()]), 0);
     let probe = WorldEvent::NetworkStackLatency(1);
     assert_eq!(releases(vec![probe, death(), release()]), 0);
+}
+
+/// Selects slot 1 as an expired ordered edge does.
+fn select_slot_1(world: &mut World) {
+    world
+        .run_system_cached_with(
+            crate::hotbar::ordered::select,
+            semantic_input::Action::Hotbar2,
+        )
+        .unwrap();
+}
+
+/// Starts a held use of slot 1, as pressing Use with a brush on a block does.
+fn use_slot_1_on_a_block(world: &mut World) {
+    item_use_tests::set_air_stack(world, 1, 300, 1, [].into());
+    select_slot_1(world);
+    let player = world.resource::<client_state::PlayerRuntime>();
+    let selection = gameplay::mining::verified_selection(player).unwrap();
+    assert_eq!(selection.slot, 1);
+    let tick = world.resource::<MovementTicker>().next_tick();
+    assert!(
+        world
+            .resource_mut::<ItemUseRuntime>()
+            .start_use_on(selection, 200, 1.0, tick)
+    );
+    respawn::use_button(world, true);
+}
+
+/// Lets go of Use and presses it again while the older input still waits.
+fn press_again(world: &mut World) {
+    respawn::use_button(world, false);
+    world
+        .run_system_cached(crate::item_use::prepare_item_release)
+        .unwrap();
+    world
+        .run_system_cached(crate::item_use::produce_item_use)
+        .unwrap();
+    respawn::use_button(world, true);
+}
+
+/// A waiting release answers for the use it arrived to end, and only for that one: the player's
+/// next selection or use neither drops the answer nor is ended by it.
+#[test]
+fn local_play_does_not_change_what_a_waiting_release_ends() {
+    type Play = fn(&mut World);
+    let cases: [(&str, bool, Play, &[&str], bool); 5] = [
+        ("selection", true, select_slot_1, &["release"], false),
+        ("block use", true, use_slot_1_on_a_block, &["release"], true),
+        ("press", true, press_again, &["release", "use"], true),
+        (
+            "block use from idle",
+            false,
+            use_slot_1_on_a_block,
+            &[],
+            true,
+        ),
+        ("press from idle", false, press_again, &["use"], true),
+    ];
+    let mut wrong = Vec::new();
+    for (name, in_use, play, sent, using) in cases {
+        let (mut world, mut captured) = respawn::charging_world(2);
+        if !in_use {
+            respawn::use_button(&mut world, false);
+            respawn::item_phases(&mut world);
+            // The button-up's own release follows the next input.
+            tick(&mut world);
+            respawn::item_phases(&mut world);
+            assert!(!world.resource::<MovementTicker>().has_held_release());
+        }
+        assert_eq!(world.resource::<ItemUseRuntime>().is_using(), in_use);
+        // Past the delay between two uses.
+        world
+            .resource_mut::<Time<Real>>()
+            .advance_by(std::time::Duration::from_secs(1));
+        captured.drain();
+        tick(&mut world);
+        receive(&mut world, 3, vec![release()]);
+        play(&mut world);
+        respawn::item_phases(&mut world);
+        for _ in 0..2 {
+            receive(&mut world, 0, Vec::new());
+            respawn::item_phases(&mut world);
+        }
+        let result = (
+            transactions(&mut captured),
+            world.resource::<ItemUseRuntime>().is_using(),
+        );
+        if result != (sent.to_vec(), using) {
+            wrong.push((name, result));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }

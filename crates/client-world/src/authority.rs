@@ -175,7 +175,8 @@ struct CommittedQueues {
     committed_audio: VecDeque<CommittedAudioEvent>,
     committed_camera: VecDeque<CommittedCameraEvent>,
     committed_primitive_shapes: VecDeque<PrimitiveShapesEvent>,
-    committed_item_cooldowns: VecDeque<protocol::ItemCooldownEvent>,
+    /// Server-started cooldowns, each with its packet sequence.
+    committed_item_cooldowns: VecDeque<(u64, protocol::ItemCooldownEvent)>,
     committed_particles: crate::ParticleQueue,
 }
 
