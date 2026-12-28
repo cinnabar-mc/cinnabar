@@ -436,6 +436,11 @@ impl CachedScreen {
         })
     }
 
+    /// Whether the label drawn at `key` takes its text from the controller's global `input`.
+    pub fn text_derives_from(&self, key: &str, input: &str) -> bool {
+        self.binding.text_derives_from(key, input)
+    }
+
     /// The last laid-out draw nodes, in virtual px.
     pub fn nodes(&self) -> &[json_ui::DrawNode] {
         self.laid

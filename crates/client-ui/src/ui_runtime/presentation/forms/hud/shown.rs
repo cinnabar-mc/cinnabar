@@ -2,15 +2,16 @@
 
 use std::sync::Arc;
 
-use json_ui::{Animator, Draw, DrawNode, HudTextInstance, Timed};
+use json_ui::{Animator, Draw, HudText, Timed};
 use ui::{ShownTexts, TimedText};
+use ui_engine::cached_screen::CachedScreen;
 use ui_screens::text::bounded_text;
 
 use super::{UiPresentationRuntime, UiRuntime, semantic};
 
 /// The last painted HUD, whose fades are sampled at one moment without advancing them.
 struct Painted<'a> {
-    nodes: &'a [DrawNode],
+    screen: &'a CachedScreen,
     clocks: &'a std::collections::BTreeMap<String, f64>,
     animator: Animator,
     now: f64,
@@ -18,19 +19,24 @@ struct Painted<'a> {
 
 impl Painted<'_> {
     /// Whether a label showing `text` is still drawn or about to fade in: any label of the
-    /// controller's own `instance`, or another control bound to the same text. None when the HUD
-    /// laid out no such label. List rows are skipped, as chat may repeat a title.
-    fn shows(&mut self, instance: Option<HudTextInstance>, text: &str) -> Option<bool> {
+    /// instance created for `kind`, or another one drawing all of `text` from its binding. None
+    /// when the HUD laid out no such label. Other labels may repeat the words, as a sidebar
+    /// heading or chat line can.
+    fn shows(&mut self, kind: HudText, text: &str) -> Option<bool> {
         let text = bounded_text(text, protocol::MAX_UI_TEXT_BYTES);
         let mut labels = Vec::new();
-        for node in self.nodes {
-            let owned = instance.is_some_and(|instance| instance.holds(&node.key));
+        for node in self.screen.nodes() {
+            let owned = kind.holds(&node.key);
             if owned {
                 // Any control of the instance may be the one whose fade removes it.
                 node.lasts(&mut self.animator, self.now, Some(self.clocks));
             }
             if let Draw::Text { text: drawn, .. } = &node.draw
-                && (owned || drawn == text && !node.key.contains('['))
+                && (owned
+                    || drawn == text
+                        && kind.binding().is_some_and(|binding| {
+                            self.screen.text_derives_from(&node.key, binding)
+                        }))
             {
                 labels.push(node);
             }
@@ -63,48 +69,49 @@ impl UiPresentationRuntime {
         let hud = runtime.hud();
         let model = &self.hud.hud_cache.model;
         let mut painted = Painted {
-            nodes: self.screens.hud.hud.nodes(),
+            screen: &self.screens.hud.hud,
             clocks: self.screens.hud.clocks(),
             animator: Animator::new(),
             now: semantic::seconds(hud.presentation_millis()),
         };
-        let mut shown = |instance, model: &Option<Timed>, request: Option<&TimedText>, timed| {
+        let mut shown = |kind, model: &Option<Timed>, request: Option<&TimedText>, timed| {
             let request = request.filter(|request| !request.text.is_empty())?;
             painted_from(model, request)
-                .then(|| painted.shows(Some(instance), &request.text))
+                .then(|| painted.shows(kind, &request.text))
                 .flatten()
                 .unwrap_or(timed)
                 .then(|| Arc::clone(&request.text))
         };
         let actionbar = shown(
-            HudTextInstance::ActionBar,
+            HudText::ActionBar,
             &model.actionbar,
             hud.actionbar_request(),
             hud.actionbar().is_some(),
         );
         let tip = shown(
-            HudTextInstance::Tip,
+            HudText::Tip,
             &model.tip,
             hud.tip_request(),
             hud.tip().is_some(),
         );
         let [popup, jukebox] = semantic::popups(player, runtime);
-        let popup = shown(HudTextInstance::Popup, &model.popup, popup, true);
-        let jukebox_popup = shown(
-            HudTextInstance::JukeboxPopup,
-            &model.jukebox_popup,
-            jukebox,
-            true,
-        );
+        let popup = shown(HudText::Popup, &model.popup, popup, true);
+        let jukebox_popup = shown(HudText::JukeboxPopup, &model.jukebox_popup, jukebox, true);
         // Packs may keep a label on the latest title after its own control is gone.
-        let mut latest = |text: Option<&Arc<str>>, model: &Option<String>, timed| {
+        let mut latest = |kind, text: Option<&Arc<str>>, model: &Option<String>, timed| {
             let text = text.filter(|text| !text.is_empty())?;
             let current = model.as_deref() == Some(bounded_text(text, protocol::MAX_UI_TEXT_BYTES));
-            (timed || current && painted.shows(None, text) == Some(true)).then(|| Arc::clone(text))
+            (timed || current && painted.shows(kind, text) == Some(true)).then(|| Arc::clone(text))
         };
         ShownTexts {
-            title: latest(hud.latest_title(), &model.title_text, hud.title().is_some()),
+            title: latest(
+                HudText::Title,
+                hud.latest_title(),
+                &model.title_text,
+                hud.title().is_some(),
+            ),
             subtitle: latest(
+                HudText::Subtitle,
                 hud.latest_subtitle(),
                 &model.subtitle_text,
                 hud.subtitle().is_some(),

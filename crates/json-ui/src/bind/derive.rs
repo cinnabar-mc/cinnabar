@@ -1,8 +1,10 @@
-//! Traces controller values through a tree's bindings, without binding it.
+//! Traces controller values through a tree's bindings.
 
 use std::collections::{HashMap, HashSet};
 
+use super::BindState;
 use super::spec::{self, Kind};
+use super::state::{KEY_ROOT, key_hash};
 use crate::tree::ResolvedControl;
 
 /// One binding: the properties it reads, the named control whose bag holds them when not its
@@ -48,6 +50,63 @@ pub fn derives_from(root: &ResolvedControl, target: &str, inputs: &[&str]) -> Ve
     (0..count)
         .map(|control| derived.contains(&(control, target)))
         .collect()
+}
+
+impl BindState {
+    /// Whether the text of the label at layout `key` comes from the controller's global `input`, as
+    /// the last bind resolved its bindings: directly or through other properties and controls.
+    pub fn text_derives_from(&self, key: &str, input: &str) -> bool {
+        let Some(tree) = self.tree.as_deref() else {
+            return false;
+        };
+        let key = key_hash(KEY_ROOT, key.as_bytes());
+        let Some(text) = super::reuse::find(tree, key)
+            .and_then(|label| label.src.prop("text"))
+            .and_then(serde_json::Value::as_str)
+        else {
+            return false;
+        };
+        // Each property to explain, with the control whose bag holds it.
+        let mut traced = vec![(key, text)];
+        let mut next = 0;
+        while let Some(&(owner, property)) = traced.get(next) {
+            next += 1;
+            let Some(node) = super::reuse::find(tree, owner) else {
+                continue;
+            };
+            for (index, binding) in node.bindings.iter().enumerate() {
+                let (source, target, holder) = match &binding.kind {
+                    Kind::Global { source, rename } => (source, rename, owner),
+                    Kind::View { source, target, .. } => {
+                        match node.memory.view_sources.get(&index) {
+                            Some(Some(holder)) => (source, target, *holder),
+                            _ => continue,
+                        }
+                    }
+                    // Collection items answer these, not the controller's globals.
+                    Kind::Collection { .. } | Kind::Details { .. } => continue,
+                };
+                // Without a target each property is written under its own name.
+                let writes = match target.is_empty() {
+                    true => source.properties().any(|name| name == property),
+                    false => target == property,
+                };
+                if !writes {
+                    continue;
+                }
+                for name in source.properties() {
+                    // A control's own bindings ask the controller for what its bag lacks.
+                    if holder == owner && name == input {
+                        return true;
+                    }
+                    if !traced.contains(&(holder, name)) {
+                        traced.push((holder, name));
+                    }
+                }
+            }
+        }
+        false
+    }
 }
 
 /// Numbers `control`'s subtree in tree order, gathering its names and bindings.

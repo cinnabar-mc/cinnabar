@@ -167,19 +167,42 @@ const JUKEBOX_CLOCK: &str = "popup_jukebox_text";
 /// The tip text's own fade clock, named by `hud_tip_text`'s `$destroy_id`.
 const TIP_CLOCK: &str = "popup_tip_text";
 
-/// The factory instance the HUD controller creates for one server text.
+/// The globals the controller answers with server texts, for any control to bind.
+const TITLE_BINDING: &str = "#hud_title_text_string";
+const SUBTITLE_BINDING: &str = "#hud_subtitle_text_string";
+const TIP_BINDING: &str = "#tip_text";
+const ITEM_BINDING: &str = "#item_text";
+const JUKEBOX_BINDING: &str = "#jukebox_text";
+
+/// One server text, as the HUD controller hands it to the templates.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HudTextInstance {
+pub enum HudText {
+    Title,
+    Subtitle,
     ActionBar,
     Tip,
     Popup,
     JukeboxPopup,
 }
 
-impl HudTextInstance {
-    /// Whether the control laid out at `key` is this instance or lies inside it.
+impl HudText {
+    /// The global this text is bound from; the action bar only reaches its own instance.
+    pub fn binding(self) -> Option<&'static str> {
+        match self {
+            Self::Title => Some(TITLE_BINDING),
+            Self::Subtitle => Some(SUBTITLE_BINDING),
+            Self::ActionBar => None,
+            Self::Tip => Some(TIP_BINDING),
+            Self::Popup => Some(ITEM_BINDING),
+            Self::JukeboxPopup => Some(JUKEBOX_BINDING),
+        }
+    }
+
+    /// Whether the control laid out at `key` is the factory instance created for this text alone,
+    /// or lies inside it. The title and subtitle share theirs, so neither owns it.
     pub fn holds(self, key: &str) -> bool {
         let name = match self {
+            Self::Title | Self::Subtitle => return false,
             Self::ActionBar => ACTIONBAR_CLOCK,
             Self::Tip => TIP_CLOCK,
             Self::Popup => POPUP_CLOCK,
@@ -437,7 +460,7 @@ fn hotbar_data(data: &mut DataSource, model: &HudModel, _: Option<&DataSource>) 
 fn text_data(data: &mut DataSource, model: &HudModel, _: Option<&DataSource>) {
     titles(data, model);
     if let Some(tip) = &model.tip {
-        data.set_global("#tip_text", Scalar::Text(tip.text.clone()));
+        data.set_global(TIP_BINDING, Scalar::Text(tip.text.clone()));
         // The tip text's own factory: its `$destroy_id` names the instance the
         // fade removes, and the clock restarts that fade on a re-send.
         data.set_factory(
@@ -467,14 +490,14 @@ fn text_data(data: &mut DataSource, model: &HudModel, _: Option<&DataSource>) {
             .var("show_text_background", Value::Bool(true))
     };
     if let Some(popup) = &model.popup {
-        data.set_global("#item_text", Scalar::Text(popup.text.clone()));
+        data.set_global(ITEM_BINDING, Scalar::Text(popup.text.clone()));
         item_text.push(popup_request("item_text", POPUP_CLOCK));
     } else if let Some(item) = &model.item_name {
-        data.set_global("#item_text", Scalar::Text(item.text.clone()));
+        data.set_global(ITEM_BINDING, Scalar::Text(item.text.clone()));
         item_text.push(item_request("item_text", ITEM_NAME_CLOCK));
     }
     if let Some(popup) = &model.jukebox_popup {
-        data.set_global("#jukebox_text", Scalar::Text(popup.text.clone()));
+        data.set_global(JUKEBOX_BINDING, Scalar::Text(popup.text.clone()));
         item_text.push(popup_request("jukebox_text", JUKEBOX_CLOCK));
     }
     if !item_text.is_empty() {
@@ -638,7 +661,7 @@ mod tests;
 
 fn titles(data: &mut DataSource, model: &HudModel) {
     data.set_global(
-        "#hud_title_text_string",
+        TITLE_BINDING,
         Scalar::Text(model.title_text.clone().unwrap_or_else(|| {
             model
                 .title
@@ -647,7 +670,7 @@ fn titles(data: &mut DataSource, model: &HudModel) {
         })),
     );
     data.set_global(
-        "#hud_subtitle_text_string",
+        SUBTITLE_BINDING,
         Scalar::Text(model.subtitle_text.clone().unwrap_or_else(|| {
             model
                 .title

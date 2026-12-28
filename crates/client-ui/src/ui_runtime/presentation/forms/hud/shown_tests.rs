@@ -19,18 +19,30 @@ struct Fixture {
     presentation: UiPresentationRuntime,
 }
 
+/// A label drawing the controller's global `text`.
+fn label(text: &str) -> Value {
+    json!({"type":"label","text":text,"localize":false,"bindings":[{"binding_name":text}]})
+}
+
+/// A panel holding what the controller creates through `factory`.
+fn created(factory: &str, ids: Value) -> Value {
+    json!({"type":"stack_panel","size":["100%","100%c"],
+        "factory":{"name":factory,"control_ids":ids}})
+}
+
 impl Fixture {
     /// A survival player under a HUD whose action bar label runs `anims`, with labels bound to the
     /// tip and the latest title outside the controller's own controls.
     fn new(anims: Value) -> Self {
-        let created = |factory: &str, ids: Value| {
-            json!({"type":"stack_panel","size":["100%","100%c"],
-                "factory":{"name":factory,"control_ids":ids}})
-        };
-        let label = |text: &str, anims: Value| {
-            json!({"type":"label","text":text,"localize":false,"anims":anims,
-                "bindings":[{"binding_name":text}]})
-        };
+        Self::with(
+            anims,
+            json!([{"tip_label":label("#tip_text")},
+                {"title_label":label("#hud_title_text_string")}]),
+        )
+    }
+
+    /// The same HUD with `controls` in place of those two labels.
+    fn with(anims: Value, controls: Value) -> Self {
         let hud = json!({"namespace":"hud",
         "stay":{"anim_type":"wait","duration":1.0,"next":"@hud.fade"},
         "fade":{"anim_type":"alpha","from":1,"to":0,"duration":0.5},
@@ -38,15 +50,15 @@ impl Fixture {
         "fade_removed":{"anim_type":"alpha","from":1,"to":0,"duration":0.5,
             "destroy_at_end":"hud_actionbar_text"},
         "message":{"type":"label","text":"$actionbar_text","localize":false,"anims":anims},
-        "popup":label("#item_text", json!([])),
-        "jukebox":label("#jukebox_text", json!([])),
+        "caption":label("#hud_title_text_string"),
+        "popup":label("#item_text"),
+        "jukebox":label("#jukebox_text"),
         "hud_screen":{"type":"screen","controls":[
             {"actionbars":created("hud_actionbar_text_factory",
                 json!({"hud_actionbar_text":"@hud.message"}))},
             {"items":created("item_text_factory",
                 json!({"item_text":"@hud.popup","jukebox_text":"@hud.jukebox"}))},
-            {"tip_label":label("#tip_text", json!([]))},
-            {"title_label":label("#hud_title_text_string", json!([]))}
+            {"pack":{"type":"panel","controls":controls}}
         ]}});
         let mut presentation = mini_engine_presentation();
         presentation.set_server_ui_pack(&ServerUiPack {
@@ -180,4 +192,78 @@ fn popups_end_when_gameplay_hides_them() {
         [shown.popup, shown.jukebox_popup]
     };
     assert_eq!(shown, [None, None]);
+}
+
+#[test]
+fn a_sidebar_heading_repeating_a_text_does_not_keep_it() {
+    let mut fixture = Fixture::with(
+        json!(["@hud.stay_removed"]),
+        json!([{"heading":label("#objective_sidebar_name")}]),
+    );
+    fixture
+        .runtime
+        .session
+        .scoreboards
+        .apply(
+            1,
+            ui::ScoreboardEvent::DisplayObjective {
+                display_slot: "sidebar".into(),
+                objective_name: "objective".into(),
+                display_name: "Arena".into(),
+                criteria_name: "dummy".into(),
+                sort_order: 1,
+            },
+        )
+        .unwrap();
+    let hud = fixture.hud();
+    hud.set_subtitle("Arena".into(), 1, 100);
+    hud.set_title("Arena".into(), 2, 100);
+    hud.set_actionbar("Arena".into(), 3, 100);
+    hud.set_tip("Arena".into(), 4, 100);
+    let text = || Some(Arc::from("Arena"));
+    let mut expected = ShownTexts {
+        title: text(),
+        subtitle: text(),
+        actionbar: text(),
+        tip: text(),
+        ..Default::default()
+    };
+    assert_eq!(fixture.draw(100), expected);
+    expected.actionbar = None;
+    assert_eq!(fixture.draw(1_700), expected, "its own label was removed");
+    for _ in 0..2 {
+        assert_eq!(fixture.draw(30_000), ShownTexts::default());
+    }
+    let heading = |node: &json_ui::DrawNode| matches!(&node.draw, json_ui::Draw::Text { text, .. } if text == "Arena");
+    let nodes = fixture.presentation.screens.hud.hud.nodes();
+    assert!(nodes.iter().any(heading), "the heading still draws");
+}
+
+#[test]
+fn a_label_that_gets_the_title_through_other_controls_keeps_it() {
+    let feed = |scope: Value| {
+        let mut view = json!({"binding_type":"view","source_control_name":"feed",
+            "source_property_name":"(#words + '')","target_property_name":"#text"});
+        view.as_object_mut()
+            .unwrap()
+            .extend(scope.as_object().unwrap().clone());
+        json!([
+            {"feed":{"type":"panel","size":[1,1],"bindings":[
+                {"binding_name":"#hud_title_text_string","binding_name_override":"#words"}]}},
+            {"reader":{"type":"label","text":"#text","localize":false,"bindings":[view]}}
+        ])
+    };
+    for controls in [
+        feed(json!({})),
+        feed(json!({"resolve_sibling_scope":true})),
+        json!([{"tips":created("hud_tip_text_factory", json!({"tip_text":"@hud.caption"}))}]),
+    ] {
+        let mut fixture = Fixture::with(json!([]), controls.clone());
+        fixture.hud().set_tip("Players".into(), 1, 100);
+        fixture.hud().set_title("Arena".into(), 2, 100);
+        for now in [100, 30_000] {
+            let shown = fixture.draw(now);
+            assert_eq!(shown.title.as_deref(), Some("Arena"), "{now} {controls}");
+        }
+    }
 }
