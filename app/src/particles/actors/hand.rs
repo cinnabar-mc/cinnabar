@@ -118,6 +118,11 @@ impl HandPlacement<'_> {
                     .lerp(current[i].into(), instance.partial_tick)
                     .to_array()
             });
+            // A visibility mask zeroes the bone's affine rows. A lower layer can
+            // still draw the same geometry with this locator exposed.
+            if pose == [[0.; 4]; 3] {
+                continue;
+            }
             let [x, y, z, _] = (matrix(instance.world_from_actor) * matrix(pose))
                 .transpose()
                 .to_cols_array_2d();
