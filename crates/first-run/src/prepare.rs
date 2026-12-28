@@ -161,7 +161,7 @@ fn run(
     compiler.prepare(&staged, fetch_font, |event| {
         match event {
             Event::Start { name, label } => running.push((name.clone(), label.clone())),
-            Event::Done { name } | Event::Failed { name, .. } => {
+            Event::Done { name, .. } | Event::Failed { name, .. } => {
                 running.retain(|(running, _)| running != name);
                 finished += 1;
             }
