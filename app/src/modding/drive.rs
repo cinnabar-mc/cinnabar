@@ -41,7 +41,7 @@ pub(super) struct ModObservation<'w, 's> {
 )]
 pub(super) fn drive_mod(
     player_runtime: bevy::prelude::Res<client_state::PlayerRuntime>,
-    extension: Option<ResMut<ModRuntime>>,
+    mut extension: Option<ResMut<ModRuntime>>,
     keys: Res<ButtonInput<KeyCode>>,
     focus: Option<Res<client_state::CursorFocus>>,
     driven: Option<Res<client_state::DrivenInput>>,
@@ -124,6 +124,21 @@ pub(super) fn drive_mod(
     gameplay.synchronize_jump_scope(movement_allowed && captured && !absorbed, &ui);
     let menu_open = menu.as_deref().is_some_and(MenuRuntime::is_visible);
     screen_input.modifiers(focused && !menu_open);
+    // Both inactive paths below skip callback publication. Discard subscriptions
+    // as well as listeners so resuming cannot silently bridge an unobserved interval.
+    if extension.as_ref().is_none_or(|runtime| runtime.suspended)
+        || time_override.is_none()
+        || interaction.is_none()
+    {
+        if let Some(runtime) = extension.as_deref_mut() {
+            for host in runtime.hosts.iter_mut() {
+                host.observe_block_changes(None, |_, _, _| {});
+            }
+        }
+        if let Some(stream) = gameplay.world.as_ref().and_then(|world| world.stream()) {
+            stream.set_block_observers(|_| {});
+        }
+    }
     let (Some(mut extension), Some(mut time_override), Some(mut interaction)) =
         (extension, time_override, interaction)
     else {
@@ -403,6 +418,17 @@ pub(super) fn drive_mod(
             callback_failures.push((index, error));
         },
     );
+    // Attach newly committed subscriptions before releasing the stream to the next edit.
+    let scope = world_observation
+        .as_ref()
+        .map(|world| (world.session, world.dimension));
+    if let Some(stream) = gameplay.world.as_ref().and_then(|world| world.stream()) {
+        stream.set_block_observers(|register| {
+            for host in extension.hosts.iter_mut() {
+                host.observe_block_changes(scope, &mut *register);
+            }
+        });
+    }
     if panel_was_recovering && !extension.hosts.host(panel_owner).is_recovering() {
         presentation.mod_ui_mut().cancel_mod_panel_edit();
         presentation.mod_ui_mut().cancel_mod_panel_pointer_input();
@@ -431,16 +457,6 @@ pub(super) fn drive_mod(
 
     if let Some(watcher) = watcher.as_ref() {
         watcher.remember_settings(Some(&extension));
-    }
-    let scope = world_observation
-        .as_ref()
-        .map(|world| (world.session, world.dimension));
-    if let Some(stream) = gameplay.world.as_ref().and_then(|world| world.stream()) {
-        stream.set_block_observers(|register| {
-            for host in extension.hosts.iter_mut() {
-                host.observe_block_changes(scope, &mut *register);
-            }
-        });
     }
     // Controller and touch gestures reach gameplay without cursor capture, so they are
     // filtered under the same source gates.

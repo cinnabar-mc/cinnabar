@@ -5,17 +5,31 @@ use std::sync::{Mutex, Weak};
 type Listener = Weak<dyn Fn([i32; 3]) + Send + Sync>;
 
 struct Watch {
+    dimension: i32,
     min: [i32; 3],
     max: [i32; 3],
     listener: Listener,
 }
 
+impl Watch {
+    /// Compare included section coordinates, including boxes across negative boundaries.
+    fn intersects(&self, key: SubChunkKey) -> bool {
+        self.dimension == key.dimension
+            && [key.x, key.y, key.z]
+                .into_iter()
+                .enumerate()
+                .all(|(i, section)| {
+                    self.min[i].div_euclid(16) <= section
+                        && section <= self.max[i].saturating_sub(1).div_euclid(16)
+                })
+    }
+}
+
 #[derive(Default)]
-pub(super) struct Observers(Mutex<HashMap<SubChunkKey, Vec<Watch>>>);
+pub(super) struct Observers(Mutex<Vec<Watch>>);
 
 impl WorldStream {
-    /// Replace the current dimension's observers. Index by section so unrelated edits
-    /// need no cell checks, copies or queue capacity.
+    /// Replace the current dimension's observers with one entry per subscribed box.
     pub fn set_block_observers(
         &self,
         register: impl FnOnce(&mut dyn FnMut([i32; 3], [i32; 3], Listener)),
@@ -23,21 +37,12 @@ impl WorldStream {
         let mut observers = self.block_observers.0.lock().unwrap();
         observers.clear();
         register(&mut |min, max, listener| {
-            let sections = |i: usize| {
-                min[i].div_euclid(16)..max[i].div_euclid(16) + i32::from(max[i].rem_euclid(16) != 0)
-            };
-            for x in sections(0) {
-                for y in sections(1) {
-                    for z in sections(2) {
-                        let key = SubChunkKey::new(self.current_dimension(), x, y, z);
-                        observers.entry(key).or_default().push(Watch {
-                            min,
-                            max,
-                            listener: listener.clone(),
-                        });
-                    }
-                }
-            }
+            observers.push(Watch {
+                dimension: self.current_dimension(),
+                min,
+                max,
+                listener,
+            });
         });
     }
 }
@@ -50,6 +55,7 @@ impl Observers {
         prepared: &[PreparedSubChunkMutation],
     ) -> Vec<(SubChunkKey, Option<Arc<world::SubChunk>>)> {
         let observers = self.0.get_mut().unwrap();
+        observers.retain(|w| w.listener.strong_count() > 0);
         if observers.is_empty() {
             return Vec::new();
         }
@@ -58,9 +64,7 @@ impl Observers {
             .filter(|m| m.changed())
             .filter_map(|m| {
                 let key = m.key();
-                let watches = observers.get_mut(&key)?;
-                watches.retain(|w| w.listener.strong_count() > 0);
-                (!watches.is_empty() && store.is_sub_chunk_loaded(key))
+                (observers.iter().any(|w| w.intersects(key)) && store.is_sub_chunk_loaded(key))
                     .then(|| (key, store.sub_chunk(key)))
             })
             .collect()
@@ -75,13 +79,16 @@ impl Observers {
         air: u32,
         cells: &[BlockPos],
     ) {
-        let watches = &self.0.get_mut().unwrap()[&key];
+        let watches = self.0.get_mut().unwrap();
         let mut seen = HashSet::new();
         for cell in cells {
             let p = [cell.x, cell.y, cell.z];
             let mut interested = watches
                 .iter()
-                .filter(|w| (0..3).all(|i| (w.min[i]..w.max[i]).contains(&p[i])))
+                .filter(|w| {
+                    w.dimension == key.dimension
+                        && (0..3).all(|i| (w.min[i]..w.max[i]).contains(&p[i]))
+                })
                 .peekable();
             if interested.peek().is_none() || !seen.insert(p) {
                 continue;

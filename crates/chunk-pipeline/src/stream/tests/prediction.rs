@@ -931,3 +931,22 @@ fn block_changes_filter_matching_writes_bounds_and_confirmation() {
     assert!(stream.predict_block(p, 0, air));
     assert_eq!(*positions.lock().unwrap(), [p, p]);
 }
+
+/// The first edit after registration is visible without another refresh, even
+/// when the box spans many sections and only clips the edited section.
+#[test]
+fn block_changes_start_immediately_and_stop_on_clear() {
+    let mut stream = fixture();
+    let count = Arc::new(AtomicUsize::new(0));
+    let output = count.clone();
+    let sink: Arc<dyn Fn([i32; 3]) + Send + Sync> = Arc::new(move |_| {
+        output.fetch_add(1, Ordering::Relaxed);
+    });
+    stream.set_block_observers(|add| add([-124, -191, -124], [4, -63, 4], Arc::downgrade(&sink)));
+    let p = [3, -64, 3];
+    assert!(stream.predict_block(p, 0, stream.air_block_id()));
+    assert_eq!(count.load(Ordering::Relaxed), 1);
+    stream.set_block_observers(|_| {});
+    assert!(stream.predict_block(p, 0, 0));
+    assert_eq!(count.load(Ordering::Relaxed), 1);
+}
