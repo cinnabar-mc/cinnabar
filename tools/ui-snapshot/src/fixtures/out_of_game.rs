@@ -559,6 +559,8 @@ pub(super) fn world_edit_packs(tab: usize, error: Option<&str>) -> Fixture {
         } else {
             "Original artwork for the arena".into()
         },
+        subpack: None,
+        subpacks: vec![],
         external,
     };
     view.local.tab = launcher::local_worlds::Tab::ALL[tab];

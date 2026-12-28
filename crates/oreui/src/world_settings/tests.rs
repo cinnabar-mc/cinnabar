@@ -418,3 +418,45 @@ fn either_pack_tab_points_to_beta_apis_only_while_the_requirement_is_unmet() {
         }
     }
 }
+
+#[test]
+fn subpack_button_shows_the_selected_name_and_disables_during_save() {
+    use launcher::local_worlds::packs::{PackKind, WorldPack, WorldPacks};
+    let mut view = MenuView::new(true, "Fixture".into());
+    view.local.tab = Tab::ResourcePacks;
+    view.local.packs = Some(WorldPacks {
+        resource: vec![WorldPack {
+            id: "fixture".into(),
+            version: [1, 0, 0],
+            name: "Art".into(),
+            description: String::new(),
+            subpacks: vec![resource_pack::Subpack {
+                name: "Detailed".into(),
+                folder: "high".into(),
+                memory_tier: 1,
+            }],
+            subpack: Some("high".into()),
+            external: false,
+        }],
+        ..Default::default()
+    });
+    for busy in [false, true] {
+        view.local.busy = busy;
+        let (_, hits, nodes) = paint(Default::default(), |canvas| {
+            draw(canvas, &view, [1280.0, 900.0], Screen::Create).unwrap();
+        });
+        let action = local(A::CycleSubpack(PackKind::Resource, 0));
+        assert_eq!(hits.iter().any(|(found, _)| *found == action), !busy);
+        assert!(nodes.iter().any(|node| {
+            match node.visual() {
+                ui::UiVisual::Text { layout, .. } => layout
+                    .glyphs()
+                    .iter()
+                    .map(|glyph| glyph.codepoint)
+                    .collect::<String>()
+                    .contains("Detailed"),
+                _ => false,
+            }
+        }));
+    }
+}

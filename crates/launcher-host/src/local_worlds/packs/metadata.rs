@@ -60,6 +60,9 @@ fn history(before: Option<&[u8]>, change: &Change) -> Result<Value, WorldError> 
         document["packs"] = json!([]);
     }
     let rows = document["packs"].as_array_mut().ok_or_else(invalid)?;
+    for row in rows.iter_mut().filter_map(Value::as_object_mut) {
+        row.remove("subpack");
+    }
     for pack in &change.packs {
         let summary = &pack.summary;
         let id = summary.id.to_string();
@@ -195,15 +198,25 @@ fn encode(value: &(impl serde::Serialize + ?Sized)) -> Result<Vec<u8>, WorldErro
     Ok(bytes)
 }
 
-/// Makes a single priority change without modifying history.
+/// Automatic selection is represented by an absent folder.
+pub(super) fn omit_empty_subpacks(entries: &mut [Value]) {
+    for row in entries.iter_mut().filter_map(Value::as_object_mut) {
+        if row.get("subpack").and_then(Value::as_str) == Some("") {
+            row.remove("subpack");
+        }
+    }
+}
+
+/// Saves a list edit without modifying history.
 pub(super) fn write_entries(
     level: &Path,
     kind: PackKind,
-    entries: &[Value],
+    mut entries: Vec<Value>,
 ) -> Result<(), WorldError> {
+    omit_empty_subpacks(&mut entries);
     let path = level.join(files(kind).list);
     let temporary =
-        stage(path.with_extension("json.cinnabar"), &encode(entries)?).map_err(write_error)?;
+        stage(path.with_extension("json.cinnabar"), &encode(&entries)?).map_err(write_error)?;
     fs::rename(temporary, path).map_err(write_error)
 }
 

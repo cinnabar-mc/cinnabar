@@ -286,5 +286,18 @@ fn pack_row(
             action.filter(|_| enabled).map(local),
         )?;
     }
-    Ok(end.max(top + height))
+    end = end.max(top + height);
+    if let Some(action) = controls.subpack {
+        let y = end + gap;
+        button(
+            canvas,
+            view,
+            [inner[0], y, inner[2], y + height],
+            Variant::Neutral,
+            &format!("Subpack: {}  ›", pack.subpack_name()),
+            enabled.then_some(local(action)),
+        )?;
+        end = y + height;
+    }
+    Ok(end)
 }

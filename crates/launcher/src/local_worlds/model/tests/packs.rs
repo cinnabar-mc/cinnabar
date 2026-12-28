@@ -9,6 +9,8 @@ fn pack(id: &str) -> WorldPack {
         version: [1, 0, 0],
         name: id.to_owned(),
         description: String::new(),
+        subpacks: vec![],
+        subpack: None,
         external: false,
     }
 }
@@ -136,6 +138,7 @@ fn staged(kind: PackKind, file: &str, id: &str) -> StagedPack {
         file: PackFile {
             kind,
             path: file.into(),
+            subpack: None,
         },
         pack: pack(id),
         contents: Default::default(),
@@ -440,4 +443,60 @@ fn staged_dependencies_follow_additions_and_removals_on_either_tab() {
     assert!(!missing(&menu));
     menu.update(Input::RemovePack(PackKind::Resource, 0));
     assert!(missing(&menu));
+}
+
+#[test]
+fn subpack_control_cycles_staged_and_saved_worlds_by_folder() {
+    use crate::menu::LocalWorldAction;
+    let kind = PackKind::Resource;
+    let mut staged = staged(kind, "art.mcpack", "art");
+    staged.pack.subpacks = vec![resource_pack::Subpack {
+        name: "Detailed".into(),
+        folder: "high".into(),
+        memory_tier: 1,
+    }];
+    let mut edit = editing_packs();
+    edit.apply(Event::Packs {
+        id: "id0".into(),
+        packs: WorldPacks {
+            resource: vec![staged.pack.clone()],
+            ..Default::default()
+        },
+    });
+    let actions = LocalWorldAction::pack_list(kind, &edit.view().packs.unwrap().resource);
+    let action = LocalWorldAction::CycleSubpack(kind, 0);
+    assert!(actions.contains(&action));
+    let effects = edit.update(action.input().unwrap());
+    let [
+        Effect::SelectSubpack {
+            id,
+            kind: selected_kind,
+            selection,
+        },
+    ] = effects.as_slice()
+    else {
+        panic!("expected a subpack edit, got {effects:?}");
+    };
+    assert_eq!(id, "id0");
+    assert_eq!(*selected_kind, kind);
+    assert_eq!(selection.pack, "art");
+    assert_eq!(selection.folder.as_deref(), Some("high"));
+    assert!(edit.busy());
+
+    let mut create = loaded(&["a"]);
+    create.update(Input::BeginCreate);
+    create.apply(Event::PackStaged(create.packs.form(), Some(staged)));
+    for expected in [Some("high"), None, Some("high")] {
+        assert!(create.update(action.input().unwrap()).is_empty());
+        assert_eq!(
+            create.view().packs.unwrap().resource[0].subpack.as_deref(),
+            expected
+        );
+    }
+    create.update(Input::SetName("New".into()));
+    let effects = create.update(Input::SubmitCreate);
+    let [Effect::Create(new)] = effects.as_slice() else {
+        panic!("expected create")
+    };
+    assert_eq!(new.packs[0].subpack.as_ref(), Some(selection));
 }

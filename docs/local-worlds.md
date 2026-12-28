@@ -160,6 +160,9 @@ the ordered `world_resource_packs.json` and `world_behavior_packs.json`, highest
   chosen keeps its place if the world lists it, and never replaces a newer copy. Within one file,
   each pack goes above those it depends on, and packs others depend on go below the rest.
 - A change that fails puts the old copies and lists back.
+- For packs with variants, press Subpack to cycle through the manifest choices and back to Automatic.
+  The world list records the chosen folder. Automatic leaves it unset. During creation, a bundled
+  archive shows the choices for the pack named on its row. Edit the world to change other packs.
 - Up, Down and Remove reorder or delete a pack and its copy. Entries a world lists without holding a
   copy, such as packs a server supplies itself, are shown as not stored in the world and can be removed.
 - A world exported from the Bedrock game lists its packs without holding them. Find in Minecraft on
@@ -173,7 +176,7 @@ the ordered `world_resource_packs.json` and `world_behavior_packs.json`, highest
 - Create World offers the same tabs for BDS worlds. Each chosen file is checked when picked and kept
   as a path until Create installs it with the new world; a file that has since gone makes Create fail
   and keeps no world. Android lists no create-time picks because its picked copy is removed first.
-- A dependency the file does not hold is not reported. Legacy Dragonfly worlds are not managed.
+- A pack row lists missing dependencies and script requirements. Legacy Dragonfly worlds are not managed.
 
 ## World export
 

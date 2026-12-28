@@ -405,7 +405,7 @@ fn a_list_too_long_to_read_back_is_never_written() {
     fs::write(&path, &original).unwrap();
     let bloated = [json!({ "pack_id": "x".repeat(MAX_MANIFEST_BYTES) })];
     assert!(matches!(
-        write_entries(&level, PackKind::Resource, &bloated),
+        write_entries(&level, PackKind::Resource, bloated.into()),
         Err(WorldError::Rejected(_))
     ));
     assert_eq!(fs::read_to_string(&path).unwrap(), original);
@@ -976,4 +976,121 @@ fn history_preserves_localization_and_unrelated_rows_across_update_and_removal()
     );
     assert_eq!(fs::read(&file).unwrap(), b"{");
     assert!(f.ids(PackKind::Resource).is_empty());
+}
+
+#[test]
+fn windows_pack_paths_install_as_directories_and_cannot_escape() {
+    let f = Fixture::new();
+    let art = manifest(A, [1, 0, 0], "resources", "Art");
+    let kind = PackKind::Resource;
+    f.add(
+        kind,
+        &[
+            (r"Art\manifest.json", art.as_bytes()),
+            (r"Art\textures\item.txt", b"item"),
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        fs::read(held_dir(&f.level(), kind, A).join("textures/item.txt")).unwrap(),
+        b"item"
+    );
+    for invalid in [
+        r"..\outside",
+        r"\absolute",
+        r"C:\absolute",
+        r"Art\manifest.json",
+    ] {
+        assert!(
+            f.add(
+                kind,
+                &[("Art/manifest.json", art.as_bytes()), (invalid, b"x")]
+            )
+            .is_err(),
+            "{invalid}"
+        );
+    }
+}
+
+#[test]
+fn rewritten_pack_lists_omit_empty_subpacks() {
+    let f = Fixture::new();
+    let file = "world_resource_packs.json";
+    let level = f.level();
+    fs::write(
+        level.join(file),
+        json!([{"pack_id":A,"version":[1,0,0],"subpack":"","extra":42}]).to_string(),
+    )
+    .unwrap();
+    f.add_folders(
+        PackKind::Resource,
+        &[&manifest(A, [2, 0, 0], "resources", "Art")],
+    )
+    .unwrap();
+    assert_eq!(
+        entries(&level, file),
+        [json!({"pack_id":A,"version":[2,0,0],"extra":42})]
+    );
+}
+
+#[test]
+fn updated_pack_history_drops_the_selected_subpack() {
+    let f = Fixture::new();
+    let file = f.level().join("world_behavior_pack_history.json");
+    fs::write(
+        &file,
+        json!({"packs":[{"uuid":A, "subpack":"high","extra":42}]}).to_string(),
+    )
+    .unwrap();
+    f.add_folders(
+        PackKind::Behaviour,
+        &[&manifest(A, [2, 0, 0], "data", "Data")],
+    )
+    .unwrap();
+    let history: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+    assert_eq!(history["packs"][0]["extra"], 42);
+    assert!(history["packs"][0].get("subpack").is_none());
+}
+
+#[test]
+fn world_subpack_choices_round_trip_without_changing_priority_or_history() {
+    let f = Fixture::new();
+    let level = f.level();
+    let kind = PackKind::Resource;
+    let mut art: Value = serde_json::from_str(&manifest(A, [1, 0, 0], "resources", "Art")).unwrap();
+    art["subpacks"] = json!([{"folder_name":"low"},{"folder_name":"high","name":"Detailed"}]);
+    f.add_folders(kind, &[&art.to_string()]).unwrap();
+    f.add_folders(kind, &[&manifest(B, [1, 0, 0], "resources", "Other")])
+        .unwrap();
+    let history = level.join(files(kind).history);
+    let before = fs::read(&history).unwrap();
+    let packs = list(&level, kind).unwrap();
+    assert_eq!(packs[1].subpack, None);
+    assert_eq!(packs[1].subpacks[0].name, "low");
+    assert_eq!(packs[1].subpacks[1].name, "Detailed");
+    let select = |folder: Option<&str>| {
+        select_subpack(
+            &level,
+            kind,
+            &launcher::local_worlds::packs::SubpackSelection {
+                pack: A.into(),
+                folder: folder.map(str::to_owned),
+            },
+        )
+    };
+    select(Some("high")).unwrap();
+    assert!(select(Some("missing")).is_err());
+    assert_eq!(f.ids(kind), [B, A]);
+    assert_eq!(
+        list(&level, kind).unwrap()[1].subpack.as_deref(),
+        Some("high")
+    );
+    assert_eq!(entries(&level, files(kind).list)[1]["subpack"], "high");
+    select(None).unwrap();
+    assert!(
+        entries(&level, files(kind).list)[1]
+            .get("subpack")
+            .is_none()
+    );
+    assert_eq!(fs::read(history).unwrap(), before);
 }

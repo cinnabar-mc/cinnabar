@@ -341,6 +341,11 @@ fn execute(
         Effect::RemovePack { id, kind, pack } => {
             packs_event(id.clone(), manager.remove_pack(&id, kind, &pack))
         }
+        Effect::SelectSubpack {
+            id,
+            kind,
+            selection,
+        } => packs_event(id.clone(), manager.select_subpack(&id, kind, &selection)),
         Effect::MovePack { id, kind, pack, to } => {
             packs_event(id.clone(), manager.move_pack(&id, kind, &pack, to))
         }

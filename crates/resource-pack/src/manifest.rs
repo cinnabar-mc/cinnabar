@@ -76,6 +76,8 @@ pub struct PackSummary {
     pub dependencies: Vec<Uuid>,
     /// Named script APIs and their authored versions, including prerelease suffixes.
     pub script_dependencies: Vec<(String, String)>,
+    /// Valid variants in manifest order.
+    pub subpacks: Vec<Subpack>,
     /// Number of subpacks when declared, for the world history entry.
     pub subpacks_count: Option<usize>,
 }
@@ -112,6 +114,7 @@ pub fn summarize_manifest(bytes: &[u8]) -> Result<PackSummary, AdmissionError> {
         description: text("description"),
         resources: has_module(&["resources"]),
         behaviour: has_module(&["data", "script"]),
+        subpacks: declared_subpacks(&root),
         subpacks_count: root["subpacks"].as_array().map(Vec::len),
         script_dependencies: root["dependencies"]
             .as_array()
@@ -193,8 +196,15 @@ pub(crate) fn read_manifest_with_policy(
     if !has_resources {
         return Err(AdmissionError::InvalidModules);
     }
+    Ok(Manifest {
+        subpacks: declared_subpacks(&root),
+    })
+}
+
+/// Reads the same selectable folders for world settings and pack mounting.
+fn declared_subpacks(root: &Value) -> Vec<Subpack> {
     let subpacks = root["subpacks"].as_array().map_or(&[][..], Vec::as_slice);
-    let subpacks = subpacks
+    subpacks
         .iter()
         .filter_map(|subpack| {
             let folder = subpack["folder_name"].as_str()?;
@@ -205,8 +215,7 @@ pub(crate) fn read_manifest_with_policy(
                     memory_tier: crate::subpacks::manifest_memory_tier(subpack),
                 })
         })
-        .collect();
-    Ok(Manifest { subpacks })
+        .collect()
 }
 
 /// The engine version a pack's definitions load for, or `None` when the manifest states none the

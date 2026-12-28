@@ -168,7 +168,14 @@ fn experiments(fields: &Fields) -> Option<Fields> {
 /// saved experiment off or erase the fact that this world once used experiments.
 fn configure_experiments(fields: &mut Fields, options: &WorldOptions) -> Option<()> {
     let mut toggles = experiments(fields)?;
-    let mut active = false;
+    // Usage markers and retired switches are metadata, not active experiments.
+    let mut active = toggles.iter().any(|(name, tag)| {
+        !matches!(
+            name.as_slice(),
+            b"experiments_ever_used" | b"saved_with_toggled_experiments" | b"data_driven_biomes"
+        ) && tag[0] == 1
+            && tag.last() != Some(&0)
+    });
     for &id in O::ALL {
         if let Storage::Experiment(key) = id.definition().storage
             && (options.enabled(id) || scalar(&toggles, key).is_some_and(|v| v != 0))

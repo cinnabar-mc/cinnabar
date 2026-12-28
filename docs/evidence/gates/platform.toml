@@ -160,10 +160,17 @@ summary = "A console success does not confirm the player mode; experiments, hard
 closes_when = "Each option applies and is confirmed."
 
 [[gap]]
+id = "platform-world-pack-settings"
+kind = "unverified"
+paths = ["crates/launcher-host/src/local_worlds/packs.rs", "crates/launcher-host/src/local_worlds/level_dat.rs", "crates/launcher-host/src/local_worlds/unpack.rs"]
+summary = "World subpack selection, pack history, Windows archive paths and unknown experiment flags lack a retail import and reload comparison."
+closes_when = "The same archives load with matching settings and pack lists after reopening."
+
+[[gap]]
 id = "platform-local-world-packs"
 kind = "defect"
 paths = ["crates/launcher-host/src/local_worlds/packs.rs"]
-summary = "World packs lack a missing-dependency notice and picks while creating on Android; size limits are ours, and delivery to the local client, nested archives, dependencies and list order are unverified against retail."
+summary = "Android lacks pack picks while creating a world, archive limits are ours, and delivery to the local client, nested archives, dependencies and list order are unverified against retail."
 closes_when = "Each matches retail."
 
 [[gap]]

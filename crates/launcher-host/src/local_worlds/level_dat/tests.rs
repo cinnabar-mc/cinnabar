@@ -343,3 +343,28 @@ fn every_experiment_round_trips_in_its_own_compound_byte() {
         assert!(!saved.editable(id, true));
     }
 }
+
+#[test]
+fn unknown_enabled_experiment_keeps_both_usage_flags() {
+    for enabled in [0, 1] {
+        let mut nested = Fields::new();
+        put(&mut nested, "future_toggle", 1, &[enabled]);
+        put(&mut nested, "saved_with_toggled_experiments", 1, &[1]);
+        put(&mut nested, "experiments_ever_used", 1, &[1]);
+        put(&mut nested, "future_version", 3, &42i32.to_le_bytes());
+        let mut fields = Fields::new();
+        put(
+            &mut fields,
+            "experiments",
+            10,
+            &encode([0; 4], nested).unwrap()[11..],
+        );
+        configure_experiments(&mut fields, &test_support::world().options).unwrap();
+        let saved = experiments(&fields).unwrap();
+        assert_eq!(
+            scalar(&saved, "saved_with_toggled_experiments"),
+            Some(enabled.into())
+        );
+        assert_eq!(scalar(&saved, "experiments_ever_used"), Some(1));
+    }
+}

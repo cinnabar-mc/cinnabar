@@ -38,11 +38,45 @@ pub struct WorldPack {
     pub version: [u32; 3],
     pub name: String,
     pub description: String,
+    /// Selectable variants in manifest order and the folder chosen in the world list.
+    pub subpacks: Vec<resource_pack::Subpack>,
+    pub subpack: Option<String>,
     /// The world lists this pack but holds no copy; the server must supply one itself.
     pub external: bool,
 }
 
 impl WorldPack {
+    /// Name of the current variant, including a folder retained from an older manifest.
+    pub fn subpack_name(&self) -> &str {
+        let Some(folder) = &self.subpack else {
+            return "Automatic";
+        };
+        self.subpacks
+            .iter()
+            .find(|variant| variant.folder == *folder)
+            .map_or(folder, |variant| &variant.name)
+    }
+
+    /// Advances in manifest order, returning to automatic selection after the last folder.
+    fn next_subpack(&self) -> Option<SubpackSelection> {
+        if self.subpacks.is_empty() || self.external {
+            return None;
+        }
+        let next = self.subpack.as_ref().map_or(0, |folder| {
+            self.subpacks
+                .iter()
+                .position(|variant| variant.folder == *folder)
+                .map_or(self.subpacks.len(), |index| index + 1)
+        });
+        Some(SubpackSelection {
+            pack: self.id.clone(),
+            folder: self
+                .subpacks
+                .get(next)
+                .map(|variant| variant.folder.clone()),
+        })
+    }
+
     /// `major.minor.patch`.
     pub fn version_text(&self) -> String {
         self.version.map(|part| part.to_string()).join(".")
@@ -129,11 +163,20 @@ impl WorldPacks {
     }
 }
 
+/// A world pack's manifest UUID and chosen folder, or automatic selection.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SubpackSelection {
+    pub pack: String,
+    pub folder: Option<String>,
+}
+
 /// A pack archive on disk that a world is created with.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PackFile {
     pub kind: PackKind,
     pub path: PathBuf,
+    /// Only the manifest represented by the staged row receives this selection.
+    pub subpack: Option<SubpackSelection>,
 }
 
 /// A pack archive chosen for a world that does not exist yet, with what it holds.
@@ -226,7 +269,13 @@ impl PackState {
         self.staged
             .iter()
             .rev()
-            .map(|staged| staged.file.clone())
+            .map(|staged| PackFile {
+                subpack: staged.pack.subpack.as_ref().map(|folder| SubpackSelection {
+                    pack: staged.pack.id.clone(),
+                    folder: Some(folder.clone()),
+                }),
+                ..staged.file.clone()
+            })
             .collect()
     }
 
@@ -313,9 +362,28 @@ impl PackState {
             Input::AddPack(kind) => self.add(kind),
             Input::RemovePack(kind, index) => self.remove(kind, index),
             Input::MovePack(kind, index, earlier) => self.shift(kind, index, earlier),
+            Input::CycleSubpack(kind, index) => self.cycle_subpack(kind, index),
             Input::FindPack(kind, index) => self.find(kind, index),
             _ => None,
         }
+    }
+
+    /// Updates a staged choice immediately or sends a saved choice by manifest identity.
+    fn cycle_subpack(&mut self, kind: PackKind, index: usize) -> Option<Effect> {
+        if self.creating {
+            let at = self.staged_index(kind, index)?;
+            let pack = &mut self.staged[at].pack;
+            pack.subpack = pack.next_subpack()?.folder;
+            return None;
+        }
+        let (id, packs) = self.ready()?;
+        let effect = Effect::SelectSubpack {
+            id: id.to_owned(),
+            kind,
+            selection: packs.list(kind).get(index)?.next_subpack()?,
+        };
+        self.error = None;
+        Some(effect)
     }
 
     /// Asks to copy the pack at `index` of the list of `kind` from the Bedrock game's folders, when

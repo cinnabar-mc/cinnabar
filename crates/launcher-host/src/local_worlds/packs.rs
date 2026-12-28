@@ -10,7 +10,7 @@ use std::{
 };
 
 use launcher::local_worlds::packs::{
-    PackContents, PackFile, PackKind, StagedPack, WorldPack, WorldPacks,
+    PackContents, PackFile, PackKind, StagedPack, SubpackSelection, WorldPack, WorldPacks,
 };
 use resource_pack::{MAX_MANIFEST_BYTES, MAX_PACKS, PackSummary, summarize_manifest};
 use serde_json::{Value, json};
@@ -156,16 +156,23 @@ fn rows(
                 .iter()
                 .find(|pack| pack.summary.id.to_string() == id && pack.summary.version == version);
             requirements.push(PackContents::collect(held.map(|pack| &pack.summary)));
-            Some(match held {
+            let mut row = match held {
                 Some(pack) => world_pack(&pack.summary),
                 None => WorldPack {
                     name: id.clone(),
                     id,
                     version,
                     description: String::new(),
+                    subpacks: Vec::new(),
+                    subpack: None,
                     external: true,
                 },
-            })
+            };
+            row.subpack = entry["subpack"]
+                .as_str()
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned);
+            Some(row)
         })
         .collect())
 }
@@ -177,6 +184,8 @@ fn world_pack(summary: &PackSummary) -> WorldPack {
         version: summary.version,
         name: summary.name.clone(),
         description: summary.description.clone(),
+        subpacks: summary.subpacks.clone(),
+        subpack: None,
         external: false,
     }
 }
@@ -231,6 +240,7 @@ pub(super) fn stage(
         file: PackFile {
             kind,
             path: source.to_owned(),
+            subpack: None,
         },
         pack,
         contents: Box::new(contents),
@@ -335,6 +345,7 @@ fn list_packs(mut entries: Vec<Value>, packs: &[Installed], keep_place: bool) ->
         };
         entries.insert(at, entry);
     }
+    metadata::omit_empty_subpacks(&mut entries);
     entries
 }
 
@@ -648,12 +659,12 @@ fn remove_with(
         .into_iter()
         .filter(|old| old.summary.id.to_string() == id)
         .collect();
-    write_entries(level, kind, &entries)?;
+    write_entries(level, kind, entries)?;
     for old in held {
         if let Err(error) = delete(&old.dir) {
             // The pack is still on disk, so it stays listed; a failed restore is no worse than
             // the list the failed removal already published.
-            let _ = write_entries(level, kind, &original);
+            let _ = write_entries(level, kind, original);
             return Err(error);
         }
     }
@@ -679,7 +690,41 @@ pub(super) fn list_held(
     }
     entries.retain(|entry| names(entry).is_none());
     entries.insert(0, json!({ "pack_id": id, "version": version }));
-    write_entries(level, kind, &entries)
+    write_entries(level, kind, entries)
+}
+
+/// Changes only the named pack's selection, validating it against the installed version.
+pub(super) fn select_subpack(
+    level: &Path,
+    kind: PackKind,
+    selection: &SubpackSelection,
+) -> Result<(), WorldError> {
+    let mut entries = read_entries(level, kind)?;
+    let (entry, version) = entries
+        .iter_mut()
+        .find_map(|entry| {
+            let (id, version) = identity(entry)?;
+            (id == selection.pack).then_some((entry, version))
+        })
+        .ok_or(WorldError::NotFound)?;
+    let pack = installed(level, kind)?
+        .into_iter()
+        .find(|pack| pack.is_named_by(entry) && pack.summary.version == version)
+        .ok_or(WorldError::NotFound)?;
+    if let Some(folder) = &selection.folder {
+        if !pack
+            .summary
+            .subpacks
+            .iter()
+            .any(|variant| &variant.folder == folder)
+        {
+            return Err(WorldError::Rejected("the pack has no such subpack".into()));
+        }
+        entry["subpack"] = json!(folder);
+    } else {
+        entry.as_object_mut().unwrap().remove("subpack");
+    }
+    write_entries(level, kind, entries)
 }
 
 /// Moves pack `id` to index `to` of the world's list of `kind`.
@@ -691,7 +736,7 @@ pub(super) fn move_to(level: &Path, kind: PackKind, id: &str, to: usize) -> Resu
         .ok_or(WorldError::NotFound)?;
     let entry = entries.remove(from);
     entries.insert(to.min(entries.len()), entry);
-    write_entries(level, kind, &entries)
+    write_entries(level, kind, entries)
 }
 
 /// A list entry's lowercase pack id and version, if it names a pack.
