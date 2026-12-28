@@ -68,6 +68,8 @@ type Config struct {
 	Device *device.Profile
 	// LoginDeviceID, when set, is claimed at login in place of Device.ID, which still scopes offline identity.
 	LoginDeviceID login.DeviceID
+	// ProfileHash, when set, supplies the persona hash claimed on signed-in logins.
+	ProfileHash ProfileHashFunc
 	// LAN, when set, resolves the NetherNet LAN worlds the launcher lists.
 	LAN LANWorlds
 
@@ -99,6 +101,7 @@ func Serve(ctx context.Context, cfg Config) (err error) {
 	prepared.connectProgress = cfg.ConnectProgress
 	prepared.serverTrust = cfg.ServerTrust
 	prepared.upstreamClientCache = cfg.UpstreamClientCache
+	prepared.profileHash = cfg.ProfileHash
 	transfers := cfg.Transfers
 	if transfers == nil {
 		transfers = new(TransferState)

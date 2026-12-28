@@ -872,3 +872,41 @@ fn addon_import_keeps_large_local_packs_through_preview_and_restart() {
     let mut reopened = GlobalPackLibrary::open(root.path().join("packs"), [1, 26, 50]).unwrap();
     assert_eq!(reopened.preview().unwrap().packs().len(), 2);
 }
+
+/// The profile Minecraft started last wins over newer files, and nothing is read without consent.
+#[test]
+fn last_played_profile_needs_consent_and_follows_minecrafts_last_start() {
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("cinnabar");
+    let install = |name: &str, profile: &str, started: Option<u64>| {
+        let users = root.path().join(name);
+        let folder = users.join(profile).join("games/com.mojang/minecraftpe");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("clientId.txt"), "1").unwrap();
+        if let Some(seconds) = started {
+            let file = std::fs::File::create(folder.join("telemetry_info.json")).unwrap();
+            file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds))
+                .unwrap();
+        }
+        (
+            folder,
+            locations::Location {
+                path: users,
+                label: name.to_owned(),
+                profiles: true,
+            },
+        )
+    };
+    let (_, first) = install("first", "100", Some(10));
+    let (latest, _) = install("first", "200", Some(30));
+    let (_, second) = install("second", "300", Some(20));
+    install("second", "400", None);
+    let locations = [first, second];
+
+    assert_eq!(last_played(&config, &locations), None);
+    storage::answer(&config, false).unwrap();
+    assert_eq!(last_played(&config, &locations), None);
+    storage::answer(&config, true).unwrap();
+    assert_eq!(last_played(&config, &locations), Some(latest));
+    assert_eq!(last_played(&config, &[]), None);
+}

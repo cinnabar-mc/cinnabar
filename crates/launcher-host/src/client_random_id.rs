@@ -6,6 +6,7 @@ use std::{
     path::Path,
 };
 
+use launcher::install_layout::InstallLayout;
 use protocol::ClientRandomId;
 
 const FILE_NAME: &str = "clientId.txt";
@@ -14,13 +15,13 @@ const MAX_STORED_BYTES: u64 = 64;
 
 /// Starts storage loading on an owned worker; dropping the receiver never waits for disk I/O.
 pub fn load_async(
-    root: std::path::PathBuf,
+    layout: InstallLayout,
 ) -> io::Result<std::sync::mpsc::Receiver<io::Result<ClientRandomId>>> {
     let (sender, receiver) = std::sync::mpsc::channel();
     std::thread::Builder::new()
         .name("login-client-id".to_owned())
         .spawn(move || {
-            let _ = sender.send(load(&root));
+            let _ = sender.send(load_for(&layout));
         })?;
     Ok(receiver)
 }
@@ -28,6 +29,17 @@ pub fn load_async(
 /// Whether an earlier join saved an ID under `root`.
 pub fn is_saved(root: &Path) -> bool {
     root.join(FILE_NAME).exists()
+}
+
+/// The ID of the Minecraft profile played last, when the player let Cinnabar import from Minecraft and
+/// one is found; otherwise Cinnabar's own.
+pub fn load_for(layout: &InstallLayout) -> io::Result<ClientRandomId> {
+    match crate::minecraft_import::last_played_profile(&layout.user_config_root)
+        .and_then(|profile| read(&profile.join(FILE_NAME)).ok().flatten())
+    {
+        Some(id) => Ok(id),
+        None => load(&layout.user_data_root),
+    }
 }
 
 /// Reuses a nonzero signed ID or saves a new full-width OS-random value before returning it.
@@ -60,20 +72,8 @@ fn load_with_entropy(
         .open(root.join(LOCK_FILE_NAME))?;
     lock.lock()?;
     let path = root.join(FILE_NAME);
-    match File::open(&path) {
-        Ok(file) => {
-            let mut bytes = Vec::new();
-            file.take(MAX_STORED_BYTES + 1).read_to_end(&mut bytes)?;
-            if bytes.len() as u64 <= MAX_STORED_BYTES
-                && let Ok(text) = std::str::from_utf8(&bytes)
-                && let Ok(value) = text.trim().parse::<i64>()
-                && let Some(id) = ClientRandomId::new(value)
-            {
-                return Ok(id);
-            }
-        }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error),
+    if let Some(id) = read(&path)? {
+        return Ok(id);
     }
     let id = loop {
         let mut bytes = [0; 8];
@@ -87,6 +87,24 @@ fn load_with_entropy(
     temporary.as_file().sync_all()?;
     temporary.persist(&path).map_err(|error| error.error)?;
     Ok(id)
+}
+
+/// Reads the format Minecraft and Cinnabar share; a missing, zero or corrupt file has no ID.
+fn read(path: &Path) -> io::Result<Option<ClientRandomId>> {
+    let file = match File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let mut bytes = Vec::new();
+    file.take(MAX_STORED_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_STORED_BYTES {
+        return Ok(None);
+    }
+    Ok(std::str::from_utf8(&bytes)
+        .ok()
+        .and_then(|text| text.trim().parse().ok())
+        .and_then(ClientRandomId::new))
 }
 
 #[cfg(test)]

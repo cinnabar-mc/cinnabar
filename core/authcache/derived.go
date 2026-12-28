@@ -36,10 +36,11 @@ func NewAccount(ctx context.Context, path string, oauth oauth2.TokenSource, diag
 }
 
 type derivedDeps struct {
-	discover func(context.Context) (*service.AuthorizationEnvironment, error)
-	login    func(context.Context, *service.AuthorizationEnvironment, xsapi.TokenAndSignaturer) (*playfab.Client, error)
-	services func(env *service.AuthorizationEnvironment, tickets service.SessionTicketSource, token *service.Token, deviceID, sessionID string) service.TokenSource
-	mint     func(context.Context, *service.AuthorizationEnvironment, service.TokenSource, *ecdsa.PublicKey) (string, error)
+	discover    func(context.Context) (*service.AuthorizationEnvironment, error)
+	login       func(context.Context, *service.AuthorizationEnvironment, xsapi.TokenAndSignaturer) (*playfab.Client, error)
+	services    func(env *service.AuthorizationEnvironment, tickets service.SessionTicketSource, token *service.Token, deviceID, sessionID string) service.TokenSource
+	mint        func(context.Context, *service.AuthorizationEnvironment, service.TokenSource, *ecdsa.PublicKey) (string, error)
+	profileHash func(context.Context, service.TokenSource) (string, error)
 }
 
 func defaultDerivedDeps() derivedDeps {
@@ -68,6 +69,7 @@ func defaultDerivedDeps() derivedDeps {
 		mint: func(ctx context.Context, env *service.AuthorizationEnvironment, source service.TokenSource, key *ecdsa.PublicKey) (string, error) {
 			return minecraft.NewMultiplayerTokenSource(env, source).MultiplayerToken(ctx, key)
 		},
+		profileHash: discoverProfileHash,
 	}
 }
 
@@ -98,6 +100,7 @@ type Account struct {
 	sessionID       string              // Session-Id every service request names for this launch
 	playfab         *playfab.Client     // logged in on first need; closed only by Close
 	resolver        *nsal.Resolver      // PlayFab's endpoint resolver; keeps NSAL title data for the account's life
+	profileHash     *string             // persona hash claimed at login; nil until read
 	closed          atomic.Bool
 	refreshing      atomic.Bool            // one KeepFresh per account
 	exchanging      atomic.Bool            // one early service exchange per account

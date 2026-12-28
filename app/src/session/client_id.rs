@@ -19,7 +19,7 @@ impl SessionController {
     ) -> Result<(), String> {
         if self.client_random_id.is_none() && self.client_id_load.is_none() {
             self.client_id_load = Some(
-                launcher_host::client_random_id::load_async(layout.user_data_root.clone())
+                launcher_host::client_random_id::load_async(layout.clone())
                     .map(std::sync::Mutex::new)
                     .map_err(|error| format!("Could not load login client ID: {error}"))?,
             );

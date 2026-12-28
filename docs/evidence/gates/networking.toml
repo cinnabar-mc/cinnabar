@@ -276,6 +276,6 @@ closes_when = "A transfer from a packed hashed world to a packless sequential wo
 [[gap]]
 id = "networking-login-identity-claims"
 kind = "defect"
-paths = ["core/authcache/login_device_id_other.go", "core/proxy/session.go", "crates/protocol/src/login/client_data.rs"]
-summary = "Signed-in logins send a derived SelfSignedId and an empty ProfileHash where retail 1.26.71 sends an empty SelfSignedId and the persona service's hash, and only Windows derives retail's DeviceId."
-closes_when = "Decoded retail and client logins agree on all three claims on each platform."
+paths = ["core/authcache/login_device_id_other.go", "core/proxy/profile_hash.go", "core/proxy/session.go", "crates/launcher-host/src/client_random_id.rs"]
+summary = "Only Windows with a readable MachineGuid derives retail's DeviceId, the browser relay and an account login after an offline LAN host leave ProfileHash empty, and no decoded retail 1.26.70 login confirms the claim order or the empty signed-in SelfSignedId seen on 1.26.71."
+closes_when = "Decoded retail and client logins agree on these claims and their order on each platform."

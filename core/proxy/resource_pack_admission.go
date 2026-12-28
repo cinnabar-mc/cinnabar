@@ -490,6 +490,7 @@ type preparedConnections struct {
 	currentAccount              func() *authcache.Account // nil keeps account
 	logger                      *slog.Logger
 	upstreamClientCache         bool
+	profileHash                 ProfileHashFunc // nil keeps the client's claim
 	connectPrepared             func(context.Context, dialerDownstream) (*preparedConnection, error)
 	resolveTarget               func(context.Context) (*resolvedUpstreamTarget, error)
 	httpClient                  *http.Client          // nil keeps the native pack downloader
@@ -709,6 +710,9 @@ func (connections *preparedConnections) connect(ctx context.Context, downstream 
 	for {
 		dialer := newUpstreamDialerForAdmission(downstream, tokenSource, cache, packAdmission, clientCache)
 		dialer.HTTPClient = connections.httpClient
+		if account, ok := tokenSource.(*authcache.Account); ok && connections.profileHash != nil {
+			claimProfileHash(dialCtx, &dialer.ClientData, account, connections.profileHash, connections.logger)
+		}
 		dialer.ErrorLog = secretSafeResourcePackLogger(connections.logger)
 		if target.clientData != nil {
 			target.clientData(&dialer.ClientData)
