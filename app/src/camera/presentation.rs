@@ -16,12 +16,36 @@ use {
     session_world::ClientWorld,
 };
 
+/// Both personal and paired requests affect the same local camera.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct VisualRequests<'w> {
+    personal: Option<Res<'w, crate::environment::ModEnvironment>>,
+    paired: Option<Res<'w, crate::environment::ClientPartEnvironment>>,
+}
+
+impl VisualRequests<'_> {
+    /// An absent runtime contributes no overrides.
+    fn hidden(&self) -> mod_api::presentation::HiddenVisuals {
+        self.personal
+            .as_ref()
+            .map(|env| env.hidden_visuals)
+            .unwrap_or_default()
+            .union(
+                self.paired
+                    .as_ref()
+                    .map(|env| env.hidden_visuals)
+                    .unwrap_or_default(),
+            )
+    }
+}
+
 /// Borrows the semantic frame, HUD effects and movement speed for this frame's FOV inputs.
 pub(crate) fn collect_fov_inputs(
     input: Res<client_state::SemanticInputSnapshot>,
     settings: Res<CameraSettingsAuthority>,
     ui: Option<Res<UiRuntimeResource>>,
     physics: Option<Res<LocalPhysicsController>>,
+    requests: VisualRequests,
     movement_speed: Option<Res<client_interaction::movement::LocalMovementSpeedAuthority>>,
     inputs: ResMut<CameraFovInputs>,
 ) {
@@ -33,6 +57,7 @@ pub(crate) fn collect_fov_inputs(
             .as_deref()
             .map(|value| value as &dyn client_presentation::observations::PhysicsObservation),
         movement_speed.and_then(|speed| speed.current()),
+        requests.hidden().movement_speed_fov,
         inputs,
     );
 }
@@ -138,12 +163,14 @@ pub(crate) fn update_screen_overlays(
     vision: ResMut<VisionEffects>,
     overlays: ResMut<ScreenOverlays>,
     mut head_cache: Local<HeadMediumCache>,
+    requests: VisualRequests,
 ) {
     // Registry contents can change in place (session custom blocks), so any write since this
     // system last ran drops the cached probe.
     let registry_changed = collisions
         .as_ref()
         .is_some_and(|collisions| collisions.is_changed());
+    let hidden = requests.hidden();
     client_presentation::camera::presentation::update_screen_overlays(
         &player_runtime,
         time,
@@ -162,6 +189,12 @@ pub(crate) fn update_screen_overlays(
             .as_deref()
             .map(|value| value as &dyn client_presentation::observations::CollisionLookup),
         (&mut head_cache, registry_changed),
+        client_presentation::camera::presentation::HiddenEffects {
+            nausea: hidden.nausea,
+            blindness: hidden.blindness,
+            darkness: hidden.darkness,
+            night_vision: hidden.night_vision,
+        },
         portal,
         medium,
         vision,

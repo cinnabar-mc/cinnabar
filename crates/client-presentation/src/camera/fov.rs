@@ -25,6 +25,8 @@ const PLAYER_DEATH_FOV_TICKS: f32 = 500.0;
 pub struct CameraFovInputs {
     /// Effective movement-speed attribute, including the local sprint modifier.
     pub movement_speed: f32,
+    /// Skip only the speed or slowness term in the local projection.
+    pub hide_movement_speed_fov: bool,
     /// Resolved walk-speed ability.
     pub walk_speed: f32,
     pub flying: bool,
@@ -42,6 +44,7 @@ impl Default for CameraFovInputs {
     fn default() -> Self {
         Self {
             movement_speed: sim::DEFAULT_MOVEMENT_SPEED as f32,
+            hide_movement_speed_fov: false,
             walk_speed: DEFAULT_WALK_SPEED_ABILITY,
             flying: false,
             slowness_amplifier: None,
@@ -90,6 +93,7 @@ impl CameraFovInputs {
         }
         let mut modifier = if self.flying { FLYING_MODIFIER } else { 1.0 };
         modifier = match self.slowness_amplifier {
+            _ if self.hide_movement_speed_fov => modifier,
             None => {
                 modifier * ((self.movement_speed / self.walk_speed) * SPEED_RATIO_SCALE + 1.0) * 0.5
             }
@@ -306,5 +310,24 @@ mod tests {
         assert!(state.modifier().is_finite());
         state.advance(0.5, f32::NAN);
         assert!(state.modifier().is_finite());
+    }
+
+    #[test]
+    fn hidden_visuals_preserve_flying_bow_and_spyglass_fov() {
+        let mut inputs = CameraFovInputs {
+            hide_movement_speed_fov: true,
+            movement_speed: 0.3,
+            flying: true,
+            bow_draw_seconds: Some(BOW_FULL_DRAW_SECONDS),
+            ..Default::default()
+        };
+        for slowness in [None, Some(3)] {
+            inputs.slowness_amplifier = slowness;
+            assert!(
+                (inputs.target_modifier() - FLYING_MODIFIER * (1.0 - BOW_MAX_ZOOM)).abs() < 1e-6
+            );
+        }
+        inputs.spyglass_scoping = true;
+        assert_eq!(inputs.target_modifier(), SPYGLASS_FOV_MODIFIER);
     }
 }

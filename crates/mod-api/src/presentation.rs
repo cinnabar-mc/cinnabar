@@ -30,3 +30,33 @@ pub const MAX_CHAT_ACTIONS: usize = 32;
 pub const MAX_CHAT_ACTION_TEXT_BYTES: usize = 96;
 /// Most UTF-8 bytes in one chat action's reported id.
 pub const MAX_CHAT_ACTION_ID_BYTES: usize = 48;
+
+/// Maximum names per hidden visual replacement, including duplicates.
+pub const MAX_HIDDEN_VISUALS: usize = 16;
+/// Maximum UTF-8 bytes in one visual name.
+pub const MAX_VISUAL_NAME_BYTES: usize = 32;
+
+/// Validated local presentation requests carried by a committed frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HiddenVisuals {
+    pub nausea: bool,
+    pub blindness: bool,
+    pub darkness: bool,
+    pub night_vision: bool,
+    pub movement_speed_fov: bool,
+}
+
+impl HiddenVisuals {
+    /// Combines independent requests without assigning ownership to a single mod.
+    #[must_use]
+    pub fn union(self, other: Self) -> Self {
+        Self {
+            nausea: self.nausea || other.nausea,
+            blindness: self.blindness || other.blindness,
+            darkness: self.darkness || other.darkness,
+            night_vision: self.night_vision || other.night_vision,
+            movement_speed_fov: self.movement_speed_fov || other.movement_speed_fov,
+        }
+    }
+}

@@ -1,6 +1,9 @@
 //! Guest SDK for player mods, generated from the same `extension` WIT contract used by the host.
 //! A server Experience's client part uses `experience-sdk`'s `client` feature instead.
 
+/// Shared per-callback write limit for each import group, including environment setters.
+pub const MAX_IMPORT_WRITES: u32 = 8;
+
 /// Maximum explicit block destruction requests committed by one mod per frame.
 pub const MAX_BLOCK_BREAKS: usize = 1024;
 /// Maximum distance of an explicit destruction request from the observed eye, in blocks.

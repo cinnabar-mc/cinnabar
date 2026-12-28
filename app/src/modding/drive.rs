@@ -654,6 +654,7 @@ pub(super) fn drive_mod(
     if let Some(environment) = environment.as_deref_mut() {
         environment.weather = merged.weather_override;
         environment.fog = merged.fog_suppression;
+        environment.hidden_visuals = merged.hidden_visuals;
     }
     *action_scope = world_observation
         .as_ref()

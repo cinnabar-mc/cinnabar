@@ -67,6 +67,11 @@ impl ModHost {
         self.instance.fullbright()
     }
 
+    /// Local visuals hidden by the last successful replacement.
+    pub fn hidden_visuals(&self) -> mod_api::presentation::HiddenVisuals {
+        self.instance.hidden_visuals()
+    }
+
     /// Successfully committed local fog suppression.
     pub fn fog_suppression(&self) -> mod_render::FogSuppression {
         self.instance.fog_suppression()
