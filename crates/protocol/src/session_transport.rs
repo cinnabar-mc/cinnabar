@@ -17,10 +17,9 @@ use crate::{Packet, ProtocolError, SessionError};
 use bridge::{BridgeError, FrameQueue, FramedReader};
 use bytes::{Bytes, BytesMut};
 
-/// A server may batch a whole pack transfer, or a large item registry, into one batch,
-/// so the local leg accepts batches far larger than a typical client's 16 MiB default.
-/// The core already bounds pack transfers before they reach this hop.
-pub(crate) const MAX_SESSION_BATCH_BYTES: usize = 256 * 1024 * 1024;
+/// A server may batch a whole pack transfer, a large item registry or a full roster's skins, so
+/// this is everything the core can send in one frame behind its kind byte.
+pub(crate) const MAX_SESSION_BATCH_BYTES: usize = bridge::contract::MAX_CORE_FRAME_LEN - 1;
 /// Bounds frames read while packs prepare or the world consumer is full; past it the core waits.
 pub(crate) const MAX_READ_AHEAD_BYTES: usize = 64 * 1024 * 1024;
 /// Groups retained startup packets without imposing a limit on incoming server batches.
@@ -234,6 +233,10 @@ impl<R: bridge::FrameRead> SessionTransport<R> {
 
     /// Expands the next batch window before reading any later startup, relayed or core frame.
     async fn receive_more(&mut self) -> Result<(), SessionError> {
+        // Packets restored at spawn can leave room for millions; play needs one window.
+        if self.received.is_empty() {
+            self.received.shrink_to(RAW_PACKET_WINDOW);
+        }
         if let Some(inflight) = &mut self.relaying {
             let replaced = (&mut inflight.response).await.unwrap_or_default();
             let Relaying { body, frame, .. } = self.relaying.take().expect("awaited relay");

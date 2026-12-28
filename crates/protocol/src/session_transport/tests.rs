@@ -319,6 +319,31 @@ pub(crate) mod unix {
         assert_eq!(positions, [(1, 0), (1, 1)]);
     }
 
+    /// A join burst's queue shrinks back to one packet window once play drains it.
+    #[tokio::test]
+    async fn a_drained_join_burst_releases_its_queue() {
+        let time = Packet::new(SetTime {
+            time: wire::ZigZag32(1),
+        });
+        let Pair {
+            transport, peer, ..
+        } = &mut pair("drained-burst", &[]).await;
+        let batch = batch_frame(&[time]).unwrap();
+        write_frame(peer, &batch).await;
+        let Inbound::Packet(raw) = transport.recv().await.unwrap() else {
+            panic!("only packets were written")
+        };
+        const DEFERRED: usize = 100 * RAW_PACKET_WINDOW;
+        transport.prepend(vec![raw; DEFERRED]);
+        assert!(transport.received.capacity() >= DEFERRED);
+        for _ in 0..DEFERRED {
+            transport.recv().await.unwrap();
+        }
+        write_frame(peer, &batch).await;
+        transport.recv().await.unwrap();
+        assert!(transport.received.capacity() <= 2 * RAW_PACKET_WINDOW);
+    }
+
     /// A single step cannot consume siblings, and another wait shares the current byte charge.
     #[tokio::test]
     async fn read_ahead_steps_stage_one_frame_and_share_the_existing_cap() {

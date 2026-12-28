@@ -32,7 +32,8 @@ pub(crate) use skin_update::normalize_skin_update;
 mod status;
 use skin::normalize_player_skin;
 pub use skin::{
-    PlayerSkin, PlayerSkinUnavailable, normalize_classic_skin_rgba8, normalize_custom_skin_rgba8,
+    PackedSkin, PlayerSkin, PlayerSkinUnavailable, normalize_classic_skin_rgba8,
+    normalize_custom_skin_rgba8,
 };
 pub use status::{ActorStatusEvent, ActorStatusKind, ActorTakeItemEvent};
 pub(crate) use status::{
@@ -710,7 +711,7 @@ pub(crate) fn normalize_player_list(
                     .trusted_skin_flag
                     .as_bytes()
                     .eq_ignore_ascii_case(b"true");
-                let skin = normalize_player_skin(*serialized_skin);
+                let skin = normalize_player_skin(*serialized_skin).packed();
                 entries.push(PlayerListEntry::Add {
                     uuid: *uuid.as_bytes(),
                     unique_id: actor_unique_id.0,

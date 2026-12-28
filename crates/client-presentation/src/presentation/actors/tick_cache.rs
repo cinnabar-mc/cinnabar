@@ -98,7 +98,7 @@ impl SkinKey {
             Some(PlayerSkin::Standard(skin)) => {
                 Self::Standard(Arc::clone(skin.rgba8.pixels()), skin.width, skin.height)
             }
-            Some(PlayerSkin::Unavailable(_)) | None => Self::Default,
+            Some(PlayerSkin::Packed(_) | PlayerSkin::Unavailable(_)) | None => Self::Default,
         }
     }
 }

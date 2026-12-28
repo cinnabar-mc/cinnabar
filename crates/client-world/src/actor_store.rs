@@ -25,16 +25,20 @@ use protocol::{
     ActorAttribute, ActorEvent, ActorKind, ActorLinkEvent, ActorMetadataValue, ActorMoveEvent,
     ActorPositionOrigin, ActorProperty, ActorSpawnEvent, EquipmentEvent, ItemActorEvent,
     MAX_ACTOR_ATTRIBUTES, MAX_ACTOR_METADATA_ENTRIES, MovePlayerEvent, MovePlayerMode,
-    PLAYER_NETWORK_OFFSET, PlayerListEntry, PlayerSkin,
+    PLAYER_NETWORK_OFFSET, PlayerListEntry, PlayerSkin, PlayerSkinUnavailable,
 };
 
 use crate::item::ItemStateStore;
 use actor_animation::{ActorAnimationStore, ActorLifetimeId, MAX_ANIMATED_ACTORS};
+use render_model::actor::skin_portrait::PendingPortrait;
 
 /// Every tracked actor keeps an animation rig.
 pub(crate) const MAX_TRACKED_ACTORS: usize = MAX_ANIMATED_ACTORS;
 pub(crate) const MAX_TRACKED_PLAYERS: usize = 4_096;
 pub(crate) const MAX_TRACKED_ACTOR_LINKS: usize = MAX_TRACKED_ACTORS;
+/// Packed bytes the roster keeps for listed skins: a full roster of detailed 256-pixel skins, or
+/// about a thousand 512-pixel ones. Past it a new player wears the default; leavers free theirs.
+pub(crate) const MAX_TRACKED_PLAYER_SKIN_BYTES: usize = 256 * 1024 * 1024;
 
 /// Remote swings and server animations admitted between completed ticks.
 pub(crate) const MAX_ACTION_EVENTS_PER_TICK: usize = 4_096;
@@ -681,7 +685,7 @@ struct SyntheticLocalProfile {
     synthetic_local_skin: Option<[u8; 32]>,
     /// Avoids rehashing an unchanged client-fed skin on every pose feed.
     local_skin_fingerprints: profiles::SkinFingerprintMemo,
-    /// A client skin refused by a full roster is retried on later feeds.
+    /// A client skin that could not fit the profile budget is retried on later feeds.
     synthetic_local_skin_pending: bool,
     /// Monotonic spawn/movement revision for the client-fed local player actor.
     synthetic_local_revision: u64,
@@ -761,12 +765,15 @@ struct RidingScratch {
     facings: HashMap<i64, f32>,
 }
 
-/// Listed and retained player profiles. Their skins have no byte budget: a server sends each one
-/// once, so dropping it would leave that player on the default skin for the whole session.
+/// Listed and retained player profiles with their limits.
 #[derive(Debug)]
 struct PlayerRoster {
     max_players: usize,
+    max_player_skin_bytes: usize,
+    retained_player_skin_bytes: usize,
     players: HashMap<[u8; 16], PlayerProfile>,
+    /// Tab-list heads of listed players, drawn on a worker.
+    portraits: HashMap<[u8; 16], PendingPortrait>,
     /// Appearances of spawned players removed from the roster, retained until despawn.
     unlisted_players: HashMap<[u8; 16], PlayerProfile>,
     ready_appearances: appearance_preparation::ReadyAppearances,
@@ -926,10 +933,12 @@ mod local_presentation_tests;
 mod local_tests;
 mod player_appearance;
 mod profiles;
+use profiles::retained_skin_bytes;
 #[cfg(test)]
 mod riding_tests;
 #[cfg(test)]
 mod roster_identity_tests;
+mod skin_unpacking;
 mod skin_update;
 #[cfg(test)]
 mod tests;

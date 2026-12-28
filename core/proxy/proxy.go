@@ -290,8 +290,9 @@ type dialerDownstream interface {
 	Proto() minecraft.Protocol
 }
 
-// maxUpstreamDecompressedBatch bounds one decompressed upstream network batch.
-const maxUpstreamDecompressedBatch = 256 * 1024 * 1024
+// maxUpstreamDecompressedBatch bounds one decompressed upstream network batch, which must fit one
+// client frame behind its kind byte.
+const maxUpstreamDecompressedBatch = streamnet.MaxCoreFrameLen - 1
 
 // newUpstreamDialerForAdmission observes incoming pack negotiation before filtering
 // subclients and leaves payload observation to callers that need packet bodies.

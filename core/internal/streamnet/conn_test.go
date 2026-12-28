@@ -29,11 +29,39 @@ func TestFrameOneByte(t *testing.T) {
 }
 
 func TestFrameMaximumLengthDecisionDoesNotAllocate(t *testing.T) {
-	if err := validateFrameLength(maxFrameLen); err != nil {
-		t.Fatalf("validateFrameLength(maxFrameLen) error = %v", err)
+	for _, maximum := range []uint64{MaxFrameLen, MaxCoreFrameLen} {
+		if err := validateFrameLength(maximum, maximum); err != nil {
+			t.Fatalf("validateFrameLength(%d) error = %v", maximum, err)
+		}
+		if err := validateFrameLength(maximum+1, maximum); !errors.Is(err, ErrFrameTooLarge) {
+			t.Fatalf("validateFrameLength(%d) error = %v, want ErrFrameTooLarge", maximum+1, err)
+		}
 	}
-	if err := validateFrameLength(maxFrameLen + 1); !errors.Is(err, ErrFrameTooLarge) {
-		t.Fatalf("validateFrameLength(maxFrameLen+1) error = %v, want ErrFrameTooLarge", err)
+}
+
+// TestWriteCarriesAWholeUpstreamBatch covers batches larger than any frame a client may send.
+func TestWriteCarriesAWholeUpstreamBatch(t *testing.T) {
+	server, client := net.Pipe()
+	defer server.Close()
+	defer client.Close()
+	const length = MaxFrameLen + 1
+	written := make(chan error, 1)
+	go func() {
+		_, err := NewFramedConn(server).Write(make([]byte, length))
+		written <- err
+	}()
+	var header [4]byte
+	if _, err := io.ReadFull(client, header[:]); err != nil {
+		t.Fatalf("read frame header: %v (write: %v)", err, <-written)
+	}
+	if got := binary.BigEndian.Uint32(header[:]); got != length {
+		t.Fatalf("frame length = %d, want %d", got, length)
+	}
+	if _, err := io.CopyN(io.Discard, client, length); err != nil {
+		t.Fatalf("read frame payload: %v", err)
+	}
+	if err := <-written; err != nil {
+		t.Fatalf("Write() error = %v", err)
 	}
 }
 

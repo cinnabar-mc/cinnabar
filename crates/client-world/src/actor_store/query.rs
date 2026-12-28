@@ -168,6 +168,11 @@ impl ActorStore {
         self.roster.players.get(uuid).map(|profile| &profile.skin)
     }
 
+    /// A listed player's Tab-list head; absent when their skin cannot be drawn.
+    pub(crate) fn player_list_portrait(&self, uuid: &[u8; 16]) -> Option<&super::PendingPortrait> {
+        self.roster.portraits.get(uuid)
+    }
+
     /// Counts named entries in the authoritative roster.
     pub(crate) fn player_list_count(&self) -> usize {
         self.roster

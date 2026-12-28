@@ -172,8 +172,8 @@ func encodeSessionHandoff(handoff sessionHandoff, startup [][]byte) ([]byte, err
 	for _, data := range startup {
 		frame = appendSessionBatchPacket(frame, data)
 	}
-	if len(frame) > streamnet.MaxFrameLen {
-		return nil, fmt.Errorf("proxy: session handoff is %d bytes; maximum is %d", len(frame), streamnet.MaxFrameLen)
+	if len(frame) > streamnet.MaxCoreFrameLen {
+		return nil, fmt.Errorf("proxy: session handoff is %d bytes; maximum is %d", len(frame), streamnet.MaxCoreFrameLen)
 	}
 	return frame, nil
 }

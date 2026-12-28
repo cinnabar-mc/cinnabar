@@ -471,11 +471,12 @@ mod session {
         }
     }
 
-    /// A full server lists every player's skin before PlayerSpawn; the join keeps them all.
+    /// A full server lists every player's skin before PlayerSpawn, in one batch the core relays as
+    /// one frame; the join keeps them all.
     #[tokio::test]
     async fn spawn_defers_a_full_roster_of_player_skins() {
-        const PLAYERS: usize = 64;
-        const SIDE: u32 = 256;
+        const PLAYERS: usize = 65;
+        const SIDE: u32 = render_api::MAX_STANDARD_SKIN_SIDE;
         let listed = |player: i64, image_bytes: Bytes| {
             Packet::new(PlayerList {
                 entries: vec![PlayerListData::AddEntry {
@@ -508,7 +509,7 @@ mod session {
             .map(|player| listed(player as i64, pixels.clone()))
             .collect();
         let frame = batch_frame(&roster).unwrap();
-        assert!(frame.len() > 16 * 1024 * 1024);
+        assert!(frame.len() > bridge::MAX_FRAME_LEN);
         let Pair {
             transport, peer, ..
         } = &mut handed_off("deferred-roster", &[]).await;

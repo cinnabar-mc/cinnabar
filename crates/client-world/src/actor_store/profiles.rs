@@ -2,15 +2,32 @@ use super::*;
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
+/// Bytes one skin keeps allocated.
+pub(super) fn retained_skin_bytes(skin: &PlayerSkin) -> usize {
+    match skin {
+        PlayerSkin::Standard(skin) => {
+            skin.rgba8.len()
+                + skin.cape.as_ref().map_or(0, |cape| cape.rgba8.len())
+                + skin
+                    .geometry
+                    .as_ref()
+                    .map_or(0, |geometry| geometry.byte_len())
+        }
+        PlayerSkin::Packed(skin) => skin.packed_bytes(),
+        PlayerSkin::Unavailable(_) => 0,
+    }
+}
+
 /// Non-owning feed identity; the base raster already carries its ingest content hash.
 pub(super) fn skin_fingerprint(skin: &PlayerSkin) -> [u8; 32] {
     let mut digest = Sha256::new();
-    let PlayerSkin::Standard(skin) = skin else {
-        let PlayerSkin::Unavailable(reason) = skin else {
-            unreachable!()
-        };
-        digest.update([0, *reason as u8]);
-        return digest.finalize().into();
+    let skin = match skin {
+        PlayerSkin::Standard(skin) => skin,
+        PlayerSkin::Packed(skin) => return skin_fingerprint(&PlayerSkin::Standard(skin.unpack())),
+        PlayerSkin::Unavailable(reason) => {
+            digest.update([0, *reason as u8]);
+            return digest.finalize().into();
+        }
     };
     digest.update([1]);
     digest.update(skin.width.to_le_bytes());
@@ -112,6 +129,29 @@ impl SkinFingerprintMemo {
     }
 }
 
+impl PlayerRoster {
+    /// Draws a listed player's Tab-list head on a worker, unless their skin is the one listed.
+    pub(super) fn draw_portrait(&mut self, uuid: [u8; 16], skin: &PlayerSkin) {
+        let listed = self.players.get(&uuid).map(|profile| &profile.skin);
+        if listed == Some(skin) && self.portraits.contains_key(&uuid) {
+            return;
+        }
+        if matches!(skin, PlayerSkin::Unavailable(_)) {
+            self.portraits.remove(&uuid);
+            return;
+        }
+        let portrait = PendingPortrait::default();
+        self.portraits.insert(uuid, portrait.clone());
+        let skin = skin.clone();
+        actor_animation::spawn_background(move || {
+            let _span = tracing::info_span!("actor.portrait").entered();
+            if let Some(skin) = skin.unpacked() {
+                portrait.finish(&skin);
+            }
+        });
+    }
+}
+
 impl ActorStore {
     /// Chooses an unused local identity without replacing a retained server profile.
     pub(super) fn available_profile_uuid(&self, preferred: [u8; 16]) -> [u8; 16] {
@@ -124,7 +164,7 @@ impl ActorStore {
         candidate
     }
 
-    /// Inserts or replaces a profile; false when a new player exceeds the roster limit.
+    /// Inserts or replaces a profile while preserving roster and retained-skin limits.
     /// `spawned` is a roster update's [`Self::spawned_player_unique_ids`], taken while the actor
     /// set is unchanged; `None` searches the actors for this UUID instead.
     pub(super) fn upsert_profile(
@@ -138,6 +178,46 @@ impl ActorStore {
         {
             return false;
         }
+        // An unlisted profile still holds its retained skin until the actor despawns.
+        let previous = self
+            .roster
+            .players
+            .get(&uuid)
+            .or_else(|| self.roster.unlisted_players.get(&uuid));
+        let previous_skin_bytes = previous.map_or(0, |profile| retained_skin_bytes(&profile.skin));
+        let retained_without_previous = self
+            .roster
+            .retained_player_skin_bytes
+            .saturating_sub(previous_skin_bytes);
+        let requested_skin_bytes = retained_skin_bytes(&profile.skin);
+        let (skin, retained_player_skin_bytes) = retained_without_previous
+            .checked_add(requested_skin_bytes)
+            .filter(|total| *total <= self.roster.max_player_skin_bytes)
+            .map_or_else(
+                || {
+                    previous.map_or_else(
+                        || {
+                            (
+                                PlayerSkin::Unavailable(
+                                    PlayerSkinUnavailable::RetainedBudgetExceeded,
+                                ),
+                                retained_without_previous,
+                            )
+                        },
+                        |profile| {
+                            (
+                                profile.skin.clone(),
+                                retained_without_previous.saturating_add(previous_skin_bytes),
+                            )
+                        },
+                    )
+                },
+                |total| (profile.skin.clone(), total),
+            );
+        self.roster.retained_player_skin_bytes = retained_player_skin_bytes;
+
+        profile.skin = skin;
+        self.roster.draw_portrait(uuid, &profile.skin);
         let spawned_unique_id = match spawned {
             Some(ids) => ids.get(&uuid).copied(),
             None => self.spawned_player_unique_id(&uuid),
@@ -151,44 +231,20 @@ impl ActorStore {
         true
     }
 
-    /// Removes a listed or unlisted profile together with its skin.
+    /// Removes a profile and releases its retained skin charge.
     pub(super) fn remove_profile(&mut self, uuid: &[u8; 16]) {
-        if self
+        if let Some(profile) = self
             .roster
             .players
             .remove(uuid)
             .or_else(|| self.roster.unlisted_players.remove(uuid))
-            .is_some()
         {
+            self.roster.portraits.remove(uuid);
             self.roster.ready_appearances.retired(*uuid);
+            self.roster.retained_player_skin_bytes = self
+                .roster
+                .retained_player_skin_bytes
+                .saturating_sub(retained_skin_bytes(&profile.skin));
         }
-    }
-}
-
-#[cfg(test)]
-impl PlayerRoster {
-    /// Skin bytes held for listed and unlisted players, so tests can see a leaked appearance.
-    pub(super) fn retained_skin_bytes(&self) -> usize {
-        self.players
-            .values()
-            .chain(self.unlisted_players.values())
-            .map(|profile| retained_skin_bytes(&profile.skin))
-            .sum()
-    }
-}
-
-/// Pixel and model bytes one skin holds.
-#[cfg(test)]
-pub(super) fn retained_skin_bytes(skin: &PlayerSkin) -> usize {
-    match skin {
-        PlayerSkin::Standard(skin) => {
-            skin.rgba8.len()
-                + skin.cape.as_ref().map_or(0, |cape| cape.rgba8.len())
-                + skin
-                    .geometry
-                    .as_ref()
-                    .map_or(0, |geometry| geometry.byte_len())
-        }
-        PlayerSkin::Unavailable(_) => 0,
     }
 }

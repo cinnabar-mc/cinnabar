@@ -14,6 +14,8 @@ use render_api::{
 mod alpha;
 pub use alpha::{normalize_classic_skin_rgba8, normalize_custom_skin_rgba8};
 mod animation;
+mod packed;
+pub use packed::PackedSkin;
 
 /// Borrowed image facts shared by the two generated skin layouts.
 pub(super) struct SkinRaster<'a> {
@@ -112,15 +114,42 @@ fn normalize_cape(image: SkinRaster<'_>) -> Option<CapeImage> {
 pub enum PlayerSkinUnavailable {
     InvalidDimensions,
     InvalidByteLength,
+    /// The roster's byte budget was full when this skin arrived.
+    RetainedBudgetExceeded,
+    /// Other spawned players hold the memory this skin would unpack into.
+    ResidentBudgetExceeded,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PlayerSkin {
     Standard(StandardSkin),
+    /// A skin as the server lists it, not yet unpacked for a drawn player.
+    Packed(PackedSkin),
     Unavailable(PlayerSkinUnavailable),
 }
 
-/// Keeps every skin of a supported shape; the packet's own size is the only byte bound.
+impl PlayerSkin {
+    /// Compresses a standard skin; others are unchanged.
+    #[must_use]
+    pub fn packed(self) -> Self {
+        match self {
+            Self::Standard(skin) => Self::Packed(PackedSkin::pack(&skin)),
+            skin => skin,
+        }
+    }
+
+    /// The drawable skin, unpacked when it was packed.
+    #[must_use]
+    pub fn unpacked(&self) -> Option<StandardSkin> {
+        match self {
+            Self::Standard(skin) => Some(skin.clone()),
+            Self::Packed(skin) => Some(skin.unpack()),
+            Self::Unavailable(_) => None,
+        }
+    }
+}
+
+/// Accepts every skin of a supported shape; the packet's own size is the only byte bound.
 pub(super) fn normalize_player_skin(skin: impl SkinSource) -> PlayerSkin {
     // Serialized persona payloads carry the assembled model, base raster and animation atlases.
     let image = skin.image();

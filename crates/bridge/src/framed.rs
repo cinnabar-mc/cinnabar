@@ -153,7 +153,8 @@ pub(crate) fn prepare<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
     prepare_bounded(read, write, maximum, None, None)
 }
 
-/// Keeps byte permits until flush, admitting a frame larger than the budget alone. A `trace_conn`
+/// `maximum` bounds written frames; received ones may each hold a whole server batch. Keeps byte
+/// permits until flush, admitting a frame larger than the budget alone. A `trace_conn`
 /// records this connection's batch frames in the latency trace once the core's ID is set in it.
 pub(crate) fn prepare_bounded<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
     read: R,
@@ -173,7 +174,10 @@ pub(crate) fn prepare_bounded<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
     );
     (
         FramedReader {
-            inner: FramedRead::new(read, BridgeCodec::with_max(maximum)),
+            inner: FramedRead::new(
+                read,
+                BridgeCodec::with_max(crate::contract::MAX_CORE_FRAME_LEN),
+            ),
             trace: FrameTrace::new(trace_conn),
         },
         FrameQueue {

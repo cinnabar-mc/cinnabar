@@ -7594,6 +7594,7 @@ dependencies = [
  "bytes",
  "cap-fs-ext",
  "cap-std",
+ "flate2",
  "futures",
  "protocol-ids",
  "render-api",

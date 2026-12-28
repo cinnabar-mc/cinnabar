@@ -572,7 +572,7 @@ fn predicted_item_use_leaves_server_blocking_flag() {
 }
 
 #[test]
-fn synthetic_profile_skin_updates_and_removal_keep_one_skin() {
+fn synthetic_profile_skin_updates_and_removal_preserve_the_budget() {
     let mut store = ActorStore::new(1, 0);
     let mut feed = local_feed(0.0, 0.0);
     store.sync_local_player(1, -100, &feed);
@@ -588,17 +588,28 @@ fn synthetic_profile_skin_updates_and_removal_keep_one_skin() {
         ActorApplyResult::Updated
     );
     assert_eq!(
-        store.roster.retained_skin_bytes(),
-        super::profiles::retained_skin_bytes(&feed.skin)
+        store.roster.retained_player_skin_bytes,
+        super::retained_skin_bytes(&feed.skin)
     );
     feed.skin = standard_skin(4);
     store.sync_local_player(1, -100, &feed);
     assert_eq!(
-        store.roster.retained_skin_bytes(),
-        super::profiles::retained_skin_bytes(&feed.skin)
+        store.roster.retained_player_skin_bytes,
+        super::retained_skin_bytes(&feed.skin)
     );
     store.reset_dimension(1, 2, 2);
-    assert_eq!(store.roster.retained_skin_bytes(), 0);
+    assert_eq!(store.roster.retained_player_skin_bytes, 0);
+}
+
+#[test]
+fn synthetic_profile_obeys_the_skin_budget() {
+    let mut store = ActorStore::with_limits(1, 0, 4, 4, 0);
+    store.sync_local_player(1, -100, &local_feed(0.0, 0.0));
+    assert_eq!(store.roster.retained_player_skin_bytes, 0);
+    assert!(matches!(
+        profile_skin(&store, 1),
+        Some(PlayerSkin::Unavailable(_))
+    ));
 }
 
 fn cape_skin(byte: u8) -> PlayerSkin {
@@ -655,20 +666,20 @@ fn unchanged_local_feed_preserves_server_skin_and_cape_update() {
         ),
         ActorApplyResult::Updated
     );
-    let retained = store.roster.retained_skin_bytes();
+    let retained = store.roster.retained_player_skin_bytes;
     feed.position[0] = 4.0;
     feed.yaw = 90.0;
     for _ in 0..3 {
         store.sync_local_player(1, -100, &feed);
         assert_eq!(profile_skin(&store, 1), Some(server_skin.clone()));
-        assert_eq!(store.roster.retained_skin_bytes(), retained);
+        assert_eq!(store.roster.retained_player_skin_bytes, retained);
     }
     feed.skin = standard_skin(4);
     store.sync_local_player(1, -100, &feed);
     assert_eq!(profile_skin(&store, 1), Some(feed.skin.clone()));
     assert_eq!(
-        store.roster.retained_skin_bytes(),
-        super::profiles::retained_skin_bytes(&feed.skin)
+        store.roster.retained_player_skin_bytes,
+        super::retained_skin_bytes(&feed.skin)
     );
 }
 
@@ -681,7 +692,7 @@ fn local_feed_preserves_unlisted_authoritative_skin_and_cape() {
         let server_skin = cape_skin(3);
         store.apply(1, 1, list_add(uuid, -100, server_skin.clone()));
         store.sync_local_player(1, -100, &feed);
-        let retained = store.roster.retained_skin_bytes();
+        let retained = store.roster.retained_player_skin_bytes;
         store.apply(
             1,
             2,
@@ -692,12 +703,12 @@ fn local_feed_preserves_unlisted_authoritative_skin_and_cape() {
         for _ in 0..3 {
             store.sync_local_player(1, -100, &feed);
             assert_eq!(profile_skin(&store, 1), Some(server_skin.clone()));
-            assert_eq!(store.roster.retained_skin_bytes(), retained);
+            assert_eq!(store.roster.retained_player_skin_bytes, retained);
             assert_eq!(store.player_count(), 0);
             assert!(store.roster.unlisted_players.contains_key(&uuid));
         }
         store.reset_dimension(1, 3, 2);
-        assert_eq!(store.roster.retained_skin_bytes(), 0);
+        assert_eq!(store.roster.retained_player_skin_bytes, 0);
         assert!(store.roster.unlisted_players.is_empty());
     }
 }
@@ -728,56 +739,23 @@ fn authoritative_echo_releases_unlisted_synthetic_appearance_after_adoption() {
     assert!(!store.roster.unlisted_players.contains_key(&feed.uuid));
     assert_eq!(store.player_count(), 1);
     assert_eq!(
-        store.roster.retained_skin_bytes(),
-        super::profiles::retained_skin_bytes(&server_skin)
+        store.roster.retained_player_skin_bytes,
+        super::retained_skin_bytes(&server_skin)
     );
 }
 
-/// A synthetic profile the server unlisted, facing a roster filled by another player.
-fn unlisted_local_with_a_full_roster(feed: &LocalPlayerFeed) -> (ActorStore, [u8; 16]) {
-    let mut store = ActorStore::with_capacity(1, 0, 4, 1);
-    let other_uuid = [7; 16];
-    store.sync_local_player(1, -100, feed);
-    store.apply(1, 1, list_remove(feed.uuid));
-    store.apply(1, 2, list_add(other_uuid, -200, standard_skin(3)));
-    assert!(store.roster.unlisted_players.contains_key(&feed.uuid));
-    assert_eq!(store.player_count(), 1);
-    (store, other_uuid)
-}
-
-fn list_remove(uuid: [u8; 16]) -> ActorEvent {
-    ActorEvent::PlayerList(PlayerListUpdateEvent {
-        entries: Arc::from([PlayerListEntry::Remove { uuid }]),
-    })
-}
-
 #[test]
-fn a_local_skin_refused_by_a_full_roster_applies_once_a_player_leaves() {
-    let mut feed = local_feed(0.0, 0.0);
-    let (mut store, other_uuid) = unlisted_local_with_a_full_roster(&feed);
-    feed.skin = cape_skin(4);
-    store.sync_local_player(1, -100, &feed);
-    assert_eq!(profile_skin(&store, 1), Some(fed_skin()));
-    store.apply(1, 3, list_remove(other_uuid));
-    store.sync_local_player(1, -100, &feed);
-    assert_eq!(profile_skin(&store, 1), Some(feed.skin.clone()));
-}
-
-#[test]
-fn a_server_skin_supersedes_a_local_skin_the_roster_refused() {
-    let mut feed = local_feed(0.0, 0.0);
-    let (mut store, other_uuid) = unlisted_local_with_a_full_roster(&feed);
-    feed.skin = cape_skin(4);
-    store.sync_local_player(1, -100, &feed);
-    let server_skin = standard_skin(2);
-    let update = ActorEvent::Skin {
-        uuid: feed.uuid,
-        skin: server_skin.clone(),
+fn rejected_synthetic_feed_does_not_retain_uncharged_raster() {
+    let mut store = ActorStore::with_limits(1, 0, 4, 4, 0);
+    let feed = local_feed(0.0, 0.0);
+    let PlayerSkin::Standard(skin) = &feed.skin else {
+        unreachable!()
     };
-    store.apply(1, 3, update);
-    store.apply(1, 4, list_remove(other_uuid));
+    let pixels = Arc::downgrade(skin.rgba8.pixels());
     store.sync_local_player(1, -100, &feed);
-    assert_eq!(profile_skin(&store, 1), Some(server_skin));
+    drop(feed);
+    assert_eq!(store.roster.retained_player_skin_bytes, 0);
+    assert!(pixels.upgrade().is_none());
 }
 
 #[test]
@@ -801,9 +779,68 @@ fn server_replacement_releases_previous_client_fed_raster() {
     drop(feed);
     assert!(pixels.upgrade().is_none());
     assert_eq!(
-        store.roster.retained_skin_bytes(),
-        super::profiles::retained_skin_bytes(&server_skin)
+        store.roster.retained_player_skin_bytes,
+        super::retained_skin_bytes(&server_skin)
     );
+}
+
+#[test]
+fn rejected_local_skin_change_retries_when_skin_budget_is_freed() {
+    let base_bytes = super::retained_skin_bytes(&fed_skin());
+    let mut store = ActorStore::with_limits(1, 0, 4, 4, base_bytes * 2);
+    let mut feed = local_feed(0.0, 0.0);
+    store.sync_local_player(1, -100, &feed);
+    let other_uuid = [7; 16];
+    store.apply(1, 1, list_add(other_uuid, -200, standard_skin(3)));
+    feed.skin = cape_skin(4);
+    store.sync_local_player(1, -100, &feed);
+    assert_eq!(profile_skin(&store, 1), Some(fed_skin()));
+    assert_eq!(store.roster.retained_player_skin_bytes, base_bytes * 2);
+    store.apply(
+        1,
+        2,
+        ActorEvent::PlayerList(PlayerListUpdateEvent {
+            entries: Arc::from([PlayerListEntry::Remove { uuid: other_uuid }]),
+        }),
+    );
+    store.sync_local_player(1, -100, &feed);
+    assert_eq!(profile_skin(&store, 1), Some(feed.skin.clone()));
+    assert_eq!(
+        store.roster.retained_player_skin_bytes,
+        super::retained_skin_bytes(&feed.skin)
+    );
+}
+
+#[test]
+fn server_skin_update_supersedes_a_pending_rejected_local_skin() {
+    let base_bytes = super::retained_skin_bytes(&fed_skin());
+    let mut store = ActorStore::with_limits(1, 0, 4, 4, base_bytes * 2);
+    let mut feed = local_feed(0.0, 0.0);
+    store.sync_local_player(1, -100, &feed);
+    let other_uuid = [7; 16];
+    store.apply(1, 1, list_add(other_uuid, -200, standard_skin(3)));
+    feed.skin = cape_skin(4);
+    store.sync_local_player(1, -100, &feed);
+    assert_eq!(profile_skin(&store, 1), Some(fed_skin()));
+    let server_skin = standard_skin(2);
+    store.apply(
+        1,
+        2,
+        ActorEvent::Skin {
+            uuid: feed.uuid,
+            skin: server_skin.clone(),
+        },
+    );
+    store.apply(
+        1,
+        3,
+        ActorEvent::PlayerList(PlayerListUpdateEvent {
+            entries: Arc::from([PlayerListEntry::Remove { uuid: other_uuid }]),
+        }),
+    );
+    store.sync_local_player(1, -100, &feed);
+    assert_eq!(profile_skin(&store, 1), Some(server_skin));
+    assert_eq!(store.roster.retained_player_skin_bytes, base_bytes);
 }
 
 #[test]
@@ -865,8 +902,8 @@ fn client_skin_override_restores_the_retained_server_appearance() {
             assert!(!store.roster.unlisted_players.contains_key(&synthetic));
             assert_eq!(store.player_count(), usize::from(listed));
             assert_eq!(
-                store.roster.retained_skin_bytes(),
-                super::profiles::retained_skin_bytes(&server_skin)
+                store.roster.retained_player_skin_bytes,
+                super::retained_skin_bytes(&server_skin)
             );
         }
     }

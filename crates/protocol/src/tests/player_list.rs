@@ -27,7 +27,7 @@ use bedrock_protocol_1_26_70::types::{
 };
 use bedrock_protocol_1_26_70::wire::{self, Decode, Encode};
 use bytes::Bytes;
-use protocol::{ActorEvent, PlayerListEntry, PlayerSkin, WorldEvent, into_world_event};
+use protocol::{ActorEvent, PlayerListEntry, WorldEvent, into_world_event};
 
 const FIXTURE_UUID: uuid::Uuid = uuid::Uuid::from_bytes([
     0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10,
@@ -349,8 +349,8 @@ fn player_list_keeps_every_skin_the_packet_carries() {
     assert_eq!(update.entries.len(), PLAYERS);
     for (player, entry) in update.entries.iter().enumerate() {
         assert!(
-            matches!(entry, PlayerListEntry::Add { skin: PlayerSkin::Standard(skin), .. }
-                if skin.rgba8.len() == pixels.len()),
+            matches!(entry, PlayerListEntry::Add { skin, .. }
+                if skin.unpacked().is_some_and(|skin| skin.rgba8[..] == pixels[..])),
             "player {player} lost its skin"
         );
     }

@@ -10,7 +10,7 @@ thread_local! {
 /// Runs `work` on Rayon's pool. Single-threaded browsers queue it for [`run_browser_job`]
 /// instead: their global pool has no worker thread, so a spawned job would never run and its
 /// result (a remote player's skin, for example) would never arrive.
-pub(crate) fn spawn(work: impl FnOnce() + Send + 'static) {
+pub fn spawn(work: impl FnOnce() + Send + 'static) {
     #[cfg(target_arch = "wasm32")]
     JOBS.with_borrow_mut(|jobs| jobs.push_back(Box::new(work)));
     #[cfg(not(target_arch = "wasm32"))]

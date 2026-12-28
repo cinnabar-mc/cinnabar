@@ -360,6 +360,20 @@ fn a_normal_ready_join_publishes_every_player_in_the_arrival_frame() {
     assert_eq!(test_support::skin_preparations_on_this_thread(), prepared);
 }
 
+/// Classic skins need no worker, so a player who walks into view is never a frame late.
+#[test]
+fn listed_classic_skins_publish_in_the_arrival_frame() {
+    let mut store = player_store();
+    let count = MAX_APPEARANCES_PUBLISHED_PER_FRAME as u8;
+    for id in 1..=count {
+        add_player(&mut store, id, ready_standard_skin(id).packed());
+    }
+    store.advance_interpolation_frame(0);
+    for id in 1..=count {
+        assert_eq!(drawn_skin(&store, id), ready_standard_skin(id).unpacked());
+    }
+}
+
 /// Creates a standard appearance that needs no model preparation.
 fn ready_standard_skin(color: u8) -> protocol::PlayerSkin {
     let side = render_api::CLASSIC_SKIN_SIDE;
@@ -510,31 +524,89 @@ fn idle_frames_skip_published_players_and_one_replacement_waits_for_its_tick() {
     assert_eq!(store.roster.ready_appearances.visits, visits + 2);
 }
 
-/// Every spawned player publishes its own skin, however large the crowd's skins are together.
+/// Publishes everything the crowd can show, waiting for each worker batch.
+fn publish_crowd(store: &mut ActorStore, players: u8) {
+    for _ in 0..=2 * players {
+        store.prepare_appearances(true);
+        store.finish_appearance_fixture_batch();
+    }
+}
+
+/// The skin `player` draws, or `None` while they wear the default.
+fn drawn_skin(store: &ActorStore, player: u8) -> Option<render_api::StandardSkin> {
+    let shown = store.player_profile(player.into());
+    match &shown.expect("every spawned player is drawn").skin {
+        protocol::PlayerSkin::Standard(skin) => Some(skin.clone()),
+        _ => None,
+    }
+}
+
 #[test]
-fn a_crowd_with_large_skins_publishes_every_appearance() {
-    const PLAYERS: u8 = 80;
-    // Players share one raster, so the crowd wears 80 MiB of skins without allocating it.
-    let side = render_api::MAX_STANDARD_SKIN_SIDE;
-    let skin = protocol::PlayerSkin::Standard(render_api::StandardSkin {
-        geometry: None,
-        cape: None,
-        width: side,
-        height: side,
-        rgba8: vec![7; (side * side * 4) as usize].into(),
-    });
+fn listed_skins_unpack_for_spawned_players() {
+    const PLAYERS: u8 = 20;
     let mut store = player_store();
     for player in 1..=PLAYERS {
+        add_player(&mut store, player, profile_skin(player).packed());
+    }
+    publish_crowd(&mut store, PLAYERS);
+    for player in 1..=PLAYERS {
+        let shown = drawn_skin(&store, player).expect("its own skin");
+        assert_eq!(Some(shown), profile_skin(player).unpacked());
+        assert!(drawn_with_model(&store, player.into()));
+    }
+}
+
+/// Players past the resident budget are drawn in the default skin, and get their own when others
+/// leave.
+#[test]
+fn a_crowd_past_the_resident_budget_wears_the_default_until_there_is_room() {
+    let skins = [1, 2, 3].map(|player| profile_skin(player).packed());
+    let protocol::PlayerSkin::Packed(packed) = &skins[0] else {
+        unreachable!()
+    };
+    let mut store = player_store();
+    store.roster.ready_appearances.unpacker.max_resident_bytes = packed.unpacked_bytes() * 5 / 2;
+    for (player, skin) in (1..).zip(&skins) {
         add_player(&mut store, player, skin.clone());
     }
-    for _ in 0..usize::from(PLAYERS).div_ceil(MAX_APPEARANCES_PUBLISHED_PER_FRAME) {
-        store.prepare_appearances(true);
-    }
-    for player in 1..=PLAYERS {
-        assert_eq!(
-            store.player_profile(player.into()).map(|shown| &shown.skin),
-            Some(&skin),
-            "player {player} is missing its skin"
-        );
-    }
+    publish_crowd(&mut store, 3);
+    let wearing: Vec<u8> = (1..=3)
+        .filter(|player| drawn_skin(&store, *player).is_some())
+        .collect();
+    assert_eq!(wearing.len(), 2, "two skins fit, and nobody is hidden");
+    let waiting = (1..=3).find(|player| !wearing.contains(player)).unwrap();
+    store.apply(
+        1,
+        7,
+        protocol::ActorEvent::Remove(protocol::ActorRemoveEvent {
+            dimension: 0,
+            unique_id: wearing[0].into(),
+        }),
+    );
+    publish_crowd(&mut store, 3);
+    assert_eq!(
+        drawn_skin(&store, waiting),
+        profile_skin(waiting).unpacked()
+    );
+    assert_eq!(
+        drawn_skin(&store, wearing[1]),
+        profile_skin(wearing[1]).unpacked()
+    );
+}
+
+/// Tab-list heads are drawn off the caller's thread and go with their player.
+#[test]
+fn listed_players_have_portraits_until_they_leave() {
+    let mut store = player_store();
+    add_player(&mut store, 1, profile_skin(1).packed());
+    let portrait = store.player_list_portrait(&[1; 16]).unwrap().clone();
+    test_time::eventually("the portrait worker", || portrait.finished());
+    store.apply(
+        1,
+        3,
+        protocol::ActorEvent::PlayerList(protocol::PlayerListUpdateEvent {
+            entries: Arc::from([protocol::PlayerListEntry::Remove { uuid: [1; 16] }]),
+        }),
+    );
+    assert!(store.player_list_portrait(&[1; 16]).is_none());
 }

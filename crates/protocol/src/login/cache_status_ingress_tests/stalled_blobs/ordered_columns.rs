@@ -414,7 +414,7 @@ fn cached_session_delivers_a_roster_larger_than_the_ordinary_lane() {
         assert!(list.entries.iter().all(|entry| matches!(
             entry,
             crate::PlayerListEntry::Add {
-                skin: crate::PlayerSkin::Standard(_),
+                skin: crate::PlayerSkin::Packed(_),
                 ..
             }
         )));
