@@ -328,13 +328,8 @@ fn transaction_app(capacity: usize) -> (App, client_session::CapturedPackets) {
     let (network, packets) =
         NetworkHandle::<PackApplication>::stub_capturing_packets_with_capacity(capacity);
     app.insert_resource(network)
-        .init_resource::<client_runtime::pack_admission::ResourcePackAdmissionState>()
-        .init_resource::<client_runtime::publication::PublicationController>()
-        .init_resource::<render_scene::ChunkUploadAcknowledgements>()
-        .init_resource::<client_presentation::local_player::LocalAvatarPresentation>()
         .init_resource::<client_interaction::item_use::ItemUseRuntime>()
         .init_resource::<client_interaction::melee::MeleeRuntime>()
-        .insert_resource(client_interaction::movement::PhysicsAuthorityGate::ProductionEnabled)
         .insert_resource(client_presentation::camera::AutoFly::new(false));
     crate::tests::with_ui_player(&mut app, |ui, player| {
         ui.publish_local_runtime_id(player, 1, 42).unwrap();
@@ -342,33 +337,8 @@ fn transaction_app(capacity: usize) -> (App, client_session::CapturedPackets) {
     (app, packets)
 }
 
-/// Receives `events`, numbered from `first`, through the real world ingress.
 fn receive(app: &mut App, first: u64, events: impl IntoIterator<Item = WorldEvent>) {
-    let (sender, receiver) = tokio::sync::mpsc::channel(16);
-    for (sequence, event) in (first..).zip(events) {
-        sender
-            .try_send(client_session::WorldIngress::Event(SequencedWorldEvent {
-                session_generation: SessionGeneration::new(1),
-                sequence: protocol::identity::FifoSequence::new(sequence),
-                event,
-            }))
-            .unwrap();
-    }
-    *app.world_mut()
-        .resource_mut::<NetworkHandle<PackApplication>>()
-        .world_events_mut() = receiver;
-    // A slow frame's time budget leaves events for the next one.
-    while app
-        .world()
-        .resource::<NetworkHandle<PackApplication>>()
-        .pending_event_count()
-        > 0
-    {
-        app.world_mut()
-            .run_system_cached(crate::runtime::network::receive_network_events)
-            .unwrap();
-        assert_eq!(app.world().resource::<FatalError>().0, None);
-    }
+    crate::tests::receive_world_events(app.world_mut(), 1, first, events);
 }
 
 /// Gives local physics the authority that inputs and server movement flags need.

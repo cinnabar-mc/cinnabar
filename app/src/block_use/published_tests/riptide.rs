@@ -16,6 +16,9 @@ mod backpressure;
 #[path = "riptide/ordered.rs"]
 mod ordered;
 
+#[path = "riptide/server_release.rs"]
+mod server_release;
+
 /// Water everywhere keeps item eligibility independent of fixture terrain and rain.
 struct Water;
 

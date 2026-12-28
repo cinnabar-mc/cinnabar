@@ -295,6 +295,9 @@ pub(crate) fn reconcile_world_stream_before_physics(
     let controls = stream.take_committed_controls();
     respawn.retain_committed_input_hold(&controls);
     requested_items.retire(stream.committed_sequence(), &controls);
+    if let Some(item_use) = item_use.as_deref_mut() {
+        item_use.await_server_release(requested_items.release_waits());
+    }
     let latency_blocked = network
         .as_ref()
         .is_some_and(|network| network.flush_latency_reply().is_err());

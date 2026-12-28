@@ -209,6 +209,7 @@ pub struct ItemUseRuntime {
     server_using: ServerUseState,
     /// A queued, unresolved button sequence could release the current use.
     deferred_button_release: bool,
+    awaits_server_release: bool, // see `Self::await_server_release`
     /// Session and dimension last observed, which a pending server value
     /// belongs to.
     world: Option<(SessionGeneration, i32)>,
@@ -348,7 +349,11 @@ impl ItemUseRuntime {
         selection: Option<&FrozenMiningSelection>,
         facing: RiptideFacing,
     ) -> bool {
-        let Some(active) = self.active.as_ref().filter(|active| active.riptide) else {
+        let Some(active) = self
+            .active
+            .as_ref()
+            .filter(|active| active.riptide && !self.awaits_server_release)
+        else {
             return false;
         };
         if !self.is_releasing(held) {
@@ -425,7 +430,9 @@ impl ItemUseRuntime {
     /// Drops old-life charges and unsent use actions, preserving inventory and cooldown policy.
     pub fn cancel_for_respawn(&mut self) {
         self.cancel_pending_input();
-        self.stop_active_use();
+        if !self.awaits_server_release {
+            self.stop_active_use();
+        }
         self.last_frame_tick = None;
         self.release = ReleaseState::Idle;
         self.riptide_launch = None;
@@ -442,7 +449,7 @@ impl ItemUseRuntime {
     /// Clears session-owned use state after disconnect or session replacement.
     fn cancel(&mut self) {
         self.last_air_use = None;
-        self.cancel_for_respawn();
+        self.retire_for_respawn();
         self.reported_using_item = None;
         self.rearm_millis = None;
         self.cooldowns.clear();
@@ -560,7 +567,7 @@ impl ItemUseRuntime {
     ) -> bool {
         let release_pending = release.is_captured();
         let release_observed = !matches!(release, ReleaseState::Idle);
-        let Some(active) = &self.active else {
+        let Some(active) = self.active.as_ref().filter(|_| !self.awaits_server_release) else {
             return false;
         };
         let mut selection = match &frame.selection {

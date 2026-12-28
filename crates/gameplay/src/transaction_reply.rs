@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 /// The item each unanswered request names, by the request's sequence. It is captured on arrival,
 /// so inventory events that overtake a waiting reply cannot change it.
 #[derive(Debug, Default)]
-pub struct RequestedItems(BTreeMap<u64, FrozenMiningSelection>);
+pub struct RequestedItems(BTreeMap<u64, (TransactionRequestEvent, FrozenMiningSelection)>);
 
 impl RequestedItems {
     /// Captures the item `request` names from a `player` with every earlier inventory event applied.
@@ -31,13 +31,20 @@ impl RequestedItems {
             TransactionRequestEvent::Actor { .. } | TransactionRequestEvent::ReleaseItem => None,
         };
         if let Some(item) = held_selection(player, slot) {
-            self.0.insert(sequence, item);
+            self.0.insert(sequence, (request, item));
         }
     }
 
     /// Takes the item captured for the request at `sequence`.
     pub fn take(&mut self, sequence: u64) -> Option<FrozenMiningSelection> {
-        self.0.remove(&sequence)
+        self.0.remove(&sequence).map(|(_, item)| item)
+    }
+
+    /// Whether a release still waits to end the running use.
+    pub fn release_waits(&self) -> bool {
+        self.0
+            .values()
+            .any(|(request, _)| *request == TransactionRequestEvent::ReleaseItem)
     }
 
     /// Forgets requests committed through `committed` that `controls` no longer holds, such as one

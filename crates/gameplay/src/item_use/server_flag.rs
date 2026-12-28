@@ -141,6 +141,9 @@ impl ItemUseRuntime {
             self.server_using,
             ServerUseState::Stop | ServerUseState::StopAfterInput
         ) {
+            if self.awaits_server_release {
+                return false;
+            }
             // A release observed already, or in this frame's input, ends the use
             // with its transaction, as vanilla's input precedes its tick.
             self.server_using = ServerUseState::StopAfterInput;
@@ -207,6 +210,20 @@ impl ItemUseRuntime {
         self.local_using = None;
     }
 
+    /// Notes whether a received server release still `waits` for its turn. Until then nothing
+    /// received later may end the running use, unless the button already let go of it.
+    pub fn await_server_release(&mut self, waits: bool) {
+        self.awaits_server_release =
+            waits && (self.awaits_server_release || !self.has_pending_release());
+    }
+
+    /// Applies a death or respawn in packet order, ending even a use that a server release behind
+    /// it names.
+    pub fn retire_for_respawn(&mut self) {
+        self.awaits_server_release = false;
+        self.cancel_for_respawn();
+    }
+
     /// Ends the use a server releases, returning whether it still held `current` and so owes a
     /// release transaction. The flag clears here, in packet order, so a later server start keeps it.
     pub fn release_for_server(
@@ -218,6 +235,7 @@ impl ItemUseRuntime {
             // An earlier control already ended the use.
             self.stop_for_server_control();
         }
+        self.awaits_server_release = false;
         let owed = self
             .active
             .as_ref()
