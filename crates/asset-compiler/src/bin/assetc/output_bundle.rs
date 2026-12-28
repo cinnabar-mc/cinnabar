@@ -12,9 +12,10 @@ struct StagedOutput<'a> {
     published: bool,
 }
 
-/// Stages every output before publication and restores prior files on rename failure.
+/// Stages every output before publication and restores prior files on rename failure. Renames
+/// wait out brief Windows locks.
 pub(super) fn write_output_bundle(outputs: &[(&Path, &[u8])]) -> Result<(), AssetError> {
-    publish_bundle(outputs, |from, to| fs::rename(from, to))
+    publish_bundle(outputs, assets::rename_replace)
 }
 
 /// Publishes staged files with a rename operation that can report filesystem failures.
