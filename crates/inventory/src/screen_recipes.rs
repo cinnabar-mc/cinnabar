@@ -155,12 +155,24 @@ impl InventorySession {
                     })
             }
             WindowKind::Cartography => {
-                let (map, extra) = (item_in(ledger, 12)?, item_in(ledger, 13)?);
+                // A lone ingredient can occupy either slot. Count occupied slots before
+                // resolving item names so an unknown stack cannot masquerade as an empty cell.
+                let mut slots = [12, 13]
+                    .into_iter()
+                    .filter(|&slot| ledger.target_stack(InventoryTarget::Craft(slot)).is_some());
+                let first = item_in(ledger, slots.next()?)?;
+                let second = match slots.next() {
+                    Some(slot) => Some(item_in(ledger, slot)?),
+                    None => None,
+                };
                 catalog
                     .screen_recipes(ScreenRecipeKind::Cartography)
-                    .find(|recipe| {
-                        (accepts(recipe, 0, &map) && accepts(recipe, 1, &extra))
-                            || (accepts(recipe, 0, &extra) && accepts(recipe, 1, &map))
+                    .find(|recipe| match &second {
+                        None => recipe.ingredients.len() == 1 && accepts(recipe, 0, &first),
+                        Some(second) => {
+                            (accepts(recipe, 0, &first) && accepts(recipe, 1, second))
+                                || (accepts(recipe, 0, second) && accepts(recipe, 1, &first))
+                        }
                     })
             }
             _ => None,
