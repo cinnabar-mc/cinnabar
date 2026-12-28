@@ -49,12 +49,12 @@ impl UiPresentationRuntime {
         let live = &self.gui_models.live_player;
         let controllers = &self.gui_models.player_layers;
         let ui_context = matches!(view, PreviewView::Live { .. });
+        // The HUD uses the actor's UI animation, including equipped models. Standalone dolls
+        // have their own controller context and keep their preview items.
+        let live_hands = ui_context || view == PreviewView::Hud;
+        let hide_hands = live_hands && controllers.visibility.hides_held_items();
         let body_visible = !ui_context || !controllers.visibility.hides_body();
-        let held = if ui_context && controllers.visibility.hides_held_items() {
-            [None, None]
-        } else {
-            held
-        };
+        let held = if hide_hands { [None, None] } else { held };
         let skin = self.gui_models.skin.as_ref()?;
         let [width, height] = skin.dimensions();
         let icon = IconRef {
@@ -169,6 +169,14 @@ impl UiPresentationRuntime {
                 }
             } else {
                 model(&live.body, icon, &turned, None, None)?;
+                if view == PreviewView::Hud {
+                    // Keep the HUD's full skin and add only controllers with their own geometry.
+                    for draw in &controllers.live {
+                        if let (Some(source), Some(icon)) = (&draw.model, draw.icon) {
+                            model(source, icon, &|_| false, Some(&draw.layer), None)?;
+                        }
+                    }
+                }
             }
         }
 
@@ -254,7 +262,7 @@ impl UiPresentationRuntime {
                 model(source, *icon, &|_| false, Some(layer), None)?;
             }
         }
-        if ui_context && !controllers.visibility.hides_held_items() {
+        if live_hands && !hide_hands {
             for (hand, layers) in self.gui_models.live_equipment.hands.iter().enumerate() {
                 for draw in layers.iter().flatten() {
                     model(
@@ -327,11 +335,13 @@ impl UiPresentationRuntime {
             }
         }
         for (hand, model) in held.iter().enumerate() {
-            if ui_context && self.gui_models.live_equipment.hands[hand].is_some() {
+            if live_hands && self.gui_models.live_equipment.hands[hand].is_some() {
                 continue;
             }
             let Some(model) = model else { continue };
-            let (frame, part) = if ui_context {
+            let (frame, part) = if ui_context
+                || (view == PreviewView::Hud && live.hands[hand].is_some())
+            {
                 let Some(parent) = live.hands[hand] else {
                     continue;
                 };

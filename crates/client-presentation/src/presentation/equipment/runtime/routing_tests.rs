@@ -364,3 +364,70 @@ fn equipment_routing_fallback_table() {
         }
     }
 }
+
+#[test]
+fn hidden_pack_attachable_suppresses_third_person_fallback_in_both_hands() {
+    let identifier = "fixture:routed_item";
+    let mut files = routing_pack(identifier, Definition::Ordinary, 80, false);
+    let (_, bytes) = files
+        .iter_mut()
+        .find(|(path, _)| path.starts_with("attachables/"))
+        .unwrap();
+    let mut document: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+    let controllers = &mut document["minecraft:attachable"]["description"]["render_controllers"];
+    let name = controllers[0].as_str().unwrap().to_owned();
+    *controllers = serde_json::json!([{(name):"0"}]);
+    *bytes = serde_json::to_vec(&document).unwrap();
+    assert_hidden_hands(identifier, files);
+}
+
+#[test]
+fn hidden_pack_attachable_with_only_empty_bones_does_not_reveal_an_icon() {
+    let identifier = "fixture:routed_item";
+    let mut files = routing_pack(identifier, Definition::Ordinary, 80, false);
+    let (_, bytes) = files
+        .iter_mut()
+        .find(|(path, _)| path.starts_with("models/"))
+        .unwrap();
+    let mut document: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+    document["minecraft:geometry"][0]["bones"][0]["cubes"] = serde_json::json!([]);
+    *bytes = serde_json::to_vec(&document).unwrap();
+    assert_hidden_hands(identifier, files);
+}
+
+/// Gives both hands a valid icon and a selected model which deliberately draws nothing.
+fn assert_hidden_hands(identifier: &str, files: Vec<(Box<str>, Vec<u8>)>) {
+    let (mut runtime, pages) = routing_runtime(
+        identifier,
+        routing_pack(identifier, Definition::Missing, 10, false),
+    );
+    let _pages = install(&mut runtime, pages, files);
+    let body = player_body(&mut runtime);
+    let actor = owner();
+    let names = [Box::from("rightItem"), Box::from("leftItem")];
+    let rig = owner_rig(&actor, &names);
+    for java in [None, Some(JavaGrip::default())] {
+        let input = ActorEquipmentInput {
+            java,
+            main: Some(item(identifier)),
+            off: Some(item(identifier)),
+            ..Default::default()
+        };
+        let selection = runtime.layers_for_profile(
+            &body,
+            &input,
+            render_api::DEFAULT_COMBAT_VISUALS,
+            Some(EquipmentAnimation {
+                owner: &actor,
+                rig: &rig,
+                frame_alpha: 0.5,
+                delta_seconds: 0.05,
+            }),
+        );
+        assert!(
+            selection.layers.is_empty(),
+            "hidden models must not reveal either icon, Java mode {}",
+            java.is_some()
+        );
+    }
+}

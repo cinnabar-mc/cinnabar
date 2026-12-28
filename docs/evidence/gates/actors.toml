@@ -336,7 +336,7 @@ id = "actors-preview-worn-models"
 kind = "unverified"
 gate = "P4.3-RIGS"
 paths = ["crates/client-ui/src/ui_runtime/presentation/gui_models/live_equipment.rs"]
-summary = "Custom worn models on the HUD doll and inventory player have no retail comparison."
+summary = "Custom worn models on the inventory player and HUD doll, and held items and alternate player models on the HUD doll, lack matched retail captures."
 closes_when = "Matched captures pass for both views."
 
 [[gap]]
@@ -405,10 +405,10 @@ closes_when = "Each draws without a cap and matches a retail side-by-side, inclu
 
 [[gap]]
 id = "actors-hidden-held-item-icon"
-kind = "defect"
+kind = "unverified"
 gate = "P4.5-ITEM-ACTIONS"
 paths = ["crates/client-presentation/src/presentation/equipment/runtime/modern.rs"]
-summary = "A pack's held model that draws nothing still falls back to its icon in the main hand, without a pack player model or with empty geometry, where native shows none; arm and offhand timing while equipping lacks a retail comparison."
+summary = "Icon suppression for hidden held models and the timing of the arms and offhand during equip lack a matched retail comparison."
 closes_when = "An active attachable suppresses the icon in either hand and a matched retail capture agrees."
 
 [[gap]]
