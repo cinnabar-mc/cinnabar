@@ -113,8 +113,80 @@ fn shooter_registry(
     }
 }
 
+/// Seeds the same negotiated shooter and projectile definitions that selection reads.
+fn shooter_world(registry: protocol::ItemRegistryEvent) -> client_world::WorldAuthority {
+    let mut world = client_world::WorldAuthority::new(
+        protocol::WorldBootstrap {
+            dimension: 0,
+            local_player_runtime_id: 1,
+            local_player_unique_id: 1,
+            player_position: [0.0; 3],
+            world_spawn_position: [0; 3],
+            air_network_id: protocol::air_network_id(false),
+            block_network_ids_are_hashes: false,
+        },
+        Arc::new(assets::RuntimeAssets::diagnostic()),
+        None,
+        [0.0; 3],
+        None,
+    );
+    assert!(world.seed_item_registry(registry));
+    world
+}
+
 #[test]
-fn custom_use_ammunition_obeys_each_search_location_and_creative_fallback() {
+fn custom_use_quick_charge_loads_at_the_shortened_duration() {
+    let world = shooter_world(shooter_registry(true, false, true, false));
+    let extra_data = protocol::edit_item_extra(
+        &[0; 10],
+        &protocol::ItemNbtEdit {
+            enchantments: Some(vec![(
+                i16::from(protocol_ids::Enchantment::QuickCharge.wire_value()),
+                1,
+            )]),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let weapon = NetworkItemStack {
+        network_id: 15000,
+        count: 1,
+        stack_network_id: 1,
+        nbt_digest: Sha256::digest(&extra_data).into(),
+        extra_data,
+        ..NetworkItemStack::empty()
+    };
+    let air_use = crate::item_use::selection::air_use_for_stack(&weapon, &world, None);
+    let selected = FrozenMiningSelection {
+        slot: 0,
+        item: VerifiedNetworkItemStack::try_new(weapon.clone(), weapon.nbt_digest).unwrap(),
+    };
+    for elapsed in [14, 15] {
+        let mut runtime = ItemUseRuntime::default();
+        let mut input = UseFrame {
+            air_use,
+            charge_projectile: Some(assets::item_use::ItemProjectileRole::Arrow.into()),
+            selection: Some(selected.clone()),
+            ..frame(10, true)
+        };
+        runtime.observe_press(true);
+        assert!(runtime.step(&input).started);
+        assert_eq!(runtime.active_timing(), Some((10, 15)));
+        input.tick += elapsed;
+        input.held = false;
+        assert_eq!(runtime.step(&input).released, elapsed < 15);
+        assert_eq!(
+            matches!(
+                runtime.crossbows.air_use(&input),
+                Some(AirUse::Instant { .. })
+            ),
+            elapsed == 15
+        );
+    }
+}
+
+#[test]
+fn custom_use_ammunition_respects_search_order_and_consumes_only_on_charge_or_shot() {
     use crate::item_use::selection::{loading_projectile, needs_met, selected_air_use};
     use protocol::{
         ContainerIdentity, InventoryAuthority, InventoryEvent, InventorySlotEvent,
@@ -126,24 +198,10 @@ fn custom_use_ammunition_obeys_each_search_location_and_creative_fallback() {
         (true, true, true, false),
         (true, false, true, true),
         (false, false, true, false),
+        (false, true, true, false),
     ] {
         let registry = shooter_registry(charge, offhand, inventory, creative);
-        let mut world = client_world::WorldAuthority::new(
-            protocol::WorldBootstrap {
-                dimension: 0,
-                local_player_runtime_id: 1,
-                local_player_unique_id: 1,
-                player_position: [0.0; 3],
-                world_spawn_position: [0; 3],
-                air_network_id: protocol::air_network_id(false),
-                block_network_ids_are_hashes: false,
-            },
-            Arc::new(assets::RuntimeAssets::diagnostic()),
-            None,
-            [0.0; 3],
-            None,
-        );
-        assert!(world.seed_item_registry(registry.clone()));
+        let world = shooter_world(registry.clone());
         let mut player = player_state::PlayerState::new(1);
         player
             .facts
@@ -206,25 +264,32 @@ fn custom_use_ammunition_obeys_each_search_location_and_creative_fallback() {
         assert_eq!(needs_met(&player, &world, needs), inventory || offhand);
         assert_eq!(
             loading_projectile(&player, &world, false).is_some(),
-            charge && (inventory || offhand)
+            inventory || offhand
         );
-        if charge && (inventory || offhand) {
+        if inventory || offhand {
             for creative in [true, false] {
                 let mut runtime = ItemUseRuntime::default();
-                let input = |tick| UseFrame {
+                let input = |tick, held| UseFrame {
                     air_use: selected_air_use(&player, &world),
                     charge_projectile: loading_projectile(&player, &world, creative),
                     creative,
-                    ..item_frame(tick, true, selection(0, 15000), "fixture:shooter")
+                    ..item_frame(tick, held, selection(0, 15000), "fixture:shooter")
                 };
                 runtime.observe_press(true);
-                assert!(runtime.step(&input(10)).started);
-                runtime.step(&input(30));
+                assert!(runtime.step(&input(10, true)).started);
+                assert!(runtime.take_ammunition().is_none());
+                if charge {
+                    runtime.step(&input(30, true));
+                } else {
+                    release_direct_shot(&mut runtime, input(12, false));
+                }
                 if creative {
                     assert!(runtime.take_ammunition().is_none());
                     continue;
                 }
-                let source = runtime.take_ammunition().expect("charge consumes ammo");
+                let source = runtime
+                    .take_ammunition()
+                    .expect("shot or charge consumes ammo");
                 let ledger = player.inventory.ledger_mut();
                 assert!(ledger.settle_ammunition(source));
                 assert!(runtime.take_ammunition().is_none());
@@ -238,6 +303,35 @@ fn custom_use_ammunition_obeys_each_search_location_and_creative_fallback() {
             }
         }
     }
+}
+
+/// Checks the minimum draw power and retries an unadmitted direct shot.
+fn release_direct_shot(runtime: &mut ItemUseRuntime, mut release: UseFrame) {
+    let mut early = runtime.clone();
+    assert!(early.step(&release).released);
+    assert!(early.take_ammunition().is_none());
+
+    release.tick += 1;
+    let mut swings = SwingTracker::default();
+    step_and_send(runtime, &mut swings, &release, 1, 6, |_| {
+        Err(BatchSendError::Full)
+    });
+    assert!(runtime.is_using());
+    assert!(runtime.take_ammunition().is_none());
+    step_and_send(runtime, &mut swings, &release, 1, 6, |packets| {
+        assert_eq!(use_kind(&packets[0]), "release");
+        Ok(())
+    });
+    assert!(!runtime.is_using());
+    assert!(
+        runtime
+            .crossbows
+            .verified_projectile(
+                release.selection.as_ref().unwrap(),
+                release.inventory_revision
+            )
+            .is_none()
+    );
 }
 
 #[test]
@@ -353,6 +447,45 @@ fn custom_use_charge_threshold_is_independent_of_use_depletion() {
                 .flatten()
                 .is_some(),
             elapsed >= 20
+        );
+    }
+}
+
+#[test]
+fn custom_use_modifier_cooldown_requires_an_admitted_draw() {
+    for (ready, always) in [(false, false), (false, true), (true, false)] {
+        let action = registered_air_use(
+            15000,
+            "fixture:draw",
+            protocol::ItemComponents {
+                shooter: Some(protocol::ItemShooter {
+                    max_draw_ticks: 20,
+                    charge_on_draw: true,
+                    ..Default::default()
+                }),
+                use_duration_ticks: Some(100),
+                use_modifiers_present: true,
+                use_movement_modifier_bits: Some(0.5_f64.to_bits()),
+                use_start_always: always,
+                use_cooldown: Some(protocol::ItemUseCooldown {
+                    category: "fixture:draw".into(),
+                    ticks: 8,
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let mut runtime = ItemUseRuntime::default();
+        runtime.observe_press(true);
+        let outcome = runtime.step(&UseFrame {
+            air_use: Some(action),
+            ready,
+            ..item_frame(10, true, selection(0, 15000), "fixture:draw")
+        });
+        assert_eq!(outcome.started, ready || always);
+        assert_eq!(
+            runtime.cooldown_ready(action.cooldown().unwrap(), 11),
+            !outcome.started
         );
     }
 }

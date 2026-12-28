@@ -120,12 +120,19 @@ impl super::ItemUseRuntime {
         };
         self.crossbows
             .predict(selection, Some(revision), Some(projectile.role));
-        if !frame.creative {
+        self.consume_ammunition(frame);
+    }
+
+    /// Only a successful Survival draw may spend the captured backing stack.
+    pub(super) fn consume_ammunition(&mut self, frame: &UseFrame) {
+        if !frame.creative
+            && let Some(projectile) = &frame.charge_projectile
+        {
             self.ammunition = projectile.source.clone();
         }
     }
 
-    /// Gives the inventory owner one decrement for an admitted Survival charge.
+    /// Gives the inventory owner one decrement for an admitted Survival shot or charge.
     pub fn take_ammunition(&mut self) -> Option<inventory::inventory_ledger::AmmunitionSource> {
         self.ammunition.take()
     }

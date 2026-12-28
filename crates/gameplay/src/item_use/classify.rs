@@ -41,6 +41,26 @@ pub enum AirUse {
     },
 }
 
+/// A held draw either loads the stack for later or fires on release.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Draw {
+    Load(u32),
+    Fire(u32),
+}
+
+impl Draw {
+    /// Loading requires a full draw. Direct shots require at least one tenth power.
+    pub(super) fn ready(self, elapsed: u64) -> bool {
+        match self {
+            Self::Load(ticks) => elapsed >= u64::from(ticks),
+            Self::Fire(ticks) => {
+                let fraction = elapsed as f32 / ticks as f32;
+                fraction * (2.0 + fraction) / 3.0 >= 0.1
+            }
+        }
+    }
+}
+
 impl AirUse {
     /// Returns the component rules on both sides of a charge prediction.
     pub(super) const fn shooter(self) -> Option<ShooterUse> {
@@ -51,15 +71,22 @@ impl AirUse {
         }
     }
 
-    /// Native crossbows charge at depletion. A component shooter has its own threshold.
-    pub(super) fn charge_ticks(self) -> Option<u32> {
+    /// Preserve shorter component draws and cap loading at the Quick Charge duration.
+    pub(super) fn draw(self) -> Option<Draw> {
         match self {
             Self::Hold {
                 max_ticks,
                 needs: Needs::ArrowOrOffhandRocket,
                 shooter,
                 ..
-            } => Some(shooter.map_or(max_ticks, |s| s.draw_ticks)),
+            } => Some(Draw::Load(
+                shooter.map_or(max_ticks, |s| s.draw_ticks.min(max_ticks)),
+            )),
+            Self::Hold {
+                needs: Needs::Arrow,
+                shooter: Some(shooter),
+                ..
+            } if shooter.draw_ticks > 0 => Some(Draw::Fire(shooter.draw_ticks)),
             _ => None,
         }
     }

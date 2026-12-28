@@ -2,7 +2,7 @@
 
 use super::{Cell, InventoryTarget, PlayerInventoryLedger};
 
-/// The backing cell selected for a charge, valid only until its next server write.
+/// The backing cell selected for a shot or charge, valid only until its next server write.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AmmunitionSource {
     target: InventoryTarget,
@@ -23,7 +23,7 @@ impl PlayerInventoryLedger {
     pub fn ammunition_source(&self, target: InventoryTarget) -> Option<AmmunitionSource> {
         let revision = match target {
             InventoryTarget::Player(slot) => self.authoritative_slot_revision(slot)?,
-            InventoryTarget::Offhand if self.offhand_known => self.offhand_revision,
+            InventoryTarget::Offhand => self.offhand_revision?,
             _ => return None,
         };
         let stack = self.confirmed.get(target.cell())?.stack.clone();
@@ -64,8 +64,8 @@ impl PlayerInventoryLedger {
                 }
             }
             Cell::Offhand => {
-                self.offhand_known = true;
-                self.offhand_revision = self.offhand_revision.wrapping_add(1).max(1);
+                self.offhand_revision =
+                    Some(self.offhand_revision.unwrap_or_default().wrapping_add(1));
             }
             _ => {}
         }

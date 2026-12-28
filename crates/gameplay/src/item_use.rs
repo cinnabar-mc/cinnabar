@@ -15,6 +15,7 @@ mod server_flag;
 mod use_on;
 pub use admission::step_and_send;
 use assets::item_use::ItemUseRequirement as Needs;
+use classify::Draw;
 pub use classify::{AirUse, classify};
 use client_world::ResolvedUseCooldown as Cooldown;
 use server_flag::{ReleaseState, ServerUseState};
@@ -30,7 +31,7 @@ struct ActiveUse {
     started_tick: u64,
     max_ticks: u32,
     slowdown: f64,
-    charge_ticks: Option<u32>,
+    draw: Option<Draw>,
     release_cooldown: Option<Cooldown>,
     riptide: bool,
     last_progress_tick: Option<u64>,
@@ -594,20 +595,19 @@ impl ItemUseRuntime {
             .tick(frame.tick)
             .saturating_sub(active.started_tick)
             .min(u64::from(active.max_ticks));
+        let draw = active.draw;
+        let loading = matches!(draw, Some(Draw::Load(_)));
         let completed = !release_pending
             && elapsed >= u64::from(active.max_ticks)
-            && ((frame.held && !release_observed)
-                || active.charge_ticks.is_some()
-                || !active.button_owned);
+            && ((frame.held && !release_observed) || loading || !active.button_owned);
         if !completed && (frame.held || !active.button_owned) && !release_observed {
             return false;
         }
-        let charge_ticks = active.charge_ticks;
         let release_cooldown = active.release_cooldown;
-        let charged = charge_ticks.is_some_and(|ticks| elapsed >= u64::from(ticks))
-            && frame.charge_projectile.is_some();
+        let ready =
+            draw.is_none_or(|draw| draw.ready(elapsed) && frame.charge_projectile.is_some());
         if completed {
-            if charged {
+            if loading && ready {
                 self.load_projectile(&selection, frame);
             }
             self.stop_active_use();
@@ -624,13 +624,15 @@ impl ItemUseRuntime {
         if let Ok(packet) = protocol::release_item_packet(held_request(&selection, frame)) {
             outcome.packets.push(packet);
             outcome.released = true;
-            if charged {
-                self.load_projectile(&selection, frame);
-            }
-            if let Some(clock) = release_cooldown
-                && (charge_ticks.is_none() || charged)
-            {
-                self.start_cooldown(clock, frame.tick);
+            if ready {
+                match draw {
+                    Some(Draw::Load(_)) => self.load_projectile(&selection, frame),
+                    Some(Draw::Fire(_)) => self.consume_ammunition(frame),
+                    None => {}
+                }
+                if let Some(clock) = release_cooldown {
+                    self.start_cooldown(clock, frame.tick);
+                }
             }
             self.riptide_launch = launch;
         }
@@ -739,7 +741,7 @@ impl ItemUseRuntime {
                     started_tick: frame.tick,
                     max_ticks,
                     slowdown,
-                    charge_ticks: sustained.and_then(AirUse::charge_ticks),
+                    draw: sustained.and_then(AirUse::draw),
                     release_cooldown: sustained.and_then(AirUse::release_cooldown),
                     riptide: frame.riptide.is_some_and(|riptide| riptide.level > 0),
                     last_progress_tick: None,
@@ -793,7 +795,9 @@ impl ItemUseRuntime {
             let fired = !on_cooldown && matches!(air_use, Some(AirUse::Instant { .. }));
             let used = shooter.map_or(outcome.started || swung.is_some() || fired, |s| {
                 !s.cooldown_on_release
-                    && (s.has_modifier || fired || (s.draw_ticks == 0 && frame.ready))
+                    && ((s.has_modifier && outcome.started)
+                        || fired
+                        || (s.draw_ticks == 0 && frame.ready))
             });
             if !on_cooldown
                 && used

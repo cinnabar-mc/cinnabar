@@ -851,6 +851,35 @@ fn trimmable_armor_tag_admits_the_icon_trim_artwork() {
 }
 
 #[test]
+fn custom_use_legacy_animation_matches_exact_numeric_tags() {
+    let short = |value: i16| {
+        let mut bytes = name(2, "use_animation");
+        bytes.extend(value.to_le_bytes());
+        bytes
+    };
+    for (tag, expected) in [
+        (int("use_animation", 257), None),
+        (int("use_animation", -255), None),
+        (short(258), None),
+        (byte("use_animation", 0), Some("none")),
+        (short(1), Some("eat")),
+        (int("use_animation", 2), Some("drink")),
+    ] {
+        let root = compound(
+            "",
+            &[compound(
+                "components",
+                &[compound("item_properties", &[tag])],
+            )],
+        );
+        assert_eq!(
+            parse_components(&root).unwrap().use_animation.as_deref(),
+            expected
+        );
+    }
+}
+
+#[test]
 fn custom_use_preserves_explicit_silent_animation_and_long_duration() {
     for animation in [
         compound("item_properties", &[int("use_animation", 0)]),

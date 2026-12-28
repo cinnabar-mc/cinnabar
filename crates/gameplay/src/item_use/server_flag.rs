@@ -175,7 +175,7 @@ impl ItemUseRuntime {
             started_tick: frame.tick,
             max_ticks,
             slowdown,
-            charge_ticks: air_use.and_then(AirUse::charge_ticks),
+            draw: air_use.and_then(AirUse::draw),
             release_cooldown: air_use.and_then(AirUse::release_cooldown),
             riptide: frame.riptide.is_some_and(|riptide| riptide.level > 0),
             last_progress_tick: None,

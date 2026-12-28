@@ -30,7 +30,7 @@ impl ItemUseRuntime {
             started_tick: tick,
             max_ticks,
             slowdown,
-            charge_ticks: None,
+            draw: None,
             release_cooldown: None,
             riptide: false,
             last_progress_tick: None,

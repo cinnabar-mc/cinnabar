@@ -221,8 +221,7 @@ pub struct PlayerInventoryLedger {
     /// Personal cells written by the latest event, consumed by the FIFO observer.
     personal_writes: u8,
     armor_known: [bool; cells::ARMOR_CELLS],
-    offhand_known: bool,
-    offhand_revision: u64,
+    offhand_revision: Option<u64>,
     slot_revisions: [u64; PLAYER_INVENTORY_SLOT_COUNT],
     item_registry: Option<std::sync::Arc<BTreeMap<i32, ItemRegistryEntry>>>,
     item_facts: std::sync::Arc<crate::SessionItemFacts>,
@@ -281,8 +280,7 @@ impl Default for PlayerInventoryLedger {
             known: [false; PLAYER_INVENTORY_SLOT_COUNT],
             personal_writes: 0,
             armor_known: [false; cells::ARMOR_CELLS],
-            offhand_known: false,
-            offhand_revision: 0,
+            offhand_revision: None,
             slot_revisions: [0; PLAYER_INVENTORY_SLOT_COUNT],
             item_registry: None,
             item_facts: Default::default(),
@@ -425,7 +423,7 @@ impl PlayerInventoryLedger {
     ) -> Option<PlayerInventorySlot<'a>> {
         let known = match target {
             InventoryTarget::Armor(slot) => *self.armor_known.get(usize::from(slot))?,
-            InventoryTarget::Offhand => self.offhand_known,
+            InventoryTarget::Offhand => self.offhand_revision.is_some(),
             _ => return None,
         };
         Some(match cells.get(target.cell()) {

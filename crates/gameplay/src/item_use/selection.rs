@@ -191,7 +191,7 @@ fn selected_shooter(player: &PlayerState) -> Option<&protocol::ItemShooter> {
         .as_ref()
 }
 
-/// A projectile's presentation role and the backing ammunition consumed by loading it.
+/// A projectile's presentation role and the backing ammunition consumed by a shot or charge.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoadingProjectile {
     pub role: ItemProjectileRole,
@@ -244,15 +244,14 @@ fn shooter_projectile(
         .map(|id| (id, None))
 }
 
-/// Release checks the offhand for either projectile first, then inventory
-/// arrows, and synthesizes an arrow only in creative.
+/// Captures the release projectile and any Survival ammunition source, offhand first.
 pub fn loading_projectile(
     player: &PlayerState,
     world: &WorldAuthority,
     creative: bool,
 ) -> Option<LoadingProjectile> {
     if let Some(shooter) = selected_shooter(player) {
-        if !shooter.charge_on_draw {
+        if !shooter.starts_held_draw() {
             return None;
         }
         let (id, target) = shooter_projectile(shooter, player, world, creative)?;

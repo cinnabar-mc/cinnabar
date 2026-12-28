@@ -381,12 +381,9 @@ pub(super) fn parse_components(bytes: &[u8]) -> Option<ItemComponents> {
             .map(|value| value.field("value").unwrap_or(value))
             .or_else(|| property("use_animation"))
             .and_then(|animation| match animation {
-                Nbt::Int(value) => match value as u8 {
-                    0 => Some("none".into()),
-                    1 => Some("eat".into()),
-                    2 => Some("drink".into()),
-                    _ => None,
-                },
+                Nbt::Byte(0) | Nbt::Short(0) | Nbt::Int(0) => Some("none".into()),
+                Nbt::Byte(1) | Nbt::Short(1) | Nbt::Int(1) => Some("eat".into()),
+                Nbt::Byte(2) | Nbt::Short(2) | Nbt::Int(2) => Some("drink".into()),
                 _ => text(Some(animation)),
             }),
         use_duration_ticks,
