@@ -7029,6 +7029,7 @@ dependencies = [
  "image",
  "pack-compile-input",
  "pack-json",
+ "particles",
  "serde",
  "serde_json",
  "sha2",

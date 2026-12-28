@@ -27,7 +27,8 @@ pub(super) fn prepare_particles(
         .collect();
     let mut effect_bytes: usize = effects.values().map(|effect| effect.bytes.len()).sum();
     let texture_bytes: usize = textures.values().map(|texture| texture.rgba8.len()).sum();
-    // A later declaration of an identifier replaces the earlier effect in the same ZIP.
+    let materials = particle_materials(view);
+    // Only a valid later declaration replaces an effect from the base or an earlier entry.
     let files = view.read_archive_files(
         "particles/",
         ".json",
@@ -40,22 +41,21 @@ pub(super) fn prepare_particles(
         let Some(identifier) = root["particle_effect"]["description"]["identifier"].as_str() else {
             continue;
         };
+        let previous = effects.get(identifier);
         if identifier.is_empty()
             || identifier.len() > assets::MAX_PARTICLE_KEY_BYTES
-            || (effects.len() >= assets::MAX_PARTICLE_EFFECTS && !effects.contains_key(identifier))
+            || (effects.len() >= assets::MAX_PARTICLE_EFFECTS && previous.is_none())
         {
             continue;
         }
-        let next_bytes = effect_bytes
-            - effects
-                .get(identifier)
-                .map_or(0, |effect| effect.bytes.len())
-            + bytes.len();
+        let next_bytes =
+            effect_bytes - previous.map_or(0, |effect| effect.bytes.len()) + bytes.len();
         if !effects_fit(
             next_bytes,
             texture_bytes,
             assets::MAX_PARTICLE_CARRIER_BYTES,
-        ) {
+        ) || (previous.is_some() && !::particles::is_valid_effect(&bytes, &materials))
+        {
             continue;
         }
         effect_bytes = next_bytes;
@@ -87,7 +87,6 @@ pub(super) fn prepare_particles(
         || Sha256::digest(b"Cinnabar optional particle layer").into(),
         RuntimeParticleAssets::source_manifest_sha256,
     );
-    let materials = particle_materials(view);
     match RuntimeParticleAssets::from_parts(identity, textures, effects) {
         Ok(assets) => {
             let mut system =
@@ -260,6 +259,16 @@ mod tests {
         assert_eq!(count(prepare_particles(&after, None, None)), 1);
         let previous = PackAdmission::Validated(before);
         assert!(Changes::between(after.stack(), Some((&previous, &dependencies))).particles);
+    }
+
+    #[test]
+    fn invalid_last_particle_in_zip_keeps_the_valid_effect() {
+        let invalid = TINTED.replace(r#""max_lifetime":1"#, r#""max_lifetime":[]"#);
+        let view = super::super::tests::view(&[
+            ("particles/a.json", TINTED.as_bytes()),
+            ("particles/b.json", invalid.as_bytes()),
+        ]);
+        assert!(prepare_particles(&view, None, None).has_effect("test:tint"));
     }
 
     #[test]

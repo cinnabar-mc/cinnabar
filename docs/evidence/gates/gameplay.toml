@@ -439,9 +439,9 @@ closes_when = "A version-matched packet comparison passes."
 id = "gameplay-creative-capacity"
 kind = "unverified"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
-paths = ["crates/protocol/src/inventory/creative.rs"]
-summary = "Creative items and groups share a client record budget whose admission boundary lacks a matched retail comparison."
-closes_when = "Matched clients retain the same catalogs and group assignments across the budget boundary."
+paths = ["crates/protocol/src/inventory/creative.rs", "crates/ui-screens/src/recipe_book.rs"]
+summary = "The shared Creative record budget and selection of entries beyond the first 65,536 lack a matched retail comparison."
+closes_when = "Matched clients retain the same catalogs and groups across the budget boundary and select the same items in late rows."
 
 [[gap]]
 id = "gameplay-creative-order"
