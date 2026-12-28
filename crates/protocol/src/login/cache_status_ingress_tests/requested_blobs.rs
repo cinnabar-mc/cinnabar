@@ -72,7 +72,7 @@ async fn requested_blob_survives_repeated_ordinary_update_interleave() {
     let (reader, frames, _writer) = bridge::tasks::prepare_connection(
         tokio::io::empty(),
         tokio::io::sink(),
-        bridge::MAX_FRAME_LEN,
+        bridge::FrameLimits::CLIENT,
     );
     let cache = ClientBlobCache::default();
     let transport = SessionTransport::new(reader, frames, &startup);

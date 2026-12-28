@@ -184,7 +184,6 @@ impl PlayerInventoryLedger {
         into: Option<&Held>,
         amount: u16,
     ) -> Result<Option<Built>, InventoryGestureError> {
-        self.check_surfaces([source, destination])?;
         let held = self
             .named(Some(held.clone()))?
             .ok_or(InventoryGestureError::EmptyGesture)?;

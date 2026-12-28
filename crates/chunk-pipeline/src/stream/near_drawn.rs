@@ -291,18 +291,16 @@ impl WorldStream {
         if !empty && self.near_drawn.columns.get(&column) == Some(&Coverage::Geometry) {
             return;
         }
-        let mut keys = self
-            .residency
-            .resident
-            .column(column)
-            .chain(self.residency.known_air.column(column))
-            .peekable();
-        let uploaded = empty
-            || (keys.peek().is_some()
+        let uploaded = empty || {
+            let mut keys = self.sections(column).peekable();
+            keys.peek().is_some()
                 && keys.all(|key| {
-                    self.mesh.sections.is_presented(*key)
-                        && self.mesh.revisions.dirty(*key).is_none()
-                }));
+                    // Air published past full detail drew nothing then either, so it still counts.
+                    (self.mesh.sections.is_presented(key)
+                        && self.mesh.revisions.dirty(key).is_none())
+                        || self.has_settled_air_publication(key)
+                })
+        };
         if uploaded {
             let coverage = if empty {
                 Coverage::Empty
@@ -311,6 +309,10 @@ impl WorldStream {
             };
             if self.near_drawn.columns.insert(column, coverage) != Some(coverage) {
                 self.near_drawn.revision += 1;
+                if empty {
+                    // Requested sections were queued before the last one proved the column empty.
+                    self.prioritize_air_column(column);
+                }
             }
         }
     }

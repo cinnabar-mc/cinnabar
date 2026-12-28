@@ -65,8 +65,9 @@ pub(crate) fn install_surface_trace(app: &mut bevy::app::SubApp) {
     }
 }
 
+/// Where the setup section opens and closes, for work that must fall outside it.
 #[derive(bevy::prelude::SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum SetupBoundary {
+pub(crate) enum SetupBoundary {
     Start,
     End,
 }

@@ -74,6 +74,13 @@ impl WorldAuthority {
     pub fn player_list_skin(&self, uuid: &[u8; 16]) -> Option<&protocol::PlayerSkin> {
         self.actors.player_list_skin(uuid)
     }
+    /// Borrows a listed player's Tab-list head, which a worker may still be drawing.
+    pub fn player_list_portrait(
+        &self,
+        uuid: &[u8; 16],
+    ) -> Option<&render_model::actor::skin_portrait::PendingPortrait> {
+        self.actors.player_list_portrait(uuid)
+    }
 
     /// Counts named players on the authoritative roster.
     pub fn player_count(&self) -> usize {

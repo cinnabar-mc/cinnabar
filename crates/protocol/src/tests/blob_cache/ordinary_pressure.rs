@@ -153,3 +153,27 @@ fn ordinary_drain_keeps_the_latest_bound_for_each_column() {
     assert_update(resolver.pop_ready(), 7, 13);
     assert!(resolver.pop_ready().is_none());
 }
+
+/// One item larger than the byte quota is retained at a time, so the lane stays bounded.
+#[test]
+fn ordinary_lane_retains_a_single_oversized_item() {
+    let mut resolver = BlobCacheResolver::new(ClientBlobCache::default());
+    retain_column(&mut resolver, 4, 9, b"missing column");
+    retain_update(&mut resolver, 4, 9);
+    let mut retain_oversized = || {
+        resolver.accept_world_event(
+            WorldEvent::BlockUpdates(vec![BlockUpdateEvent {
+                dimension: 0,
+                position: [4 * 16, 0, 9 * 16],
+                layer: 0,
+                network_id: 123,
+            }]),
+            protocol::MAX_CLIENT_BLOB_ORDINARY_READY_BYTES + 1,
+        )
+    };
+    retain_oversized().unwrap();
+    assert!(matches!(
+        retain_oversized(),
+        Err(BlobCacheError::OrdinaryLaneFull { events: 2, .. })
+    ));
+}

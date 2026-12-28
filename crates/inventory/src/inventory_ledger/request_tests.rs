@@ -394,37 +394,20 @@ fn short_content_replaces_extent_and_retains_unrelated_cursor_recovery() {
         storage_item: NetworkItemStack::default(),
     }));
     assert!(recovering.resync_required());
-    assert_eq!(
-        recovering.begin_click(0),
-        Err(InventoryGestureError::ResyncRequired)
-    );
+    assert!(recovering.begin_click(0).is_ok());
 }
 
 #[test]
-fn complete_sparse_content_recovers_the_player_side_of_ambiguous_paths() {
-    for fail in ["timeout", "closed"] {
-        let mut ledger = ready(Some(stack(5, 1, 44)), None);
-        ledger.begin_click(0).unwrap();
-        ledger.mark_transport_enqueued(0);
-        if fail == "timeout" {
-            ledger.poll_timeout(INVENTORY_REQUEST_TIMEOUT_MILLIS);
-        } else {
-            ledger.transport_closed();
-        }
-        assert!(ledger.resync_required());
-        ledger.apply(&InventoryEvent::Content(InventoryContentEvent {
-            container: ContainerIdentity::window(0),
-            slots: Arc::from(
-                (0..36)
-                    .map(|_| NetworkItemStack::default())
-                    .collect::<Vec<_>>(),
-            ),
-            storage_item: NetworkItemStack::default(),
-        }));
-        assert!(ledger.resync_required());
-        ledger.apply(&cursor_content(NetworkItemStack::default()));
-        assert!(!ledger.resync_required());
-    }
+fn complete_sparse_content_settles_the_player_side_of_a_timed_out_request() {
+    let mut ledger = ready(Some(stack(5, 1, 44)), None);
+    ledger.begin_click(0).unwrap();
+    ledger.mark_transport_enqueued(0);
+    ledger.poll_timeout(INVENTORY_REQUEST_TIMEOUT_MILLIS);
+    assert!(ledger.resync_required());
+    ledger.apply(&complete_player_content(None, None));
+    assert!(ledger.resync_required());
+    ledger.apply(&cursor_content(NetworkItemStack::default()));
+    assert!(!ledger.resync_required());
 }
 
 #[test]

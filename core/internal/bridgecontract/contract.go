@@ -3,8 +3,10 @@
 package bridgecontract
 
 const (
-	// MaxFrameLen: Largest session frame payload in bytes.
+	// MaxFrameLen: Largest session frame payload the core accepts, in bytes.
 	MaxFrameLen = 67108864
+	// MaxCoreFrameLen: Largest session frame payload the core sends: a kind byte and one whole upstream batch.
+	MaxCoreFrameLen = 268435457
 	// MaxControlFrameLen: Largest control request or response payload in bytes.
 	MaxControlFrameLen = 65536
 	// MaxPingTargets: Most server addresses admitted in one ping request.

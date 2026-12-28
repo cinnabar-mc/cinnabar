@@ -173,4 +173,4 @@ static TEST_ALLOCATOR: test_alloc::CountingAllocator = test_alloc::CountingAlloc
 /// Owner-bone placement shared by world and live UI equipment.
 pub mod attachment;
 
-pub use background::run_browser_job;
+pub use background::{run_browser_job, spawn as spawn_background};

@@ -179,6 +179,8 @@ pub(super) struct FrameProjections {
     chat_painted: bool,
     /// Only frames that service the closed inventory need another build to continue it.
     pub(super) preparing_inventory: bool,
+    /// A hidden player list needs no build for heads that finish.
+    player_list_painted: bool,
     /// The server form drawn this build.
     pub(super) form: FormProjection,
     /// The container screen the engine drew this build, with its cell layout.

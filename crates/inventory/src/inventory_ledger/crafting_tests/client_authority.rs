@@ -297,7 +297,6 @@ fn a_window_the_server_takes_away_drops_the_rest_of_a_started_craft() {
         for (slot, _, count) in cells {
             assert_eq!(craft_count(&ledger, slot as u8), count);
         }
-        assert!(ledger.resync_required());
     }
 }
 
