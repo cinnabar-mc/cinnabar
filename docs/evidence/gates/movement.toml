@@ -131,6 +131,14 @@ summary = "That getting on a mount ends ordinary flight without a flight input f
 closes_when = "A retail recording that flies onto a mount and loses it matches this revision."
 
 [[gap]]
+id = "movement-flight-same-frame-dismount"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/gameplay/src/movement/frame.rs", "crates/gameplay/src/movement/locomotion.rs"]
+summary = "A mount the player gets on and then off on the client within one frame never reaches mode selection, so ordinary flight continues."
+closes_when = "That boarding ends ordinary flight and a retail recording matches this revision."
+
+[[gap]]
 id = "movement-late-chunk-waits"
 kind = "unverified"
 gate = "P3-MOVEMENT"
