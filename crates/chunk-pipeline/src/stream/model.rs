@@ -438,6 +438,7 @@ pub struct WorldStreamNormalizationStats {
     pub inactive_block_entity_updates: u64,
     pub invalid_block_entity_positions: u64,
     pub malformed_block_updates: u64,
+    pub block_updates_outside_height: u64,
     pub inactive_inline_chunks: u64,
     pub inactive_sub_chunks: u64,
     pub unexpected_sub_chunks: u64,
@@ -467,6 +468,7 @@ impl WorldStreamNormalizationStats {
             self.inactive_block_entity_updates,
             self.invalid_block_entity_positions,
             self.malformed_block_updates,
+            self.block_updates_outside_height,
             self.inactive_inline_chunks,
             self.inactive_sub_chunks,
             self.unexpected_sub_chunks,
@@ -496,6 +498,7 @@ pub(super) enum NormalizationErrorReason {
     InactiveBlockEntityUpdate,
     InvalidBlockEntityPosition,
     MalformedBlockUpdate,
+    BlockUpdateOutsideHeight,
     InactiveInlineChunk,
     UnexpectedSubChunk,
     InvalidDimensionSubChunk,
@@ -527,6 +530,9 @@ impl WorldStreamNormalizationStats {
                 &mut self.invalid_block_entity_positions
             }
             NormalizationErrorReason::MalformedBlockUpdate => &mut self.malformed_block_updates,
+            NormalizationErrorReason::BlockUpdateOutsideHeight => {
+                &mut self.block_updates_outside_height
+            }
             NormalizationErrorReason::InactiveInlineChunk => &mut self.inactive_inline_chunks,
             NormalizationErrorReason::UnexpectedSubChunk => &mut self.unexpected_sub_chunks,
             NormalizationErrorReason::InvalidDimensionSubChunk => {
