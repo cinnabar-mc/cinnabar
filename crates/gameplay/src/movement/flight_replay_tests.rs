@@ -163,3 +163,42 @@ fn walking_sneak_correction_does_not_rewrite_later_flight_input() {
     assert_eq!(physics.state().unwrap().velocity, expected.velocity);
     assert_eq!(physics.mode(), MovementMode::Flying);
 }
+
+/// A correction that replays ticks from before the server took flight away leaves the player
+/// falling, whether the update waits for the next tick or a tick already applied it.
+#[test]
+fn a_replay_of_flying_ticks_does_not_bring_back_flight_the_server_took() {
+    let world = VersionedFloor(1);
+    let flying = ModeIntent {
+        can_fly: true,
+        flight: client_world::game_mode_capabilities::FlightAuthority::Mutable(true),
+        ability_sequence: Some(1),
+        creative_flight: true,
+        ..Default::default()
+    };
+    let grounded = ModeIntent {
+        can_fly: false,
+        flight: client_world::game_mode_capabilities::FlightAuthority::Mutable(false),
+        ability_sequence: Some(2),
+        ..flying
+    };
+    for applied in [false, true] {
+        let mut physics = LocalPhysicsController::default();
+        physics.reanchor_network_position(
+            [0.0, 90.0 + protocol::PLAYER_NETWORK_OFFSET, 0.0],
+            100,
+            false,
+        );
+        let idle = MovementInput::default();
+        let flown = [(); 4].map(|()| step(&mut physics, idle, flying, &world));
+        if applied {
+            step(&mut physics, idle, grounded, &world);
+        }
+        physics.replay_retained_from(flown[1].tick, &world).unwrap();
+        for _ in 0..2 {
+            let fallen = step(&mut physics, idle, grounded, &world);
+            assert_eq!(fallen.processed.mode, MovementMode::Walking, "{applied}");
+            assert!(fallen.velocity[1] < 0.0, "{applied}");
+        }
+    }
+}
