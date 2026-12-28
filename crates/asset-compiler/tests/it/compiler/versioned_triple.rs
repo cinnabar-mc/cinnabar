@@ -286,6 +286,13 @@ fn pinned_compile_requires_the_reserved_fallback_texture() {
         TILE_SIZE,
         &solid(TILE_SIZE, TILE_SIZE, [200, 40, 80, 255]),
     );
+    write_png(
+        &pack,
+        "textures/blocks/missing_variant",
+        TILE_SIZE,
+        TILE_SIZE,
+        &solid(TILE_SIZE, TILE_SIZE, [40, 80, 200, 255]),
+    );
     write_file(
         pack.join("models/blocks/fixture.geo.json"),
         br#"{"minecraft:geometry":[{
@@ -368,8 +375,10 @@ fn pinned_compile_requires_the_reserved_fallback_texture() {
     let terrain = pack.join("textures/terrain_texture.json");
     let mut source: serde_json::Value =
         serde_json::from_slice(&fs::read(&terrain).unwrap()).unwrap();
-    source["texture_data"][MISSING_TILE_TEXTURE_KEY] =
-        json!({"textures": "textures/blocks/missing"});
+    source["texture_data"][MISSING_TILE_TEXTURE_KEY] = json!({"textures": {"variations": [
+        {"path": "textures/blocks/missing", "weight": 1},
+        {"path": "textures/blocks/missing_variant", "weight": 1}
+    ]}});
     fs::write(&terrain, serde_json::to_vec(&source).unwrap()).unwrap();
     let compile = || {
         run_assetc_compile(
@@ -388,6 +397,16 @@ fn pinned_compile_requires_the_reserved_fallback_texture() {
     );
     let blob = root.join("vanilla-out.mcbea");
     let keys = blob.with_extension("matkeys.json");
+    let runtime = RuntimeAssets::decode(&fs::read(&blob).unwrap()).unwrap();
+    let reserved_face = runtime
+        .resolve(NetworkIdMode::Sequential, id)
+        .face(assets::BlockFace::Down);
+    let fallback = runtime.material(reserved_face.material_id());
+    assert_eq!(fallback.variation_count, 2);
+    assert_ne!(
+        runtime.material(fallback.variation_start).texture,
+        runtime.material(fallback.variation_start + 1).texture
+    );
     fs::remove_file(&blob).unwrap();
     fs::remove_file(&keys).unwrap();
 
@@ -402,7 +421,10 @@ fn pinned_compile_requires_the_reserved_fallback_texture() {
         !invalid.status.success(),
         "compiler accepted a pack without missing_tile"
     );
-    assert!(stderr.contains(RESERVED_BLOCK_NAME), "{stderr}");
+    assert!(
+        stderr.contains(RESERVED_BLOCK_NAME) && stderr.contains(MISSING_TILE_TEXTURE_KEY),
+        "{stderr}"
+    );
     assert!(!blob.exists() && !keys.exists());
 
     // A normal texture on the reserved cube cannot stand in for missing_tile.
@@ -419,11 +441,32 @@ fn pinned_compile_requires_the_reserved_fallback_texture() {
         !invalid.status.success(),
         "compiler accepted an unrelated reserved texture"
     );
-    assert!(stderr.contains(RESERVED_BLOCK_NAME), "{stderr}");
+    assert!(
+        stderr.contains(RESERVED_BLOCK_NAME) && stderr.contains(MISSING_TILE_TEXTURE_KEY),
+        "{stderr}"
+    );
     assert!(!blob.exists() && !keys.exists());
 
     source["texture_data"][MISSING_TILE_TEXTURE_KEY] =
         json!({"textures": "textures/blocks/missing"});
+    fs::write(&terrain, serde_json::to_vec(&source).unwrap()).unwrap();
+    fs::write(
+        pack.join("blocks.json"),
+        json!({(RESERVED_BLOCK_NAME): {"textures": {
+            "down": MISSING_TILE_TEXTURE_KEY, "up": MISSING_TILE_TEXTURE_KEY, "side": "stone"
+        }}})
+        .to_string(),
+    )
+    .unwrap();
+    let invalid = compile();
+    let stderr = String::from_utf8_lossy(&invalid.stderr);
+    assert!(
+        !invalid.status.success(),
+        "compiler accepted a non-fallback side"
+    );
+    assert!(stderr.contains(RESERVED_BLOCK_NAME), "{stderr}");
+    assert!(!blob.exists() && !keys.exists());
+
     source["texture_data"]["stone"] = json!({"textures": "textures/blocks/stone_flipbook"});
     fs::write(&terrain, serde_json::to_vec(&source).unwrap()).unwrap();
     fs::write(pack.join("blocks.json"), b"{}").unwrap();

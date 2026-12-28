@@ -7,7 +7,7 @@
 //! collision consumer, so validation never depends on the process working
 //! directory or installed layout.
 
-use std::path::Path;
+use std::{collections::BTreeSet, path::Path};
 
 use crate::{
     BlockFace, NetworkIdMode, RuntimeAssets, RuntimeAtmosphereAssets, TextureRef, VisualKind,
@@ -15,7 +15,8 @@ use crate::{
     facts::{
         block::RESERVED_BLOCK_NAME,
         pack::{
-            PINNED_BEHAVIOR_CUBES, PINNED_BEHAVIOR_NON_CUBES, model_quads_are_textured,
+            PINNED_BEHAVIOR_CUBES, PINNED_BEHAVIOR_NON_CUBES, cube_variant_materials,
+            material_texture_refs, material_with_variations, model_quads_are_textured,
             uses_invalid_texture,
         },
     },
@@ -94,9 +95,17 @@ fn verify_world_textures(path: &Path, runtime: &RuntimeAssets) -> Result<(), Ass
         .ok_or_else(|| error(RESERVED_BLOCK_NAME, "no known cube visual"))?
         .face(BlockFace::Down)
         .material_id();
-    // The carrier stores texture indices. The reserved cube anchors the missing_tile index.
-    let missing_tile = runtime.material(fallback).texture;
-    if missing_tile == TextureRef::DIAGNOSTIC {
+    // The carrier stores texture indices. The reserved cube anchors the missing_tile textures.
+    let missing_textures = material_with_variations(runtime.materials(), fallback)
+        .flat_map(|id| {
+            material_texture_refs(
+                runtime.materials()[id as usize],
+                runtime.animations(),
+                runtime.animation_frames(),
+            )
+        })
+        .collect::<BTreeSet<_>>();
+    if missing_textures.contains(&TextureRef::DIAGNOSTIC) {
         return Err(error(
             RESERVED_BLOCK_NAME,
             "no missing_tile fallback texture",
@@ -120,7 +129,7 @@ fn verify_world_textures(path: &Path, runtime: &RuntimeAssets) -> Result<(), Ass
                 runtime.animations(),
                 runtime.animation_frames(),
                 id,
-                |texture| (texture == missing_tile) != reserved,
+                |texture| missing_textures.contains(&texture) != reserved,
             )
         };
         for state in states {
@@ -142,6 +151,9 @@ fn verify_world_textures(path: &Path, runtime: &RuntimeAssets) -> Result<(), Ass
                         "a fallback face texture"
                     };
                     return Err(error(name, detail));
+                }
+                if cube_variant_materials(block.variant()).any(rejects) {
+                    return Err(error(name, "an invalid cube variant texture"));
                 }
             } else if !block.model_template().is_some_and(|template| {
                 model_quads_are_textured(

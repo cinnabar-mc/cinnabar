@@ -3,12 +3,12 @@
 use std::{collections::BTreeSet, path::Path};
 
 use assets::{
-    BlockFace, CompiledAssets, RegistryRecord, TextureRef, VisualKind,
+    CompiledAssets, RegistryRecord, VisualKind,
     facts::{
         block::RESERVED_BLOCK_NAME,
         pack::{
-            PINNED_BEHAVIOR_CUBES, PINNED_BEHAVIOR_NON_CUBES, material_texture_refs,
-            model_quads_are_textured, uses_invalid_texture,
+            PINNED_BEHAVIOR_CUBES, PINNED_BEHAVIOR_NON_CUBES, cube_variant_materials,
+            material_texture_refs, model_quads_are_textured, uses_invalid_texture,
         },
     },
     material_keys::MaterialKeys,
@@ -34,16 +34,6 @@ pub(super) fn verify(
     keys: &MaterialKeys,
     records: &[RegistryRecord],
 ) -> Result<(), String> {
-    let fallback = records
-        .iter()
-        .find(|record| record.name.as_ref() == RESERVED_BLOCK_NAME)
-        .and_then(|record| compiled.visuals.get(record.sequential_id as usize))
-        .filter(|visual| visual.kind == VisualKind::Cube)
-        .ok_or_else(|| {
-            format!("pinned vanilla registry has no known cube visual for {RESERVED_BLOCK_NAME}")
-        })?
-        .faces[BlockFace::Down as usize];
-    let missing_tile = compiled.materials[fallback as usize].texture;
     let missing_textures = keys
         .materials(MISSING_TILE_TEXTURE_KEY)
         .iter()
@@ -55,26 +45,11 @@ pub(super) fn verify(
             )
         })
         .collect::<BTreeSet<_>>();
-    if missing_tile == TextureRef::DIAGNOSTIC || !missing_textures.contains(&missing_tile) {
+    if missing_textures.is_empty() {
         return Err(format!(
             "pinned vanilla compilation produced no missing_tile fallback texture for {RESERVED_BLOCK_NAME}"
         ));
     }
-    let is_invalid = |id, reserved| {
-        uses_invalid_texture(
-            &compiled.materials,
-            &compiled.animations,
-            &compiled.animation_frames,
-            id,
-            |texture| {
-                if reserved {
-                    texture != missing_tile
-                } else {
-                    missing_textures.contains(&texture)
-                }
-            },
-        )
-    };
 
     for (name, kind) in std::iter::once((RESERVED_BLOCK_NAME, VisualKind::Cube))
         .chain(PINNED_BEHAVIOR_CUBES.map(|name| (name, VisualKind::Cube)))
@@ -87,12 +62,25 @@ pub(super) fn verify(
         if states.peek().is_none() {
             return Err(format!("pinned vanilla registry is missing {name}"));
         }
+        let reserved = name == RESERVED_BLOCK_NAME;
+        let rejects = |id| {
+            uses_invalid_texture(
+                &compiled.materials,
+                &compiled.animations,
+                &compiled.animation_frames,
+                id,
+                |texture| missing_textures.contains(&texture) != reserved,
+            )
+        };
         for record in states {
             let visual = &compiled.visuals[record.sequential_id as usize];
-            let rejects = |id| is_invalid(id, name == RESERVED_BLOCK_NAME);
             let textured = visual.kind == kind
                 && if kind == VisualKind::Cube {
-                    !visual.faces.into_iter().any(rejects)
+                    !visual
+                        .faces
+                        .into_iter()
+                        .chain(cube_variant_materials(visual.variant))
+                        .any(rejects)
                 } else {
                     model_quads_are_textured(
                         &compiled.model_templates,

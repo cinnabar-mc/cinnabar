@@ -113,9 +113,58 @@ fn matching_provenance_does_not_admit_cube_fallback_faces() {
 }
 
 #[test]
+fn matching_provenance_rejects_a_fallback_snow_covered_side() {
+    use crate::{
+        BLOCK_VISUAL_VARIANT_COVERED_GRASS, facts::block::RESERVED_BLOCK_NAME,
+        facts::pack::PINNED_BEHAVIOR_CUBES, pinned_block_state_by_name,
+    };
+
+    let mut fixture = crate::carriers::startup::test_carriers::synthetic_world_assets();
+    let name = PINNED_BEHAVIOR_CUBES[0];
+    let id = pinned_block_state_by_name(name).unwrap() as usize;
+    let reserved = pinned_block_state_by_name(RESERVED_BLOCK_NAME).unwrap() as usize;
+    let good = fixture.visuals[id].faces[BlockFace::East as usize];
+    let missing = fixture.visuals[reserved].faces[BlockFace::Down as usize];
+
+    fixture.visuals[id].variant = BLOCK_VISUAL_VARIANT_COVERED_GRASS | good;
+    let runtime = RuntimeAssets::decode(&crate::encode_blob(&fixture).unwrap()).unwrap();
+    verify_world_carrier(Path::new("matching-provenance.mcbea"), &runtime).unwrap();
+
+    fixture.visuals[id].variant = BLOCK_VISUAL_VARIANT_COVERED_GRASS | missing;
+    assert_texture_rejected(&fixture, name);
+}
+
+#[test]
+fn matching_provenance_rejects_a_fallback_deep_leaf_face() {
+    use crate::{
+        BLOCK_VISUAL_VARIANT_NONSEASONAL_LEAF, SEASONAL_LEAF_DEEP_OFFSET,
+        SEASONAL_LEAF_MATERIAL_COUNT,
+        facts::{block::RESERVED_BLOCK_NAME, pack::PINNED_BEHAVIOR_CUBES},
+        pinned_block_state_by_name,
+    };
+
+    let mut fixture = crate::carriers::startup::test_carriers::synthetic_world_assets();
+    let name = PINNED_BEHAVIOR_CUBES[0];
+    let id = pinned_block_state_by_name(name).unwrap() as usize;
+    let reserved = pinned_block_state_by_name(RESERVED_BLOCK_NAME).unwrap() as usize;
+    let good = fixture.visuals[id].faces[BlockFace::East as usize] as usize;
+    let missing = fixture.visuals[reserved].faces[BlockFace::Down as usize] as usize;
+    let mut materials = fixture.materials.into_vec();
+    let base = materials.len() as u32;
+    materials.extend(std::iter::repeat_n(
+        materials[good],
+        SEASONAL_LEAF_MATERIAL_COUNT as usize,
+    ));
+    materials[(base + SEASONAL_LEAF_DEEP_OFFSET) as usize] = materials[missing];
+    fixture.materials = materials.into();
+    fixture.visuals[id].variant = BLOCK_VISUAL_VARIANT_NONSEASONAL_LEAF | base;
+    assert_texture_rejected(&fixture, name);
+}
+
+#[test]
 fn matching_provenance_does_not_admit_fallback_variations() {
     use crate::{
-        Material,
+        BLOCK_VISUAL_VARIANT_COVERED_GRASS, Material,
         carriers::startup::test_carriers::synthetic_world_assets,
         facts::{
             block::RESERVED_BLOCK_NAME,
@@ -154,10 +203,13 @@ fn matching_provenance_does_not_admit_fallback_variations() {
     fixture.materials = materials.into();
     let mut cube_fixture = fixture.clone();
     cube_fixture.visuals[id].faces[face] = selector;
+    let mut snow_fixture = fixture.clone();
+    snow_fixture.visuals[id].variant = BLOCK_VISUAL_VARIANT_COVERED_GRASS | selector;
     fixture.model_quads[0].material = selector;
 
     for (fixture, name) in [
         (cube_fixture, cube),
+        (snow_fixture, cube),
         (fixture, PINNED_BEHAVIOR_NON_CUBES[0].0),
     ] {
         let runtime = RuntimeAssets::decode(&crate::encode_blob(&fixture).unwrap()).unwrap();
@@ -190,7 +242,8 @@ fn matching_provenance_rejects_diagnostic_reserved_faces_in_all_states() {
 #[test]
 fn matching_provenance_rejects_later_fallback_flipbook_frames() {
     use crate::{
-        Animation, Material, facts::pack::PINNED_BEHAVIOR_CUBES, pinned_block_state_by_name,
+        Animation, BLOCK_VISUAL_VARIANT_COVERED_GRASS, Material,
+        facts::pack::PINNED_BEHAVIOR_CUBES, pinned_block_state_by_name,
     };
 
     let mut fixture = crate::carriers::startup::test_carriers::synthetic_world_assets();
@@ -213,38 +266,72 @@ fn matching_provenance_rejects_later_fallback_flipbook_frames() {
     }]);
     fixture.animation_frames = Box::new([good.texture, missing.texture]);
     let mut materials = fixture.materials.into_vec();
-    fixture.visuals[id].faces[face] = materials.len() as u32;
+    let animated = materials.len() as u32;
     materials.push(Material {
         animation: 0,
         ..good
     });
     fixture.materials = materials.into();
+    let mut face_fixture = fixture.clone();
+    face_fixture.visuals[id].faces[face] = animated;
+    assert_texture_rejected(&face_fixture, name);
+    fixture.visuals[id].variant = BLOCK_VISUAL_VARIANT_COVERED_GRASS | animated;
     assert_texture_rejected(&fixture, name);
 }
 
 #[test]
-fn matching_provenance_rejects_missing_or_redirected_protected_hash() {
-    use crate::{facts::pack::PINNED_BEHAVIOR_CUBES, registry::pinned_block_identities};
+fn matching_provenance_rejects_missing_or_redirected_pinned_hashes() {
+    use crate::{
+        facts::{
+            block::{AIR_IDENTIFIER, RESERVED_BLOCK_NAME},
+            pack::PINNED_BEHAVIOR_CUBES,
+        },
+        registry::pinned_block_identities,
+    };
 
     let fixture = crate::carriers::startup::test_carriers::synthetic_world_assets();
-    let name = PINNED_BEHAVIOR_CUBES[0];
-    let state = pinned_block_identities()
+    let identities = pinned_block_identities();
+    let air = identities
         .iter()
-        .find(|state| state.name == name)
+        .find(|state| state.name == AIR_IDENTIFIER)
         .unwrap();
-    let mut redirected = fixture.clone();
-    let index = fixture
-        .hashed
-        .binary_search_by_key(&state.network_hash, |&(hash, _)| hash)
-        .unwrap();
-    redirected.hashed[index].1 = 0;
-    assert_texture_rejected(&redirected, name);
+    let runtime = RuntimeAssets::decode(&crate::encode_blob(&fixture).unwrap()).unwrap();
+    assert_eq!(
+        runtime.air_network_id(NetworkIdMode::Hashed),
+        Some(air.network_hash)
+    );
+    assert_eq!(
+        runtime.air_network_id(NetworkIdMode::Sequential),
+        Some(air.sequential_id)
+    );
 
-    let mut missing = fixture;
-    let mut hashes = missing.hashed.into_vec();
-    hashes.remove(index);
-    missing.hashed = hashes.into();
-    assert_texture_rejected(&missing, name);
+    let mut reserved = identities
+        .iter()
+        .filter(|state| state.name == RESERVED_BLOCK_NAME);
+    let first_reserved = reserved.next().unwrap();
+    let later_reserved = reserved.next().unwrap();
+    let protected = identities
+        .iter()
+        .find(|state| state.name == PINNED_BEHAVIOR_CUBES[0])
+        .unwrap();
+    for (state, wrong_id) in [
+        (protected, air.sequential_id),
+        (later_reserved, first_reserved.sequential_id),
+    ] {
+        let index = fixture
+            .hashed
+            .binary_search_by_key(&state.network_hash, |&(hash, _)| hash)
+            .unwrap();
+        let mut redirected = fixture.clone();
+        redirected.hashed[index].1 = wrong_id;
+        assert_texture_rejected(&redirected, state.name);
+
+        let mut missing = fixture.clone();
+        let mut hashes = missing.hashed.into_vec();
+        hashes.remove(index);
+        missing.hashed = hashes.into();
+        assert_texture_rejected(&missing, state.name);
+    }
 }
 
 /// Checks that a structurally valid same-provenance blob fails the block texture gate.

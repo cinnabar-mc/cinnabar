@@ -38,7 +38,7 @@ pub fn synthetic_world_assets() -> crate::CompiledAssets {
         LightProperties, Material, ModelQuad, ModelTemplate, TextureArray, TextureMip, TexturePage,
         TextureRef, VisualKind, VisualSupport,
         facts::{
-            block::RESERVED_BLOCK_NAME,
+            block::{AIR_IDENTIFIER, RESERVED_BLOCK_NAME},
             pack::{PINNED_BEHAVIOR_CUBES, PINNED_BEHAVIOR_NON_CUBES},
         },
         registry::pinned_block_identities,
@@ -54,11 +54,18 @@ pub fn synthetic_world_assets() -> crate::CompiledAssets {
         ..diagnostic
     };
     let mut visuals = vec![diagnostic; count];
-    visuals[0] = cube;
-    let mut hashed = vec![(0xdbf4_4120, 0)];
+    let mut hashed = Vec::new();
     for identity in identities {
         let name = identity.name;
-        let visual = if name == RESERVED_BLOCK_NAME {
+        let visual = if name == AIR_IDENTIFIER {
+            BlockVisual {
+                flags: identity.flags,
+                contributor_role: identity.contributor_role,
+                kind: VisualKind::Invisible,
+                support: VisualSupport::Exact,
+                ..diagnostic
+            }
+        } else if name == RESERVED_BLOCK_NAME {
             BlockVisual {
                 faces: [2; 6],
                 ..cube
