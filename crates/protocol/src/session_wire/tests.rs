@@ -328,6 +328,30 @@ fn bedrock_batches_map_to_batch_frames_both_ways() {
     assert!(batch_frame_body(&Bytes::from_static(&[KIND_TRANSFER, b'{'])).is_none());
 }
 
+/// Offline replay plays the core's end, so a crowded join's handoff reaches the client whole.
+#[cfg(unix)]
+#[tokio::test]
+async fn replay_sends_a_handoff_larger_than_any_client_frame() {
+    use futures::{SinkExt, StreamExt};
+    let directory = tempfile::tempdir().unwrap();
+    let listener = bridge::SessionListener::bind(directory.path())
+        .await
+        .unwrap();
+    for roster in [bridge::MAX_FRAME_LEN / 2, bridge::MAX_FRAME_LEN + 1] {
+        let mut handoff = handoff_with_sizes(&[]);
+        let mut listed = vec![7; roster];
+        listed[0] = 0x3f;
+        handoff.startup = vec![listed.into(), Bytes::from_static(&[0x0b])];
+        let frame = encode_core_message(&CoreMessage::Handoff(handoff)).unwrap();
+        let (client, core) =
+            tokio::join!(bridge::connect_session(directory.path()), listener.accept());
+        let ((mut reader, _frames), mut core) = (client.unwrap(), core.unwrap());
+        let (sent, received) = tokio::join!(core.send(frame.clone()), reader.next());
+        sent.unwrap();
+        assert!(received.unwrap().unwrap() == frame, "{roster} bytes");
+    }
+}
+
 /// Server encoders produce the exact handoff, archive and batch bytes already emitted by Go.
 #[test]
 fn server_encoding_matches_the_core_stream_fixture() {

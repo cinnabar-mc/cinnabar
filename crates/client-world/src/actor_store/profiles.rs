@@ -130,25 +130,12 @@ impl SkinFingerprintMemo {
 }
 
 impl PlayerRoster {
-    /// Draws a listed player's Tab-list head on a worker, unless their skin is the one listed.
+    /// Draws a listed player's Tab-list head, unless `skin` is the one already listed.
     pub(super) fn draw_portrait(&mut self, uuid: [u8; 16], skin: &PlayerSkin) {
         let listed = self.players.get(&uuid).map(|profile| &profile.skin);
-        if listed == Some(skin) && self.portraits.contains_key(&uuid) {
-            return;
+        if listed != Some(skin) || self.portraits.get(&uuid).is_none() {
+            self.portraits.draw(uuid, skin);
         }
-        if matches!(skin, PlayerSkin::Unavailable(_)) {
-            self.portraits.remove(&uuid);
-            return;
-        }
-        let portrait = PendingPortrait::default();
-        self.portraits.insert(uuid, portrait.clone());
-        let skin = skin.clone();
-        actor_animation::spawn_background(move || {
-            let _span = tracing::info_span!("actor.portrait").entered();
-            if let Some(skin) = skin.unpacked() {
-                portrait.finish(&skin);
-            }
-        });
     }
 }
 

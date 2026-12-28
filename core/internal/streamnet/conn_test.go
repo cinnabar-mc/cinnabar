@@ -47,6 +47,7 @@ func TestWriteCarriesAWholeUpstreamBatch(t *testing.T) {
 	const length = MaxFrameLen + 1
 	written := make(chan error, 1)
 	go func() {
+		defer server.Close() // a refused write must fail the read below, not leave it waiting
 		_, err := NewFramedConn(server).Write(make([]byte, length))
 		written <- err
 	}()

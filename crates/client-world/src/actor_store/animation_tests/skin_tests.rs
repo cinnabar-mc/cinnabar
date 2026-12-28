@@ -594,6 +594,35 @@ fn a_crowd_past_the_resident_budget_wears_the_default_until_there_is_room() {
     );
 }
 
+/// A skin that changes while the old one unpacks still reaches its player when only one fits.
+#[test]
+fn a_skin_changed_while_unpacking_reaches_its_player() {
+    use crate::actor_store::portraits::{held, packed_skin};
+    let (old, new) = (packed_skin(256, 1), packed_skin(256, 2));
+    let protocol::PlayerSkin::Packed(packed) = &new else {
+        unreachable!()
+    };
+    let mut store = player_store();
+    let unpacker = &mut store.roster.ready_appearances.unpacker;
+    unpacker.max_resident_bytes = packed.unpacked_bytes() * 5 / 4;
+    unpacker.spawn = held::spawn;
+    add_player(&mut store, 1, old);
+    store.prepare_appearances(true);
+    store.apply(
+        1,
+        3,
+        protocol::ActorEvent::Skin {
+            uuid: [1; 16],
+            skin: new.clone(),
+        },
+    );
+    for _ in 0..4 {
+        store.prepare_appearances(true);
+        held::run_all();
+    }
+    assert_eq!(drawn_skin(&store, 1), new.unpacked());
+}
+
 /// Tab-list heads are drawn off the caller's thread and go with their player.
 #[test]
 fn listed_players_have_portraits_until_they_leave() {

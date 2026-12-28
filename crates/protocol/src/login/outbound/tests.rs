@@ -18,7 +18,7 @@ fn session_reading<R: tokio::io::AsyncRead + Unpin>(
 ) -> (TestSession<R>, DuplexStream, impl Future<Output = ()>) {
     let (write, peer) = tokio::io::duplex(128 * 1024);
     let (reader, frames, writer) =
-        bridge::tasks::prepare_connection(read, write, bridge::MAX_FRAME_LEN);
+        bridge::tasks::prepare_connection(read, write, bridge::FrameLimits::CLIENT);
     let transport = crate::session_transport::SessionTransport::new(reader, frames, &[]);
     (
         PlaySession::new(transport, Some(crate::ClientBlobCache::default()), 1, false),

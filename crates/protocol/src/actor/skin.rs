@@ -15,7 +15,7 @@ mod alpha;
 pub use alpha::{normalize_classic_skin_rgba8, normalize_custom_skin_rgba8};
 mod animation;
 mod packed;
-pub use packed::PackedSkin;
+pub use packed::{PackedSkin, PackedSkinId};
 
 /// Borrowed image facts shared by the two generated skin layouts.
 pub(super) struct SkinRaster<'a> {

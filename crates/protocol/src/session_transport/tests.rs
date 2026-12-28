@@ -319,6 +319,38 @@ pub(crate) mod unix {
         assert_eq!(positions, [(1, 0), (1, 1)]);
     }
 
+    /// Packets put back at spawn count toward read-ahead, which resumes as play reads them.
+    #[tokio::test]
+    async fn read_ahead_waits_for_a_restored_join_burst() {
+        let packet = Packet::new(SetTime {
+            time: wire::ZigZag32(1),
+        });
+        let Pair {
+            transport, peer, ..
+        } = &mut pair("restored-read-ahead", &[]).await;
+        let batch = batch_frame(&[packet]).unwrap();
+        write_frame(peer, &batch).await;
+        let Inbound::Packet(raw) = transport.recv().await.unwrap() else {
+            panic!("only packets were written")
+        };
+        let bound = raw.held_bytes() + 1;
+        transport.prepend(vec![raw; 2]);
+        write_frame(peer, &batch).await;
+        let more = poll_fn(|cx| transport.poll_read_ahead_one(bound, cx)).await;
+        assert!(
+            !more && transport.ahead.is_empty(),
+            "the burst fills the bound"
+        );
+        for _ in 0..2 {
+            transport.recv().await.unwrap();
+        }
+        poll_fn(|cx| transport.poll_read_ahead_one(bound, cx)).await;
+        assert_eq!(transport.ahead.len(), 1);
+        assert_eq!(transport.held_ahead(), batch.len());
+        transport.recv().await.unwrap();
+        assert_eq!(transport.held_ahead(), 0);
+    }
+
     /// A join burst's queue shrinks back to one packet window once play drains it.
     #[tokio::test]
     async fn a_drained_join_burst_releases_its_queue() {
@@ -692,7 +724,7 @@ async fn large_batches_expand_in_bounded_windows_without_losing_order() {
     let (reader, frames, _writer) = bridge::tasks::prepare_connection(
         tokio::io::empty(),
         tokio::io::sink(),
-        bridge::MAX_FRAME_LEN,
+        bridge::FrameLimits::CLIENT,
     );
     let tap = Arc::new(RecordingTap::default());
     let mut transport = SessionTransport::new(reader, frames, &[]).with_tap(Some(tap.clone()));

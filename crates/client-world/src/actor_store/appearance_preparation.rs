@@ -1,10 +1,10 @@
 //! Publishes an actor's pixels, cape and model together after immutable worker preparation.
 use super::{
-    ActorKind, ActorStore, PlayerProfile, PlayerSkin, retained_skin_bytes,
-    skin_unpacking::{SkinUnpacker, Unpacked},
+    ActorKind, ActorStore, PlayerProfile, PlayerSkin,
+    skin_unpacking::{Claim, SkinUnpacker, Unpacked},
 };
 use hashbrown::{HashMap, HashSet};
-use protocol::PlayerSkinUnavailable;
+use protocol::{PackedSkinId, PlayerSkinUnavailable};
 use std::sync::Arc;
 
 /// Maximum appearances published per frame to smooth bursts; the local player publishes first.
@@ -13,8 +13,8 @@ pub(crate) const MAX_APPEARANCES_PUBLISHED_PER_FRAME: usize = 8;
 #[derive(Debug, Default)]
 pub(super) struct ReadyAppearances {
     pub(super) profiles: HashMap<[u8; 16], PlayerProfile>,
-    /// The listed skin each published profile shows; absent while it wears a stand-in.
-    sources: HashMap<[u8; 16], PlayerSkin>,
+    /// The packed skin each published profile was unpacked from; absent for a stand-in.
+    sources: HashMap<[u8; 16], PackedSkinId>,
     pub(super) unpacker: SkinUnpacker,
     dirty: HashSet<[u8; 16]>,
     #[cfg(test)]
@@ -22,6 +22,14 @@ pub(super) struct ReadyAppearances {
 }
 
 impl ReadyAppearances {
+    /// Forgets every appearance, still counting work a worker has begun.
+    pub(super) fn clear(&mut self) {
+        self.profiles.clear();
+        self.sources.clear();
+        self.dirty.clear();
+        self.unpacker.retain(|_| false);
+    }
+
     /// Rechecks only the final profile and actor for a UUID after a burst of changes.
     pub(super) fn changed(&mut self, uuid: [u8; 16]) {
         self.dirty.insert(uuid);
@@ -121,19 +129,23 @@ impl ActorStore {
             };
             let previous = ready.profiles.get(uuid);
             let previous_source = previous.and_then(|previous| geometry_source(&previous.skin));
-            let shown = previous.filter(|_| {
-                (ready.sources.get(uuid))
-                    .is_some_and(|source| same_skin_allocation(source, &profile.skin))
+            let shown = previous.filter(|previous| match &profile.skin {
+                PlayerSkin::Packed(packed) => {
+                    (ready.sources.get(uuid)).is_some_and(|source| source.names(packed))
+                }
+                skin => same_skin_allocation(&previous.skin, skin),
             });
             let unpacked = match (&profile.skin, shown) {
                 (_, Some(shown)) => Unpacked::Ready(shown.skin.clone()),
                 (PlayerSkin::Packed(packed), None) => {
-                    let released = if local_uuid == Some(*uuid) {
-                        usize::MAX // the local player always wears their own skin
+                    let claim = if local_uuid == Some(*uuid) {
+                        Claim::Local
+                    } else if ready.sources.contains_key(uuid) {
+                        Claim::Replacement
                     } else {
-                        previous.map_or(0, |previous| retained_skin_bytes(&previous.skin))
+                        Claim::First
                     };
-                    ready.unpacker.poll(*uuid, packed, released)
+                    ready.unpacker.poll(*uuid, packed, claim)
                 }
                 (skin, None) => Unpacked::Ready(skin.clone()),
             };
@@ -164,10 +176,13 @@ impl ActorStore {
             };
             self.animation
                 .sync_skin_model(runtime, geometry_source(&skin));
-            if stand_in {
-                ready.sources.remove(uuid);
-            } else {
-                ready.sources.insert(*uuid, profile.skin.clone());
+            match &profile.skin {
+                PlayerSkin::Packed(packed) if !stand_in => {
+                    ready.sources.insert(*uuid, packed.id());
+                }
+                _ => {
+                    ready.sources.remove(uuid);
+                }
             }
             ready.profiles.insert(
                 *uuid,
@@ -200,7 +215,7 @@ impl ActorStore {
 
     pub(crate) fn appearance_preparation_pending(&self) -> bool {
         self.animation.skin_preparation_pending()
-            || self.roster.ready_appearances.unpacker.running() > 0
+            || self.roster.ready_appearances.unpacker.is_pending()
     }
 
     /// Newly pending appearances have no drawable body or hand until the matching model is ready.
@@ -239,7 +254,6 @@ fn same_identity(a: &PlayerProfile, b: &PlayerProfile) -> bool {
 fn same_skin_allocation(a: &PlayerSkin, b: &PlayerSkin) -> bool {
     match (a, b) {
         (PlayerSkin::Unavailable(a), PlayerSkin::Unavailable(b)) => a == b,
-        (PlayerSkin::Packed(a), PlayerSkin::Packed(b)) => a.ptr_eq(b),
         (PlayerSkin::Standard(a), PlayerSkin::Standard(b)) => {
             let render_api::StandardSkin {
                 width: a_width,

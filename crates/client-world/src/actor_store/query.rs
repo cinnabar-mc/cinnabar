@@ -169,7 +169,10 @@ impl ActorStore {
     }
 
     /// A listed player's Tab-list head; absent when their skin cannot be drawn.
-    pub(crate) fn player_list_portrait(&self, uuid: &[u8; 16]) -> Option<&super::PendingPortrait> {
+    pub(crate) fn player_list_portrait(
+        &self,
+        uuid: &[u8; 16],
+    ) -> Option<&render_model::actor::skin_portrait::PendingPortrait> {
         self.roster.portraits.get(uuid)
     }
 

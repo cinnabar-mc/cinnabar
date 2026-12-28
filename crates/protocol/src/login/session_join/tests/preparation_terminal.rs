@@ -35,7 +35,7 @@ fn transport(frames: Vec<Bytes>) -> SessionTransport<ReadyFrames> {
     let (client, _peer) = tokio::io::duplex(64);
     let (read, write) = tokio::io::split(client);
     let (_, queue, _writer) =
-        bridge::tasks::prepare_bounded_connection(read, write, bridge::MAX_FRAME_LEN, 64);
+        bridge::tasks::prepare_bounded_connection(read, write, bridge::FrameLimits::CLIENT, 64);
     SessionTransport::with_timers(
         ReadyFrames(frames.into()),
         queue,

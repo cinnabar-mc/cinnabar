@@ -55,10 +55,7 @@ impl DeferredPackets {
     /// Holds `packet` for play; the prerequisites can follow many batches, so the queue is
     /// bounded by the memory it keeps, metadata included, rather than by any one batch.
     pub(super) fn push(&mut self, packet: RawPacket) -> Result<(), SessionError> {
-        let bytes = self
-            .bytes
-            .saturating_add(packet.inner_frame().len())
-            .saturating_add(size_of::<RawPacket>());
+        let bytes = self.bytes.saturating_add(packet.held_bytes());
         if bytes > self.max_bytes {
             return Err(SessionFailure::BatchTooLarge {
                 actual: bytes,

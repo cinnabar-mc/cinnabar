@@ -37,7 +37,7 @@ fn startup_write_failure_uses_the_host_deadline_without_a_runtime() {
     let (_, frames, _writer) = bridge::tasks::prepare_connection(
         tokio::io::empty(),
         tokio::io::sink(),
-        bridge::MAX_FRAME_LEN,
+        bridge::FrameLimits::CLIENT,
     );
     let timers = bridge::tasks::Timers(|duration| {
         assert_eq!(duration, super::super::WRITE_FAILURE_DRAIN);
@@ -309,8 +309,11 @@ mod session {
         .map(packet_bytes)
         .collect::<Vec<_>>();
         let (output, mut sent) = tokio::io::duplex(8192);
-        let (reader, frames, writer) =
-            bridge::tasks::prepare_connection(tokio::io::empty(), output, bridge::MAX_FRAME_LEN);
+        let (reader, frames, writer) = bridge::tasks::prepare_connection(
+            tokio::io::empty(),
+            output,
+            bridge::FrameLimits::CLIENT,
+        );
         let writer = tokio::spawn(writer);
         let mut transport = SessionTransport::new(reader, frames, &startup);
         let view_distance = 23;

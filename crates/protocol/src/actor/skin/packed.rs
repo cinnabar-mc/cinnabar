@@ -3,7 +3,7 @@
 use std::{
     fmt,
     io::{Read, Write},
-    sync::Arc,
+    sync::{Arc, Weak},
 };
 
 use flate2::{Compression, read::DeflateDecoder, write::DeflateEncoder};
@@ -152,10 +152,40 @@ impl PackedSkin {
         self.0.unpacked_bytes
     }
 
+    /// This skin's identity, which keeps none of its bytes.
+    #[must_use]
+    pub fn id(&self) -> PackedSkinId {
+        PackedSkinId(Arc::downgrade(&self.0))
+    }
+
     /// Whether both are clones of one packed skin.
     #[must_use]
     pub fn ptr_eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+/// Names one packed skin without keeping it; the reserved address can name no other.
+#[derive(Clone)]
+pub struct PackedSkinId(Weak<Packed>);
+
+impl PackedSkinId {
+    /// Whether `skin` is a clone of the named skin.
+    #[must_use]
+    pub fn names(&self, skin: &PackedSkin) -> bool {
+        self.0.as_ptr() == Arc::as_ptr(&skin.0)
+    }
+
+    /// Whether any clone of the named skin is still held.
+    #[must_use]
+    pub fn is_held(&self) -> bool {
+        self.0.strong_count() > 0
+    }
+}
+
+impl fmt::Debug for PackedSkinId {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "PackedSkinId({:p})", self.0.as_ptr())
     }
 }
 

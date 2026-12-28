@@ -30,7 +30,6 @@ use protocol::{
 
 use crate::item::ItemStateStore;
 use actor_animation::{ActorAnimationStore, ActorLifetimeId, MAX_ANIMATED_ACTORS};
-use render_model::actor::skin_portrait::PendingPortrait;
 
 /// Every tracked actor keeps an animation rig.
 pub(crate) const MAX_TRACKED_ACTORS: usize = MAX_ANIMATED_ACTORS;
@@ -773,7 +772,7 @@ struct PlayerRoster {
     retained_player_skin_bytes: usize,
     players: HashMap<[u8; 16], PlayerProfile>,
     /// Tab-list heads of listed players, drawn on a worker.
-    portraits: HashMap<[u8; 16], PendingPortrait>,
+    portraits: portraits::Portraits,
     /// Appearances of spawned players removed from the roster, retained until despawn.
     unlisted_players: HashMap<[u8; 16], PlayerProfile>,
     ready_appearances: appearance_preparation::ReadyAppearances,
@@ -932,6 +931,7 @@ mod local_presentation_tests;
 #[cfg(test)]
 mod local_tests;
 mod player_appearance;
+mod portraits;
 mod profiles;
 use profiles::retained_skin_bytes;
 #[cfg(test)]
