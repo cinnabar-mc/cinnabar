@@ -86,7 +86,6 @@ pub fn collect_fov_inputs(
     ui: Option<&client_ui::ui_runtime::UiRuntime>,
     physics: Option<&dyn crate::observations::PhysicsObservation>,
     movement_speed: Option<f64>,
-    hide_movement_speed_fov: bool,
     mut inputs: ResMut<CameraFovInputs>,
 ) {
     let sprinting = physics
@@ -109,7 +108,6 @@ pub fn collect_fov_inputs(
             },
             |speed| speed as f32,
         );
-    inputs.hide_movement_speed_fov = hide_movement_speed_fov;
     inputs.fov_effects_scale = settings.feel().fov_effects_scale;
     inputs.slowness_amplifier = ui.and_then(|ui| {
         ui.gameplay_hud()

@@ -45,7 +45,6 @@ pub(crate) fn collect_fov_inputs(
     settings: Res<CameraSettingsAuthority>,
     ui: Option<Res<UiRuntimeResource>>,
     physics: Option<Res<LocalPhysicsController>>,
-    requests: VisualRequests,
     movement_speed: Option<Res<client_interaction::movement::LocalMovementSpeedAuthority>>,
     inputs: ResMut<CameraFovInputs>,
 ) {
@@ -57,17 +56,19 @@ pub(crate) fn collect_fov_inputs(
             .as_deref()
             .map(|value| value as &dyn client_presentation::observations::PhysicsObservation),
         movement_speed.and_then(|speed| speed.current()),
-        requests.hidden().movement_speed_fov,
         inputs,
     );
 }
 
-/// Samples the local actor after tick preparation and clears death time when it leaves or recovers.
-pub(crate) fn collect_death_fov_inputs(
+/// Samples what is final only after mods and actor ticks ran: this frame's hidden visuals and the
+/// local actor's death time, which clears when the actor leaves or recovers.
+pub(crate) fn collect_late_fov_inputs(
     world: Option<Res<ClientWorld>>,
     partial_tick: Option<Res<client_presentation::actor_publication::ActorFramePartialTick>>,
-    inputs: ResMut<CameraFovInputs>,
+    requests: VisualRequests,
+    mut inputs: ResMut<CameraFovInputs>,
 ) {
+    inputs.hide_movement_speed_fov = requests.hidden().movement_speed_fov;
     client_presentation::camera::actor_effects::collect_death_fov_inputs(
         world.as_deref().and_then(|world| world.stream()),
         partial_tick,
