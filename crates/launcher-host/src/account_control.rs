@@ -38,6 +38,15 @@ pub trait AccountControl {
     fn account_generation(&mut self) -> Option<u64> {
         None
     }
+    /// Starts one non-replayed link attempt. Dropping the receiver discards late answers.
+    fn link_website(
+        &mut self,
+        _generation: u64,
+        _xuid: String,
+        _code: String,
+    ) -> Option<crossbeam_channel::Receiver<bridge::WebsiteLinkStatus>> {
+        None
+    }
     /// `realms_list.v1`: joinable realms, or `None` while unavailable.
     fn realms(&mut self) -> Option<Vec<MenuRealmCard>>;
     /// `friends_list.v1`: friend worlds, or `None` while unavailable.

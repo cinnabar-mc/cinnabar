@@ -131,6 +131,7 @@ impl MenuRuntime {
             }
             MenuAction::SettingsSection(section) => {
                 if section != self.preferences.settings.section {
+                    self.clear_website_link();
                     self.apply_global_resources_on_leave();
                 }
                 self.text.settings_query.set_text("");

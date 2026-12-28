@@ -875,6 +875,11 @@ pub fn drive_menu_input(
                 menu.step_play_tab(1)
             }
             KeyCode::Enter | KeyCode::NumpadEnter
+                if menu.text.field == Some(MenuField::WebsiteCode) =>
+            {
+                menu.submit_website_link();
+            }
+            KeyCode::Enter | KeyCode::NumpadEnter
                 if menu.text.field == Some(MenuField::TouchLayoutCode) =>
             {
                 menu.activate(launcher::menu::MenuAction::TouchLayout(

@@ -205,6 +205,9 @@ impl MenuRuntime {
     /// open below; a tab of an open vanilla screen takes that screen's place.
     pub(super) fn enter(&mut self, screen: MenuScreen) {
         use launcher::menu::flow::menu_reference;
+        if self.nav.screen == MenuScreen::Settings && screen != MenuScreen::Settings {
+            self.clear_website_link();
+        }
         self.remember_navigation_focus();
         let returning = screen != self.nav.screen && self.nav.history.screens().contains(&screen);
         let same = |open: MenuScreen| {

@@ -99,6 +99,7 @@ type Client struct {
 
 // session is one authenticated connection.
 type session struct {
+	linkReply       chan string                       // one website link at a time, guarded by Client.mu
 	modLibrary      []bridgecontract.CinnabarModEntry // guarded by Client.mu
 	ownershipXUID   string
 	ownedCosmetics  []string
@@ -482,6 +483,8 @@ func (c *Client) read(ctx context.Context, s *session) error {
 			continue
 		}
 		switch msg.Type {
+		case "account_link_result":
+			c.answerLink(s, msg)
 		case "mod_library":
 			c.mu.Lock()
 			s.modLibrary = admittedLibrary(msg.Mods)

@@ -90,6 +90,42 @@ pub async fn sync_cinnabar_players(
     .await
 }
 
+/// Final answer for one link attempt. Unknown responses fail decoding rather than implying success.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum WebsiteLinkStatus {
+    Linked,
+    Invalid,
+    Expired,
+    AlreadyLinked,
+    RateLimited,
+    Unavailable,
+}
+
+/// Redeems a website code via the authenticated core. The expected XUID stays on the local bridge.
+pub async fn link_website(
+    socket_dir: &Path,
+    xuid: &str,
+    code: &str,
+) -> Result<WebsiteLinkStatus, BridgeError> {
+    #[derive(Serialize)]
+    struct Request<'a> {
+        xuid: &'a str,
+        code: &'a str,
+    }
+    #[derive(Deserialize)]
+    struct Response {
+        status: WebsiteLinkStatus,
+    }
+    let reply: Response = call(
+        socket_dir,
+        crate::contract::METHOD_CINNABAR_LINK,
+        Some(Request { xuid, code }),
+    )
+    .await?;
+    Ok(reply.status)
+}
+
 /// Reads the live account's marketplace hints; every install still requires signed evidence.
 pub async fn cinnabar_mods(
     socket_dir: &Path,

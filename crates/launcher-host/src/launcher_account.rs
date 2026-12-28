@@ -140,11 +140,11 @@ impl Snapshot {
 
     /// Advances the identity boundary when the core changes account or sign-in state.
     fn set_account(&mut self, account: Account) {
-        if self
-            .account
-            .as_ref()
-            .is_none_or(|old| old.state != account.state || old.gamertag != account.gamertag)
-        {
+        if self.account.as_ref().is_none_or(|old| {
+            old.state != account.state
+                || old.gamertag != account.gamertag
+                || old.xuid != account.xuid
+        }) {
             self.retire_account_data();
         }
         self.account = Some(account);
@@ -682,6 +682,40 @@ impl AccountControl for LauncherAccount {
             let xuid = account.xuid.as_ref().filter(|xuid| !xuid.is_empty())?;
             (account.state == CoreAuth::SignedIn).then(|| xuid.clone())
         })
+    }
+
+    fn link_website(
+        &mut self,
+        generation: u64,
+        xuid: String,
+        code: String,
+    ) -> Option<Receiver<bridge::WebsiteLinkStatus>> {
+        let shared = Arc::clone(&self.snapshot);
+        let dir = self.socket_dir.clone();
+        let (send, receive) = bounded(1);
+        // No permanent worker or retry queue. Only an explicit submit starts a control call.
+        thread::Builder::new()
+            .name("website-link".into())
+            .spawn(move || {
+                let Some(runtime) = runtime() else { return };
+                if auth_generation(&shared) != generation {
+                    return;
+                }
+                let result = runtime.block_on(async {
+                    tokio::time::timeout(
+                        Duration::from_secs(15),
+                        bridge::link_website(&dir, &xuid, &code),
+                    )
+                    .await
+                });
+                if let Ok(Ok(status)) = result
+                    && auth_generation(&shared) == generation
+                {
+                    let _ = send.send(status);
+                }
+            })
+            .ok()?;
+        Some(receive)
     }
 
     fn join_stage(&mut self) -> Option<JoinStage> {

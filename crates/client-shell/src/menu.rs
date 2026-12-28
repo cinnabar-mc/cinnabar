@@ -56,6 +56,7 @@ mod sign_in_fixture;
 mod touch_layout;
 pub mod video_settings;
 mod view;
+mod website_link;
 mod worlds_tab;
 mod xbox_presence;
 
