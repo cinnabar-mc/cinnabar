@@ -199,33 +199,65 @@ fn chosen_cosmetic_keeps_its_equip_button_below_the_scrolling_gallery() {
 }
 
 #[test]
-fn short_windows_scroll_to_the_chosen_cosmetics_equip_button() {
+fn short_windows_keep_the_equip_button_in_view_and_every_control_reachable() {
     render_model::hats::fixture::gallery();
     let item = render_model::hats::fixture::bunny();
     let equip = command(Action::ToggleDescribedCosmetic(item));
-    let mut view = view(STARTER_SKIN_NAMES.len());
-    let wardrobe = Arc::make_mut(&mut view.dressing_room);
-    wardrobe.section = DressingRoomSection::Cosmetics;
-    wardrobe.inspected_cosmetic = Some(item);
-    for size in [[480.0, 280.0], [960.0, 280.0]] {
-        let mut offsets = HashMap::new();
-        let (_, hits, _) = paint(HashMap::new(), |canvas| {
-            canvas.capture_focus = true;
-            draw(canvas, &view, size).unwrap();
-            let mut scrolls = ui_engine::menu_scroll::MenuScrolls::default();
-            assert!(crate::scroll_focus::reveal_action(
-                canvas,
-                &mut scrolls,
-                &view,
-                Some(equip)
-            ));
-            offsets.clone_from(&canvas.offsets);
-        });
-        assert!(hits.iter().all(|(action, _)| *action != equip), "{size:?}");
-        let (_, hits, _) = paint(offsets, |canvas| {
-            draw(canvas, &view, size).unwrap();
-        });
-        assert!(hits.iter().any(|(action, _)| *action == equip), "{size:?}");
+    // The painter's GUI scale is 2, so the smallest window at scale 1 is twice its size here.
+    let smallest = ui::MIN_WINDOW_LOGICAL_SIZE.map(|side| side * 2.0);
+    for size in [[480.0, 280.0], [960.0, 280.0], smallest] {
+        for message in [
+            None,
+            Some("Could not save the change. Try again. ".repeat(8)),
+        ] {
+            let mut view = view(STARTER_SKIN_NAMES.len());
+            let wardrobe = Arc::make_mut(&mut view.dressing_room);
+            wardrobe.section = DressingRoomSection::Cosmetics;
+            wardrobe.inspected_cosmetic = Some(item);
+            wardrobe
+                .selected_cosmetics
+                .insert(item.descriptor().slot.clone(), Some(item.id().into()));
+            wardrobe.message = message;
+            let (scrolls, hits, _) = paint(HashMap::new(), |canvas| {
+                draw(canvas, &view, size).unwrap();
+            });
+            let gallery = scrolls.iter().find(|scroll| scroll.max > 0.0).unwrap();
+            let button = hits
+                .iter()
+                .find_map(|(action, bounds)| (*action == equip).then_some(bounds))
+                .expect("the chosen item is equipped without scrolling to it");
+            assert!(button.min().y() >= gallery.viewport.max().y(), "{size:?}");
+            assert!(button.max().y() <= size[1] && button.max().x() <= size[0]);
+            let focus = view.dressing_room.cosmetic_focus();
+            let tile = focus
+                .iter()
+                .find(|action| matches!(action, Action::SelectCosmetic(Some(_))))
+                .unwrap();
+            for action in [
+                Action::SelectCosmetic(None),
+                Action::ClearCosmeticSlot(CosmeticCategory::Head),
+                Action::ToggleOwnedCosmetics,
+                Action::SetCosmeticCategory(CosmeticCategory::Aura),
+                *tile,
+            ] {
+                let target = command(action);
+                let mut offsets = HashMap::new();
+                paint(HashMap::new(), |canvas| {
+                    canvas.capture_focus = true;
+                    draw(canvas, &view, size).unwrap();
+                    let mut scrolls = ui_engine::menu_scroll::MenuScrolls::default();
+                    crate::scroll_focus::reveal_action(canvas, &mut scrolls, &view, Some(target));
+                    offsets.clone_from(&canvas.offsets);
+                });
+                let (_, hits, _) = paint(offsets, |canvas| {
+                    draw(canvas, &view, size).unwrap();
+                });
+                assert!(
+                    hits.iter().any(|(hit, _)| *hit == target),
+                    "{action:?} at {size:?}"
+                );
+            }
+        }
     }
 }
 

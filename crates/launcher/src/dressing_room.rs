@@ -269,6 +269,7 @@ impl DressingRoomView {
             .and_then(|item| cosmetics::Item::from_id(item.id()))
             .filter(|item| {
                 listed(*item)
+                    && (item.is_owned() || !self.owned_cosmetics_only)
                     && self
                         .cosmetic_category
                         .includes_slot(&item.descriptor().slot)
@@ -480,6 +481,14 @@ mod tests {
         assert!(focus.contains(&Action::ClearCosmeticSlot(CosmeticCategory::Aura)));
         assert!(focus.contains(&Action::InspectCosmetic(lost)));
         assert!(!focus.contains(&Action::ToggleDescribedCosmetic(lost)));
+        view.owned_cosmetics_only = true;
+        assert_eq!(
+            view.described_cosmetic(),
+            None,
+            "Owned only hides a locked item everywhere"
+        );
+        view.owned_cosmetics_only = false;
+        assert_eq!(view.described_cosmetic(), Some(lost));
         view.cosmetic_category = CosmeticCategory::Pet;
         assert_eq!(
             view.described_cosmetic(),

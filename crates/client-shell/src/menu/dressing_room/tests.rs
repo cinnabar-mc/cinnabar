@@ -681,6 +681,12 @@ fn removing_the_focused_slot_moves_focus_to_a_harmless_control() {
             .position(|action| *action == remove)
             .unwrap();
         menu.activate(remove);
+        menu.activate_focused();
+        assert_eq!(
+            menu.screen(),
+            MenuScreen::DressingRoom,
+            "confirming again while the removal is saved must not press Back"
+        );
         wait(&mut menu, &mut local, &mut world);
         assert_eq!(local.cosmetics.len(), left);
         assert_eq!(
@@ -756,7 +762,13 @@ fn worn_cosmetics_are_removed_one_slot_at_a_time() {
         "the details button equips the described item"
     );
     let (worn, described) = act(Action::InspectCosmetic(locked));
-    assert_eq!((worn.len(), described), (2, Some(locked)));
+    assert_eq!(
+        (worn.len(), described),
+        (2, None),
+        "Owned only hides locked items from the details too"
+    );
+    menu.activate(MenuAction::DressingRoom(Action::ToggleOwnedCosmetics));
+    assert_eq!(menu.skins.dressing_room.described_cosmetic(), Some(locked));
 }
 
 #[test]

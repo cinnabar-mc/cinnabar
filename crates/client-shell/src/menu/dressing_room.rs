@@ -651,13 +651,11 @@ impl MenuRuntime {
                 ],
             };
         }
-        if self.skins.dressing_room.busy {
-            return vec![MenuAction::AddBack];
-        }
         self.wardrobe_focus()
     }
 
-    /// The wardrobe's controls in reading order, including while a change disables them.
+    /// The wardrobe's controls in reading order. A pending change disables them but keeps them
+    /// listed, so confirming twice repeats a blocked control instead of pressing Back.
     fn wardrobe_focus(&self) -> Vec<MenuAction> {
         let mut actions = vec![MenuAction::AddBack];
         actions.extend(
