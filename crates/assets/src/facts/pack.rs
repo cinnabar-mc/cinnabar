@@ -1,7 +1,10 @@
 //! Typed pack rules shared by registry validation and cold asset compilation.
 
 use super::rules::BLOCK_POLICY_BYTES;
-use crate::{EntityRenderMaterial, VisualKind};
+use crate::{
+    DIAGNOSTIC_MATERIAL, EntityRenderMaterial, Material, ModelQuad, ModelTemplate, TextureRef,
+    VisualKind, model_template_parts,
+};
 use serde::Deserialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -23,6 +26,36 @@ pub const PINNED_BEHAVIOR_NON_CUBES: [(&str, VisualKind); 2] = [
     ("minecraft:red_shrub", VisualKind::Cross),
     ("minecraft:shelf_mushroom", VisualKind::Model),
 ];
+
+/// Checks a material and every positional alternative in a valid material table.
+pub fn uses_fallback_texture(
+    materials: &[Material],
+    id: u32,
+    is_missing_tile: impl Fn(TextureRef) -> bool,
+) -> bool {
+    let material = materials[id as usize];
+    let variations = (0..material.variation_count).map(|index| material.variation_start + index);
+    std::iter::once(id)
+        .chain(variations)
+        .any(|id| id == DIAGNOSTIC_MATERIAL || is_missing_tile(materials[id as usize].texture))
+}
+
+/// Requires a model to draw at least one quad and use no fallback material in its parts.
+pub fn model_quads_are_textured(
+    templates: &[ModelTemplate],
+    quads: &[ModelQuad],
+    template: u32,
+    is_fallback: impl Fn(u32) -> bool,
+) -> bool {
+    let Some(parts) = model_template_parts(templates, template) else {
+        return false;
+    };
+    let mut quads = parts
+        .iter()
+        .flat_map(|part| &quads[part.quad_start as usize..][..part.quad_count as usize])
+        .peekable();
+    quads.peek().is_some() && !quads.any(|quad| is_fallback(quad.material))
+}
 
 macro_rules! domain {
     ($name:ident { $($variant:ident),+ $(,)? }) => {

@@ -215,7 +215,9 @@ fn pinned_compile_rejects_missing_tile_before_publishing_either_output() {
     let name = assets::facts::pack::PINNED_BEHAVIOR_CUBES[0];
     let mut cube = arbitrary_stone(1, 0x00b1_6c7b);
     cube.name = name.into();
-    let records = [arbitrary_air(0, 0x00a1_7e57), cube];
+    let mut reserved = arbitrary_stone(2, 0x00c1_6c7b);
+    reserved.name = assets::facts::block::RESERVED_BLOCK_NAME.into();
+    let records = [arbitrary_air(0, 0x00a1_7e57), cube, reserved];
     let protocol = assets::active_content_registry_protocol();
     let blocks = registry_bytes_for_protocol(protocol, &records);
     let registry = root.join("registry.bin");
@@ -258,5 +260,148 @@ fn pinned_compile_rejects_missing_tile_before_publishing_either_output() {
         stderr.contains(name) && stderr.contains("fallback texture"),
         "{stderr}"
     );
+    assert!(!blob.exists() && !keys.exists());
+}
+
+#[test]
+fn pinned_compile_requires_the_reserved_fallback_texture() {
+    use assets::{
+        facts::{
+            block::RESERVED_BLOCK_NAME,
+            pack::{PINNED_BEHAVIOR_CUBES, PINNED_BEHAVIOR_NON_CUBES},
+        },
+        vanilla_pack::BEHAVIOR_BLOCKS_DIR,
+    };
+    use pack_compile_input::pack::MISSING_TILE_TEXTURE_KEY;
+    use serde_json::json;
+
+    let directory = TempDir::new().unwrap();
+    let root = directory.path();
+    let pack = root.join("resource_pack");
+    write_minimal_pack(&pack);
+    write_png(
+        &pack,
+        "textures/blocks/missing",
+        TILE_SIZE,
+        TILE_SIZE,
+        &solid(TILE_SIZE, TILE_SIZE, [200, 40, 80, 255]),
+    );
+    write_file(
+        pack.join("models/blocks/fixture.geo.json"),
+        br#"{"minecraft:geometry":[{
+            "description":{"identifier":"geometry.fixture","texture_width":16,"texture_height":16},
+            "bones":[{"name":"cap","cubes":[{"origin":[-2,7,1],"size":[4,2,3],"uv":[0,0]}]}]
+        }]}"#,
+    );
+
+    let blocks = PINNED_BEHAVIOR_CUBES
+        .map(|name| (name, VisualKind::Cube))
+        .into_iter()
+        .chain(PINNED_BEHAVIOR_NON_CUBES);
+    let mut records = vec![arbitrary_air(0, 0x00a1_7e57)];
+    for (name, kind) in blocks {
+        let (geometry, family, flags, render_method) = match kind {
+            VisualKind::Cube => (
+                "minecraft:geometry.full_block",
+                assets::ModelFamily::Cube,
+                BlockFlags::CUBE_GEOMETRY | BlockFlags::OCCLUDES_FULL_FACE,
+                "opaque",
+            ),
+            VisualKind::Cross => (
+                "minecraft:geometry.cross",
+                assets::ModelFamily::Cross,
+                BlockFlags::empty(),
+                "alpha_test_single_sided",
+            ),
+            VisualKind::Model => (
+                "geometry.fixture",
+                assets::ModelFamily::Unknown,
+                BlockFlags::empty(),
+                "alpha_test_single_sided",
+            ),
+            _ => unreachable!(),
+        };
+        let id = records.len() as u32;
+        let mut block = record(id, id, name, "{}", flags);
+        block.model_family = family;
+        records.push(block);
+        let mut material = json!({"texture": "stone", "render_method": render_method});
+        if kind != VisualKind::Cube {
+            material["ambient_occlusion"] = json!(0.0);
+        }
+        write_file(
+            root.join(BEHAVIOR_BLOCKS_DIR)
+                .join(format!("{id}.block.json")),
+            serde_json::to_vec(&json!({
+                "format_version": "1.26.0",
+                "minecraft:block": {
+                    "description": {"identifier": name},
+                    "components": {
+                        "minecraft:geometry": {"identifier": geometry},
+                        "minecraft:material_instances": {"*": material}
+                    }
+                }
+            }))
+            .unwrap(),
+        );
+    }
+    let id = records.len() as u32;
+    records.push(record(
+        id,
+        id,
+        RESERVED_BLOCK_NAME,
+        "{}",
+        BlockFlags::empty(),
+    ));
+
+    let protocol = assets::active_content_registry_protocol();
+    let blocks = registry_bytes_for_protocol(protocol, &records);
+    let registry = root.join("registry.bin");
+    let light = root.join("light-registry.bin");
+    fs::write(&registry, &blocks).unwrap();
+    fs::write(
+        &light,
+        light_registry_bytes_for_protocol(protocol, &blocks, records.len()),
+    )
+    .unwrap();
+
+    let terrain = pack.join("textures/terrain_texture.json");
+    let mut source: serde_json::Value =
+        serde_json::from_slice(&fs::read(&terrain).unwrap()).unwrap();
+    source["texture_data"][MISSING_TILE_TEXTURE_KEY] =
+        json!({"textures": "textures/blocks/missing"});
+    fs::write(&terrain, serde_json::to_vec(&source).unwrap()).unwrap();
+    let compile = || {
+        run_assetc_compile(
+            root,
+            assets::VANILLA_SOURCE_MANIFEST,
+            &pack,
+            &registry,
+            &light,
+        )
+    };
+    let valid = compile();
+    assert!(
+        valid.status.success(),
+        "{}",
+        String::from_utf8_lossy(&valid.stderr)
+    );
+    let blob = root.join("vanilla-out.mcbea");
+    let keys = blob.with_extension("matkeys.json");
+    fs::remove_file(&blob).unwrap();
+    fs::remove_file(&keys).unwrap();
+
+    source["texture_data"]
+        .as_object_mut()
+        .unwrap()
+        .remove(MISSING_TILE_TEXTURE_KEY);
+    fs::write(&terrain, serde_json::to_vec(&source).unwrap()).unwrap();
+    let invalid = compile();
+    let stderr = String::from_utf8_lossy(&invalid.stderr);
+    assert!(
+        !invalid.status.success(),
+        "compiler accepted a pack without missing_tile"
+    );
+    assert!(stderr.contains(RESERVED_BLOCK_NAME), "{stderr}");
     assert!(!blob.exists() && !keys.exists());
 }

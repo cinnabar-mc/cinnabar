@@ -3,8 +3,14 @@
 use std::{collections::BTreeSet, path::Path};
 
 use assets::{
-    CompiledAssets, DIAGNOSTIC_MATERIAL, RegistryRecord, VisualKind,
-    facts::pack::{PINNED_BEHAVIOR_CUBES, PINNED_BEHAVIOR_NON_CUBES},
+    BlockFace, CompiledAssets, DIAGNOSTIC_MATERIAL, RegistryRecord, VisualKind,
+    facts::{
+        block::RESERVED_BLOCK_NAME,
+        pack::{
+            PINNED_BEHAVIOR_CUBES, PINNED_BEHAVIOR_NON_CUBES, model_quads_are_textured,
+            uses_fallback_texture,
+        },
+    },
     material_keys::MaterialKeys,
     vanilla_pack::BEHAVIOR_BLOCKS_DIR,
 };
@@ -28,14 +34,31 @@ pub(super) fn verify(
     keys: &MaterialKeys,
     records: &[RegistryRecord],
 ) -> Result<(), String> {
+    let fallback = records
+        .iter()
+        .find(|record| record.name.as_ref() == RESERVED_BLOCK_NAME)
+        .and_then(|record| compiled.visuals.get(record.sequential_id as usize))
+        .filter(|visual| visual.kind == VisualKind::Cube)
+        .ok_or_else(|| {
+            format!("pinned vanilla registry has no known cube visual for {RESERVED_BLOCK_NAME}")
+        })?
+        .faces[BlockFace::Down as usize];
+    if fallback == DIAGNOSTIC_MATERIAL {
+        return Err(format!(
+            "pinned vanilla compilation produced no missing_tile fallback texture for {RESERVED_BLOCK_NAME}"
+        ));
+    }
     let missing_textures = keys
         .materials(MISSING_TILE_TEXTURE_KEY)
         .iter()
-        .map(|&id| compiled.materials[id as usize].texture)
+        .copied()
+        .chain([fallback])
+        .map(|id| compiled.materials[id as usize].texture)
         .collect::<BTreeSet<_>>();
     let is_fallback = |id| {
-        id == DIAGNOSTIC_MATERIAL
-            || missing_textures.contains(&compiled.materials[id as usize].texture)
+        uses_fallback_texture(&compiled.materials, id, |texture| {
+            missing_textures.contains(&texture)
+        })
     };
 
     for (name, kind) in PINNED_BEHAVIOR_CUBES
@@ -56,15 +79,12 @@ pub(super) fn verify(
                 && if kind == VisualKind::Cube {
                     !visual.faces.into_iter().any(is_fallback)
                 } else {
-                    compiled
-                        .model_templates
-                        .get(visual.model_template as usize)
-                        .is_some_and(|template| {
-                            let quads = &compiled.model_quads[template.quad_start as usize
-                                ..(template.quad_start + template.quad_count) as usize];
-                            !quads.is_empty()
-                                && !quads.iter().any(|quad| is_fallback(quad.material))
-                        })
+                    model_quads_are_textured(
+                        &compiled.model_templates,
+                        &compiled.model_quads,
+                        visual.model_template,
+                        is_fallback,
+                    )
                 };
             if !textured {
                 return Err(format!(

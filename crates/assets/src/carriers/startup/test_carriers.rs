@@ -31,20 +31,30 @@ fn manifest() -> [u8; 32] {
     super::canonical_source_manifest_sha256(super::VANILLA_SOURCE_JSON)
 }
 
-/// A world carrier with distinct cube art and a reserved fallback texture.
+/// A world carrier with distinct block art and a reserved fallback texture.
 pub fn synthetic_world_assets() -> crate::CompiledAssets {
     use crate::{
         BlockFlags, BlockVisual, CompiledAssets, CompiledBiomeAssets, ContributorRole,
-        LightProperties, Material, TextureArray, TextureMip, TexturePage, TextureRef, VisualKind,
-        VisualSupport,
-        facts::{block::RESERVED_BLOCK_NAME, pack::PINNED_BEHAVIOR_CUBES},
+        LightProperties, Material, ModelQuad, ModelTemplate, TextureArray, TextureMip, TexturePage,
+        TextureRef, VisualKind, VisualSupport,
+        facts::{
+            block::RESERVED_BLOCK_NAME,
+            pack::{PINNED_BEHAVIOR_CUBES, PINNED_BEHAVIOR_NON_CUBES},
+        },
         pinned_block_state_by_name,
     };
 
     let reserved = pinned_block_state_by_name(RESERVED_BLOCK_NAME).unwrap() as usize;
     let cubes =
         PINNED_BEHAVIOR_CUBES.map(|name| pinned_block_state_by_name(name).unwrap() as usize);
-    let count = 1 + reserved.max(cubes.into_iter().max().unwrap());
+    let models = PINNED_BEHAVIOR_NON_CUBES
+        .map(|(name, kind)| (pinned_block_state_by_name(name).unwrap() as usize, kind));
+    let count = 1 + cubes
+        .into_iter()
+        .chain(models.map(|(id, _)| id))
+        .chain([reserved])
+        .max()
+        .unwrap();
     let diagnostic = BlockVisual::diagnostic(BlockFlags::CUBE_GEOMETRY, ContributorRole::Primary);
     let cube = BlockVisual {
         faces: [1; 6],
@@ -56,6 +66,14 @@ pub fn synthetic_world_assets() -> crate::CompiledAssets {
     visuals[0] = cube;
     for id in cubes {
         visuals[id] = cube;
+    }
+    for (id, kind) in models {
+        visuals[id] = BlockVisual {
+            kind,
+            model_template: 0,
+            flags: BlockFlags::empty(),
+            ..cube
+        };
     }
     visuals[reserved] = BlockVisual {
         faces: [2; 6],
@@ -81,8 +99,17 @@ pub fn synthetic_world_assets() -> crate::CompiledAssets {
                 ..Material::unvaried()
             })
             .collect(),
-        model_templates: Box::new([]),
-        model_quads: Box::new([]),
+        model_templates: Box::new([ModelTemplate {
+            quad_start: 0,
+            quad_count: 1,
+            flags: 0,
+        }]),
+        model_quads: Box::new([ModelQuad {
+            positions: [[0, 0, 0], [0, 256, 0], [256, 256, 0], [256, 0, 0]],
+            uvs: [[0, 0], [0, 4096], [4096, 4096], [4096, 0]],
+            material: 1,
+            flags: 0,
+        }]),
         animations: Box::new([]),
         animation_frames: Box::new([]),
         texture_pages: vec![TexturePage::new(TextureArray {

@@ -227,7 +227,8 @@ fn write_sibling_entity(world_asset_path: &Path, seed: u8) -> PathBuf {
 
 #[test]
 fn workspace_consumers_accept_empty_new_tables() {
-    let runtime = ::assets::RuntimeAssets::decode(&synthetic_blob()).expect("decode MCBEAS05");
+    let blob = synthetic_blob_with_world_provenance(|provenance| *provenance = FIXTURE_PROVENANCE);
+    let runtime = ::assets::RuntimeAssets::decode(&blob).expect("decode MCBEAS05");
     assert!(runtime.model_templates().is_empty());
     assert!(runtime.model_quads().is_empty());
     assert!(runtime.animations().is_empty());

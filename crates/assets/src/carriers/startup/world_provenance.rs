@@ -12,7 +12,13 @@ use std::path::Path;
 use crate::{
     BlockFace, DIAGNOSTIC_MATERIAL, NetworkIdMode, RuntimeAssets, RuntimeAtmosphereAssets,
     VisualKind, canonical_source_manifest_sha256,
-    facts::{block::RESERVED_BLOCK_NAME, pack::PINNED_BEHAVIOR_CUBES},
+    facts::{
+        block::RESERVED_BLOCK_NAME,
+        pack::{
+            PINNED_BEHAVIOR_CUBES, PINNED_BEHAVIOR_NON_CUBES, model_quads_are_textured,
+            uses_fallback_texture,
+        },
+    },
     pinned_block_state_by_name, registry_header_protocol,
 };
 
@@ -73,20 +79,25 @@ pub(crate) fn verify_world_carrier(
     verify_world_textures(path, runtime)
 }
 
-/// Rejects carriers built without the pinned cube bindings even when their input hashes match.
+/// Rejects incomplete pinned block textures even when their input hashes match.
 fn verify_world_textures(path: &Path, runtime: &RuntimeAssets) -> Result<(), AssetStartupError> {
     let error = |block, detail| AssetStartupError::WorldBlockTexture {
         path: path.to_path_buf(),
         block,
         detail,
     };
-    let cube = |name| {
+    let resolve = |name, kind| {
+        let detail = if kind == VisualKind::Cube {
+            "no known cube visual"
+        } else {
+            "no known model visual"
+        };
         pinned_block_state_by_name(name)
             .and_then(|id| runtime.resolve_known(NetworkIdMode::Sequential, id))
-            .filter(|block| block.kind() == VisualKind::Cube)
-            .ok_or_else(|| error(name, "no known cube visual"))
+            .filter(|block| block.kind() == kind)
+            .ok_or_else(|| error(name, detail))
     };
-    let fallback = cube(RESERVED_BLOCK_NAME)?
+    let fallback = resolve(RESERVED_BLOCK_NAME, VisualKind::Cube)?
         .face(BlockFace::Down)
         .material_id();
     if fallback == DIAGNOSTIC_MATERIAL {
@@ -96,14 +107,28 @@ fn verify_world_textures(path: &Path, runtime: &RuntimeAssets) -> Result<(), Ass
         ));
     }
     let missing_tile = runtime.material(fallback).texture;
+    let is_fallback =
+        |id| uses_fallback_texture(runtime.materials(), id, |texture| texture == missing_tile);
     for name in PINNED_BEHAVIOR_CUBES {
-        let block = cube(name)?;
-        for face in BlockFace::ALL {
-            let material = block.face(face).material_id();
-            if material == DIAGNOSTIC_MATERIAL || runtime.material(material).texture == missing_tile
-            {
-                return Err(error(name, "a fallback face texture"));
-            }
+        let block = resolve(name, VisualKind::Cube)?;
+        if BlockFace::ALL
+            .into_iter()
+            .any(|face| is_fallback(block.face(face).material_id()))
+        {
+            return Err(error(name, "a fallback face texture"));
+        }
+    }
+    for (name, kind) in PINNED_BEHAVIOR_NON_CUBES {
+        let block = resolve(name, kind)?;
+        if !block.model_template().is_some_and(|template| {
+            model_quads_are_textured(
+                runtime.model_templates(),
+                runtime.model_quads(),
+                template,
+                is_fallback,
+            )
+        }) {
+            return Err(error(name, "a missing or fallback model texture"));
         }
     }
     Ok(())

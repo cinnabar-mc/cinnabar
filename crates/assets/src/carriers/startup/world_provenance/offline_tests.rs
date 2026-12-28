@@ -112,6 +112,63 @@ fn matching_provenance_does_not_admit_cube_fallback_faces() {
     }
 }
 
+#[test]
+fn matching_provenance_does_not_admit_fallback_variations() {
+    use crate::{
+        Material,
+        carriers::startup::test_carriers::synthetic_world_assets,
+        facts::{
+            block::RESERVED_BLOCK_NAME,
+            pack::{PINNED_BEHAVIOR_CUBES, PINNED_BEHAVIOR_NON_CUBES},
+        },
+        pinned_block_state_by_name,
+    };
+
+    let path = Path::new("matching-provenance.mcbea");
+    let mut fixture = synthetic_world_assets();
+    let cube = PINNED_BEHAVIOR_CUBES[0];
+    let id = pinned_block_state_by_name(cube).unwrap() as usize;
+    let face = BlockFace::East as usize;
+    let good = fixture.materials[fixture.visuals[id].faces[face] as usize];
+    let reserved = pinned_block_state_by_name(RESERVED_BLOCK_NAME).unwrap() as usize;
+    let missing =
+        fixture.materials[fixture.visuals[reserved].faces[BlockFace::Down as usize] as usize];
+    let selector = fixture.materials.len() as u32;
+    let mut materials = fixture.materials.into_vec();
+    materials.extend([
+        Material {
+            variation_start: selector + 1,
+            variation_count: 2,
+            ..good
+        },
+        Material {
+            variation_weight: 0.5_f32.to_bits(),
+            ..good
+        },
+        Material {
+            texture: missing.texture,
+            variation_weight: 0.5_f32.to_bits(),
+            ..good
+        },
+    ]);
+    fixture.materials = materials.into();
+    let mut cube_fixture = fixture.clone();
+    cube_fixture.visuals[id].faces[face] = selector;
+    fixture.model_quads[0].material = selector;
+
+    for (fixture, name) in [
+        (cube_fixture, cube),
+        (fixture, PINNED_BEHAVIOR_NON_CUBES[0].0),
+    ] {
+        let runtime = RuntimeAssets::decode(&crate::encode_blob(&fixture).unwrap()).unwrap();
+        let error = verify_world_carrier(path, &runtime).unwrap_err();
+        assert!(matches!(
+            error,
+            AssetStartupError::WorldBlockTexture { block, .. } if block == name
+        ));
+    }
+}
+
 /// Reads a local carrier through the worktree path without rewriting installed assets.
 fn decode_installed(path: &Path) -> RuntimeAssets {
     RuntimeAssets::decode(&std::fs::read(path).unwrap()).unwrap()
