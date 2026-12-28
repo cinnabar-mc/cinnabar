@@ -138,6 +138,11 @@ impl Changes {
 }
 
 impl crate::ModHost {
+    /// Whether the last successful frame retained any block subscriptions.
+    pub fn has_block_watches(&mut self) -> bool {
+        !self.instance.block_changes().watches.is_empty()
+    }
+
     /// Register weak listeners only for active subscriptions in this world.
     pub fn observe_block_changes(
         &mut self,

@@ -130,13 +130,15 @@ pub(super) fn drive_mod(
         || time_override.is_none()
         || interaction.is_none()
     {
-        if let Some(runtime) = extension.as_deref_mut() {
+        if std::mem::take(&mut terrain.watching_blocks)
+            && let Some(runtime) = extension.as_deref_mut()
+        {
             for host in runtime.hosts.iter_mut() {
                 host.observe_block_changes(None, |_, _, _| {});
             }
         }
         if let Some(stream) = gameplay.world.as_ref().and_then(|world| world.stream()) {
-            stream.set_block_observers(|_| {});
+            stream.clear_block_observers();
         }
     }
     let (Some(mut extension), Some(mut time_override), Some(mut interaction)) =
@@ -418,17 +420,6 @@ pub(super) fn drive_mod(
             callback_failures.push((index, error));
         },
     );
-    // Attach newly committed subscriptions before releasing the stream to the next edit.
-    let scope = world_observation
-        .as_ref()
-        .map(|world| (world.session, world.dimension));
-    if let Some(stream) = gameplay.world.as_ref().and_then(|world| world.stream()) {
-        stream.set_block_observers(|register| {
-            for host in extension.hosts.iter_mut() {
-                host.observe_block_changes(scope, &mut *register);
-            }
-        });
-    }
     if panel_was_recovering && !extension.hosts.host(panel_owner).is_recovering() {
         presentation.mod_ui_mut().cancel_mod_panel_edit();
         presentation.mod_ui_mut().cancel_mod_panel_pointer_input();
@@ -446,8 +437,11 @@ pub(super) fn drive_mod(
         }
         warn!("Cinnabar extension callback failed: {error}");
     }
+    terrain.watching_blocks = false;
     for index in 0..extension.hosts.host_count() {
-        for message in extension.hosts.host_mut(index).take_local_messages() {
+        let host = extension.hosts.host_mut(index);
+        terrain.watching_blocks |= host.has_block_watches();
+        for message in host.take_local_messages() {
             ui.push_local_chat_line(
                 message.into(),
                 u64::try_from(time.elapsed().as_millis()).unwrap_or(u64::MAX),
@@ -455,6 +449,21 @@ pub(super) fn drive_mod(
         }
     }
 
+    // Attach newly committed subscriptions before releasing the stream to the next edit.
+    let scope = world_observation
+        .as_ref()
+        .map(|world| (world.session, world.dimension));
+    if let Some(stream) = gameplay.world.as_ref().and_then(|world| world.stream()) {
+        if terrain.watching_blocks {
+            stream.set_block_observers(|register| {
+                for host in extension.hosts.iter_mut() {
+                    host.observe_block_changes(scope, &mut *register);
+                }
+            });
+        } else {
+            stream.clear_block_observers();
+        }
+    }
     if let Some(watcher) = watcher.as_ref() {
         watcher.remember_settings(Some(&extension));
     }

@@ -973,7 +973,7 @@ fn block_changes_count_a_replayed_prediction_once() {
 /// The first edit after registration is visible without another refresh, even
 /// when the box spans many sections and only clips the edited section.
 #[test]
-fn block_changes_start_immediately_and_stop_on_clear() {
+fn block_changes_start_immediately_and_clear_the_last_observer_on_idle() {
     let mut stream = fixture();
     let count = Arc::new(AtomicUsize::new(0));
     let output = count.clone();
@@ -984,7 +984,9 @@ fn block_changes_start_immediately_and_stop_on_clear() {
     let p = [3, -64, 3];
     assert!(stream.predict_block(p, 0, stream.air_block_id()));
     assert_eq!(count.load(Ordering::Relaxed), 1);
-    stream.set_block_observers(|_| {});
+    assert_eq!(Arc::weak_count(&sink), 1);
+    stream.clear_block_observers();
+    assert_eq!(Arc::weak_count(&sink), 0);
     assert!(stream.predict_block(p, 0, 0));
     assert_eq!(count.load(Ordering::Relaxed), 1);
 }

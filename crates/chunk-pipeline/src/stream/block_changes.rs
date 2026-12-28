@@ -29,15 +29,25 @@ impl Watch {
 }
 
 #[derive(Default)]
-pub(super) struct Observers(Mutex<Vec<Watch>>);
+pub(super) struct Observers {
+    watches: Mutex<Vec<Watch>>,
+    registered: AtomicBool,
+}
 
 impl WorldStream {
+    /// Skip the lock on idle frames, but remove the last listener when its owner stops.
+    pub fn clear_block_observers(&self) {
+        if self.block_observers.registered.load(Ordering::Relaxed) {
+            self.set_block_observers(|_| {});
+        }
+    }
+
     /// Replace the current dimension's observers with one entry per subscribed box.
     pub fn set_block_observers(
         &self,
         register: impl FnOnce(&mut dyn FnMut([i32; 3], [i32; 3], Listener)),
     ) {
-        let mut observers = self.block_observers.0.lock().unwrap();
+        let mut observers = self.block_observers.watches.lock().unwrap();
         observers.clear();
         register(&mut |min, max, listener| {
             observers.push(Watch {
@@ -47,6 +57,9 @@ impl WorldStream {
                 listener,
             });
         });
+        self.block_observers
+            .registered
+            .store(!observers.is_empty(), Ordering::Relaxed);
     }
 
     /// Commits a worker batch and replays newer predictions over it as one edit. Watches
@@ -88,7 +101,7 @@ impl Observers {
         store: &ChunkStore,
         prepared: &[PreparedSubChunkMutation],
     ) -> Vec<Edit> {
-        let observers = self.0.get_mut().unwrap();
+        let observers = self.watches.get_mut().unwrap();
         observers.retain(|w| w.listener.strong_count() > 0);
         if observers.is_empty() {
             return Vec::new();
@@ -113,7 +126,7 @@ impl Observers {
         air: u32,
         cells: &[BlockPos],
     ) {
-        let watches = self.0.get_mut().unwrap();
+        let watches = self.watches.get_mut().unwrap();
         let mut seen = HashSet::new();
         for cell in cells {
             let p = [cell.x, cell.y, cell.z];
