@@ -5,7 +5,7 @@ use super::{
 };
 
 use super::SettingId;
-/// Client presentation preference; the built-in bottom placement remains the default.
+/// Selects the edge for built-in HUD chat and Java-style focused history.
 pub const CHAT_POSITION_OPTION: SettingDefinition =
     super::SettingId::CinnabarChatPosition.definition();
 
@@ -35,7 +35,7 @@ pub const MENTIONS_TARGETS: &[SettingChoice] = &[
     },
 ];
 
-/// Client presentation preference; Java's input line over the game remains the default.
+/// Selects the built-in presentation for open chat.
 pub const CHAT_INPUT_OPTION: SettingDefinition = super::SettingId::CinnabarChatInput.definition();
 
 /// The open chat's input presentations, in saved-value order. Each choice's name is also the

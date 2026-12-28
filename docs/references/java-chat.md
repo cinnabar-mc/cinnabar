@@ -1,36 +1,34 @@
-# Built-in Java-look chat
+# Built-in chat
 
-The owner chose Java chat geometry for the built-in look. This is a styling
-exception, not a vanilla parity claim. `assets/java-hud/ui/chat_screen.json`
-changes presentation only; the existing chat editor and input host still send,
-paste, navigate sent history, and complete commands. The owner selected built-in
-chat over server layouts. Its screen, suggestions and HUD history retain their
-geometry and style; other server HUD widgets still use the pack stack.
+Chat defaults to **Top** HUD notifications and the full-screen **Bedrock**
+input. Both choices live in Chat settings. Profiles without saved values use
+these defaults, and Reset Chat Settings restores them. Saved choices carry
+over on upgrade. The chat editor and input host handle sending, pasting, sent
+history, and command completion in both styles. The built-in pack owns the
+chat screen, suggestions and HUD history. Other server HUD widgets use the
+pack stack.
 
-HUD and focused-history rows are 9 GUI px per line, with 1 px above and below
-7 px capitals, so opening chat leaves its lines in place. At whole font sizes and
-the default line spacing, row edges land on whole physical pixels at every GUI
+HUD and Java-style history rows are 9 GUI px per line, with 1 px above and below
+7 px capitals. Opening the Java-style input leaves those lines in place. At whole
+font sizes and the default line spacing, row edges land on whole physical pixels at every GUI
 scale and display scale, so translucent backgrounds meet without overlapping.
 Fractional font sizes or spacing can still overlap by one pixel, because images
 round their size up.
 
-The focused history ends at the same bottom offset as HUD chat. The input bar
-and history share the pack's chat width. Focused history does not fade or give
-way to autocomplete; suggestions overlay it immediately above the input.
+With Bottom placement, Java-style focused history ends at the same offset as
+HUD chat. The Java input bar and history share the pack's chat width.
+History stays visible while chat is open, with suggestions overlaying it
+immediately above the input.
 
-Chat settings expose **Chat Position** with **Bottom** (the existing default)
-and **Top**. The saved preference moves HUD notifications and focused history.
-Top notifications reserve the native position and days-played label heights.
-The editor, suggestions, server HUD widgets and built-in chat priority retain
-their existing behavior. This placement choice is a Cinnabar presentation
-extension, not a new vanilla parity claim.
+**Chat Position** offers **Top** and **Bottom**. The preference moves HUD
+notifications and Java-style focused history. Top notifications reserve
+space for the position and days-played labels.
 
 **Chat Input**, next to Chat Position, chooses how the open chat looks. **Java**
-(the default) keeps the Java-look input line, suggestions and focused history
-above. **Bedrock** draws the pinned pack's own `chat.chat_screen_content`
-instead: the full-screen backdrop, the Exit header, history anchored above the
-full-width input bar, and the settings and send buttons. In this mode the Java
-line and suggestion backgrounds are hidden, history ignores Top placement and
+uses the compact layout described above. **Bedrock** draws the pinned pack's
+`chat.chat_screen_content`, with a full-screen backdrop, Exit header, history
+anchored above the full-width input bar, and settings and send buttons. In this
+mode the Java line and suggestion backgrounds are hidden, history ignores Top placement and
 gives way to command completions as vanilla's does. History text keeps
 vanilla's flush-left position instead of Java's 4 px inset. Completions rest on
 the input bar, and a list longer than the completion area fills it from the
@@ -48,8 +46,9 @@ same arrangement on 2026-11-05.
 
 **Bedrock Hotbar Position**, on by default, lifts the Java-look hotbar to
 vanilla desktop's height: the pinned pack's hotbar ends 1.5 GUI px above the
-bottom edge. Status rows, XP bar, offhand, the unframed item name, HUD chat
-and focused history rise with it. A [framed item name](../reference/selected-item-hud-label.md)
+bottom edge. Status rows, XP bar, offhand, the unframed item name, and
+bottom-placed HUD chat and Java-style history rise with it.
+A [framed item name](../reference/selected-item-hud-label.md)
 uses Bedrock spacing. Turning the setting off keeps Java's flush hotbar.
 
 Incoming messages retain their full resolved text in both HUD notifications and

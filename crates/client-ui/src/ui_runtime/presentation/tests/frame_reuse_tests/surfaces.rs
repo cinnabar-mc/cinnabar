@@ -207,7 +207,16 @@ fn a_held_player_list_builds_once_for_a_finished_head() {
 
 #[test]
 fn chat_repeats_between_blinks_and_rebuilds_at_the_edge() {
+    use launcher::menu::settings_options::{CHAT_INPUT_OPTION, SettingsOptions};
+
     let mut harness = settled();
+    // The minimal carrier only supplies the base screen for the Java editor.
+    let mut settings = SettingsOptions::default();
+    settings.set(CHAT_INPUT_OPTION.id.index(), CHAT_INPUT_OPTION.min);
+    let settings = Arc::new(settings);
+    harness.present(|presentation| {
+        presentation.set_chat_settings_snapshot((Arc::clone(&settings), None))
+    });
     harness.change(|player, runtime| {
         runtime.open_chat(player);
         true
