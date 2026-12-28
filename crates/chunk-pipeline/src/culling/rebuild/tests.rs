@@ -408,24 +408,27 @@ fn distant_crossing_keeps_covered_exits_until_worker_publication() {
     test.assert_exact(key(100), &graph);
 }
 
-/// The new origin permits a return along X after climbing on the crossed plane.
+/// The new origin permits a return along X after climbing on the crossed plane, and shows the
+/// unreachable pocket now next to it.
 #[test]
 fn outward_crossings_reveal_new_exits_and_reject_old_worker_origins() {
     let origin = key(0);
     let first = key(1);
-    let up = SubChunkKey::new(0, 1, 1, 0);
-    let back = SubChunkKey::new(0, 0, 1, 0);
+    let up = [1, 2].map(|y| SubChunkKey::new(0, 1, y, 0));
+    let back = SubChunkKey::new(0, 0, 2, 0);
+    let pocket = SubChunkKey::new(0, 2, -1, 1);
     let only_x = FaceConnectivity::from_bits(1 << (meshing::Face::PositiveX as u64 * 7));
     let mut graph = corridor(128);
     graph.insert(origin, only_x);
-    graph.insert(up, FaceConnectivity::all());
-    graph.insert(back, FaceConnectivity::all());
+    for key in up.into_iter().chain([back, pocket]) {
+        graph.insert(key, FaceConnectivity::all());
+    }
     let mut test = Controlled::new();
     test.scratch.set_outward_only(true);
     assert!(test.step(origin, &graph));
-    assert!(!test.allows(back));
+    assert!(!test.allows(back) && !test.allows(pocket));
     assert!(!test.step(first, &graph));
-    assert!(test.allows(back));
+    assert!(test.allows(back) && test.allows(pocket));
     assert!(!test.scratch.work().rebuilt);
     assert!(test.scratch.work().explored_exits <= CAMERA_PROOF_BUDGET);
     assert!(!test.step(origin, &graph));
@@ -435,7 +438,7 @@ fn outward_crossings_reveal_new_exits_and_reject_old_worker_origins() {
     test.finish();
     assert!(test.step(origin, &graph));
     test.assert_exact(origin, &graph);
-    assert!(!test.allows(back));
+    assert!(!test.allows(back) && !test.allows(pocket));
 }
 
 /// A disconnected move cannot reuse the previous proof or hide the end of a long tunnel.

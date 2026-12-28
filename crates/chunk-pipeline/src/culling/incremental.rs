@@ -120,6 +120,12 @@ pub(super) fn update_incrementally(
     scratch.camera = Some(camera);
     // Defer publication until the proof succeeds so a fallback retains the old output for diffing.
     scratch.added_visible.retain(|key| visible.insert(*key));
+    if scratch.built_outward_only && scratch.camera_present {
+        // The camera may have moved, or a section beside it joined the graph.
+        for key in loaded_neighbours(camera, grid) {
+            insert_visible(key, scratch, visible);
+        }
+    }
     // Only newly reached nodes need their shell published. Shell nodes never seed traversal.
     for index in previously_reached..scratch.touched.len() {
         let (key, _) = scratch.describe(grid, scratch.touched[index]);
