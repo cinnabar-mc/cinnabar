@@ -770,7 +770,8 @@ impl ItemUseRuntime {
             }
             self.active = active_use;
             outcome.swung = swung;
-            if (outcome.started || swung.is_some())
+            let fired = !on_cooldown && matches!(air_use, Some(AirUse::Instant { .. }));
+            if (outcome.started || swung.is_some() || fired)
                 && let Some(Cooldown { category, ticks }) = cooldown
             {
                 self.start_cooldown(Cooldown { category, ticks }, frame.tick);
@@ -789,7 +790,7 @@ impl ItemUseRuntime {
             if let Some(change) = armor_change {
                 self.armor_change = Some(change);
             }
-            if matches!(air_use, Some(AirUse::Instant { .. })) {
+            if fired {
                 self.crossbows
                     .predict(&selection, frame.inventory_revision, None);
             }

@@ -1,6 +1,7 @@
 //! Item-use requirements and selected-stack classification.
 use super::{AirUse, ItemUseRuntime, Needs, RiptideUse, classify};
 use crate::mining::FrozenMiningSelection;
+use assets::item_use::ItemProjectileRole;
 use client_world::WorldAuthority;
 use inventory::{PlayerInventorySlot, inventory_ledger::InventoryTarget};
 use player_state::PlayerState;
@@ -132,6 +133,13 @@ pub fn consume_ticks(player: &PlayerState, world: &WorldAuthority) -> Option<u32
 
 /// Whether the known state meets `needs`.
 pub fn needs_met(player: &PlayerState, world: &WorldAuthority, needs: Needs) -> bool {
+    if matches!(needs, Needs::Arrow | Needs::ArrowOrOffhandRocket)
+        && let Some(shooter) = selected_shooter(player)
+    {
+        return shooter.ammunition.is_empty()
+            || player.facts.instabuild() == Some(true)
+            || shooter_projectile(shooter, player, world, false).is_some();
+    }
     let is = |stack: &protocol::NetworkItemStack, role: assets::item_use::ItemProjectileRole| {
         !stack.is_empty() && world.item_use_profile(stack.network_id).projectile == role
     };
@@ -170,6 +178,58 @@ fn backing_offhand(player: &PlayerState) -> Option<&protocol::NetworkItemStack> 
     }
 }
 
+/// Reads the component for the authoritative hand, including a registry replacement.
+fn selected_shooter(player: &PlayerState) -> Option<&protocol::ItemShooter> {
+    let id = player.selected_backing_stack()?.network_id;
+    player
+        .inventory
+        .ledger()
+        .negotiated_item_entry(id)?
+        .components
+        .as_ref()?
+        .shooter
+        .as_ref()
+}
+
+/// Search every eligible offhand entry before inventory, then try creative supplies.
+/// A custom projectile has no native icon role, but its presence still marks a loaded stack.
+fn shooter_projectile(
+    shooter: &protocol::ItemShooter,
+    player: &PlayerState,
+    world: &WorldAuthority,
+    creative: bool,
+) -> Option<ItemProjectileRole> {
+    let entries = &shooter.ammunition;
+    let offhand = backing_offhand(player).map(|stack| stack.network_id);
+    let ledger = player.inventory.ledger();
+    let projectile = offhand
+        .and_then(|offhand| {
+            entries
+                .iter()
+                .filter(|entry| entry.use_offhand)
+                .filter_map(|entry| world.item_network_id(entry.item.as_deref()?))
+                .find(|id| *id == offhand)
+        })
+        .or_else(|| {
+            entries
+                .iter()
+                .filter(|entry| entry.search_inventory)
+                .filter_map(|entry| world.item_network_id(entry.item.as_deref()?))
+                .find(|id| {
+                    (0..protocol::PLAYER_INVENTORY_SLOTS)
+                        .filter_map(|slot| ledger.backing_stack(slot))
+                        .any(|stack| !stack.is_empty() && stack.network_id == *id)
+                })
+        })
+        .or_else(|| {
+            entries
+                .iter()
+                .filter(|entry| creative && entry.use_in_creative)
+                .find_map(|entry| world.item_network_id(entry.item.as_deref()?))
+        })?;
+    Some(world.item_use_profile(projectile).projectile)
+}
+
 /// Release checks the offhand for either projectile first, then inventory
 /// arrows, and synthesizes an arrow only in creative.
 pub fn loading_projectile(
@@ -177,6 +237,12 @@ pub fn loading_projectile(
     world: &WorldAuthority,
     creative: bool,
 ) -> Option<assets::item_use::ItemProjectileRole> {
+    if let Some(shooter) = selected_shooter(player) {
+        return shooter
+            .charge_on_draw
+            .then(|| shooter_projectile(shooter, player, world, creative))
+            .flatten();
+    }
     let role = |stack: &protocol::NetworkItemStack| {
         if stack.is_empty() {
             assets::item_use::ItemProjectileRole::None

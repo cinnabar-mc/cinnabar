@@ -13,6 +13,7 @@ use {super::*, inventory::crossbow_animation_frame};
 mod admission;
 mod armor_equip;
 mod crossbow;
+mod custom;
 mod frame_order;
 mod progress;
 mod pulse;
