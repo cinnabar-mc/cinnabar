@@ -409,17 +409,10 @@ impl LocalPhysicsController {
                 latest.renewed = true;
             }
         }
-        fn place(
-            latest: &mut Written,
-            placed: Option<actor_move::ActorPositionUpdate>,
-            on_ground: Option<bool>,
-        ) {
+        fn place(latest: &mut Written, placed: Option<actor_move::ActorPositionUpdate>) {
             if let Some(placed) = placed {
                 latest.anchor = Some(placed.anchor());
                 latest.renewed = true;
-            }
-            if let (Some(on_ground), Some(anchor)) = (on_ground, &mut latest.anchor) {
-                anchor.on_ground = on_ground;
             }
         }
         let corrects = |writes: &[SpatialEdit]| {
@@ -438,7 +431,7 @@ impl LocalPhysicsController {
         for frame in &self.retained.controller_history {
             latest.renewed = false;
             follow(&mut latest, &frame.spatial);
-            place(&mut latest, frame.actor_position, frame.server_ground);
+            place(&mut latest, frame.actor_position);
             follow(&mut latest, &frame.overtaking);
             if latest.renewed && frame.settled {
                 latest.anchor = None;
@@ -446,11 +439,7 @@ impl LocalPhysicsController {
         }
         let pending = &self.corrections;
         follow(&mut latest, &pending.writes.next_spatial);
-        place(
-            &mut latest,
-            pending.actor_position_pending,
-            pending.server_ground_pending,
-        );
+        place(&mut latest, pending.actor_position_pending);
         let mut anchor = latest.anchor?;
         anchor.velocity = latest.velocity;
         Some(anchor)

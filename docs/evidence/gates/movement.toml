@@ -861,3 +861,11 @@ gate = "P3-MOVEMENT"
 paths = ["crates/sim/src/world/actor_collider.rs", "crates/sim/src/simulator/scaffolding.rs"]
 summary = "Standing on, stepping into and jumping through falling blocks, with and without the collidable flag, has no paired retail packet and timing comparison."
 closes_when = "Matched recordings of each agree byte for byte, with order and timing compared separately."
+
+[[gap]]
+id = "movement-rewind-inside-ease"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/gameplay/src/movement/physics/correction.rs", "crates/gameplay/src/movement/physics/movement_lerp.rs"]
+summary = "A correction that rewinds to a tick inside an eased server move, and the ground flag such a move carries, have no matched retail recording."
+closes_when = "A retail recording of a corrected jump off a surface the server moves matches this revision."

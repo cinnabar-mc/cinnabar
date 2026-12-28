@@ -452,9 +452,7 @@ impl LocalPhysicsController {
                         jump_repeated,
                         ride_delta: seated.map(|seated| seated.delta),
                         actor_position: self.corrections.actor_position_pending.take(),
-                        server_ground: self.corrections.server_ground_pending.take(),
-                        movement_lerp: movement_lerp
-                            .filter(movement_lerp::MovementLerp::is_retained),
+                        movement_lerp,
                         network_height: self.easing.network_height,
                         entered_by_teleport: input.skip_travel,
                         input,

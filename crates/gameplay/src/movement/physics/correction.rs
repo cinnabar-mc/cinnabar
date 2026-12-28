@@ -86,7 +86,6 @@ impl LocalPhysicsController {
             corrections:
                 corrections @ PendingCorrections {
                     actor_position_pending: _,
-                    server_ground_pending: _,
                     writes: _,
                 },
             easing:
@@ -363,12 +362,11 @@ impl LocalPhysicsController {
         let prior_position = prior_state.as_ref().map(|state| state.position);
         let prior_sprinting = self.latest_sneak_sprint().map(|(_, sprinting)| sprinting);
         let prior_previous_position = self.view.previous_position;
-        // A target newer than the last tick has not started easing, so no replayed tick meets it.
-        let unstarted = self
-            .easing
-            .movement_lerp
-            .filter(movement_lerp::MovementLerp::is_retained);
-        let mut movement_lerp = self.easing.movement_lerp.filter(|_| unstarted.is_none());
+        // The replay takes up the ease its first tick started with. The live one stands.
+        let mut movement_lerp = controller_frames
+            .iter()
+            .find(|frame| frame.tick == tick + 1)
+            .and_then(|frame| frame.movement_lerp);
         let mut modes = start.modes;
         let mut movement_speed = start.speed;
         let mut eye = start.eye;
@@ -727,9 +725,6 @@ impl LocalPhysicsController {
         };
         self.retained.controller_history.truncate(first_frame);
         self.retained.controller_history.extend(controller_frames);
-        self.easing.movement_lerp = unstarted.or(movement_lerp);
-        // Replayed steps count down the turn too, and can end it before it lands.
-        self.easing.settle_aims();
         self.replayed_speed = Some(movement_speed);
         self.easing.network_height = network_height;
         // Without replayed ticks, no producer superseded the live size or its owner.
@@ -776,11 +771,6 @@ impl LocalPhysicsController {
         {
             position.apply(state);
             self.easing.network_height = Some(position.height);
-        }
-        if let (Some(on_ground), Some(state)) =
-            (self.corrections.server_ground_pending, self.state.as_mut())
-        {
-            state.on_ground = on_ground;
         }
         let state = self
             .state

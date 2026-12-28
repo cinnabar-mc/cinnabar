@@ -35,7 +35,6 @@ impl LocalPhysicsController {
             .as_ref()
             .map(motion_ticks::CompletedMotionTick::anchor);
         self.corrections.actor_position_pending = None;
-        self.corrections.server_ground_pending = None;
         self.easing.movement_lerp = None;
         self.easing.network_height = None;
         self.easing.eased_rotation = None;
@@ -110,7 +109,6 @@ impl LocalPhysicsController {
             .map(motion_ticks::CompletedMotionTick::anchor);
         self.posture.server_flags.reset_history();
         self.corrections.actor_position_pending = None;
-        self.corrections.server_ground_pending = None;
         self.easing.movement_lerp = None;
         self.easing.network_height = Some(movement_lerp::NetworkHeight::new(network_position[1]));
         self.easing.eased_rotation = None;

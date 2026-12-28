@@ -332,7 +332,7 @@ impl CommittedGameplayState<'_> {
             if matches!(disposition, ControlDisposition::Spatial(_)) {
                 observe(ControlObservation::BeforeSpatial(control));
                 self.physics
-                    .apply_server_actor_position(resolved.position, Some(movement.on_ground));
+                    .place_live(resolved.position, Some(movement.on_ground));
             }
             return disposition;
         }
@@ -448,30 +448,17 @@ impl CommittedGameplayState<'_> {
                         .ok()
                     } else {
                         self.movement.note_unmarked_local_move_player();
-                        if self.physics.supersede_server_ground(tick) {
-                            reconcile_candidate_physics_correction(
-                                self.movement,
-                                self.physics,
-                                resolved.position,
-                                tick,
-                                correction.on_ground,
-                                PhysicsCorrectionMode::ReplayIfRetained,
-                                world,
-                            )
-                            .ok()
-                        } else {
-                            reconcile_committed_correction(
-                                self.movement,
-                                self.physics,
-                                resolved.position,
-                                tick,
-                                correction.on_ground,
-                                None,
-                                world,
-                            )
-                            .ok()
-                            .flatten()
-                        }
+                        reconcile_committed_correction(
+                            self.movement,
+                            self.physics,
+                            resolved.position,
+                            tick,
+                            correction.on_ground,
+                            None,
+                            world,
+                        )
+                        .ok()
+                        .flatten()
                     };
                     if let Some(outcome) = outcome {
                         observe(ControlObservation::Correction {
@@ -498,7 +485,7 @@ impl CommittedGameplayState<'_> {
             } => {
                 self.movement.move_tick_end(resolved.position);
                 self.physics
-                    .apply_server_actor_position(resolved.position, correction.on_ground);
+                    .place_live(resolved.position, correction.on_ground);
                 SpatialReset::Correction
             }
             CommittedControlEvent::ChangeDimension { resolved, .. } => {
