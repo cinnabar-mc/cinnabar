@@ -3,6 +3,7 @@
 
 use super::publication_removals::retire_resident;
 use crate::chunk::*;
+use render_scene::ChunkRenderInstance;
 
 /// Returns the live capacity of payloads built for other tints. They cannot upload, and their
 /// replacements need what they hold.
