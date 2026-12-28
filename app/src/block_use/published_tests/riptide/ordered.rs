@@ -213,6 +213,45 @@ fn ordered_riptide_observed_release_precedes_later_selection() {
     );
 }
 
+/// A mod's slot change waits for the captured release, then applies before later edges.
+#[test]
+fn ordered_riptide_observed_release_precedes_a_mod_selection() {
+    let (mut world, mut captured) = observed_release();
+    world.init_resource::<crate::modding::inventory::DeferredSelection>();
+    let selected = |world: &World| {
+        world
+            .resource::<client_state::PlayerRuntime>()
+            .selected_hotbar_slot()
+    };
+    world
+        .run_system_cached_with(crate::modding::inventory::apply_selection, 2)
+        .unwrap();
+    ordered_frame(&mut world, Default::default(), Vec::new());
+    assert_eq!(selected(&world), Some(0));
+    assert!(world.resource::<ItemUseRuntime>().is_using());
+
+    tick(&mut world);
+    world
+        .run_system_cached(crate::item_use::prepare_item_release)
+        .unwrap();
+    assert!(world.resource::<MovementTicker>().has_held_release());
+    flush_and_acknowledge(&mut world);
+    captured.drain();
+    world
+        .run_system_cached(crate::item_use::produce_item_use)
+        .unwrap();
+    let release = captured.drain();
+    assert_eq!(release.len(), 1);
+    assert!(
+        protocol::test_support::transactions::observe_transaction(&release[0])
+            .unwrap()
+            .release()
+            .is_some()
+    );
+    assert_eq!(selected(&world), Some(2));
+    assert!(tick(&mut world).processed.spin_started);
+}
+
 #[test]
 fn ordered_riptide_observed_release_precedes_fresh_held_mining() {
     let (mut world, mut captured) = observed_release();

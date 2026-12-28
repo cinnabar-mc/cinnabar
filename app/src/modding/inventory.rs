@@ -1,7 +1,7 @@
 //! Committed inventory requests use the player's hotbar and screen input paths.
 
 use bevy::prelude::*;
-use client_interaction::item_use::ItemUseRuntime;
+use client_interaction::{item_use::ItemUseRuntime, movement::MovementTicker};
 use client_shell::ui_resources::UiRuntimeResource;
 use inventory::inventory_ledger::InventoryGestureError;
 use mod_host::InventoryRequest;
@@ -11,29 +11,94 @@ use session_world::ClientWorld;
 
 const _: () = assert!(mod_api::HOTBAR_SLOT_COUNT == protocol::HOTBAR_SLOT_COUNT);
 
+/// The latest accepted selection, held while an accepted item release still needs its old slot.
+#[derive(Resource, Default)]
+pub(crate) struct DeferredSelection(Option<Selection>);
+
+/// A physical slot chosen in one observed world.
+struct Selection {
+    scope: (u64, i32),
+    slot: u8,
+}
+
+impl DeferredSelection {
+    /// Selects once no release is pending; a selection from a left world is dropped.
+    fn settle(
+        &mut self,
+        scope: Option<(u64, i32)>,
+        player: &mut player_state::PlayerState,
+        item_use: &mut ItemUseRuntime,
+        movement: &MovementTicker,
+    ) {
+        if crate::ordered_interactions::release_pending(item_use, movement) {
+            return;
+        }
+        if let Some(selection) = self.0.take()
+            && scope == Some(selection.scope)
+        {
+            crate::hotbar::ordered::select_slot(player, item_use, selection.slot);
+        }
+    }
+}
+
+/// The actor session and dimension mod observations name.
+fn observed_scope(world: Option<&ClientWorld>) -> Option<(u64, i32)> {
+    let stream = world?.stream()?;
+    Some((
+        stream.authority().actor_session_id(),
+        stream.current_dimension(),
+    ))
+}
+
+/// Applies a waiting selection as soon as its release is sent, ahead of this frame's later edges.
+pub(crate) fn drain_deferred_selection(world: &mut World) {
+    if world
+        .get_resource::<DeferredSelection>()
+        .is_some_and(|deferred| deferred.0.is_some())
+    {
+        crate::ordered_interactions::run_cached(world, settle_deferred_selection, ())
+            .expect("deferred selection resources");
+    }
+}
+
+fn settle_deferred_selection(
+    mut deferred: ResMut<DeferredSelection>,
+    mut player: ResMut<client_state::PlayerRuntime>,
+    mut item_use: ResMut<ItemUseRuntime>,
+    movement: Res<MovementTicker>,
+    world: Option<Res<ClientWorld>>,
+) {
+    let scope = observed_scope(world.as_deref());
+    deferred.settle(scope, &mut player, &mut item_use, &movement);
+}
+
 pub(super) fn apply_inventory_requests(
     extension: Option<ResMut<ModRuntime>>,
     mut player_runtime: ResMut<client_state::PlayerRuntime>,
     mut item_use: ResMut<ItemUseRuntime>,
+    movement: Res<MovementTicker>,
+    mut deferred: ResMut<DeferredSelection>,
     mut ui: ResMut<UiRuntimeResource>,
     world: Option<Res<ClientWorld>>,
 ) {
+    let scope = observed_scope(world.as_deref());
+    if deferred.0.is_some() {
+        deferred.settle(scope, &mut player_runtime, &mut item_use, &movement);
+    }
     let Some(mut extension) = extension else {
         return;
     };
-    let scope = world
-        .as_ref()
-        .and_then(|world| world.stream())
-        .map(|stream| {
-            (
-                stream.authority().actor_session_id(),
-                stream.current_dimension(),
-            )
-        });
     for index in 0..extension.hosts.host_count() {
         for request in extension.hosts.host_mut(index).take_inventory_requests() {
-            let result =
-                apply_request(&request, scope, &mut player_runtime, &mut ui, &mut item_use);
+            let result = apply_request(
+                &request,
+                scope,
+                &mut player_runtime,
+                &mut ui,
+                &mut item_use,
+                &movement,
+                &mut deferred,
+            );
             if let Err(error) = result {
                 debug!(?request, ?error, "mod inventory request refused");
             }
@@ -48,6 +113,8 @@ fn apply_request(
     player: &mut player_state::PlayerState,
     ui: &mut client_ui::ui_runtime::UiRuntime,
     item_use: &mut ItemUseRuntime,
+    movement: &MovementTicker,
+    deferred: &mut DeferredSelection,
 ) -> Result<(), InventoryGestureError> {
     match request {
         InventoryRequest::SelectHotbar {
@@ -58,7 +125,11 @@ fn apply_request(
             if scope != Some((*session, *dimension)) {
                 return Err(InventoryGestureError::AuthorityUnavailable);
             }
-            crate::hotbar::ordered::select_slot(player, item_use, *slot);
+            deferred.0 = Some(Selection {
+                scope: (*session, *dimension),
+                slot: *slot,
+            });
+            deferred.settle(scope, player, item_use, movement);
             return Ok(());
         }
         InventoryRequest::SwapOffhand { session, slot } => {
@@ -75,6 +146,36 @@ fn apply_request(
         InventoryRequest::FillRecipe { network_id } => ui.mod_fill_recipe(player, *network_id),
     }
     .map(|_| ())
+}
+
+/// Applies one committed selection for the current world through the production request path.
+#[cfg(test)]
+pub(crate) fn apply_selection(
+    In(slot): In<u8>,
+    mut player: ResMut<client_state::PlayerRuntime>,
+    mut item_use: ResMut<ItemUseRuntime>,
+    movement: Res<MovementTicker>,
+    mut deferred: ResMut<DeferredSelection>,
+    mut ui: ResMut<UiRuntimeResource>,
+    world: Res<ClientWorld>,
+) {
+    let scope = observed_scope(Some(&world));
+    let (session, dimension) = scope.expect("published world");
+    let request = InventoryRequest::SelectHotbar {
+        session,
+        dimension,
+        slot,
+    };
+    apply_request(
+        &request,
+        scope,
+        &mut player,
+        &mut ui,
+        &mut item_use,
+        &movement,
+        &mut deferred,
+    )
+    .unwrap();
 }
 
 #[cfg(test)]
@@ -141,13 +242,24 @@ mod tests {
                     actor_session.map(|id| (id, 0)),
                     &mut player,
                     &mut ui,
-                    &mut item_use
+                    &mut item_use,
+                    &MovementTicker::default(),
+                    &mut DeferredSelection::default(),
                 ),
                 Err(InventoryGestureError::AuthorityUnavailable)
             );
             assert_eq!(player.inventory.ledger().pending_request_count(), 0);
         }
-        apply_request(&request, Some((7, 0)), &mut player, &mut ui, &mut item_use).unwrap();
+        apply_request(
+            &request,
+            Some((7, 0)),
+            &mut player,
+            &mut ui,
+            &mut item_use,
+            &MovementTicker::default(),
+            &mut DeferredSelection::default(),
+        )
+        .unwrap();
         let ledger = player.inventory.ledger();
         assert!(ledger.displayed_stack(20).is_none());
         assert_eq!(
@@ -160,28 +272,74 @@ mod tests {
         assert_eq!(ledger.pending_request_count(), 1);
     }
 
+    /// Commits one selection observed in session 7, dimension 1.
+    fn select(
+        slot: u8,
+        scope: Option<(u64, i32)>,
+        player: &mut player_state::PlayerState,
+        movement: &MovementTicker,
+        deferred: &mut DeferredSelection,
+    ) -> Result<(), InventoryGestureError> {
+        apply_request(
+            &InventoryRequest::SelectHotbar {
+                session: 7,
+                dimension: 1,
+                slot,
+            },
+            scope,
+            player,
+            &mut client_ui::ui_runtime::UiRuntime::new(1),
+            &mut ItemUseRuntime::default(),
+            movement,
+            deferred,
+        )
+    }
+
     #[test]
     fn hotbar_selection_requires_the_observed_world_and_only_queues_changes() {
         let mut player = player();
         player.inventory.set_local_selected_slot(2);
-        let mut ui = client_ui::ui_runtime::UiRuntime::new(1);
-        let mut item_use = ItemUseRuntime::default();
-        let request = |slot| InventoryRequest::SelectHotbar {
-            session: 7,
-            dimension: 1,
-            slot,
-        };
+        let movement = MovementTicker::default();
+        let mut deferred = DeferredSelection::default();
         for scope in [None, Some((8, 1)), Some((7, 0))] {
             assert_eq!(
-                apply_request(&request(8), scope, &mut player, &mut ui, &mut item_use),
+                select(8, scope, &mut player, &movement, &mut deferred),
                 Err(InventoryGestureError::AuthorityUnavailable)
             );
         }
         let scope = Some((7, 1));
-        apply_request(&request(2), scope, &mut player, &mut ui, &mut item_use).unwrap();
+        select(2, scope, &mut player, &movement, &mut deferred).unwrap();
         assert_eq!(player.inventory.pending_hotbar_selection(), None);
-        apply_request(&request(8), scope, &mut player, &mut ui, &mut item_use).unwrap();
+        select(8, scope, &mut player, &movement, &mut deferred).unwrap();
         assert_eq!(player.selected_hotbar_slot(), Some(8));
         assert_eq!(player.inventory.pending_hotbar_selection(), Some(8));
+    }
+
+    /// The newest waiting selection applies after the release, and only in its own world.
+    #[test]
+    fn a_selection_behind_a_release_keeps_the_newest_slot_of_its_world() {
+        let scope = Some((7, 1));
+        for (settled_scope, expected) in [(scope, 8), (Some((7, 0)), 2)] {
+            let mut player = player();
+            player.inventory.set_local_selected_slot(2);
+            let mut releasing = MovementTicker::default();
+            releasing.hold_release_after_tick(
+                0,
+                vec![protocol::swing_arm_packet(1, protocol::SwingSource::Build)],
+            );
+            let mut deferred = DeferredSelection::default();
+            for slot in [4, 8] {
+                select(slot, scope, &mut player, &releasing, &mut deferred).unwrap();
+                assert_eq!(player.selected_hotbar_slot(), Some(2));
+            }
+            deferred.settle(
+                settled_scope,
+                &mut player,
+                &mut ItemUseRuntime::default(),
+                &MovementTicker::default(),
+            );
+            assert_eq!(player.selected_hotbar_slot(), Some(expected));
+            assert!(deferred.0.is_none());
+        }
     }
 }

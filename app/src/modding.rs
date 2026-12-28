@@ -520,6 +520,7 @@ fn configure_systems(app: &mut App, watching: bool) {
             .before(ClientFrameSet::UiPublication)
             .before(crate::environment::update_atmosphere_frame),
     );
+    app.init_resource::<inventory::DeferredSelection>();
     app.add_systems(
         Update,
         inventory::apply_inventory_requests
@@ -816,7 +817,7 @@ mod gameplay;
 mod input;
 mod terrain_surfaces;
 use crate::interaction_override as interaction;
-mod inventory;
+pub(crate) mod inventory;
 mod module_observations;
 pub(crate) mod render;
 mod screens;

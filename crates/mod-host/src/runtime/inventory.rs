@@ -26,23 +26,24 @@ impl InventoryRequests {
         self.pending.clear();
     }
 
+    /// Queues this callback's requests behind those the client has yet to take. Its final
+    /// selection always applies; the queue's cap covers only the ledger requests.
     pub(super) fn commit(&mut self) {
-        // Count every call during staging, but only apply the final selection at its position.
-        let last = self
-            .pending
-            .iter()
-            .rposition(|request| matches!(request, InventoryRequest::SelectHotbar { .. }));
-        self.committed.extend(
-            self.pending
-                .drain(..)
-                .enumerate()
-                .filter_map(|(index, request)| {
-                    (Some(index) == last
-                        || !matches!(request, InventoryRequest::SelectHotbar { .. }))
-                    .then_some(request)
-                }),
-        );
-        self.committed.truncate(MAX_INVENTORY_REQUESTS);
+        let selects =
+            |request: &InventoryRequest| matches!(request, InventoryRequest::SelectHotbar { .. });
+        let last = self.pending.iter().rposition(selects);
+        let mut queued = self.committed.iter().filter(|r| !selects(r)).count();
+        for (index, request) in self.pending.drain(..).enumerate() {
+            let keep = if selects(&request) {
+                Some(index) == last
+            } else {
+                queued += 1;
+                queued <= MAX_INVENTORY_REQUESTS
+            };
+            if keep {
+                self.committed.push(request);
+            }
+        }
     }
 
     pub(super) fn revoke(&mut self) {
@@ -312,5 +313,31 @@ mod tests {
         );
         state.inventory.revoke();
         assert!(state.inventory.committed.is_empty());
+    }
+
+    /// Several callbacks can commit before the client takes the queue.
+    #[test]
+    fn earlier_callbacks_cannot_crowd_out_a_later_accepted_selection() {
+        use inventory::Host;
+        let mut state = state(true);
+        focus(&mut state);
+        for network_id in 0..u32::try_from(MAX_INVENTORY_REQUESTS).unwrap() {
+            state.fill_recipe(network_id).unwrap().unwrap();
+        }
+        state.inventory.commit();
+
+        state.inventory.begin();
+        state.fill_recipe(99).unwrap().unwrap();
+        state.select_hotbar(8).unwrap().unwrap();
+        state.inventory.commit();
+        assert_eq!(state.inventory.committed.len(), MAX_INVENTORY_REQUESTS + 1);
+        assert_eq!(
+            state.inventory.committed.last(),
+            Some(&InventoryRequest::SelectHotbar {
+                session: 7,
+                dimension: 0,
+                slot: 8
+            })
+        );
     }
 }
