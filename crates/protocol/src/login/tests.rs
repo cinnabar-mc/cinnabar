@@ -941,19 +941,11 @@ fn valid_equipment_is_retained_and_invalid_items_are_rejected() {
     .expect("valid equipment wire");
     assert!(matches!(valid, Some(WorldEvent::Equipment(_))));
 
-    let error = decode_world_raw_with(raw_mob_equipment(0, &valid_extra, 0), 0, |raw| {
+    let empty = decode_world_raw_with(raw_mob_equipment(0, &valid_extra, 0), 0, |raw| {
         super::decode_test_raw(raw)
     })
-    .expect_err("zero-count item is semantically invalid");
-    assert!(
-        matches!(
-            &error,
-            ProtocolError::World(crate::WorldPacketError::Item(
-                crate::ItemPacketError::InvalidItemCount
-            ))
-        ),
-        "unexpected error: {error:?}"
-    );
+    .expect("an item without a count is an empty hand");
+    assert!(matches!(empty, Some(WorldEvent::Equipment(event)) if event.stack.is_empty()));
 
     let error = decode_world_raw_with(raw_mob_equipment(1, &valid_extra, -1), 0, |raw| {
         super::decode_test_raw(raw)
