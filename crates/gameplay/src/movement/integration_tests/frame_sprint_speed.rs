@@ -486,7 +486,8 @@ fn immobile_jump_does_not_leave_a_liquid_sprint_stop_for_the_next_tick() {
     assert_eq!(physics.state(), state.as_ref());
 }
 
-/// Loading's sprint stop remains the reset baseline even when the hold completes no tick.
+/// A sprinter who lets go while terrain loads walks at the reset baseline, even when the hold
+/// completes no tick.
 #[test]
 fn loading_stop_preserves_the_speed_baseline_across_zero_tick_holds() {
     for delta in [Duration::ZERO, Duration::from_millis(50)] {
@@ -532,8 +533,13 @@ fn loading_stop_preserves_the_speed_baseline_across_zero_tick_holds() {
             &VersionedFloor(1)
         ));
         assert_eq!(speed.current(), Some(f64::from(0.1_f32)));
+        let mut released = speed_frame(Default::default());
+        released.movement = [0.0; 2];
+        released.raw_movement = [0.0; 2];
+        released.analogue_movement = [0.0; 2];
+        released.movement_buttons = Default::default();
         assert!(locals.advance(
-            speed_frame(Default::default()),
+            released,
             &mut physics,
             &mut ticker,
             &mut effects,

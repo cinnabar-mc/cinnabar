@@ -755,21 +755,15 @@ fn sync_lifetime_dimension_change_keeps_sprint_and_glide() {
     let flags = [ActorFlag::Sprinting, ActorFlag::Gliding]
         .into_iter()
         .fold(0, |word, flag| word | 1_u64 << flag.wire_value());
+    let mut spawn = local_actor_spawn(Vec::new());
+    spawn.metadata = [protocol::ActorMetadata {
+        key: ActorDataKey::Flags.wire_value(),
+        value: ActorMetadataValue::Flags(flags),
+    }]
+    .into();
     world
         .apply_ordered_event(
-            protocol::WorldEvent::Actor(protocol::ActorEvent::Metadata(
-                protocol::ActorMetadataUpdateEvent {
-                    dimension: 0,
-                    runtime_id: 7,
-                    tick: 0,
-                    metadata: [protocol::ActorMetadata {
-                        key: ActorDataKey::Flags.wire_value(),
-                        value: ActorMetadataValue::Flags(flags),
-                    }]
-                    .into(),
-                    properties: [].into(),
-                },
-            )),
+            protocol::WorldEvent::Actor(protocol::ActorEvent::Spawn(spawn)),
             Some(2),
         )
         .unwrap();
