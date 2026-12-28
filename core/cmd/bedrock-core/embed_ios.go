@@ -5,6 +5,9 @@ package main
 // iOS starts no processes, so the client links this package as a C archive
 // (`go build -buildmode=c-archive`) and runs each core it would spawn on a thread of its own.
 
+// #cgo LDFLAGS: -framework UIKit
+// #include <stdbool.h>
+// void CinnabarSessionActivity(bool opened);
 import "C"
 
 import (
@@ -47,6 +50,19 @@ func CinnabarCoreRun(argc C.int, argv **C.char, stdinFD, stdoutFD, stderrFD, can
 		cancel: embeddedFile(int(cancelFD), "cancel"),
 	}
 	return C.int(runEmbedded(args, streams, shutdownGrace, func(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-		return execute(ctx, args, stdout, stderr, authcache.Source, proxy.Serve)
+		return execute(ctx, args, stdout, stderr, authcache.Source, serveIOS)
 	}))
+}
+
+// The proxy publishes one active upstream and one withdrawal for each joined session,
+// including disconnects that arrive while the rendering loop is paused.
+func serveIOS(ctx context.Context, cfg proxy.Config) error {
+	observe := cfg.NetworkObservation
+	cfg.NetworkObservation = func(event proxy.NetworkObservation) {
+		C.CinnabarSessionActivity(C.bool(event.RoundTripMillis != nil))
+		if observe != nil {
+			observe(event)
+		}
+	}
+	return proxy.Serve(ctx, cfg)
 }
