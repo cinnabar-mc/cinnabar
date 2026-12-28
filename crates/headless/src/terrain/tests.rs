@@ -502,6 +502,45 @@ fn unknown_network_ids_resolve_to_air() -> Result<()> {
     Ok(())
 }
 
+/// The server only sends the ladder, and expects the client to keep the water in its cell.
+#[test]
+fn a_block_placed_into_water_keeps_it() -> Result<()> {
+    let mut terrain = fixture()?;
+    let physics = registries()?;
+    load_air_column(&mut terrain, 0, 0)?;
+    let records = assets::read_registry_for_protocol(
+        assets::pinned_block_registry_bytes(),
+        assets::active_content_registry_protocol(),
+    )?;
+    let id = |name: &str| {
+        records
+            .iter()
+            .find(|record| record.name.as_ref() == name)
+            .expect("a vanilla block")
+            .sequential_id
+    };
+    let (water, ladder) = (id("minecraft:water"), id("minecraft:ladder"));
+    for network_id in [water, ladder] {
+        terrain.apply(
+            WorldEvent::BlockUpdates(vec![protocol::BlockUpdateEvent {
+                dimension: 0,
+                position: [0; 3],
+                layer: 0,
+                network_id,
+            }]),
+            &physics,
+        )?;
+    }
+    let section = terrain
+        .authority
+        .terrain()
+        .sub_chunk_ref(SubChunkKey::new(0, 0, 0, 0))
+        .expect("a section with a ladder");
+    assert_eq!(section.runtime_id(0, 0, 0, 0), Some(ladder));
+    assert_eq!(section.runtime_id(1, 0, 0, 0), Some(water));
+    Ok(())
+}
+
 /// Movement must meet an absent column as a wall instead of failing the query.
 #[test]
 fn an_unloaded_column_is_a_movement_barrier() -> Result<()> {
