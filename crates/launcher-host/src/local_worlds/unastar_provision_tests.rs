@@ -3,9 +3,12 @@
 use std::sync::atomic::Ordering;
 
 use bridge::Backend;
-use launcher::local_worlds::world::{NewWorld, UnavailableReason};
+use launcher::local_worlds::world::{Generator, NewWorld, UnavailableReason};
 
-use super::super::{BDS_TRANSPORT, BEDROCK, FLAT, UnastarRunner};
+use super::super::{
+    BDS_TRANSPORT, BEDROCK, FLAT, JAVA, UnastarRunner,
+    tests::{configured_kind, mock_capabilities},
+};
 use super::*;
 use crate::local_worlds::{
     Manager, cancel_pair,
@@ -287,6 +290,32 @@ fn opening_controls_consent_progress_and_cancellation_even_without_docker() {
 }
 
 #[test]
+fn infinite_prefers_java_on_local_builds_and_provides_the_jar() {
+    for (generators, choice) in [
+        (&[BEDROCK, JAVA][..], None),
+        (&[JAVA][..], Some("")),
+        (&[BEDROCK][..], Some(JAVA)),
+    ] {
+        let dir = scratch();
+        let (mut runner, servers) = fixture(dir.path());
+        runner.provision.downloads.accept_eula().unwrap();
+        runner.binary_override = Some(mock_capabilities(dir.path(), generators));
+        runner.generator = choice.map(str::to_owned);
+        assert_eq!(configured_kind(&runner, Generator::Normal), "java");
+        let (command, kind, _) = runner.prepare(Generator::Normal, &Cancel::never()).unwrap();
+        assert_eq!(kind, "java");
+        let jar = env_path(&command, "UNASTAR_JAVA_SERVER_JAR");
+        assert!(jar.is_file());
+        rewrite(&jar, b"damaged");
+        assert!(matches!(
+            runner.prepare(Generator::Normal, &Cancel::never()),
+            Err(WorldError::Failed(message)) if message.contains("invalid Java cache")
+        ));
+        assert_eq!(hits(&servers), [0, 0, 1]);
+    }
+}
+
+#[test]
 fn local_builds_skip_release_downloads_and_reuse_verified_worldgen_data() {
     let dir = scratch();
     let (mut runner, servers) = fixture(dir.path());
@@ -366,8 +395,14 @@ fn only_required_data_propagates_bedrock_cache_lookup_errors() {
     let data = cache.root.join("worldgen-data");
     fs::create_dir_all(&data).unwrap();
     std::os::unix::fs::symlink("bds", data.join("bds")).unwrap();
-    let configure =
-        |required| cache.configure_data(&mut Command::new("unused"), required, &Cancel::never());
+    let configure = |required| {
+        cache.configure_data(
+            &mut Command::new("unused"),
+            FLAT,
+            required,
+            &Cancel::never(),
+        )
+    };
     configure(false).unwrap();
     assert!(configure(true).is_err());
     assert_eq!(hits(&servers), [0, 0, 0]);
@@ -492,7 +527,7 @@ fn bad_hashes_never_replace_a_cache_or_publish_a_binary() {
     );
     assert!(!runner.installed.exists());
     let error = cache
-        .configure_data(&mut Command::new("unused"), true, &Cancel::never())
+        .configure_data(&mut Command::new("unused"), JAVA, true, &Cancel::never())
         .unwrap_err();
     assert!(error.to_string().contains("SHA-256"));
     assert_eq!(fs::read(jar).unwrap(), b"old cache");
@@ -532,7 +567,8 @@ fn cancellation_mid_data_download_leaves_no_partial_install() {
     servers[1].stall_after.store(15, Ordering::SeqCst);
     let (handle, cancel) = cancel_pair();
     std::thread::scope(|scope| {
-        let task = scope.spawn(|| cache.configure_data(&mut Command::new("unused"), true, &cancel));
+        let task =
+            scope.spawn(|| cache.configure_data(&mut Command::new("unused"), FLAT, true, &cancel));
         test_time::eventually("BDS bytes arrived", || {
             cache
                 .downloads
@@ -556,7 +592,7 @@ fn managed_retries_require_a_successful_probe_and_finish_interrupted_data_setup(
     runner.provision.downloads.accept_eula().unwrap();
     let mut spec = spec(dir.path());
     spec.world.backend = Backend::Unastar;
-    spec.world.generator = launcher::local_worlds::world::Generator::Normal;
+    spec.world.generator = Generator::Normal;
     servers[1].stall_after.store(15, Ordering::SeqCst);
     let (handle, cancel) = cancel_pair();
     std::thread::scope(|scope| {

@@ -36,7 +36,7 @@ const LATEST: &str = "/latest/download/unastar-release-manifest.json";
 const MAX_MANIFEST_BYTES: usize = 64 * 1024;
 const CHECK_TIMEOUT: Duration = Duration::from_secs(3);
 const CHECK_INTERVAL: Duration = Duration::from_secs(15 * 60);
-const JAVA: &str = include_str!("../../../../assets/java-worldgen-source.json");
+const JAVA_SOURCE: &str = include_str!("../../../../assets/java-worldgen-source.json");
 /// The last release that reached readiness.
 const ACTIVE: &str = "latest";
 /// A verified update that no launch has tried yet.
@@ -87,6 +87,7 @@ struct Release {
 /// Dropping a launch before readiness leaves the last working manifest intact.
 #[derive(Debug)]
 pub(super) struct PendingActivation {
+    pub(super) normal_generator: &'static str,
     replacement: Option<Release>,
     first_check: bool,
 }
@@ -219,7 +220,7 @@ impl Sources {
             .expect("Unastar latest manifest");
         assert_eq!(releases, RELEASES);
         assert_eq!(pin.artifact_policy, "local-only");
-        let java: Java = serde_json::from_str(JAVA).expect("Java worldgen source manifest");
+        let java: Java = serde_json::from_str(JAVA_SOURCE).expect("Java worldgen source manifest");
         let server = server_pin();
         assert!(pin.release.valid(releases));
         assert!(
@@ -303,10 +304,10 @@ pub(super) struct UnastarProvision {
     sources: OnceLock<Sources>,
     next_check: Arc<Mutex<Option<Instant>>>,
     check_timeout: Duration,
-    probe: fn(&Path, &Cancel) -> Result<(), WorldError>,
+    probe: fn(&Path, &Cancel) -> Result<&'static str, WorldError>,
     pub(super) root: PathBuf,
-    /// Executables that passed their probe and JARs that matched their digest.
-    verified: FileCache<()>,
+    generators: FileCache<&'static str>,
+    verified_jars: FileCache<()>,
     update: Mutex<Option<(CancelHandle, JoinHandle<()>)>>,
 }
 
@@ -329,7 +330,8 @@ impl UnastarProvision {
             check_timeout: CHECK_TIMEOUT,
             probe: super::validate_managed,
             root: layout.user_data_root.join("unastar"),
-            verified: FileCache::default(),
+            generators: FileCache::default(),
+            verified_jars: FileCache::default(),
             update: Mutex::default(),
         }
     }
@@ -348,7 +350,8 @@ impl UnastarProvision {
             check_timeout: self.check_timeout,
             probe: self.probe,
             root: self.root.clone(),
-            verified: FileCache::default(),
+            generators: FileCache::default(),
+            verified_jars: FileCache::default(),
             update: Mutex::default(),
         }
     }
@@ -449,7 +452,8 @@ impl UnastarProvision {
         let pin = &sources.release;
         let dir = self.root.join("releases");
         let cached = sources.installed(key, &dir.join(pin.manifest_name(ACTIVE)));
-        let pending = |release: &Release, first_check| PendingActivation {
+        let pending = |release: &Release, first_check, normal_generator| PendingActivation {
+            normal_generator,
             replacement: cached
                 .as_ref()
                 .is_none_or(|old| {
@@ -472,12 +476,14 @@ impl UnastarProvision {
                 continue;
             }
             let path = release.binary(&dir, target);
-            let usable = self.usable(release, &path, cancel)?;
+            let generator = self.installed_generator(release, &path, cancel)?;
             // Claimed only after an uncancelled probe, so an update that crashes fails one open.
             let claimed = !staged || fs::remove_file(&manifest).is_ok();
-            if usable && claimed {
+            if let Some(generator) = generator
+                && claimed
+            {
                 self.update_in_background(key, release);
-                return Ok(Some((path, pending(release, false))));
+                return Ok(Some((path, pending(release, false, generator))));
             }
         }
         // The download below replaces one still running behind an earlier launch.
@@ -523,12 +529,15 @@ impl UnastarProvision {
             let result = self.install(release, target, &dir, cancel);
             check_cancel(cancel)?;
             match result {
-                Ok(path) => {
+                Ok((path, generator)) => {
                     // A failed upgrade should reopen the working build before trying GitHub again.
                     if due && cached.is_some() {
                         self.defer_check();
                     }
-                    return Ok(Some((path, pending(release, due && cached.is_none()))));
+                    return Ok(Some((
+                        path,
+                        pending(release, due && cached.is_none(), generator),
+                    )));
                 }
                 Err(error) => {
                     tracing::warn!(tag = %release.tag, "Unastar release unavailable: {error}");
@@ -612,20 +621,25 @@ impl UnastarProvision {
         }
     }
 
-    /// Whether an installed executable passes its probe, which runs once per version of the file.
-    fn usable(&self, release: &Release, path: &Path, cancel: &Cancel) -> Result<bool, WorldError> {
+    /// Returns the Infinite default only for an installed executable that passed its probe.
+    fn installed_generator(
+        &self,
+        release: &Release,
+        path: &Path,
+        cancel: &Cancel,
+    ) -> Result<Option<&'static str>, WorldError> {
         if !installed_binary(path) {
-            return Ok(false);
+            return Ok(None);
         }
         let probe = || match (self.probe)(path, cancel) {
-            Ok(()) => Ok(Some(())),
+            Ok(generator) => Ok(Some(generator)),
             Err(_) if cancel.is_cancelled() => Err(WorldError::Cancelled),
             Err(error) => {
                 tracing::warn!(tag = %release.tag, "unusable Unastar binary: {error}");
                 Ok(None)
             }
         };
-        Ok(self.verified.get_or_check(path, probe)?.is_some())
+        self.generators.get_or_check(path, probe)
     }
 
     /// Stage and verify the executable before making the versioned path visible.
@@ -635,10 +649,10 @@ impl UnastarProvision {
         target: &Target,
         releases: &Path,
         cancel: &Cancel,
-    ) -> Result<PathBuf, WorldError> {
+    ) -> Result<(PathBuf, &'static str), WorldError> {
         let destination = release.binary(releases, target);
-        if self.usable(release, &destination, cancel)? {
-            return Ok(destination);
+        if let Some(generator) = self.installed_generator(release, &destination, cancel)? {
+            return Ok((destination, generator));
         }
         let archive = self.fetch(&target.archive, &release.tag, cancel)?;
         let stage = tempfile::tempdir_in(&self.root).map_err(io_error)?;
@@ -663,20 +677,21 @@ impl UnastarProvision {
             fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).map_err(io_error)?;
         }
         check_cancel(cancel)?;
-        (self.probe)(&binary, cancel)?;
+        let generator = (self.probe)(&binary, cancel)?;
         check_cancel(cancel)?;
         create_private_dir(destination.parent().expect("release folder")).map_err(io_error)?;
         TempPath::try_from_path(binary)
             .map_err(io_error)?
             .persist(&destination)
             .map_err(|error| io_error(error.error))?;
-        Ok(destination)
+        Ok((destination, generator))
     }
 
-    /// Legacy builds accept an existing cache but never initiate a data download.
+    /// Java always gets the pinned JAR, even on local builds without runtime pack support.
     pub(super) fn configure_data(
         &self,
         command: &mut Command,
+        kind: &str,
         required: bool,
         cancel: &Cancel,
     ) -> Result<(), WorldError> {
@@ -692,11 +707,11 @@ impl UnastarProvision {
                 sources.java.version, sources.java.jar.sha256
             ))
             .join("server.jar");
-        let present = |path: &Path| match path.try_exists() {
+        let present = |path: &Path, required: bool| match path.try_exists() {
             Err(_) if !required => Ok(false),
             result => result.map_err(io_error),
         };
-        let has_bds_dir = present(&bds)?;
+        let has_bds_dir = present(&bds, required)?;
         let has_bds = has_bds_dir && packs_ready(&bds, &sources.bds);
         if required && !has_bds {
             if has_bds_dir {
@@ -712,17 +727,18 @@ impl UnastarProvision {
                 .env("UNASTAR_BDS_DIR", &bds)
                 .env("UNASTAR_DATA_DIR", &bds);
         }
-        let has_jar_file = present(&jar)?;
+        let require_jar = required || kind == super::JAVA;
+        let has_jar_file = present(&jar, require_jar)?;
         let hash =
             || verified(&jar, &sources.java.jar, cancel).map(|matches| matches.then_some(()));
-        let has_jar = has_jar_file && self.verified.get_or_check(&jar, hash)?.is_some();
-        if required && !has_jar {
+        let has_jar = has_jar_file && self.verified_jars.get_or_check(&jar, hash)?.is_some();
+        if require_jar && !has_jar {
             if has_jar_file {
                 return Err(failed(format!("invalid Java cache at {}", jar.display())));
             }
             self.install_jar(&jar, &sources.java, cancel)?;
         }
-        if required || has_jar {
+        if require_jar || has_jar {
             command.env("UNASTAR_JAVA_SERVER_JAR", jar);
         }
         Ok(())

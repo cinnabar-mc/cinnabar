@@ -54,8 +54,9 @@ Failed updates leave the previous build available offline. No other backend open
 
 The launcher checks each binary's capabilities and the JAR's SHA-256 once per session, and
 again whenever the file changes. It tries to replace a damaged managed binary.
-Local builds reporting `runtime_data: true` also require the data. Older local builds can
-use cached files offline. The cache lives under `<user_data_root>/unastar/worldgen-data/`.
+Local builds reporting `runtime_data: true` also require the data. Other local builds use
+cached files if available and require the JAR for `java`.
+The cache lives under `<user_data_root>/unastar/worldgen-data/`.
 The launcher verifies SHA-256 before installing each download. It passes these paths to Unastar.
 
 - `UNASTAR_BDS_DIR` and `UNASTAR_DATA_DIR` point to `bds/<version>-<sha256>/`. Only `behavior_packs/`
@@ -85,10 +86,11 @@ Older launchers skip Rust BDS saves. Keep the folder and reopen it with a versio
 The old global setting is ignored. Any experimental data in an existing BDS folder stays
 there and is not migrated. World packs, multiplayer and `.mcworld` export require a Bedrock level.
 
-New Infinite worlds use `bedrock` when `unastar --capabilities` lists it.
-Otherwise they use `super_flat`. Set `CINNABAR_UNASTAR_GENERATOR`
-before launch to override the Infinite default. Flat always uses `super_flat`, and
-existing worlds keep their saved generator.
+New Infinite worlds prefer Java Edition generation (`java`) when `unastar --capabilities`
+lists it. Otherwise they use `bedrock`, or `super_flat` on local builds with neither.
+Set `CINNABAR_UNASTAR_GENERATOR` before launch to override the Infinite default.
+Flat always uses `super_flat`. Unastar keeps each saved dimension's generator and seed.
+Reopening a Java world requires a build that supports `java`.
 
 ### Saved Dragonfly worlds
 
