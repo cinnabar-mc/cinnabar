@@ -38,9 +38,9 @@ pub fn startup_carriers() -> impl Iterator<Item = &'static Carrier> {
     required().chain(std::iter::once(&ACTOR))
 }
 
-/// The required delivery set plus supported optional artwork, from the canonical table.
+/// The required delivery set plus supported optional audio, from the canonical table.
 fn delivery_carriers() -> impl Iterator<Item = &'static Carrier> {
-    startup_carriers().chain([&carriers::FONT, &carriers::AUDIO])
+    startup_carriers().chain(std::iter::once(&carriers::AUDIO))
 }
 
 impl DeliveryManifest {
@@ -81,6 +81,7 @@ impl DeliveryManifest {
                     | Recipe::EntityFacts
                     | Recipe::Atmosphere
                     | Recipe::Entity
+                    | Recipe::Font
                     | Recipe::Actor
                     | Recipe::Lang
                     | Recipe::Ui
@@ -155,7 +156,7 @@ impl MemoryCarriers {
         self.manifest.carriers()
     }
 
-    /// Decodes the optional bundled font; an absent or unusable font keeps diagnostic text.
+    /// Decodes the bundled font; an unusable one keeps diagnostic text.
     fn font(&self) -> Option<Arc<crate::RuntimeFontCatalog>> {
         let manifest = carriers::FONT.font_face?.manifest;
         crate::RuntimeFontCatalog::decode(
@@ -362,14 +363,14 @@ mod tests {
         assert!(source.audio().is_none());
     }
     #[test]
-    fn optional_font_is_indexed_but_unknown_or_duplicate_entries_are_rejected() {
+    fn font_is_required_and_unknown_or_duplicate_entries_are_rejected() {
         let mut index = manifest(b"font bytes");
-        let entry = DeliveryEntry {
-            name: carriers::FONT.name.into(),
-            bytes: 10,
-            sha256: Sha256::digest(b"font bytes").into(),
-        };
-        index.entries.push(entry.clone());
+        let font = |entry: &DeliveryEntry| entry.name == carriers::FONT.name;
+        let entry = index.entries.iter().find(|entry| font(entry)).unwrap();
+        let entry = entry.clone();
+        let mut missing = index.clone();
+        missing.entries.retain(|entry| !font(entry));
+        assert!(missing.validate().is_err());
         let mut source = MemoryCarriers::new(index.clone()).unwrap();
         assert!(
             source
