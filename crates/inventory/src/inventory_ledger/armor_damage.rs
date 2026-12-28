@@ -43,8 +43,7 @@ impl PlayerInventoryLedger {
                     damage: Some(damage),
                     ..Default::default()
                 },
-            )
-            .filter(|extra| extra.len() <= protocol::MAX_ITEM_EXTRA_BYTES) else {
+            ) else {
                 tracing::warn!(target: "cinnabar::inventory_requests",
                     slot, "skipping armor damage for unreadable item data");
                 continue;

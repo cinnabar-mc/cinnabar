@@ -688,7 +688,7 @@ fn predicted_output_hover_includes_the_merged_enchantments_name_and_lore() {
     let display = protocol::item_display(&hovered.extra_data);
     assert_eq!(display.name.as_deref(), Some("Blade"));
     assert_eq!(display.enchantments, vec![(9, 1)]);
-    assert_eq!(display.lore, vec![Arc::<str>::from("Lore")]);
+    assert!(display.lore.iter().eq(["Lore"]));
 }
 
 #[test]

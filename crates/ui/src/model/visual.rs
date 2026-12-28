@@ -109,3 +109,13 @@ pub enum TextShadow {
     /// Offset in unscaled 1/64 pixels, applied on both axes.
     Offset64(u32),
 }
+
+impl TextShadow {
+    /// How many times a label draws its glyphs: once, and once more for a shadow.
+    pub(super) const fn passes(self) -> usize {
+        match self {
+            Self::None => 1,
+            Self::Offset64(_) => 2,
+        }
+    }
+}
