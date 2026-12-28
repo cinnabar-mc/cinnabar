@@ -14,21 +14,27 @@ use render_scene::device_memory::GraphicsMemory;
 
 use super::allocator::FaceAllocator;
 use super::jobs::{FACING_GROUPS, SectionPlan};
+use super::shadow_cull::ShadowBounds;
 
 /// Shared-memory floor and fallback before the shell publishes adapter information.
 pub const DEFAULT_GEOMETRY_BUDGET_BYTES: u64 = 512 << 20;
 const MAX_GEOMETRY_BUDGET_BYTES: u64 = 4 << 30;
 
-/// Budgets one eighth of RAM or VRAM, with Metal's ceiling taking precedence over the floor.
+/// Caps shared mobile memory before the OS can terminate the process under pressure.
 pub fn device_geometry_budget(memory: GraphicsMemory) -> u64 {
-    let (bytes, floor) = if memory.dedicated_bytes == 0 {
-        (memory.physical_bytes, DEFAULT_GEOMETRY_BUDGET_BYTES)
+    geometry_budget(memory, cfg!(any(target_os = "ios", target_os = "android")))
+}
+
+/// Metal's working-set ceiling takes precedence over either floor.
+fn geometry_budget(memory: GraphicsMemory, mobile: bool) -> u64 {
+    let budget = if memory.dedicated_bytes != 0 {
+        (memory.dedicated_bytes / 8).clamp(256 << 20, MAX_GEOMETRY_BUDGET_BYTES)
+    } else if mobile {
+        DEFAULT_GEOMETRY_BUDGET_BYTES
     } else {
-        (memory.dedicated_bytes, 256 << 20)
+        (memory.physical_bytes / 8).clamp(DEFAULT_GEOMETRY_BUDGET_BYTES, MAX_GEOMETRY_BUDGET_BYTES)
     };
-    (bytes / 8)
-        .clamp(floor, MAX_GEOMETRY_BUDGET_BYTES)
-        .min(memory.recommended_working_set_bytes.unwrap_or(u64::MAX))
+    budget.min(memory.recommended_working_set_bytes.unwrap_or(u64::MAX))
 }
 
 /// Bytes of one expanded face of `stride`-byte vertices: four vertices.
@@ -155,6 +161,9 @@ pub(crate) struct Residency {
     pub(crate) sections: EntityHashMap<ResidentFaces>,
     queue: VecDeque<Entity>,
     queued: EntityHashSet,
+    /// Hidden beyond all shadow views. Valid cached faces may stay until evicted.
+    skipped: EntityHashSet,
+    shadow_bounds: Option<ShadowBounds>,
     /// Sections that did not fit the budget and that nothing farther could make room for, with
     /// their block origins; they are tried again once faces are freed or the camera moves.
     waiting: EntityHashMap<[i32; 3]>,
@@ -209,6 +218,8 @@ impl Residency {
             sections: EntityHashMap::default(),
             queue: VecDeque::new(),
             queued: EntityHashSet::default(),
+            skipped: EntityHashSet::default(),
+            shadow_bounds: None,
             waiting: EntityHashMap::default(),
             retrying: false,
             unplaceable: EntityHashSet::default(),
@@ -289,10 +300,58 @@ impl Residency {
         self.waiting.len()
     }
 
+    /// Recheck all allocations only when a shadow boundary crosses a section plane.
+    pub(crate) fn update_caves(
+        &mut self,
+        bounds: ShadowBounds,
+        all: impl Iterator<Item = Entity>,
+        changed: impl Iterator<Item = Entity>,
+        hidden_origin: impl Fn(Entity) -> Option<[i32; 3]>,
+    ) {
+        let moved = self.shadow_bounds.replace(bounds) != Some(bounds);
+        if bounds == ShadowBounds::ALL && self.skipped.is_empty() {
+            return;
+        }
+        let update = |entity| {
+            if hidden_origin(entity).is_some_and(|origin| !bounds.contains(origin)) {
+                self.skip(entity);
+            } else if self.skipped.remove(&entity) && !self.drawable(entity) {
+                self.enqueue(entity);
+            }
+        };
+        if moved {
+            all.for_each(update);
+        } else {
+            changed.for_each(update);
+        }
+        if self.queued.len() != self.queue.len() {
+            self.queue.retain(|entity| self.queued.contains(entity));
+        }
+    }
+
+    /// Withdraws pending work. Only an unchanged mesh can stay cached for a reveal.
+    fn skip(&mut self, entity: Entity) {
+        if !self.skipped.insert(entity) {
+            return;
+        }
+        self.unplaceable.remove(&entity);
+        let waiting = self.waiting.remove(&entity).is_some();
+        if self.sections.contains_key(&entity) {
+            self.retry_waiting();
+        }
+        if self.queued.remove(&entity) || waiting {
+            self.release_faces(entity);
+        }
+    }
+
     /// Queues `entity` for (re-)expansion once.
     pub(crate) fn enqueue(&mut self, entity: Entity) {
         self.waiting.remove(&entity);
-        if self.queued.insert(entity) {
+        if self.skipped.contains(&entity) {
+            if self.release_faces(entity) {
+                self.retry_waiting();
+            }
+        } else if self.queued.insert(entity) {
             self.queue.push_back(entity);
         }
     }
@@ -450,11 +509,19 @@ impl Residency {
             .then(|| (nearest.sqrt() - SECTION_RADIUS).max(0.0) as f32)
     }
 
+    /// Returns a placement and its slot to their allocators.
+    fn release_faces(&mut self, entity: Entity) -> bool {
+        let Some(resident) = self.retire(entity) else {
+            return false;
+        };
+        self.pages[resident.page].faces.release(resident.faces);
+        true
+    }
+
     /// Frees a removed section's faces.
     pub(crate) fn remove(&mut self, entity: Entity) {
-        if let Some(resident) = self.retire(entity) {
-            self.pages[resident.page].faces.release(resident.faces);
-        }
+        self.skipped.remove(&entity);
+        self.release_faces(entity);
         self.waiting.remove(&entity);
         self.unplaceable.remove(&entity);
         if self.queued.remove(&entity) {
@@ -465,7 +532,9 @@ impl Residency {
     /// Parks a victim after its face range has been released.
     fn finish_eviction(&mut self, entity: Entity) {
         let resident = self.retire(entity).expect("resident victim");
-        self.wait(entity, resident.origin);
+        if !self.skipped.contains(&entity) {
+            self.wait(entity, resident.origin);
+        }
     }
 
     /// Evicts one resident without a replacement request.
@@ -581,7 +650,14 @@ impl Residency {
         let residents = eviction.residents.get_or_insert_with(|| {
             self.sections
                 .iter()
-                .map(|(entity, faces)| (section_distance(faces.origin, eye).to_bits(), *entity))
+                .map(|(entity, faces)| {
+                    let distance = if self.skipped.contains(entity) {
+                        f64::INFINITY
+                    } else {
+                        section_distance(faces.origin, eye)
+                    };
+                    (distance.to_bits(), *entity)
+                })
                 .collect()
         });
         while let Some(&(farthest, candidate)) = residents.peek() {
@@ -793,6 +869,8 @@ impl Residency {
         self.sections.clear();
         self.queue.clear();
         self.queued.clear();
+        self.skipped.clear();
+        self.shadow_bounds = None;
         self.waiting.clear();
         self.retrying = false;
         self.unplaceable.clear();

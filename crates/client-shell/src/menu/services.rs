@@ -70,6 +70,7 @@ impl MenuRuntime {
         }
         self.account.control_xuid = None;
         if std::mem::take(&mut self.account.accounts.skip_control) {
+            self.clear_website_link();
             self.forget_launcher_trust();
             return;
         }
@@ -89,6 +90,7 @@ impl MenuRuntime {
                 self.sync_account_control(&mut account.0);
             }
             None => {
+                self.clear_website_link();
                 self.forget_launcher_trust();
                 self.sign_out_locally();
             }

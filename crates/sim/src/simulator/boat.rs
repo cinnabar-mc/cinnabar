@@ -1,6 +1,6 @@
 //! Movement of a boat that the local player drives and the client predicts.
 //!
-//! One tick runs, in order: paddle force from the rider's input, momentum from the block
+//! One tick runs, in order: the push of flowing water, paddle force from the rider's input, momentum from the block
 //! the boat sits in or on, steering, an unstepped collision move, then buoyancy (wave
 //! timer, float test, gravity and the float push). Arithmetic stays in `f32` where the
 //! boat's own state is single precision.
@@ -232,10 +232,24 @@ pub fn tick_boat(
         f64::from(z),
     ))?;
     let mut state = *previous;
+    let current = world.liquid_current(state.collision_box())?;
+    if let Some(current) = &current {
+        for (velocity, push) in
+            state
+                .velocity
+                .iter_mut()
+                .zip([current.value.x, current.value.y, current.value.z])
+        {
+            *velocity += push as f32;
+        }
+    }
     drive_paddles(&mut state.paddles, paddle_power);
 
     let start_float = float_test(world, &state)?;
     let mut identity = start_float.identity;
+    if let Some(current) = current {
+        identity = identity.merge(&current.identity)?;
+    }
     let (momentum, airborne) = momentum(world, &mut state, start_float.value, &mut identity)?;
     state.velocity[0] *= momentum;
     state.velocity[2] *= momentum;

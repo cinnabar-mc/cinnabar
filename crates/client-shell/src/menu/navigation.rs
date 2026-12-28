@@ -73,8 +73,9 @@ impl MenuRuntime {
         }
     }
 
-    /// Invokes the enabled Apply action before leaving Global Resources.
-    pub(super) fn apply_global_resources_on_leave(&mut self) {
+    /// Retires the link form and applies pending global resources before leaving Settings or its current section.
+    pub(super) fn leave_settings_page(&mut self) {
+        self.clear_website_link();
         if self.scene() == Some(MenuScreen::Settings)
             && self.settings_section()
                 == Some(launcher::menu::settings_sections::SettingSection::GlobalTexturePack)
@@ -117,7 +118,7 @@ impl MenuRuntime {
     /// The session is live: the menu gives way to the world.
     pub fn show_world(&mut self) {
         self.clear_shader_preview();
-        self.apply_global_resources_on_leave();
+        self.leave_settings_page();
         self.reset_death();
         self.nav.visible = false;
         self.nav.navigation_focus = NavigationFocus::default();
@@ -128,7 +129,7 @@ impl MenuRuntime {
     }
 
     pub fn show_connecting(&mut self) {
-        self.apply_global_resources_on_leave();
+        self.leave_settings_page();
         self.reset_death();
         self.nav.visible = true;
         self.nav.navigation_focus = NavigationFocus::default();
@@ -139,7 +140,7 @@ impl MenuRuntime {
     }
 
     pub fn show_home(&mut self) {
-        self.apply_global_resources_on_leave();
+        self.leave_settings_page();
         self.reset_death();
         self.nav.visible = true;
         self.nav.navigation_focus = NavigationFocus::default();
@@ -264,7 +265,7 @@ impl MenuRuntime {
         let screen = self.nav.history.top().unwrap_or(MenuScreen::Home);
         if screen != MenuScreen::Settings {
             self.clear_shader_preview();
-            self.apply_global_resources_on_leave();
+            self.leave_settings_page();
         }
         if screen != MenuScreen::Settings || self.scene() != Some(MenuScreen::Settings) {
             self.preferences.transfer.abandon();
