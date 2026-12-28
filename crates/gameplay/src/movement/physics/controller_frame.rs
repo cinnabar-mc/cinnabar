@@ -61,6 +61,8 @@ pub(super) struct ControllerFrame {
     pub intent: ModeIntent,
     pub jump_edge: bool,
     pub jump_down: bool,
+    /// Touch auto-jump was enabled and no button or mod requested a jump.
+    pub touch_auto_jump: bool,
     pub requested_sneak: bool,
     /// The physical sneak control, which gates the next tick's sprint double tap.
     pub sneak_down: bool,
@@ -147,6 +149,7 @@ impl ControllerFrame {
         state: &mut PlayerState,
         input: &mut MovementInput,
         body: posture::SyncState,
+        movement_speed: &mut crate::movement::speed_authority::EffectiveMovementSpeed,
         movement_lerp: &mut Option<super::movement_lerp::MovementLerp>,
         world: &dyn CollisionWorld,
     ) -> Result<(), SimulationError> {
@@ -174,12 +177,6 @@ impl ControllerFrame {
         input.no_clip = self.intent.no_clip;
         let previous_sprinting = input.sprinting;
         self.grounded_before_tick = state.on_ground;
-        self.jump_repeated = !input.immobile
-            && !self.jump_edge
-            && input.jumping
-            && state.on_ground
-            && state.jump_delay == 0;
-        input.jump_pressed = self.jump_edge || self.jump_repeated;
         if input.mode != self.input.mode {
             self.mode_override = Some(input.mode);
         }
@@ -228,6 +225,7 @@ impl ControllerFrame {
             Err(_) if input.immobile => {
                 *modes = previous_modes;
                 super::super::locomotion::ModeChoice {
+                    can_auto_jump: false,
                     mode: modes.mode(),
                     travel_mode: None,
                     sneaking: self.requested_sneak || self.forced_sneak,
@@ -294,6 +292,18 @@ impl ControllerFrame {
                 (seat.z - state.position.z) as f32,
             ]);
             state.position = seat;
+        }
+        speed::apply_sprint_speed(movement_speed, input, self.start_sprinting);
+        if self.touch_auto_jump {
+            self.jump_repeated =
+                input_requests::apply_auto_jump(state, input, choice.can_auto_jump, world);
+        } else {
+            self.jump_repeated = !input.immobile
+                && !self.jump_edge
+                && input.jumping
+                && state.on_ground
+                && state.jump_delay == 0;
+            input.jump_pressed = self.jump_edge || self.jump_repeated;
         }
         modes.record_controls(*input, self.sneak_down);
         self.record_entry(state, modes, input);

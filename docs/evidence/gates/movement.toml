@@ -405,6 +405,22 @@ closes_when = "Each desktop recaptures without moving the view."
 
 # Touch and aim
 [[gap]]
+id = "movement-touch-auto-jump-reach"
+kind = "provisional"
+gate = "P3-MOVEMENT"
+paths = ["crates/sim/src/simulator/ledge.rs"]
+summary = "Touch auto-jump scales its lookahead with speed up to 0.45 blocks, limits the rise to 2.6 blocks and skips levitation and gravity-free movement."
+closes_when = "Version-matched Bedrock observations establish the lookahead at different speeds, search height and behavior under high Jump Boost, levitation and disabled gravity."
+
+[[gap]]
+id = "movement-touch-auto-jump"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/sim/src/simulator/ledge.rs", "crates/gameplay/src/movement/physics/advance.rs"]
+summary = "Touch auto-jump on land lacks a version-matched retail comparison for timing, input flags, directional rules, movement effects and liquid transitions."
+closes_when = "Retail captures confirm the trigger conditions, tick timing and movement packets on land and at liquid boundaries."
+
+[[gap]]
 id = "movement-touch-third-person-picks"
 kind = "defect"
 gate = "P3.4-INPUT-CAMERA"

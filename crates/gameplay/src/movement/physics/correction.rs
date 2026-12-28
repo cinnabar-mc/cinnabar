@@ -496,11 +496,12 @@ impl LocalPhysicsController {
                         state,
                         input,
                         sync_state,
+                        &mut movement_speed,
                         &mut movement_lerp,
                         world,
                     )?;
                     travel_still_skipped = input.skip_travel && input.terrain_wait;
-                    frame.finish_speed(&mut movement_speed, input);
+                    frame.speed = movement_speed;
                     network_height = frame.network_height;
                     Ok(())
                 },
@@ -622,6 +623,7 @@ impl LocalPhysicsController {
             // A tick without terrain still reports the other controls and the pose it held live,
             // whatever the server has set since.
             if !frame_input.terrain_wait {
+                retained.jumping = frame_input.jumping;
                 retained.sneaking = frame_input.sneaking;
                 retained.processed.sneaking = frame_input.sneaking;
                 retained.processed.mode = frame_input.mode;

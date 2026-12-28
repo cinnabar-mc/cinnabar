@@ -13,6 +13,7 @@ use thiserror::Error;
 use crate::item::{ArmorEquipmentEvent, NetworkItemStack};
 
 mod address;
+mod air_blocks;
 mod armor_damage;
 pub(crate) use armor_damage::normalize_armor_damage;
 pub use armor_damage::{ArmorDamage, ArmorDamageEvent};

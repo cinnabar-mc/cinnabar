@@ -637,6 +637,11 @@ fn early_landing_correction_closes_the_replayed_jump_arc() {
 
 #[test]
 fn a_fresh_edge_inside_the_post_jump_cooldown_initiates_nothing() {
+    let hold_jump = |physics: &mut LocalPhysicsController, elapsed| {
+        let mut context = super::PhysicsSampleContext::default();
+        context.input.jump.held = true;
+        physics.advance_with_context(elapsed, jump_input(true), context, &CooldownFloor)
+    };
     let mut physics = LocalPhysicsController::default();
     physics.reanchor_network_position([0.0, 2.620_01, 0.0], 100, true);
     let mut ticker = MovementTicker::default();
@@ -651,7 +656,7 @@ fn a_fresh_edge_inside_the_post_jump_cooldown_initiates_nothing() {
     let mut takeoff_seen = false;
     let mut grounded_in_cooldown = false;
     for _ in 0..30 {
-        let mut frame = physics.advance(TICK, jump_input(true), &CooldownFloor);
+        let mut frame = hold_jump(&mut physics, TICK);
         assert!(frame.blocked.is_none(), "{:?}", frame.blocked);
         assert_eq!(frame.samples.len(), 1, "50 ms advances exactly one tick");
         let sample = frame.samples.pop().expect("one completed tick");
@@ -691,12 +696,12 @@ fn a_fresh_edge_inside_the_post_jump_cooldown_initiates_nothing() {
         empty.samples.is_empty(),
         "zero-tick frames complete no ticks"
     );
-    let repressed = physics.advance(Duration::from_millis(10), jump_input(true), &CooldownFloor);
+    let repressed = hold_jump(&mut physics, Duration::from_millis(10));
     assert!(repressed.samples.is_empty());
 
     // The next due tick carries that fresh edge into a grounded cooldown
     // tick: the simulator refuses it, so StartJumping must stay clear.
-    let mut refused = physics.advance(TICK, jump_input(true), &CooldownFloor);
+    let mut refused = hold_jump(&mut physics, TICK);
     assert_eq!(refused.samples.len(), 1);
     let sample = refused.samples.pop().expect("one completed tick");
     assert!(sample.grounded_before_tick);
@@ -725,7 +730,7 @@ fn a_fresh_edge_inside_the_post_jump_cooldown_initiates_nothing() {
     // held button, the simulator's own repeated-request path initiates again.
     let mut reinitiated = false;
     for _ in 0..15 {
-        let frame = physics.advance(TICK, jump_input(true), &CooldownFloor);
+        let frame = hold_jump(&mut physics, TICK);
         let Some(completed) = frame.samples.first() else {
             continue;
         };

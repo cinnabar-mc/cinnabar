@@ -73,8 +73,12 @@ pub(super) fn input_flags(sample: &PhysicsMovementSample, previous: HeldInput) -
     }
 
     let raw_jump = merge_phases(sample.input.jump, sample.input.fly_up_slow);
+    // Auto-jump can trigger takeoff without a held jump control.
     flags = flags
-        .with_mask(PlayerInputFlags::JUMP_DOWN, sample.input.jump_down())
+        .with_mask(
+            PlayerInputFlags::JUMP_DOWN | PlayerInputFlags::WANT_UP,
+            sample.input.jump_down(),
+        )
         .with_mask(
             PlayerInputFlags::WANT_UP_SLOW,
             sample.input.ascend_slow_down(),
@@ -82,10 +86,7 @@ pub(super) fn input_flags(sample: &PhysicsMovementSample, previous: HeldInput) -
         .with_mask(PlayerInputFlags::JUMP_CURRENT_RAW, raw_jump.held)
         .with_mask(PlayerInputFlags::JUMP_PRESSED_RAW, raw_jump.pressed)
         .with_mask(PlayerInputFlags::JUMP_RELEASED_RAW, raw_jump.released)
-        .with_mask(PlayerInputFlags::JUMPING, sample.jumping)
-        .with_mask(PlayerInputFlags::WANT_UP, sample.jumping);
-    // Vanilla maps held jump to Jumping.
-    // It maps actual takeoff to StartJumping.
+        .with_mask(PlayerInputFlags::JUMPING, sample.jumping);
     if sample.processed.jump_initiated {
         flags |= PlayerInputFlags::START_JUMPING;
     }

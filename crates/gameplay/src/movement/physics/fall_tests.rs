@@ -202,6 +202,7 @@ fn flight_actions_clear_fall_distance_before_movement() {
                     &mut state,
                     &mut input,
                     Default::default(),
+                    &mut Default::default(),
                     &mut None,
                     &Air,
                 )

@@ -139,6 +139,8 @@ fn item_use_factor(modifier: f64) -> f64 {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct PhysicsSampleContext {
+    /// Allow an automatic ground jump on a reachable ledge during this tick.
+    pub touch_auto_jump: bool,
     /// Accepted attribute replacement awaiting a completed tick, even if its value is unchanged.
     pub movement_speed_attribute: Option<client_world::MovementSpeedAttribute>,
     /// A captured held-use modifier applied only through its release-facing tick.

@@ -6,7 +6,7 @@ pub const PLAYER_WIDTH: f64 = 0.6;
 pub const PLAYER_HEIGHT: f64 = 1.8;
 
 /// Face penetrations within this distance count as contact rather than overlap.
-const FACE_CONTACT_TOLERANCE: f32 = 1.0e-6;
+pub(crate) const FACE_CONTACT_TOLERANCE: f32 = 1.0e-6;
 /// Axes below this squared float displacement do not supply a clipping plane.
 const CLIP_AXIS_EPSILON_SQUARED: f32 = 1e-7;
 

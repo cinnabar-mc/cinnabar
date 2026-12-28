@@ -169,6 +169,11 @@ pub(super) fn gravity_after_bounce(gravity: f64, requested_y: f64, resolved_y: f
     f64::from(-(requested_y as f32).signum() * magnitude * (1.0 - impact_time))
 }
 
+/// Advance vertical speed by one tick of gravity followed by drag.
+pub(super) const fn gravity_step(speed: f32, gravity: f32, retention: f32) -> f32 {
+    (speed - gravity) * retention
+}
+
 /// Applies levitation or gravity, then the travel mode's vertical drag.
 pub(super) fn apply_vertical(
     velocity_y: &mut f64,
@@ -176,14 +181,13 @@ pub(super) fn apply_vertical(
     gravity: f64,
     gravity_multiplier: f64,
 ) {
-    let mut velocity = *velocity_y as f32;
-    if let Some(amplifier) = effects.levitation {
-        velocity *= 0.8_f32;
-        velocity += amplifier.wrapping_add(1) as f32 * 0.01_f32;
+    let velocity = *velocity_y as f32;
+    let retention = gravity_multiplier as f32;
+    *velocity_y = f64::from(if let Some(amplifier) = effects.levitation {
+        (velocity * 0.8_f32 + amplifier.wrapping_add(1) as f32 * 0.01_f32) * retention
     } else {
-        velocity -= gravity as f32;
-    }
-    *velocity_y = f64::from(velocity * gravity_multiplier as f32);
+        gravity_step(velocity, gravity as f32, retention)
+    });
 }
 
 /// Clears a horizontal lane at the float epsilon before applying friction.

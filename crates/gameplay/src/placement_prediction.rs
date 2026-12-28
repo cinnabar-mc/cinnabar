@@ -18,6 +18,7 @@ use crate::{
     placement_support::{
         SupportRequirement, attachment_states, support_acceptance, support_requirement,
     },
+    placement_turned::turned_states,
 };
 
 /// Frozen click and collision facts used for one admitted placement.
@@ -38,6 +39,22 @@ pub struct PredictedPlacement {
     /// The water source `position` held, which a block that can contain one keeps in its
     /// liquid layer.
     pub contained_liquid: Option<u32>,
+}
+
+/// The facing of the end rod in `cell`, if one stands there.
+fn rod_facing(
+    collisions: &PhysicsCollisionRegistries,
+    mode: NetworkIdMode,
+    world: &PaletteWorld<'_>,
+    cell: [i32; 3],
+) -> Option<u8> {
+    let block = world.primary_runtime_id(cell).ok()?;
+    if collisions.block_facts(mode, block).placement != R::EndRod {
+        return None;
+    }
+    let states = serde_json::from_str(collisions.block_canonical_state(mode, block)?).ok()?;
+    let facing = crate::placement_state::value(&states, P::FacingDirection.name())?;
+    u8::try_from(facing.as_u64()?).ok()
 }
 
 /// Resolves a verified placement state; missing world or survival facts defer to the server.
@@ -177,7 +194,12 @@ pub fn predicted_placement(
                     )
                 })
                 .or_else(|| door_pair.as_ref().map(|pair| pair.0.clone()))
-                .or_else(|| resolve_placement_state(fact, canonical, context.input))?;
+                .or_else(|| resolve_placement_state(fact, canonical, context.input))
+                .or_else(|| {
+                    let behind = placement_cell(position, context.input.face ^ 1);
+                    let rod = rod_facing(collisions, mode, world, behind);
+                    turned_states(fact, canonical, context.input, rod)
+                })?;
             (identity, states, false)
         };
     let placed_id =
