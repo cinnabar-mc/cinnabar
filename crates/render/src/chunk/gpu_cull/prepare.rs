@@ -192,14 +192,28 @@ impl GpuCull {
 type VisibilityChanged = (With<ChunkRenderInstance>, Changed<InheritedVisibility>);
 
 /// CPU terrain already uses inherited visibility. Only pack expansion needs a copy.
-pub(super) fn has_pack_camera(
+pub(super) fn install_visibility(render_app: &mut SubApp, gpu_culling: bool) {
+    render_app
+        .init_resource::<ChunkHiddenEntities>()
+        .add_systems(Render, forget_removed_chunks.in_set(RenderSystems::Cleanup));
+    if gpu_culling {
+        render_app.add_systems(ExtractSchedule, extract_hidden_chunks);
+    } else {
+        render_app.add_systems(
+            ExtractSchedule,
+            extract_hidden_chunks.run_if(has_pack_camera),
+        );
+    }
+}
+
+fn has_pack_camera(
     cameras: Extract<Query<(), With<render_scene::shaderpack::ShaderPackRendering>>>,
 ) -> bool {
     !cameras.is_empty()
 }
 
 /// Deleted render entities need no change notification to either draw path.
-pub(super) fn forget_removed_chunks(
+fn forget_removed_chunks(
     mut hidden: ResMut<ChunkHiddenEntities>,
     mut removed: RemovedComponents<ChunkRenderInstance>,
 ) {
@@ -208,7 +222,7 @@ pub(super) fn forget_removed_chunks(
     }
 }
 
-pub(super) fn extract_hidden_chunks(
+fn extract_hidden_chunks(
     mut hidden: ResMut<ChunkHiddenEntities>,
     chunks: Extract<Query<(RenderEntity, &InheritedVisibility), VisibilityChanged>>,
 ) {
