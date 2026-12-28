@@ -354,19 +354,10 @@ pub(super) fn compile_rigs(
             && pending_geometries
                 .iter()
                 .all(|geometry| geometry.animations.is_empty() && geometry.controllers.is_empty());
-        if ambiguous_animation {
-            // Keep the body, but never select an arbitrary duplicate or run a controller
-            // that could indirectly read it. This remains an incomplete rest-pose fallback.
-            for geometry in &mut pending_geometries {
-                geometry.animations.clear();
-                geometry.controllers.clear();
-            }
-            static_fallback = true;
-        }
         static_fallback |= optional_condition
             .is_some_and(|expression| MolangCompiler::default().compile(expression).is_err());
         let scripts = RigScripts::compile(description, molang)?;
-        if static_fallback || dropped_animation_root || scripts.dropped > 0 {
+        if ambiguous_animation || static_fallback || dropped_animation_root || scripts.dropped > 0 {
             outcomes.push(CompileReferenceOutcome::OptionalStaticFallback {
                 source: entity.source_index,
                 symbol: entity_symbol as u32,

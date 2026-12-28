@@ -514,3 +514,33 @@ fn recorded_and_replayed_speed_preserve_reporting_outside_the_collision_budget()
         }
     }
 }
+
+#[test]
+fn weaker_slowness_keeps_movement_and_reported_speed_until_removed() {
+    use protocol::ActorEffectAction::{Add, Remove, Update};
+    let mut authority = started(0.1);
+    for (sequence, action, amplifier, expected) in [
+        (2, Add, 9, 0.0),
+        (3, Update, 1, 0.0),
+        (4, Remove, 0, 0.1),
+        (5, Add, 1, 0.07),
+    ] {
+        authority.apply_effect(
+            7,
+            sequence,
+            protocol::ActorEffectEvent {
+                dimension: 0,
+                actor_runtime_id: 42,
+                action,
+                effect_id: protocol_ids::Effect::Slowness.wire_value(),
+                amplifier,
+                particles: false,
+                ambient: false,
+                duration_ticks: 600,
+                tick: 100,
+            },
+        );
+        assert!((authority.current().unwrap() - expected).abs() < 1e-7);
+        assert_eq!(authority.reported_current(), authority.current());
+    }
+}

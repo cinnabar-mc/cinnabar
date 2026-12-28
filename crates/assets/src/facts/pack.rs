@@ -1,12 +1,112 @@
 //! Typed pack rules shared by registry validation and cold asset compilation.
 
 use super::rules::BLOCK_POLICY_BYTES;
-use crate::EntityRenderMaterial;
+use crate::{
+    Animation, BLOCK_VISUAL_VARIANT_COVERED_GRASS, BLOCK_VISUAL_VARIANT_MATERIAL_MASK,
+    BLOCK_VISUAL_VARIANT_NONSEASONAL_LEAF, BLOCK_VISUAL_VARIANT_SEASONAL_LEAF, DIAGNOSTIC_MATERIAL,
+    EntityRenderMaterial, Material, ModelQuad, ModelTemplate, NO_ANIMATION,
+    SEASONAL_LEAF_DEEP_OFFSET, SEASONAL_LEAF_EXPOSED_OFFSET, SEASONAL_LEAF_MATERIAL_COUNT,
+    TextureRef, VisualKind, model_template_parts, whole_sheet_model_template,
+};
 use serde::Deserialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::OnceLock,
 };
+
+/// Pinned full cubes whose textures come from behavior-pack block definitions.
+pub const PINNED_BEHAVIOR_CUBES: [&str; 6] = [
+    "minecraft:polished_calcite_bricks",
+    "minecraft:polished_calcite",
+    "minecraft:snow_bricks",
+    "minecraft:chiseled_packed_ice",
+    "minecraft:chiseled_soulshale",
+    "minecraft:packed_ice_bricks",
+];
+
+/// Pinned non-cube visuals that require behavior-pack block definitions.
+pub const PINNED_BEHAVIOR_NON_CUBES: [(&str, VisualKind); 2] = [
+    ("minecraft:red_shrub", VisualKind::Cross),
+    ("minecraft:shelf_mushroom", VisualKind::Model),
+];
+
+/// Checks the base texture and flipbook frames of a material in valid carrier tables.
+pub fn material_texture_refs<'a>(
+    material: Material,
+    animations: &[Animation],
+    frames: &'a [TextureRef],
+) -> impl Iterator<Item = TextureRef> + 'a {
+    let frames = if material.animation == NO_ANIMATION {
+        &[]
+    } else {
+        let animation = animations[material.animation as usize];
+        &frames[animation.frame_start as usize..][..animation.frame_count as usize]
+    };
+    std::iter::once(material.texture).chain(frames.iter().copied())
+}
+
+/// Yields a material's own ID and each positional alternative in a valid table.
+fn material_with_variations(materials: &[Material], id: u32) -> impl Iterator<Item = u32> {
+    let material = materials[id as usize];
+    std::iter::once(id)
+        .chain(material.variation_start..material.variation_start + material.variation_count)
+}
+
+/// Checks the sampled textures of a material and all positional alternatives in valid tables.
+pub fn uses_invalid_texture(
+    materials: &[Material],
+    animations: &[Animation],
+    frames: &[TextureRef],
+    id: u32,
+    is_invalid: impl Fn(TextureRef) -> bool,
+) -> bool {
+    material_with_variations(materials, id).any(|id| {
+        id == DIAGNOSTIC_MATERIAL
+            || material_texture_refs(materials[id as usize], animations, frames)
+                .any(|texture| texture == TextureRef::DIAGNOSTIC || is_invalid(texture))
+    })
+}
+
+/// Yields the extra materials selected by a valid cube variant during meshing.
+pub fn cube_variant_materials(variant: u32) -> impl Iterator<Item = u32> {
+    let base = variant & BLOCK_VISUAL_VARIANT_MATERIAL_MASK;
+    let ranges = if variant & BLOCK_VISUAL_VARIANT_SEASONAL_LEAF != 0 {
+        [base..base + SEASONAL_LEAF_MATERIAL_COUNT, 0..0]
+    } else if variant & BLOCK_VISUAL_VARIANT_NONSEASONAL_LEAF != 0 {
+        let deep = base + SEASONAL_LEAF_DEEP_OFFSET;
+        [
+            base..base + SEASONAL_LEAF_EXPOSED_OFFSET,
+            deep..deep + SEASONAL_LEAF_EXPOSED_OFFSET,
+        ]
+    } else if variant & BLOCK_VISUAL_VARIANT_COVERED_GRASS != 0 {
+        [base..base + 1, 0..0]
+    } else {
+        [0..0, 0..0]
+    };
+    ranges.into_iter().flatten()
+}
+
+/// Requires textured quads on the drawn model and its source sheet, if it was repacked.
+pub fn model_quads_are_textured(
+    templates: &[ModelTemplate],
+    quads: &[ModelQuad],
+    template: u32,
+    is_fallback: impl Fn(u32) -> bool,
+) -> bool {
+    let whole_sheet = whole_sheet_model_template(templates, template);
+    std::iter::once(template)
+        .chain((whole_sheet != template).then_some(whole_sheet))
+        .all(|template| {
+            let Some(parts) = model_template_parts(templates, template) else {
+                return false;
+            };
+            let mut quads = parts
+                .iter()
+                .flat_map(|part| &quads[part.quad_start as usize..][..part.quad_count as usize])
+                .peekable();
+            quads.peek().is_some() && !quads.any(|quad| is_fallback(quad.material))
+        })
+}
 
 macro_rules! domain {
     ($name:ident { $($variant:ident),+ $(,)? }) => {

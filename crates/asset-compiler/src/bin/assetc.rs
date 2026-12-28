@@ -54,6 +54,8 @@ mod icon_command;
 mod lang_command;
 #[path = "assetc/output_bundle.rs"]
 mod output_bundle;
+#[path = "assetc/world_textures.rs"]
+mod world_textures;
 use output_bundle::write_output_bundle;
 #[path = "assetc/output_validation.rs"]
 mod output_validation;
@@ -417,6 +419,15 @@ fn run_with_font(
                     source,
                 }
             })?;
+            let source_manifest_sha256 = assets::canonical_source_manifest_sha256(&manifest_bytes);
+            let pinned_source = source_manifest_sha256 == assets::vanilla_source_manifest_sha256();
+            let pack_root = pack
+                .parent()
+                .ok_or("resource-pack path has no parent for behavior_pack")?;
+            let behavior_pack = pack_root.join("behavior_pack");
+            if pinned_source {
+                world_textures::require_behavior_blocks(pack_root)?;
+            }
             let registry_bytes = read_bounded(&registry)?;
             let protocol = registry_version::require_active_protocol(&registry, &registry_bytes)?;
             let records = assets::read_registry_for_protocol(&registry_bytes, protocol)?;
@@ -430,10 +441,6 @@ fn run_with_font(
             )?;
             let biome_registry_bytes = read_bounded(&biome_registry)?;
             let biome_records = read_biome_registry(&biome_registry_bytes)?;
-            let behavior_pack = pack
-                .parent()
-                .ok_or("resource-pack path has no parent for behavior_pack")?
-                .join("behavior_pack");
             let (mut compiled, material_keys) = compile_pack_with_material_keys(
                 &pack,
                 &behavior_pack,
@@ -442,8 +449,11 @@ fn run_with_font(
                 &light_properties,
                 protocol,
             )?;
+            if pinned_source {
+                world_textures::verify(&compiled, &material_keys, &records)?;
+            }
             compiled.provenance = BlobProvenance {
-                source_manifest_sha256: assets::canonical_source_manifest_sha256(&manifest_bytes),
+                source_manifest_sha256,
                 block_registry_sha256: Sha256::digest(&registry_bytes).into(),
                 light_registry_sha256: Sha256::digest(&light_registry_bytes).into(),
                 biome_registry_sha256: Sha256::digest(&biome_registry_bytes).into(),

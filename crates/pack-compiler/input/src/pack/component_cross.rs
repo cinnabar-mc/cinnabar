@@ -1,6 +1,9 @@
 //! Behavior-pack materials for the built-in cross and full-block geometries.
 
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::{BTreeMap, btree_map::Entry},
+    path::Path,
+};
 
 use assets::{AssetError, ModelFamily, RegistryRecord, legacy_resource_pack_block_alias};
 use protocol_ids::BlockRenderMethod;
@@ -33,16 +36,7 @@ pub(super) fn install(
             ModelFamily::Cross => record.canonical_state.as_ref() == "{}",
             // Cubes take a behavior material only where the resource pack is silent; a
             // legacy-alias binding (sea_lantern's `seaLantern`) already textures the block.
-            ModelFamily::Cube => {
-                let name = record
-                    .name
-                    .strip_prefix("minecraft:")
-                    .unwrap_or(&record.name);
-                ![Some(name), legacy_resource_pack_block_alias(name)]
-                    .into_iter()
-                    .flatten()
-                    .any(|key| blocks.entries.contains_key(key))
-            }
+            ModelFamily::Cube => blocks.world_binding_name(&record.name).is_none(),
             _ => false,
         })
         .map(|record| (record.name.as_ref(), record.model_family))
@@ -76,11 +70,14 @@ pub(super) fn install(
             };
             (texture, None)
         };
-        // Retain the original resource binding so session packs can still override its alias.
+        let resource_binding = blocks.world_binding_name(identifier);
+        // Keep a cross's own spelling. A legacy alias can also bind other block identifiers.
         let name = if cross.is_none() {
             legacy_resource_pack_block_alias(name).unwrap_or(name)
         } else {
-            name
+            resource_binding
+                .filter(|&key| key == identifier)
+                .unwrap_or(name)
         };
         if !blocks.entries.contains_key(name) && blocks.entries.len() >= MAX_TEXTURE_KEYS {
             return Err(AssetError::TooManyTextureKeys {
@@ -102,14 +99,29 @@ pub(super) fn install(
                 key: identifier.into(),
             });
         }
-        blocks.entries.insert(
-            name.into(),
-            BlockSourceEntry {
-                textures: TextureValue::Key(texture.into()),
-                sound: None,
-                extra: Default::default(),
-            },
-        );
+        let alias_metadata = resource_binding
+            .filter(|&key| key != name)
+            .and_then(|key| blocks.entries.get(key))
+            .map(|entry| (entry.sound.clone(), entry.extra.clone()));
+        match blocks.entries.entry(name.into()) {
+            Entry::Occupied(mut entry) => {
+                entry.get_mut().textures = TextureValue::Key(texture.into());
+            }
+            Entry::Vacant(entry) => {
+                let (sound, mut extra) = alias_metadata.unwrap_or_default();
+                if let Some(carried) = legacy_resource_pack_block_alias(identifier)
+                    .filter(|&alias| alias != name)
+                    .and_then(|alias| blocks.carried_only.get(alias))
+                {
+                    extra.insert("carried_textures".into(), carried.to_value());
+                }
+                entry.insert(BlockSourceEntry {
+                    textures: TextureValue::Key(texture.into()),
+                    sound,
+                    extra,
+                });
+            }
+        }
     }
     Ok(())
 }

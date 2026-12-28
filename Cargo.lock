@@ -490,6 +490,7 @@ dependencies = [
  "fontdue",
  "glam 0.34.4",
  "lewton",
+ "pack-json",
  "png",
  "protocol-ids",
  "rayon",

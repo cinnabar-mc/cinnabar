@@ -332,12 +332,13 @@ fn normal<'a>(
     };
     // Current station consumers support one item per required slot only.
     let supported = screen_kind.is_some_and(|kind| {
-        let expected = if kind == ScreenRecipeKind::Cartography {
+        let capacity = if kind == ScreenRecipeKind::Cartography {
             2
         } else {
             1
         };
-        count == expected && ingredients.iter().take(count).all(|item| item.count == 1)
+        (1..=capacity).contains(&count)
+            && ingredients.iter().take(count).all(|item| item.count == 1)
     });
     let skipped = screen_kind.is_some() && !(valid && !shaped && supported && single.is_some());
     let screen = screen_kind

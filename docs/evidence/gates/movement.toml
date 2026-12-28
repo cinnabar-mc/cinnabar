@@ -316,6 +316,14 @@ summary = "Hurt tilt, nausea and portal wobble and server shake use unmeasured d
 closes_when = "Native measurements replace them."
 
 [[gap]]
+id = "movement-camera-shake-expiries"
+kind = "unverified"
+gate = "P3.4-INPUT-CAMERA"
+paths = ["crates/client-presentation/src/camera/shake.rs"]
+summary = "The client can skip a new independent shake deadline when a kind exhausts its expiry budget, and native admission under that load is unverified."
+closes_when = "A matched stress run confirms admission or the queue preserves all additional observable contributions."
+
+[[gap]]
 id = "movement-fov-gaps"
 kind = "defect"
 gate = "P3.4-INPUT-CAMERA"

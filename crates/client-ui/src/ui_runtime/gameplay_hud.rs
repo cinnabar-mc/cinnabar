@@ -5,8 +5,7 @@
 //! state.
 
 use protocol::{
-    ActorEffectAction, ActorEffectEvent, ActorMetadata, ActorMetadataValue, CanonicalCell,
-    InventoryEvent, NetworkItemStack, project_container_cell,
+    ActorEffectAction, ActorEffectEvent, ActorMetadata, ActorMetadataValue, NetworkItemStack,
 };
 
 pub const MAX_HUD_EFFECTS: usize = assets::EFFECT_DESCRIPTORS.len();
@@ -101,6 +100,7 @@ pub struct GameplayHudDiagnostics {
     pub skipped_effect_actions: u64,
     pub evicted_effects: u64,
     pub odd_metadata_values: u64,
+    /// Current-session inventory events rejected before entering the FIFO.
     pub dropped_inventory_events: u64,
     /// Well-formed attribute updates whose values were semantically odd
     /// (non-finite, inverted range); the field was skipped, never fatal.
@@ -113,10 +113,7 @@ pub struct GameplayHudDiagnostics {
     /// Effect ids outside the pinned renderable table, skipped so they can
     /// never evict a renderable effect from the bounded list.
     pub unknown_effect_ids: u64,
-    /// Well-formed inventory events whose container identity resolved onto no
-    /// canonical cell (unknown container codes, unreviewed surfaces, or
-    /// indices outside every mapped surface). Typed counted leniency: the
-    /// event is skipped whole and mutates no mirror cell.
+    /// Container updates the ledger could not route, including individual transaction actions.
     pub unknown_container_events: u64,
 }
 
@@ -301,10 +298,17 @@ impl GameplayHudState {
                     .iter_mut()
                     .find(|effect| effect.effect_id == event.effect_id)
                 {
-                    existing.amplifier = event.amplifier;
-                    existing.ambient = event.ambient;
+                    // A weaker packet can change visibility without replacing the active effect.
+                    if event.amplifier >= existing.amplifier
+                        || !existing.visible_at_tick(Some(event.tick))
+                    {
+                        existing.amplifier = event.amplifier;
+                        existing.expires_at_tick = expires_at_tick;
+                        existing.ambient = event.ambient;
+                    } else {
+                        existing.ambient &= event.ambient;
+                    }
                     existing.particles = event.particles;
-                    existing.expires_at_tick = expires_at_tick;
                     return;
                 }
                 if self.effects.len() >= MAX_HUD_EFFECTS {
@@ -413,73 +417,17 @@ impl GameplayHudState {
         self.mount_unique_id = ridden_unique_id;
     }
 
-    /// Counts inventory diagnostics; the ledger owns every inventory cell, offhand included.
-    pub fn apply_inventory(&mut self, event: &InventoryEvent) {
-        for slot_event in event.slot_updates() {
-            match project_container_cell(&slot_event.identity.container, slot_event.identity.slot) {
-                // The gesture ledger owns player-inventory cells.
-                Some(CanonicalCell::PlayerInventory(_)) => {}
-                Some(CanonicalCell::Offhand) => {}
-                Some(_) => {
-                    self.diagnostics.dropped_inventory_events =
-                        self.diagnostics.dropped_inventory_events.saturating_add(1);
-                }
-                None => {
-                    self.diagnostics.unknown_container_events =
-                        self.diagnostics.unknown_container_events.saturating_add(1);
-                }
-            }
-        }
-        match event {
-            InventoryEvent::Content(content) => {
-                // A content payload addresses its surface from index zero,
-                // so the projected first cell identifies the surface.
-                match project_container_cell(&content.container, 0) {
-                    Some(CanonicalCell::PlayerInventory(_)) => {}
-                    Some(CanonicalCell::Offhand) => {
-                        if content.slots.is_empty() {
-                            self.diagnostics.dropped_inventory_events =
-                                self.diagnostics.dropped_inventory_events.saturating_add(1);
-                        }
-                    }
-                    // Cursor, armor, and generic-storage surfaces resolve
-                    // canonically but belong to their owning stores.
-                    Some(_) => {
-                        self.diagnostics.dropped_inventory_events =
-                            self.diagnostics.dropped_inventory_events.saturating_add(1);
-                    }
-                    None => {
-                        self.diagnostics.unknown_container_events =
-                            self.diagnostics.unknown_container_events.saturating_add(1);
-                    }
-                }
-            }
-            InventoryEvent::Slot(_)
-            | InventoryEvent::Trims(_)
-            | InventoryEvent::Transaction(_)
-            | InventoryEvent::FurnaceOptions(_)
-            | InventoryEvent::RecipeUnlocks(_)
-            | InventoryEvent::CraftingRules(_)
-            | InventoryEvent::ArmorDamage(_)
-            | InventoryEvent::Options(_) => {}
-            InventoryEvent::Trade(_)
-            | InventoryEvent::VirtualOpen(_)
-            | InventoryEvent::VirtualClose(_) => {}
-            // SelectedSlot is consumed by the caller's slot-precedence logic;
-            // the remaining container events are not modeled yet.
-            InventoryEvent::SelectedSlot(_)
-            | InventoryEvent::Authority(_)
-            | InventoryEvent::Response(_)
-            | InventoryEvent::Open(_)
-            | InventoryEvent::Close(_)
-            | InventoryEvent::RegistryCleanup(_)
-            | InventoryEvent::Data(_)
-            | InventoryEvent::EnchantOptions(_)
-            | InventoryEvent::Recipes(_)
-            | InventoryEvent::Creative(_) => {
-                self.diagnostics.dropped_inventory_events =
-                    self.diagnostics.dropped_inventory_events.saturating_add(1);
-            }
-        }
+    /// Count a current-session event rejected at inventory ingress.
+    pub(super) fn note_dropped_inventory_event(&mut self) {
+        self.diagnostics.dropped_inventory_events =
+            self.diagnostics.dropped_inventory_events.saturating_add(1);
+    }
+
+    /// Count only the ledger skips from the inventory prefix drained by this HUD.
+    pub(super) fn note_unrouted_containers(&mut self, count: u64) {
+        self.diagnostics.unknown_container_events = self
+            .diagnostics
+            .unknown_container_events
+            .saturating_add(count);
     }
 }

@@ -521,6 +521,35 @@ mod tests {
     }
 
     #[test]
+    fn slowness_zoom_eases_in_and_back_to_the_current_movement_fov() {
+        let (mut app, camera) = fov_app(
+            80.0,
+            CameraFovInputs {
+                slowness_amplifier: Some(9),
+                ..Default::default()
+            },
+        );
+        let step = |app: &mut App, delta, expected: f32| {
+            app.world_mut().resource_mut::<Time>().advance_by(delta);
+            app.update();
+            let degrees = world_fov(app, camera).to_degrees();
+            assert!(
+                (degrees - expected).abs() < 0.001,
+                "{degrees} vs {expected}"
+            );
+        };
+        let tick = simulation_clock::TICK_DURATION;
+        let settle = std::time::Duration::from_secs(1);
+        step(&mut app, tick, 44.0);
+        step(&mut app, settle, 8.0);
+        app.world_mut()
+            .resource_mut::<CameraFovInputs>()
+            .slowness_amplifier = None;
+        step(&mut app, tick, 48.0);
+        step(&mut app, settle, 88.0);
+    }
+
+    #[test]
     fn gameplay_fov_stays_bounded_after_large_speed_and_slowness_changes() {
         for (degrees, inputs, expected) in [
             (

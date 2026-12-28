@@ -62,21 +62,17 @@ impl ServerLangOverlay {
                 continue;
             };
             readable = true;
-            let text = text.strip_prefix('\u{feff}').unwrap_or(text);
             let mut skipped = 0usize;
-            for (key, value) in translation_rows(text) {
-                let candidate = (|| {
-                    let mut key = copy_text(key)?;
-                    key.make_ascii_lowercase();
-                    let value = decode_value(value)?;
+            for definition in pack_json::lang::translations(text) {
+                let candidate = definition.and_then(|(key, value)| {
                     if let Some(previous) = entries.get_mut(&key) {
                         *previous = value;
                     } else {
                         entries.try_reserve(1)?;
                         entries.insert(key, value);
                     }
-                    Ok::<_, TryReserveError>(())
-                })();
+                    Ok(())
+                });
                 if candidate.is_err() {
                     skipped += 1;
                 }
@@ -119,53 +115,42 @@ fn copy_text(text: &str) -> Result<String, TryReserveError> {
     Ok(owned)
 }
 
-/// Decodes language-file newlines and backslashes once, keeping other escapes literal.
-fn decode_value(value: &str) -> Result<String, TryReserveError> {
-    if !value.contains('\\') {
-        return copy_text(value);
-    }
-    let mut decoded = String::new();
-    decoded.try_reserve_exact(value.len())?;
-    let mut chars = value.chars();
-    while let Some(ch) = chars.next() {
-        if ch == '\\' {
-            match chars.next() {
-                Some('n') => decoded.push('\n'),
-                Some('\\') => decoded.push('\\'),
-                next => {
-                    decoded.push('\\');
-                    if let Some(ch) = next {
-                        decoded.push(ch);
-                    }
-                }
-            }
-        } else {
-            decoded.push(ch);
-        }
-    }
-    Ok(decoded)
-}
-
-/// Borrows valid translations in source order without copying ignored rows.
-fn translation_rows(text: &str) -> impl Iterator<Item = (&str, &str)> {
-    text.lines().filter_map(|line| {
-        let line = line.trim_end_matches('\r');
-        if line.is_empty() || line.starts_with("##") {
-            return None;
-        }
-        let (key, value) = line.split_once('=')?;
-        let key = key.trim();
-        if key.is_empty() {
-            return None;
-        }
-        let value = value.split_once("\t#").map_or(value, |(value, _)| value);
-        Some((key, value))
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn language_values_end_at_tabs_or_double_hashes_only() {
+        let table = ServerLangOverlay::from_layers([
+            "  ## header=not a key\n  #number=One\nitem.demo:wand.name=§aWand #1  ## note\nentity.demo:owl.name=Owl\ttranslator note\n",
+        ]).unwrap();
+        assert_eq!(table.lookup("## header"), None);
+        assert_eq!(table.lookup("#number"), Some("One"));
+        assert_eq!(table.lookup("item.demo:wand.name"), Some("§aWand #1  "));
+        assert_eq!(table.lookup("entity.demo:owl.name"), Some("Owl"));
+    }
+
+    #[test]
+    fn empty_language_overrides_leave_lower_definitions_intact() {
+        let table = ServerLangOverlay::from_layers([
+            "a=First\nb=Second\nc=Third",
+            "a=\r\nb=## ignored\nc=\tignored\nd=  ",
+        ])
+        .unwrap();
+        for (key, value) in [("a", "First"), ("b", "Second"), ("c", "Third"), ("d", "  ")] {
+            assert_eq!(table.lookup(key), Some(value), "{key}");
+        }
+    }
+
+    #[test]
+    fn language_rows_skip_carriage_returns_and_keep_spaces_before_equals() {
+        let table =
+            ServerLangOverlay::from_layers(["\tkey = value \nline=one\rtwo\0next=ok"]).unwrap();
+        assert_eq!(table.lookup("key "), Some(" value "));
+        assert_eq!(table.lookup("key"), None);
+        assert_eq!(table.lookup("line"), Some("onetwo"));
+        assert_eq!(table.lookup("next"), Some("ok"));
+    }
 
     #[test]
     fn language_values_decode_newlines_and_backslashes_once() {

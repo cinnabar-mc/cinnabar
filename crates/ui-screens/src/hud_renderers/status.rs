@@ -163,13 +163,16 @@ pub struct HungerPaint {
     pub current: u32,
     pub saturation_empty: bool,
     /// Background, full and half art; none hides the row.
-    pub sprites: Option<[&'static str; 3]>,
+    pub sprites: Option<[Cell; 3]>,
 }
 
 impl HungerPaint {
     /// Texture candidates do not depend on a control's animation phase.
     pub fn textures(&self) -> impl Iterator<Item = &str> {
-        self.sprites.iter().flatten().copied()
+        self.sprites
+            .iter()
+            .flatten()
+            .flat_map(|cell| cell.preferred.into_iter().chain([cell.texture]))
     }
 
     /// Whether the row draws alike at both update counts: only a shaking update moves it.
@@ -182,7 +185,7 @@ impl HungerPaint {
     pub fn cells(&self, updates: u64) -> impl Iterator<Item = Cell> + '_ {
         let shaking = hunger_shakes(self.saturation_empty, self.current, updates);
         (0..10u32).flat_map(move |index| {
-            let Some([background, full, half]) = self.sprites else {
+            let Some([background, full, half]) = &self.sprites else {
                 return [None, None].into_iter().flatten();
             };
             let y = if shaking {
@@ -196,12 +199,15 @@ impl HungerPaint {
                 1 => Some(half),
                 _ => Some(full),
             };
-            [
-                Some(Cell::icon(at, background)),
-                foreground.map(|texture| Cell::icon(at, texture)),
-            ]
-            .into_iter()
-            .flatten()
+            [Some(background), foreground]
+                .map(|cell| {
+                    cell.map(|sprite| Cell {
+                        at,
+                        ..sprite.clone()
+                    })
+                })
+                .into_iter()
+                .flatten()
         })
     }
 

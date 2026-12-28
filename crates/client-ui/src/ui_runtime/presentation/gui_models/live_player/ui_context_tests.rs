@@ -389,6 +389,16 @@ fn inactive_ui_body_controllers_hide_head_blocks_without_changing_the_hud_doll()
 
 #[test]
 fn live_ui_hides_body_but_attaches_held_cube_to_animated_item_bone() {
+    assert_animated_held_cube(PreviewView::default());
+}
+
+#[test]
+fn hud_draws_the_ordinary_item_on_the_animated_hand_with_its_authored_scale() {
+    assert_animated_held_cube(PreviewView::Hud);
+}
+
+/// Compares the projected cube with the same pose and scale the actor gave its item bone.
+fn assert_animated_held_cube(view: PreviewView) {
     let pack = pack();
     let mut stream = tests::player_stream(Arc::clone(&pack.assets), Arc::clone(&pack.assets));
     equip(&mut stream, Some("minecraft:stone"));
@@ -398,7 +408,7 @@ fn live_ui_hides_body_but_attaches_held_cube_to_animated_item_bone() {
     assert_ne!(local.rig().unwrap().current, local.pose().unwrap());
     let mut ui = presentation(pack);
     for _ in 0..2 {
-        let (mesh, vertices) = draw(&mut ui, &stream, PreviewView::default()).unwrap();
+        let (mesh, vertices) = draw(&mut ui, &stream, view).unwrap();
         let item = mesh
             .batches()
             .iter()
@@ -406,11 +416,13 @@ fn live_ui_hides_body_but_attaches_held_cube_to_animated_item_bone() {
             .unwrap();
         let item_vertices =
             &vertices[item.index_range.start as usize..item.index_range.end as usize];
-        assert_eq!(
-            triangles(&vertices),
-            12,
-            "only the held cube has visible faces"
-        );
+        if view != PreviewView::Hud {
+            assert_eq!(
+                triangles(&vertices),
+                12,
+                "only the held cube has visible faces"
+            );
+        }
         assert_eq!(triangles(item_vertices), 12);
         let local = stream.authority().local_player_ui();
         let rig = local.rig().unwrap();
@@ -426,12 +438,7 @@ fn live_ui_hides_body_but_attaches_held_cube_to_animated_item_bone() {
         let frame = Affine3A::from_scale(
             Vec3::new(-1., 1., -1.) * rig.scale / player_preview::PLAYER_MODEL_SCALE,
         ) * render_matrix(&posed).unwrap();
-        let projection = player_preview::Rig::new(
-            Default::default(),
-            PreviewView::default(),
-            0.,
-            [true, false],
-        );
+        let projection = player_preview::Rig::new(Default::default(), view, 0., [true, false]);
         let source = render_model::textured_cube_vertices([[0., 0., 1., 1.]; 6]);
         for (actual, source) in item_vertices.iter().zip(source) {
             let expected = projection.project(render_model::ActorVertex {
@@ -642,3 +649,24 @@ mod armor;
 mod elytra;
 #[path = "equipment_tests.rs"]
 mod equipment;
+
+#[test]
+fn hud_draws_the_players_ui_controller_model_and_respects_hidden_hands() {
+    let pack = pack_with_alternate(true);
+    let mut stream = tests::player_stream(Arc::clone(&pack.assets), Arc::clone(&pack.assets));
+    equip(&mut stream, Some("minecraft:stone"));
+    variant(&mut stream, 2, 3);
+    let mut ui = presentation(pack);
+    let (mesh, vertices) = draw(&mut ui, &stream, PreviewView::Hud).unwrap();
+    let alternate = ui.gui_models.player_layers.live[0].icon.unwrap();
+    let batch = mesh
+        .batches()
+        .iter()
+        .find(|batch| batch.texture_page == alternate.page)
+        .expect("the player's alternate model must reach the HUD");
+    assert_eq!(
+        triangles(&vertices[batch.index_range.start as usize..batch.index_range.end as usize]),
+        12
+    );
+    assert!(mesh.batches().iter().all(|batch| batch.texture_page != 0));
+}

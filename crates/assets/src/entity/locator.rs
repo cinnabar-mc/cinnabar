@@ -112,6 +112,17 @@ pub(super) fn compile(
 }
 
 impl RuntimeEntityAssets {
+    /// The selected geometry's inherited locators, sorted by name and resolved to final pivots.
+    pub fn geometry_locators(
+        &self,
+        geometry: usize,
+    ) -> impl Iterator<Item = &EntityGeometryLocatorBinding> {
+        self.locator_catalog
+            .get(geometry)
+            .into_iter()
+            .flat_map(|catalog| catalog.values())
+    }
+
     /// Borrows the worker-resolved locator without scanning or cloning geometry during a frame.
     pub fn geometry_locator(
         &self,

@@ -140,6 +140,9 @@ impl Interactions {
                 .ledger_mut()
                 .settle_use_slot_change(slot, revision, &change);
         }
+        if let Some(source) = self.item_use.take_ammunition() {
+            player.inventory.ledger_mut().settle_ammunition(source);
+        }
         if let Some((revision, change)) = self.item_use.take_armor_change() {
             player
                 .inventory_commands()
@@ -206,6 +209,12 @@ impl Interactions {
             air_use,
             ready: match air_use {
                 Some(AirUse::Hold { needs, .. }) => creative || needs_met(player, world, needs),
+                Some(AirUse::ServerRepeat {
+                    shooter: Some(_), ..
+                }) => {
+                    creative
+                        || needs_met(player, world, assets::item_use::ItemUseRequirement::Arrow)
+                }
                 Some(AirUse::GlideRocket) => physics.mode() == sim::MovementMode::Gliding,
                 _ => false,
             },

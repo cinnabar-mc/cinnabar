@@ -347,3 +347,80 @@ fn enable_empty_json_ui(ui: &mut UiPresentationRuntime) {
     ui.enable_json_ui_inline(Arc::new(assets::RuntimeUiAssets::decode(&encoded).unwrap()))
         .unwrap();
 }
+
+#[test]
+fn hud_draws_each_active_attachable_pass_instead_of_the_ordinary_item() {
+    let mut files = animated_item();
+    edit_item(&mut files, "attachables/tool.json", |document| {
+        let description = &mut document["minecraft:attachable"]["description"];
+        description["render_controllers"] = serde_json::json!([
+            {"controller.render.tool":"query.is_in_ui && !context.is_first_person && (context.owning_entity->query.mark_variant) != 4"},
+            {"controller.render.detail":"query.is_in_ui && (context.owning_entity->query.mark_variant) != 4"}
+        ]);
+    });
+    edit_item(&mut files, "render_controllers/tool.json", |document| {
+        let controllers = &mut document["render_controllers"];
+        controllers["controller.render.detail"] = controllers["controller.render.tool"].clone();
+        controllers["controller.render.detail"]["part_visibility"] =
+            serde_json::json!([{"tip":false}]);
+    });
+    let pack = pack_with_files(false, files);
+    let mut stream = tests::player_stream(Arc::clone(&pack.assets), Arc::clone(&pack.assets));
+    equip(&mut stream, Some("fixture:tool"));
+    let mut ui = presentation(Arc::clone(&pack));
+    ui.set_preview_equipment_assets(None, Some(Arc::clone(&pack.assets)));
+    ui.set_preview_pack_equipment(pack.equipment.clone());
+    let fallback = ui
+        .gui_models
+        .sources
+        .held
+        .remove("minecraft:stone")
+        .unwrap();
+    ui.gui_models
+        .sources
+        .held
+        .insert("fixture:tool".into(), fallback);
+    ui.set_player_preview_gear([None; 4], None);
+    let bare = triangles(&draw(&mut ui, &stream, PreviewView::Hud).unwrap().1);
+    ui.set_player_preview_gear([None; 4], Some(("fixture:tool", 0)));
+    for (sequence, mark, extra) in [(2, 0, 36), (3, 4, 0), (4, 3, 0)] {
+        variant(&mut stream, sequence, mark);
+        let (mesh, vertices) = draw(&mut ui, &stream, PreviewView::Hud).unwrap();
+        assert_eq!(triangles(&vertices), bare + extra, "variant {mark}");
+        assert!(mesh.batches().iter().all(|batch| batch.texture_page != 0));
+    }
+}
+
+#[test]
+fn hud_draws_bound_items_on_their_distinct_animated_hand_bones() {
+    let pack = pack_with_files(false, animated_item());
+    let mut stream = tests::player_stream(Arc::clone(&pack.assets), Arc::clone(&pack.assets));
+    stream.sync_local_player_pose(&client_world::LocalPlayerFeed {
+        main_hand: Some("fixture:tool".into()),
+        off_hand: Some("fixture:tool".into()),
+        first_person: true,
+        ..super::super::cape_tests::feed()
+    });
+    stream.advance_actor_interpolation_ticks(2);
+    let mut ui = presentation(Arc::clone(&pack));
+    ui.set_preview_equipment_assets(None, Some(Arc::clone(&pack.assets)));
+    ui.set_preview_pack_equipment(pack.equipment.clone());
+    ui.set_player_preview_gear([None; 4], None);
+    let bare = triangles(&draw(&mut ui, &stream, PreviewView::Hud).unwrap().1);
+    ui.set_player_preview_gear([None; 4], Some(("fixture:tool", 0)));
+    let hands = &mut ui.preview.player_preview_gear.hands;
+    hands[1] = hands[0].clone();
+    let (_, vertices) = draw(&mut ui, &stream, PreviewView::Hud).unwrap();
+    assert_eq!(triangles(&vertices), bare + 48);
+    let live = &ui.gui_models.live_player;
+    let local = [0, 1].map(|hand| {
+        let model = &ui.gui_models.live_equipment.hands[hand].as_ref().unwrap()[0].model;
+        let parent = live.frame * render_matrix(&live.hands[hand].unwrap()).unwrap();
+        let scale = if hand == 0 { 1.5 } else { 1.0 };
+        (parent * Affine3A::from_scale(Vec3::splat(scale))).inverse() * model.transforms[0]
+    });
+    assert!(
+        local[0].abs_diff_eq(local[1], 1e-5),
+        "both roots have the same hand-local pose"
+    );
+}

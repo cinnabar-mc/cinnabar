@@ -73,6 +73,11 @@ impl<'a> ActorAnimationVariables<'a> {
         self.item_context
     }
 
+    /// Root model offsets are shared across all equipment evaluating on this actor.
+    pub(crate) fn root_locators(self) -> Option<Arc<RootLocators>> {
+        self.rig?.1.layer_models.rest_pivots.locators.clone()
+    }
+
     /// Selected owner component facts also serve owning-entity queries on held attachables.
     pub(crate) fn item_timings(self) -> (Option<protocol::KineticWeaponTiming>, Option<f32>) {
         self.item_context.map_or((None, None), |context| {

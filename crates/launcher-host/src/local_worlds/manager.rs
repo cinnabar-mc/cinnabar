@@ -9,7 +9,7 @@ use crossbeam_channel::{Receiver, Sender, TryRecvError, TrySendError};
 use launcher::local_worlds::{
     in_world::{Applied, Timing, timing},
     options::OptionChanges,
-    packs::{PackKind, WorldPack, WorldPacks},
+    packs::{PackKind, StagedPack, SubpackSelection, WorldPack, WorldPacks},
     world::{NewWorld, Prefs, PrefsUpdate, SetupState, World, WorldUpdate},
 };
 
@@ -214,7 +214,13 @@ impl Manager {
         world.backend = Some(backend);
         let created = self.inner.store.create(&world)?;
         for pack in &world.packs {
-            if let Err(error) = self.add_pack(&created.id, pack.kind, &pack.path, &|| false) {
+            let result = self
+                .add_pack(&created.id, pack.kind, &pack.path, &|| false)
+                .and_then(|packs| match &pack.subpack {
+                    Some(selection) => self.select_subpack(&created.id, pack.kind, selection),
+                    None => Ok(packs),
+                });
+            if let Err(error) = result {
                 let _ = self.delete(&created.id);
                 return Err(error);
             }
@@ -232,6 +238,17 @@ impl Manager {
     ) -> Result<WorldPack, WorldError> {
         let staging = self.inner.store.staging()?;
         super::packs::preview(kind, file, &staging, cancelled)
+    }
+
+    /// Reads an archive for the create form, including dependencies on other staged files.
+    pub fn stage_pack(
+        &self,
+        kind: PackKind,
+        file: &std::path::Path,
+        cancelled: &(dyn Fn() -> bool + Sync),
+    ) -> Result<StagedPack, WorldError> {
+        let staging = self.inner.store.staging()?;
+        super::packs::stage(kind, file, &staging, cancelled)
     }
 
     /// Imports the `.mcworld` at `archive` as a new world on this machine's default backend.
@@ -423,6 +440,18 @@ impl Manager {
     ) -> Result<WorldPacks, WorldError> {
         let level = self.idle_level_dir(id)?;
         super::packs::remove(&level, kind, pack)?;
+        super::packs::read(&level)
+    }
+
+    /// Saves the selected folder for a pack in an idle world.
+    pub fn select_subpack(
+        &self,
+        id: &str,
+        kind: PackKind,
+        selection: &SubpackSelection,
+    ) -> Result<WorldPacks, WorldError> {
+        let level = self.idle_level_dir(id)?;
+        super::packs::select_subpack(&level, kind, selection)?;
         super::packs::read(&level)
     }
 

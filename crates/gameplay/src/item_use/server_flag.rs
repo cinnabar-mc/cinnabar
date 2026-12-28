@@ -27,13 +27,22 @@ pub(super) enum ReleaseState {
     #[default]
     Idle,
     Observed,
-    Captured,
+    Captured(u64),
 }
 
 impl ReleaseState {
+    /// A retry uses the original button-up tick to evaluate the draw threshold.
+    pub(super) const fn tick(self, now: u64) -> u64 {
+        if let Self::Captured(tick) = self {
+            tick
+        } else {
+            now
+        }
+    }
+
     /// Whether release facts were already captured and no longer compare the live stack count.
     pub(super) const fn is_captured(self) -> bool {
-        matches!(self, Self::Captured)
+        matches!(self, Self::Captured(_))
     }
 }
 
@@ -166,7 +175,8 @@ impl ItemUseRuntime {
             started_tick: frame.tick,
             max_ticks,
             slowdown,
-            crossbow: crossbow::is_crossbow(air_use),
+            draw: air_use.and_then(AirUse::draw),
+            release_cooldown: air_use.and_then(AirUse::release_cooldown),
             riptide: frame.riptide.is_some_and(|riptide| riptide.level > 0),
             last_progress_tick: None,
             // A button already down owns the use, so its button-up releases it.

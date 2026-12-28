@@ -75,7 +75,7 @@ pub fn step_and_send(
                 runtime.pending.deferred_selection = frame.selection.clone();
             }
             if outcome.released {
-                runtime.release = ReleaseState::Captured;
+                runtime.release = ReleaseState::Captured(runtime.release.tick(frame.tick));
             }
             false
         }

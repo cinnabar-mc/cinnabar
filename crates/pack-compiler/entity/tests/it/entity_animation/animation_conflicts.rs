@@ -1,4 +1,4 @@
-//! Conflicting optional animation definitions retain a drawable rest pose.
+//! Conflicting optional definitions leave the body and independent bindings intact.
 use super::*;
 
 /// Builds a textured cube whose optional animation resources may conflict.
@@ -9,7 +9,7 @@ fn conflicting_body_pack() -> TempDir {
 }
 
 /// Checks that conflicts preserve geometry and rendering without choosing an animation winner.
-fn assert_static_body(compiled: &pack_entity_compiler::EntityAssetCompilation) {
+fn assert_body(compiled: &pack_entity_compiler::EntityAssetCompilation, controllers: u16) {
     assert_eq!(compiled.assets.rig_bindings.len(), 1);
     let rig = compiled.assets.rig_bindings[0];
     assert_eq!(rig.fallback, EntityRigFallback::Skip);
@@ -17,7 +17,7 @@ fn assert_static_body(compiled: &pack_entity_compiler::EntityAssetCompilation) {
     assert!(rig.geometry_count > 0);
     for geometry in &compiled.assets.rig_geometries {
         assert_eq!(geometry.animation_count, 0);
-        assert_eq!(geometry.controller_count, 0);
+        assert_eq!(geometry.controller_count, controllers);
     }
     assert!(!compiled.assets.render.layers.is_empty());
     assert!(
@@ -53,7 +53,11 @@ fn conflicting_clips_keep_the_body_without_selecting_a_duplicate() {
         br#"{"format_version":"1.8.0","animations":{"animation.test.walk":{"bones":{"root":{"position":[9,0,0]}}}}}"#,
     );
     let compiled = compile_entity_assets_with_report(pack.path(), MANIFEST).unwrap();
-    assert_static_body(&compiled);
+    assert_body(&compiled, 1);
+    for state in &compiled.assets.controller_states {
+        let name = &compiled.assets.molang_symbols[state.name as usize].identifier;
+        assert_eq!(state.animation_count, u16::from(name.as_ref() == "moving"));
+    }
     let runtime =
         assets::RuntimeEntityAssets::decode(&encode_entity_blob(&compiled.assets).unwrap())
             .unwrap();
@@ -84,7 +88,7 @@ fn conflicting_legacy_controllers_keep_the_body_without_selecting_a_duplicate() 
         br#"{"format_version":"1.10.0","animation_controllers":{"controller.animation.test":{"initial_state":"default","states":{"default":{"animations":["animation.test.attack"]}}}}}"#,
     );
     let compiled = compile_entity_assets_with_report(pack.path(), MANIFEST).unwrap();
-    assert_static_body(&compiled);
+    assert_body(&compiled, 0);
     assert!(compiled.assets.controllers.is_empty());
 }
 

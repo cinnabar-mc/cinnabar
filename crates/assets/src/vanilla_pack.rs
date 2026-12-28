@@ -25,8 +25,21 @@ pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 pub const READ_TIMEOUT: Duration = Duration::from_secs(60);
 /// Every manifest `cache_dir` must stay below this workspace directory.
 const CACHE_ROOT: &str = ".local/assets/";
-/// Exists only inside a complete pack.
+/// The resource-pack block texture bindings.
 const MARKER: &str = "resource_pack/blocks.json";
+/// Block definitions needed to compile the pinned pack's component visuals.
+pub const BEHAVIOR_BLOCKS_DIR: &str = "behavior_pack/blocks";
+
+/// Names the first required file or directory missing from a pack root.
+fn missing_requirement(root: &Path) -> Option<&'static str> {
+    if !root.join(MARKER).is_file() {
+        Some(MARKER)
+    } else if !root.join(BEHAVIOR_BLOCKS_DIR).is_dir() {
+        Some(BEHAVIOR_BLOCKS_DIR)
+    } else {
+        None
+    }
+}
 
 /// Extraction bounds, checked against the central directory and again against written bytes.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -90,7 +103,22 @@ impl PackPaths {
     /// True once a complete pack is published at `cache`.
     #[must_use]
     pub fn is_unpacked(&self) -> bool {
-        self.cache.join(MARKER).is_file()
+        missing_requirement(&self.cache).is_none()
+    }
+
+    /// Returns whether the cache is complete, or explains what prevents a fresh extraction.
+    pub fn check_cache(&self) -> Result<bool, UnpackError> {
+        let Some(missing) = missing_requirement(&self.cache) else {
+            return Ok(true);
+        };
+        match fs::symlink_metadata(&self.cache) {
+            Ok(_) => Err(rejected(format!(
+                "cache directory exists without required {missing}: {}; move this directory aside and retry",
+                self.cache.display()
+            ))),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(UnpackError::io(format!("inspect {}", self.cache.display()))(error)),
+        }
     }
 
     /// Removes staging directories abandoned beside the cache by killed runs; returns how many.
@@ -215,14 +243,8 @@ pub fn unpack(
     cancelled: &(dyn Fn() -> bool + Sync),
 ) -> Result<Unpacked, UnpackError> {
     paths.reclaim_stale_staging();
-    if paths.is_unpacked() {
+    if paths.check_cache()? {
         return Ok(Unpacked::AlreadyPresent);
-    }
-    if paths.cache.exists() {
-        return Err(rejected(format!(
-            "cache directory exists without {MARKER}: {}",
-            paths.cache.display()
-        )));
     }
     let parent = paths
         .cache
@@ -243,10 +265,10 @@ pub fn unpack(
         let _ = fs::remove_dir_all(&staging);
     }
     result?;
-    if !paths.is_unpacked() {
+    if let Some(missing) = missing_requirement(&paths.cache) {
         return Err(rejected(format!(
-            "normalized source was not published: {}",
-            paths.cache.join(MARKER).display()
+            "normalized source is missing {missing}: {}",
+            paths.cache.display()
         )));
     }
     Ok(Unpacked::Published)
@@ -255,7 +277,7 @@ pub fn unpack(
 /// The staged directory holding `resource_pack/`: staging itself or its single top-level child.
 fn normalized_root(staging: &Path) -> Result<PathBuf, UnpackError> {
     if staging.join(MARKER).is_file() {
-        return Ok(staging.to_path_buf());
+        return checked_root(staging.to_path_buf());
     }
     let children = fs::read_dir(staging)
         .and_then(Iterator::collect::<io::Result<Vec<_>>>)
@@ -270,9 +292,13 @@ fn normalized_root(staging: &Path) -> Result<PathBuf, UnpackError> {
             "archive must contain exactly one top-level directory",
         ));
     }
-    let root = only.path();
-    if !root.join(MARKER).is_file() {
-        return Err(rejected(format!("archive is missing {MARKER}")));
+    checked_root(only.path())
+}
+
+/// Validates the entire pack before it can be published from staging.
+fn checked_root(root: PathBuf) -> Result<PathBuf, UnpackError> {
+    if let Some(missing) = missing_requirement(&root) {
+        return Err(rejected(format!("archive is missing {missing}")));
     }
     Ok(root)
 }
