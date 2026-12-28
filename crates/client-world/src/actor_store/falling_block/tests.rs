@@ -1,5 +1,5 @@
 use super::*;
-use crate::actor_store::tests::{entity_spawn, network_move};
+use crate::actor_store::tests::{entity_spawn, network_move, player_move};
 use protocol::ActorMotionEvent;
 
 const BLOCK: u64 = 1;
@@ -115,4 +115,23 @@ fn a_fast_block_is_measured_as_deep_as_it_falls() {
     store.set_fall_room(BLOCK, block.reach);
     store.advance_interpolation_ticks(1);
     assert_met(&store, block.bounds.0[1] - 5.04, -5.04 * 0.98);
+}
+
+/// The room below one column says nothing about the next, so a block that is eased sideways
+/// falls only once in a frame.
+#[test]
+fn a_sideways_move_ends_the_measurement() {
+    let mut store = falling();
+    let start = store.actors[&BLOCK].position;
+    store.apply(1, 3, player_move(BLOCK, start[0] + 3.0, false));
+    store.set_fall_room(BLOCK, 5.0);
+    store.advance_interpolation_ticks(2);
+    let position = store.actors[&BLOCK].position;
+    assert!(
+        (position[0] - start[0] - 2.0).abs() < 1.0e-4,
+        "{position:?}"
+    );
+    // The first tick's fall, less the two thirds that easing has taken back.
+    let height = position[1] - start[1];
+    assert!((height + 0.04 / 3.0).abs() < 1.0e-4, "{height}");
 }

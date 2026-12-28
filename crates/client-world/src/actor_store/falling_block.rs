@@ -40,9 +40,13 @@ impl ActorStatus {
         Some(drop)
     }
 
-    /// Follows the room below through an eased move by `height`.
-    pub(super) fn keep_fall_room(&mut self, height: f32) {
-        self.fall_room = self.fall_room.map(|room| (room + height).max(0.0));
+    /// Follows the room below through an eased move. A sideways one ends the measurement, as
+    /// other terrain may lie below.
+    pub(super) fn keep_fall_room(&mut self, [x, height, z]: [f32; 3]) {
+        self.fall_room = self
+            .fall_room
+            .filter(|_| x == 0.0 && z == 0.0)
+            .map(|room| (room + height).max(0.0));
     }
 }
 

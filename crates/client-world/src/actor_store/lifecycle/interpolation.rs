@@ -172,9 +172,11 @@ impl ActorStore {
             }
             let mut state = actor.motion_state();
             state.tick();
-            let before = actor.position[1];
+            let before = actor.position;
             actor.apply_motion_state(state);
-            actor.status.keep_fall_room(actor.position[1] - before);
+            actor.status.keep_fall_room(std::array::from_fn(|axis| {
+                actor.position[axis] - before[axis]
+            }));
             let reshaped = actor.advance_shulker();
             if reshaped
                 || actor.status.fall_room.is_some()
