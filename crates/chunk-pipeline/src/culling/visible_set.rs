@@ -78,6 +78,14 @@ impl CaveVisibleSet {
         inserted
     }
 
+    /// [`Self::insert`], also keeping a key shown so far only for being next to the camera.
+    pub(super) fn keep(&mut self, key: SubChunkKey) -> bool {
+        if let Some(at) = self.neighbours.iter().position(|shown| *shown == key) {
+            self.members.push(self.neighbours.swap_remove(at));
+        }
+        self.insert(key)
+    }
+
     /// Shows `key` until [`Self::retire_neighbours`] finds that it is no longer next to the camera.
     pub(super) fn insert_neighbour(&mut self, key: SubChunkKey) -> bool {
         let inserted = self.mark(key);

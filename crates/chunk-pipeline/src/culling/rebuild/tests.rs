@@ -447,6 +447,27 @@ fn outward_crossings_reveal_new_exits_and_reject_old_worker_origins() {
     assert!(!test.allows(back) && !test.allows(pocket));
 }
 
+/// A section kept for its missing far drawer outlives having been shown as a camera neighbour.
+#[test]
+fn a_kept_neighbour_stays_visible_after_the_camera_leaves_it() {
+    let diagonal = SubChunkKey::new(0, 1, 1, 1);
+    let mut graph = corridor(5);
+    graph.insert(diagonal, FaceConnectivity::none());
+    for kept in [false, true] {
+        let mut test = Controlled::new();
+        test.scratch.set_outward_only(true);
+        assert!(test.step(key(0), &graph));
+        assert!(test.allows(diagonal));
+        if kept {
+            let keys = [diagonal].into_iter();
+            test.scratch.keep_visible(&mut test.visible, 1, keys);
+        }
+        assert!(!test.step(key(4), &graph));
+        assert_eq!(test.allows(diagonal), kept);
+        assert_eq!(test.visible.contains(&diagonal), kept);
+    }
+}
+
 /// Openings the last search never reached join it at once; sections hidden before stay hidden
 /// until the worker's exact result, instead of all flashing visible.
 #[test]

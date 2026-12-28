@@ -252,7 +252,7 @@ impl CaveVisibilityScratch {
     ) {
         self.kept_revision = revision;
         self.added_visible
-            .extend(keys.filter(|key| visible.insert(*key)));
+            .extend(keys.filter(|key| visible.keep(*key)));
     }
 
     /// Newly visible keys from the latest incremental update, without scanning resident keys.
