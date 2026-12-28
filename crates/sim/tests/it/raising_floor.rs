@@ -109,3 +109,40 @@ fn a_replayed_tick_repeats_its_lift() {
     assert!(!state.on_ground);
     assert!(state.position.y > 9.0);
 }
+
+/// A player the server moved off its farmland is not lifted onto the dirt that replaces it.
+#[test]
+fn a_placed_player_leaves_its_raising_floor_behind() {
+    let shallow = Aabb::new(Vec3::ZERO, Vec3::new(1.0, 0.9375, 1.0));
+    let mut registry = CollisionRegistry::new();
+    registry.register(0, []).unwrap();
+    registry
+        .register(DIRT, [Aabb::new(Vec3::ZERO, Vec3::ONE)])
+        .unwrap();
+    registry.register(FARMLAND, [shallow]).unwrap();
+    assert!(registry.set_raises_occupant(FARMLAND));
+    let key = SubChunkKey::new(0, 0, 0, 0);
+    for (place, expected) in [
+        ([2.5, 4.0, 2.5], 4.0),
+        ([8.5, 4.0, 8.5], 4.0),
+        ([8.6, 8.9375, 8.6], 9.0),
+    ] {
+        let mut store = ChunkStore::new();
+        store.mark_sub_chunk_loaded(key).unwrap();
+        let mut state = PlayerState::new(Vec3::new(8.5, 8.9375, 8.5));
+        for block in [FARMLAND, DIRT] {
+            store
+                .update_block(key, BlockUpdate::new(8, 8, 8, 0, block), 0)
+                .unwrap();
+            let world = PaletteWorld::new(&store, &registry, 0, Default::default());
+            Simulator::default()
+                .tick(&mut state, MovementInput::default(), &world)
+                .unwrap();
+            if block == FARMLAND {
+                assert_eq!(state.position.y, 8.9375);
+                state.set_position(Vec3::new(place[0], place[1], place[2]));
+            }
+        }
+        assert!((state.position.y - expected).abs() < 0.1, "{place:?}");
+    }
+}

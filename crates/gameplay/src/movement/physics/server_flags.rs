@@ -524,13 +524,16 @@ impl LocalPhysicsController {
         }
     }
 
-    /// Records a game-mode change to spectator in packet order with flag
-    /// writes: vanilla's change stops item use and clears the flag, superseding
-    /// earlier writes, while later writes still reconcile.
-    pub fn stop_item_use_for_game_mode(&mut self) {
+    /// Clears the item-use flag in packet order: it supersedes the server's earlier writes, even
+    /// those queued for the next tick, while later ones still reconcile.
+    pub fn clear_server_using_item(&mut self) {
         self.supersede_queued_item_use();
-        self.posture.server_flags.live_using_item = false;
-        self.posture.server_flags.pending_using_item = None;
+        self.write_local_using_item(false);
+    }
+
+    /// Records a game-mode change to spectator, which stops item use and clears its flag.
+    pub fn stop_item_use_for_game_mode(&mut self) {
+        self.clear_server_using_item();
         self.posture.server_flags.pending_item_use_stop = true;
     }
 

@@ -767,6 +767,7 @@ impl LocalPhysicsController {
         };
 
         self.refresh_motion_ticks();
+        let teleported = replay.replayed_ticks != 0 && self.land_waiting_teleport();
         if let (Some(position), Some(state)) =
             (self.corrections.actor_position_pending, self.state.as_mut())
         {
@@ -785,7 +786,9 @@ impl LocalPhysicsController {
         let final_tick = state.tick;
         let final_position =
             movement_lerp::NetworkHeight::position(self.easing.network_height, state.position);
-        self.view.previous_position = if final_tick == tick {
+        self.view.previous_position = if teleported {
+            state.position
+        } else if final_tick == tick {
             start.state.position
         } else {
             self.retained

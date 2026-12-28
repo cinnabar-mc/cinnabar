@@ -867,6 +867,38 @@ fn a_correction_of_the_newest_tick_waits_for_the_next() {
     assert!(next.position[0] > 2.0, "{next:?}");
 }
 
+/// A correction still waiting for its boat's next tick never moves the boat boarded instead.
+#[test]
+fn a_waiting_correction_ends_with_its_boat() {
+    let mut predicted = VehiclePrediction::default();
+    let at = drive(&mut predicted, boat(), 1, 10);
+    let mut uncorrected = predicted.clone();
+    let correction = VehicleCorrection {
+        runtime_id: 7,
+        revision: client_world::VehicleRevision::default(),
+        tick: 10,
+        position: [2.0, at.position[1], at.position[2]],
+        velocity: [0.0; 3],
+        rotation: [0.0, 90.0],
+        angular_velocity: None,
+        on_ground: false,
+    };
+    assert_eq!(predicted.correct(&correction, &Lake), None);
+    let other = SteeredVehicle {
+        runtime_id: 8,
+        unique_id: -8,
+        position: [20.5, 62.6, 20.5],
+        ..boat()
+    };
+    for tick in 11..=14 {
+        assert_eq!(
+            drive(&mut predicted, other, tick, 1),
+            drive(&mut uncorrected, other, tick, 1),
+            "tick {tick}"
+        );
+    }
+}
+
 /// Flat ground at the horse's feet.
 struct Meadow;
 

@@ -277,3 +277,42 @@ fn a_far_boat_s_travel_decides_the_side_its_rider_gets_off() {
     ];
     assert!(close(exit, expected), "{exit:?} != {expected:?}");
 }
+
+/// A boat goes on with the motion of its last ride after its rider got off, by its own press or
+/// the server's link, and walked.
+#[test]
+fn a_boat_goes_on_from_the_ride_before_a_walk() {
+    let row = || {
+        let mut frame = steering(boat_frame(false), [0.5, 1.0, 0.5], [0.0; 3]);
+        frame.movement = [0.0, 1.0];
+        frame.raw_movement = [0.0, 1.0];
+        frame
+    };
+    let speed = |rider: &Rider| {
+        let [x, _, z] = rider.physics.predicted_vehicle_feed().unwrap().velocity;
+        x.hypot(z)
+    };
+    for pressed in [false, true] {
+        let mut rider = Rider::new();
+        rider.advance(row());
+        assert_eq!(speed(&rider), 0.0, "a new ride starts at rest");
+        for _ in 0..6 {
+            rider.advance(row());
+            rider.flush_movement();
+        }
+        assert!(speed(&rider) > 0.01);
+        if pressed {
+            let mut press = row();
+            press.sneak = sneak_press(press.delta).sneak;
+            rider.advance(press);
+        }
+        assert_eq!(rider.left_on_client, pressed);
+        for _ in 0..3 {
+            rider.advance(speed_frame(Default::default()));
+        }
+        assert_eq!(rider.physics.predicted_vehicle_feed(), None);
+        rider.server_links();
+        rider.advance(row());
+        assert!(speed(&rider) > 0.01, "pressed {pressed}");
+    }
+}

@@ -39,8 +39,9 @@ impl RaisingFloor {
     }
 }
 
-/// Stands `next` on the blocks that replaced its raising floor since the preceding tick. A
-/// replayed tick repeats the lift it first had, wherever the body now is.
+/// Stands `next` on the blocks that replaced its raising floor since the preceding tick, unless
+/// the server has placed it elsewhere. A replayed tick repeats the lift it first had, wherever
+/// the body now is.
 /// Returns the identity of the terrain read.
 pub(super) fn lift(
     world: &impl CollisionWorld,
@@ -62,10 +63,12 @@ pub(super) fn lift(
     }
     let mut identity: Option<WorldCollisionIdentity> = None;
     let mut top = next.position.y;
+    let body = next.collision_box(next.moving_height(crate::PLAYER_HEIGHT));
     for cell in std::mem::take(&mut next.raising_floor)
         .0
         .into_iter()
         .flatten()
+        .filter(|cell| cell_bounds(*cell).intersects(body))
     {
         let floor = world.collision_boxes_with_provenance(cell_bounds(cell))?;
         identity = Some(match identity {

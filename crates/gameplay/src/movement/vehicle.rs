@@ -314,7 +314,9 @@ impl VehiclePrediction {
     ) -> Option<PredictedVehicleSample> {
         let (mut session, input) = self.pending.take()?;
         if session.stale_through.is_none() {
+            // The last session's ticks and waiting correction end with it.
             self.history.clear();
+            self.held = None;
         }
         session.stale_through.get_or_insert(tick.saturating_sub(1));
         while self.history.len() >= history_capacity.max(1) {
@@ -359,7 +361,7 @@ impl VehiclePrediction {
     }
 
     /// Ends the ride. The boat keeps its paddles and motion for the next one.
-    fn leave(&mut self) {
+    pub(super) fn leave(&mut self) {
         self.keep_left_boat();
         let left = std::mem::take(&mut self.left);
         self.reset();

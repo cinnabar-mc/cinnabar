@@ -296,7 +296,7 @@ impl LocalPhysicsController {
                     &mut mode_error,
                 )
             } else {
-                self.vehicle.reset();
+                self.vehicle.leave();
                 None
             };
             let mut before = riding::before_seat(state.position, seated, self.vehicle.continued());

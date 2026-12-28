@@ -350,6 +350,24 @@ impl LocalPhysicsController {
         }
     }
 
+    /// Puts the live player back where a teleport the next frame starts with placed it, after a
+    /// replay of the frames before it. Returns whether one waits.
+    pub(super) fn land_waiting_teleport(&mut self) -> bool {
+        let writes = &self.corrections.writes.next_spatial;
+        let teleport = writes.iter().rposition(|write| write.holds_travel());
+        let (Some(teleport), Some(state)) = (teleport, self.state.as_mut()) else {
+            return false;
+        };
+        for write in &writes[teleport..] {
+            // A correction behind it waits for the rewind of its own frame.
+            if !matches!(write, SpatialEdit::Correction(_)) {
+                write.apply(state, &mut self.easing.network_height);
+            }
+        }
+        self.skip_travel_pending = true;
+        true
+    }
+
     /// Queues the actor flags and sizes of one packet for the next tick.
     pub(crate) fn defer_actor_data(
         &mut self,

@@ -380,7 +380,7 @@ fn a_teleport_clears_fall_distance() {
 #[test]
 fn a_later_correction_replays_only_a_recorded_teleport() {
     let world = VersionedFloor(1);
-    for (stamp, landed_tick) in [(0, None), (102, Some(103)), (109, Some(104))] {
+    for (stamp, landed_tick) in [(0, None), (102, Some(103)), (104, None), (109, Some(104))] {
         let (mut physics, mut ticker) = walked_physics(4);
         let target = [1.0, 2.620_01, 3.0];
         super::reconcile_move_player_teleport(
@@ -462,6 +462,45 @@ fn a_correction_after_a_teleport_keeps_its_stationary_tick() {
             "stamp {stamp}"
         );
     }
+}
+
+/// A teleport of the newest tick outlives the rewind an earlier correction asked for, so the
+/// input that acknowledges it reports where the server put the player.
+#[test]
+fn a_teleport_behind_a_correction_is_acknowledged_where_it_landed() {
+    let world = VersionedFloor(1);
+    let target = [1.0, 2.620_01, 3.0];
+    let (mut physics, mut ticker) = walked_physics(4);
+    let correction = super::PhysicsAnchor {
+        network_position: [0.0, 2.620_01, 6.0],
+        tick: 102,
+        on_ground: true,
+        velocity: Some([0.0; 3]),
+    };
+    assert_eq!(
+        super::record_prediction_correction(&ticker, &mut physics, correction),
+        Ok(true)
+    );
+    ticker.note_server_teleport(super::teleport_ack::ServerTeleportKind::MovePlayer);
+    super::reconcile_move_player_teleport(&mut ticker, &mut physics, target, 104, true, &world)
+        .unwrap();
+    super::settle_server_writes(&mut ticker, &mut physics, &world).expect("the rewind ran");
+    assert!(physics.sample_at(104).unwrap().position[2] > 5.0);
+
+    let landed = run_one_tick(&mut physics, &world);
+    assert_eq!((landed.tick, landed.velocity), (105, [0.0; 3]));
+    ticker.enqueue_completed_physics(landed).unwrap();
+    let mut acknowledged = Vec::new();
+    flush_player_auth_inputs(&mut ticker, 5, Some(evidence_context()), |_, packet| {
+        let sample = protocol::player_auth_input_trace_sample(&packet).unwrap();
+        if sample.flag_names.contains(&"HandledTeleport") {
+            acknowledged.push((sample.tick, sample.position));
+        }
+        Ok::<_, &str>(())
+    })
+    .unwrap();
+    assert_eq!(acknowledged, [(105, target)]);
+    assert_ne!(run_one_tick(&mut physics, &world).position, target);
 }
 
 #[test]

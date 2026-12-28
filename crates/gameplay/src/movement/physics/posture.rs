@@ -210,7 +210,7 @@ impl SyncState {
         };
         self.resize();
         self.apply_dimensions(dimensions);
-        self.body = self.size;
+        self.size_body();
     }
 
     /// Updates flag and pose ownership without recording another replay edit.
@@ -310,7 +310,14 @@ impl SyncState {
     /// reported size.
     fn receive_dimensions(&mut self, dimensions: client_world::ExplicitDimensions) {
         self.apply_dimensions(dimensions);
-        self.body = self.size;
+        self.size_body();
+    }
+
+    /// Gives the body the reported size. No side shrinks below what the client keeps of any body.
+    fn size_body(&mut self) {
+        self.body = self
+            .size
+            .map(|size| size.map(|side| side.max(client_world::MIN_COLLISION_DIMENSION)));
     }
 
     /// Records producer writes after a successful movement tick.

@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use super::*;
 use crate::movement::PhysicsMovementSample;
-use crate::test_support::lake::{boarded, correct, least_correction, row};
+use crate::test_support::lake::{Lake, boarded, correct, least_correction, row};
 use simulation_clock::TICK_DURATION;
 
 const FRAMES_PER_TICK: u32 = 4;
@@ -133,4 +133,52 @@ fn a_vehicle_correction_keeps_an_earlier_elapsed_discard() {
     let correction = least_correction(&samples[samples.len() - 2]);
     correct(&mut movement, &mut physics, correction);
     assert_eq!(physics.ticks_due(TICK_DURATION * 2), 0);
+}
+
+/// The boats of another dimension are new ones, so none goes on from a ride in the last one.
+#[test]
+fn a_dimension_change_forgets_the_boats_left_behind() {
+    for crossed in [false, true] {
+        let (mut movement, mut physics) = boarded();
+        for _ in 0..12 {
+            forward(&mut movement, &mut physics, TICK_DURATION);
+        }
+        let walked = physics.advance(TICK_DURATION, Default::default(), &Lake);
+        for sample in walked.samples {
+            movement.enqueue_completed_physics(sample).unwrap();
+        }
+        if crossed {
+            let position = physics.network_position().unwrap();
+            CommittedGameplayState {
+                movement: &mut movement,
+                physics: &mut physics,
+                effects: &mut LocalMovementEffectTimeline::default(),
+                speed: &mut LocalMovementSpeedAuthority::default(),
+                session_generation: 7,
+                dimension: 1,
+                dimension_transfer_active: true,
+            }
+            .apply(
+                CommittedControlEvent::ChangeDimension {
+                    sequence: 1,
+                    change: protocol::ChangeDimensionEvent {
+                        dimension: 1,
+                        position,
+                        ..Default::default()
+                    },
+                    resolved: ResolvedServerPosition {
+                        position,
+                        surface_anchor: None,
+                    },
+                },
+                &Lake,
+                |_| {},
+            );
+            // The frame the change arrived in runs no tick.
+            assert!(forward(&mut movement, &mut physics, TICK_DURATION).is_empty());
+        }
+        let boarded = forward(&mut movement, &mut physics, TICK_DURATION).remove(0);
+        let speed = boarded.processed.vehicle.unwrap().velocity[0];
+        assert_eq!(speed > 0.05, !crossed, "{speed}");
+    }
 }

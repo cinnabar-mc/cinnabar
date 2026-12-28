@@ -75,13 +75,14 @@ pub struct PhysicsFrameInput {
 }
 
 impl PhysicsFrameInput {
-    /// Splits the frame after `first`; button edges stay with the part they arrived in.
-    fn split_at(self, first: Duration) -> (Self, Self) {
+    /// Splits the frame after its first tick, which `first` reaches; button edges stay with the
+    /// part they arrived in.
+    fn split_after_tick(self, first: Duration) -> (Self, Self) {
         let after = |phase: ActionPhase| ActionPhase {
             held: phase.held,
             ..ActionPhase::default()
         };
-        let rest = Self {
+        let mut rest = Self {
             delta: self.delta.saturating_sub(first),
             jump: after(self.jump),
             sprint: after(self.sprint),
@@ -90,6 +91,9 @@ impl PhysicsFrameInput {
             fly_down_slow: after(self.fly_down_slow),
             ..self.clone()
         };
+        if let Some(seats) = &mut rest.facts.ride_seats {
+            seats.copy_within(1.., 0);
+        }
         let first = Self {
             delta: first,
             ..self
@@ -346,7 +350,7 @@ impl LocomotionState {
         physics.apply_server_actor_position(position, None);
         // Corrections for the boat the player steered no longer move the player.
         if feed.is_some() {
-            physics.end_vehicle_prediction();
+            physics.leave_vehicle();
         }
         frame.facts = frame.facts.off_mount();
         self.got_off = true;
@@ -403,7 +407,7 @@ impl LocomotionState {
         // frame completes both.
         if frame.hold.is_none() && physics.next_tick_rewinds() && physics.ticks_due(frame.delta) > 1
         {
-            let (first, rest) = frame.split_at(physics.time_to_next_tick());
+            let (first, rest) = frame.split_after_tick(physics.time_to_next_tick());
             if !self.advance_span(
                 first,
                 physics,
@@ -480,6 +484,8 @@ impl LocomotionState {
         // Vanilla turns the head and the body together and wraps both.
         let head_yaw = yaw;
         let delta = frame.delta;
+        let jump_leaves_mount =
+            facts.jump_leaves_mount && !facts.input_locks.blocks(ClientInputLock::Dismount);
         let withhold_input = frame.hold.is_some_and(|hold| hold.withhold_input);
         let has_speed_history = physics.latest_movement_speed().is_some();
         let movement_speed_attribute = if has_speed_history {
@@ -606,7 +612,7 @@ impl LocomotionState {
                         ride_seat: facts.ride_seat,
                         vehicle: facts.vehicle,
                         vehicle_controlled_locally: facts.vehicle_controlled_locally,
-                        jump_leaves_mount: facts.jump_leaves_mount,
+                        jump_leaves_mount,
                         can_fly: facts.can_fly,
                         flight: facts.flight,
                         ability_sequence: facts.ability_sequence,
@@ -663,10 +669,9 @@ impl LocomotionState {
         if let Some(sample) = frame.samples.last() {
             self.sprint_button_down = sample.input.sprint_down && !always_sprint;
             if let Some(mount) = facts.mount_runtime_id
-                && facts.jump_leaves_mount
+                && jump_leaves_mount
                 && sample.processed.ride.is_some()
                 && sample.jumping
-                && !facts.input_locks.blocks(ClientInputLock::Dismount)
             {
                 self.pending_dismount.get_or_insert(PendingDismount {
                     session: movement_ticker.session_generation,

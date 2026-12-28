@@ -109,3 +109,38 @@ fn a_server_size_fits_the_body_only_when_it_arrives() {
     physics.note_server_dimensions(height_write(2));
     assert!(near(body_height(&physics), sim::PLAYER_WIDTH));
 }
+
+/// The client keeps a body a least height whatever the server sends, so none stops its physics.
+#[test]
+fn a_height_of_zero_or_less_keeps_the_player_moving() {
+    for height in [0.0, -1.0, f32::MIN] {
+        let (mut physics, mut ticker) = walked_physics(1);
+        let mut dimensions = client_world::ExplicitDimensions::for_spawn(1);
+        dimensions.record(
+            &protocol::ActorMetadata {
+                key: protocol_ids::ActorDataKey::Height.wire_value(),
+                value: protocol::ActorMetadataValue::Float(height),
+            },
+            1,
+        );
+        physics.defer_actor_data(0, Default::default(), Some(dimensions));
+        let mut locals = crate::movement::LocomotionState::default();
+        let mut effects = crate::movement::LocalMovementEffectTimeline::default();
+        let mut speed = crate::movement::LocalMovementSpeedAuthority::default();
+        for tick in 102..=104 {
+            let ran = locals.advance(
+                speed_frame(Default::default()),
+                &mut physics,
+                &mut ticker,
+                &mut effects,
+                &mut speed,
+                &VersionedFloor(1),
+            );
+            assert!(ran && ticker.physics_is_authorized(), "height {height}");
+            assert_eq!(physics.state().map(|state| state.tick), Some(tick));
+        }
+        assert_eq!(body_height(&physics), client_world::MIN_COLLISION_DIMENSION);
+        let reported = [sim::PLAYER_WIDTH as f32, height];
+        assert_eq!(physics.prediction_sync_size(), Some(reported));
+    }
+}

@@ -504,8 +504,10 @@ impl CommittedGameplayState<'_> {
                 // drop any armed assertion instead of leaking it across the
                 // boundary.
                 self.movement.clear_pending_teleport_ack();
-                // Server flag writes for the old world never reach the destination.
+                // Server flag writes for the old world never reach the destination, nor do its
+                // boats.
                 self.physics.discard_server_flag_writes();
+                self.physics.end_vehicle_prediction();
                 self.speed
                     .replace_dimension(self.session_generation, self.dimension);
                 observe(ControlObservation::Dimension);

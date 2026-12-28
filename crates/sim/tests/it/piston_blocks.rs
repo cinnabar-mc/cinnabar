@@ -247,19 +247,27 @@ fn a_block_moved_sideways_leaves_its_rider_to_the_server() {
     );
 }
 
+/// One moved block throws the player back once, even while the server has already sent the moving
+/// block but not yet cleared the cell it left.
 #[test]
 fn only_a_moved_slime_block_reverses_the_player_s_fall() {
     let registry = registry();
-    let heights = |name| {
+    let heights = |name, left_behind| {
         let mut store = store(UP);
+        set_block(&mut store, [4, 5, 4], left_behind);
         report(&mut store, EXPANDING, &[[4, 5, 4]], [0, 1, 0], name);
         ride(&mut store, &registry, Vec3::new(4.5, 6.0, 4.5), 2)
             .iter()
             .map(|player| player.position.y as f32)
             .collect::<Vec<_>>()
     };
-    assert_eq!(heights("minecraft:slime"), [6.0, 6.0784]);
-    assert_eq!(heights("minecraft:stone"), [6.0, 5.9216]);
+    for (name, block, expected) in [
+        ("minecraft:slime", SLIME, [6.0, 6.0784]),
+        ("minecraft:stone", STONE, [6.0, 5.9216]),
+    ] {
+        assert_eq!(heights(name, AIR), expected);
+        assert_eq!(heights(name, block), expected, "{name} left behind");
+    }
 }
 
 /// The client carries a piston's blocks off by itself when the server's updates lag behind.

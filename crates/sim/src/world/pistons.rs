@@ -14,6 +14,7 @@ use super::{
 #[derive(Debug, Clone, Copy)]
 pub(super) struct CarriedBlock {
     pub(super) from: [i32; 3],
+    to: [i32; 3],
     pub(super) piston: [i32; 3],
     pub(super) runtime_id: u32,
     pub(super) shape: Aabb,
@@ -94,6 +95,7 @@ impl PaletteWorld<'_> {
                 );
                 blocks.push(CarriedBlock {
                     from,
+                    to: entered,
                     piston: position,
                     runtime_id,
                     shape: block.collision().translated(corner(entered)),
@@ -176,10 +178,11 @@ impl PaletteWorld<'_> {
                 );
             }
         }
+        // A block whose moving block the server already sent counts as that one alone.
         slime.extend(
             self.carried_blocks(floor, ceiling)
                 .into_iter()
-                .filter(|block| block.bounces)
+                .filter(|block| block.bounces && self.moving_block_piston(block.to).is_none())
                 .map(|block| block.shape),
         );
         columns.retain(|column| self.store.collision_revision(*column).is_some());

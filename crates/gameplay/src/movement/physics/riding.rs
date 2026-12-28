@@ -106,8 +106,13 @@ impl super::LocalPhysicsController {
         self.vehicle.finish_interpolation();
     }
 
-    /// Forgets the steered boat's prediction; the next steered tick starts a new one. A new
-    /// session's boat, even one with the old ids, starts its own prediction.
+    /// Ends the ride on the steered boat, which goes on from it if the player boards it again.
+    pub(in crate::movement) fn leave_vehicle(&mut self) {
+        self.vehicle.leave();
+    }
+
+    /// Forgets the steered boat's prediction and the boats left before it. A new session's or
+    /// dimension's boat, even one with the old ids, starts its own prediction.
     pub fn end_vehicle_prediction(&mut self) {
         self.vehicle.reset();
     }

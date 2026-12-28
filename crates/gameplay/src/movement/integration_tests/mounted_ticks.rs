@@ -24,6 +24,28 @@ fn a_rider_reports_each_ticks_seat_without_velocity() {
     assert_eq!(second.delta, [0.0; 3]);
 }
 
+/// A rewind due between the ticks of a slow frame splits it, and the second tick still reports
+/// its own seat.
+#[test]
+fn a_split_frame_reports_each_ticks_seat() {
+    let mut rider = Rider::new();
+    rider.advance(speed_frame(Default::default()));
+    let newest = rider.physics.state().unwrap().tick;
+    rider.physics.queue_server_motion([0.0; 3], newest);
+    assert!(rider.physics.next_tick_rewinds());
+    let mut frame = speed_frame(Default::default());
+    frame.delta = Duration::from_millis(100);
+    frame.facts.ride = Some(super::RideKind::Other);
+    frame.facts.ride_seat = Some([2.0, 3.0, 4.0]);
+    frame.facts.ride_seats = Some(std::array::from_fn(|tick| [2.0 + tick as f32, 3.0, 4.0]));
+    rider.advance(frame);
+    let sent = rider.ticker.pending_snapshots();
+    let [.., first, second] = sent.as_slice() else {
+        panic!("two ticks ran");
+    };
+    assert_eq!([first.position[0], second.position[0]], [2.0, 3.0]);
+}
+
 /// `frame` on a mount the server moves, seated above the block floor.
 fn mounted(mut frame: super::PhysicsFrameInput) -> super::PhysicsFrameInput {
     let mount = boat_frame(false).facts;
@@ -35,10 +57,14 @@ fn mounted(mut frame: super::PhysicsFrameInput) -> super::PhysicsFrameInput {
 }
 
 /// The tick the rider jumps in is its last on a mount that does not spend the jump. The rest of
-/// its frame waits until the player got off and then moves it from the exit position.
+/// its frame waits until the player got off and then moves it from the exit position. While the
+/// server locks dismounting, the jump ends nothing.
 #[test]
 fn a_jump_ends_the_ride_with_its_tick() {
-    for (leaves, ticks) in [(true, 1), (false, 2)] {
+    let lock = protocol::ClientInputLock::Dismount as u32;
+    for (jump_leaves, locks) in [(true, 0), (true, lock), (false, 0)] {
+        let leaves = jump_leaves && locks == 0;
+        let ticks = if leaves { 1 } else { 2 };
         let mut rider = Rider::new();
         rider.advance(mounted(speed_frame(Default::default())));
         rider.flush_movement();
@@ -49,7 +75,8 @@ fn a_jump_ends_the_ride_with_its_tick() {
             held: true,
             released: false,
         };
-        jump.facts.jump_leaves_mount = leaves;
+        jump.facts.jump_leaves_mount = jump_leaves;
+        jump.facts.input_locks = protocol::ClientInputLocks::from_bits(locks);
         let first = rider.physics.state().unwrap().tick;
         rider.advance(jump.clone());
         assert_eq!(rider.physics.state().unwrap().tick - first, ticks);
