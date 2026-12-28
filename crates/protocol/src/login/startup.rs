@@ -244,12 +244,8 @@ async fn recv_startup<R: bridge::FrameRead>(
 /// Unusable transfer targets remain semantic skips rather than early startup failures.
 pub(super) fn terminal_error(terminal: Terminal) -> Result<ProtocolError, ServerTransferRejection> {
     match terminal {
-        Terminal::Transfer(transfer) => ServerTransferEvent::from_target(
-            &transfer.address,
-            transfer.port,
-            transfer.reload_world,
-        )
-        .map(|target| SessionFailure::ServerTransfer(target).into()),
+        Terminal::Transfer(transfer) => ServerTransferEvent::from_session(&transfer)
+            .map(|target| SessionFailure::ServerTransfer(target).into()),
         Terminal::Disconnect(disconnect) => {
             let (message, filtered_message) = delivered_texts(&disconnect);
             Ok(join_disconnect(

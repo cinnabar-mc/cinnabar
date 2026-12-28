@@ -33,6 +33,8 @@ pub struct WorldStreamFramePoll {
 pub struct TransferNotice {
     pub host: String,
     pub port: u16,
+    /// The core found both servers on this device, so following the transfer needs no trust check.
+    pub loopback: bool,
 }
 
 #[derive(Resource)]
