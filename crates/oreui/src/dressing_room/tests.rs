@@ -208,20 +208,21 @@ fn short_windows_scroll_to_the_chosen_cosmetics_equip_button() {
     wardrobe.section = DressingRoomSection::Cosmetics;
     wardrobe.inspected_cosmetic = Some(item);
     for size in [[480.0, 280.0], [960.0, 280.0]] {
-        let mut target = None;
-        let (scrolls, ..) = paint(HashMap::new(), |canvas| {
+        let mut offsets = HashMap::new();
+        let (_, hits, _) = paint(HashMap::new(), |canvas| {
             canvas.capture_focus = true;
             draw(canvas, &view, size).unwrap();
-            assert!(!canvas.fixed_focus.contains(&equip));
-            target = canvas
-                .focus_hits
-                .iter()
-                .find_map(|(action, bounds)| (*action == equip).then_some(*bounds));
+            let mut scrolls = ui_engine::menu_scroll::MenuScrolls::default();
+            assert!(crate::scroll_focus::reveal_action(
+                canvas,
+                &mut scrolls,
+                &view,
+                Some(equip)
+            ));
+            offsets.clone_from(&canvas.offsets);
         });
-        let target = target.expect("keyboard focus only offers painted controls");
-        let scroll = scrolls.iter().find(|scroll| scroll.max > 0.0).unwrap();
-        let offset = (target.max().y() - scroll.viewport.max().y()).clamp(0.0, scroll.max);
-        let (_, hits, _) = paint(HashMap::from([(scroll.key.clone(), offset)]), |canvas| {
+        assert!(hits.iter().all(|(action, _)| *action != equip), "{size:?}");
+        let (_, hits, _) = paint(offsets, |canvas| {
             draw(canvas, &view, size).unwrap();
         });
         assert!(hits.iter().any(|(action, _)| *action == equip), "{size:?}");

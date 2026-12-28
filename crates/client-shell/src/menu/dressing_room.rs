@@ -24,6 +24,9 @@ pub(super) struct SkinMenu {
     pub(super) player_skin: crate::player_skin::LocalPlayerSkin,
     pub(super) dressing_room: Arc<DressingRoomView>,
     pub(super) dressing_room_worker: Option<Worker>,
+    /// The focused Cosmetics control and its index as of the last poll. Equipping, removing and
+    /// ownership changes reorder the controls around it.
+    pub(super) focused_cosmetic: Option<(usize, MenuAction)>,
     /// Fallback pixels for catalog entries created before world assets were ready.
     pub(super) default_player_skin: Option<render_api::StandardSkin>,
     pub(super) skin_update_pending: bool,
@@ -261,6 +264,17 @@ fn apply_job(layout: &InstallLayout, view: &mut DressingRoomView, job: Job) -> R
 type SkinPacketSender<'a> =
     dyn Fn(u64, protocol::Packet) -> Result<(), client_session::PacketSendError> + 'a;
 
+/// A gallery tile stays the same control when its item becomes owned or stops being so.
+fn same_cosmetics_control(a: MenuAction, b: MenuAction) -> bool {
+    let tile = |action| match action {
+        MenuAction::DressingRoom(
+            Action::SelectCosmetic(Some(item)) | Action::InspectCosmetic(item),
+        ) => Some(item.id()),
+        _ => None,
+    };
+    a == b || tile(a).is_some_and(|id| tile(b) == Some(id))
+}
+
 impl MenuRuntime {
     /// Replaces the startup fallback with the validated carrier skin before joins are admitted.
     pub fn refresh_default_player_skin(&mut self, skin: render_api::StandardSkin) {
@@ -312,6 +326,7 @@ impl MenuRuntime {
         if self.skins.dressing_room.busy && action != Action::Cancel {
             return;
         }
+        self.skins.focused_cosmetic = None;
         match action {
             Action::SetSection(section) => {
                 let view = Arc::make_mut(&mut self.skins.dressing_room);
@@ -372,6 +387,41 @@ impl MenuRuntime {
         }
     }
 
+    /// The Cosmetics control that keyboard focus was last moved to.
+    fn focused_cosmetics_control(&self) -> Option<MenuAction> {
+        let room = &self.skins.dressing_room;
+        if self.nav.screen != MenuScreen::DressingRoom
+            || room.section != launcher::dressing_room::DressingRoomSection::Cosmetics
+            || room.editor.is_some()
+        {
+            return None;
+        }
+        match self.skins.focused_cosmetic {
+            Some((index, action)) if index == self.nav.focused => Some(action),
+            _ => self.wardrobe_focus().get(self.nav.focused).copied(),
+        }
+    }
+
+    /// Keeps focus on `focused` wherever it moved. Once it is gone, focus goes to the harmless
+    /// ownership switch, so repeating a removal cannot remove another item.
+    fn restore_cosmetics_focus(&mut self, focused: Option<MenuAction>) {
+        self.skins.focused_cosmetic = focused.and_then(|focused| {
+            let actions = self.wardrobe_focus();
+            let index = actions
+                .iter()
+                .position(|action| same_cosmetics_control(*action, focused))
+                .or_else(|| {
+                    actions.iter().position(|action| {
+                        *action == MenuAction::DressingRoom(Action::ToggleOwnedCosmetics)
+                    })
+                })?;
+            Some((index, actions[index]))
+        });
+        if let Some((index, _)) = self.skins.focused_cosmetic {
+            self.nav.focused = index;
+        }
+    }
+
     /// Describes an item and queues equipping or removing it.
     fn toggle_cosmetic(&mut self, item: cosmetics::Item) {
         Arc::make_mut(&mut self.skins.dressing_room).inspected_cosmetic = Some(item);
@@ -426,11 +476,7 @@ impl MenuRuntime {
     ) {
         #[cfg(not(any(test, feature = "test-support")))]
         self.ensure_dressing_room();
-        let focused = (self.nav.screen == MenuScreen::DressingRoom
-            && self.skins.dressing_room.busy
-            && self.skins.dressing_room.editor.is_none())
-        .then(|| self.wardrobe_focus().get(self.nav.focused).copied())
-        .flatten();
+        let focused = self.focused_cosmetics_control();
         if let Some(worker) = self.skins.dressing_room_worker.as_mut() {
             for _ in 0..MAX_SKIN_COMMANDS + 2 {
                 let Ok(mut result) = worker.results.try_recv() else {
@@ -501,15 +547,7 @@ impl MenuRuntime {
                 self.skins.dressing_room = Arc::new(result.view);
             }
         }
-        // Equipping and removing cosmetics adds and drops controls ahead of the focused one.
-        if let Some(focused) = focused
-            && let Some(index) = self
-                .wardrobe_focus()
-                .iter()
-                .position(|action| *action == focused)
-        {
-            self.nav.focused = index;
-        }
+        self.restore_cosmetics_focus(focused);
         // Account grant changes also update an already-open wardrobe without a new appearance job.
         let resolved = cosmetics::resolve(
             &self.skins.dressing_room.selected_cosmetics,

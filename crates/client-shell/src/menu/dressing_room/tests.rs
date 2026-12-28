@@ -656,6 +656,73 @@ fn equipping_and_removing_a_cosmetic_keeps_focus_on_its_tile() {
 }
 
 #[test]
+fn removing_the_focused_slot_moves_focus_to_a_harmless_control() {
+    use launcher::dressing_room::{CosmeticCategory, DressingRoomSection};
+    let mut menu = MenuRuntime::new(false, 2, "fixture".to_owned());
+    let mut local = menu.skins.player_skin.clone();
+    let mut world = None;
+    menu.activate(MenuAction::Navigate(MenuScreen::DressingRoom));
+    wait(&mut menu, &mut local, &mut world);
+    menu.activate(MenuAction::DressingRoom(Action::SetSection(
+        DressingRoomSection::Cosmetics,
+    )));
+    for item in [
+        render_model::hats::fixture::bunny(),
+        render_model::hats::fixture::dragon_wings(),
+    ] {
+        menu.activate(MenuAction::DressingRoom(Action::SelectCosmetic(Some(item))));
+        wait(&mut menu, &mut local, &mut world);
+    }
+    for (category, left) in [(CosmeticCategory::Head, 1), (CosmeticCategory::Back, 0)] {
+        let remove = MenuAction::DressingRoom(Action::ClearCosmeticSlot(category));
+        menu.nav.focused = menu
+            .dressing_room_focus()
+            .iter()
+            .position(|action| *action == remove)
+            .unwrap();
+        menu.activate(remove);
+        wait(&mut menu, &mut local, &mut world);
+        assert_eq!(local.cosmetics.len(), left);
+        assert_eq!(
+            menu.dressing_room_focus()[menu.nav.focused],
+            MenuAction::DressingRoom(Action::ToggleOwnedCosmetics)
+        );
+    }
+}
+
+#[test]
+fn an_ownership_grant_keeps_focus_on_the_same_tile() {
+    use launcher::dressing_room::DressingRoomSection;
+    let [_, granted] = ["first", "second"].map(|name| {
+        let mut item = render_model::hats::fixture::bunny().descriptor().clone();
+        item.id = format!("fixture:focus-grant-{name}");
+        item.slot = "aura".into();
+        item.tags = vec!["focus-grant".into()];
+        item.free = false;
+        cosmetics::Item::admit(item).unwrap()
+    });
+    let mut menu = MenuRuntime::new(false, 2, "fixture".to_owned());
+    menu.nav.screen = MenuScreen::DressingRoom;
+    Arc::make_mut(&mut menu.skins.dressing_room).section = DressingRoomSection::Cosmetics;
+    let locked = MenuAction::DressingRoom(Action::InspectCosmetic(granted));
+    let before = menu
+        .dressing_room_focus()
+        .iter()
+        .position(|action| *action == locked)
+        .unwrap();
+    menu.nav.focused = before;
+    menu.poll_dressing_room(None, None, None, 0);
+    cosmetics::set_ownership("1", &[granted.id().into()]);
+    menu.poll_dressing_room(None, None, None, 0);
+    assert_ne!(menu.nav.focused, before, "owned items move to the front");
+    assert_eq!(
+        menu.dressing_room_focus()[menu.nav.focused],
+        MenuAction::DressingRoom(Action::SelectCosmetic(Some(granted)))
+    );
+    cosmetics::set_ownership("", &[]);
+}
+
+#[test]
 fn worn_cosmetics_are_removed_one_slot_at_a_time() {
     use launcher::dressing_room::{CosmeticCategory, DressingRoomSection};
     let head = render_model::hats::fixture::bunny();
