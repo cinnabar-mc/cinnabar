@@ -6,7 +6,7 @@ impl MenuAction {
     /// The text field a press on this control focuses.
     pub fn text_field(self) -> Option<MenuField> {
         match self {
-            Self::SettingsSupport(super::settings_support::SupportAction::EditWebsiteCode) => {
+            Self::SettingsSupport(super::settings_support::SupportAction::FocusWebsiteCode) => {
                 Some(MenuField::WebsiteCode)
             }
             Self::TouchLayout(

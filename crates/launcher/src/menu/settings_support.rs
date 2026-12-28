@@ -18,6 +18,7 @@ pub enum SupportDialog {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SupportAction {
     EditWebsiteCode,
+    FocusWebsiteCode,
     LinkWebsite,
     Open(SupportLink),
     Dialog(SupportDialog),

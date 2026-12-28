@@ -67,8 +67,14 @@ impl MenuRuntime {
         self.nav.visible
             && self.nav.screen == MenuScreen::Settings
             && self.settings_section() == Some(SettingSection::Account)
+            && !self.settings_search_active()
             && !self.account_change_pending()
             && matches!(self.current_auth().as_ref(), AuthState::Authenticated)
+    }
+
+    /// Accept text focus and submission only while the code editor is shown.
+    pub(super) fn website_code_editable(&self) -> bool {
+        self.website_page() && self.account.website_link.editing
     }
 
     /// Start editing only after the core has identified the account shown on screen.
@@ -96,7 +102,7 @@ impl MenuRuntime {
 
     /// Mark one submission for the account controller to deliver on its next update.
     pub(super) fn submit_website_link(&mut self) {
-        if !self.website_page() || !self.account.website_link.editing {
+        if !self.website_code_editable() {
             return;
         }
         let link = &mut self.account.website_link;
@@ -166,6 +172,7 @@ mod tests {
     use super::*;
     use launcher::menu::{
         MenuAction,
+        settings_options::layout::SettingsFilter,
         settings_support::SupportAction,
         view::{MenuFriendCard, MenuRealmCard},
     };
@@ -213,8 +220,8 @@ mod tests {
         }
     }
 
-    /// Open Settings against a synthetic authenticated account.
-    fn setup() -> (MenuRuntime, Control) {
+    /// Open the Account page against a synthetic authenticated account.
+    fn open_account() -> (MenuRuntime, Control) {
         let mut menu = MenuRuntime::new(true, 2, "Fixture".into());
         menu.account.control_auth = Some(AuthState::Authenticated);
         menu.account.control_xuid = Some("11".into());
@@ -222,9 +229,59 @@ mod tests {
         menu.activate_settings_section(SettingSection::Account.definition().index);
         let mut control = Control::default();
         menu.sync_website_link(&mut control);
+        (menu, control)
+    }
+
+    /// Start a draft against the signed-in account.
+    fn setup() -> (MenuRuntime, Control) {
+        let (mut menu, control) = open_account();
         menu.activate(MenuAction::SettingsSupport(SupportAction::EditWebsiteCode));
         menu.edit_text("ABCD-EFGH");
         (menu, control)
+    }
+
+    #[test]
+    fn keyboard_focus_activates_the_button_before_editing() {
+        let (mut menu, _) = open_account();
+        let button = MenuAction::SettingsSupport(SupportAction::EditWebsiteCode);
+        menu.refresh_settings_focus([MenuAction::SearchSettings, button]);
+        menu.focus_pointer(MenuAction::SearchSettings);
+        menu.move_focus(1);
+        assert_eq!(menu.focused_action(), Some(button));
+        assert_eq!(menu.view().field, None);
+        menu.edit_text("text typed before opening");
+        menu.activate_focused();
+        assert_eq!(menu.view().field, Some(MenuField::WebsiteCode));
+        assert_eq!(menu.view().website_link.code.as_deref(), Some(""));
+        menu.edit_text("ABCD-EFGH");
+        assert_eq!(menu.view().website_link.code.as_deref(), Some("ABCD-EFGH"));
+    }
+
+    #[test]
+    fn opening_settings_search_retires_the_draft_and_reply() {
+        let (mut menu, _) = setup();
+        menu.activate(MenuAction::SearchSettings);
+        menu.edit_text(" ");
+        assert_eq!(menu.view().website_link.code.as_deref(), Some("ABCD-EFGH"));
+        menu.edit_text("volume");
+        menu.activate(MenuAction::ClearSettingsSearch);
+        assert_eq!(menu.view().website_link, WebsiteLinkView::default());
+
+        for search in [
+            MenuAction::SearchSettings,
+            MenuAction::SettingsFilter(SettingsFilter::Favorites),
+        ] {
+            let (mut menu, mut control) = setup();
+            menu.submit_website_link();
+            menu.sync_website_link(&mut control);
+            menu.activate(search);
+            if search == MenuAction::SearchSettings {
+                menu.edit_text("volume");
+            }
+            assert!(control.reply.take().unwrap().send(Status::Linked).is_err());
+            menu.sync_website_link(&mut control);
+            assert_eq!(menu.view().website_link, WebsiteLinkView::default());
+        }
     }
 
     #[test]

@@ -88,6 +88,10 @@ impl MenuRuntime {
 
     /// Focus `field` with its caret after the text, as a newly selected box.
     pub(super) fn focus_field(&mut self, field: MenuField) {
+        if field == MenuField::WebsiteCode && !self.website_code_editable() {
+            self.text.field = None;
+            return;
+        }
         if let MenuField::WorldOption(id) = field {
             self.worlds
                 .local_ui
@@ -140,6 +144,9 @@ impl MenuRuntime {
         self.text.caret_revision = self.text.caret_revision.wrapping_add(1);
         if field == MenuField::SkinName {
             self.sync_skin_name_draft();
+        }
+        if field == MenuField::SettingsQuery && self.settings_search_active() {
+            self.clear_website_link();
         }
     }
 

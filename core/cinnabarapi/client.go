@@ -117,13 +117,19 @@ type session struct {
 	loadouts        map[string]bridgecontract.CinnabarRemoteLoadout // guarded by Client.mu
 	emotes          map[string]receivedEmote                        // guarded by Client.mu
 	conn            *websocket.Conn
-	out             chan []byte
+	out             chan outgoingFrame
 	dirty           chan struct{} // visibility changed
 	visible         bool          // what the server holds; written only by the writer
 	nextID          uint32
 	pending         map[uint32]chan lookupReply // guarded by Client.mu
 	closed          chan struct{}
 	parameters      parameters
+}
+
+// outgoingFrame carries an optional sign-in that must still authorize the write.
+type outgoingFrame struct {
+	payload []byte
+	signIn  context.Context
 }
 
 // LookupResult contains matches in each requested identifier namespace.
@@ -260,7 +266,7 @@ func (c *Client) lookup(ctx context.Context, s *session, xuids, uuids []string) 
 	timer := time.NewTimer(lookupTimeout)
 	defer timer.Stop()
 	select {
-	case s.out <- payload:
+	case s.out <- outgoingFrame{payload: payload}:
 		c.logger.Debug("Cinnabar API lookup queued", "requested", len(xuids), "requested_uuids", len(uuids))
 	case <-s.closed:
 		return LookupResult{}, ErrUnavailable
@@ -358,7 +364,7 @@ func (c *Client) session(ctx context.Context, config Config) (bool, string, erro
 	}
 	defer conn.CloseNow()
 	s := &session{
-		conn: conn, out: make(chan []byte, 8), dirty: make(chan struct{}, 1),
+		conn: conn, out: make(chan outgoingFrame, 8), dirty: make(chan struct{}, 1),
 		loadoutDirty: make(chan struct{}, 1), loadouts: make(map[string]bridgecontract.CinnabarRemoteLoadout),
 		emoteDirty: make(chan struct{}, 1), emotes: make(map[string]receivedEmote),
 		parameters: c.parameters, visible: config.Visible, pending: make(map[uint32]chan lookupReply), closed: make(chan struct{}),
@@ -517,16 +523,16 @@ func (c *Client) write(ctx context.Context, stop context.CancelFunc, s *session)
 	ticker := time.NewTicker(time.Duration(s.parameters.PingIntervalMS) * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		var payload []byte
+		var frame outgoingFrame
 		visibilityChanged := false
 		select {
 		case <-ctx.Done():
 			return
-		case payload = <-s.out:
+		case frame = <-s.out:
 		case <-s.loadoutDirty:
-			payload = c.loadoutPayload(s)
+			frame.payload = c.loadoutPayload(s)
 		case <-s.emoteDirty:
-			payload = c.emotePayload(s)
+			frame.payload = c.emotePayload(s)
 		case <-s.dirty:
 			c.mu.Lock()
 			visible := c.config.Visible
@@ -539,13 +545,11 @@ func (c *Client) write(ctx context.Context, stop context.CancelFunc, s *session)
 			s.loadoutSent = false
 			c.mu.Unlock()
 			visibilityChanged = true
-			payload, _ = json.Marshal(visibilityMessage{Type: typeVisibility, Visible: visible})
+			frame.payload, _ = json.Marshal(visibilityMessage{Type: typeVisibility, Visible: visible})
 		case <-ticker.C:
-			payload = []byte(keepalivePing)
+			frame.payload = []byte(keepalivePing)
 		}
-		writeCtx, cancel := context.WithTimeout(ctx, writeTimeout)
-		err := s.conn.Write(writeCtx, websocket.MessageText, payload)
-		cancel()
+		err := c.writeFrame(ctx, s, frame)
 		if err != nil {
 			stop()
 			return
@@ -554,6 +558,27 @@ func (c *Client) write(ctx context.Context, stop context.CancelFunc, s *session)
 			c.logger.Debug("Cinnabar API visibility sent", "visible", s.visible)
 		}
 	}
+}
+
+// writeFrame drops a revoked link before sending and cancels its write if either lifetime ends.
+func (c *Client) writeFrame(ctx context.Context, s *session, frame outgoingFrame) error {
+	if frame.signIn == nil {
+		writeCtx, cancel := context.WithTimeout(ctx, writeTimeout)
+		defer cancel()
+		return s.conn.Write(writeCtx, websocket.MessageText, frame.payload)
+	}
+	if frame.signIn.Err() != nil {
+		c.finishLink(s, "unavailable")
+		return nil
+	}
+	writeCtx, cancel := context.WithTimeout(frame.signIn, writeTimeout)
+	defer cancel()
+	stop := context.AfterFunc(ctx, cancel)
+	defer stop()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return s.conn.Write(writeCtx, websocket.MessageText, frame.payload)
 }
 
 // release reports a well-formed release for the configured channel.

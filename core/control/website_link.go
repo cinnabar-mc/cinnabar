@@ -1,6 +1,7 @@
 package control
 
 import (
+	"context"
 	"encoding/json"
 	"net"
 
@@ -18,9 +19,11 @@ func (server *Server) serveWebsiteLink(conn net.Conn, id uint64, raw json.RawMes
 		return reply.invalid()
 	}
 	status := "unavailable"
-	auth := server.store.Auth()
-	if api, ok := server.cinnabarAPI().(interface{ LinkWebsite(string, string) string }); ok && auth.State == AuthSignedIn && auth.XUID == params.XUID {
-		status = api.LinkWebsite(params.XUID, params.Code)
+	signIn := server.store.signInContext(params.XUID)
+	if api, ok := server.cinnabarAPI().(interface {
+		LinkWebsite(context.Context, string, string) string
+	}); ok && signIn != nil {
+		status = api.LinkWebsite(signIn, params.XUID, params.Code)
 	}
 	return reply.ok(struct {
 		SchemaVersion uint32 `json:"schema_version"`

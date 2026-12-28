@@ -10,6 +10,14 @@ use {
 };
 
 impl MenuRuntime {
+    /// Whether the settings category is replaced by search results.
+    pub(in crate::menu) fn settings_search_active(&self) -> bool {
+        self.preferences
+            .settings
+            .filter
+            .search_active(self.text.settings_query.as_str())
+    }
+
     pub(in crate::menu) fn focus_settings_search(&mut self) -> bool {
         if self.nav.screen != launcher::menu::MenuScreen::Settings
             || self.nav.dialog.is_some()
@@ -60,6 +68,9 @@ impl MenuRuntime {
                 } else {
                     filter
                 };
+                if self.settings_search_active() {
+                    self.clear_website_link();
+                }
                 self.preferences.settings.slider_selected = None;
                 self.preferences.settings.key_remap = None;
                 self.preferences.settings.dropdown = None;

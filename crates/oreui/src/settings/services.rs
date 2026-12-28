@@ -144,8 +144,9 @@ fn website_link(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
         action,
     )?;
     if let Some(code) = &link.code {
+        let field = MenuAction::SettingsSupport(SupportAction::FocusWebsiteCode);
         let [left, right] = content.inset();
-        let bounds = content.row("", "", right - left, Some(edit), content.canvas.r(8.0))?;
+        let bounds = content.row("", "", right - left, Some(field), content.canvas.r(8.0))?;
         let middle = (bounds[1] + bounds[3]) * 0.5;
         let half = content.canvas.r(2.4);
         widgets::text_field_on_panel(
@@ -154,8 +155,8 @@ fn website_link(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
             [left, middle - half, right, middle + half],
             code,
             "XXXX-XXXX",
-            content.view.field == edit.text_field(),
-            Some(edit),
+            content.view.field == field.text_field(),
+            Some(field),
         )?;
     }
     Ok(())

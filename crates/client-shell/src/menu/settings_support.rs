@@ -7,6 +7,7 @@ impl MenuRuntime {
     pub(super) fn activate_support(&mut self, action: SupportAction) {
         match action {
             SupportAction::EditWebsiteCode => self.edit_website_code(),
+            SupportAction::FocusWebsiteCode => {}
             SupportAction::LinkWebsite => self.submit_website_link(),
             SupportAction::Dialog(dialog) => {
                 self.nav.dialog = Some(MenuDialog::SettingsSupport(dialog))
