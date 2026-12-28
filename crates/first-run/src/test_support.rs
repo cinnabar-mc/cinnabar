@@ -54,6 +54,7 @@ pub(super) fn pack_archive(texture: &[u8]) -> Vec<u8> {
         ("resource_pack/blocks.json", b"{}".as_slice()),
         ("resource_pack/textures/block.png", texture),
         ("behavior_pack/entities/fixture.json", b"{}".as_slice()),
+        ("behavior_pack/blocks/fixture.json", b"{}".as_slice()),
     ] {
         zip.start_file(name, zip::write::SimpleFileOptions::default())
             .unwrap();

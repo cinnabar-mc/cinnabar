@@ -20,7 +20,7 @@ pub(super) fn acquire(
     }
     let source = VanillaSource::read(manifest)?;
     let paths = source.local_paths(workspace)?;
-    if paths.is_unpacked() {
+    if paths.check_cache()? {
         paths.reclaim_stale_staging();
         println!(
             "Vanilla source is already available: {}",
@@ -122,6 +122,7 @@ mod tests {
             .local_paths(workspace.path())
             .unwrap();
         fs::create_dir_all(paths.cache.join("resource_pack")).unwrap();
+        fs::create_dir_all(paths.cache.join(vanilla_pack::BEHAVIOR_BLOCKS_DIR)).unwrap();
         fs::write(paths.cache.join("resource_pack/blocks.json"), b"{}").unwrap();
         let name = paths.cache.file_name().unwrap().to_str().unwrap();
         let stale = paths.cache.with_file_name(format!("{name}.extracting-1-1"));
@@ -132,5 +133,28 @@ mod tests {
         acquire(&manifest, workspace.path(), true).unwrap();
         assert!(!stale.exists());
         assert!(paths.is_unpacked());
+    }
+
+    #[test]
+    fn an_incomplete_cache_names_the_directory_to_move_aside() {
+        let workspace = tempfile::tempdir().unwrap();
+        let manifest = workspace.path().join("vanilla-source.json");
+        fs::write(&manifest, assets::VANILLA_SOURCE_MANIFEST).unwrap();
+        let paths = VanillaSource::read(&manifest)
+            .unwrap()
+            .local_paths(workspace.path())
+            .unwrap();
+        fs::create_dir_all(paths.cache.join("resource_pack")).unwrap();
+        fs::write(paths.cache.join("resource_pack/blocks.json"), b"{}").unwrap();
+
+        let error = acquire(&manifest, workspace.path(), true)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(vanilla_pack::BEHAVIOR_BLOCKS_DIR), "{error}");
+        assert!(
+            error.contains(&paths.cache.display().to_string()),
+            "{error}"
+        );
+        assert!(error.contains("move this directory aside"), "{error}");
     }
 }
