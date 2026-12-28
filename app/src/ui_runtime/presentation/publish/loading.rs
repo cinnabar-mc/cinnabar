@@ -145,6 +145,9 @@ pub(super) fn prepare_loading(
         // Keep completion pending if either readiness command needs queue capacity.
         if transfer_finished && network.finish_loading() {
             presentation.startup_mut().complete();
+            if let Some(session) = client_world.session.as_mut() {
+                session.joining = false;
+            }
         }
     }
     if released
