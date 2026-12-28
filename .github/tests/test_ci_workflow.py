@@ -184,16 +184,26 @@ class PlanTests(unittest.TestCase):
 
     def test_only_full_matrix_runs_use_windows_and_macos(self):
         """Hosted macOS and Windows runners are scarce, and pull requests must not queue for them."""
-        for event, every_os in (("pull_request", False), ("push", False), ("schedule", True), ("workflow_dispatch", True)):
+        linux, every_os = ["ubuntu-latest"], ["ubuntu-latest", "windows-latest", "macos-latest"]
+        for event, expected in (("pull_request", linux), ("push", linux),
+                                ("schedule", every_os), ("workflow_dispatch", every_os)):
             code, chosen = self.plan(event, "", "os")
-            self.assertEqual(code, 0, event)
-            self.assertEqual(json.loads(chosen) != ["ubuntu-latest"], every_os, event)
+            self.assertEqual((code, json.loads(chosen)), (0, expected), event)
         for name, lines in jobs().items():
             [runner] = re.findall(r"^    runs-on: (.+)$", lines, re.MULTILINE)
             if runner == "${{ matrix.os }}":
                 self.assertIn("        os: ${{ fromJSON(needs.changes.outputs.os) }}\n", lines, name)
             elif runner != "ubuntu-latest" and name != "windows-tests":  # It needs `windows-build`'s archive.
-                self.assertIn(f"contains(fromJSON(needs.changes.outputs.os), '{runner}')", lines, name)
+                self.assertIn("    if: needs.changes.outputs.run == 'true' && "
+                              f"contains(fromJSON(needs.changes.outputs.os), '{runner}')\n", lines, name)
+
+    def test_pull_requests_start_no_other_macos_or_windows_workflow(self):
+        """The iOS build runs on a Mac; packaging builds it for every nightly instead."""
+        for workflow in WORKFLOW.parent.glob("*.yml"):
+            text = workflow.read_text()
+            if workflow != WORKFLOW and re.search(r"^  pull_request", text, re.MULTILINE):
+                for runner in re.findall(r"^    runs-on: (.+)$", text, re.MULTILINE):
+                    self.assertRegex(runner, r"^ubuntu-", workflow.name)
 
     def test_scheduled_run_retries_a_failure_once(self):
         for earlier in ("", "failure", "cancelled failure", "cancelled cancelled"):
