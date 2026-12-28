@@ -17,6 +17,15 @@ pub fn read(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
     open(path)?.read(limit)
 }
 
+/// Private companions cannot alias another component through a hard link.
+pub(crate) fn read_private(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
+    let mut opened = open(path)?;
+    if output::links(&opened.file)? != 1 {
+        return Err(io::Error::other("linked companion"));
+    }
+    opened.read(limit)
+}
+
 /// Resolves directory aliases and opens the leaf without following links.
 #[cfg(unix)]
 fn open(path: &Path) -> io::Result<Opened> {

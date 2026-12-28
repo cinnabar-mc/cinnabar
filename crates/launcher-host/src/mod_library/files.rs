@@ -60,7 +60,13 @@ pub(super) fn remove<B: Backend>(
     receipt: &B::Receipt,
     permit: &B::Permit,
 ) -> Result<(), String> {
-    for file in std::iter::once(path).chain(companion) {
+    let storage = companion.map(mod_api::storage::companion);
+    for file in storage
+        .as_deref()
+        .into_iter()
+        .chain(companion)
+        .chain(std::iter::once(path))
+    {
         B::confirm(receipt, registration)?;
         permit.confirm()?;
         match fs::remove_file(file) {

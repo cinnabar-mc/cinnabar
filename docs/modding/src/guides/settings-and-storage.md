@@ -1,6 +1,6 @@
 # Settings and storage
 
-A personal mod has exactly one place to persist data it reads back: the `settings` interface, backed by a companion file that belongs to your component. For files meant for the player, such as exports and recordings, it can also write to an [output folder](#output-folders). There is no other filesystem access.
+A personal mod with the `settings` grant can save JSON preferences through `settings` and named byte documents through [`storage`](../reference/storage.md). For files meant for the player, such as exports and recordings, it can also write to an [output folder](#output-folders). There is no other filesystem access.
 
 ```rust
 use mod_api::bindings::cinnabar::extension::settings;
@@ -22,6 +22,23 @@ Rules the host enforces on `save`:
 - The write is staged during the callback and queued only after the callback succeeds: a callback that traps saves nothing from that callback. The background writer replaces the companion atomically; a successful `save` does not mean the disk write has finished.
 
 `load` returns the stored string as-is, or an empty string when nothing has been saved. Parsing and migrating it is your job.
+
+## Private documents
+
+Use `storage::write("notes", bytes)` to save opaque bytes. An accepted request stays pending until the callback succeeds and the background worker finishes. Call `storage::poll()` once per later frame while waiting. Handle an error from either call. A failed callback discards its request and leaves any completion it polled available again.
+
+| Request | Completion |
+| --- | --- |
+| `list()` | `Names` in lowercase, sorted by name |
+| `read(name)` | `Data` with the exact bytes, including an empty value, or `Missing` |
+| `write(name, data)` | `Done` after atomic replacement |
+| `remove(name)` | `Done` or `Missing` |
+
+Only one request may be outstanding. Poll its result before submitting the next request, including a read after a write. Polling without a request returns an error. More than eight calls per callback, including polls and refusals, trap the guest. A world change or guest restart clears the pending result. Committed disk work still drains on normal exit.
+
+Use visible ASCII names of up to 128 bytes. Letter case is ignored, so `Notes` and `notes` replace the same value. The [output folder](#output-folders) name restrictions apply to each name, and separators are forbidden. Each document can hold 512 KiB. The component may keep 128 documents totaling at most 32 MiB. See the [limits](../reference/limits.md) for the SDK constants.
+
+The host stores all names and bytes in one file beside the JSON companion, replacing its final `.json` with `.documents`. It follows the same marketplace transfers and removal rules as settings. Reinstalling at the same path reuses surviving companions. Removing the mod through the library deletes its unshared companions. Move both files when moving the component yourself.
 
 ## Writing settings that survive your own updates
 

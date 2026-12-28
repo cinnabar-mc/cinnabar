@@ -23,6 +23,7 @@ impl Instance {
         self.cancel_continuation();
         let state = self.store.data_mut();
         state.clear_world_output();
+        state.storage = Default::default();
         state.terrain.clear_world();
         state.player_state.revoke();
         state.snapshot = None;

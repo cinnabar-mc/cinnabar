@@ -506,6 +506,34 @@ interface settings {
     save: func(json: string) -> result<_, string>;
 }
 
+/// Private byte documents. One request may be outstanding until polled to completion.
+/// Grants: `settings`.
+interface storage {
+    /// Progress or successful result of the outstanding request.
+    variant completion {
+        /// Poll again in a later callback.
+        pending,
+        /// Sorted names returned by list.
+        names(list<string>),
+        /// The bytes returned by read, possibly empty.
+        data(list<u8>),
+        /// The document to read or remove did not exist.
+        missing,
+        /// The write or removal succeeded.
+        done,
+    }
+    /// Request the sorted, lowercase document names.
+    %list: func() -> result<_, string>;
+    /// Request one document by case-insensitive ASCII name.
+    read: func(name: string) -> result<_, string>;
+    /// Stage an atomic replacement after this callback succeeds.
+    write: func(name: string, data: list<u8>) -> result<_, string>;
+    /// Request deletion of one document.
+    remove: func(name: string) -> result<_, string>;
+    /// Consume a completed request or error. A new request stays pending through this callback.
+    poll: func() -> result<completion, string>;
+}
+
 /// Output folders in the player's home folder. A mod only writes: it cannot read, list, rename
 /// or delete files. Requests run in order in the background once the callback succeeds, and
 /// queued ones may be lost if the client exits. Limits are the constants in `mod_api::files`.
@@ -1452,6 +1480,7 @@ world extension {
     import events;
     import panel;
     import settings;
+    import storage;
     import files;
     import render;
     import budget;

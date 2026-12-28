@@ -242,3 +242,10 @@ kind = "defect"
 paths = ["docs/marketplace.md", "crates/launcher-host/src/marketplace.rs"]
 summary = "Marketplace entry points stay hidden; a first send that fails is not retried until an account change or restart, and production and real-domain acceptance are missing."
 closes_when = "Production passes and failures retry."
+
+[[gap]]
+id = "mod-api-document-storage"
+kind = "unverified"
+paths = ["crates/mod-host/src/runtime/storage.rs", "crates/launcher-host/src/mod_library/marketplace.rs"]
+summary = "Private document persistence and marketplace transfer lack live desktop acceptance."
+closes_when = "A live mod reads its saved bytes after restart and update, reports a write failure and loses the documents on removal."

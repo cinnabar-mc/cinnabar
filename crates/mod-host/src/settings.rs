@@ -14,6 +14,7 @@ use std::{
 #[derive(Default)]
 struct Pending {
     json: Option<String>,
+    storage: Option<crate::runtime::storage::Job>,
     error: Option<String>,
     closing: bool,
 }
@@ -123,21 +124,30 @@ impl SettingsWriter {
             .name("cinnabar-mod-settings".into())
             .spawn(move || {
                 loop {
-                    let json = {
+                    let (json, storage) = {
                         let mut pending = thread_shared
                             .pending
                             .lock()
                             .unwrap_or_else(|error| error.into_inner());
-                        while pending.json.is_none() && !pending.closing {
+                        while pending.json.is_none()
+                            && pending.storage.is_none()
+                            && !pending.closing
+                        {
                             pending = thread_shared
                                 .wake
                                 .wait(pending)
                                 .unwrap_or_else(|error| error.into_inner());
                         }
-                        let Some(json) = pending.json.take() else {
+                        if pending.json.is_none() && pending.storage.is_none() {
                             break;
                         };
-                        json
+                        (pending.json.take(), pending.storage.take())
+                    };
+                    if let Some(job) = storage {
+                        job.run(&worker_destination);
+                    }
+                    let Some(json) = json else {
+                        continue;
                     };
                     if let Err(error) = write(&worker_destination, &json) {
                         let mut pending = thread_shared
@@ -173,6 +183,21 @@ impl SettingsWriter {
         self.shared.wake.notify_one();
     }
 
+    /// Never coalesce a document operation or block on disk during publication.
+    pub fn submit_storage(&self, job: crate::runtime::storage::Job) {
+        let mut pending = self
+            .shared
+            .pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if pending.storage.is_some() {
+            job.refuse();
+            return;
+        }
+        pending.storage = Some(job);
+        self.shared.wake.notify_one();
+    }
+
     pub fn take_error(&self) -> Option<String> {
         self.shared
             .pending
@@ -198,6 +223,14 @@ impl Drop for SettingsWriter {
 }
 
 fn write_companion(destination: &Path, json: &str) -> io::Result<()> {
+    replace(destination, |file| file.write_all(json.as_bytes()))
+}
+
+/// Publish a complete companion from a fresh file in the same directory.
+pub(crate) fn replace(
+    destination: &Path,
+    write: impl FnOnce(&mut std::fs::File) -> io::Result<()>,
+) -> io::Result<()> {
     static NEXT_WRITE: AtomicU64 = AtomicU64::new(0);
     let temporary = destination.with_extension(format!(
         "pending-{}-{}",
@@ -211,7 +244,7 @@ fn write_companion(destination: &Path, json: &str) -> io::Result<()> {
             .create_new(true)
             .open(&temporary)?;
         created = true;
-        file.write_all(json.as_bytes())?;
+        write(&mut file)?;
         file.sync_all()?;
         drop(file);
         std::fs::rename(&temporary, destination)

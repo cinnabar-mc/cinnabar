@@ -41,7 +41,7 @@ Grant names below are the `ModGrants` field names; the label is what the permiss
 | `movement` | Movement | Movement snapshots, jump pulses, movement intents and control modes |
 | `commands` | Commands | Requesting the named commands only; the list is part of the grant |
 | `chat` | Chat | [Chat handlers](presentation.md#outgoing-chat): read and stop the messages and commands the player sends, and read, rewrite and hide [received chat](presentation.md#incoming-chat), including whispers and command output |
-| `settings` | Settings file | The companion settings file in [Settings and storage](settings-and-storage.md) |
+| `settings` | Settings file | The companion settings file and private byte documents in [Settings and storage](settings-and-storage.md) |
 | `files` | Output folders | Writing files in new folders the player names with the listed commands; the list is part of the grant. See [Settings and storage](settings-and-storage.md#output-folders) |
 | `render` | Rendering | Post-process passes and world primitives |
 | `render_depth` | Scene depth | Lets render passes read scene depth |

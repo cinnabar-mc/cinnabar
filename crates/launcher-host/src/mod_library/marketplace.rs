@@ -119,28 +119,34 @@ fn migrate<B: Backend>(
 fn copy_settings<B: Backend>(previous: &Path, successor: &Path) -> Result<(), String> {
     let companion = B::settings_companion(previous);
     let next = B::settings_companion(successor);
-    if same_path(&companion, &next) {
+    if super::paths::resolved_component(&companion) == super::paths::resolved_component(&next) {
         return Ok(());
     }
-    match std::fs::File::open(&companion) {
-        Ok(mut source) => {
-            let parent = next.parent().ok_or("Missing settings directory.")?;
-            let mut staged = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
-            std::io::copy(&mut source, &mut staged).map_err(|e| e.to_string())?;
-            staged.as_file().sync_all().map_err(|e| e.to_string())?;
-            staged.persist(&next).map_err(|e| e.to_string())?;
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            // An unfinished destination cannot supply defaults from an earlier admission.
-            match std::fs::remove_file(next) {
-                Ok(()) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => return Err(error.to_string()),
+    copy_companion(&companion, &next, mod_api::MAX_SETTINGS_BYTES)?;
+    copy_companion(
+        &mod_api::storage::companion(&companion),
+        &mod_api::storage::companion(&next),
+        mod_api::storage::MAX_STORAGE_FILE_BYTES,
+    )
+}
+
+/// A missing predecessor clears stale successor data. Never follow a companion link.
+fn copy_companion(source: &Path, target: &Path, limit: usize) -> Result<(), String> {
+    match crate::marketplace::read_companion(source, limit) {
+        Ok(bytes) => crate::marketplace::save(target, &bytes).map_err(|e| e.to_string()),
+        Err(error)
+            if error
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
+        {
+            match std::fs::remove_file(target) {
+                Ok(()) => Ok(()),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(error) => Err(error.to_string()),
             }
         }
-        Err(error) => return Err(error.to_string()),
+        Err(error) => Err(error.to_string()),
     }
-    Ok(())
 }
 
 /// Waits for final guest writes, preserves settings for a replacement and deletes signed evidence last.
@@ -175,10 +181,13 @@ pub(super) fn retire<B: Backend>(
                 && same_path(&B::settings_companion(entry.component()), &companion)
         });
     // Keep the source until companion cleanup succeeds, so recovery can retry every file.
-    if !shared && companion.try_exists().map_err(|e| e.to_string())? {
-        files::remove::<B>(&companion, None, registration, &receipt, &permit)?;
-    }
-    files::remove::<B>(previous, None, registration, &receipt, &permit)?;
+    files::remove::<B>(
+        previous,
+        (!shared).then_some(&companion),
+        registration,
+        &receipt,
+        &permit,
+    )?;
     crate::marketplace::retire_receipt(previous, guard).map_err(|e| e.to_string())
 }
 

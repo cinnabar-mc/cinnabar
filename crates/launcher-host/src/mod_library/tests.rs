@@ -285,6 +285,8 @@ fn resent_marketplace_release_drops_a_stale_enabled_entry_and_lands_in_my_mods()
     fs::create_dir_all(&mods).unwrap();
     fs::create_dir_all(&config).unwrap();
     let (download, target) = crate::marketplace::tests::staged(&mods);
+    let documents = mod_api::storage::companion(&Fixture::settings_companion(&target));
+    fs::write(&documents, b"saved").unwrap();
     // The earlier copy was enabled, then its file was deleted outside Mods.
     fs::write(config.join("selection"), target.to_str().unwrap()).unwrap();
     let message = super::marketplace::install::<Fixture>(
@@ -296,6 +298,7 @@ fn resent_marketplace_release_drops_a_stale_enabled_entry_and_lands_in_my_mods()
     );
     assert!(message.contains("My mods"), "{message}");
     assert!(target.exists(), "{message}");
+    assert_eq!(fs::read(documents).unwrap(), b"saved");
     let library = scan_cached::<Fixture>(&mods, &config, message, &mut BTreeMap::new());
     assert_eq!(library.installed.len(), 1);
     assert!(
@@ -534,6 +537,8 @@ fn marketplace_same_or_fewer_grants_replace_retired_files_and_keep_enabled_state
         }
         let companion = Fixture::settings_companion(&old);
         fs::write(&companion, b"saved choices").unwrap();
+        let documents = mod_api::storage::companion(&companion);
+        fs::write(&documents, b"saved documents").unwrap();
         let mut retired = false;
         let message = super::marketplace::install::<Fixture>(
             download,
@@ -559,6 +564,14 @@ fn marketplace_same_or_fewer_grants_replace_retired_files_and_keep_enabled_state
             fs::read(Fixture::settings_companion(&files[0].1)).unwrap(),
             b"saved choices"
         );
+        assert!(!documents.exists());
+        assert_eq!(
+            fs::read(mod_api::storage::companion(&Fixture::settings_companion(
+                &files[0].1
+            )))
+            .unwrap(),
+            b"saved documents"
+        );
         let receipts: Vec<_> = fs::read_dir(mods.join(".marketplace"))
             .unwrap()
             .flatten()
@@ -580,6 +593,8 @@ fn marketplace_expanded_grants_keep_the_old_version_until_the_new_one_is_enabled
     );
     let guard = download.guard();
     Fixture::apply(Action::Enable(0), &config, Some(&old), "enable".into()).unwrap();
+    let documents = mod_api::storage::companion(&Fixture::settings_companion(&old));
+    fs::write(&documents, b"previous").unwrap();
     let message = super::marketplace::install::<Fixture>(
         download,
         &config,
@@ -596,6 +611,9 @@ fn marketplace_expanded_grants_keep_the_old_version_until_the_new_one_is_enabled
         .find(|(_, path)| path != &old)
         .unwrap();
     assert_eq!(guard.predecessors(&next, 3000), vec![old.clone()]);
+    let successor = mod_api::storage::companion(&Fixture::settings_companion(&next));
+    assert!(!successor.exists());
+    assert_eq!(fs::read(&documents).unwrap(), b"previous");
     super::marketplace::enable::<Fixture>(
         &next,
         &config,
@@ -607,6 +625,8 @@ fn marketplace_expanded_grants_keep_the_old_version_until_the_new_one_is_enabled
     .unwrap();
     assert!(!old.exists());
     assert_eq!(Fixture::registered(&config)[0].component(), next);
+    assert!(!documents.exists());
+    assert_eq!(fs::read(successor).unwrap(), b"previous");
 }
 
 #[test]
@@ -701,4 +721,54 @@ fn marketplace_successor_starts_with_final_predecessor_settings() {
 #[test]
 fn marketplace_successor_init_save_cannot_discard_predecessor_settings() {
     settings_update(true);
+}
+
+#[test]
+fn storage_removal_clears_documents_before_reinstall() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("zoom.wasm");
+    let documents = mod_api::storage::companion(&Fixture::settings_companion(&path));
+    fs::write(&path, b"1.0.0").unwrap();
+    fs::write(&documents, b"private").unwrap();
+    let id = installed(root.path())[0].0.id;
+    worker::perform::<Fixture>(
+        Action::Remove(id),
+        root.path(),
+        root.path(),
+        &mut 0,
+        &mut || panic!("no picker"),
+        &mut |_| Ok(Permit(Arc::new(AtomicBool::new(true)))),
+    )
+    .unwrap();
+    assert!(!documents.exists());
+    assert!(!path.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn storage_link_blocks_transfer_and_preserves_the_predecessor() {
+    let root = tempfile::tempdir().unwrap();
+    let mods = root.path().join("mods");
+    let config = root.path().join("config");
+    fs::create_dir_all(&mods).unwrap();
+    let (download, old) = crate::marketplace::tests::staged_update(&mods, serde_json::json!({}));
+    Fixture::apply(Action::Enable(0), &config, Some(&old), "enable".into()).unwrap();
+    let documents = mod_api::storage::companion(&Fixture::settings_companion(&old));
+    let unrelated = root.path().join("unrelated");
+    fs::write(&unrelated, b"private").unwrap();
+    std::os::unix::fs::symlink(&unrelated, &documents).unwrap();
+    let message = super::marketplace::install::<Fixture>(
+        download,
+        &config,
+        "replace".into(),
+        3000,
+        &mut |_| Ok(Permit(Arc::new(AtomicBool::new(true)))),
+    );
+    assert!(
+        message.starts_with("Marketplace installation held"),
+        "{message}"
+    );
+    assert_eq!(Fixture::registered(&config)[0].component(), old);
+    assert!(old.exists());
+    assert_eq!(fs::read(unrelated).unwrap(), b"private");
 }
