@@ -5,7 +5,10 @@ use std::sync::Mutex;
 use std::task::{Context, Poll, ready};
 
 use crate::packet_relay::{BatchWriter, PreparedBatch};
-use bedrock_protocol_1_26_70::{packets::PacketId, wire};
+use bedrock_protocol_1_26_70::{
+    packets::{self, PacketId},
+    wire,
+};
 use bridge::{BridgeError, FrameWritten};
 use bytes::Bytes;
 use simulation_clock::Moment;
@@ -17,7 +20,7 @@ use crate::{Packet, ProtocolError};
 /// The write half of a play session: frames whole batches without borrowing the session.
 pub struct PlayOutbound {
     writer: BatchWriter,
-    finish_loading: Vec<Packet>,
+    pending_initialization: Option<u64>,
     cache_status: SharedCacheStatus,
     pending: VecDeque<PendingBatch>,
 }
@@ -38,21 +41,26 @@ enum BatchState {
         batch: PreparedBatch,
         accepting: Option<Mutex<AcceptFrame>>,
     },
-    Written(FrameWritten),
+    Written {
+        ticket: FrameWritten,
+        initializes: bool,
+    },
     Done,
 }
 
 /// An entire submitted batch, retained until its exact frame flushes across cancelled waits.
 struct PendingBatch {
     state: BatchState,
+    recovery: Option<u64>,
     status_epoch: Option<u64>,
     picks: Vec<crate::packet_tap::PickEntry>,
 }
 
 impl PendingBatch {
     /// Transfers ordinary packet ownership before the first capacity or flush wait.
-    fn new(packets: Vec<Packet>, opportunity: Option<Moment>) -> Self {
+    fn new(packets: Vec<Packet>, opportunity: Option<Moment>, recovery: Option<u64>) -> Self {
         Self {
+            recovery,
             picks: Vec::new(),
             state: BatchState::Queued {
                 packets,
@@ -148,13 +156,43 @@ impl PendingBatch {
                             .as_mut()
                             .poll(cx)
                     )?;
-                    self.state = BatchState::Written(written);
+                    self.state = BatchState::Written {
+                        ticket: written,
+                        initializes: self.recovery.is_some_and(|id| {
+                            !batch.replaced || initializes_player(&batch.frame, id)
+                        }),
+                    };
                 }
-                BatchState::Written(written) => return Pin::new(written).poll(cx),
+                BatchState::Written {
+                    ticket,
+                    initializes,
+                } => {
+                    ready!(Pin::new(ticket).poll(cx))?;
+                    if *initializes {
+                        self.recovery = None;
+                    }
+                    return Poll::Ready(Ok(()));
+                }
                 BatchState::Done => return Poll::Ready(Ok(())),
             }
         }
     }
+}
+
+/// A relay can replace the recovery batch with packets for a different player.
+fn initializes_player(frame: &Bytes, runtime_id: u64) -> bool {
+    let id = PacketId::SetLocalPlayerAsInitialized;
+    wire::Frames::new(frame.slice(1..), usize::MAX).any(|entry| {
+        let Ok(entry) = entry else { return false };
+        let header = entry.header();
+        header.id == id as u32
+            && header.sender_subclient == 0
+            && header.target_subclient == 0
+            && matches!(
+                crate::codec::decode_body(id, &entry.body()),
+                Ok(packets::Packet::SetLocalPlayerAsInitialized(packet)) if packet.player_id.0 == runtime_id
+            )
+    })
 }
 
 /// Retires stale status entries while preserving the relay's other bytes and packet order.
@@ -176,7 +214,7 @@ impl<R: bridge::FrameRead> PlaySession<R> {
     pub fn outbound(&mut self) -> Result<PlayOutbound, ProtocolError> {
         Ok(PlayOutbound {
             writer: self.transport.batch_writer(),
-            finish_loading: self.take_finish_loading_packets(),
+            pending_initialization: self.pending_initialization.take(),
             cache_status: self.cache_status.clone(),
             pending: VecDeque::new(),
         })
@@ -196,22 +234,31 @@ impl PlayOutbound {
         for packet in &packets {
             crate::codec::validate_packet(packet)?;
         }
-        if let Some(now) = opportunity
+        let recovery = if let Some(now) = opportunity
             && self
                 .cache_status
                 .lock()
                 .expect("cache status lock")
                 .take_startup_stall(now)
         {
-            packets.append(&mut self.finish_loading);
+            self.pending_initialization.take()
+        } else {
+            None
+        };
+        if let Some(id) = recovery {
+            packets.extend(super::startup::loading_finished(id));
         }
         if !packets.is_empty() || opportunity.is_some() {
             self.pending
-                .push_back(PendingBatch::new(packets, opportunity));
+                .push_back(PendingBatch::new(packets, opportunity, recovery));
         }
         poll_fn(|cx| {
             while let Some(batch) = self.pending.front_mut() {
                 let result = ready!(batch.poll(&self.writer, &self.cache_status, cx));
+                // A relay drop or failed write leaves initialization to presentation.
+                if let Some(id) = batch.recovery {
+                    self.pending_initialization = Some(id);
+                }
                 self.pending.pop_front();
                 if let Err(error) = result {
                     return Poll::Ready(Err(ProtocolError::Bridge(error.into())));
@@ -222,8 +269,17 @@ impl PlayOutbound {
         .await
     }
 
+    /// True until presentation takes the packets or recovery flushes initialization.
+    pub fn initialization_pending(&self) -> bool {
+        self.pending_initialization.is_some()
+            || self.pending.iter().any(|batch| batch.recovery.is_some())
+    }
+
     /// Takes the one-shot loading-end and initialization packets the session would send.
     pub fn take_finish_loading(&mut self) -> Vec<Packet> {
-        std::mem::take(&mut self.finish_loading)
+        self.pending_initialization
+            .take()
+            .map(super::startup::loading_finished)
+            .unwrap_or_default()
     }
 }
