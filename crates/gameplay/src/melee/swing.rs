@@ -10,6 +10,7 @@ pub struct SwingTracker {
     completed_tick: Option<u64>,
     attempted_tick: Option<u64>,
     attempt_revision: u64,
+    started_revision: u64,
     deferred_attempt: Option<(u64, [i32; 2])>,
     prior_tick_states: [Counter; 2],
     started: Option<i32>,
@@ -129,6 +130,7 @@ impl SwingTracker {
         if self.authority != Some(authority) {
             *self = Self {
                 authority: Some(authority),
+                started_revision: self.started_revision,
                 ..Self::default()
             };
         }
@@ -231,7 +233,10 @@ impl SwingTracker {
         fresh_press: bool,
     ) -> bool {
         if self.authority.is_none() && self.attempted_tick.is_some_and(|previous| tick < previous) {
-            *self = Self::default();
+            *self = Self {
+                started_revision: self.started_revision,
+                ..Self::default()
+            };
         }
         let deferred = self
             .deferred_attempt
@@ -262,7 +267,10 @@ impl SwingTracker {
             |(_, values)| values[1],
         );
         let bedrock = self.states[0].try_start(duration);
-        self.states[1].try_start(java_duration);
+        let java = self.states[1].try_start(java_duration);
+        if bedrock || java {
+            self.started_revision = self.started_revision.wrapping_add(1);
+        }
         self.states[0].duration = duration.max(1);
         self.states[1].duration = java_duration.max(1);
         self.attempted_tick = Some(tick);
@@ -293,6 +301,11 @@ impl SwingTracker {
                 );
             self.deferred_attempt = Some((tick, durations));
         }
+    }
+
+    /// A wrapping counter of attempts that start either animation, retained across authority resets.
+    pub fn started_revision(&self) -> u64 {
+        self.started_revision
     }
 
     /// Returns the latest accepted wire duration for callers that use the scalar start API.
@@ -471,6 +484,58 @@ impl SwingTracker {
 mod tests {
     use super::SwingTracker;
     use crate::movement::MiningEffects;
+
+    #[test]
+    fn started_revision_counts_both_modes_once_and_either_mode_alone() {
+        for (bedrock_duration, java_duration, bedrock_admitted) in [(6, 12, true), (12, 6, false)] {
+            let mut tracker = SwingTracker::default();
+            assert_eq!(tracker.started_revision(), 0);
+            assert!(tracker.try_swing(1, 12));
+            assert_eq!(tracker.started_revision(), 1);
+            assert!(!tracker.try_swing(1, 12));
+            assert!(!tracker.try_swing(2, 12));
+            assert_eq!(tracker.started_revision(), 1);
+
+            assert_eq!(
+                tracker.try_swing_guarded(5, bedrock_duration, Some(java_duration), false),
+                bedrock_admitted
+            );
+            assert_eq!(tracker.states[0].counter == Some(-1), bedrock_admitted);
+            assert_eq!(tracker.states[1].counter == Some(-1), !bedrock_admitted);
+            assert_eq!(tracker.started_revision(), 2);
+        }
+    }
+
+    #[test]
+    fn started_revision_counts_a_deferred_swing_only_when_admitted() {
+        let mut tracker = SwingTracker::default();
+        let mut candidate = tracker.clone();
+        assert!(candidate.try_swing(1, 6));
+        tracker.defer_unadmitted_attempt(&candidate);
+        tracker.published_progress(1);
+        assert_eq!(tracker.started_revision(), 0);
+        assert!(tracker.try_swing(1, 6));
+        assert_eq!(tracker.started_revision(), 1);
+    }
+
+    #[test]
+    fn started_revision_survives_authority_and_unbound_clock_resets() {
+        use super::{LocalMovementEffectTimeline, PositionAuthorityGeneration, SessionGeneration};
+
+        let mut tracker = SwingTracker::default();
+        assert!(tracker.try_swing(10, 6));
+        assert!(tracker.try_swing(1, 6));
+        assert_eq!(tracker.started_revision(), 2);
+
+        let session = SessionGeneration::new(1);
+        let effects = LocalMovementEffectTimeline::default();
+        tracker.sync_ticks((session, PositionAuthorityGeneration::new(1)), 1, &effects);
+        assert!(tracker.try_swing(1, 6));
+        tracker.sync_ticks((session, PositionAuthorityGeneration::new(2)), 1, &effects);
+        assert_eq!(tracker.started_revision(), 3);
+        assert!(tracker.try_swing(1, 6));
+        assert_eq!(tracker.started_revision(), 4);
+    }
 
     /// A drawn speed changes neither when a swing starts nor the samples other consumers keep.
     #[test]

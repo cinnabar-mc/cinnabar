@@ -19,6 +19,7 @@ pub(crate) fn world_inventory_keys()
 }
 
 pub(crate) fn configure_client_authority_systems(app: &mut App) {
+    configure_emote_swing_cancellation(app);
     app.init_resource::<client_interaction::movement::LocomotionState>();
     app.init_resource::<crate::ui_runtime::touch_pointer::UiPointerSource>();
     app.init_resource::<crate::ui_runtime::touch_pointer::UiTouchStep>();
@@ -111,12 +112,8 @@ pub(crate) fn configure_client_authority_systems(app: &mut App) {
     .configure_sets(Update, IdleScreenReaders.run_if(screen_readers_due))
     .add_systems(
         Update,
-        (
-            finalize_semantic_input_after_ui_authority
-                .after(client_state::ShellFrameSet::FinalFocus),
-            crate::ui_runtime::emotes::cancel_emote_from_gameplay,
-        )
-            .chain()
+        finalize_semantic_input_after_ui_authority
+            .after(client_state::ShellFrameSet::FinalFocus)
             .in_set(ClientFrameSet::SemanticFinalize),
     )
     .configure_sets(
@@ -172,5 +169,15 @@ pub(crate) fn configure_client_authority_systems(app: &mut App) {
         Update,
         crate::ui_runtime::data_driven::publish_host_screens
             .before(drain_committed_ui_before_authority),
+    );
+}
+
+/// Cancels local dances after swing admission and before the frame samples its actor and UI poses.
+pub(crate) fn configure_emote_swing_cancellation(app: &mut App) {
+    app.add_systems(
+        Update,
+        crate::ui_runtime::emotes::cancel_emote_from_swing
+            .after(ClientFrameSet::NetworkSend)
+            .before(ClientFrameSet::ActorPreparation),
     );
 }
