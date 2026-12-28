@@ -92,11 +92,14 @@ mod tests {
             ),
         ] {
             let mut ledger = PlayerInventoryLedger::default();
-            let mut event = pearl_slot(0, 3);
-            let InventoryEvent::Slot(slot) = &mut event else {
+            let InventoryEvent::Slot(slot) = pearl_slot(0, 3) else {
                 unreachable!()
             };
-            slot.identity.container = ContainerIdentity::window(window);
+            let event = InventoryEvent::Content(InventoryContentEvent {
+                container: ContainerIdentity::window(window),
+                slots: vec![slot.stack].into(),
+                storage_item: NetworkItemStack::empty(),
+            });
             ledger.apply(&event);
             let stale = ledger.ammunition_source(target).unwrap();
             ledger.apply(&event);
