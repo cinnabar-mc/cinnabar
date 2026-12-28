@@ -1,5 +1,8 @@
 mod payload;
 
+#[cfg(test)]
+mod matching_tests;
+
 use std::sync::Arc;
 
 use crate::{
@@ -148,19 +151,13 @@ impl SubChunk {
     /// Compares resolved block values and layers, independent of wire headers and palette packing.
     #[must_use]
     pub fn blocks_match(&self, other: &Self) -> bool {
-        self.storages == other.storages
+        Arc::ptr_eq(&self.storages, &other.storages)
             || (self.storages.len() == other.storages.len()
                 && self
                     .storages
                     .iter()
                     .zip(other.storages.iter())
-                    .all(|(a, b)| {
-                        (0..16).all(|x| {
-                            (0..16).all(|z| {
-                                (0..16).all(|y| a.runtime_id(x, y, z) == b.runtime_id(x, y, z))
-                            })
-                        })
-                    }))
+                    .all(|(a, b)| layer_blocks_match(a, b)))
     }
 
     /// Decodes one network sub-chunk, ignoring any bytes vanilla would leave unread.
@@ -316,6 +313,30 @@ impl SubChunk {
         }
         changed || self.storages.len() != previous_layers
     }
+}
+
+/// Equal logical words prove equality only with the same packing and palette.
+fn layer_blocks_match(a: &PalettedStorage, b: &PalettedStorage) -> bool {
+    let cell_matches = |linear| {
+        a.palette_index(linear).and_then(|i| a.palette().get(i))
+            == b.palette_index(linear).and_then(|i| b.palette().get(i))
+    };
+    let bits = a.bits_per_index();
+    if bits == b.bits_per_index() && a.palette() == b.palette() {
+        let (left, right) = (a.words(), b.words());
+        if left == right || bits == 0 {
+            return true;
+        }
+        if left.len() == right.len() {
+            let per_word = u32::BITS as usize / usize::from(bits);
+            return left.iter().zip(right).enumerate().all(|(i, (x, y))| {
+                // Padding and duplicate palette entries can differ without changing a block.
+                let start = i * per_word;
+                x == y || (start..(start + per_word).min(BLOCKS_PER_SUB_CHUNK)).all(cell_matches)
+            });
+        }
+    }
+    (0..BLOCKS_PER_SUB_CHUNK).all(cell_matches)
 }
 
 fn read_block_storage(reader: &mut Reader<'_>, ids: &dyn BlockIds) -> PalettedStorage {
