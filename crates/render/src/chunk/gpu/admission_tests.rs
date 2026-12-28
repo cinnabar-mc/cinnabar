@@ -412,3 +412,31 @@ fn unspent_preparation_time_admits_the_whole_burst() {
     assert_eq!(stats.chunk_updates, 4);
     assert!(!stats.time_limited);
 }
+
+#[test]
+fn shader_pack_uploads_use_frame_headroom_and_respect_shorter_deadlines() {
+    use crate::chunk::gpu::upload::{PreparationDeadline, frame_limits};
+    use std::time::Duration;
+    let limits = |allowance| {
+        frame_limits(
+            &ChunkUploadBudget::default().with_preparation_time(allowance),
+            true,
+        )
+    };
+    let started = Instant::now();
+    let admitted = |allowance, cost| {
+        let (items, time) = limits(allowance);
+        let deadline = PreparationDeadline::new(started, time);
+        (0..items)
+            .take_while(|&count| {
+                deadline.admits_more(started + Duration::from_micros(cost * count as u64), count)
+            })
+            .count()
+    };
+    assert_eq!(admitted(Duration::ZERO, 1), 1);
+    assert_eq!(admitted(Duration::from_micros(500), 10), 50);
+    assert!((64..=256).contains(&admitted(Duration::MAX, 0)));
+    assert!(
+        limits(Duration::MAX).1 <= PublicationServiceConfig::DEFAULT.covered_frame_preparation_time
+    );
+}

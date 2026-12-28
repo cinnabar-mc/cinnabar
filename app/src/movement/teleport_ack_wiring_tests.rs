@@ -424,7 +424,10 @@ fn change_dimension_clears_an_armed_assertion_through_production_reconciliation(
     );
     let physics = app.world().resource::<LocalPhysicsController>();
     assert_eq!(physics.state().unwrap().tick, 100);
-    assert_eq!(physics.network_position(), Some([240.75, 82.0, -17.25]));
+    assert_eq!(
+        physics.network_position(),
+        Some([240.75, 82.0 + protocol::PLAYER_NETWORK_OFFSET, -17.25])
+    );
     let world = app.world().resource::<ClientWorld>();
     assert!(world.dimension_transfer_active());
 }

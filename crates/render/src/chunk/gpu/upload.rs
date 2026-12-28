@@ -35,11 +35,24 @@ pub(in crate::chunk) struct ChunkUploadPublication<'w> {
     coverage: Option<ResMut<'w, crate::chunk::TerrainCoverage>>,
     recovery: Option<Res<'w, super::super::recovery::TerrainGpuRecovery>>,
 }
-/// Sub-chunk uploads admitted per frame while a shader pack draws the terrain. The pack
-/// expands at most `FRAME_EXPANSION_FACES` a frame from these sections, so admitting
-/// a whole streaming burst (up to the publication's 512 items, ~50 µs of CPU each) only puts
-/// the burst's cost into one frame; 24 a frame stays above the server's arrival rate.
-const SHADER_PACK_FRAME_UPLOADS: usize = 24;
+/// Bounds pack bursts even when no publication service supplied a deadline.
+pub(in crate::chunk) fn frame_limits(budget: &ChunkUploadBudget, pack: bool) -> (usize, Duration) {
+    let config = PublicationServiceConfig::DEFAULT;
+    if pack {
+        (
+            128,
+            budget
+                .max_preparation_time
+                .min(config.covered_frame_preparation_time),
+        )
+    } else {
+        (
+            budget.max_per_frame.max(config.maximum_frame_items),
+            budget.max_preparation_time,
+        )
+    }
+}
+
 /// The upload budget, and whether a shader pack draws the terrain these uploads feed.
 #[derive(SystemParam)]
 pub(in crate::chunk) struct ChunkUploadLimits<'w> {
@@ -69,7 +82,11 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
     profiler: Option<Res<RuntimeStageProfiler>>,
 ) {
     let budget = &*limits.budget;
-    let deadline = PreparationDeadline::new(Instant::now(), budget.max_preparation_time);
+    let (frame_items, allowance) = frame_limits(
+        budget,
+        limits.pack.as_deref().is_some_and(|drawn| drawn.terrain),
+    );
+    let deadline = PreparationDeadline::new(Instant::now(), allowance);
     #[cfg(feature = "tracy")]
     let _span = bevy::log::info_span!("prepare_gpu_chunks").entered();
     let ChunkUploadPublication {
@@ -212,13 +229,6 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
     let mut model_streams_validated = 0;
     let mut range_plans = 0;
     let mut defer_growth = arena.growth.waiting();
-    let frame_items = if limits.pack.as_deref().is_some_and(|drawn| drawn.terrain) {
-        SHADER_PACK_FRAME_UPLOADS
-    } else {
-        budget
-            .max_per_frame
-            .max(PublicationServiceConfig::DEFAULT.maximum_frame_items)
-    };
     // Spread large buffer allocations across frames while leaving room for uploads now.
     if !recovering
         && !defer_growth
