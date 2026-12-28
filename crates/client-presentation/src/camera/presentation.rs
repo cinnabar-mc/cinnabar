@@ -457,10 +457,6 @@ pub fn apply_camera_presentation(
 
     let override_pose = server.pose_override(&context);
     let mut pose = override_pose.unwrap_or(base);
-    let base_remainder = match override_pose {
-        Some(_) => Vec3::ZERO,
-        None => camera.remainder.at(base.translation),
-    };
     if let (Some(stream), Some(collisions)) = (stream, collisions) {
         let world = sim::PaletteWorld::new(
             stream.collision_store(),
@@ -504,7 +500,15 @@ pub fn apply_camera_presentation(
         }
     }
 
-    let mut exact = pose.translation.as_dvec3() + base_remainder.as_dvec3();
+    // A forced first-person view follows the same unrounded eye as the local camera.
+    let mut exact = if override_pose.is_none() {
+        camera.remainder.exact(base.translation)
+    } else if server.renders_first_person(false) && pose.translation == context.subject.translation
+    {
+        view.exact_eye_translation()
+    } else {
+        pose.translation.as_dvec3()
+    };
     let shake = server.shake_offset();
     if settings.feel().camera_shake
         && (shake.translation != Vec3::ZERO || shake.rotation_radians.is_some())
