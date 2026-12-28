@@ -856,3 +856,72 @@ fn translated_full_block_keeps_its_overhanging_underside_above_an_opaque_cube() 
     };
     assert_eq!(visible_mask(true), visible_mask(false));
 }
+
+#[test]
+fn cardinal_models_keep_signed_uvs_hidden_parts_and_lighting_in_carried_art() {
+    let mut bones = Vec::new();
+    for name in ["panel", "a", "b", "c", "d", "e"] {
+        bones.push(serde_json::json!({"name":name,"cubes":[{
+            "origin":[-8,0,-8],"size":[16,16,1],
+            "uv":{"north":{"uv":[16,0],"uv_size":[-16,16]}}
+        }]}));
+    }
+    let view = view_with_geometry(&serde_json::to_vec(&serde_json::json!({
+        "minecraft:geometry":[{
+            "description":{"identifier":"geometry.bones","texture_width":16,"texture_height":16},
+            "bones":bones
+        }]
+    })).unwrap());
+    let mut panel = generator();
+    let visual = Arc::make_mut(&mut panel.visual);
+    visual.base = bone_components(&[("a", "0"), ("b", "0"), ("c", "0"), ("d", "0"), ("e", "0")]);
+    visual.base.light_emission = Some(8);
+    let material = &mut visual.base.materials.as_mut().unwrap()[0];
+    material.render_method = protocol_ids::BlockRenderMethod::from_network(Some("alpha_test"));
+    material.packed_bools = 0;
+    material.ambient_occlusion = 0.0;
+    visual.permutations = [("north", 2), ("east", 1), ("south", 0), ("west", 3)]
+        .map(|(name, angle)| CustomPermutation {
+            condition: format!("q.block_state('minecraft:cardinal_direction') == '{name}'").into(),
+            components: turn(angle),
+            physical: Default::default(),
+        })
+        .into();
+    let blocks = CustomBlocks {
+        blocks: [panel].into(),
+        ..Default::default()
+    };
+    let compiled = compile_block_overlay(&view, &blocks, false, None).unwrap();
+    let overlay = &compiled.overlay;
+    let mut first_uvs = None;
+    for (state, face) in [
+        BlockFace::North,
+        BlockFace::East,
+        BlockFace::South,
+        BlockFace::West,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let template = overlay.model_templates[overlay.visuals[state].model_template as usize];
+        assert_eq!(template.quad_count, 1);
+        let quad = &overlay.model_quads[template.quad_start as usize];
+        assert_eq!(
+            quad.flags & assets::MODEL_QUAD_FLAG_FACE_MASK,
+            face.model_quad_face_id()
+        );
+        assert_eq!(quad.uvs, *first_uvs.get_or_insert(quad.uvs));
+        assert_eq!(overlay.light_properties[state].emission(), 8);
+        let flags = overlay.materials[quad.material as usize].flags;
+        for flag in [
+            assets::MATERIAL_FLAG_ALPHA_CUTOUT,
+            assets::MATERIAL_FLAG_DISABLE_FACE_DIMMING,
+            assets::MATERIAL_FLAG_DISABLE_AO,
+        ] {
+            assert_ne!(flags & flag, 0);
+        }
+        let (_, mesh) =
+            render_model::equipment::blocks::overlay_item(overlay, state, None, &|_| None).unwrap();
+        assert_eq!(mesh.unwrap().len(), 6);
+    }
+}

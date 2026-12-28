@@ -466,3 +466,88 @@ mod carrier_replacements;
 
 mod markers;
 mod material_bindings;
+
+#[test]
+fn fence_bindings_retexture_the_post_rails_and_carried_art_only_for_the_named_block() {
+    let flag = assets::MODEL_TEMPLATE_FLAG_FENCE_WOOD;
+    let parts = std::iter::once((flag, 6))
+        .chain((0..16_u32).map(|mask| (flag, 8 * mask.count_ones())))
+        .collect::<Vec<_>>();
+    let base = exclusions::model_at(VisualKind::Model, &parts, 1, 0);
+    let keys = keys();
+    let terrain = keys
+        .terrain_entries()
+        .map(|(k, v)| (k.into(), v.clone()))
+        .collect::<Vec<_>>();
+    let sources = keys
+        .material_sources()
+        .map(|(id, s)| (id, s.clone()))
+        .collect::<Vec<_>>();
+    let mut blocks = keys.block_sources().to_vec();
+    blocks[0].name = "minecraft:oak_fence".into();
+    blocks[0].binding_name = "oak_fence".into();
+    blocks[0].cube_binding_eligible = false;
+    let keys = keys.with_sources(terrain, sources, blocks);
+    let end = [200, 100, 10, 255];
+    let side = [50, 20, 5, 255];
+    let view = stack(&[(
+        json!({"texture_data":{"end":{"textures":"textures/end"},"grain":{"textures":"textures/grain"}}}),
+        json!({"oak_fence":{"textures":{"up":"end","down":"end","side":"grain"}}}),
+        vec![("textures/end", end), ("textures/grain", side)],
+    )]);
+    let overlay = compile(&view, &base, &keys);
+    let world = base.with_block_overlay(2, &overlay.overlay).unwrap();
+    let fence = world.resolve(NetworkIdMode::Sequential, 0);
+    let head = fence.model_template().unwrap();
+    assert_ne!(head, 0);
+    assert_eq!(
+        world.resolve(NetworkIdMode::Sequential, 1).model_template(),
+        Some(0)
+    );
+    assert_eq!(
+        material_color(&world, fence.face(BlockFace::South).material_id()),
+        side
+    );
+    assert_eq!(
+        material_color(&world, fence.face(BlockFace::Up).material_id()),
+        end
+    );
+    let faces = BlockFace::ALL.map(|face| fence.face(face).material_id());
+    for quad in assets::gui_item::block_gui_quads(
+        Default::default(),
+        fence.kind(),
+        faces,
+        Some(head),
+        world.model_templates(),
+        world.model_quads(),
+    )
+    .unwrap()
+    {
+        // Inventory posts and rails use the side tile on every face.
+        assert_eq!(material_color(&world, quad.material), side);
+    }
+    for offset in 0..parts.len() {
+        let copy = world.model_templates()[head as usize + offset];
+        let original = base.model_templates()[offset];
+        assert_eq!(
+            (copy.flags, copy.quad_count),
+            (original.flags, original.quad_count)
+        );
+        for index in 0..copy.quad_count {
+            let quad = world.model_quads()[(copy.quad_start + index) as usize];
+            let source = base.model_quads()[(original.quad_start + index) as usize];
+            assert_eq!(
+                (quad.positions, quad.uvs, quad.flags),
+                (source.positions, source.uvs, source.flags)
+            );
+            let expected = if [BlockFace::Down, BlockFace::Up].iter().any(|face| {
+                face.model_quad_face_id() == quad.flags & assets::MODEL_QUAD_FLAG_FACE_MASK
+            }) {
+                end
+            } else {
+                side
+            };
+            assert_eq!(material_color(&world, quad.material), expected);
+        }
+    }
+}
