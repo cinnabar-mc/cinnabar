@@ -90,6 +90,9 @@ impl PaletteWorld<'_> {
                     .moving_block_collision(position)
                     .map_or(Cow::Borrowed(&[][..]), |shape| Cow::Owned(vec![shape])));
             }
+            if let Some(stretched) = self.stretched_shulker_box(position) {
+                return Ok(Cow::Owned(vec![stretched]));
+            }
             return Ok(Cow::Borrowed(&physics.shapes));
         };
         let offset = Vec3::new(position[0] as f64, position[1] as f64, position[2] as f64);
@@ -103,6 +106,20 @@ impl PaletteWorld<'_> {
             self.resolved_door_shape(position, physics)?
                 .expect("door physics has one resolved shape"),
         ]))
+    }
+
+    /// The box of the shulker box at `position` while its lid reaches out of the cell.
+    fn stretched_shulker_box(&self, [x, y, z]: [i32; 3]) -> Option<Aabb> {
+        let key = world::BlockEntityKey::new(self.dimension, x, y, z);
+        let lid = self.store.open_shulker_lid(key)?;
+        let reach = f64::from(lid.reach_at(self.tick()));
+        let direction = lid.direction()?.map(f64::from);
+        let mut stretched = Aabb::new(Vec3::ZERO, Vec3::ONE);
+        for (axis, step) in direction.into_iter().enumerate() {
+            stretched.min[axis] += step.min(0.0) * reach;
+            stretched.max[axis] += step.max(0.0) * reach;
+        }
+        Some(stretched)
     }
 
     /// Resolves the paired door plane on the stack for frequent visibility queries.

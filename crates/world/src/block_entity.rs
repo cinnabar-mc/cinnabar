@@ -12,6 +12,7 @@ mod cell_overlays;
 mod nbt_tree;
 mod piston_motion;
 mod shape_actor;
+mod shulker_lid;
 pub use cell_overlays::{
     CELL_OVERLAYS_BLOCK_ENTITY_ID, CellOverlay, CellOverlays, OverlayItem, OverlayLook,
     ResolvedCellOverlays,
@@ -19,6 +20,7 @@ pub use cell_overlays::{
 pub use nbt_tree::{NbtCompound, NbtValue};
 pub use piston_motion::{PistonMotion, PistonStep};
 pub use shape_actor::ShapeActor;
+pub use shulker_lid::ShulkerLid;
 
 /// Maximum encoded size retained for one block entity.
 pub const MAX_BLOCK_ENTITY_NBT_BYTES: usize = 1024 * 1024;
@@ -292,6 +294,31 @@ impl BlockEntityNbt {
         *motion =
             PistonMotion::reported(previous.and_then(Self::piston_motion), motion.state(), tick);
         Some(*motion)
+    }
+
+    /// The lid of a shulker box.
+    #[must_use]
+    pub const fn shulker_lid(&self) -> Option<ShulkerLid> {
+        match &self.shape_actor {
+            ShapeActor::ShulkerBox(lid) => Some(*lid),
+            _ => None,
+        }
+    }
+
+    /// Goes on with the lid motion of `previous`, the actor this one replaces.
+    pub(crate) fn keep_lid(&mut self, previous: Option<&Self>) {
+        if let ShapeActor::ShulkerBox(lid) = &mut self.shape_actor
+            && let Some(previous) = previous.and_then(Self::shulker_lid)
+        {
+            *lid = lid.continuing(previous);
+        }
+    }
+
+    /// Replaces a shulker box's lid.
+    pub(crate) fn set_shulker_lid(&mut self, replacement: ShulkerLid) {
+        if let ShapeActor::ShulkerBox(lid) = &mut self.shape_actor {
+            *lid = replacement;
+        }
     }
 
     /// Replaces a piston arm actor's client motion.

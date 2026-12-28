@@ -38,6 +38,7 @@ mod prediction;
 mod primary_block_lookup;
 mod processed_controls;
 mod raising_floor;
+mod shulker_lid;
 mod surfaces;
 mod swim_jump_native;
 mod terrain;

@@ -861,3 +861,11 @@ gate = "P3-MOVEMENT"
 paths = ["crates/sim/src/world/actor_collider.rs", "crates/sim/src/simulator/scaffolding.rs"]
 summary = "Standing on, stepping into and jumping through falling blocks, with and without the collidable flag, has no paired retail packet and timing comparison."
 closes_when = "Matched recordings of each agree byte for byte, with order and timing compared separately."
+
+[[gap]]
+id = "movement-shulker-lid"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/world/src/block_entity/shulker_lid.rs", "crates/sim/src/world/door.rs"]
+summary = "Standing on or beside a shulker box while its lid moves has no matched retail recording."
+closes_when = "A retail recording on top of and beside opening and closing boxes matches this revision."

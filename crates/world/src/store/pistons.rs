@@ -21,7 +21,7 @@ impl ChunkStore {
     /// Records that the client has simulated `tick`. Piston arm actors that arrive later
     /// continue from the progress their arm reached by then.
     ///
-    /// Every loaded column whose arm progress differs between the previous tick and `tick`
+    /// Every loaded column whose arm progress or shulker box lids differ between the previous tick and `tick`
     /// takes a new collision revision. A clock that restarts lower re-anchors every arm at
     /// the progress it had reached.
     pub fn set_simulation_tick(&mut self, tick: u64) -> Result<(), CollisionRevisionError> {
@@ -49,6 +49,7 @@ impl ChunkStore {
             (moves_blocks && !motion.reports_rest())
                 || motion.settled_after() + u64::from(moves_blocks) > tick
         });
+        changed.append(&mut self.move_lids(previous, tick));
         self.simulation_tick = tick;
         self.revise_columns(changed)
     }
@@ -101,12 +102,14 @@ impl ChunkStore {
                 }
             }
         }
+        let mut columns = BTreeSet::from_iter(columns);
+        columns.append(&mut self.rebase_lids(from, tick));
         self.simulation_tick = tick;
         self.revise_columns(columns)
     }
 
     /// Gives each loaded column a new collision revision, allocating every one first.
-    fn revise_columns(
+    pub(super) fn revise_columns(
         &mut self,
         columns: impl IntoIterator<Item = ChunkKey>,
     ) -> Result<(), CollisionRevisionError> {
@@ -123,8 +126,8 @@ impl ChunkStore {
 }
 
 /// Anchors each piston arm actor in `entities` at `tick`, continuing the motion of the actor
-/// it replaces in `previous`, and returns their keys. Motions that do not change keep their
-/// shared snapshot.
+/// it replaces in `previous`, and returns their keys. Shulker boxes keep their lid motion too.
+/// Motions that do not change keep their shared snapshot.
 pub(super) fn report(
     previous: Option<&Chunk>,
     tick: u64,
@@ -132,12 +135,18 @@ pub(super) fn report(
 ) -> Vec<BlockEntityKey> {
     let mut reported = Vec::new();
     for (&key, nbt) in entities.iter_mut() {
-        if nbt.piston_motion().is_none() {
+        if nbt.piston_motion().is_none() && nbt.shulker_lid().is_none() {
             continue;
         }
         let replaced = previous
             .and_then(|chunk| chunk.block_entities.get(&key))
             .map(AsRef::as_ref);
+        if nbt.shulker_lid().is_some() {
+            if replaced.is_some_and(|replaced| replaced.shulker_lid() != nbt.shulker_lid()) {
+                Arc::make_mut(nbt).keep_lid(replaced);
+            }
+            continue;
+        }
         if replaced.map(BlockEntityNbt::shape_actor) != Some(nbt.shape_actor()) {
             Arc::make_mut(nbt).report_piston(replaced, tick);
         }

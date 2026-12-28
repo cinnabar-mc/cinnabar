@@ -38,6 +38,7 @@ fn exhausted_store_rejects_load_before_mutation() {
         content: Default::default(),
         simulation_tick: 0,
         moving_pistons: Default::default(),
+        open_lids: Default::default(),
         skipped_block_entities: 0,
     };
     let ceiling = ChunkKey::new(0, 0, 0);
@@ -89,6 +90,7 @@ fn exhausted_loaded_store(key: ChunkKey) -> ChunkStore {
         content: Default::default(),
         simulation_tick: 0,
         moving_pistons: Default::default(),
+        open_lids: Default::default(),
         skipped_block_entities: 0,
     }
 }
@@ -171,6 +173,7 @@ fn batch_reservation_is_atomic_and_assigns_sorted_columns() {
         content: Default::default(),
         simulation_tick: 0,
         moving_pistons: Default::default(),
+        open_lids: Default::default(),
         skipped_block_entities: 0,
     };
     let prepare = |key, id| {
@@ -212,6 +215,7 @@ fn successful_batch_assigns_revisions_in_sorted_column_order() {
         content: Default::default(),
         simulation_tick: 0,
         moving_pistons: Default::default(),
+        open_lids: Default::default(),
         skipped_block_entities: 0,
     };
     let prepare = |key, id| {
