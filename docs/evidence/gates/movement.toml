@@ -127,7 +127,7 @@ id = "movement-flight-after-mounting"
 kind = "unverified"
 gate = "P3-MOVEMENT"
 paths = ["crates/gameplay/src/movement/locomotion.rs"]
-summary = "That mounting ends ability flight without a flight input flag was seen in one retail session, without a matched run on both clients."
+summary = "That getting on a mount ends ordinary flight without a flight input flag was seen in one retail session, without a matched run on both clients, and flight the server renews after the link in the same tick ends too."
 closes_when = "A retail recording that flies onto a mount and loses it matches this revision."
 
 [[gap]]

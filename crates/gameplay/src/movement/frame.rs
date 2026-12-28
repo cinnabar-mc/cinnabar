@@ -595,6 +595,7 @@ impl LocomotionState {
                         spectator: facts.spectator,
                         no_clip: facts.no_clip,
                         ride: facts.ride,
+                        mount_unique_id: facts.mount_unique_id,
                         ride_seat: facts.ride_seat,
                         vehicle: facts.vehicle,
                         vehicle_controlled_locally: facts.vehicle_controlled_locally,
