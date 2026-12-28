@@ -25,6 +25,7 @@ pub mod settings_transfer;
 pub mod shader_catalog;
 pub mod sign_in_browser;
 pub mod video_settings;
+mod web_sign_in;
 
 pub mod marketplace;
 pub mod memory;

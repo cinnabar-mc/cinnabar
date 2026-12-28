@@ -83,6 +83,9 @@ func runEmbedded(
 		Exit:    func(int) { close(abandoned) },
 	})
 	defer disarm()
+	if streams.stdin != nil {
+		ctx = withSignInAnswers(ctx, streams.stdin)
+	}
 	done := make(chan int, 1)
 	go func() { done <- execute(ctx, args, stdout, stderr) }()
 	select {

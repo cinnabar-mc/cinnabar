@@ -15,7 +15,10 @@ use crossbeam_channel::{Receiver, Sender, TryRecvError, bounded};
 use serde::Deserialize;
 use url::Url;
 
-use crate::lifecycle::children::Spawned;
+use crate::{
+    lifecycle::{children::Spawned, core_output::CoreRole},
+    web_sign_in::{self, SignInWindow},
+};
 
 const MAX_LINE_BYTES: usize = 4096;
 pub(crate) const EVENT_CAPACITY: usize = 8;
@@ -37,6 +40,12 @@ pub(crate) enum WireEvent {
         v: u8,
         verification_uri: String,
         user_code: String,
+    },
+    #[serde(rename = "web_sign_in")]
+    WebSignIn {
+        v: u8,
+        authorize_url: String,
+        redirect_uri: String,
     },
     #[serde(rename = "xbox_signup")]
     XboxSignup { v: u8, signup_url: String },
@@ -63,6 +72,7 @@ impl WireEvent {
         match self {
             Self::CheckingCache { v }
             | Self::DeviceCode { v, .. }
+            | Self::WebSignIn { v, .. }
             | Self::XboxSignup { v, .. }
             | Self::Authenticated { v, .. }
             | Self::Error { v, .. }
@@ -76,6 +86,7 @@ impl WireEvent {
 pub(crate) enum AuthMethod {
     Cached,
     DeviceCode,
+    Web,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -84,6 +95,7 @@ pub(crate) enum ErrorStage {
     Configuration,
     Cache,
     DeviceCode,
+    WebSignIn,
     XboxSignup,
     Cancelled,
 }
@@ -160,18 +172,23 @@ pub struct AuthSupervisor {
     cancel_requested: bool,
     success_exit_deadline: Option<Instant>,
     success_cleanup_forced: bool,
+    window: Option<SignInWindow>,
 }
 
 impl AuthSupervisor {
-    pub fn spawn(executable: &Path, cache: &Path) -> Result<Self> {
-        let child = crate::lifecycle::core_output::spawn(
-            Command::new(executable)
-                .arg("-auth-events")
-                .arg("-auth-cache")
-                .arg(cache),
-            crate::lifecycle::core_output::CoreRole::SignIn,
-        )
-        .with_context(|| format!("start sign-in helper {}", executable.display()))?;
+    /// Starts the sign-in helper. `interactive` marks a sign-in the player asked for, which may
+    /// open a window; a background check never does and falls back to a device code.
+    pub fn spawn(executable: &Path, cache: &Path, interactive: bool) -> Result<Self> {
+        let mut command = Command::new(executable);
+        command.arg("-auth-events").arg("-auth-cache").arg(cache);
+        let role = if interactive && web_sign_in::available() {
+            command.arg("-web-sign-in");
+            CoreRole::WebSignIn
+        } else {
+            CoreRole::SignIn
+        };
+        let child = crate::lifecycle::core_output::spawn(&mut command, role)
+            .with_context(|| format!("start sign-in helper {}", executable.display()))?;
         Self::from_child(child)
     }
 
@@ -195,6 +212,7 @@ impl AuthSupervisor {
             cancel_requested: false,
             success_exit_deadline: None,
             success_cleanup_forced: false,
+            window: None,
         })
     }
 
@@ -267,12 +285,20 @@ impl AuthSupervisor {
 
     fn apply_line(&mut self, line: &[u8]) {
         let was_authenticated = matches!(self.state, AuthState::Authenticated);
-        apply_event(
+        let page = apply_event(
             &mut self.state,
             &mut self.terminal,
             &mut self.checking_seen,
             line,
         );
+        // Any later event ends the window: the helper has its answer or gave up.
+        self.window = None;
+        if let Some(page) = page {
+            match self.child.as_ref().and_then(Spawned::take_stdin) {
+                Some(stdin) => self.window = Some(web_sign_in::open(page, stdin)),
+                None => self.fail("Sign-in helper returned events out of order."),
+            }
+        }
         if !was_authenticated && matches!(self.state, AuthState::Authenticated) {
             self.success_exit_deadline = Some(
                 Instant::now()
@@ -288,6 +314,7 @@ impl AuthSupervisor {
 
     pub fn request_cancel(&mut self) {
         self.cancel_requested = true;
+        self.window = None;
         if !self.terminal {
             self.state = AuthState::SignedOut;
             self.terminal = true;
@@ -329,18 +356,24 @@ impl AuthSupervisor {
     }
 }
 
-fn apply_event(state: &mut AuthState, terminal: &mut bool, checking_seen: &mut bool, line: &[u8]) {
+/// Applies one helper event; returns the page of a web sign-in for the caller to show.
+fn apply_event(
+    state: &mut AuthState,
+    terminal: &mut bool,
+    checking_seen: &mut bool,
+    line: &[u8],
+) -> Option<web_sign_in::Page> {
     if *terminal {
         fail_state(
             state,
             terminal,
             "Sign-in helper sent an event after completion.",
         );
-        return;
+        return None;
     }
     let Ok(event) = serde_json::from_slice::<WireEvent>(line) else {
         fail_state(state, terminal, "Sign-in helper returned malformed data.");
-        return;
+        return None;
     };
     if event.version() != 1 {
         fail_state(
@@ -348,11 +381,26 @@ fn apply_event(state: &mut AuthState, terminal: &mut bool, checking_seen: &mut b
             terminal,
             "Sign-in helper returned an unsupported event version.",
         );
-        return;
+        return None;
     }
     match event {
         WireEvent::CheckingCache { .. } if *state == AuthState::Checking && !*checking_seen => {
             *checking_seen = true;
+        }
+        WireEvent::WebSignIn {
+            authorize_url,
+            redirect_uri,
+            ..
+        } if *state == AuthState::Checking && *checking_seen => {
+            let page = web_sign_in::Page::new(authorize_url, redirect_uri);
+            if page.is_none() {
+                fail_state(
+                    state,
+                    terminal,
+                    "Sign-in helper returned an unsafe sign-in page.",
+                );
+            }
+            return page;
         }
         WireEvent::DeviceCode {
             verification_uri,
@@ -389,7 +437,7 @@ fn apply_event(state: &mut AuthState, terminal: &mut bool, checking_seen: &mut b
         WireEvent::Authenticated { method, .. }
             if (*checking_seen
                 && *state == AuthState::Checking
-                && matches!(method, AuthMethod::Cached))
+                && matches!(method, AuthMethod::Cached | AuthMethod::Web))
                 || (matches!(state, AuthState::AwaitingCode { .. })
                     && matches!(method, AuthMethod::DeviceCode))
                 || (*checking_seen && matches!(state, AuthState::AwaitingXboxSignup { .. })) =>
@@ -403,6 +451,7 @@ fn apply_event(state: &mut AuthState, terminal: &mut bool, checking_seen: &mut b
                 ErrorStage::Configuration
                 | ErrorStage::Cache
                 | ErrorStage::DeviceCode
+                | ErrorStage::WebSignIn
                 | ErrorStage::XboxSignup => safe_message(&message),
             };
             fail_state(state, terminal, &message);
@@ -413,6 +462,7 @@ fn apply_event(state: &mut AuthState, terminal: &mut bool, checking_seen: &mut b
             "Sign-in helper returned events out of order.",
         ),
     }
+    None
 }
 
 fn fail_state(state: &mut AuthState, terminal: &mut bool, message: &str) {
@@ -578,6 +628,37 @@ mod tests {
         );
         assert_eq!(state, AuthState::Authenticated);
         assert!(terminal);
+    }
+
+    #[test]
+    fn web_sign_in_offers_its_page_then_authenticates_or_falls_back_to_a_code() {
+        const PAGE: &[u8] = br#"{"v":1,"event":"web_sign_in","authorize_url":"https://login.live.com/oauth20_authorize.srf","redirect_uri":"ms-xal-1://auth"}"#;
+        for (answer, expected) in [
+            (
+                br#"{"v":1,"event":"authenticated","method":"web"}"#.as_slice(),
+                AuthState::Authenticated,
+            ),
+            (
+                br#"{"v":1,"event":"device_code","verification_uri":"https://example.test/","user_code":"AB"}"#,
+                AuthState::AwaitingCode {
+                    uri: "https://example.test/".into(),
+                    code: "AB".into(),
+                },
+            ),
+            (
+                br#"{"v":1,"event":"error","stage":"web_sign_in","message":"Try again."}"#,
+                AuthState::Failed("Try again.".into()),
+            ),
+        ] {
+            let mut state = AuthState::Checking;
+            let (mut terminal, mut seen) = (false, false);
+            let mut apply = |state: &mut _, line| apply_event(state, &mut terminal, &mut seen, line);
+            assert!(apply(&mut state, br#"{"v":1,"event":"checking_cache"}"#).is_none());
+            assert!(apply(&mut state, PAGE).is_some());
+            assert_eq!(state, AuthState::Checking);
+            assert!(apply(&mut state, answer).is_none());
+            assert_eq!(state, expected);
+        }
     }
 
     #[test]

@@ -236,6 +236,7 @@ fn core_roles_keep_their_process_pipes_and_stdin_shutdown_with_and_without_loggi
             CoreRole::Account,
             CoreRole::Catalog,
             CoreRole::SignIn,
+            CoreRole::WebSignIn,
         ] {
             let child = output
                 .spawn(&mut fixture::command(core, "streams"), role)
@@ -255,7 +256,11 @@ fn core_roles_keep_their_process_pipes_and_stdin_shutdown_with_and_without_loggi
                     .unwrap();
                 assert_eq!(events, "stdout:\n", "sign-in stdin must be null");
             } else {
-                assert!(child.take_stdout().is_none());
+                assert_eq!(
+                    child.take_stdout().is_some(),
+                    role == CoreRole::WebSignIn,
+                    "only sign-in helpers report on stdout"
+                );
                 let mut stdin = child.take_stdin().unwrap();
                 stdin.write_all(b"host input").unwrap();
                 drop(stdin);

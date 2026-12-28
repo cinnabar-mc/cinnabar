@@ -587,6 +587,9 @@ func TestAuthEventsRequiresCacheAndIsMutuallyExclusive(t *testing.T) {
 		{"-auth-events", "-auth-cache", "token.json", "-upstream", "example.test:19132"},
 		{"-auth-events", "-auth-cache", "token.json", "-catalog-file", "catalog.json"},
 		{"-ownership", "-auth-cache", "token.json"},
+		{"-web-sign-in", "-auth-cache", "token.json"},
+		{"-auth-events", "-ownership", "-web-sign-in", "-auth-cache", "token.json"},
+		{"-auth-events", "-web-sign-in", "-auth-cache", "token.json"},
 		{"-auth-events", "-auth-cache", "token.json", "-ownership-sign-in"},
 		{"-auth-events", "-auth-cache", "token.json", "-ownership-client-id", "id"},
 	} {
@@ -621,10 +624,11 @@ func TestOwnershipWithoutClientIDIsUnverifiable(t *testing.T) {
 	}
 }
 
-// Only helpers the client starts with a null stdin skip the stdin-EOF shutdown trigger.
+// Only the sign-in helpers, whose stdin is null or carries an answer, skip the stdin-EOF shutdown trigger.
 func TestOnlyNullStdinHelpersIgnoreStdin(t *testing.T) {
 	for _, args := range [][]string{
 		{"-auth-events", "-auth-cache", "token.json"},
+		{"-auth-events", "-web-sign-in", "-auth-cache", "token.json"},
 		{"-auth-events", "-ownership", "-auth-cache", "license.json"},
 	} {
 		if bindsStdin(args) {

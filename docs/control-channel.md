@@ -51,5 +51,5 @@ disabled, `-32024` Cinnabar lookup rate limited, `-32602` invalid params. Preced
 selection, open local world, `-upstream`. A local world that begins opening clears the selection and any pending
 transfer.
 
-Limits: after `sign_out.v1` the running core stops using the account; signing in again needs the device-code
-flow (`-auth-events`) and a core restart. Catalog calls can take tens of seconds; requests are served concurrently.
+Limits: after `sign_out.v1` the running core stops using the account; signing in again needs the sign-in
+helper (`-auth-events`) and a core restart. Catalog calls can take tens of seconds; requests are served concurrently.

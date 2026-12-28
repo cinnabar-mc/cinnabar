@@ -307,3 +307,10 @@ kind = "unverified"
 paths = ["crates/launcher/src/ownership.rs"]
 summary = "No release has qualified owned, Game Pass, Java-only, child and non-owner accounts, a current Store or Xbox install, or Play and sideloaded devices on API 26 to 35 with large fonts."
 closes_when = "Each case passes."
+
+[[gap]]
+id = "platform-web-sign-in"
+kind = "defect"
+paths = ["crates/launcher-host/src/web_sign_in/mod.rs"]
+summary = "Only Windows shows Microsoft sign-in in a window; macOS, Linux, Android and iOS use a device code."
+closes_when = "Each platform shows the page in a window or records why it keeps the code."

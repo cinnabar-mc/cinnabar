@@ -333,7 +333,8 @@ impl MenuRuntime {
         {
             self.account.sign_in_browser.skip_automatic_open(&code);
         }
-        match AuthSupervisor::spawn(&executable, &cache) {
+        let interactive = self.account.sign_in_requested || self.catalog.feeds.account_adding;
+        match AuthSupervisor::spawn(&executable, &cache, interactive) {
             Ok(process) => self.account.auth_process = Some(process),
             Err(error) => {
                 self.account.auth_process = None;

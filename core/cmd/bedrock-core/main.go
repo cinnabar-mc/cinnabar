@@ -73,10 +73,17 @@ func runMain() int {
 		ParentGone: lifeline.WatchParent(lifeline.ParentFromEnv(), parentPollInterval),
 		Grace:      shutdownGrace,
 	})
-	exitCode := execute(ctx, args, os.Stdout, os.Stderr, authcache.Source, proxy.Serve)
+	exitCode := execute(withSignInAnswers(ctx, os.Stdin), args, os.Stdout, os.Stderr, authcache.Source, proxy.Serve)
 	latencytrace.Finish()
 	stop()
 	return exitCode
+}
+
+// signInAnswersKey carries the stream -web-sign-in reads, which an embedded host replaces.
+type signInAnswersKey struct{}
+
+func withSignInAnswers(ctx context.Context, answers io.Reader) context.Context {
+	return context.WithValue(ctx, signInAnswersKey{}, answers)
 }
 
 // configureRuntime caps scheduler threads and sets a soft memory limit unless GOMAXPROCS or
@@ -91,7 +98,7 @@ func configureRuntime(getenv func(string) string) {
 }
 
 // bindsStdin reports whether the client pipes stdin, whose EOF then ends the core; the sign-in
-// helper runs with a null stdin.
+// helper runs with a null stdin, or reads one answer from it with -web-sign-in.
 func bindsStdin(args []string) bool {
 	for _, arg := range args {
 		if arg == "-auth-events" || strings.HasPrefix(arg, "-auth-events=") {
@@ -109,6 +116,7 @@ type options struct {
 	language                  string
 	catalogFile               string
 	authEvents                bool
+	webSignIn                 bool
 	ownership                 bool
 	ownershipClientID         string
 	ownershipSignIn           bool
@@ -151,6 +159,7 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 	flags.StringVar(&opts.language, "language", locale.Default, "active UI language (BCP 47)")
 	flags.StringVar(&opts.catalogFile, "catalog-file", "", "write the authenticated launcher catalog and exit")
 	flags.BoolVar(&opts.authEvents, "auth-events", false, "perform one-shot authentication and emit bounded JSONL events")
+	flags.BoolVar(&opts.webSignIn, "web-sign-in", false, "with -auth-events, offer Microsoft's sign-in page and read the client's answer from stdin; the client may ask for a device code instead")
 	flags.BoolVar(&opts.ownership, "ownership", false, "with -auth-events, check that the license account in -auth-cache owns Minecraft")
 	flags.StringVar(&opts.ownershipClientID, "ownership-client-id", "", "the Microsoft app registration that signs in the license account (requires -ownership)")
 	flags.BoolVar(&opts.ownershipSignIn, "ownership-sign-in", false, "sign in a new license account before checking (requires -ownership)")
@@ -186,6 +195,9 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 	}
 	if opts.resourcePackCacheDir != "" && opts.resourcePackCacheQuota == 0 {
 		return options{}, errors.New("resource-pack-cache-quota-bytes must be greater than zero")
+	}
+	if opts.webSignIn && (!opts.authEvents || opts.ownership) {
+		return options{}, errors.New("web-sign-in requires -auth-events without -ownership")
 	}
 	if opts.ownership && !opts.authEvents {
 		return options{}, errors.New("ownership requires -auth-events")
@@ -284,8 +296,15 @@ func runWithResourcePackCacheFactory(
 				Path: opts.authCache, SignIn: opts.ownershipSignIn, Licenses: licenses, Writer: stdout, Logger: logger,
 			})
 		}
+		var webAnswers io.Reader
+		if opts.webSignIn {
+			webAnswers, _ = ctx.Value(signInAnswersKey{}).(io.Reader)
+			if webAnswers == nil {
+				return errors.New("web-sign-in requires stdin")
+			}
+		}
 		return authflow.Run(ctx, authflow.Config{
-			Path: opts.authCache, Writer: stdout, Logger: logger,
+			Path: opts.authCache, Writer: stdout, Logger: logger, WebAnswers: webAnswers,
 			CompleteSignIn: func(ctx context.Context, path string, source oauth2.TokenSource) error {
 				return authcache.CompleteSignIn(ctx, path, source, logger)
 			},

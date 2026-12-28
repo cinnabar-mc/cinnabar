@@ -51,6 +51,8 @@ pub enum CoreRole {
     Account,
     /// The one-shot sign-in helper (`-auth-events`).
     SignIn,
+    /// The sign-in helper with `-web-sign-in`, which reads the window's answer from stdin.
+    WebSignIn,
     /// The one-shot account catalog helper (`-catalog-file`).
     Catalog,
 }
@@ -61,7 +63,7 @@ impl CoreRole {
         match self {
             Self::Game => "game",
             Self::Account => "account",
-            Self::SignIn => "auth-events",
+            Self::SignIn | Self::WebSignIn => "auth-events",
             Self::Catalog => "catalog",
         }
     }
@@ -69,7 +71,7 @@ impl CoreRole {
     /// The sign-in helper reports on stdout and stops only when killed; every other core
     /// writes nothing to stdout and stops once its stdin closes.
     fn signs_in(self) -> bool {
-        self == Self::SignIn
+        matches!(self, Self::SignIn | Self::WebSignIn)
     }
 }
 
@@ -228,11 +230,11 @@ impl CoreOutput {
     }
 }
 
-/// Starts a core with stdin piped (null for the sign-in helper), stdout piped only for the
+/// Starts a core with stdin piped (null for the sign-in helper unless it signs in by window), stdout piped only for the
 /// sign-in helper's events and stderr piped when `stderr` is routed. iOS cannot start processes,
 /// so there the core runs in this one with pipes for the same streams.
 fn start(command: &mut Command, role: CoreRole, stderr: bool) -> io::Result<Spawned> {
-    let (stdin, stdout) = (!role.signs_in(), role.signs_in());
+    let (stdin, stdout) = (role != CoreRole::SignIn, role.signs_in());
     #[cfg(target_os = "ios")]
     {
         children::spawn_embedded_core(command, stdin, stdout, stderr)

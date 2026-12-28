@@ -1,4 +1,4 @@
-// Package authflow exposes Microsoft device authentication as a bounded JSONL
+// Package authflow exposes Microsoft web and device authentication as a bounded JSONL
 // event stream. OAuth tokens remain owned by the Go core and are never encoded
 // into an event or error returned to the launcher.
 package authflow
@@ -27,11 +27,15 @@ var (
 
 // Config supplies the cache and injectable authentication operations.
 type Config struct {
-	Path         string
-	Writer       io.Writer
-	Logger       *slog.Logger
-	DeviceAuth   func(context.Context) (*oauth2.DeviceAuthResponse, error)
-	DeviceToken  func(context.Context, *oauth2.DeviceAuthResponse) (*oauth2.Token, error)
+	Path        string
+	Writer      io.Writer
+	Logger      *slog.Logger
+	DeviceAuth  func(context.Context) (*oauth2.DeviceAuthResponse, error)
+	DeviceToken func(context.Context, *oauth2.DeviceAuthResponse) (*oauth2.Token, error)
+	// WebAnswers carries the client's answer to a web_sign_in event; nil signs in by device code only.
+	WebAnswers io.Reader
+	// WebExchange redeems a web sign-in's code; nil uses the Android client.
+	WebExchange  func(context.Context, string, ...oauth2.AuthCodeOption) (*oauth2.Token, error)
 	Refresh      func(*oauth2.Token, io.Writer) oauth2.TokenSource
 	CachedSource func(context.Context, authcache.Config) (oauth2.TokenSource, error)
 	// CompleteSignIn caches what a join needs beyond the OAuth token; nil skips it.
@@ -45,6 +49,8 @@ type event struct {
 	Version         int    `json:"v"`
 	Kind            string `json:"event"`
 	VerificationURI string `json:"verification_uri,omitempty"`
+	AuthorizeURL    string `json:"authorize_url,omitempty"`
+	RedirectURI     string `json:"redirect_uri,omitempty"`
 	SignupURL       string `json:"signup_url,omitempty"`
 	UserCode        string `json:"user_code,omitempty"`
 	Method          string `json:"method,omitempty"`
@@ -72,10 +78,20 @@ func Run(ctx context.Context, config Config) error {
 	if refresh == nil {
 		refresh = auth.AndroidConfig.RefreshTokenSourceWriter
 	}
-	acquired := false
+	method := "cached"
 	request := func(ctx context.Context, _ io.Writer) (*oauth2.Token, error) {
-		config.logStep("sign-in requesting device code")
 		flow := DeviceFlow{Authorize: config.DeviceAuth, Token: config.DeviceToken, Pending: config.Path, Logger: config.Logger}
+		// A saved code may already be approved, so it is resumed before a window is offered.
+		if _, resumable := flow.resume(); config.WebAnswers != nil && !resumable {
+			token, err := config.requestWeb(ctx, writer)
+			if err == nil {
+				method = "web"
+			}
+			if !errors.Is(err, errUseDeviceCode) {
+				return token, err
+			}
+		}
+		config.logStep("sign-in requesting device code")
 		token, err := flow.Request(ctx, func(response *oauth2.DeviceAuthResponse) error {
 			if err := emit(writer, event{
 				Version: 1, Kind: "device_code", VerificationURI: response.VerificationURI,
@@ -90,7 +106,7 @@ func Run(ctx context.Context, config Config) error {
 			return nil, err
 		}
 		config.logStep("sign-in approved in browser")
-		acquired = true
+		method = "device_code"
 		return token, nil
 	}
 	// This step waits for the saved account's lock, which a leftover core process can hold.
@@ -121,6 +137,10 @@ func Run(ctx context.Context, config Config) error {
 			stage = "device_code"
 			message = "Your sign-in code expired. Try again."
 		}
+		if errors.Is(err, errWebSignIn) {
+			stage = "web_sign_in"
+			message = "Microsoft sign-in did not complete. Try again."
+		}
 		if errors.Is(ctx.Err(), context.Canceled) {
 			stage, message = "cancelled", "Sign-in was cancelled."
 		}
@@ -129,19 +149,27 @@ func Run(ctx context.Context, config Config) error {
 		}
 		return fail(writer, stage, message)
 	}
-	method := "cached"
-	if acquired {
-		method = "device_code"
-	}
 	config.logStep("sign-in token ready")
 	// Microsoft was just unreachable for the saved sign-in, so the first join completes it instead.
-	if config.CompleteSignIn != nil && (acquired || refreshErr == nil) {
+	if config.CompleteSignIn != nil && (method != "cached" || refreshErr == nil) {
 		config.logStep("sign-in completing Xbox sign-in")
 		if err := completeXboxSignIn(ctx, config, signedIn, writer); err != nil {
 			return err
 		}
 	}
 	return emit(writer, event{Version: 1, Kind: "authenticated", Method: method})
+}
+
+// requestWeb offers the sign-in page to the client and redeems its answer.
+func (c Config) requestWeb(ctx context.Context, writer io.Writer) (*oauth2.Token, error) {
+	c.logStep("sign-in waiting for the sign-in window")
+	token, err := webFlow{answers: c.WebAnswers, exchange: c.WebExchange}.request(ctx, func(authorizeURL, redirectURI string) error {
+		return emit(writer, event{Version: 1, Kind: "web_sign_in", AuthorizeURL: authorizeURL, RedirectURI: redirectURI})
+	})
+	if err == nil {
+		c.logStep("sign-in approved in the sign-in window")
+	}
+	return token, err
 }
 
 // logStep records how far sign-in has got, so a log from a stuck attempt shows what it waits on.
@@ -156,6 +184,10 @@ func failureDiagnostic(err error) string {
 	var device *deviceFailure
 	if errors.As(err, &device) {
 		return device.reason
+	}
+	var web *webFailure
+	if errors.As(err, &web) {
+		return web.reason
 	}
 	return authcache.FailureDiagnostic(err)
 }
