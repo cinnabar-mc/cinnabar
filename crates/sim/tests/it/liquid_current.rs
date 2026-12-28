@@ -208,11 +208,13 @@ fn an_eased_body_feels_the_liquid_it_leaves_without_its_current() {
     }
     let world = PaletteWorld::for_movement(&store, &registry, 0);
     let (wet, dry) = (Vec3::new(8.5, 1.0, 8.5), Vec3::new(4.5, 1.0, 8.5));
+    let unloaded = Vec3::new(40.5, 1.0, 8.5);
     for (from, to, flows, falls) in [
         (None, wet, true, -0.005),
         (Some(wet), wet, false, -0.005),
         (Some(dry), wet, false, -0.0784),
         (Some(wet), dry, false, -0.005),
+        (Some(unloaded), wet, false, -0.0784),
     ] {
         let mut player = PlayerState::new(to);
         let input = MovementInput {

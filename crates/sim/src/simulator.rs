@@ -285,6 +285,7 @@ impl Simulator {
         for moved in [bounced_by, raised].into_iter().flatten() {
             sampled.identity.merge_in_place(&moved)?;
         }
+        let mut liquid_position = next.position;
         if let Some(from) = input.eased_from {
             let left = sample(
                 world,
@@ -292,12 +293,20 @@ impl Simulator {
                 next.body_width(),
                 next.moving_height(next.hitbox_height(input)),
                 input.liquid_contact_height,
-            )?;
-            sampled.identity.merge_in_place(&left.identity)?;
-            sampled.movement.in_water = left.movement.in_water;
-            sampled.movement.in_lava = left.movement.in_lava;
+            );
+            // A move can leave terrain that is not loaded, which holds no liquid.
+            let left = match left {
+                Err(crate::WorldQueryError::UnloadedChunk(_)) => None,
+                left => Some(left?),
+            };
+            if let Some(left) = &left {
+                sampled.identity.merge_in_place(&left.identity)?;
+                liquid_position = from;
+            }
+            let left = left.map(|left| left.movement).unwrap_or_default();
+            sampled.movement.in_water = left.in_water;
+            sampled.movement.in_lava = left.in_lava;
         }
-        let liquid_position = input.eased_from.unwrap_or(next.position);
         fall::sense_liquid(&mut next.fall_distance, &sampled.movement);
         // Mounts do not climb.
         sampled.movement.on_climbable &= next.mount.is_none();
