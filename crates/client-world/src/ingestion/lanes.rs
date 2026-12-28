@@ -318,11 +318,15 @@ fn classify_event(event: &WorldEvent, context: LaneContext) -> Footprint {
             consumers: C::UI,
             ..Footprint::terrain([column(event.dimension, event.position)], false)
         },
-        WorldEvent::NetworkStackLatency(_) | WorldEvent::TransactionRequest(_) => Footprint {
+        WorldEvent::NetworkStackLatency(_) => Footprint {
             local_authority: true,
             // The reply acknowledges earlier actor positions and collision metadata too.
             ..Footprint::session(C::CONTROLS.with(C::ACTORS))
         },
+        // The reply names an actor and the held item.
+        WorldEvent::TransactionRequest(_) => {
+            Footprint::session(C::CONTROLS.with(C::ACTORS).with(C::INVENTORY))
+        }
         WorldEvent::ActorMotion(motion) if local(motion.actor_runtime_id) => Footprint {
             local_authority: true,
             ..Footprint::session(C::ACTORS.with(C::CONTROLS))

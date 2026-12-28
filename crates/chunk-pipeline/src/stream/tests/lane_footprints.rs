@@ -867,3 +867,31 @@ fn record_sound_waits_for_a_held_item_registry_update() {
     assert!(stream.order.is_finished(sequence + 2));
     assert_eq!(stream.take_committed_audio().len(), 1);
 }
+
+/// A transaction's reply names the held item, so it waits for an inventory event behind a sign
+/// whose column is still decoding.
+#[test]
+fn transaction_waits_for_a_held_inventory_event() {
+    let (mut stream, sequence) = fixture();
+    stream.submit(sequence, inline_air_event(1)).unwrap();
+    stream
+        .submit(
+            sequence + 1,
+            WorldEvent::OpenSign(OpenSignEvent {
+                dimension: 0,
+                position: [16, -64, 0],
+                front: true,
+            }),
+        )
+        .unwrap();
+    stream.commit(sequence + 2).unwrap();
+    stream
+        .submit(
+            sequence + 3,
+            WorldEvent::TransactionRequest(protocol::TransactionRequestEvent::UseItem { slot: 0 }),
+        )
+        .unwrap();
+    assert!(stream.take_committed_controls().is_empty());
+    complete_pending_decode_jobs(&mut stream);
+    assert_eq!(stream.take_committed_controls().len(), 1);
+}

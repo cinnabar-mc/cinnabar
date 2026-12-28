@@ -205,6 +205,7 @@ pub(crate) fn reconcile_world_stream_before_physics(
         pending_surface_spawn,
         dimension_transfer,
         respawn,
+        requested_items,
         ..
     }) = client_world.session.as_mut()
     else {
@@ -293,6 +294,7 @@ pub(crate) fn reconcile_world_stream_before_physics(
     respawn.synchronize_session(Some(clock.session_generation()));
     let controls = stream.take_committed_controls();
     respawn.retain_committed_input_hold(&controls);
+    requested_items.retire(stream.committed_sequence(), &controls);
     let latency_blocked = network
         .as_ref()
         .is_some_and(|network| network.flush_latency_reply().is_err());
@@ -355,27 +357,34 @@ pub(crate) fn reconcile_world_stream_before_physics(
                 stream.restore_committed_controls(std::iter::once(control).chain(controls));
                 return;
             };
-            let reply = match control {
+            let reply = || match control {
                 CommittedControlEvent::NetworkStackLatency { creation_time, .. } => {
                     Some(protocol::network_stack_latency_reply(creation_time))
                 }
-                // Vanilla refuses every transaction while the player is dead.
-                CommittedControlEvent::TransactionRequest { request, .. }
-                    if !respawn.awaiting_respawn() =>
-                {
-                    let position = movement
+                CommittedControlEvent::TransactionRequest { sequence, request } => {
+                    let held = requested_items.take(sequence)?;
+                    // Vanilla refuses every transaction while the player is dead.
+                    if respawn.awaiting_respawn() {
+                        return None;
+                    }
+                    let player_position = movement
                         .build_action_state()
                         .map_or(view.eye_translation().to_array(), |state| state.position);
                     gameplay::transaction_reply::transaction_reply(
-                        &player_runtime,
-                        item_use.as_deref_mut().map(|item_use| &mut **item_use),
                         request,
-                        position,
+                        gameplay::transaction_reply::ReplyContext {
+                            held,
+                            player_position,
+                            tick: movement.completed_tick(),
+                            world: stream.authority(),
+                            physics: &mut local_physics,
+                            item_use: item_use.as_deref_mut().map(|item_use| &mut **item_use),
+                            melee: melee.as_deref_mut().map(|melee| &mut **melee),
+                        },
                     )
                 }
                 _ => None,
             };
-            let Some(reply) = reply else { continue };
             match network.send_control_reply(reply) {
                 Ok(()) => {
                     movement.set_control_fence_pending(network.has_pending_latency_reply());

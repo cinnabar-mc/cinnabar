@@ -271,17 +271,6 @@ impl ItemUseRuntime {
         }
     }
 
-    /// Ends the use a server releases, returning whether it still held `current` and so owes a
-    /// release transaction.
-    pub fn release_for_server(&mut self, current: &FrozenMiningSelection) -> bool {
-        let owed = self
-            .active
-            .as_ref()
-            .is_some_and(|active| !active.release_selection_changed(Some(current), true));
-        self.stop_without_release();
-        owed
-    }
-
     /// Ends the use without a release transaction. Like vanilla's stop, this
     /// clears the item-use flag after any pending server write.
     fn stop_without_release(&mut self) {

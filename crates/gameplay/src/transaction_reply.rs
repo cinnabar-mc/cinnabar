@@ -1,57 +1,134 @@
 //! Replies to the inventory transactions a server sends for the client to run.
 
-use crate::{item_use::ItemUseRuntime, mining::FrozenMiningSelection};
+use crate::{
+    item_use::ItemUseRuntime, melee::MeleeRuntime, mining::FrozenMiningSelection,
+    movement::LocalPhysicsController,
+};
+use client_world::{CommittedControlEvent, WorldAuthority};
 use inventory::PlayerInventorySlot;
 use protocol::{
     ActorUseRequest, HeldItemRequest, ItemUseHand, NetworkItemStack, Packet,
     TransactionRequestEvent, VerifiedNetworkItemStack,
 };
+use std::collections::BTreeMap;
 
-/// Answers `request` from the player's own inventory and `position`, as the native client does
-/// whether or not the action has an effect. `None` when it owes no reply.
+/// The item each unanswered request names, by the request's sequence. It is captured on arrival,
+/// so inventory events that overtake a waiting reply cannot change it.
+#[derive(Debug, Default)]
+pub struct RequestedItems(BTreeMap<u64, FrozenMiningSelection>);
+
+impl RequestedItems {
+    /// Captures the item `request` names from a `player` with every earlier inventory event applied.
+    pub fn capture(
+        &mut self,
+        sequence: u64,
+        request: TransactionRequestEvent,
+        player: &player_state::PlayerState,
+    ) {
+        let slot = match request {
+            TransactionRequestEvent::UseItem { slot }
+            | TransactionRequestEvent::UseItemAsAttack { slot, .. } => Some(slot),
+            TransactionRequestEvent::Actor { .. } | TransactionRequestEvent::ReleaseItem => None,
+        };
+        if let Some(item) = held_selection(player, slot) {
+            self.0.insert(sequence, item);
+        }
+    }
+
+    /// Takes the item captured for the request at `sequence`.
+    pub fn take(&mut self, sequence: u64) -> Option<FrozenMiningSelection> {
+        self.0.remove(&sequence)
+    }
+
+    /// Forgets requests committed through `committed` that `controls` no longer holds, such as one
+    /// dropped for a missing actor.
+    pub fn retire(&mut self, committed: u64, controls: &[CommittedControlEvent]) {
+        self.0.retain(|requested, _| {
+            *requested > committed
+                || controls.iter().any(|control| {
+                    matches!(control, CommittedControlEvent::TransactionRequest { sequence, .. }
+                        if sequence == requested)
+                })
+        });
+    }
+}
+
+/// Local state a reply reads, and the use and cooldown its action changes.
+pub struct ReplyContext<'a> {
+    pub held: FrozenMiningSelection,
+    pub player_position: [f32; 3],
+    /// The last completed tick, which item cooldowns run on.
+    pub tick: u64,
+    pub world: &'a WorldAuthority,
+    pub physics: &'a mut LocalPhysicsController,
+    pub item_use: Option<&'a mut ItemUseRuntime>,
+    pub melee: Option<&'a mut MeleeRuntime>,
+}
+
+/// Answers `request` as the native client does, whether or not the action has an effect. `None`
+/// when it owes no reply.
 pub fn transaction_reply(
-    player: &player_state::PlayerState,
-    item_use: Option<&mut ItemUseRuntime>,
     request: TransactionRequestEvent,
-    position: [f32; 3],
+    context: ReplyContext<'_>,
 ) -> Option<Packet> {
-    let held = |slot| {
-        let FrozenMiningSelection { slot, item } = held_selection(player, slot)?;
-        Some(HeldItemRequest {
-            hand: ItemUseHand::Mainhand,
-            selected_slot: slot,
-            selected_item: item,
-            player_position: position,
-        })
+    let ReplyContext {
+        held: selection,
+        player_position,
+        tick,
+        world,
+        physics,
+        item_use,
+        melee,
+    } = context;
+    let held = HeldItemRequest {
+        hand: ItemUseHand::Mainhand,
+        selected_slot: selection.slot,
+        selected_item: selection.item.clone(),
+        player_position,
     };
     match request {
         TransactionRequestEvent::Actor {
             actor_runtime_id,
             action,
             hit_position,
-        } => {
-            let held = held(None)?;
-            protocol::use_actor_packet(ActorUseRequest {
-                actor_runtime_id,
-                action,
-                selected_slot: held.selected_slot,
-                selected_item: held.selected_item,
-                player_position: position,
-                hit_position,
-            })
-            .ok()
-        }
-        TransactionRequestEvent::UseItem { slot } => {
-            protocol::click_air_packet(held(Some(slot))?, None).ok()
-        }
-        TransactionRequestEvent::UseItemAsAttack { slot, direction } => {
-            protocol::use_item_as_attack_packet(held(Some(slot))?, direction, false).ok()
+        } => protocol::use_actor_packet(ActorUseRequest {
+            actor_runtime_id,
+            action,
+            selected_slot: held.selected_slot,
+            selected_item: held.selected_item,
+            player_position,
+            hit_position,
+        })
+        .ok(),
+        TransactionRequestEvent::UseItem { .. } => protocol::click_air_packet(held, None).ok(),
+        TransactionRequestEvent::UseItemAsAttack { direction, .. } => {
+            let network_id = held.selected_item.network_id();
+            let timing = world
+                .item_identifier(network_id)
+                .and_then(|identifier| world.item_attack_timing(&identifier));
+            let attack = melee.zip(timing.and_then(|timing| timing.attack_cooldown.as_ref()));
+            let used = item_use.zip(world.item_use_profile(network_id).cooldown);
+            // One category gates both uses and attacks.
+            let on_cooldown = attack
+                .as_ref()
+                .is_some_and(|(melee, cooldown)| melee.cooldown_progress(cooldown, tick) > 0.0)
+                || used.is_some_and(|(item_use, cooldown)| {
+                    item_use.cooldown_progress(cooldown, tick) > 0.0
+                });
+            let packet = protocol::use_item_as_attack_packet(held, direction, on_cooldown).ok()?;
+            // Only an attack that runs restarts the timer.
+            if !on_cooldown
+                && timing.is_some_and(|timing| timing.piercing_weapon)
+                && let Some((melee, cooldown)) = attack
+            {
+                melee.start_cooldown(cooldown, tick);
+            }
+            Some(packet)
         }
         TransactionRequestEvent::ReleaseItem => {
-            let selection = held_selection(player, None)?;
             item_use?
-                .release_for_server(&selection)
-                .then(|| protocol::release_item_packet(held(None)?).ok())?
+                .release_for_server(&selection, physics)
+                .then(|| protocol::release_item_packet(held).ok())?
         }
     }
 }

@@ -207,6 +207,26 @@ impl ItemUseRuntime {
         self.local_using = None;
     }
 
+    /// Ends the use a server releases, returning whether it still held `current` and so owes a
+    /// release transaction. The flag clears here, in packet order, so a later server start keeps it.
+    pub fn release_for_server(
+        &mut self,
+        current: &FrozenMiningSelection,
+        physics: &mut crate::movement::LocalPhysicsController,
+    ) -> bool {
+        if physics.take_server_item_use_stop() {
+            // An earlier control already ended the use.
+            self.stop_for_server_control();
+        }
+        let owed = self
+            .active
+            .as_ref()
+            .is_some_and(|active| !active.release_selection_changed(Some(current), true));
+        self.stop_for_server_control();
+        physics.write_local_using_item(false);
+        owed
+    }
+
     /// Notes whether gameplay has input focus. Vanilla's focus and chat
     /// handlers release an item in use when focus leaves gameplay, whoever
     /// started the use, so losing focus lets button-up release it.

@@ -79,6 +79,7 @@ pub struct WorldSession {
     pub pending_surface_spawn: Option<[i32; 2]>,
     pub dimension_transfer: client_world::DimensionTransfer,
     pub respawn: gameplay::respawn::RespawnLifecycle,
+    pub requested_items: gameplay::transaction_reply::RequestedItems,
     /// StartGame's hashed world identity, absent when no level ID was supplied.
     pub level_identity: Option<u64>,
 }
@@ -106,6 +107,7 @@ impl WorldSession {
             pending_surface_spawn: None,
             dimension_transfer: Default::default(),
             respawn: Default::default(),
+            requested_items: Default::default(),
             level_identity: None,
         }
     }
