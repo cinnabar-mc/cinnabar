@@ -3,16 +3,23 @@ use super::super::*;
 /// Small routing batches leave time to publish within short service slices.
 const REMOVAL_ROUTING_BATCH: usize = 16;
 
+/// Why a column's queued air is served ahead of the rotation; earlier variants go first.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum AirPriority {
+    Near,  // One missing receipt leaves the whole column to far terrain.
+    Empty, // The far column's delivered air hides cached far terrain.
+}
+
 /// Queued sections found to be air, by their pending revision; drained under removal credit.
 #[derive(Default)]
 pub(in crate::stream) struct AirRemovals {
     entries: BTreeMap<(ChunkKey, i32), u64>, // Column first, so its sections are one range.
     cursor: Option<(ChunkKey, i32)>,         // Last entry examined, so bounded passes rotate.
-    near: HashSet<ChunkKey>,                 // Columns served first; each has entries.
+    first: HashMap<ChunkKey, AirPriority>,   // Columns served first; each has entries.
 }
 
-/// Near columns by squared distance from the camera, farthest first.
-type NearestColumns = Vec<(u64, ChunkKey)>;
+/// Prioritized columns by need, then squared distance from the camera; the last goes first.
+type RankedColumns = Vec<(AirPriority, u64, ChunkKey)>;
 
 impl AirRemovals {
     pub(in crate::stream) fn insert(&mut self, key: SubChunkKey, revision: u64) {
@@ -22,18 +29,17 @@ impl AirRemovals {
     pub(in crate::stream) fn remove(&mut self, key: SubChunkKey) {
         let column = key.chunk();
         if self.entries.remove(&(column, key.y)).is_some()
-            && self.near.contains(&column)
+            && self.first.contains_key(&column)
             && self.column(column).next().is_none()
         {
-            self.near.remove(&column);
+            self.first.remove(&column);
         }
     }
 
-    /// Serves a column's queued sections ahead of the rotation: one missing receipt leaves the
-    /// whole column to far terrain.
-    pub(in crate::stream) fn prioritize(&mut self, column: ChunkKey) {
+    /// Serves a column's queued sections ahead of the rotation.
+    fn prioritize(&mut self, column: ChunkKey, priority: AirPriority) {
         if self.column(column).next().is_some() {
-            self.near.insert(column);
+            self.first.insert(column, priority);
         }
     }
 
@@ -47,43 +53,41 @@ impl AirRemovals {
             .map(entry)
     }
 
-    /// The `limit` near columns closest to the camera.
-    fn nearest_columns(&self, view: SchedulerView, limit: usize) -> NearestColumns {
+    /// The first `limit` prioritized columns, in reverse order of service.
+    fn first_columns(&self, view: SchedulerView, limit: usize) -> RankedColumns {
         let [x, _, z] = view.cell();
-        let mut nearest: NearestColumns = self
-            .near
+        let mut ranked: RankedColumns = self
+            .first
             .iter()
-            .map(|column| {
+            .map(|(column, priority)| {
                 let [dx, dz] = [column.x.abs_diff(x), column.z.abs_diff(z)]
                     .map(|distance| u64::from(distance).pow(2));
-                (dx.saturating_add(dz), *column)
+                (*priority, dx.saturating_add(dz), *column)
             })
             .collect();
-        if nearest.len() > limit {
-            nearest.select_nth_unstable(limit);
-            nearest.truncate(limit);
+        if ranked.len() > limit {
+            ranked.select_nth_unstable(limit);
+            ranked.truncate(limit);
         }
-        nearest.sort_unstable_by(|a, b| b.cmp(a));
-        nearest
+        ranked.sort_unstable_by(|a, b| b.cmp(a));
+        ranked
     }
 
-    /// Up to `limit` entries of the `nearest` columns, closest first, without rotating.
-    fn next_near_batch(
+    /// Up to `limit` entries of the first `ranked` column that has any, without rotating.
+    /// Batches never mix columns, so each completes before the next one starts.
+    fn next_column_batch(
         &self,
-        nearest: &mut NearestColumns,
+        ranked: &mut RankedColumns,
         limit: usize,
     ) -> Vec<(SubChunkKey, u64)> {
-        while let Some(&(_, column)) = nearest.last()
-            && self.column(column).next().is_none()
-        {
-            nearest.pop();
+        while let Some(&(.., column)) = ranked.last() {
+            let batch: Vec<_> = self.column(column).take(limit).collect();
+            if !batch.is_empty() {
+                return batch;
+            }
+            ranked.pop();
         }
-        nearest
-            .iter()
-            .rev()
-            .flat_map(|&(_, column)| self.column(column))
-            .take(limit)
-            .collect()
+        Vec::new()
     }
 
     /// Up to `limit` entries after the last one examined, wrapping past the end. Takes the
@@ -120,16 +124,24 @@ fn entry((&(column, y), &revision): (&(ChunkKey, i32), &u64)) -> (SubChunkKey, u
 }
 
 impl WorldStream {
-    /// Queues a removal, ahead of far ones while near terrain draws the resident section's column
-    /// or the column's delivered air hides far terrain.
+    /// Queues a removal, ahead of far ones when its resident section's column has priority.
     pub(in crate::stream) fn queue_air_removal(&mut self, key: SubChunkKey, revision: u64) {
-        let column = key.chunk();
         self.mesh.air_removals.insert(key, revision);
-        if self.residency.resident.contains(&key)
-            && (self.wants_mesh(column) || self.near_drawn_contains(column))
-        {
-            self.mesh.air_removals.prioritize(column);
+        if self.residency.resident.contains(&key) {
+            self.prioritize_air_column(key.chunk());
         }
+    }
+
+    /// Moves a column's queued air ahead of far air once its coverage depends on it.
+    pub(in crate::stream) fn prioritize_air_column(&mut self, column: ChunkKey) {
+        let priority = if self.wants_mesh(column) {
+            AirPriority::Near
+        } else if self.near_drawn_contains(column) {
+            AirPriority::Empty
+        } else {
+            return;
+        };
+        self.mesh.air_removals.prioritize(column, priority);
     }
 
     /// Services staged results, then publishes and counts air without geometry ingress.
@@ -170,7 +182,7 @@ impl WorldStream {
             self.route_air_removals(view, &mut Vec::new(), 0, scan_limit);
             return 0;
         }
-        let mut nearest = self.mesh.air_removals.nearest_columns(view, scan_limit);
+        let mut ranked = self.mesh.air_removals.first_columns(view, scan_limit);
         for index in 0..REMOVAL_ROUTING_BATCH {
             if index != 0 && self.poll_budget_exhausted() {
                 break;
@@ -193,7 +205,7 @@ impl WorldStream {
                 && scanned < scan_limit
             {
                 let batch = REMOVAL_ROUTING_BATCH.min(scan_limit - scanned);
-                scanned += self.route_air_removals(view, &mut nearest, authority - removed, batch);
+                scanned += self.route_air_removals(view, &mut ranked, authority - removed, batch);
             }
             let Some(candidate) = self.mesh.mesh_jobs.lanes[MESH_REMOVAL_LANE].ready.pop() else {
                 if scanned < scan_limit && !self.mesh.air_removals.is_empty() {
@@ -271,25 +283,23 @@ impl WorldStream {
         removed
     }
     /// Moves due air sections from the keyed set into the removal lane, where removals order by
-    /// priority under the poll deadline. The `nearest` columns go first and spend credit in
-    /// order, so each completes before the next. Bounded attempts on the rest resume after the
-    /// last key examined, so stale entries are cleared and sections that need geometry again
-    /// return to the worker queue whatever the removal credit. Returns the entries examined.
+    /// priority under the poll deadline. The `ranked` columns go first, one per batch. Bounded
+    /// attempts on the rest resume after the last key examined, so stale entries are cleared and
+    /// sections that need geometry again return to the worker queue whatever the removal credit.
+    /// Returns the entries examined.
     fn route_air_removals(
         &mut self,
         view: SchedulerView,
-        nearest: &mut NearestColumns,
+        ranked: &mut RankedColumns,
         removal_authority: usize,
         scan_budget: usize,
     ) -> usize {
         let removals = &mut self.mesh.air_removals;
-        let near = removals.next_near_batch(nearest, scan_budget.min(removal_authority));
-        let rotating = near.is_empty();
-        let batch = if rotating {
-            removals.next_batch(scan_budget)
-        } else {
-            near
-        };
+        let mut batch = removals.next_column_batch(ranked, scan_budget.min(removal_authority));
+        let rotating = batch.is_empty();
+        if rotating {
+            batch = removals.next_batch(scan_budget);
+        }
         let mut due = Vec::new();
         let mut scanned = 0;
         for (attempt, (key, revision)) in batch.into_iter().enumerate() {
@@ -354,9 +364,10 @@ mod tests {
         assert_eq!(removals.next_batch(2), [(key(0), 1), (key(1), 1)]);
     }
 
-    /// Near columns come whole and closest first, and only while they have entries.
+    /// Columns that want near meshes lead empty far ones, each closest first and one per batch,
+    /// and only while they have entries.
     #[test]
-    fn near_columns_drain_whole_and_closest_first() {
+    fn prioritized_columns_drain_whole_by_need_then_distance() {
         let key = |x, y| SubChunkKey::new(0, x, y, 0);
         let view = SchedulerView {
             position: [8.0, 200.0, 8.0],
@@ -364,33 +375,36 @@ mod tests {
             startup_center: None,
         };
         let mut removals = AirRemovals::default();
-        for x in [-9, -2, 1] {
+        for x in [-9, -4, 1, 3] {
             removals.insert(key(x, 0), 1);
             removals.insert(key(x, 9), 1);
         }
-        for x in [-2, 1, 5] {
-            removals.prioritize(key(x, 0).chunk());
+        for (x, priority) in [
+            (-4, AirPriority::Near),
+            (1, AirPriority::Empty),
+            (3, AirPriority::Near),
+            (5, AirPriority::Near),
+        ] {
+            removals.prioritize(key(x, 0).chunk(), priority);
         }
-        assert_eq!(removals.near.len(), 2, "nothing is queued at 5");
-        let order = |nearest: NearestColumns| -> Vec<_> {
-            nearest
-                .into_iter()
-                .rev()
-                .map(|(_, column)| column.x)
-                .collect()
-        };
-        assert_eq!(order(removals.nearest_columns(view, 2)), [1, -2]);
+        assert_eq!(removals.first.len(), 3, "nothing is queued at 5");
+        assert_eq!(removals.first_columns(view, 2).len(), 2);
 
-        let mut nearest = removals.nearest_columns(view, 8);
-        assert_eq!(
-            removals.next_near_batch(&mut nearest, 3),
-            [(key(1, 0), 1), (key(1, 9), 1), (key(-2, 0), 1)]
-        );
-        for (x, y) in [(1, 0), (1, 9), (-2, 0), (-2, 9)] {
-            removals.remove(key(x, y));
+        let mut ranked = removals.first_columns(view, 8);
+        for x in [3, -4, 1] {
+            assert_eq!(
+                removals.next_column_batch(&mut ranked, 16),
+                [(key(x, 0), 1), (key(x, 9), 1)]
+            );
+            removals.remove(key(x, 0));
+            assert_eq!(
+                removals.next_column_batch(&mut ranked, 16),
+                [(key(x, 9), 1)]
+            );
+            removals.remove(key(x, 9));
         }
-        assert!(removals.next_near_batch(&mut nearest, 3).is_empty());
-        assert!(removals.near.is_empty());
+        assert!(removals.next_column_batch(&mut ranked, 16).is_empty());
+        assert!(removals.first.is_empty());
         assert_eq!(removals.next_batch(3), [(key(-9, 0), 1), (key(-9, 9), 1)]);
     }
 }

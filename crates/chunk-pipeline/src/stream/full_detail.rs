@@ -373,7 +373,7 @@ impl WorldStream {
             .collect();
         self.mark_unchanged_sources(keys, Instant::now());
         // Removals queued while the column was far may still await credit.
-        self.mesh.air_removals.prioritize(column);
+        self.prioritize_air_column(column);
         self.note_near_drawn(column);
     }
 

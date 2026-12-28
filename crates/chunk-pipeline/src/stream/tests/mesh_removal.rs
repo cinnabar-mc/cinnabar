@@ -471,7 +471,7 @@ fn a_near_column_hands_over_ahead_of_queued_far_air() {
 }
 
 /// A row arriving inside a wide radius takes every frame's credit until all of it has published,
-/// however many columns around it have nothing queued.
+/// each column completing before the next farther one starts.
 #[test]
 fn an_arriving_row_spends_no_credit_on_far_air() {
     let mut stream = stream_behind_far_air();
@@ -485,16 +485,65 @@ fn an_arriving_row_spends_no_credit_on_far_air() {
     let mut waiting = stream.mesh.air_removals.len() - FAR_AIR_BACKLOG;
     assert!(waiting > 2 * REMOVALS_PER_FRAME);
 
+    let mut published = Vec::new();
     while waiting > 0 {
         stream.dispatch_mesh_jobs_with_limits([8.0, 0.0, 8.0], 0, REMOVALS_PER_FRAME);
-        let near = stream
+        let columns: Vec<_> = stream
             .take_mesh_changes()
             .iter()
-            .filter(|change| change.key().x >= 0)
-            .count();
-        assert_eq!(near, waiting.min(REMOVALS_PER_FRAME));
-        waiting -= near;
+            .map(|change| change.key().x)
+            .filter(|x| *x >= 0)
+            .collect();
+        assert_eq!(columns.len(), waiting.min(REMOVALS_PER_FRAME));
+        waiting -= columns.len();
+        published.extend(columns);
     }
+    assert!(published.is_sorted(), "columns interleave: {published:?}");
+}
+
+/// The closest column's last receipt goes before an adjacent column's, however much nearer in
+/// height the adjacent section is.
+#[test]
+fn a_farther_column_never_overtakes_the_closest_ones_last_receipt() {
+    let mut stream = stream_behind_far_air();
+    let [last, adjacent] = [SubChunkKey::new(0, 0, 19, 0), SubChunkKey::new(0, 1, 0, 0)];
+    for key in [adjacent, last] {
+        stream.record_known_air(key);
+        stream.mark_dirty_exact(key, Instant::now());
+    }
+
+    stream.dispatch_mesh_jobs_with_limits([8.0, 0.0, 8.0], 0, 2);
+
+    let published: Vec<_> = stream
+        .take_mesh_changes()
+        .iter()
+        .map(WorldMeshChange::key)
+        .collect();
+    assert_eq!(published, [last, adjacent]);
+}
+
+/// A column kept by hysteresis behind the player still wants its near meshes, so an empty far
+/// column closer to the camera waits for it.
+#[test]
+fn a_wanted_column_publishes_before_a_closer_empty_far_one() {
+    let mut stream = stream_behind_far_air();
+    let (wanted, empty) = (ChunkKey::new(0, 0, 0), ChunkKey::new(0, 7, 0));
+    stream
+        .submit(1, inline_block_entity_event(wanted.x, 7, Vec::new()))
+        .unwrap();
+    stream.submit(2, inline_air_event(empty.x)).unwrap();
+    complete_pending_decode_jobs(&mut stream);
+    stream.retention.local_player_chunk = Some(ChunkKey::new(0, 4, 0));
+    stream.reevaluate_full_detail();
+    assert!(stream.wants_mesh(wanted));
+    assert!(!stream.wants_mesh(empty));
+    assert!(stream.near_empty_columns().any(|column| column == empty));
+
+    stream.dispatch_mesh_jobs_with_limits([72.0, 0.0, 8.0], 0, 1);
+
+    let changes = stream.take_mesh_changes();
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].key().chunk(), wanted);
 }
 
 /// Air still queued from when its column was far moves ahead once the radius reaches it.
