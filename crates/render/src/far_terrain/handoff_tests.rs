@@ -615,3 +615,61 @@ fn solid_tiles_are_nearest_first_and_exclude_unranked_fades_and_coarse_masks() {
     ));
     assert!(views::vertex_mask_suffices(keys[1], Some(&mask)));
 }
+
+/// Unrelated resident terrain adds no column-sized allocation to an empty handoff.
+#[test]
+fn lod_fade_cost_is_independent_of_unrelated_coverage() {
+    let measure = |unrelated: i32| {
+        let (device, queue) = device(16);
+        let mut gpu = FarTerrainGpu::new(&device);
+        let mut tiles = meshes((1..=unrelated).map(|x| TileKey {
+            level: LEVEL_COUNT - 1,
+            x,
+            z: 0,
+        }));
+        let old = TileKey {
+            level: 0,
+            x: 0,
+            z: 0,
+        };
+        tiles.extend(meshes([old]));
+        populate(&mut gpu, &device, &queue, &tiles);
+        tiles.pop();
+        gpu.set_empty_coverage(Some(&old.columns().collect()));
+        assert!(gpu.apply_tiles_at(&device, &queue, &tiles, Some(START)));
+        gpu.advance_handoffs(&device, &queue, at(1));
+        let before = test_alloc::thread_allocated_bytes();
+        gpu.advance_handoffs(&device, &queue, at(2));
+        test_alloc::thread_allocated_bytes() - before
+    };
+    let (alone, crowded) = (measure(0), measure(6));
+    eprintln!("fade allocations: alone {alone}, crowded {crowded}");
+    assert!(crowded <= alone + 1024);
+}
+
+/// A quantized step changes one presentation byte per column and leaves RGB alone.
+#[test]
+fn lod_fade_uploads_only_presentation() {
+    let (device, queue) = device(4);
+    let mut gpu = FarTerrainGpu::new(&device);
+    let old = TileKey {
+        level: 0,
+        x: 0,
+        z: 0,
+    };
+    populate(&mut gpu, &device, &queue, &meshes([old]));
+    let fading = |gpu: &FarTerrainGpu| {
+        let mut draws = Vec::new();
+        gpu.batch_draws(|_| true, &mut draws, None);
+        assert_eq!(draws.len(), 1);
+        draws[0].fading
+    };
+    assert!(!fading(&gpu));
+    gpu.set_empty_coverage(Some(&old.columns().collect()));
+    assert!(gpu.apply_tiles_at(&device, &queue, &[], Some(START)));
+    let (_, writes) = render_scene::runtime_profile_uploads::measure(|| {
+        gpu.advance_handoffs(&device, &queue, at(1));
+    });
+    assert!(fading(&gpu));
+    assert_eq!(writes, (1, old.columns().count() as u64));
+}

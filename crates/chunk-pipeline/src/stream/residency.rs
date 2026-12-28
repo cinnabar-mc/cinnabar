@@ -82,7 +82,7 @@ impl WorldStream {
         }
         #[cfg(feature = "tracy")]
         let _zone = tracing::info_span!("stream.evict_columns", columns = columns.len()).entered();
-        let far_retiring = self.far_retiring_snapshots(&columns);
+        self.retire_far_columns(&columns);
         self.actor_block_syncs.remove_columns(&columns);
         self.forget_near_drawn(&columns);
         self.forget_full_detail_columns(&columns);
@@ -200,7 +200,6 @@ impl WorldStream {
                 drop((retired, retired_indexes));
             });
         }
-        self.spawn_far_summaries(far_retiring);
     }
 
     /// Proves current air was acknowledged with no newer or unfinished mesh work.
