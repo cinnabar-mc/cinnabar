@@ -257,171 +257,172 @@ fn creative_takes_work_after_a_rejected_anvil_take_and_close() {
         .expect("creative picks stay available");
 }
 
-/// Vanilla keeps an unanswered prediction without refusing later gestures; Cinnabar refuses
-/// them only until the recovery window passes.
+/// An unanswered request keeps its prediction and refuses nothing, however late its answer is.
 #[test]
-fn an_unanswered_anvil_take_stops_refusing_gestures_after_the_recovery_window() {
+fn an_unanswered_anvil_take_never_refuses_the_next_gesture() {
     let mut ledger = anvil_ledger();
     fill_inputs(&mut ledger);
     let take = take_result(&mut ledger);
     send_all(&mut ledger, 10);
-    let mut saturated = ledger.clone();
-    saturated.poll_timeout(u64::MAX);
-    saturated.poll_timeout(u64::MAX);
-    assert!(
-        saturated.resync_required(),
-        "the window starts at its first poll, even at the clock's limit"
-    );
-    let timed_out = 10 + INVENTORY_REQUEST_TIMEOUT_MILLIS;
-    ledger.poll_timeout(timed_out);
-    assert_eq!(
-        ledger.begin_creative_take(44, CreativeDestination::Player(8), None),
-        Err(InventoryGestureError::ResyncRequired)
-    );
-    assert!(!ledger.timeout_work_due(timed_out + 1));
-    let lifted = timed_out + INVENTORY_RECOVERY_WINDOW_MILLIS;
-    assert!(ledger.timeout_work_due(lifted));
-    ledger.poll_timeout(lifted);
-    assert!(!ledger.resync_required());
-    assert_eq!(
-        ledger.cursor_stack().map(|held| held.network_id),
-        Some(SWORD),
-        "the unanswered prediction stays, as in vanilla"
-    );
-    let creative = ledger
-        .begin_creative_take(44, CreativeDestination::Player(8), None)
-        .expect("creative picks resume");
-    send_all(&mut ledger, lifted);
-    respond(&mut ledger, take, StackResponseStatus::Rejected, vec![]);
-    respond(&mut ledger, creative, StackResponseStatus::Rejected, vec![]);
-    assert_recovered(&mut ledger);
-}
-
-/// How long after the first surface the second one is marked in the staggered tests.
-const STAGGER_MILLIS: u64 = INVENTORY_RECOVERY_WINDOW_MILLIS - 100;
-
-/// A surface marked late in another's window must not be trusted when that window ends.
-#[test]
-fn each_surface_waits_out_its_own_recovery_window() {
-    let mut ledger = anvil_ledger();
-    ledger.mark_cell_recovery(Cell::Inventory(0));
-    ledger.poll_timeout(0);
-    ledger.mark_cell_recovery(Cell::Cursor);
-    assert!(ledger.timeout_work_due(STAGGER_MILLIS));
-    ledger.poll_timeout(STAGGER_MILLIS);
-
-    let first_lifts = INVENTORY_RECOVERY_WINDOW_MILLIS;
-    assert!(!ledger.timeout_work_due(first_lifts - 1));
-    ledger.poll_timeout(first_lifts - 1);
-    assert!(ledger.surface_flagged(CellSurface::Player));
-    assert!(ledger.timeout_work_due(first_lifts));
-    ledger.poll_timeout(first_lifts);
-    assert!(!ledger.surface_flagged(CellSurface::Player));
-    assert!(ledger.surface_flagged(CellSurface::Cursor));
-
-    let second_lifts = STAGGER_MILLIS + INVENTORY_RECOVERY_WINDOW_MILLIS;
-    assert!(!ledger.timeout_work_due(second_lifts - 1));
-    ledger.poll_timeout(second_lifts - 1);
-    assert!(ledger.surface_flagged(CellSurface::Cursor));
-    ledger.poll_timeout(second_lifts);
-    assert!(!ledger.resync_required());
-    assert!(!ledger.timeout_work_due(second_lifts));
-}
-
-/// A restated surface marked again before the next poll starts over; others keep their timers.
-#[test]
-fn restating_a_surface_clears_only_its_recovery_window() {
-    let mut ledger = anvil_ledger();
-    ledger.mark_cell_recovery(Cell::Inventory(0));
-    ledger.mark_cell_recovery(Cell::Cursor);
-    ledger.poll_timeout(0);
-    ledger.apply(&InventoryEvent::Content(InventoryContentEvent {
-        container: ContainerIdentity::window(0),
-        slots: Arc::from(vec![
-            NetworkItemStack::default();
-            PLAYER_INVENTORY_SLOT_COUNT
-        ]),
-        storage_item: NetworkItemStack::default(),
-    }));
-    assert!(!ledger.surface_flagged(CellSurface::Player));
-    assert!(ledger.surface_flagged(CellSurface::Cursor));
-
-    ledger.mark_cell_recovery(Cell::Inventory(0));
-    ledger.poll_timeout(STAGGER_MILLIS);
-    ledger.poll_timeout(INVENTORY_RECOVERY_WINDOW_MILLIS);
-    assert!(!ledger.surface_flagged(CellSurface::Cursor));
-    assert!(ledger.surface_flagged(CellSurface::Player));
-    ledger.poll_timeout(STAGGER_MILLIS + INVENTORY_RECOVERY_WINDOW_MILLIS);
-    assert!(!ledger.resync_required());
-}
-
-/// A new session must not inherit any surface's running window.
-#[test]
-fn a_new_session_clears_every_recovery_window() {
-    let mut ledger = anvil_ledger();
-    let cells = [Cell::Inventory(0), Cell::Cursor];
-    for cell in cells {
-        ledger.mark_cell_recovery(cell);
-    }
-    ledger.poll_timeout(0);
-    ledger.begin_session(2);
-    assert!(!ledger.resync_required());
-    assert!(!ledger.timeout_work_due(INVENTORY_RECOVERY_WINDOW_MILLIS));
-
-    for cell in cells {
-        ledger.mark_cell_recovery(cell);
-    }
-    ledger.poll_timeout(STAGGER_MILLIS);
-    ledger.poll_timeout(INVENTORY_RECOVERY_WINDOW_MILLIS);
-    for cell in cells {
-        assert!(ledger.surface_flagged(cell.surface()));
-    }
-}
-
-/// One timed-out request gates several surfaces; each gate ends with its own window.
-#[test]
-fn a_timed_out_request_releases_each_surface_on_its_own_window() {
-    let mut ledger = anvil_ledger();
-    ledger.begin_click(1).unwrap();
-    send_all(&mut ledger, 10);
-    let timed_out = 10 + INVENTORY_REQUEST_TIMEOUT_MILLIS;
-    let marked = timed_out - STAGGER_MILLIS;
-    ledger.mark_cell_recovery(Cell::Inventory(0));
-    ledger.poll_timeout(marked);
-    ledger.poll_timeout(timed_out);
-
-    ledger.poll_timeout(marked + INVENTORY_RECOVERY_WINDOW_MILLIS);
-    assert!(!ledger.surface_flagged(CellSurface::Player));
-    assert!(ledger.surface_flagged(CellSurface::Cursor));
-    ledger.poll_timeout(timed_out + INVENTORY_RECOVERY_WINDOW_MILLIS);
-    assert!(!ledger.resync_required());
+    let late = 10 + INVENTORY_REQUEST_TIMEOUT_MILLIS;
+    ledger.poll_timeout(late);
     assert_eq!(
         ledger.cursor_stack().map(|held| held.network_id),
         Some(SWORD),
         "the unanswered prediction stays"
     );
+    let creative = ledger
+        .begin_creative_take(44, CreativeDestination::Player(8), None)
+        .expect("a missing answer refuses nothing");
+    send_all(&mut ledger, late);
+    respond(&mut ledger, take, StackResponseStatus::Rejected, vec![]);
+    respond(&mut ledger, creative, StackResponseStatus::Rejected, vec![]);
+    assert_recovered(&mut ledger);
 }
 
-/// Lifting one surface must not forget the abandoned request still gating another.
+/// Picks up slot 0, lets the request go unanswered, then places it in slot 5 and sends that too.
+fn place_from_an_unanswered_take(ledger: &mut PlayerInventoryLedger) -> [i32; 2] {
+    let take = ledger.begin_click(0).unwrap();
+    send_all(ledger, 10);
+    let late = 10 + INVENTORY_REQUEST_TIMEOUT_MILLIS;
+    ledger.poll_timeout(late);
+    let place = ledger
+        .begin_click(5)
+        .expect("the picked up stack can be placed before the server answers");
+    send_all(ledger, late);
+    [take, place]
+}
+
+/// The place's answer once the server moved the whole stack from the cursor into slot 5.
+fn placed() -> Vec<StackResponseContainer> {
+    vec![
+        row(CONTAINER_NAME_CURSOR, 0, 0, -1),
+        row(CONTAINER_NAME_COMBINED_HOTBAR_AND_INVENTORY, 5, 32, 10),
+    ]
+}
+
+/// Slot 0, slot 5 and the cursor as `(count, stack network ID)`.
+fn moved_cells(ledger: &PlayerInventoryLedger) -> [Option<(u16, i32)>; 3] {
+    [
+        ledger.displayed_stack(0),
+        ledger.displayed_stack(5),
+        ledger.cursor_stack(),
+    ]
+    .map(|held| held.map(|held| (held.count, held.stack_network_id)))
+}
+
+/// Gestures built on an unanswered prediction settle together once the late answers arrive.
 #[test]
-fn a_late_rejection_still_answers_a_surface_whose_window_is_running() {
+fn late_answers_settle_every_gesture_built_on_the_unanswered_one() {
+    let mut accepted = personal_ledger();
+    let [take, place] = place_from_an_unanswered_take(&mut accepted);
+    let taken = vec![
+        row(CONTAINER_NAME_COMBINED_HOTBAR_AND_INVENTORY, 0, 0, -1),
+        row(CONTAINER_NAME_CURSOR, 0, 32, 10),
+    ];
+    respond(&mut accepted, take, StackResponseStatus::Accepted, taken);
+    respond(
+        &mut accepted,
+        place,
+        StackResponseStatus::Accepted,
+        placed(),
+    );
+    assert_eq!(moved_cells(&accepted), [None, Some((32, 10)), None]);
+
+    let mut rejected = personal_ledger();
+    let start = presented(&rejected);
+    for request in place_from_an_unanswered_take(&mut rejected) {
+        respond(
+            &mut rejected,
+            request,
+            StackResponseStatus::Rejected,
+            vec![],
+        );
+    }
+    assert_eq!(presented(&rejected), start);
+    rejected.begin_click(0).unwrap();
+}
+
+/// A full refresh retires the unanswered request, and the gesture built on it still settles on
+/// its own answer against what the server stated.
+#[test]
+fn a_refresh_and_an_answer_settle_a_gesture_built_on_an_unanswered_one() {
+    let refresh = |ledger: &mut PlayerInventoryLedger, slot, cursor: NetworkItemStack| {
+        let mut slots = vec![NetworkItemStack::default(); PLAYER_INVENTORY_SLOT_COUNT];
+        slots[0] = slot;
+        ledger.apply(&InventoryEvent::Content(InventoryContentEvent {
+            container: ContainerIdentity::window(0),
+            slots: Arc::from(slots),
+            storage_item: NetworkItemStack::default(),
+        }));
+        ledger.apply(&InventoryEvent::Slot(protocol::InventorySlotEvent {
+            identity: protocol::SlotIdentity {
+                container: ContainerIdentity::window(protocol::UI_INVENTORY_WINDOW_ID),
+                slot: 0,
+            },
+            stack: cursor,
+            storage_item: None,
+        }));
+        assert_eq!(ledger.pending_request_count(), 1, "only the place is left");
+    };
+
+    // The server took the stack, though its answer never came.
+    let mut accepted = personal_ledger();
+    let [_, place] = place_from_an_unanswered_take(&mut accepted);
+    refresh(
+        &mut accepted,
+        NetworkItemStack::default(),
+        stack(COBBLE, 10, 32),
+    );
+    respond(
+        &mut accepted,
+        place,
+        StackResponseStatus::Accepted,
+        placed(),
+    );
+    assert_eq!(moved_cells(&accepted), [None, Some((32, 10)), None]);
+
+    // The server ignored the take, so it refuses the place.
+    let mut rejected = personal_ledger();
+    let [_, place] = place_from_an_unanswered_take(&mut rejected);
+    refresh(
+        &mut rejected,
+        stack(COBBLE, 10, 32),
+        NetworkItemStack::default(),
+    );
+    respond(&mut rejected, place, StackResponseStatus::Rejected, vec![]);
+    assert_eq!(moved_cells(&rejected), [Some((32, 10)), None, None]);
+    rejected.begin_click(0).unwrap();
+}
+
+/// A window closed over an unanswered request leaves the cells it touched usable.
+#[test]
+fn a_close_over_an_unanswered_request_refuses_nothing() {
     let mut ledger = anvil_ledger();
     let take = ledger.begin_click(1).unwrap();
     send_all(&mut ledger, 0);
-    ledger.mark_cell_recovery(Cell::Inventory(0));
-    ledger.poll_timeout(0);
     ledger.apply(&InventoryEvent::Close(protocol::ContainerCloseEvent {
         container: ContainerIdentity::window(ANVIL_WINDOW),
         window_type: protocol::WINDOW_TYPE_ANVIL,
         server_initiated: true,
     }));
-    ledger.poll_timeout(STAGGER_MILLIS);
-    ledger.poll_timeout(INVENTORY_RECOVERY_WINDOW_MILLIS);
-    assert!(!ledger.surface_flagged(CellSurface::Player));
-    assert!(ledger.surface_flagged(CellSurface::Cursor));
-
+    assert!(ledger.request_personal_open(42));
+    send_all(&mut ledger, 0);
+    ledger.apply(&InventoryEvent::Open(ContainerOpenEvent {
+        container: ContainerIdentity::window(2),
+        window_type: PERSONAL_INVENTORY_WINDOW_TYPE,
+        position: [0, 64, 0],
+        runtime_entity_id: -1,
+    }));
+    let retake = ledger
+        .begin_click(1)
+        .expect("the abandoned request refuses nothing");
     respond(&mut ledger, take, StackResponseStatus::Rejected, vec![]);
-    assert!(!ledger.resync_required());
+    assert_eq!(
+        ledger.cursor_stack().map(|held| held.stack_network_id),
+        Some(retake),
+        "a late answer leaves the newer gesture alone"
+    );
 }
 
 /// Deterministic xorshift so failures replay by seed.
@@ -475,7 +476,7 @@ fn presented(ledger: &PlayerInventoryLedger) -> Vec<Option<NetworkItemStack>> {
         .collect()
 }
 
-/// Issues one random gesture; refusals are part of the exercise.
+/// Issues one random gesture. It may be impossible, but nothing makes it wait for the server.
 fn random_gesture(ledger: &mut PlayerInventoryLedger, rng: &mut Rng) {
     let slot = [0, 1, 2, 3, 9, 10][rng.next(6) as usize];
     let target = if rng.next(4) == 0 {
@@ -484,7 +485,7 @@ fn random_gesture(ledger: &mut PlayerInventoryLedger, rng: &mut Rng) {
         InventoryTarget::Player(slot)
     };
     let amount = 1 + rng.next(16) as u16;
-    let _ = match rng.next(11) {
+    let issued = match rng.next(11) {
         0 | 1 => ledger.begin_target_gesture(target, CellGesture::Click),
         2 => ledger.begin_target_gesture(target, CellGesture::TakeCount(amount)),
         3 => ledger.begin_target_gesture(target, CellGesture::PlaceCount(amount)),
@@ -504,22 +505,24 @@ fn random_gesture(ledger: &mut PlayerInventoryLedger, rng: &mut Rng) {
         ),
         _ => ledger.begin_gather(),
     };
+    assert_ne!(issued, Err(InventoryGestureError::ResyncRequired));
 }
 
-/// Rejects every request in server order, interleaved with new gestures.
+/// Rejects every request in server order, some long after it timed out, between new gestures.
 #[test]
 fn rejecting_every_request_restores_the_start_and_never_gates_gestures() {
     for seed in 1..400_u64 {
         let mut ledger = personal_ledger();
         let start = presented(&ledger);
         let mut rng = Rng(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+        let mut now = 10;
         for _ in 0..16 {
-            match rng.next(3) {
+            match rng.next(4) {
                 0 => random_gesture(&mut ledger, &mut rng),
-                1 => {
-                    while matches!(ledger.pending_batch(), Ok(Some(_))) {
-                        assert!(ledger.mark_transport_enqueued(10));
-                    }
+                1 => send_all(&mut ledger, now),
+                2 => {
+                    now += INVENTORY_REQUEST_TIMEOUT_MILLIS / 2;
+                    ledger.poll_timeout(now);
                 }
                 _ => {
                     let oldest = ledger
@@ -532,9 +535,7 @@ fn rejecting_every_request_restores_the_start_and_never_gates_gestures() {
                 }
             }
         }
-        while matches!(ledger.pending_batch(), Ok(Some(_))) {
-            assert!(ledger.mark_transport_enqueued(10));
-        }
+        send_all(&mut ledger, now);
         while let Some(id) = ledger.pending_request_id() {
             respond(&mut ledger, id, StackResponseStatus::Rejected, vec![]);
         }

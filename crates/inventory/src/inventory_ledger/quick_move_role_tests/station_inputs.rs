@@ -272,10 +272,11 @@ fn station_inputs_loom_route_refresh_tracks_identity_changes() {
                 assert!(ledger.mark_transport_enqueued(0));
             }
             resend(&mut ledger, after);
-            assert_eq!(ledger.pending_request_count(), 0);
             if transported {
-                assert!(ledger.resync_required());
+                assert_eq!(ledger.pending_request_count(), 1);
+                reject_pending(&mut ledger);
             }
+            assert_eq!(ledger.pending_request_count(), 0);
             let mut slots = vec![NetworkItemStack::empty(); PLAYER_INVENTORY_SLOT_COUNT];
             slots[usize::from(SOURCE_SLOT)] = NetworkItemStack {
                 network_id: after.network_id,
@@ -346,7 +347,8 @@ fn station_inputs_zero_maximum_component_is_damageable() {
     }
 }
 
-/// Registry permission changes retire every queued placement that used the removed admission.
+/// Registry permission changes retire every unsent placement that used the removed admission.
+/// A sent one stays until the server answers.
 #[test]
 fn station_inputs_admission_refresh_retires_grindstone_placements() {
     let entry = durability_entry(Some(50));
@@ -370,17 +372,18 @@ fn station_inputs_admission_refresh_retires_grindstone_placements() {
                 send_pending(&mut ledger);
             }
             resend(&mut ledger, &replacement);
+            if transported {
+                assert!(ledger.target_stack(target).is_some());
+                reject_pending(&mut ledger);
+            }
             assert!(ledger.target_stack(target).is_none());
-            assert_eq!(ledger.resync_required(), transported);
-            if !transported {
-                if quick_move {
-                    assert_eq!(ledger.displayed_stack(SOURCE_SLOT).unwrap().count, 1);
-                    assert!(ledger.cursor_stack().is_none());
-                    assert!(ledger.displayed_stack(0).is_none());
-                } else {
-                    assert!(ledger.displayed_stack(SOURCE_SLOT).is_none());
-                    assert_eq!(ledger.cursor_stack().unwrap().count, 1);
-                }
+            if quick_move || transported {
+                assert_eq!(ledger.displayed_stack(SOURCE_SLOT).unwrap().count, 1);
+                assert!(ledger.cursor_stack().is_none());
+                assert!(ledger.displayed_stack(0).is_none());
+            } else {
+                assert!(ledger.displayed_stack(SOURCE_SLOT).is_none());
+                assert_eq!(ledger.cursor_stack().unwrap().count, 1);
             }
         }
     }
@@ -462,12 +465,13 @@ fn station_inputs_admission_refresh_retires_obsolete_grindstone_fallback() {
             send_pending(&mut ledger);
         }
         resend(&mut ledger, &replacement);
-        assert_eq!(ledger.pending_request_count(), 0);
-        assert_eq!(ledger.resync_required(), transported);
-        if !transported {
-            assert!(ledger.displayed_stack(SOURCE_SLOT).is_some());
-            assert!(ledger.displayed_stack(0).is_none());
+        if transported {
+            assert!(ledger.displayed_stack(0).is_some());
+            reject_pending(&mut ledger);
         }
+        assert_eq!(ledger.pending_request_count(), 0);
+        assert!(ledger.displayed_stack(SOURCE_SLOT).is_some());
+        assert!(ledger.displayed_stack(0).is_none());
     }
 }
 
@@ -529,8 +533,11 @@ fn station_inputs_refresh_rechecks_incoming_merge_alias() {
             send_pending(&mut ledger);
         }
         resend(&mut ledger, &replacement);
+        if transported {
+            assert_eq!(ledger.target_stack(target).unwrap().count, 2);
+            reject_pending(&mut ledger);
+        }
         assert_eq!(ledger.pending_request_count(), 0);
         assert_eq!(ledger.target_stack(target).unwrap().count, 1);
-        assert_eq!(ledger.resync_required(), transported);
     }
 }

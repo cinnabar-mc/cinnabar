@@ -26,9 +26,11 @@ before sending input.
 
 The core keeps trusted NetherNet server keys in `data/trusted_server_public_keys.json` under the
 user root, where the graphical client keeps its own. A harness can add its server's key there before
-connecting. The client accepts an unknown key from a server on this machine, and the core then saves
-it. A login redirect to an unknown `http` server elsewhere ends the session with an error. A file the
-core cannot read is left as it is, and its keys count as unknown.
+connecting. The core neither checks nor saves keys for `connect` or for transfers between servers on
+this machine. It checks the key when a server elsewhere sends the player here; the client accepts an
+unknown one, and the core then saves it. A login redirect to an unknown `http` server elsewhere ends
+the session with an error. A file the core cannot read is left as it is, and its keys count as
+unknown.
 
 ## Commands
 

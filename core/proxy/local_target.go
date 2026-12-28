@@ -84,6 +84,7 @@ func withLocalTarget(local LocalTargetFunc, online func(context.Context) (*resol
 			client := endpoint.ClientConfig{HTTPClient: loopbackSignalingClient}.New()
 			return &resolvedUpstreamTarget{
 				address:         "http://" + target.Address,
+				localServer:     target.Address,
 				keylessFallback: true,
 				network: localNetherNetNetwork{NetherNet: minecraft.NetherNet{
 					Signaling: localSignaling{client},

@@ -145,7 +145,7 @@ impl Client {
             .transfers_left
             .checked_sub(1)
             .context("server transfer limit reached")?;
-        self.join(address.to_string(), true)
+        self.join(address.to_string(), !target.loopback)
     }
 
     /// Starts a session at `address` on the shared core, carrying nothing over from the last.

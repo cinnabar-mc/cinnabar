@@ -46,12 +46,6 @@ impl PlayerInventoryLedger {
         RollbackAuthority::Known
     }
 
-    /// Marks an unresolved restore independently of abandoned requests' eventual replies.
-    pub(in crate::inventory_ledger) fn require_rollback_recovery(&mut self, cell: Cell) {
-        self.disown_abandoned_recovery(cell.surface());
-        self.require_cell_recovery(cell);
-    }
-
     /// Retires local ownership, retaining accepted wire aliases only for queued transport.
     pub(in crate::inventory_ledger) fn detach_request_sources(
         &mut self,
@@ -108,7 +102,6 @@ impl PlayerInventoryLedger {
                 .expect("occupied cell observed")
                 .stack
                 .stack_network_id = 0;
-            self.require_rollback_recovery(cell);
         }
     }
 

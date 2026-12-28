@@ -888,3 +888,46 @@ fn fogged_sections_leave_the_published_list_but_stay_resident() {
         assert!(app.world().get::<ChunkRenderInstance>(entity).is_some());
     }
 }
+
+/// The cave culler keeps every section next to a pack camera; its frustum must still cut them,
+/// and sections hidden farther along the view must stay out.
+#[test]
+fn a_pack_camera_lists_only_the_neighbouring_sections_in_its_frustum() {
+    let mut app = culling_app();
+    let camera = app
+        .world_mut()
+        .spawn((
+            Camera::default(),
+            perspective(Vec3::splat(8.0), Vec3::X, 1.0, 1.0, 0.05),
+            VisibleEntities::default(),
+            render_scene::shaderpack::ShaderPackRendering,
+        ))
+        .id();
+    let section = |x, y, z| SubChunkKey::new(0, x, y, z);
+    let [eye, ahead, diagonal, behind, beside, distant] = [
+        section(0, 0, 0),
+        section(1, 0, 0),
+        section(1, 1, 1),
+        section(-1, 0, 0),
+        section(-1, 1, 1),
+        section(4, 0, 0),
+    ];
+    let keys = [eye, ahead, diagonal, behind, beside, distant];
+    for key in keys {
+        app.world_mut()
+            .resource_mut::<ChunkRenderQueue>()
+            .try_insert(
+                key,
+                crate::chunk::tests::solid_test_mesh(),
+                ChunkUploadPriority::new(0.0),
+            )
+            .unwrap();
+    }
+    app.update();
+    let entity = |app: &App, key| app.world().resource::<ChunkEntities>().0[&key];
+    let hidden = entity(&app, distant);
+    *app.world_mut().get_mut::<Visibility>(hidden).unwrap() = Visibility::Hidden;
+    app.update();
+    let drawn = [eye, ahead, diagonal].map(|key| entity(&app, key));
+    assert_eq!(chunk_list(&app, camera), sorted(drawn.to_vec()));
+}

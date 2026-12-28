@@ -12,9 +12,9 @@ use protocol::WORLD_EVENT_CAPACITY;
 use protocol::{
     ActorAttribute, ActorEvent, ActorHandedness, AudioEvent, BiomeDefinitionEvent, BlockCrackEvent,
     ChangeDimensionEvent, CustomBlocks, DaylightCycleUpdateEvent, DimensionHeightDiagnostic,
-    DimensionRange, MAX_DIMENSION_DEFINITIONS, MovePlayerEvent, OVERWORLD_DIMENSION_ID,
-    PlayerMovementCorrectionEvent, RespawnEvent, ServerPolicy, SetTimeEvent, UiEvent,
-    WeatherUpdateEvent, WorldBootstrap, WorldEvent, vanilla_dimension_range,
+    DimensionRange, MovePlayerEvent, OVERWORLD_DIMENSION_ID, PlayerMovementCorrectionEvent,
+    RespawnEvent, ServerPolicy, SetTimeEvent, UiEvent, WeatherUpdateEvent, WorldBootstrap,
+    WorldEvent, vanilla_dimension_range,
 };
 #[cfg(test)]
 use protocol::{
@@ -140,6 +140,8 @@ struct ServerRules {
 /// Dimension heights, the ones already in use and the definitions skipped.
 struct DimensionRanges {
     dimension_ranges: std::collections::BTreeMap<i32, (Arc<str>, DimensionRange)>,
+    /// The names in `dimension_ranges`; each defines one dimension.
+    dimension_names: BTreeSet<Arc<str>>,
     frozen_dimension_ranges: BTreeSet<i32>,
     /// StartGame's generator-selected overworld, used without a server overworld definition.
     start_game_overworld_range: DimensionRange,
@@ -296,6 +298,7 @@ impl WorldAuthority {
             },
             dimensions: DimensionRanges {
                 dimension_ranges: std::collections::BTreeMap::new(),
+                dimension_names: BTreeSet::new(),
                 frozen_dimension_ranges: BTreeSet::new(),
                 start_game_overworld_range: protocol::MODERN_OVERWORLD_RANGE,
                 dimension_range_skips: 0,

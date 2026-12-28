@@ -153,3 +153,25 @@ fn contents_decode_once_for_each_retained_stack() {
         test_alloc::count(|| cache.get(&source, false).contents().listed.len());
     assert_eq!((count, allocations), (1, 0));
 }
+
+/// A blank lore line costs two bytes on the wire. Decoding must not allocate for each, and the
+/// cache must count what it keeps for them.
+#[test]
+fn many_short_lore_lines_decode_together_and_count_against_the_cache() {
+    const LINES: usize = 50_000;
+    let mut bytes = vec![255, 255, 1, 10, 0, 0, 10, 7, 0];
+    bytes.extend_from_slice(b"display");
+    bytes.extend_from_slice(&[9, 4, 0]);
+    bytes.extend_from_slice(b"Lore");
+    bytes.push(8);
+    bytes.extend_from_slice(&(LINES as i32).to_le_bytes());
+    bytes.resize(bytes.len() + LINES * 2 + 2, 0);
+    let source: Arc<[u8]> = bytes.into();
+    let (display, allocations) = test_alloc::count(|| item_display(&source));
+    assert_eq!(display.lore.len(), LINES);
+    assert!(allocations < 100, "{allocations} allocations");
+    let cache = ItemStackFactsCache::default();
+    cache.get(&source, false);
+    let kept = cache.0.lock().unwrap().bytes - source.len() * 2;
+    assert!(kept >= LINES * size_of::<u32>(), "{kept} bytes counted");
+}

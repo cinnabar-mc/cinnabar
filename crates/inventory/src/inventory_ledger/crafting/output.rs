@@ -20,13 +20,11 @@ impl PlayerInventoryLedger {
         sink: CraftSink,
     ) -> Result<Submission, InventoryGestureError> {
         let personal_generation = self.gesture_preflight(true)?;
-        self.check_surfaces([Cell::Cursor, Cell::CreatedOutput])?;
         let destination = match sink {
             CraftSink::Cursor => Some(Cell::Cursor),
             CraftSink::Player(slot) => {
                 let cell = Cell::Inventory(slot);
                 self.check_target(cell)?;
-                self.check_surfaces([cell])?;
                 Some(cell)
             }
             CraftSink::Inventory => None,
@@ -192,7 +190,6 @@ impl PlayerInventoryLedger {
             groups,
             personal_generation,
             // The crafted stack must settle under a real server id.
-            requires_distinct_stack_ids: true,
             registry_bound_merge,
         })
     }

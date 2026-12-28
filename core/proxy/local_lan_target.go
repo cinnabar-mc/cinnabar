@@ -47,7 +47,7 @@ func resolveLocalLANTarget(ctx context.Context, target localworld.ConnectionTarg
 	}
 	owned = false
 	return &resolvedUpstreamTarget{
-		address: strconv.FormatUint(id, 10), local: signaling, offline: true,
+		address: strconv.FormatUint(id, 10), localServer: target.LANAddress, local: signaling, offline: true,
 		// BDS explicitly advertises offline LAN login and returns an identityless
 		// LAN answer. HTTP, external endpoints and online identities stay strict.
 		network:    minecraft.NetherNet{Signaling: signaling, Dialer: nethernet.Dialer{API: localNetherNetAPI(), AllowIdentitylessServer: true}},

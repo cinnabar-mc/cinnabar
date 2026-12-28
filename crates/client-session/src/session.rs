@@ -77,6 +77,18 @@ pub enum NetworkFailureOrigin {
 pub struct SessionTransferTarget {
     pub host: String,
     pub port: u16,
+    /// The core found both servers on this device, so following the transfer needs no trust check.
+    pub loopback: bool,
+}
+
+impl From<&protocol::ServerTransferEvent> for SessionTransferTarget {
+    fn from(transfer: &protocol::ServerTransferEvent) -> Self {
+        Self {
+            host: transfer.host.clone(),
+            port: transfer.port,
+            loopback: transfer.loopback,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -115,6 +127,8 @@ pub enum NetworkControlEvent<P = ()> {
         /// The level display name supplied at login.
         level_name: Arc<str>,
     },
+    /// Startup recovery flushed initialization before presentation requested it.
+    StartupInitializationSent,
     SubChunkRequestSent {
         receipt: SubChunkRequestReceipt,
         sent_at: Instant,
