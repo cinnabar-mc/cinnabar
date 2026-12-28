@@ -319,8 +319,8 @@ closes_when = "A retail comparison passes."
 id = "ui-text-limits"
 kind = "unverified"
 gate = "P5.1-UI"
-paths = ["crates/json-ui/src/label.rs", "crates/client-ui/src/ui_runtime/raw_text_resolution.rs"]
-summary = "The NPC text component limit, rawtext depth of 16, per-form expansion budget and label layout bounds are ours."
+paths = ["crates/json-ui/src/label.rs", "crates/client-ui/src/ui_runtime/raw_text_resolution.rs", "crates/protocol/src/raw_text.rs"]
+summary = "The NPC text component limit, rawtext depth of 16, per-form expansion budget, lazy translation scan limit and label layout bounds are ours."
 closes_when = "Native limits are confirmed and extreme live forms render."
 
 [[gap]]

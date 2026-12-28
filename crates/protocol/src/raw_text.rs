@@ -294,13 +294,16 @@ pub fn format_translation(template: &str, arguments: &[String]) -> String {
 
 /// Formats a lazy template with the same substitutions and output budget as [`format_translation`].
 /// A numbered token needs a replayable iterator to count subsequent sequential arguments.
+/// Streams without an upper bound spend at most one expansion allowance of input scalars
+/// per pass, even if every substitution is empty.
 pub fn format_translation_chars(
     template: impl Iterator<Item = char> + Clone,
     arguments: &[String],
 ) -> String {
-    let prefix = TranslationPrefix::new(template.size_hint().0, MAX_FORMATTED_PREFIX_BYTES);
+    let (lower, upper) = template.size_hint();
+    let prefix = TranslationPrefix::new(lower, MAX_FORMATTED_PREFIX_BYTES);
     format_translation_chars_into(
-        template,
+        template.take(upper.unwrap_or(MAX_RAW_TEXT_EXPANSION_BYTES)),
         |index| arguments.get(index).map(|text| (text.as_str(), false)),
         prefix,
     )
@@ -356,26 +359,29 @@ fn next_token(
 /// Counts the arguments still reserved by sequential tokens, even after a numbered token.
 /// Stop once no arguments remain or the shortest possible output fills the budget.
 fn positional_start<'a>(
+    first: char,
     mut chars: std::iter::Peekable<impl Iterator<Item = char> + Clone>,
     mut base: usize,
     mut bytes: usize,
     argument: &impl Fn(usize) -> Option<(&'a str, bool)>,
 ) -> usize {
-    let mut minimum_width = None;
+    // Later sequential tokens can only move a position to the right. Beyond
+    // the last empty argument even a missing position emits at least one byte.
+    let last_empty = (base..)
+        .map_while(|i| argument(i).map(|(value, _)| (i, value)))
+        .filter_map(|(i, value)| value.is_empty().then_some(i))
+        .last();
+    let mut tokens = std::iter::once(Token::Positional(first))
+        .chain(std::iter::from_fn(|| next_token(&mut chars)));
     while bytes != 0 && argument(base).is_some() {
-        match next_token(&mut chars) {
+        match tokens.next() {
             Some(Token::Sequential(_)) => base += 1,
             Some(Token::Literal(ch)) => bytes = bytes.saturating_sub(ch.len_utf8()),
-            Some(Token::Positional(_)) => {
-                // A later sequential token can shift this position onto any remaining argument.
-                let width = minimum_width.get_or_insert_with(|| {
-                    usize::from(
-                        (base..)
-                            .map_while(|i| argument(i))
-                            .all(|(s, _)| !s.is_empty()),
-                    )
-                });
-                bytes -= *width;
+            Some(Token::Positional(digit)) => {
+                let index = base + (digit as usize - '1' as usize);
+                if last_empty.is_none_or(|last| index > last) {
+                    bytes -= 1;
+                }
             }
             None => break,
         }
@@ -410,14 +416,15 @@ fn format_translation_chars_into<'a>(
                         output.push_str(number.as_str());
                     } else {
                         output.push_str(value);
+                        output.sealed |= sealed;
                     }
-                    output.sealed |= sealed;
                 }
                 sequential += 1;
             }
             Some(Token::Positional(digit)) => {
                 let base = *positional_base.get_or_insert_with(|| {
                     positional_start(
+                        digit,
                         chars.clone(),
                         sequential,
                         max_bytes - output.text.len(),
