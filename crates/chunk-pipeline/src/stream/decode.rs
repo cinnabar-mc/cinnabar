@@ -17,8 +17,7 @@ impl WorldStream {
         {
             Ok(DecodeCommit::Queued) => {}
             Ok(DecodeCommit::BlockUpdates(event)) => {
-                self.apply_prepared(event);
-                self.reapply_deferred_predictions();
+                self.commit_deferred_batch(event);
                 self.order.announce_applied();
                 if !self.budget.polling {
                     self.apply_ready();

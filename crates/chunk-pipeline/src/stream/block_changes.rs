@@ -4,6 +4,9 @@ use std::sync::{Mutex, Weak};
 
 type Listener = Weak<dyn Fn([i32; 3]) + Send + Sync>;
 
+/// A watched section before a commit, with the cells the commit rewrites.
+type Edit = (SubChunkKey, Option<Arc<world::SubChunk>>, Vec<BlockPos>);
+
 struct Watch {
     dimension: i32,
     min: [i32; 3],
@@ -45,6 +48,37 @@ impl WorldStream {
             });
         });
     }
+
+    /// Commits a worker batch and replays newer predictions over it as one edit. Watches
+    /// already counted those predictions, and never see the older terrain between the two.
+    pub(super) fn commit_deferred_batch(&mut self, event: PreparedWorldEvent) {
+        let edits = match &event {
+            PreparedWorldEvent::BlockUpdates {
+                result: Ok(batch), ..
+            }
+            | PreparedWorldEvent::SyncedBlockUpdates {
+                result: Ok(batch), ..
+            } => self
+                .block_observers
+                .before(self.authority.terrain(), &batch.mutations),
+            _ => Vec::new(),
+        };
+        let observers = std::mem::take(&mut self.block_observers);
+        self.apply_prepared(event);
+        self.reapply_deferred_predictions();
+        self.block_observers = observers;
+        self.publish_block_edits(edits);
+    }
+
+    /// Reports the cells whose blocks now differ from before the commit.
+    pub(super) fn publish_block_edits(&mut self, edits: Vec<Edit>) {
+        let air = self.air_block_id();
+        for (key, before, cells) in edits {
+            let after = self.authority.terrain().sub_chunk(key);
+            self.block_observers
+                .publish(key, before.as_deref(), after.as_deref(), air, &cells);
+        }
+    }
 }
 
 impl Observers {
@@ -53,7 +87,7 @@ impl Observers {
         &mut self,
         store: &ChunkStore,
         prepared: &[PreparedSubChunkMutation],
-    ) -> Vec<(SubChunkKey, Option<Arc<world::SubChunk>>)> {
+    ) -> Vec<Edit> {
         let observers = self.0.get_mut().unwrap();
         observers.retain(|w| w.listener.strong_count() > 0);
         if observers.is_empty() {
@@ -65,13 +99,13 @@ impl Observers {
             .filter_map(|m| {
                 let key = m.key();
                 (observers.iter().any(|w| w.intersects(key)) && store.is_sub_chunk_loaded(key))
-                    .then(|| (key, store.sub_chunk(key)))
+                    .then(|| (key, store.sub_chunk(key), m.changed_positions().collect()))
             })
             .collect()
     }
 
     /// Report once per changed cell, including secondary layers and implicit air.
-    pub(super) fn publish(
+    fn publish(
         &mut self,
         key: SubChunkKey,
         before: Option<&world::SubChunk>,

@@ -932,6 +932,44 @@ fn block_changes_filter_matching_writes_bounds_and_confirmation() {
     assert_eq!(*positions.lock().unwrap(), [p, p]);
 }
 
+/// An older worker batch and the predictions replayed over it report only what they changed.
+#[test]
+fn block_changes_count_a_replayed_prediction_once() {
+    let mut stream = fixture();
+    let positions = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let output = positions.clone();
+    let sink: Arc<dyn Fn([i32; 3]) + Send + Sync> =
+        Arc::new(move |p| output.lock().unwrap().push(p));
+    stream.set_block_observers(|add| add([0, -64, 0], [16, -48, 16], Arc::downgrade(&sink)));
+    let batch = worker_block_batch(0, 1);
+    let WorldEvent::BlockUpdates(updates) = &batch else {
+        unreachable!()
+    };
+    let written = updates.iter().map(|u| u.position).collect::<Vec<_>>();
+    stream.submit(2, batch).unwrap();
+    assert_eq!(stream.order.blocking_block_updates(), Some(2));
+    let (shared, untouched) = ([3, -64, 0], [3, -60, 9]);
+    assert!(written.contains(&shared) && !written.contains(&untouched));
+    let air = stream.air_block_id();
+    assert!(stream.predict_block(shared, 0, air));
+    assert!(stream.predict_block(untouched, 0, air));
+    assert_eq!(
+        std::mem::take(&mut *positions.lock().unwrap()),
+        [shared, untouched]
+    );
+    complete_pending_decode_jobs(&mut stream);
+    assert_eq!(block(&stream, shared), Some(air));
+    assert_eq!(block(&stream, untouched), Some(air));
+    let mut reported = std::mem::take(&mut *positions.lock().unwrap());
+    let mut expected = written;
+    expected.retain(|p| *p != shared);
+    reported.sort_unstable();
+    expected.sort_unstable();
+    assert_eq!(reported, expected);
+    assert!(stream.predict_block(shared, 0, 0));
+    assert_eq!(*positions.lock().unwrap(), [shared], "watches stay active");
+}
+
 /// The first edit after registration is visible without another refresh, even
 /// when the box spans many sections and only clips the edited section.
 #[test]
