@@ -512,10 +512,83 @@ fn nearest_player_selection_matches_full_order_for_a_large_scrambled_population(
     );
 }
 
+/// A camera that rendered the whole window at 1x DPI.
+fn rendered_camera(perspective: &PerspectiveProjection, physical_size: UVec2) -> Camera {
+    use bevy::camera::CameraProjection;
+    let mut camera = Camera::default();
+    camera.computed.clip_from_view = perspective.get_clip_from_view();
+    camera.computed.target_info = Some(bevy::camera::RenderTargetInfo {
+        physical_size,
+        scale_factor: 1.,
+    });
+    camera
+}
+
+fn fixture_presentation() -> client_ui::ui_runtime::presentation::UiPresentationRuntime {
+    client_ui::ui_runtime::presentation::UiPresentationRuntime::new(
+        ui_engine::test_support::fixture_font(),
+    )
+    .unwrap()
+}
+
+/// The world still renders in windows too small for the HUD, so its view stays readable.
+#[test]
+fn camera_pair_survives_windows_too_small_for_the_hud() {
+    let perspective = PerspectiveProjection::default();
+    let window = Vec2::from(ui::MIN_WINDOW_LOGICAL_SIZE);
+    let camera = rendered_camera(&perspective, window.as_uvec2());
+    let mut presentation = fixture_presentation();
+    let transform = GlobalTransform::IDENTITY;
+    for inset in [0., 40.] {
+        presentation.set_safe_area(ui::SafeArea::new(inset, inset, inset, inset).unwrap());
+        let (_, projection) =
+            camera_pair(&transform, Vec3::ZERO, &camera, &perspective, &presentation).unwrap();
+        assert_eq!(projection.hud_origin, (-inset, -inset));
+        assert_eq!(projection.hud_size, window.into());
+    }
+}
+
+/// A screen that opened and closed within the frame consumed its input, so no camera is read.
+#[test]
+fn camera_reads_wait_for_input_a_closed_screen_consumed() {
+    use crate::semantic_controls::SemanticInputRuntime;
+    use bevy::ecs::system::RunSystemOnce;
+    let perspective = PerspectiveProjection::default();
+    let pair = camera_pair(
+        &GlobalTransform::IDENTITY,
+        Vec3::ZERO,
+        &rendered_camera(&perspective, UVec2::new(1280, 720)),
+        &perspective,
+        &fixture_presentation(),
+    )
+    .unwrap();
+    let client_world = ClientWorld::with_stream(stream());
+    let scope = camera_scope(&client_world).unwrap();
+    let mut world = World::new();
+    world.insert_resource(client_world);
+    world.insert_resource(PresentedCamera(Some((scope, pair))));
+    let read = |context: GameplayContext, presented: Res<PresentedCamera>| {
+        let facts = context.facts(true, None, Some(&presented), None, None);
+        (facts.camera, facts.movement_input.is_some())
+    };
+    let mut runtime = SemanticInputRuntime::default();
+    for (consumed, expected) in [(false, Some(pair)), (true, None), (false, Some(pair))] {
+        if consumed {
+            runtime.release_all(semantic_input::ReleaseReason::UiFocusTaken);
+        }
+        let snapshot = runtime.route_and_finalize(Default::default()).unwrap();
+        world.insert_resource(SemanticInputSnapshot(
+            semantic_input::finalized::FinalizedInput::from_finalized(snapshot),
+        ));
+        let (camera, movement) = world.run_system_once(read).unwrap();
+        assert_eq!(camera, expected);
+        assert_eq!(movement, expected.is_some());
+    }
+}
+
 /// The returned columns map a nearby point to GUI units even with roll far from spawn.
 #[test]
 fn camera_projection_maps_world_to_scaled_hud() {
-    use bevy::camera::CameraProjection;
     let perspective = PerspectiveProjection {
         fov: std::f32::consts::FRAC_PI_2,
         aspect_ratio: 2.0,
@@ -525,16 +598,8 @@ fn camera_projection_maps_world_to_scaled_hud() {
         Transform::from_xyz(16_000_000., 64., -16_000_000.)
             .with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2)),
     );
-    let mut camera = Camera::default();
-    camera.computed.clip_from_view = perspective.get_clip_from_view();
-    camera.computed.target_info = Some(bevy::camera::RenderTargetInfo {
-        physical_size: UVec2::new(1600, 800),
-        scale_factor: 1.,
-    });
-    let mut presentation = client_ui::ui_runtime::presentation::UiPresentationRuntime::new(
-        ui_engine::test_support::fixture_font(),
-    )
-    .unwrap();
+    let camera = rendered_camera(&perspective, UVec2::new(1600, 800));
+    let mut presentation = fixture_presentation();
     presentation.mod_ui_mut().set_gui_scale(Some(2.));
     presentation.set_safe_area(ui::SafeArea::new(40., 20., 0., 0.).unwrap());
     let (pose, p) = camera_pair(

@@ -20,7 +20,7 @@ uv = (0.5 + 0.5 * clip.x / clip.w, 0.5 - 0.5 * clip.y / clip.w)
 hud = p.hud_origin + uv * p.hud_size
 ```
 
-Depth runs from 1 at the near plane toward 0 in the distance. The camera rectangle already includes GUI scale and can start above or left of the safe area. To clip to the HUD, compare the result with zero and the width and height from `hud::read_viewport` (requires `hud`). Projection alone says nothing about occlusion.
+Depth runs from 1 at the near plane toward 0 in the distance. The camera rectangle already includes GUI scale and can start above or left of the safe area. It stays available in a window too small to draw the HUD. To clip to the HUD, compare the result with zero and the width and height from `hud::read_viewport` (requires `hud`). Projection alone says nothing about occlusion.
 
 `gameplay::rotate(yaw_delta, pitch_delta)` turns the view, in radians. It needs the `camera` grant and a current frame, commits only after the frame returns, and the accumulated change per axis in one callback is capped at `MAX_CAMERA_DELTA_RADIANS` (0.25).
 

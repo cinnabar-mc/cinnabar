@@ -87,8 +87,8 @@ fn camera_pair(
     let viewport = camera.logical_viewport_rect()?;
     let size = camera.physical_target_size()?.to_array();
     let dpi = camera.target_scaling_factor()?;
-    let origin = presentation.hud_gui_point(viewport.min.to_array(), size, dpi)?;
-    let end = presentation.hud_gui_point(viewport.max.to_array(), size, dpi)?;
+    let origin = presentation.unfitted_hud_gui_point(viewport.min.to_array(), size, dpi)?;
+    let end = presentation.unfitted_hud_gui_point(viewport.max.to_array(), size, dpi)?;
     let extent = Vec2::from(end) - Vec2::from(origin);
     let mut relative = transform.to_matrix();
     let position = relative.w_axis.truncate();
@@ -483,26 +483,24 @@ impl GameplayContext<'_> {
         {
             return Default::default();
         }
+        // A screen that closed this frame still owns the frame's input.
+        let gameplay_input = self.input.as_ref().filter(|input| {
+            input_owned
+                && input
+                    .snapshot()
+                    .is_some_and(|snapshot| !snapshot.authority_released)
+        });
         let camera = camera
-            .filter(|_| input_owned)
+            .filter(|_| gameplay_input.is_some())
             .and_then(|camera| camera.in_world(self.world.as_deref()?));
         mod_host::GameplayFacts {
-            movement_input: self
-                .input
-                .as_ref()
-                .filter(|_| input_owned)
-                .and_then(|input| {
-                    input
-                        .snapshot()
-                        .filter(|snapshot| !snapshot.authority_released)
-                        .map(|_| mod_host::GameplayMovementInput {
-                            right: input.movement()[0],
-                            forward: input.movement()[1],
-                            jump: input.phase(semantic_input::Action::Jump).held,
-                            sneak: input.phase(semantic_input::Action::Sneak).held,
-                            sprint: input.phase(semantic_input::Action::Sprint).held,
-                        })
-                }),
+            movement_input: gameplay_input.map(|input| mod_host::GameplayMovementInput {
+                right: input.movement()[0],
+                forward: input.movement()[1],
+                jump: input.phase(semantic_input::Action::Jump).held,
+                sneak: input.phase(semantic_input::Action::Sneak).held,
+                sprint: input.phase(semantic_input::Action::Sprint).held,
+            }),
             block_target: block_pick
                 .filter(|_| input_owned)
                 .and_then(|pick| match pick {
