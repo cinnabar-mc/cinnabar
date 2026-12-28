@@ -127,9 +127,9 @@ pub(super) fn draw(
     {
         return shader_catalog::preview(canvas, view, size, preview);
     }
-    // Extra Large UI can use narrower columns to keep its controls larger on compact windows.
+    // Extra Large UI uses a narrower fit while leaving room for the Settings heading.
     let width = if view.settings_options.extra_large_ui() {
-        36.0
+        38.0
     } else {
         40.0
     };
