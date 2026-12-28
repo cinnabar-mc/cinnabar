@@ -634,7 +634,7 @@ id = "movement-boat-gaps"
 kind = "defect"
 gate = "P3-MOVEMENT"
 paths = ["crates/sim/src/simulator/boat.rs"]
-summary = "Missing for boats: collision with other boats, leashed momentum, snow-layer friction, touch paddle buttons, and any effect of bubble columns, honey, cobwebs, powder snow and lily pads."
+summary = "Missing for boats: collision with other boats, leashed momentum, snow-layer friction and touch paddle buttons."
 closes_when = "Each matches native."
 
 [[gap]]
