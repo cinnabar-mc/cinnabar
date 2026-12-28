@@ -368,7 +368,7 @@ id = "gameplay-pending-inventory-refusals"
 kind = "provisional"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
 paths = ["crates/inventory/src/inventory_ledger/gesture.rs", "crates/inventory/src/inventory_ledger/queue.rs", "crates/inventory/src/inventory_ledger/screen_actions.rs"]
-summary = "Unanswered requests still refuse gestures while their container closes, once 256 are waiting, and for a loom result whose banner was just placed."
+summary = "Unanswered requests still refuse gestures while their container closes, once 256 are waiting, for a loom result whose banner was just placed, and on a stack whose rejected change was built on a dropped request."
 closes_when = "Each refusal is gone or matches native."
 
 [[gap]]
@@ -376,7 +376,7 @@ id = "gameplay-large-item-data"
 kind = "provisional"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
 paths = ["crates/protocol/src/item/user_data.rs", "crates/protocol/src/item/nbt_edit.rs"]
-summary = "Item data over 1 MiB, a bound of ours, lists no blocks it can be placed on or destroy, and a server rename or damage change that would exceed it is skipped with its count and stack ID."
+summary = "Item data over 1 MiB, a bound of ours, lists no blocks it can be placed on or destroy and cannot stack or swap with the same item, and a server rename or damage change that would exceed it is skipped with its count and stack ID."
 closes_when = "The bound is gone or matches native."
 
 [[gap]]
