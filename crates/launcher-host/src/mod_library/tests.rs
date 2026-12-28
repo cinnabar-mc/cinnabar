@@ -784,7 +784,6 @@ fn failed_component_removal_preserves_both_companions() {
     assert!(
         super::files::remove::<Fixture>(
             &path,
-            Some(&settings),
             root.path(),
             &receipt,
             &Permit(Arc::new(AtomicBool::new(true)))
@@ -852,6 +851,27 @@ fn removing_a_mod_keeps_documents_of_another_extension_spelling() {
     fs::write(&other, b"private").unwrap();
     remove_installed(root.path()).unwrap();
     assert_eq!(fs::read(other).unwrap(), b"private");
+}
+
+#[test]
+fn removing_a_mod_deletes_its_documents_while_another_mod_shares_its_settings() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("notes.wasm");
+    let active = root.path().join("notes.wat");
+    let settings = Fixture::settings_companion(&path);
+    assert_eq!(settings, Fixture::settings_companion(&active));
+    let [removed, kept] = [&path, &active].map(|path| mod_api::storage::companion(path));
+    for file in [&path, &active, &settings, &removed, &kept] {
+        fs::write(file, b"1.0.0").unwrap();
+    }
+    fs::write(root.path().join("selection"), active.to_str().unwrap()).unwrap();
+    remove_installed(root.path()).unwrap();
+    for file in [&path, &removed] {
+        assert!(!file.exists(), "{}", file.display());
+    }
+    for file in [&active, &settings, &kept] {
+        assert!(file.exists(), "{}", file.display());
+    }
 }
 
 #[test]

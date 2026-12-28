@@ -40,7 +40,7 @@ Up to eight requests may be outstanding, including unconsumed results. Another r
 
 Use visible ASCII names of up to 128 bytes. Letter case is ignored, so `Notes` and `notes` replace the same value. The [output folder](#output-folders) name restrictions apply to each name, and separators are forbidden. Each document can hold 512 KiB. The component may keep 128 documents totaling at most 8 MiB. See the [limits](../reference/limits.md) for the SDK constants.
 
-The host stores all names and bytes in one file beside the component, named after its whole file name with `.documents` added, such as `notes.wasm.documents`. Components that differ only by extension share a settings file but never documents. The file follows the same marketplace transfers and removal rules as settings. Reinstalling at the same path reuses surviving companions. Removing the mod through the library deletes its unshared companions. If one of the files is locked, the mod and its data stay installed so you can remove it again. Move both files when moving the component yourself.
+The host stores all names and bytes in one file beside the component, named after its whole file name with `.documents` added, such as `notes.wasm.documents`. Components that differ only by extension share a settings file but never documents. The file follows the same marketplace transfers as settings. Reinstalling at the same path reuses surviving companions. Removing the mod through the library deletes its documents, and its settings unless another mod uses that file. If one of the files is locked, the mod and its data stay installed so you can remove it again. Move both files when moving the component yourself.
 
 ## Writing settings that survive your own updates
 

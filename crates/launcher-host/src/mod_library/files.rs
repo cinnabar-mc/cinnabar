@@ -1,6 +1,6 @@
 //! Scanning, complete-file publication and fenced deletion.
 
-use super::{Backend, Retirement};
+use super::{Backend, Retirement, Selection, paths::same_path};
 use launcher::mods::{COMPONENT_EXTENSION, InstalledMod};
 use sha2::{Digest, Sha256};
 use std::{
@@ -52,20 +52,31 @@ pub(super) fn publish_component(mods: &Path, name: &str, bytes: &[u8]) -> Result
     })
 }
 
-/// Removes a component and its owned companions together, rechecking the removal's selection
-/// before taking each file.
+/// Removes a component and the companions no other mod uses together, rechecking the removal's
+/// selection before taking each file. Another mod may share only one of the companions, so each
+/// is judged by its own path.
 ///
 /// Every file moves into a hidden directory before any is deleted. A locked file therefore puts
 /// the others back, leaving the mod installed with its data so the removal can be retried.
 pub(super) fn remove<B: Backend>(
     path: &Path,
-    companion: Option<&Path>,
     registration: &Path,
     receipt: &B::Receipt,
     permit: &B::Permit,
 ) -> Result<(), String> {
     let failed = |error: std::io::Error| format!("Could not remove the mod: {error}");
-    let documents = companion.map(|_| mod_api::storage::companion(path));
+    let registered = B::registered(registration);
+    let owned = |companion: fn(&Path) -> PathBuf| {
+        let file = companion(path);
+        let shared = permit.shared_companion(&file)
+            || registered.iter().any(|entry| {
+                !same_path(entry.component(), path)
+                    && same_path(&companion(entry.component()), &file)
+            });
+        (!shared).then_some(file)
+    };
+    let settings = owned(B::settings_companion);
+    let documents = owned(mod_api::storage::companion);
     let parent = path.parent().ok_or("Missing mods directory.")?;
     let staging = tempfile::Builder::new()
         .prefix(".removing-")
@@ -73,7 +84,7 @@ pub(super) fn remove<B: Backend>(
         .map_err(failed)?;
     let mut moved = Vec::new();
     let result = (|| {
-        let files = [Some(path), companion, documents.as_deref()];
+        let files = [Some(path), settings.as_deref(), documents.as_deref()];
         for (index, file) in files.into_iter().flatten().enumerate() {
             B::confirm(receipt, registration)?;
             permit.confirm()?;

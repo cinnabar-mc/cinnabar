@@ -110,6 +110,10 @@ impl SettingsWriter {
         &self.destination
     }
 
+    pub fn documents(&self) -> &Path {
+        &self.documents
+    }
+
     /// Components sharing only a settings file must not exchange lanes, or one would write its
     /// documents into the other's file.
     pub fn shares_lane(&self, other: &Self) -> bool {

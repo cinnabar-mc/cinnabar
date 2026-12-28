@@ -338,6 +338,13 @@ impl ModHost {
             .map(settings::SettingsWriter::destination)
     }
 
+    /// The private document file this host's settings worker owns.
+    pub fn documents_path(&self) -> Option<&Path> {
+        self.settings_writer
+            .as_ref()
+            .map(settings::SettingsWriter::documents)
+    }
+
     pub fn settings_snapshot(&self) -> Option<&str> {
         self.grants.settings.then(|| self.instance.settings())
     }

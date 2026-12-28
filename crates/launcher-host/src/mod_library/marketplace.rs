@@ -156,32 +156,20 @@ pub(super) fn retire<B: Backend>(
     let permit = retire_runtime(&receipt)?;
     B::confirm(&receipt, registration)?;
     permit.confirm()?;
-    let companion = B::settings_companion(previous);
     if let Some(successor) = successor
         && !B::registered(registration)
             .iter()
             .any(|entry| same_path(entry.component(), successor))
     {
-        if permit.shared_companion(&companion)
+        if permit.shared_companion(&B::settings_companion(previous))
             || permit.shared_companion(&B::settings_companion(successor))
         {
             return Err("Marketplace settings still have a running writer.".into());
         }
         copy_settings::<B>(previous, successor)?;
     }
-    let shared = permit.shared_companion(&companion)
-        || B::registered(registration).iter().any(|entry| {
-            !same_path(entry.component(), previous)
-                && same_path(&B::settings_companion(entry.component()), &companion)
-        });
     // A locked file keeps the source and its companions, so recovery can retry every file.
-    files::remove::<B>(
-        previous,
-        (!shared).then_some(&companion),
-        registration,
-        &receipt,
-        &permit,
-    )?;
+    files::remove::<B>(previous, registration, &receipt, &permit)?;
     crate::marketplace::retire_receipt(previous, guard).map_err(|e| e.to_string())
 }
 
