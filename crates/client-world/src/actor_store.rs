@@ -13,6 +13,7 @@ mod colliders;
 mod construction;
 mod effect_members;
 pub use colliders::{ActorCollider, ActorCollisionBounds};
+pub use falling_block::FallingBlock;
 pub use local_vehicle::{LocalVehicleFeed, VehicleRevision};
 mod death_visibility;
 mod local_presentation;

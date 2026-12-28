@@ -541,6 +541,7 @@ impl ActorStore {
             }
         }
         self.riding.scratch = riding;
+        self.forget_fall_rooms();
     }
 }
 

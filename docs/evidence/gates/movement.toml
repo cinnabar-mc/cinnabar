@@ -739,8 +739,8 @@ id = "movement-falling-block-motion"
 kind = "provisional"
 gate = "P3-MOVEMENT"
 paths = ["crates/client-world/src/actor_store/falling_block.rs"]
-summary = "A falling block's own tick moves it only vertically and leaves one that overlaps terrain in place, where vanilla pushes it out, and no landing on one has been compared with retail."
-closes_when = "Falling blocks leave overlapped terrain like vanilla and a landing on one matches retail."
+summary = "A falling block's own tick moves it only vertically and leaves one that overlaps terrain in place, where vanilla pushes it out, a frame that runs several ticks shows the player only the first one's fall, and no landing on one has been compared with retail."
+closes_when = "Falling blocks leave overlapped terrain like vanilla, every tick meets its own fall and a landing on one matches retail."
 
 [[gap]]
 id = "movement-falling-block-retail-comparison"

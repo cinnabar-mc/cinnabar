@@ -63,10 +63,11 @@ pub fn measure_falling_blocks(
         stream.current_dimension(),
     );
     let rooms: Vec<_> = blocks
-        .map(|(runtime, (min, max))| {
+        .map(|block| {
             let corner = |v: [f32; 3]| sim::Vec3::new(v[0].into(), v[1].into(), v[2].into());
-            let body = sim::Aabb::new(corner(min), corner(max));
-            (runtime, sim::free_drop(&world, body))
+            let body = sim::Aabb::new(corner(block.bounds.0), corner(block.bounds.1));
+            let room = sim::free_drop(&world, body, block.reach.into());
+            (block.runtime, room)
         })
         .collect();
     for (runtime, room) in rooms {

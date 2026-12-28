@@ -747,8 +747,8 @@ impl WorldAuthority {
         )
     }
 
-    /// The runtime ids and boxes of the falling blocks, for [`Self::set_fall_room`].
-    pub fn falling_blocks(&self) -> impl Iterator<Item = (u64, crate::ActorCollisionBounds)> + '_ {
+    /// The falling blocks to measure for [`Self::set_fall_room`].
+    pub fn falling_blocks(&self) -> impl Iterator<Item = crate::FallingBlock> + '_ {
         self.actors.falling_blocks()
     }
 

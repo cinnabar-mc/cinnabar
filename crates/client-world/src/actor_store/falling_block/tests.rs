@@ -58,9 +58,11 @@ fn a_block_falls_by_itself_before_the_player_meets_it() {
     store.set_fall_room(BLOCK, 0.1);
     assert_met(&store, bottom - 0.04, 0.0);
     store.advance_interpolation_ticks(1);
+    store.set_fall_room(BLOCK, 0.06);
     // The next tick gains 0.04 on what drag left, but only 0.06 is free below.
     assert_met(&store, bottom - 0.1, -0.0392);
     store.advance_interpolation_ticks(1);
+    store.set_fall_room(BLOCK, 0.0);
     assert_met(&store, bottom - 0.1, 0.0);
     assert_eq!(
         store.actors[&BLOCK].previous_pose.position[1],
@@ -79,5 +81,38 @@ fn a_server_move_is_eased_from_where_the_block_has_fallen_to() {
     store.advance_interpolation_ticks(1);
     // A third of what is left after the fall, and easing stops the block's own speed.
     let eased = 0.04 + (0.5 - 0.04) / 3.0;
+    store.set_fall_room(BLOCK, 5.0);
     assert_met(&store, bottom - eased - 0.04, 0.0);
+}
+
+/// A frame that runs several ticks falls through all of them, and the next one waits for a new
+/// measurement.
+#[test]
+fn a_measurement_counts_for_the_ticks_of_one_frame() {
+    let mut store = falling();
+    let bottom = met(&store).0;
+    store.set_fall_room(BLOCK, 5.0);
+    store.advance_interpolation_ticks(2);
+    let fallen = 0.04 + 0.0792;
+    store.advance_interpolation_ticks(1);
+    assert_met(&store, bottom - fallen, -0.0792 * 0.98);
+}
+
+/// A block the server made faster than it could get by itself is not stopped in mid air.
+#[test]
+fn a_fast_block_is_measured_as_deep_as_it_falls() {
+    let mut store = falling();
+    store.apply_motion(
+        3,
+        ActorMotionEvent {
+            actor_runtime_id: BLOCK,
+            motion: [0.0, -5.0, 0.0],
+            tick: 0,
+        },
+    );
+    let block = store.falling_blocks().next().unwrap();
+    assert!(block.reach > 5.04, "{}", block.reach);
+    store.set_fall_room(BLOCK, block.reach);
+    store.advance_interpolation_ticks(1);
+    assert_met(&store, block.bounds.0[1] - 5.04, -5.04 * 0.98);
 }

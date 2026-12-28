@@ -754,9 +754,10 @@ fn measure_falling_blocks(authority: &mut WorldAuthority, physics: &PhysicsColli
     );
     let rooms: Vec<_> = authority
         .falling_blocks()
-        .map(|(runtime, (min, max))| {
-            let body = sim::Aabb::new(point(min), point(max));
-            (runtime, sim::free_drop(&world, body))
+        .map(|block| {
+            let body = sim::Aabb::new(point(block.bounds.0), point(block.bounds.1));
+            let room = sim::free_drop(&world, body, block.reach.into());
+            (block.runtime, room)
         })
         .collect();
     for (runtime, room) in rooms {

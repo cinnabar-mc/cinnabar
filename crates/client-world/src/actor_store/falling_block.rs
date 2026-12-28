@@ -9,6 +9,19 @@ use super::{ActorCollisionBounds, ActorSnapshot, ActorStore, hurt::ActorStatus};
 const GRAVITY: f32 = 0.04;
 /// Share of the speed kept after each tick's move.
 const DRAG: f32 = 0.98;
+/// Speed that gravity and drag settle at.
+const TERMINAL_SPEED: f32 = 2.0;
+/// Full-speed ticks measured ahead, for frames that run several.
+const MEASURED_TICKS: f32 = 2.0;
+
+/// A falling block whose room below has to be measured.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FallingBlock {
+    pub runtime: u64,
+    pub bounds: ActorCollisionBounds,
+    /// Depth in blocks to look for a floor in. No tick falls further than that.
+    pub reach: f32,
+}
 
 impl ActorStatus {
     /// The next tick's wanted and possible vertical move, `None` without measured room below.
@@ -56,14 +69,19 @@ pub(super) fn fallen_bounds(actor: &ActorSnapshot) -> Option<ActorCollisionBound
 }
 
 impl ActorStore {
-    /// The runtime ids and boxes of the falling blocks.
-    pub(crate) fn falling_blocks(&self) -> impl Iterator<Item = (u64, ActorCollisionBounds)> + '_ {
+    /// The falling blocks to measure before the player moves.
+    pub(crate) fn falling_blocks(&self) -> impl Iterator<Item = FallingBlock> + '_ {
         self.effect_members.blocks.iter().filter_map(|runtime| {
             let actor = self.actors.get(runtime)?;
             if actor.entity_fact.native_class != NativeEntityClass::FallingBlock {
                 return None;
             }
-            Some((*runtime, solid_bounds(actor)?))
+            let speed = TERMINAL_SPEED.max(-actor.status.native_velocity[1]);
+            Some(FallingBlock {
+                runtime: *runtime,
+                bounds: solid_bounds(actor)?,
+                reach: (speed + GRAVITY) * MEASURED_TICKS,
+            })
         })
     }
 
@@ -76,6 +94,18 @@ impl ActorStore {
         {
             actor.status.fall_room = Some(room.max(0.0));
             self.effect_members.collidable.update(actor);
+        }
+    }
+
+    /// Ends the measurements with the frame they were taken in. Terrain may change before the
+    /// next one, and a paused player takes none.
+    pub(super) fn forget_fall_rooms(&mut self) {
+        for runtime in &self.effect_members.blocks {
+            if let Some(actor) = self.actors.get_mut(runtime)
+                && actor.status.fall_room.take().is_some()
+            {
+                self.effect_members.collidable.update(actor);
+            }
         }
     }
 }

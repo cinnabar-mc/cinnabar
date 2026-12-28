@@ -292,7 +292,7 @@ fn a_free_drop_ends_at_the_highest_floor_below() {
             Vec3::new(x + 0.01, bottom, 8.01),
             Vec3::new(x + 0.99, bottom + 0.98, 8.99),
         );
-        sim::free_drop(&world, body)
+        sim::free_drop(&world, body, 4.0)
     };
     assert_eq!(drop(8.0, 11.25), 2.25);
     assert_eq!(drop(8.0, 9.0), 0.0);
