@@ -604,8 +604,7 @@ impl ItemUseRuntime {
             return false;
         }
         let release_cooldown = active.release_cooldown;
-        let ready =
-            draw.is_none_or(|draw| draw.ready(elapsed) && frame.charge_projectile.is_some());
+        let ready = draw.is_none_or(|draw| draw.ready(elapsed, frame.charge_projectile.is_some()));
         if completed {
             if loading && ready {
                 self.load_projectile(&selection, frame);
@@ -628,7 +627,7 @@ impl ItemUseRuntime {
                 match draw {
                     Some(Draw::Load(_)) => self.load_projectile(&selection, frame),
                     Some(Draw::Fire(_)) => self.consume_ammunition(frame),
-                    None => {}
+                    Some(Draw::FireWithoutAmmo(_)) | None => {}
                 }
                 if let Some(clock) = release_cooldown {
                     self.start_cooldown(clock, frame.tick);

@@ -46,14 +46,16 @@ pub enum AirUse {
 pub(super) enum Draw {
     Load(u32),
     Fire(u32),
+    FireWithoutAmmo(u32),
 }
 
 impl Draw {
     /// Loading requires a full draw. Direct shots require at least one tenth power.
-    pub(super) fn ready(self, elapsed: u64) -> bool {
+    pub(super) fn ready(self, elapsed: u64, has_projectile: bool) -> bool {
         match self {
-            Self::Load(ticks) => elapsed >= u64::from(ticks),
-            Self::Fire(ticks) => {
+            Self::Load(ticks) => has_projectile && elapsed >= u64::from(ticks),
+            Self::Fire(_) if !has_projectile => false,
+            Self::Fire(ticks) | Self::FireWithoutAmmo(ticks) => {
                 let fraction = elapsed as f32 / ticks as f32;
                 fraction * (2.0 + fraction) / 3.0 >= 0.1
             }
@@ -71,7 +73,7 @@ impl AirUse {
         }
     }
 
-    /// Preserve shorter component draws and cap loading at the Quick Charge duration.
+    /// Component draws have their own threshold. Native crossbows load at depletion.
     pub(super) fn draw(self) -> Option<Draw> {
         match self {
             Self::Hold {
@@ -79,14 +81,17 @@ impl AirUse {
                 needs: Needs::ArrowOrOffhandRocket,
                 shooter,
                 ..
-            } => Some(Draw::Load(
-                shooter.map_or(max_ticks, |s| s.draw_ticks.min(max_ticks)),
-            )),
+            } => Some(Draw::Load(shooter.map_or(max_ticks, |s| s.draw_ticks))),
             Self::Hold {
                 needs: Needs::Arrow,
                 shooter: Some(shooter),
                 ..
             } if shooter.draw_ticks > 0 => Some(Draw::Fire(shooter.draw_ticks)),
+            Self::Hold {
+                needs: Needs::Nothing,
+                shooter: Some(shooter),
+                ..
+            } if shooter.draw_ticks > 0 => Some(Draw::FireWithoutAmmo(shooter.draw_ticks)),
             _ => None,
         }
     }
@@ -166,18 +171,22 @@ pub fn classify(profile: EffectiveItemUse, charged: bool, quick_charge: u8) -> O
         }),
         ItemUseKind::GlideRocket => Some(AirUse::GlideRocket),
         ItemUseKind::Hold | ItemUseKind::Crossbow => {
-            let max_ticks = profile.ticks?;
-            let max_ticks = if profile.kind == Some(ItemUseKind::Crossbow) {
-                max_ticks
+            let mut max_ticks = profile.ticks?;
+            let mut shooter = profile.shooter;
+            if profile.kind == Some(ItemUseKind::Crossbow) {
+                max_ticks = max_ticks
                     .saturating_sub(
                         u32::from(quick_charge) * assets::item_use::QUICK_CHARGE_TICKS_PER_LEVEL,
                     )
-                    .max(1)
-            } else {
-                max_ticks
-            };
+                    .max(1);
+                if quick_charge > 0
+                    && let Some(shooter) = &mut shooter
+                {
+                    shooter.draw_ticks = shooter.draw_ticks.min(max_ticks);
+                }
+            }
             let action = AirUse::Hold {
-                shooter: profile.shooter,
+                shooter,
                 max_ticks,
                 needs: profile.requirement,
                 slowdown: profile.movement,

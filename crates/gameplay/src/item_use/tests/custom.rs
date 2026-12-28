@@ -418,14 +418,24 @@ fn custom_use_loaded_shooter_keeps_charge_on_cooldown_and_spends_it_once_ready()
 
 #[test]
 fn custom_use_charge_threshold_is_independent_of_use_depletion() {
+    check_unenchanted_charge(100, &[19, 20, 99, 100]);
+}
+
+#[test]
+fn custom_use_short_duration_does_not_load_an_unenchanted_shooter() {
+    check_unenchanted_charge(10, &[10]);
+}
+
+/// Checks a 20-tick draw against the declared duration and release times.
+fn check_unenchanted_charge(duration: u32, releases: &[u64]) {
     let mut components = (**shooter_registry(true, false, true, false).entries[0]
         .components
         .as_ref()
         .unwrap())
     .clone();
-    components.use_duration_ticks = Some(100);
+    components.use_duration_ticks = Some(duration);
     let action = registered_air_use(15000, "fixture:shooter", components);
-    for elapsed in [19, 20, 99, 100] {
+    for &elapsed in releases {
         let mut runtime = ItemUseRuntime::default();
         let input = |tick, held| UseFrame {
             air_use: action,
@@ -434,9 +444,12 @@ fn custom_use_charge_threshold_is_independent_of_use_depletion() {
         };
         runtime.observe_press(true);
         assert!(runtime.step(&input(10, true)).started);
-        assert_eq!(runtime.active_timing(), Some((10, 100)));
+        assert_eq!(runtime.active_timing(), Some((10, duration)));
         let release = input(10 + elapsed, false);
-        assert_eq!(runtime.step(&release).released, elapsed < 100);
+        assert_eq!(
+            runtime.step(&release).released,
+            elapsed < u64::from(duration)
+        );
         assert_eq!(
             runtime
                 .crossbows
@@ -446,7 +459,7 @@ fn custom_use_charge_threshold_is_independent_of_use_depletion() {
                 )
                 .flatten()
                 .is_some(),
-            elapsed >= 20
+            elapsed.min(u64::from(duration)) >= 20
         );
     }
 }
@@ -554,13 +567,23 @@ fn custom_use_modifiers_can_sustain_instant_and_always_start_loaded_shots() {
 
 #[test]
 fn custom_use_attack_clock_waits_for_a_successful_release() {
+    check_attack_clock(true, &[19, 20], 20);
+}
+
+#[test]
+fn custom_use_ammo_free_shot_requires_minimum_power_for_attack_cooldown() {
+    check_attack_clock(false, &[0, 2, 3], 3);
+}
+
+/// Checks when a loading or ammunition-free direct shot starts its attack clock.
+fn check_attack_clock(charge_on_draw: bool, releases: &[u64], minimum: u64) {
     let action = registered_air_use(
         15000,
         "fixture:draw",
         protocol::ItemComponents {
             shooter: Some(protocol::ItemShooter {
                 max_draw_ticks: 20,
-                charge_on_draw: true,
+                charge_on_draw,
                 ..Default::default()
             }),
             use_duration_ticks: Some(100),
@@ -575,18 +598,23 @@ fn custom_use_attack_clock_waits_for_a_successful_release() {
         },
     );
     let clock = action.unwrap().cooldown().unwrap();
-    for elapsed in [19, 20] {
+    for &elapsed in releases {
         let mut runtime = ItemUseRuntime::default();
         runtime.observe_press(true);
         let mut input = item_frame(10, true, selection(0, 15000), "fixture:draw");
         input.air_use = action;
-        input.charge_projectile = Some(assets::item_use::ItemProjectileRole::Arrow.into());
+        if charge_on_draw {
+            input.charge_projectile = Some(assets::item_use::ItemProjectileRole::Arrow.into());
+        }
         assert!(runtime.step(&input).started);
         assert!(runtime.cooldown_ready(clock, 11));
         input.held = false;
         input.tick += elapsed;
         assert!(runtime.step(&input).released);
-        assert_eq!(runtime.cooldown_ready(clock, input.tick + 7), elapsed < 20);
+        assert_eq!(
+            runtime.cooldown_ready(clock, input.tick + 7),
+            elapsed < minimum
+        );
         assert!(runtime.cooldown_ready(clock, input.tick + 8));
     }
 }
