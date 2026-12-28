@@ -1,7 +1,7 @@
-use super::{ActorApplyResult, ActorStore, PlayerSkin, retained_skin_bytes};
+use super::{ActorApplyResult, ActorStore, PlayerSkin};
 
 impl ActorStore {
-    /// Replaces only a known player's appearance, preserving the roster and retained-byte budget.
+    /// Replaces only a known player's appearance; an unusable skin leaves the current one.
     pub(crate) fn apply_skin_update(
         &mut self,
         uuid: [u8; 16],
@@ -18,22 +18,8 @@ impl ActorStore {
         if matches!(skin, PlayerSkin::Unavailable(_)) {
             return ActorApplyResult::CapacityRejected;
         }
-        let retained = self
-            .roster
-            .retained_player_skin_bytes
-            .saturating_sub(retained_skin_bytes(&profile.skin));
-        let Some(total) = retained
-            .checked_add(retained_skin_bytes(&skin))
-            .filter(|total| *total <= self.roster.max_player_skin_bytes)
-        else {
-            return ActorApplyResult::CapacityRejected;
-        };
         profile.skin = skin;
         self.roster.ready_appearances.changed(uuid);
-        self.roster.retained_player_skin_bytes = total;
-        if self.synthetic.synthetic_local_uuid == Some(uuid) {
-            self.synthetic.synthetic_local_skin_pending = false;
-        }
         ActorApplyResult::Updated
     }
 }
@@ -57,9 +43,8 @@ mod tests {
     }
 
     #[test]
-    fn player_skin_updates_preserve_roster_identity_and_account_for_replacement() {
-        let mut store =
-            ActorStore::with_limits(1, 0, 4, 4, CLASSIC_SKIN_SIDE * CLASSIC_SKIN_SIDE * 4);
+    fn player_skin_updates_preserve_roster_identity_and_replace_the_skin() {
+        let mut store = ActorStore::with_capacity(1, 0, 4, 4);
         let uuid = [7; 16];
         let add = ActorEvent::PlayerList(PlayerListUpdateEvent {
             entries: Arc::from([PlayerListEntry::Add {
@@ -89,7 +74,7 @@ mod tests {
         assert_eq!(&*profile.username, "fixture");
         assert!(profile.verified);
         assert_eq!(
-            store.roster.retained_player_skin_bytes,
+            store.roster.retained_skin_bytes(),
             CLASSIC_SKIN_SIDE * CLASSIC_SKIN_SIDE * 4
         );
         assert_eq!(
@@ -118,29 +103,5 @@ mod tests {
             ActorApplyResult::CapacityRejected
         );
         assert_eq!(store.roster.players[&uuid].skin, skin(2));
-        let PlayerSkin::Standard(mut larger) = skin(3) else {
-            unreachable!();
-        };
-        larger.cape = Some(render_api::CapeImage {
-            width: 64,
-            height: 32,
-            rgba8: vec![255; 64 * 32 * 4].into(),
-        });
-        assert_eq!(
-            store.apply(
-                1,
-                5,
-                ActorEvent::Skin {
-                    uuid,
-                    skin: PlayerSkin::Standard(larger)
-                }
-            ),
-            ActorApplyResult::CapacityRejected
-        );
-        assert_eq!(store.roster.players[&uuid].skin, skin(2));
-        assert_eq!(
-            store.roster.retained_player_skin_bytes,
-            CLASSIC_SKIN_SIDE * CLASSIC_SKIN_SIDE * 4
-        );
     }
 }

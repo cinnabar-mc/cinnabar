@@ -38,27 +38,11 @@ impl ActorStore {
         max_actors: usize,
         max_players: usize,
     ) -> Self {
-        Self::with_limits(
-            session_id,
-            dimension,
-            max_actors,
-            max_players,
-            MAX_TRACKED_PLAYER_SKIN_BYTES,
-        )
-    }
-    pub(super) fn with_limits(
-        session_id: u64,
-        dimension: i32,
-        max_actors: usize,
-        max_players: usize,
-        max_player_skin_bytes: usize,
-    ) -> Self {
         Self::with_limits_and_animation(
             session_id,
             dimension,
             max_actors,
             max_players,
-            max_player_skin_bytes,
             actor_animation::ActorAnimationStore::diagnostic(),
             crate::item::ItemStateStore::diagnostic(),
         )
@@ -75,7 +59,6 @@ impl ActorStore {
             dimension,
             MAX_TRACKED_ACTORS,
             MAX_TRACKED_PLAYERS,
-            MAX_TRACKED_PLAYER_SKIN_BYTES,
             actor_animation::ActorAnimationStore::with_assets(catalog),
             crate::item::ItemStateStore::with_assets(std::sync::Arc::clone(&entity_assets)),
         );
@@ -88,7 +71,6 @@ impl ActorStore {
         dimension: i32,
         max_actors: usize,
         max_players: usize,
-        max_player_skin_bytes: usize,
         animation: actor_animation::ActorAnimationStore,
         items: crate::item::ItemStateStore,
     ) -> Self {
@@ -99,8 +81,6 @@ impl ActorStore {
             max_actors,
             roster: PlayerRoster {
                 max_players,
-                max_player_skin_bytes,
-                retained_player_skin_bytes: 0,
                 players: HashMap::new(),
                 unlisted_players: HashMap::new(),
                 ready_appearances: Default::default(),
@@ -160,7 +140,6 @@ impl ActorStore {
                 synthetic_local_uuid: None,
                 synthetic_local_skin: None,
                 local_skin_fingerprints: Default::default(),
-                synthetic_local_skin_pending: false,
                 synthetic_local_revision: 0,
             },
             pick_states: Vec::new(),
@@ -205,12 +184,7 @@ impl ActorStore {
     pub(super) fn restart_display(self, session_id: u64, dimension: i32) -> Self {
         let Self {
             max_actors,
-            roster:
-                PlayerRoster {
-                    max_players,
-                    max_player_skin_bytes,
-                    ..
-                },
+            roster: PlayerRoster { max_players, .. },
             animation,
             mut items,
             ..
@@ -222,7 +196,6 @@ impl ActorStore {
             dimension,
             max_actors,
             max_players,
-            max_player_skin_bytes,
             animation.restart(),
             items,
         )
@@ -455,7 +428,6 @@ impl ActorStore {
             }
             self.synthetic.synthetic_local_skin = None;
             self.synthetic.local_skin_fingerprints.clear();
-            self.synthetic.synthetic_local_skin_pending = false;
             return (uuid, username);
         }
         let uuid = if feed.prefer_client_skin {
@@ -477,7 +449,6 @@ impl ActorStore {
                 profile.unique_id != unique_id
                     || synthetic != Some(uuid)
                     || self.synthetic.synthetic_local_skin != Some(skin_fingerprint)
-                    || self.synthetic.synthetic_local_skin_pending
             }
             None => true,
         };
@@ -494,12 +465,6 @@ impl ActorStore {
                 },
                 None,
             );
-            self.synthetic.synthetic_local_skin_pending = self
-                .roster
-                .players
-                .get(&uuid)
-                .or_else(|| self.roster.unlisted_players.get(&uuid))
-                .is_none_or(|profile| profile.skin != feed.skin);
         }
         self.synthetic.synthetic_local_uuid = Some(uuid);
         self.synthetic.synthetic_local_skin = Some(skin_fingerprint);
@@ -536,8 +501,6 @@ impl ActorStore {
         self.synthetic.synthetic_local_uuid = None;
         self.synthetic.synthetic_local_skin = None;
         self.synthetic.local_skin_fingerprints.clear();
-        self.synthetic.synthetic_local_skin_pending = false;
-        self.roster.retained_player_skin_bytes = 0;
         self.animation.clear();
         self.roster.ready_appearances = Default::default();
         self.items.clear();
@@ -589,7 +552,6 @@ impl ActorStore {
         }
         self.synthetic.synthetic_local_skin = None;
         self.synthetic.local_skin_fingerprints.clear();
-        self.synthetic.synthetic_local_skin_pending = false;
         self.prune_unlisted_players();
         self.animation.clear();
         self.roster.ready_appearances = Default::default();

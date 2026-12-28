@@ -1,5 +1,5 @@
 //! Publishes an actor's pixels, cape and model together after immutable worker preparation.
-use super::{ActorKind, ActorStore, PlayerProfile, PlayerSkin, retained_skin_bytes};
+use super::{ActorKind, ActorStore, PlayerProfile, PlayerSkin};
 use hashbrown::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -9,7 +9,6 @@ pub(crate) const MAX_APPEARANCES_PUBLISHED_PER_FRAME: usize = 8;
 #[derive(Debug, Default)]
 pub(super) struct ReadyAppearances {
     pub(super) profiles: HashMap<[u8; 16], PlayerProfile>,
-    bytes: usize,
     dirty: HashSet<[u8; 16]>,
     #[cfg(test)]
     pub(super) visits: usize,
@@ -51,8 +50,8 @@ impl ReadyAppearances {
 }
 
 impl ActorStore {
-    /// Publishes bounded ready profiles, retaining old replacements until a tick.
-    /// First appearances may publish without a tick; retained bytes have their own ceiling.
+    /// Publishes a bounded number of ready profiles, retaining old replacements until a tick.
+    /// First appearances may publish without a tick.
     pub(crate) fn prepare_appearances(&mut self, tick: bool) {
         let ready = &mut self.roster.ready_appearances;
         if !self.animation.has_skin_preparation()
@@ -73,13 +72,12 @@ impl ActorStore {
             matches!(&actor.kind, ActorKind::Player { uuid: current, .. } if current == uuid)
                 .then_some(runtime)
         };
-        // Release stale charges before applying the frame's byte budget.
+        // Release appearances whose player or actor has gone.
         for uuid in &ready.dirty {
             if let Some(previous) = ready.profiles.get(uuid)
                 && (profile_for(uuid).is_none_or(|profile| profile.unique_id != previous.unique_id)
                     || runtime_for(uuid, previous.unique_id).is_none())
             {
-                ready.bytes -= retained_skin_bytes(&previous.skin);
                 ready.profiles.remove(uuid);
             }
         }
@@ -126,14 +124,6 @@ impl ActorStore {
                 }
                 return !prepared || !unchanged;
             }
-            let bytes = ready
-                .bytes
-                .saturating_sub(previous.map_or(0, |p| retained_skin_bytes(&p.skin)))
-                .saturating_add(retained_skin_bytes(&profile.skin));
-            if bytes > self.roster.max_player_skin_bytes {
-                return true;
-            }
-            ready.bytes = bytes;
             ready.profiles.insert(*uuid, profile.clone());
             self.animation
                 .sync_skin_model(runtime, geometry_source(profile));

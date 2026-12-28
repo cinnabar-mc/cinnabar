@@ -5,8 +5,6 @@ use bedrock_protocol_1_26_70::enums::{PersonaAnimatedTextureType, PersonaAnimati
 #[cfg(test)]
 use bedrock_protocol_1_26_70::types::AnimatedImageData;
 
-use crate::MAX_PLAYER_LIST_SKIN_BYTES;
-
 use render_api::{SkinAnimation, SkinAnimationKind};
 
 /// Borrowed animation facts independent of the packet's generated skin type.
@@ -17,10 +15,9 @@ pub(super) struct AnimationView<'a> {
     pub expression: u32,
 }
 
-/// Retains valid transmitted atlases within the same budget as the base skin.
+/// Retains the last valid transmitted atlas of each kind.
 pub(super) fn normalize<'a>(
     images: impl IntoIterator<Item = AnimationView<'a>>,
-    retained: &mut usize,
 ) -> Arc<[SkinAnimation]> {
     let mut output: Vec<SkinAnimation> = Vec::new();
     for image in images {
@@ -38,11 +35,6 @@ pub(super) fn normalize<'a>(
         else {
             continue;
         };
-        let previous = output.iter().position(|image| image.kind == kind);
-        let released = previous.map_or(0, |index| output[index].rgba8.len());
-        let candidate_bytes = retained
-            .checked_sub(released)
-            .and_then(|retained| retained.checked_add(bytes));
         if width == 0
             || height == 0
             || bytes != raster.bytes.len()
@@ -50,14 +42,10 @@ pub(super) fn normalize<'a>(
             || frames < 1.0
             || frames > height as f32
             || frames.fract() != 0.0
-            || candidate_bytes.is_none_or(|total| total > MAX_PLAYER_LIST_SKIN_BYTES)
         {
             continue;
         }
-        if let Some(previous) = previous {
-            output.remove(previous);
-        }
-        *retained = candidate_bytes.expect("validated animation byte total");
+        output.retain(|previous| previous.kind != kind);
         output.push(SkinAnimation {
             kind,
             width,
@@ -77,24 +65,21 @@ mod tests {
     use bedrock_protocol_1_26_70::wire;
 
     /// Adapts player-list fixture atlases to the shared borrowed animation input.
-    fn normalize(images: &[AnimatedImageData], retained: &mut usize) -> Arc<[SkinAnimation]> {
-        super::normalize(
-            images.iter().map(|image| AnimationView {
-                raster: SkinRaster {
-                    width: image.skin_image.width.0,
-                    height: image.skin_image.height.0,
-                    bytes: &image.skin_image.image_bytes,
-                },
-                kind: image.animated_texture_type.to_raw(),
-                frames: image.frames.0,
-                expression: image.animation_expression.to_raw(),
-            }),
-            retained,
-        )
+    fn normalize(images: &[AnimatedImageData]) -> Arc<[SkinAnimation]> {
+        super::normalize(images.iter().map(|image| AnimationView {
+            raster: SkinRaster {
+                width: image.skin_image.width.0,
+                height: image.skin_image.height.0,
+                bytes: &image.skin_image.image_bytes,
+            },
+            kind: image.animated_texture_type.to_raw(),
+            frames: image.frames.0,
+            expression: image.animation_expression.to_raw(),
+        }))
     }
 
     #[test]
-    fn review_animation_replacement_refunds_its_previous_atlas_before_budgeting() {
+    fn a_later_animation_replaces_the_earlier_one_of_its_kind() {
         let image = |height, byte| AnimatedImageData {
             skin_image: SkinImage {
                 width: wire::U32LE(1),
@@ -105,12 +90,10 @@ mod tests {
             frames: wire::F32LE(1.0),
             animation_expression: PersonaAnimationExpression::Linear,
         };
-        let mut retained = MAX_PLAYER_LIST_SKIN_BYTES - 8;
-        let images = normalize(&[image(2, 1), image(1, 2)], &mut retained);
+        let images = normalize(&[image(2, 1), image(1, 2)]);
         assert_eq!(images.len(), 1);
         assert_eq!(images[0].height, 1);
         assert_eq!(images[0].rgba8.as_ref(), &[2; 4]);
-        assert_eq!(retained, MAX_PLAYER_LIST_SKIN_BYTES - 4);
     }
 
     #[test]
@@ -125,11 +108,10 @@ mod tests {
             frames: wire::F32LE(16.0),
             animation_expression: PersonaAnimationExpression::Linear,
         };
-        let mut bytes = 0;
-        let images = normalize(&[input], &mut bytes);
+        let images = normalize(&[input]);
         assert_eq!(images.len(), 1);
         assert_eq!((images[0].width, images[0].frames), (24, 16));
-        assert_eq!(bytes, images[0].rgba8.len());
+        assert_eq!(images[0].rgba8.len(), 24 * 512 * 4);
         assert_eq!(images[0].kind.geometry_key(), "animated_32x32");
     }
 }

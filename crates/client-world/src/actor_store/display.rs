@@ -27,7 +27,6 @@ impl DisplayActorStore {
             dimension,
             MAX_DISPLAY_ACTORS,
             0,
-            MAX_TRACKED_PLAYER_SKIN_BYTES,
             actor_animation::ActorAnimationStore::with_assets(assets),
             crate::item::ItemStateStore::empty(),
         );

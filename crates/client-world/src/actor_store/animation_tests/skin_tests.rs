@@ -509,3 +509,32 @@ fn idle_frames_skip_published_players_and_one_replacement_waits_for_its_tick() {
     assert_eq!(store.player_profile(2).unwrap().skin, replacement);
     assert_eq!(store.roster.ready_appearances.visits, visits + 2);
 }
+
+/// Every spawned player publishes its own skin, however large the crowd's skins are together.
+#[test]
+fn a_crowd_with_large_skins_publishes_every_appearance() {
+    const PLAYERS: u8 = 80;
+    // Players share one raster, so the crowd wears 80 MiB of skins without allocating it.
+    let side = render_api::MAX_STANDARD_SKIN_SIDE;
+    let skin = protocol::PlayerSkin::Standard(render_api::StandardSkin {
+        geometry: None,
+        cape: None,
+        width: side,
+        height: side,
+        rgba8: vec![7; (side * side * 4) as usize].into(),
+    });
+    let mut store = player_store();
+    for player in 1..=PLAYERS {
+        add_player(&mut store, player, skin.clone());
+    }
+    for _ in 0..usize::from(PLAYERS).div_ceil(MAX_APPEARANCES_PUBLISHED_PER_FRAME) {
+        store.prepare_appearances(true);
+    }
+    for player in 1..=PLAYERS {
+        assert_eq!(
+            store.player_profile(player.into()).map(|shown| &shown.skin),
+            Some(&skin),
+            "player {player} is missing its skin"
+        );
+    }
+}

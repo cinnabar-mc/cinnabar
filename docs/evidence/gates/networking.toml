@@ -41,6 +41,13 @@ summary = "Batch intake has no packet-count cap; replay seeks, teleports and nat
 closes_when = "A version-matched run confirms the behaviour."
 
 [[gap]]
+id = "networking-spawn-deferral"
+kind = "provisional"
+paths = ["crates/protocol/src/login/startup.rs"]
+summary = "Packets that arrive before PlayerSpawn wait for it, and holding more than `MAX_DEFERRED_PACKET_BYTES` of them ends the join; how much retail accepts there is unverified."
+closes_when = "A version-matched run shows ours is no stricter."
+
+[[gap]]
 id = "networking-token-recovery"
 kind = "unverified"
 paths = ["core/authflow", "core/authcache"]

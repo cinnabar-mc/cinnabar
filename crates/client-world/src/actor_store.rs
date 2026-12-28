@@ -24,8 +24,8 @@ pub(crate) use appearance_preparation::MAX_APPEARANCES_PUBLISHED_PER_FRAME;
 use protocol::{
     ActorAttribute, ActorEvent, ActorKind, ActorLinkEvent, ActorMetadataValue, ActorMoveEvent,
     ActorPositionOrigin, ActorProperty, ActorSpawnEvent, EquipmentEvent, ItemActorEvent,
-    MAX_ACTOR_ATTRIBUTES, MAX_ACTOR_METADATA_ENTRIES, MAX_PLAYER_LIST_SKIN_BYTES, MovePlayerEvent,
-    MovePlayerMode, PLAYER_NETWORK_OFFSET, PlayerListEntry, PlayerSkin, PlayerSkinUnavailable,
+    MAX_ACTOR_ATTRIBUTES, MAX_ACTOR_METADATA_ENTRIES, MovePlayerEvent, MovePlayerMode,
+    PLAYER_NETWORK_OFFSET, PlayerListEntry, PlayerSkin,
 };
 
 use crate::item::ItemStateStore;
@@ -35,7 +35,6 @@ use actor_animation::{ActorAnimationStore, ActorLifetimeId, MAX_ANIMATED_ACTORS}
 pub(crate) const MAX_TRACKED_ACTORS: usize = MAX_ANIMATED_ACTORS;
 pub(crate) const MAX_TRACKED_PLAYERS: usize = 4_096;
 pub(crate) const MAX_TRACKED_ACTOR_LINKS: usize = MAX_TRACKED_ACTORS;
-pub(crate) const MAX_TRACKED_PLAYER_SKIN_BYTES: usize = MAX_PLAYER_LIST_SKIN_BYTES;
 
 /// Remote swings and server animations admitted between completed ticks.
 pub(crate) const MAX_ACTION_EVENTS_PER_TICK: usize = 4_096;
@@ -682,8 +681,6 @@ struct SyntheticLocalProfile {
     synthetic_local_skin: Option<[u8; 32]>,
     /// Avoids rehashing an unchanged client-fed skin on every pose feed.
     local_skin_fingerprints: profiles::SkinFingerprintMemo,
-    /// A client skin that could not fit the profile budget is retried on later feeds.
-    synthetic_local_skin_pending: bool,
     /// Monotonic spawn/movement revision for the client-fed local player actor.
     synthetic_local_revision: u64,
 }
@@ -762,12 +759,11 @@ struct RidingScratch {
     facings: HashMap<i64, f32>,
 }
 
-/// Listed and retained player profiles with their limits.
+/// Listed and retained player profiles. Their skins have no byte budget: a server sends each one
+/// once, so dropping it would leave that player on the default skin for the whole session.
 #[derive(Debug)]
 struct PlayerRoster {
     max_players: usize,
-    max_player_skin_bytes: usize,
-    retained_player_skin_bytes: usize,
     players: HashMap<[u8; 16], PlayerProfile>,
     /// Appearances of spawned players removed from the roster, retained until despawn.
     unlisted_players: HashMap<[u8; 16], PlayerProfile>,
@@ -902,20 +898,6 @@ pub use lightning::LightningBoltView;
 pub use placement::{ActorFluidProbe, RideSeat, SeatViewLock, seat_world_offset};
 pub use properties::PropertyDefault;
 pub use shadow::ActorShadowCaster;
-
-fn retained_skin_bytes(skin: &PlayerSkin) -> usize {
-    match skin {
-        PlayerSkin::Standard(skin) => {
-            skin.rgba8.len()
-                + skin.cape.as_ref().map_or(0, |cape| cape.rgba8.len())
-                + skin
-                    .geometry
-                    .as_ref()
-                    .map_or(0, |geometry| geometry.byte_len())
-        }
-        PlayerSkin::Unavailable(_) => 0,
-    }
-}
 
 fn event_dimension(event: &ActorEvent) -> Option<i32> {
     match event {

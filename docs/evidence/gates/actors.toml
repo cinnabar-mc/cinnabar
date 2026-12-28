@@ -501,6 +501,14 @@ summary = "Server-modified skins, including standard 64-pixel ones and those a s
 closes_when = "Matched in-game captures pass."
 
 [[gap]]
+id = "actors-skin-low-memory"
+kind = "defect"
+gate = "P4.3-RIGS"
+paths = ["crates/client-world/src/actor_store/profiles.rs"]
+summary = "Every listed player's skin is kept, where native leaves out other players' skins while the device is short of memory."
+closes_when = "Low-memory devices leave out the same skins as native."
+
+[[gap]]
 id = "actors-skin-fallback"
 kind = "unverified"
 gate = "P4.3-RIGS"
