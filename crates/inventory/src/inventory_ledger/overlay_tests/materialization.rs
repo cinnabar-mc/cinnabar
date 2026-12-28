@@ -58,7 +58,7 @@ fn an_edit_the_item_data_cannot_hold_still_settles_the_stack() {
             overlay.filtered_custom_name.as_deref().unwrap_or_default(),
             filtered
         );
-        assert_eq!(overlay.durability_correction, Some(damage as i32));
+        assert_eq!(overlay.durability_correction, Some(damage));
         assert_eq!(ledger.pending_request_count(), 0);
 
         ledger.begin_world_drop(0, Some(1)).unwrap();
