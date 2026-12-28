@@ -11,7 +11,7 @@ const PACKS: Filter = Filter {
     name: "Resource packs",
     extensions: &PACK_IMPORT_EXTENSIONS,
     unavailable_hint: "Drop a pack onto the window to import it.",
-    max_bytes: Some(resource_pack::MAX_ARCHIVE_BYTES as u64),
+    max_bytes: Some(resource_pack::PreparedImport::MAX_SOURCE_BYTES as u64),
 };
 
 pub(super) enum Command {
@@ -295,8 +295,9 @@ fn import_files(
     refresh_icons: impl FnOnce(&GlobalPackLibrary, &mut Snapshot),
 ) -> Result<(), LibraryError> {
     if paths.len() == 1 {
-        import(library, paths.remove(0), snapshot)?;
-        refresh_icons(library, snapshot);
+        if import(library, paths.remove(0), snapshot)? {
+            refresh_icons(library, snapshot);
+        }
         return Ok(());
     }
     let mut messages = Vec::with_capacity(paths.len());
@@ -309,7 +310,7 @@ fn import_files(
             .to_string_lossy()
             .into_owned();
         match import(library, path, snapshot) {
-            Ok(()) => imported = true,
+            Ok(changed) => imported |= changed,
             Err(error) => snapshot.message = error.to_string(),
         }
         messages.push(format!("{name}: {}", snapshot.message));
@@ -358,21 +359,26 @@ fn refresh(library: &GlobalPackLibrary, snapshot: &mut Snapshot) {
         .collect();
 }
 
-/// Imports all resource halves and reports skipped behavior or unsupported entries.
+/// Reports every outcome and returns whether any global resource was installed.
 fn import(
     library: &mut GlobalPackLibrary,
     path: PathBuf,
     snapshot: &mut Snapshot,
-) -> Result<(), LibraryError> {
+) -> Result<bool, LibraryError> {
     let report = library.import(&path)?;
-    clear_indexed(snapshot);
-    snapshot.message = format!(
-        "Imported {} resource packs; skipped {} behavior packs. {}",
-        report.imported.len(),
-        report.skipped_behavior,
-        report.rejected.join("; ")
-    );
-    Ok(())
+    let mut messages = Vec::new();
+    let count = report.imported.len();
+    if count != 0 {
+        clear_indexed(snapshot);
+        let suffix = if count == 1 { "" } else { "s" };
+        messages.push(format!("Imported {count} resource pack{suffix}."));
+    }
+    if !report.world_packs.is_empty() {
+        messages.push(report.world_pack_guidance());
+    }
+    messages.extend(report.rejected);
+    snapshot.message = messages.join(" ");
+    Ok(count != 0)
 }
 
 fn clear_indexed(snapshot: &mut Snapshot) {

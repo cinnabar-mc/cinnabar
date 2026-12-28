@@ -18,6 +18,8 @@ pub struct LocalMovementFacts {
     pub vertical_physics: sim::VerticalPhysics,
     pub push_towards_closest_space: bool,
     pub ride: Option<super::RideKind>,
+    /// The mount's identity, known even before its actor is; set exactly when `ride` is.
+    pub mount_unique_id: Option<i64>,
     /// Runtime identity of the retained mount, when its actor is available.
     pub mount_runtime_id: Option<u64>,
     pub ride_seat: Option<[f32; 3]>,
@@ -62,6 +64,7 @@ impl LocalMovementFacts {
     pub fn off_mount(self) -> Self {
         Self {
             ride: None,
+            mount_unique_id: None,
             mount_runtime_id: None,
             ride_seat: None,
             mount: None,
@@ -147,6 +150,7 @@ pub fn read(
         },
         push_towards_closest_space: player.facts.pushes_towards_closest_space(),
         ride,
+        mount_unique_id,
         mount_runtime_id: mount_unique_id
             .and_then(|unique| stream.actor_by_unique_id(unique))
             .map(|actor| actor.runtime_id),
@@ -383,6 +387,7 @@ mod tests {
         player.facts.set_mount(Some(70));
         let seated = read(Some(&player), &authority, false);
         assert_eq!(seated.ride, Some(super::super::RideKind::Boat));
+        assert_eq!(seated.mount_unique_id, Some(70));
         assert_eq!(seated.mount_runtime_id, Some(7));
         authority.leave_local_mount();
         let left = read(Some(&player), &authority, false);

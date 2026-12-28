@@ -289,12 +289,22 @@
   // position them. Keep the hotbar clearance on the spawned item root; the
   // native template still owns centering, text binding and fade animations.
   "java_item_name_text@hud.item_name_text_root": {
-    "offset": [ 0, -36 ]
+    "$cinnabar_item_name_y": -36,
+    "variables": [
+      {
+        // The framed text clears the screen bottom by 27 GUI px, plus the
+        // survival rows. Its parent already includes the hotbar lift.
+        "requires": "($cinnabar_bedrock_hotbar and $show_text_background)",
+        "$cinnabar_item_name_y": "(-27 - $cinnabar_bedrock_hotbar_lift)",
+        "$cinnabar_item_survival_padding": 17
+      }
+    ],
+    "offset": [ 0, "$cinnabar_item_name_y" ]
   },
 
-  // The selected-item name clears the status rows by 14 GUI px in survival.
   "item_name_text_root/item_text_aligner/survival_buffer": {
-    "size": [ "100%sm", 14 ]
+    "$cinnabar_item_survival_padding|default": 14,
+    "size": [ "100%sm", "$cinnabar_item_survival_padding" ]
   },
 
   // Java shows the item name for 1.5 s, then fades it over 0.5 s.

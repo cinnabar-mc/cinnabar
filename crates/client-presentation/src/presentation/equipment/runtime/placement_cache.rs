@@ -539,11 +539,8 @@ impl WornClocks {
                             self.elapsed = true;
                             self.duration = true;
                         }
-                        Query::GetRootLocatorOffset
-                            if matches!(
-                                Query::GetRootLocatorOffset.descriptor().handler,
-                                assets::MolangQueryHandler::Unimplemented
-                            ) => {}
+                        // Owner locators are tracked separately from the hand's animation clocks.
+                        Query::GetRootLocatorOffset => {}
                         _ => return None,
                     }
                 }

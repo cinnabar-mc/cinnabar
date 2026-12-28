@@ -35,6 +35,7 @@ reads = [
 test-support = []
 
 [dependencies]
+pack-json = { path = "../pack-json" }
 fontdue = { version = "0.9.3", default-features = false, features = ["std"] }
 protocol-ids = { path = "../protocol-ids" }
 render-api = { path = "../render-api" }

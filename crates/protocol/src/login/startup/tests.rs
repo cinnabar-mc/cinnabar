@@ -1,4 +1,4 @@
-use bedrock_protocol_1_26_70::packets::{LevelChunk, SetTime};
+use bedrock_protocol_1_26_70::packets::SetTime;
 use bedrock_protocol_1_26_70::wire;
 use bytes::Bytes;
 
@@ -37,7 +37,7 @@ fn startup_write_failure_uses_the_host_deadline_without_a_runtime() {
     let (_, frames, _writer) = bridge::tasks::prepare_connection(
         tokio::io::empty(),
         tokio::io::sink(),
-        bridge::MAX_FRAME_LEN,
+        bridge::FrameLimits::CLIENT,
     );
     let timers = bridge::tasks::Timers(|duration| {
         assert_eq!(duration, super::super::WRITE_FAILURE_DRAIN);
@@ -58,20 +58,20 @@ fn startup_write_failure_uses_the_host_deadline_without_a_runtime() {
     ));
 }
 
-/// A deferred packet no longer shares its batch, and the queue refuses more than its byte bound.
+/// A deferred packet no longer shares its batch, and the queue refuses more than its byte bound,
+/// charging each packet's metadata so tiny packets cannot outgrow it.
 #[test]
 fn deferred_packets_are_detached_and_bounded() {
-    let batch = body(&[
+    let batch = body(&[1, 2].map(|time| {
         Packet::new(SetTime {
-            time: wire::ZigZag32(1),
-        }),
-        Packet::new(SetTime {
-            time: wire::ZigZag32(2),
-        }),
-    ]);
+            time: wire::ZigZag32(time),
+        })
+    }));
+    let packets = || decode_batch_body(batch.clone(), usize::MAX).unwrap();
     let range = batch.as_ptr() as usize..batch.as_ptr() as usize + batch.len();
-    let mut deferred = DeferredPackets::default();
-    for raw in decode_batch_body(batch.clone(), usize::MAX).unwrap() {
+    let held = batch.len() + 2 * size_of::<RawPacket>();
+    let mut deferred = DeferredPackets::new(held);
+    for raw in packets() {
         deferred.push(raw).unwrap();
     }
     for raw in deferred.into_packets() {
@@ -81,21 +81,13 @@ fn deferred_packets_are_detached_and_bounded() {
         );
     }
 
-    let half = || {
-        Packet::new(LevelChunk {
-            serialized_chunk_data: vec![0; MAX_DEFERRED_PACKET_BYTES / 2].into(),
-            ..Default::default()
-        })
-    };
-    let mut deferred = DeferredPackets::default();
-    let mut chunks = decode_batch_body(body(&[half(), half()]), usize::MAX).unwrap();
-    deferred.push(chunks.next().unwrap()).unwrap();
+    let mut deferred = DeferredPackets::new(held - 1);
+    let mut packets = packets();
+    deferred.push(packets.next().unwrap()).unwrap();
     assert!(matches!(
-        deferred.push(chunks.next().unwrap()),
-        Err(SessionError(SessionFailure::BatchTooLarge {
-            max: MAX_DEFERRED_PACKET_BYTES,
-            ..
-        }))
+        deferred.push(packets.next().unwrap()),
+        Err(SessionError(SessionFailure::BatchTooLarge { actual, max }))
+            if actual == held && max == held - 1
     ));
 }
 
@@ -104,9 +96,12 @@ mod session {
     use std::future::Future;
 
     use bedrock_protocol_1_26_70::packets::{
-        ChunkRadiusUpdated, NetworkChunkPublisherUpdate, PlayStatus, Transfer,
+        ChunkRadiusUpdated, LevelChunk, NetworkChunkPublisherUpdate, PlayStatus, PlayerList,
+        Transfer,
     };
-    use bedrock_protocol_1_26_70::types::ItemData;
+    use bedrock_protocol_1_26_70::types::{
+        ActorUniqueID, ItemData, PlayerListData, SerializedSkinRef, SkinImage,
+    };
 
     use super::*;
     use crate::session_transport::STARTUP_BATCH_PACKETS;
@@ -314,8 +309,11 @@ mod session {
         .map(packet_bytes)
         .collect::<Vec<_>>();
         let (output, mut sent) = tokio::io::duplex(8192);
-        let (reader, frames, writer) =
-            bridge::tasks::prepare_connection(tokio::io::empty(), output, bridge::MAX_FRAME_LEN);
+        let (reader, frames, writer) = bridge::tasks::prepare_connection(
+            tokio::io::empty(),
+            output,
+            bridge::FrameLimits::CLIENT,
+        );
         let writer = tokio::spawn(writer);
         let mut transport = SessionTransport::new(reader, frames, &startup);
         let view_distance = 23;
@@ -476,42 +474,83 @@ mod session {
         }
     }
 
-    /// The bytes deferred while spawning are bounded across batches.
+    /// A full server lists every player's skin before PlayerSpawn, in one batch the core relays as
+    /// one frame; the join keeps them all.
     #[tokio::test]
-    async fn spawn_caps_the_deferred_bytes() {
-        let half = || {
-            Packet::new(LevelChunk {
-                serialized_chunk_data: vec![0; MAX_DEFERRED_PACKET_BYTES / 2].into(),
-                ..Default::default()
+    async fn spawn_defers_a_full_roster_of_player_skins() {
+        const PLAYERS: usize = 65;
+        const SIDE: u32 = render_api::MAX_STANDARD_SKIN_SIDE;
+        let listed = |player: i64, image_bytes: Bytes| {
+            Packet::new(PlayerList {
+                entries: vec![PlayerListData::AddEntry {
+                    play_fab_id: Default::default(),
+                    action: Default::default(),
+                    uuid: Default::default(),
+                    actor_unique_id: ActorUniqueID(player),
+                    player_name: Default::default(),
+                    xbl_xuid: Default::default(),
+                    platform_online_id: Default::default(),
+                    build_platform: Default::default(),
+                    serialized_skin: Box::new(SerializedSkinRef {
+                        is_persona: true,
+                        image_data: SkinImage {
+                            width: wire::U32LE(SIDE),
+                            height: wire::U32LE(SIDE),
+                            image_bytes,
+                        },
+                        ..Default::default()
+                    }),
+                    is_teacher: false,
+                    is_host: false,
+                    is_sub_client: false,
+                    player_color: Default::default(),
+                }],
             })
         };
+        let pixels = Bytes::from(vec![7; (SIDE * SIDE * 4) as usize]);
+        let roster: Vec<_> = (0..PLAYERS)
+            .map(|player| listed(player as i64, pixels.clone()))
+            .collect();
+        let frame = batch_frame(&roster).unwrap();
+        assert!(frame.len() > bridge::MAX_FRAME_LEN);
         let Pair {
             transport, peer, ..
-        } = &mut handed_off("deferred-cap", &[]).await;
-        // The core keeps writing while the client reads; neither batch fits a socket buffer.
+        } = &mut handed_off("deferred-roster", &[]).await;
+        // The core keeps writing while the client reads; the batch does not fit a socket buffer.
         let core = async {
-            write_frame(peer, &batch_frame(&[half()]).unwrap()).await;
+            write_frame(peer, &frame).await;
             let rest = [
-                half(),
                 registry("minecraft:shield", 355),
                 radius(16),
                 player_spawn(),
             ];
             write_frame(peer, &batch_frame(&rest).unwrap()).await;
         };
-        let (spawned, ()) = tokio::join!(
-            await_spawn(transport, DEFAULT_CHUNK_RADIUS, |_, _| {}),
-            core
-        );
-        assert!(matches!(
-            spawned,
-            Err(ProtocolError::Session(SessionError(
-                SessionFailure::BatchTooLarge {
-                    max: MAX_DEFERRED_PACKET_BYTES,
-                    ..
-                }
-            )))
-        ));
+        // A failed join stops reading, so it must fail here rather than leave the core writing.
+        let spawn = async {
+            await_spawn(transport, DEFAULT_CHUNK_RADIUS, |_, _| {})
+                .await
+                .expect("a full roster still spawns");
+        };
+        tokio::join!(spawn, core);
+        for player in 0..PLAYERS {
+            let Inbound::Packet(raw) = transport.recv().await.unwrap() else {
+                panic!("the roster arrives before any terminal message")
+            };
+            let packets::Packet::PlayerList(list) = *raw.decode().unwrap().data else {
+                panic!("expected player {player}'s list entry")
+            };
+            let PlayerListData::AddEntry {
+                actor_unique_id,
+                serialized_skin,
+                ..
+            } = &list.entries[0]
+            else {
+                panic!("expected an added player")
+            };
+            assert_eq!(actor_unique_id.0, player as i64);
+            assert_eq!(serialized_skin.image_data.image_bytes, pixels);
+        }
     }
 
     /// A transfer during spawn ends the join with its target, from the core or in a batch; an

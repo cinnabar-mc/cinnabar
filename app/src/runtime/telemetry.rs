@@ -85,7 +85,6 @@ pub(crate) fn local_subject_column(dimension: i32, position: Vec3) -> Option<wor
 
 #[derive(Default)]
 pub(crate) struct MetricsSamplingState {
-    pub(crate) last_marked_transparent_sort_generation: u64,
     pub(crate) last_gpu_measurement_time: Option<Instant>,
     pub(crate) visibility_elapsed: Duration,
     pub(crate) runtime_metadata_emitted: bool,
@@ -476,15 +475,6 @@ pub(crate) fn record_metrics(
         TransparentSortMetricsSnapshot::from(render_metrics.transparent_sort.snapshot());
     let model_workload_snapshot =
         ModelWorkloadMetricsSnapshot::from(render_metrics.model_workload.snapshot());
-    if let Some(marker) = transparent_sort_committed_marker(
-        sampling.last_marked_transparent_sort_generation,
-        transparent_sort_snapshot,
-    ) {
-        let mut stdout = diagnostics::console::stdout();
-        write_stdout_marker(&mut stdout, &marker);
-        sampling.last_marked_transparent_sort_generation =
-            transparent_sort_snapshot.presented_generation;
-    }
     let stream_errors = client_world.stream().map_or(0, |stream| {
         let stats = stream.stats();
         metrics.0.record_pipeline_snapshot(PipelineMetricsSnapshot {
@@ -633,8 +623,6 @@ pub(crate) fn gpu_pass_measurement(
         .get_measurement(path)
         .map(|measurement| GpuPassMeasurement::new(measurement.time, measurement.value))
 }
-
-use diagnostics::transparent_sort_committed_marker;
 
 /// Releases acknowledged tick records every frame: a full bounded evidence queue, 32 sent
 /// movement packets, stops physics.

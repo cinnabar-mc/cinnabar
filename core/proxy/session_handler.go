@@ -71,7 +71,9 @@ func NewSessionHandler(cfg SessionHandlerConfig) (*SessionHandler, error) {
 		return &resolvedUpstreamTarget{address: address, network: network}, nil
 	}
 	prepared.dialTarget = consumeTransferOnDial(prepared.dialTarget, transfers)
-	prepared.resolveTarget = withPendingTransfer(transfers, dial, func(context.Context) (*resolvedUpstreamTarget, error) {
+	prepared.resolveTarget = withPendingTransfer(transfers, func(ctx context.Context, address string, _ bool) (*resolvedUpstreamTarget, error) {
+		return dial(ctx, address)
+	}, func(context.Context) (*resolvedUpstreamTarget, error) {
 		return nil, errors.New("proxy: session has no target")
 	})
 	var selectTarget func(ctx context.Context, kind, value string) (string, error)
@@ -117,9 +119,9 @@ func dialerHTTPClient(dialer UpstreamDialer) *http.Client {
 	}}
 }
 
-// ServeConn runs one session on conn until it ends; the caller closes conn afterwards.
+// ServeConn serves legacy relay peers without a pack join identity or metadata support.
 func (handler *SessionHandler) ServeConn(ctx context.Context, conn net.Conn) error {
-	return handler.server.serveConn(ctx, conn)
+	return handler.server.serveConnWithPacks(ctx, conn, &sessionPackDelivery{})
 }
 
 // Close ends upstream preparations still in flight; callers first end every ServeConn.

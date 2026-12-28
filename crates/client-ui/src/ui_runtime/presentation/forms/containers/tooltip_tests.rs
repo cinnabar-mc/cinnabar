@@ -69,3 +69,37 @@ fn component_native_code_survives_when_legacy_rgb_does_not_match_the_ui_palette(
     let parsed = ui::parse_bedrock_text(&encoded, encoded.len()).unwrap();
     assert_eq!(parsed[0].style.color, ui::BedrockColor::MaterialResin);
 }
+
+/// Lore past what one label lays out could never show, so a tooltip does not build it.
+#[test]
+fn a_tooltip_builds_no_more_text_than_one_label_lays_out() {
+    let limit = ui::UiLimits::MAX_LAYOUT_TEXT_BYTES;
+    for (count, line) in [(500_usize, "x".repeat(4_000)), (400_000, String::new())] {
+        let mut extra = vec![0xff, 0xff, 1, 10, 0, 0, 10, 7, 0];
+        extra.extend_from_slice(b"display");
+        extra.extend_from_slice(&[9, 4, 0]);
+        extra.extend_from_slice(b"Lore");
+        extra.push(8);
+        extra.extend_from_slice(&(count as i32).to_le_bytes());
+        for _ in 0..count {
+            extra.extend_from_slice(&(line.len() as u16).to_le_bytes());
+            extra.extend_from_slice(line.as_bytes());
+        }
+        extra.extend_from_slice(&[0; 10]);
+        let stack = protocol::NetworkItemStack {
+            network_id: 1,
+            count: 1,
+            extra_data: extra.into(),
+            ..protocol::NetworkItemStack::empty()
+        };
+        let lines = crate::ui_runtime::presentation::inventory_tooltip::tooltip_lines(
+            &crate::ui_runtime::UiRuntime::new(1),
+            &Default::default(),
+            &stack,
+            None,
+            None,
+        );
+        let text = tooltip_text(&lines).unwrap();
+        assert!((limit..limit * 2).contains(&text.len()), "{}", text.len());
+    }
+}

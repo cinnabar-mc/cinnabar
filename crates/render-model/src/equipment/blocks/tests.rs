@@ -3,6 +3,7 @@ use assets::{ContributorRole, NO_MODEL_TEMPLATE, TextureMip, TextureRef};
 
 mod carpets;
 mod fences;
+mod flipbooks;
 mod gates;
 mod pressure_plates;
 mod slabs;
@@ -592,7 +593,7 @@ fn weighted_replacement_updates_held_pixels_and_keeps_the_variation_range() {
     }));
     compiled.materials = materials.into();
     let world = RuntimeAssets::decode(&assets::encode_blob(&compiled).unwrap()).unwrap();
-    let original = compose_sheet(&world, &[selector; 6]).unwrap();
+    let original = compose_sheet(&world, &[selector; 6]).unwrap().sprite;
     let replacement = BlockOverlay {
         textures: overlay(BlockFlags::CUBE_GEOMETRY, 0, 16).textures,
         material_overrides: (selector..selector + 3)
@@ -608,7 +609,7 @@ fn weighted_replacement_updates_held_pixels_and_keeps_the_variation_range() {
     let session = world
         .with_block_overlay(world.visual_count() as u32, &replacement)
         .unwrap();
-    let held = compose_sheet(&session, &[selector; 6]).unwrap();
+    let held = compose_sheet(&session, &[selector; 6]).unwrap().sprite;
     assert!(
         held.rgba8
             .as_chunks::<4>()
@@ -869,6 +870,7 @@ fn custom_content_template_sheet_retains_authored_non_cube_geometry() {
         flags: 0,
     });
     let (sheet, vertices) = overlay_item(&source, 0, None, &|_| None).expect("exact template");
+    let sheet = sheet.sprite;
     assert_eq!([sheet.width, sheet.height], assets::BLOCK_ITEM_SHEET_SIZE);
     let vertices = vertices.unwrap();
     assert_eq!(vertices.len(), 6);
@@ -926,6 +928,7 @@ fn custom_content_carried_tints_are_baked_without_changing_alpha() {
     );
     assert!(overlay_item(&source, 0, None, &|_| None).is_none());
     let (sheet, model) = overlay_item(&source, 0, None, &|_| Some([255, 128, 0])).unwrap();
+    let sheet = sheet.sprite;
     assert!(model.is_none());
     assert!(
         sheet

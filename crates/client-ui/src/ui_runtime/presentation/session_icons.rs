@@ -70,6 +70,8 @@ pub struct SessionIcons {
     pub cut_out: BTreeSet<Arc<str>>,
     /// Material sheets (`assets::BLOCK_ITEM_SHEET_SIZE`) for custom block items.
     pub block_sheets: Vec<SessionIcon>,
+    /// Material timelines for the first carried sheet of each item.
+    pub block_animations: BTreeMap<Arc<str>, Arc<render_model::equipment::blocks::SheetAnimation>>,
     /// Exact held models with UVs relative to the item's matching material sheet.
     pub block_models: BTreeMap<Arc<str>, Arc<[render_model::ActorRigVertex]>>,
     /// Admitted face material flags for each custom block item's sheet.

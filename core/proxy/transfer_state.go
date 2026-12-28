@@ -22,20 +22,27 @@ type TransferTarget struct {
 // TransferState holds the upstream that the next local client connection dials
 // after a server-directed transfer. The zero value is ready to use.
 type TransferState struct {
-	mu   sync.Mutex
-	next string
+	mu       sync.Mutex
+	next     string
+	loopback bool // isLoopbackTransfer: dialing next needs no trust check
 	// OnTransfer, when set, is called after each recorded transfer; it must not block.
 	OnTransfer func(TransferTarget)
 }
 
 // Record makes target the next upstream. Unusable targets return an error and change nothing.
+// The sending server is unknown, so dialing target always asks about an unknown server.
 func (s *TransferState) Record(target TransferTarget) error {
+	return s.recordFrom("", target)
+}
+
+// recordFrom records a transfer sent by the server at host:port from.
+func (s *TransferState) recordFrom(from string, target TransferTarget) error {
 	address, err := transferAddress(target.Host, target.Port)
 	if err != nil {
 		return err
 	}
 	s.mu.Lock()
-	s.next = address
+	s.next, s.loopback = address, isLoopbackTransfer(from, address)
 	callback := s.OnTransfer
 	s.mu.Unlock()
 	if callback != nil {
@@ -56,9 +63,15 @@ func (s *TransferState) Upstream(initial string) string {
 
 // Pending returns the recorded transfer address; ok is false before any transfer.
 func (s *TransferState) Pending() (address string, ok bool) {
+	address, _ = s.pending()
+	return address, address != ""
+}
+
+// pending returns the recorded address, or "", and whether loopback servers sent and receive it.
+func (s *TransferState) pending() (address string, loopback bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.next, s.next != ""
+	return s.next, s.loopback
 }
 
 // Clear drops any recorded transfer.
@@ -100,15 +113,15 @@ func consumeTransferOnDial(
 // packet is an explicit instruction that outranks the client's own target selection.
 func withPendingTransfer(
 	transfers *TransferState,
-	dial func(context.Context, string) (*resolvedUpstreamTarget, error),
+	dial func(ctx context.Context, address string, loopback bool) (*resolvedUpstreamTarget, error),
 	next func(context.Context) (*resolvedUpstreamTarget, error),
 ) func(context.Context) (*resolvedUpstreamTarget, error) {
 	if transfers == nil {
 		return next
 	}
 	return func(ctx context.Context) (*resolvedUpstreamTarget, error) {
-		if address, ok := transfers.Pending(); ok {
-			return dial(ctx, address)
+		if address, loopback := transfers.pending(); address != "" {
+			return dial(ctx, address, loopback)
 		}
 		return next(ctx)
 	}
@@ -130,17 +143,19 @@ func transferAddress(host string, port uint16) (string, error) {
 }
 
 // transferObservingSession records Transfer packets read from upstream and still relays them.
+// An empty server makes them ask for trust.
 type transferObservingSession struct {
 	upstreamSession
+	server string // host:port of the upstream server
 	state  *TransferState
 	logger *slog.Logger
 }
 
-func observeTransfers(upstream upstreamSession, state *TransferState, logger *slog.Logger) upstreamSession {
+func observeTransfers(upstream upstreamSession, server string, state *TransferState, logger *slog.Logger) upstreamSession {
 	if state == nil {
 		return upstream
 	}
-	return &transferObservingSession{upstreamSession: upstream, state: state, logger: logger}
+	return &transferObservingSession{upstreamSession: upstream, server: server, state: state, logger: logger}
 }
 
 func (s *transferObservingSession) ReadBatchRaw(decode func(uint32) bool) ([]minecraft.RawPacket, error) {
@@ -153,7 +168,7 @@ func (s *transferObservingSession) ReadBatchRaw(decode func(uint32) bool) ([]min
 			if !ok {
 				continue
 			}
-			if recordErr := s.state.Record(TransferTarget{Host: transfer.Address, Port: transfer.Port}); recordErr != nil && s.logger != nil {
+			if recordErr := s.state.recordFrom(s.server, TransferTarget{Host: transfer.Address, Port: transfer.Port}); recordErr != nil && s.logger != nil {
 				s.logger.Warn("ignoring unusable server transfer", "error", recordErr)
 			}
 		}

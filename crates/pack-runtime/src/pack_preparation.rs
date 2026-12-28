@@ -1,11 +1,16 @@
 //! StartGame pack facts, validation, and generation ownership.
 
-use resource_pack::PackAdmission;
+use resource_pack::{PackAdmission, ValidatedPackStack};
 use std::{collections::HashSet, sync::Arc};
 
 /// Session facts needed to compile visuals again without another StartGame.
 #[derive(Clone, Debug, Default)]
 pub struct PackInputs {
+    /// Required stacks exclude the player's global packs for the whole session.
+    pub stack_required: bool,
+    /// Enabled StartGame toggles, in server order, independent of any saved world settings.
+    #[cfg(feature = "developer-control")]
+    pub experiments: Vec<Arc<str>>,
     pub blocks: protocol::CustomBlocks,
     pub icons: Vec<(Arc<str>, Arc<str>)>,
     pub block_items: Vec<(Arc<str>, Arc<str>)>,
@@ -13,9 +18,25 @@ pub struct PackInputs {
     /// has no readable image.
     pub declared_icon_blocks: Vec<Arc<str>>,
     pub hashed: bool,
+    /// This join's negotiation, even when a previous join compiled the same archives.
+    pub pack_metadata: Option<Arc<bridge::PackMetadata>>,
 }
 
 impl PackInputs {
+    /// Composes the same layers for a join and each subsequent live reload.
+    pub fn session_stack(
+        &self,
+        globals: Option<&ValidatedPackStack>,
+        server: &Arc<ValidatedPackStack>,
+    ) -> Result<Arc<ValidatedPackStack>, resource_pack::AdmissionError> {
+        match globals {
+            Some(globals) if !self.stack_required => {
+                ValidatedPackStack::compose_session(globals, server).map(Arc::new)
+            }
+            _ => Ok(Arc::clone(server)),
+        }
+    }
+
     /// Whether block visuals compiled for `other` also hold for these facts.
     #[must_use]
     pub fn same_blocks(&self, other: &Self) -> bool {
@@ -106,6 +127,7 @@ pub fn prepare_session_packs(
         "START_GAME_BLOCK_IDS"
     );
     let required = handoff.required();
+    let stack_required = handoff.stack_required();
     let added = handoff.take_relay_packs();
     let stack = resource_pack::validate_handoff_for_device(handoff, physical_memory_bytes);
     let server_packs = !stack.packs().is_empty();
@@ -117,11 +139,21 @@ pub fn prepare_session_packs(
     };
     PackPreparation {
         inputs: Arc::new(PackInputs {
+            stack_required,
+            #[cfg(feature = "developer-control")]
+            experiments: game_data
+                .settings
+                .experiments
+                .iter()
+                .filter(|(_, enabled)| *enabled)
+                .map(|(name, _)| Arc::clone(name))
+                .collect(),
             blocks,
             icons: game_data.items.icon_keys.to_vec(),
             block_items: block_items.to_vec(),
             declared_icon_blocks,
             hashed,
+            pack_metadata: game_data.pack_metadata.clone(),
         }),
         admission,
         required,
@@ -425,6 +457,16 @@ impl ResourcePackAdmissionState {
 mod tests {
     use super::*;
     use std::cell::RefCell;
+
+    #[cfg(feature = "developer-control")]
+    #[test]
+    fn only_active_experiments_follow_the_join_even_with_no_packs() {
+        let mut game = protocol::GameData::default();
+        game.settings.experiments =
+            Box::new([("unknown".into(), true), ("disabled".into(), false)]);
+        let prepared = prepare_session_packs(Default::default(), &game, u64::MAX);
+        assert_eq!(prepared.inputs.experiments, [Arc::<str>::from("unknown")]);
+    }
 
     #[test]
     fn required_pack_rejection_stays_between_subscriber_compile_and_completion() {

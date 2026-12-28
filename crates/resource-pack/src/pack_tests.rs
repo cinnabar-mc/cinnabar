@@ -13,8 +13,13 @@ const FILE_KEY: &str = "abcdefghijklmnopqrstuvwxyz012345";
 
 /// Creates an in-memory archive from the requested file entries.
 fn zip_files(files: &[(&str, &[u8])]) -> Vec<u8> {
+    zip_versioned("[1,0,0]", files)
+}
+
+/// Builds a local archive whose version may carry a prerelease suffix.
+fn zip_versioned(version: &str, files: &[(&str, &[u8])]) -> Vec<u8> {
     let manifest = format!(
-        r#"{{"format_version":2,"header":{{"uuid":"{PACK_ID}","version":[1,0,0]}},"modules":[{{"type":"resources"}}],"subpacks":[{{"folder_name":"high","name":"High","memory_tier":1}}]}}"#
+        r#"{{"format_version":2,"header":{{"uuid":"{PACK_ID}","version":{version}}},"modules":[{{"type":"resources"}}],"subpacks":[{{"folder_name":"high","name":"High","memory_tier":1}}]}}"#
     );
     let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
     for (path, bytes) in
@@ -819,4 +824,40 @@ fn bounded_shared_reads_alias_without_hashing_until_requested() {
         .unwrap()
         .unwrap();
     assert_eq!(entry.fingerprint.get(), Some(&Ok(digest)));
+}
+
+#[test]
+#[cfg(feature = "handoff")]
+fn pack_identity_matches_local_prereleases_only_to_the_same_prerelease() {
+    for (local, offered, substitutes) in [
+        ("1.0", "1.0.0+build", true),
+        ("1.0.0", "1.0.0-beta", false),
+        ("1.0.0-beta", "1.0.0", false),
+        ("1.0.0-beta+local", "1.0.0-beta+server", true),
+        ("1.0.0-beta", "1.0.0-rc", false),
+    ] {
+        let player = stack(
+            vec![admit(
+                zip_versioned(&format!(r#""{local}""#), &[("a.txt", b"local")]),
+                "",
+                None,
+            )],
+            &[],
+        );
+        let server = crate::validate_handoff(protocol::ResourcePackHandoff::from_archives(vec![
+            protocol::ResourcePackArchive::unencrypted(
+                PACK_ID,
+                offered.into(),
+                "high".into(),
+                zip_files(&[("a.txt", b"server")]),
+            ),
+        ]));
+        let composed = ValidatedPackStack::compose_session(&player, &server).unwrap();
+        assert_eq!(
+            top_text(&composed, "a.txt"),
+            if substitutes { "local" } else { "server" },
+            "{local} vs {offered}"
+        );
+        assert_eq!(composed.packs().len(), if substitutes { 1 } else { 2 });
+    }
 }

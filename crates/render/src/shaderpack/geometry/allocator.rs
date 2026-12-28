@@ -80,10 +80,10 @@ impl FaceAllocator {
         true
     }
 
-    /// Returns `range` to the free list, merging it with free neighbours.
-    pub(crate) fn release(&mut self, range: Range<u32>) {
+    /// Frees `range` and returns the length of the coalesced span.
+    pub(crate) fn release(&mut self, range: Range<u32>) -> u32 {
         if range.is_empty() {
-            return;
+            return 0;
         }
         self.free_faces += range.end - range.start;
         let mut start = range.start;
@@ -99,6 +99,7 @@ impl FaceAllocator {
         }
         self.free.insert(start, end);
         self.longest = self.longest.max(end - start);
+        end - start
     }
 }
 

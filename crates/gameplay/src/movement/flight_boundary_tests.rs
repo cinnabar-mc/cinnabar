@@ -295,6 +295,7 @@ fn flight_frame(
         always_sprint: false,
         fly_up_slow: Default::default(),
         fly_down_slow: Default::default(),
+        touch_auto_jump: false,
         toggle_sneak: true,
         facts: super::super::local_facts::LocalMovementFacts {
             can_fly: true,

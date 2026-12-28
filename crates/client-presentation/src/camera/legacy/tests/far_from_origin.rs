@@ -151,3 +151,83 @@ fn the_front_view_aims_along_its_rounded_look_and_is_drawn_along_the_exact_one()
         assert_eq!(shaken > 1.0e-3, shakes, "{shaken}");
     }
 }
+
+#[test]
+fn forced_first_person_tracks_the_exact_eye_and_releases_both_third_person_views() {
+    use protocol::{CameraEvent, CameraInstructionEvent, CameraPreset, CameraSetInstruction};
+
+    for perspective in [
+        PerspectiveMode::ThirdPersonBack,
+        PerspectiveMode::ThirdPersonFront,
+    ] {
+        let (mut app, camera) = viewing_app(perspective);
+        let world = app.world_mut();
+        let eye = DVec3::new(150_000.302, 65.62, -150_000.704);
+        let feet = eye - DVec3::Y * f64::from(protocol::PLAYER_NETWORK_OFFSET);
+        let mut view = world.resource_mut::<LocalViewPose>();
+        view.set_subject_position(eye.as_vec3(), feet.as_vec3());
+        view.set_exact_subject_position(eye, feet);
+        world.run_system_cached(resolve).unwrap();
+        let base = *world.get::<Transform>(camera).unwrap();
+        let context = ViewContext {
+            base,
+            subject: Transform::from_translation(eye.as_vec3()),
+            base_fov: 70.0,
+            actors: &|_| None,
+        };
+        let mut server = world.resource_mut::<ServerCameraView>();
+        server.apply(
+            1,
+            &CameraEvent::Presets(
+                [CameraPreset {
+                    name: "minecraft:first_person".into(),
+                    ..Default::default()
+                }]
+                .into(),
+            ),
+            &context,
+        );
+        server.apply(
+            2,
+            &CameraEvent::Instruction(Box::new(CameraInstructionEvent {
+                set: Some(CameraSetInstruction {
+                    preset_id: 0,
+                    ease: None,
+                    position: None,
+                    rotation_degrees: None,
+                    facing_position: None,
+                    view_offset: None,
+                    entity_offset: None,
+                    default_preset: None,
+                    remove_ignore_starting_values: false,
+                }),
+                ..Default::default()
+            })),
+            &context,
+        );
+        world.run_system_cached(present).unwrap();
+        let pose = world.get::<Transform>(camera).unwrap();
+        assert_eq!(pose.translation, eye.as_vec3());
+        let drawn = world
+            .get::<CameraPositionRemainder>(camera)
+            .unwrap()
+            .exact(pose.translation);
+        assert!(drawn.distance(eye) < 1e-7, "{drawn} vs {eye}");
+
+        world.resource_mut::<ServerCameraView>().apply(
+            3,
+            &CameraEvent::Instruction(Box::new(CameraInstructionEvent {
+                clear: Some(true),
+                ..Default::default()
+            })),
+            &context,
+        );
+        world.run_system_cached(resolve).unwrap();
+        world.run_system_cached(present).unwrap();
+        assert_eq!(*world.get::<Transform>(camera).unwrap(), base);
+        assert_eq!(
+            world.resource::<CameraSettingsAuthority>().perspective(),
+            perspective
+        );
+    }
+}

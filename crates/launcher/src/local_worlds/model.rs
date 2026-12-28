@@ -6,7 +6,7 @@ use bridge::{Backend, GameMode, WorldState};
 use std::path::PathBuf;
 
 use super::form::{CreateForm, EditForm, validate_name};
-use super::packs::{PackKind, PackState, StagedPack, WorldPacks};
+use super::packs::{PackKind, PackState, StagedPack, SubpackSelection, WorldPacks};
 use super::progress::{self, Progress};
 use super::prompt::{DOCKER_URL, Prompt, PromptButton, PromptFor, PromptKind};
 use super::tab::Tab;
@@ -81,8 +81,8 @@ pub enum Input {
     RemovePack(PackKind, usize),
     /// Moves the pack at this index one place toward the front (`true`) or back of its list.
     MovePack(PackKind, usize, bool),
-    /// Copies the pack at this index, which the edited world lists without holding, from the
-    /// Bedrock game's pack folders.
+    CycleSubpack(PackKind, usize),
+    /// Copies the missing pack at this index from Bedrock's pack folders.
     FindPack(PackKind, usize),
     /// Cancels the current screen; while opening it also closes the world.
     Back,
@@ -108,8 +108,7 @@ pub enum Effect {
     },
     /// Reads the packs of a saved world.
     LoadPacks(String),
-    /// Asks for a pack file and checks it for the world being created, as the Create form of the
-    /// given generation.
+    /// Picks and checks a pack for this generation of the Create form.
     StagePack(PackKind, u64),
     /// Asks for a pack file and adds it to the front of the world's list of this kind.
     AddPack {
@@ -135,6 +134,11 @@ pub enum Effect {
         kind: PackKind,
         pack: String,
         to: usize,
+    },
+    SelectSubpack {
+        id: String,
+        kind: PackKind,
+        selection: SubpackSelection,
     },
     Open(String),
     /// Reads the open world's status once it changes, or after a short wait.
@@ -162,6 +166,7 @@ pub enum Effect {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Event {
     Listed(Vec<World>),
+    ListFailed(String),
     Created(World),
     Deleted(String),
     Updated(World),
@@ -186,14 +191,13 @@ pub enum Event {
         id: String,
         message: String,
     },
-    /// The pack file chosen for the new world, or `None` when the dialog was cancelled, for the
-    /// Create form of the given generation.
+    /// The chosen pack for this Create form generation, or `None` on cancellation.
     PackStaged(u64, Option<StagedPack>),
     /// A pack file chosen for the new world of the given Create form was refused.
     PackStageFailed(u64, String),
     Status(WorldStatus),
     Prefs(Prefs, BdsStatus),
-    EulaRequired,
+    EulaRequired(String),
     EulaAccepted,
     /// Where an export was saved, or `None` when the dialog was cancelled.
     Exported(Option<PathBuf>),
@@ -226,6 +230,8 @@ pub struct WorldsMenu {
     ready: Option<String>,
     error: Option<String>,
     busy: bool,
+    /// Only an explicit refresh holds input. Leaving also refreshes the list.
+    listing: bool,
     /// A submitted disk mutation still owns the busy state after navigation.
     mutation_pending: bool,
     setup: Option<Setup>,
@@ -277,7 +283,7 @@ impl WorldsMenu {
             error: self.error.clone(),
             prompt: self.prompt(),
             progress: self.progress(),
-            busy: self.busy,
+            busy: self.busy(),
             bds_can_run: self.bds_can_run(),
             bds_unavailable: self.unavailable,
             exported: self.exported.clone(),
@@ -298,9 +304,9 @@ impl WorldsMenu {
         self.error.as_deref()
     }
 
-    /// True while a request is in flight; the UI should disable its buttons.
+    /// Blocks new requests until the worker replies or the caller takes the pending join.
     pub fn busy(&self) -> bool {
-        self.busy
+        self.busy || self.listing || self.ready.is_some()
     }
 
     /// Takes the id of a world that finished opening; the caller then joins the session endpoint.
@@ -437,7 +443,6 @@ impl WorldsMenu {
         self.in_world.reset();
         self.opening = Some(id.clone());
         self.opening_status = None;
-        self.ready = None;
         self.screen = Screen::Opening;
         vec![Effect::Open(id)]
     }
@@ -466,6 +471,7 @@ impl WorldsMenu {
         self.error = Some(message.into());
         self.screen = Screen::Error;
         self.busy = false;
+        self.listing = false;
     }
 
     pub fn update(&mut self, input: Input) -> Vec<Effect> {
@@ -477,12 +483,12 @@ impl WorldsMenu {
                 .into_iter()
                 .collect();
         }
-        if self.busy && !matches!(input, Input::Back) {
+        if self.busy() && !matches!(input, Input::Back) {
             return Vec::new();
         }
         match input {
             Input::Refresh => {
-                self.busy = true;
+                self.listing = true;
                 vec![Effect::List]
             }
             Input::Select(index) => {
@@ -532,11 +538,14 @@ impl WorldsMenu {
             Input::AddPack(_)
             | Input::RemovePack(..)
             | Input::MovePack(..)
+            | Input::CycleSubpack(..)
             | Input::FindPack(..)
                 if matches!(self.screen, Screen::Edit | Screen::Create)
                     && self.view().tab_available(Tab::ResourcePacks) =>
             {
-                self.pack_request(input)
+                let effect = self.packs.request(input);
+                self.busy |= effect.is_some();
+                effect.into_iter().collect()
             }
             Input::SetGameMode(mode) => {
                 match (&mut self.edit, self.screen) {
@@ -735,20 +744,13 @@ impl WorldsMenu {
         invalid
     }
 
-    /// Runs a pack edit of the edited world, holding the form until the worker answers.
-    fn pack_request(&mut self, input: Input) -> Vec<Effect> {
-        let effect = self.packs.request(input);
-        self.busy |= effect.is_some();
-        effect.into_iter().collect()
-    }
-
     fn back(&mut self) -> Vec<Effect> {
         self.checking = false;
         match self.screen {
             Screen::Edit if self.exporting() => Vec::new(),
             Screen::Edit => {
                 self.after_save = AfterSave::Close;
-                if self.busy {
+                if self.busy() {
                     Vec::new()
                 } else {
                     self.submit_edit()
@@ -802,14 +804,13 @@ impl WorldsMenu {
     pub fn apply(&mut self, event: Event) -> Vec<Effect> {
         match event {
             Event::Listed(worlds) => {
-                let keep = self.selected().map(|w| w.id.clone());
+                let keep = self
+                    .selected()
+                    .and_then(|old| worlds.iter().position(|w| w.id == old.id));
                 self.worlds = worlds;
-                let index = keep
-                    .and_then(|id| self.worlds.iter().position(|w| w.id == id))
-                    .or(Some(0));
-                self.select_clamped(index);
-                self.busy = self.mutation_pending;
-                Vec::new()
+                self.select_clamped(keep.or(Some(0)));
+                self.listing = false;
+                self.packs.retry_load(self.edit.as_ref())
             }
             Event::Created(world) => {
                 let open = self.mutation_pending && self.screen == Screen::Create;
@@ -905,12 +906,13 @@ impl WorldsMenu {
                 }
                 effects
             }
-            Event::EulaRequired => {
+            Event::EulaRequired(id) if self.opening.as_ref() == Some(&id) => {
                 self.eula_for = self.opening.take();
                 self.busy = false;
                 self.screen = Screen::Eula;
                 Vec::new()
             }
+            Event::EulaRequired(_) => Vec::new(),
             Event::EulaAccepted => {
                 self.busy = false;
                 match self.eula_for.take() {
@@ -941,7 +943,8 @@ impl WorldsMenu {
                 self.error = Some(message);
                 Vec::new()
             }
-            Event::Failed(message) | Event::FailedPrefs(message) => {
+            Event::ListFailed(_) if !self.listing => Vec::new(),
+            Event::Failed(message) | Event::FailedPrefs(message) | Event::ListFailed(message) => {
                 self.mutation_pending = false;
                 self.after_save = AfterSave::Close;
                 self.opening = None;

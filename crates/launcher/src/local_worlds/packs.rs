@@ -1,7 +1,9 @@
 //! Resource and behaviour packs a saved world carries, and the state behind the pack tabs.
 
-use std::path::PathBuf;
+use resource_pack::PackSummary;
+use std::{collections::HashSet, path::PathBuf};
 
+use super::form::EditForm;
 use super::model::{Effect, Event, Input};
 
 /// Which of a world's two pack lists.
@@ -37,14 +39,110 @@ pub struct WorldPack {
     pub version: [u32; 3],
     pub name: String,
     pub description: String,
+    /// Selectable variants in manifest order and the folder chosen in the world list.
+    pub subpacks: Vec<resource_pack::Subpack>,
+    pub subpack: Option<String>,
     /// The world lists this pack but holds no copy; the server must supply one itself.
     pub external: bool,
 }
 
 impl WorldPack {
+    /// Name of the current variant, including a folder retained from an older manifest.
+    pub fn subpack_name(&self) -> &str {
+        let Some(folder) = &self.subpack else {
+            return "Automatic";
+        };
+        self.subpacks
+            .iter()
+            .find(|variant| variant.folder == *folder)
+            .map_or(folder, |variant| &variant.name)
+    }
+
+    /// Advances in manifest order, returning to automatic selection after the last folder.
+    fn next_subpack(&self) -> Option<SubpackSelection> {
+        if self.subpacks.is_empty() || self.external {
+            return None;
+        }
+        let next = self.subpack.as_ref().map_or(0, |folder| {
+            self.subpacks
+                .iter()
+                .position(|variant| variant.folder == *folder)
+                .map_or(self.subpacks.len(), |index| index + 1)
+        });
+        Some(SubpackSelection {
+            pack: self.id.clone(),
+            folder: self
+                .subpacks
+                .get(next)
+                .map(|variant| variant.folder.clone()),
+        })
+    }
+
     /// `major.minor.patch`.
     pub fn version_text(&self) -> String {
         self.version.map(|part| part.to_string()).join(".")
+    }
+}
+
+/// The identities provided and required by one pack or a whole staged add-on.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct PackContents {
+    pub provided: Vec<String>,
+    pub required: Vec<String>,
+    pub scripts: Vec<(String, String)>,
+}
+
+impl PackContents {
+    /// Collects requirements from every manifest, including behaviour packs in a resource import.
+    pub fn collect<'a>(packs: impl IntoIterator<Item = &'a PackSummary>) -> Self {
+        let mut contents = Self::default();
+        for summary in packs {
+            contents.provided.push(summary.id.to_string());
+            contents
+                .required
+                .extend(summary.dependencies.iter().map(ToString::to_string));
+            contents
+                .scripts
+                .extend(summary.script_dependencies.iter().cloned());
+        }
+        contents.required.sort();
+        contents.required.dedup();
+        contents.scripts.sort();
+        contents.scripts.dedup();
+        contents
+    }
+
+    /// Stable module versions do not require the Beta APIs experiment.
+    pub fn needs_beta_apis(&self) -> bool {
+        self.scripts.iter().any(|(_, version)| {
+            version
+                .split_once('-')
+                .is_some_and(|(_, suffix)| suffix.split(['.', '+']).next() == Some("beta"))
+        })
+    }
+
+    /// Adds script requirements and unresolved dependencies to a fresh display row.
+    pub fn describe(&self, row: &mut WorldPack, available: &HashSet<&str>) {
+        let mut details = Vec::new();
+        for id in &self.required {
+            if !available.contains(id.as_str()) {
+                details.push(format!("Missing pack {id}"));
+            }
+        }
+        if self.needs_beta_apis() {
+            details.push("Requires Beta APIs in Experiments".to_owned());
+        }
+        details.extend(
+            self.scripts
+                .iter()
+                .map(|(name, version)| format!("{name} {version}")),
+        );
+        if !details.is_empty() {
+            if !row.description.is_empty() {
+                details.push(std::mem::take(&mut row.description));
+            }
+            row.description = details.join("\n");
+        }
     }
 }
 
@@ -53,6 +151,8 @@ impl WorldPack {
 pub struct WorldPacks {
     pub resource: Vec<WorldPack>,
     pub behaviour: Vec<WorldPack>,
+    /// A script in either list uses a prerelease API, even if the other tab is selected.
+    pub needs_beta_apis: bool,
 }
 
 impl WorldPacks {
@@ -64,11 +164,20 @@ impl WorldPacks {
     }
 }
 
+/// A world pack's manifest UUID and chosen folder, or automatic selection.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SubpackSelection {
+    pub pack: String,
+    pub folder: Option<String>,
+}
+
 /// A pack archive on disk that a world is created with.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PackFile {
     pub kind: PackKind,
     pub path: PathBuf,
+    /// Only the manifest represented by the staged row receives this selection.
+    pub subpack: Option<SubpackSelection>,
 }
 
 /// A pack archive chosen for a world that does not exist yet, with what it holds.
@@ -77,6 +186,8 @@ pub struct StagedPack {
     pub file: PackFile,
     /// Names the archive's packs as one row.
     pub pack: WorldPack,
+    /// All manifests in this archive, so other staged archives can satisfy its dependencies.
+    pub contents: Box<PackContents>,
 }
 
 /// The pack tabs' view of the world being edited, or of the packs a new world will be created with.
@@ -100,6 +211,18 @@ impl PackState {
         self.clear();
         self.world = Some(id.to_owned());
         Effect::LoadPacks(id.to_owned())
+    }
+
+    /// A save can block the initial read until the world list refreshes.
+    pub(super) fn retry_load(&mut self, edit: Option<&EditForm>) -> Vec<Effect> {
+        if let Some(edit) = edit
+            && self.world.as_ref() == Some(&edit.id)
+            && self.packs.is_none()
+            && self.error.take().is_some()
+        {
+            return vec![Effect::LoadPacks(edit.id.clone())];
+        }
+        Vec::new()
     }
 
     /// Starts an empty list of packs for a world to create.
@@ -126,16 +249,26 @@ impl PackState {
         if !self.creating {
             return self.packs.clone();
         }
+        let available = self
+            .staged
+            .iter()
+            .flat_map(|s| s.contents.provided.iter().map(String::as_str))
+            .collect();
         let list = |kind| {
             self.staged
                 .iter()
                 .filter(|staged| staged.file.kind == kind)
-                .map(|staged| staged.pack.clone())
+                .map(|staged| {
+                    let mut row = staged.pack.clone();
+                    staged.contents.describe(&mut row, &available);
+                    row
+                })
                 .collect()
         };
         Some(WorldPacks {
             resource: list(PackKind::Resource),
             behaviour: list(PackKind::Behaviour),
+            needs_beta_apis: self.staged.iter().any(|s| s.contents.needs_beta_apis()),
         })
     }
 
@@ -149,7 +282,13 @@ impl PackState {
         self.staged
             .iter()
             .rev()
-            .map(|staged| staged.file.clone())
+            .map(|staged| PackFile {
+                subpack: staged.pack.subpack.as_ref().map(|folder| SubpackSelection {
+                    pack: staged.pack.id.clone(),
+                    folder: Some(folder.clone()),
+                }),
+                ..staged.file.clone()
+            })
             .collect()
     }
 
@@ -186,8 +325,10 @@ impl PackState {
 
     /// Puts the archive the worker read first, replacing a staged pack with the same id.
     fn stage(&mut self, staged: StagedPack) {
-        self.staged
-            .retain(|held| held.file.kind != staged.file.kind || held.pack.id != staged.pack.id);
+        self.staged.retain(|held| {
+            held.file.path != staged.file.path
+                && (held.file.kind != staged.file.kind || held.pack.id != staged.pack.id)
+        });
         self.staged.insert(0, staged);
     }
 
@@ -234,9 +375,28 @@ impl PackState {
             Input::AddPack(kind) => self.add(kind),
             Input::RemovePack(kind, index) => self.remove(kind, index),
             Input::MovePack(kind, index, earlier) => self.shift(kind, index, earlier),
+            Input::CycleSubpack(kind, index) => self.cycle_subpack(kind, index),
             Input::FindPack(kind, index) => self.find(kind, index),
             _ => None,
         }
+    }
+
+    /// Updates a staged choice immediately or sends a saved choice by manifest identity.
+    fn cycle_subpack(&mut self, kind: PackKind, index: usize) -> Option<Effect> {
+        if self.creating {
+            let at = self.staged_index(kind, index)?;
+            let pack = &mut self.staged[at].pack;
+            pack.subpack = pack.next_subpack()?.folder;
+            return None;
+        }
+        let (id, packs) = self.ready()?;
+        let effect = Effect::SelectSubpack {
+            id: id.to_owned(),
+            kind,
+            selection: packs.list(kind).get(index)?.next_subpack()?,
+        };
+        self.error = None;
+        Some(effect)
     }
 
     /// Asks to copy the pack at `index` of the list of `kind` from the Bedrock game's folders, when

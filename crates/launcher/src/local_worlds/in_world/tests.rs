@@ -25,15 +25,16 @@ fn world(backend: Backend) -> World {
 fn timing_follows_where_the_server_reads_each_option() {
     for &id in O::ALL {
         let definition = id.definition();
-        let expected = if definition.creation_only || id == O::SimulationDistance {
-            Timing::Locked
-        } else if id == O::ActivateCheats
-            || matches!(definition.storage, Storage::Rule(_) | Storage::Combined)
-        {
-            Timing::Live
-        } else {
-            Timing::NextStart
-        };
+        let expected =
+            if definition.creation_only || id == O::SimulationDistance || id.is_experiment() {
+                Timing::Locked
+            } else if id == O::ActivateCheats
+                || matches!(definition.storage, Storage::Rule(_) | Storage::Combined)
+            {
+                Timing::Live
+            } else {
+                Timing::NextStart
+            };
         assert_eq!(timing(id), expected, "{id:?}");
     }
     assert_eq!(timing(O::BonusChest), Timing::Locked);
@@ -232,7 +233,7 @@ fn the_game_section_places_every_option_once() {
             .iter()
             .filter(|row| matches!(row, Row::Option(option, ..) if *option == id))
             .count();
-        let outside = OUTSIDE_GAME_SECTION.contains(&id);
+        let outside = id.is_experiment() || OUTSIDE_GAME_SECTION.contains(&id);
         assert_eq!(
             (shown, outside),
             if outside { (0, true) } else { (1, false) },

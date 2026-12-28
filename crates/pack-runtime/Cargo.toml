@@ -9,6 +9,7 @@ publish = false
 reads = ["tools/localserver/testdata/player-preview-layers"]
 
 [features]
+developer-control = []
 test-support = []
 
 [dependencies]

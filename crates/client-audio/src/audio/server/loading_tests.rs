@@ -260,3 +260,98 @@ fn ending_the_session_releases_the_published_pack_but_not_a_newer_one() {
     assert!(kept.upgrade().is_some(), "a newer session's pack survives");
     super::publish_server_sounds(None);
 }
+
+#[test]
+fn custom_layers_preserve_unrelated_routes_and_choose_the_highest_waveform() {
+    let upper = super::tests::wav(1, 48000, &[42; 8]);
+    let view = resource_pack::test_support::layered_pack_view(&[
+        &[
+            (
+                "sounds.json".into(),
+                br#"{
+                "individual_event_sounds":{"events":{"deny":"lower","attach":"old"}},
+                "entity_sounds":{"entities":{"demo:a":{"events":{"hurt":"ouch"}}}}
+            }"#
+                .to_vec(),
+            ),
+            ("sounds/hit.ogg".into(), b"broken lower file".to_vec()),
+        ],
+        &[
+            (
+                "sounds.json".into(),
+                br#"{
+                "individual_event_sounds":{"events":{"attach":"new"}},
+                "entity_sounds":{"entities":{"demo:b":{"events":{"hurt":""}}}}
+            }"#
+                .to_vec(),
+            ),
+            ("sounds/hit.wav".into(), upper.clone()),
+        ],
+    ]);
+    let pack = ServerSoundPack::from_view(&view).unwrap();
+    let tables = pack.tables.as_ref().unwrap();
+    assert_eq!(&*tables.individual("deny").unwrap().sound, "lower");
+    assert_eq!(&*tables.individual("attach").unwrap().sound, "new");
+    assert_eq!(
+        &*tables.entity("demo:a", "hurt", None).unwrap().sound,
+        "ouch"
+    );
+    assert_eq!(
+        tables.entity_lookup("demo:b", "hurt", None),
+        assets::RouteLookup::Silent
+    );
+    assert_eq!(pack.encoded_size("sounds/hit"), Some(upper.len()));
+    assert_eq!(pack.decode("sounds/hit").unwrap().samples[0], 42);
+}
+
+#[test]
+fn custom_effects_play_even_without_an_optional_local_sound_bank() {
+    use crate::audio::{AudioEngine, AudioSettings, engine::SoundRequest};
+    let wav = super::tests::wav(1, 48000, &[42; 8]);
+    let pack = ServerSoundPack::from_view(&view(&[
+        ("sounds/hit.wav", &wav),
+        (
+            "sounds/sound_definitions.json",
+            br#"{"hit":{"sounds":["sounds/hit"]}}"#,
+        ),
+    ]))
+    .unwrap();
+    let mut engine = AudioEngine::new(None);
+    engine.install_server(Some(Arc::new(pack)));
+    engine.enqueue(SoundRequest::new("hit"));
+    assert!(engine.has_bank());
+    test_time::eventually("server-only sound reaches playback", || {
+        !engine.pump(None, 0.0, &AudioSettings::default()).is_empty()
+    });
+    engine.install_server(None);
+    assert!(!engine.has_bank());
+}
+
+#[test]
+fn custom_alternatives_keep_zero_weight_and_category_case_is_ignored() {
+    let pack=ServerSoundPack::from_view(&view(&[
+        ("sounds/sound_definitions.json",br#"{"format_version":"1.20.20",
+        "sound_definitions":{"cue":{"category":"MuSiC","min_distance":2,"max_distance":32,
+        "sounds":[{"name":"off","weight":0}, // never picked
+        {"name":"on","is3D":true,"weight":2,"volume":0.25,"pitch":1.5,"stream":true,"load_on_low_memory":false}]}}}"#)
+    ])).unwrap();
+    let def = &pack.definitions["cue"];
+    assert_eq!(def.alternatives[0].weight, 0);
+    assert_eq!(def.category.as_deref(), Some("music"));
+    assert_eq!(
+        (def.min_distance, def.max_distance),
+        (Some(2.0), Some(32.0))
+    );
+    let alt = &def.alternatives[1];
+    assert_eq!(
+        (alt.weight, alt.volume, alt.pitch),
+        (2, Some(0.25), Some(1.5))
+    );
+    assert_eq!(
+        (alt.is_3d, alt.stream, alt.load_on_low_memory),
+        (Some(true), Some(true), Some(false))
+    );
+}
+
+#[path = "archive_tests.rs"]
+mod archive_tests;

@@ -1,22 +1,13 @@
 //! Pack-authored cube UV rotation and world-leaf ambient occlusion metadata.
 
 use super::{BlockTextureMap, Value};
-use assets::{
-    AssetError, BlockFace, MATERIAL_FLAG_ISOTROPIC, RegistryRecord,
-    legacy_resource_pack_block_alias,
-};
+use assets::{AssetError, BlockFace, MATERIAL_FLAG_ISOTROPIC, RegistryRecord};
 
 impl BlockTextureMap {
     pub fn isotropic_face_flags(&self, record: &RegistryRecord) -> [u32; BlockFace::ALL.len()] {
-        let name = record
-            .name
-            .strip_prefix("minecraft:")
-            .unwrap_or(&record.name);
-        let entry = self
-            .entries
-            .get(name)
-            .or_else(|| self.entries.get(legacy_resource_pack_block_alias(name)?));
-        let value = entry.and_then(|entry| entry.extra.get("isotropic"));
+        let value = self
+            .world_entry(&record.name)
+            .and_then(|entry| entry.extra.get("isotropic"));
         BlockFace::ALL.map(|face| {
             if is_isotropic(value, face) {
                 MATERIAL_FLAG_ISOTROPIC
@@ -33,15 +24,7 @@ impl BlockTextureMap {
         &self,
         record: &RegistryRecord,
     ) -> Result<([u32; BlockFace::ALL.len()], Option<u32>), AssetError> {
-        let name = record
-            .name
-            .strip_prefix("minecraft:")
-            .unwrap_or(&record.name);
-        let entry = self
-            .entries
-            .get(name)
-            .or_else(|| self.entries.get(legacy_resource_pack_block_alias(name)?));
-        let Some(entry) = entry else {
+        let Some(entry) = self.world_entry(&record.name) else {
             return Ok(([0; BlockFace::ALL.len()], None));
         };
         let exponent = match entry.extra.get("ambient_occlusion_exponent") {

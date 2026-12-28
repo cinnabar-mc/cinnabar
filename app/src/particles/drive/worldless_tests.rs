@@ -51,3 +51,27 @@ fn a_new_identity_keeps_the_clip_effects_its_own_actors_queued() {
     inbox.retain_identity((2, 0));
     assert_eq!(inbox.clip_effects, [span(2, 0)]);
 }
+
+/// Publication writes the pose the particle drive reads. Reject an ambiguous schedule even
+/// when Bevy happens to pick the publisher first on this machine.
+#[test]
+fn particles_read_an_unambiguous_published_actor_frame() {
+    use bevy::ecs::schedule::{LogLevel, ScheduleBuildSettings};
+    use client_presentation::actor_publication::publish_actor_render_frame;
+    use client_state::ClientFrameSet;
+
+    let mut app = App::new();
+    crate::game_frame::configure_client_frame_schedule(&mut app);
+    configure_particles(&mut app);
+    app.add_systems(
+        Update,
+        publish_actor_render_frame.in_set(ClientFrameSet::ActorPublication),
+    );
+    app.world_mut().schedule_scope(Update, |world, schedule| {
+        schedule.set_build_settings(ScheduleBuildSettings {
+            ambiguity_detection: LogLevel::Error,
+            ..Default::default()
+        });
+        schedule.initialize(world).unwrap();
+    });
+}

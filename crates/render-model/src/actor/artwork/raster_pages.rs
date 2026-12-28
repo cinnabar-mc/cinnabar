@@ -68,6 +68,9 @@ impl ActorArtworkPages {
                 layers.push(Arc::clone(&raster.rgba8));
                 Arc::make_mut(&mut self.equipment).insert((id, location.layer));
             } else {
+                if self.has_sheet_animations() {
+                    Arc::make_mut(&mut self.sheet_animations).remove(&(id, location.layer));
+                }
                 *layers.get_mut(layer)? = Arc::clone(&raster.rgba8);
                 if !self.reassigned_pages.contains(&index) {
                     Arc::make_mut(&mut self.reassigned_pages).insert(index);
@@ -146,6 +149,9 @@ impl ActorArtworkPages {
             if *index == pages.len() {
                 pages.push(page);
             } else {
+                if self.has_sheet_animations() {
+                    Arc::make_mut(&mut self.sheet_animations).remove(&(page_id, 0));
+                }
                 pages[*index] = page;
             }
             equipment.insert((page_id, 0));

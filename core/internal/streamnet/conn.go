@@ -13,16 +13,18 @@ import (
 )
 
 const (
-	// MaxFrameLen is the largest local transport frame accepted by the bridge.
+	// MaxFrameLen is the largest frame ReadPacket accepts from a client.
 	MaxFrameLen = bridgecontract.MaxFrameLen
 	maxFrameLen = MaxFrameLen
+	// MaxCoreFrameLen is the largest frame Write sends, room for one whole upstream batch.
+	MaxCoreFrameLen = bridgecontract.MaxCoreFrameLen
 )
 
 var (
 	// ErrInvalidFrameLength is returned for an empty local transport frame.
 	ErrInvalidFrameLength = errors.New("streamnet: frame length must be positive")
-	// ErrFrameTooLarge is returned when a local transport frame exceeds MaxFrameLen.
-	ErrFrameTooLarge = errors.New("streamnet: frame exceeds 64 MiB")
+	// ErrFrameTooLarge is returned when a local transport frame exceeds its direction's limit.
+	ErrFrameTooLarge = errors.New("streamnet: frame too large")
 )
 
 // FramedConn wraps a net.Conn with an unsigned 32-bit big-endian length prefix.
@@ -103,7 +105,7 @@ func (c *FramedConn) readFrame() ([]byte, error) {
 		return nil, fmt.Errorf("streamnet: read frame header: %w", classifyTerminalError(err))
 	}
 	length := binary.BigEndian.Uint32(header[:])
-	if err := validateFrameLength64(uint64(length)); err != nil {
+	if err := validateFrameLength(uint64(length), MaxFrameLen); err != nil {
 		return nil, err
 	}
 	var payload []byte
@@ -126,7 +128,7 @@ func (c *FramedConn) readFrame() ([]byte, error) {
 // Write writes b as one complete framed payload. Concurrent calls remain
 // frame-atomic and preserve mutex acquisition order.
 func (c *FramedConn) Write(b []byte) (int, error) {
-	if err := validateFrameLength(len(b)); err != nil {
+	if err := validateFrameLength(uint64(len(b)), MaxCoreFrameLen); err != nil {
 		return 0, err
 	}
 
@@ -160,19 +162,12 @@ func (c *FramedConn) Write(b []byte) (int, error) {
 	return n, nil
 }
 
-func validateFrameLength(length int) error {
-	if length < 0 {
-		return ErrInvalidFrameLength
-	}
-	return validateFrameLength64(uint64(length))
-}
-
-func validateFrameLength64(length uint64) error {
+func validateFrameLength(length, maximum uint64) error {
 	if length == 0 {
 		return ErrInvalidFrameLength
 	}
-	if length > MaxFrameLen {
-		return fmt.Errorf("%w: got %d bytes, maximum is %d", ErrFrameTooLarge, length, MaxFrameLen)
+	if length > maximum {
+		return fmt.Errorf("%w: got %d bytes, maximum is %d", ErrFrameTooLarge, length, maximum)
 	}
 	return nil
 }

@@ -15,6 +15,7 @@ fn body_layer(hidden_bones: Arc<[u32]>) -> RenderTextureLayer {
         multitexture: None,
         color: [1.0; 4],
         overlay: [0.0; 4],
+        suppress_overlay: false,
         hidden_bones,
         uv_anim: [0.0, 0.0, 1.0, 1.0],
         geometry: None,

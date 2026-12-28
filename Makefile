@@ -41,7 +41,6 @@ else
 VANILLA_CACHE_DIR := $(shell sed -n 's/^[[:space:]]*"cache_dir"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' $(VANILLA_SOURCE_MANIFEST))
 endif
 PACK_DIR ?= $(VANILLA_CACHE_DIR)/resource_pack
-PACK_SENTINEL ?= $(PACK_DIR)/blocks.json
 FONT_PACK_DIR ?= .local/assets/font-source
 HUD_PACK_DIR ?= $(PACK_DIR)
 FONT_SOURCE_MANIFEST ?= assets/cinnangles-sans-source.json
@@ -99,7 +98,8 @@ jsonui-editor: $(FONT_SOURCE)
 figma-plugin: $(FONT_SOURCE)
 	bash tools/figma-plugin/build.sh "$(abspath $(FONT_SOURCE))"
 
-vanilla-assets: $(PACK_SENTINEL)
+vanilla-assets:
+	$(VANILLA_ASSET_FETCH)
 
 assets:
 	$(ASSETS_PREPARE)
@@ -118,9 +118,6 @@ hud-assets-local:
 
 physics-assets:
 	$(ASSETS_PREPARE) --only physics
-
-$(PACK_SENTINEL): $(VANILLA_SOURCE_MANIFEST)
-	$(VANILLA_ASSET_FETCH)
 
 # A failed install or check leaves no target behind to look current.
 .DELETE_ON_ERROR:

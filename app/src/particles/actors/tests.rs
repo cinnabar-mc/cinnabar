@@ -639,3 +639,157 @@ fn controller_effects_are_drawn_alike_near_and_far_from_the_origin() {
         assert!(alike, "{kind}: {near:?} {far:?}");
     }
 }
+
+/// Samples the same tip on the body and hand, optionally drawing a second layer over the hand.
+fn hand_layer_tip(
+    view: ParticleView,
+    projection: &bevy::camera::Projection,
+    hand_fov: f32,
+    overlay: Option<[[f32; 4]; 3]>,
+) -> ([f32; 3], [f32; 3]) {
+    let stream = stream();
+    let mut frame = ActorParticleFrame::new(&stream, 0.5);
+    let actor = stream.authority().actor(42).unwrap();
+    let sample = frame.sample(42);
+    let rig = sample.rig.as_ref().unwrap();
+    let base = render_model::EntityRigId(rig.rig.0);
+    let (_, geometry) = rig.geometry_source().unwrap();
+    let geometry = render_model::layer_geometry_rig_id(base, geometry as u32);
+    let rows = |x| [[1., 0., 0., x], [0., 1., 0., 0.], [0., 0., 1., 0.]];
+    let mut published = render_model::ActorRigRenderFrame {
+        instances: Arc::from([render_model::ActorGpuInstance {
+            world_from_actor: [[1., 0., 0., 0.], [0., 1., 0., -0.5], [0., 0., 1., -2.]],
+            partial_tick: 0.25,
+            ..Default::default()
+        }]),
+        previous_bones: Arc::from([rows(1.)]),
+        current_bones: Arc::from([rows(2.)]),
+        manifest: Arc::from([render_model::ActorDrawManifestEntry {
+            identity: render_model::ActorRenderIdentity {
+                session_id: 1,
+                dimension: 0,
+                runtime_id: render_model::hand::HAND_LAYER_RUNTIME_ID,
+                spawn_revision: std::num::NonZeroU64::MIN,
+                ingress_sequence: 1,
+                source_tick: None,
+                movement_revision: 1,
+                pose_generation: render_api::PoseGeneration::new(1),
+                layer: render_model::ACTOR_LAYER_BODY,
+            },
+            rig: geometry,
+            completed_tick: 1,
+            reset_generation: 1,
+            route: render_model::ActorRigRoute::Compiled,
+            instance_index: 0,
+            previous_bone_base: 0,
+            current_bone_base: 0,
+            bone_count: 1,
+        }]),
+        ..Default::default()
+    };
+    if let Some(pose) = overlay {
+        let lower = &published.manifest[0];
+        let mut upper = lower.clone();
+        upper.identity.layer += 1;
+        upper.instance_index = 1;
+        upper.previous_bone_base = 1;
+        upper.current_bone_base = 1;
+        published.manifest = Arc::from([lower.clone(), upper]);
+        published.instances = Arc::from([published.instances[0]; 2]);
+        published.previous_bones = Arc::from([rows(1.), pose]);
+        published.current_bones = Arc::from([rows(2.), pose]);
+    }
+    let mut hand_frame = ActorParticleFrame::new(&stream, 0.5);
+    hand_frame.set_hand(&published, view, projection, hand_fov);
+    let hand = hand_frame.hand_for(stream.local_player_runtime_id());
+    let placed = |hand| {
+        sample
+            .placement(actor, Some("tip"), 0.5, hand)
+            .unwrap()
+            .0
+            .position
+    };
+    (placed(None), placed(hand))
+}
+
+#[test]
+fn hand_layer_locator_tracks_the_drawn_pose_and_projection() {
+    let view = ParticleView {
+        position: [10., 20., 30.],
+        right: [0., 0., 1.],
+        up: [0., 1., 0.],
+        forward: [1., 0., 0.],
+        half_diagonal: 1.,
+    };
+    let projection = bevy::camera::Projection::Perspective(bevy::camera::PerspectiveProjection {
+        fov: 2. * 2_f32.atan(),
+        near: render_api::CAMERA_NEAR_PLANE_BLOCKS,
+        near_clip_plane: bevy::math::Vec4::new(0., 0., -1., -render_api::CAMERA_NEAR_PLANE_BLOCKS),
+        ..Default::default()
+    });
+    let (body, hand) = hand_layer_tip(view, &projection, std::f32::consts::FRAC_PI_2, None);
+    assert_eq!(body, [1., 1., 0.]);
+    // Camera-local tip (0.25, 0.5, -2) with world projection twice as wide.
+    assert_eq!(hand, [12., 21., 30.5]);
+}
+
+#[test]
+fn hand_layer_locator_uses_the_topmost_visible_bone() {
+    let projection = bevy::camera::Projection::default();
+    let view = render_scene::particle_view(
+        &bevy::prelude::GlobalTransform::IDENTITY,
+        Default::default(),
+        &projection,
+    );
+    let tip = |overlay| hand_layer_tip(view, &projection, std::f32::consts::FRAC_PI_2, overlay).1;
+    let lower = tip(None);
+    let visible = [[1., 0., 0., 1.5], [0., 1., 0., 0.], [0., 0., 1., 0.]];
+    assert!(tip(Some(visible))[0] > lower[0]);
+    assert_eq!(tip(Some([[0.; 4]; 3])), lower);
+}
+
+#[test]
+fn visible_hand_keeps_particle_locators_on_screen_in_a_portal() {
+    use bevy::{
+        camera::CameraProjection,
+        prelude::*,
+        window::{CursorOptions, PrimaryWindow},
+    };
+    use client_presentation::camera::{
+        FlyCamera, PortalProgress, first_person_hand_fov, perspective_ref,
+    };
+
+    let mut app = App::new();
+    app.insert_resource(client_state::PlayerRuntime(player_state::PlayerState::new(
+        1,
+    )))
+    .init_resource::<Time>()
+    .add_plugins(crate::camera::FlyCameraPlugin::default());
+    app.world_mut()
+        .spawn((Window::default(), CursorOptions::default(), PrimaryWindow));
+    app.world_mut()
+        .resource_mut::<PortalProgress>()
+        .advance(true, 1.0);
+    app.update();
+    let projection = app
+        .world_mut()
+        .query_filtered::<&Projection, With<FlyCamera>>()
+        .single(app.world())
+        .unwrap();
+    assert!(matches!(projection, Projection::Custom(_)));
+    let hand_fov = first_person_hand_fov(projection).unwrap();
+    let view =
+        render_scene::particle_view(&GlobalTransform::IDENTITY, Default::default(), projection);
+    let (_, anchor) = hand_layer_tip(view, projection, hand_fov, None);
+    let clip = projection
+        .get_clip_from_view()
+        .project_point3(anchor.into());
+    let hand_clip = PerspectiveProjection {
+        fov: hand_fov,
+        aspect_ratio: perspective_ref(projection).unwrap().aspect_ratio,
+        ..default()
+    }
+    .get_clip_from_view()
+    .project_point3(Vec3::new(0.25, 0.5, -2.));
+    assert!(clip.truncate().abs_diff_eq(hand_clip.truncate(), 1e-5));
+}

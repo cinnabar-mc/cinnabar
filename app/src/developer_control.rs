@@ -189,6 +189,10 @@ fn dispatch_pending(world: &mut World, pending: Vec<Pending>) {
                 }
             }
             Command::GlobalPacks { action } => global_packs(world, action),
+            Command::LocalWorlds(request) => {
+                local_worlds(world, request.action, reply);
+                continue;
+            }
             Command::LogFilterSet { spec } => log_filter_set(&spec),
             Command::LogFilterGet => log_filter_report(diagnostics::logging::filter()),
             Command::Crash { kind } => {
@@ -302,6 +306,38 @@ fn global_packs(
         "applied": snapshot.applied_selection.as_ref().map(Vec::len),
         "message": snapshot.message,
     }))
+}
+
+/// Leaves a joined local session through the normal disconnect path. The launcher saves it.
+fn local_worlds(
+    world: &mut World,
+    action: developer_control::protocol::LocalWorldAction,
+    reply: developer_control::server::Reply,
+) {
+    use developer_control::protocol::LocalWorldAction;
+    let Some(menu) = world.get_resource::<client_shell::menu::MenuRuntime>() else {
+        reply.send(Err("the launcher menu is unavailable".into()));
+        return;
+    };
+    if action == LocalWorldAction::Close && menu.playing_local_world().is_some() {
+        reply.send(disconnect(world));
+        return;
+    }
+    if matches!(action, LocalWorldAction::Open { .. })
+        && (menu.is_connecting()
+            || menu.playing_local_world().is_some()
+            || world
+                .get_resource::<session_world::ClientWorld>()
+                .is_some_and(|client| client.stream().is_some()))
+    {
+        reply.send(Err("disconnect before opening a local world".into()));
+        return;
+    }
+    if let Some(mut worlds) = world.get_resource_mut::<client_shell::local_worlds::LocalWorlds>() {
+        worlds.control(action, reply);
+    } else {
+        reply.send(Err("local worlds are unavailable".into()));
+    }
 }
 
 fn disconnect(world: &mut World) -> Result<Value, String> {

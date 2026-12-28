@@ -1,43 +1,43 @@
 {
   "schema": 1,
-  "tag": "unastar-v1.26.70.1",
-  "commit": "fa39003322ddb9ec57d76f25ec4fba0aed0d6a9c",
+  "tag": "unastar-v1.26.70.2",
+  "commit": "edcd2357da620feee56c21956f12b5a1c5a3d44a",
   "protocol": 2259,
   "game_version": "1.26.70",
   "targets": {
     "aarch64-apple-darwin": {
       "asset": "unastar-aarch64-apple-darwin.tar.gz",
-      "url": "https://github.com/cinnabar-mc/axolotl-stack/releases/download/unastar-v1.26.70.1/unastar-aarch64-apple-darwin.tar.gz",
-      "sha256": "1e46de12574bee7051c56cc2b45192100939beabf5329047a8a7d0f1c4722170",
-      "size": 25668734,
+      "url": "https://github.com/cinnabar-mc/axolotl-stack/releases/download/unastar-v1.26.70.2/unastar-aarch64-apple-darwin.tar.gz",
+      "sha256": "4dee11c9e0d7afa40790de243c93cf996ff3fa6cc3b18e876147b8aaa6db736a",
+      "size": 25818962,
       "binary": "unastar"
     },
     "x86_64-apple-darwin": {
       "asset": "unastar-x86_64-apple-darwin.tar.gz",
-      "url": "https://github.com/cinnabar-mc/axolotl-stack/releases/download/unastar-v1.26.70.1/unastar-x86_64-apple-darwin.tar.gz",
-      "sha256": "82b37d02eda479bf44240be8c67549a115d463ee710ec7313c6f3feecf5bc434",
-      "size": 27738443,
+      "url": "https://github.com/cinnabar-mc/axolotl-stack/releases/download/unastar-v1.26.70.2/unastar-x86_64-apple-darwin.tar.gz",
+      "sha256": "23ac9745605e8e732cd75a0416e78b4bf88def3bb5e2472938d14e25ff361ec5",
+      "size": 27916321,
       "binary": "unastar"
     },
     "x86_64-unknown-linux-gnu": {
       "asset": "unastar-x86_64-unknown-linux-gnu.tar.gz",
-      "url": "https://github.com/cinnabar-mc/axolotl-stack/releases/download/unastar-v1.26.70.1/unastar-x86_64-unknown-linux-gnu.tar.gz",
-      "sha256": "d957827b6178fea37399a35e0a4cd9f7e9ec753b6cfa7c83ab86d18343f1ebcc",
-      "size": 28502631,
+      "url": "https://github.com/cinnabar-mc/axolotl-stack/releases/download/unastar-v1.26.70.2/unastar-x86_64-unknown-linux-gnu.tar.gz",
+      "sha256": "252b425171c94172e6bf4c3c1ecd9e00efd9692c9a99313cfcc7204943738a2d",
+      "size": 28672866,
       "binary": "unastar"
     },
     "aarch64-unknown-linux-gnu": {
       "asset": "unastar-aarch64-unknown-linux-gnu.tar.gz",
-      "url": "https://github.com/cinnabar-mc/axolotl-stack/releases/download/unastar-v1.26.70.1/unastar-aarch64-unknown-linux-gnu.tar.gz",
-      "sha256": "b6e8ef4ae7c5eb93c73b4af4595b42fd6fbbb33f6ba77ce86c54ad4e587165ac",
-      "size": 26223979,
+      "url": "https://github.com/cinnabar-mc/axolotl-stack/releases/download/unastar-v1.26.70.2/unastar-aarch64-unknown-linux-gnu.tar.gz",
+      "sha256": "c8a47cbb8110919391f62fba28f5732d4eab40afb42b0a11e7a7f2d41784dc3d",
+      "size": 26454018,
       "binary": "unastar"
     },
     "x86_64-pc-windows-msvc": {
       "asset": "unastar-x86_64-pc-windows-msvc.zip",
-      "url": "https://github.com/cinnabar-mc/axolotl-stack/releases/download/unastar-v1.26.70.1/unastar-x86_64-pc-windows-msvc.zip",
-      "sha256": "c64ef2ef6f025248e98924f2ade4e5745ff66bde4e47a48f6f8ec531880d89c1",
-      "size": 28591026,
+      "url": "https://github.com/cinnabar-mc/axolotl-stack/releases/download/unastar-v1.26.70.2/unastar-x86_64-pc-windows-msvc.zip",
+      "sha256": "912533c5b562051a5b50319bbd61845496789900918e3b2ed779322ae35180ba",
+      "size": 28936062,
       "binary": "unastar.exe"
     }
   },

@@ -18,6 +18,7 @@ pub struct OwnerSkeleton<'a> {
     /// The owner's controller layers in controller order, and the catalog their models index.
     layers: &'a [RenderTextureLayer],
     catalog: Option<&'a RuntimeEntityAssets>,
+    models: Option<&'a crate::rest_pivots::LayerModels>,
 }
 
 impl<'a> OwnerSkeleton<'a> {
@@ -33,6 +34,7 @@ impl<'a> OwnerSkeleton<'a> {
             names,
             layers: &[],
             catalog: None,
+            models: None,
         }
     }
 
@@ -41,6 +43,7 @@ impl<'a> OwnerSkeleton<'a> {
         Self {
             layers: rig.render,
             catalog: rig.animation_variables.asset_catalog(),
+            models: rig.animation_variables.layer_models(),
             ..self
         }
     }
@@ -65,12 +68,12 @@ impl<'a> OwnerSkeleton<'a> {
     /// geometry in controller order and takes the first that has the bone; the body is the
     /// layer drawing the rig's own model, and also answers when no layer has the bone.
     fn find(&self, name: &str) -> Option<OwnerBone<'a>> {
-        let body = || {
-            self.names
+        let position = |names: &[Box<str>]| {
+            names
                 .iter()
-                .position(|owner| owner.eq_ignore_ascii_case(name))
-                .map(OwnerBone::Body)
+                .position(|bone| bone.eq_ignore_ascii_case(name))
         };
+        let body = || position(self.names).map(OwnerBone::Body);
         let Some(catalog) = self.model_catalog() else {
             return body();
         };
@@ -78,7 +81,14 @@ impl<'a> OwnerSkeleton<'a> {
             let found = match layer.geometry {
                 None => body(),
                 Some(geometry) => {
-                    crate::geometry::merged_bone_index(catalog, geometry as usize, name)
+                    let skeleton = self
+                        .models
+                        .and_then(|models| models.skeletons.get(&geometry));
+                    let index = match skeleton {
+                        Some(Some(skeleton)) => position(&skeleton.names),
+                        _ => crate::geometry::merged_bone_index(catalog, geometry as usize, name),
+                    };
+                    index
                         .filter(|&index| {
                             index < layer.pose.len() && index < layer.previous_pose.len()
                         })
@@ -297,6 +307,7 @@ mod tests {
             multitexture: None,
             color: [1.0; 4],
             overlay: [0.0; 4],
+            suppress_overlay: false,
             hidden_bones: std::sync::Arc::from([]),
             uv_anim: render_model::IDENTITY_UV_ANIM,
             geometry,

@@ -323,6 +323,36 @@ fn player_motion(world: &World) -> Option<Value> {
     }))
 }
 
+/// Reports the session's admitted resource pack stack and live game definitions.
+/// A pack's ID, version and subpack identify its layer without establishing archive provenance.
+fn packs(world: &World) -> Option<Value> {
+    let stream = world.get_resource::<ClientWorld>()?.stream()?;
+    let (server, inputs) = world
+        .get_resource::<crate::runtime::network::PackReload>()?
+        .server_packs()?;
+    let resource_packs = server.packs().iter().map(|pack| json!({
+        "id": pack.pack_id().to_string(), "version": pack.version(), "subpack": pack.sub_pack_name(),
+    })).collect::<Vec<_>>();
+    let player = world.get_resource::<client_state::PlayerRuntime>()?;
+    let ledger = world
+        .get_resource::<UiRuntimeResource>()?
+        .inventory_ledger(player);
+    let custom_items = ledger
+        .negotiated_item_registry()
+        .into_iter()
+        .flat_map(|entries| entries.values())
+        .filter(|entry| !entry.identifier.starts_with("minecraft:"))
+        .count();
+    Some(json!({
+        "resource_packs": resource_packs,
+        "rejected_resource_packs": server.rejections().len(),
+        "custom_blocks": inputs.blocks.blocks.len(),
+        "custom_items": custom_items,
+        "synced_actor_property_schemas": stream.authority().synced_property_schema_count(),
+        "experiments": inputs.experiments.iter().map(AsRef::as_ref).collect::<Vec<&str>>(),
+    }))
+}
+
 pub(super) fn snapshot(world: &World) -> Value {
     let view = world.get_resource::<LocalViewPose>();
     let stream = world.resource::<ClientWorld>().stream();
@@ -445,6 +475,7 @@ pub(super) fn snapshot(world: &World) -> Value {
         "frame_count": world.get_resource::<bevy::diagnostic::FrameCount>().map(|count| count.0),
     });
     // Keep added diagnostics outside the large snapshot macro's expansion budget.
+    snapshot["packs"] = packs(world).unwrap_or(Value::Null);
     snapshot["placement_frames"] = json!(
         world
             .get_resource::<client_interaction::block_use::BlockUseRuntime>()

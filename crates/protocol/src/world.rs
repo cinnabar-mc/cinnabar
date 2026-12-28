@@ -91,9 +91,6 @@ pub const WORLD_EVENT_CAPACITY: usize = 256;
 /// Client safety limit for block storage layers in update packets.
 pub const MAX_BLOCK_LAYERS: usize = 16;
 
-/// Maximum dimension definitions retained from one server packet or session.
-pub const MAX_DIMENSION_DEFINITIONS: usize = 64;
-
 /// Maximum live biome definitions retained from one server packet.
 ///
 /// The generated decoder bounds the list only by its input, so this is the only element bound.
@@ -452,9 +449,7 @@ world_packets! {
         if data.len() > MAX_ACTOR_PROPERTY_SYNC_BYTES {
             return Ok(None);
         }
-        WorldEvent::ActorPropertySync(ActorPropertySyncEvent {
-            data: Arc::from(&data[..]),
-        })
+        WorldEvent::ActorPropertySync(ActorPropertySyncEvent::SyncActorProperty(Arc::from(&data[..])))
     },
     SetActorLink(packet) => {
         WorldEvent::ActorLink(normalize_set_entity_link(packet, current_dimension))

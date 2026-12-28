@@ -173,12 +173,14 @@ impl FormControl<'_> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct CustomFormView<'a> {
     pub title: Option<ScreenText<'a>>,
-    /// The header close button, when the form shows one.
+    /// Whether the corner shortcut to the close button is visible.
+    pub top_close_button_visible: bool,
+    /// The labeled close button at the end of the form.
     pub close_button: Option<ScreenButton<'a>>,
     pub controls: Vec<FormControl<'a>>,
 }
 
-/// The path a custom form's header close button counts presses in.
+/// The path a custom form's close button counts presses in.
 pub const CLOSE_BUTTON_CLICKS: &str = "closeButton.onClick";
 
 impl<'a> CustomFormView<'a> {
@@ -212,6 +214,10 @@ impl<'a> CustomFormView<'a> {
             .unwrap_or_default();
         Some(Self {
             title: ScreenText::of(property.get("title")),
+            top_close_button_visible: property
+                .get("top_close_button_visible")
+                .and_then(DataValue::as_bool)
+                .unwrap_or(true),
             close_button,
             controls,
         })

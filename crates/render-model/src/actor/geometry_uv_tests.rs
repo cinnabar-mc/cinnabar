@@ -7,6 +7,7 @@ fn scalar(value: f32) -> EntityGeometryScalar {
 
 fn authored_face(uv_size: Option<[f32; 2]>) -> EntityGeometryFaceUv {
     EntityGeometryFaceUv {
+        uv_rotation: Default::default(),
         uv: [scalar(0.0); 2],
         uv_size: uv_size.map(|size| size.map(scalar)),
     }
@@ -126,6 +127,7 @@ fn clipped_face_uvs_preserve_signed_flips_on_both_sides() {
         rotation: [scalar(0.0); 3],
         uv: EntityGeometryUv::Faces(EntityGeometryFaceUvs {
             north: Some(EntityGeometryFaceUv {
+                uv_rotation: Default::default(),
                 uv: [20.0, -4.0].map(scalar),
                 uv_size: Some([-24.0, 24.0].map(scalar)),
             }),
@@ -225,6 +227,7 @@ fn vanilla_arrow_planes_sample_the_whole_shaft_and_end_cap() {
             [5.0, 5.0, 0.0],
             EntityGeometryFaceUvs {
                 south: Some(EntityGeometryFaceUv {
+                    uv_rotation: Default::default(),
                     uv: [scalar(0.0), scalar(5.0)],
                     uv_size: None,
                 }),
@@ -325,6 +328,7 @@ fn a_cube_draws_down_then_up_then_its_side_faces() {
 fn a_flat_horizontal_cube_draws_its_down_face_first() {
     let side = |left: f32| {
         Some(EntityGeometryFaceUv {
+            uv_rotation: Default::default(),
             uv: [left, 0.0].map(scalar),
             uv_size: Some([4.0, 4.0].map(scalar)),
         })
@@ -357,4 +361,28 @@ fn a_flat_horizontal_cube_draws_its_down_face_first() {
             .collect();
         assert_eq!(faces, [([0.0, -1.0, 0.0], 8.0), ([0.0, 1.0, 0.0], 4.0)]);
     }
+}
+
+#[test]
+fn clockwise_face_uv_rotation_preserves_signed_rectangles() {
+    let skin = assets::parse_skin_geometry(
+        r#"{"geometry":{"default":"geometry.panel"}}"#,
+        r#"{"format_version":"1.21.0","minecraft:geometry":[{
+            "description":{"identifier":"geometry.panel","texture_width":16,"texture_height":8},
+            "bones":[{"name":"panel","pivot":[0,0,0],"cubes":[{
+                "origin":[0,0,0],"size":[2,4,1],"uv":{
+                    "north":{"uv":[8,2],"uv_size":[-4,4],"uv_rotation":90},
+                    "south":{"uv":[8,2],"uv_size":[-4,4],"uv_rotation":180},
+                    "east":{"uv":[8,2],"uv_size":[-4,4],"uv_rotation":270}
+                }
+            }]}]
+        }]}"#,
+    )
+    .unwrap()
+    .unwrap();
+    let quads = entity_face_uvs(&skin.bones[0].cubes[0], (16, 8)).unwrap();
+    let [a, b, c, d] = [[0.5, 0.25], [0.25, 0.25], [0.25, 0.75], [0.5, 0.75]];
+    assert_eq!(quads[0], Some([d, a, b, c]));
+    assert_eq!(quads[1], Some([c, d, a, b]));
+    assert_eq!(quads[2], Some([b, c, d, a]));
 }

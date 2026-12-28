@@ -439,6 +439,7 @@ fn leaving_then_immediately_rejoining_advances_authority_without_old_transfer_co
                 target: client_session::SessionTransferTarget {
                     host: "stale.example".into(),
                     port: 19132,
+                    loopback: false,
                 },
                 decode_error_count: 0,
             })

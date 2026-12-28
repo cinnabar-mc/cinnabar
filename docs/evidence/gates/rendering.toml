@@ -154,8 +154,8 @@ id = "rendering-fog-coverage"
 kind = "defect"
 gate = "P2.7-ATMOSPHERE"
 paths = ["crates/client-presentation/src/environment/fog.rs", "crates/render/src/cloud.wesl"]
-summary = "Clouds draw through fog, server fog is ignored in custom dimensions whose camera biome has no visual profile, and shader packs always get the default powder snow fogColor."
-closes_when = "All three follow the active fog."
+summary = "Clouds draw through fog and shader packs always get the default powder snow fogColor."
+closes_when = "Clouds and shader packs follow the active fog."
 
 [[gap]]
 id = "rendering-positional-weather-fog"
@@ -366,6 +366,13 @@ kind = "provisional"
 paths = ["crates/particles/src/triggers.rs", "docs/reference/legacy-particle-events.md"]
 summary = "Legacy particle events without a native handler run the pack emitter, so burst counts may differ; dragon breath is unmapped, types 1, 25 and 52 have no identified handler, and the 1.26.60 handlers are uncompared."
 closes_when = "The current handlers are read and each type matches."
+
+[[gap]]
+id = "rendering-particle-pack-admission"
+kind = "unverified"
+paths = ["crates/client-packs/src/reload_environment/particles.rs", "crates/client-packs/src/reload_environment.rs", "crates/pack-compiler/src/particle.rs"]
+summary = "Large particle catalogs and duplicate identifiers in differently ordered archives and directories lack a matched retail comparison."
+closes_when = "Matched reloads agree on the available effects and the winning definitions across layers and file orders."
 
 [[gap]]
 id = "rendering-particle-frames"
@@ -785,6 +792,14 @@ kind = "provisional"
 paths = ["crates/shaderpack/src/java_sky.rs"]
 summary = "Java sky and fog curves and sunrise colours are provisional, rain uses scattered Bedrock sprites, and weather vertices carry open-sky light."
 closes_when = "Java sources set the curves, texture and light."
+
+[[gap]]
+id = "rendering-shader-pack-streaming"
+kind = "unmeasured"
+gate = "P5.7-PARITY-PERF"
+paths = ["crates/render/src/shaderpack/geometry/residency.rs", "crates/render/src/chunk/gpu/upload.rs"]
+summary = "Shader-pack fill time, cave visibility changes and frame pacing under memory pressure lack matched shared and discrete GPU captures."
+closes_when = "Hardware runs measure fill time, page use and frame deadlines during streaming, cave reveals and compaction, including mobile memory pressure."
 
 [[gap]]
 id = "rendering-shader-pack-acceptance"

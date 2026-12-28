@@ -54,6 +54,7 @@ impl MapCache {
             self.images[hand] = Some((
                 key,
                 HandItemAtlas {
+                    animation: None,
                     width: protocol::MAP_IMAGE_SIDE as u16,
                     height: protocol::MAP_IMAGE_SIDE as u16,
                     layers: 1,

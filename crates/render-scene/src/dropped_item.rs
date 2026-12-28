@@ -5,7 +5,7 @@ use bevy::{
 
 use render_model::{
     DroppedItemInstance, DroppedItemModel, DynamicLightRun, EquipmentRaster, ItemMeshVertex,
-    MAX_DROPPED_ITEM_INSTANCES, MAX_DYNAMIC_ITEM_VERTICES, TerrainItemInstance,
+    MAX_DYNAMIC_ITEM_VERTICES, TerrainItemInstance,
 };
 use std::sync::Arc;
 /// The frame's dropped items. `models_revision` must change whenever `models` changes.
@@ -31,7 +31,7 @@ pub struct DroppedItemScene {
 }
 
 impl DroppedItemScene {
-    /// Replaces the frame's contents; instances and dynamic vertices beyond their caps are dropped.
+    /// Publishes every instance and keeps whole triangles within the dynamic vertex budget.
     pub fn publish(
         &mut self,
         models_revision: u64,
@@ -45,8 +45,7 @@ impl DroppedItemScene {
             self.models_revision = models_revision;
             self.models = models;
         }
-        let count = instances.len().min(MAX_DROPPED_ITEM_INSTANCES);
-        replace_if_changed(&mut self.instances, &instances[..count]);
+        replace_if_changed(&mut self.instances, instances);
         // Whole triangles only.
         let dynamic_count = dynamic.len().min(MAX_DYNAMIC_ITEM_VERTICES) / 3 * 3;
         replace_if_changed(&mut self.dynamic, &dynamic[..dynamic_count]);
@@ -80,15 +79,14 @@ impl DroppedItemScene {
         self.terrain_session_id = None;
     }
 
-    /// Retains bounded candidates separately; transition lists come from bounded world admission.
+    /// Terrain candidates follow their own visibility transitions after extraction.
     pub fn publish_terrain_instances(
         &mut self,
         session_id: u64,
         instances: &[TerrainItemInstance],
     ) {
         self.terrain_session_id = Some(session_id);
-        let count = instances.len().min(MAX_DROPPED_ITEM_INSTANCES);
-        replace_if_changed(&mut self.terrain_instances, &instances[..count]);
+        replace_if_changed(&mut self.terrain_instances, instances);
     }
 
     /// Whether `self` and `other` publish the same frame to the renderer. Lists compare by

@@ -171,9 +171,9 @@ pub enum AttachableBoneParent<'a> {
 }
 
 impl<'a> AttachableRigSnapshot<'a> {
-    /// Whether the controllers hid the whole model or masked every bone on every layer.
+    /// Whether the controllers are inactive or leave no visible primitives on any layer.
     /// A missing texture or sampler alone does not establish that intent.
-    pub fn hides_model(&self) -> bool {
+    pub fn hides_model(&self, geometries: &[assets::EntityGeometry]) -> bool {
         if self.render.is_empty() {
             // An active controller can also lose its draw to an incomplete material.
             return self.visibility.controllers == crate::ControllerActivity::Inactive;
@@ -184,7 +184,21 @@ impl<'a> AttachableRigSnapshot<'a> {
             } else {
                 self.bone_names.len()
             };
-            bones != 0 && layer.hidden_bones.len() == bones
+            if bones != 0 && layer.hidden_bones.len() == bones {
+                return true;
+            }
+            let index = layer.geometry.unwrap_or(self.geometry) as usize;
+            geometries.get(index).is_some_and(|geometry| {
+                // Inherited bones may supply faces absent from the local definition.
+                geometry.inherits.is_none()
+                    && geometry.bones.iter().enumerate().all(|(i, bone)| {
+                        bone.never_render == Some(true)
+                            || (bone.cubes.is_empty()
+                                && bone.texture_meshes.is_empty()
+                                && !bone.has_polygons())
+                            || layer.hidden_bones.binary_search(&(i as u32)).is_ok()
+                    })
+            })
         })
     }
 

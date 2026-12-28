@@ -30,6 +30,7 @@ pub fn timing(id: WorldOption) -> Timing {
         return Timing::Locked;
     }
     match (id, definition.storage) {
+        (_, Storage::Experiment(_)) => Timing::Locked,
         (WorldOption::ActivateCheats, _) | (_, Storage::Rule(_) | Storage::Combined) => {
             Timing::Live
         }

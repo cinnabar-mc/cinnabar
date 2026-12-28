@@ -319,7 +319,7 @@ fn batch_import_refreshes_icons_once_after_all_files_and_keeps_all_results() {
     assert_eq!(
         snapshot
             .message
-            .matches("Imported 1 resource packs")
+            .matches("Imported 1 resource pack.")
             .count(),
         3
     );
@@ -976,4 +976,35 @@ fn minecraft_import_completion_tracks_submitted_revisions_after_replacement_and_
             assert_eq!(reopened.active(), submitted);
         }
     }
+}
+
+#[test]
+fn addon_import_explains_where_to_apply_world_packs() {
+    let fixture = tempfile::tempdir().unwrap();
+    let mut library =
+        GlobalPackLibrary::open(fixture.path().join("installed"), engine_version()).unwrap();
+    let bundle = fixture.path().join("bundle");
+    for (name, kind) in [("Logic", "data"), ("Visuals", "resources")] {
+        let dir = bundle.join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("manifest.json"), format!(
+            r#"{{"format_version":2,"header":{{"uuid":"00000000-0000-0000-0000-000000000001","name":"{name}","version":[1,0,0],"pack_scope":"world"}},"modules":[{{"type":"{kind}"}}]}}"#
+        )).unwrap();
+    }
+    let mut snapshot = Snapshot::default();
+    import_files(&mut library, vec![bundle], &mut snapshot, |_, _| {
+        panic!("world-only imports must leave global icons alone")
+    })
+    .unwrap();
+    assert!(
+        snapshot.message.contains("Edit World → Behaviour packs"),
+        "{}",
+        snapshot.message
+    );
+    assert!(
+        snapshot.message.contains("Edit World → Resource packs"),
+        "{}",
+        snapshot.message
+    );
+    assert!(library.available().is_empty());
 }

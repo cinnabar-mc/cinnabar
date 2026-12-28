@@ -45,7 +45,8 @@ impl EquipmentRuntime {
         }
     }
 
-    /// Draws one admitted held definition, then uses the selected hand's ordinary mesh.
+    /// Whether the selected item drew or explicitly hid itself. Only missing draws need a
+    /// diagnostic after trying the ordinary mesh.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn push_held(
         &mut self,
@@ -57,7 +58,8 @@ impl EquipmentRuntime {
         (equipment, animation): (&ActorEquipmentInput, Option<EquipmentAnimation<'_>>),
         scale: f32,
         layers: &mut Vec<EquipmentPresentation>,
-    ) {
+    ) -> bool {
+        let before = layers.len();
         if !self.show_custom_item_models && source.is_some_and(|source| source.from_pack) {
             if let Some(grip) = equipment.java.filter(|_| layer == LAYER_MAIN_HAND) {
                 self.push_java_held(body, item, bones, grip, scale, layers, true);
@@ -69,17 +71,19 @@ impl EquipmentRuntime {
                 };
                 self.push_icon_attached(body, item, layer, hand, scale, layers);
             }
-            return;
+            return layers.len() > before;
         }
         if let Some(source) = source {
             let binding = &source.catalog.bindings()[source.index];
             let authored = layer != LAYER_MAIN_HAND
                 || equipment.java.is_none()
                 || java::keep_authored_hand(&item.identifier, binding.category, source.from_pack);
+            let literal = equipment.java.is_some() && binding.third_person.literal().is_some();
             if authored
-                && (equipment.java.is_none() || binding.third_person.literal().is_none())
+                && (source.from_pack || !literal)
                 && let Some(animation) = animation
-                && let Ok(animated) = self.held_attachable_from_source(
+            {
+                match self.held_attachable_from_source(
                     body,
                     item,
                     source,
@@ -87,11 +91,16 @@ impl EquipmentRuntime {
                     animation.rig,
                     animation.held_input(equipment, layer == LAYER_OFF_HAND),
                     None,
-                )
-            {
-                layers.push(animated.presentation);
-                layers.extend(animated.overlays);
-                return;
+                    literal,
+                ) {
+                    Ok(animated) => {
+                        layers.push(animated.presentation);
+                        layers.extend(animated.overlays);
+                        return true;
+                    }
+                    Err(Undrawn::Hidden) => return true,
+                    Err(Undrawn::Unavailable) => {}
+                }
             }
             let hand = if layer == LAYER_OFF_HAND {
                 bones.left_item
@@ -99,7 +108,7 @@ impl EquipmentRuntime {
                 bones.right_item
             };
             if self.push_attachable(body, item, layer, hand, source, scale, layers) {
-                return;
+                return true;
             }
         }
         if let Some(grip) = equipment.java.filter(|_| layer == LAYER_MAIN_HAND) {
@@ -112,6 +121,7 @@ impl EquipmentRuntime {
             };
             self.push_attached(body, item, layer, hand, None, scale, layers);
         }
+        layers.len() > before
     }
 
     /// Draws a pack item's ordinary icon on an item bone, bypassing authored geometry.

@@ -127,8 +127,8 @@ pub(super) fn validate_stack(
             .par_iter_mut()
             .map(|(_, archive)| {
                 let identity =
-                    Version::parse(&archive.version).map(|version| (archive.pack_id, version));
-                if identity.is_some_and(|id| seen.contains(&id)) {
+                    Version::canonical(&archive.version).map(|version| (archive.pack_id, version));
+                if identity.as_ref().is_some_and(|id| seen.contains(id)) {
                     return Err(AdmissionError::DuplicatePack);
                 }
                 let key = ArchiveKey::advertised(archive.content_key.expose())?;
@@ -140,9 +140,9 @@ pub(super) fn validate_stack(
             .collect::<Vec<_>>();
         for ((stack_index, archive), indexed) in batch.drain(..).zip(indexes) {
             let identity =
-                Version::parse(&archive.version).map(|version| (archive.pack_id, version));
+                Version::canonical(&archive.version).map(|version| (archive.pack_id, version));
             // An earlier member of this batch can win even if the later directory is malformed.
-            if identity.is_some_and(|id| seen.contains(&id)) {
+            if identity.as_ref().is_some_and(|id| seen.contains(id)) {
                 rejections.push(PackRejection {
                     stack_index,
                     reason: AdmissionError::DuplicatePack,
@@ -413,6 +413,7 @@ fn admit_index(
     let mut pack = ValidatedPack {
         pack_id,
         version: identity.version_text().into(),
+        cache_version: Box::default(),
         sub_pack_name: sub_pack_name.into(),
         archive_bytes,
         declared_bytes: declared,
@@ -448,6 +449,10 @@ fn admit_index(
         .read_file(manifest_path)?
         .ok_or(AdmissionError::MissingManifest)?;
     let manifest = read_manifest_with_policy(&manifest_bytes, pack_id, &identity)?;
+    pack.cache_version = identity.cache_version(&manifest_bytes)?.into();
+    if matches!(identity, IdentityPolicy::Manifest(_)) {
+        pack.version = pack.cache_version.clone();
+    }
     let selected = if let Some(memory) = memory {
         crate::subpacks::supported(&manifest.subpacks, sub_pack_name, memory)
     } else {

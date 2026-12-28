@@ -25,6 +25,13 @@ pub(super) struct ActorBlockSyncs {
 }
 
 impl ActorBlockSyncs {
+    /// Drops transitions whose section can no longer be presented.
+    pub(super) fn remove_section(&mut self, key: SubChunkKey) {
+        if let Some(entries) = self.pending.remove(&key) {
+            self.count -= entries.len();
+        }
+    }
+
     /// Retires only actor transitions belonging to the removed columns.
     pub(super) fn remove_columns(&mut self, columns: &BTreeSet<ChunkKey>) {
         for &column in columns {

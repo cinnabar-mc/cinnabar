@@ -25,6 +25,7 @@ fn layer(runtime_skin: bool, source: u32, geometry: Option<u32>) -> RenderTextur
         multitexture: None,
         color: [1.0; 4],
         overlay: [0.0; 4],
+        suppress_overlay: false,
         hidden_bones: Arc::from([]),
         uv_anim: render_model::IDENTITY_UV_ANIM,
         geometry,
@@ -187,5 +188,77 @@ fn a_camera_posed_arm_shows_only_what_the_controllers_show() {
         mask(&[layer(true, 0, Some(7))]),
         Some(arm.clone()),
         "the skin on the pack's own model names other bones"
+    );
+}
+
+/// Two non-depth-writing layers on one geometry, each with a distinct visible bone.
+fn blended_models() -> [RenderTextureLayer; 2] {
+    use render_api::render_state::{
+        BlendComponent, BlendFactor, BlendOperation, BlendState, CompareFunction, DepthState,
+        RenderState,
+    };
+
+    let blended = |source, destination, hidden| {
+        let color = BlendComponent {
+            source,
+            destination,
+            operation: BlendOperation::Add,
+        };
+        let mut model = layer(false, 23, Some(7));
+        model.hidden_bones = Arc::from([hidden]);
+        model.render_state = Some(RenderState {
+            depth: DepthState {
+                compare: Some(CompareFunction::Less),
+                write: false,
+                ..Default::default()
+            },
+            blend: Some(BlendState {
+                color,
+                alpha: color,
+            }),
+            ..Default::default()
+        });
+        model
+    };
+    [
+        blended(BlendFactor::DestinationColor, BlendFactor::SourceColor, 1),
+        blended(BlendFactor::SourceAlpha, BlendFactor::One, 0),
+    ]
+}
+
+/// Which bones the hand draws in order after resolving the player's controllers.
+fn model_order(layers: &[RenderTextureLayer]) -> Vec<Vec<usize>> {
+    let drawn =
+        first_person_layers(&body(), layers, &artwork(), &mut LayerPoseCache::default()).unwrap();
+    drawn.models.iter().map(|(model, _)| shown(model)).collect()
+}
+
+/// A color filter must also tint the light contributed by a second controller on the same rig.
+#[test]
+fn first_person_additive_light_draws_before_a_color_filter() {
+    let [filter, light] = blended_models();
+    assert_eq!(
+        model_order(&[filter.clone(), light.clone()]),
+        [vec![1], vec![0]]
+    );
+    assert_eq!(model_order(&[light, filter]), [vec![1], vec![0]]);
+}
+
+/// Another model, a depth writer or an intervening alpha layer keeps its place.
+#[test]
+fn first_person_filters_do_not_reorder_unrelated_draws() {
+    let [filter, light] = blended_models();
+    let mut other = light.clone();
+    other.geometry = Some(8);
+    assert_eq!(model_order(&[filter.clone(), other]), [vec![0], vec![1]]);
+    let mut writer = light.clone();
+    writer.render_state.as_mut().unwrap().depth.write = true;
+    assert_eq!(model_order(&[filter.clone(), writer]), [vec![0], vec![1]]);
+    let mut alpha = layer(false, 23, Some(7));
+    alpha.render_state = light.render_state;
+    alpha.render_state.as_mut().unwrap().blend = Some(render_api::render_state::BlendState::ALPHA);
+    assert_eq!(
+        model_order(&[filter, alpha, light]),
+        [vec![0], vec![0, 1], vec![1]]
     );
 }

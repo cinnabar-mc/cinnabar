@@ -144,3 +144,25 @@ fn restoring_unsent_request_preserves_original_fifo_tie_identity() {
     assert_eq!(stream.pop_next_request().unwrap().chunk.x, 1);
     assert_eq!(stream.pop_next_request().unwrap().chunk.x, -1);
 }
+
+/// Only a settled prefix may be reordered, and distance ties preserve admission order.
+#[test]
+fn frame_priority_stops_at_the_first_unresolved_column() {
+    let (mut stream, _, _) = stream_with_unsent_sub_chunks(1);
+    for x in [i32::MIN, 3, -3, 1] {
+        stream.enqueue_request(ChunkKey::new(0, x, 0), -4, 1, None);
+    }
+    stream.requests.queue.reserve(7);
+    stream.enqueue_request(ChunkKey::new(0, 0, 0), -4, 1, None);
+    stream.prioritize_sub_chunk_requests([0; 3]);
+    let ready = stream.take_requests();
+    assert_eq!(
+        ready
+            .iter()
+            .map(|request| request.chunk.x)
+            .collect::<Vec<_>>(),
+        [1, 3, -3, i32::MIN]
+    );
+    stream.cancel_request_reservation(7);
+    assert_eq!(stream.pop_next_request().unwrap().chunk.x, 0);
+}

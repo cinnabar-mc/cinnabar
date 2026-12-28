@@ -226,11 +226,11 @@ closes_when = "Each matches a live server."
 
 [[gap]]
 id = "gameplay-shooter-items"
-kind = "defect"
+kind = "unverified"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
-paths = ["crates/gameplay/src/item_use/classify.rs", "crates/client-world/src/item/use_profile.rs"]
-summary = "minecraft:shooter items with ammunition entries or charge_on_draw do not work."
-closes_when = "Both shoot as native."
+paths = ["crates/gameplay/src/item_use.rs", "crates/gameplay/src/item_use/selection.rs", "crates/client-world/src/item/use_profile.rs"]
+summary = "Custom shooter release timing, ammunition prediction and use or attack cooldowns lack paired retail packet captures."
+closes_when = "Instant shots, early releases, completed charges and firing a loaded stack match retail packets, inventory and cooldowns."
 
 [[gap]]
 id = "gameplay-zero-use-duration"
@@ -356,6 +356,38 @@ summary = "Entity-backed storage closes beyond 11.5 blocks, confirmed live only 
 closes_when = "A retail run sets each rule."
 
 [[gap]]
+id = "gameplay-late-inventory-answers"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/inventory/src/inventory_ledger/queue.rs", "docs/reference/inventory-sparse-prediction.md"]
+summary = "A request unanswered after 1.5 seconds is dropped by the next full refresh, or once its window's close goes unanswered as long; a replaced or server-closed window drops its requests at once; so a later acceptance can leave stale cells; the native client keeps the prediction until the answer or the close reply."
+closes_when = "Late answers settle as native, and gestures over a slow server match retail."
+
+[[gap]]
+id = "gameplay-large-item-retail-comparison"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/protocol/src/item.rs", "crates/protocol/src/item/display.rs", "crates/inventory/src/inventory_ledger/queue.rs"]
+summary = "Items over 64 KiB, response names over 1,024 bytes, lore past 32 lines, and clicks made or registries changed before an answer have no side-by-side retail run."
+closes_when = "Version-matched retail and Cinnabar runs show the same items, tooltips and request packets."
+
+[[gap]]
+id = "gameplay-pending-inventory-refusals"
+kind = "provisional"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/inventory/src/inventory_ledger/gesture.rs", "crates/inventory/src/inventory_ledger/queue.rs", "crates/inventory/src/inventory_ledger/screen_actions.rs"]
+summary = "Unanswered requests still refuse gestures while their container closes, once 256 are waiting, for a loom result whose banner was just placed, and on a stack whose rejected change was built on a dropped request."
+closes_when = "Each refusal is gone or matches native."
+
+[[gap]]
+id = "gameplay-large-item-data"
+kind = "provisional"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/protocol/src/item/user_data.rs", "crates/protocol/src/item/nbt_edit.rs", "crates/protocol/src/item/facts.rs"]
+summary = "Item data over 1 MiB, a bound of ours, lists no blocks it can be placed on or destroy and cannot stack or swap with the same item; a server rename or damage change that would exceed it shows but is not written into the item; and past about 1.3 MB a stack's tooltip facts can be read again on every lookup instead of cached."
+closes_when = "The bounds are gone or match native, and an unchanged stack is read once."
+
+[[gap]]
 id = "gameplay-client-inventory-actions"
 kind = "defect"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
@@ -434,6 +466,14 @@ gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
 paths = ["crates/inventory/src/matching.rs"]
 summary = "Vanilla keeps some block items, such as slabs and leaves, apart by block data; Cinnabar separates them by metadata only."
 closes_when = "A version-matched packet comparison passes."
+
+[[gap]]
+id = "gameplay-creative-capacity"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/protocol/src/inventory/creative.rs", "crates/ui-screens/src/recipe_book.rs"]
+summary = "The shared Creative record budget and selection of entries beyond the first 65,536 lack a matched retail comparison."
+closes_when = "Matched clients retain the same catalogs and groups across the budget boundary and select the same items in late rows."
 
 [[gap]]
 id = "gameplay-creative-order"
@@ -536,7 +576,7 @@ id = "gameplay-tooltips"
 kind = "defect"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
 paths = ["crates/client-ui/src/ui_runtime/presentation/inventory_tooltip.rs", "docs/reference/item-display-names.md"]
-summary = "Tooltips lack confirmed equipment line order, colour and units; unknown shulker contents are omitted; the selected-item label lists none; JSON lore shows raw; lore keeps 32 lines; and #hover_text omits enchantments, attributes, descriptions and name colours."
+summary = "Tooltips lack confirmed equipment line order, colour and units; unknown shulker contents are omitted; the selected-item label lists none; JSON lore shows raw; and #hover_text omits enchantments, attributes, descriptions and name colours."
 closes_when = "Matched retail tooltips pass per family."
 
 [[gap]]
@@ -626,3 +666,11 @@ gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
 paths = ["app/src/semantic_controls/physical/ordered.rs", "crates/client-interaction/src/hotbar.rs"]
 summary = "In Bedrock 26.30 any hotbar selection, digit keys included, uses up the frame's wheel step, but the one-step limit here counts wheel events only."
 closes_when = "A wheel event after a digit key in the same frame leaves the digit's slot selected."
+
+[[gap]]
+id = "gameplay-mislabelled-item-blocks"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/protocol/src/inventory/air_blocks.rs", "app/src/runtime/network/equipment.rs"]
+summary = "Bedrock 26.30 drops any block a server names that is not the item's and restores the item's own, but here only air is dropped, a block item labelled with air is left with none, and a held item known only from its equipment packet keeps the label."
+closes_when = "A mislabelled block item is sent with its own block, and held items known only from equipment follow the same rule."

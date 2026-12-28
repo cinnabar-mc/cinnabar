@@ -2,6 +2,19 @@ use super::*;
 use simulation_clock::identity::{PositionAuthorityGeneration, SessionGeneration};
 
 impl WorldAuthority {
+    /// Whether the current server pack reads primary block tags from actor scripts.
+    pub fn needs_actor_block_tags(&self) -> bool {
+        self.actors.needs_actor_block_tags()
+    }
+
+    /// Supplies an immutable primary block view for the next actor evaluation.
+    pub fn set_actor_block_tags(
+        &mut self,
+        tags: Option<std::sync::Arc<dyn actor_animation::ActorBlockTags>>,
+    ) {
+        self.actors.set_actor_block_tags(tags);
+    }
+
     /// Shares immutable base analysis with display actors, preserving separate session state.
     pub fn actor_animation_catalog(&self) -> Option<actor_animation::ActorAnimationCatalog> {
         self.actors.animation_catalog()
@@ -60,6 +73,13 @@ impl WorldAuthority {
     /// Borrows a listed player's admitted skin without requiring a spawned actor.
     pub fn player_list_skin(&self, uuid: &[u8; 16]) -> Option<&protocol::PlayerSkin> {
         self.actors.player_list_skin(uuid)
+    }
+    /// Borrows a listed player's Tab-list head, which a worker may still be drawing.
+    pub fn player_list_portrait(
+        &self,
+        uuid: &[u8; 16],
+    ) -> Option<&render_model::actor::skin_portrait::PendingPortrait> {
+        self.actors.player_list_portrait(uuid)
     }
 
     /// Counts named players on the authoritative roster.
@@ -658,6 +678,11 @@ impl WorldAuthority {
         assets: Option<(std::sync::Arc<assets::RuntimeEntityAssets>, Vec<u32>)>,
     ) {
         self.actors.set_pack_entities(assets);
+    }
+
+    /// Counts actor types with an admitted server property schema in this session.
+    pub fn synced_property_schema_count(&self) -> usize {
+        self.actors.synced_property_schema_count()
     }
 
     /// Seeds `query.property` definitions from pack behavior defaults for entity types the

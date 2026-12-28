@@ -1,4 +1,10 @@
 use super::*;
+use crate::local_worlds::LocalWorlds;
+use bridge::{Backend, GameMode};
+use launcher::local_worlds::{
+    model::{Event, Screen},
+    world::{Difficulty, Generator, World},
+};
 use launcher_host::settings_storage::entries;
 use std::{fs, path::PathBuf};
 
@@ -179,4 +185,133 @@ fn returning_from_world_storage_consumes_the_transition_before_scan_completion()
     menu.finish_storage_world(launcher::local_worlds::Screen::List);
     assert!(!menu.preferences.storage.loading);
     fs::remove_dir_all(root).unwrap();
+}
+
+/// A catalog entry whose creation date is newer than its last play time.
+fn saved_world(id: &str) -> World {
+    World {
+        id: id.into(),
+        name: format!("Save {id}"),
+        game_mode: GameMode::Survival,
+        generator: Generator::Normal,
+        difficulty: Difficulty::Normal,
+        backend: Backend::Bds,
+        seed: 0,
+        options: Default::default(),
+        options_unavailable: false,
+        created_unix: 172_800,
+        last_played_unix: 86_400,
+        size_bytes: 0,
+    }
+}
+
+#[test]
+fn storage_world_metadata_follows_catalog_edits_in_inventory_order() {
+    let mut menu = MenuRuntime::new(true, 2, "Player".into());
+    let mut worlds = LocalWorlds::default();
+    let mut catalog: Vec<_> = (0..1000).map(|i| saved_world(&i.to_string())).collect();
+    let storage = Arc::make_mut(&mut menu.preferences.storage);
+    let selected = catalog.len() - 1;
+    storage.selected_world = Some(selected);
+    storage.worlds = catalog
+        .iter()
+        .rev()
+        .map(|world| StorageItem {
+            path: PathBuf::from("worlds").join(&world.id),
+            bytes: 42,
+            ..Default::default()
+        })
+        .collect();
+    worlds.apply(Event::Listed(catalog.clone()));
+    menu.sync_storage_worlds(&mut worlds);
+    let previous = menu.preferences.storage.clone();
+    for (item, world) in previous.worlds.iter().zip(catalog.iter().rev()) {
+        assert_eq!(item.name, world.name);
+        assert_eq!(item.game_type, "Survival");
+        assert_eq!(item.date, "1/3/1970");
+        assert_eq!(item.last_played, world.created_unix);
+        assert_eq!(item.bytes, 42);
+    }
+    menu.sync_storage_worlds(&mut worlds);
+    assert!(Arc::ptr_eq(&previous, &menu.preferences.storage));
+
+    catalog[0].name = "Renamed".into();
+    worlds.apply(Event::Listed(catalog.clone()));
+    menu.sync_storage_worlds(&mut worlds);
+    assert_eq!(menu.preferences.storage.worlds[selected].name, "Renamed");
+    catalog[0].game_mode = GameMode::Creative;
+    worlds.apply(Event::Listed(catalog.clone()));
+    menu.sync_storage_worlds(&mut worlds);
+    assert_eq!(
+        menu.preferences.storage.worlds[selected].game_type,
+        "Creative"
+    );
+    catalog[0].last_played_unix = 259_200;
+    worlds.apply(Event::Listed(catalog));
+    menu.sync_storage_worlds(&mut worlds);
+    assert_eq!(menu.preferences.storage.worlds[selected].date, "1/4/1970");
+    assert_eq!(menu.preferences.storage.selected_world, Some(selected));
+}
+
+#[test]
+fn conflicting_catalog_duplicates_refresh_all_matches_from_the_first_entry() {
+    let mut menu = MenuRuntime::new(true, 2, "Player".into());
+    let mut worlds = LocalWorlds::default();
+    let first = saved_world("A");
+    let mut other = first.clone();
+    other.name = "Other".into();
+    worlds.apply(Event::Listed(vec![first, other, saved_world("")]));
+    let storage = Arc::make_mut(&mut menu.preferences.storage);
+    storage.worlds = ["A", "a", "", "missing", "A"]
+        .map(|path| StorageItem {
+            path: path.into(),
+            name: "Save A".into(),
+            game_type: "Survival".into(),
+            last_played: 172_800,
+            date: "From disk".into(),
+            ..Default::default()
+        })
+        .into();
+    menu.sync_storage_worlds(&mut worlds);
+    let items = &menu.preferences.storage.worlds;
+    for i in [0, 4] {
+        assert_eq!(items[i].name, "Save A");
+        assert_eq!(items[i].date, "1/3/1970");
+    }
+    for item in &items[1..4] {
+        assert_eq!(item.date, "From disk");
+    }
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn non_utf8_world_directory_does_not_match_a_replacement_character() {
+    #[cfg(unix)]
+    let invalid = <std::ffi::OsString as std::os::unix::ffi::OsStringExt>::from_vec(vec![0xff]);
+    #[cfg(windows)]
+    let invalid = <std::ffi::OsString as std::os::windows::ffi::OsStringExt>::from_wide(&[0xd800]);
+    let mut menu = MenuRuntime::new(true, 2, "Player".into());
+    let mut worlds = LocalWorlds::default();
+    worlds.apply(Event::Listed(vec![saved_world("\u{fffd}")]));
+    Arc::make_mut(&mut menu.preferences.storage)
+        .worlds
+        .push(StorageItem {
+            path: invalid.into(),
+            ..Default::default()
+        });
+    let previous = menu.preferences.storage.clone();
+    menu.sync_storage_worlds(&mut worlds);
+    assert!(Arc::ptr_eq(&previous, &menu.preferences.storage));
+}
+
+#[test]
+fn pending_world_delete_survives_an_empty_inventory() {
+    let mut menu = MenuRuntime::new(true, 2, "Player".into());
+    let mut worlds = LocalWorlds::default();
+    worlds.apply(Event::Listed(vec![saved_world("A"), saved_world("B")]));
+    Arc::make_mut(&mut menu.preferences.storage).world_request = Some("B".into());
+    menu.sync_storage_worlds(&mut worlds);
+    assert_eq!(worlds.menu().screen(), Screen::ConfirmDelete);
+    assert_eq!(worlds.menu().selected().unwrap().id, "B");
+    assert!(menu.preferences.storage.world_request.is_none());
 }

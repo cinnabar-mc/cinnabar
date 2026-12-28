@@ -76,7 +76,7 @@ func TestRelayChatUsesCurrentLoginIdentity(t *testing.T) {
 				up.identity = identity
 				var destination upstreamSession = up
 				if variant == "transfer" || variant == "both" || variant == "delay" {
-					destination = observeTransfers(destination, new(TransferState), nil)
+					destination = observeTransfers(destination, "", new(TransferState), nil)
 				}
 				if variant == "disconnect" || variant == "both" || variant == "delay" {
 					destination = observeDisconnects(destination, func(DisconnectInfo) {})

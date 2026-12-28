@@ -9,7 +9,7 @@ use crossbeam_channel::{Receiver, Sender, TryRecvError, TrySendError};
 use launcher::local_worlds::{
     in_world::{Applied, Timing, timing},
     options::OptionChanges,
-    packs::{PackKind, WorldPack, WorldPacks},
+    packs::{PackKind, StagedPack, SubpackSelection, WorldPack, WorldPacks},
     world::{NewWorld, Prefs, PrefsUpdate, SetupState, World, WorldUpdate},
 };
 
@@ -68,6 +68,12 @@ impl Parts {
             host_wait: DEFAULT_HOST_WAIT,
         }
     }
+}
+
+/// A saved list or the next save to wait for before retrying.
+pub enum WorldList {
+    Ready(Vec<World>),
+    Waiting(Receiver<()>),
 }
 
 /// Owns the saved worlds and at most one running local server; clones share it.
@@ -183,15 +189,24 @@ impl Manager {
 
     /// Saved worlds after pending server saves finish, most recently played first.
     pub fn list(&self) -> Result<Vec<World>, WorldError> {
-        let after: Vec<_> = lock(&self.inner.life)
+        loop {
+            match self.try_list()? {
+                WorldList::Ready(worlds) => return Ok(worlds),
+                WorldList::Waiting(done) => _ = done.recv(),
+            }
+        }
+    }
+
+    /// Reads the list unless a save is pending. Retry when the returned channel disconnects.
+    pub fn try_list(&self) -> Result<WorldList, WorldError> {
+        if let Some(save) = lock(&self.inner.life)
             .retiring
             .iter()
-            .map(|retiring| retiring.done.clone())
-            .collect();
-        for done in after {
-            let _ = done.recv();
+            .find(|save| !save.done())
+        {
+            return Ok(WorldList::Waiting(save.done.clone()));
         }
-        self.inner.store.list()
+        self.inner.store.list().map(WorldList::Ready)
     }
 
     /// World `id`'s saved menu thumbnail, if one was captured.
@@ -214,7 +229,13 @@ impl Manager {
         world.backend = Some(backend);
         let created = self.inner.store.create(&world)?;
         for pack in &world.packs {
-            if let Err(error) = self.add_pack(&created.id, pack.kind, &pack.path, &|| false) {
+            let result = self
+                .add_pack(&created.id, pack.kind, &pack.path, &|| false)
+                .and_then(|packs| match &pack.subpack {
+                    Some(selection) => self.select_subpack(&created.id, pack.kind, selection),
+                    None => Ok(packs),
+                });
+            if let Err(error) = result {
                 let _ = self.delete(&created.id);
                 return Err(error);
             }
@@ -232,6 +253,17 @@ impl Manager {
     ) -> Result<WorldPack, WorldError> {
         let staging = self.inner.store.staging()?;
         super::packs::preview(kind, file, &staging, cancelled)
+    }
+
+    /// Reads an archive for the create form, including dependencies on other staged files.
+    pub fn stage_pack(
+        &self,
+        kind: PackKind,
+        file: &std::path::Path,
+        cancelled: &(dyn Fn() -> bool + Sync),
+    ) -> Result<StagedPack, WorldError> {
+        let staging = self.inner.store.staging()?;
+        super::packs::stage(kind, file, &staging, cancelled)
     }
 
     /// Imports the `.mcworld` at `archive` as a new world on this machine's default backend.
@@ -423,6 +455,18 @@ impl Manager {
     ) -> Result<WorldPacks, WorldError> {
         let level = self.idle_level_dir(id)?;
         super::packs::remove(&level, kind, pack)?;
+        super::packs::read(&level)
+    }
+
+    /// Saves the selected folder for a pack in an idle world.
+    pub fn select_subpack(
+        &self,
+        id: &str,
+        kind: PackKind,
+        selection: &SubpackSelection,
+    ) -> Result<WorldPacks, WorldError> {
+        let level = self.idle_level_dir(id)?;
+        super::packs::select_subpack(&level, kind, selection)?;
         super::packs::read(&level)
     }
 

@@ -156,6 +156,14 @@ open = ["open gap ui-loom-previews"]
 
 # Pack-driven UI
 [[gap]]
+id = "ui-custom-item-translations"
+kind = "unverified"
+gate = "P5.1-UI"
+paths = ["crates/client-ui/src/ui_runtime/gameplay_authority.rs"]
+summary = "Creative search and tooltips lack a retail comparison for custom items with unsuffixed or competing translation keys."
+closes_when = "Both resolve the same item names as retail."
+
+[[gap]]
 id = "ui-vanilla-names"
 kind = "defect"
 gate = "P5.1-UI"
@@ -178,6 +186,14 @@ gate = "P5.1-UI"
 paths = ["docs/reference/ui-sprite-seams.md"]
 summary = "Text and sliced backgrounds lack matched native frames."
 closes_when = "Frames match."
+
+[[gap]]
+id = "ui-pack-language-glyphs"
+kind = "unverified"
+gate = "P5.1-UI"
+paths = ["crates/pack-json/src/lang.rs", "crates/protocol/src/raw_text.rs", "crates/client-packs/src/glyph_sheets.rs"]
+summary = "Layered pack translations with mixed placeholders and private-use icons lack matching retail chat and form captures."
+closes_when = "Chat and form captures agree on substitutions, spacing and icon color."
 
 [[gap]]
 id = "ui-glyph-sampling"
@@ -311,9 +327,17 @@ closes_when = "A retail comparison passes."
 id = "ui-text-limits"
 kind = "unverified"
 gate = "P5.1-UI"
-paths = ["crates/json-ui/src/label.rs", "crates/client-ui/src/ui_runtime/raw_text_resolution.rs"]
-summary = "The NPC text component limit, rawtext depth of 16, per-form expansion budget and label layout bounds are ours."
+paths = ["crates/json-ui/src/label.rs", "crates/client-ui/src/ui_runtime/raw_text_resolution.rs", "crates/protocol/src/raw_text.rs"]
+summary = "The NPC text component limit, rawtext depth of 16, per-form expansion budget, lazy translation scan limit and label layout bounds are ours."
 closes_when = "Native limits are confirmed and extreme live forms render."
+
+[[gap]]
+id = "ui-label-draw-limit"
+kind = "provisional"
+gate = "P5.1-UI"
+paths = ["crates/ui/src/model/draw.rs", "crates/client-ui/src/ui_runtime/presentation/inventory_tooltip.rs", "crates/ui-screens/src/containers.rs"]
+summary = "One label draws at most three quarters of a frame's vertices, half of that for marks stacked on letters, and item tooltips stop at 256 KiB of text; these limits are ours."
+closes_when = "Native limits are confirmed and extreme live tooltips match."
 
 [[gap]]
 id = "ui-large-server-images"
@@ -417,8 +441,16 @@ id = "ui-popups"
 kind = "defect"
 gate = "P5.2-HUD"
 paths = ["crates/client-ui/src/ui_runtime/hud_adapter.rs"]
-summary = "Popups lack the ItemText element gate and native server backgrounds, and lifetime, selected-item precedence and simultaneous HUD frames are unmatched."
+summary = "Popups lack the ItemText element gate, and lifetime, selected-item precedence and simultaneous HUD frames are unmatched."
 closes_when = "Each matches native."
+
+[[gap]]
+id = "ui-item-name-frame"
+kind = "unverified"
+gate = "P5.2-HUD"
+paths = ["assets/java-hud/ui/hud_screen.json", "crates/json-ui/src/hud.rs"]
+summary = "Desktop item frames have offline coverage for ordinary creative and survival layouts, but live placement with additional status rows and server templates binding #item_name_text_offset remains unverified."
+closes_when = "Matched gameplay captures confirm frame placement across status rows and server overrides."
 
 [[gap]]
 id = "ui-actionbar-timing"
@@ -504,9 +536,9 @@ closes_when = "Matched chat captures verify the shapes, spacing and baselines."
 id = "ui-smooth-font"
 kind = "unverified"
 gate = "P5.2-HUD"
-paths = ["crates/ui-engine/src/text_metrics.rs", "docs/oreui.md"]
-summary = "Smooth labels lack live acceptance and a matched sizing capture."
-closes_when = "Both pass."
+paths = ["crates/ui-engine/src/engine/text_paint.rs", "docs/oreui.md"]
+summary = "Smooth labels lack a matched live comparison of glyph size, baseline and multiline wrapping."
+closes_when = "Matched captures confirm all three."
 
 [[gap]]
 id = "ui-label-wrapping"
@@ -574,6 +606,18 @@ paths = [
 ]
 summary = "Retail Bedrock handling of lagging or backward server ticks on attribute and HUD effect packets has not been live-compared against version-matched Bedrock."
 closes_when = "Matched retail runs confirm how lagging and backward server ticks affect HUD attributes, effects and presentation timing."
+
+[[gap]]
+id = "ui-hud-effect-downgrade-and-pack-art"
+kind = "unverified"
+gate = "P5.2-HUD"
+paths = [
+    "crates/client-ui/src/ui_runtime/gameplay_hud.rs",
+    "crates/client-ui/src/ui_runtime/presentation/hud_layout/status_rows.rs",
+    "crates/ui-screens/src/hud_renderers.rs",
+]
+summary = "A live comparison of weaker effect updates and pack status art remains open, including whether the hunger flash follows player damage."
+closes_when = "Matched retail and client runs compare Slowness updates, mount jumps and damage, hunger, poison and transparent effect backgrounds with the same pack."
 
 # Chat
 [[gap]]
@@ -655,7 +699,7 @@ id = "ui-form-acceptance"
 kind = "unverified"
 gate = "P5.6-FORMS"
 paths = ["crates/client-ui/src/ui_runtime/forms.rs", "crates/client-ui/src/ui_runtime/presentation/forms.rs"]
-summary = "Form navigation, validation, cancellation, responses, structured text, custom controls and scaling lack matched native views, including first-paint focus on restyled and touch forms, touch-to-gamepad focus, confirmation over dismiss backdrops or mouse-only rows and during sliding entrances, same-frame clicks outside menus, focus recovery after a button animates away, dismissal under reply backpressure and extreme live forms."
+summary = "Form navigation, validation, cancellation, responses, structured text, custom controls and scaling lack matched native views, including first-paint focus on custom, restyled and touch forms, touch-to-gamepad focus, confirmation over dismiss backdrops or mouse-only rows and during sliding entrances, same-frame clicks outside menus, focus recovery after a button animates away, dismissal under reply backpressure and extreme live forms."
 closes_when = "Matched views and responses pass."
 
 [[gap]]
@@ -734,9 +778,17 @@ closes_when = "Each works as native."
 id = "ui-data-driven-ui"
 kind = "provisional"
 gate = "P5.6-FORMS"
-paths = ["crates/client-ui/src/ui_runtime/data_driven.rs", "crates/ui-screens/src/menu_screens.rs"]
-summary = "Data-driven stores guess variable names, index spelling, the stale counter and removal scope; geometry, Escape, message boxes, images, gamepad, touch, pack screens and reloads are incomplete."
+paths = ["crates/client-ui/src/ui_runtime/data_driven.rs", "crates/ui-screens/src/menu_screens.rs", "crates/oreui/src/data_driven_screen.rs", "crates/ui-engine/src/atlas/named_images.rs"]
+summary = "Data-driven stores guess variable names, index spelling, the stale counter and removal scope; geometry, Escape, message boxes, image tooltips and animation, gamepad, touch, pack screens and reloads are incomplete."
 closes_when = "The 1.26.70 client confirms the store and each works."
+
+[[gap]]
+id = "ui-script-form-acceptance"
+kind = "unverified"
+gate = "P5.6-FORMS"
+paths = ["crates/client-ui/src/ui_runtime/data_driven/projection.rs", "crates/oreui/src/data_driven_screen/draw.rs"]
+summary = "Scripted form image sizing, dropdown descriptions and close button visibility and callbacks lack matched views and packet captures."
+closes_when = "Matched views and responses pass."
 
 [[gap]]
 id = "ui-url-images"

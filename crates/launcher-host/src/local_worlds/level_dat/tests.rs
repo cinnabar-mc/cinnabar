@@ -260,3 +260,111 @@ fn world_options_never_write_level_data_bds_has_not_created() {
     assert_eq!(scalar(&fields, "SpawnY"), Some(32767));
     assert_eq!(scalar(&fields, "LANBroadcast"), Some(1));
 }
+
+#[test]
+fn experiments_round_trip_preserving_unknown_tags_and_saved_switches() {
+    let mut world = test_support::world();
+    let beta = O::BetaApis;
+    let mut fields = Fields::new();
+    let mut nested = Fields::new();
+    put(&mut nested, "future_toggle", 1, &[1]);
+    let compound = encode([0; 4], nested).unwrap();
+    put(&mut fields, "experiments", 10, &compound[11..]);
+    let bytes = encode([0; 4], fields).unwrap();
+    world.options.set(beta, 1);
+    let saved = configured(&world, &bytes, true).unwrap();
+    let loaded = options_from(&saved).unwrap();
+    assert!(loaded.enabled(beta));
+    assert!(!loaded.editable(beta, true));
+    assert!(loaded.editable(beta, false));
+    world.options.set(beta, 0);
+    let edited = exported(&world, &saved, false).unwrap();
+    let fields = read_fields(&edited[8..]).unwrap();
+    let (_, experiments) = fields
+        .iter()
+        .find(|(key, _)| key == b"experiments")
+        .unwrap();
+    let nested = read_fields(experiments).unwrap();
+    for key in [
+        "gametest",
+        "experiments_ever_used",
+        "saved_with_toggled_experiments",
+        "future_toggle",
+    ] {
+        assert_eq!(payload(&nested, key), (1, &[1][..]), "{key}");
+    }
+}
+
+/// An upgraded world can retain historical usage with no currently active experiment.
+#[test]
+fn retired_experiments_are_preserved_without_reactivating_them() {
+    let mut fields = Fields::new();
+    let mut nested = Fields::new();
+    for key in [
+        "experiments_ever_used",
+        "data_driven_biomes",
+        "saved_with_toggled_experiments",
+    ] {
+        put(&mut nested, key, 1, &[1]);
+    }
+    let compound = encode([0; 4], nested).unwrap();
+    put(&mut fields, "experiments", 10, &compound[11..]);
+    let bytes = encode([0; 4], fields).unwrap();
+    let world = test_support::world();
+    let configured = configured(&world, &bytes, false).unwrap();
+    let options = options_from(&configured).unwrap();
+    assert!(
+        O::ALL
+            .iter()
+            .filter(|id| id.is_experiment())
+            .all(|&id| !options.enabled(id) && options.editable(id, true))
+    );
+    let saved = experiments(&read_fields(&configured[8..]).unwrap()).unwrap();
+    assert_eq!(scalar(&saved, "experiments_ever_used"), Some(1));
+    assert_eq!(scalar(&saved, "saved_with_toggled_experiments"), Some(0));
+    assert_eq!(scalar(&saved, "data_driven_biomes"), Some(1));
+}
+
+#[test]
+fn every_experiment_round_trips_in_its_own_compound_byte() {
+    for &id in O::ALL {
+        let Storage::Experiment(key) = id.definition().storage else {
+            continue;
+        };
+        let mut world = test_support::world();
+        world.options.set(id, 1);
+        let bytes = configured(&world, &test_support::created_level_dat(), true).unwrap();
+        let root = read_fields(&bytes[8..]).unwrap();
+        assert!(scalar(&root, key).is_none());
+        assert_eq!(payload(&experiments(&root).unwrap(), key), (1, &[1][..]));
+        let saved = options_from(&bytes).unwrap();
+        assert!(saved.enabled(id));
+        assert!(!saved.enabled(O::ActivateCheats));
+        assert!(!saved.editable(id, true));
+    }
+}
+
+#[test]
+fn unknown_enabled_experiment_keeps_both_usage_flags() {
+    for enabled in [0, 1] {
+        let mut nested = Fields::new();
+        put(&mut nested, "future_toggle", 1, &[enabled]);
+        put(&mut nested, "saved_with_toggled_experiments", 1, &[1]);
+        put(&mut nested, "experiments_ever_used", 1, &[1]);
+        put(&mut nested, "future_version", 3, &42i32.to_le_bytes());
+        let mut fields = Fields::new();
+        put(
+            &mut fields,
+            "experiments",
+            10,
+            &encode([0; 4], nested).unwrap()[11..],
+        );
+        configure_experiments(&mut fields, &test_support::world().options).unwrap();
+        let saved = experiments(&fields).unwrap();
+        assert_eq!(
+            scalar(&saved, "saved_with_toggled_experiments"),
+            Some(enabled.into())
+        );
+        assert_eq!(scalar(&saved, "experiments_ever_used"), Some(1));
+    }
+}

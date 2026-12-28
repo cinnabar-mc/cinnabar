@@ -151,10 +151,12 @@ fn face_uv_defaults_use_authored_dimensions_and_explicit_negative_size_is_retain
     cube.size = [2.5, 3.75, 4.25].map(scalar);
     cube.uv = EntityGeometryUv::Faces(crate::EntityGeometryFaceUvs {
         north: Some(crate::EntityGeometryFaceUv {
+            uv_rotation: Default::default(),
             uv: [5.0, 7.0].map(scalar),
             uv_size: None,
         }),
         south: Some(crate::EntityGeometryFaceUv {
+            uv_rotation: Default::default(),
             uv: [8.0, 10.0].map(scalar),
             uv_size: Some([-2.0, 3.0].map(scalar)),
         }),

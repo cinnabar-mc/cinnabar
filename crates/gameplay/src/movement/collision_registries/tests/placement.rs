@@ -15,6 +15,9 @@ mod custom;
 #[path = "placement/toggles.rs"]
 mod toggles;
 
+#[path = "placement/turned.rs"]
+mod turned;
+
 #[path = "placement/vessels.rs"]
 mod vessels;
 
