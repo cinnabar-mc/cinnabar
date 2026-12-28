@@ -123,7 +123,8 @@ growing ECS resources without a [stated lifetime](../architecture/gameplay-sessi
 run it with their base; elsewhere, pass `--base origin/main`. Only crates in `engine_crates`
 in `tools/architecture/policy.toml` may reach Bevy or wgpu.
 
-Every push to `main` runs the full checks on Linux, so a failure names its merge. The full
+Pushes to `main` run the full checks on Linux, one run at a time. Merges that land during a run share
+the next one, on the newest commit, so a failure can come from any merge since the last tested commit. The full
 three-platform matrix runs on `main` every six hours, unless the commit already passed it or failed
 it twice, and can be requested with `gh workflow run ci.yml --ref <branch>`. It builds the Windows tests once and runs them in
 parallel shards from a nextest archive. `ci-cache.yml` checks

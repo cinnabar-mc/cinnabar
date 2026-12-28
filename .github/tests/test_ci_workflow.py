@@ -50,6 +50,15 @@ class CancelTests(unittest.TestCase):
         self.assertEqual(cancel, f"ci-${{{{ {number} }}}}")
 
 
+class PushTests(unittest.TestCase):
+    def test_pushes_to_main_share_one_queue(self):
+        """A run for each merge fills every hosted runner during a burst and blocks pull requests."""
+        header = WORKFLOW.read_text().split("\njobs:\n", 1)[0]
+        self.assertIn("(github.event_name == 'push' && 'push') || github.ref }}\n", header)
+        # A finished run per burst: cancelling the running one could leave main untested for hours.
+        self.assertIn("  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n", header)
+
+
 class GuardrailTests(unittest.TestCase):
     def test_rust_pins_match_the_workspace_toolchain(self):
         """The MSRV and every versioned Rust action follow the checked-in channel."""
