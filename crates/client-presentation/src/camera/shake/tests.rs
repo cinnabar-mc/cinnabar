@@ -102,3 +102,64 @@ fn long_running_shakes_do_not_drop_a_later_burst() {
     state.advance(1.0);
     assert_eq!(state.offset(), ShakeOffset::NONE);
 }
+
+#[test]
+fn sustained_long_shakes_keep_frame_work_bounded() {
+    let mut state = ShakeState::default();
+    for _ in 0..256 {
+        for _ in 0..512 {
+            assert!(state.add(ShakeKind::Positional, 0.125, 3600.0));
+        }
+        state.advance(0.125);
+        assert_eq!(state.positional.intensity, MAX_INTENSITY);
+        assert_eq!(state.positional.events.len(), 1);
+    }
+    assert_eq!(state.positional.expiry_checks, 256);
+    state.advance(3599.875);
+    assert_eq!(state.offset(), ShakeOffset::NONE);
+}
+
+#[test]
+fn tiny_distinct_shakes_bound_storage_and_only_check_the_next_expiry() {
+    let mut state = ShakeState::default();
+    let kind = ShakeKind::Rotational;
+    let tiny = 1.0 / 16384.0;
+    for i in 0..MAX_EXPIRIES {
+        assert!(state.add(kind, tiny, 3600.0 + i as f32));
+    }
+    for i in 0..1024 {
+        assert!(!state.add(kind, tiny, 1800.0 + i as f32));
+        state.advance(0.125);
+    }
+    assert_eq!(state.rotational.events.len(), MAX_EXPIRIES);
+    assert_eq!(state.rotational.expiry_checks, 1024);
+    assert_eq!(state.rotational.intensity, tiny * MAX_EXPIRIES as f32);
+
+    // A matching absolute deadline still fits, and a later saturated shake supersedes all.
+    assert!(state.add(kind, 0.5, 3600.0 - 128.0));
+    state.advance(0.125);
+    assert_eq!(state.rotational.intensity, tiny * MAX_EXPIRIES as f32 + 0.5);
+    assert!(state.add(kind, MAX_INTENSITY, 3600.0 + MAX_EXPIRIES as f32));
+    assert_eq!(state.rotational.events.len(), 1);
+}
+
+#[test]
+fn coalesced_shakes_decay_to_the_surviving_floor_after_a_burst() {
+    let mut state = ShakeState::default();
+    let kind = ShakeKind::Positional;
+    for _ in 0..8192 {
+        assert!(state.add(kind, 1.0 / 8192.0, 60.0));
+    }
+    assert!(state.add(kind, 2.0, 0.25));
+    assert!(state.add(kind, 2.0, 0.5));
+    state.advance(0.25);
+    assert_eq!(state.positional.intensity, MAX_INTENSITY);
+    state.advance(0.25);
+    assert_eq!(state.positional.intensity, 3.75);
+    state.advance(0.5);
+    assert_eq!(state.positional.intensity, 3.25);
+    state.advance(3.0);
+    assert_eq!(state.positional.intensity, 1.0);
+    state.advance(56.0);
+    assert_eq!(state.offset(), ShakeOffset::NONE);
+}
