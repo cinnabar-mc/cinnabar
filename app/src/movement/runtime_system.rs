@@ -160,11 +160,12 @@ pub(crate) fn advance_local_physics(
             .item_use
             .as_deref()
             .and_then(|item_use| item_use.movement_modifier()),
-        hold: (session.dimension_transfer.active() || session.respawn.input_held()).then(|| {
-            gameplay::movement::PhysicsFrameHold {
-                registry: collisions.registry(stream.network_id_mode()).identity(),
-                withhold_input: session.respawn.input_held(),
-            }
+        hold: (session.joining
+            || session.dimension_transfer.active()
+            || session.respawn.input_held())
+        .then(|| gameplay::movement::PhysicsFrameHold {
+            registry: collisions.registry(stream.network_id_mode()).identity(),
+            withhold_input: session.respawn.input_held(),
         }),
     };
     let spectating = settings
