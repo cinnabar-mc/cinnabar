@@ -703,6 +703,22 @@ summary = "Custom items with a short minecraft:use_modifiers duration do not rep
 closes_when = "Each repeats and predicts as retail, with a cadence comparison."
 
 [[gap]]
+id = "movement-riptide-rain-cover"
+kind = "defect"
+gate = "P3-MOVEMENT"
+paths = ["app/src/item_use/riptide.rs"]
+summary = "A riptide treats every block above the player as cover from rain, also plants, torches, carpets and other blocks rain passes."
+closes_when = "Rain passes the blocks Bedrock lets it pass."
+
+[[gap]]
+id = "movement-riptide-rain-height"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["app/src/item_use/riptide.rs"]
+summary = "The height at which a riptide tests for rain lacks a retail recording."
+closes_when = "Retail launches under a low and a high roof match this revision."
+
+[[gap]]
 id = "movement-riptide-strike-tick"
 kind = "unverified"
 gate = "P3-MOVEMENT"
