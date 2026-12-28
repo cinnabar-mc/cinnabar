@@ -127,13 +127,9 @@ pub(super) fn draw(
     {
         return shader_catalog::preview(canvas, view, size, preview);
     }
-    let [width, height] = if view.settings_options.extra_large_ui() {
-        [36.0, 28.0]
-    } else {
-        [40.0, 32.0]
-    };
-    let scale = (size[0] / canvas.r(width))
-        .min(size[1] / canvas.r(height))
+    // Compact filters and two rows of tabs leave room for the scrolling controls.
+    let scale = (size[0] / canvas.r(36.0))
+        .min(size[1] / canvas.r(24.0))
         .min(1.0);
     let rem = canvas.r(scale);
     if !(scale.is_finite() && scale > 0.0 && rem.is_finite() && rem > 0.0) {

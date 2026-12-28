@@ -294,6 +294,8 @@ fn gui_scale_preferences_round_trip_percentages_and_legacy_offsets() {
         json!({"servers": [], "gui_scale_percent": 0}),
         json!({"servers": [], "gui_scale_percent": 201, "gui_scale_offset": 0}),
         json!({"servers": [], "gui_scale_percent": "100"}),
+        json!({"servers": [], "gui_scale_percent": null, "gui_scale_offset": -1}),
+        json!({"servers": [], "gui_scale_percent": 100, "gui_scale_offset": null}),
         json!({"servers": [], "gui_scale_offset": 128}),
     ] {
         assert!(

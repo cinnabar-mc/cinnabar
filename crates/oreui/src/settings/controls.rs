@@ -205,7 +205,9 @@ pub(super) fn slider(
         (Some(transitions), Some(index)) => transitions.slider(
             index,
             target,
-            pointer.is_some_and(|pointer| pointer.mouse_input),
+            pointer.is_some_and(|pointer| {
+                pointer.mouse_input || matches!(actions[0], MenuAction::SettingsScale(_))
+            }),
             canvas.seconds,
         ),
         _ => target,

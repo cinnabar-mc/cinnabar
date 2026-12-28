@@ -22,9 +22,17 @@ pub struct Preferences {
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Wire {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "GuiScaleModifier::deserialize_saved_key",
+        skip_serializing_if = "Option::is_none"
+    )]
     gui_scale_percent: Option<u16>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "GuiScaleModifier::deserialize_saved_key",
+        skip_serializing_if = "Option::is_none"
+    )]
     gui_scale_offset: Option<i8>,
     servers: Vec<SavedServer>,
 }

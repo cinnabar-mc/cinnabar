@@ -171,6 +171,55 @@ fn slider_drag_geometry_retains_full_endpoints_and_clips_only_its_animated_thumb
 }
 
 #[test]
+fn gui_scale_thumb_tracks_touch_without_tweening_during_relayout() {
+    use launcher::{GuiScalePercent, menu::view::SettingsSliderPointer};
+
+    let actions =
+        [1, 200].map(|value| MenuAction::SettingsScale(GuiScalePercent::new(value).unwrap()));
+    let option = actions[0].settings_slider_row().unwrap();
+    let mut view = MenuView::new(true, "Player".into());
+    let mut transitions = Transitions::default();
+    for (step, (fraction, right)) in [(0.0, 500.0), (0.153, 500.0), (0.627, 450.0)]
+        .into_iter()
+        .enumerate()
+    {
+        view.settings.slider_pointer = (step > 0).then_some(SettingsSliderPointer {
+            option,
+            fraction,
+            mouse_input: false,
+        });
+        let seconds = step as f64 / 60.0;
+        transitions.begin_frame(None, false, seconds);
+        transitions.begin_settings(0);
+        let (mut nodes, mut next, mut layouts) =
+            (Vec::new(), 1, ui::TextLayoutCache::new(16, 65536));
+        let font = fixture_font();
+        let metrics = TextMetrics::for_gui_scale(ui::DpiScale::new(1.0).unwrap(), 2.0);
+        let mut canvas = Canvas::new(&mut nodes, &mut next, &mut layouts, &font, metrics, 0, None);
+        canvas.seconds = seconds;
+        canvas.transitions = Some(&mut transitions);
+        slider(
+            &mut canvas,
+            &view,
+            [100.0, 100.0, right, 140.0],
+            &actions,
+            0,
+            false,
+        )
+        .unwrap();
+        let (_, track, thumb) = canvas.slider_tracks[0];
+        let painted = crate::test_support::centre(thumb.unwrap()).x();
+        let expected = track.min().x() + fraction * track.width();
+        assert!(
+            (painted - expected).abs() < 0.001,
+            "{painted} != {expected}"
+        );
+        drop(canvas);
+        transitions.end_frame();
+    }
+}
+
+#[test]
 fn selected_slider_uses_hover_face_without_a_pressed_face() {
     use super::super::super::{review_tests::paint, test_support::solids};
     let index = launcher::menu::settings_options::SETTINGS_OPTIONS

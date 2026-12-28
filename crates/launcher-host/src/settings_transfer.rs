@@ -167,10 +167,19 @@ impl Transfer {
         self.pending.is_some()
     }
 
-    /// Writes `profile` to a new file in `directory` and shows that folder. Does nothing while busy.
-    pub fn export(&mut self, directory: PathBuf, profile: Profile) -> Result<(), String> {
+    /// Exports portable settings using the source window's scale to resolve legacy offsets.
+    /// Before a window is known, a legacy offset resolves against the minimum desktop scale.
+    pub fn export(
+        &mut self,
+        directory: PathBuf,
+        mut profile: Profile,
+        desktop: Option<ui::DesktopGuiScale>,
+    ) -> Result<(), String> {
         let open_folder = Arc::clone(&self.desktop.open_folder);
         self.start(Kind::Export, move || {
+            let desktop = desktop.unwrap_or_else(|| ui::DesktopGuiScale::for_window([0, 0]));
+            profile.video.gui_scale =
+                ui::GuiScaleModifier::Percent(desktop.percent(profile.video.gui_scale));
             let written = write_new(&directory, &profile)
                 .map_err(|error| format!("Could not export settings: {error}."));
             if written.is_ok() {

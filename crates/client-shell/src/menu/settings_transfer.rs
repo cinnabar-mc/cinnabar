@@ -69,7 +69,11 @@ impl MenuRuntime {
                     video: self.video_preferences(),
                 };
                 let directory = self.layout.settings_exports_dir();
-                self.preferences.transfer.worker.export(directory, profile)
+                let desktop = self.displayed_desktop_scale();
+                self.preferences
+                    .transfer
+                    .worker
+                    .export(directory, profile, desktop)
             }
             SettingsTransferAction::Import => transfer.worker.import(),
             SettingsTransferAction::ConfirmImport => {

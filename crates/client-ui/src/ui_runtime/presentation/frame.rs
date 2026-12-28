@@ -37,7 +37,7 @@ impl UiPresentationRuntime {
         player_runtime: &player_state::PlayerState,
         nodes: &mut Vec<UiNode>,
         next_id: &mut u32,
-        geometry: Option<HudGeometry>,
+        geometry: Option<GuiGeometry>,
     ) -> Result<(), UiPresentationError> {
         let Some(geometry) = geometry else {
             return Ok(());

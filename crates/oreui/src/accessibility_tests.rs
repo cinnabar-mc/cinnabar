@@ -826,6 +826,58 @@ fn gui_scale_percentages_produce_valid_accessibility_metrics_at_every_dpi() {
 }
 
 #[test]
+fn desktop_settings_controls_follow_every_gui_scale_percentage() {
+    use ui::{DesktopGuiScale, GuiScaleModifier, GuiScalePercent};
+
+    let physical = [1920, 1080];
+    let desktop = DesktopGuiScale::for_window(physical);
+    let mut screen = OreUiScreen::default();
+    let mut view = crate::test_support::settings_view("accessibility_forced_index");
+    for extra_large in [false, true] {
+        Arc::make_mut(&mut view.settings_options)
+            .set(option_index(EXTRA_LARGE_UI), i32::from(extra_large));
+        let magnification = f32::from(u8::from(extra_large));
+        for dpi in [DpiScale::MIN, 1.0, DpiScale::MAX] {
+            let size = physical.map(|side| side as f32 / dpi);
+            let mut default_size = [0.0; 2];
+            let default_gui = desktop.scale(GuiScaleModifier::default());
+            for value in std::iter::once(GuiScalePercent::DEFAULT.get())
+                .chain(GuiScalePercent::MIN..=GuiScalePercent::MAX)
+            {
+                view.gui_scale_percent = GuiScalePercent::new(value).unwrap();
+                let gui = desktop.scale(GuiScaleModifier::Percent(view.gui_scale_percent));
+                let metrics = TextMetrics::for_gui_scale(DpiScale::new(dpi).unwrap(), gui);
+                let frame = paint(&mut screen, &view, metrics, size);
+                let (_, back) = frame
+                    .hits
+                    .iter()
+                    .find(|(action, _)| *action == MenuAction::AddBack)
+                    .unwrap();
+                let settings = screen.take_paint().unwrap();
+                let (_, scale, _) = settings
+                    .geometry
+                    .slider_tracks
+                    .iter()
+                    .find(|(action, _, _)| matches!(action, MenuAction::SettingsScale(_)))
+                    .unwrap();
+                let heights = [back.height(), scale.height()];
+                if view.gui_scale_percent == GuiScalePercent::DEFAULT {
+                    default_size = heights;
+                }
+                let ratio = (gui + magnification) / (default_gui + magnification);
+                for (actual, default) in heights.into_iter().zip(default_size) {
+                    let expected = default * ratio;
+                    assert!(
+                        (actual - expected).abs() < 0.001,
+                        "{value}%, DPI {dpi}, extra large {extra_large}: {actual} != {expected}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn settings_keep_painted_controls_clickable_at_small_and_large_percentages() {
     use ui::{DesktopGuiScale, GuiScaleModifier, GuiScalePercent};
 

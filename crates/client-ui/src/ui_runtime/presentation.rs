@@ -61,7 +61,7 @@ pub mod texture_atlas;
 
 pub use debug_overlay::DebugLines;
 pub use hud_layout::HudFrame;
-use hud_layout::{HudGeometry, HudLayout};
+use hud_layout::HudLayout;
 use launcher::menu::{MenuAction, MenuView};
 use primitives::rect;
 #[cfg(any(test, feature = "test-support"))]
@@ -112,6 +112,38 @@ impl From<ui_engine::engine::screen::PaintError> for UiPresentationError {
             PaintError::Text(error) => Self::Text(error),
             PaintError::Tree(error) => Self::Tree(error),
         }
+    }
+}
+
+/// A GUI coordinate space inside the window's safe area.
+#[derive(Clone, Copy)]
+struct GuiGeometry {
+    /// Logical pixels per GUI pixel.
+    scale: f32,
+    gui_width: f32,
+    gui_height: f32,
+}
+
+impl GuiGeometry {
+    fn new(
+        physical_size: [u32; 2],
+        dpi_scale: f32,
+        safe_area: SafeArea,
+        scale: f32,
+    ) -> Option<Self> {
+        if !(dpi_scale.is_finite() && dpi_scale > 0.0 && scale.is_finite() && scale > 0.0) {
+            return None;
+        }
+        let gui_width =
+            (physical_size[0] as f32 / dpi_scale - safe_area.left() - safe_area.right()) / scale;
+        let gui_height =
+            (physical_size[1] as f32 / dpi_scale - safe_area.top() - safe_area.bottom()) / scale;
+        (gui_width.is_finite() && gui_width > 0.0 && gui_height.is_finite() && gui_height > 0.0)
+            .then_some(Self {
+                scale,
+                gui_width,
+                gui_height,
+            })
     }
 }
 

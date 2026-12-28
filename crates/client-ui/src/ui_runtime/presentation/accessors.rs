@@ -245,13 +245,14 @@ impl UiPresentationRuntime {
         &self,
         physical_size: [u32; 2],
         dpi_scale: f32,
-    ) -> Option<HudGeometry> {
-        HudGeometry::new(
+    ) -> Option<GuiGeometry> {
+        GuiGeometry::new(
             physical_size,
             dpi_scale,
             self.safe_area,
-            self.effective_gui_scale(physical_size),
+            self.effective_gui_scale(physical_size) / dpi_scale,
         )
+        .filter(|geometry| geometry.fits_hud())
     }
 
     /// The fixed GUI override, if one was requested.

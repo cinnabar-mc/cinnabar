@@ -382,32 +382,42 @@ fn settings_long_choice_picker_owns_pointer_input_and_scroll_views() {
 fn settings_gui_scale_has_200_hit_targets_and_an_unmarked_track() {
     let view = settings_view("accessibility_forced_index");
     for width in [320.0, 1280.0] {
-        let mut tracks = Vec::new();
-        let mut mark_size = [0.0; 2];
-        let (_, hits, nodes) = super::review_tests::paint(HashMap::new(), |canvas| {
-            let fit = (width / canvas.r(40.0)).min(1.0);
-            mark_size = [canvas.r(crate::theme::EDGE) * fit, canvas.r(1.2) * fit];
-            settings::draw(
-                canvas,
-                &view,
-                [width, 2000.0],
-                &|_| None,
-                None,
-                &mut Default::default(),
-            )
-            .unwrap();
-            tracks.extend(
-                canvas
-                    .slider_tracks
-                    .iter()
-                    .filter(|(action, _, _)| matches!(action, MenuAction::SettingsScale(_)))
-                    .map(|(_, track, _)| *track),
-            );
-        });
-        let [track] = tracks[..] else {
-            panic!("the GUI-scale row draws exactly one slider track at width {width}");
+        let paint = |offsets| {
+            let mut tracks = Vec::new();
+            let (areas, hits, nodes) = super::review_tests::paint(offsets, |canvas| {
+                settings::draw(
+                    canvas,
+                    &view,
+                    [width, 2000.0],
+                    &|_| None,
+                    None,
+                    &mut Default::default(),
+                )
+                .unwrap();
+                tracks.extend(
+                    canvas
+                        .slider_tracks
+                        .iter()
+                        .filter(|(action, _, _)| matches!(action, MenuAction::SettingsScale(_)))
+                        .map(|(_, track, _)| *track),
+                );
+            });
+            let [track] = tracks[..] else {
+                panic!("the GUI-scale row draws exactly one slider track at width {width}");
+            };
+            (track, areas, hits, nodes)
         };
+        let (track, areas, _, _) = paint(HashMap::new());
+        let position = centre(track);
+        let area = areas
+            .into_iter()
+            .find(|area| (area.viewport.min().x()..area.viewport.max().x()).contains(&position.x()))
+            .expect("the slider belongs to a scrolling settings column");
+        let offset = (position.y() - centre(area.viewport).y()).clamp(0.0, area.max);
+        let (track, _, hits, nodes) = paint(HashMap::from([(area.key, offset)]));
         let track_y = centre(track).y();
+        let rem = track.height() / 3.2;
+        let mark_size = [crate::theme::EDGE * rem, 1.2 * rem];
         let has_tick = nodes.iter().any(|node| {
             let bounds = node.bounds();
             if !matches!(node.visual(), ui::UiVisual::Solid { color, .. } if *color == crate::theme::BORDER)
@@ -432,7 +442,9 @@ fn settings_gui_scale_has_200_hit_targets_and_an_unmarked_track() {
                 let bounds = hits
                     .iter()
                     .find_map(|(candidate, bounds)| (*candidate == action).then_some(*bounds))
-                    .expect("each GUI modifier has its own slider stop");
+                    .unwrap_or_else(|| {
+                        panic!("missing the {percent}% stop at width {width} on {track:?}")
+                    });
                 assert_eq!(hit(&hits, centre(bounds)), Some(action));
                 assert!(bounds.min().y() <= track.min().y() && bounds.max().y() >= track.max().y());
                 centre(bounds).x()

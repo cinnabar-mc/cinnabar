@@ -340,14 +340,15 @@ impl Transitions {
             visible: true,
         });
         state.touched = true;
-        if !state.visible {
+        if immediate || !state.visible {
             state.visible = true;
             state.target = target;
             state.active = false;
+            return target as f32;
         }
         let current = state.sample(seconds);
         if target != state.target {
-            if immediate || current == target {
+            if current == target {
                 state.active = false;
             } else {
                 let reversing = state.active && target == state.reversing_start;

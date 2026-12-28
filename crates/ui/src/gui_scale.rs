@@ -69,6 +69,15 @@ impl GuiScaleModifier {
             || matches!(self, Self::LegacyOffset(offset) if offset >= 0)
     }
 
+    /// Decodes a scale key when present. Serde's field default handles an omitted key.
+    pub fn deserialize_saved_key<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+        T: serde::Deserialize<'de>,
+    {
+        T::deserialize(deserializer).map(Some)
+    }
+
     /// Decodes the saved keys, preferring an explicit percentage.
     pub fn from_saved(
         percent: Option<u16>,
