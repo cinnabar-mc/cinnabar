@@ -115,42 +115,42 @@ impl ActorAnimationStore {
         else {
             return;
         };
-        let count: usize = state
-            .server_animations
+        let controllers = &mut state.server_animations;
+        let index = controllers
             .iter()
-            .map(|controller| controller.definitions.len())
-            .sum();
-        let controller = match state
-            .server_animations
-            .iter()
-            .position(|controller| controller.name == request.controller)
+            .position(|c| c.name == request.controller);
+        let existing = index.and_then(|i| controllers[i].find(&request.animation));
+        if existing.is_none()
+            && controllers
+                .iter()
+                .map(|c| c.definitions.len())
+                .sum::<usize>()
+                >= MAX_ACTOR_ACTION_HISTORY
+            && !controllers.iter_mut().any(|c| c.evict_unused(&request))
         {
-            Some(index) => &mut state.server_animations[index],
-            None if count < MAX_ACTOR_ACTION_HISTORY => {
-                state.server_animations.push(Controller {
+            return;
+        }
+        let controller = match index {
+            Some(index) => &mut controllers[index],
+            None => {
+                controllers.push(Controller {
                     name: Arc::clone(&request.controller),
                     definitions: Vec::new(),
                     current: None,
                     outgoing: None,
                 });
-                state.server_animations.last_mut().unwrap()
+                controllers.last_mut().unwrap()
             }
-            None => return,
         };
-        let definition = match controller
-            .definitions
-            .iter()
-            .position(|definition| definition.request.animation == request.animation)
-        {
+        let definition = match existing {
             Some(index) => {
                 controller.definitions[index] = Definition { request, symbol };
                 index
             }
-            None if count < MAX_ACTOR_ACTION_HISTORY => {
+            None => {
                 controller.definitions.push(Definition { request, symbol });
                 controller.definitions.len() - 1
             }
-            None => return,
         };
         let now = self.completed_tick.saturating_sub(state.lifetime_epoch);
         controller.change(Some(definition), now, runtime_id);
@@ -166,6 +166,68 @@ impl ActorAnimationStore {
 }
 
 impl Controller {
+    /// State names are scoped to the controller that received the packet.
+    fn find(&self, name: &str) -> Option<usize> {
+        self.definitions
+            .iter()
+            .position(|d| d.request.animation.as_ref() == name)
+    }
+
+    /// Reclaims one slot under pressure, preserving the incoming transition chain and blend.
+    fn evict_unused(&mut self, incoming: &Request) -> bool {
+        let replacing = self.name == incoming.controller;
+        let mut live = [false; MAX_ACTOR_ACTION_HISTORY];
+        let mut next = if replacing {
+            self.find(&incoming.next_state)
+        } else {
+            self.current.as_ref().map(|playing| playing.definition)
+        };
+        while let Some(index) = next {
+            if live[index] {
+                break;
+            }
+            live[index] = true;
+            next = self.find(&self.definitions[index].request.next_state);
+        }
+        let blending = if replacing {
+            self.current
+                .as_ref()
+                .filter(|playing| self.definitions[playing.definition].request.blend_out > 0.0)
+        } else {
+            self.outgoing.as_ref().map(|outgoing| &outgoing.playing)
+        };
+        if let Some(playing) = blending {
+            live[playing.definition] = true;
+        }
+        let Some(slot) = live[..self.definitions.len()]
+            .iter()
+            .position(|&used| !used)
+        else {
+            return false;
+        };
+        if replacing {
+            self.outgoing = None;
+            if self
+                .current
+                .as_ref()
+                .is_some_and(|playing| playing.definition == slot)
+            {
+                self.current = None;
+            }
+        }
+        self.definitions.remove(slot);
+        for playing in self.current.iter_mut().chain(
+            self.outgoing
+                .iter_mut()
+                .map(|outgoing| &mut outgoing.playing),
+        ) {
+            if playing.definition > slot {
+                playing.definition -= 1;
+            }
+        }
+        true
+    }
+
     fn change(&mut self, definition: Option<usize>, now: u64, seed: u64) {
         self.outgoing = self.current.take().and_then(|playing| {
             let duration = self.definitions[playing.definition].request.blend_out;
@@ -196,7 +258,7 @@ pub(super) struct SelectionInput<'a> {
 pub(super) fn select(
     evaluator: &Evaluator<'_>,
     variables: &mut MolangVariables,
-    controllers: &mut [Controller],
+    controllers: &mut Vec<Controller>,
     input: SelectionInput<'_>,
     clips: &mut Vec<WeightedClip>,
     budget: &mut EvalBudget<'_>,
@@ -206,7 +268,7 @@ pub(super) fn select(
         clocks,
         advance,
     } = input;
-    for controller in controllers {
+    for controller in &mut *controllers {
         budget.charge_work()?;
         if advance {
             let transition = if let Some(playing) = controller.current.as_mut() {
@@ -250,10 +312,7 @@ pub(super) fn select(
                 None
             };
             if let Some(next) = transition {
-                let target = controller
-                    .definitions
-                    .iter()
-                    .position(|definition| definition.request.animation == next);
+                let target = controller.find(&next);
                 controller.change(target, evaluator.life_tick, evaluator.actor.runtime_id());
             }
         }
@@ -271,20 +330,63 @@ pub(super) fn select(
             )?;
         }
         if let Some(playing) = controller.current.as_ref() {
-            append(
+            let definition = &controller.definitions[playing.definition];
+            let selected = append(
                 evaluator.assets,
                 geometry,
-                &controller.definitions[playing.definition],
+                definition,
                 playing,
                 amount,
                 clips,
             )?;
+            // Keep this tick's selection so the last interval still delivers its events.
+            if advance
+                && definition.request.stop.is_none()
+                && let Some(index) = selected
+                && one_shot_finished(evaluator, clocks, index, playing.started)
+            {
+                controller.current = None;
+            }
         }
         if advance && amount >= 1.0 {
             controller.outgoing = None;
         }
     }
+    if advance {
+        controllers
+            .retain(|controller| controller.current.is_some() || controller.outgoing.is_some());
+    }
     Ok(())
+}
+
+/// A scripted clock can rewind past the end of a one-shot clip.
+fn one_shot_finished(
+    evaluator: &Evaluator<'_>,
+    clocks: &clock::ClipClocks,
+    index: usize,
+    started: u64,
+) -> bool {
+    let clip = &evaluator.assets.animation_clips()[index];
+    if clip.loop_mode != EntityAnimationLoop::Once || clip.anim_time_update.is_some() {
+        return false;
+    }
+    let delay = match evaluator
+        .assets
+        .clip_schedule(clip.symbol)
+        .and_then(|s| s.start_delay)
+    {
+        Some(_) => {
+            let Some(&delay) = clocks
+                .delays
+                .get(&(clip.symbol, started, clock::Basis::Lifetime))
+            else {
+                return false;
+            };
+            delay
+        }
+        None => 0.0,
+    };
+    elapsed(evaluator.life_tick, started) - delay > clip.length_seconds.get()
 }
 
 /// Packet definitions can select clips outside the entity's initially bound animation graph.
@@ -323,10 +425,11 @@ fn append(
     playing: &Playing,
     weight: f32,
     clips: &mut Vec<WeightedClip>,
-) -> Result<(), EvalError> {
+) -> Result<Option<usize>, EvalError> {
     if weight > f32::EPSILON {
+        let clip = resolve(assets, geometry, definition.symbol)?;
         clips.push(WeightedClip {
-            clip: resolve(assets, geometry, definition.symbol)?,
+            clip,
             weight,
             started_tick: playing.started,
             clock: clock::Basis::Lifetime,
@@ -334,6 +437,56 @@ fn append(
             loop_ends: 0.0,
             blend: None,
         });
+        return Ok(Some(clip));
     }
-    Ok(())
+    Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A packet definition with a named transition and a visible outgoing blend.
+    fn request(controller: &str, animation: &str, next: &str) -> Request {
+        Request {
+            animation: animation.into(),
+            controller: controller.into(),
+            next_state: next.into(),
+            stop: None,
+            blend_out: 0.5,
+        }
+    }
+
+    #[test]
+    fn eviction_preserves_blends_and_reachable_cycles_across_index_changes() {
+        let mut controller = Controller {
+            name: "main".into(),
+            definitions: [("idle", ""), ("a", "b"), ("b", "a"), ("fade", "")]
+                .into_iter()
+                .map(|(name, next)| Definition {
+                    request: Arc::new(request("main", name, next)),
+                    symbol: 0,
+                })
+                .collect(),
+            current: None,
+            outgoing: None,
+        };
+        controller.change(Some(3), 0, 0);
+        controller.change(Some(1), 1, 0);
+        let other = request("other", "start", "");
+        assert!(controller.evict_unused(&other));
+        assert!(!controller.evict_unused(&other));
+        assert_eq!(controller.find("idle"), None);
+        assert_eq!(
+            controller.current.as_ref().unwrap().definition,
+            controller.find("a").unwrap()
+        );
+        assert_eq!(
+            controller.outgoing.as_ref().unwrap().playing.definition,
+            controller.find("fade").unwrap()
+        );
+        assert!(controller.evict_unused(&request("main", "start", "b")));
+        assert!(controller.find("fade").is_none());
+        assert!(controller.find("b").is_some());
+    }
 }

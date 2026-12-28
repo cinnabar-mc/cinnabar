@@ -348,6 +348,56 @@ fn a_replacing_evaluation_with_a_later_clock_adds_only_the_effects_it_newly_pass
     assert_eq!([0.1, 0.5].map(|time| due(&spans, time)), [1, 1]);
 }
 
+#[test]
+fn stopped_server_controllers_leave_room_for_new_animations() {
+    for mode in [
+        EntityAnimationLoop::HoldOnLastFrame,
+        EntityAnimationLoop::Once,
+    ] {
+        let mut scene = Scene::configured(
+            mode,
+            0.08,
+            [0.0, 0.0, 0.04],
+            EntityOffscreenUpdate::Hold,
+            unbind_animation,
+        );
+        scene.store.set_server_animation_compiler(|_, _| {
+            Some(crate::test_support::setup_program(
+                &[],
+                &[MolangOp::Push(scalar(1.0))],
+            ))
+        });
+        scene.tick(None);
+        for i in 0..=MAX_ACTOR_ACTION_HISTORY {
+            let stop = mode == EntityAnimationLoop::HoldOnLastFrame && i < MAX_ACTOR_ACTION_HISTORY;
+            let request = scene
+                .store
+                .prepare_server_animation(&protocol::ActorActionEvent {
+                    actor_runtime_ids: Arc::from([scene.runtime_id()]),
+                    kind: protocol::ActorActionKind::Custom {
+                        animation: "animation.item".into(),
+                        controller: format!("fixture.{i}").into(),
+                        next_state: "".into(),
+                        stop_expression: if stop { "1" } else { "" }.into(),
+                        stop_expression_version: 0,
+                    },
+                    data: 0.0,
+                    swing_source: None,
+                })
+                .unwrap();
+            scene
+                .store
+                .start_server_animation(scene.runtime_id(), request);
+            assert_eq!(
+                scene.tick(None),
+                usize::from(!stop),
+                "{mode:?} controller {i}"
+            );
+            assert_eq!(scene.tick(None), 0);
+        }
+    }
+}
+
 /// A server animation's clock outlives an actor reset, so the replay must also take the clock
 /// from before the tick, or its script counts as run while the script's write is replaced.
 #[test]
