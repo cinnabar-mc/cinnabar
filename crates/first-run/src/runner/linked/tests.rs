@@ -148,6 +148,8 @@ impl<F: FnMut(&Prompt) -> bool> GateHost for Player<'_, F> {
 
     fn choose(&mut self, prompt: &Prompt) -> Option<usize> {
         self.titles.push(prompt.title.clone());
+        // Pressing Retry forever would hang a setup that can never succeed.
+        assert!(self.titles.len() < 5, "{}: {}", prompt.title, prompt.body);
         (self.answer)(prompt).then_some(0)
     }
 }
