@@ -541,6 +541,26 @@ fn a_block_placed_into_water_keeps_it() -> Result<()> {
     Ok(())
 }
 
+/// An update that names another block is counted and leaves the session running.
+#[test]
+fn a_mismatched_block_entity_update_is_ignored() -> Result<()> {
+    let mut terrain = fixture()?;
+    let physics = registries()?;
+    load_air_column(&mut terrain, 0, 0)?;
+    // A compound with only `x: 5`.
+    let nbt = vec![0x0a, 0x00, 0x03, 0x01, b'x', 0x0a, 0x00];
+    terrain.apply(
+        WorldEvent::BlockEntityUpdate(protocol::BlockEntityUpdateEvent {
+            dimension: 0,
+            position: [0; 3],
+            nbt,
+        }),
+        &physics,
+    )?;
+    assert_eq!(terrain.ignored["BlockEntityUpdate"], 1);
+    Ok(())
+}
+
 /// Movement must meet an absent column as a wall instead of failing the query.
 #[test]
 fn an_unloaded_column_is_a_movement_barrier() -> Result<()> {

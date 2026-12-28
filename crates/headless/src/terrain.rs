@@ -269,6 +269,7 @@ impl Terrain {
         self.order.clear();
         // Replies still on their way name no pending column, so they are skipped.
         self.replies.clear();
+        self.authority.clear_block_events();
         self.authority
             .commit_dimension_change(self.motion.sequence, change);
         self.interactions.item_use.cancel_for_respawn();
@@ -578,8 +579,11 @@ impl Terrain {
                     .terrain()
                     .is_sub_chunk_loaded(key.sub_chunk())
                 {
-                    let nbt = world::DecodedBlockEntities::decode_live(key, &update.nbt)?;
-                    self.authority.commit_block_entity_update(key, nbt)?;
+                    let committed = world::DecodedBlockEntities::decode_live(key, &update.nbt)
+                        .and_then(|nbt| self.authority.commit_block_entity_update(key, nbt));
+                    if committed.is_err() {
+                        self.count_ignored("BlockEntityUpdate".into());
+                    }
                 }
             }
             WorldEvent::BlockEvent(event) => self
