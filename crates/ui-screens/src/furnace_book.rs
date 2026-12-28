@@ -155,9 +155,7 @@ pub(crate) fn hit(screen: &str, region: &HitRegion) -> Option<InventoryCellHit> 
         return None;
     }
     if region.collection.as_deref() == Some("recipe_book") {
-        return Some(InventoryCellHit::RecipeBook(
-            u16::try_from(region.collection_index?).ok()?,
-        ));
+        return Some(InventoryCellHit::RecipeBook(region.collection_index?));
     }
     if region.kind == HitKind::EditBox {
         return Some(InventoryCellHit::CreativeSearch);

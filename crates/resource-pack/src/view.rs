@@ -133,6 +133,30 @@ impl LayeredPackView {
         }
     }
 
+    /// Streams matching files from low to high priority, preserving archive order per layer.
+    /// The listing itself is a dependency even if the stack is empty or only the order changes.
+    pub fn read_archive_files<'a>(
+        &'a self,
+        prefix: &'a str,
+        suffix: &'a str,
+        limit: u64,
+    ) -> impl Iterator<Item = (&'a str, Arc<[u8]>)> {
+        if let Some(dependencies) = &self.dependencies {
+            dependencies.extend([crate::PackDependency::ArchiveDirectory {
+                prefix: prefix.into(),
+                suffix: suffix.into(),
+            }]);
+        }
+        self.stack.packs().iter().flat_map(move |pack| {
+            pack.archive_files(prefix, suffix)
+                .into_iter()
+                .filter_map(move |path| {
+                    self.track_file(path, limit);
+                    Some((path, pack.read_shared(path, limit).ok()??))
+                })
+        })
+    }
+
     /// Lists the union of logical files under `prefix` in lexical order.
     #[must_use]
     pub fn list(&self, prefix: &str) -> Vec<&str> {

@@ -95,42 +95,44 @@ pub fn prepare_environment(
 
 /// Stream definitions before routes so lower layers can't exhaust a file list before overrides.
 fn environment_files(view: &LayeredPackView) -> impl Iterator<Item = (&str, Arc<[u8]>)> {
-    ["fogs/", "biomes/"].into_iter().flat_map(move |prefix| {
-        // An empty stack has no PackLayer to record the lookup.
-        view.track_directory(prefix);
-        view.layers().flat_map(move |pack| {
-            pack.files_under(prefix)
-                .into_vec()
-                .into_iter()
-                .filter(|path| path.ends_with(".json"))
-                .filter_map(move |path| Some((path, pack.read_shared(path).ok()??)))
-        })
+    ["fogs/", "biomes/"]
+        .into_iter()
+        .flat_map(move |prefix| json_files(view, prefix))
+}
+
+/// Streams shared documents in layer and path order, including repeated paths across layers.
+fn json_files<'a>(
+    view: &'a LayeredPackView,
+    prefix: &'a str,
+) -> impl Iterator<Item = (&'a str, Arc<[u8]>)> {
+    // An empty stack has no PackLayer to record the lookup.
+    view.track_directory(prefix);
+    view.layers().flat_map(move |pack| {
+        pack.files_under(prefix)
+            .into_vec()
+            .into_iter()
+            .filter(|path| path.ends_with(".json"))
+            .filter_map(move |path| Some((path, pack.read_shared(path).ok()??)))
     })
 }
 
-/// Reads bounded JSON layers, allowing the higher pack to replace a named definition.
-fn layered_json(view: &LayeredPackView, prefix: &str) -> Vec<(String, Box<[u8]>)> {
-    let mut result = Vec::new();
-    let mut total = 0;
-    for pack in view.layers() {
-        for path in pack
-            .files_under(prefix)
-            .iter()
-            .filter(|path| path.ends_with(".json"))
-        {
-            let Some(bytes) = pack.read_file(path).ok().flatten() else {
-                continue;
-            };
-            total += bytes.len();
-            if total > resource_pack::MAX_WINNING_BYTES
-                || result.len() >= resource_pack::MAX_WINNING_FILES
-            {
-                return result;
-            }
-            result.push(((*path).to_owned(), bytes));
-        }
-    }
-    result
+/// Bounds the source bytes parsed for one family without limiting the number of documents.
+fn layered_json<'a>(
+    view: &'a LayeredPackView,
+    prefix: &'a str,
+) -> impl Iterator<Item = (&'a str, Arc<[u8]>)> {
+    bounded_json(json_files(view, prefix))
+}
+
+/// Charges source bytes as the caller visits each document.
+fn bounded_json<'a>(
+    files: impl Iterator<Item = (&'a str, Arc<[u8]>)>,
+) -> impl Iterator<Item = (&'a str, Arc<[u8]>)> {
+    let mut total = 0usize;
+    files.take_while(move |(_, bytes)| {
+        total = total.saturating_add(bytes.len());
+        total <= resource_pack::MAX_WINNING_BYTES
+    })
 }
 
 /// Applies client-biome components only when their fog route resolves, retaining absent values.
