@@ -139,18 +139,18 @@ summary = "No sustained streamed-world run has joined, moved at speed and broken
 closes_when = "A recorded run meets the live-testing frame, streaming and mutation budgets."
 
 [[gap]]
-id = "world-custom-dimension-transfer"
-kind = "unverified"
-paths = ["crates/client-world/src/authority/dimension_ranges.rs", "crates/protocol/src/dimension.rs"]
-summary = "Transfers between custom dimensions have no live acceptance."
-closes_when = "A live server transfer through custom dimensions renders and plays correctly."
-
-[[gap]]
 id = "world-blocks-outside-height"
 kind = "unverified"
 paths = ["crates/chunk-pipeline/src/stream/construction.rs", "crates/chunk-pipeline/src/stream/residency.rs"]
 summary = "Plain and synchronized block updates outside dimension bounds, including writes before a custom height arrives, lack a retail comparison."
 closes_when = "Version-matched retail and Cinnabar runs agree on collision after out-of-range Nether updates and late custom height definitions."
+
+[[gap]]
+id = "world-custom-dimension-transfer"
+kind = "unverified"
+paths = ["crates/client-world/src/authority/dimension_ranges.rs", "crates/protocol/src/dimension.rs"]
+summary = "Transfers between custom dimensions have no live acceptance."
+closes_when = "A live server transfer through custom dimensions renders and plays correctly."
 
 [[gap]]
 id = "world-legacy-dimension-range"
