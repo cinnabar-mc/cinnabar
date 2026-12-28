@@ -381,10 +381,9 @@ impl PlayerInventoryLedger {
             if matches!(
                 rollback,
                 RollbackAuthority::Unknown | RollbackAuthority::AcceptedAlias(_)
-            ) {
-                if let Some(held) = &mut backing {
-                    held.stack.stack_network_id = 0;
-                }
+            ) && let Some(held) = &mut backing
+            {
+                held.stack.stack_network_id = 0;
             }
             self.confirmed.set(cell, backing);
             if rejected
