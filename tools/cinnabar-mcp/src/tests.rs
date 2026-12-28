@@ -46,6 +46,7 @@ fn tools_list_names_every_tool() {
             "sign_in_fixture",
             "test_accounts",
             "global_packs",
+            "local_worlds",
             "log_filter_set",
             "log_filter_get",
             "crash",
@@ -554,4 +555,57 @@ fn look_at_relays_target_and_returns_resolved_angles() {
     assert_eq!(result["pitch"], -30.0);
     assert_eq!(result["target"], json!([1.0, 2.0, 3.0]));
     game_loop.join().unwrap();
+}
+
+#[test]
+fn local_world_schema_and_commands_use_one_action_and_resolve_pack_paths() {
+    use developer_control::protocol::{LocalWorldAction, LocalWorlds, WorldPackKind};
+    let definitions = crate::definitions::definitions();
+    let schema = &definitions
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["name"] == "local_worlds")
+        .unwrap()["inputSchema"];
+    let actions = schema["properties"]["action"]["oneOf"].as_array().unwrap();
+    let repo = Path::new("/checkout");
+    let call =
+        |args| commands::command("local_worlds", &args, repo, repo).map(|(command, _)| command);
+    assert_eq!(
+        call(json!({})).unwrap(),
+        Command::LocalWorlds(LocalWorlds::default())
+    );
+    for action in &actions[0]["enum"].as_array().unwrap()[..] {
+        call(json!({"action": action})).unwrap();
+    }
+    for (name, fields) in [
+        ("create", json!({"name": "Test", "flat": true})),
+        ("inspect", json!({"id":"a"})),
+        ("open", json!({"id":"a"})),
+        ("delete", json!({"id":"a"})),
+    ] {
+        assert!(actions.iter().any(|schema| schema["required"][0] == name));
+        call(json!({"action": {(name): fields}})).unwrap();
+    }
+    let import = actions
+        .iter()
+        .find(|schema| schema["required"][0] == "import")
+        .unwrap();
+    assert_eq!(
+        import["properties"]["import"]["required"],
+        json!(["id", "kind", "path"])
+    );
+    for path in ["fixtures/test.mcaddon", "/absolute/test.mcpack", "test.zip"] {
+        assert_eq!(
+            call(json!({"action":{"import":{"id":"a","kind":"resource","path":path}}})).unwrap(),
+            Command::LocalWorlds(LocalWorlds {
+                action: LocalWorldAction::Import {
+                    id: "a".into(),
+                    kind: WorldPackKind::Resource,
+                    path: repo.join(path)
+                }
+            })
+        );
+    }
+    assert!(call(json!({"action":"delete","id":"a"})).is_err());
 }

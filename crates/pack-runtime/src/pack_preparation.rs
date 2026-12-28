@@ -8,6 +8,9 @@ use std::{collections::HashSet, sync::Arc};
 pub struct PackInputs {
     /// Required stacks exclude the player's global packs for the whole session.
     pub stack_required: bool,
+    /// Enabled StartGame toggles, in server order, independent of any saved world settings.
+    #[cfg(feature = "developer-control")]
+    pub experiments: Vec<Arc<str>>,
     pub blocks: protocol::CustomBlocks,
     pub icons: Vec<(Arc<str>, Arc<str>)>,
     pub block_items: Vec<(Arc<str>, Arc<str>)>,
@@ -137,6 +140,14 @@ pub fn prepare_session_packs(
     PackPreparation {
         inputs: Arc::new(PackInputs {
             stack_required,
+            #[cfg(feature = "developer-control")]
+            experiments: game_data
+                .settings
+                .experiments
+                .iter()
+                .filter(|(_, enabled)| *enabled)
+                .map(|(name, _)| Arc::clone(name))
+                .collect(),
             blocks,
             icons: game_data.items.icon_keys.to_vec(),
             block_items: block_items.to_vec(),
@@ -446,6 +457,16 @@ impl ResourcePackAdmissionState {
 mod tests {
     use super::*;
     use std::cell::RefCell;
+
+    #[cfg(feature = "developer-control")]
+    #[test]
+    fn only_active_experiments_follow_the_join_even_with_no_packs() {
+        let mut game = protocol::GameData::default();
+        game.settings.experiments =
+            Box::new([("unknown".into(), true), ("disabled".into(), false)]);
+        let prepared = prepare_session_packs(Default::default(), &game, u64::MAX);
+        assert_eq!(prepared.inputs.experiments, [Arc::<str>::from("unknown")]);
+    }
 
     #[test]
     fn required_pack_rejection_stays_between_subscriber_compile_and_completion() {

@@ -362,6 +362,15 @@ impl PackReload {
         self.revision += 1;
     }
 
+    /// Borrows the admitted server layers and startup inputs for the current session alone.
+    #[cfg(feature = "developer-control")]
+    pub(crate) fn server_packs(&self) -> Option<(&ValidatedPackStack, &PackInputs)> {
+        match &self.scope {
+            ReloadScope::Session { server, inputs, .. } => Some((server, inputs)),
+            ReloadScope::Menu | ReloadScope::Transfer => None,
+        }
+    }
+
     /// Whether a joined session's server layers are in effect.
     pub(crate) fn has_active_session(&self) -> bool {
         matches!(self.scope, ReloadScope::Session { .. })

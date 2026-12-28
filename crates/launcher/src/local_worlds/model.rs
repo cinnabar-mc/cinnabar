@@ -199,7 +199,7 @@ pub enum Event {
     PackStageFailed(u64, String),
     Status(WorldStatus),
     Prefs(Prefs, BdsStatus),
-    EulaRequired,
+    EulaRequired(String),
     EulaAccepted,
     /// Where an export was saved, or `None` when the dialog was cancelled.
     Exported(Option<PathBuf>),
@@ -283,7 +283,7 @@ impl WorldsMenu {
             error: self.error.clone(),
             prompt: self.prompt(),
             progress: self.progress(),
-            busy: self.busy,
+            busy: self.busy(),
             bds_can_run: self.bds_can_run(),
             bds_unavailable: self.unavailable,
             exported: self.exported.clone(),
@@ -304,9 +304,9 @@ impl WorldsMenu {
         self.error.as_deref()
     }
 
-    /// True while a request is in flight; the UI should disable its buttons.
+    /// Blocks new requests until the worker replies or the caller takes the pending join.
     pub fn busy(&self) -> bool {
-        self.busy
+        self.busy || self.ready.is_some()
     }
 
     /// Takes the id of a world that finished opening; the caller then joins the session endpoint.
@@ -443,7 +443,6 @@ impl WorldsMenu {
         self.in_world.reset();
         self.opening = Some(id.clone());
         self.opening_status = None;
-        self.ready = None;
         self.screen = Screen::Opening;
         vec![Effect::Open(id)]
     }
@@ -483,7 +482,7 @@ impl WorldsMenu {
                 .into_iter()
                 .collect();
         }
-        if self.busy && !matches!(input, Input::Back) {
+        if self.busy() && !matches!(input, Input::Back) {
             return Vec::new();
         }
         match input {
@@ -907,12 +906,13 @@ impl WorldsMenu {
                 }
                 effects
             }
-            Event::EulaRequired => {
+            Event::EulaRequired(id) if self.opening.as_ref() == Some(&id) => {
                 self.eula_for = self.opening.take();
                 self.busy = false;
                 self.screen = Screen::Eula;
                 Vec::new()
             }
+            Event::EulaRequired(_) => Vec::new(),
             Event::EulaAccepted => {
                 self.busy = false;
                 match self.eula_for.take() {

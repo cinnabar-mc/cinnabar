@@ -673,6 +673,11 @@ impl WorldAuthority {
         self.actors.set_pack_entities(assets);
     }
 
+    /// Counts actor types with an admitted server property schema in this session.
+    pub fn synced_property_schema_count(&self) -> usize {
+        self.actors.synced_property_schema_count()
+    }
+
     /// Seeds `query.property` definitions from pack behavior defaults for entity types the
     /// server has not synced.
     pub fn seed_property_defaults(
