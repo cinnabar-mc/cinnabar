@@ -128,17 +128,7 @@ impl SubChunk {
     pub fn from_runtime_layers(layers: &[[u32; BLOCKS_PER_SUB_CHUNK]]) -> Self {
         let storages = layers
             .iter()
-            .map(|values| {
-                let mut storage = PalettedStorage::uniform(values[0]);
-                let updates: Vec<_> = values
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, value)| **value != values[0])
-                    .map(|(index, value)| (index, *value))
-                    .collect();
-                storage.apply_runtime_updates(&updates);
-                storage
-            })
+            .map(PalettedStorage::from_runtime_ids)
             .collect();
         Self {
             version: 8,
