@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"slices"
 	"sync"
 	"time"
 
@@ -528,8 +529,14 @@ func newSessionDownstream(request sessionConnectRequest, claimed *device.Profile
 		if clientData.DeviceID == "" {
 			return nil, fmt.Errorf("%w: core device ID is empty", errMalformedSession)
 		}
+		clientData.DeviceID = authcache.LoginDeviceID(*claimed)
 		clientData.SelfSignedID = ""
 		clientData.MarkClaims("SelfSignedId")
+		// Vanilla writes its claims sorted by name, which MarkClaims does not keep. A joined session
+		// may set Nonce later; an empty one is not written.
+		clientData.ClaimOrder = append(clientData.ClaimOrder, "Nonce")
+		slices.Sort(clientData.ClaimOrder)
+		clientData.ClaimOrder = slices.Compact(clientData.ClaimOrder)
 	}
 	profile := device.Profile{}
 	if claimed != nil {

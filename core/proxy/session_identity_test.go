@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"slices"
 	"testing"
 	"time"
 
@@ -71,6 +72,7 @@ func TestSessionDialerDerivesSelfSignedIDFromCoreDevice(t *testing.T) {
 			profile.Apply(&want)
 			want.SelfSignedID = ""
 			want.MarkClaims("SelfSignedId")
+			slices.Sort(want.ClaimOrder)
 			wantJSON, err := json.Marshal(want)
 			if err != nil {
 				t.Fatal(err)
@@ -205,5 +207,55 @@ func TestSessionDialerSelfSignedIDVectors(t *testing.T) {
 			}
 			assertSessionDialerSelfSignedID(t, downstream, test.want)
 		})
+	}
+}
+
+// TestSessionLoginClaimsAreSortedAndHashTheWindowsDevice pins the claim order and Win32 device ID a
+// server receives, with and without a host's nonce.
+func TestSessionLoginClaimsAreSortedAndHashTheWindowsDevice(t *testing.T) {
+	t.Parallel()
+	// The saved ID has a random UUID's version and variant digits.
+	profile := device.Profile{OS: protocol.DeviceWin32, Model: "Fixture", ID: "0f0f0f0f0f0f4f0f8f0f0f0f0f0f0f0f"}
+	request := testSessionConnect(t)
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(request.ClientData, &fields); err != nil {
+		t.Fatal(err)
+	}
+	// The Rust client sends sorted claims, an empty PlayFabId and no device claims.
+	fields["PlayFabId"], fields["ProfileHash"] = json.RawMessage(`""`), json.RawMessage(`""`)
+	for _, name := range []string{"SkinId", "UIProfile", "ThirdPartyName"} {
+		if _, ok := fields[name]; !ok {
+			fields[name] = json.RawMessage(`""`)
+		}
+	}
+	fields["UIProfile"] = json.RawMessage(`0`)
+	for _, name := range []string{"DefaultInputMode", "DeviceId", "DeviceModel", "DeviceOS", "SelfSignedId"} {
+		delete(fields, name)
+	}
+	request.ClientData, _ = json.Marshal(fields)
+	for _, nonce := range []string{"", "host-nonce"} {
+		downstream, err := newSessionDownstream(request, &profile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data := downstream.ClientData()
+		data.Nonce = nonce
+		encoded, err := json.Marshal(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var sent login.ClientData
+		if err := json.Unmarshal(encoded, &sent); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.IsSorted(sent.ClaimOrder) {
+			t.Errorf("nonce %q: login claims are not sorted: %v", nonce, sent.ClaimOrder)
+		}
+		if slices.Contains(sent.ClaimOrder, "Nonce") != (nonce != "") || sent.Nonce != nonce {
+			t.Errorf("nonce %q: sent %q", nonce, sent.Nonce)
+		}
+		if want := login.DeviceID("3703a2559ac9fc438feb1f8f169be00b"); sent.DeviceID != want {
+			t.Errorf("login device ID = %q, want %q", sent.DeviceID, want)
+		}
 	}
 }

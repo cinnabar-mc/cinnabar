@@ -272,3 +272,10 @@ kind = "unverified"
 paths = ["app/src/runtime/network/pack_reload.rs", "crates/client-packs/src/resource_packs/join.rs", "crates/client-packs/src/reload_environment/publication.rs", "crates/gameplay/src/movement/session_blocks.rs"]
 summary = "Restoring particles, fog and collisions and applying the new custom block visuals on a packless transfer lack a retail comparison."
 closes_when = "A transfer from a packed hashed world to a packless sequential world matches retail."
+
+[[gap]]
+id = "networking-login-device-id"
+kind = "unverified"
+paths = ["core/authcache/device.go", "core/proxy/session.go"]
+summary = "The hashed Windows device ID and the sorted client data claims lack a comparison with a retail login."
+closes_when = "Decoded retail and client logins on Windows show the same device ID form and claim order."
