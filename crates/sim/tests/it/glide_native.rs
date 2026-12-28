@@ -104,6 +104,34 @@ fn slow_falling_glide_gravity_ignores_vertical_direction() {
     assert_eq!(bits(ordinary), [0x31b2_6d59, 0x3e8c_7e28, 0x3f18_1063]);
 }
 
+/// Levitation lifts the glide after its own gravity and drag. The numbers are two states of one
+/// glide, two ticks apart, that a vanilla server sent.
+#[test]
+fn levitation_lifts_a_glide() {
+    let levitating = MovementEffects {
+        levitation: Some(0),
+        ..MovementEffects::default()
+    };
+    let mut velocity = [0.0, -0.135_93, 0.424_75];
+    for _ in 0..2 {
+        let next = glide(velocity, 0.0, 0.0, None, levitating);
+        velocity = [next.x, next.y, next.z].map(|axis| axis as f32);
+    }
+    assert!((velocity[1] + 0.074_69).abs() < 2.0e-5, "{velocity:?}");
+    assert!((velocity[2] - 0.440_75).abs() < 2.0e-5, "{velocity:?}");
+
+    let plain = glide(velocity, 0.0, 0.0, None, MovementEffects::default());
+    let stronger = MovementEffects {
+        levitation: Some(3),
+        ..levitating
+    };
+    let lifted = plain.y as f32 * 0.8 + 0.04;
+    assert_eq!(
+        bits(glide(velocity, 0.0, 0.0, None, stronger)),
+        bits(Vec3::new(plain.x, f64::from(lifted), plain.z))
+    );
+}
+
 /// A firework boost pulls velocity toward 1.5 times the look before drag.
 #[test]
 fn firework_boost_steers_glide_toward_the_look() {

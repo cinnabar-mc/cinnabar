@@ -289,7 +289,10 @@ pub(super) fn tick_mode(
             super::water::apply_drag(&mut next.velocity, &input, next.on_ground);
             effects::apply_vertical(&mut next.velocity.y, input.effects, 0.0, 1.0);
         }
-        MovementMode::Gliding => {}
+        // The glide has its own gravity and drag, but levitation still lifts it after the move.
+        MovementMode::Gliding => {
+            effects::apply_vertical(&mut next.velocity.y, input.effects, 0.0, 1.0);
+        }
         _ => {
             effects::apply_vertical(
                 &mut next.velocity.y,
