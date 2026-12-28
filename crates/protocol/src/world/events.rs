@@ -155,6 +155,18 @@ pub enum SubChunkResult {
     Unavailable(SubChunkUnavailable),
 }
 
+impl SubChunkResult {
+    /// Borrows the serialized terrain, distinguishing an all-air section
+    /// (no payload) from a request the server could not satisfy.
+    pub fn terrain_payload(&self) -> Result<Option<&[u8]>, SubChunkUnavailable> {
+        match self {
+            Self::Success { payload } => Ok(Some(payload)),
+            Self::AllAir => Ok(None),
+            Self::Unavailable(reason) => Err(*reason),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SubChunkEntryEvent {
     /// Absolute sub-chunk coordinates in X/Y/Z order.
@@ -179,6 +191,8 @@ pub struct SubChunkReplyAdmissionEvent {
     pub dimension: i32,
     /// Absolute sub-chunk coordinates in X/Y/Z order.
     pub positions: Vec<[i32; 3]>,
+    /// Resolver identity shared with every reconstructed part of this reply. Zero for synthetic admission.
+    pub cache_reply_id: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

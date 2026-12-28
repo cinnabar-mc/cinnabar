@@ -372,6 +372,7 @@ enum PendingPacket {
 #[derive(Debug)]
 struct PendingTransaction {
     packet: PendingPacket,
+    cache_reply_id: u64,
     hashes: Vec<u64>,
     unique_hashes: Vec<u64>,
     owned_hashes: Vec<u64>,
@@ -391,6 +392,7 @@ struct PendingBlob {
 #[derive(Debug)]
 struct ReadyTransaction {
     value: ResolverReady,
+    cache_reply_id: u64,
     columns: Vec<ColumnKey>,
     accounted_bytes: usize,
     sequence: u64,

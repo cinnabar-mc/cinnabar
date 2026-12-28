@@ -458,6 +458,8 @@ struct PollBudget {
 
 /// View radii and the bounded pass that retires columns outside them.
 struct Retention {
+    /// Landing columns to commit under the same budget as old-view retirement.
+    landing_columns: VecDeque<cohort::EarlyColumn>,
     unsent_column_deadlines: BTreeMap<ChunkKey, Instant>,
     /// A deferred retention re-evaluation awaits the next poll.
     retention_due: bool,
