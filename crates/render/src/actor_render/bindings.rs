@@ -278,3 +278,22 @@ pub(crate) fn prepare_actor_bind_group(
         page.bind_group = Some(group);
     }
 }
+
+/// Reports the frame's upload and binding failures to the main world. An empty frame loses no
+/// draws, so it keeps the last outcome.
+pub(super) fn publish_draw_outcome(
+    gpu: Res<ActorGpu>,
+    frame: Res<ActorRenderFrame>,
+    outcome: Res<render_scene::ActorDrawOutcome>,
+) {
+    if frame.rig.instances.is_empty() {
+        return;
+    }
+    outcome.publish(
+        gpu.instance_count != 0,
+        gpu.spans
+            .iter()
+            .map(|span| span.page)
+            .filter(|&page| (page != 0 && !gpu.artwork_current) || gpu.bind_groups(page).is_none()),
+    );
+}

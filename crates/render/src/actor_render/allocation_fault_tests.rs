@@ -269,6 +269,14 @@ fn execute_draws(world: &mut World) {
     if !spans.is_empty() && spans == gpu.spans {
         assert_eq!(gpu.frame_generation, generation);
     }
+    let outcome = world.resource::<render_scene::ActorDrawOutcome>();
+    for &page in world.resource::<ActorRenderFrame>().instance_pages.iter() {
+        assert_eq!(
+            outcome.draws(page),
+            spans.iter().any(|span| span.page == page),
+            "page {page} reports what was drawn"
+        );
+    }
     world.resource_mut::<ExecutedSpans>().0 = spans;
 }
 

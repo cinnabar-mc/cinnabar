@@ -46,6 +46,7 @@ pub mod ui_glint;
 pub mod viewmodel;
 pub mod visibility_diagnostics;
 pub mod weather;
+pub use actor::draw_outcome::ActorDrawOutcome;
 pub use actor::pipeline_readiness::ActorPipelineReadiness;
 pub use actor::{ActorRenderFrame, ActorRenderScene};
 pub use aim_assist::{AimAssistHighlight, AimAssistHighlightScene, AimAssistTexture};

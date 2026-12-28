@@ -31,7 +31,7 @@ const DEMO_KEY: KeyCode = KeyCode::F8;
 const RELOAD_INTERVAL: Duration = Duration::from_millis(500);
 
 mod action_filter;
-mod actor_bones;
+pub(crate) mod actor_bones;
 mod actor_lives;
 mod admission;
 pub(crate) mod anchors;

@@ -115,7 +115,8 @@ struct ActorRenderInstalled;
 
 fn install_actor_render(app: &mut App) {
     app.init_resource::<ActorRenderFrame>()
-        .init_resource::<render_scene::ActorPipelineReadiness>();
+        .init_resource::<render_scene::ActorPipelineReadiness>()
+        .init_resource::<render_scene::ActorDrawOutcome>();
     crate::lighting::install(app);
     crate::upload_staging::install(app);
     let Some(render_app) = app.get_sub_app(RenderApp) else {
@@ -130,6 +131,10 @@ fn install_actor_render(app: &mut App) {
     let pipeline_readiness = app
         .world()
         .resource::<render_scene::ActorPipelineReadiness>()
+        .clone();
+    let draw_outcome = app
+        .world()
+        .resource::<render_scene::ActorDrawOutcome>()
         .clone();
     app.add_plugins(ExtractResourcePlugin::<ActorRenderFrame>::default());
     load_rig_shader(app);
@@ -158,6 +163,7 @@ fn install_actor_render(app: &mut App) {
     app.sub_app_mut(RenderApp)
         .insert_resource(ActorRenderInstalled)
         .insert_resource(pipeline_readiness)
+        .insert_resource(draw_outcome)
         .init_gpu_resource::<ActorPipeline>()
         .init_resource::<hand_layers::HandLayers>()
         .add_render_command::<Opaque3d, DrawActorCommands>()
@@ -169,7 +175,11 @@ fn install_actor_render(app: &mut App) {
                 prepare_actor_resources
                     .in_set(RenderSystems::Queue)
                     .before(queue_actors),
-                (prepare_actor_bind_group, hand_layers::prepare)
+                (
+                    prepare_actor_bind_group,
+                    bindings::publish_draw_outcome,
+                    hand_layers::prepare,
+                )
                     .chain()
                     .in_set(RenderSystems::PrepareBindGroups),
                 queue_actors
