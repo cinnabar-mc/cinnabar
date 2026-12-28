@@ -1,6 +1,13 @@
 //! Guest SDK for player mods, generated from the same `extension` WIT contract used by the host.
 //! A server Experience's client part uses `experience-sdk`'s `client` feature instead.
 
+/// Maximum visible slots in one screen snapshot.
+pub const MAX_SCREEN_CELLS: usize = 1024;
+/// Maximum UTF-8 bytes in a slot collection name.
+pub const MAX_SCREEN_COLLECTION_BYTES: usize = 256;
+/// Shared call allowance for player-mod imports per callback.
+pub const MAX_PLAYER_MOD_CALLS: usize = 1024;
+
 /// Maximum explicit block destruction requests committed by one mod per frame.
 pub const MAX_BLOCK_BREAKS: usize = 1024;
 /// Maximum distance of an explicit destruction request from the observed eye, in blocks.

@@ -57,6 +57,8 @@ impl State {
                 modifiers: self.events.modifiers,
                 started: self.events.started,
                 elapsed: self.events.elapsed,
+                imports_cells: self.events.imports_cells,
+                cells: self.events.cells.clone(),
             },
             touch: self.touch.transaction(),
             imports_clock: self.imports_clock,

@@ -242,3 +242,10 @@ kind = "defect"
 paths = ["docs/marketplace.md", "crates/launcher-host/src/marketplace.rs"]
 summary = "Marketplace entry points stay hidden; a first send that fails is not retried until an account change or restart, and production and real-domain acceptance are missing."
 closes_when = "Production passes and failures retry."
+
+[[gap]]
+id = "mod-api-screen-cells"
+kind = "unverified"
+paths = ["app/src/modding/screens.rs", "crates/ui-screens/src/containers/cells.rs", "crates/mod-host/src/runtime/player_mod.rs"]
+summary = "Visible container slot reads lack live acceptance and frame cost measurements."
+closes_when = "A live component matches drawn slots across scrolling, clipping, view changes and closure, with unchanged-frame costs measured."

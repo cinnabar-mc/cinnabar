@@ -17,16 +17,41 @@ impl ScreenLayout {
     /// shown through even a thin strip is found, in time bounded by the controls that overlap
     /// it rather than by the whole screen.
     pub fn cells(self, frame: &EngineFrame) -> Vec<(InventoryCellHit, [f32; 2])> {
-        let regions = &frame.hits;
-        let boxes: Vec<Option<[f64; 4]>> = regions.iter().map(drawn_box).collect();
-        let mut cells: Vec<(InventoryCellHit, [f32; 2])> = Vec::new();
-        for (index, region) in regions.iter().enumerate() {
-            if !region.enabled || region.collection.is_none() || region.collection_index.is_none() {
-                continue;
+        let mut cells = Vec::new();
+        for (region, point, _) in reachable(frame) {
+            if let Some(hit) = self.region_hit(region)
+                && !cells.iter().any(|(known, _)| *known == hit)
+            {
+                cells.push((hit, point));
             }
-            let Some(bounds) = boxes[index] else {
-                continue;
-            };
+        }
+        cells
+    }
+
+    /// Reachable item slots in draw order, with their collection row and clipped GUI edges.
+    pub fn cell_boxes(self, frame: &EngineFrame) -> impl Iterator<Item = (&str, usize, [f64; 4])> {
+        reachable(frame).filter_map(move |(region, _, bounds)| {
+            self.region_hit(region)?.is_item_cell().then_some((
+                region.collection.as_deref()?,
+                region.collection_index?,
+                bounds,
+            ))
+        })
+    }
+}
+
+/// Visits the exposed collection regions with a verified press point and their drawn box.
+fn reachable(frame: &EngineFrame) -> impl Iterator<Item = (&HitRegion, [f32; 2], [f64; 4])> {
+    let regions = &frame.hits;
+    let boxes: Vec<_> = regions.iter().map(drawn_box).collect();
+    regions
+        .iter()
+        .enumerate()
+        .filter_map(move |(index, region)| {
+            if !region.enabled || region.collection.is_none() || region.collection_index.is_none() {
+                return None;
+            }
+            let bounds = boxes[index]?;
             // `press_region` takes the last region in draw order that is not a bare panel.
             let covers: Vec<[f64; 4]> = regions
                 .iter()
@@ -44,15 +69,8 @@ impl ScreenLayout {
                     let top = hit_test(regions, [f64::from(gui[0]), f64::from(gui[1])])?;
                     std::ptr::eq(top, region).then_some(gui)
                 });
-            if let Some(point) = reached
-                && let Some(hit) = self.hit(frame, point)
-                && !cells.iter().any(|(known, _)| *known == hit)
-            {
-                cells.push((hit, point));
-            }
-        }
-        cells
-    }
+            Some((region, reached?, bounds))
+        })
 }
 
 /// Points of `bounds` that none of `covers` contains, nearest the centre first: for each

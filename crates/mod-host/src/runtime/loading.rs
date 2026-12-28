@@ -173,6 +173,11 @@ impl Instance {
     ) -> Result<(exports::Exports, u64)> {
         // Fresh memory starts from admitted controls, without edits owned by the old guest.
         let state = store.data_mut();
+        state.events.imports_cells = pre.component().component_type().imports(pre.engine()).any(|(name, item)| {
+            name.starts_with("cinnabar:extension/screen@")
+                && matches!(item, wasmtime::component::types::ComponentItem::ComponentInstance(instance)
+                    if instance.get_export(pre.engine(), "cells").is_some())
+        });
         state.imports_clock = pre
             .component()
             .component_type()
@@ -246,6 +251,9 @@ impl Instance {
         candidate.callback_budget = budget;
         candidate.world_entry = self.world_entry;
         candidate.store.data_mut().exclusive = self.store.data().exclusive.clone();
+        if candidate.reads_cells() {
+            candidate.set_cells(self.store.data().events.cells.clone());
+        }
         candidate.set_text_measure(self.store.data().hud.text.clone());
         candidate.set_server_policy(Arc::clone(self.server_policy()));
         candidate.set_file_lane(self.file_lane().clone());

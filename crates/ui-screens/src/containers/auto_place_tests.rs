@@ -291,3 +291,24 @@ fn layout_cells_scale_with_stacked_covers() {
         .expect("the strip under every cover is found");
     assert!(point[0] < 1.0, "the point lies in the exposed strip");
 }
+
+#[test]
+fn screen_cells_use_transformed_clipped_rows_and_skip_hidden_slots() {
+    let mut frame = frame();
+    let hits = std::sync::Arc::make_mut(&mut frame.hits);
+    for (index, region) in hits.iter_mut().enumerate() {
+        region.collection = Some("hotbar_items".into());
+        region.collection_index = Some(index);
+    }
+    hits[0].clip.w = 0.;
+    hits[1].transform = Some(json_ui::transform::Affine {
+        translation: [0., -15.],
+        ..json_ui::transform::Affine::IDENTITY
+    });
+    hits[1].clip.y = 0.;
+    let layout = ScreenLayout::Personal { book: false };
+    assert_eq!(
+        layout.cell_boxes(&frame).collect::<Vec<_>>(),
+        [("hotbar_items", 1, [30., 0., 50., 5.])]
+    );
+}

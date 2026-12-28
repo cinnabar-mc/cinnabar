@@ -15,6 +15,8 @@ Joining, disconnecting or changing connections requires a fresh guest, so observ
 
 A mod targeting the `player-mod` world gets optional event callbacks on top of `init` and `frame`: `screen-changed`, `action`, `secondary-action`, `scrolled`, `text-changed`, `key`, `data-changed` and `view-closed`. Implement the `PlayerMod` trait from `mod_api` and call `export_player_mod!`; every event defaults to doing nothing, and the host only calls the ones your component exports. New events arrive as new optional exports, so a built component keeps working when the API grows.
 
+With the `screen` grant, `screen.cells` returns each visible slot’s JSON-UI collection name, zero-based index and clipped rectangle in the same GUI units as `screen.layout`. Read it again after scrolling, even when the outer layout stays the same. A view hiding the container gives an empty list. A closed screen, denied grant or snapshot beyond the [slot limits](../reference/limits.md#container-screens) gives none. The rows stay fixed through a suspended callback.
+
 Input edges expire, while the latest layout and session changes wait for a callback lane. That is, a key press is a fact about one frame, but a screen layout change is delivered when there is budget to deliver it rather than dropped.
 
 ## Server policy

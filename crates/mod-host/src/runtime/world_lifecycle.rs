@@ -59,12 +59,13 @@ impl State {
             calls: _,
             output: _,
             inventory,
-            events: _,
+            events,
             imports_clock: _,
             clock: _,
             touch: _,
             packet_link: _,
         } = self;
+        events.cells = None;
         environment.revoke();
         terrain.local = None;
         motion.revoke();

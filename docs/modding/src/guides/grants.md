@@ -54,7 +54,7 @@ Grant names below are the `ModGrants` field names; the label is what the permiss
 | `terrain` | Terrain | All loaded terrain: `terrain.read-region`, `terrain.read-region-light` and `terrain.find-blocks` near the player, `terrain.list-columns` and `terrain.read-column` at any distance with biomes and block entities; `gameplay.read-frame` and `gameplay.read-camera` |
 | `local_terrain` | Local server terrain | `local-terrain.read-region`, whose [script pack](../appendix/local-terrain.md) joins local worlds opened while a mod holds the grant |
 | `local_terrain_load` | Local chunk simulation | Lets those reads load and tick the chunks they cover, in addition to `local_terrain` |
-| `screen` | Screens | A `player-mod` package's overlay and view beside container screens |
+| `screen` | Screens | Visible container slots and their bounds, plus a `player-mod` package's overlay and view beside container screens |
 | `items` | Items | Reading the session's items (`player-mod` packages) |
 | `recipes` | Recipes | Reading the session's recipes (`player-mod` packages) |
 | `keys` | Keys | Delivering a package's declared keys |
