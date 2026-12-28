@@ -346,3 +346,40 @@ fn loading_preserves_climber_authority_until_a_server_clear_or_contact_scan() {
         }
     }
 }
+
+/// Recorded case: the server repeats the sprint of a tick from before the change after the player
+/// has already stopped it. Only a write that differs from its tick is news.
+#[test]
+fn a_late_echo_from_before_a_wait_does_not_restart_a_sprint() {
+    let sprint = |value| client_world::MovementFlagUpdate {
+        sprinting: Some(value),
+        ..Default::default()
+    };
+    for (stamp, value, adopted) in [
+        (100, true, None),
+        (101, true, None),
+        (101, false, Some(false)),
+    ] {
+        let mut physics = LocalPhysicsController::default();
+        physics.reanchor_network_position([0.5, 72.0, 0.5], 100, false);
+        physics.modes.adopt_actor_flags(sprint(true));
+        for _ in 0..3 {
+            physics.advance_dimension_wait(
+                simulation_clock::TICK_DURATION,
+                0.0,
+                PhysicsSampleContext::default(),
+                registry(),
+                &mut NoMovementEffects,
+            );
+        }
+        physics.modes.adopt_actor_flags(sprint(adopted.is_some()));
+        physics.apply_server_movement_flags(stamp, sprint(value));
+        assert_eq!(
+            physics
+                .take_server_control_flags()
+                .and_then(|flags| flags.sprinting),
+            adopted,
+            "stamp {stamp} value {value}"
+        );
+    }
+}

@@ -2,6 +2,58 @@
 
 use super::*;
 
+/// The flags the player's own actions own, as consecutive ticks held them while loading.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct WaitedFlags {
+    first: u64,
+    last: u64,
+    sprinting: bool,
+    sneaking: bool,
+    poses: crate::movement::PoseFlags,
+}
+
+impl WaitedFlags {
+    /// Joins the wait on this tick to an unbroken one before it with the same flags.
+    fn after(self, before: Option<Self>) -> Self {
+        let unbroken = |before: &Self| {
+            let same = Self {
+                first: self.first,
+                last: self.last,
+                ..*before
+            };
+            before.last.checked_add(1) == Some(self.first) && same == self
+        };
+        let first = before
+            .filter(unbroken)
+            .map_or(self.first, |held| held.first);
+        Self { first, ..self }
+    }
+
+    /// Leaves out what a server write stamped before a waited tick only repeats. Vanilla compares
+    /// a late write with the tick it names, not with what the player does by now.
+    pub(super) fn without_echo(
+        self,
+        tick: u64,
+        flags: client_world::MovementFlagUpdate,
+    ) -> client_world::MovementFlagUpdate {
+        if !tick
+            .checked_add(1)
+            .is_some_and(|next| (self.first..=self.last).contains(&next))
+        {
+            return flags;
+        }
+        let news = |write: Option<bool>, held: bool| write.filter(|value| *value != held);
+        client_world::MovementFlagUpdate {
+            sprinting: news(flags.sprinting, self.sprinting),
+            sneaking: news(flags.sneaking, self.sneaking),
+            gliding: news(flags.gliding, self.poses.gliding),
+            swimming: news(flags.swimming, self.poses.swimming),
+            crawling: news(flags.crawling, self.poses.crawling),
+            ..flags
+        }
+    }
+}
+
 impl LocalPhysicsController {
     pub(in crate::movement) fn advance_dimension_wait(
         &mut self,
@@ -93,6 +145,16 @@ impl LocalPhysicsController {
                 break;
             };
             state.tick = tick;
+            self.waited_flags = Some(
+                WaitedFlags {
+                    first: tick,
+                    last: tick,
+                    sprinting: self.modes.sprinting(),
+                    sneaking: self.modes.sneaking(),
+                    poses: self.modes.pose_flags(),
+                }
+                .after(self.waited_flags),
+            );
             effects.commit_successful_tick();
             self.prediction_sync.tick();
             frame.completed_ticks += 1;

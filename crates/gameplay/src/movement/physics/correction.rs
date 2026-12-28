@@ -99,6 +99,7 @@ impl LocalPhysicsController {
             modes,
             last_environment,
             dimension_waiting: _,
+            waited_flags: _,
             held_controls,
             prediction_sync,
             vehicle: _,

@@ -384,6 +384,8 @@ pub struct LocalPhysicsController {
     modes: ModeTracker,
     last_environment: sim::MovementEnvironment,
     dimension_waiting: bool,
+    /// What the last ticks that waited for a dimension held, since they leave no frame.
+    waited_flags: Option<dimension_wait::WaitedFlags>,
     /// What a tick without terrain sends for its controls: those of the last tick that read
     /// them, or neutral ones after a hold or death.
     held_controls: Option<terrain_wait::HeldControls>,
@@ -460,6 +462,7 @@ impl Default for LocalPhysicsController {
             modes: ModeTracker::default(),
             last_environment: sim::MovementEnvironment::default(),
             dimension_waiting: false,
+            waited_flags: None,
             held_controls: None,
             prediction_sync: Default::default(),
             vehicle: Default::default(),

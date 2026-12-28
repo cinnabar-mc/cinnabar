@@ -87,6 +87,7 @@ impl LocalPhysicsController {
         self.modes.reset();
         self.last_environment = sim::MovementEnvironment::default();
         self.dimension_waiting = false;
+        self.waited_flags = None;
         self.retained.clear_worlds();
     }
 
@@ -161,6 +162,7 @@ impl LocalPhysicsController {
         self.riptide_pending = None;
         self.last_environment = sim::MovementEnvironment::default();
         self.dimension_waiting = false;
+        self.waited_flags = None;
         self.retained.clear_worlds();
     }
 }

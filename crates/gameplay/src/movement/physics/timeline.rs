@@ -353,6 +353,9 @@ impl LocalPhysicsController {
         tick: u64,
         flags: client_world::MovementFlagUpdate,
     ) -> Option<u64> {
+        let flags = self
+            .waited_flags
+            .map_or(flags, |waited| waited.without_echo(tick, flags));
         self.note_server_flags(client_world::MovementFlagUpdate {
             sneaking: None,
             sprinting: None,
