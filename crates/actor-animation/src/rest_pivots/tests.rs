@@ -76,11 +76,23 @@ const GUN_MODEL: u32 = 1;
 /// Rigs that store their hand joint's rest height every tick. Each controller names one geometry,
 /// and an entity's own geometry is the gun while it is a baby.
 fn store(identifier: &str, controllers: [u32; 2]) -> ActorAnimationStore {
+    query_store(identifier, controllers, "query.get_default_bone_pivot")
+}
+
+/// Builds a script sampling the hand joint or a locator on it.
+fn query_store(identifier: &str, controllers: [u32; 2], query: &str) -> ActorAnimationStore {
     let mut compiled = crate::render_frame::tests::add_layer_geometry(
         crate::test_support::counting_random_compiled(identifier),
     );
     for (geometry, pivot) in compiled.geometries.iter_mut().zip([HAND, GUN]) {
         geometry.bones[0].pivot = Some(pivot.map(scalar));
+        geometry.bones[0].locators = vec![assets::EntityGeometryLocator {
+            name: "rightItem".into(),
+            offset: [2.0, 18.0, -1.0].map(scalar),
+            rotation: [scalar(0.0); 3],
+            ignore_inherited_scale: false,
+        }]
+        .into();
     }
     let render = &mut compiled.render;
     render.layers[0].color = None;
@@ -105,7 +117,7 @@ fn store(identifier: &str, controllers: [u32; 2]) -> ActorAnimationStore {
     }
     compiled.molang_symbols = [
         (MolangSymbolKind::Name, "wield"),
-        (MolangSymbolKind::Query, "query.get_default_bone_pivot"),
+        (MolangSymbolKind::Query, query),
         (MolangSymbolKind::Query, "query.is_baby"),
         (MolangSymbolKind::Variable, "variable.height"),
         (MolangSymbolKind::String, "rightItem"),
@@ -212,4 +224,19 @@ fn rest_pivots_do_not_depend_on_the_geometry_an_entity_selects() {
             assert_eq!(height, last, "{controllers:?} selecting {geometry}");
         }
     }
+}
+
+#[test]
+fn root_locator_offset_reads_the_selected_models_pivot_relative_height() {
+    let mut store = query_store(
+        "minecraft:test",
+        [BODY_MODEL; 2],
+        "query.get_root_locator_offset",
+    );
+    let actor = TestActor::default();
+    store.insert(1, 0, &actor);
+    assert_eq!(
+        read_height(&mut store, &actor, &ActorTickContext::default()),
+        18.0 - HAND[1]
+    );
 }

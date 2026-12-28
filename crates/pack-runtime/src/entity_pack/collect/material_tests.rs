@@ -397,3 +397,23 @@ fn an_invalid_material_bindings_document_is_counted() {
         assert_eq!(report.invalid_extension_documents, invalid);
     }
 }
+
+#[test]
+fn unlisted_particle_library_is_not_collected_for_entities() {
+    let archive = archive_files(
+        1,
+        vec![
+            (
+                "materials/particles.material",
+                json!({"dust:particles_blend": {}}),
+            ),
+            ("materials/entity.material", json!({"outline:entity": {}})),
+        ],
+    );
+    let view = resource_pack::LayeredPackView::new(resource_pack::validate_handoff(
+        protocol::ResourcePackHandoff::from_archives(vec![archive]),
+    ));
+    let documents = super::super::material_documents(&view, true);
+    assert_eq!(documents.len(), 1);
+    assert_eq!(documents[0].0, "materials/entity.material");
+}

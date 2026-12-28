@@ -100,7 +100,7 @@ fn sanitize_face(face: &mut Value) -> bool {
     let Some(object) = face.as_object_mut() else {
         return false;
     };
-    keep_keys(object, &["uv", "uv_size"]);
+    keep_keys(object, &["uv", "uv_size", "uv_rotation"]);
     drop_unless(object, "uv_size", |value| numbers::<2>(value).is_some());
     object
         .get("uv")

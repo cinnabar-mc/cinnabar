@@ -462,6 +462,16 @@ fn item_and_vehicle_queries_read_equipment_and_links_with_vanilla_argument_forms
         read_with(&actor, &input, &context, 0, name, arguments)
     };
     assert_eq!(read("query.get_equipped_item_name", &[]), text("crossbow"));
+    for invalid in [text("unknown"), MolangValue::Number(2.0)] {
+        assert_eq!(read("query.get_equipped_item_name", &[invalid]), text(""));
+    }
+    assert_eq!(
+        read(
+            "query.get_equipped_item_name",
+            &[MolangValue::Number(0.0), MolangValue::Number(1.0)]
+        ),
+        text("crossbow")
+    );
     assert_eq!(
         read("query.get_equipped_item_name", &[text("off_hand")]),
         text("shield")

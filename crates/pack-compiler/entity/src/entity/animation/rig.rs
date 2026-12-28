@@ -317,7 +317,8 @@ pub(super) fn compile_rigs(
                 } else {
                     animation_symbols
                 };
-                // A conflicting alias can also be reached indirectly through a controller.
+                // Conflicting definitions are already absent from the clip and controller
+                // indices. Skip only their aliases so independent roots remain active.
                 if symbols.get(target.as_ref()).is_some_and(Option::is_none) {
                     ambiguous_animation = true;
                     continue;
@@ -373,19 +374,10 @@ pub(super) fn compile_rigs(
             && pending_geometries
                 .iter()
                 .all(|geometry| geometry.animations.is_empty() && geometry.controllers.is_empty());
-        if ambiguous_animation {
-            // Keep the body, but never select an arbitrary duplicate or run a controller
-            // that could indirectly read it. This remains an incomplete rest-pose fallback.
-            for geometry in &mut pending_geometries {
-                geometry.animations.clear();
-                geometry.controllers.clear();
-            }
-            static_fallback = true;
-        }
         static_fallback |= optional_condition
             .is_some_and(|expression| MolangCompiler::default().compile(expression).is_err());
         let scripts = RigScripts::compile(description, molang)?;
-        if static_fallback || dropped_animation_root || scripts.dropped > 0 {
+        if ambiguous_animation || static_fallback || dropped_animation_root || scripts.dropped > 0 {
             outcomes.push(CompileReferenceOutcome::OptionalStaticFallback {
                 source: entity.source_index,
                 symbol: entity_symbol as u32,

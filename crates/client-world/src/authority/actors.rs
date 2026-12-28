@@ -2,6 +2,19 @@ use super::*;
 use simulation_clock::identity::{PositionAuthorityGeneration, SessionGeneration};
 
 impl WorldAuthority {
+    /// Whether the current server pack reads primary block tags from actor scripts.
+    pub fn needs_actor_block_tags(&self) -> bool {
+        self.actors.needs_actor_block_tags()
+    }
+
+    /// Supplies an immutable primary block view for the next actor evaluation.
+    pub fn set_actor_block_tags(
+        &mut self,
+        tags: Option<std::sync::Arc<dyn actor_animation::ActorBlockTags>>,
+    ) {
+        self.actors.set_actor_block_tags(tags);
+    }
+
     /// Shares immutable base analysis with display actors, preserving separate session state.
     pub fn actor_animation_catalog(&self) -> Option<actor_animation::ActorAnimationCatalog> {
         self.actors.animation_catalog()

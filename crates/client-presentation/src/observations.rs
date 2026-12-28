@@ -72,6 +72,13 @@ pub struct CameraMovementTick {
 
 /// Collision facts used by camera obstruction and actor surface queries.
 pub trait CollisionLookup {
+    /// Shares world and registry data for actor scripts with computed block coordinates.
+    fn actor_block_tags(
+        &self,
+        _stream: &WorldStream,
+    ) -> Option<std::sync::Arc<dyn actor_animation::ActorBlockTags>> {
+        None
+    }
     /// Borrows the registry matching the stream's runtime ID mode.
     fn registry(&self, mode: NetworkIdMode) -> &CollisionRegistry;
     /// Returns the sleep heading compiled from the registry's direction state.
