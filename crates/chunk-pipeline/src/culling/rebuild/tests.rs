@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use super::*;
-use crate::culling::{grid::Slot, tests::grid};
+use crate::culling::{REACHED, grid::Slot, incremental::reached_state, tests::grid};
 use meshing::FaceConnectivity;
 
 /// A section on the horizontal test corridor.
@@ -55,7 +55,7 @@ impl Controlled {
         }
     }
 
-    /// Publishes one nonblocking update the way the app does: additions only, or a diff of the
+    /// Publishes one nonblocking update the way the app does: its own changes, or a diff of the
     /// replacement against the previously published set.
     fn step(&mut self, camera: SubChunkKey, graph: &ConnectivityGrid) -> bool {
         let rebuilt = self.rebuild.update(
@@ -66,6 +66,9 @@ impl Controlled {
             &mut self.replacement,
         );
         if !rebuilt {
+            for key in self.scratch.removed_visible() {
+                self.shown.remove(key);
+            }
             self.shown
                 .extend(self.scratch.added_visible().iter().copied());
             return false;
@@ -409,7 +412,7 @@ fn distant_crossing_keeps_covered_exits_until_worker_publication() {
 }
 
 /// The new origin permits a return along X after climbing on the crossed plane, and shows the
-/// unreachable pocket now next to it.
+/// unreachable pocket next to it only while it stays there.
 #[test]
 fn outward_crossings_reveal_new_exits_and_reject_old_worker_origins() {
     let origin = key(0);
@@ -432,6 +435,7 @@ fn outward_crossings_reveal_new_exits_and_reject_old_worker_origins() {
     assert!(!test.scratch.work().rebuilt);
     assert!(test.scratch.work().explored_exits <= CAMERA_PROOF_BUDGET);
     assert!(!test.step(origin, &graph));
+    assert!(!test.allows(pocket), "hidden before any search finishes");
     test.finish();
     assert!(!test.step(origin, &graph));
     assert_eq!(test.rebuild.stats().discarded, 1);
@@ -463,7 +467,8 @@ fn incomplete_local_search_never_publishes_a_partial_cave() {
     assert!(!test.allows(outside));
 }
 
-/// Directed portals and openings across all three axes must never hide an exact result.
+/// Directed portals and openings across all three axes must never hide an exact result, nor
+/// leave a trail of sections shown only for having been next to the camera.
 #[test]
 fn moving_supersets_cover_fresh_searches_while_the_worker_lags() {
     let mut rng = crate::culling::tests::Rng(0x332b_a413);
@@ -492,6 +497,18 @@ fn moving_supersets_cover_fresh_searches_while_the_worker_lags() {
                 expected.iter().all(|key| test.allows(key)),
                 "{outward} {step}"
             );
+            if outward && !test.scratch.unproven {
+                let beside = |key: &SubChunkKey| {
+                    [key.x - camera.x, key.y - camera.y, key.z - camera.z]
+                        .iter()
+                        .all(|step| step.abs() <= 1)
+                };
+                assert!(
+                    test.shown.iter().all(|key| beside(key)
+                        || reached_state(*key, &graph, &test.scratch) & REACHED != 0),
+                    "{step}"
+                );
+            }
         }
     }
 }

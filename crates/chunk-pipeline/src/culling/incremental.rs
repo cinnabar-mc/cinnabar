@@ -48,6 +48,7 @@ pub(super) fn update_incrementally(
     allow_camera_superset: bool,
 ) -> RetainedUpdate {
     scratch.added_visible.clear();
+    scratch.removed_visible.clear();
     scratch.work = CaveVisibilityWork::default();
     let checkpoint = grid.checkpoint();
     let moved = scratch.camera != Some(camera);
@@ -120,12 +121,6 @@ pub(super) fn update_incrementally(
     scratch.camera = Some(camera);
     // Defer publication until the proof succeeds so a fallback retains the old output for diffing.
     scratch.added_visible.retain(|key| visible.insert(*key));
-    if scratch.built_outward_only && scratch.camera_present {
-        // The camera may have moved, or a section beside it joined the graph.
-        for key in loaded_neighbours(camera, grid) {
-            insert_visible(key, scratch, visible);
-        }
-    }
     // Only newly reached nodes need their shell published. Shell nodes never seed traversal.
     for index in previously_reached..scratch.touched.len() {
         let (key, _) = scratch.describe(grid, scratch.touched[index]);
@@ -141,6 +136,9 @@ pub(super) fn update_incrementally(
             }
         }
     }
+    if scratch.built_outward_only && scratch.camera_present {
+        refresh_neighbours(camera, grid, scratch, visible);
+    }
     scratch.checkpoint = checkpoint;
     if scratch
         .superset_updates
@@ -149,6 +147,28 @@ pub(super) fn update_incrementally(
         RetainedUpdate::Rebuild
     } else {
         RetainedUpdate::Updated
+    }
+}
+
+/// Follows a camera move or a changed graph with the sections shown for being next to the camera.
+/// Every section a search from here could reach is already marked reached, so hiding is safe.
+fn refresh_neighbours(
+    camera: SubChunkKey,
+    grid: &ConnectivityGrid,
+    scratch: &mut CaveVisibilityScratch,
+    visible: &mut CaveVisibleSet,
+) {
+    let mut removed = std::mem::take(&mut scratch.removed_visible);
+    visible.retire_neighbours(
+        |key| beside(camera, key),
+        |key| reached_state(key, grid, scratch) & REACHED != 0,
+        &mut removed,
+    );
+    scratch.removed_visible = removed;
+    for key in loaded_neighbours(camera, grid) {
+        if visible.insert_neighbour(key) {
+            scratch.added_visible.push(key);
+        }
     }
 }
 
@@ -167,6 +187,7 @@ pub(super) fn extend_unproven(
         return false;
     }
     scratch.added_visible.clear();
+    scratch.removed_visible.clear();
     for change in grid.changes_since(offset) {
         if let GraphChange::Opened(key) = *change {
             scratch.work.additions += 1;

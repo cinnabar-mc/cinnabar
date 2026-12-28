@@ -59,6 +59,14 @@ fn loaded_neighbours(
         .filter(move |key| grid.contains_key(key))
 }
 
+/// Whether `key` lies in the 3×3×3 cube around `camera`.
+fn beside(camera: SubChunkKey, key: SubChunkKey) -> bool {
+    key.dimension == camera.dimension
+        && key.x.abs_diff(camera.x) <= 1
+        && key.y.abs_diff(camera.y) <= 1
+        && key.z.abs_diff(camera.z) <= 1
+}
+
 /// Conservative face-connectivity BFS used before Bevy's per-entity frustum culling.
 #[must_use]
 pub(crate) fn cave_visible_sub_chunks(
@@ -97,6 +105,7 @@ pub struct CaveVisibilityScratch {
     checkpoint: (u64, u64, usize),
     camera_present: bool,
     added_visible: Vec<SubChunkKey>,
+    removed_visible: Vec<SubChunkKey>,
     work: CaveVisibilityWork,
     /// The rule requested for the next update; see [`CaveVisibilityScratch::set_outward_only`].
     outward_only: bool,
@@ -231,6 +240,12 @@ impl CaveVisibilityScratch {
     pub fn added_visible(&self) -> &[SubChunkKey] {
         &self.added_visible
     }
+
+    /// Keys the latest incremental update hid: sections the camera moved away from that were
+    /// shown only for being next to it.
+    pub fn removed_visible(&self) -> &[SubChunkKey] {
+        &self.removed_visible
+    }
 }
 
 /// Reuses traversal and output storage, rebuilding with the rule last selected through
@@ -259,6 +274,7 @@ fn fill_visible_with_limit(
     }
     scratch.touched.clear();
     scratch.added_visible.clear();
+    scratch.removed_visible.clear();
     scratch.camera = Some(camera);
     scratch.built_outward_only = scratch.outward_only;
     scratch.checkpoint = grid.checkpoint();
@@ -297,11 +313,6 @@ fn fill_visible_with_limit(
     // Visibility is per entity: retain exactly one loaded neighbour shell around reached nodes,
     // except under Sodium's rule, which adds only the camera's own neighbours.
     let shell = !scratch.built_outward_only;
-    if !shell {
-        for key in loaded_neighbours(camera, grid) {
-            visible.insert(key);
-        }
-    }
     for index in 0..scratch.touched.len() {
         let node = scratch.touched[index];
         let (key, _) = scratch.describe(grid, node);
@@ -326,6 +337,11 @@ fn fill_visible_with_limit(
             if unreached {
                 visible.insert(neighbour);
             }
+        }
+    }
+    if !shell {
+        for key in loaded_neighbours(camera, grid) {
+            visible.insert_neighbour(key);
         }
     }
 }
