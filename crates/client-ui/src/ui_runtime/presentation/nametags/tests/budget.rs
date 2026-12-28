@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn styling_uses_the_last_record_when_whole_labels_fit() {
-    let tag = anchor(&"A\n".repeat(MAX_NAMETAG_RECORDS / NAMETAG_RECORDS_PER_LINE));
+    let tag = anchor(&"A\n".repeat(MAX_NAMETAG_LINES));
     let mut scene = scene(&[tag]);
     style_scene(
         &mut scene,
@@ -54,8 +54,8 @@ fn oversized_styled_labels_keep_the_nearest_renderable_prefix() {
                     .iter()
                     .all(|r| r.anchor == near.position.to_array())
             );
-            let line_cost = 2 + usize::from(shadow) + 4 * usize::from(border);
-            let extras = 3 * (1 + usize::from(shadow)) + 1 + 4 * usize::from(border);
+            let line_cost = 1 + usize::from(shadow);
+            let extras = 3 * line_cost + 1 + 4 * usize::from(border);
             let lines = (MAX_NAMETAG_RECORDS - extras) / line_cost;
             assert_eq!(painted.records.len(), lines * line_cost + extras);
             assert!(
@@ -70,7 +70,7 @@ fn oversized_styled_labels_keep_the_nearest_renderable_prefix() {
 
 #[test]
 fn counters_outside_the_record_budget_do_not_reserve_atlas_cells() {
-    let mut near = anchor(&"A\n".repeat(MAX_NAMETAG_RECORDS / NAMETAG_RECORDS_PER_LINE));
+    let mut near = anchor(&"A\n".repeat(MAX_NAMETAG_LINES));
     near.view_depth = 2.0;
     let mut far = anchor("B");
     far.runtime_id = 2;
@@ -102,7 +102,7 @@ fn styling_admits_complete_near_labels_and_keeps_back_to_front_order() {
         ..Default::default()
     };
     style_scene(&mut scene, &style, None);
-    let records_per_label = 4 * 7;
+    let records_per_label = 5 + 4 * 2;
     let labels = MAX_NAMETAG_RECORDS / records_per_label;
     assert_eq!(scene.records.len(), labels * records_per_label);
     for (index, records) in scene.records.chunks_exact(records_per_label).enumerate() {

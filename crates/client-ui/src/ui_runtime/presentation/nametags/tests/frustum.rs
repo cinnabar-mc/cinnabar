@@ -272,7 +272,7 @@ fn off_screen_near_actors_do_not_consume_the_tag_or_record_budgets() {
         )));
         assert!(text_cache.entries.len() >= tags.len());
         let scene = scene_with_font(&tags, &font);
-        assert_eq!(scene.records.len(), tags.len() * NAMETAG_RECORDS_PER_LINE);
+        assert_eq!(scene.records.len(), tags.len() * SINGLE_LINE_RECORDS);
     }
 }
 

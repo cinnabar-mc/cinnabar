@@ -12,8 +12,7 @@ use glam::Vec3;
 use protocol::{ActorKind, ActorMetadataValue};
 use render_model::{
     MAX_NAMETAG_RECORDS, NAMETAG_ATLAS_SIDE, NAMETAG_DIM_TEXT_ALPHA as DIM_TEXT_ALPHA,
-    NAMETAG_LINE_PITCH_PX, NametagRecord, NametagScene, java_nametag_line_backgrounds,
-    nametag_line_left,
+    NAMETAG_LINE_PITCH_PX, NametagRecord, NametagScene, nametag_background, nametag_line_left,
 };
 use ui::{FONT_DESIGN_PIXEL_TEXELS, TextLayoutCache};
 use ui_screens::text::bounded_text;
@@ -51,10 +50,11 @@ pub(super) const PLATE_COLOR: [f32; 4] = [
         .default as f32
         / 100.0,
 ];
-/// Each line needs one background and one text record.
-pub(super) const NAMETAG_RECORDS_PER_LINE: usize = 2;
-/// Most lines one tag can consume in a scene, including its backing plates.
-const MAX_NAMETAG_LINES: usize = MAX_NAMETAG_RECORDS / NAMETAG_RECORDS_PER_LINE;
+/// A single line needs a plate and a glyph record.
+#[cfg(test)]
+pub(super) const SINGLE_LINE_RECORDS: usize = 2;
+/// One shared plate leaves the remaining records available for text.
+const MAX_NAMETAG_LINES: usize = MAX_NAMETAG_RECORDS - 1;
 
 /// The camera controls visibility, score range and label draw order.
 #[derive(Clone, Copy, Debug)]
@@ -71,6 +71,7 @@ pub struct NametagAnchor {
     pub(super) position: Vec3,
     /// What 32-bit rounding took from `position`, for drawing only.
     pub(super) position_remainder: Vec3,
+    pub(super) facing: u32,
     pub(super) lines: Arc<[Arc<str>]>,
     pub(super) depth_tested: bool,
     pub(super) sneaking: bool,
@@ -92,6 +93,10 @@ impl NametagAnchor {
     /// Completes a tag placed for `view` at given feet with what rounding took from them.
     pub fn set_position_remainder(&mut self, remainder: Vec3, view: NametagView) {
         self.view_depth += view.camera_forward.dot(remainder - self.position_remainder);
+        if self.lines.len() > 1 && remainder != self.position_remainder {
+            self.facing =
+                NametagRecord::billboard_facing(view.camera_position - self.position - remainder);
+        }
         self.position_remainder = remainder;
     }
 
@@ -364,6 +369,11 @@ fn nametag_with_lines(
         runtime_id: actor.runtime_id,
         position,
         position_remainder: Vec3::ZERO,
+        facing: if lines.len() > 1 {
+            NametagRecord::billboard_facing(view.camera_position - position)
+        } else {
+            0
+        },
         lines,
         sneaking,
         depth_tested: sneaking || actor_flag(actor, ActorFlag::NameplateDepthTested.wire_value()),
@@ -547,7 +557,26 @@ pub fn build_nametag_scene<'p>(
     let _zone = tracing::info_span!("nametag.scene").entered();
     let lift_scale = style.map_or(1.0, |style| style.scale);
     let text_cost = style::record_cost(style, false);
-    let line_cost = text_cost + style::record_cost(style, true);
+    let plate_cost = style::record_cost(style, true);
+    let budget = |anchor: &NametagAnchor, available: usize, badge: bool| {
+        let spans = anchor
+            .annotation
+            .as_ref()
+            .map_or(0, |spans| spans.spans.len());
+        let fixed = plate_cost + (usize::from(badge) + spans) * text_cost;
+        let count = anchor
+            .lines
+            .len()
+            .min(available.saturating_sub(fixed) / text_cost);
+        (
+            count,
+            if count == 0 {
+                0
+            } else {
+                fixed + count * text_cost
+            },
+        )
+    };
     // Admit nearer labels first; final draw order follows placed geometry.
     let mut ordered: Vec<&NametagAnchor> = anchors.iter().collect();
     ordered.sort_by(|a, b| {
@@ -560,17 +589,8 @@ pub fn build_nametag_scene<'p>(
     let requested: Vec<_> = ordered
         .iter()
         .flat_map(|anchor| {
-            let badge_records = usize::from(anchor.cinnabar_badge) * text_cost;
-            let counter_records = anchor
-                .annotation
-                .as_ref()
-                .map_or(0, |spans| annotation::record_budget(spans, style));
-            let count = anchor
-                .lines
-                .len()
-                .min(available_records.saturating_sub(badge_records + counter_records) / line_cost);
-            available_records -=
-                count * line_cost + usize::from(count != 0) * (badge_records + counter_records);
+            let (count, cost) = budget(anchor, available_records, anchor.cinnabar_badge);
+            available_records -= cost;
             anchor.lines.iter().take(count).chain(
                 anchor
                     .annotation
@@ -603,13 +623,7 @@ pub fn build_nametag_scene<'p>(
     available_records = MAX_NAMETAG_RECORDS;
     for anchor in ordered {
         let badge = badge.filter(|_| anchor.cinnabar_badge);
-        let badge_records = usize::from(badge.is_some()) * text_cost;
-        let counter_records = anchor
-            .annotation
-            .as_ref()
-            .map_or(0, |spans| annotation::record_budget(spans, style));
-        let remaining_lines =
-            available_records.saturating_sub(badge_records + counter_records) / line_cost;
+        let (remaining_lines, _) = budget(anchor, available_records, badge.is_some());
         placed.clear();
         placed.extend(
             anchor
@@ -656,38 +670,26 @@ pub fn build_nametag_scene<'p>(
             anchor: anchor.position.to_array(),
             anchor_remainder: anchor.position_remainder.to_array(),
             runtime_id: anchor.runtime_id,
+            facing: anchor.facing,
             line_lift: EXTRA_LINE_LIFT
                 * (placed.len() + usize::from(separate)).saturating_sub(1) as f32,
             depth_tested: u32::from(anchor.depth_tested),
             ..NametagRecord::default()
         };
         let first = records.len();
-        records.extend(
-            java_nametag_line_backgrounds((0..placed.len() + usize::from(separate)).map(|line| {
-                if separate && line == if before { 0 } else { placed.len() } {
-                    counter_width
-                } else {
-                    let index = line - name_line_start;
-                    placed[index].map_or(0.0, |line| line.width_px)
-                        + if index == 0 {
-                            extra_width + inline_width
-                        } else {
-                            0.
-                        }
-                }
-            }))
-            .enumerate()
-            .filter(|(index, _)| {
-                (separate && *index == if before { 0 } else { placed.len() })
-                    || placed[index - name_line_start].is_some()
-            })
-            .map(|(_, rect)| NametagRecord {
-                rect,
-                uv: [0.0, 0.0, -1.0, -1.0],
-                color: PLATE_COLOR,
-                ..common
-            }),
-        );
+        let mut widest = name_width + extra_width + inline_width;
+        for line in placed.iter().skip(1).flatten() {
+            widest = widest.max(line.width_px);
+        }
+        if separate {
+            widest = widest.max(counter_width);
+        }
+        records.push(NametagRecord {
+            rect: nametag_background(widest, placed.len() + usize::from(separate)),
+            uv: [0.0, 0.0, -1.0, -1.0],
+            color: PLATE_COLOR,
+            ..common
+        });
         for (index, line) in placed.iter().enumerate() {
             let Some(line) = line else {
                 continue;

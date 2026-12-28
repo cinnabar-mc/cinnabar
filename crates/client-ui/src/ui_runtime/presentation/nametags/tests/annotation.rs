@@ -78,10 +78,7 @@ fn annotations_preserve_server_lines_tints_and_native_depth_passes() {
                 .iter()
                 .filter(|record| record.uv[2] < 0.)
                 .count(),
-            2 + usize::from(matches!(
-                position,
-                SpanPosition::Above | SpanPosition::Below
-            ))
+            1
         );
     }
 }

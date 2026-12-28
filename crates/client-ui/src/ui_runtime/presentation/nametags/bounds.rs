@@ -148,6 +148,7 @@ fn measure_bounds(
     };
     let first_width = name.width_px + badge_width + inline_width;
     let name_start = usize::from(separate && before);
+    let mut widest = first_width;
     let mut bounds = Bounds { rect: None, style };
     for (index, text) in anchor.lines.iter().enumerate() {
         let metrics = line_metrics(text, font, layouts)?;
@@ -164,7 +165,7 @@ fn measure_bounds(
             };
         let top = (index + name_start) as f32 * NAMETAG_LINE_PITCH_PX;
         bounds.include(metrics.rect, [left, top], true);
-        bounds.plate(width, top);
+        widest = widest.max(width);
     }
     if anchor.annotation.is_some() {
         let (mut left, index) = if separate {
@@ -189,9 +190,14 @@ fn measure_bounds(
             left += run.width_px;
         }
         if separate {
-            bounds.plate(counter_width, top);
+            widest = widest.max(counter_width);
         }
     }
+    bounds.include(
+        nametag_background(widest, anchor.lines.len() + usize::from(separate)),
+        [0.0; 2],
+        false,
+    );
     if badge_size > 0.0 {
         let left = nametag_line_left(first_width)
             + if before && !separate {
@@ -227,6 +233,7 @@ impl MeasuredBounds {
         }
         let record = NametagRecord {
             anchor: anchor.position.to_array(),
+            facing: anchor.facing,
             rect,
             ..Default::default()
         };
@@ -257,13 +264,6 @@ struct Bounds<'a> {
 }
 
 impl Bounds<'_> {
-    /// Includes the shared plate geometry at a line's original vertical slot.
-    fn plate(&mut self, width: f32, top: f32) {
-        for rect in java_nametag_line_backgrounds(std::iter::once(width)) {
-            self.include(rect, [0.0, top], false);
-        }
-    }
-
     /// Includes a scaled quad and every cosmetic extension that can paint outside it.
     fn include(&mut self, rect: [f32; 4], [x, y]: [f32; 2], text: bool) {
         let scale = self.style.map_or(1.0, |style| style.scale);

@@ -24,7 +24,7 @@ fn badge_follows_roster_answers_expiry_and_display_setting() {
 
 /// The gem occupies one glyph-height square plus the font's ordinary one-pixel gap.
 #[test]
-fn badge_widens_only_the_name_plate_and_centers_beside_glyphs() {
+fn badge_widens_the_shared_plate_and_centers_beside_glyphs() {
     let plain = scene(&[anchor("ExamplePlayer\n20")]);
     let mut tag = anchor("ExamplePlayer\n20");
     tag.set_cinnabar_badge(true);
@@ -34,9 +34,9 @@ fn badge_widens_only_the_name_plate_and_centers_beside_glyphs() {
     let old_width = plain.records[0].rect[2] - plain.records[0].rect[0];
     let new_width = badged.records[0].rect[2] - badged.records[0].rect[0];
     assert!((new_width - old_width - advance).abs() <= 1.0);
-    assert_eq!(plain.records[1].rect, badged.records[1].rect);
-    let text = &badged.records[2];
-    let gem = &badged.records[4];
+    assert_eq!(plain.records[2].rect, badged.records[2].rect);
+    let text = &badged.records[1];
+    let gem = &badged.records[3];
     assert_eq!(gem.rect[2] - gem.rect[0], size);
     assert_eq!((gem.rect[1] + gem.rect[3]) / 2.0, size / 2.0);
     assert_eq!(text.rect[0] - gem.rect[2], 1.0);

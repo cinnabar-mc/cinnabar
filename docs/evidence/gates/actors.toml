@@ -1037,7 +1037,7 @@ id = "actors-nametag-frames"
 kind = "unverified"
 gate = "P4.4-LIVE-ACTOR"
 paths = ["docs/reference/nametag-rendering.md", "crates/render/src/nametag_render.rs"]
-summary = "Name tags lack matched frames for placement, budgets, colour, depth and oversized server cosmetics; background opacity was checked only on Windows at one size and scale."
+summary = "Name tags lack matched frames for multiline plate bounds, packed billboard angles, placement, budgets, colour, depth and oversized server cosmetics; background opacity was checked only on Windows at one size and scale."
 closes_when = "Frames match on each platform and display scale."
 
 [[gap]]
