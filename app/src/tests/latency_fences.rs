@@ -371,25 +371,34 @@ fn receive(app: &mut App, first: u64, events: impl IntoIterator<Item = WorldEven
     }
 }
 
-/// Leaves one completed input waiting for the outbound queue.
-fn queue_old_input(app: &mut App) {
+/// Gives local physics the authority that inputs and server movement flags need.
+fn authorize_physics(app: &mut App) {
     let anchor = [0.0, 70.0, 0.0];
-    let sample = {
-        let mut physics = app.world_mut().resource_mut::<LocalPhysicsController>();
-        physics.reanchor_network_position(anchor, 0, false);
-        physics
-            .advance(
-                Duration::from_millis(50),
-                MovementInput::default(),
-                &EmptyWorld,
-            )
-            .samples
-            .remove(0)
-    };
+    app.world_mut()
+        .resource_mut::<LocalPhysicsController>()
+        .reanchor_network_position(anchor, 0, false);
     let mut ticker = app.world_mut().resource_mut::<MovementTicker>();
     ticker.reset(1, 0, anchor);
     ticker.set_source(MovementSource::Physics);
-    ticker.enqueue_completed_physics(sample).unwrap();
+}
+
+/// Leaves one completed input waiting for the outbound queue.
+fn queue_old_input(app: &mut App) {
+    authorize_physics(app);
+    let sample = app
+        .world_mut()
+        .resource_mut::<LocalPhysicsController>()
+        .advance(
+            Duration::from_millis(50),
+            MovementInput::default(),
+            &EmptyWorld,
+        )
+        .samples
+        .remove(0);
+    app.world_mut()
+        .resource_mut::<MovementTicker>()
+        .enqueue_completed_physics(sample)
+        .unwrap();
 }
 
 fn remote_player() -> WorldEvent {
@@ -659,6 +668,7 @@ fn a_release_refused_by_a_full_queue_is_answered_when_it_drains() {
 #[test]
 fn a_server_use_start_after_a_release_survives_it() {
     let (mut app, mut packets) = transaction_app(16);
+    authorize_physics(&mut app);
     let stack = held_stack(6);
     start_use(&mut app, &stack);
     receive(
@@ -693,6 +703,7 @@ fn a_server_use_start_after_a_release_survives_it() {
         .resource_mut::<client_interaction::item_use::ItemUseRuntime>()
         .take_local_using_item();
     let mut physics = app.world_mut().resource_mut::<LocalPhysicsController>();
+    assert!(physics.live_using_item(), "the server's start arrived");
     if let Some(using) = local {
         physics.write_local_using_item(using);
     }
