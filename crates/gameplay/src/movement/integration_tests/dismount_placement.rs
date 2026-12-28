@@ -104,7 +104,8 @@ fn steering(
             width: 1.4,
             height: 0.455,
             height_offset: BOAT_ORIGIN,
-        }.into(),
+        }
+        .into(),
         position: [hull[0], hull[1] + BOAT_ORIGIN, hull[2]],
         yaw: 0.0,
         velocity,
@@ -201,12 +202,15 @@ fn a_moving_mount_puts_its_rider_beside_the_place_it_heads_for() {
     let heading = |hull: [f32; 3]| {
         exit_from(&BlockFloor, |frame| {
             let mut frame = with_hull_at(frame, hull);
-            frame.facts.mount = frame.facts.mount.map(|mount| super::local_facts::MountFacts {
-                position: [2.5, mount.position[1], 0.5],
-                motion: [2.0, 0.0, 0.0],
-                seat: Some([2.75, hull[1] - SEAT_DEPTH, 0.5]),
-                ..mount
-            });
+            frame.facts.mount = frame
+                .facts
+                .mount
+                .map(|mount| super::local_facts::MountFacts {
+                    position: [2.5, mount.position[1], 0.5],
+                    motion: [2.0, 0.0, 0.0],
+                    seat: Some([2.75, hull[1] - SEAT_DEPTH, 0.5]),
+                    ..mount
+                });
             frame
         })
     };

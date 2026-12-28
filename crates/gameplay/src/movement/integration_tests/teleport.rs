@@ -88,7 +88,11 @@ fn sprint_after_teleport(offset: [f32; 3]) -> Vec<bool> {
     super::reconcile_move_player_teleport(&mut ticker, &mut physics, target, 0, true, &world)
         .unwrap();
     let frame = physics.advance(Duration::from_millis(150), input, &world);
-    frame.samples.iter().map(|sample| sample.sprinting).collect()
+    frame
+        .samples
+        .iter()
+        .map(|sample| sample.sprinting)
+        .collect()
 }
 
 /// A tick that skips travel leaves the last motion and position a sprint is judged by, so a
@@ -138,7 +142,11 @@ fn sprint_after_respawn(offset: [f32; 3]) -> Vec<bool> {
     );
     // The time of the frame the respawn arrived in runs no tick.
     (0..3)
-        .flat_map(|_| physics.advance(Duration::from_millis(50), input, &world).samples)
+        .flat_map(|_| {
+            physics
+                .advance(Duration::from_millis(50), input, &world)
+                .samples
+        })
         .map(|sample| sample.sprinting)
         .collect()
 }
@@ -398,7 +406,11 @@ fn a_later_correction_replays_only_a_recorded_teleport() {
         .unwrap();
         for tick in 102..=104 {
             let at_target = physics.sample_at(tick).unwrap().position == target;
-            assert_eq!(at_target, landed_tick == Some(tick), "stamp {stamp}, tick {tick}");
+            assert_eq!(
+                at_target,
+                landed_tick == Some(tick),
+                "stamp {stamp}, tick {tick}"
+            );
         }
         let state = physics.state().unwrap();
         assert_eq!(state.position.x, if stamp == 0 { 0.0 } else { 1.0 });

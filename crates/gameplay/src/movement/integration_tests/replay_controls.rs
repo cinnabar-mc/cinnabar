@@ -211,11 +211,7 @@ fn correction_recomputes_pose_from_the_corrected_position() {
         velocity: None,
     };
     let first = physics
-        .apply_correction(
-            anchor,
-            PhysicsCorrectionMode::ReplayIfRetained,
-            &LowRoof,
-        )
+        .apply_correction(anchor, PhysicsCorrectionMode::ReplayIfRetained, &LowRoof)
         .unwrap();
     assert_eq!(first.replayed_samples.len(), 2);
     assert!(
@@ -225,11 +221,7 @@ fn correction_recomputes_pose_from_the_corrected_position() {
             .all(|sample| sample.sneaking && sample.processed.forced_sneak)
     );
     let second = physics
-        .apply_correction(
-            anchor,
-            PhysicsCorrectionMode::ReplayIfRetained,
-            &LowRoof,
-        )
+        .apply_correction(anchor, PhysicsCorrectionMode::ReplayIfRetained, &LowRoof)
         .unwrap();
     assert_eq!(first.replayed_samples, second.replayed_samples);
 }

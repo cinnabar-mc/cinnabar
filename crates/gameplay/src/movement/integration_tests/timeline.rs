@@ -87,16 +87,20 @@ fn delayed_movement_speed_rewinds_to_its_tick_and_matches_on_time_delivery() {
 
     let (mut delayed, mut ticker) = walked_physics(4);
     assert_eq!(
-        delayed
-            .retime_movement_speed(102, crate::movement::MovementSpeedUpdate::Attribute(attribute(0.2, 0.2, None)))
-            ,Some(102)
+        delayed.retime_movement_speed(
+            102,
+            crate::movement::MovementSpeedUpdate::Attribute(attribute(0.2, 0.2, None))
+        ),
+        Some(102)
     );
     reconcile_timeline_rewind(&mut ticker, &mut delayed, 102, &VersionedFloor(1)).unwrap();
     assert_replayed_state(&delayed, &on_time);
     assert_eq!(
-        delayed
-            .retime_movement_speed(102, crate::movement::MovementSpeedUpdate::Attribute(attribute(0.2, 0.2, None)))
-            ,None,
+        delayed.retime_movement_speed(
+            102,
+            crate::movement::MovementSpeedUpdate::Attribute(attribute(0.2, 0.2, None))
+        ),
+        None,
         "a repeated value changes nothing and needs no replay"
     );
 }
@@ -105,15 +109,24 @@ fn delayed_movement_speed_rewinds_to_its_tick_and_matches_on_time_delivery() {
 fn live_and_stale_movement_speed_stamps_leave_retained_inputs_alone() {
     let (mut physics, _) = walked_physics(3);
     assert_eq!(
-        physics.retime_movement_speed(0, crate::movement::MovementSpeedUpdate::Attribute(attribute(0.2, 0.2, None))),
+        physics.retime_movement_speed(
+            0,
+            crate::movement::MovementSpeedUpdate::Attribute(attribute(0.2, 0.2, None))
+        ),
         None
     );
     assert_eq!(
-        physics.retime_movement_speed(103, crate::movement::MovementSpeedUpdate::Attribute(attribute(0.2, 0.2, None))),
+        physics.retime_movement_speed(
+            103,
+            crate::movement::MovementSpeedUpdate::Attribute(attribute(0.2, 0.2, None))
+        ),
         None
     );
     assert_eq!(
-        physics.retime_movement_speed(50, crate::movement::MovementSpeedUpdate::Attribute(attribute(0.2, 0.2, None))),
+        physics.retime_movement_speed(
+            50,
+            crate::movement::MovementSpeedUpdate::Attribute(attribute(0.2, 0.2, None))
+        ),
         None
     );
 }
@@ -405,10 +418,7 @@ fn server_motion_of_any_size_is_adopted_and_prediction_keeps_running() {
         let (mut physics, _) = walked_physics(1);
         let start = physics.state().unwrap().position.y;
         assert_eq!(physics.queue_server_motion(motion, 0), None);
-        assert_eq!(
-            physics.state().unwrap().velocity.y,
-            f64::from(motion[1])
-        );
+        assert_eq!(physics.state().unwrap().velocity.y, f64::from(motion[1]));
         let frame = physics.advance(
             Duration::from_millis(50),
             MovementInput::default(),
@@ -470,7 +480,10 @@ fn delayed_air_drag_modifier_rewinds_to_its_tick_and_matches_on_time_delivery() 
 
     let (mut delayed, mut ticker) = walked_physics(4);
     assert_ne!(delayed.state(), on_time.state());
-    assert_eq!(delayed.retime_movement_modifiers(102, air_drag(2.0)), Some(102));
+    assert_eq!(
+        delayed.retime_movement_modifiers(102, air_drag(2.0)),
+        Some(102)
+    );
     reconcile_timeline_rewind(&mut ticker, &mut delayed, 102, &VersionedFloor(1)).unwrap();
     assert_replayed_state(&delayed, &on_time);
     assert_eq!(
@@ -500,10 +513,7 @@ fn delayed_friction_and_bounciness_rewind_to_their_tick() {
         bounciness: Some(0.25),
         ..Default::default()
     };
-    assert_eq!(
-        delayed.retime_movement_modifiers(102, modifiers),
-        Some(102)
-    );
+    assert_eq!(delayed.retime_movement_modifiers(102, modifiers), Some(102));
     reconcile_timeline_rewind(&mut ticker, &mut delayed, 102, &VersionedFloor(1)).unwrap();
     assert_replayed_state(&delayed, &on_time);
 }
@@ -520,8 +530,14 @@ fn same_tick_server_updates_replay_the_latest_value() {
     run_tick_with(&mut on_time, vertical_input(tripled));
 
     let (mut delayed, mut ticker) = walked_physics(4);
-    assert_eq!(delayed.retime_movement_modifiers(102, air_drag(2.0)), Some(102));
-    assert_eq!(delayed.retime_movement_modifiers(102, air_drag(3.0)), Some(102));
+    assert_eq!(
+        delayed.retime_movement_modifiers(102, air_drag(2.0)),
+        Some(102)
+    );
+    assert_eq!(
+        delayed.retime_movement_modifiers(102, air_drag(3.0)),
+        Some(102)
+    );
     reconcile_timeline_rewind(&mut ticker, &mut delayed, 102, &VersionedFloor(1)).unwrap();
     assert_replayed_state(&delayed, &on_time);
 
