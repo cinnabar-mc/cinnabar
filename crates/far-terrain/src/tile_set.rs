@@ -127,7 +127,7 @@ pub struct FarTiles {
     executor: Executor,
     tx: Sender<BuiltTile>,
     rx: Receiver<BuiltTile>,
-    /// Counts changes to the meshes [`FarTiles::drawn`] returns.
+    /// Counts changes to the list [`FarTiles::drawn`] returns, order included.
     revision: u64,
     /// Counts changes to the columns [`FarTiles::empty_columns`] returns.
     empty_revision: u64,
@@ -332,9 +332,9 @@ impl FarTiles {
         }
     }
 
-    /// Collects finished meshes and starts due builds; returns true when the drawn set changed.
+    /// Collects finished meshes and starts due builds; returns true when one finished, even if a
+    /// fallback still hides it.
     pub fn update(&mut self, store: &mut SummaryStore, now: Instant) -> bool {
-        let drawn = self.revision;
         let mut finished = false;
         while let Ok(built) = self.rx.try_recv() {
             self.in_flight -= 1;
@@ -353,7 +353,7 @@ impl FarTiles {
             self.max_builds
         };
         if self.in_flight >= limit || !self.gather(store, &mut budget) {
-            return self.revision != drawn;
+            return finished;
         }
         if self.in_flight < limit {
             let mut due = std::mem::take(&mut self.due);
@@ -384,8 +384,9 @@ impl FarTiles {
         // Builds of empty tiles finish here, and may be the last a retired tile waited for.
         if self.empty_revision != proven {
             self.retire_covered();
+            finished = true;
         }
-        self.revision != drawn
+        finished
     }
 
     /// Steps the selection down once its built geometry outgrows the quad budget.

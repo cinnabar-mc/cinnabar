@@ -2,7 +2,7 @@
 
 use far_terrain::EmptyReceipts;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     sync::{Arc, Mutex},
 };
 use world::{ChunkKey, SubChunkKey};
@@ -17,19 +17,18 @@ struct Publications {
     latest: HashMap<SubChunkKey, u64>,
     empty: HashSet<SubChunkKey>,
     revision: u64,
-    /// The revision last read and the empty proofs changed since; none makes the next read a replay.
-    unread: Option<(u64, HashSet<SubChunkKey>)>,
+    /// The last revision read and its proofs for sections whose current proof differs.
+    unread: Option<(u64, BTreeMap<SubChunkKey, Option<u64>>)>,
 }
 
 impl Publications {
     /// Advances the revision after `key`'s empty proof changed.
-    fn note_empty(&mut self, key: SubChunkKey) {
+    fn note_empty(&mut self, key: SubChunkKey, before: Option<u64>, after: Option<u64>) {
         self.revision = self.revision.wrapping_add(1);
         if let Some((_, changed)) = &mut self.unread {
-            changed.insert(key);
-            // Past this a replay copies less, so changes nobody reads stay bounded too.
-            if changed.len() > self.empty.len() {
-                self.unread = None;
+            // Only the last read's receipts and current receipts can leave an entry.
+            if *changed.entry(key).or_insert(before) == after {
+                changed.remove(&key);
             }
         }
     }
@@ -56,14 +55,15 @@ impl TerrainPublications {
                 .map(|(column, keys)| (column, normalized_column(column, keys)))
                 .filter(|(_, keys)| !keys.is_empty())
                 .collect();
-            state.latest.retain(|key, _| contains(&retained, key));
             let retired: Vec<_> = state
                 .empty
                 .extract_if(|key| !contains(&retained, key))
                 .collect();
             for key in retired {
-                state.note_empty(key);
+                let before = state.latest.remove(&key);
+                state.note_empty(key, before, None);
             }
+            state.latest.retain(|key, _| contains(&retained, key));
             state.retained = retained;
         } else {
             for (column, keys) in columns {
@@ -71,9 +71,9 @@ impl TerrainPublications {
                 if let Some(previous) = state.retained.remove(&column) {
                     for key in previous {
                         if keys.binary_search(&key).is_err() {
-                            state.latest.remove(&key);
+                            let before = state.latest.remove(&key);
                             if state.empty.remove(&key) {
-                                state.note_empty(key);
+                                state.note_empty(key, before, None);
                             }
                         }
                     }
@@ -105,24 +105,25 @@ impl TerrainPublications {
         } else {
             state.empty.remove(&key);
         }
-        if before != empty.then_some(generation) {
-            state.note_empty(key);
+        let after = empty.then_some(generation);
+        if before != after {
+            state.note_empty(key, before, after);
         }
     }
 
-    /// Reads the empty proofs changed since `previous`, or replays them all when that was not the
-    /// last revision read; unchanged hits allocate nothing.
+    /// Reads changes since this source's last read, or replays all proofs for any other cursor.
+    /// New consumers pass `None`.
     pub fn changed_empty(&self, previous: Option<u64>) -> Option<(u64, EmptyReceipts)> {
         let mut state = self.0.lock().expect("terrain publications");
         if previous == Some(state.revision) {
             return None;
         }
         let revision = state.revision;
-        let unread = state.unread.replace((revision, HashSet::new()));
+        let unread = state.unread.replace((revision, BTreeMap::new()));
         let proof = |key: &SubChunkKey| state.empty.contains(key).then(|| state.latest[key]);
         let receipts = match unread {
             Some((read, changed)) if previous == Some(read) => {
-                EmptyReceipts::Changed(changed.into_iter().map(|key| (key, proof(&key))).collect())
+                EmptyReceipts::Changed(changed.into_keys().map(|key| (key, proof(&key))).collect())
             }
             _ => EmptyReceipts::All(
                 state

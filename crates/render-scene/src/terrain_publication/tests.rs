@@ -234,8 +234,7 @@ fn changed_receipts_match_a_replay_after_every_read() {
     assert!(changes > 500 && replays > 20, "{changes} and {replays}");
 }
 
-/// One changed section costs the same beside any number of receipts, and changes nobody reads
-/// never outgrow a replay.
+/// One changed section costs the same beside any number of receipts.
 #[test]
 fn one_changed_receipt_copies_nothing_else() {
     let work = [32, 4_096].map(|count| {
@@ -247,26 +246,61 @@ fn one_changed_receipt_copies_nothing_else() {
         }
         assert!(source.0.lock().unwrap().unread.is_none(), "no reader yet");
         let (revision, _) = source.changed_empty(None).unwrap();
-        let ((revision, changed), work) = test_alloc::measure(|| {
+        let ((_, changed), work) = test_alloc::measure(|| {
             source.record(keys[7], 2, true);
             source.changed_empty(Some(revision)).unwrap()
         });
         assert_eq!(changed, EmptyReceipts::Changed(vec![(keys[7], Some(2))]));
 
-        for generation in 3..6 {
-            for &key in &keys {
-                source.record(key, generation, true);
-            }
-        }
-        for &key in &keys[1..] {
-            source.record(key, 6, false);
-        }
-        assert!(source.0.lock().unwrap().unread.is_none());
-        assert_eq!(
-            source.changed_empty(Some(revision)).unwrap().1,
-            EmptyReceipts::All(HashMap::from([(keys[0], 5)]))
-        );
         work
     });
     assert_eq!(work[0], work[1], "unrelated receipts grew the publication");
+}
+
+/// Bulk and final evictions publish withdrawals without visiting the surviving receipts.
+#[test]
+fn evictions_send_only_withdrawals_even_when_most_receipts_leave() {
+    let source = TerrainPublications::default();
+    let keys: Vec<_> = (0..64).map(|x| SubChunkKey::new(0, x, 0, 0)).collect();
+    retain_keys(&source, keys.iter().copied());
+    for &key in &keys {
+        source.record(key, 1, true);
+    }
+    let (revision, _) = source.changed_empty(None).unwrap();
+    source.retain(false, keys[1..].iter().map(|key| (key.chunk(), vec![])));
+    let (revision, changed) = source.changed_empty(Some(revision)).unwrap();
+    assert_eq!(
+        changed,
+        EmptyReceipts::Changed(keys[1..].iter().map(|&key| (key, None)).collect())
+    );
+    source.retain(false, [(keys[0].chunk(), vec![])]);
+    assert_eq!(
+        source.changed_empty(Some(revision)).unwrap().1,
+        EmptyReceipts::Changed(vec![(keys[0], None)])
+    );
+    assert!(replay(&source).is_empty());
+}
+
+/// Unread churn keeps only the difference from the reader's last receipts.
+#[test]
+fn unread_evictions_discard_proofs_the_reader_never_saw() {
+    let source = TerrainPublications::default();
+    let key = SubChunkKey::new(0, 0, 0, 0);
+    retain_keys(&source, [key]);
+    source.record(key, 1, true);
+    let (revision, _) = source.changed_empty(None).unwrap();
+    for x in 1..4_096 {
+        let transient = SubChunkKey { x, ..key };
+        source.retain(false, [(transient.chunk(), vec![transient])]);
+        source.record(transient, 1, true);
+        source.retain(false, [(transient.chunk(), vec![])]);
+    }
+    assert_eq!(source.0.lock().unwrap().unread.as_ref().unwrap().1.len(), 0);
+    for generation in 2..=5 {
+        source.record(key, generation, true);
+    }
+    assert_eq!(
+        source.changed_empty(Some(revision)).unwrap().1,
+        EmptyReceipts::Changed(vec![(key, Some(5))])
+    );
 }

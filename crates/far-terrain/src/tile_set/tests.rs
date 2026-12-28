@@ -917,8 +917,8 @@ fn revisions_change_with_the_sets_they_stand_for() {
             }
             _ => {
                 now += TILE_REBUILD_INTERVAL;
-                let changed = tiles.update(&mut store, now);
-                assert_eq!(changed, tiles.revision() != before.0, "step {step}");
+                let finished = tiles.update(&mut store, now);
+                assert!(finished || tiles.revision() == before.0, "step {step}");
             }
         }
         let after = sets(&tiles);

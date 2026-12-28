@@ -355,6 +355,10 @@ fn changed_columns_leave_no_allocation_with_a_stale_drawer() {
             }
         }
     };
+    let near_drawn = |app: &App, column| {
+        let coverage = app.world().resource::<TerrainCoverage>();
+        coverage.state.owns_near(column)
+    };
     let near_count = |app: &App| {
         let coverage = app.world().resource::<TerrainCoverage>();
         coverage.state.near_columns().count()
@@ -465,6 +469,21 @@ fn changed_columns_leave_no_allocation_with_a_stale_drawer() {
         publish(&mut app);
         assert_eq!(near_count(&app), count, "{centre:?} at {horizon}");
     }
+
+    // Losing the far tile while the view moves reaches a staged column inside both views.
+    assert!(!near_drawn(&app, columns[3]));
+    let world = app.world_mut();
+    let mut scene = world.resource_mut::<FarTerrainScene>();
+    scene.target = target(columns[1], 32, &near);
+    scene.tiles = Arc::default();
+    world
+        .resource_mut::<crate::far_terrain::FarTerrainGpu>()
+        .invalidate_publication();
+    world
+        .run_system_once(crate::far_terrain::gpu::prepare_far_terrain)
+        .unwrap();
+    publish(&mut app);
+    assert!(near_drawn(&app, columns[3]), "its near mesh is all it has");
 
     // Turning far terrain off admits every column.
     app.world_mut().resource_mut::<FarTerrainScene>().target = None;
