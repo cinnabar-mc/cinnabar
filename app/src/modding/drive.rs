@@ -22,6 +22,7 @@ pub(super) struct ModObservation<'w, 's> {
     >,
     frame_rate: Local<'s, presentation_facts::FrameRate>,
     snapshots: Local<'s, presentation_facts::Snapshots>,
+    bones: Option<ResMut<'w, actor_bones::Publication>>,
     module_observer: Local<'s, module_observations::ModuleObserver>,
     terrain: Local<'s, terrain::TerrainSampling>,
     actor_style: Option<ResMut<'w, client_presentation::actor_publication::ActorPresentationStyle>>,
@@ -69,6 +70,7 @@ pub(super) fn drive_mod(
         cameras,
         mut frame_rate,
         mut snapshots,
+        bones,
         mut module_observer,
         mut terrain,
         mut actor_style,
@@ -300,7 +302,7 @@ pub(super) fn drive_mod(
     let player_state = gameplay.player_state(readers.player, &player_runtime, &ui);
     extension.hosts.set_food_catalog(ui.food_catalog());
     let world_observation = gameplay.world_observation(&ui);
-    let (modules, block_pick) = module_observer.capture(
+    let (mut modules, block_pick) = module_observer.capture(
         &gameplay,
         &ui,
         world_observation.as_ref(),
@@ -308,6 +310,14 @@ pub(super) fn drive_mod(
         Some(&interaction),
         readers.actors,
     );
+    modules.actor_bones = bones.and_then(|mut publication| {
+        publication.take(
+            world_observation
+                .as_ref()
+                .and_then(|_| gameplay.world.as_ref()?.stream())
+                .map(|stream| stream.authority()),
+        )
+    });
     let (chat, sidebar) = snapshots.hud(
         &ui,
         &mut presentation,

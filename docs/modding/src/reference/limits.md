@@ -129,6 +129,11 @@ The guest's `budget.remaining-fuel` reports its cumulative invocation allowance 
 | `mod_api::MAX_OBSERVED_ACTORS` | 64 | Actors of each kind observed per callback, and the largest `read-actors-limited` limit. |
 | `mod_api::OBSERVED_ACTOR_RANGE_BLOCKS` | 128 | Radius of actor observations around the local feet, in blocks. |
 | `mod_api::MAX_OBSERVED_ACTOR_BOXES` | 8 | Boxes per observed actor. |
+| `mod_api::MAX_PLAYER_STATE_READS` | 8 | Shared player-state reads per callback. |
+| `mod_api::MAX_ACTOR_BONE_IDS` | 64 | Runtime IDs per body pose read. |
+| `mod_api::MAX_ACTOR_BONE_NAMES` | 128 | Exact name filters per body pose read. |
+| `mod_api::MAX_ACTOR_BONE_ROWS` | 2048 | Total bones per body pose read. |
+| `mod_api::MAX_ACTOR_BONE_BYTES` | 262144 | Canonical list data bytes per body pose read, input and output together. |
 | `mod_api::MAX_ACTOR_LIFE_READS` | 64 | Actor IDs per life lookup. |
 | `mod_api::MAX_COMBAT_READ_EVENTS` | 4 | Combat events per incremental read. |
 | `mod_api::MAX_COMBAT_LIFE_READS` | 64 | Event sequences per combat-life lookup. |

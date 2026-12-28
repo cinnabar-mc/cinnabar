@@ -379,6 +379,32 @@ record actor-life {
 | `life` | `u64` |  |
 | `dead` | `bool` |  |
 
+<a id="type-actor-bone"></a>
+
+### `actor-bone`
+
+The model's own names, world pivot in blocks and world basis columns including scale.
+
+```wit
+record actor-bone {
+    name: string,
+    parent: option<string>,
+    pivot: tuple<f64, f64, f64>,
+    axis-x: tuple<f32, f32, f32>,
+    axis-y: tuple<f32, f32, f32>,
+    axis-z: tuple<f32, f32, f32>,
+}
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `name` | `string` |  |
+| `parent` | `option<string>` |  |
+| `pivot` | `tuple<f64, f64, f64>` |  |
+| `axis-x` | `tuple<f32, f32, f32>` |  |
+| `axis-y` | `tuple<f32, f32, f32>` |  |
+| `axis-z` | `tuple<f32, f32, f32>` |  |
+
 <a id="type-chat-message"></a>
 
 ### `chat-message`
@@ -628,6 +654,20 @@ caller lacks the grant for its kind. Player rows require players, other rows ent
 At most MAX_ACTOR_LIFE_READS IDs; shares the actor reads' callback allowance.
 
 Types: [`actor-life`](player-state.md#type-actor-life).
+
+<a id="read-actor-bones"></a>
+
+### `read-actor-bones`
+
+```wit
+read-actor-bones: func(runtime-ids: list<u64>, names: list<string>) -> result<list<option<list<actor-bone>>>, string>;
+```
+
+Last presented body poses in request order. None for unavailable bodies or kinds
+without players or entities permission. An empty name list selects all bones.
+Exact names select in model order. Shares the actor read allowance. See MAX_ACTOR_BONE_* limits.
+
+Types: [`actor-bone`](player-state.md#type-actor-bone).
 
 <a id="read-combat"></a>
 

@@ -1,6 +1,6 @@
 //! Bounded, read-only local player facts with callback-scoped reads and exact content tokens.
 
-use super::{MAX_IMPORT_WRITES, State, cinnabar, observations::Sidebar};
+use super::{State, cinnabar, observations::Sidebar};
 use crate::{PlayerStateItem, PlayerStateSlot, PlayerStateSnapshot};
 use anyhow::{Result, bail, ensure};
 use mod_api::{
@@ -9,6 +9,8 @@ use mod_api::{
 };
 use std::sync::Arc;
 
+#[path = "player_state/bones.rs"]
+mod bones;
 #[path = "player_state/split.rs"]
 mod split;
 
@@ -19,6 +21,7 @@ pub(super) struct PlayerState {
     comparison_revision: u64,
     current_revision: Option<u64>,
     revision: u64,
+    pub(super) imports_bones: bool,
     reads: u32,
     selected_slot_reads: u32,
     split: split::SplitState,
@@ -38,6 +41,7 @@ impl PlayerState {
             comparison_revision: 0,
             current_revision: self.current_revision,
             revision: 0,
+            imports_bones: self.imports_bones,
             reads: 0,
             selected_slot_reads: 0,
             split: self.split.transaction(),
@@ -123,7 +127,7 @@ impl PlayerState {
     /// Full snapshot and revision imports consume the same callback read allowance.
     fn read_budget(&mut self) -> Result<()> {
         self.reads += 1;
-        if self.reads > MAX_IMPORT_WRITES {
+        if self.reads > mod_api::MAX_PLAYER_STATE_READS {
             bail!("player-state read budget exhausted");
         }
         Ok(())
@@ -252,6 +256,15 @@ impl cinnabar::extension::player_state::Host for State {
         Ok(self
             .read_actor_observations(limit)?
             .map(|actors| actors.cloned().collect()))
+    }
+    fn read_actor_bones(
+        &mut self,
+        runtime_ids: Vec<u64>,
+        names: Vec<String>,
+    ) -> Result<Result<Vec<Option<Vec<cinnabar::extension::player_state::ActorBone>>>, String>>
+    {
+        self.player_state.read_budget()?;
+        Ok(bones::read(self, runtime_ids, names))
     }
     fn read_actor_lives(
         &mut self,

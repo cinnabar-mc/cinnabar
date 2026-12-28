@@ -29,10 +29,27 @@ impl FrameObservations {
 }
 
 impl crate::ModHost {
+    /// Whether a running component can consume the given kind of body pose.
+    pub fn reads_actor_bones(&self, player: bool) -> bool {
+        self.is_active()
+            && self.instance.store.data().player_state.imports_bones
+            && if player {
+                self.grants().players
+            } else {
+                self.grants().entities
+            }
+    }
+
     /// Installs this frame's observations while keeping session and grant checks host-local.
     pub fn observe_shared(&mut self, frame: &FrameObservations) {
         self.instance.publish_presentation(&frame.presentation);
-        self.instance.store.data_mut().player_state.observations = frame.modules.clone();
+        let mut facts = frame.modules.clone();
+        if facts.actor_bones.is_some()
+            && !(self.reads_actor_bones(true) || self.reads_actor_bones(false))
+        {
+            facts.actor_bones = None;
+        }
+        self.instance.store.data_mut().player_state.observations = facts;
     }
 }
 
