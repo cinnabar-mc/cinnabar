@@ -3,6 +3,7 @@ use super::*;
 impl InventoryEvent {
     /// The event with no block on the items that name `air`, the session's air block. Some
     /// servers label items that place no block that way, and vanilla answers with none.
+    /// Call it before a catalog retains the event's recipes, which cannot change afterwards.
     #[must_use]
     pub fn without_air_blocks(mut self, air: u32) -> Self {
         let clear = |stack: &mut NetworkItemStack| {
@@ -27,7 +28,34 @@ impl InventoryEvent {
             Self::Transaction(transaction) => Arc::make_mut(&mut transaction.slots)
                 .iter_mut()
                 .for_each(clear_slot),
-            _ => {}
+            Self::VirtualOpen(open) => Arc::make_mut(&mut open.slots).iter_mut().for_each(clear),
+            Self::Creative(catalog) => {
+                Arc::make_mut(&mut catalog.items)
+                    .iter_mut()
+                    .for_each(|item| clear(&mut item.stack));
+                Arc::make_mut(&mut catalog.groups)
+                    .iter_mut()
+                    .filter_map(|group| group.icon.as_mut())
+                    .for_each(clear);
+            }
+            Self::Recipes(update) => update.clear_result_block(air),
+            // Listed so that a new event has to say whether it carries items.
+            Self::Trims(_)
+            | Self::RecipeUnlocks(_)
+            | Self::CraftingRules(_)
+            | Self::Authority(_)
+            | Self::SelectedSlot(_)
+            | Self::Response(_)
+            | Self::Open(_)
+            | Self::Close(_)
+            | Self::VirtualClose(_)
+            | Self::RegistryCleanup(_)
+            | Self::Data(_)
+            | Self::EnchantOptions(_)
+            | Self::Trade(_)
+            | Self::FurnaceOptions(_)
+            | Self::Options(_)
+            | Self::ArmorDamage(_) => {}
         }
         self
     }
@@ -36,8 +64,11 @@ impl InventoryEvent {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::recipes::{
+        CraftingDataFixture, IngredientFixture, OutputFixture, RecipeFixture,
+    };
 
-    /// Every item write drops a block that is air and keeps any other.
+    /// Every event that carries items drops a block that is air and keeps any other.
     #[test]
     fn items_that_name_air_carry_no_block() {
         let stack = |block: u32| NetworkItemStack {
@@ -78,6 +109,57 @@ mod tests {
                     })
                 };
                 assert_eq!(transaction(sent).without_air_blocks(air), transaction(kept));
+                let open = |block| {
+                    InventoryEvent::VirtualOpen(VirtualContainerOpenEvent {
+                        container,
+                        session_id: 1,
+                        title: "Shop".into(),
+                        slots: [stack(block), stack(block)].into(),
+                    })
+                };
+                assert_eq!(open(sent).without_air_blocks(air), open(kept));
+                let creative = |block| {
+                    InventoryEvent::Creative(CreativeContentEvent {
+                        groups: [CreativeGroup {
+                            category: CreativeCategory::Items,
+                            name: "itemGroup.name.bucket".into(),
+                            icon: Some(stack(block)),
+                        }]
+                        .into(),
+                        items: [CreativeItem {
+                            creative_network_id: 1,
+                            stack: stack(block),
+                            group: 0,
+                        }]
+                        .into(),
+                        skipped: 0,
+                    })
+                };
+                assert_eq!(creative(sent).without_air_blocks(air), creative(kept));
+                // The bench recipe has a second result; the stonecutter lists its own.
+                let recipes = |block: u32| {
+                    let result = OutputFixture {
+                        block_runtime_id: i32::from_ne_bytes(block.to_ne_bytes()),
+                        ..OutputFixture::new(5, 1)
+                    };
+                    let recipe = |net_id, tag: &str, results| RecipeFixture {
+                        net_id,
+                        tag: tag.into(),
+                        ..RecipeFixture::shapeless(
+                            "test:labelled",
+                            vec![IngredientFixture::named("minecraft:stone", 0)],
+                            results,
+                        )
+                    };
+                    let update = CraftingDataFixture::clearing(vec![
+                        recipe(1, "crafting_table", vec![result.clone(), result.clone()]),
+                        recipe(2, "stonecutter", vec![result]),
+                    ])
+                    .update();
+                    assert_eq!(update.skipped_screen_recipes(), 0);
+                    InventoryEvent::Recipes(update)
+                };
+                assert_eq!(recipes(sent).without_air_blocks(air), recipes(kept));
             }
         }
     }

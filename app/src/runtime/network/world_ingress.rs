@@ -433,6 +433,72 @@ mod equipment_marks_tests {
     }
 }
 
+#[cfg(test)]
+mod air_block_tests {
+    use super::*;
+    use bevy::{ecs::system::RunSystemOnce, prelude::World};
+    use inventory::InventoryAuthorityEvent;
+    use protocol::{ContainerIdentity, InventoryEvent, InventorySlotEvent, NetworkItemStack};
+
+    /// Items reach the inventory without the air block their session names, and with any other.
+    #[test]
+    fn inventory_ingress_drops_the_sessions_air_block() {
+        for hashed in [false, true] {
+            let air = protocol::air_network_id(hashed);
+            let mut world = World::new();
+            world.insert_resource(PlayerRuntime(player_state::PlayerState::new(1)));
+            world.insert_resource(UiRuntimeResource(client_ui::ui_runtime::UiRuntime::new(1)));
+            let kept = world
+                .run_system_once(
+                    move |mut player: ResMut<PlayerRuntime>, mut ui: ResMut<UiRuntimeResource>| {
+                        let mut stream = WorldStream::new(protocol::WorldBootstrap {
+                            dimension: 0,
+                            local_player_runtime_id: 42,
+                            local_player_unique_id: 1,
+                            player_position: [0.0; 3],
+                            world_spawn_position: [0; 3],
+                            air_network_id: air,
+                            block_network_ids_are_hashes: hashed,
+                        });
+                        [(1, air), (2, air + 1)].map(|(sequence, block)| {
+                            let event = InventoryEvent::Slot(InventorySlotEvent {
+                                identity: protocol::SlotIdentity {
+                                    container: ContainerIdentity::window(0),
+                                    slot: 0,
+                                },
+                                stack: NetworkItemStack {
+                                    network_id: 5,
+                                    count: 1,
+                                    block_runtime_id: block.cast_signed(),
+                                    ..NetworkItemStack::empty()
+                                },
+                                storage_item: None,
+                            });
+                            let sequenced = client_session::SequencedWorldEvent {
+                                session_generation:
+                                    simulation_clock::identity::SessionGeneration::new(1),
+                                sequence: protocol::identity::FifoSequence::new(sequence),
+                                event: WorldEvent::Inventory(event),
+                            };
+                            let routed =
+                                route_player_ingress(&mut player, &mut ui, &mut stream, sequenced);
+                            assert!(routed.unwrap().is_none());
+                            let queued = ui.pop_inventory_event(&mut player).unwrap();
+                            let InventoryAuthorityEvent::Inventory(InventoryEvent::Slot(slot)) =
+                                queued.event
+                            else {
+                                panic!("the slot was queued as sent")
+                            };
+                            slot.stack.block_runtime_id.cast_unsigned()
+                        })
+                    },
+                )
+                .unwrap();
+            assert_eq!(kept, [0, air + 1], "hashed: {hashed}");
+        }
+    }
+}
+
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod registry_worker_tests {
     #[test]

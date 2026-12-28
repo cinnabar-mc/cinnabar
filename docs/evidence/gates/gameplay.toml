@@ -628,9 +628,9 @@ summary = "In Bedrock 26.30 any hotbar selection, digit keys included, uses up t
 closes_when = "A wheel event after a digit key in the same frame leaves the digit's slot selected."
 
 [[gap]]
-id = "gameplay-air-labelled-recipe-results"
+id = "gameplay-mislabelled-item-blocks"
 kind = "defect"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
-paths = ["crates/protocol/src/inventory/air_blocks.rs", "crates/inventory/src/inventory_ledger/crafting/placement.rs"]
-summary = "A recipe result a server labels with its air block keeps that label, so it does not stack onto the same item in the inventory until the server settles the craft, and a craft whose only room is that stack is refused locally."
-closes_when = "Crafting compares results and settled stacks by the same block rule."
+paths = ["crates/protocol/src/inventory/air_blocks.rs", "app/src/runtime/network/equipment.rs"]
+summary = "Bedrock 26.30 drops any block a server names that is not the item's and restores the item's own, but here only air is dropped, a block item labelled with air is left with none, and a held item known only from its equipment packet keeps the label."
+closes_when = "A mislabelled block item is sent with its own block, and held items known only from equipment follow the same rule."
