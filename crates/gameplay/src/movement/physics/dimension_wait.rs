@@ -34,7 +34,6 @@ impl LocalPhysicsController {
             self.jump.jump_pulse_held = false;
             self.jump.jump_pulse_scope = None;
             self.jump.processed_jump_arc_active = false;
-            self.modes.reset();
             self.last_environment = sim::MovementEnvironment::default();
             self.view.eye_offset = eye::LocalEyeOffset::default();
             self.view.visual_correction = visual_correction::VisualCorrection::default();

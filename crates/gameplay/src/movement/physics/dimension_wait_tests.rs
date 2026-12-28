@@ -71,6 +71,34 @@ fn loading_keeps_destination_stationary_and_input_ticks_contiguous() {
     assert!(physics.retained.history.is_empty());
 }
 
+/// A player who waits for terrain keeps its pose and sprint, as the server does.
+#[test]
+fn loading_keeps_the_movement_mode() {
+    let mut physics = LocalPhysicsController::default();
+    physics.reanchor_network_position([4.5, 72.0, -8.5], 100, false);
+    physics
+        .modes
+        .adopt_actor_flags(client_world::MovementFlagUpdate {
+            gliding: Some(true),
+            sprinting: Some(true),
+            ..Default::default()
+        });
+    let before = physics.pose_flags();
+    assert_ne!(before, Default::default());
+    for _ in 0..3 {
+        let frame = physics.advance_dimension_wait(
+            simulation_clock::TICK_DURATION,
+            0.0,
+            PhysicsSampleContext::default(),
+            registry(),
+            &mut NoMovementEffects,
+        );
+        assert_eq!(frame.completed_ticks, 1);
+        assert_eq!(physics.pose_flags(), before);
+        assert!(physics.modes.sprinting());
+    }
+}
+
 /// Feet and offset do not add up to every height a server can name.
 #[test]
 fn loading_reports_the_height_the_server_sent() {
