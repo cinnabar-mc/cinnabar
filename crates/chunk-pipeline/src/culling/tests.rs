@@ -536,11 +536,12 @@ fn incremental_additions_keep_exactly_one_support_shell() {
     assert_eq!(scratch.work.explored_exits, 0);
 }
 
-/// A camera opening only toward +x, and a path that turns back toward the camera's column.
-fn turning_back() -> (SubChunkKey, [SubChunkKey; 3], ConnectivityGrid) {
+/// A camera opening only toward +x, and a path that turns back toward the camera's column past
+/// the sections next to it.
+fn turning_back() -> (SubChunkKey, [SubChunkKey; 4], ConnectivityGrid) {
     let key = |x, y| SubChunkKey::new(0, x, y, 0);
     let camera = key(0, 0);
-    let path = [key(1, 0), key(1, 1), key(0, 1)];
+    let path = [key(1, 0), key(1, 1), key(1, 2), key(0, 2)];
     let only_positive_x = FaceConnectivity::from_bits(1 << (Face::PositiveX as u64 * 7));
     let graph = grid(
         [(camera, only_positive_x)]
@@ -551,8 +552,8 @@ fn turning_back() -> (SubChunkKey, [SubChunkKey; 3], ConnectivityGrid) {
 }
 
 #[test]
-fn sodium_rule_never_steps_back_toward_the_camera_and_keeps_no_shell() {
-    let (camera, [away, up, back], graph) = turning_back();
+fn sodium_rule_never_steps_back_toward_the_camera_and_keeps_no_distant_shell() {
+    let (camera, [away, up, top, back], graph) = turning_back();
     let mut scratch = CaveVisibilityScratch::default();
     let mut visible = CaveVisibleSet::default();
     fill_visible(camera, &graph, &mut scratch, &mut visible);
@@ -566,8 +567,87 @@ fn sodium_rule_never_steps_back_toward_the_camera_and_keeps_no_shell() {
     assert!(scratch.built_outward_only());
     assert_eq!(
         visible.iter().collect::<HashSet<_>>(),
-        [camera, away, up].into(),
+        [camera, away, up, top].into(),
         "stepping from x=1 back to the camera's x=0 is not outward"
+    );
+}
+
+/// Every section within `radius` of `camera` on each axis.
+fn cube(camera: SubChunkKey, radius: i32) -> impl Iterator<Item = SubChunkKey> {
+    let steps = move || -radius..=radius;
+    steps().flat_map(move |x| {
+        steps().flat_map(move |y| {
+            steps().map(move |z| {
+                SubChunkKey::new(camera.dimension, camera.x + x, camera.y + y, camera.z + z)
+            })
+        })
+    })
+}
+
+/// Sealed walls and unmeshed neighbours must not punch holes in the terrain around a pack camera.
+#[test]
+fn sodium_rule_keeps_loaded_sections_next_to_the_camera_and_culls_past_them() {
+    let camera = SubChunkKey::new(0, 0, 4, 0);
+    let unmeshed = SubChunkKey::new(0, 1, 4, 0);
+    let only_positive_x = FaceConnectivity::from_bits(1 << (Face::PositiveX as u64 * 7));
+    for walls in [FaceConnectivity::none(), only_positive_x] {
+        let mut graph = grid(cube(camera, 3).map(|key| (key, FaceConnectivity::all())));
+        graph.insert(camera, walls);
+        graph.remove(&unmeshed);
+        let mut scratch = CaveVisibilityScratch::default();
+        let mut visible = CaveVisibleSet::default();
+        scratch.set_outward_only(true);
+        fill_visible(camera, &graph, &mut scratch, &mut visible);
+        assert_eq!(
+            visible.iter().collect::<HashSet<_>>(),
+            cube(camera, 1).filter(|key| *key != unmeshed).collect(),
+            "neighbours stay without letting the traversal continue through them"
+        );
+    }
+}
+
+/// A neighbour that meshes after the search must appear without waiting for a rebuild.
+#[test]
+fn sodium_rule_reveals_a_neighbour_as_soon_as_it_meshes() {
+    let camera = SubChunkKey::new(0, 0, 4, 0);
+    let mut graph = grid([(camera, FaceConnectivity::none())]);
+    let mut scratch = CaveVisibilityScratch::default();
+    let mut visible = CaveVisibleSet::default();
+    let mut replacement = CaveVisibleSet::default();
+    scratch.set_outward_only(true);
+    update_incrementally(camera, &graph, &mut scratch, &mut visible, &mut replacement);
+    let [corner, distant] = [1, 2].map(|step| SubChunkKey::new(0, step, 4 + step, step));
+    for key in [corner, distant] {
+        graph.insert(key, FaceConnectivity::all());
+    }
+    assert!(!update_incrementally(
+        camera,
+        &graph,
+        &mut scratch,
+        &mut visible,
+        &mut replacement
+    ));
+    assert_eq!(scratch.added_visible(), &[corner]);
+    assert_eq!(
+        visible.iter().collect::<HashSet<_>>(),
+        [camera, corner].into()
+    );
+}
+
+#[test]
+fn sodium_rule_neighbours_stay_in_dimension_and_handle_coordinate_limits() {
+    let camera = SubChunkKey::new(7, i32::MAX, i32::MIN, 0);
+    let neighbour = SubChunkKey::new(7, i32::MAX - 1, i32::MIN + 1, 1);
+    let other_dimension = SubChunkKey::new(8, i32::MAX - 1, i32::MIN, 0);
+    let graph =
+        grid([camera, neighbour, other_dimension].map(|key| (key, FaceConnectivity::none())));
+    let mut scratch = CaveVisibilityScratch::default();
+    let mut visible = CaveVisibleSet::default();
+    scratch.set_outward_only(true);
+    fill_visible(camera, &graph, &mut scratch, &mut visible);
+    assert_eq!(
+        visible.iter().collect::<HashSet<_>>(),
+        [camera, neighbour].into()
     );
 }
 
