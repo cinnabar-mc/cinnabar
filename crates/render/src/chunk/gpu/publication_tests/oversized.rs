@@ -54,7 +54,6 @@ impl Fixture {
         let words = (PACKED_QUAD_LIGHTING_BYTES / GEOMETRY_STREAM_WORD_BYTES) as usize;
         arena.limits.max_quad_items = OVERSIZED_QUADS * 3 / 2;
         arena.limits.max_geometry_stream_words = OVERSIZED_QUADS * words * 3 / 2;
-        drop(arena);
         fixture
     }
 
