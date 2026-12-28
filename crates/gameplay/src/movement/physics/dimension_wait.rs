@@ -96,10 +96,18 @@ impl LocalPhysicsController {
             effects.commit_successful_tick();
             self.prediction_sync.tick();
             frame.completed_ticks += 1;
-            frame.samples.push(PhysicsMovementSample {
+            let mut sample = PhysicsMovementSample {
                 tick,
                 ..neutral.clone()
-            });
+            };
+            if let Some(held) = &mut self.held_controls {
+                sample.input = context.input;
+                sample.raw_move_vector = held.sample.raw_move_vector;
+                held.restore(&mut sample, yaw);
+                sample.vertical_collision = held.sample.vertical_collision;
+                held.release_controls();
+            }
+            frame.samples.push(sample);
         }
         if frame.completed_ticks > 0 {
             // Only a held tick consumes a server impulse or a teleport's skipped travel.
@@ -108,7 +116,10 @@ impl LocalPhysicsController {
             self.skip_travel_pending = false;
         }
         // The hold can end before the terrain arrives, and never resumes the earlier controls.
-        self.hold_neutral_controls(neutral);
+        match &mut self.held_controls {
+            Some(held) => held.release_controls(),
+            None => self.hold_neutral_controls(neutral),
+        }
         self.clock.dropped_tick_count = self
             .clock
             .dropped_tick_count

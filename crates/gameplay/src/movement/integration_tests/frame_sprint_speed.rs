@@ -486,8 +486,8 @@ fn immobile_jump_does_not_leave_a_liquid_sprint_stop_for_the_next_tick() {
     assert_eq!(physics.state(), state.as_ref());
 }
 
-/// A sprinter who lets go while terrain loads walks at the reset baseline, even when the hold
-/// completes no tick.
+/// A sprint outlasts the wait for terrain. A player who let go meanwhile walks at the reset
+/// baseline from the first free tick on, even when the hold completes no tick.
 #[test]
 fn loading_stop_preserves_the_speed_baseline_across_zero_tick_holds() {
     for delta in [Duration::ZERO, Duration::from_millis(50)] {
@@ -532,7 +532,7 @@ fn loading_stop_preserves_the_speed_baseline_across_zero_tick_holds() {
             &mut speed,
             &VersionedFloor(1)
         ));
-        assert_eq!(speed.current(), Some(f64::from(0.1_f32)));
+        assert_eq!(speed.current(), Some(f64::from(0.13_f32)), "hold {delta:?}");
         let mut released = speed_frame(Default::default());
         released.movement = [0.0; 2];
         released.raw_movement = [0.0; 2];
@@ -549,4 +549,89 @@ fn loading_stop_preserves_the_speed_baseline_across_zero_tick_holds() {
         assert_eq!(physics.latest_sneak_sprint(), Some((false, false)));
         assert_eq!(speed.current(), Some(f64::from(0.1_f32)), "hold {delta:?}");
     }
+}
+
+/// The controls of the first waiting tick, the sprint flag of the others and the late stop as a
+/// recorded sprint jump into a portal reported them.
+#[test]
+fn a_dimension_wait_reports_the_sprint_until_the_first_free_tick() {
+    let (mut physics, mut ticker) = walked_physics(0);
+    let mut locals = super::super::LocomotionState::default();
+    let mut speed = super::super::LocalMovementSpeedAuthority::default();
+    let mut effects = super::super::LocalMovementEffectTimeline::default();
+    speed.begin_session(7, 0);
+    assert!(speed.apply(7, 1, 0, attribute(f64::from(0.1_f32), 0.1, None)));
+    let held = semantic_input::ActionPhase {
+        held: true,
+        ..Default::default()
+    };
+    let up = |mut frame: super::super::PhysicsFrameInput| {
+        frame.movement = [0.0; 2];
+        frame.raw_movement = [0.0; 2];
+        frame.analogue_movement = [0.0; 2];
+        frame.movement_buttons = Default::default();
+        frame
+    };
+    let wait = Some(super::super::PhysicsFrameHold {
+        registry: VersionedFloor(1).registry_identity(),
+        withhold_input: false,
+    });
+    let mut frames = vec![speed_frame(held), speed_frame(held)];
+    frames.push(super::super::PhysicsFrameInput {
+        hold: wait,
+        ..speed_frame(held)
+    });
+    for _ in 0..2 {
+        frames.push(super::super::PhysicsFrameInput {
+            hold: wait,
+            yaw: 90.0,
+            ..up(speed_frame(Default::default()))
+        });
+    }
+    frames.push(up(speed_frame(Default::default())));
+    frames.push(up(speed_frame(Default::default())));
+    for frame in frames {
+        assert!(locals.advance(
+            frame,
+            &mut physics,
+            &mut ticker,
+            &mut effects,
+            &mut speed,
+            &VersionedFloor(1),
+        ));
+    }
+    let watched = PlayerInputFlags::SPRINTING
+        | PlayerInputFlags::SPRINT_DOWN
+        | PlayerInputFlags::UP
+        | PlayerInputFlags::START_SPRINTING
+        | PlayerInputFlags::STOP_SPRINTING
+        | PlayerInputFlags::VERTICAL_COLLISION;
+    let walking = PlayerInputFlags::SPRINTING
+        | PlayerInputFlags::SPRINT_DOWN
+        | PlayerInputFlags::UP
+        | PlayerInputFlags::VERTICAL_COLLISION;
+    let waiting = PlayerInputFlags::SPRINTING | PlayerInputFlags::VERTICAL_COLLISION;
+    let sent = ticker.pending_snapshots();
+    let flags: Vec<_> = sent
+        .iter()
+        .map(|snapshot| snapshot.flags.bits() & watched.bits())
+        .collect();
+    assert_eq!(
+        flags[1..],
+        [
+            walking,
+            walking,
+            waiting,
+            waiting,
+            PlayerInputFlags::STOP_SPRINTING,
+            PlayerInputFlags::VERTICAL_COLLISION,
+        ]
+        .map(|flags| flags.bits())
+    );
+    // The view stays where the last free tick left it.
+    assert_eq!(sent[4].yaw, sent[1].yaw);
+    assert_eq!(
+        [sent[2].move_vector, sent[3].move_vector],
+        [[0.0, 1.0], [0.0; 2]]
+    );
 }

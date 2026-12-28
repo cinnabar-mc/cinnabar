@@ -443,9 +443,9 @@ impl LocalMovementSpeedAuthority {
         self.speed = speed;
     }
 
-    /// Stops sprint and folds accepted edits into loading's new prediction baseline.
-    pub(crate) fn stop_for_loading(&mut self) {
-        self.set_sprinting(false);
+    /// Folds accepted edits into loading's new prediction baseline. A sprint lasts until the
+    /// first tick that reads controls again.
+    pub(crate) fn rebase_for_loading(&mut self) {
         self.pending_updates.clear();
     }
 }
