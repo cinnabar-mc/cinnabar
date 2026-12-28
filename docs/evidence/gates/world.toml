@@ -148,9 +148,9 @@ closes_when = "A live server transfer through custom dimensions renders and play
 [[gap]]
 id = "world-blocks-outside-height"
 kind = "unverified"
-paths = ["crates/chunk-pipeline/src/stream/construction.rs"]
-summary = "Dropping plain and synchronized block updates outside a dimension's height lacks a retail comparison."
-closes_when = "A retail client given such updates in the Nether treats the player as if the blocks were not there."
+paths = ["crates/chunk-pipeline/src/stream/construction.rs", "crates/chunk-pipeline/src/stream/residency.rs"]
+summary = "Plain and synchronized block updates outside dimension bounds, including writes before a custom height arrives, lack a retail comparison."
+closes_when = "Version-matched retail and Cinnabar runs agree on collision after out-of-range Nether updates and late custom height definitions."
 
 [[gap]]
 id = "world-legacy-dimension-range"

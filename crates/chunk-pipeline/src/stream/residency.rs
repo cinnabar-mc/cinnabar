@@ -39,6 +39,34 @@ impl WorldStream {
         self.set_connectivity(key, Some(FaceConnectivity::all()));
         became_resident || became_known_air
     }
+    /// Retires sections written before the active dimension had known bounds.
+    pub(super) fn discard_outside_height(&mut self, range: DimensionRange) {
+        let dimension = self.current_dimension();
+        let mut stale = self
+            .residency
+            .resident
+            .iter()
+            .copied()
+            .filter(|key| key.dimension == dimension && !range.contains_sub_chunk_y(key.y))
+            .collect::<Vec<_>>();
+        stale.retain(|&key| {
+            if self.authority.apply_all_air(key).is_err() {
+                self.record_normalization_error(NormalizationErrorReason::BlockMutationFailure);
+                return false;
+            }
+            self.actor_block_syncs.remove_section(key);
+            self.reconcile_block_crack_column(key.chunk());
+            self.residency.resident.remove(&key);
+            self.residency.known_air.remove(&key);
+            self.mesh.sections.retire(key);
+            self.set_connectivity(key, None);
+            true
+        });
+        if !stale.is_empty() {
+            self.mark_changed_sources(stale, Instant::now());
+        }
+    }
+
     pub(super) fn evict_column(&mut self, key: ChunkKey) {
         self.evict_columns(BTreeSet::from([key]));
     }

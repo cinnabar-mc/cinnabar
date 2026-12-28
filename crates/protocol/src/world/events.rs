@@ -37,7 +37,13 @@ impl DimensionRange {
     /// Whether the dimension has a block at height `y`.
     #[must_use]
     pub fn contains_block_y(self, y: i32) -> bool {
-        usize::try_from(i64::from(y.div_euclid(16)) - i64::from(self.base_sub_chunk_y))
+        self.contains_sub_chunk_y(y.div_euclid(16))
+    }
+
+    /// Whether the dimension stores the section at absolute sub-chunk height `y`.
+    #[must_use]
+    pub fn contains_sub_chunk_y(self, y: i32) -> bool {
+        usize::try_from(i64::from(y) - i64::from(self.base_sub_chunk_y))
             .is_ok_and(|offset| offset < self.sub_chunk_count)
     }
 }
