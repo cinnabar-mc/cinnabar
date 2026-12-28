@@ -40,7 +40,8 @@ pub(super) struct ScreenState {
     data_change: Option<ModEvent>,
 }
 
-/// The retained hit list includes scroll, clipping and paint transforms.
+/// The slots of the last drawn layout. Its hit list includes scroll, clipping and paint
+/// transforms.
 struct CellCache {
     hits: Arc<[json_ui::HitRegion]>,
     layout: ui_screens::containers::ScreenLayout,
@@ -54,24 +55,36 @@ impl ScreenState {
         presentation: &UiPresentationRuntime,
         current: Option<&str>,
     ) -> Option<mod_host::ScreenCells> {
-        let drawn = presentation.mod_ui().mod_screen_layout();
-        if current.is_none() || drawn.map(|layout| layout.screen.as_str()) != current {
+        let drawn = presentation
+            .engine_container_projection()
+            .filter(|(_, layout)| Some(layout.screen().0) == current);
+        let Some((frame, layout)) = drawn else {
             self.cells = None;
             return None;
-        }
+        };
         if presentation.mod_ui().mod_view_shown() {
             return Some(mod_host::ScreenCells::default());
         }
-        let (frame, layout) = presentation.engine_container_projection()?;
-        if let Some(cache) = &self.cells
+        self.layout_cells(frame, layout)
+    }
+
+    /// Resolves the slots again only when a hit region changed. New slot or progress data lays
+    /// the screen out afresh, usually into equal regions.
+    fn layout_cells(
+        &mut self,
+        frame: &ui_engine::frame::EngineFrame,
+        layout: ui_screens::containers::ScreenLayout,
+    ) -> Option<mod_host::ScreenCells> {
+        if let Some(cache) = &mut self.cells
             && layout == cache.layout
-            && Arc::ptr_eq(&frame.hits, &cache.hits)
+            && (Arc::ptr_eq(&frame.hits, &cache.hits) || frame.hits == cache.hits)
         {
+            cache.hits = Arc::clone(&frame.hits);
             return cache.rows.clone();
         }
         let rows = mod_host::ScreenCells::collect(layout.cell_boxes(frame));
         self.cells = Some(CellCache {
-            hits: frame.hits.clone(),
+            hits: Arc::clone(&frame.hits),
             layout,
             rows: rows.clone(),
         });
@@ -187,10 +200,10 @@ pub(super) fn drive(
     let mut session = None;
     let mut snapshot = None;
     for (index, host) in runtime.hosts.iter_mut().enumerate() {
-        if host.package().is_none() || !host.is_active() {
+        if !host.is_active() {
             continue;
         }
-        // Slot reads are shared session facts. Only input and drawing need an owner.
+        // Any component may read the slots. Only input and drawing need an owner.
         if host.reads_screen_cells() {
             let rows = snapshot.get_or_insert_with(|| {
                 runtime.screens.screen_cells(
@@ -201,7 +214,7 @@ pub(super) fn drive(
             host.set_screen_cells(rows.clone());
         }
         let grants = host.grants();
-        if grants.items || grants.recipes {
+        if host.package().is_some() && (grants.items || grants.recipes) {
             let data = session.get_or_insert_with(|| {
                 session_data(&mut runtime.screens.session, player_runtime, ui)
             });

@@ -50,6 +50,7 @@ record cell {
     collection: string,
     index: u32,
     bounds: rect,
+    press: tuple<f64, f64>,
 }
 ```
 
@@ -58,6 +59,7 @@ record cell {
 | `collection` | `string` |  |
 | `index` | `u32` |  |
 | `bounds` | `rect` |  |
+| `press` | `tuple<f64, f64>` | The x and y of a point in `bounds` where a pointer press reaches the slot: the<br>centre, unless another control covers it. |
 
 Types: [`rect`](screen.md#type-rect).
 

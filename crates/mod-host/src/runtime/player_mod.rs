@@ -59,9 +59,13 @@ pub struct ScreenCells(std::sync::Arc<[screen::Cell]>);
 
 impl ScreenCells {
     /// Rejects a whole snapshot when a slot cannot be represented without truncation.
-    pub fn collect<'a>(rows: impl Iterator<Item = (&'a str, usize, [f64; 4])>) -> Option<Self> {
+    /// Each row is its collection and index, its left, top, right and bottom edges, and its
+    /// press point.
+    pub fn collect<'a>(
+        rows: impl Iterator<Item = (&'a str, usize, [f64; 4], [f64; 2])>,
+    ) -> Option<Self> {
         let mut cells = Vec::new();
-        for (collection, index, [left, top, right, bottom]) in rows {
+        for (collection, index, [left, top, right, bottom], press) in rows {
             if cells.len() == mod_api::MAX_SCREEN_CELLS
                 || collection.len() > mod_api::MAX_SCREEN_COLLECTION_BYTES
             {
@@ -76,6 +80,7 @@ impl ScreenCells {
                     width: right - left,
                     height: bottom - top,
                 },
+                press: press.into(),
             });
         }
         Some(Self(cells.into()))

@@ -1172,29 +1172,7 @@ fn escape_closes_a_view_after_same_frame_pointer_actions() {
     );
 }
 
+#[path = "cell_tests.rs"]
+mod cell_tests;
 #[path = "deferred_tests.rs"]
 mod deferred_tests;
-
-#[test]
-fn screen_cells_are_absent_without_a_screen_and_empty_under_a_view() {
-    let mut state = ScreenState::default();
-    let (mut app, _) = input_app();
-    let presentation = app.world().resource::<UiPresentationResource>();
-    assert_eq!(state.screen_cells(presentation, None), None);
-    if !draw_view(&mut app) {
-        return;
-    }
-    let presentation = app.world().resource::<UiPresentationResource>();
-    let current = presentation
-        .mod_ui()
-        .mod_screen_layout()
-        .unwrap()
-        .screen
-        .as_str();
-    assert_eq!(state.screen_cells(presentation, None), None);
-    assert_eq!(
-        state.screen_cells(presentation, Some(current)),
-        Some(mod_host::ScreenCells::default())
-    );
-    assert!(state.cells.is_none());
-}

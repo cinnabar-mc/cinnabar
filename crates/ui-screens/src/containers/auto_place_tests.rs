@@ -226,6 +226,19 @@ fn covered_cell_is_listed(fixture: &str) {
         .find(|(hit, _)| *hit == InventoryCellHit::Player(0))
         .expect("the covered slot is listed");
     assert_eq!(layout.hit(&frame, point), Some(hit));
+    let boxes: Vec<_> = layout.cell_boxes(&frame).collect();
+    let [(collection, index, bounds, press)] = boxes[..] else {
+        panic!("one slot is drawn: {boxes:?}");
+    };
+    assert_eq!((collection, index), ("hotbar_items", 0));
+    assert_eq!(
+        bounds,
+        [0., 0., 20., 20.],
+        "the box is the whole drawn slot"
+    );
+    #[allow(clippy::cast_possible_truncation, reason = "GUI coordinates are small")]
+    let press = press.map(|axis| axis as f32);
+    assert_eq!(layout.hit(&frame, press), Some(hit));
 }
 
 /// Every drawn cell is listed once with a point that presses it, so a named click takes the
@@ -309,6 +322,35 @@ fn screen_cells_use_transformed_clipped_rows_and_skip_hidden_slots() {
     let layout = ScreenLayout::Personal { book: false };
     assert_eq!(
         layout.cell_boxes(&frame).collect::<Vec<_>>(),
-        [("hotbar_items", 1, [30., 0., 50., 5.])]
+        [("hotbar_items", 1, [30., 0., 50., 5.], [40., 2.5])]
+    );
+}
+
+/// The vanilla crafter draws a disabled slot's button slightly off its cell, whose edge then
+/// still takes presses.
+#[test]
+fn screen_cells_place_a_disabled_crafter_slot_at_its_button() {
+    let mut frame = frame();
+    let hits = std::sync::Arc::make_mut(&mut frame.hits);
+    for (region, index) in [(0, 0), (2, 1)] {
+        hits[region].collection = Some("container_items".into());
+        hits[region].collection_index = Some(index);
+        hits[region].enabled = true;
+    }
+    hits[1].name = "disabled_slot_0_button".into();
+    hits[1].rect.x = 0.5;
+    let kind = crate::container_kinds::window_kind(protocol::WindowKind::Crafter).unwrap();
+    let layout = ScreenLayout::Station(kind);
+    assert_eq!(
+        layout.hit(&frame, [0.25, 10.]),
+        Some(InventoryCellHit::Storage(0)),
+        "the cell shows from under its button"
+    );
+    assert_eq!(
+        layout.cell_boxes(&frame).collect::<Vec<_>>(),
+        [
+            ("container_items", 0, [0.5, 0., 20.5, 20.], [10.5, 10.]),
+            ("container_items", 1, [60., 0., 80., 20.], [70., 10.]),
+        ]
     );
 }

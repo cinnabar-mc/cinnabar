@@ -1004,6 +1004,9 @@ interface screen {
         collection: string,
         index: u32,
         bounds: rect,
+        /// The x and y of a point in `bounds` where a pointer press reaches the slot: the
+        /// centre, unless another control covers it.
+        press: tuple<f64, f64>,
     }
 
     /// The open container screen as laid out for this frame.

@@ -884,9 +884,6 @@ impl Instance {
     /// view, as closing the container returns from it.
     pub(super) fn set_layout(&mut self, layout: Option<HostLayout>) {
         let state = self.store.data_mut();
-        if layout.is_none() {
-            state.events.cells = None;
-        }
         if layout.is_none() && state.screens.view.is_some() {
             let screens = Arc::make_mut(&mut state.screens);
             screens.view = None;

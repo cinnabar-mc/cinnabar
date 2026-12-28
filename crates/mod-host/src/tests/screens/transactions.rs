@@ -657,10 +657,10 @@ fn screen_cells_are_bounded_granted_and_frozen_across_frame_publication() {
     let mut live = state();
     assert_eq!(live.cells().unwrap(), None);
     let name = "a".repeat(MAX_SCREEN_COLLECTION_BYTES);
-    let row = (name.as_str(), 9, [3., 4., 13., 24.]);
+    let row = (name.as_str(), 9, [3., 4., 13., 24.], [5., 6.]);
     assert!(ScreenCells::collect(std::iter::repeat_n(row, MAX_SCREEN_CELLS + 1)).is_none());
     let long = "a".repeat(MAX_SCREEN_COLLECTION_BYTES + 1);
-    assert!(ScreenCells::collect(std::iter::once((long.as_str(), 0, row.2))).is_none());
+    assert!(ScreenCells::collect(std::iter::once((long.as_str(), 0, row.2, row.3))).is_none());
     live.events.cells = ScreenCells::collect(std::iter::repeat_n(row, MAX_SCREEN_CELLS));
     live.grants.screen = false;
     assert_eq!(live.cells().unwrap(), None);
@@ -680,6 +680,7 @@ fn screen_cells_are_bounded_granted_and_frozen_across_frame_publication() {
             height: 20.
         }
     );
+    assert_eq!(rows[0].press, (5., 6.));
     live.accept_frame(frozen, false, true, 0);
     assert_eq!(live.cells().unwrap(), Some(vec![]));
     live.clear_world_output();
@@ -689,7 +690,7 @@ fn screen_cells_are_bounded_granted_and_frozen_across_frame_publication() {
 }
 
 #[test]
-fn screen_cells_import_is_detected_and_cleared_on_close_and_revocation() {
+fn screen_cells_outlive_an_owners_layout_and_clear_on_close_and_revocation() {
     let (engine, _ticker) = crate::execution::engine().unwrap();
     let initial = state();
     let mut instance = Instance::new(
@@ -700,7 +701,7 @@ fn screen_cells_import_is_detected_and_cleared_on_close_and_revocation() {
                     (field "width" f64) (field "height" f64)))
                 (export "rect" (type $rect (eq $r)))
                 (type $c (record (field "collection" string) (field "index" u32)
-                    (field "bounds" $rect)))
+                    (field "bounds" $rect) (field "press" (tuple f64 f64))))
                 (export "cell" (type $cell (eq $c)))
                 (export "cells" (func (result (option (list $cell)))))))
             (core module $m (func (export "init")) (func (export "frame")))
@@ -715,7 +716,10 @@ fn screen_cells_import_is_detected_and_cleared_on_close_and_revocation() {
     .unwrap();
     assert!(instance.reads_cells());
     instance.set_cells(Some(ScreenCells::default()));
+    // Another mod taking the screens ends this one's layout while the container stays open.
     instance.set_layout(None);
+    assert!(instance.store.data().events.cells.is_some());
+    instance.set_cells(None);
     assert!(instance.store.data().events.cells.is_none());
     instance.set_cells(Some(ScreenCells::default()));
     instance.revoke();

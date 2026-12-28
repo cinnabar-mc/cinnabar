@@ -5,7 +5,8 @@ use json_ui::{HitKind, HitRegion, hit_test};
 use ui_engine::frame::EngineFrame;
 
 use super::ScreenLayout;
-use crate::container_actions::InventoryCellHit;
+use crate::container_actions::{InventoryCellHit, Widget};
+use crate::container_kinds::Cell;
 
 impl ScreenLayout {
     /// Every inventory cell this layout drew in `frame`, once each, with a point where a
@@ -18,39 +19,73 @@ impl ScreenLayout {
     /// it rather than by the whole screen.
     pub fn cells(self, frame: &EngineFrame) -> Vec<(InventoryCellHit, [f32; 2])> {
         let mut cells = Vec::new();
-        for (region, point, _) in reachable(frame) {
-            if let Some(hit) = self.region_hit(region)
-                && !cells.iter().any(|(known, _)| *known == hit)
-            {
+        let hits = reachable(frame, |region| {
+            region.collection.as_ref()?;
+            region.collection_index?;
+            self.region_hit(region)
+        });
+        for (hit, point, _) in hits {
+            if !cells.iter().any(|(known, _)| *known == hit) {
                 cells.push((hit, point));
             }
         }
         cells
     }
 
-    /// Reachable item slots in draw order, with their collection row and clipped GUI edges.
-    pub fn cell_boxes(self, frame: &EngineFrame) -> impl Iterator<Item = (&str, usize, [f64; 4])> {
-        reachable(frame).filter_map(move |(region, _, bounds)| {
-            self.region_hit(region)?.is_item_cell().then_some((
-                region.collection.as_deref()?,
-                region.collection_index?,
-                bounds,
-            ))
+    /// Reachable item slots in draw order, with their collection row, clipped GUI edges and a
+    /// point a press reaches them at. A disabled crafter slot is the button drawn in its place,
+    /// not the edge of the cell that shows from under it.
+    pub fn cell_boxes(
+        self,
+        frame: &EngineFrame,
+    ) -> impl Iterator<Item = (&str, usize, [f64; 4], [f64; 2])> {
+        let disabled: Vec<_> = frame
+            .hits
+            .iter()
+            .filter_map(|region| self.disabled_slot(region))
+            .collect();
+        reachable(frame, move |region| {
+            self.disabled_slot(region).or_else(|| {
+                let cell = self.region_hit(region)?.is_item_cell();
+                let row = (region.collection.as_deref()?, region.collection_index?);
+                (cell && !disabled.contains(&row)).then_some(row)
+            })
+        })
+        .map(|((collection, index), press, bounds)| {
+            (collection, index, bounds, press.map(f64::from))
+        })
+    }
+
+    /// The collection row of the crafter slot that `region`, its disabled button, stands in for.
+    fn disabled_slot(self, region: &HitRegion) -> Option<(&'static str, usize)> {
+        let Self::Station(kind) = self else {
+            return None;
+        };
+        let InventoryCellHit::Widget(Widget::CrafterSlot(slot)) = self.region_hit(region)? else {
+            return None;
+        };
+        let slot = Cell::Storage(slot.into());
+        kind.collections.iter().find_map(|(collection, cells)| {
+            Some((*collection, cells.iter().position(|cell| *cell == slot)?))
         })
     }
 }
 
-/// Visits the exposed collection regions with a verified press point and their drawn box.
-fn reachable(frame: &EngineFrame) -> impl Iterator<Item = (&HitRegion, [f32; 2], [f64; 4])> {
+/// Visits the exposed regions `pick` names, with a verified press point and their drawn box.
+fn reachable<'a, T>(
+    frame: &'a EngineFrame,
+    pick: impl Fn(&'a HitRegion) -> Option<T>,
+) -> impl Iterator<Item = (T, [f32; 2], [f64; 4])> {
     let regions = &frame.hits;
     let boxes: Vec<_> = regions.iter().map(drawn_box).collect();
     regions
         .iter()
         .enumerate()
         .filter_map(move |(index, region)| {
-            if !region.enabled || region.collection.is_none() || region.collection_index.is_none() {
+            if !region.enabled {
                 return None;
             }
+            let picked = pick(region)?;
             let bounds = boxes[index]?;
             // `press_region` takes the last region in draw order that is not a bare panel.
             let covers: Vec<[f64; 4]> = regions
@@ -69,7 +104,7 @@ fn reachable(frame: &EngineFrame) -> impl Iterator<Item = (&HitRegion, [f32; 2],
                     let top = hit_test(regions, [f64::from(gui[0]), f64::from(gui[1])])?;
                     std::ptr::eq(top, region).then_some(gui)
                 });
-            Some((region, reached?, bounds))
+            Some((picked, reached?, bounds))
         })
 }
 
