@@ -478,7 +478,7 @@ fn number(
         Q::IsRiding => truth(input.is_riding),
         Q::IsAttachedToEntity => truth(attached_to_entity(actor)),
         Q::IsMoving => truth(input.position_delta.iter().any(|axis| *axis != 0.0)),
-        Q::IsAlive => truth(health(actor).is_none_or(|health| health > 0.0)),
+        Q::IsAlive => truth(!actor.is_dead() && health(actor).is_none_or(|health| health > 0.0)),
         Q::Health => health(actor).unwrap_or(0.0),
         Q::TailAngle => wolf::tail_angle(actor),
         Q::IsSleeping => truth(actor.is_sleeping()),

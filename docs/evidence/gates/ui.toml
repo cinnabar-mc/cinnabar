@@ -156,6 +156,14 @@ open = ["open gap ui-loom-previews"]
 
 # Pack-driven UI
 [[gap]]
+id = "ui-custom-item-translations"
+kind = "unverified"
+gate = "P5.1-UI"
+paths = ["crates/client-ui/src/ui_runtime/gameplay_authority.rs"]
+summary = "Creative search and tooltips lack a retail comparison for custom items with unsuffixed or competing translation keys."
+closes_when = "Both resolve the same item names as retail."
+
+[[gap]]
 id = "ui-vanilla-names"
 kind = "defect"
 gate = "P5.1-UI"
