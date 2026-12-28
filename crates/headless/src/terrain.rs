@@ -757,6 +757,7 @@ fn collision_world<'a>(
             bounds: sim::Aabb::new(point(collider.bounds.0), point(collider.bounds.1)),
             collidable: collider.collidable,
             stackable: collider.stackable,
+            falling_block: collider.falling_block,
             ejection_limit: collider.ejection_limit,
         })
         .collect::<Vec<_>>();

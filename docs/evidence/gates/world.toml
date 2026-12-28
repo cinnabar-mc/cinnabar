@@ -139,6 +139,13 @@ summary = "No sustained streamed-world run has joined, moved at speed and broken
 closes_when = "A recorded run meets the live-testing frame, streaming and mutation budgets."
 
 [[gap]]
+id = "world-blocks-outside-height"
+kind = "unverified"
+paths = ["crates/chunk-pipeline/src/stream/construction.rs", "crates/chunk-pipeline/src/stream/residency.rs"]
+summary = "Plain and synchronized block updates outside dimension bounds, including writes before a custom height arrives, lack a retail comparison."
+closes_when = "Version-matched retail and Cinnabar runs agree on collision after out-of-range Nether updates and late custom height definitions."
+
+[[gap]]
 id = "world-custom-dimension-transfer"
 kind = "unverified"
 paths = ["crates/client-world/src/authority/dimension_ranges.rs", "crates/protocol/src/dimension.rs"]
@@ -146,11 +153,11 @@ summary = "Transfers between custom dimensions have no live acceptance."
 closes_when = "A live server transfer through custom dimensions renders and plays correctly."
 
 [[gap]]
-id = "world-legacy-dimension-range"
-kind = "defect"
-paths = ["crates/client-world/src/authority/dimension_ranges.rs"]
-summary = "Without an overworld definition, Overworld, Flat and Void keep Y -64..320, so vanilla's 0..256 choices behind a level flag and a base-game-version gate are missing."
-closes_when = "Both gates select vanilla's range, with regression tests."
+id = "world-classic-overworld-range"
+kind = "unverified"
+paths = ["crates/protocol/src/login/game_data.rs"]
+summary = "The Y 0..256 overworld chosen below base game version 1.18.0 has no version-matched retail comparison."
+closes_when = "Retail and Cinnabar request the same sub-chunk heights on Overworld, Flat and Void levels below 1.18.0."
 
 [[gap]]
 id = "world-legacy-state-upgrades"
@@ -160,6 +167,14 @@ summary = "Persistent legacy-state upgrades, default-state reconciliation, unkno
 closes_when = "Each legacy and unknown state resolves as the version-matched client resolves it, with fixtures."
 
 # Biomes
+[[gap]]
+id = "world-legacy-2d-biomes"
+kind = "defect"
+gate = "P2.5-NATIVE-BIOME"
+paths = ["crates/world/src/biome.rs", "crates/world/src/store/level_chunk.rs"]
+summary = "Below base game version 1.18.0 vanilla reads a 512-byte 2D biome map where Cinnabar reads 3D storages, so biomes and the block entities after them decode wrongly."
+closes_when = "Those levels decode the 2D map and the data after it, with regression tests."
+
 [[gap]]
 id = "world-biome-tint-qualification"
 kind = "unverified"

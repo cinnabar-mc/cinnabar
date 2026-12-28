@@ -270,3 +270,37 @@ fn a_local_flight_toggle_reaches_travel_one_tick_after_its_controls() {
         "{before} -> {after}"
     );
 }
+
+/// Flight ends before the boarding tick reads jump, so a press there neither stops flight nor
+/// opens the double-tap window for a press after the ride.
+#[test]
+fn a_jump_while_getting_on_a_mount_does_not_count_toward_the_flight_double_tap() {
+    let intent = abilities(1, false);
+    let mounted = ModeIntent {
+        ride: Some(RideKind::Minecart),
+        mount_unique_id: Some(1),
+        ..intent
+    };
+    for tapped_before in [false, true] {
+        let mut physics = grounded_controller();
+        let mut previous = take_off(&mut physics, intent, 10);
+        for jump in [UP, if tapped_before { HELD } else { UP }, UP] {
+            previous = tick(&mut physics, 0.0, jump, intent);
+            assert_eq!(previous.processed.mode, MovementMode::Flying);
+        }
+        for (jump, intent, mode) in [
+            (HELD, mounted, MovementMode::Riding),
+            (UP, intent, MovementMode::Walking),
+        ] {
+            let sample = tick(&mut physics, 0.0, jump, intent);
+            assert_eq!(sample.processed.mode, mode);
+            assert_eq!(flight_flags(&sample, &previous), [false, false]);
+            previous = sample;
+        }
+        if !tapped_before {
+            let press = tick(&mut physics, 0.0, HELD, intent);
+            assert_eq!(press.processed.mode, MovementMode::Walking);
+            assert_eq!(flight_flags(&press, &previous), [false, false]);
+        }
+    }
+}

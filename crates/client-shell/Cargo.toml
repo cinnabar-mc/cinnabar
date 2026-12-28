@@ -46,6 +46,7 @@ render-scene = { path = "../render-scene" }
 resource-pack = { path = "../resource-pack" }
 rich-presence = { path = "../rich-presence" }
 server-experience = { path = "../server-experience" }
+session-scope = { path = "../session-scope" }
 ui = { path = "../ui" }
 
 [target.'cfg(target_os = "android")'.dependencies]

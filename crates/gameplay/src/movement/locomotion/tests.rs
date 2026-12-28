@@ -1,3 +1,4 @@
+use client_world::game_mode_capabilities::FlightAuthority;
 use sim::{Aabb, BlockPhysicsFacts, BlockPhysicsSample, CollisionQuery};
 
 use super::*;
@@ -340,6 +341,91 @@ fn mounting_overrides_every_other_mode_and_dismounting_resumes_walking() {
         pick(&mut tracker, ModeIntent::default(), airborne()),
         MovementMode::Walking
     );
+}
+
+/// `intent` while riding the minecart `mount`.
+fn riding(mount: i64, intent: ModeIntent) -> ModeIntent {
+    ModeIntent {
+        ride: Some(RideKind::Minecart),
+        mount_unique_id: Some(mount),
+        ..intent
+    }
+}
+
+/// A player that flew onto a mount falls once it is gone, until the server sends flight anew.
+#[test]
+fn mounting_ends_flight() {
+    let mut tracker = ModeTracker::default();
+    let flying = ModeIntent {
+        can_fly: true,
+        flight: FlightAuthority::Mutable(true),
+        ..ModeIntent::default()
+    };
+    let mounted = riding(1, flying);
+    assert_eq!(pick(&mut tracker, flying, airborne()), MovementMode::Flying);
+    for _ in 0..2 {
+        assert_eq!(
+            pick(&mut tracker, mounted, airborne()),
+            MovementMode::Riding
+        );
+    }
+    assert_eq!(
+        pick(&mut tracker, flying, airborne()),
+        MovementMode::Walking
+    );
+    let renewed = ModeIntent {
+        ability_sequence: Some(1),
+        ..flying
+    };
+    assert_eq!(
+        pick(&mut tracker, renewed, airborne()),
+        MovementMode::Flying
+    );
+}
+
+/// Flight the server renews during a ride lasts on that mount and ends on the next one.
+#[test]
+fn changing_mounts_ends_flight_renewed_on_the_first() {
+    for (next_mount, after) in [(1, MovementMode::Flying), (2, MovementMode::Walking)] {
+        let mut tracker = ModeTracker::default();
+        let flying = ModeIntent {
+            can_fly: true,
+            flight: FlightAuthority::Mutable(true),
+            ability_sequence: Some(1),
+            ..ModeIntent::default()
+        };
+        pick(&mut tracker, flying, airborne());
+        pick(&mut tracker, riding(1, flying), airborne());
+        assert!(!tracker.flying());
+        let renewed = ModeIntent {
+            ability_sequence: Some(2),
+            ..flying
+        };
+        pick(&mut tracker, riding(1, renewed), airborne());
+        assert!(tracker.flying());
+        assert_eq!(
+            pick(&mut tracker, riding(next_mount, renewed), airborne()),
+            MovementMode::Riding
+        );
+        assert_eq!(tracker.flying(), after == MovementMode::Flying);
+        assert_eq!(pick(&mut tracker, renewed, airborne()), after);
+    }
+}
+
+/// Getting on clears only the ordinary flight ability, never one a higher layer fixes.
+#[test]
+fn mounting_keeps_flight_fixed_by_a_higher_layer() {
+    let mut tracker = ModeTracker::default();
+    let fixed = ModeIntent {
+        flight: FlightAuthority::Fixed(true),
+        ..ModeIntent::default()
+    };
+    pick(&mut tracker, fixed, airborne());
+    for mount in [1, 1, 2] {
+        pick(&mut tracker, riding(mount, fixed), airborne());
+        assert!(tracker.flying(), "mount {mount}");
+    }
+    assert_eq!(pick(&mut tracker, fixed, airborne()), MovementMode::Flying);
 }
 
 #[test]

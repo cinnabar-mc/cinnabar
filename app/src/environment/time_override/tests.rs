@@ -295,9 +295,11 @@ fn fogged(app: &mut App, medium: meshing::CameraMedium) -> AtmosphereFrame {
     output(app).0
 }
 
-/// Both contributors' requests combine, and server fog still draws in every other medium.
+/// The player's switch hides all server fog. Turning it back on respects per-medium requests.
 #[test]
 fn fog_suppression_skips_only_the_chosen_mediums_of_the_active_fog() {
+    use client_shell::menu::MenuRuntime;
+    use launcher::menu::settings_options::SettingId;
     use meshing::CameraMedium::{Air, Lava, PowderSnow, Water};
     use mod_render::FogSuppression;
     let fog = |identifier: &str, ends: [f32; 4]| assets::FogProfile {
@@ -351,6 +353,7 @@ fn fog_suppression_skips_only_the_chosen_mediums_of_the_active_fog() {
         server_fog: [std::sync::Arc::<str>::from("test:server_fog")].into(),
         ..Default::default()
     })
+    .insert_resource(MenuRuntime::new(false, 2, "Test".into()))
     .init_resource::<environment::ModEnvironment>()
     .init_resource::<environment::ClientPartEnvironment>();
     let none = FogSuppression::default();
@@ -364,13 +367,17 @@ fn fog_suppression_skips_only_the_chosen_mediums_of_the_active_fog() {
         water: true,
         ..none
     };
-    for (mods, part, skipped) in [
-        (none, none, [false; 4]),
-        (air, none, [true, false, false, false]),
-        (none, water, [false, true, false, false]),
-        (lava, powder_snow, [false, false, true, true]),
-        (none, none, [false; 4]),
+    for (render_fog, mods, part, skipped) in [
+        (true, none, none, [false; 4]),
+        (false, none, none, [true; 4]),
+        (true, air, none, [true, false, false, false]),
+        (true, none, water, [false, true, false, false]),
+        (true, lava, powder_snow, [false, false, true, true]),
+        (true, none, none, [false; 4]),
     ] {
+        app.world_mut()
+            .resource_mut::<MenuRuntime>()
+            .set_named_option(SettingId::RenderFog, i32::from(render_fog));
         app.world_mut()
             .resource_mut::<environment::ModEnvironment>()
             .fog = mods;
@@ -396,6 +403,10 @@ fn fog_suppression_keeps_vision_effect_restrictions() {
     use client_presentation::camera::VisionEffects;
     use meshing::CameraMedium::Water;
     let mut app = atmosphere_app(true);
+    let mut disabled = atmosphere_app(true);
+    let mut menu = client_shell::menu::MenuRuntime::new(false, 2, "Test".into());
+    menu.set_named_option(launcher::menu::settings_options::SettingId::RenderFog, 0);
+    disabled.insert_resource(menu);
     let mut modded = atmosphere_app(true);
     modded.insert_resource(environment::ModEnvironment {
         fog: mod_render::FogSuppression {
@@ -405,7 +416,7 @@ fn fog_suppression_keeps_vision_effect_restrictions() {
         ..Default::default()
     });
     for (blindness, darkness) in [(1.0, 0.0), (0.5, 0.0), (0.0, 1.0), (0.25, 0.5)] {
-        for app in [&mut app, &mut modded] {
+        for app in [&mut app, &mut modded, &mut disabled] {
             let mut vision = app.world_mut().resource_mut::<VisionEffects>();
             vision.blindness = blindness;
             vision.darkness = darkness;
@@ -413,6 +424,7 @@ fn fog_suppression_keeps_vision_effect_restrictions() {
         let native = fogged(&mut app, Water);
         assert!(native.fog_end() < 60.0, "{blindness} {darkness}");
         assert_eq!(fogged(&mut modded, Water), native, "{blindness} {darkness}");
+        assert_eq!(fogged(&mut disabled, Water).fog_end(), native.fog_end());
     }
     let mut vision = modded.world_mut().resource_mut::<VisionEffects>();
     vision.blindness = 0.0;
