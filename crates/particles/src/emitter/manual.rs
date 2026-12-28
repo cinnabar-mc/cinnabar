@@ -1,6 +1,6 @@
 //! Explicit emission from native cached manual emitters.
 
-use super::{Emitter, Outputs, Rate};
+use super::{Emitter, MAX_MANUAL_PARTICLES, Outputs, Rate};
 
 impl Emitter {
     /// Adds particles at this independent origin without moving earlier world-space particles.
@@ -15,7 +15,7 @@ impl Emitter {
         let Rate::Manual { max } = &def.emitter.rate else {
             return;
         };
-        let capacity = self.eval(max).max(0.0) as usize;
+        let capacity = self.eval(max).clamp(0.0, MAX_MANUAL_PARTICLES) as usize;
         let room = capacity.saturating_sub(self.particles.len());
         self.pos = position;
         self.manual_pending = 0;

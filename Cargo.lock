@@ -7180,6 +7180,7 @@ version = "0.4.3"
 dependencies = [
  "assets",
  "bytemuck",
+ "glam 0.34.4",
  "pack-json",
  "protocol-ids",
  "render-model",

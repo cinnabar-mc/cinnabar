@@ -65,6 +65,38 @@ pub fn first_person_hand_fov(projection: &Projection) -> Option<f32> {
     perspective.then(|| crate::actor_publication::HAND_FOV_DEGREES.to_radians())
 }
 
+/// Keeps a hand attachment at the same screen position when drawn through the world
+/// projection, including portal distortion. Points behind the hand camera have no anchor.
+pub fn hand_point_to_world_view(
+    point: [f32; 3],
+    world_projection: &Projection,
+    aspect: f32,
+    hand_fov: f32,
+) -> Option<Vec3> {
+    if !aspect.is_finite() || aspect <= 0.0 || !hand_fov.is_finite() || hand_fov <= 0.0 {
+        return None;
+    }
+    let hand_projection = glam::camera::rh::proj::directx::perspective_infinite_reverse(
+        hand_fov,
+        aspect,
+        render_api::CAMERA_NEAR_PLANE_BLOCKS,
+    );
+    let hand_clip = hand_projection * Vec3::from_array(point).extend(1.0);
+    if !hand_clip.is_finite() || hand_clip.w <= 0.0 {
+        return None;
+    }
+    let hand_ndc = hand_clip / hand_clip.w;
+    let world_clip = world_projection.get_clip_from_view();
+    if !world_clip.is_finite() {
+        return None;
+    }
+    let world_view = world_clip.inverse() * hand_ndc;
+    if !world_view.is_finite() || world_view.w.abs() < f32::EPSILON {
+        return None;
+    }
+    Some(world_view.truncate() / world_view.w)
+}
+
 /// Updates a world perspective's FOV without replacing its portal distortion or aspect.
 pub fn set_camera_projection_fov(projection: &mut Projection, degrees: f32) {
     if let Some(perspective) = perspective_mut(projection) {

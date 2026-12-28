@@ -433,8 +433,16 @@ id = "ui-popups"
 kind = "defect"
 gate = "P5.2-HUD"
 paths = ["crates/client-ui/src/ui_runtime/hud_adapter.rs"]
-summary = "Popups lack the ItemText element gate and native server backgrounds, and lifetime, selected-item precedence and simultaneous HUD frames are unmatched."
+summary = "Popups lack the ItemText element gate, and lifetime, selected-item precedence and simultaneous HUD frames are unmatched."
 closes_when = "Each matches native."
+
+[[gap]]
+id = "ui-item-name-frame"
+kind = "unverified"
+gate = "P5.2-HUD"
+paths = ["assets/java-hud/ui/hud_screen.json", "crates/json-ui/src/hud.rs"]
+summary = "Desktop item frames have offline coverage for ordinary creative and survival layouts, but live placement with additional status rows and server templates binding #item_name_text_offset remains unverified."
+closes_when = "Matched gameplay captures confirm frame placement across status rows and server overrides."
 
 [[gap]]
 id = "ui-actionbar-timing"

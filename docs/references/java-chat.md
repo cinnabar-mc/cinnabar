@@ -48,9 +48,9 @@ same arrangement on 2026-11-05.
 
 **Bedrock Hotbar Position**, on by default, lifts the Java-look hotbar to
 vanilla desktop's height: the pinned pack's hotbar ends 1.5 GUI px above the
-bottom edge. Status rows, XP bar, offhand, item name, HUD chat and focused
-history rise with it, so their Java spacing above the hotbar stays the same.
-Turning it off keeps Java's flush hotbar.
+bottom edge. Status rows, XP bar, offhand, the unframed item name, HUD chat
+and focused history rise with it. A [framed item name](../reference/selected-item-hud-label.md)
+uses Bedrock spacing. Turning the setting off keeps Java's flush hotbar.
 
 Incoming messages retain their full resolved text in both HUD notifications and
 open history. The compact-label presentation budget must not trim chat: one

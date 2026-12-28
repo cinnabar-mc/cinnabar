@@ -443,3 +443,31 @@ fn a_particle_pressed_against_a_far_wall_stays_in_front_of_it() {
         }
     }
 }
+
+#[test]
+fn parametric_rotation_does_not_discard_dynamic_translation() {
+    let mut effect = emitter(serde_json::json!({
+        "minecraft:particle_initial_speed": 2,
+        "minecraft:particle_motion_dynamic": {},
+        "minecraft:particle_motion_parametric": {"rotation": "90 * v.particle_age"}
+    }));
+    update(&mut effect, 0.25, &EmptyWorld);
+    assert_eq!(effect.particles[0].pos, [0.5, 0.0, 0.0]);
+    assert_eq!(effect.particles[0].rotation, 22.5);
+}
+
+#[test]
+fn local_translation_and_rotation_follow_independent_axes() {
+    for (rotate, expected) in [(false, [4.5, 0.0, 0.0]), (true, [3.0, 1.5, 0.0])] {
+        let mut effect = emitter(serde_json::json!({
+            "minecraft:emitter_local_space": {"position": true, "rotation": rotate},
+            "minecraft:emitter_shape_point": {"offset": [1,0,0], "direction": [1,0,0]},
+            "minecraft:particle_initial_speed": 2,
+            "minecraft:particle_motion_dynamic": {}
+        }));
+        let turned = [[0., 1., 0.], [-1., 0., 0.], [0., 0., 1.]];
+        effect.place([3., 0., 0.], [0.; 3], turned);
+        update(&mut effect, 0.25, &EmptyWorld);
+        assert_eq!(effect.world_position(0).0, expected);
+    }
+}
