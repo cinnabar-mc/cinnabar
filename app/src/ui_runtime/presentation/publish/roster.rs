@@ -4,16 +4,17 @@ use client_ui::ui_runtime::player_roster::RowPresentation;
 use std::collections::HashMap;
 use ui::mod_presentation::Presentation;
 
-/// Resolves only player actors known in this session to their roster UUIDs.
+/// Resolves player actors to the listed roster entries they are bound to.
 pub(super) fn rows(
     presentation: &Presentation,
     stream: Option<&chunk_pipeline::WorldStream>,
 ) -> HashMap<[u8; 16], RowPresentation> {
     let mut rows = HashMap::<_, RowPresentation>::new();
     let Some(stream) = stream else { return rows };
-    let player_uuid = |id| match &stream.authority().actor(id)?.kind {
-        protocol::ActorKind::Player { uuid, .. } => Some(*uuid),
-        protocol::ActorKind::Entity { .. } => None,
+    // Two live actors can share a UUID; the roster profile names the one its row belongs to.
+    let player_uuid = |id| {
+        let (_, uuid) = stream.authority().actor_player_roster_identity(id)?;
+        Some(*uuid)
     };
     for (&id, spans) in &presentation.roster {
         if let Some(uuid) = player_uuid(id) {
@@ -64,6 +65,90 @@ mod tests {
             .unwrap();
     }
 
+    /// Lists one player through the ordered session stream.
+    fn list(stream: &mut chunk_pipeline::WorldStream, sequence: u64, uuid: [u8; 16]) {
+        stream
+            .submit(
+                sequence,
+                protocol::WorldEvent::Actor(protocol::ActorEvent::PlayerList(
+                    protocol::PlayerListUpdateEvent {
+                        entries: [protocol::PlayerListEntry::Add {
+                            uuid,
+                            unique_id: 99,
+                            username: "Fixture".into(),
+                            verified: true,
+                            xuid: "".into(),
+                            skin: protocol::PlayerSkin::Unavailable(
+                                protocol::PlayerSkinUnavailable::InvalidDimensions,
+                            ),
+                        }]
+                        .into(),
+                    },
+                )),
+            )
+            .unwrap();
+    }
+
+    /// Only the actor a listed UUID belongs to names and annotates its row while another live
+    /// actor shares that UUID.
+    #[test]
+    fn duplicate_player_uuids_present_only_the_actor_bound_to_the_row() {
+        let mut stream = chunk_pipeline::WorldStream::new(protocol::WorldBootstrap {
+            dimension: 0,
+            local_player_runtime_id: 1,
+            local_player_unique_id: 1,
+            player_position: [0.; 3],
+            world_spawn_position: [0; 3],
+            air_network_id: 0,
+            block_network_ids_are_hashes: false,
+        });
+        let uuid = [7; 16];
+        let player = || protocol::ActorKind::Player {
+            uuid,
+            username: "Fixture".into(),
+        };
+        list(&mut stream, 1, uuid);
+        spawn(&mut stream, 2, player());
+        spawn(&mut stream, 3, player());
+        let authority = stream.authority();
+        assert!(authority.actor(3).is_some() && authority.actor(4).is_some());
+        assert!(authority.actor_player_roster_identity(4).is_some());
+        let spans = |id: u64| {
+            Arc::new(Spans {
+                spans: [Span {
+                    text: id.to_string().into(),
+                    color: [1.; 4],
+                }]
+                .into(),
+                position: SpanPosition::After,
+            })
+        };
+        let present = |ids: &[u64]| Presentation {
+            display_names: ids
+                .iter()
+                .map(|&id| {
+                    let player = Some(format!("Alias {id}").into());
+                    (
+                        id,
+                        ByKind {
+                            player,
+                            other: None,
+                        },
+                    )
+                })
+                .collect(),
+            roster: ids.iter().map(|&id| (id, spans(id))).collect(),
+            ..Default::default()
+        };
+        assert!(rows(&present(&[3]), Some(&stream)).is_empty());
+        for ids in [&[4][..], &[3, 4]] {
+            let mapped = rows(&present(ids), Some(&stream));
+            assert_eq!(mapped.len(), 1);
+            assert_eq!(mapped[&uuid].name.as_deref(), Some("Alias 4"));
+            assert_eq!(mapped[&uuid].annotation, Some(spans(4)));
+        }
+    }
+
     /// Player runtime IDs map to their roster UUID; mobs and unknown actors draw nothing.
     #[test]
     fn display_names_and_spans_follow_player_runtime_ids_to_their_uuid() {
@@ -91,6 +176,7 @@ mod tests {
                 identifier: "minecraft:zombie".into(),
             },
         );
+        list(&mut stream, 3, [7; 16]);
         let spans = Arc::new(Spans {
             spans: [Span {
                 text: "3".into(),

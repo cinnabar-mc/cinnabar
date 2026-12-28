@@ -17,7 +17,16 @@ fn vertical_span(tag: NametagAnchor) -> (f32, f32) {
 
 /// An always-shown label for `actor` with the given feet and text.
 fn label(actor: &ActorSnapshot, feet: Vec3, text: &str) -> NametagAnchor {
-    extract_nametag_at_feet(actor, view(Vec3::ZERO), None, text.into(), None, feet).unwrap()
+    extract_nametag_at_feet(
+        actor,
+        view(Vec3::ZERO),
+        None,
+        text.into(),
+        &Default::default(),
+        None,
+        feet,
+    )
+    .unwrap()
 }
 
 /// A named non-player actor with metadata scale and, when published, height.

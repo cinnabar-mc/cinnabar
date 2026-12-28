@@ -389,16 +389,26 @@ pub fn extract_nametag(
             .interpolated_position(partial_tick.clamp(0.0, 1.0))?
             .into_inner(),
     );
-    extract_nametag_at_feet(actor, view, picked_actor, name, Some(scoreboards), feet)
+    extract_nametag_at_feet(
+        actor,
+        view,
+        picked_actor,
+        name,
+        &Default::default(),
+        Some(scoreboards),
+        feet,
+    )
 }
 
 /// Extracts a tag from the same render feet as its body, without interpolating the
-/// actor again. Absent score authority suppresses the appended score line.
+/// actor again. Absent score authority suppresses the appended score line. `name` is the
+/// original: it decides whether the tag shows before `presentation` may replace it.
 pub fn extract_nametag_at_feet(
     actor: &ActorSnapshot,
     view: NametagView,
     picked_actor: Option<u64>,
     name: Arc<str>,
+    presentation: &ui::mod_presentation::Presentation,
     scoreboards: Option<&ui::ScoreboardStore>,
     feet: Vec3,
 ) -> Option<NametagAnchor> {
@@ -407,8 +417,22 @@ pub fn extract_nametag_at_feet(
     }
     let (position, distance_squared) =
         nametag_geometry_at_feet(actor, view.camera_position, picked_actor, feet)?;
+    if !has_nametag_lines(actor, &name, distance_squared, scoreboards) {
+        return None;
+    }
+    let name = displayed_name(actor, presentation, name);
     let text = tag_text(actor, name, distance_squared, scoreboards);
     nametag_with_lines(actor, position, view, nametag_lines(&text))
+}
+
+/// The name drawn on a tag that the original `name` already makes visible.
+fn displayed_name(
+    actor: &ActorSnapshot,
+    presentation: &ui::mod_presentation::Presentation,
+    name: Arc<str>,
+) -> Arc<str> {
+    let player = matches!(actor.kind, ActorKind::Player { .. });
+    presentation.display_name(actor.runtime_id, player, name)
 }
 
 /// Rejects newline-only names before selection, while allowing a visible appended score.
@@ -490,18 +514,16 @@ pub fn project_nametags(
                 let name = authority.actor_name_tag(actor.unique_id)?;
                 let (_, distance_squared) =
                     nametag_geometry(actor, view.camera_position, picked_actor, partial_tick)?;
-                let name = presentation.display_name(
-                    actor.runtime_id,
-                    matches!(actor.kind, ActorKind::Player { .. }),
-                    name,
-                );
                 has_nametag_lines(
                     actor,
                     &name,
                     distance_squared,
                     (!mounts.contains(&actor.unique_id)).then_some(scoreboards),
                 )
-                .then_some((actor.runtime_id, name, distance_squared.sqrt()))
+                .then(|| {
+                    let name = displayed_name(actor, presentation, name);
+                    (actor.runtime_id, name, distance_squared.sqrt())
+                })
             }),
     );
     candidates.sort_unstable_by(|(a, _, a_distance), (b, _, b_distance)| {

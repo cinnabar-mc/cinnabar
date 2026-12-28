@@ -765,7 +765,8 @@ pub(crate) fn prepare_ui_runtime(
                         actor,
                         nametag_view,
                         None,
-                        mod_presentation.display_name(actor.runtime_id, true, name),
+                        name,
+                        &mod_presentation,
                         (!authority.remote_actors().any(|rider| {
                             authority.ridden_unique_id(rider.unique_id) == Some(actor.unique_id)
                         }))

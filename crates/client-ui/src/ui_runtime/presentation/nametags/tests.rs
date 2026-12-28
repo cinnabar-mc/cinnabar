@@ -196,8 +196,16 @@ fn upright_players_follow_a_server_published_box_height() {
                 .insert(METADATA_HEIGHT, ActorMetadataValue::Float(height)),
             None => actor.metadata.remove(&METADATA_HEIGHT),
         };
-        let tag = extract_nametag_at_feet(&actor, view(Vec3::ZERO), None, "Npc".into(), None, feet)
-            .unwrap();
+        let tag = extract_nametag_at_feet(
+            &actor,
+            view(Vec3::ZERO),
+            None,
+            "Npc".into(),
+            &Default::default(),
+            None,
+            feet,
+        )
+        .unwrap();
         assert!(
             (tag.position.y - (feet.y + expected + HEAD_CLEARANCE)).abs() < 1e-6,
             "published height {published:?} placed the label at {}",
@@ -233,6 +241,7 @@ fn player_collision_height_does_not_lower_java_labels_again_while_crouching() {
                 view(Vec3::ZERO),
                 None,
                 "Player".into(),
+                &Default::default(),
                 Some(&boards),
                 feet,
             )
