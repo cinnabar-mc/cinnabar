@@ -34,6 +34,7 @@ mod artwork;
 mod cinnabar_players;
 mod feeds;
 mod shared_players;
+mod website_link;
 use feeds::{CatalogSchedule, CoreFeeds, catalog_round};
 pub use shared_players::SharedPlayerUpdates;
 mod invites;
@@ -704,16 +705,11 @@ impl AccountControl for LauncherAccount {
                 let result = runtime.block_on(async {
                     tokio::time::timeout(
                         Duration::from_secs(15),
-                        bridge::link_website(
-                            &dir,
-                            &xuid,
-                            &code,
-                            crate::launcher_core::website_link_key(),
-                        ),
+                        website_link::submit(&dir, &xuid, &code),
                     )
                     .await
                 });
-                if let Ok(Ok(status)) = result
+                if let Ok(Some(status)) = result
                     && auth_generation(&shared) == generation
                 {
                     let _ = send.send(status);

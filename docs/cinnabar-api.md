@@ -13,9 +13,10 @@ Server addresses and names are not sent, but roster lookups can reveal which pla
 
 **Website linking.** On an explicit submission in Settings → Account, the local
 `cinnabar_link.v1` call checks the expected signed-in Xbox account. On Windows the
-control endpoint uses loopback TCP, so the launcher also provides a random per-process
-key to its account core through the child environment. Without matching proof the core
-rejects the request. The key stays local. The core sends
+control endpoint uses loopback TCP, so the launcher passes a separate key to each account core through
+the child environment. AES-GCM protects the request and reply. The core accepts each sequence
+at most once, and the two directions use distinct nonces. The key stays off the socket.
+The core sends
 only `account_link` and the one-time code through its authenticated connection.
 The API derives the identity from that connection and confirms with `account_link_result`.
 One attempt can be outstanding per connection. An unanswered request closes the socket

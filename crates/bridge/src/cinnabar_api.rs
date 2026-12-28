@@ -102,35 +102,17 @@ pub enum WebsiteLinkStatus {
     Unavailable,
 }
 
-/// Redeems a website code via the authenticated core. The expected XUID stays on the local bridge.
+/// Transport the link envelope. The launcher authenticates the Windows reply before using it.
 pub async fn link_website(
     socket_dir: &Path,
-    xuid: &str,
-    code: &str,
-    launcher_key: Option<&str>,
-) -> Result<WebsiteLinkStatus, BridgeError> {
-    #[derive(Serialize)]
-    struct Request<'a> {
-        xuid: &'a str,
-        code: &'a str,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        launcher_key: Option<&'a str>,
-    }
-    #[derive(Deserialize)]
-    struct Response {
-        status: WebsiteLinkStatus,
-    }
-    let reply: Response = call(
+    params: impl Serialize,
+) -> Result<serde_json::Value, BridgeError> {
+    call(
         socket_dir,
         crate::contract::METHOD_CINNABAR_LINK,
-        Some(Request {
-            xuid,
-            code,
-            launcher_key,
-        }),
+        Some(params),
     )
-    .await?;
-    Ok(reply.status)
+    .await
 }
 
 /// Reads the live account's marketplace hints; every install still requires signed evidence.

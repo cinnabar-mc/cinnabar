@@ -119,19 +119,25 @@ fn prepare(
     Ok(socket_dir)
 }
 
-/// Windows account cores share a fresh process key with this launcher over the child
-/// environment. An entropy failure leaves linking unavailable without breaking sign-in.
-pub(crate) fn website_link_key() -> Option<&'static str> {
-    if !cfg!(windows) {
-        return None;
-    }
-    static KEY: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
-    KEY.get_or_init(|| {
-        let mut bytes = [0u8; 16];
-        getrandom::fill(&mut bytes).ok()?;
-        Some(format!("{:032x}", u128::from_le_bytes(bytes)))
-    })
-    .as_deref()
+/// Each account core has its own launch directory. Derive a separate key for
+/// each one so a retired core cannot authorize requests to its replacement.
+pub(crate) fn website_link_key(dir: &Path) -> Option<ring::hmac::Tag> {
+    use ring::hmac;
+    static ROOT: std::sync::OnceLock<Option<hmac::Key>> = std::sync::OnceLock::new();
+    let key = ROOT
+        .get_or_init(|| {
+            hmac::Key::generate(hmac::HMAC_SHA256, &ring::rand::SystemRandom::new()).ok()
+        })
+        .as_ref()?;
+    Some(hmac::sign(key, dir.as_os_str().as_encoded_bytes()))
+}
+
+/// Encode only the per-core key for inheritance by the account child.
+fn website_link_env(dir: &Path) -> String {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    website_link_key(dir)
+        .map(|tag| STANDARD.encode(tag))
+        .unwrap_or_default()
 }
 
 /// Builds the account core command from its install and session settings.
@@ -146,10 +152,7 @@ fn launcher_command(
 ) -> Command {
     let mut command = Command::new(executable);
     if cfg!(windows) {
-        command.env(
-            "CINNABAR_LAUNCHER_LINK_KEY",
-            website_link_key().unwrap_or_default(),
-        );
+        command.env("CINNABAR_LAUNCHER_LINK_KEY", website_link_env(socket_dir));
     }
     command
         .arg("-socket-dir")
@@ -299,18 +302,18 @@ mod tests {
             None,
             false,
         );
-        let key = website_link_key().expect("OS randomness");
-        assert_eq!(key.len(), 32);
+        let key = website_link_env(Path::new("socket"));
+        assert!(!key.is_empty());
         assert!(
             command
                 .get_envs()
                 .any(|(name, value)| name == "CINNABAR_LAUNCHER_LINK_KEY"
-                    && value == Some(std::ffi::OsStr::new(key)))
+                    && value == Some(std::ffi::OsStr::new(&key)))
         );
         assert!(
             !command
                 .get_args()
-                .any(|arg| arg.to_string_lossy().contains(key))
+                .any(|arg| arg.to_string_lossy().contains(&key))
         );
     }
 

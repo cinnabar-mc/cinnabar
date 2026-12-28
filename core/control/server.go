@@ -51,7 +51,7 @@ type responseError struct {
 }
 
 type Server struct {
-	linkKey          string // launcher authorization for persistent account links
+	links            linkChannel
 	listener         net.Listener
 	store            *Store
 	worlds           Worlds   // nil disables the local world methods; guarded by mu
@@ -97,7 +97,7 @@ func startServer(socketDir string, store *Store, worlds Worlds, timeout time.Dur
 		return nil, err
 	}
 	server := &Server{
-		linkKey:          takeLauncherLinkKey(),
+		links:            takeLinkChannel(),
 		listener:         listener,
 		store:            store,
 		worlds:           worlds,
