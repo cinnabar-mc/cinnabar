@@ -41,9 +41,7 @@ mod work_admission;
 
 use bevy::{
     camera::{primitives::Frustum, visibility::RenderLayers},
-    render::{
-        ExtractSchedule, render_phase::DrawFunctionId, render_resource::CachedRenderPipelineId,
-    },
+    render::{render_phase::DrawFunctionId, render_resource::CachedRenderPipelineId},
 };
 
 use crate::chunk::*;
@@ -53,7 +51,9 @@ use model::STREAM_COUNT;
 pub(in crate::chunk) use node::{DrawGpuCulledCommands, draw_function_ids, install_commands};
 pub(crate) use node::{GpuCullLateLabel, direct_depth, late_depth};
 pub(in crate::chunk) use prepare::ChunkHiddenEntities;
-use prepare::{GpuCull, extract_hidden_chunks, prepare_gpu_cull, upload_gpu_cull};
+use prepare::{
+    GpuCull, extract_hidden_chunks, forget_removed_chunks, prepare_gpu_cull, upload_gpu_cull,
+};
 
 /// ARM's PCI vendor ID, reported by Mali adapters.
 const ARM_MALI_VENDOR_ID: u32 = 0x13B5;
@@ -199,14 +199,28 @@ pub(in crate::chunk) fn install(app: &mut App) {
         return;
     };
     render_app
+        .init_resource::<ChunkHiddenEntities>()
         .insert_resource(support)
         .insert_resource(direct)
         .init_resource::<GpuCullFrame>()
         .init_resource::<DirectOcclusionFrame>()
         .add_systems(
             Render,
-            (reset_gpu_cull_frame, reset_direct_occlusion_frame).in_set(RenderSystems::Cleanup),
+            (
+                reset_gpu_cull_frame,
+                reset_direct_occlusion_frame,
+                forget_removed_chunks,
+            )
+                .in_set(RenderSystems::Cleanup),
         );
+    if !support.0 && !direct.0 {
+        render_app.add_systems(
+            ExtractSchedule,
+            extract_hidden_chunks.run_if(prepare::has_pack_camera),
+        );
+        return;
+    }
+    render_app.add_systems(ExtractSchedule, extract_hidden_chunks);
     if direct.0 {
         direct::install(render_app, &device);
         app.add_systems(Last, admit_depth_sampling);
@@ -225,8 +239,6 @@ pub(in crate::chunk) fn install(app: &mut App) {
     });
     render_app
         .insert_resource(feedback::GpuCullFeedback::from_env())
-        .init_resource::<ChunkHiddenEntities>()
-        .add_systems(ExtractSchedule, extract_hidden_chunks)
         .add_systems(
             Render,
             feedback::submit_feedback
