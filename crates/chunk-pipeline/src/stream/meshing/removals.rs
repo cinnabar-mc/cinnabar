@@ -120,11 +120,15 @@ fn entry((&(column, y), &revision): (&(ChunkKey, i32), &u64)) -> (SubChunkKey, u
 }
 
 impl WorldStream {
-    /// Queues a removal, ahead of far ones when near terrain draws the resident section's column.
+    /// Queues a removal, ahead of far ones while near terrain draws the resident section's column
+    /// or the column's delivered air hides far terrain.
     pub(in crate::stream) fn queue_air_removal(&mut self, key: SubChunkKey, revision: u64) {
+        let column = key.chunk();
         self.mesh.air_removals.insert(key, revision);
-        if self.residency.resident.contains(&key) && self.wants_mesh(key.chunk()) {
-            self.mesh.air_removals.prioritize(key.chunk());
+        if self.residency.resident.contains(&key)
+            && (self.wants_mesh(column) || self.near_drawn_contains(column))
+        {
+            self.mesh.air_removals.prioritize(column);
         }
     }
 

@@ -330,6 +330,7 @@ impl WorldStream {
             if self.near_drawn.columns.insert(column, coverage) != Some(coverage) {
                 self.near_drawn.revision += 1;
                 if empty {
+                    // Requested sections were queued before the last one proved the column empty.
                     self.mesh.air_removals.prioritize(column);
                 }
             }

@@ -545,21 +545,36 @@ fn a_repromoted_column_rebuilds_ahead_of_queued_far_air() {
     );
 }
 
-/// A far column delivered empty hides cached far terrain, so its receipts skip the backlog too.
+/// A far column delivered empty hides cached far terrain, so its receipts skip the backlog too,
+/// whether its sections arrive in one payload or one by one.
 #[test]
 fn a_far_column_delivered_empty_publishes_ahead_of_mixed_far_air() {
-    let mut stream = stream_behind_far_air();
     let column = ChunkKey::new(0, 9, 0);
-    stream.submit(1, inline_air_event(column.x)).unwrap();
-    complete_pending_decode_jobs(&mut stream);
-    assert!(!stream.wants_mesh(column));
+    for requested in [false, true] {
+        let mut stream = stream_behind_far_air();
+        if requested {
+            for y in -4..20 {
+                let key = SubChunkKey::from_chunk(column, y);
+                stream.record_known_air(key);
+                stream.mark_dirty_exact(key, Instant::now());
+            }
+            stream.finish_requested_column(column);
+        } else {
+            stream.submit(1, inline_air_event(column.x)).unwrap();
+            complete_pending_decode_jobs(&mut stream);
+        }
+        assert!(!stream.wants_mesh(column));
+        assert!(stream.near_empty_columns().any(|empty| empty == column));
+        let queued = stream.mesh.air_removals.len() - FAR_AIR_BACKLOG;
+        assert!(queued > 1);
 
-    stream.dispatch_mesh_jobs_with_limits([8.0, 0.0, 8.0], 0, REMOVALS_PER_FRAME);
+        stream.dispatch_mesh_jobs_with_limits([8.0, 0.0, 8.0], 0, REMOVALS_PER_FRAME);
 
-    assert!(stream.sections(column).next().is_some());
-    assert!(
-        stream
-            .sections(column)
-            .all(|key| !stream.mesh.air_removals.contains(key))
-    );
+        let published = stream
+            .take_mesh_changes()
+            .iter()
+            .filter(|change| change.key().chunk() == column)
+            .count();
+        assert_eq!(published, queued, "requested: {requested}");
+    }
 }
