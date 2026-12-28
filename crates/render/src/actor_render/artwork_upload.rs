@@ -197,6 +197,7 @@ pub(super) fn continue_page(
         return retry_smaller(device, pending);
     };
     Progress::Done(GpuArtworkPage {
+        playback: Default::default(),
         source: pending.source,
         _texture: pending.texture,
         view,

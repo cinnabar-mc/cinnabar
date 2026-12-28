@@ -73,6 +73,11 @@ impl Inputs {
                     (left.width, left.height, left.layers)
                         == (right.width, right.height, right.layers)
                         && left.rgba8.ptr_eq(&right.rgba8)
+                        && match (&left.animation, &right.animation) {
+                            (None, None) => true,
+                            (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
+                            _ => false,
+                        }
                 }
                 _ => false,
             };

@@ -352,6 +352,7 @@ fn create_actor_gpu(render_device: &RenderDevice, render_queue: &RenderQueue) ->
 }
 
 fn prepare_actor_resources(
+    clock: Option<Res<render_scene::ChunkAnimationClock>>,
     frame: Res<ActorRenderFrame>,
     uploads: crate::upload_staging::FrameUploads,
     mut gpu: ResMut<ActorGpu>,
@@ -378,6 +379,9 @@ fn prepare_actor_resources(
         &uploads.device,
         &uploads.queue,
     );
+    if artwork_valid && let Some(clock) = clock {
+        gpu.artwork.animate_blocks(&frame, *clock, &uploads.queue);
+    }
     gpu.artwork_current = artwork_valid;
     if gpu.artwork_identity != frame.artwork.identity() {
         gpu.artwork_identity = frame.artwork.identity();

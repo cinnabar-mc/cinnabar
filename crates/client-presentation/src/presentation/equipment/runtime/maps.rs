@@ -21,6 +21,7 @@ impl EquipmentRuntime {
                     .find(|texture| texture.identifier.as_ref() == identifier)
             })?;
         Some(render_model::HandItemAtlas {
+            animation: None,
             width: texture.width,
             height: texture.height,
             layers: 1,

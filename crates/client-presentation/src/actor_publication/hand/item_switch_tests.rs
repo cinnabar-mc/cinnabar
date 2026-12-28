@@ -502,3 +502,78 @@ fn hidden_pack_attachable_suppresses_the_main_icon_without_a_player_override() {
         );
     }
 }
+
+#[test]
+fn held_flipbook_reaches_the_camera_and_actor_layer_and_clears_on_reload() {
+    use crate::presentation::equipment::StagedSessionIcons;
+    use client_ui::ui_runtime::presentation::{SessionIcon, SessionIcons};
+    use render_model::equipment::blocks::{FaceAnimation, SheetAnimation};
+
+    let name: Arc<str> = Arc::from("test:lamp");
+    let (stream, mut equipment, base, input) = fixture(Some(&name));
+    let [width, height] = assets::BLOCK_ITEM_SHEET_SIZE.map(u32::from);
+    let mut icons = SessionIcons {
+        block_sheets: vec![SessionIcon {
+            identifier: name.clone(),
+            metadata: 0,
+            width,
+            height,
+            rgba8: vec![80; (width * height * 4) as usize].into(),
+        }],
+        ..Default::default()
+    };
+    let frames = [0, 1].map(|layer| assets::TextureRef::new(1, layer).unwrap());
+    let animation = Arc::new(SheetAnimation {
+        tracks: vec![FaceAnimation {
+            faces: 0b11_1111,
+            animation: assets::Animation {
+                frame_start: 0,
+                frame_count: 2,
+                ticks_per_frame: 5,
+                atlas_index: 0,
+                atlas_tile_variant: 0,
+                replicate: 1,
+                flags: 0,
+            },
+            frames: frames.into(),
+            tiles: frames
+                .into_iter()
+                .map(|frame| {
+                    let bytes = usize::from(assets::BLOCK_ITEM_FACE_SIDE).pow(2) * 4;
+                    (frame, vec![80 + frame.layer() as u8; bytes].into())
+                })
+                .collect(),
+        }],
+    });
+    icons.block_animations.insert(name, animation.clone());
+    for animated in [true, false] {
+        let staged = StagedSessionIcons::stage_icons(&icons).unwrap();
+        let (artwork, locations) = staged.place(base.clone());
+        let location = locations[0].unwrap();
+        assert_eq!(
+            artwork
+                .sheet_animation(location.page(), location.layer())
+                .is_some(),
+            animated
+        );
+        equipment.set_session_items(None, Some(staged), locations);
+        for java in [false, true] {
+            let source = hand_source_for_mode(
+                &stream,
+                &mut equipment,
+                &artwork,
+                &input,
+                &mut java::HandCache::default(),
+                0.5,
+                java,
+            );
+            let (_, atlas) = source.items[0].as_ref().expect("the carried cube draws");
+            assert_eq!(atlas.animation.is_some(), animated);
+            if animated {
+                assert!(Arc::ptr_eq(atlas.animation.as_ref().unwrap(), &animation));
+                assert_eq!([atlas.width, atlas.height], assets::BLOCK_ITEM_SHEET_SIZE);
+            }
+        }
+        icons.block_animations.clear();
+    }
+}

@@ -795,7 +795,7 @@ id = "actors-custom-block-items"
 kind = "defect"
 gate = "P4.5-ITEM-ACTIONS"
 paths = ["crates/client-presentation/src/presentation/equipment/runtime/block_items.rs", "crates/render-model/src/equipment/blocks.rs", "docs/reference/carried-block-textures.md"]
-summary = "Custom block items still lack some textures, shapes and tints, and held flipbooks display the first scheduled frame without a matched retail capture."
+summary = "Custom block items still lack some textures, shapes and tints, and held flipbook timing and blending lack a matched retail capture."
 closes_when = "Every remaining shape matches."
 
 [[gap]]

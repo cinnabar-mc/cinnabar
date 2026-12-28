@@ -1,7 +1,8 @@
 //! Item sprites packed into shared atlas layers so equipment costs few texture pages.
 
 use assets::IconSprite;
-use render_model::EquipmentRaster;
+use render_model::{EquipmentRaster, equipment::blocks::SheetAnimation};
+use std::{collections::BTreeMap, sync::Arc};
 
 pub(super) const ATLAS_SIDE: u16 = 512;
 
@@ -13,24 +14,25 @@ pub(super) struct Placement {
     pub(super) y: u16,
     pub(super) width: u16,
     pub(super) height: u16,
-    side: u16,
+    extent: [u16; 2],
 }
 
 impl Placement {
     /// The sprite's `[u0, v0, u1, v1]` region of its atlas layer.
     pub(super) fn uv_rect(self) -> [f32; 4] {
-        let side = f32::from(self.side);
+        let [width, height] = self.extent.map(f32::from);
         [
-            f32::from(self.x) / side,
-            f32::from(self.y) / side,
-            f32::from(self.x + self.width) / side,
-            f32::from(self.y + self.height) / side,
+            f32::from(self.x) / width,
+            f32::from(self.y) / height,
+            f32::from(self.x + self.width) / width,
+            f32::from(self.y + self.height) / height,
         ]
     }
 }
 
 #[derive(Clone)]
 pub(super) struct SpriteAtlas {
+    pub(super) animations: BTreeMap<usize, Arc<SheetAnimation>>,
     pub(super) layers: Vec<EquipmentRaster>,
     /// Indexed like the icon catalog's sprites; `None` for one that could not be placed.
     pub(super) placements: Vec<Option<Placement>>,
@@ -77,6 +79,14 @@ impl Layer {
 impl SpriteAtlas {
     /// Shelf-packs every valid sprite, tallest first.
     pub(super) fn pack(sprites: &[IconSprite]) -> Self {
+        Self::pack_blocks(sprites, BTreeMap::new())
+    }
+
+    /// Each animated sheet gets a layer of its own so the renderer updates only drawn blocks.
+    pub(super) fn pack_blocks(
+        sprites: &[IconSprite],
+        animations: BTreeMap<usize, Arc<SheetAnimation>>,
+    ) -> Self {
         let policy = assets::texture::policy::device_policy();
         let valid = |sprite: &IconSprite| {
             sprite.width != 0
@@ -85,7 +95,7 @@ impl SpriteAtlas {
                     == Some(sprite.rgba8.len())
         };
         let mut order = (0..sprites.len())
-            .filter(|index| valid(&sprites[*index]))
+            .filter(|index| valid(&sprites[*index]) && !animations.contains_key(index))
             .collect::<Vec<_>>();
         order.sort_by_key(|index| {
             let sprite = &sprites[*index];
@@ -140,7 +150,7 @@ impl SpriteAtlas {
                 y,
                 width: sprite.width,
                 height: sprite.height,
-                side,
+                extent: [side; 2],
             });
         }
         if layers
@@ -149,7 +159,8 @@ impl SpriteAtlas {
         {
             layers.pop();
         }
-        Self {
+        let mut atlas = Self {
+            animations: BTreeMap::new(),
             layers: layers
                 .into_iter()
                 .map(|layer| EquipmentRaster {
@@ -159,7 +170,38 @@ impl SpriteAtlas {
                 })
                 .collect(),
             placements,
+        };
+        let mut remaining = assets::texture::policy::MAX_SUBSCRIBER_BYTES
+            .saturating_sub(atlas.layers.len() * layer_bytes.unwrap_or_default());
+        for (index, animation) in animations {
+            let Some(sprite) = sprites.get(index) else {
+                continue;
+            };
+            let (width, height) = (sprite.width, sprite.height);
+            if [width, height] != assets::BLOCK_ITEM_SHEET_SIZE || !valid(sprite) {
+                continue;
+            }
+            let Some(bytes) = remaining.checked_sub(sprite.rgba8.len()) else {
+                break;
+            };
+            remaining = bytes;
+            let layer = atlas.layers.len();
+            atlas.placements[index] = Some(Placement {
+                layer,
+                x: 0,
+                y: 0,
+                width,
+                height,
+                extent: [width, height],
+            });
+            atlas.layers.push(EquipmentRaster {
+                width,
+                height,
+                rgba8: sprite.rgba8.clone(),
+            });
+            atlas.animations.insert(layer, animation);
         }
+        atlas
     }
 }
 
