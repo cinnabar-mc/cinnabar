@@ -1,6 +1,6 @@
 use sim::{
-    Aabb, BlockPhysicsFlags, CollisionRegistry, CollisionWorld, FlowBlockFacts, PaletteWorld,
-    SurfaceResponse, Vec3,
+    Aabb, BlockPhysicsFlags, CollisionRegistry, CollisionWorld, FlowBlockFacts, MovementInput,
+    PaletteWorld, PlayerState, Simulator, SurfaceResponse, Vec3,
 };
 use world::{BlockUpdate, ChunkKey, ChunkStore, SubChunkKey};
 
@@ -188,4 +188,41 @@ fn current_across_a_section_edge_keeps_both_columns_and_replays_the_same_flow() 
     assert_eq!(current.identity.chunks.len(), 2);
     let replay = world.snapshot().unwrap();
     assert_eq!(replay.liquid_current(body).unwrap(), Some(current));
+}
+
+/// Bedrock reads liquids before a server move eases the body and clears its speed, so the current
+/// moves nobody in that tick, and the tick falls as in the place the body has left.
+#[test]
+fn an_eased_body_feels_the_liquid_it_leaves_without_its_current() {
+    let registry = registry();
+    let mut store = ChunkStore::new();
+    store.mark_chunk_loaded(ChunkKey::new(0, 0, 0)).unwrap();
+    for (x, id) in [(8, WATER + 1), (9, WATER + 2)] {
+        store
+            .update_block(
+                SubChunkKey::new(0, 0, 0, 0),
+                BlockUpdate::new(x, 1, 8, 0, id),
+                0,
+            )
+            .unwrap();
+    }
+    let world = PaletteWorld::for_movement(&store, &registry, 0);
+    let (wet, dry) = (Vec3::new(8.5, 1.0, 8.5), Vec3::new(4.5, 1.0, 8.5));
+    for (from, to, flows, falls) in [
+        (None, wet, true, -0.005),
+        (Some(wet), wet, false, -0.005),
+        (Some(dry), wet, false, -0.0784),
+        (Some(wet), dry, false, -0.005),
+    ] {
+        let mut player = PlayerState::new(to);
+        let input = MovementInput {
+            eased_from: from,
+            ..MovementInput::default()
+        };
+        Simulator::default()
+            .tick(&mut player, input, &world)
+            .unwrap();
+        assert_eq!(player.velocity.x > 0.0, flows, "{from:?} to {to:?}");
+        assert_eq!(player.velocity.y as f32, falls, "{from:?} to {to:?}");
+    }
 }

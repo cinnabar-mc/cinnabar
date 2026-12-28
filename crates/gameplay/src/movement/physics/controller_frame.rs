@@ -169,6 +169,7 @@ impl ControllerFrame {
             .filter(super::movement_lerp::MovementLerp::is_retained)
             .or(*movement_lerp);
         self.movement_lerp = lerp;
+        input.eased_from = lerp.filter(|lerp| lerp.moves()).map(|_| state.position);
         *movement_lerp = lerp.and_then(|lerp| lerp.step(state, &mut self.network_height));
         input.eased = movement_lerp.is_some();
         input.no_clip = self.intent.no_clip;

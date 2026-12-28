@@ -285,6 +285,19 @@ impl Simulator {
         for moved in [bounced_by, raised].into_iter().flatten() {
             sampled.identity.merge_in_place(&moved)?;
         }
+        if let Some(from) = input.eased_from {
+            let left = sample(
+                world,
+                from,
+                next.body_width(),
+                next.moving_height(next.hitbox_height(input)),
+                input.liquid_contact_height,
+            )?;
+            sampled.identity.merge_in_place(&left.identity)?;
+            sampled.movement.in_water = left.movement.in_water;
+            sampled.movement.in_lava = left.movement.in_lava;
+        }
+        let liquid_position = input.eased_from.unwrap_or(next.position);
         fall::sense_liquid(&mut next.fall_distance, &sampled.movement);
         // Mounts do not climb.
         sampled.movement.on_climbable &= next.mount.is_none();
@@ -294,7 +307,7 @@ impl Simulator {
         {
             let head = water::sample_water_head(
                 world,
-                next.position,
+                liquid_position,
                 input.liquid_attach_height.unwrap_or(crate::PLAYER_HEIGHT),
             )?;
             sampled.identity.merge_in_place(&head.identity)?;
@@ -306,6 +319,7 @@ impl Simulator {
         riptide::launch(&mut next, input, shallow_water);
         riptide::settle(&mut next, input.struck_mobs);
         if input.travel() != MovementMode::Riding
+            && input.eased_from.is_none()
             && input
                 .liquid_flow_enabled
                 .unwrap_or(input.travel() != MovementMode::Flying)
@@ -339,7 +353,7 @@ impl Simulator {
             if sampled.block_samples == MAX_BLOCK_SAMPLES_PER_TICK {
                 return Err(crate::WorldQueryError::QueryExtentExceeded.into());
             }
-            let head = water::sample_water_head(world, next.position, attach_height)?;
+            let head = water::sample_water_head(world, liquid_position, attach_height)?;
             sampled.identity.merge_in_place(&head.identity)?;
             sampled.block_samples += 1;
             Some(head.value)
