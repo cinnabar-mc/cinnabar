@@ -252,7 +252,6 @@ impl UiPresentationRuntime {
             self.safe_area,
             self.effective_gui_scale(physical_size) / dpi_scale,
         )
-        .filter(|geometry| geometry.fits_hud())
     }
 
     /// The fixed GUI override, if one was requested.
@@ -260,8 +259,7 @@ impl UiPresentationRuntime {
         self.gui_scale_preference
     }
 
-    /// The gameplay HUD root's size in GUI units for a window, inset by the safe area; none
-    /// when the window cannot hold the HUD.
+    /// The gameplay HUD root's size in GUI units inside the safe area.
     pub fn hud_gui_viewport(&self, physical_size: [u32; 2], dpi_scale: f32) -> Option<[f32; 2]> {
         let geometry = self.hud_geometry(physical_size, dpi_scale)?;
         Some([geometry.gui_width, geometry.gui_height])

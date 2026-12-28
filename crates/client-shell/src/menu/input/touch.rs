@@ -151,6 +151,7 @@ pub(super) fn drive(
                         option: index,
                         fraction,
                         mouse_input: false,
+                        captured_track: None,
                     });
                 menu.nav.pressed = Some(action);
             }

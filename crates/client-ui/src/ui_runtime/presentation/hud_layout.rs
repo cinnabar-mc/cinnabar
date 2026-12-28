@@ -24,7 +24,6 @@ pub(super) use status_rows::{capture as capture_hud_paint, vignette_target};
 mod windows;
 
 pub use pinned::{BOSS_TINTS, effect_icon_role};
-use pinned::{BOTTOM_STACK_HEIGHT, HOTBAR_WIDTH};
 pub use sleep::SleepTimeline;
 use ui_screens::inventory_capture::{CraftingFrame, Durability, InventoryIcons, StorageIcons};
 pub(super) use windows::{TooltipLine, WindowIcons, WindowText};
@@ -132,11 +131,6 @@ impl HudFrame {
 }
 
 impl GuiGeometry {
-    /// The fixed-width hotbar and bottom stack must fit inside the safe viewport.
-    pub(super) fn fits_hud(self) -> bool {
-        self.gui_width >= HOTBAR_WIDTH && self.gui_height >= BOTTOM_STACK_HEIGHT
-    }
-
     fn logical(&self, gui: [f32; 2]) -> [f32; 2] {
         [gui[0] * self.scale, gui[1] * self.scale]
     }

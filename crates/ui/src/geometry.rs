@@ -20,8 +20,9 @@ impl UiScale {
     pub const MAX: f32 = 4.0;
     /// Fixed-point denominator shared by glyph and styling scales in text layout.
     pub const SCALE_DENOMINATOR: i64 = 1_024;
-    /// The smallest nonzero scale representable by the text layout's fixed point.
-    pub const DISPLAY_MIN: f32 = 1.0 / Self::SCALE_DENOMINATOR as f32;
+    /// The display range includes 1% GUI scale at maximum DPI. Text layout
+    /// rounds sub-step values up to one fixed-point unit when encoding them.
+    pub const DISPLAY_MIN: f32 = 0.5 / Self::SCALE_DENOMINATOR as f32;
     /// Upper bound for magnified display text (titles), beyond the user-selectable range.
     pub const DISPLAY_MAX: f32 = 48.0;
 

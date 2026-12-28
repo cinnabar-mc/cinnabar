@@ -117,7 +117,7 @@ mod tests {
                     let metrics = TextMetrics::for_gui_scale(DpiScale::new(dpi).unwrap(), gui);
                     assert_eq!(metrics.gui_scale, gui);
                     let expected = gui / (FONT_DESIGN_PIXEL_TEXELS as f32 * dpi);
-                    assert_eq!(metrics.scale.get(), expected.max(UiScale::DISPLAY_MIN));
+                    assert_eq!(metrics.scale.get(), expected);
                     assert!(metrics.scale.quantized().get() > 0.0);
                 }
             }

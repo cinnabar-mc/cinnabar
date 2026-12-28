@@ -103,6 +103,18 @@ impl UiPresentationRuntime {
             })
     }
 
+    /// Visible bounds of the painted GUI-scale thumb.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn gui_scale_slider_thumb(&self) -> Option<ui::UiRect> {
+        self.projections
+            .oreui_slider_tracks
+            .iter()
+            .find_map(|(action, _, thumb)| match action {
+                launcher::menu::MenuAction::SettingsScale(_) => *thumb,
+                _ => None,
+            })
+    }
+
     /// The unrounded pointer position on the original track, clamped to its endpoints.
     pub fn gui_scale_drag_fraction(
         &self,

@@ -76,6 +76,7 @@ pub(super) fn update_slider(
                     option: index,
                     fraction,
                     mouse_input: menu.nav.input_mode.mouse(),
+                    captured_track: None,
                 })
         });
     }
@@ -92,7 +93,11 @@ pub(super) fn gui_scale_drag(
     use launcher::menu::{settings_options::SettingId, view::SettingsSliderPointer};
     use ui::{GuiScaleModifier, GuiScalePercent};
 
-    let fraction = presentation.gui_scale_drag_fraction(point, track)?;
+    let track = track.or_else(|| presentation.gui_scale_slider_track())?;
+    if track.height() <= 0.0 {
+        return None;
+    }
+    let fraction = presentation.gui_scale_drag_fraction(point, Some(track))?;
     let percent = GuiScalePercent::from_fraction(fraction);
     let action = MenuAction::SettingsScale(percent);
     if menu.gui_scale_modifier() != GuiScaleModifier::Percent(percent)
@@ -104,6 +109,7 @@ pub(super) fn gui_scale_drag(
         option: SettingId::GuiScale.index() as u16,
         fraction,
         mouse_input,
+        captured_track: Some(track),
     });
     menu.nav.pressed = Some(action);
     Some(action)

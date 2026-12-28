@@ -193,6 +193,7 @@ fn gui_scale_thumb_tracks_touch_without_tweening_during_relayout() {
             option,
             fraction,
             mouse_input: false,
+            captured_track: None,
         });
         let seconds = step as f64 / 60.0;
         transitions.begin_frame(None, false, seconds);
@@ -303,6 +304,7 @@ fn rail_hover_does_not_highlight_the_thumb_but_thumb_hover_does() {
         option: 8,
         fraction: 0.5,
         mouse_input: true,
+        captured_track: None,
     });
     let nodes = draw(&view);
     assert!(

@@ -143,6 +143,7 @@ pub(super) fn draw(
     canvas.with_scale(scale, |canvas| {
         draw_fitted(canvas, view, size, translate, gamerpic, description)
     })?;
+    gui_scale::draw_drag(canvas, view, size)?;
     if resources::draw_picker(canvas, view, size)? {
         return Ok(());
     }

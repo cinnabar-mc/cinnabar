@@ -100,8 +100,6 @@ impl UiPresentationRuntime {
         let logical_height = physical_size[1] as f32 / dpi_scale.get();
         let metrics =
             TextMetrics::for_gui_scale(dpi_scale, self.effective_gui_scale(physical_size));
-        // The gameplay HUD lays out in Java GUI pixels; it fails closed to no
-        // HUD when the safe viewport cannot contain the fixed-width hotbar.
         let safe_area = self.safe_area;
         let hud_geometry = self
             .hud

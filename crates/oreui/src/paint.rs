@@ -243,23 +243,14 @@ impl<'a> Canvas<'a> {
         &mut self,
         action: MenuAction,
         track: Bounds,
-        thumb: Bounds,
+        thumb: Option<Bounds>,
     ) -> Result<(), PaintError> {
         let track = rect(track[0], track[1], track[2], track[3])?;
-        let thumb = match self.area.clip {
-            Some((_, clip)) => [
-                thumb[0].max(clip[0]),
-                thumb[1].max(clip[1]),
-                thumb[2].min(clip[2]),
-                thumb[3].min(clip[3]),
-            ],
-            None => thumb,
-        };
-        let thumb = if thumb[2] > thumb[0] && thumb[3] > thumb[1] {
-            Some(rect(thumb[0], thumb[1], thumb[2], thumb[3])?)
-        } else {
-            None
-        };
+        let thumb = thumb
+            .map(|thumb| self.clipped(thumb))
+            .filter(|thumb| thumb[2] > thumb[0] && thumb[3] > thumb[1])
+            .map(|thumb| rect(thumb[0], thumb[1], thumb[2], thumb[3]))
+            .transpose()?;
         self.slider_tracks.push((action, track, thumb));
         Ok(())
     }

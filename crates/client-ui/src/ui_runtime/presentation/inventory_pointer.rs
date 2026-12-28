@@ -1,5 +1,5 @@
 use protocol::WindowKind;
-use ui::{DpiScale, FONT_DESIGN_PIXEL_TEXELS, UiPoint};
+use ui::{DpiScale, UiPoint};
 
 use super::{GuiGeometry, UiPresentationRuntime};
 use ui_screens::container_actions::InventoryCellHit;
@@ -95,13 +95,11 @@ impl UiPresentationRuntime {
     /// Container layout and input use the engine's virtual-pixel scale.
     fn inventory_geometry(&self, physical_size: [u32; 2], dpi_scale: f32) -> Option<GuiGeometry> {
         let dpi = DpiScale::new(dpi_scale).ok()?;
-        let scale = self.effective_gui_scale(physical_size);
-        let metrics = ui_engine::text_metrics::TextMetrics::for_gui_scale(dpi, scale);
         GuiGeometry::new(
             physical_size,
             dpi_scale,
             self.safe_area,
-            metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32,
+            dpi.physical_to_logical(self.effective_gui_scale(physical_size)),
         )
     }
 
@@ -187,7 +185,7 @@ mod tests {
     }
 
     #[test]
-    fn visible_inventory_slots_remain_hittable_below_the_hud_minimum() {
+    fn visible_inventory_slots_remain_hittable_in_a_narrow_viewport() {
         use crate::test_support::{inventory_session, undrawn_container};
         use ui::{DpiScale, GuiScaleModifier, GuiScalePercent};
 
@@ -205,7 +203,10 @@ mod tests {
             presentation
                 .build(&player, &runtime, 0, physical, DpiScale::new(dpi).unwrap())
                 .unwrap();
-            assert!(presentation.hud_gui_viewport(physical, dpi).is_none());
+            assert_eq!(
+                presentation.hud_gui_viewport(physical, dpi),
+                Some([180.0 - dpi, 200.0 - 1.5 * dpi]),
+            );
             let (hit, gui) = presentation.inventory_screen_cells()[0];
             let [x, y] = presentation.engine_container_logical_point(gui).unwrap();
             let point = UiPoint::new(x, y).unwrap();
@@ -220,6 +221,48 @@ mod tests {
             assert_eq!(
                 presentation.inventory_gui_size(physical, dpi),
                 Some([180.0 - dpi, 200.0 - 1.5 * dpi]),
+            );
+        }
+    }
+
+    #[test]
+    fn minimum_percentage_keeps_json_ui_and_inventory_points_proportional() {
+        use crate::test_support::{inventory_session, undrawn_container};
+        use ui::{GuiScaleModifier, GuiScalePercent};
+
+        let mut player = player_state::PlayerState::new(1);
+        let mut runtime = inventory_session(&mut player);
+        runtime.toggle_inventory(&mut player, None);
+        let mut presentation = undrawn_container();
+        presentation.set_gui_scale_modifier(GuiScaleModifier::Percent(
+            GuiScalePercent::new(GuiScalePercent::MIN).unwrap(),
+        ));
+        let safe = SafeArea::new(2.0, 3.0, 0.0, 0.0).unwrap();
+        presentation.set_safe_area(safe);
+
+        for (physical, dpi) in [([720, 480], 4.0), ([720, 480], 8.0), ([1440, 960], 8.0)] {
+            let gui_pixel = presentation.effective_gui_scale(physical) / dpi;
+            presentation
+                .build(&player, &runtime, 0, physical, DpiScale::new(dpi).unwrap())
+                .unwrap();
+            let frame = presentation.engine_container_frame().unwrap();
+            assert!((frame.scale - gui_pixel).abs() < 1e-7, "DPI {dpi}");
+            let (hit, gui) = presentation.inventory_screen_cells()[0];
+            let point = UiPoint::new(
+                safe.left() + gui[0] * gui_pixel,
+                safe.top() + gui[1] * gui_pixel,
+            )
+            .unwrap();
+            let window = presentation.engine_container_logical_point(gui).unwrap();
+            assert!((window[0] - point.x()).abs() < 1e-5);
+            assert!((window[1] - point.y()).abs() < 1e-5);
+            let converted = presentation
+                .inventory_gui_point(point, physical, dpi)
+                .unwrap();
+            assert_eq!(presentation.engine_container_hit(converted), Some(hit));
+            assert_eq!(
+                presentation.inventory_window_point(gui, physical, dpi),
+                Some(point)
             );
         }
     }

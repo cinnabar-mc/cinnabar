@@ -579,6 +579,8 @@ pub struct SettingsSliderPointer {
     pub option: u16,
     pub fraction: f32,
     pub mouse_input: bool,
+    /// The window-logical track held by a GUI-scale drag through layout changes.
+    pub captured_track: Option<ui::UiRect>,
 }
 
 /// A control's complete layout bounds, retained even outside a scroll viewport.

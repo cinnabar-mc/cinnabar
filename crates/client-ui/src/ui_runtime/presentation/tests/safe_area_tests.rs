@@ -516,3 +516,34 @@ fn hud_paints_and_maps_pointers_at_fractional_player_scales() {
         }
     }
 }
+
+#[test]
+fn oversized_hud_keeps_painting_and_mapping_pointers_in_a_small_window() {
+    use ui::{GuiScaleModifier, GuiScalePercent};
+
+    let mut presentation = hud_presentation(None, SafeArea::ZERO);
+    let physical = [320, 240];
+    presentation.set_gui_scale_modifier(GuiScaleModifier::Percent(
+        GuiScalePercent::new(200).unwrap(),
+    ));
+    assert_eq!(
+        presentation.hud_gui_viewport(physical, 1.0),
+        Some([160.0, 120.0])
+    );
+    assert_eq!(
+        presentation.hud_gui_point([160.0, 220.0], physical, 1.0),
+        Some([80.0, 110.0]),
+    );
+
+    presentation.hud_frame_mut().sleep.observe(true, 0);
+    let input = presentation
+        .build(
+            &player_state::PlayerState::new(1),
+            &UiRuntime::new(1),
+            5_000,
+            physical,
+            ui::DpiScale::new(1.0).unwrap(),
+        )
+        .unwrap();
+    assert!(!input.vertices.is_empty(), "the sleep tint still paints");
+}

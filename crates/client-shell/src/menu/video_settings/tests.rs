@@ -382,6 +382,7 @@ fn gui_scale_drag_saves_when_the_pointer_releases() {
         option: SettingId::GuiScale.index() as u16,
         fraction: 0.0,
         mouse_input: true,
+        captured_track: None,
     });
     menu.set_gui_scale_percent(GuiScalePercent::new(1).unwrap());
     app.insert_resource(menu)

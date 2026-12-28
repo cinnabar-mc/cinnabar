@@ -434,11 +434,14 @@ fn gui_scale_drag_survives_relayout_for_mouse_and_touch() {
 
         let action = MenuAction::SettingsScale(GuiScalePercent::DEFAULT);
         frame(&mut app, action);
-        let start_track = app
-            .world()
-            .resource::<UiPresentationResource>()
+        let presentation = app.world().resource::<UiPresentationResource>();
+        let start_track = presentation
             .gui_scale_slider_track()
             .expect("the painted GUI-scale slider");
+        let start_back_height = presentation
+            .menu_action_bounds(MenuAction::AddBack)
+            .unwrap()
+            .height();
         let at = |fraction: f32| {
             Vec2::new(
                 start_track.min().x() + start_track.width() * fraction,
@@ -506,8 +509,18 @@ fn gui_scale_drag_survives_relayout_for_mouse_and_touch() {
                     let metrics = presentation.effective_gui_scale(PHYSICAL);
                     assert_eq!(metrics, 4.0 * f32::from(expected) / 100.0);
                     if expected == 1 {
-                        assert_ne!(presentation.gui_scale_slider_track(), Some(start_track));
+                        let back = presentation
+                            .menu_action_bounds(MenuAction::AddBack)
+                            .unwrap();
+                        assert!(back.height() < start_back_height, "Settings relaid out");
                     }
+                    assert_eq!(presentation.gui_scale_slider_track(), Some(start_track));
+                    let thumb = presentation
+                        .gui_scale_slider_thumb()
+                        .expect("visible drag thumb");
+                    let point = at(fraction);
+                    assert!(((thumb.min().x() + thumb.max().x()) * 0.5 - point.x).abs() < 0.001);
+                    assert!(((thumb.min().y() + thumb.max().y()) * 0.5 - point.y).abs() < 0.001);
                 },
             );
         }
