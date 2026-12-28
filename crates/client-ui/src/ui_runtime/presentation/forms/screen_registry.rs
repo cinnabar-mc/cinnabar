@@ -32,7 +32,12 @@ fn compose() -> ScreenRegistry {
                         .map(|(path, bytes)| (path.as_str(), bytes.as_slice())),
                 )
                 .iter()
-                .any(|control| control.namespace == "hud")
+                .any(|control| {
+                    // Styling chat alone leaves the selected item in the built-in HUD.
+                    control.namespace == "hud"
+                        && !control.name.starts_with("chat_")
+                        && !control.name.starts_with("root_panel/chat_stack")
+                })
         },
         restore: |catalog, _| {
             if let Some(item) = catalog.lookup_mut("hud", "java_item_name_text") {

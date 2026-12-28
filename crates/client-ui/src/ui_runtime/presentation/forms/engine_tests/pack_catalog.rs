@@ -415,3 +415,85 @@ fn server_hud_frames_the_selected_item_and_popup_text_uses_the_background_settin
     assert_eq!(backgrounds(&server, text(), None, None), [0.625]);
     assert_eq!(backgrounds(&server, None, text(), text()), [0.625, 0.625]);
 }
+
+/// A single line at the gameplay font's ten GUI pixel pitch.
+struct ItemText;
+
+impl TextMeasure for ItemText {
+    fn extent(&self, text: &str) -> [f64; 2] {
+        let [width, height] = FixedText.extent(text);
+        let pitch = f64::from(ui_engine::engine::tooltip::TEXT_PITCH);
+        [width, if height == 0.0 { 0.0 } else { pitch }]
+    }
+}
+
+/// The selected-item frame in a desktop HUD with an independently styled action bar.
+fn selected_item_frame(survival: bool, bedrock_hotbar: bool) -> Option<json_ui::RectOut> {
+    let base = vanilla("selected_item_frame")?;
+    let catalog = layer_pack_catalog(
+        &base,
+        &[layer(
+            br#"{"namespace":"hud","hud_actionbar_text":{"offset":[-10,-2]}}"#,
+        )],
+    );
+    let model = HudModel {
+        survival_ui: survival,
+        hotbar_visible: true,
+        xp_bar: survival,
+        hotbar: vec![HudSlot::default(); 9],
+        item_name: Some(Timed {
+            text: "Stone".into(),
+            born: 0.0,
+        }),
+        text_background_alpha: 0.5,
+        ..Default::default()
+    };
+    let context =
+        hud_context(&Context::desktop()).with_flag("cinnabar_bedrock_hotbar", bedrock_hotbar);
+    let render = render_screen(
+        Reference::HudHudScreen.as_str(),
+        &catalog,
+        &context,
+        &hud_data_source(&model),
+        [480.0, 270.0],
+        &LayoutEnv {
+            text: &ItemText,
+            textures: &NoTextures,
+        },
+        &Default::default(),
+    )
+    .expect("HUD screen");
+    let frame = render.nodes.iter().find(|node| matches!(
+        &node.draw, Draw::Sprite { texture, .. } if texture == "textures/ui/hud_tip_text_background"
+    )).expect("selected-item frame");
+    let label = text(&render, "Stone");
+    assert_eq!(
+        frame.dest.y + frame.dest.h / 2.0,
+        label.dest.y + label.dest.h / 2.0
+    );
+    Some(frame.dest)
+}
+
+#[test]
+fn server_item_frame_clears_the_survival_rows_at_bedrock_hotbar_height() {
+    let Some(frame) = selected_item_frame(true, true) else {
+        return;
+    };
+    assert_eq!([frame.y * 2.0, (frame.y + frame.h) * 2.0], [422.0, 452.0]);
+}
+
+#[test]
+fn server_item_frame_clears_the_creative_hotbar_at_bedrock_height() {
+    let Some(frame) = selected_item_frame(false, true) else {
+        return;
+    };
+    assert_eq!([frame.y * 2.0, (frame.y + frame.h) * 2.0], [456.0, 486.0]);
+}
+
+#[test]
+fn server_item_frame_keeps_java_spacing_with_a_flush_hotbar() {
+    let Some(frame) = selected_item_frame(true, false) else {
+        return;
+    };
+    assert_eq!(frame.y + frame.h, 220.0);
+}
