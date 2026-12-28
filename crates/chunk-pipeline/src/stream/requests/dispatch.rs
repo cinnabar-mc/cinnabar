@@ -148,7 +148,7 @@ impl WorldStream {
                 .and_then(|column| column.get_mut(&key.y))
                 .filter(|pending| pending.demand == member.demand)
             {
-                pending.record_dispatch(sequence);
+                pending.record_dispatch(sequence, self.requests.latest_cache_reply_id);
                 pending.latest_transport_packet = pending.latest_transport_packet.max(receipt.id);
                 pending.pending_transport_attempts = pending
                     .pending_transport_attempts

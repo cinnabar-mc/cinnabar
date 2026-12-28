@@ -4,6 +4,9 @@ use super::*;
 // Vanilla's join loading waits on the nine columns around the player.
 pub(super) const STARTUP_RADIUS: i32 = 1;
 
+// Explicit view updates age an unclaimed preload. Other traffic carries no view information.
+const PRELOAD_RADIUS_UPDATE_LIMIT: u8 = 32;
+
 /// An announcement outside both interest scopes has no world authority yet.
 pub(super) struct EarlyColumn {
     pub(super) event: LevelChunkEvent,
@@ -22,6 +25,7 @@ impl EarlyColumn {
 pub(super) struct EarlyColumns {
     by_sequence: BTreeMap<u64, EarlyColumn>,
     by_column: BTreeMap<ChunkKey, u64>,
+    radius_updates: u8,
 }
 
 impl EarlyColumns {
@@ -33,12 +37,12 @@ impl EarlyColumns {
 
     /// Remembers decoded metadata without holding an outbound reservation.
     pub(super) fn insert(&mut self, sequence: u64, column: EarlyColumn, radius: i32) {
+        self.radius_updates = 0;
         if let Some(previous) = self.by_column.insert(column.key(), sequence) {
             self.by_sequence.remove(&previous);
         }
         self.by_sequence.insert(sequence, column);
-        // A continuous stream never reaches the quiet interval. Keep at most a full
-        // grid, allowing for a publisher shrink before the new radius is known.
+        // Keep at most a full grid, allowing for a publisher shrink before the new radius is known.
         let radius = radius.max(render_api::UNGRANTED_VIEW_RADIUS_CHUNKS);
         let width = (2 * (radius + world::CHUNK_VIEW_SLACK) + 1) as usize;
         while self.by_sequence.len() > width * width
@@ -48,29 +52,19 @@ impl EarlyColumns {
         }
     }
 
-    /// Takes the most recent burst. The quiet interval bounds freshness even when
-    /// a continuous preload spans multiple decoder admission windows.
-    pub(super) fn into_recent(self, sequence: u64) -> impl Iterator<Item = EarlyColumn> {
-        let mut first = sequence;
-        for &earlier in self.by_sequence.range(..sequence).rev().map(|(key, _)| key) {
-            if first - earlier > MAX_ADMITTED_HEAVY_EVENTS as u64 {
-                break;
-            }
-            first = earlier;
-        }
-        self.by_sequence
-            .into_iter()
-            .skip_while(move |&(key, _)| key < first)
-            .map(|(_, column)| column)
+    /// Takes the pending announcements in wire order.
+    pub(super) fn into_columns(self) -> impl Iterator<Item = EarlyColumn> {
+        self.by_sequence.into_values()
     }
 
-    /// The completed wire prefix has moved past the whole preload's quiet interval.
-    pub(super) fn is_expired(&self, sequence: u64) -> bool {
-        self.by_sequence
-            .last_key_value()
-            .is_some_and(|(&latest, _)| {
-                sequence.saturating_sub(latest) > MAX_ADMITTED_HEAVY_EVENTS as u64
-            })
+    /// Expires a preload after continued radius confirmations with no new early columns.
+    pub(super) fn note_radius_update(&mut self) {
+        if !self.by_sequence.is_empty() {
+            self.radius_updates += 1;
+            if self.radius_updates == PRELOAD_RADIUS_UPDATE_LIMIT {
+                *self = Self::default();
+            }
+        }
     }
 }
 

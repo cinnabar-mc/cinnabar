@@ -316,6 +316,7 @@ fn samples() -> Vec<WorldEvent> {
             requested_sub_chunk_ys: None,
         }),
         WorldEvent::SubChunkReplyAdmission(SubChunkReplyAdmissionEvent {
+            cache_reply_id: 0,
             dimension: 0,
             positions: vec![[0, -4, 0]],
         }),

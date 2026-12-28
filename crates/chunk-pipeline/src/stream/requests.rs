@@ -20,6 +20,7 @@ pub(super) struct SubChunkRequests {
     /// The last recovery column visited, so spent polls resume past it.
     pub(super) recovery_cursor: Option<ChunkKey>,
     pub(super) transport: BTreeMap<u64, SubChunkRequestReceipt>,
+    pub(super) latest_cache_reply_id: u64,
     next_identity: u64,
 }
 
@@ -177,12 +178,18 @@ impl SubChunkRequests {
     }
 
     /// Only a replayed announcement has an ingress fence against the previous visit.
-    pub(super) fn reply_predates_dispatch(&self, key: SubChunkKey, sequence: u64) -> bool {
+    pub(super) fn reply_predates_dispatch(
+        &self,
+        key: SubChunkKey,
+        sequence: u64,
+        cache_reply_id: u64,
+    ) -> bool {
         self.requested
             .get(&key.chunk())
             .and_then(|column| column.get(&key.y))
             .is_some_and(|pending| {
-                pending.reply_after_sequence != 0 && sequence <= pending.reply_after_sequence
+                (pending.reply_after_sequence != 0 && sequence <= pending.reply_after_sequence)
+                    || (cache_reply_id != 0 && cache_reply_id <= pending.reply_after_cache_id)
             })
     }
 
@@ -229,7 +236,7 @@ impl WorldStream {
                 if let Some(pending) = column.get_mut(&key.y)
                     && pending.demand == request.demand
                 {
-                    pending.record_dispatch(sequence);
+                    pending.record_dispatch(sequence, self.requests.latest_cache_reply_id);
                 }
             }
         }

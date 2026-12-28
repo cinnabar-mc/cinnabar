@@ -152,6 +152,7 @@ fn request_and_subchunk_completion_use_confirmed_player_grid_interest() {
         .submit(
             5,
             WorldEvent::SubChunkReplyAdmission(SubChunkReplyAdmissionEvent {
+                cache_reply_id: 0,
                 dimension: key.dimension,
                 positions: vec![[sub_chunk.x, sub_chunk.y, sub_chunk.z]],
             }),
@@ -649,9 +650,49 @@ fn landing_keeps_columns_brought_into_scope_by_publisher() {
 /// Returning to a column cannot give the previous visit's reply authority over a fresh request.
 #[test]
 fn landing_ignores_reply_queued_before_return_request_is_sent() {
+    let (mut stream, landing) = replayed_landing_request();
+    let key = SubChunkKey::from_chunk(landing, -4);
+    let center = [landing.x, 0, landing.z];
+    submit_landing_reply(&mut stream, 9, key, SubChunkResult::AllAir);
+    let fresh = stream
+        .prepare_sub_chunk_request(center, 1)
+        .expect("the stale reply must leave the fresh request dispatchable");
+    stream.record_sub_chunk_request_transport_pending(&fresh);
+    complete_pending_decode_jobs(&mut stream);
+    assert!(stream.requests.is_expected(key));
+    assert!(!stream.residency.known_air.contains(&key));
+
+    submit_landing_reply(&mut stream, 10, key, non_air_landing_reply());
+    complete_pending_decode_jobs(&mut stream);
+    assert!(stream.authority.terrain().sub_chunk(key).is_some());
+    assert!(stream.authority.terrain().is_chunk_loaded(landing));
+    assert_eq!(stream.outstanding_sub_chunk_count(), 0);
+
+    // Walking across the boundary moves the stream grid and lets the next column load.
+    let edge = stream.retained_radius().unwrap() + world::CHUNK_VIEW_SLACK + 1;
+    let next = ChunkKey::new(0, landing.x + edge, landing.z);
+    assert!(!stream.column_is_data_interesting(next));
+    stream.take_committed_controls();
+    assert!(stream.retain_local([-128.0, 69.62, -240.5]));
+    announce_landing_column(&mut stream, 11, next);
+    complete_pending_decode_jobs(&mut stream);
+    let next_key = SubChunkKey::from_chunk(next, -4);
+    let next_request = stream.prepare_sub_chunk_request(center, 1).unwrap();
+    assert_eq!(
+        next_request.receipt.members[0].position,
+        [next_key.x, next_key.y, next_key.z]
+    );
+    stream.record_sub_chunk_request_transport_pending(&next_request);
+    submit_landing_reply(&mut stream, 12, next_key, SubChunkResult::AllAir);
+    complete_pending_decode_jobs(&mut stream);
+    assert!(stream.authority.terrain().is_chunk_loaded(landing));
+    assert!(stream.authority.terrain().is_chunk_loaded(next));
+}
+
+/// Evicts a dispatched request and returns to the same column with new, unsent demand.
+fn replayed_landing_request() -> (WorldStream, ChunkKey) {
     let mut stream = stream_after_publisher_shrink();
     let landing = ChunkKey::new(0, -9, -16);
-    let key = SubChunkKey::from_chunk(landing, -4);
     let center = [landing.x, 0, landing.z];
     announce_landing_column(&mut stream, 4, landing);
     stream.submit(5, landing_teleport()).unwrap();
@@ -676,50 +717,18 @@ fn landing_ignores_reply_queued_before_return_request_is_sent() {
     announce_landing_column(&mut stream, 7, landing);
     stream.submit(8, landing_teleport()).unwrap();
     complete_pending_decode_jobs(&mut stream);
+    (stream, landing)
+}
 
-    submit_landing_reply(&mut stream, 9, key, SubChunkResult::AllAir);
-    let fresh = stream
-        .prepare_sub_chunk_request(center, 1)
-        .expect("the stale reply must leave the fresh request dispatchable");
-    stream.record_sub_chunk_request_transport_pending(&fresh);
-    complete_pending_decode_jobs(&mut stream);
-    assert!(stream.requests.is_expected(key));
-    assert!(!stream.residency.known_air.contains(&key));
-
-    submit_landing_reply(
-        &mut stream,
-        10,
-        key,
-        SubChunkResult::Success {
-            payload: include_bytes!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../world/fixtures/uniform_non_air.bin"
-            ))
-            .to_vec(),
-        },
-    );
-    complete_pending_decode_jobs(&mut stream);
-    assert!(stream.authority.terrain().sub_chunk(key).is_some());
-    assert!(stream.authority.terrain().is_chunk_loaded(landing));
-    assert_eq!(stream.outstanding_sub_chunk_count(), 0);
-
-    // Walking across the boundary moves the stream grid and lets the next column load.
-    stream.take_committed_controls();
-    assert!(stream.retain_local([-128.0, 69.62, -240.5]));
-    let next = ChunkKey::new(0, landing.x + 1, landing.z);
-    announce_landing_column(&mut stream, 11, next);
-    complete_pending_decode_jobs(&mut stream);
-    let next_key = SubChunkKey::from_chunk(next, -4);
-    let next_request = stream.prepare_sub_chunk_request(center, 1).unwrap();
-    assert_eq!(
-        next_request.receipt.members[0].position,
-        [next_key.x, next_key.y, next_key.z]
-    );
-    stream.record_sub_chunk_request_transport_pending(&next_request);
-    submit_landing_reply(&mut stream, 12, next_key, SubChunkResult::AllAir);
-    complete_pending_decode_jobs(&mut stream);
-    assert!(stream.authority.terrain().is_chunk_loaded(landing));
-    assert!(stream.authority.terrain().is_chunk_loaded(next));
+/// A decoded terrain fixture distinguishable from an old all-air reply.
+fn non_air_landing_reply() -> SubChunkResult {
+    SubChunkResult::Success {
+        payload: include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../world/fixtures/uniform_non_air.bin"
+        ))
+        .to_vec(),
+    }
 }
 
 /// Submits one early announcement with a single requested section.
@@ -794,7 +803,7 @@ fn landing_uses_latest_announcement_after_queue_pressure() {
     assert!(stream.pop_next_request().is_none());
 }
 
-/// Neither an intervening publisher nor an old burst can supply a later landing.
+/// A different publisher scope or enough radius confirmations supersede an unclaimed burst.
 #[test]
 fn stale_announcements_do_not_follow_the_player() {
     for republish in [false, true] {
@@ -817,7 +826,7 @@ fn stale_announcements_do_not_follow_the_player() {
                 .submit(
                     5,
                     WorldEvent::PublisherUpdate(PublisherUpdateEvent {
-                        center: [-512, 64, -512],
+                        center: [-576, 64, -512],
                         radius_blocks: 32,
                     }),
                 )
@@ -850,10 +859,7 @@ fn continuous_preload_has_a_column_limit() {
         complete_pending_decode_jobs(&mut stream);
     }
     let early = std::mem::take(&mut stream.publisher.early_columns);
-    assert_eq!(
-        early.into_recent(5 + capacity as u64).count(),
-        capacity as usize
-    );
+    assert_eq!(early.into_columns().count(), capacity as usize);
     assert!(stream.tracked_columns().is_empty());
 }
 
@@ -905,4 +911,237 @@ fn newly_interesting_column_preserves_a_live_block_entity() {
             .id(),
         Some("Chest")
     );
+}
+
+/// Repeating the source publisher does not tell us where the preload belongs.
+#[test]
+fn landing_keeps_preload_after_source_publisher_repeats() {
+    let mut stream = stream_after_publisher_shrink();
+    let landing = ChunkKey::new(0, -9, -16);
+    announce_landing_column(&mut stream, 4, landing);
+    announce_landing_column(&mut stream, 5, ChunkKey::new(0, 41, 42));
+    complete_pending_decode_jobs(&mut stream);
+
+    stream
+        .submit(
+            6,
+            WorldEvent::PublisherUpdate(PublisherUpdateEvent {
+                center: [-512, 64, -512],
+                radius_blocks: 32,
+            }),
+        )
+        .unwrap();
+    assert!(stream.tracked_columns().is_empty());
+    stream.submit(7, landing_teleport()).unwrap();
+    complete_pending_decode_jobs(&mut stream);
+    let requests = stream.take_requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].chunk, landing);
+    assert_eq!(stream.tracked_columns(), BTreeSet::from([landing]));
+}
+
+/// A publisher confirming the current scope leaves preloads for the next landing pending.
+#[test]
+fn landing_keeps_preload_when_the_source_publisher_confirms_a_provisional_rebase() {
+    let mut stream = stream_after_publisher_shrink();
+    stream.submit(4, landing_teleport()).unwrap();
+    assert!(stream.publisher.provisional_rebase);
+    let return_column = ChunkKey::new(0, PLAYER_COLUMN[0], PLAYER_COLUMN[1]);
+    announce_landing_column(&mut stream, 5, return_column);
+    complete_pending_decode_jobs(&mut stream);
+
+    let center = stream.publisher.center.unwrap();
+    stream
+        .submit(
+            6,
+            WorldEvent::PublisherUpdate(PublisherUpdateEvent {
+                center,
+                radius_blocks: 32,
+            }),
+        )
+        .unwrap();
+    assert!(!stream.publisher.provisional_rebase);
+    assert!(stream.tracked_columns().is_empty());
+    stream
+        .submit(
+            7,
+            WorldEvent::MovePlayer(MovePlayerEvent {
+                runtime_id: 1,
+                position: PLAYER_POSITION,
+                mode: MovePlayerMode::Teleport,
+                teleported: true,
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+    complete_pending_decode_jobs(&mut stream);
+    let requests = stream.take_requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].chunk, return_column);
+}
+
+/// Actor traffic does not supersede a pending terrain announcement.
+#[test]
+fn landing_keeps_preload_through_actor_traffic() {
+    let mut stream = stream_after_publisher_shrink();
+    let landing = ChunkKey::new(0, -9, -16);
+    announce_landing_column(&mut stream, 4, landing);
+    complete_pending_decode_jobs(&mut stream);
+    let next = 5 + MAX_ADMITTED_HEAVY_EVENTS as u64;
+    for sequence in 5..next {
+        stream
+            .submit(
+                sequence,
+                WorldEvent::ActorMotion(ActorMotionEvent {
+                    actor_runtime_id: 2,
+                    motion: [1.0, 0.0, 0.0],
+                    tick: sequence,
+                }),
+            )
+            .unwrap();
+    }
+    stream.submit(next, landing_teleport()).unwrap();
+    complete_pending_decode_jobs(&mut stream);
+    let requests = stream.take_requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].chunk, landing);
+}
+
+/// Moving into range may make a newer block authoritative before the publisher catches up.
+#[test]
+fn newly_interesting_column_preserves_a_live_block() {
+    for synced in [false, true] {
+        check_live_block_after_walk(synced);
+    }
+}
+
+/// Uses both server block-update paths to exercise their ordered snapshot preparation.
+fn check_live_block_after_walk(synced: bool) {
+    let mut stream = stream_after_publisher_shrink();
+    let column = ChunkKey::new(0, -21, -32);
+    announce_landing_column(&mut stream, 4, column);
+    complete_pending_decode_jobs(&mut stream);
+    assert!(stream.tracked_columns().is_empty());
+    assert!(stream.retain_local([-495.0, 43.62, -511.0]));
+
+    let position = [column.x * 16, 0, column.z * 16];
+    let section = SubChunkKey::from_chunk(column, 0);
+    let block = |stream: &WorldStream| {
+        stream
+            .collision_store()
+            .sub_chunk(section)
+            .and_then(|chunk| chunk.runtime_id(0, 0, 0, 0))
+    };
+    let update = BlockUpdateEvent {
+        dimension: 0,
+        position,
+        layer: 0,
+        network_id: 1,
+    };
+    let event = if synced {
+        WorldEvent::SyncedBlockUpdates(vec![SyncedBlockUpdateEvent {
+            update,
+            flags: 0,
+            sync: protocol::ActorBlockSyncMessage {
+                actor_unique_id: -1,
+                message: 0,
+            },
+        }])
+    } else {
+        WorldEvent::BlockUpdates(vec![update])
+    };
+    stream.submit(5, event).unwrap();
+    complete_pending_decode_jobs(&mut stream);
+    assert_eq!(block(&stream), Some(1));
+
+    stream
+        .submit(
+            6,
+            WorldEvent::PublisherUpdate(PublisherUpdateEvent {
+                center: position,
+                radius_blocks: 128,
+            }),
+        )
+        .unwrap();
+    complete_pending_decode_jobs(&mut stream);
+    assert_eq!(stream.pop_next_request().unwrap().chunk, column);
+    assert_eq!(block(&stream), Some(1));
+}
+
+/// A cached body inherits the age of the packet that announced it, even across redispatch.
+#[test]
+fn landing_ignores_old_cached_body_resolved_after_redispatch() {
+    for retained in [false, true] {
+        for batched in [false, true] {
+            let (mut stream, landing) = replayed_landing_request();
+            let key = SubChunkKey::from_chunk(landing, -4);
+            let position = [key.x, key.y, key.z];
+            let admission = |cache_reply_id| {
+                WorldEvent::SubChunkReplyAdmission(SubChunkReplyAdmissionEvent {
+                    cache_reply_id,
+                    dimension: 0,
+                    positions: vec![position],
+                })
+            };
+            let old_admission = admission(1);
+            if retained {
+                let footprint = stream.ingress_footprint(&old_admission);
+                assert!(stream.retain_ingress(9, footprint, 1).unwrap());
+            } else {
+                stream.submit(9, old_admission.clone()).unwrap();
+            }
+
+            if batched {
+                let fresh = stream
+                    .prepare_sub_chunk_request([landing.x, 0, landing.z], 1)
+                    .expect("the old admission must leave the new demand dispatchable");
+                stream.record_sub_chunk_request_transport_pending(&fresh);
+                stream.acknowledge_sub_chunk_request_sent(&fresh.receipt, Instant::now());
+            } else {
+                assert_eq!(stream.pop_next_request().unwrap().chunk, landing);
+            }
+            if retained {
+                stream.release_ingress(9);
+                stream.submit(9, old_admission).unwrap();
+            }
+
+            let body = |cache_reply_id, result| {
+                let absent = protocol::HeightmapDiagnostic {
+                    kind: 0,
+                    payload_present: false,
+                    sample_count: 0,
+                    min: None,
+                    max: None,
+                };
+                WorldEvent::SubChunks(SubChunkBatchEvent {
+                    dimension: 0,
+                    entries: vec![SubChunkEntryEvent {
+                        position,
+                        diagnostics: Some(protocol::SubChunkDiagnostic {
+                            cache_reply_id,
+                            payload_present: matches!(result, SubChunkResult::Success { .. }),
+                            heightmap: absent,
+                            render_heightmap: absent,
+                        }),
+                        result,
+                    }],
+                })
+            };
+
+            stream.submit(10, body(1, SubChunkResult::AllAir)).unwrap();
+            complete_pending_decode_jobs(&mut stream);
+            assert!(
+                stream.requests.is_expected(key),
+                "the old body consumed new demand"
+            );
+            assert!(!stream.residency.known_air.contains(&key));
+
+            stream.submit(11, admission(2)).unwrap();
+            stream.submit(12, body(2, non_air_landing_reply())).unwrap();
+            complete_pending_decode_jobs(&mut stream);
+            assert!(stream.authority.terrain().sub_chunk(key).is_some());
+            assert!(stream.authority.terrain().is_chunk_loaded(landing));
+            assert_eq!(stream.outstanding_sub_chunk_count(), 0);
+        }
+    }
 }

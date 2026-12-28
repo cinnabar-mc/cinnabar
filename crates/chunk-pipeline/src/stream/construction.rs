@@ -303,6 +303,12 @@ impl WorldStream {
         if let WorldEvent::ChangeDimension(change) = &event {
             self.decode.ingress_dimension = change.dimension;
         }
+        if let WorldEvent::SubChunkReplyAdmission(admission) = &event {
+            self.requests.latest_cache_reply_id = self
+                .requests
+                .latest_cache_reply_id
+                .max(admission.cache_reply_id);
+        }
         if deferred {
             self.decode
                 .deferred_ingress

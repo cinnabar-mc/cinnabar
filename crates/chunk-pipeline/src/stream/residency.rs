@@ -23,12 +23,8 @@ impl WorldStream {
     }
 
     /// A scope change claims only its own columns and discards the rest of the preload.
-    pub(super) fn accept_early_columns(
-        &mut self,
-        sequence: u64,
-        in_scope: impl Fn(&Self, ChunkKey) -> bool,
-    ) {
-        for column in std::mem::take(&mut self.publisher.early_columns).into_recent(sequence) {
+    pub(super) fn accept_early_columns(&mut self, in_scope: impl Fn(&Self, ChunkKey) -> bool) {
+        for column in std::mem::take(&mut self.publisher.early_columns).into_columns() {
             if in_scope(self, column.key()) {
                 self.retention.landing_columns.push_back(column);
                 self.retention.retention_due = true;
@@ -41,6 +37,13 @@ impl WorldStream {
         let key = column.key();
         self.apply_request_level_chunk(column.event, column.decoded, None);
         self.requests.fence_replayed_column(key);
+    }
+
+    /// Applies the older snapshot before preparing a live mutation in an interesting column.
+    pub(super) fn claim_early_column_for_mutation(&mut self, key: ChunkKey) {
+        if let Some(column) = self.publisher.early_columns.remove(key) {
+            self.apply_early_column(column);
+        }
     }
 
     pub(super) fn sync_resident(&mut self, key: SubChunkKey) {

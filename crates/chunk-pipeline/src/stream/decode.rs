@@ -48,10 +48,13 @@ impl WorldStream {
         }
         grouped
             .into_iter()
-            .map(|(key, updates)| BlockMutationBatch {
-                key,
-                previous: self.authority.terrain().sub_chunk(key),
-                updates,
+            .map(|(key, updates)| {
+                self.claim_early_column_for_mutation(key.chunk());
+                BlockMutationBatch {
+                    key,
+                    previous: self.authority.terrain().sub_chunk(key),
+                    updates,
+                }
             })
             .collect()
     }

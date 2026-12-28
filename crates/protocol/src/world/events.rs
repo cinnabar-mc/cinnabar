@@ -164,6 +164,8 @@ pub struct SubChunkReplyAdmissionEvent {
     pub dimension: i32,
     /// Absolute sub-chunk coordinates in X/Y/Z order.
     pub positions: Vec<[i32; 3]>,
+    /// Resolver identity shared with every reconstructed part of this reply. Zero for synthetic admission.
+    pub cache_reply_id: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

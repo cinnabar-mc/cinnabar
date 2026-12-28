@@ -71,10 +71,13 @@ impl WorldStream {
         batch: &SubChunkBatchEvent,
     ) {
         for entry in &batch.entries {
+            let [x, y, z] = entry.position;
             self.record_sub_chunk_reply_admission_position(
                 sequence,
-                batch.dimension,
-                entry.position,
+                SubChunkKey::new(batch.dimension, x, y, z),
+                entry
+                    .diagnostics
+                    .map_or(0, |metadata| metadata.cache_reply_id),
             );
         }
     }
@@ -84,22 +87,34 @@ impl WorldStream {
         admission: &SubChunkReplyAdmissionEvent,
     ) {
         for position in &admission.positions {
-            self.record_sub_chunk_reply_admission_position(
-                sequence,
-                admission.dimension,
-                *position,
-            );
+            let [x, y, z] = *position;
+            let key = SubChunkKey::new(admission.dimension, x, y, z);
+            // A retained ingress event may be submitted after dispatch. Its sequence
+            // still identifies the original reply as older than that dispatch.
+            if admission.cache_reply_id != 0
+                && let Some(pending) = self
+                    .requests
+                    .requested
+                    .get_mut(&key.chunk())
+                    .and_then(|column| column.get_mut(&key.y))
+                && sequence <= pending.reply_after_sequence
+            {
+                pending.reply_after_cache_id =
+                    pending.reply_after_cache_id.max(admission.cache_reply_id);
+            }
+            self.record_sub_chunk_reply_admission_position(sequence, key, admission.cache_reply_id);
         }
     }
     fn record_sub_chunk_reply_admission_position(
         &mut self,
         sequence: u64,
-        dimension: i32,
-        position: [i32; 3],
+        key: SubChunkKey,
+        cache_reply_id: u64,
     ) {
-        let key = SubChunkKey::new(dimension, position[0], position[1], position[2]);
         if !self.column_is_data_interesting(key.chunk())
-            || self.requests.reply_predates_dispatch(key, sequence)
+            || self
+                .requests
+                .reply_predates_dispatch(key, sequence, cache_reply_id)
         {
             return;
         }

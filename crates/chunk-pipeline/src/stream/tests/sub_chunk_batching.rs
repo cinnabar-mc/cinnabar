@@ -652,6 +652,7 @@ fn early_reply_and_member_retirement_do_not_rearm_completed_positions() {
     stream.record_sub_chunk_reply_admission(
         0,
         &protocol::SubChunkReplyAdmissionEvent {
+            cache_reply_id: 0,
             dimension: 0,
             positions: vec![[admitted.x, admitted.y, admitted.z]],
         },
@@ -718,6 +719,7 @@ fn mixed_confirmed_timeout_and_pending_retry_keep_local_reply_correlation() {
     stream.record_sub_chunk_reply_admission(
         0,
         &protocol::SubChunkReplyAdmissionEvent {
+            cache_reply_id: 0,
             dimension: key.dimension,
             positions: vec![[key.x, key.y, key.z]],
         },

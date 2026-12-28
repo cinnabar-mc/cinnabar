@@ -5,6 +5,8 @@ pub(super) struct PendingSubChunk {
     pub(super) demand: u64,
     /// A replayed column requires a reply received after dispatch. MAX means unsent.
     pub(super) reply_after_sequence: u64,
+    /// Cached bodies can arrive later than their original reply admission.
+    pub(super) reply_after_cache_id: u64,
     /// Packet identities separate early responses from later retry writes.
     pub(super) latest_transport_packet: u64,
     pub(super) answered_transport_packet: u64,
@@ -16,9 +18,10 @@ pub(super) struct PendingSubChunk {
 
 impl PendingSubChunk {
     /// Opens the replay fence on first handoff, even if a reply beats the write receipt.
-    pub(super) fn record_dispatch(&mut self, sequence: u64) {
+    pub(super) fn record_dispatch(&mut self, sequence: u64, cache_reply_id: u64) {
         if self.reply_after_sequence == u64::MAX {
             self.reply_after_sequence = sequence;
+            self.reply_after_cache_id = cache_reply_id;
         }
     }
 }

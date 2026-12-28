@@ -253,10 +253,6 @@ impl WorldStream {
         if self.order.finish_commit(sequence) {
             self.cancel_request_reservation(sequence);
         }
-        let early = &mut self.publisher.early_columns;
-        if early.is_expired(sequence) && early.is_expired(self.order.committed_sequence()) {
-            *early = cohort::EarlyColumns::default();
-        }
     }
 }
 

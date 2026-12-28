@@ -294,11 +294,7 @@ impl WorldStream {
                 }
                 match decoded {
                     Ok(nbt) => {
-                        // Walking can bring the column into scope before the publisher moves.
-                        // Apply its snapshot first so replay cannot erase this newer update.
-                        if let Some(column) = self.publisher.early_columns.remove(key.chunk()) {
-                            self.apply_early_column(column);
-                        }
+                        self.claim_early_column_for_mutation(key.chunk());
                         // The mesh draws an overlay host's block-state overlays, so a change to
                         // its block entity, or a host's taking another one, remeshes the cell.
                         let remesh = nbt.cell_overlays().is_some()
@@ -346,9 +342,13 @@ impl WorldStream {
             entry.position[2],
         );
         if !self.column_is_data_interesting(key.chunk())
-            || self
-                .requests
-                .reply_predates_dispatch(key, sequence.unwrap_or(u64::MAX))
+            || self.requests.reply_predates_dispatch(
+                key,
+                sequence.unwrap_or(u64::MAX),
+                entry
+                    .diagnostics
+                    .map_or(0, |metadata| metadata.cache_reply_id),
+            )
         {
             self.stats.publication_outcomes.stale =
                 self.stats.publication_outcomes.stale.saturating_add(1);
@@ -526,10 +526,17 @@ impl WorldStream {
                     return;
                 }
                 self.retention.chunk_radius = Some(radius.min(MAX_VIEW_RADIUS_CHUNKS));
+                self.publisher.early_columns.note_radius_update();
                 self.reserve_connectivity_for_view();
                 self.reevaluate_chunk_retention();
             }
             WorldEvent::PublisherUpdate(update) => {
+                let previous_scope = self.publisher.center.map(|[x, _, z]| {
+                    (
+                        [x.div_euclid(16), z.div_euclid(16)],
+                        self.active_radius_chunks(),
+                    )
+                });
                 self.publisher.center = Some(update.center);
                 self.publisher.radius_blocks = Some(update.radius_blocks);
                 let cohort = ViewCohort::from_publisher(
@@ -560,8 +567,8 @@ impl WorldStream {
                 self.publisher.cohort = Some(cohort);
                 self.prune_column_deadlines();
                 self.publisher.provisional_rebase = false;
-                if let Some(sequence) = sequence {
-                    self.accept_early_columns(sequence, Self::column_is_active);
+                if previous_scope != Some((cohort.center, self.active_radius_chunks())) {
+                    self.accept_early_columns(Self::column_is_active);
                 }
             }
             WorldEvent::OpenSign(event) => self.consume_open_sign(event),
@@ -621,7 +628,7 @@ impl WorldStream {
                 if movement.mode.is_teleport() {
                     self.retention.local_player_chunk = None;
                     self.provisionally_rebase_for_local_teleport(resolved.position);
-                    self.accept_early_columns(sequence, Self::column_is_data_interesting);
+                    self.accept_early_columns(Self::column_is_data_interesting);
                     self.reevaluate_chunk_retention();
                 }
             }
