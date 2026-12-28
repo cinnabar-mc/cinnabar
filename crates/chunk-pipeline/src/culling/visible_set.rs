@@ -14,6 +14,8 @@ pub struct CaveVisibleSet {
     y_bits: u32,
     bits: Vec<u64>,
     members: Vec<SubChunkKey>,
+    /// Shown only for being next to the camera, kept apart so [`Self::retire_neighbours`] is cheap.
+    neighbours: Vec<SubChunkKey>,
     outside: HashSet<SubChunkKey>,
 }
 
@@ -28,23 +30,23 @@ impl CaveVisibleSet {
 
     #[must_use]
     pub fn len(&self) -> usize {
-        self.members.len()
+        self.members.len() + self.neighbours.len()
     }
 
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.members.is_empty()
+        self.members.is_empty() && self.neighbours.is_empty()
     }
 
     pub fn iter(&self) -> impl Iterator<Item = SubChunkKey> + '_ {
-        self.members.iter().copied()
+        self.members.iter().chain(&self.neighbours).copied()
     }
 
     /// Empties the set and recentres its window on `camera` with the grid's axis sizes.
     pub(super) fn reset(&mut self, camera: SubChunkKey, (xz_bits, y_bits): (u32, u32)) {
         let words = (1_usize << (2 * xz_bits + y_bits)).div_ceil(64);
         if (self.xz_bits, self.y_bits) == (xz_bits, y_bits) && self.bits.len() == words {
-            for key in &self.members {
+            for key in self.members.iter().chain(&self.neighbours) {
                 if let Some(index) = self.window_index(*key) {
                     self.bits[index / 64] = 0;
                 }
@@ -54,6 +56,7 @@ impl CaveVisibleSet {
             self.bits.resize(words, 0);
         }
         self.members.clear();
+        self.neighbours.clear();
         self.outside.clear();
         let half_xz = i64::from(1_u32 << xz_bits) / 2;
         let half_y = i64::from(1_u32 << y_bits) / 2;
@@ -68,7 +71,48 @@ impl CaveVisibleSet {
     }
 
     pub(super) fn insert(&mut self, key: SubChunkKey) -> bool {
-        let inserted = match self.window_index(key) {
+        let inserted = self.mark(key);
+        if inserted {
+            self.members.push(key);
+        }
+        inserted
+    }
+
+    /// Shows `key` until [`Self::retire_neighbours`] finds that it is no longer next to the camera.
+    pub(super) fn insert_neighbour(&mut self, key: SubChunkKey) -> bool {
+        let inserted = self.mark(key);
+        if inserted {
+            self.neighbours.push(key);
+        }
+        inserted
+    }
+
+    /// Takes out the neighbours no longer `beside` the camera: those `reached` stay visible as
+    /// ordinary members, and the rest are hidden and appended to `removed`.
+    pub(super) fn retire_neighbours(
+        &mut self,
+        beside: impl Fn(SubChunkKey) -> bool,
+        reached: impl Fn(SubChunkKey) -> bool,
+        removed: &mut Vec<SubChunkKey>,
+    ) {
+        let mut neighbours = std::mem::take(&mut self.neighbours);
+        neighbours.retain(|&key| {
+            if beside(key) {
+                return true;
+            }
+            if reached(key) {
+                self.members.push(key);
+            } else {
+                self.unmark(key);
+                removed.push(key);
+            }
+            false
+        });
+        self.neighbours = neighbours;
+    }
+
+    fn mark(&mut self, key: SubChunkKey) -> bool {
+        match self.window_index(key) {
             Some(index) => {
                 let word = &mut self.bits[index / 64];
                 let bit = 1 << (index % 64);
@@ -77,11 +121,16 @@ impl CaveVisibleSet {
                 fresh
             }
             None => self.outside.insert(key),
-        };
-        if inserted {
-            self.members.push(key);
         }
-        inserted
+    }
+
+    fn unmark(&mut self, key: SubChunkKey) {
+        match self.window_index(key) {
+            Some(index) => self.bits[index / 64] &= !(1 << (index % 64)),
+            None => {
+                self.outside.remove(&key);
+            }
+        }
     }
 
     /// Window positions map one-to-one onto toroidal cells, so no key check is needed.
@@ -110,7 +159,7 @@ impl PartialEq for CaveVisibleSet {
         if same_window {
             self.bits == other.bits && self.outside == other.outside
         } else {
-            self.members.iter().all(|key| other.contains(key))
+            self.iter().all(|key| other.contains(&key))
         }
     }
 }

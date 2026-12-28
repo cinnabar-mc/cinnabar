@@ -12,6 +12,8 @@ struct Pool {
     wall_x: Option<i32>,
     /// The boat's origin column has not streamed in.
     unloaded_origin: bool,
+    /// The impulse of flowing water.
+    current: Vec3,
 }
 
 impl Pool {
@@ -22,6 +24,7 @@ impl Pool {
             ground_friction: 0.6,
             wall_x: None,
             unloaded_origin: false,
+            current: Vec3::ZERO,
         }
     }
 
@@ -32,6 +35,7 @@ impl Pool {
             ground_friction: friction,
             wall_x: None,
             unloaded_origin: false,
+            current: Vec3::ZERO,
         }
     }
 
@@ -87,6 +91,16 @@ impl CollisionWorld for Pool {
             }
         }
         Ok(CollisionQuery::synthetic(shapes))
+    }
+
+    fn liquid_current(&self, body: Aabb) -> Result<Option<CollisionQuery<Vec3>>, WorldQueryError> {
+        let wet =
+            self.water_at([body.min.x, body.min.y, body.min.z].map(|axis| axis.floor() as i32));
+        Ok(Some(CollisionQuery::synthetic(if wet {
+            self.current
+        } else {
+            Vec3::ZERO
+        })))
     }
 
     fn primary_is_air(
@@ -205,6 +219,35 @@ fn rowing_forward_on_still_water_reaches_cruising_speed_along_the_boat_axis() {
     );
     assert!(state.position[2] > 5.0);
     assert!((state.position[0] - 0.5).abs() < 1.0e-3);
+}
+
+/// Flowing water pushes a boat, rowed or not, before the two slowdowns of its tick.
+#[test]
+fn flowing_water_carries_a_boat() {
+    let world = Pool {
+        current: Vec3::new(0.014, 0.0, 0.0),
+        ..Pool::water()
+    };
+    let afloat = BoatState::at_rest(OAK, [0.5, 62.6, 0.5], 90.0);
+    let first = run(&world, afloat, [0.0; 2], 1);
+    let pushed = 0.014 * WATER_MOMENTUM * WATER_MOMENTUM;
+    assert_eq!(first.velocity[0], pushed);
+    assert!((first.position[0] - 0.5 - pushed).abs() < 1.0e-6);
+
+    let drift = pushed / (1.0 - WATER_MOMENTUM * WATER_MOMENTUM);
+    let drifted = run(&world, afloat, [0.0; 2], 100);
+    assert!((drifted.velocity[0] - drift).abs() < 1.0e-5);
+    let rowed = run(&world, afloat, FORWARD, 100);
+    let still = run(&Pool::water(), afloat, FORWARD, 100);
+    assert!((rowed.velocity[0] - still.velocity[0] - drift).abs() < 1.0e-5);
+    assert_eq!(rowed.velocity[2], still.velocity[2]);
+
+    let ashore = Pool {
+        current: world.current,
+        ..Pool::land(0.6)
+    };
+    let beached = BoatState::at_rest(OAK, [0.5, 63.375, 0.5], 90.0);
+    assert_eq!(run(&ashore, beached, [0.0; 2], 5).velocity[0], 0.0);
 }
 
 /// Without the keys, half of a stroke's force is left after each tick and a paddle pulled

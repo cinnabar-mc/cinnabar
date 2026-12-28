@@ -329,9 +329,16 @@ closes_when = "Those captures are approved, and a pack that has not opted in sho
 [[gap]]
 id = "world-far-terrain-hardware"
 kind = "unmeasured"
-paths = ["crates/far-terrain/src/budget.rs", "crates/far-terrain/benches"]
-summary = "Far terrain has no on/off profiles at 32+ chunks; tier ceilings come from tile counts, not captures."
+paths = ["crates/far-terrain/src/budget.rs", "crates/far-terrain/benches", "crates/render/src/far_terrain.wesl", "crates/chunk-pipeline/src/stream/far_summaries.rs"]
+summary = "Far terrain lacks hardware profiles of summary admission, fades and tier ceilings at 32+ chunks."
 closes_when = "UHD 620 and Metal profiles record quads, frame cost and tier budgets, and a 128 blocks-per-second flight is hitch-free."
+
+[[gap]]
+id = "world-far-terrain-retirement"
+kind = "defect"
+paths = ["crates/chunk-pipeline/src/stream/far_summaries.rs"]
+summary = "When the retirement queue fills, an off-screen column can keep an older cached surface until the next visit."
+closes_when = "A saturated queue preserves the last edit or invalidates the cached column without holding up eviction."
 
 [[gap]]
 id = "world-far-terrain-limits"

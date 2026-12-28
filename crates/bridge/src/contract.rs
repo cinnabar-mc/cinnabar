@@ -272,6 +272,9 @@ pub const METHOD_CINNABAR_API: &str = "cinnabar_api.v1";
 /// Control method for nearby Cinnabar emotes and cosmetics.
 pub const METHOD_CINNABAR_PLAYERS: &str = "cinnabar_players.v1";
 
+/// Redeem a website code through the current verified game connection.
+pub const METHOD_CINNABAR_LINK: &str = "cinnabar_link.v1";
+
 /// Control method for the authenticated marketplace library.
 pub const METHOD_CINNABAR_MODS: &str = "cinnabar_mods.v1";
 

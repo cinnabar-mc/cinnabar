@@ -582,6 +582,14 @@ summary = "Boats are accepted only for straight and turning rows; whether vanill
 closes_when = "Retail captures settle each."
 
 [[gap]]
+id = "movement-boat-current"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/sim/src/simulator/boat.rs"]
+summary = "The push of flowing water on a steered boat lacks a retail recording."
+closes_when = "A boat drifting and rowing in a flow matches retail."
+
+[[gap]]
 id = "movement-boat-gaps"
 kind = "defect"
 gate = "P3-MOVEMENT"
@@ -717,6 +725,22 @@ gate = "P3-MOVEMENT"
 paths = ["app/src/item_use.rs", "crates/gameplay/src/item_use.rs"]
 summary = "Custom items with a short minecraft:use_modifiers duration do not repeat; rockets and food at full hunger repeat but should not; goat horns repeat during their use; bundles, horns, ender eyes and custom throws predict no swing, use or stack change."
 closes_when = "Each repeats and predicts as retail, with a cadence comparison."
+
+[[gap]]
+id = "movement-riptide-rain-cover"
+kind = "defect"
+gate = "P3-MOVEMENT"
+paths = ["app/src/item_use/riptide.rs"]
+summary = "A riptide treats every block above the player as cover from rain, also plants, torches, carpets and other blocks rain passes."
+closes_when = "Rain passes the blocks Bedrock lets it pass."
+
+[[gap]]
+id = "movement-riptide-rain-height"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["app/src/item_use/riptide.rs"]
+summary = "The height at which a riptide tests for rain lacks a retail recording."
+closes_when = "Retail launches under a low and a high roof match this revision."
 
 [[gap]]
 id = "movement-riptide-strike-tick"

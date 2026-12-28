@@ -172,7 +172,14 @@ fn changes_past_full_detail_refresh_the_summary() {
         .next()
         .expect("a resident section");
     stream.mark_changed_sources([key], Instant::now());
-    assert!(stream.far_terrain.pending.contains(&ChunkKey::new(0, 5, 0)));
+    assert!(
+        stream
+            .far_terrain
+            .pending
+            .column(ChunkKey::new(0, 5, 0))
+            .next()
+            .is_some()
+    );
 }
 
 /// Lifting the limit meshes columns that are still arriving, not only complete ones.

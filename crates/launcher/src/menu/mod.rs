@@ -120,6 +120,7 @@ pub enum MenuField {
     WorldSeed,
     WorldOption(crate::local_worlds::options::WorldOption),
     SkinName,
+    WebsiteCode,
     RealmCode,
     TouchLayoutCode,
     /// One command macro slot's command box.

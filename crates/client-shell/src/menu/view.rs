@@ -36,6 +36,7 @@ impl MenuRuntime {
             touch_input: self.nav.input_mode.touch(),
             touch_available: self.nav.touch_available,
             touch_editor_open: self.touch_editor_shown(),
+            website_link: self.account.website_link.view(),
             touch_layout: self.preferences.touch_layout.view(),
             server_tab: self.nav.server_tab,
             profile_tab: self.nav.profile_tab,

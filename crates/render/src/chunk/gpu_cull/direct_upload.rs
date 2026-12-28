@@ -24,7 +24,7 @@ impl DirectOcclusion {
         changed: &ChangedAllocations,
         removed: impl Iterator<Item = Entity>,
         tint: ChunkBiomeTintIdentity,
-        hidden: &mut ChunkHiddenEntities,
+        hidden: &ChunkHiddenEntities,
     ) {
         let frustum = self.verdict_frustum();
         let bounds = bounds::aabb(true);
@@ -35,7 +35,7 @@ impl DirectOcclusion {
             })
         };
         let mut uncovered = self.tint.replace(tint).is_some_and(|old| old != tint);
-        for entity in hidden.changed.drain(..) {
+        for &entity in hidden.changes() {
             uncovered |= self.table.record(entity).is_some_and(visible);
         }
         for entity in removed {
