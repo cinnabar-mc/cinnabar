@@ -58,6 +58,8 @@ pub enum SurfaceResponse {
     BubbleDown,
     Geyser,
     Carpet,
+    /// Slime that a piston is moving, which throws a landing body back but slows no one on it.
+    MovedSlime,
 }
 
 impl SurfaceResponse {

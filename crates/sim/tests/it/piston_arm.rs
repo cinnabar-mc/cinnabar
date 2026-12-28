@@ -516,3 +516,35 @@ fn an_extended_arm_nudges_a_standing_player_as_vanilla_does() {
         }
     }
 }
+
+/// The server pushes a rider along faster than the slime below, which still slows the rider by
+/// its last edge once the arm behind the slime stopped the fall.
+#[test]
+fn slime_a_piston_put_down_slows_a_rider_that_ends_the_tick_past_it() {
+    const SLIME: u32 = 2;
+    let mut registry = registry();
+    registry
+        .register_physics(
+            SLIME,
+            [Aabb::new(Vec3::ZERO, Vec3::ONE)],
+            0.8,
+            1.0,
+            1.0,
+            0.0,
+            sim::BlockPhysicsFlags::default(),
+            sim::SurfaceResponse::Slime,
+        )
+        .unwrap();
+    let mut store = store();
+    piston(&mut store, [4, 4, 4], EAST, Some(EXPANDED));
+    set_block(&mut store, [6, 4, 4], SLIME);
+    let world = PaletteWorld::for_movement(&store, &registry, 0);
+    let mut player = PlayerState::new(Vec3::new(6.25, 5.0, 4.5));
+    player.velocity = Vec3::new(0.75, 0.0, 0.0);
+    player.on_ground = true;
+    Simulator::default()
+        .tick(&mut player, MovementInput::default(), &world)
+        .unwrap();
+    assert_eq!(player.position.x, 7.0);
+    assert_eq!(player.velocity.x as f32, 0.226_961_27);
+}

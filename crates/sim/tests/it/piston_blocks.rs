@@ -320,6 +320,27 @@ fn landing_on_a_moved_slime_block_bounces() {
     assert_eq!(rebound("minecraft:stone"), -0.0784);
 }
 
+/// Only slime at rest slows the body on it.
+#[test]
+fn a_moved_slime_block_slows_no_one_standing_on_it() {
+    let registry = registry();
+    let speed = |name| {
+        let mut store = store(EAST);
+        report(&mut store, EXPANDING, &[[5, 4, 4]], [1, 0, 0], name);
+        let world = PaletteWorld::for_movement(&store, &registry, 0);
+        let mut player = PlayerState::new(Vec3::new(6.4, 5.0, 4.5));
+        player.velocity = Vec3::new(0.2, f64::from(-0.0784_f32), 0.0);
+        player.on_ground = true;
+        player.tick = 2;
+        Simulator::default()
+            .tick(&mut player, MovementInput::default(), &world)
+            .unwrap();
+        assert!(player.on_ground, "{name}");
+        player.velocity.x
+    };
+    assert_eq!(speed("minecraft:slime"), speed("minecraft:stone"));
+}
+
 /// Moving pistons elsewhere in the dimension neither fail a query nor join what it read.
 #[test]
 fn distant_pistons_leave_local_collision_unchanged() {

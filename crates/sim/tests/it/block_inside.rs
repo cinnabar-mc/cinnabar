@@ -124,6 +124,15 @@ impl Cells {
         }
     }
 
+    /// A lone full cube, so the box a body stands on names its cell.
+    fn cube(facts: BlockPhysicsFacts) -> Self {
+        Self {
+            boxes: vec![Aabb::new(Vec3::ZERO, Vec3::ONE)],
+            ..Self::default()
+        }
+        .with([0; 3], facts)
+    }
+
     fn with(mut self, block: [i32; 3], facts: BlockPhysicsFacts) -> Self {
         self.facts.insert(block, facts);
         self
@@ -256,7 +265,7 @@ fn standing_on_slime_damps_horizontal_velocity_after_friction() {
         ..facts(BlockPhysicsFlags::default(), SurfaceResponse::None)
     };
     let walk = |surface, sneaking| {
-        let world = Cells::floor(1.0).with([0, 0, 0], surface);
+        let world = Cells::cube(surface);
         let mut state = grounded(Vec3::new(0.5, 1.0, 0.5));
         let result = tick(
             &world,
@@ -452,8 +461,7 @@ fn soul_sand_acceleration_reads_the_friction_probe_block() {
 #[test]
 fn a_swimmer_resting_on_slime_feels_its_damping() {
     let rest = |response| {
-        let world = Cells::floor(1.0)
-            .with([0, 0, 0], facts(BlockPhysicsFlags::default(), response))
+        let world = Cells::cube(facts(BlockPhysicsFlags::default(), response))
             .with([0, 1, 0], water(SurfaceResponse::None));
         let mut state = grounded(Vec3::new(0.5, 1.0, 0.5));
         state.swim_pose_active = true;
@@ -476,10 +484,8 @@ fn a_swimmer_resting_on_slime_feels_its_damping() {
 fn honey_contact_damps_velocity_before_the_floor_does() {
     let honey = facts(BlockPhysicsFlags::default(), SurfaceResponse::Honey);
     let plain = facts(BlockPhysicsFlags::default(), SurfaceResponse::None);
-    let sticky = Cells::floor(1.0)
-        .with([0, 0, 0], honey)
-        .with([0, 1, 0], honey);
-    let free = Cells::floor(1.0).with([0, 0, 0], plain);
+    let sticky = Cells::cube(honey).with([0, 1, 0], honey);
+    let free = Cells::cube(plain);
     for step in 1..100_u8 {
         let run = |world: &Cells| {
             let mut state = grounded(Vec3::new(0.5, 1.0, 0.5));

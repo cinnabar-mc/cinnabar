@@ -149,7 +149,7 @@ impl<'world> PaletteWorld<'world> {
         Ok(BlockLayers::new(loaded, [x, y, z], air))
     }
 
-    /// The physics of `runtime_id` placed at `block`. A moving block responds as the slime it
+    /// The physics of `runtime_id` placed at `block`. A moving block bounces as the slime it
     /// carries.
     pub(super) fn facts_at(
         &self,
@@ -161,7 +161,7 @@ impl<'world> PaletteWorld<'world> {
             .movement_facts(runtime_id)
             .ok_or(WorldQueryError::UnknownRuntimeId { runtime_id, block })?;
         if self.carries_slime(runtime_id, block) {
-            facts.surface_response = SurfaceResponse::Slime;
+            facts.surface_response = SurfaceResponse::MovedSlime;
         }
         Ok(facts)
     }

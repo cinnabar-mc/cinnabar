@@ -13,6 +13,8 @@ use super::{
 
 const COBWEB: [f32; 3] = [0.25, 0.05, 0.25];
 const WEAVING_COBWEB: [f32; 3] = [0.5, 0.25, 0.5];
+/// Height below the feet at which a body looks for the block it stands on.
+const STAND_ON_DEPTH: f32 = 0.2;
 /// Standing on slime or honey damps horizontal velocity below this vertical speed.
 const STAND_ON_MAX_VERTICAL: f32 = 0.1;
 /// Restitution ignores descents below the ordinary gravity step.
@@ -78,7 +80,7 @@ pub(super) fn rebound(surface: SurfaceResponse, impact_speed: f64, input: &Movem
         return reflected;
     }
     match surface {
-        SurfaceResponse::Slime => reflected.max(-impact_speed),
+        SurfaceResponse::Slime | SurfaceResponse::MovedSlime => reflected.max(-impact_speed),
         SurfaceResponse::Bed => reflected.max(f64::from(-BED_RESTITUTION * descent)),
         SurfaceResponse::Honey => reflected.min(0.0),
         _ => reflected,
@@ -101,12 +103,10 @@ fn stand_on(velocity: &mut Vec3, surface: SurfaceResponse, sneaking: bool) {
 
 /// Applies the geyser lift, then bubble-column and honey velocity changes for every cell the moved
 /// body is inside, in x, y, z cell order, then the damping of the block it stands
-/// on, merging fresh reads into `identity`. `support` is the block that stopped the fall. Once
-/// the body has moved off it, the block below the body's centre stands in.
+/// on, merging fresh reads into `identity`.
 pub(super) fn after_move(
     world: &impl CollisionWorld,
     player: Aabb,
-    support: Option<[i32; 3]>,
     next: &mut PlayerState,
     input: &MovementInput,
     sampled: &mut SampledEnvironment,
@@ -178,13 +178,7 @@ pub(super) fn after_move(
     }
     next.terrain.stood_on = match next.replayed_terrain {
         Some(terrain) => terrain.stood_on,
-        None if next.on_ground => {
-            let below = match support.filter(|block| stands_over(player, *block)) {
-                Some(block) => block,
-                None => environment::block_below(next.position)?,
-            };
-            primary(world, sampled, identity, below)?.surface_response
-        }
+        None if next.on_ground => standing_surface(world, player, sampled, identity)?,
         None => SurfaceResponse::None,
     };
     // Slime and honey slow players walking on them, not mounts.
@@ -194,12 +188,67 @@ pub(super) fn after_move(
     Ok(())
 }
 
-/// Whether part of the body is above `block`'s column.
-fn stands_over(player: Aabb, block: [i32; 3]) -> bool {
-    [0, 2].into_iter().all(|axis| {
-        player.max[axis] as f32 > block[axis] as f32
-            && (player.min[axis] as f32) < (block[axis] + 1) as f32
-    })
+/// The response of the block the moved body stands on: the cell at the lowest corner of the
+/// highest shape the body reaches just below its feet, or of the nearest among equally high ones.
+/// Landing picks its block by another rule, see [`landing_surface`].
+fn standing_surface(
+    world: &impl CollisionWorld,
+    player: Aabb,
+    sampled: &mut SampledEnvironment,
+    identity: &mut WorldCollisionIdentity,
+) -> Result<SurfaceResponse, WorldQueryError> {
+    let depth = f64::from(player.min.y as f32 - STAND_ON_DEPTH);
+    let reach = Aabb::new(
+        Vec3::new(player.min.x, depth, player.min.z),
+        Vec3::new(player.max.x, depth, player.max.z),
+    );
+    // Only slime and honey respond, so the shapes matter only beside one of them. A cell the body
+    // merely borders may be unloaded.
+    let last = |edge: f64| f64::from((edge as f32).ceil()) - 1.0;
+    let low = environment::block_at(reach.min)?;
+    let high = environment::block_at(Vec3::new(last(reach.max.x), depth, last(reach.max.z)))?;
+    let mut responds = false;
+    for x in low[0]..=high[0] {
+        for z in low[2]..=high[2] {
+            let cell = primary(world, sampled, identity, [x, low[1], z])?;
+            responds |= matches!(
+                cell.surface_response,
+                SurfaceResponse::Slime | SurfaceResponse::Honey
+            );
+        }
+    }
+    if !responds {
+        return Ok(SurfaceResponse::None);
+    }
+    let shapes = world.collision_boxes(reach)?;
+    identity.merge_in_place(&shapes.identity)?;
+    let centre = |low: f64, high: f64| (high as f32 - low as f32) * 0.5 + low as f32;
+    let distance = |shape: &Aabb| {
+        [0, 1, 2]
+            .map(|axis| {
+                let offset = centre(reach.min[axis], reach.max[axis])
+                    - centre(shape.min[axis], shape.max[axis]);
+                offset * offset
+            })
+            .into_iter()
+            .sum::<f32>()
+    };
+    let highest = shapes
+        .value
+        .into_iter()
+        .filter(|shape| shape.intersects(reach))
+        .map(|shape| (shape.max.y as f32, distance(&shape), shape))
+        .reduce(|best, next| {
+            if next.0 > best.0 || (next.0 == best.0 && next.1 < best.1) {
+                next
+            } else {
+                best
+            }
+        });
+    let Some((_, _, shape)) = highest else {
+        return Ok(SurfaceResponse::None);
+    };
+    Ok(primary(world, sampled, identity, environment::block_at(shape.min)?)?.surface_response)
 }
 
 /// Whether the player's position is low enough and beyond a honey block's edge to slide.
