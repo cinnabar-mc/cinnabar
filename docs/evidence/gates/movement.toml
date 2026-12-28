@@ -751,6 +751,14 @@ summary = "A dimension change keeps the local player's server-owned flags and he
 closes_when = "A retail recording through a dimension change matches the flags, attributes and size this revision keeps."
 
 [[gap]]
+id = "movement-end-gateway-mounts"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/sim/src/world/end_gateway.rs"]
+summary = "End gateways stop boats in the End, but no server run or retail recording rides into one there."
+closes_when = "A retail recording rides a boat into a gateway in the End and matches this revision."
+
+[[gap]]
 id = "movement-falling-block-motion"
 kind = "provisional"
 gate = "P3-MOVEMENT"

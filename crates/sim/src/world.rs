@@ -15,6 +15,7 @@ mod collision;
 mod contracts;
 mod current;
 mod door;
+mod end_gateway;
 mod flow;
 mod moving_block;
 mod one_way;
@@ -134,6 +135,7 @@ struct BlockPhysics {
     )>,
     door: Option<DoorState>,
     one_way: bool,
+    end_gateway: bool,
     flow: Option<FlowBlockFacts>,
     /// Shared among every state registered with bit-identical shapes.
     shapes: Arc<[Aabb]>,
@@ -299,6 +301,7 @@ impl CollisionRegistry {
                 random_offset: None,
                 door: None,
                 one_way: false,
+                end_gateway: false,
                 flow: None,
                 shapes,
                 pick_shapes: None,
@@ -717,7 +720,7 @@ impl CollisionWorld for PaletteWorld<'_> {
                 value.push(instance.provenanced());
             }
         };
-        let identity = self.visit_terrain_instances(query, &mut emit)?;
+        let identity = self.visit_terrain_instances(ActorMover::Boat, query, &mut emit)?;
         self.emit_actor_instances(ActorMover::Boat, query, &mut emit);
         Ok(CollisionQuery { value, identity })
     }

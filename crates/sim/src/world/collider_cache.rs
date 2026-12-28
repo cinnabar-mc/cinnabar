@@ -236,6 +236,7 @@ impl PaletteWorld<'_> {
         };
         let mut has_piston = false;
         let _ = self.scan_terrain(
+            ActorMover::Player,
             bounds,
             cells,
             &mut |_| {

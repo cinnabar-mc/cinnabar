@@ -341,6 +341,9 @@ impl PhysicsCollisionRegistries {
                 {
                     registry.set_one_way(id);
                 }
+                if record.name.as_ref() == assets::END_GATEWAY_IDENTIFIER {
+                    registry.set_end_gateway(id);
+                }
                 if let Some(flow) = shapes.flow {
                     registry.set_flow_facts(
                         id,
