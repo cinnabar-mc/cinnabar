@@ -13,7 +13,7 @@ pub const READS: &str = "reads";
 pub const MACOS: &str = "macos";
 pub const WINDOWS: &str = "windows";
 
-/// Platforms a crate may declare; each has its own pull-request runner.
+/// Platforms a crate may declare. Only full CI runs test them.
 pub const PLATFORMS: [&str; 2] = [MACOS, WINDOWS];
 
 /// Whether a declared read names `path`: the pattern matches it, or names a directory holding it.

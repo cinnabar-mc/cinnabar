@@ -168,9 +168,9 @@ class ClassifyTests(unittest.TestCase):
             self.assertEqual(self.runtime("docs/android.md", name), "true", name)
 
 
-class ScheduleTests(unittest.TestCase):
-    def plan(self, event, conclusions):
-        """Run the plan step with these earlier full runs on the commit; return its exit code and `run`."""
+class PlanTests(unittest.TestCase):
+    def plan(self, event, conclusions, output_name="run"):
+        """Run the plan step with these earlier full runs on the commit; return its exit code and an output."""
         script = textwrap.dedent(step("changes", "id: plan\n").split("        run: |\n")[1])
         with tempfile.TemporaryDirectory() as directory:
             gh, output = Path(directory, "gh"), Path(directory, "output")
@@ -180,7 +180,20 @@ class ScheduleTests(unittest.TestCase):
             env = {"PATH": f"{directory}:{os.environ['PATH']}", "GITHUB_OUTPUT": str(output),
                    "EVENT": event, "REPO": "o/r", "RUN_ID": "1", "SHA": "abc"}
             code = subprocess.run(["bash", "-e", "-c", script], env=env, capture_output=True).returncode
-            return code, dict(line.split("=", 1) for line in output.read_text().splitlines()).get("run")
+            return code, dict(line.split("=", 1) for line in output.read_text().splitlines()).get(output_name)
+
+    def test_only_full_matrix_runs_use_windows_and_macos(self):
+        """Hosted macOS and Windows runners are scarce, and pull requests must not queue for them."""
+        for event, every_os in (("pull_request", False), ("push", False), ("schedule", True), ("workflow_dispatch", True)):
+            code, chosen = self.plan(event, "", "os")
+            self.assertEqual(code, 0, event)
+            self.assertEqual(json.loads(chosen) != ["ubuntu-latest"], every_os, event)
+        for name, lines in jobs().items():
+            [runner] = re.findall(r"^    runs-on: (.+)$", lines, re.MULTILINE)
+            if runner == "${{ matrix.os }}":
+                self.assertIn("        os: ${{ fromJSON(needs.changes.outputs.os) }}\n", lines, name)
+            elif runner != "ubuntu-latest" and name != "windows-tests":  # It needs `windows-build`'s archive.
+                self.assertIn(f"contains(fromJSON(needs.changes.outputs.os), '{runner}')", lines, name)
 
     def test_scheduled_run_retries_a_failure_once(self):
         for earlier in ("", "failure", "cancelled failure", "cancelled cancelled"):

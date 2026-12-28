@@ -2065,11 +2065,6 @@ literal = "target"
 reason = "Cargo JSON message schema field identifying the built artifact."
 
 [[identifier_literal_exceptions]]
-path = "tools/devtool/src/ci.rs"
-literal = "cinnabar"
-reason = "Cargo workspace package name in the checked CI package-policy table."
-
-[[identifier_literal_exceptions]]
 path = "tools/dist/src/lib.rs"
 literal = "cookie"
 reason = "Distribution exclusion grammar recognizes credential filename markers."
