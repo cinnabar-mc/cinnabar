@@ -94,6 +94,10 @@ when you lift your finger off the stick or open a screen. Crouch stays hold-only
 and while flying, and tapping it to leave a mount doesn't turn it on. If **Always Sprint**
 is on, you can still sprint automatically with the sprint button off.
 
+Enable **Auto-jump** under **Settings > Touch** to jump onto one-block ledges while
+walking with the joystick or D-pad. It defaults to off. Crouch to approach a ledge
+without jumping.
+
 The same on-screen touch controls as on Android: the stick moves, dragging elsewhere turns,
 and the buttons jump, sneak, sprint, attack, use, pause and open the inventory. Menu controls
 stay inside the screen's safe area, clear of rounded corners and display cutouts. Menu fields
