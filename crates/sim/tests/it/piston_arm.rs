@@ -451,3 +451,68 @@ fn replay_meets_an_arm_at_its_newest_progress() {
         "the head at x = 6 stops the first replayed step, not {trailing}"
     );
 }
+
+/// What the vanilla client reported while an arm extended into a standing player: the place
+/// along the arm and across it, then the speed along both, after each tick.
+#[test]
+fn an_extended_arm_nudges_a_standing_player_as_vanilla_does() {
+    let registry = registry();
+    let cases = [
+        vec![
+            [1.767_731_5, 0.468_477_76, 3.252_137_3e-7, 9.230_352e-7],
+            [1.767_731_9, 0.468_478_68, 1.775_667_2e-7, 5.039_773e-7],
+            [1.767_732, 0.468_479_16, 0.093_074_7, -0.036_566_086],
+            [1.860_806_7, 0.431_913_08, 0.093_074_76, -0.036_566_24],
+        ],
+        vec![
+            [1.593_965, 0.596_541_64, 0.0, 0.0],
+            [1.593_965, 0.596_541_64, 0.0, 0.0],
+            [1.593_965, 0.596_541_64, 0.069_583_446, 0.071_820_22],
+            [1.663_548_5, 0.668_361_84, 0.037_992_567, 0.099_003_17],
+        ],
+    ];
+    for reported in cases {
+        let mut store = store();
+        // A column that is not loaded would stand as a wall beside the player.
+        for [x, z] in [[-1, -1], [-1, 0], [0, -1]] {
+            store.mark_chunk_loaded(ChunkKey::new(0, x, z)).unwrap();
+        }
+        for x in 0..5 {
+            set_block(&mut store, [x, 3, 0], BODY);
+        }
+        piston(&mut store, [0, 4, 0], EAST, Some(RETRACTED));
+        let [along, across, speed_along, speed_across] = reported[0].map(f64::from);
+        let feet = Vec3::new(along, 4.0, across);
+        let mut player = PlayerState::new(feet);
+        let input = MovementInput {
+            push_towards_closest_space: true,
+            ..MovementInput::default()
+        };
+        // The server's flag holds since before the arm moves.
+        Simulator::default()
+            .tick(
+                &mut player,
+                input,
+                &PaletteWorld::for_movement(&store, &registry, 0),
+            )
+            .unwrap();
+        player.set_position(feet);
+        player.velocity = Vec3::new(speed_along, f64::from(-0.0784_f32), speed_across);
+        player.on_ground = true;
+        store.set_simulation_tick(player.tick).unwrap();
+        report_state(&mut store, [0, 4, 0], EXPANDING);
+        let world = PaletteWorld::for_movement(&store, &registry, 0);
+        for expected in &reported[1..] {
+            Simulator::default()
+                .tick(&mut player, input, &world)
+                .unwrap();
+            let (feet, speed) = (player.position, player.velocity);
+            let actual = [feet.x, feet.z, speed.x, speed.z].map(|value| value as f32);
+            let expected: [f32; 4] = *expected;
+            assert!(
+                (0..4).all(|value| (actual[value] - expected[value]).abs() < 1.0e-6),
+                "{actual:?} is not {expected:?}"
+            );
+        }
+    }
+}
