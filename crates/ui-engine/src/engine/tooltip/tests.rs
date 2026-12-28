@@ -123,12 +123,10 @@ fn zero_sized_hover_control_paints_a_tooltip_at_the_pointer() {
 fn lore_longer_than_one_layout_still_paints() {
     let lore = format!("\n§5§o{}", "界0".repeat(40)).repeat(4_000);
     assert!(lore.len() > ui::UiLimits::MAX_LAYOUT_TEXT_BYTES);
-    let nodes = paint_hover_text(&format!("Book{lore}"));
-    assert!(
-        nodes
-            .iter()
-            .any(|node| matches!(node.visual(), UiVisual::Text { .. }))
-    );
+    let mut nodes = paint_hover_text(&format!("Book{lore}"));
+    // The background sprites draw whatever happens to the text.
+    nodes.retain(|node| matches!(node.visual(), UiVisual::Text { .. }));
+    assert!(!nodes.is_empty());
     let mut tree = ui::UiTree::new(nodes).unwrap();
     tree.layout(
         ui::UiRect::new(
