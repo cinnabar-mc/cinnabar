@@ -432,7 +432,7 @@ fn actor_replacement_without_movement_resets_live_and_replayed_speed() {
                 dimension: 0,
                 movement: None,
                 movement_received: true,
-                replacement: false,
+                replacement: true,
                 underwater: None,
                 lava: None,
                 modifiers: Default::default(),

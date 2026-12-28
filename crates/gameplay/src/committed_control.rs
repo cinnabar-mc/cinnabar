@@ -467,6 +467,8 @@ impl CommittedGameplayState<'_> {
                 self.physics.discard_server_flag_writes();
                 self.speed
                     .replace_dimension(self.session_generation, self.dimension);
+                // The player is the same actor, which nothing moves until the client is loaded.
+                let on_ground = self.physics.state().is_some_and(|state| state.on_ground);
                 observe(ControlObservation::Dimension);
                 if self.movement.physics_is_authorized() {
                     let previous = self.physics.network_position().unwrap_or(resolved.position);
@@ -475,7 +477,7 @@ impl CommittedGameplayState<'_> {
                         self.physics,
                         resolved.position,
                         tick,
-                        false,
+                        on_ground,
                         PhysicsCorrectionMode::Snap,
                         world,
                     ) {
@@ -491,7 +493,7 @@ impl CommittedGameplayState<'_> {
                     self.physics.reanchor_network_position_before_advance(
                         resolved.position,
                         tick,
-                        false,
+                        on_ground,
                     );
                 }
                 SpatialReset::Dimension

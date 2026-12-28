@@ -104,6 +104,43 @@ fn a_spectator_game_mode_control_stops_item_use() {
 }
 
 #[test]
+fn a_dimension_change_keeps_the_ground_contact_until_the_first_tick() {
+    let position = [10.0, 80.0, 20.0];
+    for grounded in [false, true] {
+        let (mut movement, mut physics, mut effects, mut speed) = owners();
+        physics.reanchor_network_position([0.5, 72.0, 0.5], 100, grounded);
+        CommittedGameplayState {
+            movement: &mut movement,
+            physics: &mut physics,
+            effects: &mut effects,
+            speed: &mut speed,
+            session_generation: 7,
+            dimension: 1,
+            dimension_transfer_active: true,
+        }
+        .apply(
+            CommittedControlEvent::ChangeDimension {
+                sequence: 1,
+                change: protocol::ChangeDimensionEvent {
+                    dimension: 1,
+                    position,
+                    ..Default::default()
+                },
+                resolved: ResolvedServerPosition {
+                    position,
+                    surface_anchor: None,
+                },
+            },
+            &NoQueries,
+            |_| {},
+        );
+        assert_eq!(physics.network_position(), Some(position));
+        assert_eq!(physics.state().unwrap().on_ground, grounded);
+        assert_eq!(physics.state().unwrap().velocity, sim::Vec3::ZERO);
+    }
+}
+
+#[test]
 fn dimension_observations_bracket_the_authoritative_snap_and_keep_the_speed() {
     let (mut movement, mut physics, mut effects, mut speed) = owners();
     assert!(speed.apply(7, 1, 0, attribute(0.25, 0.25, None)));
