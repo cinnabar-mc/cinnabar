@@ -84,6 +84,25 @@ fn prewarming_caches_common_sounds_and_leaves_streams_and_music_alone() {
 }
 
 #[test]
+fn common_prewarm_skips_zero_weight_bank_waveforms_in_server_definitions() {
+    let files = [("sounds/off".into(), tone()), ("sounds/on".into(), tone())];
+    let (mut bank, path) = bank(
+        "zero-weight",
+        &[definition("ui.click", "ui", false)],
+        &files,
+    );
+    let view = resource_pack::test_support::pack_view(&[(
+        "sounds/sound_definitions.json".into(),
+        br#"{"ui.click":{"sounds":[{"name":"sounds/off","weight":0},"sounds/on"]}}"#.to_vec(),
+    )]);
+    bank.install_server(Some(Arc::new(ServerSoundPack::from_view(&view).unwrap())));
+    assert!(bank.is_decoding("sounds/on"));
+    assert!(!bank.is_decoding("sounds/off"));
+    drop(bank);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn prewarming_bounds_each_group_and_skips_oversized_inputs() {
     let mut definitions = Vec::new();
     for (prefix, category) in [("ui", "ui"), ("step", "block"), ("dig", "block")] {
@@ -338,6 +357,48 @@ fn a_finite_start_sharing_a_stream_decode_retains_the_pcm() {
         matches!(bank.lookup("shared",false),PcmLookup::Ready(kept) if Arc::ptr_eq(&kept,&pcm))
     );
     std::fs::remove_file(path).unwrap();
+}
+
+/// Builds an interactive event with a single route or per-material overrides.
+fn step_routing(entry: serde_json::Value) -> Vec<u8> {
+    serde_json::to_vec(&serde_json::json!({
+        "interactive_sounds":{"entity_sounds":{"entities":{"player":{"events":{"step":entry}}}}}
+    }))
+    .unwrap()
+}
+
+#[test]
+fn material_map_replaces_a_bank_route_and_silences_other_materials() {
+    let base = step_routing(serde_json::json!({"sound":"old"}));
+    let bytes = assets::sound_bank::encode_sound_bank(&base, b"{}", b"{}", &[]).unwrap();
+    let mut bank = SoundBank::from_index(SoundBankIndex::decode_prefix(&bytes).unwrap(), None);
+    let view = resource_pack::test_support::pack_view(&[(
+        "sounds.json".into(),
+        step_routing(serde_json::json!({"stone":"new","default":""})),
+    )]);
+    bank.install_server(Some(Arc::new(ServerSoundPack::from_view(&view).unwrap())));
+    let tables = bank.tables();
+    assert_eq!(
+        &*tables.interactive("player", "step", "stone").unwrap().sound,
+        "new"
+    );
+    assert!(tables.interactive("player", "step", "wood").is_none());
+}
+
+#[test]
+fn material_map_replaces_a_pack_route_without_reviving_earlier_materials() {
+    let layer = |entry| [("sounds.json".into(), step_routing(entry))];
+    let view = resource_pack::test_support::layered_pack_view(&[
+        &layer(serde_json::json!({"wood":"obsolete"})),
+        &layer(serde_json::json!({"sound":"old"})),
+        &layer(serde_json::json!({"stone":"new","default":""})),
+        &layer(serde_json::json!({"stone":{"pitch":1.25}})),
+    ]);
+    let tables = ServerSoundPack::from_view(&view).unwrap().tables.unwrap();
+    let route = tables.interactive("player", "step", "stone").unwrap();
+    assert_eq!((&*route.sound, route.pitch.min), ("new", 1.25));
+    assert!(tables.interactive("player", "step", "wood").is_none());
+    assert!(tables.interactive("player", "step", "cloth").is_none());
 }
 
 #[test]

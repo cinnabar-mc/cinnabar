@@ -187,8 +187,19 @@ fn waveform<T>(
         .find_map(|layer| names.iter().find_map(|name| read(&layer, name)))
 }
 
-/// Range overrides inherit shorthand sound names. Material maps still replace a single route.
-fn overlay(lower: &mut Value, higher: Value) {
+/// A sound identifies a route even with extra fields. Range overrides can also
+/// carry an ignored `sounds` field without naming any materials.
+fn is_material_map(entry: &Value) -> bool {
+    entry.as_object().is_some_and(|fields| {
+        !fields.contains_key("sound")
+            && fields
+                .keys()
+                .any(|key| !matches!(key.as_str(), "volume" | "pitch" | "sounds"))
+    })
+}
+
+/// Range overrides inherit shorthand sound names. Changing the route shape replaces the entry.
+fn overlay(lower: &mut Value, higher: Value, event_map: bool) {
     match (lower, higher) {
         (slot @ Value::String(_), Value::Object(mut fields))
             if !fields.contains_key("sound")
@@ -199,7 +210,13 @@ fn overlay(lower: &mut Value, higher: Value) {
         }
         (Value::Object(base), Value::Object(fields)) => {
             for (key, value) in fields {
-                overlay(base.entry(key).or_insert(Value::Null), value);
+                let events = key == "events";
+                let slot = base.entry(key).or_insert(Value::Null);
+                if event_map && is_material_map(slot) != is_material_map(&value) {
+                    *slot = value;
+                } else {
+                    overlay(slot, value, events);
+                }
             }
         }
         (slot, value) => *slot = value,
@@ -229,7 +246,7 @@ impl ServerSoundPack {
         let mut routing = Value::Null;
         for layer in view.read_layers_capped("sounds.json", u64::MAX) {
             if let Ok(Value::Object(fields)) = pack_json::parse_jsonc(&layer) {
-                overlay(&mut routing, Value::Object(fields));
+                overlay(&mut routing, Value::Object(fields), false);
             }
         }
         let blocks = Value::Object(view.merged_json_object("blocks.json", None));
@@ -358,7 +375,7 @@ impl ServerSoundPack {
                 for (name, entry) in higher {
                     if let Some(original) = lower.get(name) {
                         let mut merged = original.clone();
-                        overlay(&mut merged, entry.take());
+                        overlay(&mut merged, entry.take(), false);
                         *entry = merged;
                     }
                 }
@@ -370,7 +387,7 @@ impl ServerSoundPack {
         ] {
             if let (Some(original), Some(entry)) = (base.pointer(path), routing.pointer_mut(path)) {
                 let mut merged = original.clone();
-                overlay(&mut merged, entry.take());
+                overlay(&mut merged, entry.take(), false);
                 *entry = merged;
             }
         }

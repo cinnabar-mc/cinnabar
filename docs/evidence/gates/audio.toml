@@ -60,7 +60,7 @@ closes_when = "Matched captures verify first-play timing in both modes."
 id = "audio-server-pack-routing"
 kind = "unverified"
 paths = ["crates/client-audio/src/audio/server.rs", "crates/assets/src/sound_events.rs"]
-summary = "Layered shorthand routes and entity default range overrides lack a version-matched listening test."
+summary = "Layered shorthand routes, material map replacements and entity default range overrides lack a version-matched listening test."
 closes_when = "The same pack stack produces matching sounds, volumes and pitches on both clients."
 
 [[gap]]

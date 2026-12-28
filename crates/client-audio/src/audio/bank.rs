@@ -405,7 +405,8 @@ impl SoundBank {
                 if group.is_some_and(|group| counts[group] == PREWARM_SOUNDS_PER_GROUP) {
                     break;
                 }
-                if alternative.stream == Some(true)
+                if alternative.weight == 0
+                    || alternative.stream == Some(true)
                     || alternative.load_on_low_memory == Some(false)
                     || paths.contains(&alternative.name)
                 {
