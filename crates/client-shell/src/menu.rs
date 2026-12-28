@@ -303,7 +303,7 @@ impl MenuRuntime {
     pub fn set_visible(&mut self, visible: bool) {
         if !visible {
             self.clear_shader_preview();
-            self.apply_global_resources_on_leave();
+            self.leave_settings_page();
         }
         self.nav.visible = visible;
         if !visible {
@@ -783,7 +783,7 @@ impl MenuRuntime {
             }
             MenuAction::Mods(launcher::mods::Action::ViewUpdates) => {
                 if !self.over_world() {
-                    self.apply_global_resources_on_leave();
+                    self.leave_settings_page();
                     self.preferences.settings.section =
                         launcher::menu::settings_sections::SettingSection::Mods
                             .definition()

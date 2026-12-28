@@ -333,4 +333,27 @@ mod tests {
         assert!(control.reply.take().unwrap().send(Status::Linked).is_err());
         assert_eq!(menu.account.website_link.view(), WebsiteLinkView::default());
     }
+
+    #[test]
+    fn back_then_reopen_settings_discards_the_website_link_form() {
+        for pending in [false, true] {
+            let (mut menu, mut control) = setup();
+            if pending {
+                menu.submit_website_link();
+                menu.sync_website_link(&mut control);
+            }
+
+            menu.go_back_from_input();
+            assert_eq!(menu.scene(), Some(MenuScreen::Home));
+            menu.activate(MenuAction::Navigate(MenuScreen::Settings));
+            assert_eq!(menu.scene(), Some(MenuScreen::Settings));
+            assert_eq!(menu.settings_section(), Some(SettingSection::Account));
+            menu.sync_website_link(&mut control);
+
+            assert_eq!(menu.view().website_link, WebsiteLinkView::default());
+            if let Some(reply) = control.reply.take() {
+                assert!(reply.send(Status::Linked).is_err());
+            }
+        }
+    }
 }
