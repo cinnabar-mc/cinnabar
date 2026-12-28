@@ -1,9 +1,6 @@
-//! Slot reads through the real presentation, screen ownership and frame driver.
+//! Slot reads through the real presentation and screen ownership.
 
-use super::{
-    deferred_tests::{install_driver, old_layout},
-    *,
-};
+use super::*;
 use crate::modding::registration::HostMetadata;
 use mod_host::ScreenCells;
 use protocol::{ContainerIdentity, InventoryEvent};
@@ -84,6 +81,28 @@ fn draw_container(app: &mut App, size: [u32; 2]) -> bool {
     true
 }
 
+/// Delivers one frame of the screens, then runs the guest's frame, which stops it on a trap.
+fn drive_reader(
+    mut runtime: ResMut<ModRuntime>,
+    player: Res<client_state::PlayerRuntime>,
+    ui: Res<UiRuntimeResource>,
+    mut presentation: ResMut<UiPresentationResource>,
+    mut input: ScreenInput,
+) {
+    drive(
+        &mut runtime,
+        &player,
+        &ui,
+        &mut presentation,
+        None,
+        None,
+        true,
+        &mut input,
+    );
+    let host = runtime.hosts.host_mut(0);
+    assert_eq!(host.frame(false).is_ok(), host.is_active());
+}
+
 #[test]
 fn a_standalone_component_reads_slots_until_the_container_closes() {
     let (mut app, _) = input_app();
@@ -91,8 +110,10 @@ fn a_standalone_component_reads_slots_until_the_container_closes() {
         return;
     }
     let dir = tempfile::tempdir().unwrap();
-    install_driver(&mut app, vec![reader(dir.path())], 0, old_layout());
-    app.world_mut().resource_mut::<ModRuntime>().screens = ScreenState::default();
+    let host = reader(dir.path());
+    assert!(host.package().is_none());
+    app.insert_resource(ModRuntime::new(host, HostMetadata::environment(0)))
+        .add_systems(Update, drive_reader);
     let active = |app: &App| {
         app.world()
             .resource::<ModRuntime>()

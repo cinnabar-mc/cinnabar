@@ -15,7 +15,7 @@ pub(super) fn load_driver_host(path: &std::path::Path) -> ModHost {
 }
 
 /// Makes an old container scope without requiring an installed UI carrier.
-pub(super) fn old_layout() -> ScreenLayout {
+fn old_layout() -> ScreenLayout {
     ScreenLayout {
         screen: "departed.screen".into(),
         size: GuiSize {
@@ -30,12 +30,7 @@ pub(super) fn old_layout() -> ScreenLayout {
 }
 
 /// Installs the real frame driver with a known previously delivered screen scope.
-pub(super) fn install_driver(
-    app: &mut App,
-    hosts: Vec<ModHost>,
-    owner: usize,
-    layout: ScreenLayout,
-) {
+fn install_driver(app: &mut App, hosts: Vec<ModHost>, owner: usize, layout: ScreenLayout) {
     let mut configured = App::new();
     install(&mut configured, hosts);
     let mut runtime = configured
