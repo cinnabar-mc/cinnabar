@@ -470,6 +470,33 @@ fn a_near_column_hands_over_ahead_of_queued_far_air() {
     );
 }
 
+/// A row arriving inside a wide radius takes every frame's credit until all of it has published,
+/// however many columns around it have nothing queued.
+#[test]
+fn an_arriving_row_spends_no_credit_on_far_air() {
+    let mut stream = stream_behind_far_air();
+    stream.set_full_detail_radius(Some(40));
+    for x in 0..33 {
+        stream
+            .submit(x as u64 + 1, inline_block_entity_event(x, 7, Vec::new()))
+            .unwrap();
+    }
+    complete_pending_decode_jobs(&mut stream);
+    let mut waiting = stream.mesh.air_removals.len() - FAR_AIR_BACKLOG;
+    assert!(waiting > 2 * REMOVALS_PER_FRAME);
+
+    while waiting > 0 {
+        stream.dispatch_mesh_jobs_with_limits([8.0, 0.0, 8.0], 0, REMOVALS_PER_FRAME);
+        let near = stream
+            .take_mesh_changes()
+            .iter()
+            .filter(|change| change.key().x >= 0)
+            .count();
+        assert_eq!(near, waiting.min(REMOVALS_PER_FRAME));
+        waiting -= near;
+    }
+}
+
 /// Air still queued from when its column was far moves ahead once the radius reaches it.
 #[test]
 fn a_promoted_column_brings_its_queued_air_forward() {

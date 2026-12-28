@@ -8,8 +8,7 @@ const REMOVAL_ROUTING_BATCH: usize = 16;
 pub(in crate::stream) struct AirRemovals {
     entries: BTreeMap<(ChunkKey, i32), u64>, // Column first, so its sections are one range.
     cursor: Option<(ChunkKey, i32)>,         // Last entry examined, so bounded passes rotate.
-    /// Columns served before the rest; one found without entries leaves the set.
-    near: HashSet<ChunkKey>,
+    near: HashSet<ChunkKey>,                 // Columns served first; each has entries.
 }
 
 /// Near columns by squared distance from the camera, farthest first.
@@ -21,17 +20,21 @@ impl AirRemovals {
     }
 
     pub(in crate::stream) fn remove(&mut self, key: SubChunkKey) {
-        self.entries.remove(&(key.chunk(), key.y));
+        let column = key.chunk();
+        if self.entries.remove(&(column, key.y)).is_some()
+            && self.near.contains(&column)
+            && self.column(column).next().is_none()
+        {
+            self.near.remove(&column);
+        }
     }
 
-    /// Serves a column ahead of the rotation: one missing receipt leaves all of it to far terrain.
+    /// Serves a column's queued sections ahead of the rotation: one missing receipt leaves the
+    /// whole column to far terrain.
     pub(in crate::stream) fn prioritize(&mut self, column: ChunkKey) {
-        self.near.insert(column);
-    }
-
-    /// Returns an evicted column's removals to the rotation.
-    pub(in crate::stream) fn deprioritize(&mut self, column: ChunkKey) {
-        self.near.remove(&column);
+        if self.column(column).next().is_some() {
+            self.near.insert(column);
+        }
     }
 
     pub(in crate::stream) fn is_empty(&self) -> bool {
@@ -45,10 +48,7 @@ impl AirRemovals {
     }
 
     /// The `limit` near columns closest to the camera.
-    fn nearest_columns(&mut self, view: SchedulerView, limit: usize) -> NearestColumns {
-        if self.entries.is_empty() {
-            self.near.clear();
-        }
+    fn nearest_columns(&self, view: SchedulerView, limit: usize) -> NearestColumns {
         let [x, _, z] = view.cell();
         let mut nearest: NearestColumns = self
             .near
@@ -69,14 +69,13 @@ impl AirRemovals {
 
     /// Up to `limit` entries of the `nearest` columns, closest first, without rotating.
     fn next_near_batch(
-        &mut self,
+        &self,
         nearest: &mut NearestColumns,
         limit: usize,
     ) -> Vec<(SubChunkKey, u64)> {
         while let Some(&(_, column)) = nearest.last()
             && self.column(column).next().is_none()
         {
-            self.near.remove(&column);
             nearest.pop();
         }
         nearest
@@ -351,7 +350,7 @@ mod tests {
         assert_eq!(removals.next_batch(2), [(key(0), 1), (key(1), 1)]);
     }
 
-    /// Near columns come whole and closest first, and leave the set once they have no entries.
+    /// Near columns come whole and closest first, and only while they have entries.
     #[test]
     fn near_columns_drain_whole_and_closest_first() {
         let key = |x, y| SubChunkKey::new(0, x, y, 0);
@@ -368,6 +367,7 @@ mod tests {
         for x in [-2, 1, 5] {
             removals.prioritize(key(x, 0).chunk());
         }
+        assert_eq!(removals.near.len(), 2, "nothing is queued at 5");
         let order = |nearest: NearestColumns| -> Vec<_> {
             nearest
                 .into_iter()
