@@ -20,6 +20,9 @@ impl ActorStore {
         }
         profile.skin = skin;
         self.roster.ready_appearances.changed(uuid);
+        if self.synthetic.synthetic_local_uuid == Some(uuid) {
+            self.synthetic.synthetic_local_skin_pending = false;
+        }
         ActorApplyResult::Updated
     }
 }

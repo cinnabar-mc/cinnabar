@@ -681,6 +681,8 @@ struct SyntheticLocalProfile {
     synthetic_local_skin: Option<[u8; 32]>,
     /// Avoids rehashing an unchanged client-fed skin on every pose feed.
     local_skin_fingerprints: profiles::SkinFingerprintMemo,
+    /// A client skin refused by a full roster is retried on later feeds.
+    synthetic_local_skin_pending: bool,
     /// Monotonic spawn/movement revision for the client-fed local player actor.
     synthetic_local_revision: u64,
 }

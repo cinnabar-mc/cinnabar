@@ -140,6 +140,7 @@ impl ActorStore {
                 synthetic_local_uuid: None,
                 synthetic_local_skin: None,
                 local_skin_fingerprints: Default::default(),
+                synthetic_local_skin_pending: false,
                 synthetic_local_revision: 0,
             },
             pick_states: Vec::new(),
@@ -428,6 +429,7 @@ impl ActorStore {
             }
             self.synthetic.synthetic_local_skin = None;
             self.synthetic.local_skin_fingerprints.clear();
+            self.synthetic.synthetic_local_skin_pending = false;
             return (uuid, username);
         }
         let uuid = if feed.prefer_client_skin {
@@ -449,11 +451,12 @@ impl ActorStore {
                 profile.unique_id != unique_id
                     || synthetic != Some(uuid)
                     || self.synthetic.synthetic_local_skin != Some(skin_fingerprint)
+                    || self.synthetic.synthetic_local_skin_pending
             }
             None => true,
         };
         if stale {
-            self.upsert_profile(
+            self.synthetic.synthetic_local_skin_pending = !self.upsert_profile(
                 uuid,
                 PlayerProfile {
                     unique_id,
@@ -501,6 +504,7 @@ impl ActorStore {
         self.synthetic.synthetic_local_uuid = None;
         self.synthetic.synthetic_local_skin = None;
         self.synthetic.local_skin_fingerprints.clear();
+        self.synthetic.synthetic_local_skin_pending = false;
         self.animation.clear();
         self.roster.ready_appearances = Default::default();
         self.items.clear();
@@ -552,6 +556,7 @@ impl ActorStore {
         }
         self.synthetic.synthetic_local_skin = None;
         self.synthetic.local_skin_fingerprints.clear();
+        self.synthetic.synthetic_local_skin_pending = false;
         self.prune_unlisted_players();
         self.animation.clear();
         self.roster.ready_appearances = Default::default();

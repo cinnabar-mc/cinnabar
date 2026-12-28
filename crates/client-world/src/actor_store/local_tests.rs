@@ -733,6 +733,53 @@ fn authoritative_echo_releases_unlisted_synthetic_appearance_after_adoption() {
     );
 }
 
+/// A synthetic profile the server unlisted, facing a roster filled by another player.
+fn unlisted_local_with_a_full_roster(feed: &LocalPlayerFeed) -> (ActorStore, [u8; 16]) {
+    let mut store = ActorStore::with_capacity(1, 0, 4, 1);
+    let other_uuid = [7; 16];
+    store.sync_local_player(1, -100, feed);
+    store.apply(1, 1, list_remove(feed.uuid));
+    store.apply(1, 2, list_add(other_uuid, -200, standard_skin(3)));
+    assert!(store.roster.unlisted_players.contains_key(&feed.uuid));
+    assert_eq!(store.player_count(), 1);
+    (store, other_uuid)
+}
+
+fn list_remove(uuid: [u8; 16]) -> ActorEvent {
+    ActorEvent::PlayerList(PlayerListUpdateEvent {
+        entries: Arc::from([PlayerListEntry::Remove { uuid }]),
+    })
+}
+
+#[test]
+fn a_local_skin_refused_by_a_full_roster_applies_once_a_player_leaves() {
+    let mut feed = local_feed(0.0, 0.0);
+    let (mut store, other_uuid) = unlisted_local_with_a_full_roster(&feed);
+    feed.skin = cape_skin(4);
+    store.sync_local_player(1, -100, &feed);
+    assert_eq!(profile_skin(&store, 1), Some(fed_skin()));
+    store.apply(1, 3, list_remove(other_uuid));
+    store.sync_local_player(1, -100, &feed);
+    assert_eq!(profile_skin(&store, 1), Some(feed.skin.clone()));
+}
+
+#[test]
+fn a_server_skin_supersedes_a_local_skin_the_roster_refused() {
+    let mut feed = local_feed(0.0, 0.0);
+    let (mut store, other_uuid) = unlisted_local_with_a_full_roster(&feed);
+    feed.skin = cape_skin(4);
+    store.sync_local_player(1, -100, &feed);
+    let server_skin = standard_skin(2);
+    let update = ActorEvent::Skin {
+        uuid: feed.uuid,
+        skin: server_skin.clone(),
+    };
+    store.apply(1, 3, update);
+    store.apply(1, 4, list_remove(other_uuid));
+    store.sync_local_player(1, -100, &feed);
+    assert_eq!(profile_skin(&store, 1), Some(server_skin));
+}
+
 #[test]
 fn server_replacement_releases_previous_client_fed_raster() {
     let mut store = ActorStore::new(1, 0);
