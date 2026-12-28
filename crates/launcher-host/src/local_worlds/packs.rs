@@ -20,7 +20,6 @@ use super::{
     store::Staging,
     unpack::{UnpackLimits, extract_archive},
     world::{WorldError, failed},
-    write_private,
 };
 
 mod metadata;

@@ -2,8 +2,10 @@
 
 use super::{
     Change, MAX_MANIFEST_BYTES, PackKind, PackSummary, Path, PathBuf, Read, Value, WorldError,
-    failed, files, fs, io, json, write_private,
+    failed, files, fs, io, json,
 };
+use std::io::Write;
+use tempfile::TempPath;
 
 /// A missing document is distinct from an existing empty list when rolling back.
 fn snapshot(path: &Path) -> Result<Option<Vec<u8>>, WorldError> {
@@ -87,54 +89,99 @@ fn history(before: Option<&[u8]>, change: &Change) -> Result<Value, WorldError> 
     Ok(document)
 }
 
-/// A validated replacement and the original bytes, including any comments.
+/// A complete replacement and a rollback path, both on the destination filesystem.
 pub(super) struct Document {
     path: PathBuf,
-    before: Option<Vec<u8>>,
-    after: Vec<u8>,
+    replacement: TempPath,
+    backup: Option<TempPath>,
 }
 
-/// Prepares every replacement before moving any pack folders.
+/// Creates a private sibling without truncating an existing file or following a link.
+fn stage(path: PathBuf, bytes: &[u8]) -> io::Result<TempPath> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(&path)?;
+    let temporary = TempPath::try_from_path(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    Ok(temporary)
+}
+
+/// Reserves rollback storage before publishing. Filesystems without hard links
+/// get a staged copy of the original, including comments and unknown fields.
+fn prepare(path: PathBuf, before: Option<&[u8]>, after: &[u8]) -> io::Result<Document> {
+    let replacement = stage(path.with_extension("json.cinnabar"), after)?;
+    let backup = if let Some(bytes) = before {
+        let backup = path.with_extension("json.cinnabar.bak");
+        Some(match fs::hard_link(&path, &backup) {
+            Ok(()) => TempPath::try_from_path(backup)?,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::Unsupported | io::ErrorKind::PermissionDenied
+                ) =>
+            {
+                stage(backup, bytes)?
+            }
+            Err(error) => return Err(error),
+        })
+    } else {
+        None
+    };
+    Ok(Document {
+        path,
+        replacement,
+        backup,
+    })
+}
+
+/// Describes a staging or publication failure to the world editor.
+fn write_error(error: io::Error) -> WorldError {
+    failed(format!("write pack metadata: {error}"))
+}
+
+/// Stages every replacement before moving any pack folders.
 pub(super) fn plan(level: &Path, changes: &[Change]) -> Result<Vec<Document>, WorldError> {
     let mut documents = Vec::new();
     for change in changes {
         let names = files(change.kind);
         if change.before != change.after {
             let path = level.join(names.list);
-            documents.push(Document {
-                before: snapshot(&path)?,
-                path,
-                after: encode(&change.after)?,
-            });
+            let before = snapshot(&path)?;
+            documents.push(
+                prepare(path, before.as_deref(), &encode(&change.after)?).map_err(write_error)?,
+            );
         }
         if !change.packs.is_empty() {
             let path = level.join(names.history);
             let before = snapshot(&path)?;
             let after = encode(&history(before.as_deref(), change)?)?;
-            documents.push(Document {
-                path,
-                before,
-                after,
-            });
+            documents.push(prepare(path, before.as_deref(), &after).map_err(write_error)?);
         }
     }
     Ok(documents)
 }
 
-/// Restores both lists and histories on a failed install, including originally absent files.
-pub(super) fn publish(documents: Vec<Document>) -> Result<(), WorldError> {
+/// Rollback needs only renames and unlinks, even if publication exhausted the disk.
+pub(super) fn publish(mut documents: Vec<Document>) -> Result<(), WorldError> {
     for (at, document) in documents.iter().enumerate() {
-        if let Err(error) = replace(&document.path, &document.after) {
-            for saved in documents[..at].iter().rev() {
-                let result = match &saved.before {
-                    Some(bytes) => replace(&saved.path, bytes),
-                    None => fs::remove_file(&saved.path).map_err(|e| failed(e.to_string())),
+        if let Err(error) = fs::rename(&document.replacement, &document.path) {
+            for saved in documents[..at].iter_mut().rev() {
+                let result = match &mut saved.backup {
+                    Some(backup) => {
+                        // Leave the original available for recovery if even the rename fails.
+                        backup.disable_cleanup(true);
+                        fs::rename(backup, &saved.path)
+                    }
+                    None => fs::remove_file(&saved.path),
                 };
                 if let Err(error) = result {
-                    tracing::error!(%error,"could not restore world pack metadata");
+                    tracing::error!(%error, "could not restore world pack metadata");
                 }
             }
-            return Err(error);
+            return Err(write_error(error));
         }
     }
     Ok(())
@@ -154,13 +201,45 @@ pub(super) fn write_entries(
     kind: PackKind,
     entries: &[Value],
 ) -> Result<(), WorldError> {
-    replace(&level.join(files(kind).list), &encode(entries)?)
+    let path = level.join(files(kind).list);
+    let temporary =
+        stage(path.with_extension("json.cinnabar"), &encode(entries)?).map_err(write_error)?;
+    fs::rename(temporary, path).map_err(write_error)
 }
 
-/// Publishes one complete document with a same-directory rename.
-fn replace(path: &Path, bytes: &[u8]) -> Result<(), WorldError> {
-    let temporary = path.with_extension("json.cinnabar");
-    write_private(&temporary, bytes)
-        .and_then(|()| fs::rename(&temporary, path))
-        .map_err(|error| failed(format!("write pack metadata: {error}")))
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_pack_publication_restores_the_original_file_and_removes_new_lists() {
+        let dir = tempfile::tempdir().unwrap();
+        let level = dir.path();
+        let list = level.join(files(PackKind::Resource).list);
+        let other = level.join(files(PackKind::Behaviour).list);
+        let original = level.join("original");
+        fs::write(&list, b"[] // preserved").unwrap();
+        fs::hard_link(&list, &original).unwrap();
+        let changes = [PackKind::Resource, PackKind::Behaviour].map(|kind| Change {
+            kind,
+            packs: vec![],
+            before: vec![],
+            after: vec![json!({})],
+        });
+        let documents = plan(level, &changes).unwrap();
+        fs::create_dir(&other).unwrap();
+        assert!(publish(documents).is_err());
+        assert_eq!(fs::read(&list).unwrap(), b"[] // preserved");
+        fs::write(&original, b"same file").unwrap();
+        assert_eq!(fs::read(&list).unwrap(), b"same file");
+        assert_eq!(fs::read_dir(level).unwrap().count(), 3);
+
+        fs::remove_file(&list).unwrap();
+        fs::remove_dir(&other).unwrap();
+        let documents = plan(level, &changes).unwrap();
+        fs::create_dir(&other).unwrap();
+        assert!(publish(documents).is_err());
+        assert!(!list.exists());
+        assert_eq!(fs::read_dir(level).unwrap().count(), 2);
+    }
 }
