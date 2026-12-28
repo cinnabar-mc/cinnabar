@@ -68,7 +68,6 @@ pub const PLAYER_STATE_ARMOR_SLOTS: usize = 4;
 pub const MAX_PLAYER_STATE_EFFECTS: usize = 32;
 /// Shared player-state allowance, including denied reads.
 pub const MAX_PLAYER_STATE_READS: u32 = 8;
-/// Replicated local rows and bytes per unmodified name.
 pub const MAX_PLAYER_ATTRIBUTES: usize = 128;
 pub const MAX_PLAYER_ATTRIBUTE_NAME_BYTES: usize = 256;
 /// Bounds for each active name list and each name, including the game mode.

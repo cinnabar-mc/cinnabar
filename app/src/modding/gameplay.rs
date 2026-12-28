@@ -160,17 +160,24 @@ impl GameplayContext<'_> {
             && !world.dimension_transfer_active()
     }
 
+    /// The live session and its world's authority, which need no destination identity.
+    pub(super) fn live_authority(
+        &self,
+        ui: &client_ui::ui_runtime::UiRuntime,
+    ) -> Option<(u64, &client_world::WorldAuthority)> {
+        if !self.live_world(ui) {
+            return None;
+        }
+        let authority = self.world.as_ref()?.stream()?.authority();
+        Some((self.clock.as_ref()?.session_generation(), authority))
+    }
+
     /// Read-only current world identity and feet pose, independent of input capture.
     pub(super) fn world_observation(
         &self,
         ui: &client_ui::ui_runtime::UiRuntime,
     ) -> Option<mod_host::WorldObservation> {
-        if !self.live_world(ui) {
-            return None;
-        }
-        let world = self.world.as_ref()?;
-        let authority = world.stream()?.authority();
-        let session = self.clock.as_ref()?.session_generation();
+        let (session, authority) = self.live_authority(ui)?;
         let position = self.view.as_ref()?.feet_translation();
         if !position.is_finite() {
             return None;

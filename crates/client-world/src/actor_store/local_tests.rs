@@ -396,6 +396,42 @@ fn local_health_skips_values_rejected_by_the_hud_before_mutating_actor_or_pendin
     }
 }
 
+/// Attribute updates and SetHealth reach the same source while the local body is still absent.
+#[test]
+fn local_source_has_the_latest_health_before_its_body_exists() {
+    let mut store = ActorStore::new(1, 0);
+    store.exclude_remote_state_for(1);
+    let health = |store: &ActorStore| {
+        let actor = store.actor_authority(1)?;
+        let row = actor.attributes.get(Attribute::Health.wire_name())?;
+        Some((row.current, row.min, row.max, row.default))
+    };
+    assert_eq!(health(&store), None);
+    store.set_local_health(1, 12);
+    assert_eq!(health(&store), Some((12.0, 0.0, 20.0, None)));
+    let update = protocol::ActorAttributesUpdateEvent {
+        dimension: 0,
+        runtime_id: 1,
+        tick: 0,
+        attributes: [protocol::ActorAttribute {
+            name: Attribute::Health.wire_name().into(),
+            min: 0.0,
+            max: 30.0,
+            current: 7.25,
+            default: Some(25.0),
+            modifiers: Default::default(),
+        }]
+        .into(),
+    };
+    store.apply(1, 1, ActorEvent::Attributes(update));
+    assert_eq!(health(&store), Some((7.25, 0.0, 30.0, Some(25.0))));
+    store.set_local_health(1, 22);
+    let latest = Some((22.0, 0.0, 30.0, Some(25.0)));
+    assert_eq!(health(&store), latest);
+    store.sync_local_player(1, -1, &local_feed(0.0, 0.0));
+    assert_eq!(health(&store), latest);
+}
+
 #[test]
 fn local_health_survives_dimension_actor_recreation() {
     let mut store = ActorStore::new(1, 0);

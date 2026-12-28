@@ -1,11 +1,10 @@
 //! Local observations from the live world's actor source and player simulation.
 use client_world::{
     LocalPlayerFacts, WorldAuthority,
-    game_mode_capabilities::{ability_bit as bit, resolved_layer},
+    game_mode_capabilities::{BASE_MODE_ABILITIES, ability_bit as bit, resolved_layer},
 };
 use mod_host::{
-    Abilities, Attribute, Attributes, MovementStates, WorldObservation,
-    module_observations::ModuleObservations,
+    Abilities, Attribute, Attributes, MovementStates, module_observations::ModuleObservations,
 };
 use protocol::PlayerGameMode;
 use sim::MovementMode;
@@ -16,9 +15,10 @@ const _: () = assert!(
         && mod_api::MAX_PLAYER_ATTRIBUTE_NAME_BYTES == protocol::MAX_ACTOR_NAME_BYTES
 );
 
-/// Cleared by the observer when its session or dimension changes.
+/// Records of one session and dimension.
 #[derive(Default)]
 pub(super) struct Cache {
+    scope: Option<(u64, i32)>,
     attributes: Option<Arc<Attributes>>,
     abilities: Option<Arc<Abilities>>,
     movement: Option<Arc<MovementStates>>,
@@ -29,12 +29,18 @@ impl Cache {
     pub(super) fn capture(
         &mut self,
         modules: &mut ModuleObservations,
-        world: &WorldObservation,
+        scope: (u64, i32),
         authority: &WorldAuthority,
         facts: &LocalPlayerFacts,
         physics: Option<&client_interaction::movement::LocalPhysicsController>,
     ) {
-        let (session, dimension) = (world.session, world.dimension);
+        if self.scope != Some(scope) {
+            *self = Self {
+                scope: Some(scope),
+                ..Default::default()
+            };
+        }
+        let (session, dimension) = scope;
         let actor = authority.local_actor_source();
         let source = actor
             .into_iter()
@@ -90,6 +96,9 @@ impl Cache {
         let physics = physics.filter(|p| p.is_active());
         let states = movement_states(
             physics.map(|p| p.mode()),
+            physics
+                .and_then(|p| p.latest_sneak_sprint())
+                .unwrap_or_default(),
             physics.is_some_and(|p| p.in_water()),
             actor.is_some_and(|a| a.is_on_fire()),
         );
@@ -110,7 +119,8 @@ impl Cache {
     }
 }
 
-/// Use effective mode permissions where defined and accepted layers for independent bits.
+/// Names abilities a layer or the game mode's own assignment defines as active. Mode fallbacks
+/// for undefined abilities let the client act before the server answers, but they are guesses.
 fn abilities(
     facts: &LocalPlayerFacts,
 ) -> (
@@ -125,6 +135,11 @@ fn abilities(
         Some(PlayerGameMode::Unknown) | None => None,
     };
     let caps = mode.and_then(|_| facts.game_mode_capabilities());
+    let defined = move |bit| match facts.local_abilities() {
+        _ if mode == Some("spectator") => true,
+        Some(update) => resolved_layer(update, bit).is_some(),
+        None => BASE_MODE_ABILITIES & bit != 0,
+    };
     use bit::*;
     let switches = caps.map(|c| c.can_use_switches);
     let containers = caps.map(|c| c.can_open_containers);
@@ -138,10 +153,13 @@ fn abilities(
         ("attack-players", ATTACK_PLAYERS, None),
         ("attack-mobs", ATTACK_MOBS, None),
         ("operator-commands", OPERATOR_COMMANDS, commands),
+        ("teleport", TELEPORT, None),
         ("invulnerable", INVULNERABLE, caps.map(|c| c.invulnerable)),
         ("flying", FLYING, caps.map(|c| c.flight.is_flying())),
         ("may-fly", MAY_FLY, caps.map(|c| c.can_fly)),
         ("instant-build", INSTANT_BUILD, facts.instabuild()),
+        ("lightning", LIGHTNING, None),
+        ("muted", MUTED, None),
         ("world-builder", WORLD_BUILDER, builder),
         ("no-clip", NO_CLIP, caps.map(|c| !c.has_collision)),
         ("privileged-builder", PRIVILEGED_BUILDER, None),
@@ -149,20 +167,23 @@ fn abilities(
     let names = entries
         .into_iter()
         .filter(move |&(_, bit, effective)| {
-            effective.unwrap_or_else(|| {
-                facts
-                    .local_abilities()
-                    .and_then(|a| resolved_layer(a, bit))
-                    .is_some_and(|layer| layer.values & bit != 0)
-            })
+            defined(bit)
+                && effective.unwrap_or_else(|| {
+                    facts
+                        .local_abilities()
+                        .and_then(|a| resolved_layer(a, bit))
+                        .is_some_and(|layer| layer.values & bit != 0)
+                })
         })
         .map(|(name, _, _)| name);
     (mode, names)
 }
 
-/// Independent water and fire flags may accompany any simulated mode.
+/// The stance of the last completed tick and the water and fire flags are independent of the
+/// simulated mode.
 fn movement_states(
     mode: Option<MovementMode>,
+    (sneaking, sprinting): (bool, bool),
     water: bool,
     fire: bool,
 ) -> impl Iterator<Item = &'static str> + Clone {
@@ -174,6 +195,8 @@ fn movement_states(
         ("gliding", mode == Some(Gliding)),
         ("flying", mode == Some(Flying)),
         ("riding", mode == Some(Riding)),
+        ("sneaking", sneaking),
+        ("sprinting", sprinting),
         ("in-water", water),
         ("on-fire", fire),
     ]
@@ -186,6 +209,7 @@ fn movement_states(
 mod tests {
     use super::super::{ModuleObserver, combat_tests::fixture};
     use super::*;
+    use mod_host::WorldObservation;
 
     #[test]
     fn current_health_replaces_only_changed_rows_and_transfer_clears_them() {
@@ -196,11 +220,11 @@ mod tests {
         let read = |observer: &mut ModuleObserver,
                     world: &WorldObservation,
                     authority: &WorldAuthority| {
-            observer.bind_scope((world.session, world.dimension), 0, 0);
+            let scope = (world.session, world.dimension);
             let mut result = ModuleObservations::default();
             observer
                 .local
-                .capture(&mut result, world, authority, &facts, None);
+                .capture(&mut result, scope, authority, &facts, None);
             (
                 result.attributes.unwrap(),
                 result.abilities.unwrap(),
@@ -232,10 +256,11 @@ mod tests {
         let (a, b, m) = read(&mut observer, &world, &authority);
         assert_eq!(a.rows[0].current, 7.25);
         let mut same = ModuleObservations::default();
+        let scope = (world.session, world.dimension);
         let (_, allocations) = test_alloc::count(|| {
             observer
                 .local
-                .capture(&mut same, &world, &authority, &facts, None)
+                .capture(&mut same, scope, &authority, &facts, None)
         });
         assert_eq!(allocations, 0);
         assert!(Arc::ptr_eq(&a, &same.attributes.unwrap()));
@@ -288,9 +313,128 @@ mod tests {
         assert!(!names.contains(&"may-fly"));
         assert!(names.contains(&"attack-mobs"));
         assert_eq!(
-            movement_states(Some(MovementMode::Swimming), true, true).collect::<Vec<_>>(),
+            movement_states(Some(MovementMode::Swimming), (false, false), true, true)
+                .collect::<Vec<_>>(),
             ["swimming", "in-water", "on-fire"]
         );
-        assert!(movement_states(None, false, false).next().is_none());
+        assert!(
+            movement_states(None, (false, false), false, false)
+                .next()
+                .is_none()
+        );
+    }
+
+    /// Applies one base ability layer as the session's accepted update.
+    fn layer(facts: &mut LocalPlayerFacts, sequence: u64, abilities: u32, values: u32) {
+        facts.apply_local_abilities(
+            1,
+            2,
+            sequence,
+            protocol::AbilitiesUpdate {
+                actor_unique_id: 3,
+                player_permission: 0,
+                command_permission: 0,
+                layers: protocol::AbilityLayersEvidence::Received(Arc::from([
+                    protocol::AbilityLayerEvidence {
+                        layer_type: 1,
+                        abilities,
+                        values,
+                        fly_speed_bits: 0,
+                        vertical_fly_speed_bits: 0,
+                        walk_speed_bits: 0,
+                    },
+                ])),
+            },
+        );
+    }
+
+    #[test]
+    fn grants_are_absent_until_a_layer_defines_them() {
+        let grants = bit::BUILD | bit::MINE | bit::DOORS_AND_SWITCHES | bit::OPEN_CONTAINERS;
+        let mut facts = LocalPlayerFacts::new(1);
+        facts.publish_player_game_mode(PlayerGameMode::Survival);
+        facts.bind_local_abilities(1, 2, 3, true);
+        assert_eq!(abilities(&facts).0, Some("survival"));
+        assert_eq!(abilities(&facts).1.next(), None);
+        layer(&mut facts, 1, bit::BUILD | bit::MINE, bit::MINE);
+        assert_eq!(abilities(&facts).1.collect::<Vec<_>>(), ["mine"]);
+        layer(&mut facts, 2, grants, grants);
+        assert_eq!(
+            abilities(&facts).1.collect::<Vec<_>>(),
+            ["build", "mine", "doors-and-switches", "open-containers"]
+        );
+        facts.publish_player_game_mode(PlayerGameMode::Spectator);
+        assert_eq!(
+            abilities(&facts).1.collect::<Vec<_>>(),
+            ["invulnerable", "flying", "no-clip"]
+        );
+    }
+
+    #[test]
+    fn every_boolean_ability_in_an_accepted_layer_has_a_name() {
+        let speeds = bit::FLY_SPEED | (1 << 14) | bit::VERTICAL_FLY_SPEED;
+        let mut facts = LocalPlayerFacts::new(1);
+        facts.publish_player_game_mode(PlayerGameMode::Survival);
+        facts.bind_local_abilities(1, 2, 3, true);
+        let mut seen = std::collections::BTreeSet::new();
+        for (sequence, bit) in (0..20).map(|shift| 1 << shift).enumerate() {
+            layer(&mut facts, sequence as u64 + 1, bit, bit);
+            let names: Vec<_> = abilities(&facts).1.collect();
+            assert_eq!(names.len(), usize::from(bit & speeds == 0), "{bit:#x}");
+            seen.extend(names);
+        }
+        assert_eq!(seen.len(), 17);
+        for name in ["teleport", "lightning", "muted"] {
+            assert!(seen.contains(name));
+        }
+    }
+
+    /// Loaded ground under the player.
+    struct Floor;
+    impl sim::CollisionWorld for Floor {
+        fn collision_boxes(
+            &self,
+            query: sim::Aabb,
+        ) -> Result<sim::CollisionQuery<Vec<sim::Aabb>>, sim::WorldQueryError> {
+            let floor = sim::Aabb::new(
+                sim::Vec3::new(-16.0, 0.0, -16.0),
+                sim::Vec3::new(16.0, 1.0, 16.0),
+            );
+            let hit = floor.intersects(query).then_some(floor);
+            Ok(sim::CollisionQuery::synthetic(hit.into_iter().collect()))
+        }
+    }
+
+    #[test]
+    fn completed_sneak_and_sprint_ticks_are_active_states() {
+        let (authority, world) = fixture();
+        let facts = LocalPlayerFacts::new(world.session);
+        let mut physics = client_interaction::movement::LocalPhysicsController::default();
+        let feet = [0.0, 1.0 + protocol::PLAYER_NETWORK_OFFSET, 0.0];
+        physics.reanchor_network_position(feet, 0, true);
+        let mut cache = Cache::default();
+        let mut states = |input| {
+            physics.advance(simulation_clock::TICK_DURATION * 2, input, &Floor);
+            let mut modules = ModuleObservations::default();
+            let scope = (world.session, world.dimension);
+            cache.capture(&mut modules, scope, &authority, &facts, Some(&physics));
+            modules.movement_states.unwrap().names.clone()
+        };
+        let input = sim::MovementInput {
+            forward: 1.0,
+            ..Default::default()
+        };
+        assert_eq!(states(input), ["walking"]);
+        let sneaking = sim::MovementInput {
+            sneaking: true,
+            ..input
+        };
+        assert_eq!(states(sneaking), ["walking", "sneaking"]);
+        assert_eq!(states(sim::MovementInput::default()), ["walking"]);
+        let sprinting = sim::MovementInput {
+            sprinting: true,
+            ..input
+        };
+        assert_eq!(states(sprinting), ["walking", "sprinting"]);
     }
 }

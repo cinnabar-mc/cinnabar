@@ -1125,6 +1125,14 @@ fn invocation_revision_allocation_does_not_fork_native_comparison_tokens() {
 #[test]
 fn local_player_facts_share_denied_reads_and_stay_in_their_callback() {
     let mut state = State::new(ModGrants::default(), String::new(), Default::default());
+    state.player_state.world = Some(crate::WorldObservation {
+        session: 7,
+        world: "remote:example:19132".into(),
+        dimension: 2,
+        position: (0., 0., 0.),
+        alive: true,
+        runtime_id: 1,
+    });
     let facts = &mut state.player_state.observations;
     facts.attributes = Some(Arc::new(crate::Attributes {
         session: 7,
