@@ -239,6 +239,13 @@ summary = "Import, decompression, text expansion, language and other admission l
 closes_when = "Native limits are confirmed or the bounds stop refusing valid packs."
 
 [[gap]]
+id = "networking-pack-texture-sources"
+kind = "unverified"
+paths = ["crates/resource-pack/src/lib.rs", "crates/pack-runtime/src/pack_textures.rs"]
+summary = "Encoded pack textures above 4 MiB through the 64 MiB file limit lack a retail comparison."
+closes_when = "Matched packs confirm which large textures load and which pixels appear."
+
+[[gap]]
 id = "networking-large-packs"
 kind = "unmeasured"
 paths = ["crates/launcher-host/src/lifecycle", "crates/client-packs/src/resource_packs.rs"]
