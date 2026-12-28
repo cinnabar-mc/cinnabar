@@ -1,6 +1,7 @@
 package control
 
 import (
+	"context"
 	"sync"
 
 	"github.com/hashimthearab/rust-mcbe/core/internal/bridgecontract"
@@ -86,6 +87,8 @@ type Store struct {
 	network   *NetworkObservation
 
 	auth        AuthV1
+	authContext context.Context
+	cancelAuth  context.CancelFunc
 	disconnect  *DisconnectV1
 	disconnects uint64
 
