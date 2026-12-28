@@ -1,10 +1,12 @@
 //! Numerical item-use admission shared by gameplay, presentation and consume audio.
 
 use super::*;
+mod components;
 use assets::item_use::{
     DEFAULT_USE_MOVEMENT_MODIFIER, ItemConsumption, ItemProjectileRole, ItemUseDurationRule,
     ItemUseKind, ItemUseProfile, ItemUseRequirement,
 };
+use components::{admit_component_use, overlay_components};
 
 /// A category identity belongs to one effective registry admission, never a leaked string.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -20,6 +22,15 @@ pub struct ResolvedUseCooldown {
     pub ticks: u32,
 }
 
+/// Shooter timing and the separate movement modifier's use subscription.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ShooterUse {
+    pub draw_ticks: u32,
+    pub has_modifier: bool,
+    pub always_start: bool,
+    pub cooldown_on_release: bool,
+}
+
 /// Effective facts cached by numerical network ID; unresolved fields grant no prediction.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EffectiveItemUse {
@@ -31,6 +42,7 @@ pub struct EffectiveItemUse {
     pub movement: f64,
     pub cooldown: Option<ResolvedUseCooldown>,
     pub projectile: ItemProjectileRole,
+    pub shooter: Option<ShooterUse>,
     /// The server runs this use, so holding it repeats even where `kind` predicts nothing.
     pub server_repeat: bool,
     /// How a flat sprite of this item sits in the hand.
@@ -49,6 +61,7 @@ impl Default for EffectiveItemUse {
             movement: 1.0,
             cooldown: None,
             projectile: ItemProjectileRole::None,
+            shooter: None,
             server_repeat: false,
             held_placement: render_api::HeldItemPlacement::Retail,
         }
@@ -112,6 +125,7 @@ pub fn resolve_item_use(
                 ticks: cooldown.ticks,
             }),
         projectile: *projectile,
+        shooter: None,
         server_repeat: false,
         held_placement: render_api::HeldItemPlacement::Retail,
     }
@@ -127,10 +141,14 @@ impl ItemStateStore {
                 &*entry.identifier,
                 ENDER_EYE_IDENTIFIER | GOAT_HORN_IDENTIFIER
             ) || (entry.unmodified_native && is_bundle_item(&entry.identifier))
-                || entry
-                    .components
-                    .as_deref()
-                    .is_some_and(|components| components.throwable || components.storage_container))
+                || entry.components.as_deref().is_some_and(|components| {
+                    components.throwable
+                        || components.storage_container
+                        || components
+                            .shooter
+                            .as_ref()
+                            .is_some_and(|shooter| !shooter.starts_held_draw())
+                }))
     }
 
     /// Rebuilds numerical profiles and owned category admissions only when source facts change.
@@ -157,18 +175,29 @@ impl ItemStateStore {
             {
                 ticks = ticks.or_else(|| self.use_durations.as_ref()?.get(alias.as_ref()).copied());
             }
-            if let Some(components) = entry.components.as_deref() {
-                admit_shooter(&mut profile, components);
-            }
-            if let Some(overlay) = self
+            let overlay = self
                 .use_overlays
                 .as_ref()
-                .and_then(|overlays| overlays.get(entry.identifier.as_ref()))
-            {
+                .and_then(|overlays| overlays.get(entry.identifier.as_ref()));
+            let components = entry.components.as_deref();
+            let has_modifier = components.is_some_and(|c| {
+                if c.use_modifiers_present {
+                    c.use_movement_modifier_bits.is_some()
+                } else {
+                    c.shooter.is_some()
+                        && overlay.is_some_and(|o| {
+                            o.use_modifiers_present && o.movement_modifier_bits.is_some()
+                        })
+                }
+            });
+            if let Some(components) = components {
+                admit_component_use(&mut profile, components, has_modifier);
+            }
+            if let Some(overlay) = overlay {
                 ticks = overlay.duration_ticks.or(ticks);
                 overlay_authored(&mut profile, overlay);
             }
-            if let Some(components) = entry.components.as_deref() {
+            if let Some(components) = components {
                 ticks = components.use_duration_ticks.or(ticks);
                 overlay_components(&mut profile, components);
             }
@@ -184,29 +213,51 @@ impl ItemStateStore {
             {
                 ticks = Some(assets::item_use::DEFAULT_CONSUME_USE_TICKS);
             }
-            let category = match &profile {
-                ItemUseProfile::Provisional {
-                    cooldown: Some(cooldown),
-                    ..
-                } => {
-                    let next =
-                        u16::try_from(categories.len()).expect("registry bounds category count");
-                    let category = categories
-                        .entry(protocol::cooldown_category(&cooldown.category))
-                        .or_insert(UseCooldownCategory {
-                            generation,
-                            index: next,
-                        });
-                    Some(*category)
-                }
-                _ => None,
+            let attack_clock = components
+                .filter(|c| c.shooter.is_some())
+                .and_then(|c| c.attack.as_ref()?.attack_cooldown.as_ref());
+            let shooter = components.and_then(|c| {
+                let shooter = c.shooter.as_ref()?;
+                Some(ShooterUse {
+                    draw_ticks: shooter.max_draw_ticks,
+                    has_modifier,
+                    always_start: has_modifier && c.use_start_always,
+                    cooldown_on_release: attack_clock.is_some(),
+                })
+            });
+            let cooldown = match (attack_clock, &profile) {
+                (Some(clock), _) => Some((clock.category.as_ref(), clock.ticks)),
+                (
+                    _,
+                    ItemUseProfile::Provisional {
+                        cooldown: Some(clock),
+                        ..
+                    },
+                ) => Some((clock.category.as_ref(), clock.ticks)),
+                _ => entry
+                    .components
+                    .as_ref()
+                    .and_then(|components| components.use_cooldown.as_ref())
+                    .map(|clock| (clock.category.as_ref(), clock.ticks)),
             };
+            let cooldown = cooldown.map(|(name, ticks)| {
+                let next = u16::try_from(categories.len()).expect("registry bounds category count");
+                let category = *categories
+                    .entry(protocol::cooldown_category(name))
+                    .or_insert(UseCooldownCategory {
+                        generation,
+                        index: next,
+                    });
+                ResolvedUseCooldown { category, ticks }
+            });
             profiles.insert(
                 entry.network_id,
                 EffectiveItemUse {
+                    shooter,
                     server_repeat: self.repeats_on_server(entry),
                     held_placement: held_placement(entry),
-                    ..resolve_item_use(&profile, ticks, category)
+                    cooldown,
+                    ..resolve_item_use(&profile, ticks, None)
                 },
             );
         }
@@ -257,55 +308,6 @@ pub(super) fn unmodified_native(entry: &protocol::ItemRegistryEntry) -> bool {
     !matches!(entry.version, protocol::ItemRegistryVersion::Unknown(_))
         && entry.canonical_empty_component_data
         && protocol::vanilla_item_capacity(&entry.identifier, 0).is_some()
-}
-
-/// Admits a drawing shooter as a held use that its release ends, as a bow does. It runs before
-/// any overlay so authored and wire facts refine the admitted use instead of being dropped.
-fn admit_shooter(profile: &mut ItemUseProfile, components: &protocol::ItemComponents) {
-    if matches!(profile, ItemUseProfile::Unresolved)
-        && components
-            .shooter
-            .is_some_and(protocol::ItemShooter::starts_held_draw)
-    {
-        *profile = ItemUseProfile::Provisional {
-            animation: assets::item_use::ItemUseAnimation::None,
-            kind: ItemUseKind::Hold,
-            duration: ItemUseDurationRule::Declared,
-            requirement: ItemUseRequirement::Nothing,
-            consumption: ItemConsumption::None,
-            movement_bits: DEFAULT_USE_MOVEMENT_MODIFIER.to_bits(),
-            cooldown: None,
-            projectile: ItemProjectileRole::None,
-            duration_alias: None,
-        };
-    }
-}
-
-/// Converts parsed wire evidence once before applying the common authored overlay.
-fn overlay_components(profile: &mut ItemUseProfile, components: &protocol::ItemComponents) {
-    let overlay = assets::equipment::CompiledItemUseOverlay {
-        identifier: Box::from(""),
-        duration_ticks: components.use_duration_ticks,
-        food_can_always_eat: components.food_can_always_eat,
-        consumption: components
-            .use_animation
-            .as_deref()
-            .map(|animation| match animation {
-                "eat" => ItemConsumption::Eat,
-                "drink" => ItemConsumption::Drink,
-                _ => ItemConsumption::None,
-            })
-            .or_else(|| components.food.then_some(ItemConsumption::Eat)),
-        use_modifiers_present: components.use_modifiers_present,
-        movement_modifier_bits: components.use_movement_modifier_bits,
-        cooldown: components.use_cooldown.as_ref().map(|cooldown| {
-            assets::item_use::ItemUseCategory {
-                category: cooldown.category.as_ref().into(),
-                ticks: cooldown.ticks,
-            }
-        }),
-    };
-    overlay_authored(profile, &overlay);
 }
 
 /// Applies explicit fields while duration alone leaves consumption unresolved.
@@ -696,7 +698,7 @@ mod tests {
                     15000,
                     "fixture:blaster",
                     shooter(protocol::ItemShooter {
-                        draws: true,
+                        max_draw_ticks: 20,
                         ..Default::default()
                     }),
                 ),
@@ -708,7 +710,7 @@ mod tests {
         assert_eq!(profile.ticks, Some(2_000_000_000));
         assert_eq!(profile.requirement, ItemUseRequirement::Nothing);
         assert_eq!(profile.movement, 0.65);
-        assert_eq!(store.item_use_profile(15001).kind, None);
+        assert_eq!(store.item_use_profile(15001).kind, Some(ItemUseKind::Hold));
     }
 
     #[test]
@@ -718,7 +720,7 @@ mod tests {
             use_modifiers_present: movement.is_some(),
             use_movement_modifier_bits: movement.map(f64::to_bits),
             shooter: Some(protocol::ItemShooter {
-                draws: true,
+                max_draw_ticks: 20,
                 ..Default::default()
             }),
             ..Default::default()
@@ -754,6 +756,7 @@ mod tests {
         let authored = store.item_use_profile(15000);
         assert_eq!(authored.kind, Some(ItemUseKind::Hold));
         assert_eq!(authored.movement, 0.4);
+        assert!(authored.shooter.unwrap().has_modifier);
         assert_eq!(authored.cooldown.map(|cooldown| cooldown.ticks), Some(6));
         let wire = store.item_use_profile(15001);
         assert_eq!(wire.kind, Some(ItemUseKind::Hold));

@@ -38,7 +38,7 @@ pub use item::{
     ActorArmorPiece, ActorArmorSnapshot, ActorEquipmentSnapshot, ActorEventIdentity,
     ActorSourceTick, CanonicalItemRegistryRecord, CanonicalItemStack, ConsumeStep,
     EffectiveItemUse, EquipmentNotice, EquipmentOutcome, MAX_EQUIPMENT_NOTICES,
-    MAX_ITEM_REGISTRY_RECORDS, MAX_PENDING_ITEM_RESOLUTIONS, ResolvedUseCooldown,
+    MAX_ITEM_REGISTRY_RECORDS, MAX_PENDING_ITEM_RESOLUTIONS, ResolvedUseCooldown, ShooterUse,
     UseCooldownCategory, resolve_item_durability, resolve_item_use,
 };
 pub use server_position::{ResolvedServerPosition, SAFE_SERVER_HEIGHT};

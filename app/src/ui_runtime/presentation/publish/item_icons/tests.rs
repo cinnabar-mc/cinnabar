@@ -127,7 +127,7 @@ fn charge_frame(
         inventory_revision: ui
             .inventory_ledger(player_runtime)
             .authoritative_slot_revision(2),
-        charge_projectile: Some(assets::item_use::ItemProjectileRole::Arrow),
+        charge_projectile: Some(assets::item_use::ItemProjectileRole::Arrow.into()),
         press_consumed: false,
         target_takes_use: false,
     }
