@@ -293,3 +293,10 @@ kind = "unverified"
 paths = ["app/src/runtime/network/pack_reload.rs", "crates/client-packs/src/resource_packs/join.rs", "crates/client-packs/src/reload_environment/publication.rs", "crates/gameplay/src/movement/session_blocks.rs"]
 summary = "Restoring particles, fog and collisions and applying the new custom block visuals on a packless transfer lack a retail comparison."
 closes_when = "A transfer from a packed hashed world to a packless sequential world matches retail."
+
+[[gap]]
+id = "networking-ios-resume"
+kind = "unverified"
+paths = ["core/cmd/bedrock-core/session_background_ios.m", "app/src/session/resume.rs", "crates/session-world/src/resume.rs"]
+summary = "iOS background session lifetime, same-radius probes, fallback traffic timing and automatic reconnects lack a device and retail comparison."
+closes_when = "Compare short and expired suspensions, repeated transitions, kicks and user cancellation on physical devices with packet captures from matched retail sessions."

@@ -7,6 +7,8 @@ pub mod colliders;
 pub mod digger_registry;
 pub mod interaction_authority;
 mod live_world;
+#[cfg(any(target_os = "ios", test))]
+pub mod resume;
 pub mod visibility;
 
 pub use camera::{bedrock_camera_rotation, camera_sub_chunk_key, server_view_rotation};

@@ -94,13 +94,23 @@ pub(super) fn apply(
             decode_error_count,
             server_disconnect,
             origin,
-        } => (
-            EndCause::Failed {
-                failure: session_failure_display(&message, server_disconnect.as_ref()),
-                remote_close: origin == NetworkFailureOrigin::Receive,
-            },
-            decode_error_count,
-        ),
+        } => {
+            #[cfg(target_os = "ios")]
+            if origin != NetworkFailureOrigin::Startup
+                && server_disconnect.as_ref().is_none_or(|event| {
+                    launcher::menu::disconnect::is_timeout_reason(&event.reason)
+                })
+            {
+                client_world.connection.resume.transport_failed();
+            }
+            (
+                EndCause::Failed {
+                    failure: session_failure_display(&message, server_disconnect.as_ref()),
+                    remote_close: origin == NetworkFailureOrigin::Receive,
+                },
+                decode_error_count,
+            )
+        }
         NetworkControlEvent::Transferred {
             target:
                 SessionTransferTarget {

@@ -52,7 +52,7 @@ fn text_owner(
                 || runtime.credits().owns_input()
                 || runtime.data_driven_ui().owns_input()
         });
-        return (!blocked && !menu.is_connecting() && menu.text.field.is_some())
+        return (!blocked && !menu.connection_progress_visible() && menu.text.field.is_some())
             .then_some(TextOwner::Menu);
     }
     if !mobile {

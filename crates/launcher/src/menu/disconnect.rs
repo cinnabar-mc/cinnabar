@@ -111,6 +111,11 @@ const LOGIN_UNANSWERED_TEXT: &str = concat!(
     "It may be starting up or having problems. Try again in a few minutes."
 );
 
+/// Only explicit protocol timeout reasons qualify for session recovery.
+pub fn is_timeout_reason(reason: &str) -> bool {
+    matches!(reason, "TimedOut" | "Timeout")
+}
+
 /// A server's disconnect text: a known `DisconnectFailReason` name reads as
 /// vanilla's line for it, a known lang key is localized as vanilla does, and
 /// any other text is the server's own message.
@@ -120,7 +125,7 @@ fn server_reason(reason: &str) -> DisconnectBody {
     }
     let key = match reason {
         "" | "Unknown" | "NoReason" => "disconnectionScreen.noReason",
-        "TimedOut" | "Timeout" => "disconnect.timeout",
+        reason if is_timeout_reason(reason) => "disconnect.timeout",
         "ServerFull" => "disconnectionScreen.serverFull",
         "OutdatedClient" => "disconnectionScreen.outdatedClient",
         "OutdatedServer" => "disconnectionScreen.outdatedServer",
@@ -148,6 +153,14 @@ pub fn requires_client_update(error: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_protocol_timeouts_are_retryable_server_disconnects() {
+        assert!(is_timeout_reason("TimedOut"));
+        assert!(is_timeout_reason("Timeout"));
+        assert!(!is_timeout_reason("Kicked"));
+        assert!(!is_timeout_reason("Kicked: Timeout"));
+    }
 
     #[test]
     fn only_an_outdated_client_reason_requires_a_client_update() {

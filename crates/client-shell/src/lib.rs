@@ -6,6 +6,8 @@ pub mod fullscreen;
 pub mod input_activity;
 #[cfg(target_os = "ios")]
 mod ios_scene;
+#[cfg(target_os = "ios")]
+pub use ios_scene::scene_phase;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod local_worlds;
 #[cfg(not(target_arch = "wasm32"))]

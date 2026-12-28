@@ -537,6 +537,8 @@ pub struct MenuView {
     /// Interactive sign-in may show waiting and recovery prompts over the current route.
     pub sign_in_requested: bool,
     pub connecting: bool,
+    /// A foregrounded world is waiting for its server to confirm the existing connection.
+    pub checking_connection: bool,
     pub dressing_room: std::sync::Arc<crate::dressing_room::DressingRoomView>,
     pub player_skin: Option<render_api::StandardSkin>,
     pub player_skin_model: crate::dressing_room::SkinModel,
@@ -822,6 +824,7 @@ impl MenuView {
             sign_in_browser: Default::default(),
             sign_in_requested: false,
             connecting: false,
+            checking_connection: false,
             dressing_room: Default::default(),
             player_skin: None,
             player_skin_model: Default::default(),

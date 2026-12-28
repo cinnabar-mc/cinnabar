@@ -98,6 +98,23 @@ fn painted(menu: &MenuRuntime) -> Vec<MenuAction> {
         .collect()
 }
 
+#[test]
+fn checking_connection_owns_focus_back_and_paint_over_a_paused_dialog() {
+    let mut menu = MenuRuntime::new(true, 2, "Player".into());
+    menu.show_world();
+    menu.open_pause();
+    menu.nav.dialog = Some(MenuDialog::Exit);
+    menu.set_checking_connection(true);
+    assert_eq!(menu.input_owner(), MenuInputOwner::Screen);
+    assert_eq!(menu.view().input_owner(), menu.input_owner());
+    assert_eq!(menu.focus_actions(), [MenuAction::AddBack]);
+    assert_eq!(painted(&menu), [MenuAction::AddBack]);
+    menu.go_back_from_input();
+    assert!(menu.take_disconnect_request());
+    menu.set_checking_connection(false);
+    assert_eq!(menu.input_owner(), MenuInputOwner::Dialog(MenuDialog::Exit));
+}
+
 /// Back used to close the dialog hidden under the trust question, which looked like nothing.
 #[test]
 fn back_declines_the_trust_question_before_a_dialog_beneath_it() {

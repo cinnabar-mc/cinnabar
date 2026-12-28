@@ -6,6 +6,7 @@ rust-version.workspace = true
 publish = false
 
 [package.metadata.cinnabar]
+platform-specific = ["macos"]
 reads = [
     "crates/assets/data/block-physics-v2259.bin",
 ]

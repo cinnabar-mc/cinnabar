@@ -25,9 +25,9 @@ impl MenuRuntime {
         };
         MenuView {
             updates: launcher_host::lifecycle::update::view(),
-            visible: self.nav.visible,
+            visible: self.is_visible(),
             over_world: self.over_world(),
-            screen: self.nav.screen,
+            screen: self.scene().unwrap_or(self.nav.screen),
             focused_action: self.focus_actions().get(self.nav.focused).copied(),
             hovered: self.nav.hovered,
             pressed: self.nav.pressed,
@@ -100,7 +100,8 @@ impl MenuRuntime {
             sign_in_browser: self.account.sign_in_browser.state(&auth_state),
             sign_in_requested: self.account.sign_in_requested,
             auth_state,
-            connecting: self.is_connecting(),
+            connecting: self.connection_progress_visible(),
+            checking_connection: self.play.checking_connection,
             dressing_room: self.skins.dressing_room.clone(),
             player_skin: Some(self.skins.player_skin.standard_skin()),
             player_skin_model: self.skins.player_skin.model(),

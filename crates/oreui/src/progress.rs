@@ -77,7 +77,14 @@ pub(super) fn join(
 ) -> Result<(), PaintError> {
     widgets::screen_overlay(canvas, size)?;
     let tr = |key: &str, fallback: &str| translated(translate, key, fallback);
-    let (title, detail, fraction, cancel) = if let Some(local) = &view.local.progress {
+    let (title, detail, fraction, cancel) = if view.checking_connection {
+        (
+            tr("progressScreen.checkingConnection", "Checking connection…"),
+            String::new(),
+            None,
+            Some(MenuAction::AddBack),
+        )
+    } else if let Some(local) = &view.local.progress {
         use launcher::local_worlds::Stage;
         (
             tr("progressScreen.title.connectingLocal", "Starting World"),

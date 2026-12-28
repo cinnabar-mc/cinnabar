@@ -49,6 +49,7 @@ impl MenuRuntime {
             .owner();
         }
         PendingLayers {
+            checking_connection: self.play.checking_connection,
             connecting: self.is_connecting(),
             local_progress: self.worlds.local_ui.progress_open(),
             server_trust: self.catalog.feeds.server_trust.is_some(),
@@ -89,7 +90,7 @@ impl MenuRuntime {
 
     /// Opens pause over gameplay when no other menu or connection screen is active.
     pub fn open_pause(&mut self) {
-        if self.nav.visible || self.is_connecting() {
+        if self.is_visible() || self.is_connecting() {
             return;
         }
         self.nav.navigation_focus = NavigationFocus::default();
@@ -102,7 +103,7 @@ impl MenuRuntime {
 
     /// Opens Chat settings over chat so Back returns directly to the retained editor.
     pub fn open_chat_settings(&mut self) {
-        if self.nav.visible || self.is_connecting() {
+        if self.is_visible() || self.is_connecting() {
             return;
         }
         self.nav.navigation_focus = NavigationFocus::default();
@@ -129,6 +130,7 @@ impl MenuRuntime {
     }
 
     pub fn show_connecting(&mut self) {
+        self.play.checking_connection = false;
         self.leave_settings_page();
         self.reset_death();
         self.nav.visible = true;
@@ -171,6 +173,7 @@ impl MenuRuntime {
     }
 
     pub(super) fn show_session_origin(&mut self, fallback: MenuScreen) {
+        self.play.checking_connection = false;
         let screen = self.nav.session_origin.unwrap_or(fallback);
         self.nav.navigation_focus = NavigationFocus::default();
         self.nav.history.reset(MenuScreen::Home);
@@ -199,6 +202,9 @@ impl MenuRuntime {
 
     /// The visible screen, which the scene stack puts over the game.
     pub fn scene(&self) -> Option<MenuScreen> {
+        if self.play.checking_connection {
+            return Some(MenuScreen::Play);
+        }
         self.nav.visible.then_some(self.nav.screen)
     }
 
@@ -304,6 +310,10 @@ impl MenuRuntime {
 
     /// Backs out of the layer that owns input, never one hidden beneath it.
     pub(super) fn go_back(&mut self) {
+        if self.play.checking_connection {
+            self.request_disconnect();
+            return;
+        }
         match self.input_owner() {
             MenuInputOwner::ServerTrust => self.answer_server_trust(false),
             MenuInputOwner::Dialog(MenuDialog::MinecraftImport) => {

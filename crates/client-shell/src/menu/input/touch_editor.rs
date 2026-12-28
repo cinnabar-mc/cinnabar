@@ -121,7 +121,7 @@ impl MenuRuntime {
             && self.nav.visible
             && self.nav.screen == launcher::menu::MenuScreen::Settings
             && self.play.disconnect_message.is_none()
-            && !self.is_connecting()
+            && !self.connection_progress_visible()
     }
 
     /// A draft owns input only while its settings surface remains unobstructed.

@@ -233,6 +233,10 @@ impl WorldIngress {
 #[derive(Debug, Default)]
 struct ReadinessIngressCounter {
     latest_sub_chunk_reply: AtomicU64,
+    #[cfg(target_os = "ios")]
+    latest_world_sequence: AtomicU64,
+    #[cfg(target_os = "ios")]
+    radius_replies: AtomicU64,
     produced: AtomicU64,
     consumed: AtomicU64,
 }
@@ -296,6 +300,17 @@ fn wrap_readiness_tracked_event(
             .latest_sub_chunk_reply
             .store(sequenced.sequence.get(), Ordering::Release);
     }
+    #[cfg(target_os = "ios")]
+    {
+        readiness_ingress
+            .latest_world_sequence
+            .store(sequenced.sequence.get(), Ordering::Release);
+        if matches!(sequenced.event, WorldEvent::ChunkRadiusUpdated(_)) {
+            readiness_ingress
+                .radius_replies
+                .fetch_add(1, Ordering::Release);
+        }
+    }
     readiness_ingress.record_produced(&sequenced.event);
     sequenced
 }
@@ -313,6 +328,10 @@ fn wrap_inbound_world_event(
         )),
         InboundWorldEvent::LevelChunk { event, payload } => {
             let sequence = sequencer.take_sequence();
+            #[cfg(target_os = "ios")]
+            readiness_ingress
+                .latest_world_sequence
+                .store(sequence.get(), Ordering::Release);
             readiness_ingress.produced.fetch_add(1, Ordering::Release);
             WorldIngress::LevelChunk {
                 session_generation: sequencer.session_generation(),
@@ -505,6 +524,19 @@ impl<P> NetworkHandle<P> {
     #[must_use]
     pub fn readiness_ingress_progress(&self) -> (u64, u64) {
         self.readiness_ingress.progress()
+    }
+
+    /// Receive-worker progress for the current play session, independent of the render queue.
+    #[cfg(target_os = "ios")]
+    pub fn foreground_probe_progress(&self) -> (u64, u64) {
+        (
+            self.readiness_ingress
+                .latest_world_sequence
+                .load(Ordering::Acquire),
+            self.readiness_ingress
+                .radius_replies
+                .load(Ordering::Acquire),
+        )
     }
 
     pub fn record_readiness_event_consumed(&self, event: &WorldEvent) {

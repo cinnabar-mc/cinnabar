@@ -208,6 +208,7 @@ impl MenuRuntime {
             },
             play: MenuSession {
                 retry_target: None,
+                checking_connection: false,
                 intents: SessionIntents::default(),
                 session: SessionStatus::default(),
                 disconnect_message: initial.disconnect_message,

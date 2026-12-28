@@ -1,10 +1,13 @@
 //! Attach winit's game window to the single application scene declared in the iOS bundle.
 
-use std::cell::RefCell;
+use std::{
+    cell::RefCell,
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 use bevy::{
     ecs::system::NonSendMarker,
-    prelude::*,
+    prelude::{App, Changed, First, Query, With},
     window::{PrimaryWindow, RawHandleWrapper},
 };
 use objc2::{
@@ -18,6 +21,15 @@ use objc2_ui_kit::{
     UISceneSession, UIView, UIWindow, UIWindowScene, UIWindowSceneDelegate,
 };
 use winit::raw_window_handle::RawWindowHandle;
+
+// Even while active, odd after an actual background transition. A round trip is
+// observable even when Bevy runs no frames between the two UIKit callbacks.
+static SCENE_PHASE: AtomicU64 = AtomicU64::new(0);
+
+/// The current background/foreground transition number for the application scene.
+pub fn scene_phase() -> u64 {
+    SCENE_PHASE.load(Ordering::Acquire)
+}
 
 thread_local! {
     // UIKit and winit can supply their halves in either order, including on reconnection.
@@ -67,6 +79,20 @@ define_class!(
                     ),
                 }));
                 attach_window();
+            }
+        }
+
+        #[unsafe(method(sceneDidEnterBackground:))]
+        fn entered_background(&self, _scene: &UIScene) {
+            SCENE_PHASE.fetch_or(1, Ordering::Release);
+        }
+
+        #[unsafe(method(sceneDidBecomeActive:))]
+        fn became_active(&self, _scene: &UIScene) {
+            // UIKit serializes these delegate callbacks on the main thread.
+            let phase = scene_phase();
+            if phase % 2 == 1 {
+                SCENE_PHASE.store(phase.wrapping_add(1), Ordering::Release);
             }
         }
 

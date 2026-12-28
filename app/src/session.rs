@@ -24,6 +24,8 @@ mod address;
 mod cache_tests;
 mod client_id;
 mod join;
+#[cfg(target_os = "ios")]
+pub(crate) mod resume;
 mod slot;
 mod startup;
 
@@ -55,6 +57,8 @@ pub(crate) struct SessionController {
     /// Cache mode captured before this connection's core was spawned.
     blob_cache: BlobCache,
     generation: u64,
+    #[cfg(target_os = "ios")]
+    retry_on_foreground: bool,
     client_random_id: Option<protocol::ClientRandomId>,
     client_id_load: Option<
         std::sync::Mutex<std::sync::mpsc::Receiver<std::io::Result<protocol::ClientRandomId>>>,
@@ -79,6 +83,8 @@ impl SessionController {
             slot: SessionSlot::Idle,
             blob_cache: BlobCache::default(),
             generation: 1,
+            #[cfg(target_os = "ios")]
+            retry_on_foreground: false,
             client_random_id: None,
             client_id_load: None,
             transfer_hops_remaining: MAX_TRANSFER_CHAIN_HOPS,
@@ -286,6 +292,10 @@ impl SessionResources<'_, '_> {
         }
         let controller = &mut *self.controller;
         let directory = controller.slot.end();
+        #[cfg(target_os = "ios")]
+        {
+            controller.retry_on_foreground = false;
+        }
         let core = leave.section("core_shutdown");
         controller.core.stop_detached(move || {
             let _core = core;
@@ -346,6 +356,8 @@ pub(crate) fn drive_session(
     }
     drive_intents(&mut exits, &mut menu, &client_blob_cache, &mut session);
     session.publish(&mut menu);
+    #[cfg(target_os = "ios")]
+    resume::poll_session(&mut session, &mut menu);
     match session.controller.slot.trust() {
         Some(trust) => menu.sync_session_trust(trust),
         None => menu.forget_session_trust(),
@@ -422,6 +434,15 @@ fn drive_intents(
     }
     if menu.is_connecting() && session.state.client_world.session.is_some() {
         session.controller.slot.enter_world();
+        #[cfg(target_os = "ios")]
+        if !session.controller.is_local_world() {
+            session
+                .state
+                .client_world
+                .connection
+                .resume
+                .enter_world(client_shell::scene_phase());
+        }
         menu.show_world();
     }
     if let Some(intent) = menu.take_join_intent() {
@@ -447,11 +468,23 @@ pub(crate) fn recover_session_failure(
     if !menu.absorb_session_failure(&error) {
         return;
     }
+    #[cfg(target_os = "ios")]
+    let retry = session.controller.retry_on_foreground
+        || session
+            .state
+            .client_world
+            .connection
+            .resume
+            .should_retry_failure(client_shell::scene_phase(), std::time::Instant::now());
     // The network already recorded whether the server closed the session.
     session.end(EndCause::Failed {
         failure: error,
         remote_close: false,
     });
+    #[cfg(target_os = "ios")]
+    {
+        session.controller.retry_on_foreground = retry;
+    }
     session.publish(&mut menu);
 }
 

@@ -81,7 +81,7 @@ impl MenuRuntime {
     fn at_home_root(&self) -> bool {
         self.screen() == launcher::menu::MenuScreen::Home
             && self.nav.history.screens().len() == 1
-            && !self.is_connecting()
+            && !self.connection_progress_visible()
             && !self.worlds.local_ui.progress_open()
             && self.input_owner() == launcher::menu::flow::MenuInputOwner::Screen
     }
@@ -584,6 +584,7 @@ pub fn drive_menu_input(
         // A new mouse press on a Home button takes over from a finger rotating the character.
         let home_click = pointer_just_pressed && menu.nav.hovered.is_some() && menu.at_home_root();
         if menu.nav.dialog.is_some()
+            || menu.play.checking_connection
             || (menu.is_connecting() && menu.catalog.feeds.server_trust.is_some())
             || home_click
         {
