@@ -68,19 +68,25 @@ impl State {
         })
     }
 
+    /// Column and change reads remain available when a screen owns input.
+    fn connected_terrain_world(&self) -> Result<&crate::WorldObservation, TerrainReadError> {
+        if !self.grants.terrain {
+            return Err(TerrainReadError::Denied);
+        }
+        self.player_state
+            .world
+            .as_ref()
+            .ok_or(TerrainReadError::Unavailable)
+    }
+
     /// Subscribes one column request and returns its latest answer in the current world; none
     /// while it is pending.
     fn column_answer(
         &mut self,
         request: ColumnRequest,
     ) -> Result<Option<Arc<SharedAnswer>>, TerrainReadError> {
-        if !self.grants.terrain {
-            return Err(TerrainReadError::Denied);
-        }
-        let world = self.player_state.world.as_ref();
-        let scope = world
-            .map(|world| (world.session, world.dimension))
-            .ok_or(TerrainReadError::Unavailable)?;
+        let world = self.connected_terrain_world()?;
+        let scope = (world.session, world.dimension);
         if !request.is_valid() {
             return Err(TerrainReadError::InvalidQuery);
         }
@@ -101,7 +107,8 @@ impl cinnabar::extension::terrain::Host for State {
         min: TerrainPosition,
         max: TerrainPosition,
     ) -> Result<Result<cinnabar::extension::terrain::BlockChanges, TerrainReadError>> {
-        let world = match self.terrain_world()? {
+        self.charge_terrain_call()?;
+        let world = match self.connected_terrain_world() {
             Ok(world) => world,
             Err(error) => return Ok(Err(error)),
         };
@@ -111,12 +118,9 @@ impl cinnabar::extension::terrain::Host for State {
             min,
             max,
         };
-        let query = TerrainRequest::Blocks(TerrainQuery {
-            min,
-            max,
-            geometry: crate::TerrainGeometry::empty(),
-        });
-        if let Err(error) = crate::terrain_query_size(&query, [x, y, z]) {
+        if let Err(error) =
+            crate::terrain::box_size(min, max, [x, y, z], mod_api::MAX_TERRAIN_CHANGE_EXTENT)
+        {
             return Ok(Err(error));
         }
         if self.terrain.subscriptions_full()
@@ -472,6 +476,46 @@ pub(super) mod tests {
         value.terrain.refresh(0, |_, _| refresh);
         value.terrain.begin_frame();
     }
+    #[test]
+    fn block_changes_allow_large_boxes_behind_screens_within_both_corners() {
+        let mut value = state(ModGrants {
+            terrain: true,
+            ..Default::default()
+        });
+        let corner = |n| TerrainPosition { x: n, y: n, z: n };
+        let (min, max) = (corner(-64), corner(64));
+        assert!(value.read_block_changes(min, max).unwrap().is_ok());
+        value.terrain.commit();
+        value.terrain.begin_frame();
+        value.snapshot = None;
+        assert!(value.read_block_changes(min, max).unwrap().is_ok());
+        assert_eq!(
+            value.read_region(query(0), None).unwrap(),
+            Err(TerrainReadError::Unavailable)
+        );
+        assert_eq!(
+            value.read_block_changes(min, corner(65)).unwrap(),
+            Err(TerrainReadError::InvalidQuery)
+        );
+        assert!(
+            value
+                .read_block_changes(corner(1), corner(129))
+                .unwrap()
+                .is_ok()
+        );
+        for (lo, hi) in [(-129, -1), (2, 130)] {
+            assert_eq!(
+                value.read_block_changes(corner(lo), corner(hi)).unwrap(),
+                Err(TerrainReadError::OutOfRange)
+            );
+        }
+        value.player_state.world = None;
+        assert_eq!(
+            value.read_block_changes(min, max).unwrap(),
+            Err(TerrainReadError::Unavailable)
+        );
+    }
+
     #[test]
     fn block_changes_share_terrain_admission_and_clear_with_world() {
         let q = query(0);

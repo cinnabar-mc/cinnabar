@@ -301,12 +301,22 @@ pub fn terrain_query_size(
             (query.min, query.max)
         }
     };
+    box_size(min, max, position, mod_api::MAX_TERRAIN_EXTENT)
+}
+
+/// Check both included corners against the player's feet and the read's own extent.
+pub(crate) fn box_size(
+    min: crate::TerrainPosition,
+    max: crate::TerrainPosition,
+    position: [f32; 3],
+    max_extent: u8,
+) -> Result<[u8; 3], TerrainReadError> {
     let min = [min.x, min.y, min.z];
     let max = [max.x, max.y, max.z];
     let mut size = [0; 3];
     for axis in 0..3 {
         let extent = i64::from(max[axis]) - i64::from(min[axis]);
-        if !(1..=i64::from(mod_api::MAX_TERRAIN_EXTENT)).contains(&extent) {
+        if !(1..=i64::from(max_extent)).contains(&extent) {
             return Err(TerrainReadError::InvalidQuery);
         }
         size[axis] = extent as u8;

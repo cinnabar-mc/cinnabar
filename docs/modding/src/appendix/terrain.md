@@ -4,8 +4,8 @@
 `terrain.read-region`, `terrain.read-region-light`, `terrain.read-block-changes`, `terrain.find-blocks`,
 `terrain.list-columns` and `terrain.read-column`, and read local pose from
 `gameplay.read-frame` and `gameplay.read-camera`. Actor reads
-need their own grants. Screens suspend region reads, change reads and block searches, not column
-reads. Limits are `MAX_TERRAIN_*` in
+need their own grants. Region reads and block searches pause behind screens. Column and block-change
+reads remain available while connected. Limits are `MAX_TERRAIN_*` in
 [`mod-api`](https://github.com/cinnabar-mc/cinnabar/blob/main/crates/mod-api/src/lib.rs).
 
 ## Query lifecycle
@@ -30,8 +30,12 @@ ordinary frame fuel and should be incremental.
 
 ## Block changes
 
-Call `terrain.read-block-changes(min, max)` in each gameplay frame. Use the same bounds
-as a region read. Each distinct box shares the four subscription slots and eight call
+Call `terrain.read-block-changes(min, max)` each frame, including while a screen is open.
+The minimum is inclusive and the maximum exclusive. Each axis can span up to
+`MAX_TERRAIN_CHANGE_EXTENT` (128) blocks. Every included corner must lie within
+`MAX_TERRAIN_DISTANCE` (128) blocks per axis of the block containing the player's feet.
+For example, offsets of −64 through +63 fit on all three axes.
+Each distinct box shares the four subscription slots and eight call
 attempts per callback with the rest of terrain. The first batch is empty with sequence
 zero. Watching begins when that frame succeeds. Skipping the call in a successful
 frame drops the subscription. A new subscription starts over, including after a
@@ -47,7 +51,7 @@ which may have changed again or become unavailable.
 The sequence counts positions since subscription, including dropped positions.
 Repeated reads in one frame return the same batch. Only a successful frame
 acknowledges it. If more than `MAX_TERRAIN_CHANGES` (256) positions accumulated,
-`overflow` is true and only the newest 256 remain. Refresh the full region then.
+`overflow` is true and only the newest 256 remain. Refresh the watched area in smaller region reads or use column reads then.
 
 ## Light reads
 
