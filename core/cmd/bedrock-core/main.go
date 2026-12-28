@@ -548,6 +548,7 @@ func runWithResourcePackCacheFactory(
 		ServerTrust:                 serverTrust,
 		SessionTarget:               sessionTarget,
 		Device:                      &deviceProfile,
+		LoginDeviceID:               authcache.NativeLoginDeviceID(),
 		LAN:                         lanWorlds,
 	})
 	if controlServer != nil {

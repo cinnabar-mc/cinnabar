@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hashimthearab/rust-mcbe/core/authcache"
 	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/device"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
@@ -257,5 +258,27 @@ func TestSessionLoginClaimsAreSortedAndHashTheWindowsDevice(t *testing.T) {
 		if want := login.DeviceID("3703a2559ac9fc438feb1f8f169be00b"); sent.DeviceID != want {
 			t.Errorf("login device ID = %q, want %q", sent.DeviceID, want)
 		}
+	}
+}
+
+// The login device ID replaces the saved one upstream and in SelfSignedId, while offline players keep the
+// identity their saved device gave them.
+func TestSessionServerClaimsLoginDeviceID(t *testing.T) {
+	const loginID = "cce5c55d799a14039c0f3ead28b87e53"
+	profile := device.Profile{OS: protocol.DeviceWin32, Model: "Fixture", ID: "00112233445566778899aabbccddeeff"}
+	for _, test := range []struct{ configured, want login.DeviceID }{{"", authcache.LoginDeviceID(profile)}, {loginID, loginID}} {
+		server := &sessionServer{device: &profile, loginDeviceID: test.configured}
+		downstream, err := server.newDownstream(testSessionConnect(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		data := downstream.ClientData()
+		if data.DeviceID != test.want {
+			t.Errorf("configured %q: login device ID = %q, want %q", test.configured, data.DeviceID, test.want)
+		}
+		if want := authcache.OfflineIdentity(profile, data.ThirdPartyName); downstream.identity != want {
+			t.Errorf("configured %q: offline identity = %+v, want %+v", test.configured, downstream.identity, want)
+		}
+		assertSessionDialerSelfSignedID(t, downstream, login.DeriveSelfSignedID(data.ClientRandomID, string(test.want)))
 	}
 }

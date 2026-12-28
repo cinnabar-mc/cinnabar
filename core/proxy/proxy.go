@@ -66,6 +66,8 @@ type Config struct {
 	SessionTarget func(ctx context.Context, kind, value string) (string, error)
 	// Device, when set, is the install's device, claimed on every session login in place of the client's.
 	Device *device.Profile
+	// LoginDeviceID, when set, is claimed at login in place of Device.ID, which still scopes offline identity.
+	LoginDeviceID login.DeviceID
 	// LAN, when set, resolves the NetherNet LAN worlds the launcher lists.
 	LAN LANWorlds
 
@@ -126,16 +128,17 @@ func Serve(ctx context.Context, cfg Config) (err error) {
 		return errors.Join(fmt.Errorf("proxy: listen for sessions: %w", err), prepared.shutdown())
 	}
 	sessionEndpoint := &sessionServer{
-		listener:     sessionListener,
-		prepared:     prepared,
-		transfers:    transfers,
-		onDisconnect: cfg.OnDisconnect,
-		onNetwork:    cfg.NetworkObservation,
-		selectTarget: cfg.SessionTarget,
-		device:       cfg.Device,
-		dialTarget:   dial,
-		delay:        cfg.PacketDelay,
-		logger:       logger,
+		listener:      sessionListener,
+		prepared:      prepared,
+		transfers:     transfers,
+		onDisconnect:  cfg.OnDisconnect,
+		onNetwork:     cfg.NetworkObservation,
+		selectTarget:  cfg.SessionTarget,
+		device:        cfg.Device,
+		loginDeviceID: cfg.LoginDeviceID,
+		dialTarget:    dial,
+		delay:         cfg.PacketDelay,
+		logger:        logger,
 	}
 	sessionEndpoint.start(serveCtx)
 	reportListenerReady(logger, cfg.SocketDir)

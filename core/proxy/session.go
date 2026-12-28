@@ -35,16 +35,17 @@ var errSessionEnded = fmt.Errorf("proxy: session ended: %w", net.ErrClosed)
 // sessionServer serves the session endpoint, where the core makes the only Minecraft login.
 // Each connection carries one upstream session: Connect, the handoff, then raw batches both ways.
 type sessionServer struct {
-	listener     net.Listener
-	prepared     *preparedConnections
-	transfers    *TransferState
-	onDisconnect func(DisconnectInfo)
-	onNetwork    func(NetworkObservation)
-	selectTarget func(ctx context.Context, kind, value string) (string, error) // nil rejects targeted Connects
-	dialTarget   func(ctx context.Context, address string) (*resolvedUpstreamTarget, error)
-	device       *device.Profile // nil keeps the client's claimed device
-	delay        *PacketDelay
-	logger       *slog.Logger
+	listener      net.Listener
+	prepared      *preparedConnections
+	transfers     *TransferState
+	onDisconnect  func(DisconnectInfo)
+	onNetwork     func(NetworkObservation)
+	selectTarget  func(ctx context.Context, kind, value string) (string, error) // nil rejects targeted Connects
+	dialTarget    func(ctx context.Context, address string) (*resolvedUpstreamTarget, error)
+	device        *device.Profile // nil keeps the client's claimed device
+	loginDeviceID login.DeviceID  // empty claims authcache.LoginDeviceID
+	delay         *PacketDelay
+	logger        *slog.Logger
 
 	acceptDone chan struct{}
 	closing    chan struct{} // closed by close, ending an accept retry wait
@@ -150,7 +151,7 @@ func (server *sessionServer) serveConnWithPacks(ctx context.Context, raw net.Con
 	request, err := decodeSessionConnect(frame)
 	var downstream *sessionDownstream
 	if err == nil {
-		downstream, err = newSessionDownstream(request, server.device)
+		downstream, err = server.newDownstream(request)
 	}
 	if err != nil {
 		return errors.Join(err, refuseSessionConnect(raw, framed, err))
@@ -490,6 +491,15 @@ func refuseSessionConnect(raw net.Conn, framed *streamnet.FramedConn, cause erro
 	}
 	_, err = framed.Write(frame)
 	return err
+}
+
+// newDownstream claims the server's device and its login device ID for request.
+func (server *sessionServer) newDownstream(request sessionConnectRequest) (*sessionDownstream, error) {
+	downstream, err := newSessionDownstream(request, server.device)
+	if err == nil && server.device != nil && server.loginDeviceID != "" {
+		downstream.clientData.DeviceID = server.loginDeviceID
+	}
+	return downstream, err
 }
 
 // newSessionDownstream accepts only the pinned protocol and valid login client data; a device
