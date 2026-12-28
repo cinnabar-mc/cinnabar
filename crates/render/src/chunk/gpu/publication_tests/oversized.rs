@@ -313,6 +313,61 @@ fn steady_replacements_do_not_keep_a_blocked_payload_waiting_forever() {
     assert_eq!(fixture.resident(replaced), Some(2));
 }
 
+/// A section that gave up its ranges must get them back, not lose them to a payload that has
+/// waited longer; that one still uploads once the section leaves.
+#[test]
+fn an_older_waiting_payload_does_not_take_the_room_a_replacement_made() {
+    let mut fixture = Fixture::with_room_for_one();
+    let tints = ChunkBiomeTintIdentity::default();
+    let first = fixture.publish(16, ordinary_mesh(), 1, tints).unwrap();
+    let replaced = fixture.spawn(first);
+    fixture.prepare_until_resident(replaced, 1);
+    let waiting = fixture.publish(17, ordinary_mesh(), 1, tints).unwrap();
+    let waiting = fixture.spawn(waiting);
+    for _ in 0..GPU_UPDATE_STARVED_FRAMES + 8 {
+        fixture.prepare();
+    }
+
+    for generation in 2..5 {
+        let next = fixture
+            .publish(16, ordinary_mesh(), generation, tints)
+            .unwrap();
+        fixture.insert(replaced, next);
+        fixture.prepare_until_resident(replaced, generation);
+        assert_eq!(fixture.resident(waiting), None);
+    }
+
+    let last = fixture.publish(16, ordinary_mesh(), 5, tints).unwrap();
+    fixture.insert(replaced, last);
+    fixture.prepare();
+    assert_eq!(fixture.resident(replaced), None, "its ranges are retiring");
+    fixture.app.world_mut().despawn(replaced);
+    fixture.prepare_until_resident(waiting, 1);
+    assert_eq!(fixture.allowance.live_permits(), 0);
+}
+
+/// A larger replacement also needs the free space beside its predecessor, which a small payload
+/// must leave alone while the GPU still holds the predecessor.
+#[test]
+fn a_small_payload_does_not_take_the_space_beside_a_retiring_section() {
+    let mut fixture = Fixture::with_room_for_one();
+    let mut arena = fixture.app.world_mut().resource_mut::<ChunkGpuArena>();
+    arena.limits.max_quad_items = OVERSIZED_QUADS * 24 / 25;
+    let tints = ChunkBiomeTintIdentity::default();
+    let first = fixture.publish(16, ordinary_mesh(), 1, tints).unwrap();
+    let replaced = fixture.spawn(first);
+    fixture.prepare_until_resident(replaced, 1);
+
+    let larger = cube_mesh(OVERSIZED_QUADS * 19 / 20);
+    let larger = fixture.publish(16, larger, 2, tints).unwrap();
+    let small = cube_mesh(OVERSIZED_QUADS / 33);
+    let small = fixture.publish(17, small, 1, tints).unwrap();
+    fixture.insert(replaced, larger);
+    let small = fixture.spawn(small);
+    fixture.prepare_until_resident(replaced, 2);
+    assert_eq!(fixture.resident(small), None);
+}
+
 /// A payload past the adapter's binding limit can never upload. It must hold back nothing, and
 /// its section must still take a smaller mesh.
 #[test]

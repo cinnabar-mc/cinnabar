@@ -4,10 +4,12 @@ use render_scene::{ChunkRenderInstance, ChunkUploadPriority};
 pub(in crate::chunk) mod buffers;
 mod free_ranges;
 mod priority;
+mod reserved_room;
 mod residents;
 
 pub(in crate::chunk) use free_ranges::FreeRanges;
 pub(in crate::chunk) use priority::UploadView;
+pub(in crate::chunk) use reserved_room::ReservedRoom;
 pub(in crate::chunk) use residents::ResidentAllocations;
 
 /// Storage retained before the first chunk and after an idle arena is released.
@@ -252,6 +254,8 @@ pub(in crate::chunk) struct GpuUpdateFairness {
     pub(in crate::chunk) recover_untracked: bool,
     pub(in crate::chunk) last_tint_identity: Option<ChunkBiomeTintIdentity>,
     pub(in crate::chunk) model_validation: super::upload::model_validation::ModelValidationCache,
+    /// Room the latest section to give up its ranges still has to upload into.
+    pub(in crate::chunk) reserved_room: Option<ReservedRoom>,
     examination_cursor: usize,
     priority_frame: u64,
     priorities: Mutex<priority::GpuUpdatePriorities>,
@@ -272,6 +276,7 @@ impl GpuUpdateFairness {
             recover_untracked: false,
             limit,
             model_validation: Default::default(),
+            reserved_room: None,
             examination_cursor: 0,
             priority_frame: 0,
             priorities: Mutex::default(),
@@ -345,6 +350,7 @@ impl GpuUpdateFairness {
         self.last_tint_identity = None;
         self.recover_untracked = false;
         self.model_validation = Default::default();
+        self.reserved_room = None;
         self.examination_cursor = 0;
         self.priority_frame = 0;
         self.priorities = Mutex::default();
@@ -495,59 +501,6 @@ pub(in crate::chunk) fn plan_fresh_chunk_ranges(
         quad_len,
         geometry_stream_len,
         biome_len,
-    })
-}
-
-/// Whether the streams fit the adapter's limits once `resident` has left the arena.
-pub(in crate::chunk) fn fits_once_retired(
-    arena: &ChunkGpuArena,
-    resident: &RetiredArenaAllocation,
-    required: GeometryStreamCounts,
-    biome_required: u32,
-) -> bool {
-    // Finds the hole each held range would leave; copying the free lists costs too much here.
-    let fits = |len: usize,
-                free: &FreeRanges,
-                held: &Option<(Range<u32>, u32)>,
-                required: u32,
-                max_items: usize,
-                alignment: u32| {
-        probe_aligned_range(len, free, required, max_items, alignment).is_some()
-            || held.as_ref().is_some_and(|(range, capacity)| {
-                let hole = free.merged(range.start..range.start + capacity);
-                let end = if hole.end as usize == len {
-                    max_items
-                } else {
-                    hole.end as usize
-                };
-                checked_align_up(hole.start, alignment)
-                    .is_some_and(|start| start as usize + required as usize <= end)
-            })
-    };
-    let limits = arena.limits;
-    required.layout().is_some_and(|layout| {
-        fits(
-            arena.quad_len,
-            &arena.free_quads,
-            &resident.quad,
-            required.cube,
-            limits.max_quad_items,
-            1,
-        ) && fits(
-            arena.geometry_stream_len,
-            &arena.free_geometry_stream_words,
-            &resident.geometry,
-            layout.word_count,
-            limits.max_geometry_stream_words,
-            SHARED_GEOMETRY_ALIGNMENT_WORDS,
-        ) && fits(
-            arena.biome_len,
-            &arena.free_biomes,
-            &resident.biome,
-            biome_required,
-            limits.max_biome_words,
-            1,
-        )
     })
 }
 

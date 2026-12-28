@@ -2,7 +2,7 @@ use crate::chunk::*;
 use meshing::liquid::LIQUID_FACE_INSET;
 use render_scene::{
     ChunkBiomeTints, ChunkInstanceChanges, ChunkRenderInstance, ChunkTextureAssets,
-    ChunkUploadAcknowledgements, ChunkUploadBudget, RuntimeStageProfiler,
+    ChunkUploadAcknowledgements, RuntimeStageProfiler,
 };
 mod arena_writes;
 #[allow(
@@ -25,6 +25,9 @@ pub(in crate::chunk) use model_draw_bases::absolutize_partitioned_model_draw_ref
 use publication_removals::{prepare_publication_removals, retire_to_make_room};
 mod waiting;
 use waiting::{release_blocked_payloads, release_obsolete_payloads, room_is_coming};
+mod limits;
+use limits::ChunkUploadLimits;
+pub(in crate::chunk) use limits::{PreparationDeadline, frame_limits};
 mod marked_instances;
 pub(in crate::chunk) use marked_instances::ChunkInstanceQueries;
 #[derive(SystemParam)]
@@ -36,30 +39,6 @@ pub(in crate::chunk) struct ChunkUploadPublication<'w> {
         Option<ResMut<'w, crate::dropped_item_render::terrain_items::TerrainItemMeshGenerations>>,
     coverage: Option<ResMut<'w, crate::chunk::TerrainCoverage>>,
     recovery: Option<Res<'w, super::super::recovery::TerrainGpuRecovery>>,
-}
-/// Bounds pack bursts even when no publication service supplied a deadline.
-pub(in crate::chunk) fn frame_limits(budget: &ChunkUploadBudget, pack: bool) -> (usize, Duration) {
-    let config = PublicationServiceConfig::DEFAULT;
-    if pack {
-        (
-            128,
-            budget
-                .max_preparation_time
-                .min(config.covered_frame_preparation_time),
-        )
-    } else {
-        (
-            budget.max_per_frame.max(config.maximum_frame_items),
-            budget.max_preparation_time,
-        )
-    }
-}
-
-/// The upload budget, and whether a shader pack draws the terrain these uploads feed.
-#[derive(SystemParam)]
-pub(in crate::chunk) struct ChunkUploadLimits<'w> {
-    budget: Res<'w, ChunkUploadBudget>,
-    pack: Option<Res<'w, render_scene::shaderpack::ShaderPackDrawnCategories>>,
 }
 #[allow(clippy::too_many_arguments)]
 pub(in crate::chunk) fn prepare_gpu_chunks(
@@ -275,8 +254,18 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
     }
     let mut time_limited = false;
     let mut waiting = Vec::new();
-    let mut made_room = false;
-    for entity in fairness.examination_order(&selected) {
+    // A section that gave up its ranges goes first, and keeps its room while something delays it.
+    let held = fairness
+        .reserved_room
+        .take()
+        .filter(|room| selected.contains(&room.entity));
+    let reserved = held.as_ref().map(|room| room.entity);
+    let mut room =
+        held.filter(|room| upload_reservation.growth_copy_bytes > 0 || room.is_coming(&arena));
+    let others = fairness
+        .examination_order(&selected)
+        .filter(|&entity| Some(entity) != reserved);
+    for entity in reserved.into_iter().chain(others) {
         if upload_reservation.items >= frame_items {
             break;
         }
@@ -296,7 +285,10 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
         // Deferred removals already occupy resident GPU ranges. Do not admit
         // more fresh chunks while completion cannot make retirement room.
         // Replacements still use their ordinary bounded COW admission below.
-        if retirement_pressure && !arena.allocations.contains_key(&entity) {
+        if retirement_pressure
+            && reserved != Some(entity)
+            && !arena.allocations.contains_key(&entity)
+        {
             continue;
         }
         let instance_bytes = chunk_instance_upload_byte_len(instance);
@@ -408,7 +400,7 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
             arena.origin_len,
             arena.free_origins.len(),
             arena.limits.max_origin_items,
-            old.is_some(),
+            old.is_some() || reserved == Some(entity),
         ) else {
             bevy::log::warn!(
                 "chunk origin arena cannot admit this allocation while preserving COW headroom"
@@ -448,12 +440,15 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
         range_plans += 1;
         let Some(projected_ranges) = plan_fresh_chunk_ranges(&arena, stream_counts, biome_required)
         else {
-            if !made_room
+            if reserved == Some(entity) {
+                room = room.and_then(|room| room.refit(&arena, stream_counts, biome_required));
+            } else if room.is_none()
                 && (starved || !room_is_coming(&arena))
                 && let Some(resident) = retirement
-                && retire_to_make_room(&mut arena, resident, instance, stream_counts)
+                && let Some(made) =
+                    retire_to_make_room(&mut arena, resident, instance, stream_counts)
             {
-                made_room = true;
+                room = Some(made);
                 commands.entity(entity).remove::<GpuChunkAllocation>();
                 if let Some(coverage) = coverage.as_deref_mut() {
                     coverage.invalidate_column(instance.key.chunk());
@@ -461,6 +456,12 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
             }
             continue;
         };
+        if let Some(room) = &room
+            && room.entity != entity
+            && room.overlaps(&projected_ranges)
+        {
+            continue;
+        }
         let required_lengths = ArenaRequiredLengths {
             quads: projected_ranges.quad_len,
             geometry_stream_words: projected_ranges.geometry_stream_len,
@@ -527,6 +528,10 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
         };
         if !fits {
             uploads_waiting_for_growth += 1;
+            if reserved == Some(entity) {
+                let growing = arena.migration.is_some();
+                room = growing.then(|| ReservedRoom::planned(entity, &projected_ranges));
+            }
             continue;
         }
         if token.is_some_and(|token| !acknowledgements.try_reserve(instance.key, token)) {
@@ -727,7 +732,9 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
             applied_publication_permits.push(permit);
         }
         successful_updates.push(entity);
+        room = room.filter(|room| room.entity != entity);
     }
+    fairness.reserved_room = room;
     release_blocked_payloads(&arena, &waiting);
     fairness.finish_frame(&selected, &successful_updates, &urgent_updates);
 
@@ -818,26 +825,6 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
             upload_stats.chunk_updates,
             upload_stats.chunk_budget,
         );
-    }
-}
-
-/// Elapsed-time allowance for one frame's upload preparation loop, from a caller-read start.
-#[derive(Clone, Copy, Debug)]
-pub(in crate::chunk) struct PreparationDeadline {
-    started: Instant,
-    allowance: Duration,
-}
-
-impl PreparationDeadline {
-    /// Starts the allowance at the render edge's supplied observation.
-    pub(in crate::chunk) const fn new(started: Instant, allowance: Duration) -> Self {
-        Self { started, allowance }
-    }
-
-    /// Whether another candidate may be prepared at `now`; a frame that has admitted nothing
-    /// always may, so one expensive item still progresses.
-    pub(in crate::chunk) fn admits_more(self, now: Instant, admitted: usize) -> bool {
-        admitted == 0 || now.saturating_duration_since(self.started) < self.allowance
     }
 }
 
