@@ -644,6 +644,64 @@ fn a_record_that_does_not_fit_leaves_its_position_to_a_later_one() {
     }
 }
 
+/// Records take the column's room in arrival order, so one that fitted when it arrived keeps its
+/// place whatever position a later one names.
+#[test]
+fn a_later_record_does_not_take_the_room_of_a_retry_that_fitted() {
+    let chunk = ChunkKey::new(0, 0, 0);
+    let key = SubChunkKey::from_chunk(chunk, 0);
+    let retried = BlockEntityKey::new(0, 15, 0, 0);
+    let late = BlockEntityKey::new(0, 0, 0, 0);
+    let mut tail = Vec::new();
+    let full = MAX_BLOCK_ENTITY_NBT_BYTES - 16;
+    for x in 1..9 {
+        tail.extend(sized_block_entity([x, 0, 0], full));
+    }
+    // 128 bytes are left: too few for the first record of the position, enough for its retry.
+    tail.extend(sized_block_entity(retried.position(), 20_000));
+    let retry = block_entity(&"r".repeat(28), retried.position());
+    let last = block_entity(&"l".repeat(76), late.position());
+    assert_eq!((retry.len(), last.len()), (48, 96));
+    tail.extend(&retry);
+    tail.extend(last);
+
+    let mut payload = uniform_sub_chunk(0, 7);
+    payload.extend(&tail);
+    let mut by_sub_chunk = ChunkStore::new();
+    by_sub_chunk
+        .commit_decoded_sub_chunk(key, DecodedSubChunk::decode(key, &payload, &IDS))
+        .unwrap();
+    let tail = [&[0][..], &tail].concat();
+    let decoded = DecodedBlockEntities::decode_level_chunk_tail(chunk, OVERWORLD_Y, &tail);
+    let mut by_column = ChunkStore::new();
+    by_column
+        .commit_chunk_block_entities(chunk, decoded)
+        .unwrap();
+
+    for store in [by_sub_chunk, by_column] {
+        assert_eq!(store.block_entity(retried).unwrap().bytes(), retry);
+        assert!(store.block_entity(late).is_none());
+        assert_eq!(store.skipped_block_entities(), 2);
+    }
+}
+
+/// A sub-chunk tail may also replace a whole column, which must stay within its byte limit.
+#[test]
+fn a_sub_chunk_tail_committed_as_a_column_keeps_the_column_byte_limit() {
+    let chunk = ChunkKey::new(0, 0, 0);
+    let mut tail = Vec::new();
+    for x in 0..9 {
+        tail.extend(large_block_entity([x, 0, 0]));
+    }
+    let decoded =
+        DecodedBlockEntities::decode_sub_chunk_tail(SubChunkKey::from_chunk(chunk, 0), &tail);
+    let mut store = ChunkStore::new();
+    store.commit_chunk_block_entities(chunk, decoded).unwrap();
+    let column = store.chunk(chunk).unwrap();
+    assert_eq!(column.block_entities().count(), 8);
+    assert_eq!(store.skipped_block_entities(), 1);
+}
+
 #[test]
 fn scoped_tails_bound_retained_nbt_and_continue_after_budget_rejections() {
     let chunk = ChunkKey::new(0, 0, 0);

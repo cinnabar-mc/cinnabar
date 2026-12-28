@@ -1,8 +1,4 @@
-use std::{
-    collections::{BTreeMap, btree_map::Entry},
-    ops::Range,
-    sync::Arc,
-};
+use std::{collections::BTreeMap, ops::Range, sync::Arc};
 
 use thiserror::Error;
 
@@ -312,10 +308,11 @@ impl BlockEntityNbt {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecodedBlockEntities {
     entities: BTreeMap<BlockEntityKey, Arc<BlockEntityNbt>>,
-    /// Later records of a taken position, kept until the column's limit settles the first.
-    duplicates: Vec<(BlockEntityKey, Arc<BlockEntityNbt>)>,
+    /// Every usable record in arrival order, kept until the column's limit settles which stay.
+    records: Vec<(BlockEntityKey, Arc<BlockEntityNbt>)>,
     bytes_consumed: usize,
-    skipped: usize,
+    malformed: usize,
+    over_limit: usize,
 }
 
 impl DecodedBlockEntities {
@@ -330,12 +327,12 @@ impl DecodedBlockEntities {
             reader.remaining(),
         );
         decoded.bytes_consumed = payload.len();
-        decoded.fit_column(0);
+        decoded.records = Vec::new(); // the packet replaces the whole column, so the fit is final
         decoded
     }
 
-    /// Decodes every block entity after one serialized SubChunkPacket entry. Its commit applies
-    /// the column's byte limit, since only the store knows what the other sub-chunks hold.
+    /// Decodes every block entity after one serialized SubChunkPacket entry, within the byte limit
+    /// of an otherwise empty column. Its commit counts what the other sub-chunks hold.
     pub fn decode_sub_chunk_tail(sub_chunk: SubChunkKey, payload: &[u8]) -> Self {
         decode_scoped_entities(BlockEntityScope::SubChunk(sub_chunk), payload)
     }
@@ -383,31 +380,26 @@ impl DecodedBlockEntities {
     /// Records dropped because they were malformed or past a retention limit.
     #[must_use]
     pub const fn skipped(&self) -> usize {
-        self.skipped
+        self.malformed + self.over_limit
     }
 
-    /// Skips the entities that would take a column already retaining `retained` bytes past its
-    /// limit, and returns the bytes it then retains. A skipped entity leaves its position to the
-    /// first later record of it that fits.
+    /// Keeps, in arrival order, the records that fit a column already retaining `retained` bytes,
+    /// and returns the bytes it then retains. The first record with an id that fits takes its
+    /// position; without an id a record creates no actor, so it gives way to one that has an id.
     pub(crate) fn fit_column(&mut self, mut retained: usize) -> usize {
-        let mut admits = |nbt: &BlockEntityNbt| {
-            let total = retained + nbt.bytes().len();
-            let fits = total <= MAX_BLOCK_ENTITY_BYTES_PER_CHUNK;
-            if fits {
+        self.entities.clear();
+        self.over_limit = 0;
+        for (key, nbt) in &self.records {
+            let replaced = match self.entities.get(key) {
+                Some(first) if first.id().is_some() || nbt.id().is_none() => continue,
+                first => first.map_or(0, |first| first.bytes().len()),
+            };
+            let total = retained - replaced + nbt.bytes().len();
+            if total <= MAX_BLOCK_ENTITY_BYTES_PER_CHUNK {
                 retained = total;
-            }
-            fits
-        };
-        let decoded = self.entities.len();
-        self.entities.retain(|_, nbt| admits(nbt));
-        self.skipped += decoded - self.entities.len();
-        for (key, nbt) in std::mem::take(&mut self.duplicates) {
-            if let Entry::Vacant(position) = self.entities.entry(key) {
-                if admits(&nbt) {
-                    position.insert(nbt);
-                } else {
-                    self.skipped += 1;
-                }
+                self.entities.insert(*key, Arc::clone(nbt));
+            } else {
+                self.over_limit += 1;
             }
         }
         retained
@@ -471,12 +463,11 @@ enum BlockEntityScope {
 }
 
 /// Reads roots until the payload ends, as vanilla does, skipping malformed or oversized
-/// NBT and entities outside the scope. The first record with an id takes its position.
+/// NBT and entities outside the scope.
 fn decode_scoped_entities(scope: BlockEntityScope, payload: &[u8]) -> DecodedBlockEntities {
-    let mut entities = BTreeMap::new();
-    let mut duplicates = Vec::new();
+    let mut records = Vec::new();
     let mut consumed = 0;
-    let mut skipped = 0;
+    let mut malformed = 0;
     while consumed < payload.len() {
         let input = &payload[consumed..];
         if input[0] != COMPOUND_TAG {
@@ -485,12 +476,12 @@ fn decode_scoped_entities(scope: BlockEntityScope, payload: &[u8]) -> DecodedBlo
         }
         let Ok((nbt, used, semantic_error)) = BlockEntityNbt::scan_prefix(input) else {
             consumed += root_extent(input);
-            skipped += 1;
+            malformed += 1;
             continue;
         };
         consumed += used;
         if semantic_error.is_some() {
-            skipped += 1;
+            malformed += 1;
             continue;
         }
         let Some([x, y, z]) = nbt.embedded_position() else {
@@ -508,25 +499,18 @@ fn decode_scoped_entities(scope: BlockEntityScope, payload: &[u8]) -> DecodedBlo
         };
         let key = BlockEntityKey::new(dimension, x, y, z);
         if in_scope {
-            match entities.entry(key) {
-                Entry::Vacant(position) => {
-                    position.insert(Arc::new(nbt));
-                }
-                // Without an id a record creates no actor, so it holds no position from one that does.
-                Entry::Occupied(_) if nbt.id().is_none() => {}
-                Entry::Occupied(mut first) if first.get().id().is_none() => {
-                    first.insert(Arc::new(nbt));
-                }
-                Entry::Occupied(_) => duplicates.push((key, Arc::new(nbt))),
-            }
+            records.push((key, Arc::new(nbt)));
         }
     }
-    DecodedBlockEntities {
-        entities,
-        duplicates,
+    let mut decoded = DecodedBlockEntities {
+        entities: BTreeMap::new(),
+        records,
         bytes_consumed: payload.len(),
-        skipped,
-    }
+        malformed,
+        over_limit: 0,
+    };
+    decoded.fit_column(0);
+    decoded
 }
 
 /// Bytes taken by a named root that cannot be kept, whatever its size or depth. Malformed wire

@@ -664,50 +664,57 @@ impl WorldStream {
             .map(|staged| chunk_publication_byte_len(&staged.mesh, &staged.biome))
             .sum()
     }
-    /// Retries at most `limit` permit-denied completions in arrival order.
+    /// Publishes at most `limit` permit-denied completions in arrival order.
     pub(in crate::stream) fn retry_staged_mesh_completions(&mut self, limit: usize) {
-        let count = self.mesh.staged_mesh_completions.len().min(limit);
-        for index in 0..count {
-            if self.service_yield_requested()
-                || self.mesh.mesh_changes.len() >= MAX_PENDING_MESH_CHANGES
-                || (index != 0 && self.poll_budget_exhausted())
-                || !self.retry_staged_front()
-            {
-                break;
-            }
-        }
+        self.retry_staged(limit, false);
     }
 
-    /// Retries at most `limit` urgent staged completions, which staging keeps at the front.
+    /// Publishes at most `limit` urgent staged completions, which staging keeps at the front.
     pub(in crate::stream) fn retry_urgent_staged_mesh_completions(&mut self, limit: usize) {
-        for _ in 0..limit {
-            if self.mesh.mesh_changes.len() >= MAX_PENDING_MESH_CHANGES
-                || !self
-                    .mesh
-                    .staged_mesh_completions
-                    .front()
-                    .is_some_and(|completion| completion.urgent)
-                || !self.retry_staged_front()
-            {
-                break;
-            }
-        }
+        self.retry_staged(limit, true);
     }
 
-    /// Publishes the front staged completion; false when it is denied again or none is staged.
-    fn retry_staged_front(&mut self) -> bool {
-        let Some(completion) = self.mesh.staged_mesh_completions.pop_front() else {
-            return false;
-        };
-        let urgent = completion.urgent;
-        if let Some(denied) = self.publish_mesh_completion(completion) {
-            self.mesh.staged_mesh_completions.push_front(denied);
-            return false;
+    /// Publishes staged completions until a payload is denied again. A denied empty mesh keeps its
+    /// place but holds back only other empty ones, which alone wait for the same capacity.
+    fn retry_staged(&mut self, limit: usize, urgent_pass: bool) {
+        let mut published = 0;
+        let mut index = 0;
+        let mut denied_empty = None; // whether the last denied empty mesh was urgent
+        while published < limit
+            && self.mesh.mesh_changes.len() < MAX_PENDING_MESH_CHANGES
+            && let Some(staged) = self.mesh.staged_mesh_completions.get(index)
+        {
+            let urgent = staged.urgent;
+            let empty = staged.mesh.is_empty();
+            let stop = if urgent_pass {
+                !urgent
+            } else {
+                self.service_yield_requested() || (published != 0 && self.poll_budget_exhausted())
+            };
+            if stop {
+                break;
+            }
+            if empty && denied_empty.is_some_and(|denied_urgent| denied_urgent || !urgent) {
+                index += 1;
+                continue;
+            }
+            let Some(completion) = self.mesh.staged_mesh_completions.remove(index) else {
+                break;
+            };
+            if let Some(denied) = self.publish_mesh_completion(completion) {
+                self.mesh.staged_mesh_completions.insert(index, denied);
+                if !empty {
+                    break;
+                }
+                denied_empty = Some(urgent);
+                index += 1;
+                continue;
+            }
+            published += 1;
+            if !urgent {
+                self.mesh.urgent_overtakes = 0;
+            }
         }
-        if !urgent {
-            self.mesh.urgent_overtakes = 0;
-        }
-        true
     }
     /// Keeps a current mesh of any size for a later permit instead of meshing it again, `ahead` of
     /// the meshes already staged or behind them. Output permits bound the staged bytes; past the

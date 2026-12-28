@@ -454,6 +454,43 @@ fn staged_empty_front_does_not_block_payloads_under_air_pressure() {
     assert!(changes.len() <= config.maximum_frame_items);
 }
 
+/// Without removal capacity a staged empty result waits, but the geometry behind it, urgent or
+/// not, must still use the frame's payload credit.
+#[test]
+fn a_staged_empty_front_without_capacity_does_not_block_payloads() {
+    let config = render_api::PublicationServiceConfig::DEFAULT;
+    for urgent in [false, true] {
+        let (mut stream, allowance) = stream_with_staged_meshes(3);
+        let staged = &mut stream.mesh.staged_mesh_completions;
+        staged[0].mesh = ChunkMesh::default();
+        staged[1].mesh = ChunkMesh::default();
+        let payload = staged[2].key;
+        for completion in staged.iter_mut() {
+            completion.urgent = urgent;
+        }
+        allowance.begin_frame(
+            2,
+            config.maximum_frame_items,
+            config.maximum_frame_bytes,
+            0,
+            config.maximum_frame_items,
+        );
+        if urgent {
+            stream.retry_urgent_staged_mesh_completions(super::URGENT_RESULTS_PER_PASS);
+        } else {
+            stream.poll([0.0; 3], 32);
+        }
+        assert!(matches!(stream.take_mesh_changes().as_slice(),
+            [WorldMeshChange::Upsert { key, .. }] if *key == payload));
+        assert_eq!(stream.mesh.staged_mesh_completions.len(), 2);
+
+        allowance.begin_frame(3, 0, 0, 2, config.maximum_frame_items);
+        stream.poll([0.0; 3], 32);
+        assert_eq!(stream.take_mesh_changes().len(), 2);
+        assert!(stream.mesh.staged_mesh_completions.is_empty());
+    }
+}
+
 /// A fresh worker result cannot spend the last payload credit ahead of staged work.
 #[test]
 fn fresh_result_keeps_staged_publication_priority() {

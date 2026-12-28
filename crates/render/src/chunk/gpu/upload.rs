@@ -22,7 +22,7 @@ pub(in crate::chunk) use lighting::packed_lighting_records;
 #[cfg(test)]
 pub(in crate::chunk) use model_draw_bases::absolutize_model_draw_refs;
 pub(in crate::chunk) use model_draw_bases::absolutize_partitioned_model_draw_refs;
-use publication_removals::{prepare_publication_removals, retire_to_make_room};
+use publication_removals::{prepare_publication_removals, room_once_withdrawn, withdraw_resident};
 mod waiting;
 use waiting::{release_blocked_payloads, release_obsolete_payloads, room_is_coming};
 mod limits;
@@ -262,10 +262,7 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
     let reserved = held.as_ref().map(|room| room.entity);
     let mut room =
         held.filter(|room| upload_reservation.growth_copy_bytes > 0 || room.is_coming(&arena));
-    let others = fairness
-        .examination_order(&selected)
-        .filter(|&entity| Some(entity) != reserved);
-    for entity in reserved.into_iter().chain(others) {
+    for entity in fairness.examination_order(&selected, reserved) {
         if upload_reservation.items >= frame_items {
             break;
         }
@@ -310,11 +307,14 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
         } else {
             preliminary.try_reserve(*budget, instance_bytes)
         };
+        let starved = fairness.wait_age(entity) >= GPU_UPDATE_STARVED_FRAMES;
         if !can_prepare {
+            if starved && publication_permit.is_some() {
+                fairness.held_back.get_or_insert(entity);
+            }
             continue;
         }
         // Past this point only the arena, not the frame's budget, can keep a payload waiting.
-        let starved = fairness.wait_age(entity) >= GPU_UPDATE_STARVED_FRAMES;
         waiting.extend(publication_permit.map(|slot| (slot.clone(), starved)));
         let validation_limit = fairness.limit;
         let (valid, validated) =
@@ -447,6 +447,10 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
                     continue;
                 }
                 bevy::log::error!("sub-chunk geometry exceeds the GPU storage binding limit");
+                if let Some(resident) = retirement {
+                    let coverage = coverage.as_deref_mut();
+                    withdraw_resident(&mut arena, &mut commands, coverage, resident);
+                }
                 applied_tokens.extend(token.map(|token| (instance.key, token, 0)));
                 applied_publication_permits
                     .extend(publication_permit.and_then(|slot| Some((slot.clone(), slot.take()?))));
@@ -458,14 +462,10 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
             } else if room.is_none()
                 && (starved || !room_is_coming(&arena))
                 && let Some(resident) = retirement
-                && let Some(made) =
-                    retire_to_make_room(&mut arena, resident, instance, stream_counts)
+                && let Some(made) = room_once_withdrawn(&arena, &resident, instance, stream_counts)
             {
                 room = Some(made);
-                commands.entity(entity).remove::<GpuChunkAllocation>();
-                if let Some(coverage) = coverage.as_deref_mut() {
-                    coverage.invalidate_column(instance.key.chunk());
-                }
+                withdraw_resident(&mut arena, &mut commands, coverage.as_deref_mut(), resident);
             }
             continue;
         };

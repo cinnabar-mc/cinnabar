@@ -400,6 +400,72 @@ fn a_payload_past_the_adapter_limit_blocks_nothing_and_can_be_replaced() {
     assert_eq!(fixture.allowance.live_permits(), 0);
 }
 
+/// A replacement past the adapter's limit completes undrawn, so the geometry it replaces must not
+/// keep drawing or holding arena space.
+#[test]
+fn a_replacement_past_the_adapter_limit_withdraws_its_predecessor() {
+    let mut fixture = Fixture::new();
+    let mut arena = fixture.app.world_mut().resource_mut::<ChunkGpuArena>();
+    arena.limits.max_quad_items = OVERSIZED_QUADS / 2;
+    let tints = ChunkBiomeTintIdentity::default();
+    let drawn = fixture.publish(16, solid_test_mesh(), 1, tints).unwrap();
+    let entity = fixture.spawn(drawn);
+    fixture.prepare_until_resident(entity, 1);
+    assert_eq!(fixture.acknowledgements.drain().len(), 1);
+
+    let hopeless = fixture.publish(16, oversized_mesh(), 2, tints).unwrap();
+    fixture.insert(entity, hopeless);
+    fixture.prepare();
+    assert_eq!(fixture.acknowledgements.drain().len(), 1);
+    assert_eq!(fixture.resident(entity), None);
+    let world = fixture.app.world();
+    assert!(world.get::<GpuChunkAllocation>(entity).is_none());
+    fixture.prepare();
+    let arena = fixture.app.world().resource::<ChunkGpuArena>();
+    assert!(arena.retired_allocations.is_empty());
+    assert_eq!(fixture.allowance.live_permits(), 0);
+
+    let smaller = fixture.publish(16, solid_test_mesh(), 3, tints).unwrap();
+    fixture.insert(entity, smaller);
+    fixture.prepare_until_resident(entity, 3);
+}
+
+/// Every upload takes some of the frame an oversized payload needs whole, so once there is room an
+/// urgent edit in every frame must not keep it out.
+#[test]
+fn steady_urgent_uploads_cannot_starve_an_oversized_payload_that_fits() {
+    let mut fixture = Fixture::with_room_for_one();
+    let tints = ChunkBiomeTintIdentity::default();
+    let resident = fixture.publish(16, oversized_mesh(), 1, tints).unwrap();
+    let resident = fixture.spawn(resident);
+    fixture.prepare_until_resident(resident, 1);
+    let waiting = fixture.publish(17, oversized_mesh(), 1, tints).unwrap();
+    let waiting = fixture.spawn(waiting);
+    for _ in 0..GPU_UPDATE_STARVED_FRAMES + 8 {
+        fixture.prepare();
+    }
+    assert_eq!(fixture.resident(waiting), None);
+
+    let mut arena = fixture.app.world_mut().resource_mut::<ChunkGpuArena>();
+    arena.limits.max_quad_items *= 2;
+    arena.limits.max_geometry_stream_words *= 2;
+    let edited = fixture.app.world_mut().spawn_empty().id();
+    let mut generation = 0;
+    while fixture.resident(waiting).is_none() {
+        generation += 1;
+        assert!(generation < 32, "urgent uploads starve the payload");
+        let mut edit = fixture
+            .publish(18, solid_test_mesh(), generation, tints)
+            .unwrap();
+        edit.priority = ChunkUploadPriority::urgent();
+        fixture.insert(edited, edit);
+        fixture.prepare();
+    }
+    fixture.prepare_until_resident(edited, generation);
+    assert_eq!(fixture.resident(resident), Some(1));
+    assert_eq!(fixture.allowance.live_permits(), 0);
+}
+
 /// A tint revision makes a waiting payload unusable. Its replacement needs the whole publication
 /// window, which the obsolete payload must give up without being replaced first.
 #[test]

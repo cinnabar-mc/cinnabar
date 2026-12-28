@@ -266,6 +266,8 @@ pub(in crate::chunk) struct GpuUpdateFairness {
     pub(in crate::chunk) model_validation: super::upload::model_validation::ModelValidationCache,
     /// Room the latest section to give up its ranges still has to upload into.
     pub(in crate::chunk) reserved_room: Option<ReservedRoom>,
+    /// A starved payload that others left no bytes for in the latest frame; it goes first next.
+    pub(in crate::chunk) held_back: Option<Entity>,
     examination_cursor: usize,
     priority_frame: u64,
     priorities: Mutex<priority::GpuUpdatePriorities>,
@@ -287,6 +289,7 @@ impl GpuUpdateFairness {
             limit,
             model_validation: Default::default(),
             reserved_room: None,
+            held_back: None,
             examination_cursor: 0,
             priority_frame: 0,
             priorities: Mutex::default(),
@@ -301,10 +304,12 @@ impl GpuUpdateFairness {
         self.urgent_waiters.contains(&entity)
     }
 
-    /// Examines a priority prefix and a rotating tail, each bounded by the service item ceiling.
+    /// Examines `reserved` and the payload held back last frame, then a priority prefix and a
+    /// rotating tail, each bounded by the service item ceiling.
     pub(in crate::chunk) fn examination_order<'a>(
         &mut self,
         selected: &'a [Entity],
+        reserved: Option<Entity>,
     ) -> impl Iterator<Item = Entity> + use<'a> {
         let limit = PublicationServiceConfig::DEFAULT.maximum_frame_items;
         let (priority, tail) = selected.split_at(selected.len().min(limit));
@@ -312,10 +317,16 @@ impl GpuUpdateFairness {
         let count = tail.len().min(limit);
         self.examination_cursor = (start + count) % tail.len().max(1);
         let (before, after) = tail.split_at(start);
-        priority
+        let held_back = self.held_back.take();
+        let held_back =
+            held_back.filter(|entity| reserved != Some(*entity) && selected.contains(entity));
+        let first = [reserved, held_back];
+        let others = priority
             .iter()
             .chain(after.iter().chain(before).take(count))
             .copied()
+            .filter(move |&entity| !first.contains(&Some(entity)));
+        first.into_iter().flatten().chain(others)
     }
 
     pub(in crate::chunk) fn finish_frame(
@@ -361,6 +372,7 @@ impl GpuUpdateFairness {
         self.recover_untracked = false;
         self.model_validation = Default::default();
         self.reserved_room = None;
+        self.held_back = None;
         self.examination_cursor = 0;
         self.priority_frame = 0;
         self.priorities = Mutex::default();

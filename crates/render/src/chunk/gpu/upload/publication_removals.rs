@@ -103,6 +103,23 @@ pub(super) fn prepare_publication_removals(
     retirement_pressure
 }
 
+/// Stops drawing a resident at once and retires its ranges. The retirement budget must have room
+/// for it.
+pub(super) fn withdraw_resident(
+    arena: &mut ChunkGpuArena,
+    commands: &mut Commands,
+    coverage: Option<&mut crate::chunk::TerrainCoverage>,
+    resident: RetiredArenaAllocation,
+) {
+    commands
+        .entity(resident.entity)
+        .remove::<GpuChunkAllocation>();
+    if let Some(coverage) = coverage {
+        coverage.invalidate_column(resident.identity.key.chunk());
+    }
+    retire_resident(arena, resident);
+}
+
 /// Moves a resident allocation behind the GPU completion fence that frees its ranges. The
 /// retirement budget must have room for it.
 fn retire_resident(arena: &mut ChunkGpuArena, resident: RetiredArenaAllocation) {
@@ -121,12 +138,12 @@ fn retire_resident(arena: &mut ChunkGpuArena, resident: RetiredArenaAllocation) 
     arena.retired_allocations.push(resident);
 }
 
-/// Retires the resident that `instance` replaces when the arena can hold the payload only without
-/// it; keeping both would leave the replacement waiting forever. The section goes undrawn until
-/// the GPU frees the ranges, so the returned room must stay reserved for it.
-pub(super) fn retire_to_make_room(
-    arena: &mut ChunkGpuArena,
-    resident: RetiredArenaAllocation,
+/// Room for `instance` once the resident it replaces is withdrawn, or none when that would not
+/// make enough. Keeping both would leave the replacement waiting forever. The section goes undrawn
+/// until the GPU frees the ranges, so the room must stay reserved for it.
+pub(super) fn room_once_withdrawn(
+    arena: &ChunkGpuArena,
+    resident: &RetiredArenaAllocation,
     instance: &ChunkRenderInstance,
     required: GeometryStreamCounts,
 ) -> Option<ReservedRoom> {
@@ -135,9 +152,7 @@ pub(super) fn retire_to_make_room(
     } else {
         instance.biome.words().len() as u32
     };
-    let room = ReservedRoom::once_retired(arena, &resident, required, biome_words)?;
-    retire_resident(arena, resident);
-    Some(room)
+    ReservedRoom::once_retired(arena, resident, required, biome_words)
 }
 
 #[cfg(test)]
