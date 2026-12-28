@@ -294,10 +294,14 @@ fn late_terrain_during_backoff_completes_only_the_missing_slot() {
         include_bytes!("../../../../world/fixtures/uniform_non_air.bin"),
         &RAW_IDS,
     );
-    stream.record_sub_chunk_reply_admission(&protocol::SubChunkReplyAdmissionEvent {
-        dimension: key.dimension,
-        positions: vec![[key.x, key.y, key.z]],
-    });
+    stream.record_sub_chunk_reply_admission(
+        2,
+        &protocol::SubChunkReplyAdmissionEvent {
+            cache_reply_id: 0,
+            dimension: key.dimension,
+            positions: vec![[key.x, key.y, key.z]],
+        },
+    );
     apply_sub_chunk_result(&mut stream, key, PreparedSubChunkResult::Decoded(decoded));
     assert!(stream.authority.terrain().is_sub_chunk_loaded(key));
     assert!(!stream.authority.terrain().is_chunk_loaded(key.chunk()));
