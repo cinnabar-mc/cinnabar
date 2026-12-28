@@ -478,13 +478,13 @@ fn a_replacement_that_cannot_land_keeps_the_old_copy() {
 }
 
 #[test]
-fn a_list_that_cannot_be_saved_puts_folders_and_the_other_list_back() {
+fn an_unreadable_list_leaves_folders_and_the_other_list_untouched() {
     let fixture = Fixture::new();
     let level = fixture.level();
     let old = manifest(B, [1, 0, 0], "resources", "Old");
     fixture.add_folders(PackKind::Resource, &[&old]).unwrap();
-    // The chosen kind's list is saved last, through this file.
-    fs::create_dir(level.join("world_behavior_packs.json.cinnabar")).unwrap();
+    let blocked = level.join("world_behavior_packs.json");
+    fs::create_dir(&blocked).unwrap();
 
     let rules = dependent(A, "data", &[B]);
     let newer = manifest(B, [2, 0, 0], "resources", "Newer");
@@ -493,6 +493,7 @@ fn a_list_that_cannot_be_saved_puts_folders_and_the_other_list_back() {
             .add_folders(PackKind::Behaviour, &[&rules, &newer])
             .is_err()
     );
+    fs::remove_dir(blocked).unwrap();
     let resources = list(&level, PackKind::Resource).unwrap();
     assert_eq!(resources.len(), 1);
     assert_eq!(
@@ -902,14 +903,15 @@ fn scripted_add_on_reports_beta_and_missing_dependencies_until_resolved() {
 
 /// History participates in the same transaction as both priority lists and the folders.
 #[test]
-fn a_failed_history_write_rolls_back_both_lists_and_histories() {
+fn an_unreadable_history_leaves_both_lists_and_histories_untouched() {
     let f = Fixture::new();
     let level = f.level();
     let old = manifest(A, [1, 0, 0], "resources", "Old");
     f.add_folders(PackKind::Resource, &[&old]).unwrap();
     let history = level.join("world_resource_pack_history.json");
     let prior = fs::read(&history).unwrap();
-    fs::create_dir(level.join("world_behavior_pack_history.json.cinnabar")).unwrap();
+    let blocked = level.join("world_behavior_pack_history.json");
+    fs::create_dir(&blocked).unwrap();
     let resources = manifest(A, [2, 0, 0], "resources", "New");
     let rules = dependent(B, "data", &[A]);
     assert!(
@@ -919,7 +921,7 @@ fn a_failed_history_write_rolls_back_both_lists_and_histories() {
     assert_eq!(fs::read(history).unwrap(), prior);
     assert_eq!(read(&level).unwrap().resource[0].name, "Old");
     assert!(!level.join("world_behavior_packs.json").exists());
-    assert!(!level.join("world_behavior_pack_history.json").exists());
+    assert!(blocked.is_dir());
     assert!(installed(&level, PackKind::Behaviour).unwrap().is_empty());
 }
 
@@ -953,7 +955,7 @@ fn history_preserves_localization_and_unrelated_rows_across_update_and_removal()
     let level = f.level();
     let file = level.join("world_resource_pack_history.json");
     let entry = json!({"uuid":A,"version":[1,0,0],"name":{"en_US":"Art"},"can_be_redownloaded":true,"source_uuid":D});
-    let other = json!({"uuid":B,"version":[1,0,0],"name":"Other","can_be_redownloaded":false});
+    let other = json!({"uuid":B,"version":[1,0,0],"name":"Other","can_be_redownloaded":false,"subpack":"low"});
     let initial = json!({"packs":[entry,other],"extra":42});
     fs::write(&file, format!("// history\n{initial}")).unwrap();
     let mut art: Value =

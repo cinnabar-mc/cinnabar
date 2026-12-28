@@ -104,7 +104,7 @@ Existing BDS worlds continue to open normally.
 
 ## World options
 
-General settings select the name, game mode and difficulty. Advanced, Multiplayer and Cheats
+General settings select the name, game mode and difficulty. Advanced, Multiplayer, Cheats and Experiments
 use the shared option catalog in `launcher::local_worlds::options`. The catalog owns the labels,
 defaults, bounds, cheat gating and BDS destinations. Changing a cheat setting enables cheats;
 turning cheats off restores the gated rules' defaults.
@@ -142,26 +142,41 @@ Default game mode and default player permission apply on the next start. If a co
 the Game section explains that the saved change applies on the next start. Rules applied live stay
 pending until the server exits successfully. A crash or forced shutdown keeps them pending.
 
-Experiments remain unavailable. Xbox Live, Realms and
-friends-broadcast settings are not exposed on the local BDS multiplayer page. Hardcore remains
-unavailable, as do custom flat presets and Education Edition. Runtime acceptance of every option across supported BDS platforms remains open.
+For BDS worlds, the Experiments tab in Create World and Edit world offers seven switches for
+Upcoming Creator Features, Beta APIs, Experimental Creator Camera Features,
+Villager Trade Rebalancing, Experimental Voxel Shape Features, Off-hand Parity and
+Nether Spawning Rebalancing.
+You can undo a new selection before saving. Once saved, an enabled experiment stays on.
+The host preserves unknown switches and prior usage in the `experiments` compound in `level.dat`.
+Experiments cannot be changed during play.
+
+The local BDS multiplayer page omits Xbox Live, Realms and friends-broadcast settings.
+Hardcore, custom flat presets and Education Edition remain unavailable. Runtime acceptance of
+every option across supported BDS platforms remains open.
 
 ## World packs
 
-Edit world offers Resource packs and Behaviour packs for BDS worlds. A world keeps its packs in its
-own server folder: pack folders under `resource_packs/` and `behavior_packs/`, named by pack id, and
-the ordered `world_resource_packs.json` and `world_behavior_packs.json`, highest priority first. BDS
-1.26.60.6 loads a behaviour pack and accepts a configured resource pack from this layout at startup.
+Edit world offers Resource packs and Behaviour packs for BDS worlds. The launcher targets BDS
+1.26.70.3 (`server_version` in `assets/bedrock-target.json`). Each world stores packs by id in
+its own server folder and lists active packs in priority order, highest first.
+
+| Pack folders | Active list | History |
+| --- | --- | --- |
+| `resource_packs/` | `world_resource_packs.json` | `world_resource_pack_history.json` |
+| `behavior_packs/` | `world_behavior_packs.json` | `world_behavior_pack_history.json` |
 
 - Add accepts a `.mcpack`, `.mcaddon` or `.zip` file. Its packs may sit up to four folders deep or in
-  `.mcpack` files of their own. An add-on bundle contributes the packs that belong to the tab, plus
-  the packs of the other kind they depend on; the refusal names the other tab when none belong. A
-  pack goes to the front, replacing any copy with the same id. A pack that only came along with one
-  chosen keeps its place if the world lists it, and never replaces a newer copy. Within one file,
-  each pack goes above those it depends on, and packs others depend on go below the rest.
-- A change that fails puts the old copies and lists back.
+  `.mcpack` files of their own. A mixed bundle installs both kinds from either tab, including packs
+  with no dependency links. If the archive contains only the other kind, Add names the tab to use.
+  Packs on the chosen tab go to the front, replacing copies with the same id. Packs on the other
+  tab keep their existing positions and never replace newer copies. Within a list, new packs go
+  above their dependencies.
+- Installation updates history by pack UUID, recording the version and any declared subpack count.
+  Removing a pack leaves its history intact.
+  If installation fails, the launcher rolls back the pack folders, active lists and histories together.
 - For packs with variants, press Subpack to cycle through the manifest choices and back to Automatic.
-  The world list records the chosen folder. Automatic leaves it unset. During creation, a bundled
+  The active list records the chosen folder in `subpack`. Automatic omits that field. Switching
+  variants leaves priority and history unchanged. During creation, a bundled
   archive shows the choices for the pack named on its row. Edit the world to change other packs.
 - Up, Down and Remove reorder or delete a pack and its copy. Entries a world lists without holding a
   copy, such as packs a server supplies itself, are shown as not stored in the world and can be removed.

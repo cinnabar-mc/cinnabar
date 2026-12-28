@@ -156,7 +156,7 @@ closes_when = "A pinned release opens a new world, upgrades and reopens it offli
 id = "platform-local-world-options"
 kind = "defect"
 paths = ["crates/launcher/src/local_worlds"]
-summary = "A console success does not confirm the player mode; experiments, hardcore, flat presets, Education Edition, signed-out operators, the in-game Game Mode and Multiplayer section and native settings are missing."
+summary = "A console success does not confirm the player mode, and the launcher still lacks hardcore, flat presets, Education Edition, signed-out operators, the in-game Game Mode and Multiplayer section and native settings."
 closes_when = "Each option applies and is confirmed."
 
 [[gap]]
