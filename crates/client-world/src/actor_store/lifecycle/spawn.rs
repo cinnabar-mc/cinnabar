@@ -50,6 +50,11 @@ impl ActorStore {
         self.effect_members.update(&mut actor);
         if let ActorKind::Player { uuid, .. } = &actor.kind {
             self.roster.ready_appearances.changed(*uuid);
+            if self.remote_state_excluded_runtime_id != Some(runtime_id)
+                && !actor.attributes.contains_key(Attribute::Health.wire_name())
+            {
+                actor.apply_attributes(&[local_health::initial_player_health()]);
+            }
         }
         self.actors.insert(runtime_id, actor);
         self.queue_rocket_launch_audio(runtime_id);

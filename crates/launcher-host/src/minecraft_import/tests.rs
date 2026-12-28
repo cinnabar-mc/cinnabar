@@ -752,3 +752,123 @@ fn import_requires_confirmation_and_cancel_retains_the_reviewed_preview() {
     );
     assert!(repeated.state.is_none());
 }
+
+#[test]
+fn addon_import_discovers_profile_and_shared_packs_without_applying_world_content() {
+    let root = tempfile::tempdir().unwrap();
+    let mut library = library(root.path());
+    let data = root.path().join("profile");
+    let shared = root.path().join("shared");
+    let id = "11111111-1111-1111-1111-111111111111";
+    let other = "22222222-2222-2222-2222-222222222222";
+    for (base, folder, name, uuid, kind, scope) in [
+        (&data, "resource_packs", "Default", id, "resources", "any"),
+        (
+            &shared,
+            "development_resource_packs",
+            "Dev",
+            other,
+            "resources",
+            "global",
+        ),
+        (&data, "behavior_packs", "Logic", other, "data", "world"),
+        (
+            &shared,
+            "development_behavior_packs",
+            "Script",
+            id,
+            "script",
+            "world",
+        ),
+        (
+            &data,
+            "resource_packs",
+            "World",
+            "33333333-3333-3333-3333-333333333333",
+            "resources",
+            "world",
+        ),
+    ] {
+        let directory = base.join(folder).join(name);
+        std::fs::create_dir_all(&directory).unwrap();
+        let manifest = serde_json::json!({
+            "format_version": 2,
+            "header": {"uuid":uuid,"name":name,"version":[1,0,0],"pack_scope":scope},
+            "modules": [{"type":kind}],
+        });
+        std::fs::write(
+            directory.join("manifest.json"),
+            format!("// local pack\n{manifest}"),
+        )
+        .unwrap();
+    }
+    std::fs::write(
+        data.join("global_resource_packs.json"),
+        format!(r#"[{{"pack_id":"{other}","version":[1,0,0]}}]"#),
+    )
+    .unwrap();
+    let source = locations::Source {
+        root: data,
+        shared: Some(shared),
+        label: "combined".into(),
+    };
+    let mut service =
+        Service::new_with_data_root(root.path().join("cinnabar"), source.root.clone());
+    service.sources.push(source);
+    service.select(0, &state(), &library).unwrap();
+    let preview = service.preview.as_ref().unwrap();
+    assert_eq!(preview.selection.len(), 1, "{}", preview.body);
+    assert_eq!(preview.selection[0].id.to_string(), other);
+    assert_eq!(preview.packs.len(), 2);
+    assert!(
+        preview.body.contains("Logic") && preview.body.contains("Script"),
+        "{}",
+        preview.body
+    );
+    assert!(preview.body.contains("Edit World → Behaviour packs"));
+    assert!(preview.body.contains("Edit World → Resource packs"));
+    assert_eq!(preview.skipped, 0);
+    assert!(library.available().is_empty());
+    let result = apply(&mut service, state(), &mut library);
+    assert!(
+        result
+            .snapshot
+            .body
+            .contains("Edit World → Behaviour packs")
+    );
+    assert_eq!(library.available().len(), 2);
+    assert_eq!(library.active().len(), 1);
+    assert_eq!(library.active()[0].id.to_string(), other);
+}
+
+#[test]
+fn addon_import_keeps_large_local_packs_through_preview_and_restart() {
+    let root = tempfile::tempdir().unwrap();
+    let mut library = library(root.path());
+    let data = root.path().join("profile");
+    for (name, id) in [
+        ("one", "11111111-1111-1111-1111-111111111111"),
+        ("two", "22222222-2222-2222-2222-222222222222"),
+    ] {
+        sized_pack(
+            &data.join("resource_packs"),
+            name,
+            id,
+            resource_pack::MAX_ARCHIVE_BYTES,
+        );
+    }
+    let source = locations::Source {
+        root: data,
+        shared: None,
+        label: "large".into(),
+    };
+    let preview = preview::prepare(&source, &state(), &library);
+    assert_eq!(preview.packs.len(), 2, "{}", preview.body);
+    for pack in preview.packs {
+        let report = library.import_prepared(pack).unwrap();
+        library.activate(report.imported[0].id).unwrap();
+    }
+    library.apply().unwrap();
+    let mut reopened = GlobalPackLibrary::open(root.path().join("packs"), [1, 26, 50]).unwrap();
+    assert_eq!(reopened.preview().unwrap().packs().len(), 2);
+}

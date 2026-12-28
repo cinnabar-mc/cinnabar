@@ -321,6 +321,32 @@
   ],
   "structs": [
     {
+      "rust_name": "PackExperiment", "go_name": "PackExperiment",
+      "derive": ["Clone", "Debug", "Default", "Deserialize", "Eq", "PartialEq", "Serialize"],
+      "doc": "One experiment as declared by the server's pack stack.",
+      "fields": [
+        {"name": "name", "go_name": "Name", "type": "string", "doc": "Experiment name, including unknown names."},
+        {"name": "enabled", "go_name": "Enabled", "type": "bool", "doc": "Current state of the toggle."}
+      ]
+    },
+    {
+      "rust_name": "PackMetadata", "go_name": "PackMetadata",
+      "derive": ["Clone", "Debug", "Default", "Deserialize", "Eq", "PartialEq", "Serialize"],
+      "doc": "Pack negotiation for one session, independent of archive selection and StartGame settings.",
+      "fields": [
+        {"name": "offer_required", "go_name": "OfferRequired", "type": "bool", "doc": "Whether the offer required acquisition."},
+        {"name": "has_add_on_packs", "go_name": "HasAddOnPacks", "type": "bool", "doc": "The offer declares add-ons."},
+        {"name": "has_scripts", "go_name": "HasScripts", "type": "bool", "doc": "The offer declares scripts. This grants no permission to run them."},
+        {"name": "force_disable_vibrant_visuals", "go_name": "ForceDisableVibrantVisuals", "type": "bool", "doc": "The server requests that Vibrant Visuals be disabled."},
+        {"name": "world_template_uuid", "go_name": "WorldTemplateUUID", "type": "string", "doc": "Template identifier from the offer."},
+        {"name": "world_template_version", "go_name": "WorldTemplateVersion", "type": "string", "doc": "Template version from the offer."},
+        {"name": "base_game_version", "go_name": "BaseGameVersion", "type": "string", "doc": "Base game version for pack loading."},
+        {"name": "experiments", "go_name": "Experiments", "type": "list:PackExperiment", "doc": "Stack toggles in packet order, including duplicates and disabled entries."},
+        {"name": "experiments_previously_toggled", "go_name": "ExperimentsPreviouslyToggled", "type": "bool", "doc": "Experiment history supplied with the stack."},
+        {"name": "editor_pack_types", "go_name": "EditorPackTypes", "type": "u8", "doc": "Requested built-in editor packs."}
+      ]
+    },
+    {
       "rust_name": "CinnabarCosmeticSlot",
       "go_name": "CinnabarCosmeticSlot",
       "doc": "One namespaced cosmetic item in a supported slot.",
@@ -578,7 +604,7 @@
   "relay": {
     "framing": "Every Hello and control message is nonzero u32 big-endian JSON length followed by that many UTF-8 bytes. Stream/message chunks are arbitrary. Play bytes after Hello use the existing bridge framing unchanged.",
     "control_hello": {"version": 3, "channel": "control", "channels": ["control", "play"], "resume": "optional bearer"},
-    "play_hello": {"version": 3, "channel": "play", "generation": 1, "join": "fresh nonzero identity for pack-stream delivery; omitted by legacy peers", "resume": "required for WebSocket; omitted for authenticated WebTransport"},
+    "play_hello": {"version": 3, "channel": "play", "generation": 1, "join": "fresh nonzero identity for pack-stream delivery; omitted by legacy peers", "pack_metadata": "true accepts pack_metadata and stack_required in the handoff", "resume": "required for WebSocket; omitted for authenticated WebTransport"},
     "welcome": {"type": "welcome", "version": 3, "resume": "rotated bearer", "generation": 1, "expires_seconds": 120},
     "request": {"op": "sign_in, sign_out or pong", "resume": "pong echoes the bearer from the received ping"},
     "event": "account carries auth.v1 under account; connect carries ConnectProgress under connect; error carries a public code under error. ping carries the same capability fields as welcome and requires pong with that resume bearer. Unanswered pings repeat the pending bearer and report its remaining expiry. Unknown fields are optional extensions; unknown operations receive error. Malformed framing ends the transport.",
@@ -587,6 +613,7 @@
       {"version": 3, "channel": "control", "channels": ["control", "play"]},
       {"version": 3, "channel": "play", "generation": 1},
       {"version": 3, "channel": "play", "generation": 1, "join": 2},
+      {"version": 3, "channel": "play", "generation": 1, "join": 2, "pack_metadata": true},
       {"type": "welcome", "version": 3, "resume": "test-token", "generation": 1, "expires_seconds": 120},
       {"op": "sign_in"},
       {"op": "pong", "resume": "test-token"},

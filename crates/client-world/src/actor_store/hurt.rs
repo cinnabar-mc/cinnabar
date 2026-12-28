@@ -850,4 +850,28 @@ mod tests {
         );
         assert!(!actor.status.dead);
     }
+
+    #[test]
+    fn remote_player_health_tracks_death_and_respawn_without_attributes() {
+        use actor_animation::AnimatedActor;
+        let protocol::ActorEvent::Spawn(mut player) = spawn() else {
+            unreachable!()
+        };
+        player.kind = protocol::ActorKind::Player {
+            uuid: [7; 16],
+            username: "Fixture".into(),
+        };
+        let mut store = ActorStore::new(1, 0);
+        store.apply(1, 1, protocol::ActorEvent::Spawn(player));
+        let health = |store: &ActorStore| {
+            let health = store.get(7).unwrap().health().unwrap();
+            assert_eq!(health.max, crate::DEFAULT_PLAYER_HEALTH);
+            health.current
+        };
+        assert_eq!(health(&store), crate::DEFAULT_PLAYER_HEALTH);
+        store.apply(1, 2, status(ActorStatusKind::Death));
+        assert_eq!(health(&store), 0.0);
+        store.apply(1, 3, status(ActorStatusKind::SpawnAlive));
+        assert_eq!(health(&store), crate::DEFAULT_PLAYER_HEALTH);
+    }
 }

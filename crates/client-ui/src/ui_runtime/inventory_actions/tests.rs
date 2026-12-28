@@ -420,11 +420,11 @@ fn an_iconless_group_lists_its_items_flat_and_never_shows_its_name() {
         creative_rows(&runtime, &player),
         [Row::Head(0), Row::Item(3), Row::Item(4), Row::Head(2)]
     );
-    for index in [1, 2] {
+    for (index, network_id) in [(1, 3), (2, 4)] {
         let (stack, name) =
             crate::ui_runtime::presentation::forms::recipe_book_hover(&player, &runtime, index)
                 .unwrap();
-        assert_eq!(stack.network_id, i32::from(index) + 2);
+        assert_eq!(stack.network_id, network_id);
         assert_eq!(name, None);
     }
 }

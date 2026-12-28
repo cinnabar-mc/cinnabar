@@ -155,7 +155,7 @@ fn world_pivot(pivot: [f32; 3]) -> [f32; 3] {
 /// Authored X/Y/Z rotation as the angles applied in the X-mirrored block frame, X then Y then Z.
 ///
 /// In the authored frame Bedrock turns X and Z opposite to a right-handed rotation (the
-/// entity rig's convention). Mirroring X reverses the Y and Z turns, so here only X is negated.
+/// entity rig's convention). Mirroring X reverses the Y and Z turns, leaving X and Y negated.
 fn world_angles(rotation: [f32; 3]) -> [f32; 3] {
     [-rotation[0], -rotation[1], rotation[2]]
 }

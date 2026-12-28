@@ -340,9 +340,7 @@ fn recipe_background(
 /// field, or the layout toggle that flips the panel.
 pub(crate) fn book_hit(region: &HitRegion, shown: bool) -> Option<InventoryCellHit> {
     if region.collection.as_deref() == Some(COLLECTION) {
-        return Some(InventoryCellHit::RecipeBook(
-            u16::try_from(region.collection_index?).ok()?,
-        ));
+        return Some(InventoryCellHit::RecipeBook(region.collection_index?));
     }
     if region.kind == HitKind::EditBox && shown {
         return Some(InventoryCellHit::CreativeSearch);

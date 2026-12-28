@@ -27,32 +27,35 @@ pub(super) fn prepare_particles(
         .collect();
     let mut effect_bytes: usize = effects.values().map(|effect| effect.bytes.len()).sum();
     let texture_bytes: usize = textures.values().map(|texture| texture.rgba8.len()).sum();
-    for (_, bytes) in super::layered_json(view, "particles/") {
-        if bytes.len() > assets::MAX_PARTICLE_EFFECT_BYTES {
-            continue;
-        }
+    let materials = particle_materials(view);
+    // Only a valid later declaration replaces an effect from the base or an earlier entry.
+    let files = view.read_archive_files(
+        "particles/",
+        ".json",
+        assets::MAX_PARTICLE_EFFECT_BYTES as u64,
+    );
+    for (_, bytes) in super::bounded_json(files) {
         let Some(root) = parse_pack_json(&bytes) else {
             continue;
         };
         let Some(identifier) = root["particle_effect"]["description"]["identifier"].as_str() else {
             continue;
         };
+        let previous = effects.get(identifier);
         if identifier.is_empty()
             || identifier.len() > assets::MAX_PARTICLE_KEY_BYTES
-            || (effects.len() >= assets::MAX_PARTICLE_EFFECTS && !effects.contains_key(identifier))
+            || (effects.len() >= assets::MAX_PARTICLE_EFFECTS && previous.is_none())
         {
             continue;
         }
-        let next_bytes = effect_bytes
-            - effects
-                .get(identifier)
-                .map_or(0, |effect| effect.bytes.len())
-            + bytes.len();
+        let next_bytes =
+            effect_bytes - previous.map_or(0, |effect| effect.bytes.len()) + bytes.len();
         if !effects_fit(
             next_bytes,
             texture_bytes,
             assets::MAX_PARTICLE_CARRIER_BYTES,
-        ) {
+        ) || (previous.is_some() && !::particles::is_valid_effect(&bytes, &materials))
+        {
             continue;
         }
         effect_bytes = next_bytes;
@@ -60,7 +63,7 @@ pub(super) fn prepare_particles(
             identifier.into(),
             ParticleEffectFile {
                 identifier: identifier.into(),
-                bytes: Arc::from(bytes),
+                bytes,
             },
         );
     }
@@ -84,7 +87,6 @@ pub(super) fn prepare_particles(
         || Sha256::digest(b"Cinnabar optional particle layer").into(),
         RuntimeParticleAssets::source_manifest_sha256,
     );
-    let materials = particle_materials(view);
     match RuntimeParticleAssets::from_parts(identity, textures, effects) {
         Ok(assets) => {
             let mut system =
@@ -204,6 +206,70 @@ fn prepare_textures(
 mod tests {
     use super::*;
     use assets::entity::material::EntityMaterialBlendFactor as Factor;
+
+    #[test]
+    fn large_pack_reload_keeps_late_effects_and_higher_layers() {
+        let names: Vec<_> = (0..=resource_pack::MAX_WINNING_FILES)
+            .map(|i| format!("particles/{i:05}.json"))
+            .collect();
+        let effects: Vec<_> = (0..names.len())
+            .map(|i| TINTED.replace("test:tint", &format!("test:effect_{i}")))
+            .collect();
+        let lower: Vec<_> = names
+            .iter()
+            .zip(&effects)
+            .map(|(path, effect)| (path.as_str(), effect.as_bytes()))
+            .collect();
+        let packs =
+            super::super::tests::stack(&[&lower, &[("particles/tint.json", TINTED.as_bytes())]]);
+        let system = prepare_particles(&packs, None, None);
+        for i in 0..names.len() {
+            assert!(system.has_effect(&format!("test:effect_{i}")), "effect {i}");
+        }
+        assert!(system.has_effect("test:tint"));
+    }
+
+    #[test]
+    fn duplicate_particle_ids_follow_zip_order_and_invalidate_reloads() {
+        use pack_runtime::reload_diff::{Changes, Dependencies, Subscriber, compile};
+        use resource_pack::PackAdmission;
+
+        let double = TINTED.replace(r#""num_particles":1"#, r#""num_particles":2"#);
+        let a = ("particles/a.json", TINTED.as_bytes());
+        let z = ("particles/z.json", double.as_bytes());
+        let before = super::super::tests::view(&[a, z]).shared_stack();
+        let after = super::super::tests::view(&[z, a]);
+        let mut dependencies = Dependencies::default();
+        let initial = compile(Subscriber::Particles, &before, &mut dependencies, |view| {
+            prepare_particles(view, None, None)
+        });
+        let count = |mut system: ::particles::ParticleSystem| {
+            system
+                .spawn(&::particles::SpawnRequest {
+                    effect: "test:tint".into(),
+                    ..Default::default()
+                })
+                .unwrap();
+            system.tick(0.02, &::particles::EmptyWorld);
+            system.live_particles()
+        };
+        assert_eq!(count(initial), 2);
+        let layered = super::super::tests::stack(&[&[z], &[a]]);
+        assert_eq!(count(prepare_particles(&layered, None, None)), 1);
+        assert_eq!(count(prepare_particles(&after, None, None)), 1);
+        let previous = PackAdmission::Validated(before);
+        assert!(Changes::between(after.stack(), Some((&previous, &dependencies))).particles);
+    }
+
+    #[test]
+    fn invalid_last_particle_in_zip_keeps_the_valid_effect() {
+        let invalid = TINTED.replace(r#""max_lifetime":1"#, r#""max_lifetime":[]"#);
+        let view = super::super::tests::view(&[
+            ("particles/a.json", TINTED.as_bytes()),
+            ("particles/b.json", invalid.as_bytes()),
+        ]);
+        assert!(prepare_particles(&view, None, None).has_effect("test:tint"));
+    }
 
     #[test]
     fn pack_animations_schedule_their_effects() {

@@ -302,7 +302,7 @@ forbidden_transitive_dependencies = ["app", "cinnabar", "asset-compiler", "pack-
 [[crates]]
 name = "pack-compiler"
 path = "crates/pack-compiler"
-allowed_dependencies = ["pack-compile-input", "pack-json", "assets"]
+allowed_dependencies = ["pack-compile-input", "pack-json", "assets", "particles"]
 forbidden_dependencies = ["pack-entity-compiler", "pack-font-compiler", "asset-compiler", "clap"]
 forbidden_transitive_dependencies = ["app", "cinnabar", "asset-compiler", "clap", "protocol", "client-world", "chunk-pipeline", "render"]
 

@@ -668,6 +668,10 @@ fn bootstrap_registration_preserves_palette_mapping_and_replaces_custom_collisio
     assert!(!registries.sequential.contains_runtime_id(ids.start));
     assert!(registries.hashed.contains_runtime_id(hash));
 
+    let registration = registries.begin_session_blocks(&custom, false);
+    assert!(registration.supported);
+    assert!(!registries.hashed.contains_runtime_id(hash));
+    registries.begin_session_blocks(&custom, true);
     let registration = registries.begin_session_blocks(&protocol::CustomBlocks::default(), true);
     assert!(registration.supported);
     assert!(!registries.hashed.contains_runtime_id(hash));

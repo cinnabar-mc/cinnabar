@@ -70,6 +70,8 @@ pub struct RenderTextureLayer {
     pub color: [f32; 4],
     /// Blended over the texture; alpha 0 when unset.
     pub overlay: [f32; 4],
+    /// An active, transparent hurt colour cancels the inherited damage flash.
+    pub suppress_overlay: bool,
     /// Bones this layer does not draw.
     pub hidden_bones: Arc<[u32]>,
     /// `uv_anim` `[offset u, offset v, scale u, scale v]`: `uv = offset + uv * scale`.
@@ -697,8 +699,12 @@ fn evaluate_layer_into(
         [1.0; 4]
     };
     let tint = color(evaluator, variables, layer.color, default_tint, budget)?;
-    let fire = fire_overlay(evaluator);
-    let overlay = if let Some(default) = fire {
+    let hurt = layer.hurt_color.is_some() && evaluator.actor.shows_damage();
+    // A death mask reads its coverage from the hurt colour even without a damage flash.
+    let death_mask = material == assets::EntityRenderMaterial::DissolveDepth
+        && evaluator.actor.is_dead()
+        && layer.hurt_color.is_some();
+    let overlay = if !death_mask && let Some(default) = fire_overlay(evaluator) {
         if layer.on_fire_color.is_some() {
             color(evaluator, variables, layer.on_fire_color, [0.0; 4], budget)?
         } else {
@@ -706,7 +712,7 @@ fn evaluate_layer_into(
         }
     } else {
         let overlay = color(evaluator, variables, layer.overlay_color, [0.0; 4], budget)?;
-        if evaluator.actor.shows_damage() {
+        if hurt || death_mask {
             color(evaluator, variables, layer.hurt_color, overlay, budget)?
         } else {
             overlay
@@ -810,6 +816,7 @@ fn evaluate_layer_into(
         multitexture: grouped,
         color: tint,
         overlay,
+        suppress_overlay: hurt && overlay[3] <= 0.0,
         hidden_bones: Arc::clone(&hidden_bones),
         uv_anim,
         geometry,

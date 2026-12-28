@@ -15,7 +15,7 @@ use crate::{
     item::{normalize_item_registry, with_block_items},
 };
 
-/// What StartGame and its item registry establish for one session, read once at login.
+/// Pack negotiation, StartGame and item registry facts for one session, read once at login.
 /// `Default` is an otherwise empty StartGame with an empty registry.
 #[derive(Clone, Debug)]
 pub struct GameData {
@@ -28,6 +28,8 @@ pub struct GameData {
     pub player_property_data: Arc<[u8]>,
     pub environment: WorldEnvironmentBootstrap,
     pub settings: StartupSettings,
+    /// The pack stack has its own experiments and version, independent of level settings.
+    pub pack_metadata: Option<Arc<bridge::PackMetadata>>,
     pub items: StartupItems,
     /// StartGame's custom block definitions; malformed ones are skipped.
     pub custom_blocks: CustomBlocks,
@@ -90,6 +92,7 @@ impl GameData {
             player_rotation: start_game.rotation.to_array(),
             player_property_data: Arc::from(start_game.player_property_data.0.as_ref()),
             environment: WorldEnvironmentBootstrap::from_start_game(start_game),
+            pack_metadata: None,
             settings: StartupSettings {
                 base_game_version: start_game
                     .settings
