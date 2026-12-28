@@ -415,6 +415,10 @@ impl WorldStream {
             queued_decode_jobs: self.decode.pending_decode.len(),
             in_flight_decode_jobs: self.decode.in_flight_decode_jobs,
             completed_decode_results,
+            decode_errors: self
+                .stats
+                .decode_errors
+                .saturating_add(self.authority.terrain().skipped_block_entities()),
             pending_retry_requests: self.requests.queued_retry_count(),
             awaiting_sub_chunk_responses: self.requests.deadlines.len(),
             ..self.stats
