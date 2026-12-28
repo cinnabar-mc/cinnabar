@@ -87,6 +87,25 @@ struct PublicationAllowanceState {
     live: BTreeMap<u64, LivePermit>,
 }
 
+impl PublicationAllowanceState {
+    /// The part of one frame's bytes a payload takes, or none while it must wait. A payload larger
+    /// than the frame takes all of it; comparing its real size would refuse it forever.
+    fn payload_charge(&self, bytes: u64) -> Option<u64> {
+        let charge = bytes.min(self.config.maximum_frame_bytes);
+        (bytes != 0
+            && self.remaining_items != 0
+            && self.frame_remaining_operations != 0
+            && charge <= self.remaining_bytes
+            && charge <= self.frame_remaining_bytes
+            && self.live_payload_items < self.config.maximum_frame_items
+            && self
+                .live_payload_bytes
+                .checked_add(charge)
+                .is_some_and(|total| total <= self.config.maximum_frame_bytes))
+        .then_some(charge)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct PublicationAllowance {
     inner: Arc<Mutex<PublicationAllowanceState>>,
@@ -158,28 +177,22 @@ impl PublicationAllowance {
             issued_zero_byte_operations.min(state.config.maximum_zero_byte_operations_per_frame);
     }
 
+    /// Whether a payload of `bytes` would be admitted now.
+    #[must_use]
+    pub fn admits_payload(&self, bytes: u64) -> bool {
+        self.lock().payload_charge(bytes).is_some()
+    }
+
+    /// Admits a payload within the remaining credit; see [`Self::admits_payload`]. One larger than
+    /// a whole frame needs a full frame of credit and nothing else live, so it runs alone.
     #[must_use]
     pub fn try_admit_payload(&self, bytes: u64) -> Option<PublicationPermit> {
-        if bytes == 0 {
-            return None;
-        }
         let mut state = self.lock();
-        if state.remaining_items == 0
-            || state.frame_remaining_operations == 0
-            || bytes > state.remaining_bytes
-            || bytes > state.frame_remaining_bytes
-            || state.live_payload_items >= state.config.maximum_frame_items
-            || state
-                .live_payload_bytes
-                .checked_add(bytes)
-                .is_none_or(|total| total > state.config.maximum_frame_bytes)
-        {
-            return None;
-        }
+        let charge = state.payload_charge(bytes)?;
         state.remaining_items = state.remaining_items.checked_sub(1)?;
-        state.remaining_bytes = state.remaining_bytes.checked_sub(bytes)?;
+        state.remaining_bytes = state.remaining_bytes.saturating_sub(bytes);
         state.frame_remaining_operations = state.frame_remaining_operations.checked_sub(1)?;
-        state.frame_remaining_bytes = state.frame_remaining_bytes.checked_sub(bytes)?;
+        state.frame_remaining_bytes = state.frame_remaining_bytes.checked_sub(charge)?;
         Some(insert_permit(
             &mut state,
             &self.inner,
@@ -738,6 +751,37 @@ mod tests {
             .into_gpu_prepared_with_additional_bytes(1)
             .unwrap_err();
         assert!(permit.retire());
+    }
+
+    /// A payload no frame can hold waits for a full frame of credit and an empty pipeline, then
+    /// spends what it really uploads.
+    #[test]
+    fn a_payload_larger_than_a_frame_is_admitted_alone() {
+        let config = PublicationServiceConfig::DEFAULT;
+        let frame = config.maximum_frame_bytes;
+        for bytes in [frame + 1, config.maximum_burst_bytes + 1] {
+            let allowance = PublicationAllowance::new(config);
+            allowance.begin_frame(1, 8, frame - 1, 0, config.maximum_frame_items);
+            assert!(
+                allowance.try_admit_payload(bytes).is_none(),
+                "partial credit"
+            );
+            let small = allowance.try_admit_payload(1).unwrap();
+            allowance.begin_frame(2, 8, frame, 0, config.maximum_frame_items);
+            assert!(!allowance.admits_payload(bytes), "another payload is live");
+            assert!(small.retire());
+            assert!(allowance.admits_payload(bytes));
+            let credit = allowance.remaining_bytes();
+            let large = allowance.try_admit_payload(bytes).unwrap();
+            assert_eq!(large.bytes(), Some(bytes));
+            assert_eq!(allowance.remaining_bytes(), credit.saturating_sub(bytes));
+            assert_eq!(allowance.frame_remaining_bytes(), 0);
+            allowance.begin_frame(3, 8, frame, 0, config.maximum_frame_items);
+            assert!(!allowance.admits_payload(1), "it runs alone until retired");
+            assert!(large.retire());
+            assert!(allowance.admits_payload(1));
+            assert_eq!(allowance.live_payload_bytes(), 0);
+        }
     }
 
     #[test]

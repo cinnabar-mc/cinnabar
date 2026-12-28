@@ -701,6 +701,13 @@ closes_when = "Matched captures pass."
 
 # Block entities
 [[gap]]
+id = "world-block-entity-nbt-limits"
+kind = "provisional"
+paths = ["crates/world/src/block_entity.rs"]
+summary = "A block entity or saved palette entry past 1 MiB, 64 levels, 16,384 tags or list elements, or a 64 KiB string is skipped, as are block entities past 8 MiB in one column; vanilla reads until the payload ends."
+closes_when = "Each limit is matched to vanilla or replaced by one that cannot drop valid data."
+
+[[gap]]
 id = "world-block-entity-routes"
 kind = "defect"
 paths = ["crates/render-model/src/block_entity/mod.rs"]

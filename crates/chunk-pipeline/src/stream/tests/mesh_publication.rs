@@ -427,10 +427,7 @@ fn staged_empty_front_does_not_block_payloads_under_air_pressure() {
         .map(|completion| completion.key)
         .collect::<BTreeSet<_>>();
     let empty = stream.mesh.staged_mesh_completions.front_mut().unwrap();
-    let old_bytes = chunk_publication_byte_len(&empty.mesh, &empty.biome);
     empty.mesh = ChunkMesh::default();
-    let new_bytes = chunk_publication_byte_len(&empty.mesh, &empty.biome);
-    stream.mesh.staged_mesh_bytes -= old_bytes - new_bytes;
     let config = render_api::PublicationServiceConfig::DEFAULT;
     for x in 10..10 + config.maximum_zero_byte_operations_per_frame as i32 {
         stream.mark_dirty_exact(SubChunkKey::new(0, x, 8, 0), Instant::now());
@@ -461,7 +458,6 @@ fn staged_empty_front_does_not_block_payloads_under_air_pressure() {
 fn fresh_result_keeps_staged_publication_priority() {
     let (mut stream, allowance) = stream_with_staged_meshes(2);
     let fresh = stream.mesh.staged_mesh_completions.pop_back().unwrap();
-    stream.mesh.staged_mesh_bytes -= chunk_publication_byte_len(&fresh.mesh, &fresh.biome);
     let older = stream.mesh.staged_mesh_completions.front().unwrap().key;
     stream.mesh.mesh_tx.send(fresh).unwrap();
     let config = render_api::PublicationServiceConfig::DEFAULT;
@@ -470,6 +466,100 @@ fn fresh_result_keeps_staged_publication_priority() {
     assert!(matches!(stream.take_mesh_changes().as_slice(),
         [WorldMeshChange::Upsert { key, .. }] if *key == older));
     assert_eq!(stream.mesh.staged_mesh_completions.len(), 1);
+}
+
+/// A cube mesh whose publication takes just over `bytes`.
+fn mesh_over(bytes: u64) -> ChunkMesh {
+    use ::meshing::{Face, FaceConnectivity, PackedQuad, PackedQuadLighting};
+    let quad_bytes = size_of::<PackedQuad>() + size_of::<PackedQuadLighting>();
+    let quads = usize::try_from(bytes).unwrap() / quad_bytes + 1;
+    ChunkMesh::from_streams(
+        vec![PackedQuad::new([0; 3], Face::PositiveY, 1, 1, 1); quads],
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        FaceConnectivity::default(),
+    )
+}
+
+/// A finished mesh waits for credit whatever its size; meshing the same revision again cannot
+/// make it smaller, so it would repeat forever and leave the section missing.
+#[test]
+fn a_mesh_too_large_for_one_frame_publishes_without_being_meshed_again() {
+    let config = render_api::PublicationServiceConfig::DEFAULT;
+    for bytes in [
+        config.maximum_frame_bytes * 3 / 4,
+        config.maximum_frame_bytes,
+    ] {
+        let (mut stream, allowance) = stream_with_staged_meshes(1);
+        let mut completion = stream.mesh.staged_mesh_completions.pop_front().unwrap();
+        completion.mesh = mesh_over(bytes);
+        let key = completion.key;
+        let expected = chunk_publication_byte_len(&completion.mesh, &completion.biome);
+        assert!(expected > bytes);
+        stream.mesh.mesh_tx.send(completion).unwrap();
+        let mut dispatched = 0;
+        let mut published = None;
+        for frame in 2..14 {
+            allowance.begin_frame(
+                frame,
+                config.maximum_frame_items,
+                config.maximum_frame_bytes / 8,
+                config.maximum_zero_byte_operations_per_frame,
+                config.maximum_frame_items,
+            );
+            dispatched += stream.poll([0.0; 3], 32).mesh_jobs_dispatched;
+            published =
+                published.or(stream.take_mesh_changes().into_iter().find_map(
+                    |change| match change {
+                        WorldMeshChange::Upsert {
+                            key: published,
+                            permit: Some(permit),
+                            ..
+                        } if published == key => permit.bytes(),
+                        _ => None,
+                    },
+                ));
+        }
+        assert_eq!(dispatched, 0, "a finished {expected}-byte mesh was rebuilt");
+        assert_eq!(published, Some(expected));
+        assert!(stream.mesh.staged_mesh_completions.is_empty());
+        assert_eq!(allowance.live_permits(), 0);
+    }
+}
+
+/// Fresh results that fit each frame's credit must not keep spending what a larger staged mesh
+/// is waiting to collect.
+#[test]
+fn fresh_results_cannot_starve_a_larger_staged_mesh() {
+    const FRESH_BYTES: u64 = 64 * 1024;
+    let (mut stream, allowance) = stream_with_staged_meshes(16);
+    let mut fresh = std::mem::take(&mut stream.mesh.staged_mesh_completions);
+    let mut large = fresh.pop_front().unwrap();
+    large.mesh = mesh_over(4 * FRESH_BYTES);
+    let key = large.key;
+    stream.mesh.staged_mesh_completions.push_back(large);
+    let config = render_api::PublicationServiceConfig::DEFAULT;
+    let mut published = Vec::new();
+    for (frame, mut completion) in (2..).zip(fresh) {
+        completion.mesh = mesh_over(FRESH_BYTES);
+        let credit = chunk_publication_byte_len(&completion.mesh, &completion.biome);
+        stream.mesh.mesh_tx.send(completion).unwrap();
+        allowance.begin_frame(
+            frame,
+            config.maximum_frame_items,
+            credit,
+            config.maximum_zero_byte_operations_per_frame,
+            config.maximum_frame_items,
+        );
+        stream.poll([0.0; 3], 32);
+        published.extend(stream.take_mesh_changes().iter().map(WorldMeshChange::key));
+    }
+    let turn = published.iter().position(|&published| published == key);
+    assert_eq!(turn, Some(0), "published {published:?} first");
+    assert!(published.len() > 1, "fresh results follow the staged mesh");
 }
 
 /// An urgent retry publishes before ordinary air even when that ordinary section is closer.

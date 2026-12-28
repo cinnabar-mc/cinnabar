@@ -242,14 +242,9 @@ impl ChunkRenderQueue {
         if !permit_matches {
             return Err((mesh, biome, publication_permit));
         }
-        let old_bytes = self.pending.get(&key).map_or(0, pending_upload_byte_len);
         let replaces_existing = self.pending.contains_key(&key) || self.removals.contains_key(&key);
         let next_items = self.retained_len() + usize::from(!replaces_existing);
-        let next_bytes = self
-            .pending_bytes
-            .saturating_sub(old_bytes)
-            .saturating_add(expected_bytes);
-        if next_items > self.limits.max_items || next_bytes > self.limits.max_bytes {
+        if next_items > self.limits.max_items {
             return Err((mesh, biome, publication_permit));
         }
         let publication_permit = match publication_permit.into_handoff() {
@@ -539,7 +534,9 @@ impl ChunkRenderQueue {
             .pending_bytes
             .saturating_sub(old_bytes)
             .saturating_add(chunk_publication_byte_len(&mesh, &biome));
-        if next_items > self.limits.max_items || next_bytes > self.limits.max_bytes {
+        // Live permits already bound the bytes they cover, including one payload of any size.
+        let over_bytes = publication_permit.is_none() && next_bytes > self.limits.max_bytes;
+        if next_items > self.limits.max_items || over_bytes {
             return Err((mesh, biome));
         }
         let previous_generation = self.previous_manifest_generation(key);

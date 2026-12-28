@@ -45,7 +45,12 @@ impl WorldStream {
         }
         let occupied = self.mesh.admitted_mesh_jobs.load(Ordering::Acquire);
         let mesh_worker_cap = super::admission::mesh_worker_cap();
-        let regular_budget = budget.min(mesh_worker_cap.saturating_sub(occupied));
+        // Every job dispatched here can still be staged when no publication permit is free.
+        let staging = MAX_STAGED_MESH_COMPLETIONS
+            .saturating_sub(self.mesh.staged_mesh_completions.len() + occupied);
+        let regular_budget = budget
+            .min(mesh_worker_cap.saturating_sub(occupied))
+            .min(staging);
         let worker_budget = budget.min((mesh_worker_cap + urgent_reserve).saturating_sub(occupied));
         // Keep wakeups and retries queued until preparation can produce a worker job.
         if worker_budget == 0 || self.mesh.mesh_changes.len() >= MAX_PENDING_MESH_CHANGES {
@@ -625,9 +630,30 @@ impl WorldStream {
         {
             self.mesh.mesh_jobs.in_flight.remove(&completion.key);
         }
-        if let Some(denied) = self.publish_mesh_completion(completion) {
+        // Credit builds up for the staged front; a smaller fresh payload must not spend it first.
+        let denied = if !completion.urgent
+            && !completion.mesh.is_empty()
+            && self.staged_front_awaits_credit()
+        {
+            Some(completion)
+        } else {
+            self.publish_mesh_completion(completion)
+        };
+        if let Some(denied) = denied {
             self.stage_denied_mesh_completion(denied);
         }
+    }
+    /// Whether the front staged mesh needs more publication credit than is free now.
+    fn staged_front_awaits_credit(&self) -> bool {
+        self.mesh
+            .staged_mesh_completions
+            .front()
+            .zip(self.mesh.publication_allowance.as_ref())
+            .is_some_and(|(front, allowance)| {
+                !front.mesh.is_empty()
+                    && !allowance
+                        .admits_payload(chunk_publication_byte_len(&front.mesh, &front.biome))
+            })
     }
     /// Retries at most `limit` permit-denied completions in arrival order.
     pub(in crate::stream) fn retry_staged_mesh_completions(&mut self, limit: usize) {
@@ -664,22 +690,16 @@ impl WorldStream {
         let Some(completion) = self.mesh.staged_mesh_completions.pop_front() else {
             return false;
         };
-        let bytes = chunk_publication_byte_len(&completion.mesh, &completion.biome);
-        self.mesh.staged_mesh_bytes -= bytes;
         if let Some(denied) = self.publish_mesh_completion(completion) {
-            self.mesh.staged_mesh_bytes += bytes;
             self.mesh.staged_mesh_completions.push_front(denied);
             return false;
         }
         true
     }
-    /// Keeps a current mesh for a later permit instead of meshing it again;
-    /// past the staging bound it falls back to rescheduling.
+    /// Keeps a current mesh of any size for a later permit instead of meshing it again. Output
+    /// permits bound the staged bytes; past the staged count it falls back to rescheduling.
     fn stage_denied_mesh_completion(&mut self, completion: MeshCompletion) {
-        let bytes = chunk_publication_byte_len(&completion.mesh, &completion.biome);
-        if self.mesh.staged_mesh_completions.len() >= MAX_STAGED_MESH_COMPLETIONS
-            || self.mesh.staged_mesh_bytes.saturating_add(bytes) > MAX_STAGED_MESH_BYTES
-        {
+        if self.mesh.staged_mesh_completions.len() >= MAX_STAGED_MESH_COMPLETIONS {
             self.requeue_current_mesh_completion(
                 completion.key,
                 completion.revision,
@@ -687,7 +707,6 @@ impl WorldStream {
             );
             return;
         }
-        self.mesh.staged_mesh_bytes += bytes;
         if completion.urgent {
             self.mesh.staged_mesh_completions.push_front(completion);
         } else {

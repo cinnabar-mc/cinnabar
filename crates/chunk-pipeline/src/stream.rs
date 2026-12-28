@@ -146,7 +146,6 @@ pub const MAX_PENDING_MESH_CHANGES: usize = 512;
 const UNSENT_COLUMN_GRACE: Duration = Duration::from_secs(1);
 /// Completed meshes held for a publication permit rather than remeshed.
 const MAX_STAGED_MESH_COMPLETIONS: usize = 256;
-const MAX_STAGED_MESH_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_PENDING_SCHEDULER_SCANS_PER_POLL: usize = 128;
 /// Block batches within both bounds prepare on the commit thread.
 const INLINE_BLOCK_MUTATION_SUB_CHUNKS: usize = 4;
@@ -389,7 +388,6 @@ struct MeshWork {
     mesh_memory: meshing::memory::MeshMemoryBudget,
     air_removals: AirRemovals,
     staged_mesh_completions: VecDeque<MeshCompletion>,
-    staged_mesh_bytes: u64,
     publication_allowance: Option<PublicationAllowance>,
     mesh_changes: MeshChangeQueue,
 }

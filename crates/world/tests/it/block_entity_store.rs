@@ -2,8 +2,9 @@ use std::sync::Arc;
 
 use world::{
     BlockEntityError, BlockEntityKey, ChunkKey, ChunkStore, DecodedBlockEntities,
-    DecodedLevelChunk, DecodedSubChunk, DimensionSlots, MAX_BLOCK_ENTITIES_PER_CHUNK,
-    MAX_BLOCK_ENTITY_BYTES_PER_CHUNK, RawBiomeIds, RawBlockIds, SubChunkKey,
+    DecodedLevelChunk, DecodedSubChunk, DimensionSlots, MAX_BLOCK_ENTITY_BYTES_PER_CHUNK,
+    MAX_BLOCK_ENTITY_NBT_BYTES, MAX_NBT_COLLECTION_LENGTH, MAX_NBT_DEPTH, MAX_NBT_STRING_BYTES,
+    MAX_NBT_TAGS, RawBiomeIds, RawBlockIds, SubChunkKey,
 };
 
 const IDS: RawBlockIds = RawBlockIds { air: 0 };
@@ -157,13 +158,25 @@ fn chunk_tail_skips_bad_entities_individually_and_first_duplicate_wins() {
     assert_eq!(decoded.get(key).unwrap().id(), Some("Chest"));
 }
 
+/// An unknown tag leaves the stream after its header, so the next root still reads; a short read
+/// has used up the rest of the tail.
 #[test]
-fn malformed_compound_consumes_the_rest_of_the_tail() {
+fn malformed_compound_does_not_hide_the_entities_after_it() {
     let chunk = ChunkKey::new(0, 0, 0);
-    let entity = block_entity("Chest", [1, 64, 1]);
+    let key = BlockEntityKey::new(0, 1, 64, 1);
+    let entity = block_entity("Chest", key.position());
     let tail = [&[0, 10, 0, 99, 1, b'a'][..], &entity].concat();
     let decoded = DecodedBlockEntities::decode_level_chunk_tail(chunk, OVERWORLD_Y, &tail);
+    assert_eq!(decoded.len(), 1);
+    assert_eq!(decoded.skipped(), 1);
+    assert!(decoded.get(key).is_some());
+    assert_eq!(decoded.bytes_consumed(), tail.len());
+
+    let truncated = [10, 0, 8, 2, b'i', b'd', 0xff, 0xff, 0x03];
+    let tail = [&[0][..], &truncated, &entity].concat();
+    let decoded = DecodedBlockEntities::decode_level_chunk_tail(chunk, OVERWORLD_Y, &tail);
     assert!(decoded.is_empty());
+    assert_eq!(decoded.skipped(), 1);
     assert_eq!(decoded.bytes_consumed(), tail.len());
 
     let tail = [&[0][..], &entity, &[10]].concat();
@@ -171,18 +184,133 @@ fn malformed_compound_consumes_the_rest_of_the_tail() {
     assert_eq!(decoded.len(), 1);
 }
 
+/// Well-formed roots, each past one retention limit of [`world::BlockEntityNbt`].
+fn over_limit_roots() -> Vec<(&'static str, Vec<u8>)> {
+    let named = |tag: u8, out: &mut Vec<u8>| {
+        out.push(tag);
+        string("v", out);
+    };
+    let mut bytes = vec![10, 0];
+    named(7, &mut bytes);
+    zigzag_i32(MAX_BLOCK_ENTITY_NBT_BYTES as i32, &mut bytes);
+    bytes.resize(bytes.len() + MAX_BLOCK_ENTITY_NBT_BYTES, 10);
+    bytes.push(0);
+
+    let mut text = vec![10, 0];
+    named(8, &mut text);
+    string(&"\n".repeat(MAX_NBT_STRING_BYTES + 1), &mut text);
+    text.push(0);
+
+    let mut depth = vec![10, 0];
+    for _ in 0..=MAX_NBT_DEPTH {
+        named(10, &mut depth);
+    }
+    depth.extend(std::iter::repeat_n(0, MAX_NBT_DEPTH + 2));
+
+    let mut tags = vec![10, 0];
+    for _ in 0..=MAX_NBT_TAGS {
+        named(1, &mut tags);
+        tags.push(10);
+    }
+    tags.push(0);
+
+    let mut nested_list = vec![10, 0];
+    named(9, &mut nested_list);
+    nested_list.push(9);
+    zigzag_i32((MAX_NBT_COLLECTION_LENGTH + 1) as i32, &mut nested_list);
+    for _ in 0..=MAX_NBT_COLLECTION_LENGTH {
+        nested_list.push(3);
+        zigzag_i32(2, &mut nested_list);
+        zigzag_i32(-70_000, &mut nested_list);
+        zigzag_i32(5, &mut nested_list);
+    }
+    nested_list.push(0);
+
+    let mut longs = vec![10, 0];
+    named(12, &mut longs);
+    zigzag_i32((MAX_NBT_COLLECTION_LENGTH + 1) as i32, &mut longs);
+    longs.resize(longs.len() + MAX_NBT_COLLECTION_LENGTH + 1, 10);
+    longs.push(0);
+
+    vec![
+        ("bytes", bytes),
+        ("string", text),
+        ("depth", depth),
+        ("tags", tags),
+        ("list", nested_list),
+        ("long array", longs),
+    ]
+}
+
+/// One root past a retention limit costs only itself, in either packet's tail.
 #[test]
-fn chunk_entity_cap_stops_adding_instead_of_failing() {
+fn over_limit_roots_do_not_hide_the_entities_after_them() {
     let chunk = ChunkKey::new(0, 0, 0);
+    let sub_chunk = SubChunkKey::from_chunk(chunk, 4);
+    let key = BlockEntityKey::new(0, 1, 64, 1);
+    let entity = block_entity("Chest", key.position());
+    for (limit, root) in over_limit_roots() {
+        let tail = [&root[..], &entity].concat();
+        let decoded = DecodedBlockEntities::decode_sub_chunk_tail(sub_chunk, &tail);
+        assert_eq!(decoded.len(), 1, "sub-chunk tail after the {limit} limit");
+        assert_eq!(decoded.skipped(), 1);
+        assert_eq!(decoded.get(key).unwrap().bytes(), entity);
+        let decoded = DecodedBlockEntities::decode_level_chunk_tail(
+            chunk,
+            OVERWORLD_Y,
+            &[&[0][..], &tail].concat(),
+        );
+        assert_eq!(decoded.len(), 1, "column tail after the {limit} limit");
+        assert_eq!(decoded.get(key).unwrap().bytes(), entity);
+    }
+}
+
+/// Nesting a hostile tail far past the limit must not exhaust the decoding thread's stack.
+#[test]
+fn extreme_nesting_is_stepped_over_without_recursion() {
+    const LEVELS: usize = 1_000_000;
+    let mut root = vec![10, 0, 9, 0];
+    for _ in 0..LEVELS {
+        root.push(9);
+        zigzag_i32(1, &mut root);
+    }
+    root.push(1);
+    zigzag_i32(0, &mut root);
+    root.push(0);
+    let key = BlockEntityKey::new(0, 1, 64, 1);
+    let entity = block_entity("Chest", key.position());
+    let decoded = DecodedBlockEntities::decode_sub_chunk_tail(
+        SubChunkKey::new(0, 0, 4, 0),
+        &[&root[..], &entity].concat(),
+    );
+    assert_eq!(decoded.len(), 1);
+    assert!(decoded.get(key).is_some());
+}
+
+/// Four full sub-chunks of block entities already pass 16,384 records.
+#[test]
+fn a_column_keeps_a_block_entity_for_every_cell_it_is_sent() {
+    let chunk = ChunkKey::new(0, 0, 0);
+    let count = 4 * 4_096 + 1;
     let mut tail = vec![0];
-    for index in 0..=MAX_BLOCK_ENTITIES_PER_CHUNK as i32 {
+    for index in 0..count {
         tail.extend(block_entity(
             "",
             [index & 15, index >> 8, (index >> 4) & 15],
         ));
     }
     let decoded = DecodedBlockEntities::decode_level_chunk_tail(chunk, OVERWORLD_Y, &tail);
-    assert_eq!(decoded.len(), MAX_BLOCK_ENTITIES_PER_CHUNK);
+    assert_eq!(decoded.len(), count as usize);
+    let mut store = ChunkStore::new();
+    store.commit_chunk_block_entities(chunk, decoded).unwrap();
+
+    let key = SubChunkKey::from_chunk(chunk, 5);
+    let added = BlockEntityKey::new(0, 3, 80, 3);
+    let mut payload = uniform_sub_chunk(5, 9);
+    payload.extend(block_entity("Chest", added.position()));
+    let decoded = DecodedSubChunk::decode(key, &payload, &IDS);
+    assert_eq!(store.commit_decoded_sub_chunk(key, decoded), Ok(Some(key)));
+    assert!(store.block_entity(added).is_some());
 }
 
 #[test]
@@ -333,25 +461,7 @@ fn entity_only_columns_are_sparse_and_evict_with_the_chunk() {
 }
 
 #[test]
-fn live_updates_enforce_per_chunk_record_and_cumulative_byte_limits() {
-    let mut store = ChunkStore::new();
-    for y in 0..MAX_BLOCK_ENTITIES_PER_CHUNK {
-        let y = i32::try_from(y).unwrap();
-        let key = BlockEntityKey::new(0, 0, y, 0);
-        let decoded = DecodedBlockEntities::decode_live(key, &[10, 0, 0]).unwrap();
-        store.commit_block_entity_update(key, decoded).unwrap();
-    }
-    let overflow_key = BlockEntityKey::new(0, 0, MAX_BLOCK_ENTITIES_PER_CHUNK as i32, 0);
-    let overflow = DecodedBlockEntities::decode_live(overflow_key, &[10, 0, 0]).unwrap();
-    assert_eq!(
-        store
-            .commit_block_entity_update(overflow_key, overflow)
-            .unwrap_err(),
-        BlockEntityError::TooManyEntities {
-            max: MAX_BLOCK_ENTITIES_PER_CHUNK
-        }
-    );
-
+fn live_updates_enforce_the_cumulative_column_byte_limit() {
     let encoded = large_positionless_block_entity();
     assert!(encoded.len() < MAX_BLOCK_ENTITY_BYTES_PER_CHUNK);
     let mut store = ChunkStore::new();
@@ -370,11 +480,12 @@ fn live_updates_enforce_per_chunk_record_and_cumulative_byte_limits() {
         }
     }
     assert!(committed > 1);
-    assert!(committed < MAX_BLOCK_ENTITIES_PER_CHUNK);
 }
 
+/// Block entities past the column's byte limit are dropped on their own; the sub-chunk's blocks
+/// and the entities that still fit commit.
 #[test]
-fn cumulative_sub_chunk_tails_cannot_bypass_the_chunk_byte_limit() {
+fn sub_chunk_terrain_commits_when_its_block_entities_pass_the_column_byte_limit() {
     let mut store = ChunkStore::new();
     for sub_y in [-4, -3] {
         let key = SubChunkKey::new(0, 0, sub_y, 0);
@@ -387,22 +498,38 @@ fn cumulative_sub_chunk_tails_cannot_bypass_the_chunk_byte_limit() {
             .unwrap();
     }
 
-    let rejected_key = SubChunkKey::new(0, 0, -2, 0);
-    let rejected_entity = BlockEntityKey::new(0, 0, -32, 0);
+    let key = SubChunkKey::new(0, 0, -2, 0);
+    let dropped = BlockEntityKey::new(0, 0, -32, 0);
+    let kept = BlockEntityKey::new(0, 1, -32, 0);
     let mut payload = uniform_sub_chunk(-2, 9);
-    payload.extend(large_block_entity(rejected_entity.position()));
-    let error = store
-        .commit_decoded_sub_chunk(
-            rejected_key,
-            DecodedSubChunk::decode(rejected_key, &payload, &IDS),
-        )
-        .unwrap_err();
-    assert!(matches!(
-        error,
-        world::DecodeError::BlockEntity(BlockEntityError::ChunkEntityBytesTooLarge { .. })
-    ));
-    assert!(store.sub_chunk(rejected_key).is_none());
-    assert!(store.block_entity(rejected_entity).is_none());
+    payload.extend(large_block_entity(dropped.position()));
+    payload.extend(block_entity("Chest", kept.position()));
+    let decoded = DecodedSubChunk::decode(key, &payload, &IDS);
+    assert_eq!(store.commit_decoded_sub_chunk(key, decoded), Ok(Some(key)));
+    assert_eq!(
+        store.sub_chunk(key).unwrap().runtime_id(0, 0, 0, 0),
+        Some(9)
+    );
+    assert!(store.block_entity(dropped).is_none());
+    assert!(store.block_entity(kept).is_some());
+    assert_eq!(store.skipped_block_entities(), 1);
+    let retained: usize = store
+        .chunk(key.chunk())
+        .unwrap()
+        .block_entities()
+        .map(|(_, nbt)| nbt.bytes().len())
+        .sum();
+    assert!(retained <= MAX_BLOCK_ENTITY_BYTES_PER_CHUNK);
+
+    // Replacing a full sub-chunk frees its share first, so the same payload then fits whole.
+    let freed = SubChunkKey::new(0, 0, -3, 0);
+    store.apply_all_air(freed).unwrap();
+    store
+        .commit_decoded_sub_chunk(key, DecodedSubChunk::decode(key, &payload, &IDS))
+        .unwrap();
+    assert!(store.block_entity(dropped).is_some());
+    assert!(store.block_entity(kept).is_some());
+    assert_eq!(store.skipped_block_entities(), 1);
 }
 
 #[test]

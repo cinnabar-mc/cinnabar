@@ -129,6 +129,63 @@ fn malformed_sub_chunk_payload_completes_without_retry() {
     );
 }
 
+/// Block entities the column has no room for are counted; the replies' blocks still commit, so
+/// neither section is left missing or asked for again.
+#[test]
+fn a_reply_keeps_its_terrain_when_the_column_is_full_of_block_entities() {
+    // Eight records of this size fit one column and a ninth does not.
+    const RECORD_BYTES: usize = 1_000_000;
+    const _: () = assert!(9 * RECORD_BYTES > world::MAX_BLOCK_ENTITY_BYTES_PER_CHUNK);
+    let (mut stream, keys, _) = stream_with_unsent_sub_chunks(2);
+    let entries = keys
+        .iter()
+        .zip([4, 5])
+        .map(|(key, records)| {
+            let mut payload = uniform_v9(key.y as i8, 1);
+            for x in 0..records {
+                let mut nbt = block_entity_nbt("Big", [x, key.y * 16, 0]);
+                nbt.pop();
+                nbt.extend([7, 1, b'b']);
+                nbt.extend(zig_zag_i32(RECORD_BYTES as i32));
+                nbt.resize(nbt.len() + RECORD_BYTES + 1, 0);
+                payload.extend(nbt);
+            }
+            payload.extend(block_entity_nbt("Chest", [15, key.y * 16, 15]));
+            SubChunkEntryEvent {
+                diagnostics: None,
+                position: [key.x, key.y, key.z],
+                result: SubChunkResult::Success { payload },
+            }
+        })
+        .collect();
+    stream
+        .submit(
+            2,
+            WorldEvent::SubChunks(SubChunkBatchEvent {
+                dimension: 0,
+                entries,
+            }),
+        )
+        .unwrap();
+
+    complete_pending_decode_jobs(&mut stream);
+
+    assert!(stream.take_fatal_error().is_none());
+    assert!(stream.take_requests().is_empty());
+    let terrain = stream.authority.terrain();
+    assert!(keys.iter().all(|&key| terrain.sub_chunk(key).is_some()));
+    assert_eq!(
+        terrain
+            .chunk(keys[0].chunk())
+            .unwrap()
+            .block_entities()
+            .count(),
+        10,
+        "eight large records and both chests"
+    );
+    assert_eq!(stream.stats().decode_errors, 1);
+}
+
 #[test]
 fn malformed_live_block_entity_nbt_is_counted_not_fatal() {
     for nbt in [
