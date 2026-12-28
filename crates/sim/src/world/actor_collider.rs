@@ -20,8 +20,7 @@ pub struct ActorCollider {
     pub bounds: Aabb,
     pub collidable: bool,
     pub stackable: bool,
-    /// Whether players collide only while the top is no higher than their feet, as with a
-    /// falling block.
+    /// Holds up players whose feet are at or above its top, even when not collidable.
     pub falling_block: bool,
     /// Deepest overlap, per axis in blocks, that nearby movers are still ejected from, whether
     /// they overlap this actor or terrain.
@@ -31,7 +30,7 @@ pub struct ActorCollider {
 impl ActorCollider {
     pub(super) fn blocks(&self, mover: ActorMover) -> bool {
         match mover {
-            ActorMover::Player => self.collidable && !self.falling_block,
+            ActorMover::Player => self.collidable,
             ActorMover::Boat => self.stackable,
         }
     }
@@ -46,10 +45,7 @@ pub(super) fn ejection_limit(
     let reach = Aabb::new(body.min - EJECTION_REACH, body.max + EJECTION_REACH);
     colliders
         .iter()
-        .filter(|collider| {
-            (collider.blocks(mover) || (mover == ActorMover::Player && collider.falling_block))
-                && collider.bounds.intersects(reach)
-        })
+        .filter(|collider| collider.blocks(mover) && collider.bounds.intersects(reach))
         .fold([0.0; 3], |limit, collider| {
             std::array::from_fn(|axis| limit[axis].max(collider.ejection_limit[axis]))
         })

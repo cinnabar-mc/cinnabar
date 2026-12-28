@@ -303,12 +303,17 @@ impl<'a> PaletteWorld<'a> {
             .map(|collider| collider.bounds)
     }
 
-    /// The boxes of the falling blocks that meet `query`.
+    /// The boxes of the falling blocks that meet `query`, without the collidable ones that
+    /// already block players on every side.
     pub(super) fn falling_blocks(&self, query: Aabb) -> impl Iterator<Item = Aabb> + '_ {
         self.actor_colliders
             .iter()
             .flat_map(|all| all.iter())
-            .filter(move |collider| collider.falling_block && collider.bounds.intersects(query))
+            .filter(move |collider| {
+                collider.falling_block
+                    && !collider.blocks(ActorMover::Player)
+                    && collider.bounds.intersects(query)
+            })
             .map(|collider| collider.bounds)
     }
 

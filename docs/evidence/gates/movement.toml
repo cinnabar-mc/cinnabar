@@ -669,3 +669,11 @@ gate = "P3-MOVEMENT"
 paths = ["crates/client-world/src/actor_store/colliders.rs"]
 summary = "Falling blocks move only with server updates, while vanilla also moves them itself between updates, so a player landing on one can meet it at a slightly different height."
 closes_when = "Falling blocks move by their own physics between updates and a landing on one matches retail."
+
+[[gap]]
+id = "movement-falling-block-retail-comparison"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/sim/src/world/actor_collider.rs", "crates/sim/src/simulator/scaffolding.rs"]
+summary = "Standing on, stepping into and jumping through falling blocks, with and without the collidable flag, has no paired retail packet and timing comparison."
+closes_when = "Matched recordings of each agree byte for byte, with order and timing compared separately."

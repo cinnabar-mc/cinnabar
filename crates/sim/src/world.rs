@@ -537,8 +537,8 @@ pub struct MoverColliders {
     pub colliders: Vec<ProvenancedCollider>,
     /// Powder snow cells whose block box intersects the query.
     pub powder_snow: Vec<[i32; 3]>,
-    /// Falling blocks that meet the query, solid only to a mover whose feet are at or above
-    /// their top.
+    /// Falling blocks that meet the query and are not among `colliders`, solid only to a mover
+    /// whose feet are at or above their top.
     pub falling_blocks: Vec<Aabb>,
 }
 
