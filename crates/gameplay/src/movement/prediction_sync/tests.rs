@@ -889,26 +889,33 @@ fn climber_sync_flags(freeze: Freeze) -> [u64; 3] {
         .expect("wrong packet")
 }
 
+/// A sync due on the first riding tick already reports fixed flight on and ordinary flight ended.
 #[test]
-fn riding_sync_retains_the_effective_flight_ability() {
+fn riding_sync_reports_the_effective_flight_ability_from_the_first_tick() {
     use client_world::game_mode_capabilities::FlightAuthority;
-    for flying in [false, true] {
+    for (flight, flying, ticks) in [
+        (FlightAuthority::Fixed(false), false, 1),
+        (FlightAuthority::Fixed(true), true, 1),
+        (FlightAuthority::Fixed(true), true, 2),
+        (FlightAuthority::Mutable(true), false, 1),
+    ] {
         let mut physics = due_physics();
         let frame = physics.advance_with_context(
-            std::time::Duration::from_millis(100),
+            std::time::Duration::from_millis(50 * ticks),
             sim::MovementInput::default(),
             super::super::PhysicsSampleContext {
                 mode_intent: super::super::ModeIntent {
                     ride: Some(super::super::RideKind::Other),
+                    mount_unique_id: Some(1),
                     can_fly: true,
-                    flight: FlightAuthority::Fixed(flying),
+                    flight,
                     ..Default::default()
                 },
                 ..Default::default()
             },
             &OpenWorld,
         );
-        assert!(frame.completed_ticks > 0);
+        assert_eq!(frame.completed_ticks as u64, ticks);
         assert_eq!(physics.mode(), sim::MovementMode::Riding);
         let mut sent = None;
         send_movement_prediction_sync(&mut physics, &local_actor(), None, None, None, |packet| {
