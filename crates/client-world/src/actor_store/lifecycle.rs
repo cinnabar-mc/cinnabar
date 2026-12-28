@@ -534,7 +534,7 @@ impl ActorStore {
         self.clear_links();
         self.roster.players.clear();
         self.roster.unlisted_players.clear();
-        self.roster.portraits.clear();
+        self.roster.portraits = Default::default();
         self.synthetic.synthetic_local_uuid = None;
         self.synthetic.synthetic_local_skin = None;
         self.synthetic.local_skin_fingerprints.clear();

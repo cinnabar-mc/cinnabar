@@ -84,11 +84,6 @@ impl Portraits {
             lock(&self.queue).waiting.remove(&head.ticket);
         }
     }
-
-    pub(super) fn clear(&mut self) {
-        self.heads.clear();
-        lock(&self.queue).waiting.clear();
-    }
 }
 
 fn lock(queue: &Mutex<Queue>) -> MutexGuard<'_, Queue> {

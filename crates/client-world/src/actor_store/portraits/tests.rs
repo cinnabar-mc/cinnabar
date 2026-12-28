@@ -35,40 +35,32 @@ fn replacing_a_waiting_skin_frees_it_and_queues_no_more_work() {
     assert!(portraits.get(&[1; 16]).unwrap().page().is_some());
 }
 
-/// Leaving, clearing the list and dropping the roster each free skins that were still waiting.
+/// Leaving and dropping the roster each free skins that were still waiting.
 #[test]
 fn waiting_skins_go_with_their_player_and_roster() {
-    let end: [fn(Portraits) -> Option<Portraits>; 3] = [
-        |mut portraits| {
-            portraits.remove(&[1; 16]);
-            Some(portraits)
-        },
-        |mut portraits| {
-            portraits.clear();
-            Some(portraits)
-        },
-        |portraits| {
-            drop(portraits);
-            None
-        },
-    ];
-    for end in end {
-        let mut portraits = portraits();
+    let waiting = |portraits: &mut Portraits| {
         let skin = packed_skin(64, 5);
         portraits.draw([1; 16], &skin);
-        let waiting = id(&skin);
+        let id = id(&skin);
         drop(skin);
-        assert!(waiting.is_held());
-        let mut kept = end(portraits);
-        assert!(!waiting.is_held(), "the queued job kept the skin");
-        held::run_all();
-        // The worker that found nothing left starts again for the next skin.
-        if let Some(portraits) = &mut kept {
-            portraits.draw([2; 16], &packed_skin(64, 6));
-            held::run_all();
-            assert!(portraits.get(&[2; 16]).unwrap().finished());
-        }
-    }
+        assert!(id.is_held());
+        id
+    };
+    let mut left = portraits();
+    let skin = waiting(&mut left);
+    left.remove(&[1; 16]);
+    assert!(!skin.is_held(), "the queued job kept the skin");
+    held::run_all();
+    // The worker that found nothing left starts again for the next skin.
+    left.draw([2; 16], &packed_skin(64, 6));
+    held::run_all();
+    assert!(left.get(&[2; 16]).unwrap().finished());
+
+    let mut dropped = portraits();
+    let skin = waiting(&mut dropped);
+    drop(dropped);
+    assert!(!skin.is_held(), "the queued job kept the roster's skins");
+    held::run_all();
 }
 
 /// Heads are drawn in turn, and a player who keeps changing neither jumps nor loses their place.
