@@ -63,6 +63,12 @@ impl Fixture {
         fixture
     }
 
+    /// Ends every frame's preparation after its first upload.
+    fn without_preparation_time(&mut self) {
+        let mut budget = self.app.world_mut().resource_mut::<ChunkUploadBudget>();
+        *budget = budget.with_preparation_time(Duration::ZERO);
+    }
+
     /// Limits the arena to `quads` cube quads and their lighting.
     fn limit_arena(&mut self, quads: usize) {
         let mut arena = self.app.world_mut().resource_mut::<ChunkGpuArena>();
@@ -479,7 +485,13 @@ fn steady_urgent_uploads_cannot_starve_an_oversized_payload_that_fits() {
 /// themselves while urgent uploads leave a younger one that fits no whole frame.
 #[test]
 fn oversized_payloads_without_room_do_not_keep_the_front_from_one_that_fits() {
+    one_that_fits_uploads_behind_two_without_room(Fixture::with_room_for_one());
     let mut fixture = Fixture::with_room_for_one();
+    fixture.without_preparation_time();
+    one_that_fits_uploads_behind_two_without_room(fixture);
+}
+
+fn one_that_fits_uploads_behind_two_without_room(mut fixture: Fixture) {
     let tints = ChunkBiomeTintIdentity::default();
     let resident = fixture.publish(16, oversized_mesh(), 1, tints).unwrap();
     let resident = fixture.spawn(resident);
@@ -506,28 +518,58 @@ fn oversized_payloads_without_room_do_not_keep_the_front_from_one_that_fits() {
     assert_eq!(fixture.resident(resident), Some(1));
 }
 
+/// One upload can use up a frame's preparation time. Urgent edits in every frame must then not keep
+/// other payloads out, nor may a queue of those hold an edit back for longer than a frame.
+#[test]
+fn urgent_edits_and_waiting_payloads_share_frames_without_time_for_both() {
+    let mut fixture = Fixture::new();
+    fixture.without_preparation_time();
+    let tints = ChunkBiomeTintIdentity::default();
+    let waiting = [17, 18, 19, 20].map(|x| {
+        let waiting = fixture.publish(x, solid_test_mesh(), 1, tints).unwrap();
+        fixture.spawn(waiting)
+    });
+    let edited = fixture.app.world_mut().spawn_empty().id();
+    for generation in 1..=u64::from(GPU_UPDATE_STARVED_FRAMES) + 16 {
+        let mut edit = fixture
+            .publish(16, solid_test_mesh(), generation, tints)
+            .unwrap();
+        edit.priority = ChunkUploadPriority::urgent();
+        fixture.insert(edited, edit);
+        fixture.prepare();
+        let drawn = fixture.resident(edited).unwrap_or(0);
+        assert!(
+            drawn + 1 >= generation,
+            "edit {generation} still shows {drawn}"
+        );
+    }
+    assert_eq!(waiting.map(|entity| fixture.resident(entity)), [Some(1); 4]);
+}
+
 /// A payload keeps its turn until a frame has bytes for it, then waits behind the others. One that
-/// stops for any other reason must not keep the front.
+/// stops for any other reason must not keep the front, and one that uploads there sits a frame out.
 #[test]
 fn starved_payloads_take_turns_at_the_front() {
     let [urgent, first, second] = [1, 2, 3].map(|index| Entity::from_raw_u32(index).unwrap());
     let selected = [urgent, second, first];
     let mut fairness = GpuUpdateFairness::default();
-    let mut front_after = |without_bytes: &[Entity]| {
+    let mut front_after = |without_bytes: &[Entity], uploaded: &[Entity]| {
         for entity in selected {
-            let since = fairness.held_back.remove(&entity);
+            let place = fairness.turns.leave(entity);
             if without_bytes.contains(&entity) {
-                fairness.hold_back(entity, since);
+                fairness.turns.wait(entity, place);
             }
         }
-        fairness.finish_frame(&selected, &[], &[urgent]);
+        fairness.finish_frame(&selected, uploaded, &[urgent]);
         fairness.examination_order(&selected, None).next()
     };
-    assert_eq!(front_after(&[first]), Some(first));
-    assert_eq!(front_after(&[first, second]), Some(first));
-    assert_eq!(front_after(&[second]), Some(second));
-    assert_eq!(front_after(&[first]), Some(first));
-    assert_eq!(front_after(&[]), Some(urgent));
+    assert_eq!(front_after(&[first], &[]), Some(first));
+    assert_eq!(front_after(&[first, second], &[]), Some(first));
+    assert_eq!(front_after(&[second], &[]), Some(second));
+    assert_eq!(front_after(&[first], &[]), Some(first));
+    assert_eq!(front_after(&[second], &[first]), Some(urgent));
+    assert_eq!(front_after(&[second], &[]), Some(second));
+    assert_eq!(front_after(&[], &[]), Some(urgent));
 }
 
 /// Growing the arena for a replacement can use up the frame it needs whole. Its room must outlast

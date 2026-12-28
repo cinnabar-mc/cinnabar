@@ -262,19 +262,19 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
     let reserved = held.as_ref().map(|room| room.entity);
     let mut room =
         held.filter(|room| upload_reservation.growth_copy_bytes > 0 || room.is_coming(&arena));
-    for entity in fairness.examination_order(&selected, reserved) {
-        if upload_reservation.items >= frame_items {
-            break;
-        }
-        if !deadline.admits_more(Instant::now(), successful_updates.len()) {
-            time_limited = true;
+    let mut order = fairness.examination_order(&selected, reserved);
+    while let Some(entity) = order.next() {
+        let full = upload_reservation.items >= frame_items;
+        time_limited = !full && !deadline.admits_more(Instant::now(), successful_updates.len());
+        if full || time_limited {
+            fairness.hold_back(std::iter::once(entity).chain(order));
             break;
         }
         let Ok((_, instance)) = all_instances.get(entity) else {
             continue;
         };
         candidates_examined += 1;
-        let held_since = fairness.held_back.remove(&entity);
+        let place = fairness.turns.leave(entity);
         let publication_permit = instance.publication_permit.as_ref();
         // Main-world copies can re-extract a completed slot after a texture-only reload.
         let completed = publication_permit.is_some_and(PublicationPermitSlot::is_completed);
@@ -311,7 +311,7 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
         let starved = fairness.wait_age(entity) >= GPU_UPDATE_STARVED_FRAMES;
         if !can_prepare {
             if starved && publication_permit.is_some() {
-                fairness.hold_back(entity, held_since);
+                fairness.turns.wait(entity, place);
             }
             continue;
         }

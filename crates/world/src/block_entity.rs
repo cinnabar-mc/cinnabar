@@ -1,4 +1,8 @@
-use std::{collections::BTreeMap, ops::Range, sync::Arc};
+use std::{
+    collections::{BTreeMap, btree_map::Entry},
+    ops::Range,
+    sync::Arc,
+};
 
 use thiserror::Error;
 
@@ -308,7 +312,7 @@ impl BlockEntityNbt {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecodedBlockEntities {
     entities: BTreeMap<BlockEntityKey, Arc<BlockEntityNbt>>,
-    /// Every usable record in arrival order, kept until the column's limit settles which stay.
+    /// Records some column could need, in arrival order, until its limit settles which stay.
     records: Vec<(BlockEntityKey, Arc<BlockEntityNbt>)>,
     bytes_consumed: usize,
     malformed: usize,
@@ -384,20 +388,18 @@ impl DecodedBlockEntities {
     }
 
     /// Keeps, in arrival order, the records that fit a column already retaining `retained` bytes,
-    /// and returns the bytes it then retains. The first record with an id that fits takes its
-    /// position; without an id a record creates no actor, so it gives way to one that has an id.
+    /// and returns the bytes it then retains. The first record of a position that fits takes it.
     pub(crate) fn fit_column(&mut self, mut retained: usize) -> usize {
         self.entities.clear();
         self.over_limit = 0;
         for (key, nbt) in &self.records {
-            let replaced = match self.entities.get(key) {
-                Some(first) if first.id().is_some() || nbt.id().is_none() => continue,
-                first => first.map_or(0, |first| first.bytes().len()),
+            let Entry::Vacant(position) = self.entities.entry(*key) else {
+                continue;
             };
-            let total = retained - replaced + nbt.bytes().len();
+            let total = retained + nbt.bytes().len();
             if total <= MAX_BLOCK_ENTITY_BYTES_PER_CHUNK {
                 retained = total;
-                self.entities.insert(*key, Arc::clone(nbt));
+                position.insert(Arc::clone(nbt));
             } else {
                 self.over_limit += 1;
             }
@@ -466,6 +468,7 @@ enum BlockEntityScope {
 /// NBT and entities outside the scope.
 fn decode_scoped_entities(scope: BlockEntityScope, payload: &[u8]) -> DecodedBlockEntities {
     let mut records = Vec::new();
+    let mut best = BTreeMap::new();
     let mut consumed = 0;
     let mut malformed = 0;
     while consumed < payload.len() {
@@ -498,10 +501,15 @@ fn decode_scoped_entities(scope: BlockEntityScope, payload: &[u8]) -> DecodedBlo
             ),
         };
         let key = BlockEntityKey::new(dimension, x, y, z);
-        if in_scope {
+        // Without an id a record creates no actor, so one with an id always beats it. Otherwise a
+        // repeat matters only where the ones before it do not fit, so it must be smaller.
+        let rank = (nbt.id().is_none(), nbt.bytes().len());
+        if in_scope && best.get(&key).is_none_or(|best| rank < *best) {
+            best.insert(key, rank);
             records.push((key, Arc::new(nbt)));
         }
     }
+    records.retain(|(key, nbt)| nbt.id().is_none() == best[key].0);
     let mut decoded = DecodedBlockEntities {
         entities: BTreeMap::new(),
         records,

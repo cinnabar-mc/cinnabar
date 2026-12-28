@@ -685,6 +685,71 @@ fn a_later_record_does_not_take_the_room_of_a_retry_that_fitted() {
     }
 }
 
+/// Tiny repeats of one position cost far more memory decoded than sent, so they must not be held
+/// until the sub-chunk commits.
+#[test]
+fn repeated_records_of_a_position_are_not_retained() {
+    let key = SubChunkKey::new(0, 0, 0, 0);
+    let record = block_entity("Chest", [1, 2, 3]);
+    let mut without_id = block_entity("", [1, 2, 3]);
+    without_id.drain(2..7);
+    let decode = |tail: &[u8]| DecodedBlockEntities::decode_sub_chunk_tail(key, tail);
+    assert_eq!(
+        decode(&without_id)
+            .get(BlockEntityKey::new(0, 1, 2, 3))
+            .unwrap()
+            .id(),
+        None
+    );
+
+    let repeats = [
+        without_id.repeat(1_000),
+        record.repeat(1_000),
+        without_id.repeat(1_000),
+    ]
+    .concat();
+    let mut once = record.clone();
+    once.resize(repeats.len(), 0); // bytes between roots, which decode to nothing
+    assert!(decode(&repeats) == decode(&once), "repeats stay in memory");
+}
+
+/// The room a sub-chunk's records get is known only when it commits. Of the records that share a
+/// position, the first to fit then must still be there.
+#[test]
+fn the_first_record_of_a_position_that_fits_at_commit_is_kept() {
+    let key = SubChunkKey::new(0, 0, 0, 0);
+    let contested = BlockEntityKey::new(0, 1, 2, 3);
+    let records = [1_000, 2_000, 500, 600, 500, 100]
+        .map(|bytes| sized_block_entity(contested.position(), bytes));
+    for (room, kept) in [(4_096, 0), (800, 2), (200, 5)] {
+        let neighbour = SubChunkKey::new(0, 0, 1, 0);
+        let mut store = ChunkStore::new();
+        let mut payload = uniform_sub_chunk(1, 7);
+        for x in 0..8 {
+            payload.extend(sized_block_entity(
+                [x, 16, 0],
+                MAX_BLOCK_ENTITY_NBT_BYTES - room / 8,
+            ));
+        }
+        store
+            .commit_decoded_sub_chunk(
+                neighbour,
+                DecodedSubChunk::decode(neighbour, &payload, &IDS),
+            )
+            .unwrap();
+        let mut payload = uniform_sub_chunk(0, 7);
+        payload.extend(records.concat());
+        store
+            .commit_decoded_sub_chunk(key, DecodedSubChunk::decode(key, &payload, &IDS))
+            .unwrap();
+        let entity = store.block_entity(contested).unwrap();
+        assert!(
+            records[kept].starts_with(entity.bytes()),
+            "{room} bytes left"
+        );
+    }
+}
+
 /// A sub-chunk tail may also replace a whole column, which must stay within its byte limit.
 #[test]
 fn a_sub_chunk_tail_committed_as_a_column_keeps_the_column_byte_limit() {
