@@ -509,7 +509,7 @@ fn configure_systems(app: &mut App, watching: bool) {
     if watching {
         configure_registration_systems(app);
     }
-    app.init_resource::<gameplay::PresentedCamera>()
+    session_scope::SessionScopeExt::init_session_resource::<gameplay::PresentedCamera>(app)
         .add_systems(Last, gameplay::capture_camera)
         .add_systems(Update, mod_frame_start());
     app.add_systems(

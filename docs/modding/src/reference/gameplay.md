@@ -225,8 +225,9 @@ Types: [`vector3`](gameplay.md#type-vector3).
 ### `projection`
 
 Columns of the camera-relative view-projection matrix, each in x, y, z, w order.
-Multiply by (world point minus read-camera position, 1). Divide by positive w
-for x and y in [-1, 1] (right and up), reverse depth in [0, 1] (near is 1).
+Multiply by (world point minus read-camera position, 1). Points with
+positive w are in front; divide by it. In view, x (right) and y (up) are in
+[-1, 1] and reverse depth is in [0, 1] (near is 1). Outside it they exceed these.
 Vertical FOV in radians and width divided by height precede projection distortion.
 
 ```wit

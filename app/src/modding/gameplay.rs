@@ -20,6 +20,12 @@ type CameraPair = (mod_host::GameplayCameraPose, mod_host::GameplayProjection);
 #[derive(Resource, Default)]
 pub(super) struct PresentedCamera(Option<((u64, i32), CameraPair)>);
 
+impl session_scope::SessionScoped for PresentedCamera {
+    fn next_session(&mut self) -> Self {
+        Self::default()
+    }
+}
+
 /// Matches the session and dimension of the gameplay snapshot, including socket-only worlds.
 fn camera_scope(world: &ClientWorld) -> Option<(u64, i32)> {
     if world.dimension_transfer_active() {
