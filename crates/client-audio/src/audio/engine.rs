@@ -50,7 +50,7 @@ impl From<&SoundRequest> for SoundEvent {
         Self {
             name: request.name.clone(),
             position: request.position,
-            looping: request.looping,
+            looping: request.looping || request.repeats > 0,
         }
     }
 }
@@ -64,6 +64,8 @@ pub struct SoundRequest {
     pub volume: FloatRange,
     pub pitch: FloatRange,
     pub looping: bool,
+    /// Additional passes of a finite packet sound.
+    pub(super) repeats: u32,
     /// Jukebox cell that owns this record, so its stop silences only this voice.
     pub jukebox: Option<[i32; 3]>,
 }
@@ -76,6 +78,7 @@ impl SoundRequest {
             volume: FloatRange::ONE,
             pitch: FloatRange::ONE,
             looping: false,
+            repeats: 0,
             jukebox: None,
         }
     }
@@ -397,6 +400,12 @@ impl AudioEngine {
     }
 
     pub fn install_server(&mut self, pack: Option<Arc<super::server::ServerSoundPack>>) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if pack.is_some() {
+            self.bank.get_or_insert_with(SoundBank::default);
+        } else if self.bank.as_ref().is_some_and(SoundBank::server_only) {
+            self.bank = None;
+        }
         if let Some(bank) = self.bank.as_mut() {
             bank.install_server(pack);
         }
@@ -730,20 +739,17 @@ impl AudioEngine {
             self.stats.no_definition += 1;
             return None;
         };
-        let alternatives: Vec<&assets::AudioAlternative> = definition
+        let mut alternatives = definition
             .alternatives
             .iter()
-            .filter(|alt| !(settings.low_memory && alt.load_on_low_memory == Some(false)))
-            .collect();
-        // u64: server alternatives are unbounded in count before admission caps them.
-        let total: u64 = alternatives.iter().map(|alt| u64::from(alt.weight)).sum();
+            .filter(|alt| !(settings.low_memory && alt.load_on_low_memory == Some(false)));
+        let total: u64 = alternatives.clone().map(|alt| u64::from(alt.weight)).sum();
         if total == 0 {
             self.stats.no_definition += 1;
             return None;
         }
         let mut pick = ((f64::from(roll[0]) * total as f64) as u64).min(total - 1);
         let chosen = alternatives
-            .iter()
             .find(|alt| {
                 let weight = u64::from(alt.weight);
                 if pick < weight {
@@ -753,8 +759,7 @@ impl AudioEngine {
                     false
                 }
             })
-            .copied()
-            .unwrap_or(alternatives[0]);
+            .expect("the draw is below the total eligible weight");
         let category = AudioCategory::from_definition(definition.category.as_deref());
         let request_volume = request.volume.sample(roll[1], roll[2]);
         // Vanilla widens the start radius by the raw volume but clamps the playback gain to unity.
@@ -772,11 +777,9 @@ impl AudioEngine {
         let spec = managed.and_then(|key| self.loops.get(key));
         let position = spec.and_then(|spec| spec.follow).or(request.position);
         let flat = matches!(category, AudioCategory::Music | AudioCategory::Ui);
-        let position = position.filter(|_| chosen.is_3d != Some(false) && !flat);
+        let position = position.filter(|_| chosen.is_3d.unwrap_or(!flat));
         let rolloff = Rolloff::from_definition(definition.min_distance, definition.max_distance);
         let stream = chosen.stream == Some(true);
-        let path = chosen.name.clone();
-        let identifier = definition.identifier.clone();
         let mut distance_gain = 1.0;
         if let Some(position) = position {
             let Some(listener) = listener else {
@@ -796,31 +799,36 @@ impl AudioEngine {
                 return None;
             }
         }
-        let lookup = self.bank.as_mut()?.lookup(&path, stream);
-        if matches!(lookup, PcmLookup::Busy) {
-            self.stats.decode_backlog += 1;
-        }
-        let pcm = match lookup {
-            PcmLookup::Ready(pcm) => pcm,
-            PcmLookup::Pending | PcmLookup::Busy => {
-                if self.pending.len() >= MAX_PENDING {
-                    self.stats.queue_overflow += 1;
+        let pcm = if let Some(pcm) = bank.cached(&chosen.name) {
+            pcm
+        } else {
+            let path = chosen.name.clone();
+            let lookup = bank.lookup(&path, stream);
+            if matches!(lookup, PcmLookup::Busy) {
+                self.stats.decode_backlog += 1;
+            }
+            match lookup {
+                PcmLookup::Ready(pcm) => pcm,
+                PcmLookup::Pending | PcmLookup::Busy => {
+                    if self.pending.len() >= MAX_PENDING {
+                        self.stats.queue_overflow += 1;
+                        return None;
+                    }
+                    self.pending.push(PendingStart {
+                        request: request.clone(),
+                        managed,
+                        roll,
+                        path,
+                        category,
+                        patient: managed.is_some() || stream,
+                        queued_at: self.clock,
+                    });
                     return None;
                 }
-                self.pending.push(PendingStart {
-                    request: request.clone(),
-                    managed,
-                    roll,
-                    path: path.clone(),
-                    category,
-                    patient: managed.is_some() || stream,
-                    queued_at: self.clock,
-                });
-                return None;
-            }
-            PcmLookup::Failed => {
-                self.stats.no_pcm += 1;
-                return None;
+                PcmLookup::Failed => {
+                    self.stats.no_pcm += 1;
+                    return None;
+                }
             }
         };
         let (level, target_level, fade_per_second) = match spec {
@@ -850,10 +858,11 @@ impl AudioEngine {
         if let Some(slot) = replacement {
             shared.replace(slot);
         }
-        let source = VoiceSource::new(Arc::clone(&pcm), Arc::clone(&shared), request.looping);
+        let source = VoiceSource::new(pcm, Arc::clone(&shared), request.looping)
+            .with_repeats(request.repeats);
         self.voices.push(Voice {
             shared,
-            name: Arc::from(&*identifier),
+            name: Arc::clone(&request.name),
             category,
             base: volume,
             level,

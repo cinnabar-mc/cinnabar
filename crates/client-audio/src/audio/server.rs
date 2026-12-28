@@ -25,8 +25,13 @@ const MAX_TOTAL_ALTERNATIVES: usize = 65_536;
 pub struct ServerSoundPack {
     pub definitions: HashMap<Box<str>, AudioDefinition>,
     pub tables: Option<SoundEventTables>,
+    /// Field-only overrides acquire their alternatives from the installed catalog.
+    partial: HashMap<Box<str>, AudioDefinition>,
+    routing: Value,
     pub(super) files: HashSet<Box<str>>,
     view: Option<LayeredPackView>,
+    /// Finite waveform candidates, ordered once on the pack preparation worker.
+    pub(super) prewarm: Box<[Box<str>]>,
 }
 
 impl std::fmt::Debug for ServerSoundPack {
@@ -55,7 +60,7 @@ fn alternative(value: &Value) -> Option<AudioAlternative> {
         name: name.into(),
         weight: object
             .and_then(|map| map.get("weight")?.as_u64())
-            .map_or(1, |weight| weight.clamp(1, u64::from(u16::MAX)) as u16),
+            .map_or(1, |weight| weight.min(u64::from(u16::MAX)) as u16),
         volume: float(object.and_then(|map| map.get("volume"))),
         pitch: float(object.and_then(|map| map.get("pitch"))),
         is_3d: flag("is3D"),
@@ -73,10 +78,25 @@ fn definition(name: &str, value: &Value) -> Option<AudioDefinition> {
         .filter_map(alternative)
         .take(MAX_ALTERNATIVES)
         .collect();
+    Some(definition_fields(
+        name,
+        map,
+        alternatives.into_boxed_slice(),
+    ))
+}
+
+fn definition_fields(
+    name: &str,
+    map: &Map<String, Value>,
+    alternatives: Box<[AudioAlternative]>,
+) -> AudioDefinition {
     let text = |key: &str| map.get(key).and_then(Value::as_str).map(Box::<str>::from);
-    Some(AudioDefinition {
+    AudioDefinition {
         identifier: name.into(),
-        category: text("category"),
+        category: map
+            .get("category")
+            .and_then(Value::as_str)
+            .map(|name| name.to_ascii_lowercase().into()),
         subtitle: text("subtitle"),
         min_distance: float(map.get("min_distance")),
         max_distance: float(map.get("max_distance")),
@@ -88,8 +108,8 @@ fn definition(name: &str, value: &Value) -> Option<AudioDefinition> {
                 .map_or_else(|| value.to_string(), str::to_owned)
                 .into()
         }),
-        alternatives: alternatives.into_boxed_slice(),
-    })
+        alternatives,
+    }
 }
 
 /// 16-bit PCM RIFF/WAVE, mono or stereo at a playable rate; anything else is skipped.
@@ -153,21 +173,28 @@ fn waveform_suffixes() -> &'static [String] {
     &SUFFIXES
 }
 
-fn load_file(view: &LayeredPackView, path: &str) -> Option<Pcm> {
-    for extension in WAVEFORM_EXTENSIONS {
-        if let Some(bytes) = view.read_capped(&format!("{path}.{extension}"), MAX_FILE_BYTES) {
-            if extension == "wav" {
-                return decode_wav(&bytes);
+/// Gives pack priority precedence over extension preference within each layer.
+fn waveform<T>(
+    view: &LayeredPackView,
+    path: &str,
+    mut read: impl FnMut(&resource_pack::PackLayer<'_>, &str) -> Option<T>,
+) -> Option<T> {
+    let names = WAVEFORM_EXTENSIONS.map(|ext| format!("{path}.{ext}"));
+    view.layers()
+        .rev()
+        .find_map(|layer| names.iter().find_map(|name| read(&layer, name)))
+}
+
+/// Sound objects inherit omitted fields. Arrays and scalar values replace the lower value.
+fn overlay(lower: &mut Value, higher: Value) {
+    match (lower, higher) {
+        (Value::Object(base), Value::Object(fields)) => {
+            for (key, value) in fields {
+                overlay(base.entry(key).or_insert(Value::Null), value);
             }
-            let sound = decode_sound(&bytes).ok()?;
-            return Some(Pcm {
-                channels: sound.channels,
-                rate: sound.sample_rate,
-                samples: sound.samples.into(),
-            });
         }
+        (slot, value) => *slot = value,
     }
-    None
 }
 
 impl ServerSoundPack {
@@ -175,25 +202,42 @@ impl ServerSoundPack {
     pub fn from_view(view: &LayeredPackView) -> Option<Self> {
         let raw: Map<String, Value> = view.merged_sound_definitions();
         let mut alternatives_left = MAX_TOTAL_ALTERNATIVES;
-        let definitions: HashMap<Box<str>, AudioDefinition> = raw
-            .iter()
-            .take(MAX_DEFINITIONS)
-            .filter_map(|(name, value)| Some((Box::from(name.as_str()), definition(name, value)?)))
-            .filter(|(_, definition)| {
-                match alternatives_left.checked_sub(definition.alternatives.len()) {
-                    Some(left) => {
-                        alternatives_left = left;
-                        true
-                    }
-                    None => false,
-                }
-            })
-            .collect();
-        let routing = view.merged_json_object("sounds.json", None);
-        let blocks = view.merged_json_object("blocks.json", None);
-        let tables = (!routing.is_empty() || !blocks.is_empty())
-            .then(|| SoundEventTables::from_json(&Value::Object(routing), &Value::Object(blocks)))
-            .filter(|tables| !tables.is_empty());
+        let mut partial = HashMap::new();
+        let mut definitions = HashMap::new();
+        for (name, value) in raw.into_iter().take(MAX_DEFINITIONS) {
+            if let Some(fields) = value.as_object()
+                && !fields.contains_key("sounds")
+            {
+                let def = definition_fields(&name, fields, Box::default());
+                partial.insert(name.into_boxed_str(), def);
+            } else if let Some(def) = definition(&name, &value)
+                && let Some(left) = alternatives_left.checked_sub(def.alternatives.len())
+            {
+                alternatives_left = left;
+                definitions.insert(name.into_boxed_str(), def);
+            }
+        }
+        let mut routing = Value::Null;
+        for layer in view.read_layers_capped("sounds.json", u64::MAX) {
+            if let Ok(Value::Object(fields)) = pack_json::parse_jsonc(&layer) {
+                overlay(&mut routing, Value::Object(fields));
+            }
+        }
+        let blocks = Value::Object(view.merged_json_object("blocks.json", None));
+        let tables = SoundEventTables::from_json(&routing, &blocks);
+        // An individual event can supply only a volume or pitch for a bank sound.
+        let partial_route = [
+            "/individual_event_sounds/events",
+            "/individual_named_sounds/sounds",
+        ]
+        .iter()
+        .any(|path| {
+            routing
+                .pointer(path)
+                .and_then(Value::as_object)
+                .is_some_and(|entries| !entries.is_empty())
+        });
+        let tables = (partial_route || !tables.is_empty()).then_some(tables);
         let suffixes: Vec<_> = waveform_suffixes().iter().map(String::as_str).collect();
         let files: HashSet<Box<str>> = view
             .list_with_suffixes("", &suffixes)
@@ -209,33 +253,134 @@ impl ServerSoundPack {
                 Some(Box::from(stem.to_ascii_lowercase()))
             })
             .collect();
-        if definitions.is_empty() && tables.is_none() && files.is_empty() {
+        if definitions.is_empty() && partial.is_empty() && tables.is_none() && files.is_empty() {
             return None;
         }
-        Some(Self {
+        let mut pack = Self {
+            routing,
+            partial,
             definitions,
             tables,
             files,
             view: Some(LayeredPackView::new(view.shared_stack())),
-        })
+            prewarm: Box::default(),
+        };
+        pack.prewarm = pack.prewarm_paths();
+        Some(pack)
+    }
+
+    /// Only names shared by both catalogs need a combined definition.
+    pub(super) fn inherited_definitions(
+        &self,
+        base: &assets::RuntimeAudioCatalog,
+    ) -> HashMap<Box<str>, AudioDefinition> {
+        self.definitions
+            .iter()
+            .chain(&self.partial)
+            .filter_map(|(name, def)| {
+                let lower = base.lookup(name)?;
+                let mut merged = def.clone();
+                if self.partial.contains_key(name) {
+                    merged.alternatives = lower.alternatives.clone();
+                }
+                merged.category = merged.category.or_else(|| lower.category.clone());
+                merged.subtitle = merged.subtitle.or_else(|| lower.subtitle.clone());
+                merged.use_legacy_max_distance = merged
+                    .use_legacy_max_distance
+                    .or_else(|| lower.use_legacy_max_distance.clone());
+                merged.min_distance = merged.min_distance.or(lower.min_distance);
+                merged.max_distance = merged.max_distance.or(lower.max_distance);
+                merged.volume = merged.volume.or(lower.volume);
+                merged.pitch = merged.pitch.or(lower.pitch);
+                Some((name.clone(), merged))
+            })
+            .collect()
+    }
+
+    /// Reuse one decode for every event and pitch variant, warming shared paths first.
+    fn prewarm_paths(&self) -> Box<[Box<str>]> {
+        let mut uses = HashMap::<&str, usize>::new();
+        for alt in self.definitions.values().flat_map(|def| &def.alternatives) {
+            if alt.stream != Some(true) && alt.weight != 0 && self.contains(&alt.name) {
+                *uses.entry(&alt.name).or_default() += 1;
+            }
+        }
+        let mut ranked: Vec<_> = uses.into_iter().collect();
+        ranked.sort_unstable_by_key(|&(path, count)| (std::cmp::Reverse(count), path));
+        ranked
+            .into_iter()
+            .map(|(path, _)| Box::from(path))
+            .collect()
+    }
+
+    /// Completes only affected sets against the bank. Empty sounds still override inherited ones.
+    pub(super) fn overlay_tables(&self, base: &Value) -> Option<SoundEventTables> {
+        let mut tables = self.tables.clone()?;
+        if base.is_null() || self.routing.is_null() {
+            return Some(tables);
+        }
+        let mut routing = self.routing.clone();
+        for path in [
+            "/block_sounds",
+            "/entity_sounds/entities",
+            "/interactive_sounds/block_sounds",
+            "/interactive_sounds/entity_sounds/entities",
+            "/individual_event_sounds/events",
+            "/individual_named_sounds/sounds",
+        ] {
+            if let (Some(Value::Object(lower)), Some(Value::Object(higher))) =
+                (base.pointer(path), routing.pointer_mut(path))
+            {
+                for (name, entry) in higher {
+                    if let Some(original) = lower.get(name) {
+                        let mut merged = original.clone();
+                        overlay(&mut merged, entry.take());
+                        *entry = merged;
+                    }
+                }
+            }
+        }
+        for path in [
+            "/entity_sounds/defaults",
+            "/interactive_sounds/entity_sounds/defaults",
+        ] {
+            if let (Some(original), Some(entry)) = (base.pointer(path), routing.pointer_mut(path)) {
+                let mut merged = original.clone();
+                overlay(&mut merged, entry.take());
+                *entry = merged;
+            }
+        }
+        tables.merge(SoundEventTables::from_json(&routing, &Value::Null));
+        Some(tables)
     }
 
     /// Follows the decoder's extension and layer order without reading waveform bytes.
     pub(super) fn encoded_size(&self, path: &str) -> Option<usize> {
-        let view = self.view.as_ref()?;
-        WAVEFORM_EXTENSIONS.into_iter().find_map(|extension| {
-            let file = format!("{path}.{extension}");
-            view.layers()
-                .rev()
-                .filter_map(|layer| layer.file_size(&file))
-                .find(|&size| size <= MAX_FILE_BYTES)
+        waveform(self.view.as_ref()?, path, |layer, name| {
+            layer
+                .file_size(name)
+                .filter(|&size| size <= MAX_FILE_BYTES)
                 .map(|size| size as usize)
         })
     }
 
     /// Reads and decodes only the selected waveform on the bank's decoder worker.
     pub(super) fn decode(&self, path: &str) -> Option<Pcm> {
-        load_file(self.view.as_ref()?, path)
+        let bytes = waveform(self.view.as_ref()?, path, |layer, name| {
+            layer
+                .read_file_with_limit(name, MAX_FILE_BYTES)
+                .ok()
+                .flatten()
+        })?;
+        if bytes.starts_with(b"RIFF") {
+            return decode_wav(&bytes);
+        }
+        let sound = decode_sound(&bytes).ok()?;
+        Some(Pcm {
+            channels: sound.channels,
+            rate: sound.sample_rate,
+            samples: sound.samples.into(),
+        })
     }
 
     pub(super) fn contains(&self, path: &str) -> bool {

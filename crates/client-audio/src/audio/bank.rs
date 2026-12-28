@@ -54,14 +54,18 @@ pub struct MusicEntry {
     pub max_delay: f32,
 }
 
+#[derive(Default)]
 pub struct SoundBank {
     #[cfg(not(target_arch = "wasm32"))]
     file: Option<Arc<File>>,
-    index: SoundBankIndex,
+    index: Option<SoundBankIndex>,
     tables: SoundEventTables,
+    base_sounds: Value,
     catalog: Option<Arc<RuntimeAudioCatalog>>,
     server: Option<Arc<ServerSoundPack>>,
     merged: Option<SoundEventTables>,
+    inherited: HashMap<Box<str>, AudioDefinition>,
+    next_prewarm: usize,
     music: HashMap<Box<str>, MusicEntry>,
     cache: HashMap<Box<str>, Arc<Pcm>>,
     cache_order: VecDeque<Box<str>>,
@@ -323,27 +327,45 @@ impl SoundBank {
     /// Builds routing and cache state from an already verified bank prefix.
     fn from_index(index: SoundBankIndex, catalog: Option<Arc<RuntimeAudioCatalog>>) -> Self {
         let json = |bytes: &[u8]| pack_json::parse_jsonc::<Value>(bytes).unwrap_or(Value::Null);
-        let tables =
-            SoundEventTables::from_json(&json(index.sounds_json()), &json(index.materials_json()));
+        let base_sounds = json(index.sounds_json());
+        let tables = SoundEventTables::from_json(&base_sounds, &json(index.materials_json()));
         Self {
-            #[cfg(not(target_arch = "wasm32"))]
-            file: None,
             music: parse_music(index.music_json()),
-            index,
+            index: Some(index),
+            base_sounds,
             tables,
             catalog,
-            server: None,
-            merged: None,
-            cache: HashMap::new(),
-            cache_order: VecDeque::new(),
-            cache_bytes: 0,
-            failed: HashSet::new(),
-            decoder: None,
-            decode_generation: 0,
-            definitions: Arc::new(()),
-            in_flight: HashMap::new(),
-            in_flight_bytes: 0,
-            ready_streams: HashMap::new(),
+            ..Self::default()
+        }
+    }
+
+    /// A native bank can serve a pack without an installed carrier.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn server_only(&self) -> bool {
+        self.index.is_none()
+    }
+
+    /// Feeds at most one batch per pump and leaves queue space for immediate playback.
+    fn prewarm_server(&mut self) {
+        let Some(pack) = self
+            .server
+            .as_ref()
+            .filter(|pack| self.next_prewarm < pack.prewarm.len())
+            .cloned()
+        else {
+            return;
+        };
+        for _ in 0..DECODE_WORKERS {
+            if self.in_flight.len() >= DECODE_WORKERS || self.cache_bytes >= CACHE_BUDGET_BYTES {
+                break;
+            }
+            let Some(path) = pack.prewarm.get(self.next_prewarm) else {
+                break;
+            };
+            if matches!(self.lookup(path, false), PcmLookup::Busy) {
+                break;
+            }
+            self.next_prewarm += 1;
         }
     }
 
@@ -388,7 +410,11 @@ impl SoundBank {
                 if alternative.stream == Some(true) || paths.contains(&alternative.name) {
                     continue;
                 }
-                let Some(entry) = self.index.entry(&alternative.name) else {
+                let Some(entry) = self
+                    .index
+                    .as_ref()
+                    .and_then(|index| index.entry(&alternative.name))
+                else {
                     continue;
                 };
                 let size = match &self.server {
@@ -424,7 +450,7 @@ impl SoundBank {
     }
 
     pub fn file_count(&self) -> usize {
-        self.index.len()
+        self.index.as_ref().map_or(0, SoundBankIndex::len)
     }
 
     /// Replaces the session's server pack; `None` restores vanilla definitions.
@@ -436,9 +462,14 @@ impl SoundBank {
         } {
             return;
         }
+        self.inherited = pack
+            .as_ref()
+            .zip(self.catalog.as_deref())
+            .map(|(pack, catalog)| pack.inherited_definitions(catalog))
+            .unwrap_or_default();
         self.merged = pack
             .as_ref()
-            .and_then(|pack| pack.tables.clone())
+            .and_then(|pack| pack.overlay_tables(&self.base_sounds))
             .map(|overlay| {
                 let mut merged = self.tables.clone();
                 merged.merge(overlay);
@@ -476,7 +507,9 @@ impl SoundBank {
         }
         self.in_flight.clear();
         self.in_flight_bytes = 0;
+        self.next_prewarm = 0;
         self.prewarm_common();
+        self.prewarm_server();
     }
 
     /// Identifies the active definitions across pack swaps and complete bank replacements.
@@ -486,29 +519,39 @@ impl SoundBank {
 
     /// Definition by name, the server pack winning over the vanilla catalog.
     pub fn definition(&self, name: &str) -> Option<&AudioDefinition> {
-        self.server
-            .as_ref()
-            .and_then(|pack| pack.definitions.get(name))
+        self.inherited
+            .get(name)
+            .or_else(|| self.server.as_ref()?.definitions.get(name))
             .or_else(|| self.catalog.as_ref()?.lookup(name))
+    }
+
+    /// Checks a borrowed catalog path before a cache miss needs an owned job key.
+    pub(super) fn cached(&self, path: &str) -> Option<Arc<Pcm>> {
+        self.cache.get(path).cloned()
     }
 
     /// PCM for an alternative's sound path (no extension), queueing a background decode on a
     /// miss; workers read and decode the file, and non-streaming sounds are cached.
     pub fn lookup(&mut self, path: &str, stream: bool) -> PcmLookup {
-        if let Some(found) = self.cache.get(path) {
-            return PcmLookup::Ready(Arc::clone(found));
+        if let Some(found) = self.cached(path) {
+            return PcmLookup::Ready(found);
         }
-        if let Some(found) = self.ready_streams.get(path) {
-            return PcmLookup::Ready(Arc::clone(found));
+        if let Some(found) = self.ready_streams.get(path).cloned() {
+            if !stream && size_of_val(&*found.samples) <= CACHE_BUDGET_BYTES {
+                self.ready_streams.remove(path);
+                self.remember(path, &found);
+            }
+            return PcmLookup::Ready(found);
         }
         if self.failed.contains(path) {
             return PcmLookup::Failed;
         }
-        if self.in_flight.contains_key(path) {
+        if let Some((stream_only, _)) = self.in_flight.get_mut(path) {
+            *stream_only &= stream;
             return PcmLookup::Pending;
         }
         let server = self.server.as_ref().is_some_and(|pack| pack.contains(path));
-        let entry = self.index.entry(path);
+        let entry = self.index.as_ref().and_then(|index| index.entry(path));
         if !server && entry.is_none() {
             self.failed.insert(path.into());
             return PcmLookup::Failed;
@@ -616,6 +659,7 @@ impl SoundBank {
                 Some(pcm) => self.remember(&path, &pcm),
             }
         }
+        self.prewarm_server();
     }
 
     /// Drops decoded streams no start claimed, so an abandoned track is not held in memory.
@@ -628,6 +672,10 @@ impl SoundBank {
         if size > CACHE_BUDGET_BYTES {
             self.ready_streams.insert(path.into(), Arc::clone(pcm));
             return;
+        }
+        // End speculative work at the first eviction so it cannot cycle through the cache.
+        if self.cache_bytes + size > CACHE_BUDGET_BYTES {
+            self.next_prewarm = self.server.as_ref().map_or(0, |pack| pack.prewarm.len());
         }
         while self.cache_bytes + size > CACHE_BUDGET_BYTES {
             let Some(oldest) = self.cache_order.pop_front() else {

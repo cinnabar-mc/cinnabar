@@ -273,3 +273,161 @@ fn a_pump_resolves_a_full_batch_of_completed_cold_starts() {
         definitions.len()
     );
 }
+
+#[test]
+fn custom_prewarm_continues_across_batches_and_shares_finite_paths() {
+    use crate::audio::{AudioEngine, AudioSettings, engine::SoundRequest};
+    let count = MAX_QUEUED_DECODES + 3;
+    let mut files = Vec::new();
+    let mut definitions = serde_json::Map::new();
+    for i in 0..count {
+        let path = format!("sounds/effect{i}");
+        files.push((format!("{path}.fsb"), tone()));
+        definitions.insert(
+            format!("effect{i}"),
+            serde_json::json!({
+                "category":"neutral", "sounds":[path, {"name":path, "pitch":1.2}]
+            }),
+        );
+    }
+    files.push(("sounds/long.fsb".into(), tone()));
+    definitions.insert(
+        "long".into(),
+        serde_json::json!({"sounds":[{"name":"sounds/long","stream":true}]}),
+    );
+    files.push((
+        "sounds/sound_definitions.json".into(),
+        serde_json::to_vec(&definitions).unwrap(),
+    ));
+    let bytes = assets::sound_bank::encode_sound_bank(b"{}", b"{}", b"{}", &[]).unwrap();
+    let mut bank = SoundBank::from_index(SoundBankIndex::decode_prefix(&bytes).unwrap(), None);
+    let view = resource_pack::test_support::pack_view(&files);
+    bank.install_server(Some(Arc::new(ServerSoundPack::from_view(&view).unwrap())));
+    assert!(!bank.in_flight.is_empty());
+    assert!(
+        bank.in_flight.len() < MAX_QUEUED_DECODES,
+        "leave room for demand"
+    );
+    test_time::eventually("all finite effects warmed", || {
+        bank.poll();
+        bank.in_flight.is_empty()
+    });
+    assert_eq!(bank.cache.len(), count);
+    assert!(!bank.cache.contains_key("sounds/long"));
+    assert!(bank.ready_streams.is_empty());
+    let mut engine = AudioEngine::new(Some(bank));
+    for _ in 0..32 {
+        engine.enqueue(SoundRequest::new("effect0"));
+    }
+    let sources = engine.pump(None, 0.0, &AudioSettings::default());
+    assert_eq!(sources.len(), 32);
+    assert_eq!(
+        engine.stats.voice_limit + engine.stats.queue_overflow + engine.stats.decode_backlog,
+        0
+    );
+}
+
+#[test]
+fn a_finite_start_sharing_a_stream_decode_retains_the_pcm() {
+    let (mut bank, path) = bank("shared-stream", &[], &[("shared".into(), tone())]);
+    assert!(matches!(bank.lookup("shared", true), PcmLookup::Pending));
+    assert!(matches!(bank.lookup("shared", false), PcmLookup::Pending));
+    let pcm = bank.pcm("shared", false).unwrap();
+    bank.release_unclaimed_streams();
+    assert!(
+        matches!(bank.lookup("shared",false),PcmLookup::Ready(kept) if Arc::ptr_eq(&kept,&pcm))
+    );
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn partial_material_events_inherit_the_base_sound_and_sibling_events() {
+    let base = br#"{"interactive_sounds":{"block_sounds":{"cloth":{"events":{
+        "fall":{"sound":"fall.cloth","volume":0.4},"step":{"sound":"step.cloth"}
+    }}}}}"#;
+    let bytes = assets::sound_bank::encode_sound_bank(base, b"{}", b"{}", &[]).unwrap();
+    let mut bank = SoundBank::from_index(SoundBankIndex::decode_prefix(&bytes).unwrap(), None);
+    let view = resource_pack::test_support::pack_view(&[(
+        "sounds.json".into(),
+        br#"{
+        "interactive_sounds":{"block_sounds":{"cloth":{"events":{
+            "fall":{"sounds":"unused","volume":0.3,"pitch":[1.5,0.8]}
+        }}}}}"#
+            .to_vec(),
+    )]);
+    bank.install_server(Some(Arc::new(ServerSoundPack::from_view(&view).unwrap())));
+    let route = bank
+        .tables()
+        .interactive("player", "fall", "cloth")
+        .unwrap();
+    assert_eq!(&*route.sound, "fall.cloth");
+    assert_eq!(route.volume.min, 0.3);
+    assert_eq!((route.pitch.min, route.pitch.max), (0.8, 1.5));
+    assert_eq!(
+        &*bank
+            .tables()
+            .interactive("player", "step", "cloth")
+            .unwrap()
+            .sound,
+        "step.cloth"
+    );
+    bank.install_server(None);
+    assert_eq!(
+        bank.tables()
+            .interactive("player", "fall", "cloth")
+            .unwrap()
+            .volume
+            .min,
+        0.4
+    );
+}
+
+#[test]
+fn individual_volume_only_pack_preserves_the_inherited_sound() {
+    let base = br#"{"individual_event_sounds":{"events":{"deny":{"sound":"click","volume":0.5}}}}"#;
+    let bytes = assets::sound_bank::encode_sound_bank(base, b"{}", b"{}", &[]).unwrap();
+    let mut bank = SoundBank::from_index(SoundBankIndex::decode_prefix(&bytes).unwrap(), None);
+    let view = resource_pack::test_support::pack_view(&[(
+        "sounds.json".into(),
+        br#"{"individual_event_sounds":{"events":{"deny":{"volume":0.3}}}}"#.to_vec(),
+    )]);
+    bank.install_server(Some(Arc::new(ServerSoundPack::from_view(&view).unwrap())));
+    let route = bank.tables().individual("deny").unwrap();
+    assert_eq!(&*route.sound, "click");
+    assert_eq!(route.volume.min, 0.3);
+}
+
+#[test]
+fn server_definitions_inherit_bank_fields_but_explicit_arrays_replace_all_choices() {
+    let mut base = definition("effect", "hostile", false);
+    base.min_distance = Some(3.0);
+    base.volume = Some(0.75);
+    let (mut bank, path) = bank("fields", &[base], &[]);
+    for (fields, expected) in [
+        (r#""pitch":1.25"#, Some("sounds/effect")),
+        (
+            r#""pitch":1.25,"sounds":["sounds/new"]"#,
+            Some("sounds/new"),
+        ),
+        (r#""pitch":1.25,"sounds":[]"#, None),
+    ] {
+        let view = resource_pack::test_support::pack_view(&[(
+            "sounds/sound_definitions.json".into(),
+            format!(
+                r#"{{"format_version":"1.14.0","sound_definitions":{{"effect":{{{fields}}}}}}}"#
+            )
+            .into_bytes(),
+        )]);
+        bank.install_server(Some(Arc::new(ServerSoundPack::from_view(&view).unwrap())));
+        let def = bank.definition("effect").unwrap();
+        assert_eq!(def.category.as_deref(), Some("hostile"));
+        assert_eq!(
+            (def.min_distance, def.volume, def.pitch),
+            (Some(3.0), Some(0.75), Some(1.25))
+        );
+        assert_eq!(def.alternatives.first().map(|alt| &*alt.name), expected);
+    }
+    bank.install_server(None);
+    assert_eq!(bank.definition("effect").unwrap().pitch, None);
+    std::fs::remove_file(path).unwrap();
+}
