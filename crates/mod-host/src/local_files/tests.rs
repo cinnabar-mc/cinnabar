@@ -134,26 +134,32 @@ fn selected_files_resolve_linked_parents_and_refuse_other_leaves() {
         read(&root.path().join("parent/source."), 4).unwrap(),
         b"efgh"
     );
+    for name in ["leaf", "folder", "parent", "missing"] {
+        assert!(open(&root.path().join(name)).is_err(), "{name}");
+    }
+    for path in ["", ".", "..", "/dev/null"] {
+        assert!(open(Path::new(path)).is_err(), "{path:?}");
+    }
+    // Linux refuses these leaves by itself, so only the message proves they never reach `openat`.
     for name in [
-        "leaf",
+        "/",
         "leaf/",
         "leaf//",
         "leaf/.",
         "leaf/..",
-        "folder",
         "folder/",
         "folder/..",
-        "parent",
         "parent/",
         "folder/source/",
         "folder/source/.",
         "parent/source/",
-        "missing",
     ] {
-        assert!(open(&root.path().join(name)).is_err(), "{name}");
-    }
-    for path in ["", ".", "..", "/", "/dev/null"] {
-        assert!(open(Path::new(path)).is_err(), "{path:?}");
+        let error = open(&root.path().join(name)).err();
+        assert_eq!(
+            error.map(|error| error.to_string()).as_deref(),
+            Some("source path must name a file"),
+            "{name}"
+        );
     }
 }
 
