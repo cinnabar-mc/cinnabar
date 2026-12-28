@@ -414,7 +414,7 @@ impl<R: bridge::FrameRead> SessionTransport<R> {
         max_bytes: usize,
         cx: &mut Context<'_>,
     ) -> Poll<bool> {
-        if self.held_ahead() >= max_bytes
+        if self.held_ahead(max_bytes) >= max_bytes
             || self.ended
             || self.ahead.back().is_some_and(ends_session)
         {
@@ -424,20 +424,22 @@ impl<R: bridge::FrameRead> SessionTransport<R> {
         if let Some(Ok(frame)) = &next {
             self.ahead_bytes += frame.len();
         }
-        let more = self.held_ahead() < max_bytes && !ends_session(&next);
+        let more = self.held_ahead(max_bytes) < max_bytes && !ends_session(&next);
         self.ahead.push_back(next);
         Poll::Ready(more)
     }
 
-    /// Bytes read before play asked for them. Scanned and restored packets are both prefixes of
-    /// the received queue, so the longer one covers the other.
-    fn held_ahead(&self) -> usize {
+    /// Bytes read before play asked for them, as charged against `max_bytes`. Scanned and
+    /// restored packets are both prefixes of the received queue, so the longer one covers the
+    /// other. Restored ones leave a quarter free, so a transfer or disconnect behind them is seen.
+    fn held_ahead(&self, max_bytes: usize) -> usize {
+        let restored = self.restored.bytes.min(max_bytes - max_bytes / 4);
         self.ahead_bytes
-            .saturating_add(self.blob_scan.bytes.max(self.restored.bytes))
+            .saturating_add(self.blob_scan.bytes.max(restored))
     }
 
     /// Puts `packets` back ahead of every unread packet, in their order. The tap has already
-    /// seen them and does not see them again. Read-ahead waits while they fill its bound.
+    /// seen them and does not see them again. They count toward the read-ahead bound.
     pub(crate) fn prepend(&mut self, packets: Vec<RawPacket>) {
         self.blob_scan = Default::default();
         self.restored.packets += packets.len();

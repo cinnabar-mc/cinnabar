@@ -319,7 +319,7 @@ pub(crate) mod unix {
         assert_eq!(positions, [(1, 0), (1, 1)]);
     }
 
-    /// Packets put back at spawn count toward read-ahead, which resumes as play reads them.
+    /// Packets put back at spawn leave read-ahead a quarter of its bound until play reads them.
     #[tokio::test]
     async fn read_ahead_waits_for_a_restored_join_burst() {
         let packet = Packet::new(SetTime {
@@ -333,22 +333,27 @@ pub(crate) mod unix {
         let Inbound::Packet(raw) = transport.recv().await.unwrap() else {
             panic!("only packets were written")
         };
-        let bound = raw.held_bytes() + 1;
-        transport.prepend(vec![raw; 2]);
-        write_frame(peer, &batch).await;
-        let more = poll_fn(|cx| transport.poll_read_ahead_one(bound, cx)).await;
-        assert!(
-            !more && transport.ahead.is_empty(),
-            "the burst fills the bound"
-        );
+        let bound = 4 * batch.len();
+        let burst = bound / raw.held_bytes() + 1;
+        transport.prepend(vec![raw; burst]);
+        for _ in 0..3 {
+            write_frame(peer, &batch).await;
+        }
+        for _ in 0..2 {
+            let more = poll_fn(|cx| transport.poll_read_ahead_one(bound, cx)).await;
+            assert!(!more, "the burst leaves room for one frame");
+            assert_eq!(transport.ahead.len(), 1);
+        }
+        for _ in 0..burst {
+            transport.recv().await.unwrap();
+        }
+        assert_eq!(transport.held_ahead(bound), batch.len());
+        assert!(poll_fn(|cx| transport.poll_read_ahead_one(bound, cx)).await);
+        assert_eq!(transport.ahead.len(), 2);
         for _ in 0..2 {
             transport.recv().await.unwrap();
         }
-        poll_fn(|cx| transport.poll_read_ahead_one(bound, cx)).await;
-        assert_eq!(transport.ahead.len(), 1);
-        assert_eq!(transport.held_ahead(), batch.len());
-        transport.recv().await.unwrap();
-        assert_eq!(transport.held_ahead(), 0);
+        assert_eq!(transport.held_ahead(bound), 0);
     }
 
     /// A join burst's queue shrinks back to one packet window once play drains it.

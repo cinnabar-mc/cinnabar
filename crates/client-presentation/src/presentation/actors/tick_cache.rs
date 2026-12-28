@@ -138,6 +138,8 @@ struct SampledPose {
 
 /// Frames a rig may go undrawn before its conversions are released.
 const POSE_RETENTION_FRAMES: u64 = 120;
+/// Presentations go sooner because they hold skin pixels and are rebuilt every tick anyway.
+const PRESENTATION_RETENTION_FRAMES: u64 = 1;
 
 impl PoseConversions {
     pub fn begin_frame(&mut self) {
@@ -146,7 +148,7 @@ impl PoseConversions {
         self.entries
             .retain(|_, entry| entry.used + POSE_RETENTION_FRAMES >= frame);
         self.presentations
-            .retain(|_, entry| entry.used + POSE_RETENTION_FRAMES >= frame);
+            .retain(|_, entry| entry.used + PRESENTATION_RETENTION_FRAMES >= frame);
         self.sampled
             .retain(|_, entry| entry.used + POSE_RETENTION_FRAMES >= frame);
     }
