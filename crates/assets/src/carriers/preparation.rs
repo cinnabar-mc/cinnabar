@@ -4,7 +4,7 @@
 //! update's compiler can run under an older client, so a new field needs a default and existing
 //! ones keep their names.
 
-use std::path::PathBuf;
+use std::{num::NonZeroUsize, path::PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -22,7 +22,7 @@ pub struct Options {
     pub accept_eula: bool,
     pub clouds_override: Option<PathBuf>,
     /// Most carriers built at once; `None` means one per core.
-    pub jobs: Option<usize>,
+    pub jobs: Option<NonZeroUsize>,
 }
 
 /// Watches a run. Carriers build on several threads, which all report here.

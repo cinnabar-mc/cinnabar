@@ -45,7 +45,12 @@ pub(crate) fn acquire(
             fs::create_dir_all(parent)?;
         }
         monitor.note(&format!("Downloading {}", source.url));
-        download(&source.url, &mut fs::File::create(&paths.partial)?, None)?;
+        download(
+            &source.url,
+            &mut fs::File::create(&paths.partial)?,
+            None,
+            monitor,
+        )?;
         let actual = sha256_file(&paths.partial)?;
         if actual != expected {
             let _ = fs::remove_file(&paths.partial);
@@ -61,15 +66,27 @@ pub(crate) fn acquire(
 /// or process exit.
 pub(crate) fn acquire_java_font(
     source: &java_font::Source,
+    monitor: &dyn Monitor,
 ) -> Result<java_font::Files, Box<dyn Error>> {
     let mut file = tempfile::tempfile_in(source.staging_root()?)?;
-    download(source.url(), &mut file, Some(java_font::ARCHIVE_LIMIT))?;
+    download(
+        source.url(),
+        &mut file,
+        Some(java_font::ARCHIVE_LIMIT),
+        monitor,
+    )?;
     source.install(file)?;
     Ok(source.cached()?)
 }
 
-/// Streams an HTTPS download, optionally bounding a disposable client archive.
-fn download(url: &str, file: &mut fs::File, limit: Option<u64>) -> Result<(), Box<dyn Error>> {
+/// Streams an HTTPS download until `monitor` cancels it, optionally bounding a disposable client
+/// archive.
+fn download(
+    url: &str,
+    file: &mut fs::File,
+    limit: Option<u64>,
+    monitor: &dyn Monitor,
+) -> Result<(), Box<dyn Error>> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
@@ -82,6 +99,9 @@ fn download(url: &str, file: &mut fs::File, limit: Option<u64>) -> Result<(), Bo
         let mut response = client.get(url).send().await?.error_for_status()?;
         let mut remaining = limit.unwrap_or(u64::MAX);
         while let Some(chunk) = response.chunk().await? {
+            if monitor.cancelled() {
+                return Err("the download was cancelled".into());
+            }
             remaining = remaining
                 .checked_sub(chunk.len() as u64)
                 .ok_or("download is too large")?;

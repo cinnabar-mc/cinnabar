@@ -107,6 +107,5 @@ code with the keyboard, then tap **Preview** and **Apply**.
 ## Not supported
 
 - Local worlds, mods and anything that needs JIT or a second process.
-- Compiling assets on the device. [Add your assets](#add-your-assets) from a computer.
 - The crash monitor and native crash dumps; Rust panics still write crash folders.
 - Clipboard access in text fields.

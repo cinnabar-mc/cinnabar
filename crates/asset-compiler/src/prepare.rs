@@ -5,6 +5,7 @@ use std::{
     collections::HashMap,
     error::Error,
     fs,
+    num::NonZeroUsize,
     panic::{self, AssertUnwindSafe},
     path::PathBuf,
     sync::{Condvar, Mutex},
@@ -53,7 +54,9 @@ pub fn check(options: &Options) -> Result<Selection, Box<dyn Error>> {
 /// Rebuilds the stale carriers and returns a summary. A cancelled run succeeds with the carriers
 /// it finished, so the caller decides what its cancellation means.
 pub fn prepare(options: &Options, monitor: &dyn Monitor) -> Result<String, Box<dyn Error>> {
-    prepare_with(options, monitor, vanilla_pack_command::acquire_java_font)
+    prepare_with(options, monitor, |source| {
+        vanilla_pack_command::acquire_java_font(source, monitor)
+    })
 }
 
 /// Only an explicitly consented build may turn a cache miss into a download.
@@ -81,10 +84,9 @@ fn prepare_with(
         ));
     }
     let started = Instant::now();
-    let summary = || {
+    let summary = |rebuilt: usize| {
         format!(
-            "prepare: {} rebuilt, {} current in {:.2?}",
-            plan.stale.len(),
+            "prepare: {rebuilt} rebuilt, {} current in {:.2?}",
             plan.selected.len() - plan.stale.len(),
             started.elapsed()
         )
@@ -98,7 +100,7 @@ fn prepare_with(
         if refreshed && context.out.is_dir() {
             write_stamp(&context.out, &stamp)?;
         }
-        return Ok(summary());
+        return Ok(summary(0));
     }
     if plan.needs_pack() && !context.pack.is_unpacked() {
         if !options.accept_eula {
@@ -122,8 +124,8 @@ fn prepare_with(
         clear_outputs(carrier, &context);
     }
     write_stamp(&context.out, &stamp)?;
-    execute(&context, &plan, stamp, monitor, options.jobs)?;
-    Ok(summary())
+    let rebuilt = execute(&context, &plan, stamp, monitor, options.jobs)?;
+    Ok(summary(rebuilt))
 }
 
 /// Removes a carrier's earlier outputs so a failed optional rebuild leaves nothing stale behind.
@@ -147,14 +149,14 @@ struct Queue {
 }
 
 /// Builds the stale carriers on `workers` threads (one per core when unset), recording each
-/// outcome in the stamp as it lands.
+/// outcome in the stamp as it lands. Returns how many it built before finishing or being cancelled.
 fn execute(
     context: &Context,
     plan: &Plan,
     stamp: Stamp,
     monitor: &dyn Monitor,
-    workers: Option<usize>,
-) -> Result<(), String> {
+    workers: Option<NonZeroUsize>,
+) -> Result<usize, String> {
     let jobs = &plan.stale;
     let queue = Mutex::new(Queue {
         pending: (0..jobs.len()).collect(),
@@ -164,7 +166,8 @@ fn execute(
     let changed = Condvar::new();
     let stamp = Mutex::new(stamp);
     let workers = workers
-        .unwrap_or_else(|| thread::available_parallelism().map_or(4, usize::from))
+        .or_else(|| thread::available_parallelism().ok())
+        .map_or(4, usize::from)
         .min(jobs.len());
     thread::scope(|scope| {
         for _ in 0..workers {
@@ -217,7 +220,9 @@ fn execute(
             });
         }
     });
-    queue.into_inner().unwrap().abort.map_or(Ok(()), Err)
+    let queue = queue.into_inner().unwrap();
+    let built = queue.finished.values().filter(|built| **built).count();
+    queue.abort.map_or(Ok(built), Err)
 }
 
 /// Blocks until a job is ready, or returns `None` once nothing is left to start.

@@ -1,6 +1,7 @@
 use std::{
     collections::HashMap,
     fs,
+    num::NonZeroUsize,
     path::{Path, PathBuf},
 };
 
@@ -302,7 +303,7 @@ fn run(root: &Path, only: &str) -> (Result<(), String>, Stamp) {
     let plan = plan(&context, COMPILER, &[only.to_owned()], &Stamp::default()).unwrap();
     fs::create_dir_all(&context.out).unwrap();
     let result = execute(&context, &plan, Stamp::default(), &(), None);
-    (result, read_stamp(&context.out))
+    (result.map(drop), read_stamp(&context.out))
 }
 
 #[test]
@@ -686,7 +687,7 @@ fn java_font_is_only_fetched_by_consented_builds_and_an_offline_fallback_stays_c
         only: only.to_vec(),
         accept_eula,
         clouds_override: None,
-        jobs: Some(1),
+        jobs: Some(NonZeroUsize::MIN),
     };
     for consent in [true, false] {
         assert!(super::check(&options(consent)).unwrap().needs_java_font);
@@ -732,7 +733,7 @@ fn java_font_is_only_fetched_by_consented_builds_and_an_offline_fallback_stays_c
     .unwrap();
     assert_eq!(upgraded.stale.len(), 1);
     assert_eq!(upgraded.stale[0].name, FONT.name);
-    execute(&context, &upgraded, stamp, &(), Some(1)).unwrap();
+    execute(&context, &upgraded, stamp, &(), Some(NonZeroUsize::MIN)).unwrap();
     let ready = read_stamp(&out);
     assert!(!ready.carriers[FONT.name].java_font_missing);
     assert!(catalog().pages()[0].source_path.starts_with("font/java-"));
@@ -764,7 +765,14 @@ fn corrupt_java_data_builds_the_full_outline_carrier() {
     )
     .unwrap();
     fs::create_dir_all(&context.out).unwrap();
-    execute(&context, &planned, Stamp::default(), &(), Some(1)).unwrap();
+    execute(
+        &context,
+        &planned,
+        Stamp::default(),
+        &(),
+        Some(NonZeroUsize::MIN),
+    )
+    .unwrap();
     let stamp = read_stamp(&context.out);
     assert!(stamp.carriers[FONT.name].java_font_missing && !stamp.carriers[FONT.name].failed);
     let manifest = assets::canonical_source_manifest_sha256(FONT.font_face.unwrap().manifest);
@@ -818,10 +826,11 @@ fn cancelling_starts_no_further_carrier_and_keeps_finished_ones() {
         ],
         accept_eula: false,
         clouds_override: None,
-        jobs: Some(1),
+        jobs: Some(NonZeroUsize::MIN),
     };
     let monitor = StopAfterOne::default();
-    super::prepare(&options, &monitor).unwrap();
+    let summary = super::prepare(&options, &monitor).unwrap();
+    assert!(summary.starts_with("prepare: 1 rebuilt,"), "{summary}");
     assert_eq!(monitor.finished.into_inner(), 1);
     assert_eq!(super::check(&options).unwrap().stale.len(), 2);
 }

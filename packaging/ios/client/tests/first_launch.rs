@@ -74,16 +74,10 @@ fn the_pinned_pack_prepares_the_app_once() {
     let downloads = Path::new(assets::vanilla_pack::DOWNLOAD_DIR);
     let pinned = repository().join(downloads).join(archive);
     if !pinned.is_file() {
-        #[expect(
-            clippy::print_stderr,
-            reason = "names the fixture a skipped test misses"
-        )]
-        {
-            eprintln!(
-                "missing fixture: sample pack archive at {}; skipping (run `make vanilla-assets`)",
-                pinned.display()
-            );
-        }
+        eprintln!(
+            "missing fixture: sample pack archive at {}; skipping (run `make vanilla-assets`)",
+            pinned.display()
+        );
         return;
     }
     let local = layout.prepare_workspace().join(downloads);

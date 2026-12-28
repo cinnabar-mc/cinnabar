@@ -460,7 +460,7 @@ pub(crate) fn run_with_font(
                 only,
                 accept_eula,
                 clouds_override,
-                jobs: jobs.map(usize::from),
+                jobs,
             };
             if check {
                 serde_json::to_string(&prepare::check(&options)?)?

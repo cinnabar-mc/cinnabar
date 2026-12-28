@@ -1,6 +1,6 @@
 //! Command-line surface: the subcommand enum and its help text.
 
-use std::path::PathBuf;
+use std::{num::NonZeroUsize, path::PathBuf};
 
 use clap::{Parser, Subcommand};
 
@@ -321,8 +321,8 @@ pub enum Command {
         #[arg(long)]
         clouds_override: Option<PathBuf>,
         /// Most carriers built at once; defaults to one per core.
-        #[arg(long, value_parser = clap::value_parser!(u16).range(1..))]
-        jobs: Option<u16>,
+        #[arg(long)]
+        jobs: Option<NonZeroUsize>,
         /// Exit as soon as stdin closes, so a run ends with the process that started it.
         #[arg(long)]
         lifeline: bool,

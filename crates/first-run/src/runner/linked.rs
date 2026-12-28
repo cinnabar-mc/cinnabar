@@ -3,6 +3,7 @@
 use std::{
     error::Error,
     io::Write,
+    num::NonZeroUsize,
     path::Path,
     sync::{
         OnceLock,
@@ -22,17 +23,20 @@ use diagnostics::session_log::SharedLog;
 use super::{Cancelled, Compiler};
 
 /// Two carriers at once peak below 0.5 GB, well inside what iOS grants an app.
-const JOBS: usize = 2;
+const JOBS: Option<NonZeroUsize> = NonZeroUsize::new(2);
 
 static LINKED: OnceLock<LinkedCompiler> = OnceLock::new();
+
+type Check = fn(&Options) -> Result<Selection, Box<dyn Error>>;
+type Prepare = fn(&Options, &dyn Monitor) -> Result<String, Box<dyn Error>>;
 
 /// The entry points of a compiler inside this process.
 #[derive(Clone, Copy)]
 pub struct LinkedCompiler {
     /// Plans a run without building or downloading anything.
-    pub check: fn(&Options) -> Result<Selection, Box<dyn Error>>,
+    pub check: Check,
     /// Rebuilds the stale carriers and returns a summary for the log.
-    pub prepare: fn(&Options, &dyn Monitor) -> Result<String, Box<dyn Error>>,
+    pub prepare: Prepare,
 }
 
 /// Makes setup call `compiler` for a kit that ships no executable. The app host sets it once,
@@ -99,7 +103,7 @@ fn options(compiler: &Compiler<'_>, out: &Path, accept_eula: bool) -> Options {
         only: Vec::new(),
         accept_eula,
         clouds_override: None,
-        jobs: Some(JOBS),
+        jobs: JOBS,
     }
 }
 
