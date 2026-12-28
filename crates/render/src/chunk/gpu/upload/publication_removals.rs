@@ -1,5 +1,6 @@
+use super::waiting::room_is_coming;
 use crate::chunk::*;
-use render_scene::{ChunkUploadAcknowledgements, ChunkUploadBudget};
+use render_scene::{ChunkRenderInstance, ChunkUploadAcknowledgements, ChunkUploadBudget};
 
 /// Returns whether retirement capacity deferred a resident removal this frame.
 /// The independent zero-byte operation allowance is not retirement pressure.
@@ -105,7 +106,7 @@ pub(super) fn prepare_publication_removals(
 
 /// Moves a resident allocation behind the GPU completion fence that frees its ranges. The
 /// retirement budget must have room for it.
-pub(super) fn retire_resident(arena: &mut ChunkGpuArena, resident: RetiredArenaAllocation) {
+fn retire_resident(arena: &mut ChunkGpuArena, resident: RetiredArenaAllocation) {
     let (entity, key) = (resident.entity, resident.identity.key);
     arena.record_transparent_model_change(entity, None);
     arena
@@ -119,6 +120,28 @@ pub(super) fn retire_resident(arena: &mut ChunkGpuArena, resident: RetiredArenaA
             .try_reserve(1, resident.owned_bytes())
     );
     arena.retired_allocations.push(resident);
+}
+
+/// Retires the resident that `instance` replaces when the arena can hold the payload only without
+/// it; keeping both would leave the replacement waiting forever. The section goes undrawn until
+/// the GPU frees the ranges.
+pub(super) fn retire_to_make_room(
+    arena: &mut ChunkGpuArena,
+    resident: RetiredArenaAllocation,
+    instance: &ChunkRenderInstance,
+    required: GeometryStreamCounts,
+) -> bool {
+    let biome_words = if biome_record_is_fallback(&instance.biome) {
+        0
+    } else {
+        instance.biome.words().len() as u32
+    };
+    let makes_room =
+        !room_is_coming(arena) && fits_once_retired(arena, &resident, required, biome_words);
+    if makes_room {
+        retire_resident(arena, resident);
+    }
+    makes_room
 }
 
 #[cfg(test)]

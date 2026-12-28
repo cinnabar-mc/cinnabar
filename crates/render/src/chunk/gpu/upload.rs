@@ -22,9 +22,9 @@ pub(in crate::chunk) use lighting::packed_lighting_records;
 #[cfg(test)]
 pub(in crate::chunk) use model_draw_bases::absolutize_model_draw_refs;
 pub(in crate::chunk) use model_draw_bases::absolutize_partitioned_model_draw_refs;
-use publication_removals::prepare_publication_removals;
+use publication_removals::{prepare_publication_removals, retire_to_make_room};
 mod waiting;
-use waiting::{release_blocked_payloads, release_obsolete_payloads, retire_to_make_room};
+use waiting::{release_blocked_payloads, release_obsolete_payloads};
 mod marked_instances;
 pub(in crate::chunk) use marked_instances::ChunkInstanceQueries;
 #[derive(SystemParam)]
