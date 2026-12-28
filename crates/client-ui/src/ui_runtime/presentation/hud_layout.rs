@@ -38,6 +38,8 @@ pub struct HudFrame {
     pub first_person: bool,
     /// Authoritative `(current, maximum)` health of the ridden actor.
     pub mount_health: Option<(f32, f32)>,
+    /// Previous mount health while the ridden actor's damage flash is active.
+    pub mount_flash: Option<f32>,
     pub hotbar_durability: [Option<f32>; 9],
     pub hotbar_cooldowns: [f32; 9],
     pub offhand_durability: Option<f32>,

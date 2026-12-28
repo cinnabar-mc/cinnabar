@@ -60,3 +60,56 @@ fn player_with_only_missing_roots_retains_geometry_fallback() {
     assert!(result.rig_animations.is_empty());
     assert!(result.rig_controllers.is_empty());
 }
+
+#[test]
+fn repeated_animation_roots_keep_each_weight_in_script_order() {
+    let pack = animation_pack(false);
+    let path = pack.path().join("entity/test.entity.json");
+    let mut entity: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    entity["minecraft:client_entity"]["description"]["scripts"]["animate"] = json!([
+        {"walk": "query.skin_id == 42"}, {"main": "0.25"},
+        {"walk": "query.skin_id == 43"}, {"main": "0.75"}
+    ]);
+    let compiled = compile_entity_assets_after_write(pack.path(), &path, &entity);
+    let runtime =
+        assets::RuntimeEntityAssets::decode(&encode_entity_blob(&compiled).unwrap()).unwrap();
+    assert!(!runtime.rig_geometries().is_empty());
+    for geometry in runtime.rig_geometries() {
+        assert_eq!(
+            (geometry.animation_count, geometry.controller_count),
+            (2, 2)
+        );
+        let clip = geometry.first_animation as usize;
+        let controller = geometry.first_controller as usize;
+        let clips = [
+            runtime.rig_animations()[clip],
+            runtime.rig_animations()[clip + 1],
+        ];
+        let controllers = [
+            runtime.rig_controllers()[controller],
+            runtime.rig_controllers()[controller + 1],
+        ];
+        assert_eq!(clips[0].clip, clips[1].clip);
+        assert_eq!(controllers[0].controller, controllers[1].controller);
+        assert_eq!(clips.map(|root| root.order), [0, 2]);
+        assert_eq!(controllers.map(|root| root.order), [1, 3]);
+        for (skin, expected) in [(42.0, [1.0, 0.0]), (43.0, [0.0, 1.0]), (44.0, [0.0, 0.0])] {
+            assert_eq!(
+                clips.map(|root| evaluate_selection_expression(
+                    &compiled,
+                    root.weight.unwrap(),
+                    skin
+                )),
+                expected
+            );
+        }
+        assert_eq!(
+            controllers.map(|root| evaluate_selection_expression(
+                &compiled,
+                root.weight.unwrap(),
+                0.0
+            )),
+            [0.25, 0.75]
+        );
+    }
+}

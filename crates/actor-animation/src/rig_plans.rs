@@ -432,6 +432,7 @@ impl RigPlan {
             rest_pivots: Arc::new(rest_pivots::RestPivots::new(
                 assets,
                 binding,
+                candidate.geometry as usize,
                 (&bones, &names),
                 &skeletons,
             )),

@@ -1,7 +1,7 @@
 //! Installed global packs and an editable, highest-priority-first selection.
 
 use crate::{
-    AdmissionError, MAX_ARCHIVE_BYTES, MAX_PACKS, ValidatedPackStack, manifest::Version,
+    AdmissionError, MAX_PACKS, PreparedImport, ValidatedPackStack, manifest::Version,
     parser::validate_loose_files, subpacks as tiers,
 };
 use serde::{Deserialize, Serialize};
@@ -19,7 +19,7 @@ const CATALOG_FILE: &str = "global_packs.json";
 const MAX_CATALOG_BYTES: usize = 16 * 1024 * 1024;
 
 /// One manifest-declared resolution or memory option.
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, Eq, PartialEq)]
 pub struct Subpack {
     pub folder: String,
     pub name: String,
@@ -75,7 +75,26 @@ pub struct ActivePack {
 pub struct ImportReport {
     pub imported: Vec<InstalledPack>,
     pub skipped_behavior: usize,
+    /// Names of behavior packs and world-scoped resources left for the world editor.
+    pub world_packs: Vec<String>,
     pub rejected: Vec<String>,
+}
+
+impl ImportReport {
+    /// Explains where to apply the parts of an add-on that Global Resources cannot install.
+    pub fn world_pack_guidance(&self) -> String {
+        let mut messages = Vec::new();
+        if self.skipped_behavior != 0 {
+            messages.push(format!("Behaviour packs ({}) apply per world. Import them in Edit World → Behaviour packs.", self.skipped_behavior));
+        }
+        let resources = self.world_packs.len().saturating_sub(self.skipped_behavior);
+        if resources != 0 {
+            messages.push(format!(
+                "Import world-only resource packs ({resources}) in Edit World → Resource packs."
+            ));
+        }
+        messages.join(" ")
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -101,6 +120,8 @@ pub enum LibraryError {
     UnsupportedExtension,
     #[error("pack is not installed or not active")]
     UnknownPack,
+    #[error("system packs cannot be used in Global Resources")]
+    SystemPack,
     #[error("pack requires a newer game version")]
     NewerEngine,
     #[error("installed resource-pack catalog exceeds its storage limit")]
@@ -197,15 +218,7 @@ impl GlobalPackLibrary {
     /// Imports independently valid resource halves; behavior halves are skipped. A folder, such
     /// as a dropped unpacked Bedrock or Java pack, goes through the same validation as an archive.
     pub fn import(&mut self, path: &Path) -> Result<ImportReport, LibraryError> {
-        if path.is_dir() {
-            return self.import_prepared(crate::prepare_import(path)?);
-        }
-        if !crate::is_pack_import_path(path) {
-            return Err(LibraryError::UnsupportedExtension);
-        }
-        let bytes = read_bounded(path, MAX_ARCHIVE_BYTES)?;
-        let (report, archives) = crate::import::read_import(bytes, path)?;
-        self.import_prepared(crate::PreparedImport { report, archives })
+        self.import_prepared(crate::prepare_import(path)?)
     }
 
     /// Installs exactly the bytes validated during preview, using ordinary catalog limits.
@@ -218,6 +231,9 @@ impl GlobalPackLibrary {
             archives,
         } = prepared;
         report.imported.clear();
+        if archives.is_empty() {
+            return Ok(report);
+        }
         let mut candidate = self.catalog.clone();
         let mut accepted = Vec::new();
         for (mut metadata, bytes) in archives {
@@ -291,7 +307,10 @@ impl GlobalPackLibrary {
 
     /// Reads one installed pack's own icon without activating it or consulting overlays.
     pub fn pack_icon(&self, metadata: &InstalledPack) -> Result<Option<Box<[u8]>>, LibraryError> {
-        let bytes = read_bounded(&self.root.join(metadata.filename()), MAX_ARCHIVE_BYTES)?;
+        let bytes = read_bounded(
+            &self.root.join(metadata.filename()),
+            PreparedImport::MAX_SOURCE_BYTES,
+        )?;
         let pack = validate_loose_files(metadata.id, Version(metadata.version), bytes)?;
         Ok(pack.read_file_with_limit("pack_icon.png", crate::MAX_PACK_ICON_BYTES as u64)?)
     }
@@ -419,7 +438,10 @@ impl GlobalPackLibrary {
             let bytes = if let Some((_, bytes)) = prepared {
                 bytes.clone()
             } else {
-                match read_bounded(&self.root.join(metadata.filename()), MAX_ARCHIVE_BYTES) {
+                match read_bounded(
+                    &self.root.join(metadata.filename()),
+                    PreparedImport::MAX_SOURCE_BYTES,
+                ) {
                     Ok(bytes) => bytes,
                     // Bedrock ignores a configured pack it cannot find; the others still apply.
                     Err(LibraryError::Io(error))

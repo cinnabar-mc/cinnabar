@@ -5,6 +5,8 @@
 //! `input`, `menu` and `take_ready`.
 
 mod client;
+#[cfg(feature = "developer-control")]
+mod control;
 
 use launcher::local_worlds::model;
 #[cfg(test)]

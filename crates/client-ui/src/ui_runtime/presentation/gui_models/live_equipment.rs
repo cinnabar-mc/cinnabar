@@ -1,5 +1,5 @@
-//! Attachables evaluated on the captured actor: held items for live controls, and worn pieces
-//! with their own model for every draw of that actor. Standalone previews retain static models.
+//! The HUD and live controls pose held items on the captured actor. Every view of that actor
+//! draws its worn models. Standalone previews retain static models.
 use super::{
     super::{
         UiPresentationRuntime,
@@ -360,7 +360,7 @@ impl UiPresentationRuntime {
             let item = hands[hand].as_ref()?;
             let local = local?;
             let actor = local.actor()?;
-            // The preview draws only the body, so roots bind to and follow its bones alone.
+            // Bind to the player's posed skeleton, independent of additional controller models.
             let rig = ActorRigSnapshot {
                 render: &[],
                 ..local.ui_rig()?
@@ -422,19 +422,22 @@ impl UiPresentationRuntime {
                 &rig,
                 input,
             )?;
-            let inactive = evaluated.render.is_empty();
+            if evaluated.hides_model(assets.geometries()) {
+                return Some(Vec::new());
+            }
             let glint = item.glint.unwrap_or(false);
             let previous = previous[hand].as_deref().unwrap_or_default();
             let draws: Vec<_> = evaluated
                 .render
                 .iter()
+                .filter(|layer| layer.texture_slot == 0)
                 .filter_map(|layer| {
                     capture.layer(
                         &assets, &evaluated, layer, &rig, input, glint, None, previous,
                     )
                 })
                 .collect();
-            (inactive || !draws.is_empty()).then_some(draws)
+            (!draws.is_empty()).then_some(draws)
         });
         let pages = capture.pages;
         for (hand, layers) in draws.iter_mut().enumerate() {

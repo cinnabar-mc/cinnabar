@@ -78,24 +78,6 @@ fn refresh_selects_first_world_and_keeps_selection_by_id() {
     assert_eq!(menu.selected().map(|w| w.id.as_str()), Some("id2"));
 }
 
-/// A late list or read error cannot interrupt the pending open.
-#[test]
-fn leave_refresh_keeps_the_active_request() {
-    let mut menu = loaded(&["a", "b"]);
-    menu.update(Input::Select(1));
-    menu.update(Input::Play);
-    menu.apply(Event::Listed(vec![world("id1", "b"), world("id0", "a")]));
-    menu.apply(Event::ListFailed("unavailable".into()));
-    assert_eq!(menu.screen(), Screen::Opening);
-    assert_eq!(menu.selected().unwrap().id, "id1");
-    menu.apply(Event::Status(status(WorldState::Running, "id1")));
-    assert_eq!(menu.take_ready().as_deref(), Some("id1"));
-    menu.update(Input::Refresh);
-    menu.apply(Event::ListFailed("unavailable".into()));
-    assert_eq!(menu.screen(), Screen::Error);
-    assert!(!menu.busy());
-}
-
 #[test]
 fn empty_list_has_no_selection_and_ignores_actions() {
     let mut menu = loaded(&[]);
@@ -174,7 +156,10 @@ fn create_lists_the_world_then_launches_it_through_every_stage() {
         menu.apply(Event::Status(status(WorldState::Running, "fresh")))
             .is_empty()
     );
+    assert!(menu.view().busy);
+    assert!(menu.update(Input::Play).is_empty());
     assert_eq!(menu.take_ready().as_deref(), Some("fresh"));
+    assert!(!menu.busy());
     assert!(menu.take_ready().is_none());
     assert_eq!((menu.screen(), menu.progress()), (Screen::List, None));
 }
@@ -330,6 +315,29 @@ fn back_while_opening_closes_and_ignores_late_status() {
         menu.take_ready().is_none(),
         "a cancelled open must not hand off"
     );
+}
+
+#[test]
+fn cancelled_open_ignores_a_late_eula_request() {
+    let mut menu = loaded(&["a"]);
+    menu.update(Input::Play);
+    assert_eq!(menu.update(Input::Back), vec![Effect::Close]);
+    assert!(menu.apply(Event::EulaRequired("id0".into())).is_empty());
+    assert_eq!(menu.screen(), Screen::List);
+    assert!(menu.update(Input::AcceptEula).is_empty());
+}
+
+#[test]
+fn cancelled_open_cannot_prompt_for_another_world() {
+    let mut menu = loaded(&["a", "b"]);
+    menu.update(Input::Play);
+    menu.update(Input::Back);
+    menu.update(Input::Select(1));
+    menu.update(Input::Play);
+    menu.apply(Event::EulaRequired("id0".into()));
+    assert_eq!(menu.screen(), Screen::Opening);
+    menu.apply(Event::Status(status(WorldState::Running, "id1")));
+    assert_eq!(menu.take_ready().as_deref(), Some("id1"));
 }
 
 #[test]
@@ -631,13 +639,13 @@ fn docker_stopping_mid_open_offers_retry() {
 fn eula_required_prompts_then_reopens_the_same_world_after_acceptance() {
     let mut menu = loaded(&["a"]);
     menu.update(Input::Play);
-    assert!(menu.apply(Event::EulaRequired).is_empty());
+    assert!(menu.apply(Event::EulaRequired("id0".into())).is_empty());
     assert_eq!(menu.screen(), Screen::Eula);
     assert!(menu.update(Input::Back).is_empty());
     assert_eq!(menu.screen(), Screen::List);
 
     menu.update(Input::Play);
-    menu.apply(Event::EulaRequired);
+    menu.apply(Event::EulaRequired("id0".into()));
     assert_eq!(
         menu.update(Input::OpenEulaLink),
         vec![Effect::OpenUrl(EULA_URL)]
@@ -1182,4 +1190,5 @@ fn world_options_toggles_drop_invalid_text_in_gated_fields() {
 }
 
 mod packs;
+mod refresh;
 mod unastar;

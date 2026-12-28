@@ -156,10 +156,9 @@ pub(super) fn collision_components(
     };
     match component.field("boxes") {
         Some(Nbt::List(entries)) if !entries.is_empty() => {
-            let mut skipped = entries.len().saturating_sub(MAX_COLLISION_BOXES);
+            let mut skipped = 0;
             let boxes = entries
                 .iter()
-                .take(MAX_COLLISION_BOXES)
                 .filter_map(|entry| {
                     let shape = native_collision_box(entry);
                     skipped += usize::from(shape.is_none());

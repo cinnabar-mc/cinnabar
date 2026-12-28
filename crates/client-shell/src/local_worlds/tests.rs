@@ -242,7 +242,11 @@ fn leave_refresh_allows_create_edit_and_cancel() {
     test_time::eventually("the cancelled open", || {
         manager.status().state == WorldState::Idle
     });
+    let other = create_world(&manager, "Other");
     drop(save);
-    worlds.pump();
+    test_time::eventually("the list after cancellation", || {
+        worlds.pump();
+        worlds.menu().worlds().iter().any(|w| w.id == other.id)
+    });
     assert!(worlds.take_ready().is_none());
 }

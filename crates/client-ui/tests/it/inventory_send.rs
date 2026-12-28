@@ -148,6 +148,32 @@ fn drop_key_admits_creative_grid_and_recipe_book_items() {
 }
 
 #[test]
+fn creative_book_drop_uses_the_item_beyond_u16() {
+    let (mut player, mut runtime) = creative_books();
+    let last = u32::from(u16::MAX) + 1;
+    let items = (0..=last)
+        .map(|index| protocol::CreativeItem {
+            creative_network_id: FIRST_CREATIVE_ITEM + index,
+            stack: stack(1, 1, -1),
+            group: 0,
+        })
+        .collect();
+    runtime
+        .inventory_ledger_mut(&mut player)
+        .apply(&InventoryEvent::Creative(protocol::CreativeContentEvent {
+            groups: Arc::from([]),
+            items,
+            skipped: 0,
+        }));
+    assert_creative_drop(
+        &mut player,
+        &mut runtime,
+        InventoryCellHit::RecipeBook(last as usize),
+        FIRST_CREATIVE_ITEM + last,
+    );
+}
+
+#[test]
 fn creative_group_drop_matches_the_icons_retained_user_data() {
     let (mut player, mut runtime) = creative_books();
     runtime.perform_pointer_action(
@@ -184,19 +210,11 @@ fn default_creative_search_lists_flat_variants_and_drops_the_first_item() {
         .creative_catalog()
         .unwrap();
     for (index, item) in catalog.items.iter().enumerate() {
-        let (shown, group) =
-            recipe_book_hover(&player, &runtime, u16::try_from(index).unwrap()).unwrap();
+        let (shown, group) = recipe_book_hover(&player, &runtime, index).unwrap();
         assert_eq!(shown, item.stack);
         assert!(group.is_none(), "Search rows do not carry group headers");
     }
-    assert!(
-        recipe_book_hover(
-            &player,
-            &runtime,
-            u16::try_from(catalog.items.len()).unwrap()
-        )
-        .is_none()
-    );
+    assert!(recipe_book_hover(&player, &runtime, catalog.items.len()).is_none());
     assert_eq!(
         player.inventory.inventory_options(),
         InventoryOptions::default()

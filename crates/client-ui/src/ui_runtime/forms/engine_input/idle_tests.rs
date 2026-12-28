@@ -4,7 +4,12 @@ use super::{paste_tests::selected_edit_box, *};
 use crate::ui_runtime::presentation::forms::{pack_harness, tests::mini_engine_presentation};
 
 /// Runs a frame at `now` with nothing but the pointer at `cursor`: whether the form changed.
-fn step(runtime: &mut UiRuntime, frame: &EngineFrame, cursor: Option<UiPoint>, now: f64) -> bool {
+pub(super) fn step(
+    runtime: &mut UiRuntime,
+    frame: &EngineFrame,
+    cursor: Option<UiPoint>,
+    now: f64,
+) -> bool {
     drive(
         runtime,
         frame,
@@ -68,4 +73,32 @@ fn a_selected_edit_box_changes_the_form_only_when_its_caret_blinks() {
     assert!(!step(&mut runtime, &frame, None, blink * 0.5));
     assert!(step(&mut runtime, &frame, None, blink * 1.25));
     assert!(!step(&mut runtime, &frame, None, blink * 1.5));
+}
+
+#[test]
+fn custom_form_focus_skips_decorations_in_the_installed_template() {
+    let Some(mut presentation) = pack_harness::engine_presentation() else {
+        eprintln!(
+            "skipping custom_form_focus_skips_decorations_in_the_installed_template: missing local UI carrier"
+        );
+        return;
+    };
+    let mut player = player_state::PlayerState::new(1);
+    let mut runtime = crate::ui_runtime::presentation::forms::compatibility_tests::replay(
+        &mut player,
+        crate::ui_runtime::presentation::forms::compatibility_tests::CONTROLS,
+        false,
+    );
+    pack_harness::render(&mut presentation, &runtime, [960, 540], 1.0);
+    let identity = runtime.server_forms().active().unwrap().identity;
+    let frame = presentation.form_engine_frame(identity).unwrap();
+    let toggle = frame
+        .hits
+        .iter()
+        .find(|hit| hit.kind == HitKind::Toggle && hit.collection_index == Some(3))
+        .unwrap();
+    step(&mut runtime, frame, None, 0.0);
+    let view = &runtime.server_forms().engine().view;
+    assert_eq!(view.focused.as_ref(), Some(&toggle.key));
+    assert_eq!(view.hovered, view.focused);
 }

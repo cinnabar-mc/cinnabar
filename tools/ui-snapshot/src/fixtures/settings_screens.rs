@@ -336,7 +336,7 @@ pub(super) const PAGE_STATES: &[State] = &[
     },
     State {
         name: "settings-video-graphics",
-        size: [1280, 1370],
+        size: [1280, 1450],
         gui_scale: GUI_SCALE,
         fixture: || video_tab(VideoTab::Graphics),
     },

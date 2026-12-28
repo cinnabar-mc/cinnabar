@@ -249,11 +249,11 @@ pub fn shield_face_uvs(cube: &EntityGeometryCube) -> [Option<[[f32; 2]; 4]>; 6] 
             let dimensions = cube.face_uv_dimensions();
             std::array::from_fn(|index| {
                 faces[index].as_ref().map(|face| {
-                    quad(
+                    face.uv_rotation.apply(quad(
                         face.uv.map(|value| value.get()),
                         face.uv_size
                             .map_or(dimensions[index], |size| size.map(|value| value.get())),
-                    )
+                    ))
                 })
             })
         }

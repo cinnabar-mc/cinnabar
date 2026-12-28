@@ -4,7 +4,7 @@ mod instance;
 
 use super::{
     def::{Billboard, DirectionMode, EffectDef, Facing, TextureSource, Tint},
-    emitter::{Emitter, transform},
+    emitter::Emitter,
     material::{Material, ParticleBlend},
     molang::{Program, Queries, Rng},
     particle::{ParticleVars, cell, exact, offset_exact},
@@ -306,7 +306,11 @@ fn emit_emitter(
     let rng = &mut emitter.rng;
     for p in &mut emitter.particles {
         let (position, remainder) = if local {
-            offset_exact(origin, emitter.remainder, transform(&basis, p.pos))
+            offset_exact(
+                origin,
+                emitter.remainder,
+                def.emitter.world_offset(&basis, p.pos),
+            )
         } else {
             (p.pos, p.remainder)
         };
@@ -326,11 +330,7 @@ fn emit_emitter(
         }
         let direction = match &def.particle.billboard.direction {
             DirectionMode::DeriveFromVelocity => {
-                let velocity = if def.emitter.local_velocity {
-                    transform(&basis, p.vel)
-                } else {
-                    p.vel
-                };
+                let velocity = def.emitter.world_velocity(&basis, p.vel);
                 let speed_sq = dot(velocity, velocity);
                 let threshold = def.particle.billboard.min_speed_threshold;
                 (speed_sq > threshold * threshold)

@@ -299,6 +299,8 @@ impl EquipmentRuntime {
             None => artwork,
         };
         let (mut artwork, locations) = artwork.with_equipment_rasters(&rasters);
+        artwork
+            .register_sheet_animations(&locations[atlas_layers..texture_start], &blocks.animations);
         let texture_locations =
             pack::placed_textures(textures, locations[texture_start..].iter().copied());
         let blocks = crate::prepared_actor_artwork::PlacedBlockItems {
@@ -568,8 +570,8 @@ impl EquipmentRuntime {
                 }
                 continue;
             }
-            if let routing::EquipmentRoute::Held(source) = route {
-                self.push_held(
+            if let routing::EquipmentRoute::Held(source) = route
+                && !self.push_held(
                     body,
                     item,
                     layer,
@@ -578,9 +580,8 @@ impl EquipmentRuntime {
                     (input, animation),
                     scale,
                     layers,
-                );
-            }
-            if layers.len() == before {
+                )
+            {
                 self.note_missing_layer(item, None, bone);
             }
         }

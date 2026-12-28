@@ -266,6 +266,20 @@ impl Builder<'_> {
                 continue;
             }
             if let Some(template) = block.model_template() {
+                // Retextured fences copy their topology after material bindings have run.
+                if let Some(index) = self
+                    .overlay
+                    .face_overrides
+                    .iter()
+                    .position(|(visual, _)| *visual == source.visual)
+                {
+                    let faces = self.overlay.face_overrides[index].1;
+                    self.overlay.face_overrides[index].1 = faces.map(|face| {
+                        face.and_then(|id| self.bound_overlay_material(id, bound))
+                            .or(face)
+                    });
+                    continue;
+                }
                 let head = match copies.get(&(template, index)) {
                     Some(&head) => head,
                     None => {

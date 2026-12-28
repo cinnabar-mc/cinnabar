@@ -1,6 +1,14 @@
 //! Per-slot authoritative write epochs for locally predicted item-use state.
 
-use super::{Cell, PlayerInventoryLedger};
+use super::{Cell, InventoryTarget, PlayerInventoryLedger};
+
+/// The backing cell selected for a shot or charge, valid only until its next server write.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AmmunitionSource {
+    target: InventoryTarget,
+    revision: u64,
+    stack: protocol::NetworkItemStack,
+}
 
 impl PlayerInventoryLedger {
     /// A server restatement advances this epoch even when its bytes are unchanged,
@@ -9,6 +17,34 @@ impl PlayerInventoryLedger {
         self.known
             .get(usize::from(slot))?
             .then_some(self.slot_revisions[usize::from(slot)])
+    }
+
+    /// Captures an inventory or offhand stack for prediction after admission.
+    pub fn ammunition_source(&self, target: InventoryTarget) -> Option<AmmunitionSource> {
+        let revision = match target {
+            InventoryTarget::Player(slot) => self.authoritative_slot_revision(slot)?,
+            InventoryTarget::Offhand => self.offhand_revision?,
+            _ => return None,
+        };
+        let stack = self.confirmed.get(target.cell())?.stack.clone();
+        Some(AmmunitionSource {
+            target,
+            revision,
+            stack,
+        })
+    }
+
+    /// A release carries no replacement stack identity. Keep the surviving stack's name.
+    pub fn settle_ammunition(&mut self, source: AmmunitionSource) -> bool {
+        if self.ammunition_source(source.target).as_ref() != Some(&source) {
+            return false;
+        }
+        let cell = source.target.cell();
+        let Some(before) = self.confirmed.get(cell).cloned() else {
+            return false;
+        };
+        self.consume_retained_source(cell, &before, source.stack.stack_network_id);
+        true
     }
 
     pub(super) fn note_authoritative_write(&mut self, cell: Cell) {
@@ -27,7 +63,10 @@ impl PlayerInventoryLedger {
                     *known = true;
                 }
             }
-            Cell::Offhand => self.offhand_known = true,
+            Cell::Offhand => {
+                self.offhand_revision =
+                    Some(self.offhand_revision.unwrap_or_default().wrapping_add(1));
+            }
             _ => {}
         }
     }
@@ -42,6 +81,40 @@ mod tests {
 
     use super::*;
     use crate::PlayerInventorySlot;
+
+    #[test]
+    fn ammunition_decrements_the_captured_stack_once_and_respects_restatements() {
+        for (window, target) in [
+            (protocol::OFFHAND_WINDOW_ID, InventoryTarget::Offhand),
+            (
+                protocol::PLAYER_INVENTORY_WINDOW_ID,
+                InventoryTarget::Player(0),
+            ),
+        ] {
+            let mut ledger = PlayerInventoryLedger::default();
+            let InventoryEvent::Slot(slot) = pearl_slot(0, 3) else {
+                unreachable!()
+            };
+            let event = InventoryEvent::Content(InventoryContentEvent {
+                container: ContainerIdentity::window(window),
+                slots: vec![slot.stack].into(),
+                storage_item: NetworkItemStack::empty(),
+            });
+            ledger.apply(&event);
+            let stale = ledger.ammunition_source(target).unwrap();
+            ledger.apply(&event);
+            assert!(!ledger.settle_ammunition(stale));
+            let current = ledger.ammunition_source(target).unwrap();
+            assert!(ledger.settle_ammunition(current.clone()));
+            assert!(!ledger.settle_ammunition(current.clone()));
+            let remainder = ledger.ammunition_source(target).unwrap();
+            assert_eq!(remainder.stack.count, 2);
+            assert_eq!(
+                remainder.stack.stack_network_id,
+                current.stack.stack_network_id
+            );
+        }
+    }
 
     #[test]
     fn identical_slot_restatements_advance_only_the_addressed_slot() {

@@ -66,7 +66,8 @@ pub enum Recipe {
 pub enum Input {
     /// The pinned sample `resource_pack`, identified by [`VANILLA_MANIFEST`].
     Pack,
-    /// The pinned behavior-pack source used by authored entity and item facts.
+    /// The pinned behavior-pack source used by world block visuals, biomes, and authored
+    /// entity and item facts.
     BehaviorPack,
     /// The source manifest the compiler embeds.
     Manifest(&'static str),
@@ -121,6 +122,7 @@ const fn carrier(
 pub const WORLD: Carrier = Carrier {
     inputs: &[
         Input::Pack,
+        Input::BehaviorPack,
         Input::Manifest(VANILLA_MANIFEST),
         Input::File(BLOCK_REGISTRY),
         Input::File(LIGHT_REGISTRY),

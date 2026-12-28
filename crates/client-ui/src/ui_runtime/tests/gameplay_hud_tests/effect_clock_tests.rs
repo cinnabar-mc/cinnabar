@@ -218,3 +218,27 @@ fn recent_effects_retain_updates_and_removals() {
     }
     assert_eq!(runtime.gameplay_hud().diagnostics().unknown_effect_ids, 0);
 }
+
+#[test]
+fn weaker_slowness_keeps_the_active_amplifier_and_expiry_until_removed() {
+    use protocol::ActorEffectAction::{Add, Remove, Update};
+    let mut runtime = UiRuntime::new(1);
+    for (sequence, action, amplifier, duration, expected) in [
+        (1, Add, 9, 100, Some((9, 100))),
+        (2, Update, 1, -1, Some((9, 100))),
+        (3, Add, 1, 200, Some((9, 100))),
+        (4, Remove, 0, 0, None),
+        (5, Update, 1, 200, Some((1, 200))),
+        (6, Update, 2, 60, Some((2, 60))),
+    ] {
+        let mut packet = effect(action, 2, duration, 0);
+        packet.amplifier = amplifier;
+        runtime.apply_local_effect(1, sequence, packet, 0).unwrap();
+        let active = runtime.gameplay_hud().effects().first();
+        assert_eq!(
+            active.map(|e| (e.amplifier, e.remaining_ticks(Some(0)).unwrap_or(u64::MAX))),
+            expected,
+            "packet {sequence}"
+        );
+    }
+}

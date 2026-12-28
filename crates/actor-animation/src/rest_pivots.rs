@@ -1,4 +1,4 @@
-//! The rest pivots `query.get_default_bone_pivot` reads.
+//! Rest pivots and pivot-relative locator offsets read by animation scripts.
 
 use super::*;
 use render::LayerSkeleton;
@@ -12,6 +12,7 @@ use render::LayerSkeleton;
 /// bone the last model lacks comes from an earlier one, where Bedrock reads 0.
 #[derive(Debug)]
 pub(super) struct RestPivots {
+    pub(super) locators: Option<Arc<RootLocators>>,
     names: Box<[Box<str>]>,
     pivots: Box<[[f32; 3]]>,
 }
@@ -33,6 +34,7 @@ impl RestPivots {
     pub(super) fn new(
         assets: &RuntimeEntityAssets,
         binding: usize,
+        geometry: usize,
         own: Skeleton<'_>,
         skeletons: &[(u32, Option<Arc<LayerSkeleton>>)],
     ) -> Self {
@@ -57,7 +59,9 @@ impl RestPivots {
                 }
             }
         }
-        Self::of(own, models)
+        let mut rest = Self::of(own, models);
+        rest.locators = RootLocators::collect(assets, geometry);
+        rest
     }
 
     /// Pivots of `models`, in controller order, that come after the rig's `own`.
@@ -83,6 +87,7 @@ impl RestPivots {
             }
         }
         Self {
+            locators: None,
             names: names.into(),
             pivots: pivots.into(),
         }
@@ -97,9 +102,54 @@ impl RestPivots {
     }
 
     pub(super) fn retained_bytes(&self) -> usize {
-        size_of_val(self.names.as_ref())
+        self.locators
+            .as_deref()
+            .map_or(0, RootLocators::retained_bytes)
+            + size_of_val(self.names.as_ref())
             + size_of_val(self.pivots.as_ref())
             + self.names.iter().map(|name| name.len()).sum::<usize>()
+    }
+}
+
+/// Immutable locator offsets shared by the root rig and equipment driven by that rig.
+#[derive(Debug, PartialEq)]
+pub struct RootLocators(Box<[NamedOffset]>);
+
+type NamedOffset = (Box<str>, [f32; 3]);
+
+impl RootLocators {
+    /// Resolve inherited names through the same catalog that places effects on the actor.
+    fn collect(assets: &RuntimeEntityAssets, geometry: usize) -> Option<Arc<Self>> {
+        let offsets: Box<[NamedOffset]> = assets
+            .geometry_locators(geometry)
+            .map(|binding| {
+                // The resolved pivot mirrors X and uses blocks. Locator offsets use authored pixels.
+                let [x, y, z] = binding.pivot;
+                let pivot = [-x, y, z];
+                let offset = std::array::from_fn(|axis| {
+                    binding.locator.offset[axis].get() - pivot[axis] * 16.0
+                });
+                (binding.locator.name.clone(), offset)
+            })
+            .collect();
+        (!offsets.is_empty()).then(|| Arc::new(Self(offsets)))
+    }
+
+    /// Returns one authored offset in pixels, independent of the current animation pose.
+    pub(super) fn offset(&self, name: &str, axis: usize) -> Option<f32> {
+        let index = self
+            .0
+            .binary_search_by(|(key, _)| key.as_ref().cmp(name))
+            .ok()?;
+        self.0[index].1.get(axis).copied()
+    }
+
+    /// Includes the shared allocation, slice and owned names in the rig cache budget.
+    fn retained_bytes(&self) -> usize {
+        2 * size_of::<usize>()
+            + size_of::<Self>()
+            + size_of_val(self.0.as_ref())
+            + self.0.iter().map(|(name, _)| name.len()).sum::<usize>()
     }
 }
 

@@ -669,5 +669,7 @@ settings! {
         [(SettingPanel::Touch, 3)], [], None, None;
     TouchToggleSneak => "touch_toggle_sneak", toggle("Tap to toggle crouch", false),
         [(SettingPanel::Touch, 4)], [], None, None;
+    RenderFog => "render_fog", toggle("options.renderFog", true),
+        [(SettingPanel::VideoClouds, 5)], [SettingsGroup::Video], None, None;
 
 }

@@ -48,6 +48,12 @@ pub use triggers::{
 };
 pub use world::{BlockIdentity, BlockList, CollisionBoxes, EmptyWorld, Fluid, ParticleWorld};
 
+/// Checks whether the runtime can load a replacement before discarding the previous effect.
+#[must_use]
+pub fn is_valid_effect(bytes: &[u8], materials: &ParticleMaterials) -> bool {
+    def::parse_effect_with(bytes, materials).is_some()
+}
+
 #[cfg(test)]
 mod eating_tests;
 #[cfg(test)]

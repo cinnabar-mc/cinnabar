@@ -78,6 +78,46 @@ fn synthetic_cli_override_builds_canonical_path_only_report() {
     assert!(!report_text.contains(&physical_override.display().to_string()));
 }
 
+#[test]
+fn pinned_compile_requires_the_behavior_block_directory_before_writing_outputs() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let pack = root.join("resource_pack");
+    let source_manifest = root.join("manifest.json");
+    let out = root.join("world.mcbea");
+    fs::create_dir(&pack).unwrap();
+    fs::write(pack.join("blocks.json"), b"{}").unwrap();
+    fs::write(&source_manifest, assets::VANILLA_SOURCE_MANIFEST).unwrap();
+    let blocks = root.join(assets::vanilla_pack::BEHAVIOR_BLOCKS_DIR);
+    fs::create_dir_all(blocks.parent().unwrap()).unwrap();
+    fs::write(&blocks, b"{}").unwrap();
+
+    let compile = || {
+        super::run(Command::Compile {
+            pack: pack.clone(),
+            source_manifest: source_manifest.clone(),
+            registry: root.join("registry.bin"),
+            light_registry: root.join("light.bin"),
+            biome_registry: root.join("biome.bin"),
+            out: out.clone(),
+        })
+        .unwrap_err()
+        .to_string()
+    };
+    for error in [compile(), {
+        fs::remove_file(&blocks).unwrap();
+        compile()
+    }] {
+        assert!(error.contains(&blocks.display().to_string()), "{error}");
+        assert!(!out.exists());
+        assert!(!super::command_outputs::material_keys_output(&out).exists());
+    }
+
+    fs::write(&source_manifest, b"{}").unwrap();
+    let error = compile();
+    assert!(error.contains("registry.bin"), "{error}");
+}
+
 fn synthetic_compiled() -> CompiledAtmosphereAssets {
     let specs = [
         (AtmosphereRole::Sun, "textures/environment/sun.png", 32, 32),

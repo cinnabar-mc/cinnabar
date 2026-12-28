@@ -40,6 +40,7 @@ impl PreparedBlockItems {
             models: [(1, vertices)].into(),
             alpha: BTreeMap::new(),
             placements: atlas.placements,
+            animations: atlas.animations,
             rasters: atlas.layers,
         });
         (source, world)

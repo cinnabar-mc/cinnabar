@@ -82,3 +82,23 @@ fn sent_world_drop_remainders_remain_available_to_gameplay_selections() {
         assert_eq!(selection.item.stack_network_id(), legacy_id);
     }
 }
+
+#[test]
+fn custom_use_creative_destroy_permission_tracks_selected_registry_entry() {
+    let mut player = player_state::PlayerState::new(1);
+    let ledger = player.inventory.ledger_mut();
+    for allowed in [false, true, false] {
+        let mut payload =
+            b"\x0a\0\x0a\x0acomponents\x0a\x0fitem_properties\x01\x17can_destroy_in_creative"
+                .to_vec();
+        payload.extend([u8::from(allowed), 0, 0, 0]);
+        let registry = protocol::test_support::items::component_item_registry_payload(
+            "fixture:tool",
+            15000,
+            payload,
+        );
+        ledger.apply_registry(&registry);
+        assert_eq!(super::can_destroy_in_creative(ledger, 15000), allowed);
+        assert!(super::can_destroy_in_creative(ledger, 0));
+    }
+}

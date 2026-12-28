@@ -196,7 +196,11 @@ mod tests {
             maximum: MAX_RETAINED_BYTES,
             used: AtomicUsize::new(0),
         });
-        let stack = NetworkItemStack::empty();
+        // Measure only this transaction's references, independent of other empty stacks.
+        let stack = NetworkItemStack {
+            extra_data: Arc::from([]),
+            ..NetworkItemStack::empty()
+        };
         let charge = std::mem::size_of::<StackOwner>() + stack.extra_data.len() + 64;
         let held = credits.reserve(MAX_RETAINED_BYTES - charge).unwrap();
         let update = |slot| InventorySlotEvent {

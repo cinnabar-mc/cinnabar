@@ -140,7 +140,7 @@ impl ActorStore {
             .then_some(position)
     }
 
-    /// Replaces `views` with every dropped-item actor whose stack resolved, ordered by runtime
+    /// Replaces `views` with every visible, resolved dropped stack, ordered by runtime
     /// ID; picked-up items fly to their collector and vanish once they arrive.
     pub(crate) fn dropped_items_into(&self, partial_tick: f32, views: &mut Vec<DroppedItemView>) {
         let alpha = partial_tick.clamp(0.0, 1.0);
@@ -180,7 +180,7 @@ impl ActorStore {
     }
 
     fn dropped_item_view(&self, actor: &ActorSnapshot, alpha: f32) -> Option<DroppedItemView> {
-        if actor.entity_fact.native_class != NativeEntityClass::Item {
+        if actor.entity_fact.native_class != NativeEntityClass::Item || actor.is_invisible() {
             return None;
         }
         let item = self

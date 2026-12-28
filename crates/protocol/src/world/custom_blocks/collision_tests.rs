@@ -108,19 +108,16 @@ fn native_collision_boxes_default_empty_lists_and_missing_coordinates() {
 }
 
 #[test]
-fn native_collision_boxes_skip_invalid_and_excess_entries_without_losing_valid_shapes() {
-    let mut boxes = (0..super::MAX_COLLISION_BOXES + 9)
+fn native_collision_boxes_skip_only_invalid_entries_in_long_lists() {
+    let mut boxes = (0..300)
         .map(|_| native_box([0.0; 3], [16.0, 8.0, 16.0]))
         .collect::<Vec<_>>();
     boxes[0] = native_box([f64::NEG_INFINITY, 0.0, 0.0], [16.0; 3]);
     boxes[1] = native_box([f64::NAN, 0.0, 0.0], [16.0; 3]);
     boxes[2] = native_box([0.0; 3], [1e100, 16.0, 16.0]);
     let parsed = definition(component(boxes));
-    assert_eq!(parsed.skipped, 12);
-    assert_eq!(
-        parsed.collision_boxes.as_ref().unwrap().len(),
-        super::MAX_COLLISION_BOXES - 3
-    );
+    assert_eq!(parsed.skipped, 3);
+    assert_eq!(parsed.collision_boxes.as_ref().unwrap().len(), 297);
     let invalid = definition(component(vec![Nbt::String("unexpected".into())]));
     assert_eq!(invalid.skipped, 1);
     assert!(invalid.collision_boxes.is_none());

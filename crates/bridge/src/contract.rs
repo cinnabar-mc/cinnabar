@@ -612,6 +612,40 @@ pub enum ConnectStage {
     Connecting,
 }
 
+/// One experiment as declared by the server's pack stack.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct PackExperiment {
+    /// Experiment name, including unknown names.
+    pub name: String,
+    /// Current state of the toggle.
+    pub enabled: bool,
+}
+
+/// Pack negotiation for one session, independent of archive selection and StartGame settings.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct PackMetadata {
+    /// Whether the offer required acquisition.
+    pub offer_required: bool,
+    /// The offer declares add-ons.
+    pub has_add_on_packs: bool,
+    /// The offer declares scripts. This grants no permission to run them.
+    pub has_scripts: bool,
+    /// The server requests that Vibrant Visuals be disabled.
+    pub force_disable_vibrant_visuals: bool,
+    /// Template identifier from the offer.
+    pub world_template_uuid: String,
+    /// Template version from the offer.
+    pub world_template_version: String,
+    /// Base game version for pack loading.
+    pub base_game_version: String,
+    /// Stack toggles in packet order, including duplicates and disabled entries.
+    pub experiments: Vec<PackExperiment>,
+    /// Experiment history supplied with the stack.
+    pub experiments_previously_toggled: bool,
+    /// Requested built-in editor packs.
+    pub editor_pack_types: u8,
+}
+
 /// One namespaced cosmetic item in a supported slot.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct CinnabarCosmeticSlot {

@@ -353,6 +353,73 @@ fn default_true() -> bool {
     true
 }
 
+/// A local save operation. Omit the action to list saves and inspect server status.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LocalWorlds {
+    #[serde(default)]
+    pub action: LocalWorldAction,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum LocalWorldAction {
+    #[default]
+    List,
+    Create {
+        name: String,
+        #[serde(default)]
+        gamemode: WorldGameMode,
+        seed: Option<WorldSeed>,
+        #[serde(default)]
+        flat: bool,
+        cheats: Option<bool>,
+        #[serde(default)]
+        experiments: Vec<String>,
+    },
+    Import {
+        id: String,
+        kind: WorldPackKind,
+        path: PathBuf,
+    },
+    Inspect {
+        id: String,
+    },
+    Open {
+        id: String,
+    },
+    AcceptEula,
+    Close,
+    Delete {
+        id: String,
+    },
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorldGameMode {
+    #[default]
+    Survival,
+    Creative,
+    Adventure,
+}
+
+/// Text uses the launcher's seed field, including its handling of blank and numeric text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum WorldSeed {
+    Number(i64),
+    Text(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorldPackKind {
+    #[serde(alias = "behavior")]
+    Behaviour,
+    Resource,
+}
+
 /// A Global Resources screen action; indices follow the last reported lists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
@@ -408,6 +475,7 @@ pub enum Command {
     GlobalPacks {
         action: Option<GlobalPackAction>,
     },
+    LocalWorlds(LocalWorlds),
     /// Replaces the runtime log filter spec layered over the defaults and `RUST_LOG`; the reply
     /// is the resulting `{spec, effective}` filter, or the error when `spec` does not parse.
     LogFilterSet {
