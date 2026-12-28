@@ -67,6 +67,7 @@ func NewSessionHandler(cfg SessionHandlerConfig) (*SessionHandler, error) {
 	prepared.addressNetwork = network
 	prepared.httpClient = network.HTTPClient
 	prepared.connectProgress = cfg.ConnectProgress
+	prepared.profileHash = (*authcache.Account).ProfileHash
 	dial := func(_ context.Context, address string) (*resolvedUpstreamTarget, error) {
 		return &resolvedUpstreamTarget{address: address, network: network}, nil
 	}

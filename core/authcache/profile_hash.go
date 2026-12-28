@@ -3,6 +3,7 @@ package authcache
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -16,8 +17,9 @@ import (
 const maxPersonaProfiles = 8 << 20 // one answer holding every persona slot
 
 // ProfileHash returns the persona service's hash of the account's last used persona, which retail claims
-// at login even while a classic skin is worn. It is empty when the account has no persona, and is read
-// once per account runtime.
+// at login even while a classic skin is worn. It is empty when the account has no persona. One
+// successful read serves the account runtime; a failed one is not kept, so a passing outage does not
+// empty the claim of every later login.
 func (s *Account) ProfileHash(ctx context.Context) (string, error) {
 	if err := s.begin(); err != nil {
 		return "", err
@@ -25,9 +27,7 @@ func (s *Account) ProfileHash(ctx context.Context) (string, error) {
 	defer s.end()
 	ctx, cancel := s.operationContext(ctx)
 	defer cancel()
-	if err := s.prepare(ctx); err != nil {
-		return "", err
-	}
+	// Credentials are prepared inside the flight, since an OAuth refresh does not end with the caller's ctx.
 	return awaitFlight(s, ctx, "profile-hash", func(ctx context.Context) (string, error) {
 		// Checked inside the flight, so a caller that arrives as another flight lands reuses its hash.
 		if err := s.lock(ctx); err != nil {
@@ -87,7 +87,7 @@ func fetchProfileHash(ctx context.Context, client *http.Client, base *url.URL, t
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return "", service.NewResponseError(response)
+		return "", fmt.Errorf("persona service answered HTTP %d", response.StatusCode) // its text may name the account
 	}
 	var answer struct {
 		Result []struct {
@@ -101,7 +101,7 @@ func fetchProfileHash(ctx context.Context, client *http.Client, base *url.URL, t
 		} `json:"result"`
 	}
 	if err := json.NewDecoder(io.LimitReader(response.Body, maxPersonaProfiles)).Decode(&answer); err != nil {
-		return "", fmt.Errorf("decode persona profiles: %w", err)
+		return "", errors.New("decode persona profiles")
 	}
 	hashes, last := map[string]string{}, ""
 	for _, profile := range answer.Result {

@@ -143,4 +143,5 @@ func clearSelfSignedID(data *login.ClientData) {
 	}
 	extra["SelfSignedId"] = json.RawMessage(`""`)
 	data.ExtraData = extra
+	sortClaims(data, "SelfSignedId")
 }

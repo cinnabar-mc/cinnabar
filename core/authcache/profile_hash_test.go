@@ -7,7 +7,10 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"slices"
+	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/sandertv/gophertunnel/minecraft/service"
 	"golang.org/x/oauth2"
@@ -33,7 +36,7 @@ func TestFetchProfileHashReadsTheLastUsedPersona(t *testing.T) {
 		"no choice": {200, `{"result":[` + personas + `]}`, "", false},
 		"empty":     {200, `{"result":[]}`, "", false},
 		"malformed": {200, `{"result":`, "", true},
-		"refused":   {401, `{}`, "", true},
+		"refused":   {401, "account-detail", "", true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -51,6 +54,9 @@ func TestFetchProfileHashReadsTheLastUsedPersona(t *testing.T) {
 			got, err := fetchProfileHash(t.Context(), server.Client(), base, personaTokens{})
 			if got != test.want || (err != nil) != test.wantErr {
 				t.Fatalf("hash = %q, %v; want %q", got, err, test.want)
+			}
+			if err != nil && strings.Contains(err.Error(), "account-detail") {
+				t.Fatalf("the error repeats the service's response: %v", err)
 			}
 		})
 	}
@@ -79,4 +85,39 @@ func TestAccountProfileHashIsReadOnce(t *testing.T) {
 	if calls != 2 {
 		t.Fatalf("read %d times, want 2", calls)
 	}
+}
+
+type tokenFunc func() (*oauth2.Token, error)
+
+func (f tokenFunc) Token() (*oauth2.Token, error) { return f() }
+
+// An OAuth refresh cannot be cancelled, so a caller must not wait for one past its own deadline. The read
+// still completes for the next caller.
+func TestAccountProfileHashDoesNotWaitForAnOAuthRefresh(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		refreshing := false
+		source := tokenFunc(func() (*oauth2.Token, error) {
+			if refreshing {
+				<-time.After(10 * time.Second)
+			}
+			return &oauth2.Token{AccessToken: "fixture"}, nil
+		})
+		deps := defaultDerivedDeps()
+		deps.profileHash = func(_ context.Context, tokens service.TokenSource) (string, error) {
+			_, err := tokens.(*Account).Token()
+			return "hash", err
+		}
+		account := newAccount(t.Context(), "", source, nil, deps)
+		defer account.Close()
+		refreshing = true
+		started := time.Now()
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		defer cancel()
+		if hash, err := account.ProfileHash(ctx); !errors.Is(err, context.DeadlineExceeded) || time.Since(started) != 2*time.Second {
+			t.Fatalf("hash = %q, %v after %v; want the caller's deadline after 2s", hash, err, time.Since(started))
+		}
+		if hash, err := account.ProfileHash(t.Context()); err != nil || hash != "hash" {
+			t.Fatalf("later hash = %q, %v", hash, err)
+		}
+	})
 }

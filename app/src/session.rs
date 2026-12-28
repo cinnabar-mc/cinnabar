@@ -150,8 +150,10 @@ impl SessionController {
         }));
     }
 
+    /// Starts a join the player chose. Followed transfers keep its login client ID.
     fn begin_fresh_transfer_chain(&mut self) {
         self.transfer_hops_remaining = MAX_TRANSFER_CHAIN_HOPS;
+        self.forget_client_random_id();
     }
 
     /// Spends one automatic transfer-follow hop; `false` once the chain is exhausted.

@@ -505,7 +505,7 @@ func (server *sessionServer) newDownstream(request sessionConnectRequest) (*sess
 // newSessionDownstream accepts only the pinned protocol and valid login client data; a device
 // replaces the client's claimed device and lets the upstream dialer derive SelfSignedId.
 // A core device also scopes offline identity to the install and persona. Without it,
-// client device claims remain intact and offline login gets a fresh identity.
+// client device claims remain intact and offline login gets a fresh identity. Claims are sorted either way.
 func newSessionDownstream(request sessionConnectRequest, claimed *device.Profile) (*sessionDownstream, error) {
 	var clientData login.ClientData
 	if err := json.Unmarshal(request.ClientData, &clientData); err != nil {
@@ -542,11 +542,10 @@ func newSessionDownstream(request sessionConnectRequest, claimed *device.Profile
 		clientData.DeviceID = authcache.LoginDeviceID(*claimed)
 		clientData.SelfSignedID = ""
 		clientData.MarkClaims("SelfSignedId")
-		// Vanilla writes its claims sorted by name, which MarkClaims does not keep. A joined session
-		// may set Nonce later; an empty one is not written.
-		clientData.ClaimOrder = append(clientData.ClaimOrder, "Nonce")
-		slices.Sort(clientData.ClaimOrder)
-		clientData.ClaimOrder = slices.Compact(clientData.ClaimOrder)
+	}
+	sortClaims(&clientData, "Nonce") // a joined session may set it later; an empty one is not written
+	if clientData.DeviceOS == protocol.DeviceAndroid && clientData.PlatformType == login.PlatformTypeDesktop {
+		sortClaims(&clientData, "PlatformType") // the dialer claims the mobile platform
 	}
 	profile := device.Profile{}
 	if claimed != nil {
@@ -557,6 +556,17 @@ func newSessionDownstream(request sessionConnectRequest, claimed *device.Profile
 		clientData:  clientData,
 		clientCache: request.ClientCache,
 	}, nil
+}
+
+// sortClaims adds names to the claims data writes and sorts them all by name, as vanilla does and
+// MarkClaims does not. Data that was never decoded has no recorded claims and is left alone.
+func sortClaims(data *login.ClientData, names ...string) {
+	if data.ClaimOrder == nil {
+		return
+	}
+	order := append(slices.Clone(data.ClaimOrder), names...)
+	slices.Sort(order)
+	data.ClaimOrder = slices.Compact(order)
 }
 
 // clientDataRefusalKey names the screen for client data that failed validation: an invalid skin

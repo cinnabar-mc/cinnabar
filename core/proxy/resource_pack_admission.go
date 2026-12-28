@@ -536,6 +536,7 @@ func newPreparedConnections(upstreamAddress string, account *authcache.Account, 
 		logger := joinprofile.Logger(ctx, logger)
 		return connectUpstream(ctx, target.address, authenticationMode(dialer.TokenSource), logger, func(ctx context.Context, address string) (upstreamSession, error) {
 			attempt := withJoinStages(ctx, localHopDialer(target, address, dialer, accountTokenSource(connections.joinAccount())), logger)
+			connections.claimPersona(ctx, target, &attempt)
 			login := func(ctx context.Context, network minecraft.Network, address string) (*minecraft.Conn, error) {
 				return dialLogin(ctx, attempt, network, address)
 			}
@@ -710,9 +711,6 @@ func (connections *preparedConnections) connect(ctx context.Context, downstream 
 	for {
 		dialer := newUpstreamDialerForAdmission(downstream, tokenSource, cache, packAdmission, clientCache)
 		dialer.HTTPClient = connections.httpClient
-		if account, ok := tokenSource.(*authcache.Account); ok && connections.profileHash != nil {
-			claimProfileHash(dialCtx, &dialer.ClientData, account, connections.profileHash, connections.logger)
-		}
 		dialer.ErrorLog = secretSafeResourcePackLogger(connections.logger)
 		if target.clientData != nil {
 			target.clientData(&dialer.ClientData)
