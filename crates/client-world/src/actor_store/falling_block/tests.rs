@@ -1,6 +1,6 @@
 use super::*;
 use crate::actor_store::tests::{entity_spawn, network_move};
-use protocol::{ActorEvent, ActorMotionEvent};
+use protocol::ActorMotionEvent;
 
 const BLOCK: u64 = 1;
 
