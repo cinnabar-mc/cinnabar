@@ -26,6 +26,10 @@ pub(super) struct FullDetail {
     checkpoint: Option<DetailCheckpoint>,
     /// Near-drawn columns past the band, still meshed until far terrain covers them.
     handoffs: BTreeMap<ChunkKey, Handoff>,
+    /// The connectivity generation of the latest addition to `handoffs`.
+    handoff_revision: u64,
+    /// The radius changed and its scan has not visited every column yet.
+    limit_changing: bool,
     scan: Option<DetailScan>,
     /// The first limit must also visit columns that were drawn without one.
     scan_residents: bool,
@@ -137,6 +141,8 @@ impl WorldStream {
         self.full_detail.demotion_cursor = None;
         self.full_detail.scan_residents |= radius.is_none() || self.full_detail.radius.is_none();
         self.full_detail.radius = radius;
+        self.full_detail.limit_changing = true;
+        self.bump_connectivity_generation();
         self.reserve_connectivity_for_view();
         self.full_detail.centre = None;
         self.full_detail.scan = None;
@@ -149,6 +155,26 @@ impl WorldStream {
     #[must_use]
     pub const fn full_detail_radius(&self) -> Option<i32> {
         self.full_detail.radius
+    }
+
+    /// Whether a changed radius is still being applied, so columns await promotion or withdrawal.
+    pub(super) const fn full_detail_limit_changing(&self) -> bool {
+        self.full_detail.limit_changing
+    }
+
+    /// Changes whenever a column starts handing over to far terrain.
+    pub(super) const fn handoff_revision(&self) -> u64 {
+        self.full_detail.handoff_revision
+    }
+
+    /// Near meshes still on screen in columns far terrain does not cover yet.
+    pub(super) fn handoff_meshes(&self) -> impl Iterator<Item = SubChunkKey> + '_ {
+        self.full_detail
+            .handoffs
+            .keys()
+            .flat_map(|column| self.residency.resident.column(*column))
+            .filter(|key| self.mesh.sections.is_presented(**key))
+            .copied()
     }
 
     /// True when `column` is meshed and uploaded; every column is without a radius.
@@ -304,6 +330,9 @@ impl WorldStream {
                     self.promote_full_detail_column(column);
                 }
             } else {
+                if std::mem::take(&mut self.full_detail.limit_changing) {
+                    self.bump_connectivity_generation();
+                }
                 if self.full_detail.radius.is_none() {
                     let retired = std::mem::take(&mut self.full_detail);
                     workers::detach(move || drop(retired));
@@ -391,6 +420,8 @@ impl WorldStream {
         if self.column_has_published_mesh(column) {
             let handoff = self.pending_handoff();
             self.full_detail.handoffs.insert(column, handoff);
+            self.bump_connectivity_generation();
+            self.full_detail.handoff_revision = self.residency.connectivity_generation;
             self.note_far_column_complete(column);
         } else {
             self.withdraw_full_detail_column(column);
@@ -514,11 +545,13 @@ impl WorldStream {
     /// Drops handoffs and checkpoint membership that a replacement resident cannot inherit.
     pub(super) fn forget_full_detail_columns(&mut self, columns: &BTreeSet<ChunkKey>) {
         for column in columns {
-            if self.full_detail.handoffs.remove(column).is_some() {
-                self.release_connectivity(*column);
-            }
+            let mut left = self.full_detail.handoffs.remove(column).is_some();
             if self.full_detail.checkpoint.is_some() {
                 self.full_detail.remove_column(*column);
+                left = true;
+            }
+            if left {
+                self.release_connectivity(*column);
             }
         }
     }

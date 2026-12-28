@@ -210,3 +210,62 @@ fn repeated_cancellation_finishes_pending_restoration_work() {
         "completed restoration must schedule deferred lighting"
     );
 }
+
+/// Terrain meshed before the air around it rejoins the graph must not be hidden meanwhile.
+#[test]
+fn nothing_is_hidden_while_a_changed_limit_is_applied() {
+    let mut stream = limited_service();
+    let far = SubChunkKey::new(0, 9, 0, 0);
+    let sealed = SubChunkKey::new(0, 0, -9, 0);
+    for x in 0..=9 {
+        stream.record_known_air(SubChunkKey::new(0, x, 1, 0));
+    }
+    let camera = SubChunkKey::new(0, 0, 1, 0);
+    let visible = |stream: &WorldStream| {
+        let mut visible = crate::CaveVisibleSet::default();
+        assert!(stream.update_cave_visible_sub_chunks(
+            camera,
+            &mut crate::CaveVisibilityRebuild::synchronous(),
+            &mut crate::CaveVisibilityScratch::default(),
+            &mut crate::CaveVisibleSet::default(),
+            &mut visible,
+        ));
+        visible
+    };
+    stream.set_connectivity(sealed, Some(::meshing::FaceConnectivity::none()));
+    assert!(!visible(&stream).contains(&sealed));
+
+    stream.set_full_detail_radius(None);
+    let generation = stream.connectivity_generation();
+    stream.set_connectivity(far, Some(::meshing::FaceConnectivity::none()));
+    assert!(!stream.has_sub_chunk_connectivity(SubChunkKey::new(0, 9, 1, 0)));
+    assert!(visible(&stream).contains(&far));
+
+    finish_detail(&mut stream);
+    assert_ne!(stream.connectivity_generation(), generation);
+    let settled = visible(&stream);
+    assert!(settled.contains(&far) && !settled.contains(&sealed));
+}
+
+/// Evicting a retained member after the scan passed its neighbour still releases that border.
+#[test]
+fn evicting_a_checkpoint_member_releases_its_border() {
+    let mut stream = limited_service();
+    for x in (0..=4).chain([6]) {
+        stream.record_known_air(SubChunkKey::new(0, x, 1, 0));
+    }
+    let border = SubChunkKey::new(0, 4, 1, 0);
+    stream.set_full_detail_radius(None);
+    stream.set_full_detail_radius(Some(1));
+    stream.budget.service_yield = Some(Arc::new(AtomicBool::new(false)));
+    // The scan marks a column it withdraws; nothing is left to visit it again.
+    while stream.mesh.revisions.dirty(border).is_none() {
+        assert!(stream.has_pending_full_detail());
+        stream.budget.poll_deadline = Some(Instant::now());
+        stream.budget.maintenance_guarantee = true;
+        stream.reevaluate_full_detail();
+    }
+    assert!(stream.has_sub_chunk_connectivity(border));
+    stream.evict_column(ChunkKey::new(0, 3, 0));
+    assert!(!stream.has_sub_chunk_connectivity(border));
+}

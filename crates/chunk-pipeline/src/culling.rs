@@ -115,6 +115,8 @@ pub struct CaveVisibilityScratch {
     superset_updates: Option<u32>,
     /// An incomplete traversal cannot be extended. Keep all loaded keys visible until replaced.
     unproven: bool,
+    /// The revision of the sections last given to [`Self::keep_visible`].
+    kept_revision: u64,
 }
 
 impl CaveVisibilityScratch {
@@ -234,6 +236,23 @@ impl CaveVisibilityScratch {
         if fresh != 0 {
             self.stack.push((key, fresh));
         }
+    }
+
+    /// Whether `revision` of the kept sections still has to join a set the last update extended.
+    pub(crate) const fn keeps_stale(&self, revision: u64) -> bool {
+        self.kept_revision != revision
+    }
+
+    /// Shows `keys` whatever the search found, until a later search replaces `visible`.
+    pub(crate) fn keep_visible(
+        &mut self,
+        visible: &mut CaveVisibleSet,
+        revision: u64,
+        keys: impl Iterator<Item = SubChunkKey>,
+    ) {
+        self.kept_revision = revision;
+        self.added_visible
+            .extend(keys.filter(|key| visible.insert(*key)));
     }
 
     /// Newly visible keys from the latest incremental update, without scanning resident keys.

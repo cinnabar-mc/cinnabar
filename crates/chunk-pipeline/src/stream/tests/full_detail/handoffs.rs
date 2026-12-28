@@ -107,6 +107,60 @@ fn deferred_detail_target_still_completes_outgoing_handoffs() {
     assert!(stream.residency.resident.column(column).next().is_some());
 }
 
+/// Far terrain can cover the columns between the player and a handover first. The meshes behind
+/// that gap have no other drawer, so they stay visible although no path reaches them.
+#[test]
+fn a_handoff_cut_off_from_the_camera_stays_visible() {
+    let mut stream = stream();
+    let ground = |x| SubChunkKey::new(0, x, -4, 0);
+    for x in 0..=9 {
+        stream
+            .submit(x as u64 + 1, inline_block_entity_event(x, 7, Vec::new()))
+            .unwrap();
+    }
+    complete_pending_decode_jobs(&mut stream);
+    for x in 0..=9 {
+        stream.set_connectivity(ground(x), Some(::meshing::FaceConnectivity::none()));
+        upload(&mut stream, x);
+    }
+    let mut rebuild = crate::CaveVisibilityRebuild::synchronous();
+    let mut scratch = crate::CaveVisibilityScratch::default();
+    let mut visible = crate::CaveVisibleSet::default();
+    // Updates as frames do until removals no longer keep an older, larger result on screen.
+    let mut settle = |stream: &WorldStream, visible: &mut crate::CaveVisibleSet| {
+        for _ in 0..32 {
+            let camera = SubChunkKey::new(0, 0, -3, 0);
+            let mut replacement = crate::CaveVisibleSet::default();
+            if stream.update_cave_visible_sub_chunks(
+                camera,
+                &mut rebuild,
+                &mut scratch,
+                visible,
+                &mut replacement,
+            ) {
+                *visible = replacement;
+            }
+        }
+        assert!(scratch.is_exact());
+    };
+    settle(&stream, &mut visible);
+    assert!(visible.contains(&ground(9)));
+
+    stream.set_full_detail_radius(Some(1));
+    test_time::eventually("the outgoing summaries", || {
+        stream.dispatch_far_summaries();
+        stream.drain_far_summaries(&mut Vec::new());
+        stream.far_handoffs().count() == 6
+    });
+    for x in 4..9 {
+        stream.finish_far_handoff(ChunkKey::new(0, x, 0));
+    }
+    assert!(!stream.has_sub_chunk_connectivity(SubChunkKey::new(0, 6, -3, 0)));
+    settle(&stream, &mut visible);
+    assert!(visible.contains(&ground(9)));
+    assert!(!visible.contains(&ground(6)), "a covered column is culled");
+}
+
 /// Near meshes stay cave-visible until far terrain covers them; then their air leaves the graph.
 #[test]
 fn a_handoff_keeps_its_air_connected_until_far_terrain_covers_it() {
