@@ -10,7 +10,7 @@ use semantic_input::{InputMode, PhysicalControl};
 use ui_screens::container_actions::SEARCH_TAB;
 
 /// The creative fixture's first group head on its Construction tab, after six loose items.
-const GROUP_HEAD: u16 = 6;
+const GROUP_HEAD: usize = 6;
 /// The catalog group that head folds.
 const HEADED_GROUP: u32 = 4;
 

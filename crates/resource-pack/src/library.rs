@@ -19,7 +19,7 @@ const CATALOG_FILE: &str = "global_packs.json";
 const MAX_CATALOG_BYTES: usize = 16 * 1024 * 1024;
 
 /// One manifest-declared resolution or memory option.
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, Eq, PartialEq)]
 pub struct Subpack {
     pub folder: String,
     pub name: String,

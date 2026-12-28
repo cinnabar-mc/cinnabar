@@ -523,6 +523,7 @@ impl RuntimeAssets {
         super::face_overrides::apply(
             &overlay.face_overrides,
             &mut visuals,
+            &self.model_templates,
             &materials,
             material_base..material_base + overlay.materials.len() as u32,
         )?;

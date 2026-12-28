@@ -426,3 +426,81 @@ fn replacing_recipes_while_the_book_is_closed_frees_the_old_batch() {
         "only this test still holds the replaced batch, so its budget credit can return"
     );
 }
+
+#[test]
+fn cartography_matches_one_occupied_input_without_ignoring_the_other() {
+    use protocol::test_support::recipes::{
+        CraftingDataFixture, IngredientFixture, OutputFixture, RecipeFixture,
+    };
+
+    let registry = protocol::vanilla_item_registry();
+    let id = |name: &str| {
+        registry
+            .iter()
+            .find(|entry| entry.identifier.as_ref() == name)
+            .unwrap()
+            .network_id
+    };
+    let paper = IngredientFixture::named("minecraft:paper", 0);
+    let compass = IngredientFixture::named("minecraft:compass", 0);
+    let recipe = |name, net_id, ingredients| RecipeFixture {
+        tag: "cartography_table".into(),
+        net_id,
+        ..RecipeFixture::shapeless(
+            name,
+            ingredients,
+            vec![OutputFixture::new(id("minecraft:empty_map"), 1)],
+        )
+    };
+    let update = CraftingDataFixture::clearing(vec![
+        recipe("test:map", 1, vec![paper.clone()]),
+        recipe("test:locator", 2, vec![paper, compass]),
+    ])
+    .update();
+    assert_eq!(update.skipped_screen_recipes(), 0);
+    let mut session = session_with(update);
+    session
+        .ledger_mut()
+        .apply(&InventoryEvent::Open(protocol::ContainerOpenEvent {
+            container: protocol::ContainerIdentity::window(7),
+            window_type: protocol::WINDOW_TYPE_CARTOGRAPHY,
+            position: [0; 3],
+            runtime_entity_id: -1,
+        }));
+    let paper = id("minecraft:paper");
+    let compass = id("minecraft:compass");
+    for (first, second, expected) in [
+        (0, 0, None),
+        (0, paper, Some(1)),
+        (paper, 0, Some(1)),
+        (paper, paper, None),
+        (paper, i32::MAX, None),
+        (paper, compass, Some(2)),
+        (compass, paper, Some(2)),
+    ] {
+        for (slot, network_id) in [(12, first), (13, second)] {
+            session
+                .ledger_mut()
+                .apply(&InventoryEvent::Slot(protocol::InventorySlotEvent {
+                    identity: protocol::SlotIdentity {
+                        container: protocol::ContainerIdentity::window(
+                            protocol::UI_INVENTORY_WINDOW_ID,
+                        ),
+                        slot,
+                    },
+                    stack: NetworkItemStack {
+                        network_id,
+                        count: u16::from(network_id != 0),
+                        stack_network_id: i32::from(slot),
+                        ..NetworkItemStack::empty()
+                    },
+                    storage_item: None,
+                }));
+        }
+        assert_eq!(
+            session.active_screen_recipe(None).map(|recipe| recipe.id),
+            expected,
+            "inputs {first}, {second}"
+        );
+    }
+}

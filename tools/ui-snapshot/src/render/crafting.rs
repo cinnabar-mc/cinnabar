@@ -139,7 +139,7 @@ pub fn paint(
         };
         let recipe = player
             .inventory
-            .book_recipes(false, false, usize::from(index), 1)
+            .book_recipes(false, false, index, 1)
             .pop()
             .ok_or_else(|| Error::Invalid("craft fixture selected recipe is absent".into()))?;
         match player.inventory.begin_book_craft(&recipe.recipe, false) {

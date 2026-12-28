@@ -174,6 +174,54 @@ fn legacy_texture_bindings_do_not_alias_unrelated_custom_namespaces() {
     }
 }
 
+#[test]
+fn applying_legacy_textures_prefers_pack_layer_then_spelling() {
+    let qualified = json!({"minecraft:bedrock":{"textures":"brick"}});
+    let bare = json!({"bedrock":{"textures":"other"}});
+    let same_layer =
+        json!({"minecraft:bedrock":{"textures":"brick"}, "bedrock":{"textures":"other"}});
+    for (view, name, expected) in [
+        (
+            legacy_view(&[qualified, bare]),
+            "minecraft:bedrock",
+            "other",
+        ),
+        (legacy_view(&[same_layer]), "minecraft:bedrock", "brick"),
+        (
+            legacy_view(&[
+                json!({"minecraft:sea_lantern":{"textures":"brick"}}),
+                json!({"seaLantern":{"textures":"other"}}),
+            ]),
+            "minecraft:sea_lantern",
+            "other",
+        ),
+    ] {
+        let bindings = super::super::legacy::TextureBindings::new(&view);
+        let mut components = CustomVisualComponents::default();
+        assert!(bindings.apply(name, &mut components));
+        assert_eq!(components.materials.unwrap()[0].texture.as_ref(), expected);
+    }
+}
+
+#[test]
+fn unqualified_custom_blocks_use_only_their_exact_texture_key() {
+    let view = legacy_view(&[
+        json!({"sea_lantern":{"textures":"brick"}}),
+        json!({"seaLantern":{"textures":"other"}}),
+    ]);
+    let blocks = empty_definitions(&["sea_lantern"]);
+    assert_eq!(blocks.blocks.len(), 1);
+    for hashed in [false, true] {
+        let compiled = compile_block_overlay(&view, &blocks, hashed, None).unwrap();
+        assert_eq!(face_color(&compiled.overlay, 0, BlockFace::Up), COLORS[7].1);
+    }
+    let bindings = super::super::legacy::TextureBindings::new(&view);
+    assert_eq!(
+        bindings.texture("minecraft:sea_lantern", "sea_lantern", 0, false),
+        Some("other")
+    );
+}
+
 fn legacy_view(layers: &[Value]) -> LayeredPackView {
     let archives = layers
         .iter()

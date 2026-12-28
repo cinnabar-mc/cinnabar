@@ -546,9 +546,9 @@ fn windowless_offhand_swap_preserves_items_and_rejection_restores_them() {
 fn windowless_offhand_swap_refuses_unknown_and_ineligible_cells() {
     let mut ledger = ledger(20, NetworkItemStack::default());
     assert!(ledger.begin_windowless_offhand_swap(36).is_err());
-    ledger.offhand_known = false;
+    let revision = ledger.offhand_revision.take();
     assert!(ledger.begin_windowless_offhand_swap(20).is_err());
-    ledger.offhand_known = true;
+    ledger.offhand_revision = revision;
     ledger.apply_registry(&protocol::test_support::items::component_item_registry(
         "minecraft:apple",
         6,

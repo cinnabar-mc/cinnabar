@@ -82,18 +82,18 @@ pub fn recipe_book_icons(
 pub fn recipe_book_hover(
     player_runtime: &player_state::PlayerState,
     runtime: &UiRuntime,
-    index: u16,
+    index: usize,
 ) -> Option<(protocol::NetworkItemStack, Option<std::sync::Arc<str>>)> {
     if ui_screens::furnace_book::active(player_runtime) {
         return Some((
             ui_screens::furnace_book::output_stack(
-                super::furnace_book::entries(player_runtime, runtime).get(usize::from(index))?,
+                super::furnace_book::entries(player_runtime, runtime).get(index)?,
             ),
             None,
         ));
     }
     let entries = recipe_book_entries(player_runtime, runtime);
-    let entry = entries.get(usize::from(index))?;
+    let entry = entries.get(index)?;
     let name = match entry {
         BookEntry::Group { group, .. } => Some(
             runtime

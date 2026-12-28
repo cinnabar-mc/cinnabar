@@ -258,6 +258,7 @@ fn faces(cube: &EntityGeometryCube) -> Option<EntityGeometryFaceUvs> {
     let [x, y, z] = cube.size.map(Scalar::get);
     let face = |uv: [f32; 2], size: [f32; 2]| -> Option<EntityGeometryFaceUv> {
         Some(EntityGeometryFaceUv {
+            uv_rotation: Default::default(),
             uv: [Scalar::new(uv[0])?, Scalar::new(uv[1])?],
             uv_size: Some([Scalar::new(size[0])?, Scalar::new(size[1])?]),
         })

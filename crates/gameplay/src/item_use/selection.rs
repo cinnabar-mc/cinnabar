@@ -1,6 +1,7 @@
 //! Item-use requirements and selected-stack classification.
 use super::{AirUse, ItemUseRuntime, Needs, RiptideUse, classify};
 use crate::mining::FrozenMiningSelection;
+use assets::item_use::ItemProjectileRole;
 use client_world::WorldAuthority;
 use inventory::{PlayerInventorySlot, inventory_ledger::InventoryTarget};
 use player_state::PlayerState;
@@ -132,6 +133,13 @@ pub fn consume_ticks(player: &PlayerState, world: &WorldAuthority) -> Option<u32
 
 /// Whether the known state meets `needs`.
 pub fn needs_met(player: &PlayerState, world: &WorldAuthority, needs: Needs) -> bool {
+    if matches!(needs, Needs::Arrow | Needs::ArrowOrOffhandRocket)
+        && let Some(shooter) = selected_shooter(player)
+    {
+        return shooter.ammunition.is_empty()
+            || player.facts.instabuild() == Some(true)
+            || shooter_projectile(shooter, player, world, false).is_some();
+    }
     let is = |stack: &protocol::NetworkItemStack, role: assets::item_use::ItemProjectileRole| {
         !stack.is_empty() && world.item_use_profile(stack.network_id).projectile == role
     };
@@ -170,13 +178,104 @@ fn backing_offhand(player: &PlayerState) -> Option<&protocol::NetworkItemStack> 
     }
 }
 
-/// Release checks the offhand for either projectile first, then inventory
-/// arrows, and synthesizes an arrow only in creative.
+/// Reads the component for the authoritative hand, including a registry replacement.
+fn selected_shooter(player: &PlayerState) -> Option<&protocol::ItemShooter> {
+    let id = player.selected_backing_stack()?.network_id;
+    player
+        .inventory
+        .ledger()
+        .negotiated_item_entry(id)?
+        .components
+        .as_ref()?
+        .shooter
+        .as_ref()
+}
+
+/// A projectile's presentation role and the backing ammunition consumed by a shot or charge.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoadingProjectile {
+    pub role: ItemProjectileRole,
+    pub(super) source: Option<inventory::inventory_ledger::AmmunitionSource>,
+}
+
+impl From<ItemProjectileRole> for LoadingProjectile {
+    /// Native and synthesized projectiles carry no component-item decrement.
+    fn from(role: ItemProjectileRole) -> Self {
+        Self { role, source: None }
+    }
+}
+
+/// Search every eligible offhand entry before inventory, then try creative supplies.
+fn shooter_projectile(
+    shooter: &protocol::ItemShooter,
+    player: &PlayerState,
+    world: &WorldAuthority,
+    creative: bool,
+) -> Option<(i32, Option<InventoryTarget>)> {
+    let entries = &shooter.ammunition;
+    let ledger = player.inventory.ledger();
+    if let Some(stack) = backing_offhand(player)
+        && entries
+            .iter()
+            .filter(|entry| entry.use_offhand)
+            .filter_map(|entry| world.item_network_id(entry.item.as_deref()?))
+            .any(|id| id == stack.network_id)
+    {
+        return Some((stack.network_id, Some(InventoryTarget::Offhand)));
+    }
+    for id in entries
+        .iter()
+        .filter(|entry| entry.search_inventory)
+        .filter_map(|entry| world.item_network_id(entry.item.as_deref()?))
+    {
+        for slot in 0..protocol::PLAYER_INVENTORY_SLOTS {
+            if let Some(stack) = ledger.backing_stack(slot)
+                && !stack.is_empty()
+                && stack.network_id == id
+            {
+                return Some((id, Some(InventoryTarget::Player(slot))));
+            }
+        }
+    }
+    entries
+        .iter()
+        .filter(|entry| creative && entry.use_in_creative)
+        .find_map(|entry| world.item_network_id(entry.item.as_deref()?))
+        .map(|id| (id, None))
+}
+
+/// Captures the release projectile and any Survival ammunition source, offhand first.
 pub fn loading_projectile(
     player: &PlayerState,
     world: &WorldAuthority,
     creative: bool,
-) -> Option<assets::item_use::ItemProjectileRole> {
+) -> Option<LoadingProjectile> {
+    if let Some(shooter) = selected_shooter(player) {
+        if !shooter.starts_held_draw() {
+            return None;
+        }
+        let (id, target) = shooter_projectile(shooter, player, world, creative)?;
+        let source = target.filter(|_| !creative).and_then(|target| {
+            let ledger = player.inventory.ledger();
+            if let InventoryTarget::Player(slot) = target
+                && let Some(weapon) = player.selected_backing_stack()
+                && protocol::item_enchantment_level(
+                    &weapon.extra_data,
+                    i16::from(Enchantment::Infinity.wire_value()),
+                )
+                .is_some_and(|level| level > 0)
+                && (world.item_identifier(id).as_deref() != Some(assets::facts::ARROW_IDENTIFIER)
+                    || ledger.backing_stack(slot)?.metadata == 0)
+            {
+                return None;
+            }
+            ledger.ammunition_source(target)
+        });
+        return Some(LoadingProjectile {
+            role: world.item_use_profile(id).projectile,
+            source,
+        });
+    }
     let role = |stack: &protocol::NetworkItemStack| {
         if stack.is_empty() {
             assets::item_use::ItemProjectileRole::None
@@ -187,10 +286,10 @@ pub fn loading_projectile(
     if let Some(offhand) = backing_offhand(player) {
         match role(offhand) {
             assets::item_use::ItemProjectileRole::Firework => {
-                return Some(assets::item_use::ItemProjectileRole::Firework);
+                return Some(ItemProjectileRole::Firework.into());
             }
             assets::item_use::ItemProjectileRole::Arrow => {
-                return Some(assets::item_use::ItemProjectileRole::Arrow);
+                return Some(ItemProjectileRole::Arrow.into());
             }
             _ => {}
         }
@@ -199,7 +298,7 @@ pub fn loading_projectile(
         || (0..protocol::PLAYER_INVENTORY_SLOTS)
             .filter_map(|slot| player.inventory.ledger().backing_stack(slot))
             .any(|stack| role(stack) == assets::item_use::ItemProjectileRole::Arrow))
-    .then_some(assets::item_use::ItemProjectileRole::Arrow)
+    .then_some(ItemProjectileRole::Arrow.into())
 }
 
 impl ItemUseRuntime {

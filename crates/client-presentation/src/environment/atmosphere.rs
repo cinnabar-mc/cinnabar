@@ -102,9 +102,6 @@ pub fn derive_profiled_atmosphere_frame(
                         .and_then(|identifier| find_biome_profile(biome_profiles, identifier))
                 })
         });
-    let Some(profile) = profile else {
-        return (base, EnvironmentProfileRoute::default());
-    };
     let samples = context
         .fog_biomes
         .filter(|_| indexed)
@@ -118,7 +115,7 @@ pub fn derive_profiled_atmosphere_frame(
                 .default_fog
                 .and_then(|index| fog_profiles.get(index.0)),
         )
-    } else {
+    } else if let Some(profile) = profile {
         (
             fog_profiles
                 .binary_search_by(|fog| fog.identifier.cmp(&profile.fog_identifier))
@@ -129,6 +126,8 @@ pub fn derive_profiled_atmosphere_frame(
                 .ok()
                 .map(|index| &fog_profiles[index]),
         )
+    } else {
+        (None, None)
     };
     let server_fog = server_fog_profiles(&context.server_fog, fog_profiles);
     let resolve = |requested: FogMedium| {
@@ -140,7 +139,8 @@ pub fn derive_profiled_atmosphere_frame(
             confirmed = confirmed.max(context.far_horizon_blocks.unwrap_or(0.0));
         }
         let render_distance = render_scene::adjusted_player_render_distance_blocks(confirmed)?;
-        let camera = [Some(camera_fog?)];
+        // Server layers can supply a medium even when the camera has no biome route.
+        let camera = [camera_fog];
         let layer = samples.as_ref().map_or(&camera[..], |samples| &samples[..]);
         let biome_only = [layer];
         let with_server: Vec<&[Option<&FogProfile>]>;
@@ -152,7 +152,9 @@ pub fn derive_profiled_atmosphere_frame(
                 .collect();
             &with_server
         };
-        let fallback = if requested == FogMedium::PowderSnow {
+        let fallback = if camera_fog.is_none() {
+            None
+        } else if requested == FogMedium::PowderSnow {
             default_fog
                 .filter(|fog| fog.distance(requested).is_some())
                 .or(Some(&BUILT_IN_POWDER_SNOW_FOG))
@@ -167,7 +169,7 @@ pub fn derive_profiled_atmosphere_frame(
             transition_seconds.filter(|_| requested == FogMedium::Water),
         )
     };
-    let profiled = base.with_environment_profile(profile.sky_rgb8, None);
+    let profiled = base.with_environment_profile(profile.and_then(|biome| biome.sky_rgb8), None);
     let frame = match medium {
         CameraMedium::Air => profiled.with_blended_fog(
             resolve(FogMedium::Air),
@@ -179,6 +181,9 @@ pub fn derive_profiled_atmosphere_frame(
         CameraMedium::PowderSnow => {
             profiled.with_environment_profile(None, resolve(FogMedium::PowderSnow))
         }
+    };
+    let Some(profile) = profile else {
+        return (frame, EnvironmentProfileRoute::default());
     };
     (
         frame,

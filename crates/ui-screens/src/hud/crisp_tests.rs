@@ -423,3 +423,84 @@ fn mount_jump_fill_spans_a_widened_bar() {
         assert_eq!(spans, [[10.0, 212.0], [10.0, right]], "fill {filled}");
     }
 }
+
+#[test]
+fn mount_jump_pack_art_clips_the_fill_in_pack_texels() {
+    let mut engine = engine_with_hud(
+        r#"{"namespace":"hud","hud_screen":{"type":"screen","controls":[
+        {"jump":{"type":"custom","renderer":"horse_jump_renderer","size":[182,5]}}
+    ]}}"#,
+    );
+    let fallback = SheetSprite {
+        page: 0,
+        uv: [0, 0, 182, 5],
+    };
+    let hud = HudPaint {
+        mount_jump: Some((fallback, fallback, 0.5)),
+        ..Default::default()
+    };
+    let mut files = vec![("textures/ui/horse_jump_full.png".to_owned(), texture(32).0)];
+    for background in [false, true] {
+        if background {
+            files.push(("textures/ui/horse_jump_empty.png".to_owned(), texture(16).0));
+        }
+        engine.set_server_atlas(ServerAtlas::new(&files, None, 1), server_page());
+        let nodes = paint_hud(
+            &engine,
+            Some(&mut HudScreens::default()),
+            false,
+            &hud,
+            [320, 200],
+            1.0,
+            1,
+        );
+        let sprites: Vec<_> = nodes
+            .iter()
+            .filter_map(|node| match node.visual() {
+                UiVisual::Sprite {
+                    texture_page, uv, ..
+                } => Some((*texture_page, uv[2] - uv[0], uv[3] - uv[1])),
+                _ => None,
+            })
+            .collect();
+        let empty = if background {
+            (server_page(), 16, 16)
+        } else {
+            (0, 182, 5)
+        };
+        assert_eq!(sprites, [empty, (server_page(), 16, 32)]);
+    }
+}
+
+#[test]
+fn status_overrides_fall_back_to_the_regular_sprite_when_absent() {
+    use crate::hud_renderers::Cell;
+    let mut engine = engine_with_hud(
+        r#"{"namespace":"hud","hud_screen":{"type":"screen","controls":[
+        {"hearts":{"type":"custom","renderer":"horse_heart_renderer","size":[90,9]}}
+    ]}}"#,
+    );
+    let mut cell = Cell::icon([0.0; 2], "textures/ui/heart_background");
+    cell.preferred = Some("textures/ui/heart_blink");
+    let hud = HudPaint {
+        mount_hearts: vec![cell],
+        ..Default::default()
+    };
+    let mut files = vec![("textures/ui/heart_background.png".to_owned(), texture(9).0)];
+    for side in [9, 18] {
+        if side == 18 {
+            files.push(("textures/ui/heart_blink.png".to_owned(), texture(side).0));
+        }
+        engine.set_server_atlas(ServerAtlas::new(&files, None, 1), server_page());
+        let nodes = paint_hud(
+            &engine,
+            Some(&mut HudScreens::default()),
+            false,
+            &hud,
+            [320, 200],
+            1.0,
+            1,
+        );
+        assert!(nodes.iter().any(|node| matches!(node.visual(), UiVisual::Sprite { uv, .. } if u32::from(uv[2] - uv[0]) == side)));
+    }
+}

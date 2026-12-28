@@ -3,7 +3,7 @@ use {super::*, inventory::crossbow_animation_frame};
 fn crossbow(tick: u64, held: bool) -> UseFrame {
     UseFrame {
         air_use: classify("minecraft:crossbow", false, 0, None),
-        charge_projectile: Some(assets::item_use::ItemProjectileRole::Arrow),
+        charge_projectile: Some(assets::item_use::ItemProjectileRole::Arrow.into()),
         ..frame(tick, held)
     }
 }
@@ -140,7 +140,7 @@ fn loading_uses_the_projectile_present_when_charge_completes() {
     runtime.observe_press(true);
     runtime.step(&crossbow(10, true));
     let completed = UseFrame {
-        charge_projectile: Some(assets::item_use::ItemProjectileRole::Firework),
+        charge_projectile: Some(assets::item_use::ItemProjectileRole::Firework.into()),
         ..crossbow(35, true)
     };
     runtime.step(&completed);

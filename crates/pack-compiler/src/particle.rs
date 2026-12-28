@@ -35,7 +35,7 @@ pub struct ParticleCompileReport {
     pub textures_packed: usize,
     pub textures_skipped: usize,
     pub effects: usize,
-    /// Effect files that are not json, lack an identifier, or exceed the byte bound.
+    /// Unreadable definitions, oversized effects and invalid replacements.
     pub effects_skipped: usize,
     pub texture_pixel_bytes: usize,
 }
@@ -60,19 +60,7 @@ pub fn compile_particle_assets(
         &mut json_paths,
         &mut budget,
     )?;
-    // Use the same lexical traversal and last declaration as a pack reload.
-    json_paths.sort_unstable();
-    let mut effects = std::collections::BTreeMap::new();
-    let mut effects_skipped = 0usize;
-    for relative in &json_paths {
-        match read_effect(pack, relative)? {
-            Some(effect) => {
-                effects.insert(effect.identifier.clone(), effect);
-            }
-            None => effects_skipped += 1,
-        }
-    }
-    let effects: Vec<_> = effects.into_values().collect();
+    let (effects, effects_skipped) = read_effects(pack, &json_paths)?;
 
     let mut png_paths = std::collections::BTreeSet::new();
     for effect in &effects {
@@ -115,6 +103,30 @@ pub fn compile_particle_assets(
         },
         bytes,
     })
+}
+
+/// Resolves duplicate identifiers in traversal order and returns the catalog sorted by identifier.
+fn read_effects(
+    pack: &Path,
+    json_paths: &[String],
+) -> Result<(Vec<ParticleEffectFile>, usize), AssetError> {
+    let mut effects = std::collections::BTreeMap::new();
+    let mut effects_skipped = 0usize;
+    let materials = particles::ParticleMaterials::default();
+    for relative in json_paths {
+        let Some(effect) = read_effect(pack, relative)? else {
+            effects_skipped += 1;
+            continue;
+        };
+        if effects.contains_key(&effect.identifier)
+            && !particles::is_valid_effect(&effect.bytes, &materials)
+        {
+            effects_skipped += 1;
+            continue;
+        }
+        effects.insert(effect.identifier.clone(), effect);
+    }
+    Ok((effects.into_values().collect(), effects_skipped))
 }
 
 /// Converts a pack-local texture reference to a PNG path; atlas names have no file.
@@ -356,6 +368,57 @@ mod tests {
         buffer
     }
 
+    /// A parseable effect with a distinct texture for each source file.
+    fn flash(texture: &str) -> serde_json::Value {
+        serde_json::json!({"particle_effect":{
+            "description":{"identifier":"test:flash", "basic_render_parameters":{"texture":texture}},
+            "components":{
+                "minecraft:particle_lifetime_expression":{"max_lifetime":1},
+                "minecraft:particle_appearance_billboard":{}
+            }
+        }})
+    }
+
+    #[test]
+    fn invalid_last_particle_in_directory_keeps_the_valid_effect() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let paths = ["particles/a.json", "particles/b.json"].map(String::from);
+        let mut invalid = flash("textures/b");
+        invalid["particle_effect"]["components"]
+            .as_object_mut()
+            .unwrap()
+            .remove("minecraft:particle_appearance_billboard");
+        write(
+            root,
+            &paths[0],
+            &serde_json::to_vec(&flash("textures/a")).unwrap(),
+        );
+        write(root, &paths[1], &serde_json::to_vec(&invalid).unwrap());
+
+        let (effects, skipped) = read_effects(root, &paths).unwrap();
+        assert_eq!(effects, [read_effect(root, &paths[0]).unwrap().unwrap()]);
+        assert_eq!(skipped, 1);
+    }
+
+    #[test]
+    fn duplicate_particle_ids_keep_the_last_directory_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let paths = ["particles/a.json", "particles/z.json"].map(String::from);
+        for path in &paths {
+            write(root, path, &serde_json::to_vec(&flash(path)).unwrap());
+        }
+        let mut order = paths;
+        for _ in 0..2 {
+            let (effects, skipped) = read_effects(root, &order).unwrap();
+            assert_eq!(skipped, 0);
+            assert_eq!(effects.len(), 1);
+            assert_eq!(effects[0], read_effect(root, &order[1]).unwrap().unwrap());
+            order.reverse();
+        }
+    }
+
     #[test]
     fn compiles_commented_effects_and_textures() {
         let dir = tempfile::tempdir().unwrap();
@@ -379,25 +442,5 @@ mod tests {
             assets.texture("textures/particle/particles").unwrap().width,
             8
         );
-    }
-
-    #[test]
-    fn duplicate_effects_use_the_last_path_like_pack_reload() {
-        let dir = tempfile::tempdir().unwrap();
-        for name in ["a", "b", "c", "d", "z"] {
-            let effect = serde_json::json!({"particle_effect":{"description":{
-                "identifier":"test:flash", "basic_render_parameters":{"texture":format!("textures/{name}")}
-            }}});
-            write(
-                dir.path(),
-                &format!("particles/{name}.json"),
-                &serde_json::to_vec(&effect).unwrap(),
-            );
-        }
-        write(dir.path(), "textures/z.png", &png(2, 2));
-        let compiled = compile_particle_assets(dir.path(), MANIFEST).unwrap();
-        let assets = decode_particle_carrier(&compiled.bytes).unwrap();
-        assert_eq!(compiled.report.effects, 1);
-        assert!(assets.texture("textures/z").is_some());
     }
 }

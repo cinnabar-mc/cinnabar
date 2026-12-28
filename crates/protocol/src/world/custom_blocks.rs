@@ -18,12 +18,6 @@ use physical::{
     random_offset_component, selection_component, transformation_component,
 };
 
-/// Permutations one custom block may define before extras are ignored.
-const MAX_PERMUTATIONS: usize = 1024;
-/// Bone visibility entries one geometry component may define before extras are ignored.
-const MAX_BONE_VISIBILITY: usize = 256;
-/// Collision primitives one custom block may contribute before extras are ignored.
-const MAX_COLLISION_BOXES: usize = 256;
 /// The namespace of vanilla's own blocks.
 pub(crate) const VANILLA_NAMESPACE: &str = "minecraft";
 
@@ -98,8 +92,6 @@ pub struct CustomBlockVisuals {
     pub permutations: Box<[CustomPermutation]>,
     /// Physical or placement data was discarded while parsing the definition.
     pub components_incomplete: bool,
-    /// A permutation past the bound set mining, so no state's mining value is known.
-    pub mining_truncated: bool,
     /// Block states in palette order: placement trait states, then properties in list order.
     /// The first axis varies fastest across the block's palette run.
     pub state_axes: Box<[CustomStateAxis]>,
@@ -215,7 +207,7 @@ impl CustomMaterialInstance {
     }
 }
 
-/// Rotation in quarter turns about each axis, then scale and translation.
+/// Scale, quarter turns about X, Y and Z, then translation in block units.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CustomTransformation {
     pub rotation: [i32; 3],
@@ -321,9 +313,7 @@ impl CustomBlock {
 
     /// Borrows resolved mining data; `None` only before a mining permutation is prepared.
     pub fn mining_for_state(&self, index: u32) -> Option<&Arc<CustomBlockMining>> {
-        if self.visual.mining_truncated {
-            None
-        } else if let Some(mining) = self.state_mining.get(index as usize) {
+        if let Some(mining) = self.state_mining.get(index as usize) {
             Some(mining)
         } else if self
             .visual
@@ -689,21 +679,11 @@ fn parse_definition(root: Nbt<'_>) -> Option<Definition> {
         friction_component(components.and_then(|set| set.field("minecraft:friction")));
     let mut permutation_skips = 0;
     let mut physical_permutation_skips = 0;
-    let mut mining_truncated = false;
     let permutations = root
         .list("permutations")
         .iter()
-        .enumerate()
-        .filter_map(|(index, permutation)| {
+        .filter_map(|permutation| {
             let components = permutation.field("components");
-            if index >= MAX_PERMUTATIONS {
-                permutation_skips += 1;
-                physical_permutation_skips += usize::from(!mining::only_component(components));
-                mining_truncated |= components
-                    .and_then(|set| set.field(mining::COMPONENT))
-                    .is_some();
-                return None;
-            }
             placement::components(&mut placement, components);
             // A missing condition evaluates as an empty expression, which never holds.
             let Some(Nbt::String(condition)) = permutation.field("condition") else {
@@ -715,7 +695,7 @@ fn parse_definition(root: Nbt<'_>) -> Option<Definition> {
             physical_permutation_skips += skipped;
             Some(CustomPermutation {
                 condition: condition.into(),
-                components: visual_components(permutation.field("components")),
+                components: visual_components(components),
                 physical,
             })
         })
@@ -766,7 +746,6 @@ fn parse_definition(root: Nbt<'_>) -> Option<Definition> {
                 }),
             permutations,
             components_incomplete: physical_skips > 0 || physical_permutation_skips > 0,
-            mining_truncated,
             state_axes: state_axes.into_boxed_slice(),
             state_identity_incomplete,
             materialization_disabled: false,
@@ -843,7 +822,6 @@ fn visual_descriptions(
             // Versioned Molang nodes carry an expression field; scalar server variants remain valid.
             Some(Nbt::Compound(bones)) => bones
                 .iter()
-                .take(MAX_BONE_VISIBILITY)
                 .filter_map(|(bone, value)| {
                     let expression: Arc<str> = match value {
                         Nbt::String(expression) => expression.into(),

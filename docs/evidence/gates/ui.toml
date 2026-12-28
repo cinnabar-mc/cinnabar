@@ -180,6 +180,14 @@ summary = "Text and sliced backgrounds lack matched native frames."
 closes_when = "Frames match."
 
 [[gap]]
+id = "ui-pack-language-glyphs"
+kind = "unverified"
+gate = "P5.1-UI"
+paths = ["crates/pack-json/src/lang.rs", "crates/protocol/src/raw_text.rs", "crates/client-packs/src/glyph_sheets.rs"]
+summary = "Layered pack translations with mixed placeholders and private-use icons lack matching retail chat and form captures."
+closes_when = "Chat and form captures agree on substitutions, spacing and icon color."
+
+[[gap]]
 id = "ui-glyph-sampling"
 kind = "defect"
 gate = "P5.1-UI"
@@ -311,8 +319,8 @@ closes_when = "A retail comparison passes."
 id = "ui-text-limits"
 kind = "unverified"
 gate = "P5.1-UI"
-paths = ["crates/json-ui/src/label.rs", "crates/client-ui/src/ui_runtime/raw_text_resolution.rs"]
-summary = "The NPC text component limit, rawtext depth of 16, per-form expansion budget and label layout bounds are ours."
+paths = ["crates/json-ui/src/label.rs", "crates/client-ui/src/ui_runtime/raw_text_resolution.rs", "crates/protocol/src/raw_text.rs"]
+summary = "The NPC text component limit, rawtext depth of 16, per-form expansion budget, lazy translation scan limit and label layout bounds are ours."
 closes_when = "Native limits are confirmed and extreme live forms render."
 
 [[gap]]
@@ -582,6 +590,18 @@ paths = [
 ]
 summary = "Retail Bedrock handling of lagging or backward server ticks on attribute and HUD effect packets has not been live-compared against version-matched Bedrock."
 closes_when = "Matched retail runs confirm how lagging and backward server ticks affect HUD attributes, effects and presentation timing."
+
+[[gap]]
+id = "ui-hud-effect-downgrade-and-pack-art"
+kind = "unverified"
+gate = "P5.2-HUD"
+paths = [
+    "crates/client-ui/src/ui_runtime/gameplay_hud.rs",
+    "crates/client-ui/src/ui_runtime/presentation/hud_layout/status_rows.rs",
+    "crates/ui-screens/src/hud_renderers.rs",
+]
+summary = "A live comparison of weaker effect updates and pack status art remains open, including whether the hunger flash follows player damage."
+closes_when = "Matched retail and client runs compare Slowness updates, mount jumps and damage, hunger, poison and transparent effect backgrounds with the same pack."
 
 # Chat
 [[gap]]

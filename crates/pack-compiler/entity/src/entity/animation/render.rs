@@ -59,26 +59,16 @@ fn compile_condition(molang: &mut MolangCompiler, text: &str) -> Option<u32> {
     molang.compile(text).ok()
 }
 
-fn compile_color(
-    molang: &mut MolangCompiler,
-    value: Option<&Value>,
-    default_alpha: &str,
-) -> Option<[u32; 4]> {
+fn compile_color(molang: &mut MolangCompiler, value: Option<&Value>) -> Option<[u32; 4]> {
     let object = value?.as_object()?;
     let mut components = [0; 4];
-    for (slot, (key, default)) in [
-        ("r", "1.0"),
-        ("g", "1.0"),
-        ("b", "1.0"),
-        ("a", default_alpha),
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    // Omitted channels inherit the value entering the controller. In particular,
+    // a partial overlay starts transparent black, while a neutral tint starts white.
+    for (slot, key) in ["r", "g", "b", "a"].into_iter().enumerate() {
         let text = object
             .get(key)
             .and_then(expression_text)
-            .unwrap_or_else(|| default.to_owned());
+            .unwrap_or_else(|| "this".to_owned());
         components[slot] = compile_condition(molang, &text)?;
     }
     Some(components)
@@ -349,7 +339,7 @@ pub(super) fn compile_render(
                 material_state: None,
                 material_definition: None,
                 material_masks: None,
-                hurt_color: compile_color(molang, definition.get("is_hurt_color"), "this"),
+                hurt_color: compile_color(molang, definition.get("is_hurt_color")),
                 rig: rig_index as u32,
                 condition,
                 material_selection: None,
@@ -358,9 +348,9 @@ pub(super) fn compile_render(
                 unresolved_textures: slots.len() == first_slot,
                 first_visibility: first_visibility as u32,
                 visibility_count,
-                color: compile_color(molang, definition.get("color"), "1.0"),
-                overlay_color: compile_color(molang, definition.get("overlay_color"), "0.0"),
-                on_fire_color: compile_color(molang, definition.get("on_fire_color"), "0.0"),
+                color: compile_color(molang, definition.get("color")),
+                overlay_color: compile_color(molang, definition.get("overlay_color")),
+                on_fire_color: compile_color(molang, definition.get("on_fire_color")),
                 uv_anim: compile_uv_anim(molang, definition.get("uv_anim")),
                 first_geometry: first_geometry as u32,
                 geometry_count,
@@ -466,4 +456,14 @@ fn compile_geometry_choices(
             geometry,
         });
     }
+}
+
+#[test]
+fn missing_color_channels_keep_their_incoming_values() {
+    let mut molang = MolangCompiler::default();
+    let overlay = serde_json::json!({"r": 0.8});
+    let [red, green, blue, alpha] = compile_color(&mut molang, Some(&overlay)).unwrap();
+    let incoming = molang.compile("this").unwrap();
+    assert_eq!([green, blue, alpha], [incoming; 3]);
+    assert_ne!(red, incoming);
 }

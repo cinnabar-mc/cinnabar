@@ -432,3 +432,66 @@ fn biome_override_inherits_replaces_or_clears_prior_routes_independently() {
         }
     }
 }
+
+#[test]
+fn server_fog_needs_no_camera_biome_or_dimension_profile() {
+    let water = serde_json::json!({
+        "format_version": "1.16.100",
+        "minecraft:fog_settings": {
+            "description": {"identifier": "test:submerged"},
+            "distance": {"water": {
+                "render_distance_type": "fixed", "fog_start": 0, "fog_end": 60, "fog_color": "#44AFF5",
+                "transition_fog": {
+                    "init_fog": {"render_distance_type": "fixed", "fog_start": 0, "fog_end": 0.01, "fog_color": "#000000"},
+                    "min_percent": 0.25, "mid_seconds": 1, "mid_percent": 0.6, "max_seconds": 2
+                }
+            }}
+        }
+    }).to_string();
+    let prepared = prepare_atmosphere(
+        &view(&[("fogs/red.json", RED), ("fogs/blue.json", water.as_bytes())]),
+        &atmosphere_base(),
+    );
+    let runtime = prepared.runtime().unwrap();
+    for dimension in [0, 1, 2, 42] {
+        let mut context = EnvironmentContext {
+            dimension,
+            render_distance_blocks: Some(160.0),
+            camera_biome_identifier: Some("test:unmapped".into()),
+            ..Default::default()
+        };
+        let sample = |context: &EnvironmentContext, medium, seconds| {
+            derive_profiled_atmosphere_frame(
+                WorldClock::default().with_visual_time(6_000),
+                WeatherState::default(),
+                0.0,
+                medium,
+                context,
+                runtime.biome_profiles(),
+                runtime.fog_profiles(),
+                prepared.identity(),
+                Some(seconds),
+                0.0,
+            )
+            .0
+        };
+        let before = sample(&context, CameraMedium::Air, 0.0);
+        let submerged = sample(&context, CameraMedium::Water, 1.0);
+        context.server_fog = ["test:red", "test:submerged", "test:missing"]
+            .map(Arc::from)
+            .into();
+        let red = sample(&context, CameraMedium::Air, 0.0);
+        assert_eq!(
+            (red.fog_start(), red.fog_end()),
+            (-2.0, 24.0),
+            "dimension {dimension}"
+        );
+        for (seconds, end) in [(0.0, 15.0075), (1.0, 36.004), (2.0, 60.0)] {
+            let water = sample(&context, CameraMedium::Water, seconds);
+            assert!((water.fog_end() - end).abs() < 1e-4);
+        }
+        context.server_fog = Arc::from([]);
+        assert_eq!(sample(&context, CameraMedium::Air, 0.0), before);
+        assert_eq!(sample(&context, CameraMedium::Water, 1.0), submerged);
+    }
+}

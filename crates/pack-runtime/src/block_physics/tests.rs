@@ -2,7 +2,7 @@ use super::*;
 use protocol::{CustomBox, CustomSelection, CustomStateValue};
 
 #[test]
-fn mining_only_states_do_not_consume_physics_reservation() {
+fn mining_only_states_do_not_allocate_physics() {
     let mut mining_only = slab();
     Arc::make_mut(&mut mining_only.visual).permutations = [protocol::CustomPermutation {
         condition: "1".into(),
@@ -26,9 +26,10 @@ fn mining_only_states_do_not_consume_physics_reservation() {
             .collect(),
         ..Default::default()
     };
-    resolve_bounded(&mut blocks, 4);
+    resolve(&mut blocks);
     crate::block_mining::resolve(&mut blocks);
     for block in &blocks.blocks[..64] {
+        assert!(block.state_physics.is_empty());
         assert_eq!(block.mining_for_state(1).unwrap().seconds_to_destroy, 0.5);
     }
     let shape = blocks.blocks.last().unwrap();
@@ -36,7 +37,7 @@ fn mining_only_states_do_not_consume_physics_reservation() {
     assert_eq!(
         shape.physics_for_state(1).collision_boxes.as_ref().unwrap()[0].min[1],
         0.5,
-        "mining states must leave the shape reservation available"
+        "the following shape still resolves"
     );
     assert_eq!(
         shape.physics_for_state(3).selection,
@@ -46,7 +47,7 @@ fn mining_only_states_do_not_consume_physics_reservation() {
 }
 
 #[test]
-fn mining_resolves_independently_of_the_physics_reservation() {
+fn mining_and_physics_resolve_for_the_same_state() {
     let mut block = slab();
     Arc::make_mut(&mut block.visual).permutations[0]
         .physical
@@ -54,21 +55,19 @@ fn mining_resolves_independently_of_the_physics_reservation() {
         seconds_to_destroy: 0.5,
         ..Default::default()
     }));
-    for physics_budget in [0, 4] {
-        let mut blocks = CustomBlocks {
-            blocks: [block.clone()].into(),
-            ..Default::default()
-        };
-        resolve_bounded(&mut blocks, physics_budget);
-        crate::block_mining::resolve(&mut blocks);
-        let block = &blocks.blocks[0];
-        assert_eq!(block.state_physics_complete, physics_budget > 0);
-        assert_eq!(
-            block.physics_for_state(1).collision_boxes.as_ref().unwrap()[0].min[1],
-            if physics_budget > 0 { 0.5 } else { 0.0 }
-        );
-        assert_eq!(block.mining_for_state(1).unwrap().seconds_to_destroy, 0.5);
-    }
+    let mut blocks = CustomBlocks {
+        blocks: [block].into(),
+        ..Default::default()
+    };
+    resolve(&mut blocks);
+    crate::block_mining::resolve(&mut blocks);
+    let block = &blocks.blocks[0];
+    assert!(block.state_physics_complete);
+    assert_eq!(
+        block.physics_for_state(1).collision_boxes.as_ref().unwrap()[0].min[1],
+        0.5
+    );
+    assert_eq!(block.mining_for_state(1).unwrap().seconds_to_destroy, 0.5);
 }
 
 #[test]
@@ -90,24 +89,22 @@ fn custom_mining_uncertainty_does_not_make_known_physics_incomplete() {
             },
         }]
         .into();
-        for budget in [0, MAX_RESOLVED_PHYSICS_STATES] {
-            let mut blocks = CustomBlocks {
-                blocks: [block.clone()].into(),
-                ..Default::default()
-            };
-            resolve_bounded(&mut blocks, budget);
-            crate::block_mining::resolve(&mut blocks);
-            let block = &blocks.blocks[0];
-            assert!(
-                block.state_physics_complete,
-                "mining cannot invalidate physical completeness"
+        let mut blocks = CustomBlocks {
+            blocks: [block].into(),
+            ..Default::default()
+        };
+        resolve(&mut blocks);
+        crate::block_mining::resolve(&mut blocks);
+        let block = &blocks.blocks[0];
+        assert!(
+            block.state_physics_complete,
+            "mining cannot invalidate physical completeness"
+        );
+        for state in 0..block.state_count {
+            assert_eq!(
+                block.mining_for_state(state).unwrap().seconds_to_destroy,
+                0.0
             );
-            for state in 0..block.state_count {
-                assert_eq!(
-                    block.mining_for_state(state).unwrap().seconds_to_destroy,
-                    0.0
-                );
-            }
         }
     }
 }
@@ -267,13 +264,18 @@ fn boxes(min_y: f32, max_y: f32) -> Vec<u8> {
 }
 
 fn selection(min_y: f32, size_y: f32) -> Vec<u8> {
-    let mut encoded = named(10, "minecraft:selection_box");
+    pixel_box(
+        "minecraft:selection_box",
+        [-8.0, min_y, -8.0],
+        [16.0, size_y, 16.0],
+    )
+}
+
+fn pixel_box(component: &str, origin: [f32; 3], size: [f32; 3]) -> Vec<u8> {
+    let mut encoded = named(10, component);
     encoded.extend(named(1, "enabled"));
     encoded.push(1);
-    for (name, values) in [
-        ("origin", [-8.0_f32, min_y, -8.0]),
-        ("size", [16.0, size_y, 16.0]),
-    ] {
+    for (name, values) in [("origin", origin), ("size", size)] {
         encoded.extend(named(9, name));
         encoded.extend([5, 6]);
         for value in values {
@@ -395,7 +397,7 @@ fn unsupported_physical_conditions_are_counted_and_keep_base_components() {
 }
 
 #[test]
-fn discarded_wire_permutations_keep_physics_incomplete() {
+fn long_wire_permutation_lists_preserve_complete_physics() {
     let mut encoded = named(10, "");
     encoded.extend(named(9, "permutations"));
     encoded.push(10);
@@ -416,10 +418,11 @@ fn discarded_wire_permutations_keep_physics_incomplete() {
     encoded.push(0);
     let mut blocks = CustomBlocks::from_definitions([("test:oversized", encoded.as_slice())]);
     assert_eq!(blocks.blocks.len(), 1);
-    assert!(blocks.skipped > 0);
+    assert_eq!(blocks.skipped, 0);
     resolve(&mut blocks);
     assert_eq!(blocks.blocks[0].state_physics.len(), 1);
-    assert!(!blocks.blocks[0].state_physics_complete);
+    assert!(blocks.blocks[0].state_physics_complete);
+    assert!(!blocks.blocks[0].physics_for_state(0).collides);
 }
 
 #[test]
@@ -473,20 +476,35 @@ fn later_matching_components_inherit_absent_fields_and_replace_present_fields() 
 }
 
 #[test]
-fn aggregate_state_reservation_is_bounded_and_does_not_expand_for_rejected_blocks() {
-    let mut single = slab();
-    single.state_count = 1;
-    Arc::make_mut(&mut single.visual).state_axes[0].values =
-        Box::new([CustomStateValue::String("bottom".into())]);
+fn physics_covers_every_admitted_state_across_large_palettes() {
+    let mut large = slab();
+    let visual = Arc::make_mut(&mut large.visual);
+    let mut axes = visual.state_axes.to_vec();
+    for name in ["test:a", "test:b"] {
+        axes.push(protocol::CustomStateAxis {
+            name: name.into(),
+            values: (0..128).map(CustomStateValue::Int).collect(),
+        });
+    }
+    visual.state_axes = axes.into();
+    large.state_count = 4 * 128 * 128;
     let mut blocks = CustomBlocks {
-        blocks: [slab(), slab(), single].into(),
+        blocks: std::iter::repeat_n(large, 4).chain([slab()]).collect(),
         ..Default::default()
     };
-    resolve_bounded(&mut blocks, 5);
-    assert_eq!(blocks.skipped, 1);
-    assert_eq!(blocks.blocks[0].state_physics.len(), 4);
-    assert!(blocks.blocks[1].state_physics.is_empty());
-    assert_eq!(blocks.blocks[2].state_physics.len(), 1);
+    resolve(&mut blocks);
+    let last = blocks.blocks.last().unwrap();
+    assert_eq!(
+        last.physics_for_state(3).selection,
+        CustomSelection::Disabled
+    );
+    assert!(
+        blocks
+            .blocks
+            .iter()
+            .all(|block| block.state_physics_complete)
+    );
+    assert_eq!(blocks.skipped, 0);
 }
 
 #[path = "tests/fixture.rs"]
@@ -795,10 +813,8 @@ fn connection_states_select_per_state_collision() {
     assert_eq!(selection, CustomSelection::Box(north));
 }
 
-// A disabling mining override past the permutation bound cannot be read, so mining stays
-// unknown instead of allowing an instant break; a huge truncated definition does no mining work.
 #[test]
-fn custom_mining_truncated_definitions_stay_unknown_without_evaluation() {
+fn late_mining_permutations_apply_to_all_states() {
     for properties in [0_u32, 16] {
         let permutations: u32 = 1025;
         let mut encoded = named(10, "");
@@ -833,8 +849,14 @@ fn custom_mining_truncated_definitions_stay_unknown_without_evaluation() {
         resolve(&mut blocks);
         crate::block_mining::resolve(&mut blocks);
         let block = &blocks.blocks[0];
-        assert!(block.state_mining.is_empty(), "no state is evaluated");
-        assert!(block.mining_for_state(0).is_none());
+        assert_eq!(block.state_mining.len(), block.state_count as usize);
+        assert_eq!(
+            block
+                .mining_for_state(block.state_count - 1)
+                .unwrap()
+                .seconds_to_destroy,
+            -1.0
+        );
     }
 }
 
@@ -847,4 +869,74 @@ fn varint(mut value: u32) -> Vec<u8> {
     }
     bytes.push(value as u8);
     bytes
+}
+
+#[test]
+fn cardinal_permutations_turn_collision_and_selection_with_the_model() {
+    let mut encoded = named(10, "");
+    encoded.extend(named(10, "components"));
+    for component in ["minecraft:collision_box", "minecraft:selection_box"] {
+        encoded.extend(pixel_box(component, [-8.0, 6.0, -2.0], [16.0, 9.0, 4.0]));
+    }
+    encoded.push(0);
+    encoded.extend(named(9, "properties"));
+    encoded.extend([10, 2]);
+    encoded.extend(named(8, "name"));
+    encoded.extend(text("minecraft:cardinal_direction"));
+    encoded.extend(named(9, "enum"));
+    encoded.extend([8, 8]);
+    for name in ["south", "west", "north", "east"] {
+        encoded.extend(text(name));
+    }
+    encoded.push(0);
+    encoded.extend(named(9, "permutations"));
+    encoded.extend([10, 8]);
+    for (name, quarter_turns) in [("north", 0_i32), ("south", 2), ("west", -1), ("east", 1)] {
+        encoded.extend(named(8, "condition"));
+        encoded.extend(text(&format!(
+            "q.block_state('minecraft:cardinal_direction') == '{name}'"
+        )));
+        encoded.extend(named(10, "components"));
+        encoded.extend(named(10, "minecraft:transformation"));
+        encoded.extend(named(3, "RY"));
+        encoded.extend(varint(
+            ((quarter_turns << 1) ^ (quarter_turns >> 31)) as u32,
+        ));
+        encoded.extend([0, 0, 0]);
+    }
+    encoded.push(0);
+    let mut blocks = CustomBlocks::from_definitions([("test:beam", encoded.as_slice())]);
+    resolve(&mut blocks);
+    assert_eq!(blocks.skipped, 0);
+    let block = &blocks.blocks[0];
+    assert!(block.state_physics_complete);
+    let bounds = CustomBox {
+        min: [0.0, 0.375, 0.375],
+        max: [1.0, 0.9375, 0.625],
+    };
+    for (state, expected_corner) in [
+        [8., -2., 2.],
+        [2., -2., -8.],
+        [-8., -2., -2.],
+        [-2., -2., 8.],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let physics = block.physics_for_state(state as u32);
+        assert_eq!(
+            physics.collision_boxes.as_deref(),
+            Some([bounds].as_slice())
+        );
+        assert_eq!(physics.selection, CustomSelection::Box(bounds));
+        let transform = physics.transformation.unwrap();
+        let corner = bounds.min.map(|axis| axis * 16.0 - 8.0);
+        assert_eq!(transform.apply(corner), expected_corner);
+    }
+    for permutation in &block.visual.permutations {
+        assert_eq!(
+            permutation.physical.transformation,
+            permutation.components.transformation
+        );
+    }
 }

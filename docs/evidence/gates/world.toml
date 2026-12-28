@@ -348,6 +348,20 @@ summary = "Static and non-cube models, blended blocks and flipbooks are not qual
 closes_when = "Matched native views pass, and unsupported states are named before new work starts."
 
 [[gap]]
+id = "world-custom-block-state-coverage"
+kind = "unverified"
+paths = ["crates/protocol/src/world/custom_blocks.rs", "crates/pack-runtime/src/block_physics.rs", "crates/pack-runtime/src/block_mining.rs"]
+summary = "Large custom block palettes, long permutation lists, collision lists and bone visibility maps lack matched retail runs."
+closes_when = "The last entries match retail placement, visibility, movement, targeting and mining in both palette modes."
+
+[[gap]]
+id = "world-fence-texture-bindings"
+kind = "unverified"
+paths = ["crates/block-overlay/src/compiler/fences.rs", "crates/assets/src/runtime/face_overrides.rs"]
+summary = "Pack replacements for fence ends and sides lack matched retail views of posts, rails and carried shapes."
+closes_when = "A pack with distinct end and side tiles matches retail in every connection pattern, inventory and hand."
+
+[[gap]]
 id = "world-block-model-node-budget"
 kind = "provisional"
 paths = ["crates/pack-compiler/src/block_geometry.rs", "crates/meshing/src/output_memory.rs"]

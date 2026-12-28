@@ -49,12 +49,13 @@ mod catalog;
 pub use catalog::ActorAnimationCatalog;
 
 mod actor;
-pub use actor::{AnimatedActor, AnimatedActors, MAX_ANIMATED_ACTORS};
+pub use actor::{ActorBlockTags, AnimatedActor, AnimatedActors, MAX_ANIMATED_ACTORS};
 mod fire;
 pub use fire::{FIRE_FADE_TICKS, default_on_fire_color};
 pub mod consumables;
 mod properties;
 mod rest_pivots;
+pub use rest_pivots::RootLocators;
 mod rig_plans;
 pub use properties::{PropertyDefinition, PropertyKind};
 mod head_rotation;

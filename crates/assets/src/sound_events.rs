@@ -73,8 +73,8 @@ impl EventRoute {
     fn resolve(self, set: &EventSet) -> SoundRoute {
         SoundRoute {
             sound: self.sound,
-            volume: self.volume.unwrap_or(set.volume),
-            pitch: self.pitch.unwrap_or(set.pitch),
+            volume: self.volume.or(set.volume).unwrap_or(FloatRange::ONE),
+            pitch: self.pitch.or(set.pitch).unwrap_or(FloatRange::ONE),
         }
     }
 }
@@ -87,21 +87,27 @@ enum Entry {
     ByMaterial(HashMap<Box<str>, Option<EventRoute>>),
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 struct EventSet {
     base: Option<Box<str>>,
-    volume: FloatRange,
-    pitch: FloatRange,
+    volume: Option<FloatRange>,
+    pitch: Option<FloatRange>,
     events: HashMap<Box<str>, Entry>,
 }
 
-impl Default for EventSet {
-    fn default() -> Self {
-        Self {
-            base: None,
-            volume: FloatRange::ONE,
-            pitch: FloatRange::ONE,
-            events: HashMap::new(),
+impl EventSet {
+    /// Explicit ranges, including unity, can adjust events supplied by the bank.
+    fn is_empty(&self) -> bool {
+        self.events.is_empty() && self.volume.is_none() && self.pitch.is_none()
+    }
+
+    /// Range-only defaults retain the inherited events and any omitted range.
+    fn merge_defaults(&mut self, later: Self) {
+        if later.events.is_empty() {
+            self.volume = later.volume.or(self.volume);
+            self.pitch = later.pitch.or(self.pitch);
+        } else {
+            *self = later;
         }
     }
 }
@@ -175,14 +181,10 @@ fn event_set(value: &Value) -> Option<EventSet> {
             .and_then(Value::as_str)
             .filter(|name| !name.is_empty())
             .map(Into::into),
-        ..Default::default()
+        volume: map.get("volume").and_then(FloatRange::from_json),
+        pitch: map.get("pitch").and_then(FloatRange::from_json),
+        events: HashMap::new(),
     };
-    if let Some(range) = map.get("volume").and_then(FloatRange::from_json) {
-        set.volume = range;
-    }
-    if let Some(range) = map.get("pitch").and_then(FloatRange::from_json) {
-        set.pitch = range;
-    }
     if let Some(Value::Object(events)) = map.get("events") {
         set.events = events
             .iter()
@@ -378,21 +380,18 @@ impl SoundEventTables {
         self.interactive_blocks.extend(later.interactive_blocks);
         self.interactive_entities.extend(later.interactive_entities);
         self.materials.extend(later.materials);
-        if !later.entity_defaults.events.is_empty() {
-            self.entity_defaults = later.entity_defaults;
-        }
-        if !later.interactive_defaults.events.is_empty() {
-            self.interactive_defaults = later.interactive_defaults;
-        }
+        self.entity_defaults.merge_defaults(later.entity_defaults);
+        self.interactive_defaults
+            .merge_defaults(later.interactive_defaults);
     }
 
     pub fn is_empty(&self) -> bool {
         self.blocks.is_empty()
-            && self.entity_defaults.events.is_empty()
+            && self.entity_defaults.is_empty()
             && self.entities.is_empty()
             && self.individual.is_empty()
             && self.interactive_blocks.is_empty()
-            && self.interactive_defaults.events.is_empty()
+            && self.interactive_defaults.is_empty()
             && self.interactive_entities.is_empty()
             && self.materials.is_empty()
     }
@@ -495,8 +494,8 @@ impl SoundEventTables {
         let scale = explicit.unwrap_or(&self.interactive_defaults);
         if let Some((set, event)) = material_event(&self.interactive_blocks, material, event) {
             return resolve(set, event, Some(material)).map(|route| SoundRoute {
-                volume: route.volume.scaled(scale.volume),
-                pitch: route.pitch.scaled(scale.pitch),
+                volume: route.volume.scaled(scale.volume.unwrap_or(FloatRange::ONE)),
+                pitch: route.pitch.scaled(scale.pitch.unwrap_or(FloatRange::ONE)),
                 ..route
             });
         }
@@ -647,7 +646,7 @@ mod tests {
         assert_eq!(&*step.sound, "step.stone");
         assert!(tables.individual("random.click").is_some());
         let mut scaled = tables.clone();
-        scaled.interactive_defaults.volume = FloatRange { min: 0.5, max: 0.5 };
+        scaled.interactive_defaults.volume = Some(FloatRange { min: 0.5, max: 0.5 });
         let quiet = scaled.interactive("player", "step", "stone").unwrap();
         assert!((quiet.volume.min - 0.15).abs() < 1e-6);
     }
