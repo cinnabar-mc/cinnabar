@@ -30,6 +30,8 @@ pub(super) enum TargetKind {
 /// One drawn form and the target behind each of its items, aligned with `form.items`.
 pub(super) struct Projection {
     pub(super) form: DataDrivenForm,
+    /// Escape and Back press the enabled footer even when its corner shortcut is hidden.
+    pub(super) close_button_enabled: bool,
     pub(super) targets: Vec<Option<ItemTarget>>,
 }
 
@@ -87,13 +89,14 @@ impl UiRuntime {
                 kind,
             }));
         }
+        let close_button_enabled = view.close_button.is_some_and(|button| !button.disabled);
         if let Some(button) = view.close_button {
             // Layout indices are strictly below the array length, even for sparse maps.
             items.push(FormEntry {
                 key: usize::MAX,
                 item: FormItem::Button {
                     label: self.screen_text(button.label),
-                    enabled: !button.disabled,
+                    enabled: close_button_enabled,
                 },
             });
             targets.push(Some(ItemTarget::ClosingButton(
@@ -103,12 +106,11 @@ impl UiRuntime {
         Some(Projection {
             form: DataDrivenForm {
                 title: self.screen_text(view.title),
-                close: view
-                    .close_button
-                    .filter(|_| view.top_close_button_visible)
-                    .map(|button| !button.disabled),
+                close: (view.top_close_button_visible && view.close_button.is_some())
+                    .then_some(close_button_enabled),
                 items,
             },
+            close_button_enabled,
             targets,
         })
     }
@@ -264,6 +266,7 @@ impl UiRuntime {
                 close: None,
                 items,
             },
+            close_button_enabled: false,
             targets,
         })
     }

@@ -13,7 +13,7 @@ impl ServerAtlas {
             .map(|(id, path)| self.pack.as_mut()?.named_image(id, path))
             .collect();
         if !keys.is_empty() {
-            self.require_current(keys.iter().filter_map(Option::as_deref));
+            self.require(keys.iter().filter_map(Option::as_deref));
         }
         keys.iter()
             .map(|key| self.pack_image_placement(key.as_deref()?))
