@@ -69,6 +69,13 @@ pub fn compile(record: &RegistryRecord, input: &BlockPhysicsRecord) -> BlockPhys
     let bamboo = assets::bamboo::BambooState::from_record(record);
     if let Some(state) = bamboo {
         output.boxes = Box::new([collision_box(visual::bamboo_stalk(state))]);
+    } else if let Some(spike) = traits
+        .contains(BlockTraits::DRIPSTONE_OFFSET)
+        .then(|| visual::shape(record, shapes))
+        .flatten()
+    {
+        // Sampled at the origin column like the selection, since the runtime displaces both.
+        output.boxes = Box::new([collision_box(spike)]);
     } else if let Some(collision) = collision {
         output.boxes = collision.into_iter().map(collision_box).collect();
     }
@@ -100,10 +107,7 @@ pub fn compile(record: &RegistryRecord, input: &BlockPhysicsRecord) -> BlockPhys
         ShapeFlags::LIGHT_BLOCK,
         traits.contains(BlockTraits::LIGHT_BLOCK),
     );
-    flags.set(
-        ShapeFlags::DRIPSTONE_OFFSET,
-        traits.contains(BlockTraits::DRIPSTONE_OFFSET),
-    );
+    flags.set(ShapeFlags::DRIPSTONE_OFFSET, slides_in_column(record));
     flags.set(
         ShapeFlags::PORTAL,
         traits.contains(BlockTraits::PORTAL) && !traits.contains(BlockTraits::END_PORTAL),
@@ -198,6 +202,13 @@ fn pick_rule(record: &RegistryRecord, shapes: ShapeTraits) -> PickRule {
     } else {
         PickRule::Always
     }
+}
+
+/// Whether a random offset moves the block within its column. Icicles share the shape of pointed
+/// dripstone but stand still.
+fn slides_in_column(record: &RegistryRecord) -> bool {
+    record.traits.contains(BlockTraits::DRIPSTONE_OFFSET)
+        && record.name.as_ref() != assets::facts::pack::PackBlock::Icicle.identifier()
 }
 
 /// Quantizes state-determined movement boxes to the registry's coordinate grid.
