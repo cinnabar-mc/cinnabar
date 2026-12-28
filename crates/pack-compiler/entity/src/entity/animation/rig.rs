@@ -276,92 +276,73 @@ pub(super) fn compile_rigs(
             Some(GeometrySelection::Unsupported) => static_fallback = true,
             None => {}
         }
-        let animation_aliases = roots::animation_aliases(value)?;
-        let controller_aliases = roots::legacy_controller_aliases(value)?;
-        let roots = roots::activation_roots(value);
-        let root_condition = |name: &str| {
-            roots.as_ref().and_then(|roots| {
-                roots
-                    .iter()
-                    .find(|root| root.alias == name)
-                    .and_then(|root| root.condition.clone())
-            })
+        let mut aliases = roots::animation_aliases(value)?;
+        let legacy_controllers = roots::legacy_controller_aliases(value)?;
+        let is_controller = |name: &str, target: &str| {
+            target.starts_with("controller.animation.") || legacy_controllers.contains_key(name)
         };
-        let is_root = |name: &str| {
-            roots
-                .as_ref()
-                .is_none_or(|roots| roots.iter().any(|root| root.alias == name))
-        };
-        // Roots play in their authored order, clips and controllers interleaved.
-        let root_order = |name: &str| {
-            roots
-                .as_ref()
-                .and_then(|roots| roots.iter().position(|root| root.alias == name))
-                .map_or(0, |position| u16::try_from(position).unwrap_or(u16::MAX))
-        };
+        // Report conflicts even for aliases reached indirectly through a controller.
+        aliases.retain(|name, target| {
+            let symbols = if is_controller(name, target) {
+                &controller_symbols
+            } else {
+                animation_symbols
+            };
+            let ambiguous = symbols.get(target.as_ref()).is_some_and(Option::is_none);
+            ambiguous_animation |= ambiguous;
+            !ambiguous
+        });
+
+        // Each occurrence has its own weight and position, shared by all geometry candidates.
+        let mut active = Vec::new();
+        if let Some(roots) = roots::activation_roots(value) {
+            for (position, root) in roots.into_iter().enumerate() {
+                let Some((name, target)) = aliases.get_key_value(root.alias.as_str()) else {
+                    continue;
+                };
+                let Ok(weight) = root
+                    .condition
+                    .as_deref()
+                    .map(|expr| molang.compile(expr))
+                    .transpose()
+                else {
+                    dropped_animation_root = true;
+                    continue;
+                };
+                active.push((
+                    name,
+                    target,
+                    weight,
+                    u16::try_from(position).unwrap_or(u16::MAX),
+                ));
+            }
+        } else {
+            // Unrecognized schemas fall back to playing every alias.
+            active.extend(aliases.iter().map(|(name, target)| (name, target, None, 0)));
+        }
+        names.extend(active.iter().map(|(name, ..)| (*name).clone()));
         let mut pending_geometries = Vec::new();
         for (candidate_geometry, condition) in geometry_candidates {
             let mut animation_bindings = Vec::new();
             let mut controller_bindings = Vec::new();
-            let targets = animation_aliases
-                .iter()
-                .map(|(name, target)| (name, target, target.starts_with("controller.animation.")))
-                .chain(
-                    controller_aliases
-                        .iter()
-                        .map(|(name, target)| (name, target, true)),
-                );
-            for (name, target, is_controller) in targets {
-                let symbols = if is_controller {
-                    &controller_symbols
-                } else {
-                    animation_symbols
-                };
-                // A conflicting alias can also be reached indirectly through a controller.
-                if symbols.get(target.as_ref()).is_some_and(Option::is_none) {
-                    ambiguous_animation = true;
-                    continue;
-                }
-                if !is_root(name) {
-                    continue;
-                }
-                names.push(name.clone());
-                let weight = match root_condition(name) {
-                    None => None,
-                    Some(condition) => match molang.compile(&condition) {
-                        Ok(weight) => Some(weight),
-                        Err(_) => {
-                            dropped_animation_root = true;
-                            continue;
-                        }
-                    },
-                };
-                if is_controller
-                    && controller_names.contains(&(
+            for &(name, target, weight, order) in &active {
+                if is_controller(name, target) {
+                    if controller_names.contains(&(
                         target.as_ref(),
                         entity_symbol as u32,
                         candidate_geometry,
-                    ))
+                    )) {
+                        controller_bindings.push((name.clone(), target.clone(), weight, order));
+                    } else {
+                        dropped_animation_root = true;
+                    }
+                } else if let Some(&clip) = clip_indices.get(&(target.clone(), candidate_geometry))
                 {
-                    controller_bindings.push((
-                        name.clone(),
-                        target.clone(),
-                        weight,
-                        root_order(name),
-                    ));
-                } else if let Some(&clip) = (!is_controller)
-                    .then(|| clip_indices.get(&(target.clone(), candidate_geometry)))
-                    .flatten()
-                {
-                    animation_bindings.push((name.clone(), clip, weight, root_order(name)));
+                    animation_bindings.push((name.clone(), clip, weight, order));
                 } else {
-                    // One missing root must not disable independently compiled roots.
                     dropped_animation_root = true;
                 }
             }
-            animation_bindings.sort_by(|left, right| (left.3, &left.0).cmp(&(right.3, &right.0)));
-            controller_bindings.sort_by(|left, right| (left.3, &left.0).cmp(&(right.3, &right.0)));
-            controller_bindings.dedup_by(|left, right| left.0 == right.0 && left.1 == right.1);
             pending_geometries.push(PendingRigGeometry {
                 geometry: candidate_geometry,
                 condition,
@@ -373,19 +354,10 @@ pub(super) fn compile_rigs(
             && pending_geometries
                 .iter()
                 .all(|geometry| geometry.animations.is_empty() && geometry.controllers.is_empty());
-        if ambiguous_animation {
-            // Keep the body, but never select an arbitrary duplicate or run a controller
-            // that could indirectly read it. This remains an incomplete rest-pose fallback.
-            for geometry in &mut pending_geometries {
-                geometry.animations.clear();
-                geometry.controllers.clear();
-            }
-            static_fallback = true;
-        }
         static_fallback |= optional_condition
             .is_some_and(|expression| MolangCompiler::default().compile(expression).is_err());
         let scripts = RigScripts::compile(description, molang)?;
-        if static_fallback || dropped_animation_root || scripts.dropped > 0 {
+        if ambiguous_animation || static_fallback || dropped_animation_root || scripts.dropped > 0 {
             outcomes.push(CompileReferenceOutcome::OptionalStaticFallback {
                 source: entity.source_index,
                 symbol: entity_symbol as u32,

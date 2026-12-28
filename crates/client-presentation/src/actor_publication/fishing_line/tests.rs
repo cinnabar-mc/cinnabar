@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use bevy::prelude::PerspectiveProjection;
+use bevy::prelude::{PerspectiveProjection, Vec3};
 
 use super::*;
 use crate::actor_publication::HAND_FOV_DEGREES;

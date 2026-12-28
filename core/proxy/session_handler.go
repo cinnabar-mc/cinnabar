@@ -117,9 +117,9 @@ func dialerHTTPClient(dialer UpstreamDialer) *http.Client {
 	}}
 }
 
-// ServeConn runs one session on conn until it ends; the caller closes conn afterwards.
+// ServeConn serves legacy relay peers without a pack join identity or metadata support.
 func (handler *SessionHandler) ServeConn(ctx context.Context, conn net.Conn) error {
-	return handler.server.serveConn(ctx, conn)
+	return handler.server.serveConnWithPacks(ctx, conn, &sessionPackDelivery{})
 }
 
 // Close ends upstream preparations still in flight; callers first end every ServeConn.

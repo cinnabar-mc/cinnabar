@@ -2,7 +2,7 @@
 
 use protocol::ddui::{
     CLOSE_BUTTON_CLICKS, ControlKind, CustomFormView, DataDrivenScreenCloseReason, DataPrimitive,
-    DataValue, MessageBoxView, SCRIPT_STORE, data_store_update_packet,
+    DataValue, SCRIPT_STORE, data_store_update_packet,
 };
 
 use super::super::UiRuntime;
@@ -13,7 +13,7 @@ use super::projection::{ItemTarget, TargetKind};
 /// form control, so inputs and focus stay on their control as others appear or hide.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DataDrivenAction {
-    /// The header close button; ignored while the button is disabled.
+    /// The header close button; ignored while hidden or disabled.
     Close,
     /// Escape or Back: closes the form, pressing an enabled close button first.
     Dismiss,
@@ -69,13 +69,13 @@ impl UiRuntime {
         let focus = self.session.data_driven.focus;
         match action {
             DataDrivenAction::Close | DataDrivenAction::Dismiss => {
-                let enabled = projection.form.close == Some(true);
-                if enabled {
+                if action == DataDrivenAction::Close && projection.form.close != Some(true) {
+                    return;
+                }
+                if projection.close_button_enabled {
                     self.write_screen(&active.property, CLOSE_BUTTON_CLICKS, Write::Press);
                 }
-                if enabled || action == DataDrivenAction::Dismiss {
-                    self.close_data_driven_screen(DataDrivenScreenCloseReason::ClientCanceled);
-                }
+                self.close_data_driven_screen(DataDrivenScreenCloseReason::ClientCanceled);
             }
             DataDrivenAction::Blur => self.session.data_driven.focus = None,
             DataDrivenAction::Type(_) | DataDrivenAction::Backspace => {
@@ -128,19 +128,17 @@ impl UiRuntime {
                     return;
                 };
                 self.session.data_driven.focus = None;
-                let ItemTarget::Control { index, kind } = target else {
-                    let ItemTarget::MessageButton(second) = target else {
+                let (index, kind) = match target {
+                    ItemTarget::Control { index, kind } => (index, kind),
+                    ItemTarget::ClosingButton(path) => {
+                        if matches!(action, DataDrivenAction::Activate(_)) {
+                            self.write_screen(&active.property, path, Write::Press);
+                            self.close_data_driven_screen(
+                                DataDrivenScreenCloseReason::ClientCanceled,
+                            );
+                        }
                         return;
-                    };
-                    if matches!(action, DataDrivenAction::Activate(_)) {
-                        self.write_screen(
-                            &active.property,
-                            MessageBoxView::button_path(second),
-                            Write::Press,
-                        );
-                        self.close_data_driven_screen(DataDrivenScreenCloseReason::ClientCanceled);
                     }
-                    return;
                 };
                 let path = |member: &str| format!("layout[{index}].{member}");
                 match (kind, action) {
@@ -299,7 +297,11 @@ fn item_enabled(item: &oreui::data_driven_screen::FormItem) -> bool {
         | FormItem::Slider { enabled, .. }
         | FormItem::Dropdown { enabled, .. }
         | FormItem::TextField { enabled, .. } => *enabled,
-        FormItem::Header(_) | FormItem::Label(_) | FormItem::Divider | FormItem::Spacer => false,
+        FormItem::Header(_)
+        | FormItem::Label(_)
+        | FormItem::Divider
+        | FormItem::Spacer
+        | FormItem::Image { .. } => false,
     }
 }
 

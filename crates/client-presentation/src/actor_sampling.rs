@@ -13,6 +13,9 @@ pub struct ActorFluidSampler {
 impl ActorFluidSampler {
     /// Samples body contact and breathing submersion, keeping each previous value on errors.
     pub fn sample(&mut self, stream: &mut WorldStream, collisions: &dyn CollisionLookup) {
+        if stream.authority().needs_actor_block_tags() {
+            stream.set_actor_block_tags(collisions.actor_block_tags(stream));
+        }
         self.fluids.clear();
         self.breathing.clear();
         let mode = stream.network_id_mode();

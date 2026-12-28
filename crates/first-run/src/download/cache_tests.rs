@@ -63,6 +63,11 @@ fn changed_archive_bytes_at_the_same_version_replace_the_extracted_cache() {
         fs::read(changed.cache.join("resource_pack/textures/block.png")).unwrap(),
         b"new"
     );
+    fs::remove_dir_all(changed.cache.join(vanilla_pack::BEHAVIOR_BLOCKS_DIR)).unwrap();
+    assert!(!pack_cached(dir.path(), dir.path()).unwrap());
+    unpack(dir.path(), dir.path(), &cancel).unwrap();
+    assert!(pack_cached(dir.path(), dir.path()).unwrap());
+
     for missing in [PACK_STAMP, "resource_pack/blocks.json"] {
         fs::remove_file(changed.cache.join(missing)).unwrap();
         assert!(!pack_cached(dir.path(), dir.path()).unwrap());

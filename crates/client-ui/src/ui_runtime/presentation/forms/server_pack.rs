@@ -65,9 +65,17 @@ impl ServerUiPack {
             let _zone = tracing::info_span!("ui.prepare.hud_textures").entered();
             let textures = super::hud::prepare(&catalog);
             if let Some(view) = &self.view {
+                let blank_backgrounds = [
+                    assets::HudTextureRole::EffectBackground,
+                    assets::HudTextureRole::EffectBackgroundAmbient,
+                ]
+                .map(|role| ui_engine::textures::texture_key(role.source_path()))
+                .into_iter()
+                .filter(|key| draws_nothing(view, key))
+                .map(str::to_owned);
                 ui_engine::prepared::keep_textures(
                     &catalog,
-                    PrereadTextures::read(view, &textures),
+                    PrereadTextures::read(view, &textures).with_blank_images(blank_backgrounds),
                 );
             }
         };

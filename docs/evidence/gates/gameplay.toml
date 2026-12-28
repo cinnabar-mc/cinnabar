@@ -226,11 +226,11 @@ closes_when = "Each matches a live server."
 
 [[gap]]
 id = "gameplay-shooter-items"
-kind = "defect"
+kind = "unverified"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
-paths = ["crates/gameplay/src/item_use/classify.rs", "crates/client-world/src/item/use_profile.rs"]
-summary = "minecraft:shooter items with ammunition entries or charge_on_draw do not work."
-closes_when = "Both shoot as native."
+paths = ["crates/gameplay/src/item_use.rs", "crates/gameplay/src/item_use/selection.rs", "crates/client-world/src/item/use_profile.rs"]
+summary = "Custom shooter release timing, ammunition prediction and use or attack cooldowns lack paired retail packet captures."
+closes_when = "Instant shots, early releases, completed charges and firing a loaded stack match retail packets, inventory and cooldowns."
 
 [[gap]]
 id = "gameplay-zero-use-duration"
@@ -434,6 +434,14 @@ gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
 paths = ["crates/inventory/src/matching.rs"]
 summary = "Vanilla keeps some block items, such as slabs and leaves, apart by block data; Cinnabar separates them by metadata only."
 closes_when = "A version-matched packet comparison passes."
+
+[[gap]]
+id = "gameplay-creative-capacity"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/protocol/src/inventory/creative.rs", "crates/ui-screens/src/recipe_book.rs"]
+summary = "The shared Creative record budget and selection of entries beyond the first 65,536 lack a matched retail comparison."
+closes_when = "Matched clients retain the same catalogs and groups across the budget boundary and select the same items in late rows."
 
 [[gap]]
 id = "gameplay-creative-order"

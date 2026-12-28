@@ -509,7 +509,7 @@ fn assisted_release_uses_the_same_charge_clock_as_holding() {
             let mut swings = SwingTracker::default();
             let start = UseFrame {
                 air_use,
-                charge_projectile: Some(assets::item_use::ItemProjectileRole::Arrow),
+                charge_projectile: Some(assets::item_use::ItemProjectileRole::Arrow.into()),
                 ..use_frame(101)
             };
             runtime.observe_press(true);

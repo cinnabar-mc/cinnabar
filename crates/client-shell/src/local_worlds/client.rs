@@ -9,7 +9,7 @@ use std::{
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use launcher::local_worlds::{
-    packs::{PackFile, PackKind, StagedPack, WorldPacks},
+    packs::{PackKind, WorldPacks},
     world::{PrefsUpdate, WorldThumbnail},
 };
 use launcher_host::desktop::picker::{self, Filter};
@@ -46,8 +46,8 @@ const fn pack_files(kind: PackKind) -> Filter {
             PackKind::Behaviour => "Add behaviour pack",
         },
         name: match kind {
-            PackKind::Resource => "Resource packs",
-            PackKind::Behaviour => "Behaviour packs",
+            PackKind::Resource => "Resource packs and add-ons",
+            PackKind::Behaviour => "Behaviour packs and add-ons",
         },
         extensions: &resource_pack::PACK_IMPORT_EXTENSIONS,
         unavailable_hint: "Packs can also be copied into the world's folder and added to its pack list file.",
@@ -57,8 +57,13 @@ const fn pack_files(kind: PackKind) -> Filter {
 
 /// Work kept on the local-world worker, including thumbnail persistence.
 enum Request {
+    #[cfg(feature = "developer-control")]
+    Control(super::control::Request),
     Effect(Effect),
-    SaveThumbnail { id: String, image: Arc<[u8]> },
+    SaveThumbnail {
+        id: String,
+        image: Arc<[u8]>,
+    },
 }
 
 /// A menu answer and newly loaded thumbnails, read together by the world worker.
@@ -137,6 +142,14 @@ impl WorldsClient {
                 while let Ok(request) = queued.take().map_or_else(|| effect_rx.recv(), Ok) {
                     let effect = match request {
                         Request::Effect(effect) => effect,
+                        #[cfg(feature = "developer-control")]
+                        Request::Control(request) => {
+                            request.run(&manager, &route, &|| *lock(&worker_revoked), |event| {
+                                let thumbnails = read_thumbnails(&manager, &event, &mut loaded);
+                                let _ = event_tx.send(Reply { event, thumbnails });
+                            });
+                            continue;
+                        }
                         Request::SaveThumbnail { id, image } => {
                             if let Err(error) = manager.save_thumbnail(&id, &image) {
                                 bevy::log::warn!(%error, "could not save the world thumbnail");
@@ -196,6 +209,12 @@ impl WorldsClient {
     /// world closed after this stays closed.
     pub fn revoke(&self) {
         *lock(&self.revoked) = true;
+    }
+
+    /// Shares the same ordered queue and detach cancellation as menu requests.
+    #[cfg(feature = "developer-control")]
+    pub(super) fn control(&self, request: super::control::Request) {
+        let _ = self.effects.send(Request::Control(request));
     }
 
     pub fn send(&self, effect: Effect) {
@@ -258,7 +277,7 @@ fn execute(
         },
         Effect::Open(id) => match manager.open(&id, None) {
             Ok(()) => Event::Status(route.status(manager)),
-            Err(WorldError::EulaRequired) => Event::EulaRequired,
+            Err(WorldError::EulaRequired) => Event::EulaRequired(id),
             Err(error) => failed(error),
         },
         Effect::LoadPrefs | Effect::PollPrefs => prefs_event(manager, PrefsUpdate::default()),
@@ -315,22 +334,13 @@ fn execute(
             "Add packs from Edit world once the world is created.".to_owned(),
         ),
         Effect::StagePack(kind, form) => match picker::pick(&pack_files(kind)) {
-            Ok(Some(file)) => {
-                let path = file.as_ref().to_path_buf();
-                match manager.preview_pack(kind, &path, cancelled) {
-                    Ok(pack) => Event::PackStaged(
-                        form,
-                        Some(StagedPack {
-                            file: PackFile { kind, path },
-                            pack,
-                        }),
-                    ),
-                    Err(error) => {
-                        bevy::log::warn!(%error, "could not read a pack for a new world");
-                        Event::PackStageFailed(form, capitalized(error.public_message()))
-                    }
+            Ok(Some(file)) => match manager.stage_pack(kind, file.as_ref(), cancelled) {
+                Ok(staged) => Event::PackStaged(form, Some(staged)),
+                Err(error) => {
+                    bevy::log::warn!(%error, "could not read a pack for a new world");
+                    Event::PackStageFailed(form, capitalized(error.public_message()))
                 }
-            }
+            },
             Ok(None) => Event::PackStaged(form, None),
             Err(message) => Event::PackStageFailed(form, message),
         },
@@ -350,6 +360,11 @@ fn execute(
         Effect::RemovePack { id, kind, pack } => {
             packs_event(id.clone(), manager.remove_pack(&id, kind, &pack))
         }
+        Effect::SelectSubpack {
+            id,
+            kind,
+            selection,
+        } => packs_event(id.clone(), manager.select_subpack(&id, kind, &selection)),
         Effect::MovePack { id, kind, pack, to } => {
             packs_event(id.clone(), manager.move_pack(&id, kind, &pack, to))
         }
@@ -577,6 +592,51 @@ mod tests {
             assert_eq!(worlds.menu.view().exported, exported);
             assert!(!worlds.menu.busy() && !worlds.menu.exporting());
         }
+    }
+
+    #[cfg(feature = "developer-control")]
+    #[test]
+    fn control_open_preserves_a_pending_join_when_it_pumps_running_status() {
+        use developer_control::{protocol::LocalWorldAction, server};
+        use launcher::local_worlds::{Input, Screen, world::WorldStatus};
+
+        let dir = tempfile::tempdir().unwrap();
+        let manager = launcher_host::local_worlds::open_store(dir.path().join("worlds")).unwrap();
+        let [first, second] = ["First", "Second"].map(|name| {
+            manager
+                .create(&NewWorld {
+                    name: name.into(),
+                    ..NewWorld::default()
+                })
+                .unwrap()
+        });
+        let (mut worlds, requests, replies) =
+            queued_worlds(manager.clone(), dir.path().join("no-core"));
+        worlds
+            .menu
+            .apply(Event::Listed(vec![first.clone(), second.clone()]));
+        worlds.input(Input::Play);
+        assert!(
+            matches!(requests.try_recv(), Ok(Request::Effect(Effect::Open(id))) if id == first.id)
+        );
+        replies
+            .send(Reply {
+                event: Event::Status(WorldStatus {
+                    state: bridge::WorldState::Running,
+                    world_id: Some(first.id.clone()),
+                    ..manager.status()
+                }),
+                thumbnails: Vec::new(),
+            })
+            .unwrap();
+
+        let (reply, result) = server::Reply::channel();
+        worlds.control(LocalWorldAction::Open { id: second.id }, reply);
+        assert!(result.try_recv().unwrap().is_err());
+        assert_eq!(worlds.menu().screen(), Screen::List);
+        assert!(requests.is_empty());
+        assert_eq!(worlds.take_ready(), Some(first.id));
+        assert!(worlds.take_ready().is_none());
     }
 
     /// A world that finished opening just before a detach is closed by it, so it is not joined.

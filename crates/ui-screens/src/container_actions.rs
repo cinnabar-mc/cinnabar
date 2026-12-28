@@ -18,7 +18,7 @@ pub enum InventoryCellHit {
     CreativeSearch,
     /// An entry of the engine-drawn recipe book (the creative catalog in
     /// creative) by position in its list.
-    RecipeBook(u16),
+    RecipeBook(usize),
 }
 
 impl InventoryCellHit {

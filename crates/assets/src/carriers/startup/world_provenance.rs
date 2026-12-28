@@ -7,10 +7,21 @@
 //! collision consumer, so validation never depends on the process working
 //! directory or installed layout.
 
+use sha2::{Digest, Sha256};
 use std::path::Path;
 
 use crate::{
-    RuntimeAssets, RuntimeAtmosphereAssets, canonical_source_manifest_sha256,
+    BlockFace, DIAGNOSTIC_MATERIAL, NetworkIdMode, RuntimeAssets, RuntimeAtmosphereAssets,
+    TextureRef, VisualKind, canonical_source_manifest_sha256,
+    facts::{
+        block::RESERVED_BLOCK_NAME,
+        pack::{
+            PINNED_BEHAVIOR_CUBES, PINNED_BEHAVIOR_NON_CUBES, cube_variant_materials,
+            model_quads_are_textured, uses_invalid_texture,
+        },
+    },
+    pinned_block_state_by_name,
+    registry::pinned_block_identities,
     registry_header_protocol,
 };
 
@@ -19,6 +30,11 @@ use super::{ATMOSPHERE_COMPILE_COMMAND, AssetStartupError, COMPILE_COMMAND, form
 use crate::pinned_world_provenance;
 use crate::{active_content_registry_protocol, pinned_block_registry_bytes};
 const VANILLA_SOURCE_JSON: &str = crate::VANILLA_SOURCE_MANIFEST;
+/// SHA-256 of the pinned terrain catalog's missing_tile raster decoded to RGBA8.
+const PINNED_MISSING_TILE_SHA256: [u8; 32] = [
+    0xf7, 0x50, 0xc0, 0x38, 0x00, 0x2c, 0xcd, 0xa0, 0xb9, 0xd3, 0xa8, 0x80, 0x1e, 0xf4, 0xe4, 0x32,
+    0xf8, 0xfd, 0x30, 0xfb, 0x97, 0xfa, 0x57, 0xc5, 0xc7, 0x72, 0x76, 0xc6, 0xc1, 0x87, 0xf9, 0x0c,
+];
 /// Physics reads the block registry and icons read the world carrier, so one target is not enough.
 const REGISTRY_REBUILD_COMMAND: &str =
     "make assets (make world-assets alone can leave block physics and item icons stale)";
@@ -28,6 +44,15 @@ const REGISTRY_REBUILD_COMMAND: &str =
 pub(crate) fn verify_world_carrier(
     path: &Path,
     runtime: &RuntimeAssets,
+) -> Result<(), AssetStartupError> {
+    verify_world_carrier_with_fallback(path, runtime, PINNED_MISSING_TILE_SHA256)
+}
+
+/// Checks provenance and texture admission against the expected fallback art.
+pub(super) fn verify_world_carrier_with_fallback(
+    path: &Path,
+    runtime: &RuntimeAssets,
+    missing_tile_sha256: [u8; 32],
 ) -> Result<(), AssetStartupError> {
     verify_pinned_registries_bind(active_content_registry_protocol())?;
     let expected = pinned_world_provenance();
@@ -68,7 +93,119 @@ pub(crate) fn verify_world_carrier(
             });
         }
     }
+    verify_world_textures(path, runtime, missing_tile_sha256)
+}
+
+/// Rejects incomplete pinned block textures even when their input hashes match.
+fn verify_world_textures(
+    path: &Path,
+    runtime: &RuntimeAssets,
+    missing_tile_sha256: [u8; 32],
+) -> Result<(), AssetStartupError> {
+    let error = |block, detail| AssetStartupError::WorldBlockTexture {
+        path: path.to_path_buf(),
+        block,
+        detail,
+    };
+    let fallback_material = pinned_block_state_by_name(RESERVED_BLOCK_NAME)
+        .and_then(|id| runtime.resolve_known(NetworkIdMode::Sequential, id))
+        .filter(|block| block.kind() == VisualKind::Cube)
+        .ok_or_else(|| error(RESERVED_BLOCK_NAME, "no known cube visual"))?
+        .face(BlockFace::Down)
+        .material_id();
+    // Validate the reference against the pinned art before using it to classify other faces.
+    let fallback = runtime.material(fallback_material).texture;
+    let missing_tile = (fallback_material != DIAGNOSTIC_MATERIAL)
+        .then(|| tile_pixels(runtime, fallback))
+        .flatten()
+        .filter(|pixels| <[u8; 32]>::from(Sha256::digest(pixels)) == missing_tile_sha256)
+        .ok_or_else(|| {
+            error(
+                RESERVED_BLOCK_NAME,
+                "no pinned missing_tile fallback texture",
+            )
+        })?;
+    let is_missing_tile =
+        |texture| texture == fallback || tile_pixels(runtime, texture) == Some(missing_tile);
+    let identities = pinned_block_identities();
+    for state in identities {
+        if runtime.sequential_id_for_hash(state.network_hash) != Some(state.sequential_id) {
+            return Err(error(
+                state.name,
+                "a missing or incorrect network hash binding",
+            ));
+        }
+    }
+    for (name, kind) in std::iter::once((RESERVED_BLOCK_NAME, VisualKind::Cube))
+        .chain(PINNED_BEHAVIOR_CUBES.map(|name| (name, VisualKind::Cube)))
+        .chain(PINNED_BEHAVIOR_NON_CUBES)
+    {
+        let mut states = identities
+            .iter()
+            .filter(|state| state.name == name)
+            .peekable();
+        if states.peek().is_none() {
+            return Err(error(name, "no pinned registry state"));
+        }
+        let reserved = name == RESERVED_BLOCK_NAME;
+        let rejects = |id| {
+            uses_invalid_texture(
+                runtime.materials(),
+                runtime.animations(),
+                runtime.animation_frames(),
+                id,
+                |texture| is_missing_tile(texture) != reserved,
+            )
+        };
+        for state in states {
+            let block = runtime
+                .resolve_known(NetworkIdMode::Sequential, state.sequential_id)
+                .filter(|block| block.kind() == kind)
+                .ok_or_else(|| error(name, "no known visual of the expected kind"))?;
+            if kind == VisualKind::Cube {
+                if BlockFace::ALL
+                    .into_iter()
+                    .any(|face| rejects(block.face(face).material_id()))
+                {
+                    let detail = if reserved {
+                        "a face that does not draw the missing_tile fallback texture"
+                    } else {
+                        "a fallback face texture"
+                    };
+                    return Err(error(name, detail));
+                }
+                if cube_variant_materials(block.variant()).any(rejects) {
+                    return Err(error(name, "an invalid cube variant texture"));
+                }
+            } else if !block.model_template().is_some_and(|template| {
+                model_quads_are_textured(
+                    runtime.model_templates(),
+                    runtime.model_quads(),
+                    template,
+                    rejects,
+                )
+            }) {
+                return Err(error(name, "a missing or fallback model texture"));
+            }
+        }
+    }
     Ok(())
+}
+
+/// Borrows the first mip of a real terrain layer from a decoded carrier.
+fn tile_pixels(runtime: &RuntimeAssets, texture: TextureRef) -> Option<&[u8]> {
+    if texture == TextureRef::DIAGNOSTIC {
+        return None;
+    }
+    let mip = runtime
+        .texture_pages()
+        .get(texture.page() as usize)?
+        .texture
+        .mips
+        .first()?;
+    let layer_bytes = (mip.size * mip.size * 4) as usize;
+    let start = texture.layer() as usize * layer_bytes;
+    mip.rgba8.get(start..start + layer_bytes)
 }
 
 /// Derives the provenance gate's protocol expectation from the shared

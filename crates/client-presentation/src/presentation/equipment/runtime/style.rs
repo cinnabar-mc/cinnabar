@@ -42,6 +42,7 @@ pub(super) struct LayerStyle {
     render_state: Option<render_api::render_state::RenderState>,
     color: [f32; 4],
     overlay: [f32; 4],
+    suppress_overlay: bool,
     uv_anim: [f32; 4],
     ignore_lighting: bool,
     light_color_multiplier: f32,
@@ -56,6 +57,7 @@ impl LayerStyle {
             render_state: layer.render_state,
             color: layer.color,
             overlay: layer.overlay,
+            suppress_overlay: layer.suppress_overlay,
             uv_anim: layer.uv_anim,
             ignore_lighting: layer.ignore_lighting,
             light_color_multiplier: layer.light_color_multiplier,
@@ -77,7 +79,7 @@ impl LayerStyle {
         submission.material.kind = self.material;
         submission.material.state = self.material_state;
         submission.material.render_state = self.render_state;
-        let allows_overlay = submission.material.allows_overlay();
+        let allows_overlay = !self.suppress_overlay && submission.material.allows_overlay();
         submission.material.suppress_overlay = !allows_overlay;
         submission.material.dissolve_multiplier = self.overlay[3];
         submission.material.light_color_multiplier = self.light_color_multiplier;

@@ -1,7 +1,8 @@
 //! Fishing-line attachment to the rendered main-hand item.
 
 use super::hand::HandSource;
-use bevy::prelude::{Projection, Transform, Vec3};
+use crate::camera::hand_point_to_world_view;
+use bevy::prelude::{Projection, Transform};
 
 #[cfg(test)]
 mod tests;
@@ -56,39 +57,6 @@ pub(super) fn fishing_line_anchors_for(
             })
         })
         .collect()
-}
-
-/// Reprojects a point from the hand pass into the world camera's view so a world-space rope keeps
-/// the same screen position as the camera-local held item. The hand and world passes deliberately
-/// use different FOVs, and directly applying the camera transform would therefore leave a gap.
-fn hand_point_to_world_view(
-    point: [f32; 3],
-    world_projection: &Projection,
-    aspect: f32,
-    hand_fov: f32,
-) -> Option<Vec3> {
-    if !aspect.is_finite() || aspect <= 0.0 || !hand_fov.is_finite() || hand_fov <= 0.0 {
-        return None;
-    }
-    let hand_projection = glam::camera::rh::proj::directx::perspective_infinite_reverse(
-        hand_fov,
-        aspect,
-        render_api::CAMERA_NEAR_PLANE_BLOCKS,
-    );
-    let hand_clip = hand_projection * Vec3::from_array(point).extend(1.0);
-    if !hand_clip.is_finite() || hand_clip.w <= 0.0 {
-        return None;
-    }
-    let hand_ndc = hand_clip / hand_clip.w;
-    let world_clip = world_projection.get_clip_from_view();
-    if !world_clip.is_finite() {
-        return None;
-    }
-    let world_view = world_clip.inverse() * hand_ndc;
-    if !world_view.is_finite() || world_view.w.abs() < f32::EPSILON {
-        return None;
-    }
-    Some(world_view.truncate() / world_view.w)
 }
 
 /// Uses the rendered first-person item, or the pack model drawn for it, rather than the hidden

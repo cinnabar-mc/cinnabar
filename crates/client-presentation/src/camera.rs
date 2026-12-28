@@ -65,7 +65,8 @@ pub use overlay::{
 };
 pub use placement::{CameraAim, PlacedCamera};
 pub use portal_projection::{
-    first_person_hand_fov, perspective_ref, set_camera_projection_fov, update_camera_fov,
+    first_person_hand_fov, hand_point_to_world_view, perspective_ref, set_camera_projection_fov,
+    update_camera_fov,
 };
 pub use presentation::{FirstPersonHandMotion, ScreenEffectFacts};
 pub use rig::{

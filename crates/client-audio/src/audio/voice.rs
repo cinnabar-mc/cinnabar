@@ -173,6 +173,7 @@ pub struct VoiceSource {
     cursor: usize,
     filled: usize,
     looping: bool,
+    repeats: u32,
     gain: f32,
     pending_right: Option<f32>,
 }
@@ -190,6 +191,7 @@ impl VoiceSource {
             cursor: 0,
             filled: 0,
             looping,
+            repeats: 0,
             gain,
             pending_right: None,
         }
@@ -227,6 +229,12 @@ impl VoiceSource {
         }
     }
 
+    /// Reuses one decoder result, pitch and cancellation handle for every repeat.
+    pub(super) fn with_repeats(mut self, repeats: u32) -> Self {
+        self.repeats = repeats;
+        self
+    }
+
     /// Returns the control block shared with the engine for this source.
     pub(crate) fn shared(&self) -> &Arc<VoiceShared> {
         &self.shared
@@ -256,7 +264,12 @@ impl VoiceSource {
         for frame in &mut self.block {
             if self.position >= frames as f64 {
                 if !self.looping {
-                    break;
+                    // A high resampling step can cross several short passes at once.
+                    let passes = (self.position / frames as f64) as u32;
+                    if passes > self.repeats {
+                        break;
+                    }
+                    self.repeats -= passes;
                 }
                 self.position %= frames as f64;
             }
@@ -264,7 +277,7 @@ impl VoiceSource {
             let fraction = (self.position - base as f64) as f32;
             let next = if base + 1 < frames {
                 base + 1
-            } else if self.looping {
+            } else if self.looping || self.repeats > 0 {
                 0
             } else {
                 base

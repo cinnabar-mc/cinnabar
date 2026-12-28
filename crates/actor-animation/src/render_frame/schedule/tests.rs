@@ -494,3 +494,89 @@ fn mob_batches_preserve_serial_pose_bits_and_budget_across_refunds() {
         }
     });
 }
+
+#[test]
+fn multi_clip_controllers_blend_complete_states_for_players_and_entities() {
+    for (identifier, kind) in [
+        (
+            "minecraft:player",
+            ActorKind::Player {
+                uuid: [1; 16],
+                username: "fixture".into(),
+            },
+        ),
+        (
+            "minecraft:test",
+            ActorKind::Entity {
+                identifier: "minecraft:test".into(),
+            },
+        ),
+    ] {
+        for shortest in [true, false] {
+            let mut compiled = crate::test_support::counting_random_compiled(identifier);
+            add_controller(&mut compiled);
+            let scalar = crate::test_support::scalar;
+            compiled.molang_ops[11] = MolangOp::Push(scalar(0.25));
+            compiled.animation_channels[0].property = EntityAnimationProperty::Rotation;
+            compiled.animation_keyframes[0].expressions = [None; 3];
+            compiled.animation_keyframes[0].value[2] = scalar(170.0);
+            compiled.controller_states[0].blend_transition = scalar(0.30);
+            compiled.controller_states[0].blend_via_shortest_path = shortest;
+            compiled.controller_states[1].first_animation = 2;
+            for state in &mut compiled.controller_states {
+                state.animation_count = 2;
+            }
+            compiled.controller_animations = [None, None, Some(3), Some(3)]
+                .map(|weight| EntityControllerAnimation {
+                    target: EntityControllerAnimationTarget::Clip(0),
+                    weight,
+                    alias: None,
+                })
+                .into();
+            let assets =
+                RuntimeEntityAssets::from_compiled(compiled.with_unresolved_admissions()).unwrap();
+            let mut store = ActorAnimationStore::with_assets(Arc::new(assets));
+            let actor = TestActor {
+                runtime_id: 1,
+                unique_id: 1,
+                kind: kind.clone(),
+                ..Default::default()
+            };
+            store.insert(1, 0, &actor);
+            let actors = HashMap::from([(1, actor)]);
+            // Both clips contribute. The long arc goes from 340 to 85 degrees, the short one to 445.
+            for tick in 0..=6 {
+                store.advance_tick(&actors, None, None, true, true, |_| Default::default());
+                let [_, _, z, w] = store.get(1).unwrap().current[0].rotation;
+                let degrees = 340.0 + if shortest { 105.0 } else { -255.0 } * tick as f32 / 6.0;
+                let (sin, cos) = (degrees.to_radians() * 0.5).sin_cos();
+                assert!(
+                    (z * sin + w * cos).abs() > 0.99999,
+                    "{identifier} {shortest} tick {tick}: {z}, {w}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn multi_clip_controllers_blend_with_work_reserved_for_both_states() {
+    let costs = |duration| {
+        let mut compiled = crate::test_support::counting_random_compiled("minecraft:test");
+        add_controller(&mut compiled);
+        compiled.controller_animations = [compiled.controller_animations[0]; 4].into();
+        compiled.controller_states[1].first_animation = 2;
+        for state in &mut compiled.controller_states {
+            state.animation_count = 2;
+            state.blend_transition = crate::test_support::scalar(duration);
+        }
+        let assets =
+            RuntimeEntityAssets::from_compiled(compiled.with_unresolved_admissions()).unwrap();
+        (assets.rig_script_ops(0), assets.rig_pose_work(0))
+    };
+    let (ops, work) = costs(0.0);
+    let (blend_ops, blend_work) = costs(0.3);
+    // Two outgoing clips each weigh one expression and sample two animated axes.
+    assert!(blend_ops >= ops + 6);
+    assert!(blend_work >= work + 2);
+}

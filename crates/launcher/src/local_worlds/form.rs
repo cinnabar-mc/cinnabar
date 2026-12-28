@@ -108,7 +108,7 @@ impl EditForm {
             name: world.name.clone(),
             game_mode: world.game_mode,
             difficulty: world.difficulty,
-            options: world.options.clone(),
+            options: world.options.edit_draft(),
             original_options: world.options.clone(),
         }
     }

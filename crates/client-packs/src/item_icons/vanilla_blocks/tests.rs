@@ -359,3 +359,41 @@ fn a_pack_texture_keeps_the_startup_thumbnail_of_a_block_with_a_gui_sheet() {
         "GUI-only art keeps its startup thumbnail"
     );
 }
+
+#[test]
+fn held_flipbook_survives_a_pack_replacing_a_vanilla_cube() {
+    let mut compiled = textures();
+    let overlay = &mut compiled.overlay;
+    let mut second = overlay.textures[0].clone();
+    for mip in &mut second.mips {
+        mip.rgba8.fill(91);
+    }
+    overlay.textures.push(second);
+    overlay.materials[1].animation = 0;
+    overlay.animations.push(assets::Animation {
+        frame_start: 0,
+        frame_count: 2,
+        ticks_per_frame: 5,
+        atlas_index: 0,
+        atlas_tile_variant: 0,
+        replicate: 1,
+        flags: 0,
+    });
+    overlay.animation_frames = vec![
+        TextureRef::new(1, 0).unwrap(),
+        TextureRef::new(2, 0).unwrap(),
+    ];
+    let route = Route {
+        identifier: "minecraft:fixture_cube".into(),
+        metadata: 0,
+        visual: 1,
+    };
+    let mut output = BlockIcons::default();
+    append_routes(&block(false), &compiled, &mut output, &[route]);
+    let icons =
+        super::super::compile_session_icons(&super::super::tests::view(), &[], output).unwrap();
+    let track = &icons.block_animations["minecraft:fixture_cube"].tracks[0];
+    assert_eq!(track.animation.ticks_per_frame, 5);
+    assert_eq!(track.tiles[&track.frames[1]][0], 91);
+    assert_eq!(icons.block_sheets[0].rgba8[0], 80);
+}

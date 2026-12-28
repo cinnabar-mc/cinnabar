@@ -366,3 +366,36 @@ fn lan_discovery_is_explicit_and_loopback_only() {
     );
     assert!(alternate.contains(&mapping), "{alternate:?}");
 }
+
+#[test]
+fn packed_world_requires_resources_and_reports_content_errors_on_both_runtimes() {
+    let dir = scratch();
+    let spec = spec(dir.path());
+    let level = spec.dir.join(LEVEL_DIR);
+    fs::create_dir_all(&level).unwrap();
+    for kind in ["behavior", "resource"] {
+        fs::write(
+            level.join(format!("world_{kind}_packs.json")),
+            br#"[
+            {"pack_id":"11111111-1111-4111-8111-111111111111","version":[1,0,0]}
+        ]"#,
+        )
+        .unwrap();
+        let properties = super::super::bds::server_properties(&spec, 5000, 1, false);
+        let env = args(&spec, 1, false, 0);
+        for (key, enabled) in [
+            ("texturepack-required", kind == "resource"),
+            ("content-log-file-enabled", true),
+            ("content-log-console-output-enabled", true),
+        ] {
+            assert!(
+                properties
+                    .lines()
+                    .any(|line| line == format!("{key}={enabled}")),
+                "{properties}"
+            );
+            let key = key.replace('-', "_").to_ascii_uppercase();
+            assert!(env.contains(&format!("{key}={enabled}")), "{env:?}");
+        }
+    }
+}

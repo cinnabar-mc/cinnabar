@@ -146,11 +146,11 @@ summary = "Transfers between custom dimensions have no live acceptance."
 closes_when = "A live server transfer through custom dimensions renders and plays correctly."
 
 [[gap]]
-id = "world-legacy-dimension-range"
-kind = "defect"
-paths = ["crates/client-world/src/authority/dimension_ranges.rs"]
-summary = "Without an overworld definition, Overworld, Flat and Void keep Y -64..320, so vanilla's 0..256 choices behind a level flag and a base-game-version gate are missing."
-closes_when = "Both gates select vanilla's range, with regression tests."
+id = "world-classic-overworld-range"
+kind = "unverified"
+paths = ["crates/protocol/src/login/game_data.rs"]
+summary = "The Y 0..256 overworld chosen below base game version 1.18.0 has no version-matched retail comparison."
+closes_when = "Retail and Cinnabar request the same sub-chunk heights on Overworld, Flat and Void levels below 1.18.0."
 
 [[gap]]
 id = "world-legacy-state-upgrades"
@@ -160,6 +160,14 @@ summary = "Persistent legacy-state upgrades, default-state reconciliation, unkno
 closes_when = "Each legacy and unknown state resolves as the version-matched client resolves it, with fixtures."
 
 # Biomes
+[[gap]]
+id = "world-legacy-2d-biomes"
+kind = "defect"
+gate = "P2.5-NATIVE-BIOME"
+paths = ["crates/world/src/biome.rs", "crates/world/src/store/level_chunk.rs"]
+summary = "Below base game version 1.18.0 vanilla reads a 512-byte 2D biome map where Cinnabar reads 3D storages, so biomes and the block entities after them decode wrongly."
+closes_when = "Those levels decode the 2D map and the data after it, with regression tests."
+
 [[gap]]
 id = "world-biome-tint-qualification"
 kind = "unverified"
@@ -346,6 +354,20 @@ kind = "unverified"
 paths = ["crates/pack-compiler/src/compiler/visuals", "crates/render/src/liquid.wesl"]
 summary = "Static and non-cube models, blended blocks and flipbooks are not qualified against native presentation and animation."
 closes_when = "Matched native views pass, and unsupported states are named before new work starts."
+
+[[gap]]
+id = "world-custom-block-state-coverage"
+kind = "unverified"
+paths = ["crates/protocol/src/world/custom_blocks.rs", "crates/pack-runtime/src/block_physics.rs", "crates/pack-runtime/src/block_mining.rs"]
+summary = "Large custom block palettes, long permutation lists, collision lists and bone visibility maps lack matched retail runs."
+closes_when = "The last entries match retail placement, visibility, movement, targeting and mining in both palette modes."
+
+[[gap]]
+id = "world-fence-texture-bindings"
+kind = "unverified"
+paths = ["crates/block-overlay/src/compiler/fences.rs", "crates/assets/src/runtime/face_overrides.rs"]
+summary = "Pack replacements for fence ends and sides lack matched retail views of posts, rails and carried shapes."
+closes_when = "A pack with distinct end and side tiles matches retail in every connection pattern, inventory and hand."
 
 [[gap]]
 id = "world-block-model-node-budget"

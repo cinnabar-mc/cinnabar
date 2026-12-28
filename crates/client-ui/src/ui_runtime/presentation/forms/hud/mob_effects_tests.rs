@@ -235,3 +235,44 @@ fn a_blank_pack_icon_hides_the_carriers_before_it_decodes() {
     pack.blank_effect_icons = [1].into();
     assert!(!shows(&pack));
 }
+
+#[test]
+fn blank_pack_background_suppresses_the_carrier_before_first_paint() {
+    let carrier = mini_carrier_with_textures(&[assets::UiTexturePlacement {
+        path: BACKGROUND.into(),
+        page: 0,
+        x: 0,
+        y: 0,
+        width: 4,
+        height: 4,
+    }]);
+    let mut presentation = UiPresentationRuntime::new(fixture_font()).unwrap();
+    presentation.enable_json_ui_inline(carrier).unwrap();
+    let base = presentation.pack_catalog_base().unwrap();
+    let mut clear = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::new(24, 24)
+        .write_to(&mut clear, image::ImageFormat::Png)
+        .unwrap();
+    for (bytes, visible) in [(clear.into_inner(), false), (png(24), true)] {
+        let pack = ServerUiPack {
+            view: Some(resource_pack::test_support::pack_view(&[(
+                format!("{BACKGROUND}.png"),
+                bytes,
+            )])),
+            ..Default::default()
+        }
+        .prepare_catalog(&base);
+        presentation.set_server_ui_pack(&pack);
+        let engine = presentation.engine.as_deref().unwrap();
+        let atlas = engine.textures.lock();
+        assert!(atlas.placement(BACKGROUND).is_none());
+        let textures = ui_engine::textures::Textures {
+            assets: engine.assets(),
+            set: &engine.textures,
+            atlas: &atlas,
+            images: None,
+        };
+        assert_eq!(textures.sprite(BACKGROUND).is_some(), visible);
+        assert!(!textures.missing(BACKGROUND));
+    }
+}

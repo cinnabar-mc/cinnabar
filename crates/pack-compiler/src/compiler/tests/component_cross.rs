@@ -3,44 +3,13 @@ use assets::{BlockFace, CompiledBiomeAssets, ModelFamily, NetworkIdMode, Runtime
 
 /// Builds an original sprite whose only binding is an authored behavior-pack material.
 fn fixture(components: serde_json::Value) -> (assets::CompiledAssets, Vec<RegistryRecord>) {
-    let protocol = assets::active_content_registry_protocol();
-    let records =
-        assets::read_registry_for_protocol(assets::pinned_block_registry_bytes(), protocol)
-            .unwrap()
-            .into_vec()
-            .into_iter()
-            .filter(|record| {
-                matches!(
-                    record.name.as_ref(),
-                    "minecraft:air"
-                        | "minecraft:red_shrub"
-                        | "minecraft:reeds"
-                        | "minecraft:short_grass"
-                        | "minecraft:fern"
-                )
-            })
-            .collect::<Vec<_>>();
-    let root = tempfile::tempdir().unwrap();
+    let (root, records) = write_fixture(
+        components,
+        r#"{"red_shrub":{"sound":"red_shrub"},"reeds":{"textures":"shrub_art"},"short_grass":{"textures":"shrub_art"},"fern":{"textures":"shrub_art"}}"#,
+        "minecraft:red_shrub",
+    );
     let resource = root.path().join("resource_pack");
     let behavior = root.path().join("behavior_pack");
-    write(
-        resource.join("blocks.json"),
-        r#"{"red_shrub":{"sound":"red_shrub"},"reeds":{"textures":"shrub_art"},"short_grass":{"textures":"shrub_art"},"fern":{"textures":"shrub_art"}}"#,
-    );
-    write(
-        resource.join("textures/terrain_texture.json"),
-        r#"{"texture_data":{"shrub_art":{"textures":"textures/shrub"}}}"#,
-    );
-    write(resource.join("textures/flipbook_textures.json"), "[]");
-    write_png(
-        resource.join("textures/shrub.png"),
-        TILE_SIZE,
-        TILE_SIZE,
-        &[211, 39, 63, 255].repeat((TILE_SIZE * TILE_SIZE) as usize),
-    );
-    write(behavior.join("blocks/shrub.block.json"), serde_json::to_vec(&serde_json::json!({
-        "minecraft:block": {"description":{"identifier":"minecraft:red_shrub"},"components": components}
-    })).unwrap());
     let pack =
         pack_compile_input::pack::read_pack_with_behavior(&resource, &behavior, &records).unwrap();
     let count = records
@@ -54,10 +23,58 @@ fn fixture(components: serde_json::Value) -> (assets::CompiledAssets, Vec<Regist
         &records,
         &vec![assets::LightProperties::default(); count],
         CompiledBiomeAssets::diagnostic(),
-        protocol,
+        assets::active_content_registry_protocol(),
     )
     .unwrap();
     (compiled, records)
+}
+
+/// Writes the resource bindings and authored cross for an offline pack import.
+fn write_fixture(
+    components: serde_json::Value,
+    blocks: &str,
+    identifier: &str,
+) -> (tempfile::TempDir, Vec<RegistryRecord>) {
+    let protocol = assets::active_content_registry_protocol();
+    let records =
+        assets::read_registry_for_protocol(assets::pinned_block_registry_bytes(), protocol)
+            .unwrap()
+            .into_vec()
+            .into_iter()
+            .filter(|record| {
+                record.name.as_ref() == identifier
+                    || matches!(
+                        record.name.as_ref(),
+                        "minecraft:air"
+                            | "minecraft:reeds"
+                            | "minecraft:short_grass"
+                            | "minecraft:fern"
+                    )
+            })
+            .collect::<Vec<_>>();
+    let root = tempfile::tempdir().unwrap();
+    let resource = root.path().join("resource_pack");
+    let behavior = root.path().join("behavior_pack");
+    write(resource.join("blocks.json"), blocks);
+    write(
+        resource.join("textures/terrain_texture.json"),
+        r#"{"texture_data":{"shrub_art":{"textures":"textures/shrub"},"carried":{"textures":"textures/shrub"}}}"#,
+    );
+    write(resource.join("textures/flipbook_textures.json"), "[]");
+    write_png(
+        resource.join("textures/shrub.png"),
+        TILE_SIZE,
+        TILE_SIZE,
+        &[211, 39, 63, 255].repeat((TILE_SIZE * TILE_SIZE) as usize),
+    );
+    write(
+        behavior.join("blocks/shrub.block.json"),
+        serde_json::to_vec(&serde_json::json!({
+            "minecraft:block": {"description":{"identifier":identifier},"components": components}
+        }))
+        .unwrap(),
+    );
+    (root, records)
 }
 
 /// Declares the supported builtin cross with an untinted single-sided material and AO disabled.
@@ -66,6 +83,96 @@ fn components() -> serde_json::Value {
         "minecraft:geometry":{"identifier":"minecraft:geometry.cross"},
         "minecraft:material_instances":{"*":{"texture":"shrub_art","render_method":"alpha_test_single_sided","ambient_occlusion":0.0}}
     })
+}
+
+#[test]
+fn behavior_cross_keeps_qualified_and_bare_carried_art() {
+    use pack_compile_input::pack::{
+        read_pack_with_behavior, resolve_carried_down_key, resolve_carried_face_key,
+        resolve_texture_key, runtime_binding_identity,
+    };
+    use serde_json::json;
+
+    for name in ["minecraft:red_shrub", "red_shrub"] {
+        let blocks = json!({(name):{"textures":"carried", "carried_textures":"carried"}});
+        let (root, records) =
+            write_fixture(components(), &blocks.to_string(), "minecraft:red_shrub");
+        let pack = read_pack_with_behavior(
+            &root.path().join("resource_pack"),
+            &root.path().join("behavior_pack"),
+            &records,
+        )
+        .unwrap();
+        let shrub = records
+            .iter()
+            .find(|r| r.name.as_ref() == "minecraft:red_shrub")
+            .unwrap();
+        assert_eq!(
+            resolve_texture_key(&pack.blocks, shrub, BlockFace::Down)
+                .key
+                .as_deref(),
+            Some("shrub_art")
+        );
+        assert_eq!(
+            runtime_binding_identity(&pack.blocks, shrub).0.as_ref(),
+            name
+        );
+        assert_eq!(
+            resolve_carried_face_key(&pack.blocks, shrub, BlockFace::Down).as_deref(),
+            Some("carried")
+        );
+        assert_eq!(
+            resolve_carried_down_key(&pack.blocks, shrub).as_deref(),
+            Some("carried")
+        );
+    }
+}
+
+#[test]
+fn behavior_cross_keeps_carried_art_from_a_shared_legacy_alias() {
+    use pack_compile_input::pack::{
+        read_pack_with_behavior, resolve_carried_face_key, resolve_texture_key,
+    };
+    use serde_json::json;
+
+    let identifier = "minecraft:poppy";
+    let alias = assets::legacy_resource_pack_block_alias(identifier).unwrap();
+    for textures in [json!("carried"), serde_json::Value::Null] {
+        let blocks = json!({(alias):{"textures":textures, "carried_textures":"carried"}});
+        let (root, records) = write_fixture(components(), &blocks.to_string(), identifier);
+        let pack = read_pack_with_behavior(
+            &root.path().join("resource_pack"),
+            &root.path().join("behavior_pack"),
+            &records,
+        )
+        .unwrap();
+        let poppy = records
+            .iter()
+            .find(|r| r.name.as_ref() == identifier)
+            .unwrap();
+        let mut peer = poppy.clone();
+        peer.name = "minecraft:azure_bluet".into();
+        assert_eq!(
+            assets::legacy_resource_pack_block_alias(&peer.name),
+            Some(alias)
+        );
+        let down = |record| resolve_texture_key(&pack.blocks, record, BlockFace::Down).key;
+        assert_eq!(down(poppy).as_deref(), Some("shrub_art"));
+        assert_eq!(
+            down(&peer).as_deref(),
+            Some(if textures.is_null() {
+                pack_compile_input::pack::MISSING_TILE_TEXTURE_KEY
+            } else {
+                "carried"
+            })
+        );
+        for record in [poppy, &peer] {
+            assert_eq!(
+                resolve_carried_face_key(&pack.blocks, record, BlockFace::Down).as_deref(),
+                Some("carried")
+            );
+        }
+    }
 }
 
 #[test]

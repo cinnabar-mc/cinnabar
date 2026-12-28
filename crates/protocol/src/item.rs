@@ -551,7 +551,8 @@ pub(crate) fn normalize_item(
             max: MAX_ITEM_EXTRA_BYTES,
         });
     }
-    if item.id.0 == 0 {
+    // Vanilla holds nothing where the count is zero, whatever item is named.
+    if item.id.0 == 0 || item.stack_size.0 == 0 {
         return Ok(NetworkItemStack::empty());
     }
     // An absent net ID is the "no stack tracking" case, which the app models as

@@ -42,6 +42,7 @@ pub(super) fn play_request(play: &PlayAudioEvent) -> SoundRequest {
         },
     );
     request.position = Some(position);
+    request.repeats = play.loop_count.max(0) as u32;
     request
 }
 

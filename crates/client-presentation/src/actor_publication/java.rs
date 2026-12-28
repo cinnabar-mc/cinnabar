@@ -786,6 +786,7 @@ pub(super) fn hand_source(
         let atlas = decorated_item_atlas(equipment, item, &mut layer, artwork)?;
         Some((layer, atlas))
     });
+    let mut hidden_offhand = false;
     let off_layer = equipment_input.off.as_ref().and_then(|item| {
         let mut icon_fallback = false;
         let attachable = item_animation.and_then(|mut input| {
@@ -807,8 +808,12 @@ pub(super) fn hand_source(
                 input,
                 None,
             );
+            hidden_offhand = matches!(layer, Err(crate::presentation::equipment::Undrawn::Hidden));
             layer.ok()
         });
+        if hidden_offhand {
+            return None;
+        }
         let mut layer = attachable.or_else(|| {
             if icon_fallback {
                 equipment.first_person_offhand_icon(&inputs.presentation.submission, item)
@@ -857,7 +862,7 @@ pub(super) fn hand_source(
         body,
         skins: Vec::new(),
         hides_empty_hand: false,
-        hidden_offhand: false,
+        hidden_items: [false, hidden_offhand],
         items,
         maps: Default::default(),
         item_glint: inputs.artwork.item_glint.clone(),

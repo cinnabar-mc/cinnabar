@@ -85,19 +85,17 @@ pub enum EventNode {
     Randomize(Vec<(f32, EventNode)>),
 }
 
-pub enum Motion {
-    None,
-    Dynamic {
-        acceleration: [Program; 3],
-        drag: Program,
-        rotation_acceleration: Program,
-        rotation_drag: Program,
-    },
-    Parametric {
-        position: Option<[Program; 3]>,
-        direction: Option<[Program; 3]>,
-        rotation: Option<Program>,
-    },
+pub struct DynamicMotion {
+    pub acceleration: [Program; 3],
+    pub drag: Program,
+    pub rotation_acceleration: Program,
+    pub rotation_drag: Program,
+}
+
+pub struct ParametricMotion {
+    pub position: Option<[Program; 3]>,
+    pub direction: Option<[Program; 3]>,
+    pub rotation: Option<Program>,
 }
 
 pub struct CollisionEvent {
@@ -200,7 +198,8 @@ pub struct ParticleDef {
     pub spin: Option<Spin>,
     pub per_update: Option<Program>,
     pub per_render: Option<Program>,
-    pub motion: Motion,
+    pub dynamic: Option<Box<DynamicMotion>>,
+    pub parametric: Option<Box<ParametricMotion>>,
     pub collision: Option<Collision>,
     pub billboard: Billboard,
     pub tint: Tint,
@@ -221,6 +220,7 @@ pub struct EmitterDef {
     pub creation: Option<Program>,
     pub per_update: Option<Program>,
     pub local_position: bool,
+    pub local_rotation: bool,
     pub local_velocity: bool,
     pub rate: Rate,
     pub lifetime: Lifetime,
@@ -292,6 +292,8 @@ pub fn parse_effect_with(bytes: &[u8], materials: &ParticleMaterials) -> Option<
         })
         .unwrap_or_default();
 
+    let local = component("minecraft:emitter_local_space");
+    let local_position = local_flag(local, "position");
     let emitter = EmitterDef {
         creation: component("minecraft:emitter_initialization")
             .and_then(|c| c.get("creation_expression"))
@@ -299,8 +301,9 @@ pub fn parse_effect_with(bytes: &[u8], materials: &ParticleMaterials) -> Option<
         per_update: component("minecraft:emitter_initialization")
             .and_then(|c| c.get("per_update_expression"))
             .and_then(|v| program(v, it)),
-        local_position: local_flag(component("minecraft:emitter_local_space"), "position"),
-        local_velocity: local_flag(component("minecraft:emitter_local_space"), "velocity"),
+        local_position,
+        local_rotation: local_position && local_flag(local, "rotation"),
+        local_velocity: !local_position && local_flag(local, "velocity"),
         rate: parse_rate(components, it),
         lifetime: parse_lifetime(components, it),
         shape: parse_shape(components, it),
@@ -698,24 +701,25 @@ fn parse_particle(
         Some(value) => (program(value, it), None),
         None => (None, None),
     };
-    let motion = if let Some(c) = get("minecraft:particle_motion_dynamic") {
-        Motion::Dynamic {
+    let dynamic = get("minecraft:particle_motion_dynamic").map(|c| {
+        Box::new(DynamicMotion {
             acceleration: vector(c.get("linear_acceleration"), [0.0; 3], it),
             drag: program_or(c.get("linear_drag_coefficient"), 0.0, it),
             rotation_acceleration: program_or(c.get("rotation_acceleration"), 0.0, it),
             rotation_drag: program_or(c.get("rotation_drag_coefficient"), 0.0, it),
-        }
-    } else if let Some(c) = get("minecraft:particle_motion_parametric") {
-        Motion::Parametric {
+        })
+    });
+    let parametric = if let Some(c) = get("minecraft:particle_motion_parametric") {
+        Some(Box::new(ParametricMotion {
             position: optional_vector(c.get("relative_position"), it)?,
             direction: optional_vector(c.get("direction"), it)?,
             rotation: match c.get("rotation") {
                 Some(value) => Some(program(value, it)?),
                 None => None,
             },
-        }
+        }))
     } else {
-        Motion::None
+        None
     };
     let (travel_events, looping_travel_events) = match get("minecraft:particle_lifetime_events") {
         Some(c) => (
@@ -778,7 +782,8 @@ fn parse_particle(
         per_render: get("minecraft:particle_initialization")
             .and_then(|c| c.get("per_render_expression"))
             .and_then(|v| program(v, it)),
-        motion,
+        dynamic,
+        parametric,
         collision: get("minecraft:particle_motion_collision").map(|c| parse_collision(c, it)),
         billboard,
         tint: get("minecraft:particle_appearance_tinting")

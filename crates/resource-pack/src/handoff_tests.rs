@@ -523,3 +523,59 @@ fn required_stack_reads_all_layers_with_padded_encrypted_indexes() {
         assert_eq!(bytes.as_ref(), &[layer]);
     }
 }
+
+#[test]
+fn pack_identity_keeps_prereleases_and_ignores_build_metadata() {
+    let versions = [
+        "1.0",
+        "1.0.0-beta",
+        "1.0.0-beta+build",
+        "1.0.0+build",
+        "1.0.0-rc",
+    ];
+    let stack = validate_handoff(handoff(
+        versions
+            .into_iter()
+            .map(|version| {
+                ResourcePackArchive::unencrypted(
+                    PACK_ID,
+                    version.into(),
+                    String::new(),
+                    pack_zip(PACK_ID, &[]),
+                )
+            })
+            .collect(),
+    ));
+    assert_eq!(
+        stack
+            .packs()
+            .iter()
+            .map(|pack| pack.version())
+            .collect::<Vec<_>>(),
+        ["1.0.0-rc", "1.0.0-beta", "1.0"]
+    );
+    assert_eq!(
+        stack
+            .rejections()
+            .iter()
+            .map(|r| r.stack_index)
+            .collect::<Vec<_>>(),
+        [2, 3]
+    );
+}
+
+#[test]
+fn pack_identity_reuses_equivalent_versions_of_identical_bytes() {
+    let bytes = pack_zip(PACK_ID, &[]);
+    let stack = |version: &str| {
+        validate_handoff(handoff(vec![ResourcePackArchive::unencrypted(
+            PACK_ID,
+            version.into(),
+            String::new(),
+            bytes.clone(),
+        )]))
+    };
+    assert!(stack("1.0").same_contents(&stack("1.0.0+build")));
+    assert!(stack("1.0.0-beta").same_contents(&stack("1.0.0-beta+build")));
+    assert!(!stack("1.0.0-beta").same_contents(&stack("1.0.0")));
+}

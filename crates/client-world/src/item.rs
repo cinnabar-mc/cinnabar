@@ -4,7 +4,7 @@ use std::{
     sync::{Arc, OnceLock},
 };
 pub use use_profile::{
-    EffectiveItemUse, ResolvedUseCooldown, UseCooldownCategory, resolve_item_use,
+    EffectiveItemUse, ResolvedUseCooldown, ShooterUse, UseCooldownCategory, resolve_item_use,
 };
 
 use assets::{ItemStackIdentity, ItemVisualRoute, RuntimeEntityAssets};

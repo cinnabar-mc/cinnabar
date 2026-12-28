@@ -643,9 +643,17 @@ fn invisible_emissive_material_keeps_eye_texels_and_rejects_alpha_endpoints() {
     ) else {
         return;
     };
+    for blend in [false, true] {
+        check_emissive_endpoints(&gpu, blend);
+    }
+}
+
+/// Only fractional alpha should contribute to the emissive-only pass.
+fn check_emissive_endpoints(gpu: &gpu_snapshot::Gpu, blend: bool) {
     let plane = actor_raster::cube([16, 0, 16], true, false);
     let mut material = TestMaterial {
-        alpha_test: true,
+        alpha_test: !blend,
+        blend,
         cull: false,
         emissive: true,
         only_emissive: true,
@@ -653,7 +661,7 @@ fn invisible_emissive_material_keeps_eye_texels_and_rejects_alpha_endpoints() {
     }
     .material(EntityRenderMaterial::Default);
     let clear = actor_raster::raster_material_target(
-        &gpu,
+        gpu,
         &plane,
         material,
         false,
@@ -663,7 +671,7 @@ fn invisible_emissive_material_keeps_eye_texels_and_rejects_alpha_endpoints() {
     );
     for alpha in [0, 255] {
         let frame = actor_raster::raster_material_target(
-            &gpu,
+            gpu,
             &plane,
             material,
             false,
@@ -671,10 +679,14 @@ fn invisible_emissive_material_keeps_eye_texels_and_rejects_alpha_endpoints() {
             true,
             false,
         );
-        assert_eq!(center(&frame), center(&clear), "alpha {alpha}");
+        assert_eq!(
+            center(&frame),
+            center(&clear),
+            "alpha {alpha}, blend {blend}"
+        );
     }
     let eyes = actor_raster::raster_material_target(
-        &gpu,
+        gpu,
         &plane,
         material,
         false,
@@ -685,7 +697,7 @@ fn invisible_emissive_material_keeps_eye_texels_and_rejects_alpha_endpoints() {
     assert_ne!(center(&eyes), center(&clear));
     material.state.as_mut().unwrap().only_emissive = false;
     let ordinary = actor_raster::raster_material_target(
-        &gpu,
+        gpu,
         &plane,
         material,
         false,

@@ -95,6 +95,8 @@ pub struct ActorTickContext {
     pub camera_position: [f32; 3],
     /// The level's day time in ticks, or `None` before the server states one.
     pub world_time: Option<i64>,
+    /// Weak so idle actors cannot pin historical chunks.
+    pub block_tags: Option<std::sync::Weak<dyn ActorBlockTags>>,
     /// Worn stacks in helmet, chestplate, leggings, boots, body order.
     pub armor: [Option<WornArmor>; 5],
     /// Nonempty worn slots, including stacks whose item identity is not yet resolved.
@@ -112,6 +114,8 @@ pub struct ActorTickContext {
     /// The session's wire runtime id for air, which an empty-handed enderman syncs as its
     /// carried block.
     pub air_block_network_id: Option<u32>,
+    /// An attachable reads offsets from its owner, even across catalog boundaries.
+    pub owner_locators: Option<Arc<RootLocators>>,
 }
 
 // Fraction of full swim posture gained or lost per tick; needs independent measurement.

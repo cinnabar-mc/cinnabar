@@ -345,3 +345,40 @@ fn form_answers_round_trip_and_name_their_form() {
     assert!(parse(json!({ "cmd": "form_respond", "answer": "close" })).is_err());
     assert!(parse(json!({ "cmd": "form_respond", "form_id": 7 })).is_err());
 }
+
+#[test]
+fn local_world_actions_round_trip_and_reject_ambiguous_mutations() {
+    let command = |action| parse(json!({"cmd": "local_worlds", "action": action}));
+    assert_eq!(
+        parse(json!({"cmd": "local_worlds"})).unwrap(),
+        Command::LocalWorlds(LocalWorlds::default())
+    );
+    for action in [
+        json!("list"),
+        json!({"create":{"name":"Trial","gamemode":"creative","seed":i64::MIN,"flat":true,"cheats":false,"experiments":["gametest"]}}),
+        json!({"create":{"name":"Trial","seed":"a seed"}}),
+        json!({"import":{"id":"save","kind":"behavior","path":"example.mcaddon"}}),
+        json!({"inspect":{"id":"save"}}),
+        json!({"open":{"id":"save"}}),
+        json!("accept_eula"),
+        json!("close"),
+        json!({"delete":{"id":"save"}}),
+    ] {
+        let parsed = command(action).unwrap();
+        assert_eq!(
+            parse(serde_json::to_value(&parsed).unwrap()).unwrap(),
+            parsed
+        );
+    }
+    for action in [
+        json!({"create":{"name":"Trial","gamemode":"invalid"}}),
+        json!({"create":{"name":"Trial","experiments":[true]}}),
+        json!({"create":{"name":"Trial","cheat":true}}),
+        json!({"import":{"id":"save","kind":"other","path":"example.zip"}}),
+        json!({"delete":{}}),
+        json!({"delete":{"id":"save","name":"Trial"}}),
+        json!({"open":{"id":"save"},"delete":{"id":"save"}}),
+    ] {
+        assert!(command(action).is_err());
+    }
+}

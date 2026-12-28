@@ -559,10 +559,13 @@ pub(super) fn world_edit_packs(tab: usize, error: Option<&str>) -> Fixture {
         } else {
             "Original artwork for the arena".into()
         },
+        subpack: None,
+        subpacks: vec![],
         external,
     };
     view.local.tab = launcher::local_worlds::Tab::ALL[tab];
     view.local.packs = Some(WorldPacks {
+        needs_beta_apis: false,
         resource: vec![
             pack(
                 "Arena textures",
@@ -674,3 +677,13 @@ pub(super) const WORLD_FORM_STATES: &[State] = &[
         fixture: || world_edit_packs(5, Some("the file holds no behaviour pack")),
     },
 ];
+
+#[test]
+fn ordinary_world_pack_tabs_do_not_require_beta_apis() {
+    for tab in [4, 5] {
+        let Fixture::Menu(view) = world_edit_packs(tab, None) else {
+            panic!("expected a world editor");
+        };
+        assert!(!view.local.packs.as_ref().unwrap().needs_beta_apis);
+    }
+}

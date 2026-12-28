@@ -20,6 +20,11 @@ impl UiRuntime {
         player_runtime
             .inventory
             .enqueue_inventory_event(session_generation, fifo_sequence, event)
+            .inspect_err(|error| {
+                if !matches!(error, inventory::InventoryIngressError::WrongSession { .. }) {
+                    self.session.gameplay_hud.note_dropped_inventory_event();
+                }
+            })
             .map_err(UiRuntimeError::from)
     }
 

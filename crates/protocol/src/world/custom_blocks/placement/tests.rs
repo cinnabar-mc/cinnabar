@@ -140,27 +140,22 @@ fn version_one_custom_components_declare_every_handler() {
 }
 
 #[test]
-fn omitted_permutations_and_physical_components_are_marked_incomplete() {
-    for permutations in [
-        (0..=super::super::MAX_PERMUTATIONS)
-            .map(|_| compound([("condition", Nbt::String("1".into()))]))
-            .collect(),
-        vec![compound([
-            ("condition", Nbt::String("1".into())),
-            (
-                "components",
-                compound([(
-                    "minecraft:collision_box",
-                    compound([("boxes", Nbt::Byte(0))]),
-                )]),
-            ),
-        ])],
-    ] {
-        let definition =
-            parse_definition(compound([("permutations", Nbt::List(permutations))]).view()).unwrap();
-        assert!(definition.visual.components_incomplete);
-        assert!(definition.skipped > 0);
-    }
+fn invalid_physical_components_are_marked_incomplete() {
+    let permutation = compound([
+        ("condition", Nbt::String("1".into())),
+        (
+            "components",
+            compound([(
+                "minecraft:collision_box",
+                compound([("boxes", Nbt::Byte(0))]),
+            )]),
+        ),
+    ]);
+    let definition =
+        parse_definition(compound([("permutations", Nbt::List(vec![permutation]))]).view())
+            .unwrap();
+    assert!(definition.visual.components_incomplete);
+    assert!(definition.skipped > 0);
     for component in ["minecraft:collision_box", "minecraft:transformation"] {
         let value = if component == "minecraft:collision_box" {
             compound([("boxes", Nbt::Byte(0))])
@@ -273,4 +268,55 @@ fn placement_traits_compose_named_states_with_connection_flags() {
             assert_eq!(axes[5].name.as_ref(), "test:on");
         }
     }
+}
+
+#[test]
+fn late_permutations_retain_placement_and_transformation() {
+    let mut permutations = (0..1_024)
+        .map(|_| compound([("condition", Nbt::String("0".into()))]))
+        .collect::<Vec<_>>();
+    permutations.push(compound([
+        ("condition", Nbt::String("1".into())),
+        (
+            "components",
+            compound([
+                ("minecraft:on_player_placing", compound([])),
+                ("minecraft:transformation", compound([("RY", Nbt::Int(-1))])),
+            ]),
+        ),
+    ]));
+    let definition =
+        parse_definition(compound([("permutations", Nbt::List(permutations))]).view()).unwrap();
+    assert!(definition.visual.placement.server_placing);
+    let last = definition.visual.permutations.last().unwrap();
+    assert_eq!(last.physical.transformation.unwrap().rotation, [0, 3, 0]);
+    assert_eq!(last.components.transformation, last.physical.transformation);
+    assert_eq!(definition.skipped, 0);
+}
+
+#[test]
+fn long_visibility_maps_keep_late_hidden_bones() {
+    let bones = Nbt::Compound(
+        (0..300)
+            .map(|i| (format!("part{i:03}"), Nbt::Byte(i8::from(i != 299))))
+            .collect(),
+    );
+    let root = compound([(
+        "components",
+        compound([(
+            "minecraft:geometry",
+            compound([
+                ("identifier", Nbt::String("geometry.panel".into())),
+                ("bone_visibility", bones),
+            ]),
+        )]),
+    )]);
+    let definition = parse_definition(root.view()).unwrap();
+    let entries = &definition.visual.base.bone_visibility;
+    assert!(
+        entries
+            .iter()
+            .any(|(bone, value)| &**bone == "part299" && &**value == "0")
+    );
+    assert_eq!(entries.len(), 300);
 }

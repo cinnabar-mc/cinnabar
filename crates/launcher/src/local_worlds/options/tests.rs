@@ -95,11 +95,11 @@ fn world_options_generation_threads_accept_automatic_through_sixty_four() {
 fn world_options_keep_always_day_only_while_a_rust_world_stops_its_cycle() {
     let always_day = |own: i32, tag: i32, cycle: i32| {
         let mut options = WorldOptions::default();
-        options.0.insert(WorldOption::AlwaysDay, own);
+        options.values.insert(WorldOption::AlwaysDay, own);
         let mut server = WorldOptions::default();
-        server.0.insert(WorldOption::AlwaysDay, tag);
-        server.0.insert(WorldOption::DaylightCycle, cycle);
-        server.0.insert(WorldOption::PlayerWaypoints, 0);
+        server.values.insert(WorldOption::AlwaysDay, tag);
+        server.values.insert(WorldOption::DaylightCycle, cycle);
+        server.values.insert(WorldOption::PlayerWaypoints, 0);
         let mut bds = options.clone();
         bds.merge_server_rules(&server, Backend::Bds);
         assert_eq!(bds.get(WorldOption::AlwaysDay), tag);
