@@ -640,3 +640,108 @@ fn sections_that_still_draw_or_fit_no_page_leave_no_horizon() {
         Some((160.0 - SECTION_RADIUS) as f32)
     );
 }
+
+#[test]
+fn shader_budget_tracks_shared_memory_and_the_working_set() {
+    let budget = |physical_bytes, recommended_working_set_bytes| {
+        device_geometry_budget(GraphicsMemory {
+            physical_bytes,
+            recommended_working_set_bytes,
+            dedicated_bytes: 0,
+        })
+    };
+    assert_eq!(budget(24 << 30, None), 3 << 30);
+    assert_eq!(budget(8 << 30, None), 1 << 30);
+    assert_eq!(budget(0, None), 512 << 20);
+    assert_eq!(budget(2 << 30, None), 512 << 20);
+    assert_eq!(budget(64 << 30, None), 4 << 30);
+    assert_eq!(budget(24 << 30, Some(2 << 30)), 2 << 30);
+    assert_eq!(budget(2 << 30, Some(256 << 20)), 256 << 20);
+}
+
+#[test]
+fn shader_budget_prefers_discrete_memory() {
+    let budget = |dedicated_bytes| {
+        device_geometry_budget(GraphicsMemory {
+            physical_bytes: 64 << 30,
+            dedicated_bytes,
+            recommended_working_set_bytes: None,
+        })
+    };
+    assert_eq!(budget(16 << 30), 2 << 30);
+    assert_eq!(budget(1 << 30), 256 << 20);
+    assert_eq!(budget(48 << 30), 4 << 30);
+}
+
+#[test]
+fn fragmented_eviction_keeps_every_resident_when_no_contiguous_span_fits() {
+    let mut residency = Residency::new(100 * FACE_BYTES, 100 * FACE_BYTES, STRIDE);
+    for (id, faces, x) in [(1, 40, 320), (2, 20, 0), (3, 40, 160)] {
+        let placement = residency.place(entity(id), &plan(faces)).unwrap();
+        residency.commit(entity(id), &placement, &plan(faces), [x, 0, 0]);
+    }
+    let before = residency.sections.clone();
+    let revision = residency.revision();
+    let mut eviction = Eviction::default();
+    let near = Some((DVec3::ZERO, section_distance([16, 0, 0], DVec3::ZERO)));
+    assert_eq!(
+        residency.place_nearest(entity(4), &plan(50), near, &mut eviction),
+        None
+    );
+    assert_eq!(residency.sections, before);
+    assert_eq!(residency.revision(), revision);
+    assert_eq!(residency.waiting_len(), 0);
+    assert_eq!(residency.pages[0].faces.used(), 100);
+    let placed = residency
+        .place_nearest(entity(4), &plan(40), near, &mut eviction)
+        .unwrap();
+    assert_eq!(placed.faces, 0..40);
+    assert_eq!(residency.waiting_len(), 1);
+    assert!(residency.drawable(entity(3)));
+}
+
+#[test]
+fn pressure_drain_retries_the_waiter_after_reclaiming_one_page() {
+    let mut residency = Residency::new(100 * FACE_BYTES, 200 * FACE_BYTES, STRIDE);
+    for (id, faces) in [(1, 20), (2, 80), (3, 20)] {
+        let placement = residency.place(entity(id), &plan(faces)).unwrap();
+        residency.commit(entity(id), &placement, &plan(faces), [0; 3]);
+    }
+    residency.remove(entity(1));
+    assert!(residency.place(entity(4), &plan(90)).is_none());
+    residency.wait(entity(4), [160, 0, 0]);
+    settle(&mut residency);
+    assert!(residency.start_draining());
+    assert!(!residency.start_draining());
+    assert_eq!(requested(&mut residency), [entity(3)]);
+    let moved = residency.place(entity(3), &plan(20)).unwrap();
+    residency.commit(entity(3), &moved, &plan(20), [0; 3]);
+    assert_eq!(residency.finish_draining(), Some(1));
+    assert_eq!(requested(&mut residency), [entity(4)]);
+    let placed = residency.place(entity(4), &plan(90)).unwrap();
+    residency.commit(entity(4), &placed, &plan(90), [160, 0, 0]);
+    assert_eq!(residency.waiting_len(), 0);
+    assert_eq!(residency.capacity_faces(), 200);
+}
+
+/// A pressure retry can refuse movers that still have drawable faces on the source page.
+#[test]
+fn parking_a_mover_cannot_leave_a_drain_stuck() {
+    let mut residency = Residency::new(100 * FACE_BYTES, 200 * FACE_BYTES, STRIDE);
+    for (id, faces) in [(1, 50), (2, 50), (3, 20)] {
+        let placement = residency.place(entity(id), &plan(faces)).unwrap();
+        residency.commit(entity(id), &placement, &plan(faces), [0; 3]);
+    }
+    residency.remove(entity(1));
+    settle(&mut residency);
+    assert!(residency.start_draining());
+    let movers = residency.take_requests(None, |_| Some([0; 3]));
+    residency.refuse(movers);
+    assert!(residency.drawable(entity(3)));
+    assert!(
+        !residency.start_draining(),
+        "unchanged layout stays blocked"
+    );
+    residency.remove(entity(2));
+    assert!(residency.start_draining(), "new free space permits a drain");
+}

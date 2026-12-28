@@ -131,6 +131,14 @@ summary = "Any unloaded chunk a tick queries starts a wait, not only the player'
 closes_when = "A retail recording matches this revision byte for byte in each case."
 
 [[gap]]
+id = "movement-dimension-change-position"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/client-world/src/authority/dimension_transfer.rs"]
+summary = "A dimension change places the player's feet at the packet position without a matched retail recording of the inputs sent before the server's next move."
+closes_when = "A retail recording through a dimension change matches this revision's first input positions."
+
+[[gap]]
 id = "movement-auto-step-ceilings"
 kind = "unverified"
 gate = "P3-MOVEMENT"

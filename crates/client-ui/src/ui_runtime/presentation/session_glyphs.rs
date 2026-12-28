@@ -315,8 +315,11 @@ pub(super) fn font(runtime: &UiPresentationRuntime) -> Arc<assets::RuntimeFontCa
                     .with_uncounted(borrowed),
             );
             if !sheets.glyphs().is_empty() {
-                for face in named.values_mut() {
-                    *face = face.with_first_fallback(&|face| sheet_fallback(&sheets, face));
+                for (name, face) in named.iter_mut() {
+                    let smooth = assets::carriers::FONT_SMOOTH
+                        .font_face
+                        .is_some_and(|profile| profile.name == name.as_str());
+                    *face = face.with_first_fallback(&|face| sheet_fallback(&sheets, face, smooth));
                 }
             }
             Arc::new(default.with_named_fonts(named))
@@ -360,12 +363,13 @@ fn drop_holes(authored: &BTreeSet<char>, glyphs: &mut Vec<SheetGlyph>) -> BTreeS
 fn sheet_fallback(
     sheets: &Arc<assets::RuntimeFontCatalog>,
     face: &assets::RuntimeFontCatalog,
+    smooth: bool,
 ) -> Option<Arc<assets::RuntimeFontCatalog>> {
     let Some(metrics) = face.line_metrics() else {
         // Faces without em metrics already measure in default-font texels.
         return Some(Arc::clone(sheets));
     };
-    let metrics = ui_engine::engine::text_paint::default_texel_fallback_metrics(metrics)?;
+    let metrics = ui_engine::engine::text_paint::default_texel_fallback_metrics(metrics, smooth)?;
     (**sheets)
         .clone()
         .with_line_metrics(metrics)
