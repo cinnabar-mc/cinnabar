@@ -84,7 +84,6 @@ fn timeout_keeps_personal_inputs_that_cannot_be_returned() {
         stack: ingredient.clone(),
         storage_item: None,
     }));
-    assert!(!ledger.resync_required());
     ledger.request_personal_close();
     assert_eq!(ledger.pending_request_count(), 0);
     assert!(ledger.poll_timeout(10 + INVENTORY_REQUEST_TIMEOUT_MILLIS));

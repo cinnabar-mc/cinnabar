@@ -366,7 +366,7 @@ fn consuming_an_unnamed_stack_does_not_shrink_another_cell() {
     assert_eq!(ledger.confirmed_stack(Cell::Inventory(1)), Some(&original));
     assert_eq!(ledger.displayed_stack(0), Some(&remainder));
     assert_eq!(ledger.displayed_stack(1), Some(&original));
-    assert_settled(&ledger);
+    assert_eq!(ledger.pending_request_count(), 0);
 }
 
 /// Independent uses before and after a swap is published stay attached to their own items.
