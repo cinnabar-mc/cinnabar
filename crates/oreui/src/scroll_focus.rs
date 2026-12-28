@@ -63,7 +63,7 @@ pub(super) fn reveal_action(
             MenuAction::SettingsFavorite(_) | MenuAction::SettingsResetOption(_)
         );
     let fixed = hovered_tool
-        || canvas.fixed_focus.contains(&action)
+        || canvas.landmarks.is_pinned(action)
         || matches!(
             action,
             MenuAction::AddBack

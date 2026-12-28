@@ -182,7 +182,7 @@ fn chosen_cosmetic_keeps_its_equip_button_below_the_scrolling_gallery() {
             let (scrolls, hits, _) = paint(HashMap::new(), |canvas| {
                 canvas.capture_focus = true;
                 draw(canvas, &view, size).unwrap();
-                fixed = canvas.fixed_focus.contains(&equip);
+                fixed = canvas.landmarks.is_pinned(equip);
             });
             assert_eq!(fixed, offered, "focusing it must not scroll the gallery");
             let button = hits

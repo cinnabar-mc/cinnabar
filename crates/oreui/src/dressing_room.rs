@@ -164,7 +164,7 @@ fn pinned_details(canvas: &mut Canvas<'_>, view: &MenuView, bar: Bounds) -> Resu
 /// Marks the controls painted since `first` as outside the scroll view below or above them.
 fn fix_focus(canvas: &mut Canvas<'_>, first: usize) {
     let painted = canvas.focus_hits[first..].iter().map(|(action, _)| *action);
-    canvas.fixed_focus.extend(painted);
+    canvas.landmarks.pin(painted);
 }
 
 /// Retains separate scroll positions for sections and layouts, and for cosmetic categories
