@@ -523,11 +523,13 @@ mod session {
             ];
             write_frame(peer, &batch_frame(&rest).unwrap()).await;
         };
-        let (spawned, ()) = tokio::join!(
-            await_spawn(transport, DEFAULT_CHUNK_RADIUS, |_, _| {}),
-            core
-        );
-        spawned.expect("a full roster still spawns");
+        // A failed join stops reading, so it must fail here rather than leave the core writing.
+        let spawn = async {
+            await_spawn(transport, DEFAULT_CHUNK_RADIUS, |_, _| {})
+                .await
+                .expect("a full roster still spawns");
+        };
+        tokio::join!(spawn, core);
         for player in 0..PLAYERS {
             let Inbound::Packet(raw) = transport.recv().await.unwrap() else {
                 panic!("the roster arrives before any terminal message")
