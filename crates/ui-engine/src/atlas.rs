@@ -33,6 +33,7 @@ pub(crate) mod gui_sheet;
 mod image_slots;
 pub mod jobs;
 mod local_sources;
+mod named_images;
 mod pending_work;
 mod residency;
 pub use client_rasters::LOCAL_PLAYER_HEAD;
@@ -219,8 +220,11 @@ fn read_source(
 ) -> Option<Source> {
     #[cfg(any(test, feature = "test-support"))]
     PACK_READS.with(|reads| reads.borrow_mut().push(key.to_owned()));
-    #[cfg(not(any(test, feature = "test-support")))]
-    let _ = key;
+    if let Some(scoped) = key.strip_prefix('\0') {
+        let (layer, _) = scoped.split_once('/')?;
+        let pack = view.stack().packs().get(layer.parse::<usize>().ok()?)?;
+        return source(pack.read_shared(path, limit).ok()??);
+    }
     source(Arc::from(view.read_capped(path, limit)?))
 }
 

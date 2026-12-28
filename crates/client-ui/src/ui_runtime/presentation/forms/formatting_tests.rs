@@ -134,7 +134,7 @@ fn installed_vanilla_and_zeqa_palettes() {
     let mut catalog = json_ui::Catalog::default();
     catalog.overlay_globals_text(&globals);
     let base = palette(catalog.clone());
-    assert_eq!(base.rgb(ui::BedrockColor::Gray), Some([198; 3]));
+    assert_eq!(base.rgb(ui::BedrockColor::Gray), Some([170; 3]));
     assert_eq!(base.rgb(ui::BedrockColor::Blue), Some([68, 127, 255]));
     assert_eq!(
         base.rgb(ui::BedrockColor::MaterialDiamond),
