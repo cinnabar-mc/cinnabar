@@ -225,11 +225,25 @@ closes_when = "A sustained Hive session lasts and the cause is recorded."
 
 # Server resource packs
 [[gap]]
+id = "networking-pack-experiments"
+kind = "unverified"
+paths = ["core/proxy/session.go", "crates/protocol/src/login/session_join.rs", "crates/pack-runtime/src/pack_preparation.rs"]
+summary = "Joins with conflicting pack stack and StartGame experiments or base game versions lack a live retail comparison."
+closes_when = "A matched join verifies pack loading and level settings with conflicting declarations."
+
+[[gap]]
 id = "networking-pack-admission-limits"
 kind = "unverified"
 paths = ["crates/resource-pack/src", "crates/pack-json"]
 summary = "Import, decompression, text expansion, language and other admission limits are ours; pack JSON that could need more than 1 GiB is refused before parsing."
 closes_when = "Native limits are confirmed or the bounds stop refusing valid packs."
+
+[[gap]]
+id = "networking-pack-texture-sources"
+kind = "unverified"
+paths = ["crates/resource-pack/src/lib.rs", "crates/pack-runtime/src/pack_textures.rs"]
+summary = "Encoded pack textures above 4 MiB through the 64 MiB file limit lack a retail comparison."
+closes_when = "Matched packs confirm which large textures load and which pixels appear."
 
 [[gap]]
 id = "networking-large-packs"
@@ -254,7 +268,14 @@ closes_when = "Both match the client."
 
 [[gap]]
 id = "networking-installed-pack-substitution"
-kind = "provisional"
-paths = ["crates/client-packs/src/resource_packs.rs", "core/proxy/session_packs.go"]
-summary = "An active global pack with a server pack's UUID and version is read in its place."
-closes_when = "A retail comparison settles the rule."
+kind = "unverified"
+paths = ["crates/client-packs/src/resource_packs/join.rs", "crates/resource-pack/src/pack.rs", "core/packcache"]
+summary = "Global pack suppression on required stacks and installed pack matching by UUID, version triple and prerelease lack a retail comparison."
+closes_when = "Required and optional joins match retail for equivalent versions, differing prereleases and encrypted offers."
+
+[[gap]]
+id = "networking-packless-transfer"
+kind = "unverified"
+paths = ["app/src/runtime/network/pack_reload.rs", "crates/client-packs/src/resource_packs/join.rs", "crates/client-packs/src/reload_environment/publication.rs", "crates/gameplay/src/movement/session_blocks.rs"]
+summary = "Restoring particles, fog and collisions and applying the new custom block visuals on a packless transfer lack a retail comparison."
+closes_when = "A transfer from a packed hashed world to a packless sequential world matches retail."

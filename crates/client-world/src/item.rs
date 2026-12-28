@@ -4,7 +4,7 @@ use std::{
     sync::{Arc, OnceLock},
 };
 pub use use_profile::{
-    EffectiveItemUse, ResolvedUseCooldown, UseCooldownCategory, resolve_item_use,
+    EffectiveItemUse, ResolvedUseCooldown, ShooterUse, UseCooldownCategory, resolve_item_use,
 };
 
 use assets::{ItemStackIdentity, ItemVisualRoute, RuntimeEntityAssets};
@@ -359,13 +359,13 @@ impl ItemStateStore {
         }
     }
 
+    /// Seeds the main hand after the actor store has retired any conflicting lifetimes.
     pub(crate) fn insert_spawn(
         &mut self,
         lifetime: ActorLifetimeId,
         sequence: u64,
         stack: NetworkItemStack,
     ) {
-        self.remove_runtime(lifetime.runtime_id);
         let Some(item) = self.canonicalize(&stack) else {
             return;
         };
@@ -752,19 +752,10 @@ impl ItemStateStore {
         }
     }
 
+    /// Queues a fresh key. Updates remove the old key first and registry refreshes rebuild the queue.
     fn retain_pending(&mut self, key: EquipmentKey) {
-        if self.pending.len() < MAX_PENDING_ITEM_RESOLUTIONS && !self.pending.contains(&key) {
+        if self.pending.len() < MAX_PENDING_ITEM_RESOLUTIONS {
             self.pending.push_back(key);
-        }
-    }
-
-    fn remove_runtime(&mut self, runtime_id: u64) {
-        self.equipment
-            .retain(|(lifetime, _), _| lifetime.runtime_id != runtime_id);
-        self.pending
-            .retain(|(lifetime, _)| lifetime.runtime_id != runtime_id);
-        if self.persistent_armor_runtime != Some(runtime_id) {
-            self.armor.remove(&runtime_id);
         }
     }
 }

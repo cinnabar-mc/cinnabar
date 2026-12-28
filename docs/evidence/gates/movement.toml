@@ -123,12 +123,20 @@ summary = "Sprint, double-tap and toggle timing (including touch sprint and crou
 closes_when = "A strict live server accepts each without corrections."
 
 [[gap]]
-id = "movement-join-hold"
+id = "movement-flight-after-mounting"
 kind = "unverified"
 gate = "P3-MOVEMENT"
-paths = ["crates/gameplay/src/movement/physics/dimension_wait.rs", "app/src/movement/runtime_system.rs"]
-summary = "The join hold, a server impulse just before release and release after stalled startup lack paired retail packet captures."
-closes_when = "Paired retail and Cinnabar runs match PlayerAuthInput bodies, order and tick offsets around SetLocalPlayerAsInitialized for each case."
+paths = ["crates/gameplay/src/movement/locomotion.rs"]
+summary = "That getting on a mount ends ordinary flight without a flight input flag was seen in one retail session, without a matched run on both clients, and flight the server renews after the link in the same tick ends too."
+closes_when = "A retail recording that flies onto a mount and loses it matches this revision."
+
+[[gap]]
+id = "movement-flight-same-frame-dismount"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/gameplay/src/movement/frame.rs", "crates/gameplay/src/movement/locomotion.rs"]
+summary = "A mount the player gets on and then off on the client within one frame never reaches mode selection, so ordinary flight continues."
+closes_when = "That boarding ends ordinary flight and a retail recording matches this revision."
 
 [[gap]]
 id = "movement-late-chunk-waits"
@@ -137,6 +145,14 @@ gate = "P3-MOVEMENT"
 paths = ["crates/gameplay/src/movement/physics/terrain_wait.rs"]
 summary = "Any unloaded chunk a tick queries starts a wait, not only the player's column, and a correction holds recorded waits without rechecking their chunks; dimension changes, corrections and flag writes around a wait, and moving modes into missing chunks, are unverified."
 closes_when = "A retail recording matches this revision byte for byte in each case."
+
+[[gap]]
+id = "movement-dimension-change-position"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/client-world/src/authority/dimension_transfer.rs"]
+summary = "A dimension change places the player's feet at the packet position without a matched retail recording of the inputs sent before the server's next move."
+closes_when = "A retail recording through a dimension change matches this revision's first input positions."
 
 [[gap]]
 id = "movement-auto-step-ceilings"
@@ -324,6 +340,14 @@ summary = "Hurt tilt, nausea and portal wobble and server shake use unmeasured d
 closes_when = "Native measurements replace them."
 
 [[gap]]
+id = "movement-camera-shake-expiries"
+kind = "unverified"
+gate = "P3.4-INPUT-CAMERA"
+paths = ["crates/client-presentation/src/camera/shake.rs"]
+summary = "The client can skip a new independent shake deadline when a kind exhausts its expiry budget, and native admission under that load is unverified."
+closes_when = "A matched stress run confirms admission or the queue preserves all additional observable contributions."
+
+[[gap]]
 id = "movement-fov-gaps"
 kind = "defect"
 gate = "P3.4-INPUT-CAMERA"
@@ -380,6 +404,22 @@ summary = "Mouse recapture after OS Alt-Tab and after closing chat, including an
 closes_when = "Each desktop recaptures without moving the view."
 
 # Touch and aim
+[[gap]]
+id = "movement-touch-auto-jump-reach"
+kind = "provisional"
+gate = "P3-MOVEMENT"
+paths = ["crates/sim/src/simulator/ledge.rs"]
+summary = "Touch auto-jump scales its lookahead with speed up to 0.45 blocks, limits the rise to 2.6 blocks and skips levitation and gravity-free movement."
+closes_when = "Version-matched Bedrock observations establish the lookahead at different speeds, search height and behavior under high Jump Boost, levitation and disabled gravity."
+
+[[gap]]
+id = "movement-touch-auto-jump"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/sim/src/simulator/ledge.rs", "crates/gameplay/src/movement/physics/advance.rs"]
+summary = "Touch auto-jump on land lacks a version-matched retail comparison for timing, input flags, directional rules, movement effects and liquid transitions."
+closes_when = "Retail captures confirm the trigger conditions, tick timing and movement packets on land and at liquid boundaries."
+
 [[gap]]
 id = "movement-touch-third-person-picks"
 kind = "defect"
@@ -669,3 +709,19 @@ gate = "P3-MOVEMENT"
 paths = ["crates/client-world/src/actor_store/movement_interpolation.rs"]
 summary = "Live-server pickup, remote stance and remote movement lack acceptance."
 closes_when = "A second client matches retail for each."
+
+[[gap]]
+id = "movement-falling-block-motion"
+kind = "provisional"
+gate = "P3-MOVEMENT"
+paths = ["crates/client-world/src/actor_store/colliders.rs"]
+summary = "Falling blocks move only with server updates, while vanilla also moves them itself between updates, so a player landing on one can meet it at a slightly different height."
+closes_when = "Falling blocks move by their own physics between updates and a landing on one matches retail."
+
+[[gap]]
+id = "movement-falling-block-retail-comparison"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/sim/src/world/actor_collider.rs", "crates/sim/src/simulator/scaffolding.rs"]
+summary = "Standing on, stepping into and jumping through falling blocks, with and without the collidable flag, has no paired retail packet and timing comparison."
+closes_when = "Matched recordings of each agree byte for byte, with order and timing compared separately."

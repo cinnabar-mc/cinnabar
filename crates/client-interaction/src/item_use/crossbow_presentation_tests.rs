@@ -278,11 +278,11 @@ fn offhand_projectile_precedes_inventory_and_only_creative_synthesizes_ammo() {
     let mut player_runtime = client_state::PlayerRuntime(player_state::PlayerState::new(1));
     let (stream, mut ui) = fixture(&mut player_runtime, "minecraft:crossbow");
     assert_eq!(
-        loading_projectile(&player_runtime, stream.authority(), false),
+        loading_projectile(&player_runtime, stream.authority(), false).map(|ammo| ammo.role),
         None
     );
     assert_eq!(
-        loading_projectile(&player_runtime, stream.authority(), true),
+        loading_projectile(&player_runtime, stream.authority(), true).map(|ammo| ammo.role),
         Some(assets::item_use::ItemProjectileRole::Arrow)
     );
     publish(
@@ -294,7 +294,7 @@ fn offhand_projectile_precedes_inventory_and_only_creative_synthesizes_ammo() {
         stack(ARROW),
     );
     assert_eq!(
-        loading_projectile(&player_runtime, stream.authority(), false),
+        loading_projectile(&player_runtime, stream.authority(), false).map(|ammo| ammo.role),
         Some(assets::item_use::ItemProjectileRole::Arrow)
     );
     let offhand = ContainerIdentity {
@@ -304,16 +304,16 @@ fn offhand_projectile_precedes_inventory_and_only_creative_synthesizes_ammo() {
     };
     publish(&mut player_runtime, &mut ui, 3, offhand, 0, stack(FIREWORK));
     assert_eq!(
-        loading_projectile(&player_runtime, stream.authority(), false),
+        loading_projectile(&player_runtime, stream.authority(), false).map(|ammo| ammo.role),
         Some(assets::item_use::ItemProjectileRole::Firework)
     );
     assert_eq!(
-        loading_projectile(&player_runtime, stream.authority(), true),
+        loading_projectile(&player_runtime, stream.authority(), true).map(|ammo| ammo.role),
         Some(assets::item_use::ItemProjectileRole::Firework)
     );
     publish(&mut player_runtime, &mut ui, 4, offhand, 0, stack(ARROW));
     assert_eq!(
-        loading_projectile(&player_runtime, stream.authority(), false),
+        loading_projectile(&player_runtime, stream.authority(), false).map(|ammo| ammo.role),
         Some(assets::item_use::ItemProjectileRole::Arrow)
     );
 }
@@ -369,7 +369,7 @@ fn normal_transaction_clears_loaded_prediction_and_retains_charged_nbt_and_offha
             .hand_charged
     );
     assert_eq!(
-        loading_projectile(&player_runtime, stream.authority(), false),
+        loading_projectile(&player_runtime, stream.authority(), false).map(|ammo| ammo.role),
         Some(assets::item_use::ItemProjectileRole::Firework)
     );
     assert_eq!(

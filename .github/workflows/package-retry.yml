@@ -17,23 +17,44 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Rerun jobs that never got a runner
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RUN_ID: ${{ github.event.workflow_run.id }}
         run: |
-          # An older run would cancel or overwrite a newer nightly.
-          newest="$(gh run list --workflow package.yml --limit 1 --json databaseId --jq '.[0].databaseId')"
-          if [[ "$newest" != "$RUN_ID" ]]; then
-            echo "Run $newest is newer; not retrying."
-            exit
-          fi
           # A job that failed on a runner needs a fix, not a retry.
           starved="$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?per_page=100" --jq '
             [.jobs[] | select(.conclusion != "success" and .conclusion != "skipped")]
             | length > 0 and all(.conclusion == "cancelled" and (.runner_name // "") == "")')"
-          if [[ "$starved" == true ]]; then
-            gh run rerun "$RUN_ID" --failed
-          else
+          if [[ "$starved" != true ]]; then
             echo "A job failed on its runner; not retrying."
+            exit
           fi
+
+          # Check newer publish-eligible runs on the same track just before rerunning.
+          # For an unnamed failed run, check all publish-eligible tracks.
+          created="$(jq -er '.workflow_run.created_at' "$GITHUB_EVENT_PATH")"
+          newer="$(gh api "repos/$GH_REPO/actions/workflows/package.yml/runs" --method GET \
+            -f "created=>=$created" -F per_page=100 --paginate --slurp |
+            jq -r --slurpfile event "$GITHUB_EVENT_PATH" '
+              def track:
+                if .event == "schedule" then "nightly"
+                elif .event == "push" then "beta"
+                elif .event == "workflow_dispatch" then
+                  if .display_title == "Package Nightly" then "nightly"
+                  elif .display_title == "Package Beta" then "beta"
+                  else null end
+                else null end;
+              $event[0].repository.default_branch as $default |
+              $event[0].workflow_run as $failed | ($failed | track) as $track |
+              [.[] | .workflow_runs[] |
+                select(.run_number > $failed.run_number
+                  and (.head_branch == $default or (.event == "push" and (.head_branch // "" | startswith("v"))))
+                  and ($track == null or track == $track))] |
+              max_by(.run_number) | .id // empty')"
+          if [[ -n "$newer" ]]; then
+            echo "Run $newer supersedes this run; not retrying."
+            exit
+          fi
+          gh run rerun "$RUN_ID" --failed

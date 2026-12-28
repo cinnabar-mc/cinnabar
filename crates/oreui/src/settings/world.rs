@@ -98,6 +98,7 @@ pub(super) fn draw(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
                 value(content, &title, &kind)?;
             }
             Row::Seed => value(content, &title, &world.world.seed.to_string())?,
+            Row::Option(id, ..) if !id.supported_by(world.world.backend) => {}
             // Vanilla offers default permissions only while the default game mode is not adventure.
             Row::Option(WorldOption::PlayerPermissions, ..)
                 if world.world.game_mode == GameMode::Adventure => {}

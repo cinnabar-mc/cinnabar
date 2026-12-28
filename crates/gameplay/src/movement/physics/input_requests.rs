@@ -1,8 +1,27 @@
 //! Permission enforcement for frame input, retained edges and extension jump pulses.
 
-use super::{LocalPhysicsController, PhysicsSampleContext};
+use super::{CollisionWorld, LocalPhysicsController, PhysicsSampleContext, PlayerState};
 use protocol::{ClientInputLock, ClientInputLocks};
 use sim::MovementInput;
+
+/// Recompute touch auto-jump after speed and posture are known, without pressing
+/// the raw button used by flight. The caller excludes manual and mod requests.
+pub(super) fn apply_auto_jump(
+    state: &PlayerState,
+    input: &mut MovementInput,
+    can_auto_jump: bool,
+    world: &(impl CollisionWorld + ?Sized),
+) -> bool {
+    let jump = can_auto_jump
+        && input.mode.is_walking()
+        && !input.sneaking
+        && !input.immobile
+        && !input.skip_travel
+        && state.approaching_ledge(input, world);
+    input.jumping = jump;
+    input.jump_pressed = jump;
+    jump
+}
 
 impl LocalPhysicsController {
     /// Drops unconsumed mod input when gameplay ownership or its world changes.
@@ -47,6 +66,7 @@ impl LocalPhysicsController {
     ) {
         let locks = context.input.locks;
         if locks.blocks(ClientInputLock::Jump) {
+            context.touch_auto_jump = false;
             input.jumping = false;
             input.jump_pressed = false;
             input.fly_up_slow = false;

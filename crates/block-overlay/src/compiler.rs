@@ -6,6 +6,7 @@ use assets::material_keys::MaterialKeys;
 
 mod bindings;
 mod condition;
+mod fences;
 mod items;
 pub use items::compile_block_item_overlay;
 mod geometry_inputs;
@@ -265,6 +266,7 @@ pub fn compile_block_overlay_with_textures(
         builder.override_vanilla_bindings(keys, &legacy);
         builder.override_marker_bindings(keys, &legacy);
         builder.bind_vanilla_blocks(keys, &bindings);
+        builder.copy_retextured_fences();
     }
     builder.gaps.unmatched_material_bindings = bindings.unmatched();
     builder.gaps.unresolved_binding_masks = builder.unresolved_masks.len() as u32;

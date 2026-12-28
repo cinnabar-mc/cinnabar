@@ -599,3 +599,79 @@ fn screen_requests_answer_busy_while_any_menu_screen_shows() {
         );
     }
 }
+
+#[test]
+fn scripted_form_footer_uses_the_close_button_label_and_callback() {
+    use oreui::data_driven_screen::FormItem;
+    let mut session = Session::new();
+    session.show_form(4);
+    let form = session.runtime.data_driven_form().unwrap();
+    let footer = form.items.last().unwrap();
+    assert!(matches!(&footer.item, FormItem::Button { label, enabled: true } if label == "Close"));
+    session
+        .runtime
+        .data_driven_action(DataDrivenAction::Activate(footer.key));
+    assert_eq!(
+        sent(&mut session.runtime),
+        [
+            update(
+                &ScriptedScreen::CustomForm.property(Some(7)),
+                "closeButton.onClick",
+                DataPrimitive::Number(1.0),
+                1
+            ),
+            closed(4, DataDrivenScreenCloseReason::ClientCanceled),
+        ]
+    );
+}
+
+/// A form with an enabled footer close button and no corner shortcut.
+fn form_without_top_close_button() -> Session {
+    let mut session = Session::new();
+    let mut property = custom_form_property();
+    let DataValue::Map(entries) = &mut property else {
+        unreachable!()
+    };
+    entries.insert("top_close_button_visible".into(), DataValue::Bool(false));
+    session.apply(show_events(ScriptedScreen::CustomForm, 4, 7, property));
+    session
+}
+
+#[test]
+fn dismiss_with_hidden_top_close_button_reports_the_footer_press_before_closing() {
+    let mut session = form_without_top_close_button();
+    session
+        .runtime
+        .data_driven_action(DataDrivenAction::Dismiss);
+    assert_eq!(
+        sent(&mut session.runtime),
+        [
+            update(
+                &ScriptedScreen::CustomForm.property(Some(7)),
+                "closeButton.onClick",
+                DataPrimitive::Number(1.0),
+                1
+            ),
+            closed(4, DataDrivenScreenCloseReason::ClientCanceled),
+        ]
+    );
+}
+
+#[test]
+fn scripted_form_can_hide_just_the_top_close_button() {
+    let mut session = form_without_top_close_button();
+    assert_eq!(session.runtime.data_driven_form().unwrap().close, None);
+    session.runtime.data_driven_action(DataDrivenAction::Close);
+    assert!(sent(&mut session.runtime).is_empty());
+    assert!(session.runtime.data_driven_ui().active().is_some());
+    server_write(
+        &mut session,
+        "top_close_button_visible",
+        DataPrimitive::Bool(true),
+        1,
+    );
+    assert_eq!(
+        session.runtime.data_driven_form().unwrap().close,
+        Some(true)
+    );
+}

@@ -35,6 +35,7 @@ fn named_label_faces_draw_builtin_emoticons_like_the_default_font() {
     for font_type in [None, Some("MinecraftTen")] {
         let options = json_ui::TextOptions {
             font_type: font_type.map(Into::into),
+            backup_font_type: font_type.map(Into::into),
             ..Default::default()
         };
         let font = Arc::clone(&presentation.text.font);
@@ -220,4 +221,73 @@ fn pack_font_named_noto_sans_is_not_shadowed_by_the_shipped_smooth_face() {
         .unwrap();
     assert!(usize::from(drawn.page) >= first_glyph_page);
     assert_eq!(drawn.advance_64, 4 * 64);
+}
+
+/// Sheet glyphs a smooth label falls back to keep the default font's size, not 12-pixel
+/// outline normalization.
+#[test]
+fn smooth_face_sheet_fallback_keeps_default_font_size() {
+    let profile = assets::carriers::FONT_SMOOTH.font_face.unwrap();
+    let face = (*independent_font(&[32]))
+        .clone()
+        .with_line_metrics(profile.line_metrics())
+        .unwrap();
+    let startup = Arc::new(
+        independent_font(&[64])
+            .with_named_font(profile.name, &face)
+            .unwrap(),
+    );
+    let mut presentation = UiPresentationRuntime::new(startup).unwrap();
+    let icon = '\u{e100}';
+    let text = icon.to_string();
+    let cell = assets::CellGlyph {
+        authored: false,
+        codepoint: icon,
+        size: [8, 8],
+        rgba8: vec![255; 8 * 8 * 4].into(),
+        bearing: [0, 0],
+        advance_64: 8 * 64,
+        draw_size_64: [8 * 64, 8 * 64],
+    };
+    let sheets = Arc::new(SessionGlyphSheets::new(vec![cell]));
+    session_glyphs::observe(&mut presentation, Some(&sheets));
+    let metrics = ui_engine::text_metrics::TextMetrics::for_viewport(
+        [1280, 720],
+        ui::DpiScale::new(1.0).unwrap(),
+        Some(2),
+    );
+    let mut advances = Vec::new();
+    for font_type in [None, Some(profile.json_ui_alias.unwrap())] {
+        let options = json_ui::TextOptions {
+            font_type: font_type.map(Into::into),
+            backup_font_type: font_type.map(Into::into),
+            ..Default::default()
+        };
+        let font = Arc::clone(&presentation.text.font);
+        let request = ui_engine::engine::text_paint::painted_label_request(
+            metrics,
+            &text,
+            [0.0, 0.0, 400.0, 40.0],
+            &font,
+            1.0,
+            &options,
+            json_ui::TextAlign::Left,
+            metrics.scale.get() * ui::FONT_DESIGN_PIXEL_TEXELS as f32,
+        );
+        if let Some(alias) = font_type {
+            assert_eq!(
+                request.font.identity(),
+                font.font_named(alias).identity(),
+                "the sheet glyph must stay in the smooth face's fallback chain"
+            );
+        }
+        let layout = presentation.text.layouts.layout(request).unwrap();
+        let glyph = &layout.glyphs()[0];
+        assert_eq!(glyph.resolved_codepoint, icon, "{font_type:?}");
+        advances.push(glyph.pen_64[1] - glyph.pen_64[0]);
+    }
+    assert!(
+        (advances[0] - advances[1]).abs() <= 4,
+        "default and smooth sheet fallback advances differ: {advances:?}"
+    );
 }

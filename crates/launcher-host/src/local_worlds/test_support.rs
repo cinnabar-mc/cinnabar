@@ -2,6 +2,7 @@
 //! servers and an in-memory runner.
 
 use std::{
+    collections::BTreeMap,
     io::{BufRead, BufReader, Cursor, Read, Write},
     net::{TcpListener, TcpStream},
     path::Path,
@@ -84,6 +85,8 @@ pub(crate) fn incompressible_zip() -> Vec<u8> {
     build_zip(&[("bedrock_server", &binary), ("server.properties", b"x")])
 }
 
+type Replies = Arc<Mutex<BTreeMap<String, (&'static str, Vec<u8>)>>>;
+
 /// A loopback stand-in for Mojang's download service: `/links` lists `bin-linux/` and `bin-win/`
 /// archives of one version, and archive requests honour Range and the downloader's agent.
 pub(crate) struct FakeMojang {
@@ -93,6 +96,7 @@ pub(crate) struct FakeMojang {
     pub ranges: Arc<Mutex<Vec<String>>>,
     /// When positive, archive replies send that many bytes and then go silent.
     pub stall_after: Arc<AtomicUsize>,
+    replies: Replies,
 }
 
 impl FakeMojang {
@@ -104,12 +108,14 @@ impl FakeMojang {
             hits: Arc::default(),
             ranges: Arc::default(),
             stall_after: Arc::default(),
+            replies: Replies::default(),
         };
         let (hits, ranges, stall_after) = (
             Arc::clone(&fake.hits),
             Arc::clone(&fake.ranges),
             Arc::clone(&fake.stall_after),
         );
+        let replies = Arc::clone(&fake.replies);
         let (version, archive) = (version.to_owned(), Arc::new(archive));
         thread::spawn(move || {
             for stream in listener.incoming().flatten() {
@@ -120,6 +126,7 @@ impl FakeMojang {
                     hits: Arc::clone(&hits),
                     ranges: Arc::clone(&ranges),
                     stall_after: Arc::clone(&stall_after),
+                    replies: Arc::clone(&replies),
                 };
                 thread::spawn(move || request.serve(stream));
             }
@@ -132,6 +139,11 @@ impl FakeMojang {
             .ok()
             .and_then(|url| url.port())
             .expect("fake service port")
+    }
+
+    /// Override one route without changing the archive served on the others.
+    pub(crate) fn reply(&self, path: &str, status: &'static str, body: Vec<u8>) {
+        lock(&self.replies).insert(path.to_owned(), (status, body));
     }
 
     /// The last archive Range header, `None` before any archive request.
@@ -163,6 +175,7 @@ struct Request {
     hits: Arc<AtomicUsize>,
     ranges: Arc<Mutex<Vec<String>>>,
     stall_after: Arc<AtomicUsize>,
+    replies: Replies,
 }
 
 impl Request {
@@ -195,6 +208,10 @@ impl Request {
             }
         }
         self.hits.fetch_add(1, Ordering::SeqCst);
+        if let Some((status, body)) = lock(&self.replies).get(&path) {
+            respond(&mut stream, status, "", body);
+            return;
+        }
         if path == "/links" {
             let body = format!(
                 r#"{{"result":{{"links":[{{"downloadType":"serverBedrockLinux","downloadUrl":"{base}/bin-linux/bedrock-server-{version}.zip"}},{{"downloadType":"serverBedrockWindows","downloadUrl":"{base}/bin-win/bedrock-server-{version}.zip"}}]}}}}"#,

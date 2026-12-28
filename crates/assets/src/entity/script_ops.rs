@@ -347,8 +347,7 @@ impl<'a> Costs<'a> {
                         }
                     });
             }
-            // Only a state playing one clip blends out.
-            if state.blend_transition.get() > 0.0 && state.animation_count == 1 {
+            if state.blend_transition.get() > 0.0 {
                 blending = blending.max(played);
             }
             settled = settled.max(scripts.plus(played));

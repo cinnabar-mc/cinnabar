@@ -116,12 +116,10 @@ pub(crate) fn activation_roots(value: &Value) -> Option<Vec<ActivationRoot>> {
     let (major, minor) = schema_version(value)?;
     let mut roots = Vec::<ActivationRoot>::new();
     let mut push = |alias: &str, condition: Option<&str>| {
-        if !roots.iter().any(|root| root.alias == alias) {
-            roots.push(ActivationRoot {
-                alias: alias.to_owned(),
-                condition: condition.map(str::to_owned),
-            });
-        }
+        roots.push(ActivationRoot {
+            alias: alias.to_owned(),
+            condition: condition.map(str::to_owned),
+        });
     };
     if ((1, 8)..(1, 10)).contains(&(major, minor))
         && let Some(entries) = description.get("animation_controllers")

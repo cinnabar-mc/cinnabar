@@ -15,7 +15,7 @@ id = "P2-CHUNK-PUBLICATION"
 phase = 2
 title = "Chunk publication and streaming"
 status = "open"
-built = "Bounded request origin, FIFO grouping, transport membership, deferred-mesh promotion, contended mailbox deferral, coalesced light notifications and stalled cached-terrain recovery."
+built = "Bounded request origins, nearest-first frame dispatch, transport membership, deferred-mesh promotion, contended mailbox deferral, coalesced light notifications and stalled cached-terrain recovery."
 tests = "Authored for CI in protocol, stream, transport and app: paused publication, later collection, backpressure, shutdown and service notification; settled dependencies, stale light, priority and bounded deferred-mesh work; cache deadlines for idle input, cancellation, full-column payload retention, shared-hash retries, ordering and resets; reclaim progress, full intake windows, bounded worker continuation and foreground handoff credit."
 performance = "Whole-output light and valid provenance equality reuses boundary evidence only while prior identities match; changed outputs keep their scans. Workers finalize shared geometry streams, and publication and extraction keep their allocations; pointer-identity and upload-byte regressions are authored for CI."
 open = [
@@ -139,6 +139,13 @@ summary = "No sustained streamed-world run has joined, moved at speed and broken
 closes_when = "A recorded run meets the live-testing frame, streaming and mutation budgets."
 
 [[gap]]
+id = "world-blocks-outside-height"
+kind = "unverified"
+paths = ["crates/chunk-pipeline/src/stream/construction.rs", "crates/chunk-pipeline/src/stream/residency.rs"]
+summary = "Plain and synchronized block updates outside dimension bounds, including writes before a custom height arrives, lack a retail comparison."
+closes_when = "Version-matched retail and Cinnabar runs agree on collision after out-of-range Nether updates and late custom height definitions."
+
+[[gap]]
 id = "world-custom-dimension-transfer"
 kind = "unverified"
 paths = ["crates/client-world/src/authority/dimension_ranges.rs", "crates/protocol/src/dimension.rs"]
@@ -146,11 +153,11 @@ summary = "Transfers between custom dimensions have no live acceptance."
 closes_when = "A live server transfer through custom dimensions renders and plays correctly."
 
 [[gap]]
-id = "world-legacy-dimension-range"
-kind = "defect"
-paths = ["crates/client-world/src/authority/dimension_ranges.rs"]
-summary = "Without an overworld definition, Overworld, Flat and Void keep Y -64..320, so vanilla's 0..256 choices behind a level flag and a base-game-version gate are missing."
-closes_when = "Both gates select vanilla's range, with regression tests."
+id = "world-classic-overworld-range"
+kind = "unverified"
+paths = ["crates/protocol/src/login/game_data.rs"]
+summary = "The Y 0..256 overworld chosen below base game version 1.18.0 has no version-matched retail comparison."
+closes_when = "Retail and Cinnabar request the same sub-chunk heights on Overworld, Flat and Void levels below 1.18.0."
 
 [[gap]]
 id = "world-legacy-state-upgrades"
@@ -160,6 +167,14 @@ summary = "Persistent legacy-state upgrades, default-state reconciliation, unkno
 closes_when = "Each legacy and unknown state resolves as the version-matched client resolves it, with fixtures."
 
 # Biomes
+[[gap]]
+id = "world-legacy-2d-biomes"
+kind = "defect"
+gate = "P2.5-NATIVE-BIOME"
+paths = ["crates/world/src/biome.rs", "crates/world/src/store/level_chunk.rs"]
+summary = "Below base game version 1.18.0 vanilla reads a 512-byte 2D biome map where Cinnabar reads 3D storages, so biomes and the block entities after them decode wrongly."
+closes_when = "Those levels decode the 2D map and the data after it, with regression tests."
+
 [[gap]]
 id = "world-biome-tint-qualification"
 kind = "unverified"
@@ -211,11 +226,11 @@ closes_when = "Hardware captures record all three."
 
 [[gap]]
 id = "world-sub-chunk-request-limits"
-kind = "provisional"
+kind = "unverified"
 gate = "P2-CHUNK-PUBLICATION"
-paths = ["crates/chunk-pipeline/src/stream/requests.rs", "crates/protocol/src/world/requests.rs"]
-summary = "Terrain requests carry at most 1,024 positions because common server software disconnects above that; splitting, retry timing and radius limits are unverified against retail."
-closes_when = "A version-matched capture confirms or replaces the split, retry, deadline and radius rules."
+paths = ["crates/chunk-pipeline/src/stream/requests.rs", "app/src/runtime/world/sub_chunk_requests.rs", "crates/protocol/src/world/requests.rs"]
+summary = "Pre-grant retention, tall-column splitting, nearest-first pacing, the 1,024-position compatibility cap, retry deadlines and late replies lack a matched retail comparison."
+closes_when = "Version-matched captures confirm or replace these rules by comparing packet bodies, order, timing and resulting terrain."
 
 [[gap]]
 id = "world-blob-reply-ordering"
@@ -314,9 +329,16 @@ closes_when = "Those captures are approved, and a pack that has not opted in sho
 [[gap]]
 id = "world-far-terrain-hardware"
 kind = "unmeasured"
-paths = ["crates/far-terrain/src/budget.rs", "crates/far-terrain/benches"]
-summary = "Far terrain has no on/off profiles at 32+ chunks; tier ceilings come from tile counts, not captures."
+paths = ["crates/far-terrain/src/budget.rs", "crates/far-terrain/benches", "crates/render/src/far_terrain.wesl", "crates/chunk-pipeline/src/stream/far_summaries.rs"]
+summary = "Far terrain lacks hardware profiles of summary admission, fades and tier ceilings at 32+ chunks."
 closes_when = "UHD 620 and Metal profiles record quads, frame cost and tier budgets, and a 128 blocks-per-second flight is hitch-free."
+
+[[gap]]
+id = "world-far-terrain-retirement"
+kind = "defect"
+paths = ["crates/chunk-pipeline/src/stream/far_summaries.rs"]
+summary = "When the retirement queue fills, an off-screen column can keep an older cached surface until the next visit."
+closes_when = "A saturated queue preserves the last edit or invalidates the cached column without holding up eviction."
 
 [[gap]]
 id = "world-far-terrain-limits"
@@ -346,6 +368,20 @@ kind = "unverified"
 paths = ["crates/pack-compiler/src/compiler/visuals", "crates/render/src/liquid.wesl"]
 summary = "Static and non-cube models, blended blocks and flipbooks are not qualified against native presentation and animation."
 closes_when = "Matched native views pass, and unsupported states are named before new work starts."
+
+[[gap]]
+id = "world-custom-block-state-coverage"
+kind = "unverified"
+paths = ["crates/protocol/src/world/custom_blocks.rs", "crates/pack-runtime/src/block_physics.rs", "crates/pack-runtime/src/block_mining.rs"]
+summary = "Large custom block palettes, long permutation lists, collision lists and bone visibility maps lack matched retail runs."
+closes_when = "The last entries match retail placement, visibility, movement, targeting and mining in both palette modes."
+
+[[gap]]
+id = "world-fence-texture-bindings"
+kind = "unverified"
+paths = ["crates/block-overlay/src/compiler/fences.rs", "crates/assets/src/runtime/face_overrides.rs"]
+summary = "Pack replacements for fence ends and sides lack matched retail views of posts, rails and carried shapes."
+closes_when = "A pack with distinct end and side tiles matches retail in every connection pattern, inventory and hand."
 
 [[gap]]
 id = "world-block-model-node-budget"

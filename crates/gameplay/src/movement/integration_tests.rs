@@ -21,6 +21,7 @@ use sim::{
 #[path = "transport_tests.rs"]
 mod transport_tests;
 
+mod auto_jump;
 #[path = "integration_tests/crouch_camera.rs"]
 mod crouch_camera;
 mod far_from_origin;

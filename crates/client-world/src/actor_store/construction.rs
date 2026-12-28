@@ -9,6 +9,7 @@ impl ActorSnapshot {
         spawn_revision: u64,
         render_spawn_revision: NonZeroU64,
         entity_fact: EntityFact,
+        registry: &properties::PropertyRegistry,
         hitbox_budget: &mut hitbox::Budget,
     ) -> Self {
         let terrain_interlock = terrain_interlock::TerrainInterlock::attached(
@@ -77,7 +78,7 @@ impl ActorSnapshot {
         snapshot.apply_metadata(&spawn.metadata, spawn_revision, hitbox_budget);
         snapshot.apply_attributes(&spawn.attributes);
         snapshot.sync_status_from_health();
-        snapshot.apply_properties(&spawn.properties);
+        snapshot.apply_properties(registry, &spawn.properties);
         snapshot
     }
 

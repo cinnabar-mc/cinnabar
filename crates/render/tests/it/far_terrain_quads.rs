@@ -114,3 +114,40 @@ fn packed_quads_unpack_to_outward_faces() {
         );
     }
 }
+
+/// Every drawn cell reads its own column's row-major byte, including channel and row breaks.
+#[test]
+fn presentation_addresses_match_column_order_at_every_level() {
+    use far_terrain::{
+        COLUMN_SIDE,
+        config::{LEVEL_COUNT, TILE_CELLS},
+    };
+
+    let Some(gpu) = Gpu::for_fixture("far terrain presentation") else {
+        return;
+    };
+    let mut source = include_str!("../../src/far_terrain.wesl").to_owned();
+    source.push_str(
+        r#"
+@group(0) @binding(28) var<storage, read_write> results: array<vec4<u32>>;
+@compute @workgroup_size(1) fn witness(@builtin(global_invocation_id) id: vec3<u32>) {
+    let area = FAR_TERRAIN_TILE_CELLS * FAR_TERRAIN_TILE_CELLS;
+    let at = presentation_address(cell_at(id.x % area), id.x / area);
+    results[id.x] = vec4(vec3<u32>(at), 0u);
+}
+"#,
+    );
+    let source = shader_source::standalone(&source, &[]);
+    let area = TILE_CELLS * TILE_CELLS;
+    let count = area * usize::from(LEVEL_COUNT);
+    let values = gpu.compute_readback(&source, &[], OUTPUT_BINDING, count, count as u32);
+    for (index, [x, y, channel, _]) in values.into_iter().enumerate() {
+        let level = index / area;
+        let column = |pos: usize| (pos << level) / COLUMN_SIDE;
+        let expected =
+            column(index % area / TILE_CELLS) * column(TILE_CELLS) + column(index % TILE_CELLS);
+        assert!(channel < 4 && (x as usize) < TILE_CELLS);
+        let texel = (y as usize - TILE_CELLS) * TILE_CELLS + x as usize;
+        assert_eq!(texel * 4 + channel as usize, expected);
+    }
+}

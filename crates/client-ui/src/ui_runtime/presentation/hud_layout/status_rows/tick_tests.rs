@@ -183,3 +183,80 @@ fn damage_flashes_and_popping_bubbles_follow_their_published_state() {
         assert!(recaptured(&player, &runtime, 40).is_empty());
     }
 }
+
+#[test]
+fn status_overrides_follow_poison_and_hunger_flash_state() {
+    let (player, mut runtime) = session(PlayerGameMode::Survival, 18);
+    start_effect(&mut runtime, 19, false, -1);
+    let paint = capture_at(&player, &runtime, 0).0;
+    assert_eq!(
+        paint.hearts.sprites[0].as_ref().unwrap().preferred,
+        Some("textures/ui/poison_heart_background")
+    );
+    assert!(
+        !paint
+            .textures()
+            .any(|name| name == "textures/ui/hunger_blink")
+    );
+
+    let (player, mut runtime) = session(PlayerGameMode::Survival, 18);
+    start_effect(&mut runtime, 17, false, -1);
+    runtime.publish_local_actor_damage(Some(client_world::ActorDamageState {
+        previous_health: 20.0,
+        remaining_ticks: client_world::HURT_DURATION_TICKS,
+    }));
+    let paint = capture_at(&player, &runtime, 0).0;
+    for path in [
+        "textures/ui/hunger_blink",
+        "textures/ui/hunger_effect_flash_full",
+        "textures/ui/hunger_effect_flash_half",
+    ] {
+        assert!(paint.textures().any(|name| name == path), "{path}");
+    }
+}
+
+#[test]
+fn mounted_hearts_flash_the_mounts_previous_health_independently_of_the_rider() {
+    let (player, mut runtime) = session(PlayerGameMode::Survival, 18);
+    let mut frame = HudFrame {
+        mount_health: Some((2.0, 8.0)),
+        mount_flash: Some(5.0),
+        ..Default::default()
+    };
+    let draw = |runtime: &UiRuntime, frame: &HudFrame| {
+        capture(
+            &player,
+            runtime,
+            frame,
+            &FrameClock::default(),
+            None,
+            &Default::default(),
+        )
+        .mount_hearts
+    };
+    let cells = draw(&runtime, &frame);
+    let flashes: Vec<_> = cells
+        .iter()
+        .filter_map(|cell| cell.preferred)
+        .filter(|name| name.contains("flash"))
+        .collect();
+    assert_eq!(
+        flashes,
+        [
+            "textures/ui/horse_heart_flash",
+            "textures/ui/horse_heart_flash",
+            "textures/ui/horse_heart_flash_half"
+        ]
+    );
+    assert_eq!(cells[2].texture, path(HudTextureRole::MountHeartFull));
+    frame.mount_flash = None;
+    runtime.publish_local_actor_damage(Some(client_world::ActorDamageState {
+        previous_health: 20.0,
+        remaining_ticks: client_world::HURT_DURATION_TICKS,
+    }));
+    assert!(
+        draw(&runtime, &frame)
+            .iter()
+            .all(|cell| cell.preferred.is_none())
+    );
+}

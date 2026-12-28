@@ -1,6 +1,9 @@
 //! Recipe-book crafts place their output into the inventory and repeat up to one output stack.
 
 use super::*;
+use protocol::test_support::recipes::{
+    CraftingDataFixture, IngredientFixture, OutputFixture, RecipeFixture,
+};
 
 /// The log-to-planks recipe from the shared fixture catalog.
 fn planks() -> protocol::RecipeHandle {
@@ -122,6 +125,63 @@ fn a_book_craft_needs_room_before_consuming_anything() {
         .collect();
     assert_eq!(placed, [(0, 64)]);
     assert_eq!(ledger.cursor_stack().unwrap().count, 2);
+}
+
+/// A server may label an item with its air block in both the recipe and the inventory; the craft
+/// still stacks onto that item when it is the only room, and declares no block.
+#[test]
+fn a_book_craft_labelled_with_air_fits_the_same_item() {
+    const AIR: u32 = 12_530;
+    let mut slots: Vec<_> = (0..PLAYER_INVENTORY_SLOT_COUNT)
+        .map(|slot| stack(COBBLE, 100 + slot as i32, 64))
+        .collect();
+    slots[0] = NetworkItemStack {
+        block_runtime_id: AIR as i32,
+        ..stack(PLANKS, 200, 63)
+    };
+    slots[35] = stack(LOG, 201, 3);
+    let mut ledger = ledger(PERSONAL_INVENTORY_WINDOW_TYPE);
+    let content = InventoryEvent::Content(InventoryContentEvent {
+        container: ContainerIdentity::window(0),
+        slots: slots.into(),
+        storage_item: NetworkItemStack::default(),
+    });
+    ledger.apply(&content.without_air_blocks(AIR));
+    let mut fixture = RecipeFixture::shaped(
+        "test:labelled",
+        1,
+        1,
+        vec![IngredientFixture::named("minecraft:oak_log", 0)],
+        vec![OutputFixture {
+            block_runtime_id: AIR as i32,
+            ..OutputFixture::new(PLANKS, 1)
+        }],
+    );
+    fixture.net_id = 1;
+    let recipes = InventoryEvent::Recipes(CraftingDataFixture::clearing(vec![fixture]).update());
+    let InventoryEvent::Recipes(update) = recipes.without_air_blocks(AIR) else {
+        unreachable!()
+    };
+    let mut catalog = RecipeCatalog::default();
+    catalog.begin_session(1);
+    assert!(catalog.apply(1, 1, &update));
+
+    ledger
+        .begin_auto_craft(&catalog.recipe(1).unwrap(), false)
+        .unwrap();
+    let placed: Vec<_> = placed_outputs(&ledger)
+        .into_iter()
+        .map(|(slot, stack)| (slot, stack.count))
+        .collect();
+    assert_eq!(placed, [(0, 64)]);
+    let actions = &ledger.newest_request().unwrap().actions;
+    let declared = actions.iter().find_map(|action| match action {
+        StackRequestAction::CraftResultsDeprecated { results, .. } => {
+            Some(results[0].block_runtime_id)
+        }
+        _ => None,
+    });
+    assert_eq!(declared, Some(0));
 }
 
 #[test]

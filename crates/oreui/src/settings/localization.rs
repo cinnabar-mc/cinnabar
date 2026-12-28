@@ -204,6 +204,10 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
         "options.cinnabar.advanced" => "Avancé",
         "options.renderClouds" => "Afficher les nuages",
         "options.renderClouds.description" => "Affiche les nuages dans le ciel.",
+        "options.renderFog" => "Brouillard",
+        "options.renderFog.description" => {
+            "Estompe les objets éloignés. La cécité et l’obscurité limitent toujours la visibilité."
+        }
         "options.showExactServerPing" => "Afficher le ping exact du serveur",
         "options.showExactServerPing.description" => {
             "Affiche la latence du serveur en millisecondes au lieu de Faible, Moyen ou Élevé."
@@ -483,6 +487,10 @@ pub(super) fn fallback(key: &str) -> &str {
             "Show server latency in milliseconds instead of Low, Medium or High ping."
         }
         "options.renderClouds.description" => "Show clouds in the sky.",
+        "options.renderFog" => "Fog",
+        "options.renderFog.description" => {
+            "Fade distant objects into fog. Blindness and darkness still limit visibility."
+        }
         "hbui.Settings.title" => "Settings",
         "hbui.Settings.category.controls" | "options.controls" | "options.group.input" => {
             "Controls"

@@ -23,15 +23,16 @@ fn custom_mining_unprepared_permutations_do_not_use_the_base_value() {
 }
 
 #[test]
-fn custom_mining_unrelated_discarded_permutations_keep_the_base_value() {
+fn custom_mining_long_visual_permutation_lists_keep_the_base_value() {
     let permutations = std::iter::repeat_with(|| compound(vec![("condition", text("1"))]))
-        .take(super::super::MAX_PERMUTATIONS + 1)
+        .take(1_025)
         .collect();
     let block = custom_block(
-        "test:truncated_visuals",
+        "test:many_visuals",
         &compound(vec![("permutations", Nbt::List(permutations))]),
     );
-    assert!(block.visual.components_incomplete);
+    assert_eq!(block.visual.permutations.len(), 1_025);
+    assert!(!block.visual.components_incomplete);
     assert_eq!(block.mining_for_state(0).unwrap().seconds_to_destroy, 0.0);
 }
 

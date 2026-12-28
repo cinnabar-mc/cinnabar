@@ -1,8 +1,8 @@
 //! Builds a mining target, or the refusal of a block press, from the player's current facts.
 
 use super::{
-    DestroyTarget, ToolWear, destroys_in_creative, exempt_from_airborne_penalty, eyes_in_water,
-    percent_roll, tool_break_damage, unbreaking_keeps_damage,
+    DestroyTarget, ToolWear, exempt_from_airborne_penalty, eyes_in_water, percent_roll,
+    tool_break_damage, unbreaking_keeps_damage,
 };
 use crate::{
     interaction_authority::FrozenBlockObservation,
@@ -124,11 +124,11 @@ impl<C: DestroyCatalog> DestroyContext<'_, C> {
             return refused(RefusedDestroyReason::Denied);
         }
         let ledger = self.player.inventory.ledger();
-        let fact = ledger.item_facts().get(item.network_id());
         let instant = caps.instant_break;
-        if instant && !destroys_in_creative(fact) {
+        if instant && !crate::mining::can_destroy_in_creative(ledger, item.network_id()) {
             return refused(RefusedDestroyReason::CreativeNoBreak);
         }
+        let fact = ledger.item_facts().get(item.network_id());
         let native = self.catalog.native(target.runtime_id);
         let mut destroy_facts = self
             .custom_destroy(target.runtime_id, item)

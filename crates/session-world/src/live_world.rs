@@ -82,7 +82,7 @@ pub struct WorldSession {
     /// without moving them until then.
     pub joining: bool,
     pub respawn: gameplay::respawn::RespawnLifecycle,
-    /// StartGame's hashed world identity, absent when no level ID was supplied.
+    /// StartGame's cache candidate, including worlds with an empty level ID.
     pub level_identity: Option<u64>,
 }
 

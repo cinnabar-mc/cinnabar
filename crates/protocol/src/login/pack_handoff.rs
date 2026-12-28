@@ -64,6 +64,7 @@ impl ResourcePackArchive {
 pub struct ResourcePackHandoff {
     archives: Vec<ResourcePackArchive>,
     required: bool,
+    stack_required: bool,
     /// Packs a packet relay adds; validated apart, so they never fail a required server stack.
     relay_packs: Vec<crate::RelayPack>,
 }
@@ -74,6 +75,7 @@ impl ResourcePackHandoff {
         Self {
             archives,
             required: false,
+            stack_required: false,
             relay_packs: Vec::new(),
         }
     }
@@ -92,7 +94,20 @@ impl ResourcePackHandoff {
     /// Marks the packs server-required, so a client that cannot apply one refuses the join.
     pub fn with_required(mut self, required: bool) -> Self {
         self.required = required;
+        self.stack_required = required;
         self
+    }
+
+    /// Distinguishes a required offer with an optional stack from a required stack.
+    pub(super) fn with_stack_required(mut self, required: bool) -> Self {
+        self.stack_required = required;
+        self.required |= required;
+        self
+    }
+
+    /// Whether the selected stack suppresses the player's global packs.
+    pub fn stack_required(&self) -> bool {
+        self.stack_required
     }
 
     /// Whether the offer or the stack required these packs.

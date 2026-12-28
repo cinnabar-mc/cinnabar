@@ -36,6 +36,7 @@ fn draw_layers_hiding(writes_color: &[bool], hidden_on_last: &[u32]) -> Vec<u8> 
             multitexture: None,
             color: [1.0; 4],
             overlay: [0.0; 4],
+            suppress_overlay: false,
             hidden_bones: if index + 1 == writes_color.len() {
                 Arc::from(hidden_on_last)
             } else {

@@ -335,8 +335,8 @@ pub fn mover_collision_boxes_with_provenance(
 }
 
 /// A mover's contextual collision: scaffolding is solid only under the feet
-/// of a player not descending through it, and powder snow collides as
-/// [`super::powder_snow::collision_shape`] decides.
+/// of a player not descending through it, a falling block only under the feet,
+/// and powder snow collides as [`super::powder_snow::collision_shape`] decides.
 pub(super) struct ScaffoldingView<'a, W: ?Sized> {
     inner: &'a W,
     player: Aabb,
@@ -429,6 +429,7 @@ impl<W: CollisionWorld + ?Sized> CollisionWorld for ScaffoldingView<'_, W> {
         let crate::MoverColliders {
             colliders: candidates,
             powder_snow,
+            falling_blocks,
         } = colliders.value;
         let mut kept = Vec::with_capacity(candidates.len() + powder_snow.len());
         let mut identity = colliders.identity;
@@ -470,6 +471,17 @@ impl<W: CollisionWorld + ?Sized> CollisionWorld for ScaffoldingView<'_, W> {
                 });
             }
         }
+        kept.extend(
+            falling_blocks
+                .into_iter()
+                .filter(|bounds| bounds.max.y as f32 <= self.player.min.y as f32)
+                .map(|aabb| ProvenancedCollider {
+                    aabb,
+                    block: None,
+                    runtime_id: None,
+                    cell_has_scaffolding: Some(false),
+                }),
+        );
         Ok(CollisionQuery {
             value: kept,
             identity,

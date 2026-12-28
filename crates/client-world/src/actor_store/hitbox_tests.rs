@@ -179,8 +179,15 @@ fn reversed_endpoints_are_normalized_on_each_axis() {
 fn hitbox_updates_append_and_empty_updates_do_not_remove_boxes() {
     let mut store = store_with(0.0, vec![hitbox_compound(&[RAISED])]);
     let snapshot = store.get(8).unwrap().clone();
-    update(&mut store, 2, hitbox_compound(&[RAISED]));
-    assert_eq!(boxes(&store).len(), 2);
+    let lowered = (RAISED.0, RAISED.1, [0.0, -500.0, 1.0]);
+    update(&mut store, 2, hitbox_compound(&[lowered]));
+    assert_boxes_near(
+        &boxes(&store),
+        &[
+            ([9.5, 67.0, 20.5], [10.5, 69.0, 21.5]),
+            ([9.5, -437.0, 20.5], [10.5, -435.0, 21.5]),
+        ],
+    );
     assert_eq!(
         snapshot.hit_boxes().count(),
         1,

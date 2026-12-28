@@ -14,7 +14,7 @@ use super::super::theme::{
 };
 use super::super::transitions::switch_target;
 use super::super::widgets::{Interaction, Variant, button_face, divider};
-use super::{DataDrivenForm, FormEntry, FormHit, FormItem};
+use super::{DataDrivenForm, DropdownOption, FormEntry, FormHit, FormItem};
 
 const PANEL_WIDTH: f32 = 36.0;
 const PANEL_MIN_HEIGHT: f32 = 48.0;
@@ -198,14 +198,23 @@ fn option_list(
     canvas: &mut Canvas<'_>,
     state: &State,
     anchor: Bounds,
-    options: &[String],
+    options: &[DropdownOption],
     selected: Option<usize>,
     size: [f32; 2],
 ) -> Result<(Vec<(FormHit, UiRect)>, Bounds), PaintError> {
     let row = canvas.r(OPTION);
     let edge = canvas.r(EDGE);
     let margin = canvas.r(MARGIN);
-    let content = row * options.len() as f32;
+    let inset = canvas.r(1.6);
+    let width = (anchor[2] - anchor[0] - 2.0 * (edge + inset)).max(1.0);
+    let heights = options
+        .iter()
+        .map(|option| {
+            let detail = option.description.as_deref().unwrap_or_default();
+            Ok(row + text_height(canvas, detail, width, CAPTION)?)
+        })
+        .collect::<Result<Vec<_>, PaintError>>()?;
+    let content: f32 = heights.iter().sum();
     let below = size[1] - margin - anchor[3];
     let above = anchor[1] - margin;
     let room = if content + edge * 2.0 <= below || below >= above {
@@ -230,12 +239,13 @@ fn option_list(
     let scroll = canvas.begin_scroll(OPTIONS_KEY, viewport)?;
     let role = canvas.role(SECONDARY);
     let mut hits = Vec::with_capacity(options.len());
-    for (index, label) in options.iter().enumerate() {
-        let y = viewport[1] - scroll.offset + row * index as f32;
-        if y + row < viewport[1] || y > viewport[3] {
+    let mut y = viewport[1] - scroll.offset;
+    for (index, (option, height)) in options.iter().zip(heights).enumerate() {
+        let b = [viewport[0], y, viewport[2], y + height];
+        y += height;
+        if b[3] < viewport[1] || b[1] > viewport[3] {
             continue;
         }
-        let b = [viewport[0], y, viewport[2], y + row];
         let hit = FormHit::Option(index);
         let motion = canvas.feedback(state.of(hit), true, selected == Some(index), Kind::Surface);
         let fill = if selected == Some(index) {
@@ -244,16 +254,18 @@ fn option_list(
             motion.color(role.fill, role.hovered, role.pressed)
         };
         canvas.fill(b, fill)?;
-        canvas.text_line(
-            label,
-            [
-                b[0] + canvas.r(1.6),
-                (b[1] + b[3] - canvas.r(BODY.line)) * 0.5,
-            ],
-            (b[2] - b[0] - canvas.r(3.2)).max(1.0),
-            BODY,
-            role.text,
-        )?;
+        let origin = [b[0] + inset, b[1] + (row - canvas.r(BODY.line)) * 0.5];
+        canvas.text_line(&option.label, origin, width, BODY, role.text)?;
+        if let Some(detail) = &option.description {
+            canvas.text(
+                detail,
+                [origin[0], origin[1] + canvas.r(BODY.line)],
+                width,
+                CAPTION,
+                TEXT_DIMMER,
+                false,
+            )?;
+        }
         push(&mut hits, hit, b, Some(viewport))?;
     }
     canvas.end_scroll(scroll, content)?;
@@ -344,7 +356,15 @@ fn item_height(canvas: &mut Canvas<'_>, item: &FormItem, width: f32) -> Result<f
         FormItem::Header(text) => text_height(canvas, text, width, HEADER5)?,
         FormItem::Label(text) => text_height(canvas, text, width, BODY)?,
         FormItem::Divider => canvas.r(EDGE + GAP * 2.0),
-        FormItem::Spacer => canvas.r(SPACER),
+        FormItem::Spacer | FormItem::Image { icon: None, .. } => canvas.r(SPACER),
+        FormItem::Image {
+            icon: Some(icon),
+            fraction,
+            ..
+        } => {
+            let [left, top, right, bottom] = icon.uv;
+            width * fraction * f32::from(bottom - top) / f32::from(right - left)
+        }
         FormItem::Button { .. } => canvas.r(BUTTON),
         FormItem::Toggle {
             label, description, ..
@@ -438,7 +458,16 @@ fn item_at(
             divider(canvas, panel[0], panel[1], y + canvas.r(GAP))?;
             None
         }
-        FormItem::Spacer => None,
+        FormItem::Spacer | FormItem::Image { icon: None, .. } => None,
+        FormItem::Image {
+            icon: Some(icon),
+            fraction,
+            ..
+        } => {
+            let inset = width * (1.0 - fraction) * 0.5;
+            canvas.icon_ref(*icon, [x[0] + inset, y, x[1] - inset, y + height])?;
+            None
+        }
         FormItem::Button { label, enabled } => {
             let b = [x[0], y, x[1], y + height];
             button_face(canvas, b, Variant::Secondary, label, state, *enabled)?;
@@ -508,7 +537,7 @@ fn item_at(
             let b = [x[0], y + height - canvas.r(SELECT), x[1], y + height];
             let shown = selected
                 .and_then(|selected| options.get(selected))
-                .map_or("", String::as_str);
+                .map_or("", |option| option.label.as_str());
             select_face(canvas, b, shown, state)?;
             (*enabled).then_some(b)
         }

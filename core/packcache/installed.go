@@ -49,7 +49,7 @@ func (c *Installed) Load(ctx context.Context, key minecraft.ResourcePackCacheKey
 			continue
 		}
 		pack, err := resource.ReadPath(filepath.Join(c.dir, entry.Name()))
-		if err == nil && key.Matches(pack) {
+		if err == nil && matches(key, pack) {
 			return pack, nil
 		}
 	}

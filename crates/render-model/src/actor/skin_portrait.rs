@@ -177,7 +177,14 @@ fn model_face(model: &SkinGeometry, name: &str) -> Option<Face> {
                     .uv_size
                     .map(|v| v.map(|v| v.get()))
                     .unwrap_or([width, height]);
-                (front.uv.map(|v| v.get()), [size[0], 0.0], [0.0, size[1]])
+                let [u, v] = front.uv.map(|v| v.get());
+                let [w, h] = size;
+                let [origin, right, _, bottom] =
+                    front
+                        .uv_rotation
+                        .apply([[u, v], [u + w, v], [u + w, v + h], [u, v + h]]);
+                let relative = |point: [f32; 2]| [point[0] - origin[0], point[1] - origin[1]];
+                (origin, relative(right), relative(bottom))
             }
         };
         if cube.mirror && matches!(cube.uv, EntityGeometryUv::Box(_)) {

@@ -74,7 +74,7 @@ fn world_sidebar_and_form_have_solid_enclosing_panels() {
 }
 
 #[test]
-fn unsupported_world_settings_do_not_publish_inputs() {
+fn bds_create_opens_every_world_settings_tab() {
     let view = MenuView::new(true, "Fixture".into());
     let (_, hits, _) = paint(Default::default(), |canvas| {
         draw(canvas, &view, [1280.0, 900.0], Screen::Create).unwrap();
@@ -90,8 +90,8 @@ fn unsupported_world_settings_do_not_publish_inputs() {
             _ => None,
         })
         .collect();
-    assert_eq!(tabs.len(), 6, "every tab but Experiments opens: {tabs:?}");
-    assert!(!tabs.contains(&Tab::Experiments));
+    assert_eq!(tabs.len(), Tab::ALL.len());
+    assert!(tabs.contains(&Tab::Experiments));
 }
 
 #[test]
@@ -161,12 +161,23 @@ fn retained_world_form_draws_controls_above_their_panel_backgrounds() {
     }
 }
 
-/// Every supported catalog option is reachable on its tab.
+/// Every option the chosen server has is reachable on its tab, and no other is.
 #[test]
 fn advanced_world_form_exposes_terrain_and_catalog_options() {
     use launcher::local_worlds::options::{Control, WorldOption as O};
     let mut view = MenuView::new(true, "Fixture".into());
-    for tab in [Tab::Advanced, Tab::Multiplayer, Tab::Cheats] {
+    let servers = launcher::local_worlds::form::CREATE_BACKENDS;
+    let tabs = [
+        Tab::Advanced,
+        Tab::Multiplayer,
+        Tab::Cheats,
+        Tab::Experiments,
+    ];
+    for (backend, tab) in servers
+        .into_iter()
+        .flat_map(|backend| tabs.map(|tab| (backend, tab)))
+    {
+        view.local.create.backend = backend;
         view.local.tab = tab;
         let (_, hits, _) = paint(Default::default(), |canvas| {
             draw(canvas, &view, [1280.0, 4096.0], Screen::Create).unwrap();
@@ -181,9 +192,10 @@ fn advanced_world_form_exposes_terrain_and_catalog_options() {
                 Control::Number { .. } => A::OptionField(id),
                 Control::Choice(choices) => A::Option(id, choices[0].value),
             };
-            assert!(
+            assert_eq!(
                 hits.iter().any(|(found, _)| *found == local(expected)),
-                "{id:?}"
+                id.supported_by(backend),
+                "{id:?} on {backend:?}"
             );
         }
         if tab == Tab::Advanced {
@@ -197,7 +209,7 @@ fn advanced_world_form_exposes_terrain_and_catalog_options() {
 }
 
 #[test]
-fn rust_bds_advanced_tab_shows_seed_validation_without_bds_controls() {
+fn rust_bds_advanced_tab_shows_seed_validation() {
     use launcher::local_worlds::{
         Input, WorldsMenu,
         form::{FormError, MAX_SEED_CHARS},
@@ -220,10 +232,6 @@ fn rust_bds_advanced_tab_shows_seed_validation_without_bds_controls() {
         hits.iter()
             .any(|(action, _)| *action == local(A::SeedField))
     );
-    assert!(!hits.iter().any(|(action, _)| matches!(
-        action,
-        MenuAction::LocalWorld(A::Option(..) | A::OptionField(_))
-    )));
     let error = FormError::SeedTooLong.message();
     assert!(
         nodes.iter().any(|node| match node.visual() {
@@ -295,6 +303,41 @@ fn world_options_edit_shows_the_saved_seed_without_generation_inputs() {
     assert!(text.contains(launcher::local_worlds::NORMAL_WORLD_LABEL));
 }
 
+/// Editing a Rust BDS world opens the tabs its server has settings on.
+#[test]
+fn a_saved_rust_bds_world_opens_its_option_tabs() {
+    use launcher::local_worlds::{Event, Input, WorldsMenu, world::World};
+    let mut menu = WorldsMenu::default();
+    menu.apply(Event::Listed(vec![World {
+        id: "fixture".into(),
+        name: "Fixture".into(),
+        game_mode: GameMode::Survival,
+        generator: Generator::Normal,
+        difficulty: Difficulty::Normal,
+        backend: bridge::Backend::Unastar,
+        seed: 1,
+        options: Default::default(),
+        created_unix: 0,
+        last_played_unix: 0,
+        options_unavailable: false,
+        size_bytes: 0,
+    }]));
+    menu.update(Input::BeginEdit(0));
+    let mut view = MenuView::new(true, "Fixture".into());
+    view.local = menu.view();
+    let (_, hits, _) = paint(Default::default(), |canvas| {
+        draw(canvas, &view, [1280.0, 900.0], Screen::Edit).unwrap();
+    });
+    let tabs: Vec<_> = hits
+        .iter()
+        .filter_map(|(action, _)| match action {
+            MenuAction::LocalWorld(A::Tab(tab)) => Some(*tab),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(tabs, [Tab::General, Tab::Advanced, Tab::Cheats]);
+}
+
 #[test]
 fn a_failed_pack_read_replaces_the_loading_text_with_its_error() {
     use launcher::local_worlds::{Event, Input, WorldsMenu, world::World};
@@ -345,4 +388,75 @@ fn a_failed_pack_read_replaces_the_loading_text_with_its_error() {
     let text = shown(&menu);
     assert!(text.contains("Disk unreadable"), "{text}");
     assert!(!text.contains("Loading packs"), "{text}");
+}
+
+#[test]
+fn either_pack_tab_points_to_beta_apis_only_while_the_requirement_is_unmet() {
+    use launcher::local_worlds::{options::WorldOption as O, packs::WorldPacks};
+    let mut view = MenuView::new(true, "Fixture".into());
+    view.local.packs = Some(WorldPacks {
+        needs_beta_apis: true,
+        ..Default::default()
+    });
+    for tab in [Tab::BehaviourPacks, Tab::ResourcePacks] {
+        view.local.tab = tab;
+        for value in [0, 1] {
+            view.local.create.options.set(O::BetaApis, value);
+            let (_, _, nodes) = paint(Default::default(), |canvas| {
+                draw(canvas, &view, [1280.0, 900.0], Screen::Create).unwrap();
+            });
+            let warning = nodes.iter().any(|node| match node.visual() {
+                ui::UiVisual::Text { layout, .. } => layout
+                    .glyphs()
+                    .iter()
+                    .map(|glyph| glyph.codepoint)
+                    .collect::<String>()
+                    .contains("Beta APIs"),
+                _ => false,
+            });
+            assert_eq!(warning, value == 0);
+        }
+    }
+}
+
+#[test]
+fn subpack_button_shows_the_selected_name_and_disables_during_save() {
+    use launcher::local_worlds::packs::{PackKind, WorldPack, WorldPacks};
+    let mut view = MenuView::new(true, "Fixture".into());
+    view.local.tab = Tab::ResourcePacks;
+    view.local.packs = Some(WorldPacks {
+        resource: vec![WorldPack {
+            id: "fixture".into(),
+            version: [1, 0, 0],
+            name: "Art".into(),
+            description: String::new(),
+            subpacks: vec![resource_pack::Subpack {
+                name: "Detailed".into(),
+                folder: "high".into(),
+                memory_tier: 1,
+            }],
+            subpack: Some("high".into()),
+            external: false,
+        }],
+        ..Default::default()
+    });
+    for busy in [false, true] {
+        view.local.busy = busy;
+        let (_, hits, nodes) = paint(Default::default(), |canvas| {
+            draw(canvas, &view, [1280.0, 900.0], Screen::Create).unwrap();
+        });
+        let action = local(A::CycleSubpack(PackKind::Resource, 0));
+        assert_eq!(hits.iter().any(|(found, _)| *found == action), !busy);
+        assert!(nodes.iter().any(|node| {
+            match node.visual() {
+                ui::UiVisual::Text { layout, .. } => layout
+                    .glyphs()
+                    .iter()
+                    .map(|glyph| glyph.codepoint)
+                    .collect::<String>()
+                    .contains("Detailed"),
+                _ => false,
+            }
+        }));
+    }
 }

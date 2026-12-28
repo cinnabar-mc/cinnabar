@@ -447,9 +447,13 @@ fn live_settings_each_have_a_console_command() {
         in_world::{Timing, timing},
         options::{Control, WorldOption as O},
     };
-    let base = crate::local_worlds::test_support::world();
-    for &id in O::ALL {
-        let mut world = base.clone();
+    let backends = [bridge::Backend::Bds, bridge::Backend::Unastar];
+    for (&id, backend) in O::ALL
+        .iter()
+        .flat_map(|id| backends.map(|backend| (id, backend)))
+    {
+        let mut world = crate::local_worlds::test_support::world();
+        world.backend = backend;
         let value = match id.definition().control {
             Control::Toggle => 1 - world.options.get(id),
             Control::Choice(choices) => choices[0].value,
@@ -466,8 +470,8 @@ fn live_settings_each_have_a_console_command() {
         let commands = live_commands(&world, &update);
         assert_eq!(
             !commands.is_empty(),
-            timing(id) == Timing::Live,
-            "{id:?}: {commands:?}"
+            timing(id) == Timing::Live && id.supported_by(backend),
+            "{id:?} on {backend:?}: {commands:?}"
         );
     }
 }

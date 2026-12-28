@@ -220,7 +220,7 @@ impl HandLayers {
         self.pages.is_empty()
     }
 
-    /// Draws solid layers, then blended ones, each in the order the pack lists them. The hand's
+    /// Draws solid layers, then blended ones, each in submission order. The hand's
     /// depth is kept when `keep_depth` and cleared otherwise.
     pub(crate) fn draw(
         &self,

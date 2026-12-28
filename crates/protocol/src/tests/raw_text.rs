@@ -484,7 +484,7 @@ fn resolver_substitutes_scores_translations_and_skips_selectors() {
     assert!(document.has_unresolved_components());
 
     let translate = |key: &str| -> Option<Arc<str>> {
-        (key == "greet.pair").then(|| Arc::from("hello %s, you hold %2 coins (%%)"))
+        (key == "greet.pair").then(|| Arc::from("hello %s, you hold %1 coins (%%)"))
     };
     let score = |owner: &str, objective: &str| -> Option<i32> {
         (owner == "Reader" && objective == "coins").then_some(41)
@@ -729,7 +729,7 @@ fn clipped_numeric_translation_arguments_keep_the_template_and_following_suffixe
     let number: Arc<str> = format!("0.{}", "0".repeat(MAX_RAW_TEXT_OUTPUT_BYTES)).into();
     for template in ["%.2f coins", "%.2f coins %1"] {
         let document = parse_raw_text(
-            r#"{"rawtext":[{"translate":"coins","with":["%number"]},{"text":" afterwards"}]}"#,
+            r#"{"rawtext":[{"translate":"coins","with":["%number","%number"]},{"text":" afterwards"}]}"#,
         )
         .unwrap();
         let result = document.resolve(&protocol::RawTextResolver {

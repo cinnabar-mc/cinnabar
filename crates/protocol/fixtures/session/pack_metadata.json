@@ -1,0 +1,16 @@
+{
+  "offer_required": true,
+  "has_add_on_packs": true,
+  "has_scripts": true,
+  "force_disable_vibrant_visuals": true,
+  "world_template_uuid": "00112233-4455-6677-8899-aabbccddeeff",
+  "world_template_version": "2.0.0",
+  "base_game_version": "1.20.10",
+  "experiments": [
+    {"name": "unknown_toggle", "enabled": true},
+    {"name": "other", "enabled": false},
+    {"name": "unknown_toggle", "enabled": false}
+  ],
+  "experiments_previously_toggled": true,
+  "editor_pack_types": 3
+}

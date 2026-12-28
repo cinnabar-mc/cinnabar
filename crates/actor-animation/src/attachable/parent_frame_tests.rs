@@ -42,7 +42,7 @@ fn only_inactive_controllers_hide_an_empty_attachable() {
     };
     for activity in [NotEvaluated, NoControllers, Active, ActiveNoDraw, Inactive] {
         snapshot.visibility.controllers = activity;
-        assert_eq!(snapshot.hides_model(), activity == Inactive);
+        assert_eq!(snapshot.hides_model(&[]), activity == Inactive);
     }
 }
 

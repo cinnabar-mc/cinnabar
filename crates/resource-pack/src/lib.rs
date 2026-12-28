@@ -45,8 +45,10 @@ pub use pack::{PackRejection, ValidatedPack, ValidatedPackStack};
 pub use parser::validate_archive_bytes;
 pub use view::{LayeredPackView, PackLayer};
 
-/// Maximum compressed source bytes decoded for one pack texture.
-pub const MAX_PACK_TEXTURE_BYTES: u64 = 4 * 1024 * 1024;
+/// Encoded texture sources use the pack file allowance. Decoders bound pixel storage separately.
+pub const MAX_PACK_TEXTURE_BYTES: u64 = MAX_FILE_BYTES;
+/// Maximum bytes for synchronous image and sidecar reads.
+pub const MAX_INLINE_TEXTURE_BYTES: u64 = 4 * 1024 * 1024;
 
 /// Maximum number of globally selected local packs; server selections are independent.
 pub const MAX_PACKS: usize = 32;

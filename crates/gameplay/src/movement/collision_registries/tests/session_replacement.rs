@@ -184,15 +184,7 @@ fn a_join_replaces_any_previous_session_like_a_join_over_the_carrier() {
         let (base, _) = join(&carrier, previous);
         for (next, (next_contents, next_registration)) in sessions.iter().zip(&fresh) {
             let (joined, registration) = join(&base, next);
-            let [sequential, hashed] = snapshot(&joined);
-            // A sequential join leaves the hashed table as the previous session built it.
-            let expected_hashed = if next.hashed {
-                next_contents
-            } else {
-                previous_contents
-            };
-            assert!(sequential == next_contents[0]);
-            assert!(hashed == expected_hashed[1]);
+            assert!(snapshot(&joined) == *next_contents);
             assert_eq!(&registration, next_registration);
         }
         assert!(snapshot(&base) == *previous_contents);

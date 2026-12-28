@@ -61,8 +61,8 @@ fn custom_block_items_draw_their_default_state() {
     assert_eq!(icons.icons.len(), 1);
 }
 
-// A full-cube block item also carries the six-face sheet vanilla block items draw as a GPU cube,
-// with 16-texel faces however large the overlay's shared tile is; model shapes carry none.
+// Block items carry a six-face sheet with 16-texel faces however large the overlay's shared tile
+// is. Full cubes draw it as a GPU cube; model shapes bring their own held mesh.
 #[test]
 fn full_cube_block_items_carry_a_sixteen_texel_face_sheet() {
     use client_packs::item_icons::custom_block_icons;
@@ -97,10 +97,17 @@ fn full_cube_block_items_carry_a_sixteen_texel_face_sheet() {
         .iter()
         .map(|sheet| sheet.identifier.as_ref())
         .collect::<Vec<_>>();
-    assert_eq!(sheets, ["test:lucky", "test:lucky_placer"]);
-    let sheet = &icons.block_sheets[0];
+    assert_eq!(
+        sheets,
+        ["test:lucky", "test:generator", "test:lucky_placer"]
+    );
+    let meshes = icons.block_models.keys().map(AsRef::as_ref);
+    assert_eq!(meshes.collect::<Vec<&str>>(), ["test:generator"]);
     let [width, height] = assets::BLOCK_ITEM_SHEET_SIZE.map(u32::from);
-    assert_eq!((sheet.width, sheet.height), (width, height));
+    for sheet in &icons.block_sheets {
+        assert_eq!((sheet.width, sheet.height), (width, height));
+    }
+    let sheet = &icons.block_sheets[0];
     let side = u32::from(assets::BLOCK_ITEM_FACE_SIDE);
     let columns = u32::from(assets::BLOCK_ITEM_SHEET_GRID[0]);
     for face in 0..6 {
@@ -114,6 +121,37 @@ fn full_cube_block_items_carry_a_sixteen_texel_face_sheet() {
             );
         }
     }
+}
+
+// A flipbook model's held sheet starts on its first scheduled frame and keeps the full schedule.
+#[test]
+fn flipbook_block_items_carry_their_schedule() {
+    let blocks = CustomBlocks {
+        blocks: vec![generator()].into(),
+        ..Default::default()
+    };
+    let compiled = compile_block_overlay(&view(), &blocks, false, None).unwrap();
+    let icons = client_packs::item_icons::custom_block_icons(
+        &compiled.overlay,
+        &blocks,
+        false,
+        &[("test:generator".into(), "test:generator".into())],
+        None,
+    );
+    let [red, blue] = [[255, 0, 0, 255], [0, 0, 255, 255]];
+    assert_eq!(icons.block_sheets.len(), 1);
+    assert_eq!(icons.block_sheets[0].rgba8[..4], blue);
+    let [track] = icons.block_animations["test:generator"].tracks.as_slice() else {
+        panic!("one flipbook texture needs one track");
+    };
+    assert_eq!(track.faces, 0b11_1111);
+    assert_eq!(track.animation.ticks_per_frame, 15);
+    let side = usize::from(assets::BLOCK_ITEM_FACE_SIDE);
+    let frames = track.frames.iter().map(|frame| &track.tiles[frame][..]);
+    assert_eq!(
+        frames.collect::<Vec<_>>(),
+        [blue, red].map(|color| color.repeat(side * side))
+    );
 }
 
 /// Versioned cube bottoms keep both their thumbnails and held face sheets.

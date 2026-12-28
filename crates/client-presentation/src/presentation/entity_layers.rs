@@ -233,7 +233,7 @@ fn resolve_layer(
             kind: layer.material,
             state: layer.material_state,
             render_state: layer.render_state,
-            suppress_overlay: false,
+            suppress_overlay: layer.suppress_overlay,
             dissolve_multiplier: layer.overlay[3],
             light_color_multiplier: layer.light_color_multiplier,
             masks,
@@ -351,6 +351,7 @@ pub(crate) fn controller_style(
         let material = render_model::ActorMaterial {
             kind: layer.material,
             state: layer.material_state,
+            suppress_overlay: layer.suppress_overlay,
             ..Default::default()
         };
         if !material.allows_overlay() {

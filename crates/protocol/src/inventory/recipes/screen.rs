@@ -29,7 +29,7 @@ pub struct ScreenIngredient {
 pub struct ScreenRecipe {
     pub id: u32,
     pub kind: ScreenRecipeKind,
-    /// Furnaces and stonecutter: the input. Cartography: map then modifier. Smithing:
+    /// Furnaces and stonecutter: the input. Cartography: one or two shapeless inputs. Smithing:
     /// template, base, addition.
     pub ingredients: Arc<[ScreenIngredient]>,
     /// Absent for smithing trims, which decorate the base item.

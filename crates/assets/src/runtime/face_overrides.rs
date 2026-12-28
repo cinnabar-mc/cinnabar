@@ -1,12 +1,12 @@
-//! Face rebinding for plain full cubes with independent carried cube art, and for the art of
-//! invisible terrain markers.
+//! Face rebinding for plain cubes, fences and invisible terrain markers.
 
 use crate::{AssetError, BlockFlags, BlockVisual, Material, VisualKind};
 
-/// Replaces named cube or terrain-marker faces without moving models or their material groups.
+/// Replaces face materials without moving models or their material groups.
 pub(super) fn apply(
     replacements: &[(u32, [Option<u32>; 6])],
     visuals: &mut [BlockVisual],
+    templates: &[crate::ModelTemplate],
     materials: &[Material],
     material_range: std::ops::Range<u32>,
 ) -> Result<(), AssetError> {
@@ -27,7 +27,19 @@ pub(super) fn apply(
             .get_mut(id as usize)
             .ok_or_else(|| invalid("base face override visual is out of bounds"))?;
         let marker = crate::TerrainMarker::from_variant(visual.kind, visual.variant).is_some();
+        // The held and inventory fence shapes read the visual's face materials directly.
+        let fence = visual.kind == VisualKind::Model
+            && templates
+                .get(visual.model_template as usize)
+                .is_some_and(|template| {
+                    matches!(
+                        template.flags,
+                        crate::MODEL_TEMPLATE_FLAG_FENCE_WOOD
+                            | crate::MODEL_TEMPLATE_FLAG_FENCE_NETHER
+                    )
+                });
         if !marker
+            && !fence
             && (visual.kind != VisualKind::Cube
                 || visual.model_template != crate::NO_MODEL_TEMPLATE
                 || visual.variant != 0

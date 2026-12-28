@@ -67,6 +67,7 @@ pub struct PhysicsFrameInput {
     pub toggle_sprint: bool,
     pub always_sprint: bool,
     pub toggle_sneak: bool,
+    pub touch_auto_jump: bool,
     pub facts: LocalMovementFacts,
     pub item_use_modifier: Option<f64>,
     pub hold: Option<PhysicsFrameHold>,
@@ -583,6 +584,13 @@ impl LocomotionState {
                 delta,
                 input,
                 PhysicsSampleContext {
+                    touch_auto_jump: frame.touch_auto_jump
+                        && frame.touch_steering
+                        && !frame.resolved_movement
+                        && !movement_override
+                        && active
+                        && !frame.input_authority_released
+                        && input_mode == protocol::PlayerInputMode::Touch,
                     movement_speed_attribute,
                     pitch: frame.pitch,
                     head_yaw,
@@ -595,6 +603,7 @@ impl LocomotionState {
                         spectator: facts.spectator,
                         no_clip: facts.no_clip,
                         ride: facts.ride,
+                        mount_unique_id: facts.mount_unique_id,
                         ride_seat: facts.ride_seat,
                         vehicle: facts.vehicle,
                         vehicle_controlled_locally: facts.vehicle_controlled_locally,

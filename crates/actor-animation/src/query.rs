@@ -132,6 +132,7 @@ pub(super) fn query_at(
             }
             _ => false,
         })),
+        Q::GetRootLocatorOffset => MolangValue::Number(root_locator_offset(evaluator, arguments)),
         Q::GetDefaultBonePivot => MolangValue::Number(default_bone_pivot(evaluator, arguments)),
         _ => MolangValue::Number(number(evaluator, name, arguments, frame)),
     }
@@ -223,6 +224,33 @@ fn property(evaluator: &QueryInputs<'_>, name: Option<&MolangValue>) -> MolangVa
         }
         PropertyKind::Number => MolangValue::Number(value as f32),
     }
+}
+
+/// Reads an axis of a named locator relative to its bone on the root animation component.
+fn root_locator_offset(inputs: &QueryInputs<'_>, arguments: &[MolangValue]) -> f32 {
+    let [MolangValue::String(name), axis] = arguments else {
+        return 0.0;
+    };
+    let axis = match axis {
+        MolangValue::Number(value) if (0.0..3.0).contains(&value.trunc()) => *value as usize,
+        MolangValue::String(axis) => match axis.as_ref() {
+            "x" => 0,
+            "y" => 1,
+            "z" => 2,
+            _ => return 0.0,
+        },
+        _ => return 0.0,
+    };
+    let locators = if inputs.context.attachable.is_some() {
+        inputs.context.owner_locators.as_deref()
+    } else {
+        inputs
+            .rest_pivots
+            .and_then(|pivots| pivots.locators.as_deref())
+    };
+    locators
+        .and_then(|locators| locators.offset(name, axis))
+        .unwrap_or_default()
 }
 
 /// A bone's rest pivot on one axis in authored pixels; 0 for an unknown bone or axis.
@@ -362,6 +390,31 @@ fn number(
             1 => frame.camera_rotation[1],
             _ => 0.0,
         }),
+        Q::RelativeBlockHasAnyTag => {
+            if arguments.len() < 4 {
+                return 0.0;
+            }
+            let Some(blocks) = context
+                .block_tags
+                .as_ref()
+                .and_then(std::sync::Weak::upgrade)
+            else {
+                return 0.0;
+            };
+            let position = native_position(actor, input);
+            let block = std::array::from_fn(|axis| {
+                (position[axis].floor() as i32).wrapping_add(arguments[axis].number() as i32)
+            });
+            truth(
+                arguments[3..]
+                    .iter()
+                    .map_while(|value| match value {
+                        MolangValue::String(tag) => Some(tag.as_ref()),
+                        _ => None,
+                    })
+                    .any(|tag| blocks.has_tag(block, tag)),
+            )
+        }
         Q::Position if arguments.len() == 1 => {
             let position = native_position(actor, input);
             argument(0)
@@ -478,7 +531,7 @@ fn number(
         Q::IsRiding => truth(input.is_riding),
         Q::IsAttachedToEntity => truth(attached_to_entity(actor)),
         Q::IsMoving => truth(input.position_delta.iter().any(|axis| *axis != 0.0)),
-        Q::IsAlive => truth(health(actor).is_none_or(|health| health > 0.0)),
+        Q::IsAlive => truth(!actor.is_dead() && health(actor).is_none_or(|health| health > 0.0)),
         Q::Health => health(actor).unwrap_or(0.0),
         Q::TailAngle => wolf::tail_angle(actor),
         Q::IsSleeping => truth(actor.is_sleeping()),
@@ -665,9 +718,11 @@ fn equipped_item_any_tag(context: &ActorTickContext, arguments: &[MolangValue]) 
 fn hand_item<'a>(context: &'a ActorTickContext, hand: Option<&MolangValue>) -> Option<&'a str> {
     let off_hand = match hand {
         None => false,
-        Some(MolangValue::Number(value)) => value.trunc() == 1.0,
-        Some(MolangValue::String(name)) => name.as_ref() == "off_hand",
-        Some(MolangValue::ActorReference(_)) => false,
+        Some(MolangValue::Number(value)) if value.trunc() == 0.0 => false,
+        Some(MolangValue::Number(value)) if value.trunc() == 1.0 => true,
+        Some(MolangValue::String(name)) if name.as_ref() == "main_hand" => false,
+        Some(MolangValue::String(name)) if name.as_ref() == "off_hand" => true,
+        _ => return None,
     };
     if off_hand {
         context.off_hand.as_deref()

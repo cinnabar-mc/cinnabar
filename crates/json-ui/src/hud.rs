@@ -423,32 +423,32 @@ fn text_data(data: &mut DataSource, model: &HudModel, _: Option<&DataSource>) {
         );
     }
     let mut item_text = Vec::new();
-    let item_request = |clock: &str| {
-        FactoryItem::new("item_text", 0.0)
+    let item_request = |role: &str, clock: &str| {
+        FactoryItem::new(role, 0.0)
             .clocked(clock)
             .named(clock)
             .var("localize", Value::Bool(false))
             .var("show_survival_padding", Value::Bool(model.survival_ui))
-            .var("show_text_background", Value::Bool(false))
-            .var("item_text_background_alpha", Value::from(0.0))
+            .var(
+                "item_text_background_alpha",
+                Value::from(model.text_background_alpha),
+            )
+    };
+    let popup_request = |role: &str, clock: &str| {
+        item_request(role, clock)
+            .var("destroy_id", Value::from(clock))
+            .var("show_text_background", Value::Bool(true))
     };
     if let Some(popup) = &model.popup {
         data.set_global("#item_text", Scalar::Text(popup.text.clone()));
-        item_text.push(item_request(POPUP_CLOCK).var("destroy_id", Value::from(POPUP_CLOCK)));
+        item_text.push(popup_request("item_text", POPUP_CLOCK));
     } else if let Some(item) = &model.item_name {
         data.set_global("#item_text", Scalar::Text(item.text.clone()));
-        item_text.push(item_request(ITEM_NAME_CLOCK));
+        item_text.push(item_request("item_text", ITEM_NAME_CLOCK));
     }
     if let Some(popup) = &model.jukebox_popup {
         data.set_global("#jukebox_text", Scalar::Text(popup.text.clone()));
-        item_text.push(
-            FactoryItem::new("jukebox_text", 0.0)
-                .clocked(JUKEBOX_CLOCK)
-                .named(JUKEBOX_CLOCK)
-                .var("destroy_id", Value::from(JUKEBOX_CLOCK))
-                .var("localize", Value::Bool(false))
-                .var("show_survival_padding", Value::Bool(model.survival_ui)),
-        );
+        item_text.push(popup_request("jukebox_text", JUKEBOX_CLOCK));
     }
     if !item_text.is_empty() {
         data.set_factory("item_text_factory", item_text);

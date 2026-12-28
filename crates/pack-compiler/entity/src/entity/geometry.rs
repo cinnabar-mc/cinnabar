@@ -435,8 +435,9 @@ fn parse_geometry_uv(value: &Value, path: &Path) -> Result<EntityGeometryUv, Ass
         object
             .get(name)
             .map(|face| {
-                validate_object_fields(face, path, &["uv", "uv_size"], &["uv"])?;
+                validate_object_fields(face, path, &["uv", "uv_size", "uv_rotation"], &["uv"])?;
                 Ok(EntityGeometryFaceUv {
+                    uv_rotation: assets::entity::FaceRotation::from_json(face.get("uv_rotation")),
                     uv: required_vec(face, "uv", path)?,
                     uv_size: optional_vec(face, "uv_size", path)?,
                 })

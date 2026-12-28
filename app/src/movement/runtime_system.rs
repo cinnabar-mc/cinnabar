@@ -152,6 +152,7 @@ pub(crate) fn advance_local_physics(
         toggle_sprint: gameplay.toggle_sprint
             || (input_mode == PlayerInputMode::Touch && gameplay.touch_toggle_sprint),
         always_sprint: gameplay.always_sprint && input_mode != PlayerInputMode::GamePad,
+        touch_auto_jump: gameplay.touch_auto_jump,
         toggle_sneak: gameplay.toggle_sneak
             || (input_mode == PlayerInputMode::Touch && gameplay.touch_toggle_sneak),
         facts,
@@ -188,6 +189,7 @@ pub(crate) fn advance_local_physics(
         frame.sneak = Default::default();
         frame.fly_up_slow = Default::default();
         frame.fly_down_slow = Default::default();
+        frame.touch_auto_jump = false;
         frame.always_sprint = false;
         frame.toggle_sprint = false;
         frame.toggle_sneak = false;

@@ -9,6 +9,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 fn view(cheats: bool) -> MenuView {
+    view_on(Backend::Bds, cheats)
+}
+
+fn view_on(backend: Backend, cheats: bool) -> MenuView {
     let mut options = WorldOptions::default();
     options.restore_cheats(cheats);
     let world = World {
@@ -17,7 +21,7 @@ fn view(cheats: bool) -> MenuView {
         game_mode: GameMode::Survival,
         generator: Default::default(),
         difficulty: Difficulty::Normal,
-        backend: Backend::Bds,
+        backend,
         seed: 1,
         options,
         options_unavailable: false,
@@ -145,4 +149,24 @@ fn the_sidebar_lists_game_only_in_the_hosts_world() {
     };
     assert!(listed(&view(false)));
     assert!(!listed(&MenuView::new(false, "Player".into())));
+}
+
+/// A running Rust BDS world shows and changes only the settings its server has.
+#[test]
+fn a_rust_bds_world_shows_its_own_settings() {
+    let taken = actions(&view_on(Backend::Unastar, true));
+    for id in [O::ActivateCheats, O::KeepInventory, O::Pvp] {
+        let current = i32::from(id != O::KeepInventory);
+        let press = world(Action::Option(id, 1 - current));
+        assert!(taken.contains(&press), "{press:?} missing from {taken:?}");
+    }
+    assert!(taken.contains(&world(Action::OptionField(O::RandomTickSpeed))));
+    let bds = painted(&view_on(Backend::Bds, true)).1;
+    let rust = painted(&view_on(Backend::Unastar, true)).1;
+    assert!(rust.len() < bds.len());
+    assert!(!taken.iter().any(|action| matches!(
+        action,
+        MenuAction::WorldSettings(Action::Option(id, _) | Action::OptionField(id))
+            if !id.supported_by(Backend::Unastar)
+    )));
 }

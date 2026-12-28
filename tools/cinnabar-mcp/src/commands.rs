@@ -8,8 +8,8 @@ use std::{
 use developer_control::{
     camera::CameraPath,
     protocol::{
-        Command, Condition, GlobalPackAction, InputCommand, LookAt, RecordSettings,
-        SignInFixtureState,
+        Command, Condition, GlobalPackAction, InputCommand, LocalWorldAction, LocalWorlds, LookAt,
+        RecordSettings, SignInFixtureState,
     },
 };
 use serde_json::{Value, json};
@@ -107,6 +107,14 @@ pub fn command(
                 Command::TestAccounts { enabled }
             };
             (command, CALL_TIMEOUT)
+        }
+        "local_worlds" => {
+            let mut request: LocalWorlds = parse(arguments, "local worlds")?;
+            if let LocalWorldAction::Import { path, .. } = &mut request.action {
+                *path = repo.join(&*path);
+            }
+            // Archive extraction and a save already in progress can outlast a quick command.
+            (Command::LocalWorlds(request), Duration::from_secs(120))
         }
         "global_packs" => {
             #[derive(serde::Deserialize)]

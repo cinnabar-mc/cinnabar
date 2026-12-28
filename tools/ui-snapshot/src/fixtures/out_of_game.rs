@@ -476,6 +476,36 @@ pub(super) fn world_create(tab: usize) -> Fixture {
     Fixture::Menu(Box::new(view))
 }
 
+/// Shows a Create World tab with Rust BDS chosen as the server.
+fn world_create_unastar(tab: usize) -> Fixture {
+    let Fixture::Menu(mut view) = world_create(tab) else {
+        unreachable!("world_create is a menu fixture")
+    };
+    view.local.create.backend = bridge::Backend::Unastar;
+    Fixture::Menu(view)
+}
+
+/// Opens a saved Rust BDS world's Cheats tab with cheats on.
+fn world_edit_unastar_cheats() -> Fixture {
+    use launcher::local_worlds::{Event, Input, Tab, WorldsMenu, options::WorldOption};
+    let Fixture::Menu(mut view) = world_edit_advanced() else {
+        unreachable!()
+    };
+    let mut world = view.local.edited.take().expect("an edited world");
+    world.backend = bridge::Backend::Unastar;
+    let mut worlds = WorldsMenu::default();
+    let _ = worlds.apply(Event::Listed(vec![world]));
+    for input in [
+        Input::BeginEdit(0),
+        Input::SelectTab(Tab::Cheats),
+        Input::SetOption(WorldOption::ActivateCheats, 1),
+    ] {
+        let _ = worlds.update(input);
+    }
+    view.local = worlds.view();
+    Fixture::Menu(view)
+}
+
 /// Shows the preserved-save error without starting a server.
 pub(super) fn world_legacy_conversion() -> Fixture {
     let mut view = menu();
@@ -529,10 +559,13 @@ pub(super) fn world_edit_packs(tab: usize, error: Option<&str>) -> Fixture {
         } else {
             "Original artwork for the arena".into()
         },
+        subpack: None,
+        subpacks: vec![],
         external,
     };
     view.local.tab = launcher::local_worlds::Tab::ALL[tab];
     view.local.packs = Some(WorldPacks {
+        needs_beta_apis: false,
         resource: vec![
             pack(
                 "Arena textures",
@@ -569,13 +602,19 @@ pub(super) const WORLD_FORM_STATES: &[State] = &[
         name: "world-create-unastar",
         size: SIZE,
         gui_scale: GUI_SCALE,
-        fixture: || {
-            let Fixture::Menu(mut view) = world_create(0) else {
-                unreachable!("world_create is a menu fixture")
-            };
-            view.local.create.backend = bridge::Backend::Unastar;
-            Fixture::Menu(view)
-        },
+        fixture: || world_create_unastar(0),
+    },
+    State {
+        name: "world-create-unastar-advanced",
+        size: [1280, 2048],
+        gui_scale: GUI_SCALE,
+        fixture: || world_create_unastar(1),
+    },
+    State {
+        name: "world-edit-unastar-cheats",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: world_edit_unastar_cheats,
     },
     State {
         name: "world-create-advanced",
@@ -638,3 +677,13 @@ pub(super) const WORLD_FORM_STATES: &[State] = &[
         fixture: || world_edit_packs(5, Some("the file holds no behaviour pack")),
     },
 ];
+
+#[test]
+fn ordinary_world_pack_tabs_do_not_require_beta_apis() {
+    for tab in [4, 5] {
+        let Fixture::Menu(view) = world_edit_packs(tab, None) else {
+            panic!("expected a world editor");
+        };
+        assert!(!view.local.packs.as_ref().unwrap().needs_beta_apis);
+    }
+}

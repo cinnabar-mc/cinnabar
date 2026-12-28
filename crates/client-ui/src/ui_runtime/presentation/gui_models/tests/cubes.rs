@@ -336,6 +336,7 @@ fn carried_geometry(height: f32) -> Vec<render_model::ActorRigVertex> {
 fn transparent_carried_sheets_preserve_shortened_models() {
     let mut ordinary = render_model::equipment::blocks::BlockSheets {
         sheets: Vec::new(),
+        animations: Default::default(),
         by_visual: std::collections::BTreeMap::from([(VISUAL.0, 0)]),
         models: std::collections::BTreeMap::from([(VISUAL.0, carried_geometry(13.0 / 16.0))]),
     };

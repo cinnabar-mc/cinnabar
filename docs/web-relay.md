@@ -137,6 +137,11 @@ objects and canvas listeners. Returning reopens relay control with any unexpired
 capability; sign in again if it expired. Audio resumes on the next canvas click. A final
 navigation frees the page, input and listeners and closes audio.
 
+A play Hello with a join ID and `pack_metadata: true` opts into both `pack_metadata` and
+`stack_required` in the handoff. Older browsers reject unknown handoff fields, so the relay
+omits both unless requested. Older relays ignore the opt-in. Either side can update first.
+The aggregate `packs_required` flag still applies to every join.
+
 Server resource packs use one server-initiated reliable WebTransport stream per join. The play
 Hello supplies a fresh nonzero `join`; the handoff's `pack_stream` names that join and declares
 each archive's size and SHA-256. The stream begins with the join as a big-endian u64, followed

@@ -15,9 +15,8 @@ use ::assets::{
     AtmosphereRole, AtmosphereTexture, BlobProvenance, BlockFlags, BlockVisual, CompiledAssets,
     CompiledAtmosphereAssets, CompiledBiomeAssets, CompiledEntityAssets, EntityAssetKind,
     EntityAssetSource, EntityAssetSymbol, FontPixels, FontTexturePage, GlyphMetrics, Material,
-    NO_ANIMATION, NO_MODEL_TEMPLATE, NetworkIdMode, TextureArray, TextureMip, TexturePage,
-    TextureRef, VisualKind, encode_atmosphere_blob, encode_blob, encode_entity_blob,
-    encode_font_catalog,
+    NO_ANIMATION, NetworkIdMode, TextureArray, TextureMip, TexturePage, TextureRef,
+    encode_atmosphere_blob, encode_blob, encode_entity_blob, encode_font_catalog,
 };
 use cinnabar::args::{ClientArgs, ParseOutcome};
 use diagnostics::metrics::{DiagnosticQuadTracker, MetricsCollector};
@@ -30,7 +29,7 @@ use {
         FONT_ASSETS_COMPILE_COMMAND, FONT_ASSETS_FILENAME, LOCAL_FONT_ASSETS_COMPILE_COMMAND,
         LOCAL_FONT_ASSETS_FILENAME, LoadedAssetKind, atmosphere_asset_path, entity_asset_path,
         font_asset_path, load_runtime_assets, local_font_asset_path, select_asset_path,
-        select_asset_path_in_context,
+        select_asset_path_in_context, test_carriers::load_fixture_runtime_assets,
     },
     assets::pinned_world_provenance,
 };
@@ -61,65 +60,9 @@ const FIXTURE_PROVENANCE: BlobProvenance = BlobProvenance {
     biome_registry_sha256: [0x3C; 32],
 };
 
+/// Encodes a world carrier with valid pinned provenance and distinct fallback art.
 fn synthetic_blob() -> Box<[u8]> {
-    let mips = [16_u32, 8, 4, 2, 1]
-        .into_iter()
-        .map(|size| {
-            let bytes_per_layer = (size * size * 4) as usize;
-            let mut rgba8 = vec![0_u8; bytes_per_layer * 2];
-            rgba8[..bytes_per_layer].fill(0x11);
-            rgba8[bytes_per_layer..].fill(0x77);
-            TextureMip {
-                size,
-                rgba8: rgba8.into_boxed_slice(),
-            }
-        })
-        .collect::<Vec<_>>()
-        .into_boxed_slice();
-    encode_blob(&CompiledAssets {
-        visuals: vec![BlockVisual {
-            native_material: assets::native_material::NativeMaterialFacts::Unresolved,
-            faces: [1; 6],
-            flags: BlockFlags::CUBE_GEOMETRY,
-            kind: VisualKind::Cube,
-            support: ::assets::VisualSupport::Exact,
-            contributor_role: ::assets::ContributorRole::Primary,
-            model_template: NO_MODEL_TEMPLATE,
-            animation: NO_ANIMATION,
-            variant: 0,
-            destroy: assets::compiled::block_destroy::BlockDestroyFacts::Unresolved,
-        }]
-        .into_boxed_slice(),
-        light_properties: vec![::assets::LightProperties::new(0, 15).unwrap()].into_boxed_slice(),
-        hashed: vec![(0xdbf4_4120, 0)].into_boxed_slice(),
-        materials: vec![
-            Material {
-                texture: TextureRef::DIAGNOSTIC,
-                flags: 0,
-                animation: NO_ANIMATION,
-                ..assets::Material::unvaried()
-            },
-            Material {
-                texture: TextureRef::new(0, 1).unwrap(),
-                flags: 0,
-                animation: NO_ANIMATION,
-                ..assets::Material::unvaried()
-            },
-        ]
-        .into_boxed_slice(),
-        model_templates: Box::new([]),
-        model_quads: Box::new([]),
-        animations: Box::new([]),
-        animation_frames: Box::new([]),
-        texture_pages: vec![TexturePage::new(TextureArray {
-            layers: 2,
-            mips: mips.into(),
-        })]
-        .into_boxed_slice(),
-        biomes: CompiledBiomeAssets::diagnostic(),
-        provenance: *pinned_world_provenance(),
-    })
-    .unwrap()
+    encode_blob(&assets::carriers::startup::test_carriers::synthetic_world_assets()).unwrap()
 }
 
 fn synthetic_atmosphere_blob(seed: u8) -> Box<[u8]> {
@@ -284,7 +227,8 @@ fn write_sibling_entity(world_asset_path: &Path, seed: u8) -> PathBuf {
 
 #[test]
 fn workspace_consumers_accept_empty_new_tables() {
-    let runtime = ::assets::RuntimeAssets::decode(&synthetic_blob()).expect("decode MCBEAS05");
+    let blob = synthetic_blob_with_world_provenance(|provenance| *provenance = FIXTURE_PROVENANCE);
+    let runtime = ::assets::RuntimeAssets::decode(&blob).expect("decode MCBEAS05");
     assert!(runtime.model_templates().is_empty());
     assert!(runtime.model_quads().is_empty());
     assert!(runtime.animations().is_empty());
@@ -412,7 +356,7 @@ fn valid_blob_decodes_once_and_reports_identity_and_counts() {
     let entity_path = write_sibling_entity(&path, 0x41);
     let expected_hash = format!("{:x}", Sha256::digest(&bytes));
 
-    let loaded = load_runtime_assets(select_asset_path(Some(&path), None)).unwrap();
+    let loaded = load_fixture_runtime_assets(select_asset_path(Some(&path), None)).unwrap();
 
     assert_eq!(loaded.kind, LoadedAssetKind::CompiledBlob);
     assert_eq!(Arc::strong_count(&loaded.runtime), 1);
@@ -420,9 +364,9 @@ fn valid_blob_decodes_once_and_reports_identity_and_counts() {
     assert_eq!(loaded.metrics.source_tag, pinned.tag.as_ref());
     assert_eq!(loaded.metrics.source_sha256, pinned.sha256.as_ref());
     assert_eq!(loaded.metrics.blob_sha256, expected_hash);
-    assert_eq!(loaded.metrics.texture_layers, 2);
-    assert_eq!(loaded.metrics.texture_bytes_including_mips, 2_728);
-    assert_eq!(loaded.metrics.material_count, 2);
+    assert_eq!(loaded.metrics.texture_layers, 3);
+    assert_eq!(loaded.metrics.texture_bytes_including_mips, 4_092);
+    assert_eq!(loaded.metrics.material_count, 3);
     assert!(loaded.notice.is_none());
     assert_eq!(loaded.atmosphere.selected_path(), atmosphere_path);
     assert_eq!(loaded.entities.selected_path(), entity_path);
@@ -453,9 +397,9 @@ fn atmosphere_live_evidence_distinguishes_envelopes_and_is_stable_across_loads()
     let first_blob = synthetic_atmosphere_blob(0x61);
     fs::write(atmosphere_asset_path(&world_path), &first_blob).unwrap();
     write_sibling_entity(&world_path, 0x51);
-    let first = load_runtime_assets(select_asset_path(Some(&world_path), None)).unwrap();
+    let first = load_fixture_runtime_assets(select_asset_path(Some(&world_path), None)).unwrap();
     let first_evidence = AtmosphereEvidence::evidence(&first.atmosphere);
-    let repeated = load_runtime_assets(select_asset_path(Some(&world_path), None)).unwrap();
+    let repeated = load_fixture_runtime_assets(select_asset_path(Some(&world_path), None)).unwrap();
     let repeated_evidence = AtmosphereEvidence::evidence(&repeated.atmosphere);
     assert_eq!(first_evidence, repeated_evidence);
     assert_eq!(
@@ -465,7 +409,7 @@ fn atmosphere_live_evidence_distinguishes_envelopes_and_is_stable_across_loads()
 
     let second_blob = synthetic_atmosphere_blob(0x62);
     fs::write(atmosphere_asset_path(&world_path), &second_blob).unwrap();
-    let second = load_runtime_assets(select_asset_path(Some(&world_path), None)).unwrap();
+    let second = load_fixture_runtime_assets(select_asset_path(Some(&world_path), None)).unwrap();
     let second_evidence = AtmosphereEvidence::evidence(&second.atmosphere);
     assert_ne!(
         first_evidence.envelope_sha256,
@@ -501,7 +445,7 @@ fn atmosphere_evidence_summary_contains_only_stable_hashes() {
     fs::write(atmosphere_asset_path(&world_path), &atmosphere_blob).unwrap();
     write_sibling_entity(&world_path, 0x52);
 
-    let loaded = load_runtime_assets(select_asset_path(Some(&world_path), None)).unwrap();
+    let loaded = load_fixture_runtime_assets(select_asset_path(Some(&world_path), None)).unwrap();
     let selected_path = loaded.atmosphere.selected_path().display().to_string();
     let evidence = AtmosphereEvidence::evidence(&loaded.atmosphere);
     let summary = AtmosphereEvidence::startup_summary(&loaded.atmosphere);
@@ -547,7 +491,7 @@ fn asset_metrics_flow_into_json_and_the_world_ready_marker() {
     let path = directory.join("vanilla.mcbea");
     fs::write(&path, synthetic_blob()).unwrap();
     write_sibling_atmosphere(&path, 0x50);
-    let loaded = load_runtime_assets(select_asset_path(Some(&path), None)).unwrap();
+    let loaded = load_fixture_runtime_assets(select_asset_path(Some(&path), None)).unwrap();
     let mut collector = MetricsCollector::with_asset_metrics(loaded.metrics.into());
     collector.record_asset_counters(7, 11);
     let mut diagnostics = DiagnosticQuadTracker::default();
@@ -637,7 +581,7 @@ fn required_entity_carrier_missing_fails_closed_with_actionable_path() {
     )
     .unwrap();
 
-    let error = load_runtime_assets(select_asset_path(Some(&path), None)).unwrap_err();
+    let error = load_fixture_runtime_assets(select_asset_path(Some(&path), None)).unwrap_err();
     let message = error.to_string();
     let expected = directory.join(ENTITY_ASSETS_FILENAME);
     assert!(
@@ -661,7 +605,7 @@ fn malformed_required_entity_carrier_fails_closed_with_rebuild_command() {
     .unwrap();
     let entity_path = entity_asset_path(&path);
     fs::write(&entity_path, b"not MCBEENT3").unwrap();
-    let error = load_runtime_assets(select_asset_path(Some(&path), None)).unwrap_err();
+    let error = load_fixture_runtime_assets(select_asset_path(Some(&path), None)).unwrap_err();
     let message = error.to_string();
     assert!(
         message.contains(&entity_path.display().to_string()),
@@ -689,7 +633,7 @@ fn mismatched_entity_carrier_provenance_fails_closed_with_rebuild_command() {
     )
     .unwrap();
 
-    let error = load_runtime_assets(select_asset_path(Some(&path), None)).unwrap_err();
+    let error = load_fixture_runtime_assets(select_asset_path(Some(&path), None)).unwrap_err();
     let message = error.to_string();
     assert!(
         message.contains(&entity_path.display().to_string()),
@@ -717,7 +661,7 @@ fn canonical_entity_carrier_provenance_is_portable_across_checkout_line_endings(
     .unwrap();
     fs::write(font_asset_path(&path), synthetic_font_blob(0x7a)).unwrap();
 
-    let loaded = load_runtime_assets(select_asset_path(Some(&path), None)).unwrap();
+    let loaded = load_fixture_runtime_assets(select_asset_path(Some(&path), None)).unwrap();
     assert_eq!(
         loaded.entities.runtime().source_manifest_sha256(),
         canonical_vanilla_source_manifest_sha256()
@@ -737,7 +681,7 @@ fn missing_font_carrier_uses_the_bounded_builtin_diagnostic_font() {
     .unwrap();
     fs::write(entity_asset_path(&path), synthetic_entity_blob(0x7c)).unwrap();
 
-    let loaded = load_runtime_assets(select_asset_path(Some(&path), None)).unwrap();
+    let loaded = load_fixture_runtime_assets(select_asset_path(Some(&path), None)).unwrap();
     assert!(loaded.fonts.is_diagnostic());
     assert_eq!(loaded.fonts.selected_path(), font_asset_path(&path));
     let summary = loaded.fonts.startup_summary();
@@ -766,7 +710,7 @@ fn explicit_local_font_carrier_takes_precedence_without_replacing_cinnangles() {
     )
     .unwrap();
 
-    let loaded = load_runtime_assets(select_asset_path(Some(&path), None)).unwrap();
+    let loaded = load_fixture_runtime_assets(select_asset_path(Some(&path), None)).unwrap();
     assert_eq!(loaded.fonts.selected_path(), local_path);
     assert!(
         cinnangles_path.is_file(),
@@ -793,7 +737,7 @@ fn bundled_cinnangles_font_carrier_is_bound_to_its_manifest() {
     )
     .unwrap();
 
-    let loaded = load_runtime_assets(select_asset_path(Some(&path), None)).unwrap();
+    let loaded = load_fixture_runtime_assets(select_asset_path(Some(&path), None)).unwrap();
     assert_eq!(loaded.fonts.selected_path(), cinnangles_path);
 
     // A Cinnangles carrier built from any other source fails closed instead of falling back.
@@ -802,7 +746,7 @@ fn bundled_cinnangles_font_carrier_is_bound_to_its_manifest() {
         synthetic_font_blob_with_manifest(0x82, canonical_vanilla_source_manifest_sha256()),
     )
     .unwrap();
-    let error = load_runtime_assets(select_asset_path(Some(&path), None)).unwrap_err();
+    let error = load_fixture_runtime_assets(select_asset_path(Some(&path), None)).unwrap_err();
     assert!(
         error.to_string().contains(FONT_ASSETS_COMPILE_COMMAND),
         "{error}"
@@ -816,7 +760,7 @@ fn required_atmosphere_carrier_missing_fails_closed_with_actionable_path() {
     let path = directory.join("custom-world.mcbea");
     fs::write(&path, synthetic_blob()).unwrap();
 
-    let error = load_runtime_assets(select_asset_path(Some(&path), None)).unwrap_err();
+    let error = load_fixture_runtime_assets(select_asset_path(Some(&path), None)).unwrap_err();
     let message = error.to_string();
     let expected = directory.join(ATMOSPHERE_FILENAME);
     assert!(
@@ -837,7 +781,7 @@ fn malformed_required_atmosphere_carrier_fails_closed_with_rebuild_command() {
     let atmosphere_path = atmosphere_asset_path(&path);
     fs::write(&atmosphere_path, b"not MCBEATM2").unwrap();
 
-    let error = load_runtime_assets(select_asset_path(Some(&path), None)).unwrap_err();
+    let error = load_fixture_runtime_assets(select_asset_path(Some(&path), None)).unwrap_err();
     let message = error.to_string();
     assert!(
         message.contains(&atmosphere_path.display().to_string()),
@@ -858,7 +802,7 @@ fn startup_hands_the_single_decoded_atmosphere_identity_to_the_renderer() {
     fs::write(atmosphere_asset_path(&path), &bytes).unwrap();
     write_sibling_entity(&path, 0x43);
 
-    let loaded = load_runtime_assets(select_asset_path(Some(&path), None)).unwrap();
+    let loaded = load_fixture_runtime_assets(select_asset_path(Some(&path), None)).unwrap();
     let evidence = AtmosphereEvidence::evidence(&loaded.atmosphere);
     let (runtime, identity) = loaded.atmosphere.into_parts();
     let decoded = Arc::downgrade(&runtime);

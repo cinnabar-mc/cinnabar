@@ -5,9 +5,16 @@ impl ActorStore {
     /// Admits the first advertised base and refreshes actors that arrived before its definition.
     pub(super) fn apply_actor_interactions(
         &mut self,
-        registry: protocol::ActorIdentifierRegistry,
+        mut registry: protocol::ActorIdentifierRegistry,
     ) -> ActorApplyResult {
         let previous_skips = self.skips.actor_identifier_skips;
+        // Servers can serialize an absent runtime identifier with just its default namespace.
+        for index in 0..registry.entries.len() {
+            if registry.entries[index].base_identifier.as_ref() == "minecraft:" {
+                std::sync::Arc::make_mut(&mut registry.entries)[index].base_identifier =
+                    Default::default();
+            }
+        }
         self.apply_entity_bases(&registry);
         self.skips.actor_identifier_skips += registry.skipped;
         for actor in self.actors.values_mut() {
@@ -212,6 +219,44 @@ mod tests {
         store.begin_session(2, 0);
         assert!(store.facts.custom_actor_facts.is_empty());
     }
+
+    #[test]
+    fn namespace_only_base_admits_a_generic_mob_without_overriding_projectiles() {
+        use protocol::{ActorEvent, ActorIdentifier, ActorIdentifierRegistry, ActorKind};
+        let mut store = super::ActorStore::new(1, 0);
+        let ActorEvent::Spawn(mut spawn) = crate::actor_store::tests::spawn(8, -8) else {
+            unreachable!()
+        };
+        spawn.kind = ActorKind::Entity {
+            identifier: "fixture:mob".into(),
+        };
+        store.apply(1, 1, ActorEvent::Spawn(spawn));
+        store.apply_actor_interactions(ActorIdentifierRegistry {
+            entries: [
+                ActorIdentifier {
+                    identifier: "fixture:mob".into(),
+                    base_identifier: "minecraft:".into(),
+                },
+                ActorIdentifier {
+                    identifier: "fixture:shot".into(),
+                    base_identifier: "minecraft:snowball".into(),
+                },
+            ]
+            .into(),
+            skipped: 0,
+        });
+        let mob = store.get(8).unwrap();
+        assert_eq!(store.camera_aim_assist_eligible(mob), Some(true));
+        assert_eq!(mob.interaction_traits.pickable(), Some(true));
+        assert_eq!(
+            store.facts.custom_actor_facts["fixture:shot"]
+                .interactions
+                .aim_assist(),
+            Some(false)
+        );
+        assert_eq!(store.skips.actor_identifier_skips, 0);
+    }
+
     #[test]
     fn interaction_admission_refreshes_earlier_actors_and_preserves_first_base() {
         use protocol::{ActorEvent, ActorIdentifier, ActorIdentifierRegistry, ActorKind};

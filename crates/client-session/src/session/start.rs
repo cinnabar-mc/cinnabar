@@ -120,7 +120,9 @@ impl<P: Send + 'static> NetworkChannels<P> {
         };
         tracing::info!(
             base_game_version = %game_data.settings.base_game_version,
-            "level base game version"
+            level_experiments = game_data.settings.experiments.len(),
+            pack_experiments = game_data.pack_metadata.as_ref().map(|pack| pack.experiments.len()),
+            "session version and experiment counts"
         );
         let packs = match packs {
             None => return,
@@ -178,11 +180,17 @@ impl<P: Send + 'static> NetworkChannels<P> {
         {
             return;
         }
-        let sequencer = NetworkSequencer::new(
+        let Some(sequencer) = start_world_ingress(
             session_generation,
-            bootstrap.dimension,
-            bootstrap.local_player_runtime_id,
-        );
+            bootstrap,
+            game_data.player_property_data,
+            &world_event_tx,
+            &mut shutdown_rx,
+        )
+        .await
+        else {
+            return;
+        };
         let pump = async {
             run_network_pump_with_readiness_ingress(
                 session,
@@ -203,6 +211,36 @@ impl<P: Send + 'static> NetworkChannels<P> {
             pump.await;
         }
     }
+}
+
+/// Publish the player schema before the pump can drain deferred AddPlayer and SetActorData packets.
+async fn start_world_ingress(
+    generation: SessionGeneration,
+    bootstrap: WorldBootstrap,
+    player_properties: Arc<[u8]>,
+    events: &mpsc::Sender<WorldIngress>,
+    shutdown: &mut watch::Receiver<bool>,
+) -> Option<NetworkSequencer> {
+    let mut sequencer = NetworkSequencer::new(
+        generation,
+        bootstrap.dimension,
+        bootstrap.local_player_runtime_id,
+    );
+    if let Some(properties) = startup_player_properties(player_properties) {
+        let event = sequencer.wrap(WorldEvent::ActorPropertySync(properties));
+        if !send_event_or_cancel(events, shutdown, WorldIngress::Event(event)).await {
+            return None;
+        }
+    }
+    Some(sequencer)
+}
+
+/// Skip empty startup compounds without spending a sequence number. The world owner
+/// resolves the implicit player identity and validates the original bytes.
+fn startup_player_properties(data: Arc<[u8]>) -> Option<protocol::ActorPropertySyncEvent> {
+    let (nbt, _) = world::BlockEntityNbt::decode_prefix(&data).ok()?;
+    nbt.parse()?.list("properties")?;
+    Some(protocol::ActorPropertySyncEvent::StartGamePlayer(data))
 }
 
 /// Routes startup transfers to the same reconnect owner as play-phase transfers.
@@ -244,6 +282,46 @@ async fn send_startup_transfer<P>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn player_schema_precedes_the_first_play_update() {
+        use world::{NbtCompound, NbtValue};
+        let mut root = NbtCompound::default();
+        let entries = (0..24)
+            .map(|i| {
+                let mut entry = NbtCompound::default();
+                entry.insert("name", NbtValue::String(format!("test:flag_{i}").into()));
+                entry.insert("type", NbtValue::Int(2));
+                NbtValue::Compound(entry)
+            })
+            .collect();
+        root.insert("properties", NbtValue::List(entries));
+        let data: Arc<[u8]> = root.encode_root().unwrap().into();
+        let (tx, mut rx) = mpsc::channel(1);
+        let (_shutdown, mut shutdown) = watch::channel(false);
+        let generation = SessionGeneration::new(3);
+        let world = protocol::GameData::default().world;
+        let mut sequencer =
+            start_world_ingress(generation, world, Arc::clone(&data), &tx, &mut shutdown)
+                .await
+                .unwrap();
+        let WorldIngress::Event(first) = rx.try_recv().unwrap() else {
+            panic!("missing schema")
+        };
+        assert_eq!(first.session_generation, generation);
+        assert_eq!(first.sequence.get(), 1);
+        assert_eq!(
+            first.event,
+            WorldEvent::ActorPropertySync(protocol::ActorPropertySyncEvent::StartGamePlayer(data))
+        );
+        assert_eq!(sequencer.take_sequence().get(), 2);
+        let mut empty =
+            start_world_ingress(generation, world, Arc::from([10, 0, 0]), &tx, &mut shutdown)
+                .await
+                .unwrap();
+        assert!(rx.try_recv().is_err());
+        assert_eq!(empty.take_sequence().get(), 1);
+    }
 
     struct LoadingSession(std::sync::Arc<std::sync::atomic::AtomicUsize>);
 

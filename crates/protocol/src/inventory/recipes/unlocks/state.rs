@@ -120,7 +120,8 @@ impl RecipeUnlockState {
             return;
         }
         entries.extend(old.iter().cloned());
-        let mut skipped = 0usize;
+        let mut unknown = 0usize;
+        let mut excluded = 0usize;
         if update.operation == RecipeUnlockOperation::Remove {
             entries.retain(|entry| {
                 names
@@ -130,8 +131,17 @@ impl RecipeUnlockState {
             });
         } else {
             for name in &names.values {
-                if catalog.resolve_unlock_identifier(name).is_none() {
-                    skipped += 1;
+                let records = catalog.identities_named(name);
+                if records.is_empty() {
+                    unknown += 1;
+                    continue;
+                }
+                // Membership is keyed by name. Any eligible station can establish it.
+                if !records
+                    .iter()
+                    .any(|entry| entry.identity().accepts_unlocks())
+                {
+                    excluded += 1;
                     continue;
                 }
                 let newly = update.operation == RecipeUnlockOperation::New;
@@ -148,9 +158,13 @@ impl RecipeUnlockState {
             }
             entries.sort_unstable_by(|a, b| a.name.value.cmp(&b.name.value));
         }
-        if skipped != 0 {
-            tracing::warn!(target: "cinnabar::inventory_requests", skipped,
-                "skipped unknown or ambiguous recipe unlock identifiers");
+        if excluded != 0 {
+            tracing::debug!(target: "cinnabar::inventory_requests", skipped = excluded,
+                "ignored recipe unlocks for excluded station tags");
+        }
+        if unknown != 0 {
+            tracing::warn!(target: "cinnabar::inventory_requests", skipped = unknown,
+                "skipped unknown recipe unlock identifiers");
         }
         if entries.len() > MAX_RECORDS {
             self.refuse();
