@@ -2,8 +2,8 @@
 use super::*;
 use crate::local_player::FrozenLocalAvatarVisibility;
 use crate::presentation::actors::{
-    ActorRigPresentation, SkinReservations, admission_order,
-    local_actor_presentation_for_visibility, local_diagnostic_presentation, player_skin,
+    ActorRigPresentation, admission_order, local_actor_presentation_for_visibility,
+    local_diagnostic_presentation,
 };
 use crate::presentation::{
     actors::PoseConversions, equipment::RemoteEquipment, skin_rig::SkinRigCache,
@@ -192,23 +192,8 @@ pub(super) fn sample<'a>(
                     frame.reserve_layers(native);
                     frame.reserve_java_layers(java_players);
                 }
-                let mut skins = SkinReservations::default();
-                let crowded = SkinReservations::needed(rigged);
                 for (_, actor, rig) in rigs {
                     if actor.painting.is_some() || camera_subject == Some(rig.actor) {
-                        continue;
-                    }
-                    let skin = (crowded
-                        && matches!(actor.kind, protocol::ActorKind::Player { .. }))
-                    .then(|| {
-                        player_skin(
-                            actor,
-                            stream
-                                .authority()
-                                .actor_player_profile(rig.actor.runtime_id),
-                        )
-                    });
-                    if skin.as_ref().is_some_and(|skin| skins.exhausted(skin)) {
                         continue;
                     }
                     let coverage = coverage.contains(&rig.actor.runtime_id);
@@ -357,29 +342,6 @@ pub(super) fn sample<'a>(
                     if !visible && !coverage {
                         occlusion_work.hidden_by_occlusion += u32::from(occluded.get());
                         continue;
-                    }
-                    if let Some(skin) = &skin
-                        && !skins.reserve(skin)
-                    {
-                        // Queued bodies that fail their sampled bounds return their skins.
-                        parallel::publish(
-                            &mut pending,
-                            sample_ids,
-                            render_frame.as_mut(),
-                            cull_view,
-                            combat_visuals,
-                            poses,
-                            profiler,
-                            skin_rigs,
-                            equipment.as_deref_mut(),
-                            new_geometries,
-                            &mut remote_skin_layers,
-                            &mut remotes,
-                        );
-                        skins.confirm(canonical_local.iter().chain(&remotes));
-                        if !skins.reserve(skin) {
-                            continue;
-                        }
                     }
                     let remote_emote_pose = (rig.actor.runtime_id != local_runtime_id)
                         .then(|| {

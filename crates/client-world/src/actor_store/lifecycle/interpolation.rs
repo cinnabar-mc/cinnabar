@@ -328,7 +328,8 @@ impl ActorStore {
                         .or_else(|| unlisted.get(uuid))
                         .and_then(|profile| match &profile.skin {
                             protocol::PlayerSkin::Standard(skin) => skin.geometry.as_ref(),
-                            protocol::PlayerSkin::Unavailable(_) => None,
+                            protocol::PlayerSkin::Packed(_)
+                            | protocol::PlayerSkin::Unavailable(_) => None,
                         }),
                     ActorKind::Entity { .. } => None,
                 };
@@ -462,7 +463,7 @@ impl ActorStore {
                 };
                 let skin = profile.and_then(|profile| match &profile.skin {
                     protocol::PlayerSkin::Standard(skin) => Some(skin),
-                    protocol::PlayerSkin::Unavailable(_) => None,
+                    protocol::PlayerSkin::Packed(_) | protocol::PlayerSkin::Unavailable(_) => None,
                 });
                 actor_animation::ActorTickContext {
                     // The last two evaluations split the interval, so script time advances once.

@@ -3,8 +3,8 @@
 use std::mem::size_of;
 
 use super::{
-    TextShadow, UiDrawBatch, UiError, UiLimits, UiVertex, UiVisual,
-    draw::{DrawSpace, TextWindow},
+    UiDrawBatch, UiError, UiLimits, UiVertex, UiVisual,
+    draw::{DrawSpace, TextWindow, drawn_glyphs},
 };
 use crate::UiRect;
 
@@ -47,19 +47,12 @@ impl DrawCounts {
             | UiVisual::InvertedSprite { .. } => 1,
             UiVisual::Text { layout, shadow, .. }
             | UiVisual::RotatedText { layout, shadow, .. } => {
-                let passes = match shadow {
-                    TextShadow::None => 1,
-                    TextShadow::Offset64(_) => 2,
-                };
+                let passes = shadow.passes();
                 let window = placed
                     .filter(|_| matches!(visual, UiVisual::Text { .. }))
                     .and_then(|(bounds, space)| TextWindow::new(layout, *shadow, bounds, space));
-                // A bold glyph emits a second, offset copy per pass.
-                let per_pass: usize = layout
-                    .glyphs()
-                    .iter()
-                    .filter(|glyph| window.is_none_or(|window| window.shows(glyph)))
-                    .map(|glyph| 1 + usize::from(glyph.style.bold))
+                let per_pass: usize = drawn_glyphs(layout, window, passes)
+                    .map(|(_, glyph)| 1 + usize::from(glyph.style.bold))
                     .sum();
                 per_pass
                     .checked_mul(passes)

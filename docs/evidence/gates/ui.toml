@@ -332,6 +332,14 @@ summary = "The NPC text component limit, rawtext depth of 16, per-form expansion
 closes_when = "Native limits are confirmed and extreme live forms render."
 
 [[gap]]
+id = "ui-label-draw-limit"
+kind = "provisional"
+gate = "P5.1-UI"
+paths = ["crates/ui/src/model/draw.rs", "crates/client-ui/src/ui_runtime/presentation/inventory_tooltip.rs", "crates/ui-screens/src/containers.rs"]
+summary = "One label draws at most three quarters of a frame's vertices, half of that for marks stacked on letters, and item tooltips stop at 256 KiB of text; these limits are ours."
+closes_when = "Native limits are confirmed and extreme live tooltips match."
+
+[[gap]]
 id = "ui-large-server-images"
 kind = "defect"
 gate = "P5.1-UI"

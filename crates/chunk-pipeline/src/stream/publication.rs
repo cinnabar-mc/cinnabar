@@ -66,9 +66,13 @@ impl WorldStream {
         self.authority.pop_primitive_shapes()
     }
 
-    /// Delivers each server-started item cooldown once in network order.
-    pub fn pop_item_cooldown(&mut self) -> Option<client_world::ingestion::ItemCooldownEvent> {
-        self.authority.pop_item_cooldown()
+    /// Delivers each server-started item cooldown received before sequence `before` once, in
+    /// network order.
+    pub fn pop_item_cooldown(
+        &mut self,
+        before: u64,
+    ) -> Option<client_world::ingestion::ItemCooldownEvent> {
+        self.authority.pop_item_cooldown(before)
     }
 
     pub fn set_publication_allowance(&mut self, allowance: PublicationAllowance) {
@@ -415,6 +419,10 @@ impl WorldStream {
             queued_decode_jobs: self.decode.pending_decode.len(),
             in_flight_decode_jobs: self.decode.in_flight_decode_jobs,
             completed_decode_results,
+            decode_errors: self
+                .stats
+                .decode_errors
+                .saturating_add(self.authority.terrain().skipped_block_entities()),
             pending_retry_requests: self.requests.queued_retry_count(),
             awaiting_sub_chunk_responses: self.requests.deadlines.len(),
             ..self.stats

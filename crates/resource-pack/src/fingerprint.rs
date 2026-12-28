@@ -73,8 +73,8 @@ impl crate::ValidatedPack {
         hash.update(self.declared_bytes.to_le_bytes());
         hash.update((self.admitted_entry_count as u64).to_le_bytes());
         hash.update((self.skipped_entries as u64).to_le_bytes());
-        hash.update((self.files.len() as u64).to_le_bytes());
-        let mut files: Vec<_> = self.files.iter().collect();
+        hash.update((self.index.files.len() as u64).to_le_bytes());
+        let mut files: Vec<_> = self.index.files.iter().collect();
         files.sort_unstable_by_key(|(path, _)| *path);
         for (path, entry) in files {
             part(&mut hash, path.as_bytes());
@@ -89,11 +89,11 @@ impl crate::ValidatedPack {
                 hash.update(self.keys[key].digest());
             }
         }
-        hash.update((self.file_order.len() as u64).to_le_bytes());
-        for path in &self.file_order {
+        hash.update((self.index.file_order.len() as u64).to_le_bytes());
+        for path in &self.index.file_order {
             part(&mut hash, path.as_bytes());
         }
-        let folded: std::collections::BTreeMap<_, _> = self.folded.iter().collect();
+        let folded: std::collections::BTreeMap<_, _> = self.index.folded.iter().collect();
         hash.update((folded.len() as u64).to_le_bytes());
         for (name, path) in folded {
             part(&mut hash, name.as_bytes());

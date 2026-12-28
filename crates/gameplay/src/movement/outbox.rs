@@ -448,6 +448,14 @@ impl MovementTicker {
         self.tick_ends.get(self.completed_tick())
     }
 
+    /// Where the last completed tick or server placement left the player, including before local
+    /// movement is authorized. `None` without a session or after its authority failed.
+    pub fn completed_position(&self) -> Option<[f32; 3]> {
+        self.tick_ends
+            .get(self.completed_tick())
+            .map(|end| end.position)
+    }
+
     /// An anchor restarts the timeline with cleared motion at the last completed tick.
     pub(super) fn anchor_tick_end(&mut self, position: [f32; 3]) {
         self.tick_ends.clear();

@@ -92,10 +92,15 @@ fn indexed_free_ranges_match_the_linear_free_list() {
                     .best_fit(required, alignment)
                     .map(|(index, start)| (linear.0[index].start, start));
                 assert_eq!(indexed.best_fit(required, alignment), expected);
-                assert_eq!(
-                    indexed.take(required, alignment),
-                    linear.take(required, alignment)
-                );
+                let taken = indexed.take(required, alignment);
+                assert_eq!(taken, linear.take(required, alignment));
+                if let Some(start) = taken.filter(|_| required != 0) {
+                    let freed = start..start + required;
+                    let mut after = indexed.clone();
+                    after.insert(freed.clone());
+                    let hole = indexed.merged(freed);
+                    assert!(after.iter().any(|range| range == hole));
+                }
             }
             _ => {
                 let mut len = linear.0.last().map_or(0, |last| last.end as usize);

@@ -3,26 +3,41 @@ use {super::*, render_api::PublicationPermit};
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct PendingSubChunk {
     pub(super) demand: u64,
+    /// Reused demand requires a reply received after dispatch. MAX means unsent.
+    pub(super) reply_after_sequence: u64,
+    /// Cached bodies can arrive later than their original reply admission.
+    pub(super) reply_after_cache_id: u64,
     /// Packet identities separate early responses from later retry writes.
     pub(super) latest_transport_packet: u64,
     pub(super) answered_transport_packet: u64,
     pub(super) retry_attempts: u8,
     pub(super) pending_transport_attempts: u8,
     pub(super) confirmed_attempts: u8,
+    /// Direct consumers do not produce transport receipts.
+    pub(super) direct_attempts: u8,
     pub(super) response_deadline: Option<Instant>,
 }
 
 impl PendingSubChunk {
+    /// Opens the fence on first handoff, even if a reply beats the write receipt.
+    pub(super) fn record_dispatch(&mut self, sequence: u64, cache_reply_id: u64) {
+        if self.reply_after_sequence == u64::MAX {
+            self.reply_after_sequence = sequence;
+            self.reply_after_cache_id = cache_reply_id;
+        }
+    }
+
     /// A reply can precede its transport receipt, including during column replacement.
     pub(super) fn unanswered(self) -> Option<CorrelatedSubChunkAttempts> {
-        (self.pending_transport_attempts != 0 || self.confirmed_attempts != 0).then_some(
-            CorrelatedSubChunkAttempts {
+        (self.pending_transport_attempts != 0
+            || self.confirmed_attempts != 0
+            || self.direct_attempts != 0)
+            .then_some(CorrelatedSubChunkAttempts {
                 demand: self.demand,
                 answered_transport_packet: self.answered_transport_packet,
                 pending_transport_attempts: self.pending_transport_attempts,
-                confirmed_attempts: self.confirmed_attempts,
-            },
-        )
+                confirmed_attempts: self.confirmed_attempts.saturating_add(self.direct_attempts),
+            })
     }
 }
 

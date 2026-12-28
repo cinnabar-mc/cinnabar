@@ -594,6 +594,7 @@ impl CommittedGameplayState<'_> {
             | CommittedControlEvent::LocalMovementFlags { .. }
             | CommittedControlEvent::LocalGameMode { .. }
             | CommittedControlEvent::NetworkStackLatency { .. }
+            | CommittedControlEvent::TransactionRequest { .. }
             | CommittedControlEvent::LocalActorMotion { .. }
             | CommittedControlEvent::VehicleMovementCorrection { .. }
             | CommittedControlEvent::LocalMovementBoost { .. }

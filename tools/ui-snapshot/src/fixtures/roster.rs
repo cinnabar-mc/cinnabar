@@ -1,6 +1,7 @@
 //! Anonymous player rosters with badges and original head artwork.
 
 use super::Fixture;
+use render_model::actor::skin_portrait::PendingPortrait;
 use std::sync::Arc;
 use ui_screens::player_list::RosterRow;
 
@@ -18,11 +19,18 @@ pub(super) fn badges(visible: bool) -> Fixture {
             name: Arc::from(name),
             badged,
             annotation: None,
-            skin: None,
+            portrait: None,
         })
         .into(),
         "",
     )
+}
+
+/// A head whose worker has finished with `skin`.
+fn drawn(skin: render_api::StandardSkin) -> Option<PendingPortrait> {
+    let portrait = PendingPortrait::default();
+    portrait.finish(&skin);
+    Some(portrait)
 }
 
 /// Distinct original head texels alongside missing and invalid skins that must show Steve.
@@ -54,7 +62,7 @@ pub(super) fn heads() -> Fixture {
                 }
             }
         }
-        row.skin = Some(render_api::StandardSkin {
+        row.portrait = drawn(render_api::StandardSkin {
             width: side,
             height: side,
             rgba8: pixels.into(),
@@ -62,7 +70,7 @@ pub(super) fn heads() -> Fixture {
             geometry: None,
         });
     }
-    rows.last_mut().unwrap().skin = Some(render_api::StandardSkin {
+    rows.last_mut().unwrap().portrait = drawn(render_api::StandardSkin {
         width: 1,
         height: 1,
         rgba8: vec![0; 4].into(),

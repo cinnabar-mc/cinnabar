@@ -11,7 +11,7 @@ use bytes::{BufMut, Bytes, BytesMut};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroize;
 
-use bridge::{BridgeError, ConnectTarget, MAX_FRAME_LEN};
+use bridge::{BridgeError, ConnectTarget};
 
 mod pack_cache;
 mod pack_receiver;

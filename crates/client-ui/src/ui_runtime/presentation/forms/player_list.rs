@@ -21,6 +21,12 @@ impl UiPresentationRuntime {
         }
     }
 
+    /// Whether the player list the last build drew has a newly finished head to show.
+    pub(in super::super) fn player_list_portraits_waiting(&self) -> bool {
+        self.projections.player_list_painted
+            && (self.screens.player_list.as_ref()).is_some_and(PlayerList::portraits_waiting)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(in super::super) fn append_player_list(
         &mut self,
@@ -74,6 +80,7 @@ impl UiPresentationRuntime {
             &mut paint_frame,
             available_y,
         )?;
+        self.projections.player_list_painted = true;
         Ok(())
     }
 }

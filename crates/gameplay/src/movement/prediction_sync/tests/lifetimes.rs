@@ -603,6 +603,78 @@ fn apply_cached_authority(
     }
 }
 
+/// A player frozen before a dimension change holds still in the next one, and moves like a
+/// player that was never frozen once the server releases it.
+#[test]
+fn sync_lifetime_dimension_change_stays_frozen_until_the_server_releases() {
+    let write = |world: &mut client_world::WorldAuthority, sequence, flags: [ActorFlag; 2]| {
+        let event = protocol::ActorMetadataUpdateEvent {
+            dimension: world.current_dimension(),
+            runtime_id: 7,
+            tick: 0,
+            metadata: [protocol::ActorMetadata {
+                key: ActorDataKey::Flags.wire_value(),
+                value: ActorMetadataValue::Flags(
+                    flags
+                        .iter()
+                        .fold(0, |word, flag| word | 1 << flag.wire_value()),
+                ),
+            }]
+            .into(),
+            properties: [].into(),
+        };
+        world
+            .apply_ordered_event(
+                protocol::WorldEvent::Actor(protocol::ActorEvent::Metadata(event)),
+                Some(sequence),
+            )
+            .unwrap();
+    };
+    let walk = |physics: &mut LocalPhysicsController, facts: &client_world::LocalPlayerFacts| {
+        let input = sim::MovementInput {
+            forward: 1.0,
+            immobile: facts.is_immobile(),
+            vertical_physics: sim::VerticalPhysics {
+                has_gravity: facts.has_gravity(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        physics
+            .advance(simulation_clock::TICK_DURATION, input, &OpenWorld)
+            .samples
+            .remove(0)
+            .movement
+    };
+    let mut world = local_actor_authority();
+    let mut physics = due_physics();
+    let mut speed = crate::movement::LocalMovementSpeedAuthority::default();
+    speed.begin_session(1, 0);
+    let mut facts = client_world::LocalPlayerFacts::new(1);
+    write(&mut world, 2, [ActorFlag::NoAI, ActorFlag::HasCollision]);
+    world.reset_dimension(3, 1);
+    apply_cached_authority(&mut world, &mut physics, &mut speed, &mut facts);
+    physics.reanchor_network_position([0.5, 72.0, 0.5], 100, false);
+    for _ in 0..2 {
+        assert_eq!(walk(&mut physics, &facts), [0.0; 3]);
+    }
+
+    write(
+        &mut world,
+        4,
+        [ActorFlag::HasGravity, ActorFlag::HasCollision],
+    );
+    apply_cached_authority(&mut world, &mut physics, &mut speed, &mut facts);
+    let mut never_frozen = due_physics();
+    let unfrozen = client_world::LocalPlayerFacts::new(1);
+    let mut moved = [0.0; 3];
+    for _ in 0..3 {
+        moved = walk(&mut physics, &facts);
+        assert_eq!(moved, walk(&mut never_frozen, &unfrozen));
+    }
+    assert!(moved[1] < 0.0 && moved[2] > 0.0, "{moved:?}");
+}
+
 /// Creating a body preserves accepted effects and values retained after skipped updates.
 #[test]
 fn sync_lifetime_synthetic_body_preserves_effective_authority() {

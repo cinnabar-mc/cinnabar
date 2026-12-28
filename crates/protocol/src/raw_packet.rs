@@ -67,6 +67,11 @@ impl RawPacket {
         &self.inner_frame
     }
 
+    /// Bytes a detached entry keeps allocated, metadata included.
+    pub(crate) fn held_bytes(&self) -> usize {
+        self.inner_frame.len().saturating_add(size_of::<Self>())
+    }
+
     /// Copies the entry into an allocation of its own, so a queued packet cannot keep its
     /// whole batch resident.
     pub(crate) fn into_compact(self) -> Self {

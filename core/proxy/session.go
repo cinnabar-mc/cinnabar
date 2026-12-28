@@ -331,7 +331,7 @@ func readSessionStartup(upstream packetSession) (startup, rest [][]byte, err err
 			return nil, nil, err
 		}
 		for index, raw := range batch {
-			if size += len(raw.Data); size > streamnet.MaxFrameLen {
+			if size += len(raw.Data); size > streamnet.MaxCoreFrameLen {
 				return nil, nil, errors.New("proxy: session startup packets exceed one frame")
 			}
 			startup = append(startup, raw.Data)
