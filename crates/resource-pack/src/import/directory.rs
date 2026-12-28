@@ -1,8 +1,7 @@
 //! Copies a user pack directory into a bounded in-memory archive for ordinary validation.
 
 use crate::{
-    AdmissionError, LibraryError, MAX_ARCHIVE_BYTES, MAX_DECLARED_BYTES_PER_PACK,
-    MAX_ENTRIES_PER_PACK,
+    AdmissionError, LibraryError, MAX_DECLARED_BYTES_PER_PACK, MAX_ENTRIES_PER_PACK, PreparedImport,
 };
 use std::{
     fs,
@@ -63,7 +62,7 @@ fn append(
         if crate::parser::canonical_path(name.as_bytes()).is_none() {
             return Err(AdmissionError::InvalidFileData.into());
         }
-        let limit = crate::parser::import_file_limit(&name);
+        let limit = super::member_limit(&name);
         if metadata.len() > limit {
             return Err(AdmissionError::FileTooLarge.into());
         }
@@ -99,7 +98,9 @@ impl BoundedArchive {
 impl Write for BoundedArchive {
     /// Refuses writes past the archive ceiling before the buffer can grow.
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        if self.0.position().saturating_add(bytes.len() as u64) > MAX_ARCHIVE_BYTES as u64 {
+        if self.0.position().saturating_add(bytes.len() as u64)
+            > PreparedImport::MAX_SOURCE_BYTES as u64
+        {
             return Err(io::Error::other(
                 "resource pack exceeds the archive size limit",
             ));
