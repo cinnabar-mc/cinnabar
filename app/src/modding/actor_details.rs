@@ -1,7 +1,7 @@
 //! Immutable equipment and visible effects shared by callbacks, including suspended frames.
 use client_extensions::modding::player_state::canonical_item;
 use client_world::{
-    ActorArmorSnapshot, ActorEquipmentSnapshot, CanonicalItemStack, WorldAuthority,
+    ActorArmorSnapshot, ActorEquipmentSnapshot, CanonicalItemStack, VisibleEffects, WorldAuthority,
 };
 use mod_host::{
     ActorEffect, ActorEquipment, PlayerStateSlot,
@@ -10,9 +10,7 @@ use mod_host::{
 use protocol::ActorHandedness;
 use std::{collections::HashMap, sync::Arc};
 
-const _: () = assert!(
-    client_world::ActorSnapshot::MAX_VISIBLE_EFFECTS as usize == mod_api::MAX_ACTOR_EFFECTS
-);
+const _: () = assert!(VisibleEffects::MAX as usize == mod_api::MAX_ACTOR_EFFECTS);
 
 /// Combine grants with imports per component before combining components.
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
@@ -52,7 +50,7 @@ struct Sources {
     spawn: u64,
     hands: [Option<(u64, u16)>; 2],
     armor: Option<u64>,
-    effects: Option<u64>,
+    effects: Option<VisibleEffects>,
 }
 
 #[derive(Default)]
@@ -112,7 +110,7 @@ impl Snapshot {
                     .map(|held| held.map(|h| (h.event.ingress_sequence, h.item.identity.count))),
                 armor: armor.map(|a| a.event.ingress_sequence),
                 effects: if reads.effects {
-                    actor.visible_effect_word()
+                    VisibleEffects::of(actor)
                 } else {
                     None
                 },
@@ -124,14 +122,11 @@ impl Snapshot {
                 equipment: reads
                     .equipment
                     .then(|| equipment(&actor.kind, hands, armor)),
-                effects: key
-                    .effects
-                    .and_then(|_| actor.visible_effects())
-                    .map(|entries| {
-                        entries
-                            .map(|(effect_id, ambient)| ActorEffect { effect_id, ambient })
-                            .collect()
-                    }),
+                effects: key.effects.map(|entries| {
+                    entries
+                        .map(|(effect_id, ambient)| ActorEffect { effect_id, ambient })
+                        .collect()
+                }),
             };
             self.sources.insert(id, key);
             Arc::make_mut(rows).insert(id, Arc::new(row));

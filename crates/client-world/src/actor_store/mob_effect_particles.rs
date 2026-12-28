@@ -26,7 +26,7 @@ const SPREAD: f32 = 1.1;
 
 /// The synced word packs up to eight effects from its low end: an ambient bit, then the id.
 const EFFECT_BITS: u32 = 7;
-const PACKED_EFFECTS_MASK: u64 = (1 << (ActorSnapshot::MAX_VISIBLE_EFFECTS * EFFECT_BITS)) - 1;
+const PACKED_EFFECTS_MASK: u64 = (1 << (VisibleEffects::MAX * EFFECT_BITS)) - 1;
 const EFFECT_ID_MASK: u64 = 0x3f;
 
 /// The RGB tint and particles of one status effect's swirls.
@@ -93,40 +93,41 @@ static EFFECT_SWIRLS: [EffectSwirl; 38] = [
 
 /// Whether the server lists visible effects on an actor whose class draws them.
 pub(super) fn shows_mob_effects(actor: &ActorSnapshot) -> bool {
-    ticks_as_mob(actor) && packed_mob_effects(actor).unwrap_or_default() != 0
+    ticks_as_mob(actor) && VisibleEffects::of(actor).is_some_and(|effects| effects.0 != 0)
 }
 
-impl ActorSnapshot {
-    /// Number of entries in the synced visible effects word.
-    pub const MAX_VISIBLE_EFFECTS: u32 = 8;
+/// The visible effects synced for one actor: effect IDs with their ambient bits, in metadata order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VisibleEffects(u64);
 
-    /// Masked synced word for consumers caching the decoded effects.
-    pub fn visible_effect_word(&self) -> Option<u64> {
-        packed_mob_effects(self)
-    }
+impl VisibleEffects {
+    /// Number of entries in the synced word.
+    pub const MAX: u32 = 8;
 
-    /// Effect IDs and ambient bits in metadata order. Missing or mistyped metadata is unknown.
-    pub fn visible_effects(&self) -> Option<impl Iterator<Item = (u8, bool)>> {
-        let mut packed = packed_mob_effects(self)?;
-        Some(std::iter::from_fn(move || {
-            if packed == 0 {
-                return None;
+    /// Missing or mistyped metadata is unknown. A reported zero is a known empty list.
+    pub fn of(actor: &ActorSnapshot) -> Option<Self> {
+        match actor
+            .metadata
+            .get(&ActorDataKey::VisibleMobEffects.wire_value())
+        {
+            Some(ActorMetadataValue::Long(packed)) => {
+                Some(Self(*packed as u64 & PACKED_EFFECTS_MASK))
             }
-            let entry = (((packed >> 1) & EFFECT_ID_MASK) as u8, packed & 1 != 0);
-            packed >>= EFFECT_BITS;
-            Some(entry)
-        }))
+            _ => None,
+        }
     }
 }
 
-/// Retains a reported zero separately from absent effect metadata.
-fn packed_mob_effects(actor: &ActorSnapshot) -> Option<u64> {
-    match actor
-        .metadata
-        .get(&ActorDataKey::VisibleMobEffects.wire_value())
-    {
-        Some(ActorMetadataValue::Long(packed)) => Some(*packed as u64 & PACKED_EFFECTS_MASK),
-        _ => None,
+impl Iterator for VisibleEffects {
+    type Item = (u8, bool);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.0 == 0 {
+            return None;
+        }
+        let entry = (((self.0 >> 1) & EFFECT_ID_MASK) as u8, self.0 & 1 != 0);
+        self.0 >>= EFFECT_BITS;
+        Some(entry)
     }
 }
 
@@ -147,7 +148,7 @@ fn ticks_as_mob(actor: &ActorSnapshot) -> bool {
 
 /// Rolls this tick's swirl: one listed effect at random, in its own colour.
 fn roll_mob_effect_swirl(actor: &ActorSnapshot, dimension: u8) -> Option<SpawnParticleEffectEvent> {
-    let packed = packed_mob_effects(actor)?;
+    let VisibleEffects(packed) = VisibleEffects::of(actor)?;
     let count = (u64::BITS - packed.leading_zeros()).div_ceil(EFFECT_BITS);
     let mut seed = actor.runtime_id ^ u64::from(actor.status.age_ticks).rotate_left(32);
     let index = (next_unit(&mut seed) * count as f32) as u32;

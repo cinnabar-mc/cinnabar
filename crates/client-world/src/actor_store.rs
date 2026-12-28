@@ -871,6 +871,7 @@ mod unspawned_local;
 pub use movement_flags::MovementFlagUpdate;
 mod lightning;
 mod mob_effect_particles;
+pub use mob_effect_particles::VisibleEffects;
 mod mount;
 mod movement_interpolation;
 #[cfg(test)]
