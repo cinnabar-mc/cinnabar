@@ -390,8 +390,8 @@ fn actor_colour(input: VertexOutput, front: bool) -> vec4<f32> {
     if (material == ACTOR_MATERIAL_GLINT && !dye_mask && color.a < ACTOR_ALPHA_TEST_THRESHOLD) { discard; }
     if (dye_mask && color.a == 0.0) { discard; }
     let multitexture_material = material_class.z != 0u && all(multitexture_layers != vec2(0xffffffffu)) && !masked_multitexture;
+    if (authored && emissive && (material_word & ACTOR_MATERIAL_ONLY_EMISSIVE_FLAG) != 0u && (color.a == 0.0 || color.a == 1.0)) { discard; }
     if (authored && (material_word & ACTOR_MATERIAL_ALPHA_TEST_FLAG) != 0u) {
-        if (emissive && (material_word & ACTOR_MATERIAL_ONLY_EMISSIVE_FLAG) != 0u && (color.a == 0.0 || color.a == 1.0)) { discard; }
         if (emissive && all(color == vec4(0.0))) { discard; }
         // Under USE_COLOR_MASK texture alpha weights the dye, so the alpha test rejects only zero.
         if (!emissive && authored_mask && color.a == 0.0) { discard; }

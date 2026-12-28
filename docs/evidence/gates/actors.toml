@@ -469,6 +469,14 @@ summary = "The held-item dip lacks a rendered comparison, 1.12's dip on a count 
 closes_when = "Matched captures pass."
 
 [[gap]]
+id = "actors-repeated-animation-roots"
+kind = "unverified"
+gate = "P4.3-RIGS"
+paths = ["crates/pack-compiler/entity/src/entity/animation/rig.rs"]
+summary = "Repeated clip and controller weights lack a live comparison across changes in skin ID."
+closes_when = "The same roots activate in the same order on both clients."
+
+[[gap]]
 id = "actors-missing-root-weights"
 kind = "unverified"
 gate = "P4.3-RIGS"
@@ -743,6 +751,14 @@ summary = "Shields lack custom model-part trees, glint shading, third-person idl
 closes_when = "Each matches native."
 
 [[gap]]
+id = "actors-invisible-drops"
+kind = "unverified"
+gate = "P4.5-ITEM-ACTIONS"
+paths = ["crates/client-world/src/actor_store/dropped.rs"]
+summary = "Invisible item actors carrying a visible rider lack a matched ground and pickup capture."
+closes_when = "Both clients draw only the rider while the item is hidden."
+
+[[gap]]
 id = "actors-dropped-items"
 kind = "defect"
 gate = "P4.5-ITEM-ACTIONS"
@@ -952,6 +968,14 @@ summary = "variable.is_holding_spyglass and variable.is_tooting_goat_horn are un
 closes_when = "Both follow native registration."
 
 # Actor materials
+[[gap]]
+id = "actors-blended-emissive"
+kind = "unverified"
+gate = "P4.3-RIGS"
+paths = ["crates/render/src/actor.wesl"]
+summary = "Blended emissive-only materials lack matched retail frames and hardware performance measurements."
+closes_when = "Alpha endpoints and fractional texels match retail and the actor crowd meets its frame budget."
+
 [[gap]]
 id = "actors-declared-material-states"
 kind = "provisional"

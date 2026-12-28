@@ -1,6 +1,6 @@
 use super::*;
 use protocol::{ActorEvent, ActorMetadata, ActorMetadataValue, ActorSpawnEvent, NetworkItemStack};
-use protocol_ids::ActorDataKey;
+use protocol_ids::{ActorDataKey, ActorFlag};
 use std::sync::Arc;
 
 #[test]
@@ -189,6 +189,33 @@ fn malformed_pose_and_empty_stack_are_not_drawable() {
     store.apply(1, 2, dropped_spawn(7, 1));
     store.actors.get_mut(&7).unwrap().position[0] = f32::NAN;
     assert!(store.dropped_items(0.0).is_empty());
+}
+
+#[test]
+fn invisible_drops_draw_neither_a_ground_stack_nor_a_pickup_copy() {
+    let mut store = ActorStore::new(1, 0);
+    let ActorEvent::Spawn(mut item) = dropped_spawn(7, 32) else {
+        unreachable!()
+    };
+    item.metadata = Arc::from([ActorMetadata {
+        key: ActorDataKey::Flags.wire_value(),
+        value: ActorMetadataValue::Flags(1 << ActorFlag::Invisible.wire_value()),
+    }]);
+    store.apply(1, 1, ActorEvent::Spawn(item));
+    store.apply(1, 2, dropped_spawn(8, 1));
+    assert!(store.pickup_sound_position(7).is_some());
+    let visible = store.dropped_items(0.5);
+    assert_eq!(visible.len(), 1);
+    assert_eq!(visible[0].runtime_id, 8);
+    store.apply(
+        1,
+        3,
+        ActorEvent::TakeItem(protocol::ActorTakeItemEvent {
+            item_runtime_id: 7,
+            collector_runtime_id: 8,
+        }),
+    );
+    assert_eq!(store.dropped_items(0.5), visible);
 }
 
 #[test]
