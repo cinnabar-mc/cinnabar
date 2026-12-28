@@ -5,7 +5,10 @@ use client_world::WorldAuthority;
 use mod_host::module_observations::{BodyPose, BonePose};
 use render_model::{ActorGpuInstance, EntityRigId};
 use render_scene::{ActorRenderFrame, ActorRenderScene};
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Weak},
+};
 
 type Matrix = [[f32; 4]; 3];
 type Poses = HashMap<u64, BodyPose>;
@@ -14,6 +17,7 @@ type Poses = HashMap<u64, BodyPose>;
 pub(super) struct Publication {
     session: u64,
     dimension: i32,
+    models: HashMap<EntityRigId, Model>,
     bodies: Vec<(u64, client_world::ActorLife, BodyPose)>,
 }
 
@@ -31,7 +35,7 @@ pub(super) fn publish(
     scene: Option<Res<ActorRenderScene>>,
     mut publication: ResMut<Publication>,
 ) {
-    *publication = match (
+    match (
         runtime.as_deref(),
         world.as_ref().and_then(|world| world.stream()),
         frame.as_ref(),
@@ -40,9 +44,9 @@ pub(super) fn publish(
         (Some(runtime), Some(stream), Some(frame), Some(scene))
             if !runtime.suspended && frame.is_changed() =>
         {
-            Publication::capture(&runtime.hosts, stream.authority(), frame, scene)
+            publication.capture(&runtime.hosts, stream.authority(), frame, scene)
         }
-        _ => Publication::default(),
+        _ => *publication = Publication::default(),
     };
 }
 
@@ -50,17 +54,16 @@ pub(super) fn publish(
 impl Publication {
     /// Fence the previous draw against removals, deaths and ID reuse before guest dispatch.
     pub(super) fn take(&mut self, authority: Option<&WorldAuthority>) -> Option<Arc<Poses>> {
-        let frame = std::mem::take(self);
+        let bodies = std::mem::take(&mut self.bodies);
         let authority = authority?;
-        if frame.bodies.is_empty()
-            || frame.session != authority.actor_session_id()
-            || frame.dimension != authority.current_dimension()
+        if bodies.is_empty()
+            || self.session != authority.actor_session_id()
+            || self.dimension != authority.current_dimension()
         {
             return None;
         }
         Some(Arc::new(
-            frame
-                .bodies
+            bodies
                 .into_iter()
                 .filter_map(|(id, life, pose)| {
                     (authority.actor(id)?.life() == life).then_some((id, pose))
@@ -71,46 +74,65 @@ impl Publication {
 
     /// No rig lookup or matrix work without a matching active reader.
     fn capture(
+        &mut self,
         hosts: &ModHosts,
         authority: &WorldAuthority,
         frame: &ActorRenderFrame,
         scene: &ActorRenderScene,
-    ) -> Self {
+    ) {
         let reads =
             |player| (0..hosts.host_count()).any(|i| hosts.host(i).reads_actor_bones(player));
         let players = reads(true);
         let entities = reads(false);
-        if !players && !entities {
-            return Self::default();
-        }
-        Self::from_frame(authority, frame, players, entities, |runtime_id, id| {
-            model(authority.actor_rig(runtime_id)?, id, scene)
-        })
+        self.capture_frame(
+            authority,
+            frame,
+            scene,
+            players,
+            entities,
+            |runtime_id, id| Source::for_rig(authority.actor_rig(runtime_id)?, id),
+        );
     }
 
-    /// Resolve names and bind pivots once per submitted mesh, independent of actor count.
-    fn from_frame(
+    /// Move only successfully resolved, visible meshes into the next frame's cache.
+    fn capture_frame<'a>(
+        &mut self,
         authority: &WorldAuthority,
         frame: &ActorRenderFrame,
+        scene: &ActorRenderScene,
         players: bool,
         entities: bool,
-        resolve: impl Fn(u64, EntityRigId) -> Option<Vec<Joint>>,
-    ) -> Self {
-        let mut result = Self {
-            session: authority.actor_session_id(),
-            dimension: authority.current_dimension(),
-            bodies: Vec::new(),
-        };
-        let mut models = HashMap::new();
+        source: impl Fn(u64, EntityRigId) -> Option<Source<'a>>,
+    ) {
+        if !players && !entities {
+            *self = Self::default();
+            return;
+        }
+        let mut previous = std::mem::replace(
+            self,
+            Self {
+                session: authority.actor_session_id(),
+                dimension: authority.current_dimension(),
+                ..Self::default()
+            },
+        );
+        if previous.session != self.session || previous.dimension != self.dimension {
+            previous.models.clear();
+        }
         let rig = &frame.rig;
         let count = frame
             .main_pass_instance_count
             .map_or(rig.instances.len(), |n| n as usize);
-        for (entry, instance) in rig.manifest.iter().zip(rig.instances.iter()).take(count) {
+        for (entry, instance) in rig
+            .manifest
+            .iter()
+            .zip(rig.instances.iter())
+            .take(count.min(render_model::MAX_ACTOR_RENDER_INSTANCES))
+        {
             let id = entry.identity;
             if id.layer != render_model::ACTOR_LAYER_BODY
-                || id.session_id != result.session
-                || id.dimension != result.dimension
+                || id.session_id != self.session
+                || id.dimension != self.dimension
             {
                 continue;
             }
@@ -122,23 +144,33 @@ impl Publication {
             if actor.render_spawn_revision != id.spawn_revision || !granted {
                 continue;
             }
-            let Some(model) = models
-                .entry(entry.rig)
-                .or_insert_with(|| resolve(id.runtime_id, entry.rig))
-            else {
-                continue;
+            let model = match self.models.entry(entry.rig) {
+                std::collections::hash_map::Entry::Occupied(slot) => slot.into_mut(),
+                std::collections::hash_map::Entry::Vacant(slot) => {
+                    let Some(mesh) = scene.geometry(entry.rig) else {
+                        continue;
+                    };
+                    let Some(source) = source(id.runtime_id, entry.rig) else {
+                        continue;
+                    };
+                    let Some(model) =
+                        source.resolve(&mesh.bone_pivots, previous.models.remove(&entry.rig))
+                    else {
+                        continue;
+                    };
+                    slot.insert(model)
+                }
             };
+            let model = &model.joints;
             if model.len() != entry.bone_count as usize {
                 continue;
             }
             let Some(bones) = pose(instance, model, &rig.previous_bones, &rig.current_bones) else {
                 continue;
             };
-            result
-                .bodies
+            self.bodies
                 .push((id.runtime_id, actor.life(), BodyPose { player, bones }));
         }
-        result
     }
 }
 
@@ -148,53 +180,95 @@ struct Joint {
     pivot: [f32; 3],
 }
 
-/// Resolve the actual mesh's inherited names, retaining case and the renderer's bind pivots.
-fn model(
-    rig: actor_animation::ActorRigSnapshot<'_>,
-    id: EntityRigId,
-    scene: &ActorRenderScene,
-) -> Option<Vec<Joint>> {
-    let mesh = scene.geometry(id)?;
-    let resolved;
-    let bones: &[assets::EntityGeometryBone] = if render_model::is_skin_rig_id(id) {
-        &rig.skin_geometry?.bones
-    } else {
+/// The GPU catalog revision tracks vertex uploads. Equal vertices may carry different names.
+struct Model {
+    identity: Identity,
+    pivots: Arc<[[f32; 3]]>,
+    joints: Arc<[Joint]>,
+}
+
+enum Identity {
+    Skin([u8; 32]),
+    Catalog(Weak<[assets::EntityGeometry]>, usize),
+}
+
+enum Source<'a> {
+    Skin(&'a assets::SkinGeometry),
+    Catalog(&'a assets::RuntimeEntityAssets, usize),
+}
+
+impl<'a> Source<'a> {
+    /// Select the model whose palette the renderer submitted, including controller layers.
+    fn for_rig(rig: actor_animation::ActorRigSnapshot<'a>, id: EntityRigId) -> Option<Self> {
+        if render_model::is_skin_rig_id(id) {
+            return Some(Self::Skin(rig.skin_geometry?));
+        }
         let (assets, base) = rig.geometry_source()?;
         let body = EntityRigId(rig.rig.0);
         let index = if id == body {
             base
         } else {
-            let index =
-                id.0.checked_sub(render_model::layer_geometry_rig_id(body, 0).0)?;
             if !render_model::is_layer_geometry_rig_id(id) {
                 return None;
             }
-            index as usize
+            id.0.checked_sub(render_model::layer_geometry_rig_id(body, 0).0)? as usize
         };
-        resolved = render_model::resolve_geometry_bones(assets, index).ok()?;
-        &resolved
-    };
-    if bones.len() != mesh.bone_pivots.len() {
-        return None;
+        Some(Self::Catalog(assets, index))
     }
-    let names: HashMap<_, Arc<str>> = bones
-        .iter()
-        .map(|b| (b.name.to_ascii_lowercase(), Arc::from(b.name.as_ref())))
-        .collect();
-    Some(
-        bones
+
+    /// Skin slots follow the renderer's input digest. Catalog IDs also need the table and index.
+    /// Holding the pivot allocation prevents its address being recycled while it is cached.
+    fn resolve(self, pivots: &Arc<[[f32; 3]]>, previous: Option<Model>) -> Option<Model> {
+        if let Some(model) = previous
+            && Arc::ptr_eq(pivots, &model.pivots)
+            && match (&self, &model.identity) {
+                (Self::Skin(skin), Identity::Skin(digest)) => skin.digest == *digest,
+                (Self::Catalog(assets, index), Identity::Catalog(table, old)) => {
+                    index == old && std::ptr::eq(table.as_ptr(), assets.geometries())
+                }
+                _ => false,
+            }
+        {
+            return Some(model);
+        }
+        let resolved;
+        let (identity, bones) = match self {
+            Self::Skin(skin) => (Identity::Skin(skin.digest), skin.bones.as_ref()),
+            Self::Catalog(assets, index) => {
+                resolved = render_model::resolve_geometry_bones(assets, index).ok()?;
+                (
+                    Identity::Catalog(assets.geometry_identity(), index),
+                    resolved.as_slice(),
+                )
+            }
+        };
+        if bones.len() != pivots.len() {
+            return None;
+        }
+        let names: Vec<Arc<str>> = bones.iter().map(|b| Arc::from(b.name.as_ref())).collect();
+        let by_name: HashMap<_, _> = names
             .iter()
-            .zip(mesh.bone_pivots.iter())
-            .map(|(bone, &pivot)| Joint {
-                name: names[&bone.name.to_ascii_lowercase()].clone(),
+            .map(|name| (name.to_ascii_lowercase(), name))
+            .collect();
+        let joints = bones
+            .iter()
+            .zip(pivots.iter())
+            .zip(&names)
+            .map(|((bone, &pivot), name)| Joint {
+                name: Arc::clone(name),
                 parent: bone
                     .parent
                     .as_ref()
-                    .and_then(|p| names.get(&p.to_ascii_lowercase()).cloned()),
+                    .and_then(|p| by_name.get(&p.to_ascii_lowercase()).map(|n| Arc::clone(n))),
                 pivot,
             })
-            .collect(),
-    )
+            .collect();
+        Some(Model {
+            identity,
+            pivots: Arc::clone(pivots),
+            joints,
+        })
+    }
 }
 
 /// Match the vertex shader's point interpolation and preserve the full scaled linear basis.
@@ -260,6 +334,7 @@ mod tests {
         let frame = || Publication {
             session,
             dimension,
+            models: HashMap::new(),
             bodies: vec![(
                 1,
                 life,
@@ -322,7 +397,7 @@ mod tests {
         assert!(pose(&instance, &model, &[IDENTITY], &[current]).is_none());
     }
 
-    /// A synthetic published frame with one shared model and distinct palette offsets.
+    /// A published frame with distinct skin slots and palette offsets.
     fn crowd() -> (WorldAuthority, ActorRenderFrame) {
         use super::super::module_observations::spawn_player_fixture;
         let (mut authority, _) = super::super::module_observations::local_actor_fixture();
@@ -346,7 +421,7 @@ mod tests {
             };
             manifest.push(render_model::ActorDrawManifestEntry {
                 identity,
-                rig: EntityRigId(0),
+                rig: render_model::skin_rig_id(i),
                 completed_tick: 1,
                 reset_generation: 1,
                 route: render_model::ActorRigRoute::Compiled,
@@ -371,51 +446,168 @@ mod tests {
         (authority, frame)
     }
 
-    /// Supplies model metadata without requiring a game installation.
-    fn joints() -> Vec<Joint> {
-        (0..32)
-            .map(|i| Joint {
-                name: format!("joint{i}").into(),
-                parent: Some("root".into()),
-                pivot: [0., i as f32 / 16., 0.],
+    /// Parse a distinct skin model with 32 joints and one cube using the production loader.
+    fn skin(slot: u32, height: u32) -> assets::SkinGeometry {
+        use serde_json::json;
+        let root = format!("Root{slot}");
+        let mut bones = vec![json!({"name":root, "pivot":[0,height,0],
+            "cubes":[{"origin":[0,0,0],"size":[1,1,1],"uv":[0,0]}]})];
+        bones.extend((1..32).map(|i| {
+            json!({
+                "name":format!("Joint{slot}_{i}"),"parent":root,"pivot":[0,i,0]
             })
-            .collect()
+        }));
+        let data = json!({"format_version":"1.12.0","minecraft:geometry":[{
+            "description":{"identifier":"geometry.fixture","texture_width":64,"texture_height":64},
+            "bones":bones
+        }]});
+        assets::parse_skin_geometry(
+            r#"{"geometry":{"default":"geometry.fixture"}}"#,
+            &data.to_string(),
+        )
+        .unwrap()
+        .unwrap()
+    }
+
+    /// Build resident meshes before measuring the consumer of the published frame.
+    fn skins(count: u32) -> (ActorRenderScene, Vec<assets::SkinGeometry>) {
+        let mut scene = ActorRenderScene::default();
+        let skins: Vec<_> = (0..count).map(|i| skin(i, i % 16)).collect();
+        scene
+            .insert_geometries(
+                skins
+                    .iter()
+                    .enumerate()
+                    .map(|(i, skin)| {
+                        render_model::skin_geometry(skin, render_model::skin_rig_id(i as u32))
+                            .unwrap()
+                    })
+                    .collect(),
+            )
+            .unwrap();
+        (scene, skins)
     }
 
     #[test]
     fn actor_bones_skip_ungranted_and_mask_only_bodies() {
         let (authority, mut frame) = crowd();
-        frame.main_pass_instance_count = Some(1);
-        assert!(
-            Publication::from_frame(&authority, &frame, false, true, |_, _| unreachable!())
-                .bodies
-                .is_empty()
+        let (scene, skins) = skins(2);
+        let mut visible = Publication::default();
+        frame.main_pass_instance_count = Some(2);
+        visible.capture_frame(
+            &authority,
+            &frame,
+            &scene,
+            false,
+            true,
+            |_, _| unreachable!(),
         );
-        let mut visible =
-            Publication::from_frame(&authority, &frame, true, false, |_, _| Some(joints()));
+        assert!(visible.bodies.is_empty());
+        let source = |id: u64, _| Some(Source::Skin(&skins[id as usize - 2]));
+        visible.capture_frame(&authority, &frame, &scene, true, false, source);
+        assert_eq!(visible.models.len(), 2);
+        frame.main_pass_instance_count = Some(1);
+        visible.capture_frame(&authority, &frame, &scene, true, false, source);
+        assert_eq!(visible.models.len(), 1);
         let rows = visible.take(Some(&authority)).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[&2].bones.len(), 32);
+        visible.capture_frame(
+            &authority,
+            &frame,
+            &scene,
+            false,
+            false,
+            |_, _| unreachable!(),
+        );
+        assert!(visible.models.is_empty());
     }
 
-    /// Measures admission, transforms, allocation, life checks and publication for 100 players.
+    /// Reuse the same slot and frame revision for different source data and mesh pivots.
+    #[test]
+    fn actor_bones_reused_slot_refreshes_names_parents_and_pivots() {
+        let (authority, mut frame) = crowd();
+        frame.main_pass_instance_count = Some(1);
+        let (mut scene, skins) = skins(1);
+        let mut publication = Publication::default();
+        let id = render_model::skin_rig_id(0);
+        publication.capture_frame(&authority, &frame, &scene, true, false, |_, _| None);
+        assert!(publication.models.is_empty());
+        publication.capture_frame(&authority, &frame, &scene, true, false, |_, _| {
+            Some(Source::Skin(&skins[0]))
+        });
+        assert_eq!(&*publication.models[&id].joints[0].name, "Root0");
+        let renamed = skin(100, 0);
+        publication.capture_frame(&authority, &frame, &scene, true, false, |_, _| {
+            Some(Source::Skin(&renamed))
+        });
+        let joints = &publication.models[&id].joints;
+        assert_eq!(&*joints[0].name, "Root100");
+        assert_eq!(joints[1].parent.as_deref(), Some("Root100"));
+        assert_eq!(joints[0].pivot, [0.; 3]);
+        let moved = skin(101, 12);
+        scene
+            .insert_geometry(render_model::skin_geometry(&moved, id).unwrap())
+            .unwrap();
+        publication.capture_frame(&authority, &frame, &scene, true, false, |_, _| {
+            Some(Source::Skin(&moved))
+        });
+        let joints = &publication.models[&id].joints;
+        assert_eq!(&*joints[0].name, "Root101");
+        assert_eq!(joints[0].pivot, [0., 0.75, 0.]);
+    }
+
+    /// A new GPU upload revision alone does not invalidate any unchanged skeleton.
+    #[test]
+    fn actor_bones_unchanged_models_reuse_every_joint_allocation() {
+        let (authority, mut frame) = crowd();
+        let (scene, skins) = skins(100);
+        let mut publication = Publication::default();
+        let source = |id: u64, _| Some(Source::Skin(&skins[id as usize - 2]));
+        publication.capture_frame(&authority, &frame, &scene, true, false, source);
+        let first: Vec<_> = publication
+            .models
+            .iter()
+            .map(|(&id, model)| (id, model.joints.clone()))
+            .collect();
+        assert_eq!(first.len(), 100);
+        publication.take(Some(&authority)).unwrap();
+        frame.rig.geometry_revision += 1;
+        publication.capture_frame(&authority, &frame, &scene, true, false, source);
+        for (id, joints) in first {
+            assert!(Arc::ptr_eq(&joints, &publication.models[&id].joints));
+        }
+    }
+
+    /// Measures first and steady captures including resolution of a different skin per player.
     #[test]
     #[ignore = "benchmark: measure 100 players in release mode without timing debug builds"]
     fn actor_bones_100_players() {
-        use std::hint::black_box;
+        use std::{hint::black_box, time::Instant};
         let (authority, frame) = crowd();
-        let capture = || {
-            Publication::from_frame(&authority, &frame, true, false, |_, _| Some(joints()))
-                .take(Some(&authority))
-                .unwrap()
+        let (scene, skins) = skins(100);
+        let mut publication = Publication::default();
+        let mut capture = || {
+            publication.capture_frame(&authority, &frame, &scene, true, false, |id, _| {
+                Some(Source::Skin(&skins[id as usize - 2]))
+            });
+            publication.take(Some(&authority)).unwrap()
         };
-        assert_eq!(capture().len(), 100);
-        let start = std::time::Instant::now();
+        let start = Instant::now();
+        let first = black_box(capture());
+        let cold = start.elapsed();
+        assert_eq!(first.len(), 100);
+        for (&id, body) in first.iter() {
+            assert_eq!(body.bones.len(), 32);
+            assert_eq!(&*body.bones[0].name, format!("Root{}", id - 2));
+        }
+        drop(first);
+        let start = Instant::now();
         for _ in 0..1000 {
             black_box(capture());
         }
         println!(
-            "100 players, 3200 bone transforms and publication per frame: {:?}",
+            "100 players, 100 distinct rigs, 3200 bones: first {cold:?}, steady {:?} per frame",
             start.elapsed() / 1000
         );
     }
