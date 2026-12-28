@@ -102,3 +102,118 @@ fn a_finger_aims_along_the_aimed_look_and_not_the_drawn_one() {
         direction(Quat::from_rotation_y(0.002) * aimed)
     );
 }
+
+/// The aim of an off-centre finger on each frame of a camera under `effect_id`, and whether the
+/// world camera drew that frame as an undistorted view of the returned field of view.
+fn finger_aims(
+    effect_id: i32,
+    hidden: [mod_api::presentation::HiddenVisuals; 6],
+) -> Vec<([u32; 3], Option<f32>)> {
+    use crate::environment::ModEnvironment;
+    use bevy::prelude::{App, Time, Window, With};
+    use client_presentation::camera::FlyCamera;
+
+    let (mut fixture, _captured) = attack_hit_position_tests::unpublished_attack_fixture(7.5);
+    let crosshair = fixture
+        .remove_resource::<InteractionOriginSnapshot>()
+        .unwrap();
+    let mut ui = client_ui::ui_runtime::UiRuntime::new(1);
+    ui.apply_local_effect(
+        1,
+        1,
+        protocol::ActorEffectEvent {
+            dimension: 0,
+            actor_runtime_id: 1,
+            action: protocol::ActorEffectAction::Add,
+            effect_id,
+            amplifier: 3,
+            particles: true,
+            ambient: false,
+            duration_ticks: -1,
+            tick: 1,
+        },
+        0,
+    )
+    .unwrap();
+    let mut app = App::new();
+    app.insert_resource(client_state::PlayerRuntime(player_state::PlayerState::new(
+        1,
+    )))
+    .init_resource::<Time>()
+    .add_plugins(crate::camera::FlyCameraPlugin::default())
+    .insert_resource(client_shell::ui_resources::UiRuntimeResource(ui))
+    .insert_resource(fixture.remove_resource::<MovementTicker>().unwrap())
+    .insert_resource(FreeformPickPoint(Some([0.3, 0.6])))
+    .init_resource::<ModEnvironment>();
+    app.world_mut().spawn((
+        Window::default(),
+        bevy::window::CursorOptions::default(),
+        bevy::window::PrimaryWindow,
+    ));
+    hidden
+        .into_iter()
+        .map(|hidden| {
+            app.world_mut()
+                .resource_mut::<ModEnvironment>()
+                .hidden_visuals = hidden;
+            app.world_mut()
+                .resource_mut::<Time>()
+                .advance_by(std::time::Duration::from_millis(100));
+            app.update();
+            app.insert_resource(crosshair.clone());
+            app.world_mut().run_system_cached(publish).unwrap();
+            let aim = app
+                .world()
+                .resource::<InteractionOriginSnapshot>()
+                .outbound_ray()
+                .unwrap()
+                .direction()
+                .to_array()
+                .map(f32::to_bits);
+            let projection = app
+                .world_mut()
+                .query_filtered::<&Projection, With<FlyCamera>>()
+                .single(app.world())
+                .unwrap();
+            let fov = match projection {
+                Projection::Perspective(perspective) => Some(perspective.fov),
+                _ => None,
+            };
+            (aim, fov)
+        })
+        .collect()
+}
+
+/// The server receives a finger's aim, so hiding what turns the view's projection must change
+/// only the view, on every frame before, during and after the request.
+#[test]
+fn hidden_visuals_change_the_view_but_never_a_fingers_aim() {
+    use mod_api::presentation::HiddenVisuals;
+
+    const SLOWNESS: i32 = 2;
+    const NAUSEA: i32 = 9;
+    let none = HiddenVisuals::default();
+    for (effect, request) in [
+        (
+            SLOWNESS,
+            HiddenVisuals {
+                movement_speed_fov: true,
+                ..none
+            },
+        ),
+        (
+            NAUSEA,
+            HiddenVisuals {
+                nausea: true,
+                ..none
+            },
+        ),
+    ] {
+        let native = finger_aims(effect, [none; 6]);
+        let modded = finger_aims(effect, [none, none, request, request, none, none]);
+        assert_ne!(native[3].1, modded[3].1, "effect {effect} is hidden");
+        for (frame, (native, modded)) in native.iter().zip(&modded).enumerate() {
+            assert_eq!(native.0, modded.0, "effect {effect}, frame {frame}");
+        }
+    }
+}

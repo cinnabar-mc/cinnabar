@@ -361,7 +361,7 @@ pub fn update_screen_overlays(
         on_fire: facts.on_fire,
         spyglass_scoping: fov_inputs.spyglass_scoping,
         portal_progress: portal.value(),
-        confusion_active: portal.confusion_active,
+        confusion_active: portal.confusion_shown(),
         server_fade: server.fade_overlay(),
         distortion_scale: settings.feel().distortion_scale,
     });
@@ -376,7 +376,7 @@ pub struct HiddenEffects {
     pub night_vision: bool,
 }
 
-/// Filter before sharing the progress with portals and publishing fog and light strengths.
+/// Filters what shows and publishes fog and light strengths.
 fn update_vision(
     effects: &[client_ui::ui_runtime::gameplay_hud::HudEffect],
     now_tick: Option<u64>,
@@ -399,7 +399,7 @@ fn update_vision(
             sky_hidden = true;
         }
         match effect.effect_id {
-            EFFECT_ID_NAUSEA if !hidden.nausea && effect.visible_at_tick(now_tick) => {
+            EFFECT_ID_NAUSEA if effect.visible_at_tick(now_tick) => {
                 confusion_duration = Some(
                     effect
                         .remaining_ticks(now_tick)
@@ -424,6 +424,7 @@ fn update_vision(
             approach(current, if active { 1.0 } else { 0.0 }, step)
         }
     };
+    portal.hide_nausea(hidden.nausea);
     portal.advance_with_confusion(in_portal, confusion_duration, dt);
     vision.nausea = portal.value();
     vision.sky_hidden = sky_hidden;
@@ -536,7 +537,7 @@ pub fn apply_camera_presentation(
                 portal_distortion(
                     portal.value(),
                     portal.elapsed_ticks(),
-                    portal.confusion_active,
+                    portal.confusion_shown(),
                     settings.feel().distortion_scale,
                 )
             });

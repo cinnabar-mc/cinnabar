@@ -53,7 +53,7 @@ The `environment` interface changes local presentation only, never server state:
 - `set_hidden_visuals(names)` replaces your mod's set under the `environment` grant. Choose `nausea` for distortion outside portals, `blindness` or `darkness` for their sky, fog and lighting changes, and `night-vision` for brightening. Portals retain their own distortion and texture. Hiding both fog restrictions leaves ordinary fog settings and suppression in control.
 - The same list accepts `movement-speed-fov`. It skips the whole speed term, including sprinting and slowness. The camera receives an effective speed, so it cannot separate a speed effect from other speed changes. Flying, bow draw and spyglass zoom still apply.
 
-These requests leave the effects, icons and movement intact. Hidden visual sets combine across mods. Send an empty list to clear yours. An unknown name or a list exceeding [the limits](../reference/limits.md#environment) rejects the whole replacement. Successful changes last until replaced, the mod stops or loses permission, or the world or dimension changes.
+These requests leave the effects, icons and movement intact. A finger on the world keeps the aim it would have with nothing hidden, so while a visual that changes the projection is hidden, a touch away from the center can hit slightly beside what is drawn under it. Hidden visual sets combine across mods. Send an empty list to clear yours. An unknown name or a list exceeding [the limits](../reference/limits.md#environment) rejects the whole replacement. Successful changes last until replaced, the mod stops or loses permission, or the world or dimension changes.
 
 `examples/mods/time-changer` is a complete tour of the time override.
 
