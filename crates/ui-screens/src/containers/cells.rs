@@ -32,9 +32,10 @@ impl ScreenLayout {
         cells
     }
 
-    /// Reachable item slots in draw order, with their collection row, clipped GUI edges and a
-    /// point a press reaches them at. A disabled crafter slot is the button drawn in its place,
-    /// not the edge of the cell that shows from under it.
+    /// Reachable item slots in draw order, once each, with their collection row, clipped GUI
+    /// edges and a point a press reaches them at. A slot with controls inside it has its outer
+    /// box. A disabled crafter slot is the button drawn in its place, not the edge of the cell
+    /// that shows from under it.
     pub fn cell_boxes(
         self,
         frame: &EngineFrame,
@@ -44,14 +45,24 @@ impl ScreenLayout {
             .iter()
             .filter_map(|region| self.disabled_slot(region))
             .collect();
+        // Every trade offer has the same collection rows, so the hit tells its slots apart.
+        let mut listed = Vec::new();
         reachable(frame, move |region| {
-            self.disabled_slot(region).or_else(|| {
-                let cell = self.region_hit(region)?.is_item_cell();
+            let hit = self.region_hit(region)?;
+            let row = self.disabled_slot(region).or_else(|| {
                 let row = (region.collection.as_deref()?, region.collection_index?);
-                (cell && !disabled.contains(&row)).then_some(row)
-            })
+                (hit.is_item_cell() && !disabled.contains(&row)).then_some(row)
+            })?;
+            Some((hit, row))
         })
-        .map(|((collection, index), press, bounds)| {
+        .filter(move |(slot, ..)| {
+            let new = !listed.contains(slot);
+            if new {
+                listed.push(*slot);
+            }
+            new
+        })
+        .map(|((_, (collection, index)), press, bounds)| {
             (collection, index, bounds, press.map(f64::from))
         })
     }

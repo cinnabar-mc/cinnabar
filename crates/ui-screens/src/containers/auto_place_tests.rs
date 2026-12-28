@@ -357,3 +357,47 @@ fn screen_cells_place_a_disabled_crafter_slot_at_its_button() {
         );
     }
 }
+
+/// A control inside a slot takes presses for the same slot, which still has one row.
+#[test]
+fn screen_cells_list_a_slot_with_a_nested_control_once() {
+    let mut frame = frame_of(COVERED);
+    for region in std::sync::Arc::make_mut(&mut frame.hits) {
+        region.collection = Some("hotbar_items".into());
+        region.collection_index = Some(0);
+    }
+    let layout = ScreenLayout::Personal { book: false };
+    let boxes: Vec<_> = layout.cell_boxes(&frame).collect();
+    let [("hotbar_items", 0, bounds, [x, y])] = boxes[..] else {
+        panic!("one slot is drawn: {boxes:?}");
+    };
+    assert_eq!(bounds, [0., 0., 20., 20.], "the box is the outer slot");
+    #[allow(clippy::cast_possible_truncation, reason = "GUI coordinates are small")]
+    let press = [x as f32, y as f32];
+    assert_eq!(layout.hit(&frame, press), Some(InventoryCellHit::Player(0)));
+}
+
+/// Every offer nests its items in single-cell collections of the same name.
+#[test]
+fn screen_cells_keep_the_same_row_of_each_trade_offer() {
+    let kind =
+        crate::container_kinds::window_kind(protocol::WindowKind::Trade { modern: true }).unwrap();
+    let mut frame = frame();
+    for (row, region) in std::sync::Arc::make_mut(&mut frame.hits)
+        .iter_mut()
+        .enumerate()
+    {
+        region.collection = Some("trade_item_1".into());
+        region.collection_index = Some(0);
+        region.collections = [("trade_tiers", 0), ("trades", row), ("trade_item_1", 0)]
+            .map(|(name, index)| (name.to_owned(), index))
+            .into();
+    }
+    assert_eq!(
+        ScreenLayout::Station(kind)
+            .cell_boxes(&frame)
+            .map(|(collection, index, [left, ..], _)| (collection, index, left))
+            .collect::<Vec<_>>(),
+        [("trade_item_1", 0, 0.), ("trade_item_1", 0, 30.)]
+    );
+}
