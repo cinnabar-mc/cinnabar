@@ -19,6 +19,7 @@ struct ChangeScope<'a> {
     relight: bool,
     reach: NeighbourReach,
     cells: Option<&'a [BlockPos]>, // Known changed cells; `None` revisits the whole source.
+    same_blocks: bool,             // Published air stays valid.
 }
 
 impl WorldStream {
@@ -53,6 +54,7 @@ impl WorldStream {
                 relight,
                 reach,
                 cells: (!cells.is_empty()).then_some(cells),
+                same_blocks: false,
             },
         );
         self.budget.urgent_work_due = true;
@@ -144,6 +146,26 @@ impl WorldStream {
         now: Instant,
     ) {
         self.mark_changed_sources_with_mesh_dirty(sources, std::iter::empty(), now);
+    }
+    /// Relights and remeshes sources whose blocks did not change, keeping acknowledged air
+    /// published: the renderer already holds its receipt.
+    pub(super) fn mark_unchanged_sources(
+        &mut self,
+        sources: impl IntoIterator<Item = SubChunkKey>,
+        now: Instant,
+    ) {
+        self.mark_changed_sources_with_mesh_dirty_priority(
+            sources,
+            std::iter::empty(),
+            now,
+            ChangeScope {
+                urgent: false,
+                relight: true,
+                reach: NeighbourReach::ALL,
+                cells: None,
+                same_blocks: true,
+            },
+        );
     }
     /// Invalidates combined block/biome meshes while relighting only block and residency changes.
     pub(super) fn mark_inline_changed_sources(
@@ -248,6 +270,7 @@ impl WorldStream {
                 relight: true,
                 reach: NeighbourReach::ALL,
                 cells: None,
+                same_blocks: false,
             },
         );
     }
@@ -263,6 +286,7 @@ impl WorldStream {
             relight,
             reach,
             cells,
+            same_blocks,
         } = scope;
         let sources = sources.into_iter().collect::<BTreeSet<_>>();
         // A far summary reads only its own column's blocks, so only sources refresh one.
@@ -324,6 +348,9 @@ impl WorldStream {
                     dirty.insert(dependent);
                 }
             }
+        }
+        if same_blocks {
+            dirty.retain(|key| !self.has_settled_air_publication(*key));
         }
         self.invalidate_changed_meshes(sources, dirty, now, urgent);
     }
@@ -478,7 +505,7 @@ impl WorldStream {
                 .enqueue_prioritized(key, pending, startup);
         } else {
             self.mesh.mesh_jobs.enqueue_unrouted(key, pending);
-            self.mesh.air_removals.insert(key, pending.revision);
+            self.queue_air_removal(key, pending.revision);
             if pending.urgent || startup {
                 let candidate = PendingSchedulerCandidate::new(
                     key,

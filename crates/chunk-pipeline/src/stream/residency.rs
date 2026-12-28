@@ -92,6 +92,7 @@ impl WorldStream {
             self.lighting.waiters.remove_column(column);
             self.evict_block_crack_column(column);
             self.residency.loaded_columns.remove(&column);
+            self.mesh.air_removals.deprioritize(column);
             self.requests.collision_failures.remove(&column);
             self.retention.unmarked_neighbours.remove(&column);
             self.retention.edge_meshes.remove(&column);

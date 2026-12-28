@@ -79,3 +79,32 @@ fn chunk_publication_and_deferred_allocations_are_stable_from_queue_through_draw
     }
     assert_eq!(world.resource::<FramePublication>().drawn_frames, 4);
 }
+
+/// Terrain publication opens in the prepare section, so none of it is charged to setup.
+#[test]
+fn chunk_publication_belongs_to_the_prepare_section() {
+    use bevy::ecs::schedule::SingleThreadedExecutor;
+    use render_scene::{RenderSections, RuntimeStage, RuntimeStageProfiler};
+    #[derive(Resource, Default)]
+    struct Open(Option<RuntimeStage>);
+    let mut app = App::new();
+    app.add_schedule(Render::base_schedule())
+        .insert_resource(RuntimeStageProfiler::for_gameplay(true, None))
+        .init_resource::<Open>();
+    // Added first, so a single thread runs the probe before any system it is not ordered after.
+    app.edit_schedule(Render, |schedule| {
+        schedule.set_executor(SingleThreadedExecutor::new());
+        configure_chunk_publication(schedule);
+    })
+    .add_systems(
+        Render,
+        (|sections: Res<RenderSections>, mut open: ResMut<Open>| open.0 = sections.open())
+            .in_set(ChunkPublicationStage::CoverageBegin),
+    );
+    crate::runtime_profile_trace::install_surface_trace(app.main_mut());
+    app.world_mut().run_schedule(Render);
+    assert_eq!(
+        app.world().resource::<Open>().0,
+        Some(RuntimeStage::RenderPrepare)
+    );
+}

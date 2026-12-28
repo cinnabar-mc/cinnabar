@@ -137,6 +137,7 @@ fn time_surface_creation(world: &mut bevy::prelude::World) {
 /// so no boundary serializes work that could overlap. The render sets order only systems that
 /// share data, so each boundary names what it must follow and precede.
 fn install_sections(app: &mut bevy::app::SubApp) {
+    use crate::chunk::plugin::publication_schedule::ChunkPublicationStage;
     use bevy::prelude::*;
     use bevy::render::{Render, RenderSystems};
     app.init_resource::<RenderSections>().add_systems(
@@ -149,6 +150,7 @@ fn install_sections(app: &mut bevy::app::SubApp) {
             enter(Some(RuntimeStage::RenderPrepare))
                 .in_set(SetupBoundary::End)
                 .after(RenderSystems::PrepareViews)
+                .before(ChunkPublicationStage::CoverageBegin)
                 .before(RenderSystems::Queue),
             enter(Some(RuntimeStage::RenderFinish))
                 .after(RenderSystems::Prepare)

@@ -316,8 +316,10 @@ impl WorldStream {
         let uploaded = empty
             || (keys.peek().is_some()
                 && keys.all(|key| {
-                    self.mesh.sections.is_presented(*key)
-                        && self.mesh.revisions.dirty(*key).is_none()
+                    // Air published past full detail drew nothing then either, so it still counts.
+                    (self.mesh.sections.is_presented(*key)
+                        && self.mesh.revisions.dirty(*key).is_none())
+                        || self.has_settled_air_publication(*key)
                 }));
         if uploaded {
             let coverage = if empty {
@@ -327,6 +329,9 @@ impl WorldStream {
             };
             if self.near_drawn.columns.insert(column, coverage) != Some(coverage) {
                 self.near_drawn.revision += 1;
+                if empty {
+                    self.mesh.air_removals.prioritize(column);
+                }
             }
         }
     }

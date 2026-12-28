@@ -385,3 +385,154 @@ fn an_evicted_urgent_job_retires_with_its_result() {
     assert!(stream.mesh.mesh_jobs.pending.is_empty());
     assert!(stream.mesh.revisions.entries.is_empty());
 }
+
+/// Far air queued ahead of the near columns in these tests, as a full view leaves it.
+const FAR_AIR_BACKLOG: usize = 26_000;
+/// Zero-byte publications one frame admits.
+const REMOVALS_PER_FRAME: usize = 256;
+
+/// A stream at the origin whose far columns still wait to publish [`FAR_AIR_BACKLOG`] receipts.
+/// Every one of them sorts before the columns the tests add.
+fn stream_behind_far_air() -> WorldStream {
+    const HEIGHTS: i32 = 20;
+    let mut stream = WorldStream::new(WorldBootstrap {
+        local_player_unique_id: 1,
+        dimension: 0,
+        local_player_runtime_id: 1,
+        player_position: [8.0, 0.0, 8.0],
+        world_spawn_position: [0; 3],
+        air_network_id: 12_530,
+        block_network_ids_are_hashes: false,
+    });
+    stream.set_far_terrain_enabled(true);
+    stream.set_full_detail_radius(Some(2));
+    let now = Instant::now();
+    for index in 0..FAR_AIR_BACKLOG as i32 {
+        let column = index / HEIGHTS;
+        let key = SubChunkKey::new(0, column / 60 - 74, index % HEIGHTS, column % 60 - 30);
+        stream.record_known_air(key);
+        stream.mark_dirty_exact(key, now);
+    }
+    assert_eq!(stream.mesh.air_removals.len(), FAR_AIR_BACKLOG);
+    stream
+}
+
+/// Runs frames that publish and acknowledge removals only, until near terrain takes `column`;
+/// its geometry uploads at once, so only air receipts can hold it back.
+fn frames_until_near_drawn(stream: &mut WorldStream, column: ChunkKey, limit: usize) -> usize {
+    for key in stream.sections(column).collect::<Vec<_>>() {
+        if stream.mesh_requires_geometry(key)
+            && let Some(dirty) = stream.mesh.revisions.dirty(key)
+        {
+            let (revision, since) = (dirty.revision, dirty.since);
+            stream.mesh.mesh_jobs.remove_pending(&key);
+            stream.acknowledge_mesh_upload(key, revision, since, since);
+        }
+    }
+    for frame in 0..limit {
+        if stream.near_drawn_columns().1.any(|drawn| drawn == column) {
+            return frame;
+        }
+        stream.dispatch_mesh_jobs_with_limits([8.0, 0.0, 8.0], 0, REMOVALS_PER_FRAME);
+        let changes = stream.take_mesh_changes();
+        assert!(changes.len() <= REMOVALS_PER_FRAME);
+        for change in changes {
+            let WorldMeshChange::Remove {
+                key,
+                generation,
+                dirty_since,
+                ..
+            } = change
+            else {
+                panic!("zero geometry credit must only publish removals");
+            };
+            stream.acknowledge_mesh_upload(key, generation, dirty_since, dirty_since);
+        }
+    }
+    limit
+}
+
+/// A column arriving beside the camera publishes its air ahead of a whole far view's.
+#[test]
+fn a_near_column_hands_over_ahead_of_queued_far_air() {
+    let mut stream = stream_behind_far_air();
+    stream
+        .submit(1, inline_block_entity_event(1, 7, Vec::new()))
+        .unwrap();
+    complete_pending_decode_jobs(&mut stream);
+
+    let frames = frames_until_near_drawn(&mut stream, ChunkKey::new(0, 1, 0), 8);
+
+    assert!(frames <= 2, "near terrain waited {frames} frames");
+    assert!(
+        stream.mesh.air_removals.len() >= FAR_AIR_BACKLOG - 2 * REMOVALS_PER_FRAME,
+        "far air stays queued"
+    );
+}
+
+/// Air still queued from when its column was far moves ahead once the radius reaches it.
+#[test]
+fn a_promoted_column_brings_its_queued_air_forward() {
+    let mut stream = stream_behind_far_air();
+    let column = ChunkKey::new(0, 5, 0);
+    stream
+        .submit(1, inline_block_entity_event(column.x, 7, Vec::new()))
+        .unwrap();
+    complete_pending_decode_jobs(&mut stream);
+    assert!(!stream.wants_mesh(column));
+
+    stream.set_full_detail_radius(Some(6));
+
+    let frames = frames_until_near_drawn(&mut stream, column, 8);
+    assert!(frames <= 2, "near terrain waited {frames} frames");
+}
+
+/// A withdrawal still queued when its column is promoted again returns to the mesh workers
+/// without waiting for far air.
+#[test]
+fn a_repromoted_column_rebuilds_ahead_of_queued_far_air() {
+    let mut stream = stream_behind_far_air();
+    let column = ChunkKey::new(0, 5, 0);
+    stream
+        .submit(1, inline_block_entity_event(column.x, 7, Vec::new()))
+        .unwrap();
+    complete_pending_decode_jobs(&mut stream);
+    stream.set_full_detail_radius(Some(6));
+    stream.set_full_detail_radius(Some(2));
+    assert!(!stream.wants_mesh(column));
+    stream.set_full_detail_radius(Some(6));
+    let solid = stream
+        .sections(column)
+        .find(|key| stream.mesh_requires_geometry(*key))
+        .unwrap();
+    assert!(stream.mesh.air_removals.contains(solid));
+
+    stream.dispatch_mesh_jobs_with_limits([8.0, 0.0, 8.0], 0, REMOVALS_PER_FRAME);
+
+    assert!(!stream.mesh.air_removals.contains(solid));
+    assert!(
+        stream.mesh.mesh_jobs.lanes[RESIDENT_MESH_LANE]
+            .ready
+            .get(&solid)
+            .is_some()
+    );
+}
+
+/// A far column delivered empty hides cached far terrain, so its receipts skip the backlog too.
+#[test]
+fn a_far_column_delivered_empty_publishes_ahead_of_mixed_far_air() {
+    let mut stream = stream_behind_far_air();
+    let column = ChunkKey::new(0, 9, 0);
+    stream.submit(1, inline_air_event(column.x)).unwrap();
+    complete_pending_decode_jobs(&mut stream);
+    assert!(!stream.wants_mesh(column));
+
+    stream.dispatch_mesh_jobs_with_limits([8.0, 0.0, 8.0], 0, REMOVALS_PER_FRAME);
+
+    assert!(stream.sections(column).next().is_some());
+    assert!(
+        stream
+            .sections(column)
+            .all(|key| !stream.mesh.air_removals.contains(key))
+    );
+}

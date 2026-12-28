@@ -6,27 +6,90 @@ const REMOVAL_ROUTING_BATCH: usize = 16;
 /// Queued sections found to be air, by their pending revision; drained under removal credit.
 #[derive(Default)]
 pub(in crate::stream) struct AirRemovals {
-    entries: BTreeMap<SubChunkKey, u64>,
-    cursor: Option<SubChunkKey>, // Last entry examined, so bounded passes rotate.
+    entries: BTreeMap<(ChunkKey, i32), u64>, // Column first, so its sections are one range.
+    cursor: Option<(ChunkKey, i32)>,         // Last entry examined, so bounded passes rotate.
+    /// Columns served before the rest; one found without entries leaves the set.
+    near: HashSet<ChunkKey>,
 }
+
+/// Near columns by squared distance from the camera, farthest first.
+type NearestColumns = Vec<(u64, ChunkKey)>;
 
 impl AirRemovals {
     pub(in crate::stream) fn insert(&mut self, key: SubChunkKey, revision: u64) {
-        self.entries.insert(key, revision);
+        self.entries.insert((key.chunk(), key.y), revision);
     }
 
     pub(in crate::stream) fn remove(&mut self, key: SubChunkKey) {
-        self.entries.remove(&key);
+        self.entries.remove(&(key.chunk(), key.y));
+    }
+
+    /// Serves a column ahead of the rotation: one missing receipt leaves all of it to far terrain.
+    pub(in crate::stream) fn prioritize(&mut self, column: ChunkKey) {
+        self.near.insert(column);
+    }
+
+    /// Returns an evicted column's removals to the rotation.
+    pub(in crate::stream) fn deprioritize(&mut self, column: ChunkKey) {
+        self.near.remove(&column);
     }
 
     pub(in crate::stream) fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
 
+    fn column(&self, column: ChunkKey) -> impl Iterator<Item = (SubChunkKey, u64)> + '_ {
+        self.entries
+            .range((column, i32::MIN)..=(column, i32::MAX))
+            .map(entry)
+    }
+
+    /// The `limit` near columns closest to the camera.
+    fn nearest_columns(&mut self, view: SchedulerView, limit: usize) -> NearestColumns {
+        if self.entries.is_empty() {
+            self.near.clear();
+        }
+        let [x, _, z] = view.cell();
+        let mut nearest: NearestColumns = self
+            .near
+            .iter()
+            .map(|column| {
+                let [dx, dz] = [column.x.abs_diff(x), column.z.abs_diff(z)]
+                    .map(|distance| u64::from(distance).pow(2));
+                (dx.saturating_add(dz), *column)
+            })
+            .collect();
+        if nearest.len() > limit {
+            nearest.select_nth_unstable(limit);
+            nearest.truncate(limit);
+        }
+        nearest.sort_unstable_by(|a, b| b.cmp(a));
+        nearest
+    }
+
+    /// Up to `limit` entries of the `nearest` columns, closest first, without rotating.
+    fn next_near_batch(
+        &mut self,
+        nearest: &mut NearestColumns,
+        limit: usize,
+    ) -> Vec<(SubChunkKey, u64)> {
+        while let Some(&(_, column)) = nearest.last()
+            && self.column(column).next().is_none()
+        {
+            self.near.remove(&column);
+            nearest.pop();
+        }
+        nearest
+            .iter()
+            .rev()
+            .flat_map(|&(_, column)| self.column(column))
+            .take(limit)
+            .collect()
+    }
+
     /// Up to `limit` entries after the last one examined, wrapping past the end. Takes the
     /// cursor, so the caller marks each entry it examines.
     fn next_batch(&mut self, limit: usize) -> Vec<(SubChunkKey, u64)> {
-        let entry = |(key, revision): (&SubChunkKey, &u64)| (*key, *revision);
         let Some(start) = self.cursor.take() else {
             return self.entries.iter().map(entry).take(limit).collect();
         };
@@ -39,12 +102,12 @@ impl AirRemovals {
     }
 
     fn mark_examined(&mut self, key: SubChunkKey) {
-        self.cursor = Some(key);
+        self.cursor = Some((key.chunk(), key.y));
     }
 
     #[cfg(test)]
     pub(in crate::stream) fn contains(&self, key: SubChunkKey) -> bool {
-        self.entries.contains_key(&key)
+        self.entries.contains_key(&(key.chunk(), key.y))
     }
 
     #[cfg(test)]
@@ -53,7 +116,19 @@ impl AirRemovals {
     }
 }
 
+fn entry((&(column, y), &revision): (&(ChunkKey, i32), &u64)) -> (SubChunkKey, u64) {
+    (SubChunkKey::from_chunk(column, y), revision)
+}
+
 impl WorldStream {
+    /// Queues a removal, ahead of far ones when near terrain draws the resident section's column.
+    pub(in crate::stream) fn queue_air_removal(&mut self, key: SubChunkKey, revision: u64) {
+        self.mesh.air_removals.insert(key, revision);
+        if self.residency.resident.contains(&key) && self.wants_mesh(key.chunk()) {
+            self.mesh.air_removals.prioritize(key.chunk());
+        }
+    }
+
     /// Services staged results, then publishes and counts air without geometry ingress.
     pub(in crate::stream) fn dispatch_mesh_removals(
         &mut self,
@@ -89,9 +164,10 @@ impl WorldStream {
             self.budget.poll_deadline,
         );
         if authority == 0 {
-            self.route_air_removals(view, 0, scan_limit);
+            self.route_air_removals(view, &mut Vec::new(), 0, scan_limit);
             return 0;
         }
+        let mut nearest = self.mesh.air_removals.nearest_columns(view, scan_limit);
         for index in 0..REMOVAL_ROUTING_BATCH {
             if index != 0 && self.poll_budget_exhausted() {
                 break;
@@ -114,7 +190,7 @@ impl WorldStream {
                 && scanned < scan_limit
             {
                 let batch = REMOVAL_ROUTING_BATCH.min(scan_limit - scanned);
-                scanned += self.route_air_removals(view, authority - removed, batch);
+                scanned += self.route_air_removals(view, &mut nearest, authority - removed, batch);
             }
             let Some(candidate) = self.mesh.mesh_jobs.lanes[MESH_REMOVAL_LANE].ready.pop() else {
                 if scanned < scan_limit && !self.mesh.air_removals.is_empty() {
@@ -192,29 +268,35 @@ impl WorldStream {
         removed
     }
     /// Moves due air sections from the keyed set into the removal lane, where removals order by
-    /// priority under the poll deadline. Bounded attempts resume after the last key examined, so
-    /// stale entries are cleared and sections that need geometry again return to the worker queue
-    /// whatever the removal credit. Returns the number of entries examined.
+    /// priority under the poll deadline. The `nearest` columns go first and spend credit in
+    /// order, so each completes before the next. Bounded attempts on the rest resume after the
+    /// last key examined, so stale entries are cleared and sections that need geometry again
+    /// return to the worker queue whatever the removal credit. Returns the entries examined.
     fn route_air_removals(
         &mut self,
         view: SchedulerView,
+        nearest: &mut NearestColumns,
         removal_authority: usize,
         scan_budget: usize,
     ) -> usize {
+        let removals = &mut self.mesh.air_removals;
+        let near = removals.next_near_batch(nearest, scan_budget.min(removal_authority));
+        let rotating = near.is_empty();
+        let batch = if rotating {
+            removals.next_batch(scan_budget)
+        } else {
+            near
+        };
         let mut due = Vec::new();
         let mut scanned = 0;
-        for (attempt, (key, revision)) in self
-            .mesh
-            .air_removals
-            .next_batch(scan_budget)
-            .into_iter()
-            .enumerate()
-        {
+        for (attempt, (key, revision)) in batch.into_iter().enumerate() {
             if attempt != 0 && self.poll_budget_exhausted() {
                 break;
             }
             scanned += 1;
-            self.mesh.air_removals.mark_examined(key);
+            if rotating {
+                self.mesh.air_removals.mark_examined(key);
+            }
             let pending = self
                 .mesh
                 .mesh_jobs
@@ -267,5 +349,44 @@ mod tests {
         assert_eq!(removals.next_batch(2), [(key(1), 1), (key(2), 1)]);
         removals.mark_examined(key(2));
         assert_eq!(removals.next_batch(2), [(key(0), 1), (key(1), 1)]);
+    }
+
+    /// Near columns come whole and closest first, and leave the set once they have no entries.
+    #[test]
+    fn near_columns_drain_whole_and_closest_first() {
+        let key = |x, y| SubChunkKey::new(0, x, y, 0);
+        let view = SchedulerView {
+            position: [8.0, 200.0, 8.0],
+            forward: None,
+            startup_center: None,
+        };
+        let mut removals = AirRemovals::default();
+        for x in [-9, -2, 1] {
+            removals.insert(key(x, 0), 1);
+            removals.insert(key(x, 9), 1);
+        }
+        for x in [-2, 1, 5] {
+            removals.prioritize(key(x, 0).chunk());
+        }
+        let order = |nearest: NearestColumns| -> Vec<_> {
+            nearest
+                .into_iter()
+                .rev()
+                .map(|(_, column)| column.x)
+                .collect()
+        };
+        assert_eq!(order(removals.nearest_columns(view, 2)), [1, -2]);
+
+        let mut nearest = removals.nearest_columns(view, 8);
+        assert_eq!(
+            removals.next_near_batch(&mut nearest, 3),
+            [(key(1, 0), 1), (key(1, 9), 1), (key(-2, 0), 1)]
+        );
+        for (x, y) in [(1, 0), (1, 9), (-2, 0), (-2, 9)] {
+            removals.remove(key(x, y));
+        }
+        assert!(removals.next_near_batch(&mut nearest, 3).is_empty());
+        assert!(removals.near.is_empty());
+        assert_eq!(removals.next_batch(3), [(key(-9, 0), 1), (key(-9, 9), 1)]);
     }
 }
