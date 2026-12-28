@@ -140,7 +140,9 @@ impl LoginSequence {
             settings.view_distance_chunks,
             |start_game, item_registry| {
                 prepared_job = Some(preparation.submit(move || {
-                    prepare(packs, GameData::from_wire(&start_game, &item_registry))
+                    let mut data = GameData::from_wire(&start_game, &item_registry);
+                    data.pack_metadata = handoff.pack_metadata.map(Arc::from);
+                    prepare(packs, data)
                 }));
             },
         )

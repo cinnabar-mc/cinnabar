@@ -225,6 +225,13 @@ closes_when = "A sustained Hive session lasts and the cause is recorded."
 
 # Server resource packs
 [[gap]]
+id = "networking-pack-experiments"
+kind = "unverified"
+paths = ["core/proxy/session.go", "crates/protocol/src/login/session_join.rs", "crates/pack-runtime/src/pack_preparation.rs"]
+summary = "Joins with conflicting pack stack and StartGame experiments or base game versions lack a live retail comparison."
+closes_when = "A matched join verifies pack loading and level settings with conflicting declarations."
+
+[[gap]]
 id = "networking-pack-admission-limits"
 kind = "unverified"
 paths = ["crates/resource-pack/src", "crates/pack-json"]

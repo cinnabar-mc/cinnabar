@@ -377,6 +377,40 @@ const (
 	ConnectStageConnecting = "connecting"
 )
 
+// PackExperiment: One experiment as declared by the server's pack stack.
+type PackExperiment struct {
+	// Name: Experiment name, including unknown names.
+	Name string `json:"name"`
+	// Enabled: Current state of the toggle.
+	Enabled bool `json:"enabled"`
+}
+
+// PackMetadata: Pack negotiation for one session, independent of archive selection and StartGame settings.
+type PackMetadata struct {
+	// OfferRequired: Whether the offer required acquisition.
+	OfferRequired bool `json:"offer_required"`
+	// HasAddOnPacks: The offer declares add-ons.
+	HasAddOnPacks bool `json:"has_add_on_packs"`
+	// HasScripts: The offer declares scripts. This grants no permission to run them.
+	HasScripts bool `json:"has_scripts"`
+	// ForceDisableVibrantVisuals: The server requests that Vibrant Visuals be disabled.
+	ForceDisableVibrantVisuals bool `json:"force_disable_vibrant_visuals"`
+	// WorldTemplateUUID: Template identifier from the offer.
+	WorldTemplateUUID string `json:"world_template_uuid"`
+	// WorldTemplateVersion: Template version from the offer.
+	WorldTemplateVersion string `json:"world_template_version"`
+	// StackRequired: Whether the stack required application.
+	StackRequired bool `json:"stack_required"`
+	// BaseGameVersion: Base game version for pack loading.
+	BaseGameVersion string `json:"base_game_version"`
+	// Experiments: Stack toggles in packet order, including duplicates and disabled entries.
+	Experiments []PackExperiment `json:"experiments"`
+	// ExperimentsPreviouslyToggled: Experiment history supplied with the stack.
+	ExperimentsPreviouslyToggled bool `json:"experiments_previously_toggled"`
+	// EditorPackTypes: Requested built-in editor packs.
+	EditorPackTypes uint8 `json:"editor_pack_types"`
+}
+
 // CinnabarCosmeticSlot: One namespaced cosmetic item in a supported slot.
 type CinnabarCosmeticSlot struct {
 	// Slot: Catalog slot name.

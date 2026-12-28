@@ -161,6 +161,36 @@ fn a_join_with_the_same_packs_reuses_the_previous_compile() {
     );
 }
 
+/// Reusing compiled archives must never reuse the previous server's negotiation.
+#[test]
+fn reused_archives_take_the_current_joins_pack_metadata() {
+    let _cache = overlay_cache();
+    let kept = CompiledStacks::new();
+    let archive = every_subscriber_archive(41, b"a=b");
+    let data = protocol::GameData {
+        pack_metadata: Some(Arc::new(bridge::PackMetadata {
+            has_scripts: true,
+            experiments_previously_toggled: true,
+            ..Default::default()
+        })),
+        ..Default::default()
+    };
+    let first = prepare_join_with(
+        &kept,
+        &preparation(&archive, &data),
+        &data,
+        &CompileContext::default(),
+        &|| false,
+        JoinBases::default(),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(first.inputs.pack_metadata, data.pack_metadata);
+    let second = join(&kept, &archive);
+    assert!(Arc::ptr_eq(stack(&first), stack(&second)));
+    assert!(second.inputs.pack_metadata.is_none());
+}
+
 /// A rejoin with the player's packs keeps only the first join's copy of the server's archives.
 #[test]
 fn a_rejoin_over_the_players_packs_keeps_one_copy_of_the_server_archives() {

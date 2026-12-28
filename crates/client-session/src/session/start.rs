@@ -120,7 +120,9 @@ impl<P: Send + 'static> NetworkChannels<P> {
         };
         tracing::info!(
             base_game_version = %game_data.settings.base_game_version,
-            "level base game version"
+            level_experiments = game_data.settings.experiments.len(),
+            pack_experiments = game_data.pack_metadata.as_ref().map(|pack| pack.experiments.len()),
+            "session version and experiment counts"
         );
         let packs = match packs {
             None => return,

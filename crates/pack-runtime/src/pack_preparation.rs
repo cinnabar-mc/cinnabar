@@ -6,6 +6,8 @@ use std::{collections::HashSet, sync::Arc};
 /// Session facts needed to compile visuals again without another StartGame.
 #[derive(Clone, Debug, Default)]
 pub struct PackInputs {
+    /// This join's negotiation, even when a previous join compiled the same archives.
+    pub pack_metadata: Option<Arc<bridge::PackMetadata>>,
     pub blocks: protocol::CustomBlocks,
     pub icons: Vec<(Arc<str>, Arc<str>)>,
     pub block_items: Vec<(Arc<str>, Arc<str>)>,
@@ -117,6 +119,7 @@ pub fn prepare_session_packs(
     };
     PackPreparation {
         inputs: Arc::new(PackInputs {
+            pack_metadata: game_data.pack_metadata.clone(),
             blocks,
             icons: game_data.items.icon_keys.to_vec(),
             block_items: block_items.to_vec(),

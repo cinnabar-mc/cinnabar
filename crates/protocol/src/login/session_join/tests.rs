@@ -164,6 +164,11 @@ fn keep_prepared(
     (packs, game_data)
 }
 
+/// The same metadata a scripted pack negotiation produces in the core.
+fn pack_metadata() -> serde_json::Value {
+    serde_json::from_str(include_str!("../../../fixtures/session/pack_metadata.json")).unwrap()
+}
+
 fn identity(display_name: &str) -> serde_json::Value {
     serde_json::json!({"display_name": display_name, "xuid": "", "uuid": "00000000-0000-4000-8000-000000000001"})
 }
@@ -205,15 +210,27 @@ async fn check_handed_off_packs(cached: bool) {
         assert_eq!(request["protocol"], crate::PROTOCOL_VERSION);
         assert_eq!(request["client_data"]["ThirdPartyName"], "Fixture");
         assert_eq!(request["client_data"]["ClientRandomId"].as_i64(), Some(-7));
+        let mut start = StartGame {
+            runtime_id: ActorRuntimeID(RUNTIME_ID),
+            ..Default::default()
+        };
+        start.settings.base_game_version = "1.21.0".into();
+        start.settings.experiments.toggles.push(
+            bedrock_protocol_1_26_70::types::LevelExperimentToggle {
+                name: "other".into(),
+                enabled: true,
+            },
+        );
         core.send(handoff_frame(
             serde_json::json!({
                 "identity": {"display_name": "Account Player", "xuid": "2535", "uuid": "00000000-0000-4000-8000-000000000001"}, "client_cache": false, "packs_required": true,
+                "pack_metadata": pack_metadata(),
                 "packs": [
                     {"uuid": "00112233-4455-6677-8899-aabbccddeeff", "version": "1.0.0", "sub_pack": "high", "content_key": "a2V5LWE=", "size": 5, "cache": reference},
                     {"uuid": "11223344-5566-7788-99aa-bbccddeeff00", "version": "2.0.0", "sub_pack": "", "content_key": "", "size": 3},
                 ],
             }),
-            &[start_game()],
+            &[Packet::new(start)],
         ))
         .await;
         if !cached {
@@ -251,6 +268,16 @@ async fn check_handed_off_packs(cached: bool) {
     );
     let (joined, mut core) = tokio::join!(join, core);
     let (mut session, (handoff, game_data)) = joined.expect("join");
+    assert_eq!(
+        serde_json::to_value(game_data.pack_metadata.as_deref()).unwrap(),
+        pack_metadata()
+    );
+    assert_eq!(game_data.settings.base_game_version, "1.21.0");
+    assert_eq!(
+        &*game_data.settings.experiments,
+        &[(Arc::from("other"), true)]
+    );
+    assert!(!game_data.settings.experiments_previously_used);
     assert_eq!(session.identity().display_name, "Account Player");
     assert_eq!(session.identity().xuid, "2535");
     assert_eq!(game_data.world.local_player_runtime_id, RUNTIME_ID);
