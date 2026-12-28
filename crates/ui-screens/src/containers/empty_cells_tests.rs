@@ -262,3 +262,33 @@ fn occupied_cell_without_art_explicitly_clears_the_old_icon() {
     );
     assert_eq!(icons.len(), 1);
 }
+
+/// A label lays out a bounded prefix of its text, so the hover text stops growing there.
+#[test]
+fn hover_text_stops_once_one_label_is_full() {
+    let mut extra_data = vec![0xff, 0xff, 1, 10, 0, 0, 10, 7, 0];
+    extra_data.extend_from_slice(b"display");
+    extra_data.extend_from_slice(&[9, 4, 0]);
+    extra_data.extend_from_slice(b"Lore");
+    extra_data.push(8);
+    extra_data.extend_from_slice(&500i32.to_le_bytes());
+    for _ in 0..500 {
+        extra_data.extend_from_slice(&4_000u16.to_le_bytes());
+        extra_data.resize(extra_data.len() + 4_000, b'x');
+    }
+    extra_data.extend_from_slice(&[0; 10]);
+    let stack = NetworkItemStack {
+        network_id: 1,
+        count: 1,
+        extra_data: extra_data.into(),
+        ..NetworkItemStack::empty()
+    };
+    let text = super::hover_text(&Default::default(), &stack);
+    let limit = ui::UiLimits::MAX_LAYOUT_TEXT_BYTES;
+    assert!(
+        (limit..limit + 5_000).contains(&text.len()),
+        "{}",
+        text.len()
+    );
+    assert!(text.ends_with("§r§r"));
+}

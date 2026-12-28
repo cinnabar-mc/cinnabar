@@ -751,6 +751,14 @@ summary = "A server height of 32000 or more, which some servers send to new play
 closes_when = "Inputs carry the height the server sent, and a new player's join still loads the terrain around the final spawn."
 
 [[gap]]
+id = "movement-dimension-change-lifetime"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/client-world/src/actor_store/unspawned_local.rs", "crates/client-world/src/authority/local_actor_lifetime.rs"]
+summary = "A dimension change keeps the local player's server-owned flags and health but resets its poses, other attributes and body size, without a retail recording that shows what survives."
+closes_when = "A retail recording through a dimension change matches the flags, attributes and size this revision keeps."
+
+[[gap]]
 id = "movement-falling-block-motion"
 kind = "provisional"
 gate = "P3-MOVEMENT"

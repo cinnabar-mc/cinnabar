@@ -684,7 +684,7 @@ closes_when = "Terrain shading and fixed passes reach parity on that device."
 id = "rendering-terrain-table-paging"
 kind = "defect"
 paths = ["crates/render/src/chunk/gpu"]
-summary = "The compact four-buffer terrain table cannot page when its sources exceed one storage binding."
+summary = "The compact four-buffer terrain table cannot page when its sources exceed one storage binding, so a section larger than the binding stays undrawn."
 closes_when = "Larger tables page."
 
 [[gap]]

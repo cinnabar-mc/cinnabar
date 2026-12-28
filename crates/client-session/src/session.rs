@@ -232,6 +232,7 @@ impl WorldIngress {
 
 #[derive(Debug, Default)]
 struct ReadinessIngressCounter {
+    latest_sub_chunk_reply: AtomicU64,
     produced: AtomicU64,
     consumed: AtomicU64,
 }
@@ -287,6 +288,14 @@ fn wrap_readiness_tracked_event(
     event: WorldEvent,
 ) -> SequencedWorldEvent {
     let sequenced = sequencer.wrap(event);
+    if matches!(
+        &sequenced.event,
+        WorldEvent::SubChunks(_) | WorldEvent::SubChunkReplyAdmission(_)
+    ) {
+        readiness_ingress
+            .latest_sub_chunk_reply
+            .store(sequenced.sequence.get(), Ordering::Release);
+    }
     readiness_ingress.record_produced(&sequenced.event);
     sequenced
 }
@@ -522,25 +531,30 @@ impl<P> NetworkHandle<P> {
             Some(self.physics_reanchor.subscribe()),
             interaction,
         )
+        .map(drop)
     }
 
     pub fn send_hotbar_packet(&self, packet: Packet) -> Result<(), PacketSendError> {
         self.send_packet_with_confirmation(packet, None, None, None, None, None)
+            .map(drop)
     }
 
     /// Queues an unguarded movement-side packet such as a prediction sync.
     pub fn send_movement_packet(&self, packet: Packet) -> Result<(), PacketSendError> {
         self.send_packet_with_confirmation(packet, None, None, None, None, None)
+            .map(drop)
     }
 
     /// Queues a transfer acknowledgement without invalidating it on a physics reanchor.
     pub fn send_dimension_packet(&self, packet: Packet) -> Result<(), PacketSendError> {
         self.send_packet_with_confirmation(packet, None, None, None, None, None)
+            .map(drop)
     }
 
     /// Queues an inventory, swing or interaction packet ahead of this frame's movement.
     pub fn send_inventory_packet(&self, packet: Packet) -> Result<(), PacketSendError> {
         self.send_packet_with_confirmation(packet, None, None, None, None, None)
+            .map(drop)
     }
 
     /// Queues standalone packets together or not at all, so a swing never leaves without its
@@ -584,14 +598,16 @@ impl<P> NetworkHandle<P> {
             None,
             None,
         )
+        .map(drop)
     }
 
-    /// Queues one terrain request with the membership echoed after its successful write.
+    /// Queues one terrain request and returns the latest reply sequence already in session ingress.
+    /// The request remains buffered until the frame flush, so this cutoff precedes its wire send.
     pub fn send_sub_chunk_request(
         &self,
         receipt: SubChunkRequestReceipt,
         packet: Packet,
-    ) -> Result<(), PacketSendError> {
+    ) -> Result<u64, PacketSendError> {
         self.send_packet_with_confirmation(packet, Some(receipt), None, None, None, None)
     }
 
@@ -603,7 +619,7 @@ impl<P> NetworkHandle<P> {
         physics: Option<PhysicsSendIdentity>,
         physics_reanchor: Option<watch::Receiver<PositionAuthorityGeneration>>,
         interaction: Option<InteractionPacketGuard>,
-    ) -> Result<(), PacketSendError> {
+    ) -> Result<u64, PacketSendError> {
         if let Err(error) = self.flush_latency_reply() {
             return Err(match error {
                 BatchSendError::Full => PacketSendError::Full(packet),
@@ -616,6 +632,7 @@ impl<P> NetworkHandle<P> {
             Err(BatchSendError::Full) => return Err(PacketSendError::Full(packet)),
             Err(BatchSendError::Closed) => return Err(PacketSendError::Closed(packet)),
         };
+        let terrain_request = sub_chunk.is_some();
         permit.send(NetworkCommand::Send {
             packet,
             sub_chunk,
@@ -624,7 +641,14 @@ impl<P> NetworkHandle<P> {
             physics_reanchor,
             interaction,
         });
-        Ok(())
+        let reply_cutoff = if terrain_request {
+            self.readiness_ingress
+                .latest_sub_chunk_reply
+                .load(Ordering::Acquire)
+        } else {
+            0
+        };
+        Ok(reply_cutoff)
     }
 
     pub fn shutdown(&mut self) {

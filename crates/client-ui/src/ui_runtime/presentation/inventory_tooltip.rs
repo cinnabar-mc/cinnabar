@@ -237,12 +237,14 @@ pub(super) fn tooltip_lines(
             PotionSource::Bottle(form),
         ));
     }
-    for (id, level) in &display.enchantments {
-        lines.push(TooltipLine {
+    let enchantments = display.enchantments.iter();
+    push_shown(
+        &mut lines,
+        enchantments.map(|(id, level)| TooltipLine {
             text: enchantment_name(runtime, *id, *level),
             color: ENCHANT_COLOR,
-        });
-    }
+        }),
+    );
     if let Some(identifier) = identifier {
         if identifier == assets::facts::ARROW_IDENTIFIER
             && let Some(descriptor) = assets::potion::tipped_arrow_potion(stack.metadata)
@@ -257,9 +259,26 @@ pub(super) fn tooltip_lines(
         lines.extend(fireworks::lines(runtime, identifier, &stack.extra_data));
         lines.extend(contents::lines(runtime, ledger, identifier, &facts));
     }
-    lines.extend(display.lore.iter().map(|line| TooltipLine {
-        text: line.to_string(),
-        color: LORE_COLOR,
-    }));
+    push_shown(
+        &mut lines,
+        display.lore.iter().map(|line| TooltipLine {
+            text: line.to_owned(),
+            color: LORE_COLOR,
+        }),
+    );
     lines
+}
+
+/// Adds `more` until the lines fill the text one label lays out; later ones could never show.
+fn push_shown(lines: &mut Vec<TooltipLine>, more: impl Iterator<Item = TooltipLine>) {
+    // Joined, every line also takes at least a reset code and a line break.
+    let cost = |line: &TooltipLine| "§r\n".len() + line.text.len();
+    let mut used = lines.iter().map(cost).sum::<usize>();
+    for line in more {
+        if used >= ui::UiLimits::MAX_LAYOUT_TEXT_BYTES {
+            break;
+        }
+        used += cost(&line);
+        lines.push(line);
+    }
 }

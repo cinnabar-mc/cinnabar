@@ -6,6 +6,7 @@ impl WorldStream {
         key: SubChunkKey,
         mut collision_authoritative: bool,
     ) {
+        self.requests.forget_confirmation(key);
         self.requests.cancel_retry(key);
         let chunk = key.chunk();
         if collision_authoritative && self.authority.mark_sub_chunk_loaded(key).is_err() {
@@ -57,22 +58,98 @@ impl WorldStream {
             self.finish_requested_column(chunk);
         }
     }
-    pub(super) fn record_sub_chunk_reply_admissions(&mut self, batch: &SubChunkBatchEvent) {
+    pub(super) fn record_sub_chunk_reply_admissions(
+        &mut self,
+        sequence: u64,
+        batch: &SubChunkBatchEvent,
+    ) {
         for entry in &batch.entries {
-            self.record_sub_chunk_reply_admission_position(batch.dimension, entry.position);
+            let [x, y, z] = entry.position;
+            let key = SubChunkKey::new(batch.dimension, x, y, z);
+            let cache_id = entry
+                .diagnostics
+                .map_or(0, |metadata| metadata.cache_reply_id);
+            if self
+                .requests
+                .hold_reply(key, sequence, cache_id, entry.result.terrain_payload())
+            {
+                self.confirm_reply(key);
+                continue;
+            }
+            self.record_sub_chunk_reply_admission_position(sequence, key, cache_id);
         }
     }
     pub(super) fn record_sub_chunk_reply_admission(
         &mut self,
+        sequence: u64,
         admission: &SubChunkReplyAdmissionEvent,
     ) {
         for position in &admission.positions {
-            self.record_sub_chunk_reply_admission_position(admission.dimension, *position);
+            let [x, y, z] = *position;
+            let key = SubChunkKey::new(admission.dimension, x, y, z);
+            if self
+                .requests
+                .defer_cache_admission(key, sequence, admission.cache_reply_id)
+            {
+                continue;
+            }
+            // A retained ingress event may be submitted after dispatch. Its sequence
+            // still identifies the original reply as older than that dispatch.
+            if admission.cache_reply_id != 0
+                && let Some(pending) = self
+                    .requests
+                    .requested
+                    .get_mut(&key.chunk())
+                    .and_then(|column| column.get_mut(&key.y))
+                && sequence <= pending.reply_after_sequence
+            {
+                pending.reply_after_cache_id =
+                    pending.reply_after_cache_id.max(admission.cache_reply_id);
+            }
+            self.record_sub_chunk_reply_admission_position(sequence, key, admission.cache_reply_id);
         }
     }
-    fn record_sub_chunk_reply_admission_position(&mut self, dimension: i32, position: [i32; 3]) {
-        let key = SubChunkKey::new(dimension, position[0], position[1], position[2]);
-        if !self.column_is_data_interesting(key.chunk()) {
+    /// Only one confirmation request per slot can wait for outbound capacity.
+    fn confirm_reply(&mut self, key: SubChunkKey) {
+        if self.requests.retry_is_queued(key) {
+            return;
+        }
+        if !self.requests.confirmation_exhausted(key) {
+            match self.try_schedule_exact_retry(key) {
+                RetrySchedule::Scheduled => {
+                    self.requests.disarm_deadline(key);
+                    self.record_retry_scheduled(key);
+                    return;
+                }
+                RetrySchedule::NotExpected => return,
+                RetrySchedule::CapacityFull => {}
+            }
+        }
+        // Direct handoffs have no write receipt to arm normal timeout recovery.
+        if let Some(pending) = self
+            .requests
+            .requested
+            .get_mut(&key.chunk())
+            .and_then(|column| column.get_mut(&key.y))
+            && pending.response_deadline.is_none()
+        {
+            let due = Instant::now();
+            pending.response_deadline = Some(due);
+            self.requests.deadlines.insert((due, key));
+        }
+    }
+
+    fn record_sub_chunk_reply_admission_position(
+        &mut self,
+        sequence: u64,
+        key: SubChunkKey,
+        cache_reply_id: u64,
+    ) {
+        if !self.column_is_data_interesting(key.chunk())
+            || self
+                .requests
+                .reply_predates_dispatch(key, sequence, cache_reply_id)
+        {
             return;
         }
         let expected = self.requests.is_expected(key);

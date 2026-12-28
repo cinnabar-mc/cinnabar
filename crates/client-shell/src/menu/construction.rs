@@ -224,6 +224,7 @@ impl MenuRuntime {
                 player_skin,
                 dressing_room: initial.dressing_room,
                 dressing_room_worker: None,
+                focused_cosmetic: None,
                 skin_update_pending: false,
                 skin_outbound: None,
                 skin_packet_pending: None,

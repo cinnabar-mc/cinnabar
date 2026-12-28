@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn block_entity_y_is_valid(range: Option<DimensionRange>, y: i32) -> bool {
+pub(super) fn block_y_is_valid(range: Option<DimensionRange>, y: i32) -> bool {
     let Some(range) = range else {
         return false;
     };

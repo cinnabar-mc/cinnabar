@@ -1,7 +1,7 @@
 //! Owns a local session endpoint and its lease for an offline server.
 
 use super::{EndpointKind, PlatformStream};
-use crate::{BridgeError, FramedStream, MAX_FRAME_LEN};
+use crate::{BridgeError, FrameLimits, FramedStream};
 use std::{
     fs::{self, File, OpenOptions},
     io,
@@ -85,7 +85,7 @@ impl SessionListener {
             super::tune_unix_stream(&stream);
             PlatformStream::Unix(stream)
         };
-        Ok(FramedStream::with_max(stream, MAX_FRAME_LEN))
+        Ok(FramedStream::with_limits(stream, FrameLimits::CORE))
     }
 }
 
