@@ -209,6 +209,14 @@ closes_when = "A live run compares all three."
 
 # Combat and item use
 [[gap]]
+id = "gameplay-mining-swing-backpressure"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/gameplay/src/melee/admission.rs", "crates/gameplay/src/survival_mining.rs", "crates/gameplay/src/movement/outbox.rs"]
+summary = "Mining swings retry with their admitted inputs when the queue is full, but recovery order and conflicting break requests lack a matched retail capture."
+closes_when = "A retail capture confirms the order of the swing, creative action and movement input during recovery."
+
+[[gap]]
 id = "gameplay-attack-admission"
 kind = "defect"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"

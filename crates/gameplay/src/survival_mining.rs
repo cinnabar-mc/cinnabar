@@ -558,7 +558,7 @@ impl SurvivalMiningRuntime {
 
     /// Steps every unsent tick once and retains its destroy work on that sample,
     /// including silent progress or delay, so later presses cannot precede it.
-    /// Returns inventory effects for settlement; a break is predicted only after attachment.
+    /// Only attached ticks can emit swings or predict breaks. Returns inventory effects for settlement.
     pub fn step_ticks(
         &mut self,
         ticker: &mut MovementTicker,
@@ -590,10 +590,11 @@ impl SurvivalMiningRuntime {
                 self.predicted.take_if(|(predicted, _)| *predicted <= tick)
             {
                 payload.assign_request(&mut request_id);
-                if payload.swing {
-                    swing(tick);
-                }
+                let wants_swing = payload.swing;
                 if payload.attach(ticker, tick, &mut admitted) {
+                    if wants_swing {
+                        swing(tick);
+                    }
                     break;
                 }
                 self.machine.interrupt();
@@ -602,14 +603,15 @@ impl SurvivalMiningRuntime {
             let maintaining = self.machine != DestroyMachine::default();
             let mut payload = self.machine.step(input, motion, authority);
             payload.assign_request(&mut request_id);
-            if payload.swing {
-                swing(tick);
-            }
+            let wants_swing = payload.swing;
             let broken = payload.broken;
             if payload.is_empty() && !maintaining && self.machine == DestroyMachine::default() {
                 continue;
             }
             if payload.attach(ticker, tick, &mut admitted) {
+                if wants_swing {
+                    swing(tick);
+                }
                 broken.into_iter().for_each(&mut predict_break);
                 if let Some(position) = broken {
                     if let DestroyInput::Held(Some(target)) | DestroyInput::Continue(Some(target)) =
