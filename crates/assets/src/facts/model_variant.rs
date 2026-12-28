@@ -27,29 +27,36 @@ pub enum BlockModelVariant {
     Statue(CopperAge),
 }
 
-/// Legacy pack schema keys shared by block textures and sound materials.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub enum LegacyBlockAlias {
-    Grass,
-    Chain,
-    SeaLantern,
-    TripWire,
-    YellowFlower,
-    RedFlower,
-    Sapling,
+macro_rules! legacy_block_aliases {
+    ($($alias:ident => $name:literal),+ $(,)?) => {
+        /// Legacy pack schema keys shared by block textures and sound materials.
+        #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+        pub enum LegacyBlockAlias {
+            $($alias),+
+        }
+
+        impl LegacyBlockAlias {
+            /// Returns the pack schema key after registry membership has been resolved.
+            pub const fn name(self) -> &'static str {
+                match self {
+                    $(Self::$alias => $name),+
+                }
+            }
+
+            /// Whether a key is a known vanilla legacy alias.
+            pub fn is_pack_key(key: &str) -> bool {
+                matches!(key, $($name)|+)
+            }
+        }
+    };
 }
 
-impl LegacyBlockAlias {
-    /// Returns the pack schema key after registry membership has been resolved.
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Grass => "grass",
-            Self::Chain => "chain",
-            Self::SeaLantern => "seaLantern",
-            Self::TripWire => "tripWire",
-            Self::YellowFlower => "yellow_flower",
-            Self::RedFlower => "red_flower",
-            Self::Sapling => "sapling",
-        }
-    }
+legacy_block_aliases! {
+    Grass => "grass",
+    Chain => "chain",
+    SeaLantern => "seaLantern",
+    TripWire => "tripWire",
+    YellowFlower => "yellow_flower",
+    RedFlower => "red_flower",
+    Sapling => "sapling",
 }

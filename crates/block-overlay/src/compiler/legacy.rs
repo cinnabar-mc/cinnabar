@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use assets::legacy_resource_pack_block_alias;
+use assets::{facts::LegacyBlockAlias, legacy_resource_pack_block_alias};
 use protocol::{CustomMaterialInstance, CustomVisualComponents};
 use resource_pack::LayeredPackView;
 use serde_json::Value;
@@ -130,10 +130,12 @@ fn winning_materials<'a>(
     binding_name: Option<&str>,
 ) -> Option<&'a [CustomMaterialInstance]> {
     let bare = name.strip_prefix("minecraft:");
-    // The sidecar can retain the base pack's alias, even if this build knows no alias.
     // Bare and non-vanilla session identifiers can belong to custom blocks.
     let alias = bare.and_then(|_| legacy_resource_pack_block_alias(name));
-    let sidecar_alias = bare.and(binding_name);
+    let sidecar_alias = binding_name.filter(|key| {
+        bare.is_some()
+            || !LegacyBlockAlias::is_pack_key(key.strip_prefix("minecraft:").unwrap_or(key))
+    });
     [alias, sidecar_alias, bare, Some(name)]
         .into_iter()
         .flatten()

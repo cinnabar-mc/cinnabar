@@ -192,6 +192,42 @@ fn custom_cube_bindings_ignore_vanilla_aliases_from_the_sidecar() {
 }
 
 #[test]
+fn custom_cube_bindings_keep_explicit_custom_aliases() {
+    let base = base();
+    let exact = [114, 79, 53, 255];
+    let alias = [20, 30, 200, 255];
+    let terrain = json!({"texture_data":{
+        "exact":{"textures":"textures/exact"},
+        "alias":{"textures":"textures/alias"}
+    }});
+    for (name, binding_name) in [("addon:lamp", "addon:old_lamp"), ("lamp", "old_lamp")] {
+        let mut source = keys().block_sources()[0].clone();
+        source.name = name.into();
+        source.binding_name = binding_name.into();
+        let keys = MaterialKeys::from_entries([(1, "state")]).with_sources([], [], [source]);
+        let view = stack(&[
+            (
+                terrain.clone(),
+                json!({(name):{"textures":"exact"}}),
+                vec![("textures/exact", exact)],
+            ),
+            (
+                json!({}),
+                json!({(binding_name):{"textures":"alias"}}),
+                vec![("textures/alias", alias)],
+            ),
+        ]);
+        let compiled = compile(&view, &base, &keys);
+        let runtime = base.with_block_overlay(2, &compiled.overlay).unwrap();
+        let material = runtime
+            .resolve(NetworkIdMode::Sequential, 0)
+            .face(BlockFace::Up)
+            .material_id();
+        assert_eq!(material_color(&runtime, material), alias, "{name}");
+    }
+}
+
+#[test]
 fn vanilla_bedrock_binding_prefers_pack_layer_then_spelling() {
     let base = base();
     let mut bedrock = keys().block_sources()[0].clone();

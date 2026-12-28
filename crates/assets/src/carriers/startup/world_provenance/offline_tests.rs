@@ -18,14 +18,30 @@ fn installed_carriers_reject_stale_diagnostic_geometry() {
         .parent()
         .unwrap();
     let active_path = root.join(DEFAULT_ASSET_PATH);
-    // The legacy filename identifies the owner's captured failure fixture.
     let stale_path = active_path.with_file_name("vanilla-v2168.mcbea");
+    // In the protocol-2193 carrier, captured ID 15844 named this mushroom stem state.
+    let observed_id = 15844;
+    let observed_hash = 656_321_824;
+    let observed = pinned_block_identities()
+        .iter()
+        .find(|state| state.network_hash == observed_hash)
+        .expect("the state at protocol-2193 ID 15844 must still exist");
+    assert_eq!(observed.name, "minecraft:mushroom_stem");
+    assert_eq!(
+        observed.canonical_state,
+        r#"{"huge_mushroom_bits":{"type":"int","value":4}}"#
+    );
     if !active_path.is_file() {
         eprintln!("skipping carrier replay: installed active carrier absent");
         return;
     }
     let active = decode_installed(&active_path);
     verify_world_carrier(&active_path, &active).expect("active installed carrier matches checkout");
+    assert_eq!(
+        active.sequential_id_for_hash(observed_hash),
+        Some(observed.sequential_id),
+        "current carrier must resolve the state at protocol-2193 ID {observed_id}"
+    );
     let mut stems = pinned_block_identities()
         .iter()
         .filter(|state| state.name == "minecraft:mushroom_stem")
@@ -67,7 +83,10 @@ fn installed_carriers_reject_stale_diagnostic_geometry() {
             .to_string()
             .contains(&stale_path.display().to_string())
     );
-    eprintln!("CARRIER_REPLAY rejected={error}");
+    eprintln!(
+        "CARRIER_REPLAY id={observed_id} state={} rejected={error}",
+        observed.canonical_state
+    );
 }
 
 #[test]
