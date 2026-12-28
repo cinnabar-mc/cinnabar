@@ -172,6 +172,30 @@ fn late_custom_height_retires_committed_and_in_flight_outside_blocks() {
 }
 
 #[test]
+fn late_height_withdraws_the_last_uploaded_section_during_a_detail_scan() {
+    let mut stream = stream_in_dimension(1000);
+    let high = synced_block(1000, 300).update;
+    stream
+        .submit(1, WorldEvent::BlockUpdates(vec![high]))
+        .unwrap();
+    complete_pending_decode_jobs(&mut stream);
+    let (key, _) = split_block_update(high).unwrap();
+    let mesh = stream.mesh.mesh_jobs.pending.remove(&key).unwrap();
+    stream.acknowledge_mesh_upload(key, mesh.revision, mesh.since, Instant::now());
+
+    stream.budget.between_frames_service = true;
+    stream.set_full_detail_radius(Some(1));
+    stream.submit(2, custom_height()).unwrap();
+    complete_pending_decode_jobs(&mut stream);
+    assert_eq!(block_at(&stream, 300), None);
+    stream.dispatch_mesh_jobs_with_limits([0.0; 3], 0, 1);
+    assert!(matches!(
+        stream.pop_mesh_change(),
+        Some(WorldMeshChange::Remove { key: removed, .. }) if removed == key
+    ));
+}
+
+#[test]
 fn mixed_synced_batch_keeps_only_in_range_writes_and_actor_transitions() {
     let mut stream = server_height_stream();
     let heights = [-1, 0, 256, 255];

@@ -49,6 +49,7 @@ impl WorldStream {
             .copied()
             .filter(|key| key.dimension == dimension && !range.contains_sub_chunk_y(key.y))
             .collect::<Vec<_>>();
+        let now = Instant::now();
         stale.retain(|&key| {
             if self.authority.apply_all_air(key).is_err() {
                 self.record_normalization_error(NormalizationErrorReason::BlockMutationFailure);
@@ -60,10 +61,12 @@ impl WorldStream {
             self.residency.known_air.remove(&key);
             self.mesh.sections.retire(key);
             self.set_connectivity(key, None);
+            // Removing the last section can drop full-detail membership before the scan finishes.
+            self.mark_dirty_exact_ungated(key, now, false);
             true
         });
         if !stale.is_empty() {
-            self.mark_changed_sources(stale, Instant::now());
+            self.mark_changed_sources(stale, now);
         }
     }
 
