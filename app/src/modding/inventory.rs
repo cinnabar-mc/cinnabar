@@ -15,6 +15,12 @@ const _: () = assert!(mod_api::HOTBAR_SLOT_COUNT == protocol::HOTBAR_SLOT_COUNT)
 #[derive(Resource, Default)]
 pub(crate) struct DeferredSelection(Option<Selection>);
 
+impl session_scope::SessionScoped for DeferredSelection {
+    fn next_session(&mut self) -> Self {
+        Self::default()
+    }
+}
+
 /// A physical slot chosen in one observed world.
 struct Selection {
     scope: (u64, i32),

@@ -520,7 +520,7 @@ fn configure_systems(app: &mut App, watching: bool) {
             .before(ClientFrameSet::UiPublication)
             .before(crate::environment::update_atmosphere_frame),
     );
-    app.init_resource::<inventory::DeferredSelection>();
+    session_scope::SessionScopeExt::init_session_resource::<inventory::DeferredSelection>(app);
     app.add_systems(
         Update,
         inventory::apply_inventory_requests
