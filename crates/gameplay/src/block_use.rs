@@ -160,6 +160,21 @@ impl UseSurroundings {
             placed_collision_boxes(registry, held, self.destination(clicked, face).0);
     }
 
+    /// Whether the held candle has no room left in the clicked candles.
+    fn stands_on_full_candles(&self) -> bool {
+        let count = || {
+            let states = serde_json::from_str(self.clicked_canonical_state.as_deref()?).ok()?;
+            crate::placement_state::value(&states, P::Candles.name())?.as_u64()
+        };
+        self.held.placement == R::Candle
+            && self.held.identity.is_some()
+            && self.held.identity == self.clicked.identity
+            && count().is_some_and(|count| {
+                crate::placement_state::maximum(self.clicked, P::Candles)
+                    .is_some_and(|most| count >= most)
+            })
+    }
+
     /// The cell a placement fills: the clicked block when it is replaceable,
     /// otherwise the neighbor across the clicked face.
     pub fn destination(&self, clicked: [i32; 3], face: u8) -> ([i32; 3], bool) {
@@ -265,6 +280,9 @@ impl LocalUse {
         }
         // Ladders require a side face even if the destination is free.
         if surroundings.held.traits.contains(T::LADDER) && face < 2 {
+            return Self::Nothing;
+        }
+        if face == 1 && surroundings.stands_on_full_candles() {
             return Self::Nothing;
         }
         let (cell, free) = surroundings.destination(clicked, face);

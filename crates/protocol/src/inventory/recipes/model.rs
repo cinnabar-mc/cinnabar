@@ -172,6 +172,32 @@ impl RecipeUpdate {
     pub(in crate::inventory) fn unavailable() -> Self {
         Self { batch: None }
     }
+
+    /// Leaves results that name `block` without one. The batch is credited once and cannot be
+    /// copied, so only an update nothing else holds can change.
+    pub(in crate::inventory) fn clear_result_block(&mut self, block: u32) {
+        let Some(batch) = &mut self.batch else { return };
+        let Some(batch) = Arc::get_mut(batch) else {
+            debug_assert!(false, "recipe results changed after a catalog took them");
+            return;
+        };
+        let crafting = batch
+            .records
+            .iter_mut()
+            .filter_map(|record| record.recipe.as_deref_mut())
+            .flat_map(|recipe| {
+                std::iter::once(&mut recipe.output).chain(recipe.extra_outputs.iter_mut())
+            })
+            .map(|output| &mut output.block);
+        let screen = Arc::make_mut(&mut batch.screen)
+            .recipes
+            .iter_mut()
+            .filter_map(|recipe| recipe.output.as_mut())
+            .map(|output| &mut output.block_runtime_id);
+        for named in crafting.chain(screen).filter(|named| **named == block) {
+            *named = 0;
+        }
+    }
 }
 
 impl PartialEq for RecipeUpdate {

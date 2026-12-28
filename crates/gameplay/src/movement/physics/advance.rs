@@ -172,6 +172,7 @@ impl LocalPhysicsController {
             );
             input.liquid_flow_enabled = Some(self.modes.mode() != sim::MovementMode::Flying);
             let mut forced_sneak = false;
+            let mut can_auto_jump = false;
             let mut start_sprinting = false;
             let mut refused_sprint = false;
             let mut flight_request = None;
@@ -221,6 +222,7 @@ impl LocalPhysicsController {
                     input.glide_ascent = choice.glide_ascent;
                     input.sneaking = choice.sneaking;
                     forced_sneak = choice.forced_sneak;
+                    can_auto_jump = choice.can_auto_jump;
                     flight_request = choice.flight_request;
                     if flight_request.is_some() {
                         before_flight_action = Some(state.clone());
@@ -244,6 +246,11 @@ impl LocalPhysicsController {
                 input.sneaking = false;
             }
             speed::apply_sprint_speed(&mut movement_speed, &mut input, start_sprinting);
+            let touch_auto_jump = context.touch_auto_jump && !input.jumping;
+            if touch_auto_jump {
+                jump_repeated =
+                    input_requests::apply_auto_jump(state, &mut input, can_auto_jump, world);
+            }
             self.modes.record_controls(input, context.input.sneak_down);
             // A rider's position is its seat on the mount, not a simulated result.
             let seated = if input.mode == sim::MovementMode::Riding {
@@ -379,6 +386,7 @@ impl LocalPhysicsController {
                         intent: context.mode_intent,
                         jump_edge: self.jump.jump_edge_pending,
                         jump_down: observed.jump_down,
+                        touch_auto_jump,
                         requested_sneak: sneak_request,
                         sneak_down: context.input.sneak_down,
                         requested_sprint: sprint_request,

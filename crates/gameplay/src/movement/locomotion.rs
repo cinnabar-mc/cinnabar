@@ -122,6 +122,8 @@ pub(super) struct ModeObservation {
 /// One tick's selected mode plus whether a low ceiling forces the sneak pose.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct ModeChoice {
+    /// This tick has ordinary walking controls and a surface that permits a ledge jump.
+    pub can_auto_jump: bool,
     pub mode: MovementMode,
     /// Set on a flight toggle tick, whose physics keep the preceding flight state.
     pub travel_mode: Option<MovementMode>,
@@ -377,6 +379,7 @@ impl ModeTracker {
             self.previous_feet = Some(observed.feet);
             self.sneaking = false;
             return Ok(ModeChoice {
+                can_auto_jump: false,
                 mode: self.mode,
                 travel_mode: None,
                 sneaking: false,
@@ -417,6 +420,7 @@ impl ModeTracker {
             self.previous_feet = Some(observed.feet);
             self.fall_fly_ticks = 0;
             return Ok(ModeChoice {
+                can_auto_jump: false,
                 mode: MovementMode::Riding,
                 travel_mode: None,
                 sneaking: false,
@@ -545,6 +549,19 @@ impl ModeTracker {
         self.sprint_request_released =
             (self.sprint_request_released || liquid_stop) && !self.sprinting;
         Ok(ModeChoice {
+            can_auto_jump: mode.is_walking()
+                && travel_mode.is_none()
+                && !intent.no_clip
+                && !observed.sneaking
+                && !pose.sneaking
+                && !observed.spinning
+                && !sampled.value.in_water
+                && !sampled.value.in_lava
+                && !sampled.value.on_climbable
+                && !sampled.value.in_scaffolding
+                && !sampled.value.in_powder_snow
+                && !sampled.value.in_cobweb
+                && sampled.value.surface_response != sim::SurfaceResponse::Honey,
             mode,
             travel_mode,
             sneaking: pose.sneaking,

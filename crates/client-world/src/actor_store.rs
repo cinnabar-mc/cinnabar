@@ -45,8 +45,8 @@ const DEFAULT_ACTOR_COLLISION_HEIGHT: f32 = 1.8;
 
 /// A sleeping player's offset from its feet to its native actor-state position (its eye).
 pub const SLEEPING_PLAYER_NETWORK_OFFSET: f32 = 0.2;
-/// A vanilla falling block's network offset, for its vanilla box height.
-const FALLING_BLOCK_HEIGHT: f32 = 0.98;
+/// Width and height of a falling block whose size the server omits.
+const FALLING_BLOCK_SIZE: f32 = 0.98;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ActorApplyResult {
@@ -355,10 +355,10 @@ impl ActorSnapshot {
             Some(ActorMetadataValue::Float(height)) if height.is_finite() && *height >= 0.0 => {
                 *height
             }
-            _ => FALLING_BLOCK_HEIGHT,
+            _ => FALLING_BLOCK_SIZE,
         };
         let offset =
-            self.entity_fact.network_y_offset * height * self.render_scale() / FALLING_BLOCK_HEIGHT;
+            self.entity_fact.network_y_offset * height * self.render_scale() / FALLING_BLOCK_SIZE;
         if offset.is_finite() {
             offset
         } else {

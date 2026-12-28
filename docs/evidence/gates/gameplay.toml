@@ -666,3 +666,11 @@ gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
 paths = ["app/src/runtime/world.rs", "app/src/item_use/server_cooldowns.rs"]
 summary = "A cooldown the server starts after an item attack transaction can already count in that transaction's reply."
 closes_when = "Server cooldowns apply in packet order with transaction replies."
+
+[[gap]]
+id = "gameplay-mislabelled-item-blocks"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/protocol/src/inventory/air_blocks.rs", "app/src/runtime/network/equipment.rs"]
+summary = "Bedrock 26.30 drops any block a server names that is not the item's and restores the item's own, but here only air is dropped, a block item labelled with air is left with none, and a held item known only from its equipment packet keeps the label."
+closes_when = "A mislabelled block item is sent with its own block, and held items known only from equipment follow the same rule."

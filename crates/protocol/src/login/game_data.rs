@@ -8,10 +8,10 @@ use bedrock_protocol_1_26_70::{
 };
 
 use crate::{
-    CLASSIC_OVERWORLD_RANGE, CustomBlocks, DeathRules, DimensionRange, GameModeUpdate, HudRules,
-    InventoryAuthority, ItemComponents, ItemRegistryEvent, LEGACY_OVERWORLD_RANGE,
-    MODERN_OVERWORLD_RANGE, PlayerGameMode, WorldBootstrap, WorldEnvironmentBootstrap,
-    WorldPacketError,
+    BaseGameVersion, CLASSIC_OVERWORLD_RANGE, CustomBlocks, DeathRules, DimensionRange,
+    GameModeUpdate, HudRules, InventoryAuthority, ItemComponents, ItemRegistryEvent,
+    LEGACY_OVERWORLD_RANGE, MODERN_OVERWORLD_RANGE, PlayerGameMode, WorldBootstrap,
+    WorldEnvironmentBootstrap, WorldPacketError,
     item::{normalize_item_registry, with_block_items},
 };
 
@@ -86,6 +86,11 @@ impl GameData {
     /// Reads every startup fact from the decoded StartGame and item registry.
     pub(crate) fn from_wire(start_game: &StartGame, item_registry: &ItemRegistry) -> Self {
         let movement = &start_game.movement_settings;
+        let base_game_version = start_game
+            .settings
+            .base_game_version
+            .to_string_lossy()
+            .into_owned();
         Self {
             world: WorldBootstrap::from_start_game(start_game),
             level_name: Arc::from(start_game.level_name.to_string_lossy()),
@@ -94,11 +99,7 @@ impl GameData {
             environment: WorldEnvironmentBootstrap::from_start_game(start_game),
             pack_metadata: None,
             settings: StartupSettings {
-                base_game_version: start_game
-                    .settings
-                    .base_game_version
-                    .to_string_lossy()
-                    .into_owned(),
+                base_game_version: base_game_version.clone(),
                 experiments: start_game
                     .settings
                     .experiments
@@ -128,7 +129,10 @@ impl GameData {
                 player_game_mode_uses_world_default: PlayerGameMode::bootstrap_uses_world_default(
                     start_game,
                 ),
-                overworld_range: generator_overworld_range(start_game.settings.generator_type),
+                overworld_range: generator_overworld_range(
+                    start_game.settings.generator_type,
+                    BaseGameVersion::parse(&base_game_version),
+                ),
             },
             items: StartupItems::from_wire(&with_block_items(item_registry, start_game)),
             custom_blocks: CustomBlocks::from_start_game(start_game),
@@ -138,15 +142,25 @@ impl GameData {
     }
 }
 
+/// The level base game version that introduced the modern overworld height.
+const CAVES_AND_CLIFFS_VERSION: [u16; 3] = [1, 18, 0];
+
 /// The overworld range vanilla derives from the level generator when no overworld
 /// dimension is defined. Legacy ("Old") worlds keep the 128-block Pocket Edition
-/// height and unrecognised generators use 0..256. Overworld, Flat and Void keep the
-/// modern range; vanilla can also give them 0..256 from level state not modelled here.
-const fn generator_overworld_range(generator: LevelGeneratorType) -> DimensionRange {
+/// height and unrecognised generators use 0..256. Overworld, Flat and Void use the
+/// modern range unless the level's base game version predates 1.18.0, which keeps
+/// the classic 256-block overworld; any version keeps the modern range.
+fn generator_overworld_range(
+    generator: LevelGeneratorType,
+    base_game_version: BaseGameVersion,
+) -> DimensionRange {
     match generator {
         LevelGeneratorType::Legacy => LEGACY_OVERWORLD_RANGE,
         LevelGeneratorType::Overworld | LevelGeneratorType::Flat | LevelGeneratorType::Void => {
-            MODERN_OVERWORLD_RANGE
+            match base_game_version.version() {
+                Some(version) if version < CAVES_AND_CLIFFS_VERSION => CLASSIC_OVERWORLD_RANGE,
+                _ => MODERN_OVERWORLD_RANGE,
+            }
         }
         LevelGeneratorType::Nether
         | LevelGeneratorType::TheEnd
@@ -328,6 +342,34 @@ mod tests {
                 "generator {classic}"
             );
         }
+    }
+
+    /// Levels whose base game version predates 1.18.0 keep the classic overworld
+    /// height, which matches the server's sub-chunk bounds. Any version keeps the
+    /// generator's modern range.
+    #[test]
+    fn pre_caves_and_cliffs_base_game_version_uses_the_classic_overworld_range() {
+        let range = |raw: i32, version: &str| {
+            let mut start_game = StartGame::default();
+            start_game.settings.generator_type = LevelGeneratorType::from(raw);
+            start_game.settings.base_game_version = version.into();
+            GameData::from_wire(&start_game, &ItemRegistry::default())
+                .settings
+                .overworld_range
+        };
+        for modern in [1, 2, 5] {
+            assert_eq!(
+                range(modern, "1.16.100"),
+                CLASSIC_OVERWORLD_RANGE,
+                "generator {modern}"
+            );
+            assert_eq!(range(modern, "1.17.41"), CLASSIC_OVERWORLD_RANGE);
+            assert_eq!(range(modern, "1.18.0"), MODERN_OVERWORLD_RANGE);
+            assert_eq!(range(modern, "1.20.10"), MODERN_OVERWORLD_RANGE);
+            assert_eq!(range(modern, "*"), MODERN_OVERWORLD_RANGE);
+        }
+        assert_eq!(range(0, "1.16.100"), LEGACY_OVERWORLD_RANGE);
+        assert_eq!(range(3, "1.16.100"), CLASSIC_OVERWORLD_RANGE);
     }
 
     #[test]
