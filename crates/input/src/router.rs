@@ -217,12 +217,29 @@ impl SemanticInputRouter {
     /// Keeps one desktop control out of gameplay until its physical release.
     /// Other held controls and pointer motion remain available in the routed frame.
     pub fn consume_control(&mut self, control: PhysicalControl) {
-        let control = match control {
-            PhysicalControl::KeyboardUsage(code) => QuarantinedControl::KeyboardUsage(code),
-            PhysicalControl::MouseButton(code) => QuarantinedControl::MouseButton(code),
-            _ => return,
-        };
-        push_quarantine(&mut self.quarantined_controls, control);
+        if let Some(control) = QuarantinedControl::desktop(control) {
+            push_quarantine(&mut self.quarantined_controls, control);
+        }
+    }
+
+    /// Keeps one press of a desktop control out of gameplay until its physical release. `later`
+    /// is how many presses of the control follow it in the routed frame, so its other presses
+    /// in an ordered batch still act. Without that press in a batch, consumes the control.
+    pub fn consume_press(&mut self, control: PhysicalControl, later: usize) {
+        if let Some(quarantined) = QuarantinedControl::desktop(control)
+            && let Some(events) = self
+                .pending
+                .as_mut()
+                .and_then(|frame| frame.desktop_events.as_mut())
+            && let Some(event) = events.press_index(control, later)
+        {
+            events.consumed.push(crate::ordered::ConsumedPress {
+                event,
+                control,
+                fresh: !self.quarantined_controls.contains(&quarantined),
+            });
+        }
+        self.consume_control(control);
     }
 
     pub fn finalize(&mut self) -> Result<ActionSnapshot, RouterError> {

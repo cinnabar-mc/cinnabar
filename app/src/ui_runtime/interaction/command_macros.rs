@@ -6,14 +6,15 @@ use semantic_input::PhysicalControl;
 use crate::semantic_controls::SemanticInputRuntime;
 use client_shell::{menu::MenuRuntime, ui_resources::UiRuntimeResource};
 
-/// Sends the matching gameplay macro and retires only its sampled control. A press that runs no
-/// macro leaves the runtime unchanged.
+/// Sends the matching gameplay macro and retires only the press that ran it, which had `later`
+/// more presses of its control in this frame. A press that runs no macro leaves the runtime
+/// unchanged.
 pub(super) fn dispatch(
     menu: Option<&MenuRuntime>,
     runtime: &mut ResMut<UiRuntimeResource>,
     player: &player_state::PlayerState,
     modifiers: semantic_input::ModifierChord,
-    control: Option<PhysicalControl>,
+    (control, later): (Option<PhysicalControl>, usize),
     now_millis: u64,
     semantic: Option<&mut SemanticInputRuntime>,
 ) -> bool {
@@ -25,7 +26,7 @@ pub(super) fn dispatch(
     };
     let _ = runtime.queue_chat_message(&command, now_millis);
     if let Some(semantic) = semantic {
-        semantic.consume_control(control);
+        semantic.consume_press(control, later);
     }
     true
 }
@@ -53,7 +54,7 @@ pub(super) fn dispatch_mouse(
     runtime: &mut ResMut<UiRuntimeResource>,
     player: &player_state::PlayerState,
     modifiers: semantic_input::ModifierChord,
-    button: MouseButton,
+    (button, later): (MouseButton, usize),
     now_millis: u64,
     semantic: Option<&mut SemanticInputRuntime>,
 ) -> bool {
@@ -62,7 +63,11 @@ pub(super) fn dispatch_mouse(
         runtime,
         player,
         modifiers,
-        client_shell::physical_input::mouse_button_code(button).map(PhysicalControl::MouseButton),
+        (
+            client_shell::physical_input::mouse_button_code(button)
+                .map(PhysicalControl::MouseButton),
+            later,
+        ),
         now_millis,
         semantic,
     )

@@ -30,11 +30,30 @@ pub(crate) const POINTER_BUTTONS: [(MouseButton, &str); semantic_input::MAX_MOUS
     (MouseButton::Other(7), "Mouse8"),
 ];
 
+/// Finds a button's place in [`POINTER_BUTTONS`] by its Controls code, since window backends
+/// number the extra buttons differently.
+pub(crate) fn pointer_button(button: MouseButton) -> Option<usize> {
+    use client_shell::physical_input::mouse_button_code;
+    let code = mouse_button_code(button)?;
+    POINTER_BUTTONS
+        .iter()
+        .position(|(candidate, _)| mouse_button_code(*candidate) == Some(code))
+}
+
 /// Physical controls already consumed before gameplay reads this frame's ordered events.
 #[derive(Resource, Default)]
 pub(crate) struct ReservedControls {
     pub keys: Vec<String>,
     pub scroll: bool,
+}
+
+impl ReservedControls {
+    /// Whether a mod withholds this mouse button from the game.
+    pub(crate) fn withholds(&self, button: MouseButton) -> bool {
+        !self.keys.is_empty()
+            && pointer_button(button)
+                .is_some_and(|index| self.keys.iter().any(|key| key == POINTER_BUTTONS[index].1))
+    }
 }
 
 #[derive(Resource, Default)]
@@ -144,6 +163,11 @@ impl SemanticInputRuntime {
     /// Consumes one UI-owned desktop control in the already sampled gameplay frame.
     pub(crate) fn consume_control(&mut self, control: semantic_input::PhysicalControl) {
         self.router.consume_control(control);
+    }
+
+    /// Consumes one press of a desktop control that had `later` more presses in this frame.
+    pub(crate) fn consume_press(&mut self, control: semantic_input::PhysicalControl, later: usize) {
+        self.router.consume_press(control, later);
     }
 
     pub fn release_all(&mut self, reason: ReleaseReason) {

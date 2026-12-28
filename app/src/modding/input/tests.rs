@@ -409,7 +409,15 @@ fn reserved_controls_stay_capturable_but_do_not_satisfy_native_pulse_gates() {
 #[test]
 fn mouse_button_reservations_preserve_raw_edges_and_holds() {
     let window = Entity::PLACEHOLDER;
-    for (button, name) in POINTER_BUTTONS {
+    let mut buttons = POINTER_BUTTONS.to_vec();
+    // X11 and Wayland number the buttons after Forward in their own ranges.
+    if cfg!(target_os = "linux") {
+        buttons.extend([
+            (MouseButton::Other(10), "Mouse6"),
+            (MouseButton::Other(0x119), "Mouse8"),
+        ]);
+    }
+    for (button, name) in buttons {
         let mut physical = PhysicalControls::default();
         let mut events = Messages::default();
         let mut mouse = ButtonInput::default();

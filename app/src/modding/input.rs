@@ -6,7 +6,7 @@ mod scroll;
 use field::PanelSample;
 
 use super::{MenuRuntime, ModRuntime};
-use crate::semantic_controls::POINTER_BUTTONS;
+use crate::semantic_controls::{POINTER_BUTTONS, pointer_button};
 use bevy::{
     ecs::{message::MessageCursor, system::SystemParam},
     input::{
@@ -243,11 +243,12 @@ pub(super) fn prepare_mod_input(
         let seed_pointer = !physical.held_seeded;
         physical.seed_held(keys.get_pressed());
         if seed_pointer && let Some(buttons) = mouse.as_ref() {
-            for (button, name) in POINTER_BUTTONS {
-                physical.track_held(
-                    name.into(),
-                    buttons.pressed(button) && !buttons.just_pressed(button),
-                );
+            for button in buttons.get_pressed() {
+                if !buttons.just_pressed(*button)
+                    && let Some(index) = pointer_button(*button)
+                {
+                    physical.track_held(POINTER_BUTTONS[index].1.into(), true);
+                }
             }
         }
     }
@@ -860,10 +861,17 @@ fn consume_reserved(
         keys.reset(key);
     }
     if let Some(mouse) = mouse {
-        for (button, name) in POINTER_BUTTONS {
-            if is_reserved(name) {
-                mouse.reset(button);
-            }
+        let consumed_buttons: Vec<_> = mouse
+            .get_pressed()
+            .chain(mouse.get_just_pressed())
+            .chain(mouse.get_just_released())
+            .copied()
+            .filter(|button| {
+                pointer_button(*button).is_some_and(|index| is_reserved(POINTER_BUTTONS[index].1))
+            })
+            .collect();
+        for button in consumed_buttons {
+            mouse.reset(button);
         }
     }
     if let Some(consumed) = consumed.as_mut() {

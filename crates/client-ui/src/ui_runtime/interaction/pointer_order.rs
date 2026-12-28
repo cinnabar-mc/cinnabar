@@ -43,6 +43,17 @@ impl<B: Copy> PointerRouter<B> {
         self.next_before_key(usize::MAX)
     }
 
+    /// How many presses of `button` are left after the ones already taken.
+    pub fn later(&self, button: B) -> usize
+    where
+        B: PartialEq,
+    {
+        self.presses[self.next..]
+            .iter()
+            .filter(|(_, candidate)| *candidate == button)
+            .count()
+    }
+
     /// Records the screen state at an input boundary; a screen that was closed at the previous
     /// observation and is open now counts as a new opening.
     pub fn observe(&mut self, open: bool) {
