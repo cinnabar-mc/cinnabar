@@ -27,11 +27,14 @@ impl InventoryRequests {
     }
 
     /// Queues this callback's requests behind those the client has yet to take. Its final
-    /// selection always applies; the queue's cap covers only the ledger requests.
+    /// selection replaces an earlier one; the queue's cap covers only the ledger requests.
     pub(super) fn commit(&mut self) {
         let selects =
             |request: &InventoryRequest| matches!(request, InventoryRequest::SelectHotbar { .. });
         let last = self.pending.iter().rposition(selects);
+        if last.is_some() {
+            self.committed.retain(|request| !selects(request));
+        }
         let mut queued = self.committed.iter().filter(|r| !selects(r)).count();
         for (index, request) in self.pending.drain(..).enumerate() {
             let keep = if selects(&request) {
@@ -131,6 +134,11 @@ impl Instance {
     /// Consumes the committed requests once.
     pub(crate) fn take_inventory_requests(&mut self) -> Vec<InventoryRequest> {
         std::mem::take(&mut self.store.data_mut().inventory.committed)
+    }
+
+    /// Identifies the guest while it may still change the inventory; a restarted guest differs.
+    pub(crate) fn inventory_owner(&self) -> Option<u64> {
+        (self.is_active() && self.store.data().grants.inventory).then_some(self.filter_identity)
     }
 }
 
@@ -326,10 +334,12 @@ mod tests {
         }
         state.inventory.commit();
 
-        state.inventory.begin();
-        state.fill_recipe(99).unwrap().unwrap();
-        state.select_hotbar(8).unwrap().unwrap();
-        state.inventory.commit();
+        for slot in [3, 8] {
+            state.inventory.begin();
+            state.fill_recipe(99).unwrap().unwrap();
+            state.select_hotbar(slot).unwrap().unwrap();
+            state.inventory.commit();
+        }
         assert_eq!(state.inventory.committed.len(), MAX_INVENTORY_REQUESTS + 1);
         assert_eq!(
             state.inventory.committed.last(),

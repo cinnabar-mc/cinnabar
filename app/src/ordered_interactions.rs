@@ -362,7 +362,7 @@ pub(crate) fn drain(world: &mut World, phase: DispatchPhase, windows: &mut Prima
     run_cached(world, crate::item_use::ordered::flush_release, ())
         .expect("ordered release carrier");
     #[cfg(not(target_arch = "wasm32"))]
-    crate::modding::inventory::drain_deferred_selection(world);
+    crate::modding::inventory::drain_deferred_selection(world, active);
     let stop_ready = crate::block_use::ordered::run_fence(
         world,
         !active || snapshot.authority_released || runtime.frames.quarantined(),
