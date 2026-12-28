@@ -282,6 +282,22 @@ fn long_cosmetic_names_stay_on_one_line_inside_their_tile() {
 }
 
 #[test]
+fn the_open_slot_tab_keeps_keyboard_focus_without_taking_clicks() {
+    let mut view = view(STARTER_SKIN_NAMES.len());
+    let wardrobe = Arc::make_mut(&mut view.dressing_room);
+    wardrobe.section = DressingRoomSection::Cosmetics;
+    let open = command(Action::SetCosmeticCategory(wardrobe.cosmetic_category));
+    let mut focusable = false;
+    let (_, hits, _) = paint(HashMap::new(), |canvas| {
+        canvas.capture_focus = true;
+        draw(canvas, &view, [1280.0, 720.0]).unwrap();
+        focusable = canvas.focus_hits.iter().any(|(action, _)| *action == open);
+    });
+    assert!(focusable);
+    assert!(hits.iter().all(|(action, _)| *action != open));
+}
+
+#[test]
 fn busy_cosmetics_block_category_changes() {
     let mut view = view(STARTER_SKIN_NAMES.len());
     let wardrobe = Arc::make_mut(&mut view.dressing_room);

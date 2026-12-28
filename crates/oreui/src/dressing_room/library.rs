@@ -152,12 +152,13 @@ fn category_tabs(
             .iter()
             .position(|category| *category == view.dressing_room.cosmetic_category)
             .unwrap_or(row.len());
-        widgets::tabs(
+        widgets::tab_bar(
             canvas,
             view,
             [left, y, right, y + canvas.r(4.0)],
             &labels,
             selected,
+            true,
         )?;
         y += canvas.r(4.8);
     }

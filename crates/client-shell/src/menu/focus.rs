@@ -37,6 +37,7 @@ impl MenuRuntime {
             }
         }) {
             self.nav.focused = index;
+            self.skins.focused_cosmetic = None;
             self.nav.navigation_focus.record_input(Some(action));
             self.preferences.settings_input.geometry.reset_anchor();
             self.preferences.settings_input.geometry.remember(action);
@@ -61,6 +62,7 @@ impl MenuRuntime {
         }
         let length = actions.len() as i32;
         self.nav.focused = (self.nav.focused as i32 + direction).rem_euclid(length) as usize;
+        self.skins.focused_cosmetic = None;
         match actions[self.nav.focused].text_field() {
             Some(field) => self.focus_field(field),
             None => self.text.field = None,

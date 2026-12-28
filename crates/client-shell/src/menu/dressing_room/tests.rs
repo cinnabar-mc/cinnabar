@@ -573,11 +573,10 @@ fn cosmetic_selection_updates_local_presentation_without_sending_a_skin_change()
     )));
     let actions = menu.dressing_room_focus();
     for category in CosmeticCategory::ALL {
-        assert_eq!(
+        assert!(
             actions.contains(&MenuAction::DressingRoom(Action::SetCosmeticCategory(
                 category,
-            ))),
-            category != CosmeticCategory::Back
+            )))
         );
     }
     assert!(
@@ -601,26 +600,23 @@ fn cosmetic_selection_updates_local_presentation_without_sending_a_skin_change()
 }
 
 #[test]
-fn slot_tabs_keep_equipped_items_and_move_focus_into_the_gallery() {
+fn slot_tabs_keep_equipped_items_when_confirmed_twice() {
     use launcher::dressing_room::{CosmeticCategory, DressingRoomSection};
-    let back = render_model::hats::fixture::dragon_wings();
+    render_model::hats::fixture::dragon_wings();
+    let tab = MenuAction::DressingRoom(Action::SetCosmeticCategory(CosmeticCategory::Back));
     let mut menu = MenuRuntime::new(false, 2, "fixture".to_owned());
     menu.nav.screen = MenuScreen::DressingRoom;
     Arc::make_mut(&mut menu.skins.dressing_room).section = DressingRoomSection::Cosmetics;
     let equipped = menu.skins.dressing_room.selected_cosmetics.clone();
-    menu.activate_from_navigation(MenuAction::DressingRoom(Action::SetCosmeticCategory(
-        CosmeticCategory::Back,
-    )));
-    assert_eq!(
-        menu.skins.dressing_room.cosmetic_category,
-        CosmeticCategory::Back
-    );
-    let focused = menu.dressing_room_focus()[menu.nav.focused];
-    let MenuAction::DressingRoom(Action::SelectCosmetic(Some(item))) = focused else {
-        panic!("{focused:?} is no gallery tile");
-    };
-    assert_eq!(item.descriptor().slot, back.descriptor().slot);
-    assert_eq!(menu.skins.dressing_room.selected_cosmetics, equipped);
+    menu.activate_from_navigation(tab);
+    for _ in 0..2 {
+        let room = &menu.skins.dressing_room;
+        assert_eq!(room.cosmetic_category, CosmeticCategory::Back);
+        assert_eq!(room.selected_cosmetics, equipped);
+        assert!(!room.busy, "a filter never queues an outfit change");
+        assert_eq!(menu.dressing_room_focus()[menu.nav.focused], tab);
+        menu.activate_focused();
+    }
 }
 
 #[test]
@@ -699,7 +695,7 @@ fn removing_the_focused_slot_moves_focus_to_a_harmless_control() {
 #[test]
 fn an_ownership_grant_keeps_focus_on_the_same_tile() {
     use launcher::dressing_room::DressingRoomSection;
-    let [_, granted] = ["first", "second"].map(|name| {
+    let [other, granted] = ["first", "second"].map(|name| {
         let mut item = render_model::hats::fixture::bunny().descriptor().clone();
         item.id = format!("fixture:focus-grant-{name}");
         item.slot = "aura".into();
@@ -726,6 +722,14 @@ fn an_ownership_grant_keeps_focus_on_the_same_tile() {
         MenuAction::DressingRoom(Action::SelectCosmetic(Some(granted)))
     );
     cosmetics::set_ownership("", &[]);
+    let chosen = MenuAction::DressingRoom(Action::InspectCosmetic(other));
+    menu.focus_pointer(chosen);
+    menu.poll_dressing_room(None, None, None, 0);
+    assert_eq!(
+        menu.dressing_room_focus()[menu.nav.focused],
+        chosen,
+        "input after the change wins over the remembered tile"
+    );
 }
 
 #[test]

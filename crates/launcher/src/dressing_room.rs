@@ -331,7 +331,6 @@ impl DressingRoomView {
         actions.extend(
             CosmeticCategory::ALL
                 .into_iter()
-                .filter(|category| *category != self.cosmetic_category)
                 .map(Action::SetCosmeticCategory),
         );
         actions.extend(

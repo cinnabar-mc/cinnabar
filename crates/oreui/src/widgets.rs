@@ -439,6 +439,18 @@ pub(super) fn tabs(
     labels: &[(&str, Option<MenuAction>)],
     selected: usize,
 ) -> Result<(), PaintError> {
+    tab_bar(canvas, view, b, labels, selected, false)
+}
+
+/// [`tabs`] whose selected tab keeps keyboard focus when `selected_focus` is set.
+pub(super) fn tab_bar(
+    canvas: &mut Canvas<'_>,
+    view: &MenuView,
+    b: Bounds,
+    labels: &[(&str, Option<MenuAction>)],
+    selected: usize,
+    selected_focus: bool,
+) -> Result<(), PaintError> {
     if labels.is_empty() {
         return Ok(());
     }
@@ -484,7 +496,7 @@ pub(super) fn tabs(
             ],
             opacity(OUTLINE, motion.selected),
         )?;
-        if motion.focus > 0.0 && index != selected {
+        if motion.focus > 0.0 && (index != selected || selected_focus) {
             focus_rings.push((
                 [
                     cell[0] - overlap,
@@ -502,10 +514,12 @@ pub(super) fn tabs(
             NEUTRAL.text,
             false,
         )?;
-        if index != selected
-            && let Some(action) = action
-        {
-            canvas.hit(*action, cell)?;
+        if let Some(action) = action {
+            if index != selected {
+                canvas.hit(*action, cell)?;
+            } else if selected_focus {
+                canvas.focus_target(*action, cell)?;
+            }
         }
     }
     for (bounds, alpha) in focus_rings {

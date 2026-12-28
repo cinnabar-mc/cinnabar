@@ -338,7 +338,7 @@ impl MenuRuntime {
             }
             Action::SetCosmeticCategory(category) => {
                 Arc::make_mut(&mut self.skins.dressing_room).cosmetic_category = category;
-                self.focus_cosmetic_gallery();
+                self.focus_slot_tab(category);
             }
             Action::ToggleOwnedCosmetics => {
                 let view = Arc::make_mut(&mut self.skins.dressing_room);
@@ -428,20 +428,11 @@ impl MenuRuntime {
         self.queue_skin_job(Job::SelectCosmetic(Some(item)));
     }
 
-    /// Moves focus into the new category, whose own tab is no longer a target.
-    fn focus_cosmetic_gallery(&mut self) {
+    /// Leaves focus on the slot tab just chosen, where confirming again changes nothing.
+    fn focus_slot_tab(&mut self, category: launcher::dressing_room::CosmeticCategory) {
         self.nav.hovered = None;
         self.nav.pressed = None;
-        let action = self
-            .skins
-            .dressing_room
-            .cosmetic_collections()
-            .first()
-            .and_then(|collection| collection.items.first())
-            .map_or(Action::ToggleOwnedCosmetics, |(_, item)| {
-                launcher::dressing_room::gallery_action(*item)
-            });
-        let action = MenuAction::DressingRoom(action);
+        let action = MenuAction::DressingRoom(Action::SetCosmeticCategory(category));
         self.nav.focused = self
             .dressing_room_focus()
             .iter()
