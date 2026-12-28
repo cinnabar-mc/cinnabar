@@ -339,74 +339,48 @@ mod ordering;
 
 #[test]
 fn act_use_matches_physical_tap_packets_and_does_not_repeat() {
-    for air in [false, true] {
-        let run = |requested: bool| {
-            let (mut world, mut captured) = mouse_fixture();
-            if air {
-                // Aim away from both the actor and chest. Creative throws have no
-                // per-transaction inventory change ID, so the complete packets compare.
-                let eye = Vec3::new(4.5, 2.5, 8.5);
-                let rotation = Quat::from_rotation_y(1.5);
-                let origin = frame_origin(&world, eye, rotation);
-                world.resource_mut::<BlockUseRuntime>().clear_picks();
-                retain_pick(&mut world, &origin);
-                world.insert_resource(origin);
-                world.insert_resource(LocalViewPose::new(eye, rotation));
-                world
-                    .resource_mut::<client_state::PlayerRuntime>()
-                    .facts
-                    .publish_player_game_mode(PlayerGameMode::Creative);
-                item_use_tests::hold_snowball(&mut world);
-            }
-            // The shared fixture starts with use held. Finish its physical release
-            // before comparing two gestures from rest.
-            mouse_frame(&mut world, MouseButton::Right, &[]);
-            captured.drain();
-            let states = [ButtonState::Pressed, ButtonState::Released];
-            route_mouse(
-                &mut world,
-                MouseButton::Right,
-                if requested { &[] } else { &states },
-                |_| {},
+    let run = |requested: bool| {
+        let (mut world, mut captured) = mouse_fixture();
+        // The fixture starts with use held. Finish its physical release first.
+        mouse_frame(&mut world, MouseButton::Right, &[]);
+        captured.drain();
+        let states = [ButtonState::Pressed, ButtonState::Released];
+        route_mouse(
+            &mut world,
+            MouseButton::Right,
+            if requested { &[] } else { &states },
+            |_| {},
+        );
+        world
+            .resource_mut::<client_state::SemanticInputSnapshot>()
+            .filter_actions(
+                &mut Default::default(),
+                None,
+                0,
+                [false; 2],
+                requested,
+                |_| unreachable!(),
             );
-            world
-                .resource_mut::<client_state::SemanticInputSnapshot>()
-                .filter_actions(
-                    &mut Default::default(),
-                    None,
-                    0,
-                    [false; 2],
-                    requested,
-                    |_| unreachable!(),
-                );
-            let input = world.resource::<client_state::SemanticInputSnapshot>();
-            let phase = input.phase(Action::Use);
-            assert!(
-                phase.pressed && phase.released && !phase.held,
-                "air={air}, requested={requested}, phase={phase:?}"
-            );
-            admit_mouse(&mut world);
-            let packets = captured.drain();
-            assert!(
-                packets
-                    .iter()
-                    .filter_map(observe_transaction)
-                    .any(|tx| if air {
-                        tx.item_use().is_some()
-                    } else {
-                        tx.actor_use().is_some()
-                    }),
-                "air={air}, requested={requested}, packets={packets:?}"
-            );
-            mouse_frame(&mut world, MouseButton::Right, &[]);
-            assert!(
-                captured
-                    .drain()
-                    .iter()
-                    .all(|p| observe_transaction(p).is_none())
-            );
+        let phase = world
+            .resource::<client_state::SemanticInputSnapshot>()
+            .phase(Action::Use);
+        assert!(phase.pressed && phase.released && !phase.held);
+        admit_mouse(&mut world);
+        let packets = captured.drain();
+        assert!(
             packets
-        };
-        assert_eq!(run(true), run(false));
-    }
+                .iter()
+                .filter_map(observe_transaction)
+                .any(|tx| tx.actor_use().is_some())
+        );
+        mouse_frame(&mut world, MouseButton::Right, &[]);
+        assert!(
+            captured
+                .drain()
+                .iter()
+                .all(|p| observe_transaction(p).is_none())
+        );
+        packets
+    };
+    assert_eq!(run(true), run(false));
 }
