@@ -106,7 +106,10 @@ fn targetless_frames_leave_empty_proofs_for_the_next_target_to_replay() {
         }));
     frame(&mut app);
     let (revision, empty) = source.changed_empty(None).unwrap();
-    assert_eq!(empty, HashMap::from([(key, 2)]));
+    assert_eq!(
+        empty,
+        far_terrain::EmptyReceipts::All(HashMap::from([(key, 2)]))
+    );
     assert_eq!(
         app.world().resource::<TerrainCoverage>().source_revision,
         Some(revision)
@@ -433,10 +436,32 @@ fn changed_columns_leave_no_allocation_with_a_stale_drawer() {
     publish(&mut app);
     assert_eq!(near_count(&app), columns.len() - 1);
 
-    // A moved view decides every column, and turning far terrain off admits them all.
-    app.world_mut().resource_mut::<FarTerrainScene>().target = target(columns[0], 0, &near);
-    publish(&mut app);
-    assert_eq!(near_count(&app), 1);
+    // A moved or resized view decides only the columns it gains or loses, however far it goes.
+    for (centre, horizon, crossed, count) in [
+        (columns[0], 0, 15, 1),
+        (columns[1], 0, 2, 1),
+        (columns[2], 0, 2, 1),
+        (columns[5], 1, 8, 9),
+        (columns[6], 1, 6, 8),
+        (ChunkKey::new(0, 500, 500), 1, 9, 0),
+        (columns[0], 32, 16, 15),
+    ] {
+        let moved = target(centre, horizon, &near);
+        let coverage = app.world().resource::<TerrainCoverage>();
+        let mut undecided = FastHashSet::default();
+        coverage.extend_undecided(
+            &mut undecided,
+            app.world().resource::<ChunkGpuArena>(),
+            moved.as_deref().unwrap(),
+            coverage.far_revision,
+        );
+        assert_eq!(undecided.len(), crossed, "{centre:?} at {horizon}");
+        app.world_mut().resource_mut::<FarTerrainScene>().target = moved;
+        publish(&mut app);
+        assert_eq!(near_count(&app), count, "{centre:?} at {horizon}");
+    }
+
+    // Turning far terrain off admits every column.
     app.world_mut().resource_mut::<FarTerrainScene>().target = None;
     publish(&mut app);
 }

@@ -1,5 +1,6 @@
 //! Session-scoped receipts for actual near terrain publications, including empty geometry.
 
+use far_terrain::EmptyReceipts;
 use std::{
     collections::{HashMap, HashSet},
     sync::{Arc, Mutex},
@@ -16,6 +17,22 @@ struct Publications {
     latest: HashMap<SubChunkKey, u64>,
     empty: HashSet<SubChunkKey>,
     revision: u64,
+    /// The revision last read and the empty proofs changed since; none makes the next read a replay.
+    unread: Option<(u64, HashSet<SubChunkKey>)>,
+}
+
+impl Publications {
+    /// Advances the revision after `key`'s empty proof changed.
+    fn note_empty(&mut self, key: SubChunkKey) {
+        self.revision = self.revision.wrapping_add(1);
+        if let Some((_, changed)) = &mut self.unread {
+            changed.insert(key);
+            // Past this a replay copies less, so changes nobody reads stay bounded too.
+            if changed.len() > self.empty.len() {
+                self.unread = None;
+            }
+        }
+    }
 }
 
 impl TerrainPublications {
@@ -32,7 +49,7 @@ impl TerrainPublications {
         columns: impl IntoIterator<Item = (ChunkKey, Vec<SubChunkKey>)>,
     ) {
         let mut state = self.0.lock().expect("terrain publications");
-        let mut removed_empty = false;
+        let state = &mut *state;
         if reset {
             let retained: HashMap<_, _> = columns
                 .into_iter()
@@ -40,9 +57,13 @@ impl TerrainPublications {
                 .filter(|(_, keys)| !keys.is_empty())
                 .collect();
             state.latest.retain(|key, _| contains(&retained, key));
-            let before = state.empty.len();
-            state.empty.retain(|key| contains(&retained, key));
-            removed_empty = state.empty.len() != before;
+            let retired: Vec<_> = state
+                .empty
+                .extract_if(|key| !contains(&retained, key))
+                .collect();
+            for key in retired {
+                state.note_empty(key);
+            }
             state.retained = retained;
         } else {
             for (column, keys) in columns {
@@ -51,7 +72,9 @@ impl TerrainPublications {
                     for key in previous {
                         if keys.binary_search(&key).is_err() {
                             state.latest.remove(&key);
-                            removed_empty |= state.empty.remove(&key);
+                            if state.empty.remove(&key) {
+                                state.note_empty(key);
+                            }
                         }
                     }
                 }
@@ -59,9 +82,6 @@ impl TerrainPublications {
                     state.retained.insert(column, keys);
                 }
             }
-        }
-        if removed_empty {
-            state.revision = state.revision.wrapping_add(1);
         }
     }
 
@@ -86,23 +106,33 @@ impl TerrainPublications {
             state.empty.remove(&key);
         }
         if before != empty.then_some(generation) {
-            state.revision = state.revision.wrapping_add(1);
+            state.note_empty(key);
         }
     }
 
-    /// Copies changed empty proofs, or replays them for a new target; unchanged hits allocate nothing.
-    pub fn changed_empty(&self, previous: Option<u64>) -> Option<(u64, HashMap<SubChunkKey, u64>)> {
-        let state = self.0.lock().expect("terrain publications");
-        (previous != Some(state.revision)).then(|| {
-            (
-                state.revision,
+    /// Reads the empty proofs changed since `previous`, or replays them all when that was not the
+    /// last revision read; unchanged hits allocate nothing.
+    pub fn changed_empty(&self, previous: Option<u64>) -> Option<(u64, EmptyReceipts)> {
+        let mut state = self.0.lock().expect("terrain publications");
+        if previous == Some(state.revision) {
+            return None;
+        }
+        let revision = state.revision;
+        let unread = state.unread.replace((revision, HashSet::new()));
+        let proof = |key: &SubChunkKey| state.empty.contains(key).then(|| state.latest[key]);
+        let receipts = match unread {
+            Some((read, changed)) if previous == Some(read) => {
+                EmptyReceipts::Changed(changed.into_iter().map(|key| (key, proof(&key))).collect())
+            }
+            _ => EmptyReceipts::All(
                 state
                     .empty
                     .iter()
                     .map(|&key| (key, state.latest[&key]))
                     .collect(),
-            )
-        })
+            ),
+        };
+        Some((revision, receipts))
     }
 }
 

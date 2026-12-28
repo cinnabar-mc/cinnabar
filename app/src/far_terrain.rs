@@ -57,7 +57,7 @@ pub(crate) struct FarTerrain {
     /// How far published tiles are drawn, once some stand past the render distance; whole
     /// blocks, as fog requires.
     horizon_blocks: Option<f32>,
-    /// Stream requirements, tile revision and viewport used by the render publication target.
+    /// Stream requirements, empty-tile revision and viewport used by the render publication target.
     publication: Option<PublicationKey>,
     /// The target's section maps, edited in place of a rebuild.
     target_maps: TerrainTargetMaps,
@@ -183,7 +183,7 @@ impl FarTerrain {
         let centre = stream.far_terrain_centre();
         let key = (
             revision,
-            self.tiles.revision(),
+            self.tiles.empty_revision(),
             [centre.x, centre.z],
             horizon,
         );
@@ -614,16 +614,15 @@ pub(crate) fn feed_far_terrain(
         far.tiles.update(far.cache.store(), now);
     }
     let revision = far.tiles.revision();
-    if near_changed || far.published != Some(revision) || scene.capacity != capacity {
-        *scene = FarTerrainScene {
-            publications: scene.publications.clone(),
-            tiles: far.tiles.drawn().into(),
-            near: Arc::clone(&far.near),
-            residency: scene.residency.clone(),
-            target: scene.target.clone(),
-            capacity,
-        };
-        far.published = Some(revision);
+    let redrawn = far.published != Some(revision);
+    if near_changed || redrawn || scene.capacity != capacity {
+        // The renderer prepares every tile of a new list again, so an unchanged one is kept.
+        if redrawn {
+            scene.tiles = far.tiles.drawn().into();
+            far.published = Some(revision);
+        }
+        scene.near = Arc::clone(&far.near);
+        scene.capacity = capacity;
         let past = stream.render_distance_blocks().max((loaded * 16) as f32);
         far.horizon_blocks = far
             .tiles

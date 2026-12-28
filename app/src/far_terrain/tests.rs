@@ -288,12 +288,9 @@ fn distant_air_masks_follow_horizon_without_refining_far_ring() {
         .submit(1, protocol::WorldEvent::ChunkRadiusUpdated(horizon))
         .unwrap();
     app.update();
-    let before = TileView::around(
-        [0, 0],
-        &app.world().resource::<FarTerrainScene>().near,
-        near_radius,
-        horizon,
-    );
+    let scene = app.world().resource::<FarTerrainScene>();
+    let before = TileView::around([0, 0], &scene.near, near_radius, horizon);
+    let (near, tiles) = (Arc::clone(&scene.near), Arc::clone(&scene.tiles));
     let empty = ColumnPos::new(128, 0);
     let mut payload = vec![1, 0];
     let sections = protocol::vanilla_dimension_range(0)
@@ -328,6 +325,11 @@ fn distant_air_masks_follow_horizon_without_refining_far_ring() {
     app.update();
     let scene = app.world().resource::<FarTerrainScene>();
     assert!(scene.near.contains(empty));
+    assert!(!Arc::ptr_eq(&scene.near, &near));
+    assert!(
+        Arc::ptr_eq(&scene.tiles, &tiles),
+        "a mask that moves no tile must not republish the tile list"
+    );
     let after = TileView::around([0, 0], &scene.near, near_radius, horizon);
     assert_eq!(
         far_terrain::select_tiles(after).len(),

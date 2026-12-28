@@ -576,6 +576,11 @@ fn updated_targets_match_full_reads_through_residency_and_detail_changes() {
         let full = stream.terrain_publication_target(32);
         assert_eq!(target.near, full.near, "step {step}, action {action}");
         assert_eq!(target.retained, full.retained, "step {step}");
+        let mut required_sections = target.near.values().flat_map(|keys| keys.keys());
+        assert!(
+            required_sections.all(|key| target.retained.contains(key)),
+            "step {step}: a required section's receipt would not count"
+        );
         assert_eq!(target.centre, full.centre, "step {step}");
         required += target.near.len();
         held.push_back((target, full));

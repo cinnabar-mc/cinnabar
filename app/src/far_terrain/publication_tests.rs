@@ -39,6 +39,16 @@ fn refresh_target(
     far.publish_target(stream, horizon, scene);
 }
 
+/// Every empty receipt a source holds, as a new consumer reads them.
+fn empty_receipts(
+    source: &render_scene::terrain_publication::TerrainPublications,
+) -> std::collections::HashMap<SubChunkKey, u64> {
+    match source.changed_empty(None) {
+        Some((_, far_terrain::EmptyReceipts::All(receipts))) => receipts,
+        read => panic!("a new consumer replays every receipt, not {read:?}"),
+    }
+}
+
 /// Transfers admitted world changes through the same permitted render queue used at runtime.
 fn publish_changes(app: &mut App, stream: &mut WorldStream) {
     let mut queue = app.world_mut().resource_mut::<ChunkRenderQueue>();
@@ -193,13 +203,7 @@ fn publication_source_tracks_stream_and_dimension_visits_without_following_featu
         far.publish_source(Some(&mut stream), &mut scene);
         assert!(scene.publications.as_ref().unwrap().same_source(&original));
         assert_eq!(
-            scene
-                .publications
-                .as_ref()
-                .unwrap()
-                .changed_empty(None)
-                .unwrap()
-                .1[&key],
+            empty_receipts(scene.publications.as_ref().unwrap())[&key],
             1
         );
     }
@@ -220,7 +224,7 @@ fn publication_source_tracks_stream_and_dimension_visits_without_following_featu
     far.publish_source(Some(&mut stream), &mut scene);
     let dimension = scene.publications.clone().unwrap();
     assert!(!dimension.same_source(&original));
-    assert!(dimension.changed_empty(None).unwrap().1.is_empty());
+    assert!(empty_receipts(&dimension).is_empty());
     let mut replacement = WorldStream::new(bootstrap);
     far.publish_source(Some(&mut replacement), &mut scene);
     assert!(!scene.publications.as_ref().unwrap().same_source(&dimension));
@@ -291,7 +295,7 @@ fn enabling_far_terrain_reuses_full_and_empty_gpu_publications_across_toggle_cyc
             .len(),
         3
     );
-    assert_eq!(publications.changed_empty(None).unwrap().1.len(), 2);
+    assert_eq!(empty_receipts(&publications).len(), 2);
     let before = publication_render_terminal_snapshot(&mut app).allocation_manifest;
     assert_eq!(before, [(solid, 1)]);
     let target = Arc::new(far_terrain::TerrainTarget {
@@ -560,10 +564,11 @@ fn publication_membership_growth_and_retirement_refresh_cached_sources_and_targe
     assert_eq!(grown.near[&first.chunk()].len(), 2);
     assert_eq!(grown.near[&first.chunk()][&second], b.generation);
     source.record(second, b.generation, true);
+    let kept = empty_receipts(&source).len();
+    assert_eq!(kept, 2, "the newly retained empty receipt survives");
     let (revision, empty) = source.changed_empty(None).unwrap();
-    assert_eq!(empty.len(), 2, "the newly retained empty receipt survives");
     let mut publication = far_terrain::TerrainPublication::default();
-    publication.replace_empty(empty);
+    publication.apply_empty(empty);
     publication.publish(&grown, &Default::default(), |_| true);
     assert!(publication.draws_near(first.chunk()));
 
@@ -581,10 +586,10 @@ fn publication_membership_growth_and_retirement_refresh_cached_sources_and_targe
     refresh_target(&mut far, &mut stream, 32, &mut scene);
     assert!(scene.target.as_ref().unwrap().retained.is_empty());
     assert!(scene.target.as_ref().unwrap().near.is_empty());
-    assert!(source.changed_empty(None).unwrap().1.is_empty());
+    assert!(empty_receipts(&source).is_empty());
     source.record(second, b.generation + 1, true);
     assert!(
-        source.changed_empty(None).unwrap().1.is_empty(),
+        empty_receipts(&source).is_empty(),
         "late retired receipt stays pruned"
     );
 }
@@ -621,16 +626,7 @@ fn a_new_stream_republishes_targets_even_when_section_counters_match() {
     refresh_target(&mut far, &mut second, 32, &mut scene);
     assert!(!Arc::ptr_eq(&target, scene.target.as_ref().unwrap()));
     assert!(!source.same_source(scene.publications.as_ref().unwrap()));
-    assert!(
-        scene
-            .publications
-            .as_ref()
-            .unwrap()
-            .changed_empty(None)
-            .unwrap()
-            .1
-            .is_empty()
-    );
+    assert!(empty_receipts(scene.publications.as_ref().unwrap()).is_empty());
 }
 
 /// First-delivered air reaches the real render mask without a mesh or a rebuilt far tile.
@@ -827,7 +823,7 @@ fn publication_residency_changes_allocate_only_for_changed_columns() {
         assert!(source.same_source(scene.publications.as_ref().unwrap()));
         source.record(added, 2, true);
         assert_eq!(
-            source.changed_empty(None).unwrap().1,
+            empty_receipts(&source),
             std::collections::HashMap::from([(kept, 1), (added, 2)])
         );
     }
