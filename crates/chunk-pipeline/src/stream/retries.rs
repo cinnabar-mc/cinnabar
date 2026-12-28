@@ -72,13 +72,14 @@ impl WorldStream {
     ) {
         for entry in &batch.entries {
             let [x, y, z] = entry.position;
-            self.record_sub_chunk_reply_admission_position(
-                sequence,
-                SubChunkKey::new(batch.dimension, x, y, z),
-                entry
-                    .diagnostics
-                    .map_or(0, |metadata| metadata.cache_reply_id),
-            );
+            let key = SubChunkKey::new(batch.dimension, x, y, z);
+            let cache_id = entry
+                .diagnostics
+                .map_or(0, |metadata| metadata.cache_reply_id);
+            if cache_id == 0 {
+                self.check_retired_reply(key, sequence, cache_id);
+            }
+            self.record_sub_chunk_reply_admission_position(sequence, key, cache_id);
         }
     }
     pub(super) fn record_sub_chunk_reply_admission(
@@ -89,6 +90,7 @@ impl WorldStream {
         for position in &admission.positions {
             let [x, y, z] = *position;
             let key = SubChunkKey::new(admission.dimension, x, y, z);
+            self.check_retired_reply(key, sequence, admission.cache_reply_id);
             // A retained ingress event may be submitted after dispatch. Its sequence
             // still identifies the original reply as older than that dispatch.
             if admission.cache_reply_id != 0
@@ -105,6 +107,38 @@ impl WorldStream {
             self.record_sub_chunk_reply_admission_position(sequence, key, admission.cache_reply_id);
         }
     }
+    /// If the old write never answers, the only reply could be the new one.
+    /// Ask for confirmation rather than stalling. A second answer already in
+    /// flight cancels that retry through the normal admission path.
+    fn check_retired_reply(&mut self, key: SubChunkKey, sequence: u64, cache_id: u64) {
+        if !self.requests.retire_old_reply(key, sequence, cache_id)
+            || self.requests.retry_is_queued(key)
+        {
+            return;
+        }
+        match self.try_schedule_exact_retry(key) {
+            RetrySchedule::Scheduled => {
+                self.requests.disarm_deadline(key);
+                self.record_retry_scheduled(key);
+            }
+            RetrySchedule::CapacityFull => {
+                // Direct handoffs have no write receipt to arm the normal timeout.
+                if let Some(pending) = self
+                    .requests
+                    .requested
+                    .get_mut(&key.chunk())
+                    .and_then(|column| column.get_mut(&key.y))
+                    && pending.response_deadline.is_none()
+                {
+                    let due = Instant::now();
+                    pending.response_deadline = Some(due);
+                    self.requests.deadlines.insert((due, key));
+                }
+            }
+            RetrySchedule::NotExpected => {}
+        }
+    }
+
     fn record_sub_chunk_reply_admission_position(
         &mut self,
         sequence: u64,

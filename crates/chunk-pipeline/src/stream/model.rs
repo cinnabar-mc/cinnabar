@@ -13,6 +13,8 @@ pub(super) struct PendingSubChunk {
     pub(super) retry_attempts: u8,
     pub(super) pending_transport_attempts: u8,
     pub(super) confirmed_attempts: u8,
+    /// Direct consumers do not produce transport receipts.
+    pub(super) direct_attempts: u8,
     pub(super) response_deadline: Option<Instant>,
 }
 

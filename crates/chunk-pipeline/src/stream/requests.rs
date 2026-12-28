@@ -22,9 +22,87 @@ pub(super) struct SubChunkRequests {
     pub(super) transport: BTreeMap<u64, SubChunkRequestReceipt>,
     pub(super) latest_cache_reply_id: u64,
     next_identity: u64,
+    retired: RetiredWrites,
+}
+
+/// Unanswered writes have no wire ID. Remember only the most recent outbound
+/// window of section identities, without retaining any terrain or packet data.
+#[derive(Default)]
+struct RetiredWrites {
+    by_key: HashMap<SubChunkKey, (u64, u8)>,
+    by_age: BTreeSet<(u64, SubChunkKey)>,
+}
+
+impl RetiredWrites {
+    const LIMIT: usize = OUTBOUND_REQUEST_CAPACITY * MAX_SUB_CHUNK_COLUMN_HEIGHT;
+
+    /// Carries unanswered attempts across eviction, excluding replies already in decode.
+    fn remember(&mut self, key: SubChunkKey, pending: PendingSubChunk, admitted: u8) {
+        let count = pending
+            .confirmed_attempts
+            .saturating_add(pending.pending_transport_attempts)
+            .saturating_add(pending.direct_attempts)
+            .saturating_sub(admitted);
+        if count == 0 {
+            return;
+        }
+        let id = pending.demand;
+        let mut total = count;
+        if let Some((old, outstanding)) = self.by_key.remove(&key) {
+            self.by_age.remove(&(old, key));
+            total = total.saturating_add(outstanding);
+        }
+        self.by_key.insert(key, (id, total));
+        self.by_age.insert((id, key));
+        if self.by_key.len() > Self::LIMIT
+            && let Some((_, oldest)) = self.by_age.pop_first()
+        {
+            self.by_key.remove(&oldest);
+        }
+    }
+
+    /// Retires one possible answer, including replies received while the column is away.
+    fn consume(&mut self, key: SubChunkKey) -> bool {
+        let Some((id, count)) = self.by_key.get_mut(&key) else {
+            return false;
+        };
+        *count -= 1;
+        if *count == 0 {
+            self.by_age.remove(&(*id, key));
+            self.by_key.remove(&key);
+        }
+        true
+    }
 }
 
 impl SubChunkRequests {
+    /// A replay can race replies to retired writes even after its own dispatch.
+    /// Charge the oldest outstanding write first, once per packet entry, not again
+    /// when a cached body resolves. The caller confirms an ambiguous answer.
+    pub(super) fn retire_old_reply(
+        &mut self,
+        key: SubChunkKey,
+        sequence: u64,
+        cache_id: u64,
+    ) -> bool {
+        if !self.retired.consume(key) {
+            return false;
+        }
+        let Some(pending) = self
+            .requested
+            .get_mut(&key.chunk())
+            .and_then(|column| column.get_mut(&key.y))
+        else {
+            return false;
+        };
+        if pending.reply_after_sequence == 0 || sequence <= pending.reply_after_sequence {
+            return false;
+        }
+        pending.reply_after_sequence = sequence;
+        pending.reply_after_cache_id = pending.reply_after_cache_id.max(cache_id);
+        true
+    }
+
     /// Clears the column failure only when no missing heights remain.
     pub(super) fn clear_recovered_collision_failure(&mut self, chunk: ChunkKey) {
         if !self.recoveries.contains_key(&chunk) && !self.unencodable.contains_key(&chunk) {
@@ -48,7 +126,9 @@ impl SubChunkRequests {
         else {
             return;
         };
-        if pending.confirmed_attempts != 0 {
+        if pending.direct_attempts != 0 {
+            pending.direct_attempts -= 1;
+        } else if pending.confirmed_attempts != 0 {
             pending.confirmed_attempts -= 1;
         } else if pending.pending_transport_attempts != 0 {
             // Responses can commit before the successful-write event reaches the app.
@@ -138,6 +218,9 @@ impl SubChunkRequests {
         for &chunk in chunks {
             if let Some(pending) = self.requested.remove(&chunk) {
                 for (y, pending) in pending {
+                    let key = SubChunkKey::from_chunk(chunk, y);
+                    let admitted = self.admitted_replies.get(&key).copied().unwrap_or(0);
+                    self.retired.remember(key, pending, admitted);
                     if let Some(deadline) = pending.response_deadline {
                         self.deadlines
                             .remove(&(deadline, SubChunkKey::from_chunk(chunk, y)));
@@ -237,6 +320,7 @@ impl WorldStream {
                     && pending.demand == request.demand
                 {
                     pending.record_dispatch(sequence, self.requests.latest_cache_reply_id);
+                    pending.direct_attempts = pending.direct_attempts.saturating_add(1);
                 }
             }
         }
@@ -253,10 +337,14 @@ impl WorldStream {
             for key in request.keys() {
                 if let Some(pending) = column.get_mut(&key.y)
                     && pending.demand == request.demand
-                    && pending.latest_transport_packet == 0
-                    && pending.reply_after_sequence != 0
                 {
-                    pending.reply_after_sequence = u64::MAX;
+                    pending.direct_attempts = pending.direct_attempts.saturating_sub(1);
+                    if pending.latest_transport_packet == 0
+                        && pending.direct_attempts == 0
+                        && pending.reply_after_sequence != 0
+                    {
+                        pending.reply_after_sequence = u64::MAX;
+                    }
                 }
             }
         }
@@ -443,6 +531,30 @@ mod cleanup_tests {
     /// Builds one valid request identity for the populated retirement fixture.
     fn request(chunk: ChunkKey) -> PendingSubChunkRequest {
         PendingSubChunkRequest::new(chunk, 0, 1, 0).unwrap()
+    }
+
+    /// Saturating the history retires the oldest identities and keeps no resolved writes.
+    #[test]
+    fn retired_writes_are_bounded_and_count_only_unanswered_attempts() {
+        let mut retired = RetiredWrites::default();
+        let key = |x| SubChunkKey::new(0, x, 0, 0);
+        for x in 0..=RetiredWrites::LIMIT {
+            retired.remember(
+                key(x as i32),
+                PendingSubChunk {
+                    demand: x as u64,
+                    confirmed_attempts: 2,
+                    ..Default::default()
+                },
+                1,
+            );
+        }
+        assert_eq!(retired.by_key.len(), RetiredWrites::LIMIT);
+        assert_eq!(retired.by_age.len(), RetiredWrites::LIMIT);
+        assert!(!retired.consume(key(0)));
+        assert!(retired.consume(key(1)));
+        assert!(!retired.consume(key(1)));
+        assert_eq!(retired.by_age.len(), RetiredWrites::LIMIT - 1);
     }
 
     /// A disjoint populated retirement visits only records owned by each retired column.

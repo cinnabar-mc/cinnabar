@@ -302,7 +302,7 @@ id = "world-revisited-subchunk-replies"
 kind = "unverified"
 gate = "P2-CHUNK-PUBLICATION"
 paths = ["crates/chunk-pipeline/src/stream/sequencing.rs", "crates/chunk-pipeline/src/stream/requests/dispatch.rs"]
-summary = "SubChunk replies carry no request ID, so a previous visit's reply first seen after redispatch can still match the new demand."
+summary = "SubChunk replies have no request ID, so confirmation after a return teleport assumes ordered replies and cannot identify stale responses beyond the bounded history of retired writes."
 closes_when = "Version-matched traces establish response ordering when re-requesting a pending section after a return teleport and any reproducible stale ordering has regression coverage."
 
 [[gap]]

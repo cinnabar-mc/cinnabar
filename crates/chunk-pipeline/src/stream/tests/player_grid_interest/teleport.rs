@@ -597,6 +597,8 @@ fn landing_ignores_old_cached_body_resolved_after_redispatch() {
         (true, false, false),
         (true, true, false),
         (false, true, true),
+        // A direct handoff has no session watermark. Both admission and body arrive later.
+        (false, false, true),
     ] {
         let (mut stream, landing) = replayed_landing_request();
         let key = SubChunkKey::from_chunk(landing, -4);
@@ -902,5 +904,45 @@ fn landing_applies_inactive_block_and_entity_mutations_after_the_preload() {
                 .id(),
             Some("Chest")
         );
+    }
+}
+
+/// A retired write can still answer after the next visit's request has left the client.
+#[test]
+fn landing_confirms_an_ambiguous_reply_after_redispatch() {
+    for old_reply_arrives in [true, false] {
+        let (mut stream, landing) = replayed_landing_request();
+        let key = SubChunkKey::from_chunk(landing, -4);
+        let center = [landing.x, 0, landing.z];
+        let fresh = stream.prepare_sub_chunk_request(center, 1).unwrap();
+        stream.record_sub_chunk_request_transport_pending(&fresh, 0);
+        stream.acknowledge_sub_chunk_request_sent(&fresh.receipt, Instant::now());
+
+        // Without a request ID the first answer could belong to either visit.
+        let first = if old_reply_arrives {
+            SubChunkResult::AllAir
+        } else {
+            non_air_landing_reply()
+        };
+        submit_landing_reply(&mut stream, 9, key, first);
+        complete_pending_decode_jobs(&mut stream);
+        assert!(stream.requests.is_expected(key));
+        assert!(!stream.residency.known_air.contains(&key));
+        assert!(stream.authority.terrain().sub_chunk(key).is_none());
+
+        if !old_reply_arrives {
+            let retry = stream
+                .prepare_sub_chunk_request(center, 1)
+                .expect("confirm the sole answer");
+            assert_eq!(retry.receipt.members.len(), 1);
+            stream.record_sub_chunk_request_transport_pending(&retry, 0);
+            stream.acknowledge_sub_chunk_request_sent(&retry.receipt, Instant::now());
+        }
+        submit_landing_reply(&mut stream, 10, key, non_air_landing_reply());
+        complete_pending_decode_jobs(&mut stream);
+        assert!(stream.authority.terrain().sub_chunk(key).is_some());
+        assert!(stream.authority.terrain().is_chunk_loaded(landing));
+        assert_eq!(stream.outstanding_sub_chunk_count(), 0);
+        assert!(stream.prepare_sub_chunk_request(center, 1).is_none());
     }
 }
