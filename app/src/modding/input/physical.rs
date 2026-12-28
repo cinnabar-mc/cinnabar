@@ -66,8 +66,9 @@ impl PhysicalControls {
         focused: bool,
     ) -> Vec<String> {
         let mut pressed = Vec::new();
-        let mut down =
+        let previous =
             POINTER_BUTTONS.map(|(_, name)| self.held_keys.iter().any(|key| key == name));
+        let mut down = previous;
         if let Some(events) = events {
             for event in self.mouse.read(events) {
                 if event.window != window {
@@ -95,7 +96,9 @@ impl PhysicalControls {
         }
         self.left_held = down[0];
         for (index, (_, name)) in POINTER_BUTTONS.iter().enumerate() {
-            self.track_held((*name).into(), down[index]);
+            if down[index] != previous[index] {
+                self.track_held((*name).into(), down[index]);
+            }
         }
         pressed
     }

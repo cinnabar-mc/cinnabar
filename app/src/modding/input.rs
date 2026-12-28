@@ -6,6 +6,7 @@ mod scroll;
 use field::PanelSample;
 
 use super::{MenuRuntime, ModRuntime};
+use crate::semantic_controls::POINTER_BUTTONS;
 use bevy::{
     ecs::{message::MessageCursor, system::SystemParam},
     input::{
@@ -37,11 +38,6 @@ pub(super) struct PanelInput<'w> {
     reserved: Option<ResMut<'w, super::ReservedControls>>,
 }
 
-pub(super) const POINTER_BUTTONS: [(MouseButton, &str); 3] = [
-    (MouseButton::Left, "MouseLeft"),
-    (MouseButton::Right, "MouseRight"),
-    (MouseButton::Middle, "MouseMiddle"),
-];
 const TEXT_INPUT: &str = "TextInput";
 
 #[derive(Default)]
@@ -299,7 +295,9 @@ pub(super) fn prepare_mod_input(
         physical.held_keys.clear();
         physical.held_seeded = false;
     }
-    let primary_pressed = pointer_pressed.iter().any(|key| key == "MouseLeft");
+    let primary_pressed = pointer_pressed
+        .iter()
+        .any(|key| key == POINTER_BUTTONS[0].1);
     panel_keys.extend(
         pointer_pressed
             .iter()

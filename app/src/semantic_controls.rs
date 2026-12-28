@@ -1,7 +1,7 @@
 use semantic_input::identity::InputAuthorityGeneration;
 use std::{collections::HashMap, num::NonZeroU64};
 
-use bevy::prelude::{Res, ResMut, Resource};
+use bevy::prelude::{MouseButton, Res, ResMut, Resource};
 use semantic_input::{
     ActionSnapshot, BindingError, ControlSettings, DeviceFrame, InputContext, KeyboardMouseFrame,
     ReleaseReason, RouterError, SemanticInputRouter, TouchContact,
@@ -16,6 +16,19 @@ pub(crate) use physical::{
 use client_shell::ui_resources::UiRuntimeResource;
 use client_state::RuntimeSettings;
 use session_world::ClientWorld;
+
+/// Physical names shared by mod observations, binding edits and ordered event reservations.
+/// Left comes first for panel input. Numbered names follow the one-based Controls codes.
+pub(crate) const POINTER_BUTTONS: [(MouseButton, &str); semantic_input::MAX_MOUSE_BUTTONS] = [
+    (MouseButton::Left, "MouseLeft"),
+    (MouseButton::Right, "MouseRight"),
+    (MouseButton::Middle, "MouseMiddle"),
+    (MouseButton::Back, "MouseBack"),
+    (MouseButton::Forward, "MouseForward"),
+    (MouseButton::Other(5), "Mouse6"),
+    (MouseButton::Other(6), "Mouse7"),
+    (MouseButton::Other(7), "Mouse8"),
+];
 
 /// Physical controls already consumed before gameplay reads this frame's ordered events.
 #[derive(Resource, Default)]

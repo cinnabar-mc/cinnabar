@@ -12,12 +12,17 @@ Call `input::read_controls` in `frame` to get this frame's `controls` record:
 | `focused` | Whether the client window is focused |
 | `gameplay` | Whether this mod received a gameplay snapshot this frame; it is false while a menu owns input and can also be false when your grants do not admit a gameplay snapshot |
 | `panel_open` | Whether your mod's panel is open |
-| `keys_pressed` | Physical non-repeat key edges this frame. Pointer buttons arrive as `MouseLeft`, `MouseRight`, `MouseMiddle` |
+| `keys_pressed` | Physical non-repeat key and mouse button edges this frame |
 | `keys_held` | Physical keys held this frame, including your reserved ones; keys reserved by an earlier mod are withheld. Use for key capture |
 | `keys_admitted` | Held physical desktop keys and modifiers the finalized native router passes to gameplay in this callback |
 | `events` | Panel control events (`id`, `value`) delivered to your mod |
 | `pointer` | Pointer position in HUD GUI units, only while your open panel owns input; otherwise none |
 | `wheel` | Wheel notches this frame while your panel owns input; positive scrolls up |
+
+Mouse buttons 1 through 8 in Controls are `MouseLeft`, `MouseRight`, `MouseMiddle`,
+`MouseBack`, `MouseForward`, `Mouse6`, `Mouse7` and `Mouse8`, respectively. Use the same
+names in all three key lists, `reserve_keys`, `reserve_scroll`, `read_bindings` and
+`write_binding`. Mouse axes, gamepads and built-in touch controls are outside these lists.
 
 Key names are physical key names of at most `MAX_CONTROL_KEY_BYTES` (32) bytes, alphanumeric. At most `MAX_CONTROL_KEYS` (64) keys appear in each list. Held and admitted keys use
 ascending physical-name order and truncate independently at that cap. With more than 64
@@ -73,9 +78,6 @@ Within the list bounds and supported desktop coverage, chord resolution agrees w
 host's physical attack/use hold gate. A matching chord does not grant world availability,
 server permission or request authority; handle refused requests. Subsequent action filtering
 can still suppress a request after the ordinary frame callback.
-
-Only keyboard keys and the three observed mouse buttons are currently covered. Gamepads,
-built-in touch controls, mouse axes and additional mouse buttons are not in `keys_held`.
 
 ## Text input
 
