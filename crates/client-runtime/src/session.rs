@@ -37,11 +37,21 @@ pub fn transfer_handoff_address(host: &str, port: u16) -> Option<String> {
 /// Falls back to dropping here only when the worker cannot start.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn release_off_frame(retired: impl Send + 'static) {
+    release_off_frame_after(retired, || {});
+}
+
+/// Drops `retired` on a worker, then runs `after` on that same worker.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn release_off_frame_after(
+    retired: impl Send + 'static,
+    after: impl FnOnce() + Send + 'static,
+) {
     let spawned = std::thread::Builder::new()
         .name("session-release".to_owned())
         .spawn(move || {
             let _span = bevy::log::info_span!("session.release_allocations").entered();
             drop(retired);
+            after();
         });
     if let Err(error) = spawned {
         bevy::log::warn!("session release thread unavailable, released on the frame: {error}");
@@ -51,7 +61,19 @@ pub fn release_off_frame(retired: impl Send + 'static) {
 /// Retires snapshots through the browser's bounded event-loop driver.
 #[cfg(target_arch = "wasm32")]
 pub fn release_off_frame(retired: impl Send + 'static) {
-    crate::browser_jobs::retire(move || drop(retired));
+    release_off_frame_after(retired, || {});
+}
+
+/// Retires snapshots, then runs `after`, through the browser's bounded event-loop driver.
+#[cfg(target_arch = "wasm32")]
+pub fn release_off_frame_after(
+    retired: impl Send + 'static,
+    after: impl FnOnce() + Send + 'static,
+) {
+    crate::browser_jobs::retire(move || {
+        drop(retired);
+        after();
+    });
 }
 
 #[cfg(test)]
@@ -106,5 +128,27 @@ mod tests {
             .recv_timeout(std::time::Duration::from_secs(10))
             .expect("the retired session is released");
         assert_ne!(thread, std::thread::current().id());
+    }
+
+    /// The follow-up runs on the release worker only after the retired snapshot is dropped.
+    #[test]
+    fn release_follow_up_runs_after_the_retired_session_drops() {
+        struct Probe(std::sync::mpsc::Sender<()>);
+        impl Drop for Probe {
+            fn drop(&mut self) {
+                let _ = self.0.send(());
+            }
+        }
+        let (dropped, drop_rx) = std::sync::mpsc::channel();
+        let (after_tx, after_rx) = std::sync::mpsc::channel();
+        release_off_frame_after(Probe(dropped), move || {
+            let _ = after_tx.send(drop_rx.try_recv().is_ok());
+        });
+        assert!(
+            after_rx
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .expect("the follow-up runs"),
+            "the retired snapshot drops before the follow-up"
+        );
     }
 }

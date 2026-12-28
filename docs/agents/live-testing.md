@@ -398,6 +398,15 @@ totals at that interval (target `cinnabar::gpu_memory`), its largest allocations
 label, and the memory blocks with the most reserved-but-unused room with what holds each.
 Backends without an allocator report (Metal, GL) log nothing.
 
+Process memory footprint logs (target `cinnabar::memory`) appear before and after allocator
+return at join publication (`join_published`), pack preparation and replacement
+(`pack_reads_retired`, `packs_replaced`), and session teardown (`session_world_retired`,
+`session_artwork_retired`, `session_packs_retired`). Each line reports `VmRSS`, `VmSwap` and
+`VmHWM`, plus glibc `mallinfo2` arena, in-use, free, mmapped and keep bytes in MiB. On Linux
+glibc each boundary calls `malloc_trim(0)` off the frame; compare `arena_mib`/`free_mib` across
+joins and the before/after lines to distinguish live allocations from retained freed heap. The
+allocator fields stay zero without glibc's `mallinfo2` or on other platforms.
+
 The once-a-second `CINNABAR_VISIBILITY_SNAPSHOT` line stops with the startup visibility
 probe. Runs with `--acceptance-seconds` or `--metrics-out` keep it for the whole session.
 

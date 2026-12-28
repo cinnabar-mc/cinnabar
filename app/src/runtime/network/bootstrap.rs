@@ -315,4 +315,5 @@ pub(super) fn apply(
     }
     timings.mark(bootstrap_timing::BootstrapPhase::Presentation);
     timings.log();
+    client_packs::host_memory::trim_after_publication("join_published");
 }
