@@ -155,10 +155,7 @@ pub const fn scroll_unit(unit: MouseScrollUnit) -> ScrollUnit {
 pub const PLATFORM_BACK: MouseButton = MouseButton::Other(u16::MAX);
 
 /// Whether the window backend is X11 or Wayland, which number extra mouse buttons differently.
-const LINUX_MOUSE_BUTTONS: bool = cfg!(all(
-    unix,
-    not(any(target_vendor = "apple", target_os = "android"))
-));
+const LINUX_MOUSE_BUTTONS: bool = cfg!(target_os = "linux");
 
 /// Converts desktop mouse buttons to the persisted gameplay binding codes. Buttons beyond the
 /// last bindable one have no code.
