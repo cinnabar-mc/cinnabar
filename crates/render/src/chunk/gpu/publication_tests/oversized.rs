@@ -6,8 +6,8 @@ use bevy::ecs::system::RunSystemOnce;
 use render_api::{PublicationAllowance, PublicationServiceConfig};
 
 const CONFIG: PublicationServiceConfig = PublicationServiceConfig::DEFAULT;
-const OVERSIZED_QUADS: usize =
-    (CONFIG.maximum_frame_bytes / (PACKED_QUAD_BYTES + PACKED_QUAD_LIGHTING_BYTES)) as usize + 1;
+const LIT_QUAD_BYTES: u64 = PACKED_QUAD_BYTES + PACKED_QUAD_LIGHTING_BYTES;
+const OVERSIZED_QUADS: usize = (CONFIG.maximum_frame_bytes / LIT_QUAD_BYTES) as usize + 1;
 
 /// A cube mesh whose payload is just over one publication frame.
 fn oversized_mesh() -> ChunkMesh {
@@ -59,11 +59,16 @@ impl Fixture {
     /// Limits the arena to one oversized payload and room for a few small ones.
     fn with_room_for_one() -> Self {
         let mut fixture = Self::new();
-        let mut arena = fixture.app.world_mut().resource_mut::<ChunkGpuArena>();
-        let words = (PACKED_QUAD_LIGHTING_BYTES / GEOMETRY_STREAM_WORD_BYTES) as usize;
-        arena.limits.max_quad_items = OVERSIZED_QUADS * 3 / 2;
-        arena.limits.max_geometry_stream_words = OVERSIZED_QUADS * words * 3 / 2;
+        fixture.limit_arena(OVERSIZED_QUADS * 3 / 2);
         fixture
+    }
+
+    /// Limits the arena to `quads` cube quads and their lighting.
+    fn limit_arena(&mut self, quads: usize) {
+        let mut arena = self.app.world_mut().resource_mut::<ChunkGpuArena>();
+        let words = (PACKED_QUAD_LIGHTING_BYTES / GEOMETRY_STREAM_WORD_BYTES) as usize;
+        arena.limits.max_quad_items = quads;
+        arena.limits.max_geometry_stream_words = quads * words;
     }
 
     /// Admits `mesh` in a new frame with full credit and hands it through the render queue, or
@@ -160,6 +165,24 @@ impl Fixture {
             }
         }
         panic!("generation {generation} never uploaded");
+    }
+
+    /// Uploads `waiting` while another section takes an urgent edit in every frame.
+    fn prepare_beside_urgent_edits(&mut self, waiting: Entity) {
+        let edited = self.app.world_mut().spawn_empty().id();
+        let mut generation = 0;
+        while self.resident(waiting).is_none() {
+            generation += 1;
+            assert!(generation < 32, "urgent uploads starve the payload");
+            let tints = ChunkBiomeTintIdentity::default();
+            let mut edit = self
+                .publish(32, solid_test_mesh(), generation, tints)
+                .unwrap();
+            edit.priority = ChunkUploadPriority::urgent();
+            self.insert(edited, edit);
+            self.prepare();
+        }
+        self.prepare_until_resident(edited, generation);
     }
 }
 
@@ -446,23 +469,96 @@ fn steady_urgent_uploads_cannot_starve_an_oversized_payload_that_fits() {
     }
     assert_eq!(fixture.resident(waiting), None);
 
-    let mut arena = fixture.app.world_mut().resource_mut::<ChunkGpuArena>();
-    arena.limits.max_quad_items *= 2;
-    arena.limits.max_geometry_stream_words *= 2;
-    let edited = fixture.app.world_mut().spawn_empty().id();
-    let mut generation = 0;
-    while fixture.resident(waiting).is_none() {
-        generation += 1;
-        assert!(generation < 32, "urgent uploads starve the payload");
-        let mut edit = fixture
-            .publish(18, solid_test_mesh(), generation, tints)
-            .unwrap();
-        edit.priority = ChunkUploadPriority::urgent();
-        fixture.insert(edited, edit);
+    fixture.limit_arena(OVERSIZED_QUADS * 3);
+    fixture.prepare_beside_urgent_edits(waiting);
+    assert_eq!(fixture.resident(resident), Some(1));
+    assert_eq!(fixture.allowance.live_permits(), 0);
+}
+
+/// Older oversized payloads without room must not keep trading the front of the frame between
+/// themselves while urgent uploads leave a younger one that fits no whole frame.
+#[test]
+fn oversized_payloads_without_room_do_not_keep_the_front_from_one_that_fits() {
+    let mut fixture = Fixture::with_room_for_one();
+    let tints = ChunkBiomeTintIdentity::default();
+    let resident = fixture.publish(16, oversized_mesh(), 1, tints).unwrap();
+    let resident = fixture.spawn(resident);
+    fixture.prepare_until_resident(resident, 1);
+    let larger = OVERSIZED_QUADS * 7 / 5;
+    let [older, old, fitting] =
+        [(17, larger), (18, larger), (19, OVERSIZED_QUADS)].map(|(x, quads)| {
+            let waiting = fixture.publish(x, cube_mesh(quads), 1, tints).unwrap();
+            let waiting = fixture.spawn(waiting);
+            fixture.prepare();
+            waiting
+        });
+    for _ in 0..GPU_UPDATE_STARVED_FRAMES + 8 {
         fixture.prepare();
     }
-    fixture.prepare_until_resident(edited, generation);
+    assert_eq!(fixture.resident(fitting), None);
+
+    fixture.limit_arena(OVERSIZED_QUADS * 11 / 5);
+    fixture.prepare_beside_urgent_edits(fitting);
+    assert_eq!(
+        [older, old].map(|entity| fixture.resident(entity)),
+        [None; 2]
+    );
     assert_eq!(fixture.resident(resident), Some(1));
+}
+
+/// A payload keeps its turn until a frame has bytes for it, then waits behind the others. One that
+/// stops for any other reason must not keep the front.
+#[test]
+fn starved_payloads_take_turns_at_the_front() {
+    let [urgent, first, second] = [1, 2, 3].map(|index| Entity::from_raw_u32(index).unwrap());
+    let selected = [urgent, second, first];
+    let mut fairness = GpuUpdateFairness::default();
+    let mut front_after = |without_bytes: &[Entity]| {
+        for entity in selected {
+            let since = fairness.held_back.remove(&entity);
+            if without_bytes.contains(&entity) {
+                fairness.hold_back(entity, since);
+            }
+        }
+        fairness.finish_frame(&selected, &[], &[urgent]);
+        fairness.examination_order(&selected, None).next()
+    };
+    assert_eq!(front_after(&[first]), Some(first));
+    assert_eq!(front_after(&[first, second]), Some(first));
+    assert_eq!(front_after(&[second]), Some(second));
+    assert_eq!(front_after(&[first]), Some(first));
+    assert_eq!(front_after(&[]), Some(urgent));
+}
+
+/// Growing the arena for a replacement can use up the frame it needs whole. Its room must outlast
+/// that frame, or a smaller payload takes it and the section stays undrawn.
+#[test]
+fn a_replacement_keeps_its_room_when_growth_uses_up_its_frame() {
+    let quads = |mebibytes: usize| (mebibytes << 20) / LIT_QUAD_BYTES as usize;
+    let mut fixture = Fixture::new();
+    fixture.limit_arena(quads(96));
+    let tints = ChunkBiomeTintIdentity::default();
+    let [retained, replaced] = [(15, 4), (16, 52)].map(|(x, mebibytes)| {
+        let first = cube_mesh(quads(mebibytes));
+        let first = fixture.publish(x, first, 1, tints).unwrap();
+        let entity = fixture.spawn(first);
+        fixture.prepare_until_resident(entity, 1);
+        entity
+    });
+    let waiting = fixture.publish(17, cube_mesh(quads(44)), 1, tints).unwrap();
+    let waiting = fixture.spawn(waiting);
+    fixture.prepare();
+    assert_eq!(fixture.resident(waiting), None);
+
+    let second = cube_mesh(quads(72));
+    let second = fixture.publish(16, second, 2, tints).unwrap();
+    fixture.insert(replaced, second);
+    fixture.prepare_until_resident(replaced, 2);
+    assert_eq!(fixture.resident(waiting), None);
+    assert_eq!(fixture.resident(retained), Some(1));
+
+    fixture.app.world_mut().despawn(replaced);
+    fixture.prepare_until_resident(waiting, 1);
     assert_eq!(fixture.allowance.live_permits(), 0);
 }
 

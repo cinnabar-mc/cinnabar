@@ -266,8 +266,9 @@ pub(in crate::chunk) struct GpuUpdateFairness {
     pub(in crate::chunk) model_validation: super::upload::model_validation::ModelValidationCache,
     /// Room the latest section to give up its ranges still has to upload into.
     pub(in crate::chunk) reserved_room: Option<ReservedRoom>,
-    /// A starved payload that others left no bytes for in the latest frame; it goes first next.
-    pub(in crate::chunk) held_back: Option<Entity>,
+    /// The frame since which others have left each of these starved payloads no bytes. Examining
+    /// one ends its turn at the front, whatever stops it, unless it is held back again.
+    pub(in crate::chunk) held_back: HashMap<Entity, u64>,
     examination_cursor: usize,
     priority_frame: u64,
     priorities: Mutex<priority::GpuUpdatePriorities>,
@@ -289,7 +290,7 @@ impl GpuUpdateFairness {
             limit,
             model_validation: Default::default(),
             reserved_room: None,
-            held_back: None,
+            held_back: HashMap::new(),
             examination_cursor: 0,
             priority_frame: 0,
             priorities: Mutex::default(),
@@ -304,7 +305,7 @@ impl GpuUpdateFairness {
         self.urgent_waiters.contains(&entity)
     }
 
-    /// Examines `reserved` and the payload held back last frame, then a priority prefix and a
+    /// Examines `reserved` and the payload held back longest, then a priority prefix and a
     /// rotating tail, each bounded by the service item ceiling.
     pub(in crate::chunk) fn examination_order<'a>(
         &mut self,
@@ -317,9 +318,13 @@ impl GpuUpdateFairness {
         let count = tail.len().min(limit);
         self.examination_cursor = (start + count) % tail.len().max(1);
         let (before, after) = tail.split_at(start);
-        let held_back = self.held_back.take();
-        let held_back =
-            held_back.filter(|entity| reserved != Some(*entity) && selected.contains(entity));
+        let held_back = self
+            .held_back
+            .iter()
+            .filter(|(entity, _)| reserved != Some(**entity))
+            .min_by_key(|&(entity, since)| (since, entity))
+            .map(|(&entity, _)| entity)
+            .filter(|entity| selected.contains(entity));
         let first = [reserved, held_back];
         let others = priority
             .iter()
@@ -327,6 +332,13 @@ impl GpuUpdateFairness {
             .copied()
             .filter(move |&entity| !first.contains(&Some(entity)));
         first.into_iter().flatten().chain(others)
+    }
+
+    /// Queues a starved payload that found no bytes left to go first in a later frame. One held
+    /// back `since` an earlier frame keeps its place.
+    pub(in crate::chunk) fn hold_back(&mut self, entity: Entity, since: Option<u64>) {
+        self.held_back
+            .insert(entity, since.unwrap_or(self.priority_frame));
     }
 
     pub(in crate::chunk) fn finish_frame(
@@ -361,6 +373,8 @@ impl GpuUpdateFairness {
                 self.urgent_waiters.insert(entity);
             }
         }
+        self.held_back
+            .retain(|entity, _| self.wait_ages.contains_key(entity));
         self.model_validation.retain_waiters(&self.wait_ages);
     }
 
@@ -372,7 +386,7 @@ impl GpuUpdateFairness {
         self.recover_untracked = false;
         self.model_validation = Default::default();
         self.reserved_room = None;
-        self.held_back = None;
+        self.held_back.clear();
         self.examination_cursor = 0;
         self.priority_frame = 0;
         self.priorities = Mutex::default();

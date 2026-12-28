@@ -51,7 +51,7 @@ impl ReservedRoom {
         })
     }
 
-    /// The ranges already planned for `entity`, while the buffers grow to hold them.
+    /// The ranges already planned for `entity`, while growth or a spent frame delays its upload.
     pub(in crate::chunk) fn planned(entity: Entity, ranges: &FreshChunkRanges) -> Self {
         let [quads, geometry_stream_words, biome_words] = planned_ranges(ranges);
         Self {

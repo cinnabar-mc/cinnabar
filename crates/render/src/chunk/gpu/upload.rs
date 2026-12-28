@@ -274,6 +274,7 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
             continue;
         };
         candidates_examined += 1;
+        let held_since = fairness.held_back.remove(&entity);
         let publication_permit = instance.publication_permit.as_ref();
         // Main-world copies can re-extract a completed slot after a texture-only reload.
         let completed = publication_permit.is_some_and(PublicationPermitSlot::is_completed);
@@ -310,7 +311,7 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
         let starved = fairness.wait_age(entity) >= GPU_UPDATE_STARVED_FRAMES;
         if !can_prepare {
             if starved && publication_permit.is_some() {
-                fairness.held_back.get_or_insert(entity);
+                fairness.hold_back(entity, held_since);
             }
             continue;
         }
@@ -475,6 +476,10 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
         {
             continue;
         }
+        if reserved == Some(entity) {
+            // Only the upload itself, or an arena that cannot grow, gives these ranges up.
+            room = Some(ReservedRoom::planned(entity, &projected_ranges));
+        }
         let required_lengths = ArenaRequiredLengths {
             quads: projected_ranges.quad_len,
             geometry_stream_words: projected_ranges.geometry_stream_len,
@@ -541,9 +546,8 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
         };
         if !fits {
             uploads_waiting_for_growth += 1;
-            if reserved == Some(entity) {
-                let growing = arena.migration.is_some();
-                room = growing.then(|| ReservedRoom::planned(entity, &projected_ranges));
+            if reserved == Some(entity) && arena.migration.is_none() {
+                room = None;
             }
             continue;
         }
