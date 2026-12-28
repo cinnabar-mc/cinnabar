@@ -90,113 +90,17 @@ impl WorldStream {
                 self.stats.publication_stages.inline_sections_reused += work.reused_sections as u64;
                 self.stats.publication_stages.inline_decode_worker_time += duration;
                 let key = ChunkKey::new(event.dimension, event.x, event.z);
-                self.publisher.early_columns.remove(key);
                 if !self.column_is_data_interesting(key) {
+                    self.stage_early_column(
+                        key,
+                        cohort::EarlyColumnSnapshot::Inline(event, decoded),
+                        sequence,
+                    );
                     self.record_normalization_error(NormalizationErrorReason::InactiveInlineChunk);
                     return;
                 }
-                // Cohort membership follows the request-mode ordering
-                // contract exactly: only after the data-interest gate
-                // above and the submit-time supported-dimension
-                // admission.
-                self.record_required_level_chunk(&event);
-                self.record_column_arrival(key, Instant::now());
-                let range = self
-                    .authority
-                    .dimension_range(event.dimension)
-                    .expect("inline events are range-checked before decode");
-                let stored_keys = decoded
-                    .sub_chunks()
-                    .map(|(y, _)| SubChunkKey::from_chunk(key, y))
-                    .collect::<BTreeSet<_>>();
-                // Vanilla reads every slot the payload left empty as air.
-                let new_keys = (0..range.sub_chunk_count)
-                    .map(|offset| {
-                        SubChunkKey::from_chunk(key, range.base_sub_chunk_y + offset as i32)
-                    })
-                    .collect::<BTreeSet<_>>();
-                let air_keys = new_keys
-                    .difference(&stored_keys)
-                    .copied()
-                    .collect::<BTreeSet<_>>();
-                let old_keys = self
-                    .residency
-                    .resident
-                    .column(key)
-                    .copied()
-                    .collect::<BTreeSet<_>>();
-                let old_air = self
-                    .residency
-                    .known_air
-                    .column(key)
-                    .copied()
-                    .collect::<BTreeSet<_>>();
-                // A summary holds only while the section it compared is still the resident one.
-                let light_neutral = if light_neutral.is_empty() {
-                    BTreeSet::new()
-                } else {
-                    let before = self
-                        .authority
-                        .terrain()
-                        .chunk(key)
-                        .map(world::Chunk::shared_sub_chunks);
-                    light_neutral
-                        .into_iter()
-                        .filter(|(y, compared)| {
-                            before
-                                .as_ref()
-                                .and_then(|before| before.get(y))
-                                .is_some_and(|resident| Arc::ptr_eq(resident, compared))
-                        })
-                        .map(|(y, _)| SubChunkKey::from_chunk(key, y))
-                        .collect::<BTreeSet<_>>()
-                };
-                let Ok(applied) = self.authority.commit_level_chunk(key, decoded) else {
-                    self.record_normalization_error(NormalizationErrorReason::BlockMutationFailure);
-                    return;
-                };
-                self.diagnose_inline_column(&event, &stored_keys);
-                self.reconcile_block_crack_column(key);
-                self.residency.loaded_columns.insert(key);
-                self.requests.purge_columns(&BTreeSet::from([key]));
-                self.residency
-                    .resident
-                    .replace_column(key, new_keys.iter().copied());
-                self.residency
-                    .known_air
-                    .replace_column(key, air_keys.iter().copied());
-                for stale in old_keys.difference(&new_keys) {
-                    self.set_connectivity(*stale, None);
-                }
-                for no_longer_air in old_air.difference(&air_keys) {
-                    self.set_connectivity(*no_longer_air, None);
-                }
-                for &air in air_keys.difference(&old_air) {
-                    self.mesh.sections.forget_dependencies(air);
-                    self.set_connectivity(air, Some(FaceConnectivity::all()));
-                }
-                let now = Instant::now();
-                let preexpanded_dirty = applied.dirty;
-                let mut changed_sources = applied.changed.into_iter().collect::<BTreeSet<_>>();
-                let mut relight_sources = applied
-                    .block_changed
-                    .into_iter()
-                    .filter(|key| !light_neutral.contains(key))
-                    .collect::<BTreeSet<_>>();
-                // New or removed residency needs light initialization even with equal block inputs.
-                for changed in new_keys.symmetric_difference(&old_keys).copied() {
-                    changed_sources.insert(changed);
-                    relight_sources.insert(changed);
-                }
-                self.mark_inline_changed_sources(
-                    changed_sources,
-                    preexpanded_dirty,
-                    &relight_sources,
-                    now,
-                );
-                self.settle_light_column(key);
-                self.note_far_column_complete(key);
-                self.stats.last_chunk_commit_at = Some(now);
+                self.publisher.early_columns.remove(key);
+                self.commit_inline_level_chunk(event, decoded, light_neutral, key);
             }
             PreparedWorldEvent::RequestLevelChunk {
                 event,
@@ -280,43 +184,30 @@ impl WorldStream {
                 duration,
             } => {
                 self.stats.max_decode_duration = self.stats.max_decode_duration.max(duration);
-                if !block_entity_y_is_valid(self.authority.dimension_range(key.dimension), key.y) {
+                if !block_y_is_valid(self.authority.dimension_range(key.dimension), key.y) {
                     self.record_normalization_error(
                         NormalizationErrorReason::InvalidBlockEntityPosition,
                     );
                     return;
                 }
-                if !self.column_is_data_interesting(key.chunk()) {
-                    self.record_normalization_error(
-                        NormalizationErrorReason::InactiveBlockEntityUpdate,
-                    );
-                    return;
-                }
                 match decoded {
-                    Ok(nbt) => {
+                    Ok(nbt) if self.column_is_data_interesting(key.chunk()) => {
                         self.claim_early_column_for_mutation(key.chunk());
-                        // The mesh draws an overlay host's block-state overlays, so a change to
-                        // its block entity, or a host's taking another one, remeshes the cell.
-                        let remesh = nbt.cell_overlays().is_some()
-                            || self
-                                .authority
-                                .terrain()
-                                .block_entity(key)
-                                .is_some_and(|previous| previous.cell_overlays().is_some());
-                        match self.authority.commit_block_entity_update(key, nbt) {
-                            Ok(true) if remesh => {
-                                self.mark_dirty_exact_with_priority(
-                                    key.sub_chunk(),
-                                    Instant::now(),
-                                    true,
-                                );
-                            }
-                            Ok(_) => {}
-                            Err(_) => {
-                                self.stats.decode_errors =
-                                    self.stats.decode_errors.saturating_add(1);
-                            }
+                        self.commit_live_block_entity(key, nbt);
+                    }
+                    Ok(nbt) => {
+                        if let Some(column) = self.publisher.early_columns.get_mut(key.chunk()) {
+                            column.entities.insert(key, nbt);
+                        } else {
+                            self.record_normalization_error(
+                                NormalizationErrorReason::InactiveBlockEntityUpdate,
+                            );
                         }
+                    }
+                    Err(_) if !self.column_is_data_interesting(key.chunk()) => {
+                        self.record_normalization_error(
+                            NormalizationErrorReason::InactiveBlockEntityUpdate,
+                        );
                     }
                     Err(_) => self.stats.decode_errors = self.stats.decode_errors.saturating_add(1),
                 }
@@ -500,6 +391,15 @@ impl WorldStream {
                     if let Some(sequence) = sequence {
                         self.cancel_request_reservation(sequence);
                     }
+                    if event.requested_sub_chunk_ys.is_none()
+                        && self.stage_early_column(
+                            key,
+                            cohort::EarlyColumnSnapshot::Recovery(event.requested_sub_chunks),
+                            sequence,
+                        )
+                    {
+                        return;
+                    }
                     self.record_normalization_error(NormalizationErrorReason::InactiveLevelChunk);
                     return;
                 }
@@ -508,14 +408,8 @@ impl WorldStream {
                     self.claim_early_column_for_mutation(key);
                     self.enqueue_exact_recovery_requests(key, range, ys, sequence);
                 } else {
-                    // Full recovery supersedes the older snapshot and all of its requests.
                     self.publisher.early_columns.remove(key);
-                    let count = event
-                        .requested_sub_chunks
-                        .unwrap_or(range.sub_chunk_count)
-                        .min(range.sub_chunk_count);
-                    self.requests.purge_columns(&BTreeSet::from([key]));
-                    self.enqueue_request(key, range.base_sub_chunk_y, count, sequence);
+                    self.recover_full_column(key, event.requested_sub_chunks, sequence);
                 }
             }
             WorldEvent::BlockUpdates(_) | WorldEvent::SyncedBlockUpdates(_) => {
@@ -576,17 +470,8 @@ impl WorldStream {
                 self.publisher.cohort = Some(cohort);
                 self.prune_column_deadlines();
                 self.publisher.provisional_rebase = false;
-                let radius = self.active_radius_chunks();
-                if !repeats_scope {
-                    self.accept_early_columns(Self::column_is_active);
-                } else if self.publisher.early_columns.scope_expanded {
-                    // A radius grant can widen this view before the server republishes it.
-                    // Keep preloads outside the widened view for the next scope change.
-                    let view = ViewCohort { radius, ..cohort };
-                    self.retention
-                        .landing_columns
-                        .extend(self.publisher.early_columns.take_in_scope(view));
-                    self.retention.retention_due |= !self.retention.landing_columns.is_empty();
+                if !repeats_scope || self.publisher.early_columns.scope_expanded {
+                    self.accept_publisher_columns(cohort, !repeats_scope);
                 }
             }
             WorldEvent::OpenSign(event) => self.consume_open_sign(event),
@@ -646,7 +531,7 @@ impl WorldStream {
                 if movement.mode.is_teleport() {
                     self.retention.local_player_chunk = None;
                     self.provisionally_rebase_for_local_teleport(resolved.position);
-                    self.accept_early_columns(Self::column_is_data_interesting);
+                    self.accept_landing_columns();
                     self.reevaluate_chunk_retention();
                 }
             }
@@ -692,18 +577,11 @@ impl WorldStream {
             tracing::info_span!("stream.request_column", x = event.x, z = event.z).entered();
         let key = ChunkKey::new(event.dimension, event.x, event.z);
         if !self.column_is_data_interesting(key) {
-            if let Some(sequence) = sequence
-                && key.dimension == self.current_dimension()
-            {
-                // The first columns may precede the teleport even by a whole decode pass.
-                let radius = self
-                    .retained_radius()
-                    .unwrap_or_else(|| self.active_radius_chunks());
-                self.publisher.early_columns.insert(
-                    sequence,
-                    cohort::EarlyColumn { event, decoded },
-                    radius,
-                );
+            if self.stage_early_column(
+                key,
+                cohort::EarlyColumnSnapshot::Request(event, decoded),
+                sequence,
+            ) {
                 return;
             }
             self.record_normalization_error(NormalizationErrorReason::InactiveLevelChunk);
@@ -716,7 +594,7 @@ impl WorldStream {
             );
             return;
         };
-        self.record_required_level_chunk(&event);
+        self.record_required_level_chunk(key);
         self.record_column_arrival(key, Instant::now());
         let (count, has_authoritative_upper_air) = event
             .mode
@@ -785,8 +663,148 @@ impl WorldStream {
         }
     }
 
-    fn record_required_level_chunk(&mut self, event: &LevelChunkEvent) {
-        let key = ChunkKey::new(event.dimension, event.x, event.z);
+    /// Replaces all previous section demand after an abandoned full-column cache transaction.
+    pub(super) fn recover_full_column(
+        &mut self,
+        key: ChunkKey,
+        requested: Option<usize>,
+        sequence: Option<u64>,
+    ) {
+        let range = self
+            .authority
+            .dimension_range(key.dimension)
+            .expect("full recovery is range-checked at ingress");
+        let count = requested
+            .unwrap_or(range.sub_chunk_count)
+            .min(range.sub_chunk_count);
+        self.requests.purge_columns(&BTreeSet::from([key]));
+        self.enqueue_request(key, range.base_sub_chunk_y, count, sequence);
+    }
+
+    /// Updates a block entity and invalidates meshes that consume its cell overlays.
+    pub(super) fn commit_live_block_entity(
+        &mut self,
+        key: BlockEntityKey,
+        nbt: world::BlockEntityNbt,
+    ) {
+        let remesh = nbt.cell_overlays().is_some()
+            || self
+                .authority
+                .terrain()
+                .block_entity(key)
+                .is_some_and(|previous| previous.cell_overlays().is_some());
+        match self.authority.commit_block_entity_update(key, nbt) {
+            Ok(true) if remesh => {
+                self.mark_dirty_exact_with_priority(key.sub_chunk(), Instant::now(), true);
+            }
+            Ok(_) => {}
+            Err(_) => self.stats.decode_errors = self.stats.decode_errors.saturating_add(1),
+        }
+    }
+
+    /// Publishes an interesting inline column using its worker-produced terrain.
+    pub(super) fn commit_inline_level_chunk(
+        &mut self,
+        event: LevelChunkEvent,
+        decoded: world::DecodedLevelChunk,
+        light_neutral: Vec<(i32, Arc<world::SubChunk>)>,
+        key: ChunkKey,
+    ) {
+        self.record_required_level_chunk(key);
+        self.record_column_arrival(key, Instant::now());
+        let range = self
+            .authority
+            .dimension_range(event.dimension)
+            .expect("inline events are range-checked before decode");
+        let stored_keys = decoded
+            .sub_chunks()
+            .map(|(y, _)| SubChunkKey::from_chunk(key, y))
+            .collect::<BTreeSet<_>>();
+        // Vanilla reads every slot the payload left empty as air.
+        let new_keys = (0..range.sub_chunk_count)
+            .map(|offset| SubChunkKey::from_chunk(key, range.base_sub_chunk_y + offset as i32))
+            .collect::<BTreeSet<_>>();
+        let air_keys = new_keys
+            .difference(&stored_keys)
+            .copied()
+            .collect::<BTreeSet<_>>();
+        let old_keys = self
+            .residency
+            .resident
+            .column(key)
+            .copied()
+            .collect::<BTreeSet<_>>();
+        let old_air = self
+            .residency
+            .known_air
+            .column(key)
+            .copied()
+            .collect::<BTreeSet<_>>();
+        // A summary holds only while the section it compared is still the resident one.
+        let light_neutral = if light_neutral.is_empty() {
+            BTreeSet::new()
+        } else {
+            let before = self
+                .authority
+                .terrain()
+                .chunk(key)
+                .map(world::Chunk::shared_sub_chunks);
+            light_neutral
+                .into_iter()
+                .filter(|(y, compared)| {
+                    before
+                        .as_ref()
+                        .and_then(|before| before.get(y))
+                        .is_some_and(|resident| Arc::ptr_eq(resident, compared))
+                })
+                .map(|(y, _)| SubChunkKey::from_chunk(key, y))
+                .collect::<BTreeSet<_>>()
+        };
+        let Ok(applied) = self.authority.commit_level_chunk(key, decoded) else {
+            self.record_normalization_error(NormalizationErrorReason::BlockMutationFailure);
+            return;
+        };
+        self.diagnose_inline_column(&event, &stored_keys);
+        self.reconcile_block_crack_column(key);
+        self.residency.loaded_columns.insert(key);
+        self.requests.purge_columns(&BTreeSet::from([key]));
+        self.residency
+            .resident
+            .replace_column(key, new_keys.iter().copied());
+        self.residency
+            .known_air
+            .replace_column(key, air_keys.iter().copied());
+        for stale in old_keys.difference(&new_keys) {
+            self.set_connectivity(*stale, None);
+        }
+        for no_longer_air in old_air.difference(&air_keys) {
+            self.set_connectivity(*no_longer_air, None);
+        }
+        for &air in air_keys.difference(&old_air) {
+            self.mesh.sections.forget_dependencies(air);
+            self.set_connectivity(air, Some(FaceConnectivity::all()));
+        }
+        let now = Instant::now();
+        let preexpanded_dirty = applied.dirty;
+        let mut changed_sources = applied.changed.into_iter().collect::<BTreeSet<_>>();
+        let mut relight_sources = applied
+            .block_changed
+            .into_iter()
+            .filter(|key| !light_neutral.contains(key))
+            .collect::<BTreeSet<_>>();
+        // New or removed residency needs light initialization even with equal block inputs.
+        for changed in new_keys.symmetric_difference(&old_keys).copied() {
+            changed_sources.insert(changed);
+            relight_sources.insert(changed);
+        }
+        self.mark_inline_changed_sources(changed_sources, preexpanded_dirty, &relight_sources, now);
+        self.settle_light_column(key);
+        self.note_far_column_complete(key);
+        self.stats.last_chunk_commit_at = Some(now);
+    }
+
+    /// Records a claimed announcement for publisher readiness.
+    pub(super) fn record_required_level_chunk(&mut self, key: ChunkKey) {
         if (self.publisher.cohort.is_some() || self.publisher.provisional_rebase)
             && self.column_is_data_interesting(key)
         {

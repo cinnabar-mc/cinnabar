@@ -37,7 +37,7 @@ fn groups_admitted_columns_in_one_request() {
     let sent = flush_sub_chunk_requests(&mut stream, 8, [0; 3], |receipt, packet| {
         receipts.push(receipt);
         packets.push(packet);
-        Ok(())
+        Ok(0)
     })
     .unwrap();
 
@@ -75,7 +75,7 @@ fn distant_requests_encode_the_prepared_origin_after_send_rejection() {
                 Err(client_session::PacketSendError::Full(packet))
             } else {
                 sent_receipt = Some(receipt);
-                Ok(())
+                Ok(0)
             }
         })
         .unwrap();
@@ -95,7 +95,7 @@ fn full_outbound_queue_retries_the_same_request_then_preserves_fifo_order() {
     assert_eq!(
         flush_sub_chunk_requests(&mut stream, 1, [0; 3], |receipt, _| {
             receipts.push(receipt);
-            Ok(())
+            Ok(0)
         })
         .unwrap(),
         1
@@ -128,7 +128,7 @@ fn full_outbound_queue_retries_the_same_request_then_preserves_fifo_order() {
                     .collect::<Vec<_>>(),
             );
             receipts.push(receipt);
-            Ok(())
+            Ok(0)
         })
         .unwrap(),
         1
@@ -147,7 +147,7 @@ fn command_admission_leaves_deadline_unarmed_until_transport_success_acknowledge
     assert_eq!(
         flush_sub_chunk_requests(&mut stream, 1, [0; 3], |sent, _| {
             receipt = Some(sent);
-            Ok(())
+            Ok(0)
         })
         .unwrap(),
         1
@@ -195,7 +195,7 @@ fn client_world_publication_contract_crosses_the_app_boundary() {
     let batch = stream
         .prepare_sub_chunk_request([0; 3], 1)
         .expect("sub-chunk request");
-    stream.record_sub_chunk_request_transport_pending(&batch);
+    stream.record_sub_chunk_request_transport_pending(&batch, 0);
     stream.acknowledge_sub_chunk_request_sent(&batch.receipt, Instant::now());
     let [x, y, z] = batch.receipt.members[0].position;
     let key = SubChunkKey::new(batch.receipt.dimension, x, y, z);

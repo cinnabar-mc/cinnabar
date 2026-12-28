@@ -294,7 +294,7 @@ id = "world-early-teleport-columns"
 kind = "unverified"
 gate = "P2-CHUNK-PUBLICATION"
 paths = ["crates/chunk-pipeline/src/stream/sequencing.rs", "crates/chunk-pipeline/src/stream/residency.rs"]
-summary = "Preload lifetime across radius and publisher updates and ordering with live block updates before a local teleport lack a matched retail comparison."
+summary = "Preload lifetime across radius and publisher updates and ordering of inline columns, cache recovery and live mutations before a local teleport lack a matched retail comparison."
 closes_when = "A matched trace verifies which early columns are requested and the order and timing of requests, including bursts that span several decode windows."
 
 [[gap]]

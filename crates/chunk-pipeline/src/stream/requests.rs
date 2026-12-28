@@ -228,7 +228,7 @@ impl WorldStream {
         Some(request)
     }
 
-    /// Direct request consumers receive the same ingress cutoff as the batched transport.
+    /// Direct handoff fences replies already admitted to this stream.
     fn record_direct_request_handoff(&mut self, request: &PendingSubChunkRequest) {
         if let Some(column) = self.requests.requested.get_mut(&request.chunk) {
             let sequence = self.order.last_admitted_sequence();

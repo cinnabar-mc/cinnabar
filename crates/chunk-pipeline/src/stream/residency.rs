@@ -22,21 +22,89 @@ impl WorldStream {
         self.reset_light_column_waits();
     }
 
-    /// A scope change claims only its own columns and discards the rest of the preload.
-    pub(super) fn accept_early_columns(&mut self, in_scope: impl Fn(&Self, ChunkKey) -> bool) {
+    /// Stages a same-dimension snapshot without granting it terrain or request authority.
+    pub(super) fn stage_early_column(
+        &mut self,
+        key: ChunkKey,
+        snapshot: cohort::EarlyColumnSnapshot,
+        sequence: Option<u64>,
+    ) -> bool {
+        if let Some(sequence) = sequence
+            && key.dimension == self.current_dimension()
+        {
+            let radius = self
+                .retained_radius()
+                .unwrap_or_else(|| self.active_radius_chunks());
+            self.publisher
+                .early_columns
+                .insert(sequence, key, snapshot, radius);
+            return true;
+        }
+        false
+    }
+
+    /// A teleport claims the landing and retires all remaining unconfirmed columns.
+    pub(super) fn accept_landing_columns(&mut self) {
         for column in std::mem::take(&mut self.publisher.early_columns).into_columns() {
-            if in_scope(self, column.key()) {
+            if self.column_is_data_interesting(column.key) {
                 self.retention.landing_columns.push_back(column);
                 self.retention.retention_due = true;
             }
         }
     }
 
-    /// Starts fresh demand without accepting replies from before this handoff.
-    pub(super) fn apply_early_column(&mut self, column: cohort::EarlyColumn) {
-        let key = column.key();
-        self.apply_request_level_chunk(column.event, column.decoded, None);
-        self.requests.fence_replayed_column(key);
+    /// Claims the publisher's current scope. A changed publisher also retains candidates
+    /// near its new center for a player move that can arrive after the publisher update.
+    pub(super) fn accept_publisher_columns(&mut self, cohort: ViewCohort, changed: bool) {
+        let mut early = std::mem::take(&mut self.publisher.early_columns);
+        let view = ViewCohort {
+            radius: self.active_radius_chunks(),
+            ..cohort
+        };
+        self.retention
+            .landing_columns
+            .extend(early.take_matching(|key| view.contains_column(key.dimension, [key.x, key.z])));
+        if changed {
+            let radius = self
+                .retained_radius()
+                .map(|radius| radius.clamp(0, MAX_VIEW_RADIUS_CHUNKS));
+            early
+                .take_matching(|key| {
+                    key.dimension != cohort.dimension
+                        || !radius.is_some_and(|radius| {
+                            chunk_in_view(radius, [key.x, key.z], cohort.center)
+                        })
+                })
+                .for_each(drop);
+        }
+        self.publisher.early_columns = early;
+        self.retention.retention_due |= !self.retention.landing_columns.is_empty();
+    }
+
+    /// Applies a claimed snapshot and its live changes in terrain order.
+    fn apply_early_column(&mut self, column: cohort::EarlyColumn) {
+        let key = column.key;
+        if !self.column_is_data_interesting(key) {
+            return;
+        }
+        match column.snapshot {
+            cohort::EarlyColumnSnapshot::Request(event, decoded) => {
+                self.apply_request_level_chunk(event, decoded, None);
+                self.requests.fence_replayed_column(key);
+            }
+            cohort::EarlyColumnSnapshot::Inline(event, decoded) => {
+                self.commit_inline_level_chunk(event, decoded, Vec::new(), key);
+            }
+            cohort::EarlyColumnSnapshot::Recovery(count) => {
+                self.record_required_level_chunk(key);
+                self.recover_full_column(key, count, None);
+                self.requests.fence_replayed_column(key);
+            }
+        }
+        self.apply_early_block_updates(column.blocks);
+        for (key, nbt) in column.entities {
+            self.commit_live_block_entity(key, nbt);
+        }
     }
 
     /// Applies the older snapshot before preparing a live mutation in an interesting column.

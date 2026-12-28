@@ -123,7 +123,11 @@ impl WorldStream {
     }
 
     /// Records one admitted packet and the exact member attempts awaiting a write receipt.
-    pub fn record_sub_chunk_request_transport_pending(&mut self, batch: &SubChunkRequestBatch) {
+    pub fn record_sub_chunk_request_transport_pending(
+        &mut self,
+        batch: &SubChunkRequestBatch,
+        queued_reply_sequence: u64,
+    ) {
         let receipt = &batch.receipt;
         if receipt.owner != self.terrain_generation()
             || self.requests.transport.contains_key(&receipt.id)
@@ -133,7 +137,10 @@ impl WorldStream {
         for intent in &batch.intents {
             self.requests.queue.confirm_popped(intent);
         }
-        let sequence = self.order.last_admitted_sequence();
+        let sequence = self
+            .order
+            .last_admitted_sequence()
+            .max(queued_reply_sequence);
         for member in receipt.members.iter() {
             let key = SubChunkKey::new(
                 receipt.dimension,

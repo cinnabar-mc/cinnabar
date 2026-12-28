@@ -39,7 +39,7 @@ pub(crate) fn flush_sub_chunk_requests(
     mut send: impl FnMut(
         render_api::sub_chunk_requests::SubChunkRequestReceipt,
         protocol::Packet,
-    ) -> Result<(), client_session::PacketSendError>,
+    ) -> Result<u64, client_session::PacketSendError>,
 ) -> Result<usize, String> {
     let Some(batch) = stream.prepare_sub_chunk_request(center, intent_budget) else {
         return Ok(0);
@@ -51,8 +51,8 @@ pub(crate) fn flush_sub_chunk_requests(
     )
     .expect("bounded current request members have admitted offsets");
     match send(batch.receipt.clone(), packet) {
-        Ok(()) => {
-            stream.record_sub_chunk_request_transport_pending(&batch);
+        Ok(queued_reply_sequence) => {
+            stream.record_sub_chunk_request_transport_pending(&batch, queued_reply_sequence);
             Ok(1)
         }
         Err(error) => {

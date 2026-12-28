@@ -38,9 +38,7 @@ impl WorldStream {
                 Ok((key, update)) if self.column_is_data_interesting(key.chunk()) => {
                     grouped.entry(key).or_default().push(update);
                 }
-                Ok(_) => {
-                    self.record_normalization_error(NormalizationErrorReason::InactiveBlockUpdate)
-                }
+                Ok((key, update)) => self.stage_early_block_update(key, update, event.position[1]),
                 Err(_) => {
                     self.record_normalization_error(NormalizationErrorReason::MalformedBlockUpdate)
                 }
@@ -58,6 +56,44 @@ impl WorldStream {
             })
             .collect()
     }
+    /// Keeps only valid live writes to an already announced, inactive column.
+    fn stage_early_block_update(&mut self, key: SubChunkKey, update: BlockUpdate, y: i32) {
+        if update.layer < world::MAX_STORAGE_COUNT as u32
+            && block_y_is_valid(self.authority.dimension_range(key.dimension), y)
+            && let Some(column) = self.publisher.early_columns.get_mut(key.chunk())
+        {
+            column
+                .blocks
+                .entry(key)
+                .or_default()
+                .insert(([update.x, update.y, update.z], update.layer), update);
+        } else {
+            self.record_normalization_error(NormalizationErrorReason::InactiveBlockUpdate);
+        }
+    }
+
+    /// Publishes live writes that followed a claimed snapshot using the normal mutation path.
+    pub(super) fn apply_early_block_updates(&mut self, updates: cohort::EarlyBlockUpdates) {
+        if updates.is_empty() {
+            return;
+        }
+        let ids = self.decode_ids(self.current_dimension());
+        for (key, writes) in updates {
+            let batches = vec![BlockMutationBatch {
+                key,
+                previous: self.authority.terrain().sub_chunk(key),
+                updates: writes.into_values().collect(),
+            }];
+            let committed = client_world::ingestion::prepare_block_mutations(batches, &ids)
+                .is_ok_and(|prepared| {
+                    self.commit_block_mutations_with_relight(prepared.mutations, &prepared.relight)
+                });
+            if !committed {
+                self.record_normalization_error(NormalizationErrorReason::BlockMutationFailure);
+            }
+        }
+    }
+
     /// Starts decode work queued by ingress now rather than at the next poll, so a fast decode
     /// can commit in the same frame's poll.
     pub fn dispatch_ingress_decode(&mut self) {
@@ -120,6 +156,10 @@ impl WorldStream {
                     if event.update.layer <= 1 && self.column_is_data_interesting(key.chunk()) =>
                 {
                     true
+                }
+                Ok((key, update)) if event.update.layer <= 1 => {
+                    self.stage_early_block_update(key, update, event.update.position[1]);
+                    false
                 }
                 Ok(_) => {
                     self.record_normalization_error(NormalizationErrorReason::InactiveBlockUpdate);

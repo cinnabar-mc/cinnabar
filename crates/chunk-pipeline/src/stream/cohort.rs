@@ -7,17 +7,22 @@ pub(super) const STARTUP_RADIUS: i32 = 1;
 // Explicit view updates age an unclaimed preload. Other traffic carries no view information.
 const PRELOAD_RADIUS_UPDATE_LIMIT: u8 = 32;
 
-/// An announcement outside both interest scopes has no world authority yet.
-pub(super) struct EarlyColumn {
-    pub(super) event: LevelChunkEvent,
-    pub(super) decoded: (DecodedBiomeColumn, DecodedBlockEntities),
+/// Terrain that can become authoritative once a publisher or player view covers it.
+pub(super) enum EarlyColumnSnapshot {
+    Request(LevelChunkEvent, (DecodedBiomeColumn, DecodedBlockEntities)),
+    Inline(LevelChunkEvent, world::DecodedLevelChunk),
+    Recovery(Option<usize>),
 }
 
-impl EarlyColumn {
-    /// Identifies replacements independently of the order workers finish decoding.
-    pub(super) fn key(&self) -> ChunkKey {
-        ChunkKey::new(self.event.dimension, self.event.x, self.event.z)
-    }
+/// Latest block writes grouped by section, cell and storage layer.
+pub(super) type EarlyBlockUpdates = BTreeMap<SubChunkKey, BTreeMap<([u8; 3], u32), BlockUpdate>>;
+
+/// An announcement and the later live changes that belong to it.
+pub(super) struct EarlyColumn {
+    pub(super) key: ChunkKey,
+    pub(super) snapshot: EarlyColumnSnapshot,
+    pub(super) blocks: EarlyBlockUpdates,
+    pub(super) entities: BTreeMap<BlockEntityKey, world::BlockEntityNbt>,
 }
 
 /// A recent preload in wire order, with indexed replacement by column.
@@ -37,20 +42,39 @@ impl EarlyColumns {
         self.by_sequence.remove(&sequence)
     }
 
-    /// Remembers decoded metadata without holding an outbound reservation.
-    pub(super) fn insert(&mut self, sequence: u64, column: EarlyColumn, radius: i32) {
+    /// Finds the current snapshot to attach a newer live update to it.
+    pub(super) fn get_mut(&mut self, key: ChunkKey) -> Option<&mut EarlyColumn> {
+        self.by_sequence.get_mut(self.by_column.get(&key)?)
+    }
+
+    /// Remembers decoded terrain or recovery without holding an outbound reservation.
+    pub(super) fn insert(
+        &mut self,
+        sequence: u64,
+        key: ChunkKey,
+        snapshot: EarlyColumnSnapshot,
+        radius: i32,
+    ) {
         self.radius_updates = 0;
-        if let Some(previous) = self.by_column.insert(column.key(), sequence) {
+        if let Some(previous) = self.by_column.insert(key, sequence) {
             self.by_sequence.remove(&previous);
         }
-        self.by_sequence.insert(sequence, column);
+        self.by_sequence.insert(
+            sequence,
+            EarlyColumn {
+                key,
+                snapshot,
+                blocks: BTreeMap::new(),
+                entities: BTreeMap::new(),
+            },
+        );
         // Keep at most a full grid, allowing for a publisher shrink before the new radius is known.
         let radius = radius.max(render_api::UNGRANTED_VIEW_RADIUS_CHUNKS);
         let width = (2 * (radius + world::CHUNK_VIEW_SLACK) + 1) as usize;
         while self.by_sequence.len() > width * width
             && let Some((_, oldest)) = self.by_sequence.pop_first()
         {
-            self.by_column.remove(&oldest.key());
+            self.by_column.remove(&oldest.key);
         }
     }
 
@@ -59,20 +83,17 @@ impl EarlyColumns {
         self.by_sequence.into_values()
     }
 
-    /// Takes only announcements covered by the confirmed view, in wire order.
-    pub(super) fn take_in_scope(
-        &mut self,
-        view: ViewCohort,
-    ) -> impl Iterator<Item = EarlyColumn> + '_ {
+    /// Takes matching announcements in wire order and keeps the remaining entries indexed.
+    pub(super) fn take_matching<'a>(
+        &'a mut self,
+        mut matches: impl FnMut(ChunkKey) -> bool + 'a,
+    ) -> impl Iterator<Item = EarlyColumn> + 'a {
         self.scope_expanded = false;
         let by_column = &mut self.by_column;
         self.by_sequence
-            .extract_if(.., move |_, column| {
-                let key = column.key();
-                view.contains_column(key.dimension, [key.x, key.z])
-            })
+            .extract_if(.., move |_, column| matches(column.key))
             .map(move |(_, column)| {
-                by_column.remove(&column.key());
+                by_column.remove(&column.key);
                 column
             })
     }
