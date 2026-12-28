@@ -23,6 +23,7 @@ use tokio::sync::{
 };
 
 mod host;
+mod prewarm;
 pub use host::{SoundDecodeDriver, SoundDecodeRequest};
 
 use super::{server::ServerSoundPack, voice::Pcm};
@@ -65,7 +66,8 @@ pub struct SoundBank {
     server: Option<Arc<ServerSoundPack>>,
     merged: Option<SoundEventTables>,
     inherited: HashMap<Box<str>, AudioDefinition>,
-    next_prewarm: usize,
+    /// Index into the ranked server paths, followed by one normal-memory common pass.
+    next_prewarm: Option<usize>,
     music: HashMap<Box<str>, MusicEntry>,
     cache: HashMap<Box<str>, Arc<Pcm>>,
     cache_order: VecDeque<Box<str>>,
@@ -347,98 +349,34 @@ impl SoundBank {
 
     /// Feeds at most one batch per pump and leaves queue space for immediate playback.
     fn prewarm_server(&mut self, low_memory: bool) {
-        let Some(pack) = &self.server else { return };
-        let end = pack
-            .prewarm_len(low_memory)
-            .min(self.next_prewarm + DECODE_WORKERS);
-        if self.next_prewarm >= end {
+        let Some(next) = self.next_prewarm else {
+            return;
+        };
+        let Some(pack) = self
+            .server
+            .as_ref()
+            .filter(|pack| next < pack.prewarm.len())
+        else {
+            // A common effect may reference only bank files, outside the pack's ranked paths.
+            if !low_memory {
+                self.next_prewarm = None;
+                self.prewarm_common();
+            }
+            return;
+        };
+        let end = pack.prewarm_len(low_memory).min(next + DECODE_WORKERS);
+        if next >= end {
             return;
         }
         let pack = Arc::clone(pack);
-        for path in &pack.prewarm[self.next_prewarm..end] {
+        for index in next..end {
             if self.in_flight.len() >= DECODE_WORKERS || self.cache_bytes >= CACHE_BUDGET_BYTES {
                 break;
             }
-            if matches!(self.lookup(path, false), PcmLookup::Busy) {
+            if matches!(self.lookup(&pack.prewarm[index], false), PcmLookup::Busy) {
                 break;
             }
-            self.next_prewarm += 1;
-        }
-    }
-
-    /// Prepares finite combat alternatives before common UI, footstep and block sounds.
-    pub fn prewarm_common(&mut self) {
-        let Some(catalog) = &self.catalog else { return };
-        let mut combat: HashSet<_> = self
-            .tables()
-            .individual_events()
-            .filter(|(event, _)| event.starts_with("attack."))
-            .map(|(_, route)| route.sound.clone())
-            .collect();
-        combat.extend(
-            self.tables()
-                .entity_events(assets::facts::VanillaEntity::Player.identifier())
-                .filter(|(event, _)| event.starts_with("attack.") || *event == "hurt")
-                .map(|(_, route)| route.sound),
-        );
-        let mut definitions: Vec<_> = catalog.definitions().iter().collect();
-        definitions.sort_by_key(|definition| !combat.contains(&definition.identifier));
-        let mut counts = [0; 3];
-        let mut remaining = PREWARM_BYTES;
-        let mut paths = Vec::new();
-        for def in definitions {
-            let definition = self.inherited.get(&def.identifier).unwrap_or(def);
-            let group = if combat.contains(&definition.identifier) {
-                None
-            } else if definition.category.as_deref() == Some("ui") {
-                Some(0)
-            } else if definition.identifier.starts_with("step.") {
-                Some(1)
-            } else if definition.identifier.starts_with("dig.")
-                || definition.identifier.starts_with("hit.")
-            {
-                Some(2)
-            } else {
-                continue;
-            };
-            for alternative in &definition.alternatives {
-                if group.is_some_and(|group| counts[group] == PREWARM_SOUNDS_PER_GROUP) {
-                    break;
-                }
-                if alternative.weight == 0
-                    || alternative.stream == Some(true)
-                    || alternative.load_on_low_memory == Some(false)
-                    || paths.contains(&alternative.name)
-                {
-                    continue;
-                }
-                let Some(entry) = self
-                    .index
-                    .as_ref()
-                    .and_then(|index| index.entry(&alternative.name))
-                else {
-                    continue;
-                };
-                let size = match &self.server {
-                    Some(pack) if pack.contains(&alternative.name) => {
-                        pack.encoded_size(&alternative.name)
-                    }
-                    _ => Some(entry.len as usize),
-                };
-                let Some(size) = size.filter(|&size| size <= remaining) else {
-                    continue;
-                };
-                paths.push(alternative.name.clone());
-                remaining -= size;
-                if let Some(group) = group {
-                    counts[group] += 1;
-                }
-            }
-        }
-        for path in paths {
-            if matches!(self.lookup(&path, false), PcmLookup::Busy) {
-                break;
-            }
+            self.next_prewarm = Some(index + 1);
         }
     }
 
@@ -509,9 +447,9 @@ impl SoundBank {
         }
         self.in_flight.clear();
         self.in_flight_bytes = 0;
-        self.next_prewarm = 0;
-        self.prewarm_common();
         // Settings arrive with the first pump. Only queue universally playable paths here.
+        self.next_prewarm = Some(0);
+        self.prewarm_common_with_memory(true);
         self.prewarm_server(true);
     }
 
@@ -683,7 +621,7 @@ impl SoundBank {
         }
         // End speculative work at the first eviction so it cannot cycle through the cache.
         if self.cache_bytes + size > CACHE_BUDGET_BYTES {
-            self.next_prewarm = self.server.as_ref().map_or(0, |pack| pack.prewarm.len());
+            self.next_prewarm = None;
         }
         while self.cache_bytes + size > CACHE_BUDGET_BYTES {
             let Some(oldest) = self.cache_order.pop_front() else {

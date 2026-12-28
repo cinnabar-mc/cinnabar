@@ -84,6 +84,65 @@ fn prewarming_caches_common_sounds_and_leaves_streams_and_music_alone() {
 }
 
 #[test]
+fn common_prewarm_includes_normal_memory_bank_effects_at_startup() {
+    let mut click = definition("ui.click", "ui", false);
+    click.alternatives[0].load_on_low_memory = Some(false);
+    let (mut bank, path) = bank(
+        "normal-memory",
+        &[click],
+        &[("sounds/ui.click".into(), tone())],
+    );
+    bank.prewarm_common();
+    assert!(bank.is_decoding("sounds/ui.click"));
+    drop(bank);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn common_prewarm_waits_for_normal_memory_for_bank_only_waveforms() {
+    let (mut bank, path) = bank(
+        "bank-only",
+        &[definition("ui.click", "ui", false)],
+        &[("sounds/large".into(), tone())],
+    );
+    let view = resource_pack::test_support::pack_view(&[(
+        "sounds/sound_definitions.json".into(),
+        br#"{"ui.click":{"sounds":[{"name":"sounds/large","load_on_low_memory":false}]}}"#.to_vec(),
+    )]);
+    bank.install_server(Some(Arc::new(ServerSoundPack::from_view(&view).unwrap())));
+    assert!(!bank.is_decoding("sounds/large"));
+    bank.poll_with_memory(true);
+    assert!(!bank.is_decoding("sounds/large") && bank.cached("sounds/large").is_none());
+    bank.poll_with_memory(false);
+    assert!(bank.is_decoding("sounds/large"));
+    drop(bank);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn normal_memory_does_not_restart_the_common_prewarm_budget() {
+    let mut definitions: Vec<_> = (0..=PREWARM_SOUNDS_PER_GROUP)
+        .map(|i| definition(&format!("ui.click{i}"), "ui", false))
+        .collect();
+    definitions[0].alternatives[0].load_on_low_memory = Some(false);
+    let files: Vec<_> = definitions
+        .iter()
+        .map(|def| (def.alternatives[0].name.to_string(), tone()))
+        .collect();
+    let (mut bank, path) = bank("common-budget", &definitions, &files);
+    bank.install_server(Some(Arc::default()));
+    assert_eq!(bank.in_flight.len(), PREWARM_SOUNDS_PER_GROUP);
+    bank.poll_with_memory(false);
+    assert!(!bank.is_decoding("sounds/ui.click0"));
+    assert_eq!(
+        bank.in_flight.len() + bank.cache.len(),
+        PREWARM_SOUNDS_PER_GROUP
+    );
+    drop(bank);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn common_prewarm_skips_zero_weight_bank_waveforms_in_server_definitions() {
     let files = [("sounds/off".into(), tone()), ("sounds/on".into(), tone())];
     let (mut bank, path) = bank(
@@ -365,6 +424,51 @@ fn step_routing(entry: serde_json::Value) -> Vec<u8> {
         "interactive_sounds":{"entity_sounds":{"entities":{"player":{"events":{"step":entry}}}}}
     }))
     .unwrap()
+}
+
+/// Installs two step overrides in priority order above a bank event.
+fn layered_step_bank(
+    base: serde_json::Value,
+    lower: serde_json::Value,
+    higher: serde_json::Value,
+) -> SoundBank {
+    let bytes =
+        assets::sound_bank::encode_sound_bank(&step_routing(base), b"{}", b"{}", &[]).unwrap();
+    let mut bank = SoundBank::from_index(SoundBankIndex::decode_prefix(&bytes).unwrap(), None);
+    let layer = |entry| [("sounds.json".into(), step_routing(entry))];
+    let view = resource_pack::test_support::layered_pack_view(&[&layer(lower), &layer(higher)]);
+    bank.install_server(Some(Arc::new(ServerSoundPack::from_view(&view).unwrap())));
+    bank
+}
+
+#[test]
+fn three_layer_material_map_does_not_revive_bank_materials() {
+    let bank = layered_step_bank(
+        serde_json::json!({"wood":"obsolete"}),
+        serde_json::json!({"sound":"old"}),
+        serde_json::json!({"stone":"new","default":""}),
+    );
+    let tables = bank.tables();
+    assert_eq!(
+        &*tables.interactive("player", "step", "stone").unwrap().sound,
+        "new"
+    );
+    assert!(tables.interactive("player", "step", "wood").is_none());
+}
+
+#[test]
+fn three_layer_route_does_not_revive_bank_volume() {
+    let bank = layered_step_bank(
+        serde_json::json!({"sound":"old","volume":0.5}),
+        serde_json::json!({"stone":"x"}),
+        serde_json::json!({"sound":"new"}),
+    );
+    let route = bank
+        .tables()
+        .interactive("player", "step", "stone")
+        .unwrap();
+    assert_eq!(&*route.sound, "new");
+    assert_eq!((route.volume.min, route.volume.max), (1.0, 1.0));
 }
 
 #[test]

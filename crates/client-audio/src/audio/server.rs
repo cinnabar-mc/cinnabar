@@ -27,7 +27,8 @@ pub struct ServerSoundPack {
     pub tables: Option<SoundEventTables>,
     /// Field-only overrides acquire their alternatives from the installed catalog.
     partial: HashMap<Box<str>, AudioDefinition>,
-    routing: Value,
+    /// Keep pack order because changing an event shape discards all earlier fields.
+    routing_layers: Box<[Value]>,
     pub(super) files: HashSet<Box<str>>,
     view: Option<LayeredPackView>,
     /// Finite waveform candidates, ordered once on the pack preparation worker.
@@ -223,6 +224,57 @@ fn overlay(lower: &mut Value, higher: Value, event_map: bool) {
     }
 }
 
+/// Seed only the affected sets from the bank, then apply each override in stack order.
+fn merged_routing(base: &Value, layers: &[Value]) -> Value {
+    let mut routing = Value::Null;
+    for path in [
+        "/block_sounds",
+        "/entity_sounds/entities",
+        "/interactive_sounds/block_sounds",
+        "/interactive_sounds/entity_sounds/entities",
+        "/individual_event_sounds/events",
+        "/individual_named_sounds/sounds",
+    ] {
+        let Some(Value::Object(lower)) = base.pointer(path) else {
+            continue;
+        };
+        for entries in layers
+            .iter()
+            .filter_map(|layer| layer.pointer(path)?.as_object())
+        {
+            let section = routing_section(&mut routing, path);
+            for name in entries.keys() {
+                if section.get(name).is_none()
+                    && let Some(original) = lower.get(name)
+                {
+                    section[name] = original.clone();
+                }
+            }
+        }
+    }
+    for path in [
+        "/entity_sounds/defaults",
+        "/interactive_sounds/entity_sounds/defaults",
+    ] {
+        if let Some(original) = base.pointer(path)
+            && layers.iter().any(|layer| layer.pointer(path).is_some())
+        {
+            *routing_section(&mut routing, path) = original.clone();
+        }
+    }
+    for layer in layers {
+        overlay(&mut routing, layer.clone(), false);
+    }
+    routing
+}
+
+/// Creates the object path for a known routing section.
+fn routing_section<'a>(routing: &'a mut Value, path: &str) -> &'a mut Value {
+    path.split('/')
+        .skip(1)
+        .fold(routing, |value, key| &mut value[key])
+}
+
 impl ServerSoundPack {
     /// `None` when the stack overrides no sound routing at all.
     pub fn from_view(view: &LayeredPackView) -> Option<Self> {
@@ -243,12 +295,12 @@ impl ServerSoundPack {
                 definitions.insert(name.into_boxed_str(), def);
             }
         }
-        let mut routing = Value::Null;
-        for layer in view.read_layers_capped("sounds.json", u64::MAX) {
-            if let Ok(Value::Object(fields)) = pack_json::parse_jsonc(&layer) {
-                overlay(&mut routing, Value::Object(fields), false);
-            }
-        }
+        let routing_layers: Box<[_]> = view
+            .read_layers_capped("sounds.json", u64::MAX)
+            .filter_map(|layer| pack_json::parse_jsonc::<Value>(&layer).ok())
+            .filter(Value::is_object)
+            .collect();
+        let routing = merged_routing(&Value::Null, &routing_layers);
         let blocks = Value::Object(view.merged_json_object("blocks.json", None));
         let tables = SoundEventTables::from_json(&routing, &blocks);
         // An individual event can supply only a volume or pitch for a bank sound.
@@ -283,7 +335,7 @@ impl ServerSoundPack {
             return None;
         }
         let mut pack = Self {
-            routing,
+            routing_layers,
             partial,
             definitions,
             tables,
@@ -357,41 +409,10 @@ impl ServerSoundPack {
     /// Completes only affected sets against the bank. Empty sounds still override inherited ones.
     pub(super) fn overlay_tables(&self, base: &Value) -> Option<SoundEventTables> {
         let mut tables = self.tables.clone()?;
-        if base.is_null() || self.routing.is_null() {
-            return Some(tables);
+        if !base.is_null() && !self.routing_layers.is_empty() {
+            let routing = merged_routing(base, &self.routing_layers);
+            tables.merge(SoundEventTables::from_json(&routing, &Value::Null));
         }
-        let mut routing = self.routing.clone();
-        for path in [
-            "/block_sounds",
-            "/entity_sounds/entities",
-            "/interactive_sounds/block_sounds",
-            "/interactive_sounds/entity_sounds/entities",
-            "/individual_event_sounds/events",
-            "/individual_named_sounds/sounds",
-        ] {
-            if let (Some(Value::Object(lower)), Some(Value::Object(higher))) =
-                (base.pointer(path), routing.pointer_mut(path))
-            {
-                for (name, entry) in higher {
-                    if let Some(original) = lower.get(name) {
-                        let mut merged = original.clone();
-                        overlay(&mut merged, entry.take(), false);
-                        *entry = merged;
-                    }
-                }
-            }
-        }
-        for path in [
-            "/entity_sounds/defaults",
-            "/interactive_sounds/entity_sounds/defaults",
-        ] {
-            if let (Some(original), Some(entry)) = (base.pointer(path), routing.pointer_mut(path)) {
-                let mut merged = original.clone();
-                overlay(&mut merged, entry.take(), false);
-                *entry = merged;
-            }
-        }
-        tables.merge(SoundEventTables::from_json(&routing, &Value::Null));
         Some(tables)
     }
 
