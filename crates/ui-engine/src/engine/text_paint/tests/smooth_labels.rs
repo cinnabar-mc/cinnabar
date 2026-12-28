@@ -203,6 +203,7 @@ fn smooth_sheet_fallbacks_keep_default_texel_size() {
     let catalog = fixture_font().with_named_font(profile.name, &face).unwrap();
     let options = TextOptions {
         font_type: Some(alias.into()),
+        backup_font_type: Some(alias.into()),
         ..Default::default()
     };
     let mut layouts = TextLayoutCache::new(8, 1 << 20);
@@ -215,6 +216,11 @@ fn smooth_sheet_fallbacks_keep_default_texel_size() {
         &options,
         TextAlign::Left,
         px,
+    );
+    assert_eq!(
+        request.font.identity(),
+        catalog.font_named(alias).identity(),
+        "the sheet glyph must stay in the smooth face's fallback chain"
     );
     let layout = layouts.layout(request).unwrap();
     let glyph = &layout.glyphs()[0];

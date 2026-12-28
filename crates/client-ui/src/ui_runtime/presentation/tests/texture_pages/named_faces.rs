@@ -35,6 +35,7 @@ fn named_label_faces_draw_builtin_emoticons_like_the_default_font() {
     for font_type in [None, Some("MinecraftTen")] {
         let options = json_ui::TextOptions {
             font_type: font_type.map(Into::into),
+            backup_font_type: font_type.map(Into::into),
             ..Default::default()
         };
         let font = Arc::clone(&presentation.text.font);
@@ -259,6 +260,7 @@ fn smooth_face_sheet_fallback_keeps_default_font_size() {
     for font_type in [None, Some(profile.json_ui_alias.unwrap())] {
         let options = json_ui::TextOptions {
             font_type: font_type.map(Into::into),
+            backup_font_type: font_type.map(Into::into),
             ..Default::default()
         };
         let font = Arc::clone(&presentation.text.font);
@@ -272,6 +274,13 @@ fn smooth_face_sheet_fallback_keeps_default_font_size() {
             json_ui::TextAlign::Left,
             metrics.scale.get() * ui::FONT_DESIGN_PIXEL_TEXELS as f32,
         );
+        if let Some(alias) = font_type {
+            assert_eq!(
+                request.font.identity(),
+                font.font_named(alias).identity(),
+                "the sheet glyph must stay in the smooth face's fallback chain"
+            );
+        }
         let layout = presentation.text.layouts.layout(request).unwrap();
         let glyph = &layout.glyphs()[0];
         assert_eq!(glyph.resolved_codepoint, icon, "{font_type:?}");
