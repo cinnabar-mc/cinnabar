@@ -894,5 +894,18 @@ fn legacy_luminous_cube_keeps_its_animation_and_carried_sheet() {
     let (sheet, mesh) = render_model::equipment::blocks::overlay_item(overlay, 0, None, &|_| None)
         .expect("a flipbook still supplies a carried cube");
     assert!(mesh.is_none());
-    assert_eq!(&sheet.rgba8[..4], &[23, 42, 90, 255]);
+    assert_eq!(&sheet.sprite.rgba8[..4], &[23, 42, 90, 255]);
+    let held = sheet.animation.unwrap();
+    assert_eq!(held.tracks.len(), 1);
+    let track = &held.tracks[0];
+    assert_eq!(track.faces, 0b11_1111);
+    assert_eq!(track.animation.ticks_per_frame, animation.ticks_per_frame);
+    assert_eq!(track.animation.flags, animation.flags);
+    assert_eq!(&*track.frames, &overlay.animation_frames[..]);
+    let colors: Vec<_> = track
+        .frames
+        .iter()
+        .map(|frame| track.tiles[frame][0])
+        .collect();
+    assert_eq!(colors, [23, 22, 20, 21, 24]);
 }

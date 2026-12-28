@@ -105,6 +105,7 @@ pub(super) fn decorated_item_atlas(
         layer.presentation.submission.input.rig = rig;
         layer.pack_model = false;
         HandItemAtlas {
+            animation: None,
             width: raster.width,
             height: raster.height,
             layers: 1,
@@ -682,6 +683,9 @@ pub(super) fn item_atlas(
         layer.into_owned().into()
     };
     Some(HandItemAtlas {
+        animation: artwork
+            .sheet_animation(location.page(), location.layer())
+            .cloned(),
         width,
         height,
         layers: 1,

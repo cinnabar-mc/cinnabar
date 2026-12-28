@@ -105,6 +105,7 @@ const _: () = assert!(size_of::<HandRigLight>() == 160);
 /// `texture_layer` with its top bit set).
 #[derive(Clone, Debug)]
 pub struct HandItemAtlas {
+    pub animation: Option<std::sync::Arc<crate::equipment::blocks::SheetAnimation>>,
     pub width: u16,
     pub height: u16,
     pub layers: u32,

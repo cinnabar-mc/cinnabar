@@ -18,6 +18,7 @@ pub struct PreparedBlockItems {
     pub(super) models: BTreeMap<u32, Vec<render_model::ActorRigVertex>>,
     pub(super) alpha: BTreeMap<u32, render_model::HandItemAlphaMode>,
     pub(super) placements: Vec<Option<Placement>>,
+    pub(crate) animations: BTreeMap<usize, Arc<render_model::equipment::blocks::SheetAnimation>>,
     pub(crate) rasters: Vec<EquipmentRaster>,
 }
 
@@ -56,18 +57,20 @@ impl PreparedBlockItems {
             render_model::equipment::blocks::prepare_held(world.as_deref(), entities, icons);
         let BlockSheets {
             sheets,
+            animations,
             by_visual,
             models,
         } = blocks;
         let alpha =
             render_model::equipment::blocks::block_alpha_modes(world.as_deref(), &by_visual);
-        let atlas = SpriteAtlas::pack(&sheets);
+        let atlas = SpriteAtlas::pack_blocks(&sheets, animations);
         Arc::new(Self {
             world,
             sheets: by_visual,
             models,
             alpha,
             placements: atlas.placements,
+            animations: atlas.animations,
             rasters: atlas.layers,
         })
     }

@@ -338,6 +338,7 @@ fn failed_artwork_deactivates_the_rig_until_a_complete_retry() {
             assert!(scene.publish(single_instance_frame(), pixels, light(), 1.2, value.into()));
             scene.set_item_atlases([
                 Some(HandItemAtlas {
+                    animation: None,
                     width: 1,
                     height: 1,
                     layers: 1,
@@ -564,6 +565,7 @@ fn publish_rejects_an_empty_rig_and_clears_a_prior_frame() {
 #[test]
 fn item_atlas_is_kept_only_when_its_pixel_count_matches_and_a_frame_is_active() {
     let atlas = |bytes: usize| HandItemAtlas {
+        animation: None,
         width: 2,
         height: 2,
         layers: 2,
@@ -583,6 +585,7 @@ fn item_atlas_is_kept_only_when_its_pixel_count_matches_and_a_frame_is_active() 
     assert!(scene.frame().unwrap().item_atlases[1].is_none());
     scene.set_item_atlases([
         Some(HandItemAtlas {
+            animation: None,
             width: u16::MAX,
             height: u16::MAX,
             layers: u32::MAX,
@@ -651,12 +654,14 @@ fn pose_updates_reuse_their_buffers() {
     let off_pixels: render_model::PagePixels = vec![127; 48].into();
     scene.set_item_atlases([
         Some(HandItemAtlas {
+            animation: None,
             width: 2,
             height: 2,
             layers: 1,
             rgba8: main_pixels.clone(),
         }),
         Some(HandItemAtlas {
+            animation: None,
             width: 4,
             height: 1,
             layers: 3,
@@ -710,12 +715,14 @@ fn pose_updates_reuse_their_buffers() {
     // The same pixel allocation with new dimensions is not the same texture.
     scene.set_item_atlases([
         Some(HandItemAtlas {
+            animation: None,
             width: 1,
             height: 4,
             layers: 1,
             rgba8: main_pixels,
         }),
         Some(HandItemAtlas {
+            animation: None,
             width: 4,
             height: 1,
             layers: 3,
@@ -733,6 +740,7 @@ fn pose_updates_reuse_their_buffers() {
     scene.set_item_atlases([
         None,
         Some(HandItemAtlas {
+            animation: None,
             width: 4,
             height: 1,
             layers: 3,
@@ -764,6 +772,7 @@ fn switching_back_to_a_held_item_reuses_its_texture() {
     assert!(scene.publish(single_instance_frame(), skin(), light(), 1.2, 1));
     let mut hold = |gpu: &mut HandRigGpu, pixels: Option<&Arc<[u8]>>, width: u16| {
         let atlas = pixels.map(|pixels| HandItemAtlas {
+            animation: None,
             width,
             height: (pixels.len() / 4 / usize::from(width)) as u16,
             layers: 1,
@@ -814,6 +823,7 @@ fn review_render_hand_atlas_rejects_device_dimension_and_layer_limits() {
     for (width, layer_count) in [(wide, 1), (1, layers)] {
         scene.set_item_atlases([
             Some(HandItemAtlas {
+                animation: None,
                 width,
                 height: 1,
                 layers: layer_count,
@@ -917,6 +927,7 @@ fn hand_artwork_allows_raw_views_only_while_a_pack_draws() {
     assert!(scene.publish(single_instance_frame(), skin(), light(), 1.2, 1));
     scene.set_item_atlases([
         Some(HandItemAtlas {
+            animation: None,
             width: 2,
             height: 2,
             layers: 1,

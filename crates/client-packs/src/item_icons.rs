@@ -22,7 +22,7 @@ use resource_pack::LayeredPackView;
 
 use assets::texture::policy::MAX_SUBSCRIBER_BYTES;
 use client_ui::ui_runtime::presentation::{SessionIcon, SessionIcons, dye_source_identifier};
-use render_model::equipment::blocks::overlay_item;
+use render_model::equipment::blocks::{SheetAnimation, overlay_item};
 
 /// One icon per registry item, the most a session can name.
 const MAX_SESSION_ICONS: usize = protocol::MAX_ITEM_REGISTRY_ENTRIES;
@@ -81,7 +81,9 @@ pub fn compile_session_icons(
         icons: block_icons,
         block_sheets,
         block_material_flags,
-        block_models,
+        mut block_animations,
+        animation_bytes: _,
+        mut block_models,
         misses: block_misses,
         declared: _,
         thumbnails: mut block_thumbnails,
@@ -117,6 +119,14 @@ pub fn compile_session_icons(
         &mut retained_bytes,
     );
     let block_sheets = bounded_sheets;
+    if !block_animations.is_empty() || !block_models.is_empty() {
+        let admitted = block_sheets
+            .iter()
+            .map(|sheet| sheet.identifier.as_ref())
+            .collect::<HashSet<_>>();
+        block_animations.retain(|identifier, _| admitted.contains(identifier.as_ref()));
+        block_models.retain(|identifier, _| admitted.contains(identifier.as_ref()));
+    }
     let mut misses = std::collections::HashMap::new();
     for (identifier, reason) in block_misses {
         if misses.len() < MAX_SESSION_ICONS {
@@ -184,14 +194,8 @@ pub fn compile_session_icons(
                 .filter(|identifier| !assets::facts::pack::leather_item(identifier))
                 .collect(),
             block_material_flags,
-            block_models: block_models
-                .into_iter()
-                .filter(|(identifier, _)| {
-                    block_sheets
-                        .iter()
-                        .any(|sheet| sheet.identifier == *identifier)
-                })
-                .collect(),
+            block_animations,
+            block_models,
             block_sheets,
             misses,
         })
@@ -272,6 +276,8 @@ pub struct BlockIcons {
     pub icons: Vec<SessionIcon>,
     pub block_sheets: Vec<SessionIcon>,
     pub block_models: BTreeMap<Arc<str>, Arc<[render_model::ActorRigVertex]>>,
+    pub block_animations: BTreeMap<Arc<str>, Arc<SheetAnimation>>,
+    pub(crate) animation_bytes: usize,
     pub block_material_flags: BTreeMap<Arc<str>, u32>,
     pub misses: Vec<(Arc<str>, Box<str>)>,
     /// Items that declare an icon of their own, drawn as the block only when it has no image.
@@ -281,11 +287,44 @@ pub struct BlockIcons {
 }
 
 impl BlockIcons {
+    /// Equipment selects the first sheet for each identifier, including variant lists.
+    fn push_sheet(
+        &mut self,
+        sheet: SessionIcon,
+        animation: Option<Arc<SheetAnimation>>,
+        flags: u32,
+    ) {
+        let first = self
+            .block_material_flags
+            .insert(sheet.identifier.clone(), flags)
+            .is_none();
+        if first && let Some(animation) = animation {
+            // Bound retained frame storage independently, as for carried model vertices.
+            // The initial sheet remains usable when further tiles do not fit.
+            let bytes = animation
+                .tracks
+                .iter()
+                .map(|track| {
+                    std::mem::size_of_val(&*track.frames)
+                        + track.tiles.values().map(|tile| tile.len()).sum::<usize>()
+                })
+                .sum::<usize>();
+            if bytes <= MAX_SUBSCRIBER_BYTES.saturating_sub(self.animation_bytes) {
+                self.animation_bytes += bytes;
+                self.block_animations
+                    .insert(sheet.identifier.clone(), animation);
+            }
+        }
+        self.block_sheets.push(sheet);
+    }
+
     /// Discards the block rendering of `items`.
     fn remove(&mut self, items: &HashSet<Arc<str>>) {
         self.icons.retain(|icon| !items.contains(&icon.identifier));
         self.block_sheets
             .retain(|sheet| !items.contains(&sheet.identifier));
+        self.block_animations
+            .retain(|item, _| !items.contains(item));
         self.block_models.retain(|item, _| !items.contains(item));
         self.block_material_flags
             .retain(|item, _| !items.contains(item));
@@ -395,15 +434,16 @@ pub(super) fn custom_block_icons_with_tint(
                     }
                 }
             }
-            result
-                .block_material_flags
-                .insert(Arc::clone(identifier), material_flags);
             if let Some(model) = model {
                 result
                     .block_models
                     .insert(Arc::clone(identifier), model.into());
             }
-            result.block_sheets.push(session_icon(identifier, sheet));
+            result.push_sheet(
+                session_icon(identifier, sheet.sprite),
+                sheet.animation,
+                material_flags,
+            );
         }
         match visual.and_then(|visual| {
             pack_entity_compiler::overlay_block_icon_with_tint(overlay, visual, base, &|flags| {
