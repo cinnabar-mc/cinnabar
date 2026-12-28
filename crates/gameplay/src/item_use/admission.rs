@@ -1,5 +1,42 @@
 use super::*;
 
+impl ItemUseRuntime {
+    /// Keeps a press for an owed server release to go first, with the item it was made with.
+    fn defer_press(&mut self, frame: &UseFrame) {
+        if !self.pending.latched_press {
+            return;
+        }
+        let current = frame.selection.as_ref();
+        let reselected = self
+            .pending
+            .deferred_selection
+            .as_ref()
+            .zip(current)
+            .is_some_and(|(made_with, current)| made_with != current);
+        if frame.press_consumed || reselected {
+            self.cancel_pending_input();
+        } else if self.pending.deferred_selection.is_none() {
+            self.pending.deferred_selection = current.cloned();
+            if current.is_none() {
+                // As in `step`, an unverified item spends the press but arms the held button.
+                self.pending.latched_press = false;
+                self.repeat_armed = true;
+            }
+        }
+    }
+
+    /// Keeps an ordered attempt's press that waits for an owed server release, for held-use
+    /// maintenance to retry.
+    pub fn keep_deferred_press(&mut self, attempt: PendingUseInput) {
+        if self.owes_server_release()
+            && attempt.latched_press
+            && attempt.deferred_selection.is_some()
+        {
+            self.pending = attempt;
+        }
+    }
+}
+
 /// Queues an item's swing and transactions together before committing local prediction.
 /// Returns whether this tick started an admitted held use.
 pub fn step_and_send(
@@ -12,6 +49,7 @@ pub fn step_and_send(
 ) -> bool {
     if runtime.owes_server_release() {
         // Sent now, a new use would reach the server ahead of the release and be ended by it.
+        runtime.defer_press(frame);
         return false;
     }
     runtime.observe_riptide_release(

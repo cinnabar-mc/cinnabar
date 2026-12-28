@@ -321,6 +321,8 @@ fn latency_reply_shares_the_frame_that_applies_its_predecessor() {
 
 const REMOTE_PLAYER: u64 = (-77_i64) as u64;
 const HIT: [f32; 3] = [0.25, 1.5, -0.25];
+/// Where the server put the player on join.
+const ANCHOR: [f32; 3] = [0.0, 70.0, 0.0];
 
 /// Adds what real world ingress needs, with an outbound queue of `capacity` packets.
 fn transaction_app(capacity: usize) -> (App, client_session::CapturedPackets) {
@@ -334,6 +336,8 @@ fn transaction_app(capacity: usize) -> (App, client_session::CapturedPackets) {
     crate::tests::with_ui_player(&mut app, |ui, player| {
         ui.publish_local_runtime_id(player, 1, 42).unwrap();
     });
+    let mut ticker = app.world_mut().resource_mut::<MovementTicker>();
+    ticker.reset(1, 0, ANCHOR);
     (app, packets)
 }
 
@@ -343,12 +347,11 @@ fn receive(app: &mut App, first: u64, events: impl IntoIterator<Item = WorldEven
 
 /// Gives local physics the authority that inputs and server movement flags need.
 fn authorize_physics(app: &mut App) {
-    let anchor = [0.0, 70.0, 0.0];
     app.world_mut()
         .resource_mut::<LocalPhysicsController>()
-        .reanchor_network_position(anchor, 0, false);
+        .reanchor_network_position(ANCHOR, 0, false);
     let mut ticker = app.world_mut().resource_mut::<MovementTicker>();
-    ticker.reset(1, 0, anchor);
+    ticker.reset(1, 0, ANCHOR);
     ticker.set_source(MovementSource::Physics);
 }
 
@@ -448,16 +451,10 @@ fn verified(stack: &NetworkItemStack) -> VerifiedNetworkItemStack {
 
 /// Where a reply built now places the player.
 fn reply_position(app: &App) -> [f32; 3] {
-    app.world()
-        .resource::<MovementTicker>()
+    let movement = app.world().resource::<MovementTicker>();
+    movement
         .build_action_state()
-        .map_or_else(
-            || {
-                let view = app.world().resource::<LocalViewPose>();
-                view.eye_translation().to_array()
-            },
-            |state| state.position,
-        )
+        .map_or(ANCHOR, |state| state.position)
 }
 
 fn interact_reply(app: &App, slot: u8, stack: &NetworkItemStack) -> protocol::Packet {
@@ -544,6 +541,52 @@ fn interact_reply_follows_old_input_and_precedes_the_next_echo() {
         protocol::network_stack_latency_reply(777),
     ];
     assert_eq!(encoded(&packets.drain()), encoded(&expected));
+}
+
+/// Before local movement is authorized a reply gives the server's own position, never the eased
+/// camera's. With no position at all it is dropped, but a release still ends its use.
+#[test]
+fn a_reply_never_reports_the_camera_position() {
+    let stack = held_stack(6);
+    let release = || WorldEvent::TransactionRequest(TransactionRequestEvent::ReleaseItem);
+    let echo = protocol::network_stack_latency_reply(777);
+    for positioned in [true, false] {
+        let (mut app, mut packets) = transaction_app(16);
+        start_use(&mut app, &stack);
+        app.world_mut()
+            .resource_mut::<LocalViewPose>()
+            .set_eye_translation(bevy::prelude::Vec3::new(9.0, 80.0, 9.0));
+        if !positioned {
+            let mut movement = app.world_mut().resource_mut::<MovementTicker>();
+            movement.deactivate();
+        }
+        let mut expected = vec![echo.clone()];
+        if positioned {
+            assert_eq!(reply_position(&app), ANCHOR);
+            expected.insert(0, interact_reply(&app, 0, &stack));
+            expected.insert(1, release_reply(&app, &stack));
+        }
+        receive(
+            &mut app,
+            2,
+            [
+                remote_player(),
+                interact(),
+                release(),
+                WorldEvent::NetworkStackLatency(777),
+            ],
+        );
+        app.update();
+        assert_eq!(
+            encoded(&packets.drain()),
+            encoded(&expected),
+            "positioned: {positioned}"
+        );
+        let item_use = app
+            .world()
+            .resource::<client_interaction::item_use::ItemUseRuntime>();
+        assert!(!item_use.is_using() && !item_use.owes_server_release());
+    }
 }
 
 /// A reply names what the player held when its request arrived: earlier server updates count in

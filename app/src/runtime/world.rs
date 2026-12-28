@@ -377,15 +377,12 @@ pub(crate) fn reconcile_world_stream_before_physics(
                     {
                         return None;
                     }
-                    let player_position = movement
-                        .build_action_state()
-                        .map_or(view.eye_translation().to_array(), |state| state.position);
                     gameplay::transaction_reply::transaction_reply(
                         request,
                         gameplay::transaction_reply::ReplyContext {
                             sequence,
                             held,
-                            player_position,
+                            player_position: movement.completed_position(),
                             tick: movement.completed_tick(),
                             world: stream.authority(),
                             physics: &mut local_physics,

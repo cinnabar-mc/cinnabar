@@ -48,10 +48,12 @@ impl WorldAuthority {
                     creation_time,
                 });
             }
-            // Vanilla drops a transaction whose actor does not exist.
+            // Vanilla drops a transaction whose actor does not exist. The local player does from
+            // the start, before its first pose publishes it.
             WorldEvent::TransactionRequest(request) => {
                 if !matches!(request, protocol::TransactionRequestEvent::Actor { actor_runtime_id, .. }
-                    if self.actors.get(actor_runtime_id).is_none())
+                    if actor_runtime_id != self.local.local_player_runtime_id
+                        && self.actors.get(actor_runtime_id).is_none())
                 {
                     self.push_committed_control(CommittedControlEvent::TransactionRequest {
                         sequence: sequence.expect("transaction requests commit through submit"),

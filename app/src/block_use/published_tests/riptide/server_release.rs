@@ -225,3 +225,66 @@ fn local_play_does_not_change_what_a_waiting_release_ends() {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+/// A desktop press made while a server release waits throws only the item it was made with, so a
+/// slot change before the release goes out cancels it.
+#[test]
+fn a_waiting_desktop_press_does_not_use_the_next_slot() {
+    for (reselects, expected) in [(false, vec!["release", "use"]), (true, vec!["release"])] {
+        let (mut world, mut captured) = respawn::charging_world(2);
+        world.init_resource::<crate::melee::MeleeTarget>();
+        world.init_resource::<client_state::GameplayScreenControls>();
+        world.resource_scope(|world, mut ui: Mut<UiRuntimeResource>| {
+            let mut player = world.resource_mut::<client_state::PlayerRuntime>();
+            ui.publish_local_runtime_id(&mut player, 7, 42).unwrap();
+        });
+        item_use_tests::set_air_stack(&mut world, 1, 300, 1, riptide_data());
+        // Past the delay between two uses.
+        world
+            .resource_mut::<Time<Real>>()
+            .advance_by(std::time::Duration::from_secs(1));
+        // Looks at the sky, so no block takes the press.
+        world
+            .resource_mut::<InteractionOriginSnapshot>()
+            .assist_direction(Vec3::Y);
+        world.resource_mut::<BlockUseRuntime>().clear_picks();
+        world
+            .run_system_cached(crate::block_use::retain_block_use_pick)
+            .unwrap();
+        tick(&mut world);
+        receive(&mut world, 3, vec![release()]);
+        // The older input goes out, but the release has to wait for the next frame.
+        flush_and_acknowledge(&mut world);
+        captured.drain();
+
+        let mut events = semantic_input::DesktopEvents::default();
+        for pressed in [false, true] {
+            events.push(semantic_input::DesktopEvent::Button {
+                control: semantic_input::PhysicalControl::MouseButton(2),
+                pressed,
+                modifiers: Default::default(),
+            });
+        }
+        if reselects {
+            events.push(semantic_input::DesktopEvent::Scroll { next: true });
+        }
+        ordered::ordered_frame(&mut world, events, vec![2]);
+        respawn::item_phases(&mut world);
+        assert_eq!(transactions(&mut captured), Vec::<&str>::new());
+        for _ in 0..3 {
+            frame(&mut world, 0, Vec::new());
+            tick(&mut world);
+        }
+        assert_eq!(
+            world
+                .resource::<client_state::PlayerRuntime>()
+                .selected_hotbar_slot(),
+            Some(u8::from(reselects))
+        );
+        assert_eq!(
+            transactions(&mut captured),
+            expected,
+            "reselects: {reselects}"
+        );
+    }
+}

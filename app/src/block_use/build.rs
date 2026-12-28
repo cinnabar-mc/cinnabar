@@ -222,6 +222,7 @@ pub(crate) fn advance(
     }
     // Sent now, the use it starts would reach the server ahead of that release and be ended by it.
     if resolved.outcome == LocalUse::UseItem && item_use.owes_server_release() {
+        runtime.defer_press();
         return false;
     }
     let start_destination = runtime

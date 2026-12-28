@@ -100,7 +100,7 @@ fn server_uses_answer_with_the_requested_slot() {
             ReplyContext {
                 sequence: 1,
                 held: requested(&player, request),
-                player_position: POSITION,
+                player_position: Some(POSITION),
                 tick: 100,
                 world: &world,
                 physics: &mut LocalPhysicsController::default(),
@@ -156,7 +156,7 @@ fn an_item_attack_reply_reports_the_running_cooldown() {
             ReplyContext {
                 sequence: 1,
                 held: selection(2, spear),
-                player_position: POSITION,
+                player_position: Some(POSITION),
                 tick,
                 world: &world,
                 physics: &mut LocalPhysicsController::default(),
@@ -186,7 +186,7 @@ fn a_server_release_answers_once_and_only_for_a_running_use() {
             ReplyContext {
                 sequence,
                 held,
-                player_position: POSITION,
+                player_position: Some(POSITION),
                 tick: 100,
                 world: &world,
                 physics: &mut physics,
@@ -306,6 +306,62 @@ fn a_press_waits_for_the_owed_server_release() {
     assert!(runtime.settle_server_release(1, &mut Default::default()));
     assert_eq!(admit(&mut runtime), ["use"]);
     assert!(runtime.is_using());
+}
+
+/// A press waiting for the owed release uses the item it was made with or nothing at all.
+#[test]
+fn a_waiting_press_never_uses_a_replacement_item() {
+    let other = || item_frame(111, true, selection(5, MENU_ITEM), "minecraft:trident");
+    let unverified = || UseFrame {
+        selection: None,
+        ..frame(111, true)
+    };
+    let cases = [
+        ("same item", frame(111, true), frame(112, true), vec!["use"]),
+        (
+            "unverified meanwhile",
+            unverified(),
+            frame(112, true),
+            vec!["use"],
+        ),
+        (
+            "replaced after the release",
+            frame(111, true),
+            other(),
+            vec![],
+        ),
+        ("replaced and restored", other(), frame(112, true), vec![]),
+        (
+            "taken by a block",
+            UseFrame {
+                press_consumed: true,
+                ..frame(111, true)
+            },
+            frame(112, true),
+            vec![],
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (name, waiting, after, expected) in cases {
+        let mut runtime = using_bow();
+        runtime.receive_server_release(1, &selection(2, BOW));
+        runtime.observe_press(true);
+        let mut swings = Default::default();
+        let mut sent = Vec::new();
+        for (frame, settles) in [(frame(110, true), false), (waiting, false), (after, true)] {
+            if settles {
+                assert!(runtime.settle_server_release(1, &mut Default::default()));
+            }
+            step_and_send(&mut runtime, &mut swings, &frame, 7, 6, |packets| {
+                sent.extend(packets.iter().map(use_kind));
+                Ok(())
+            });
+        }
+        if sent != expected {
+            wrong.push((name, sent));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
 }
 
 /// What reached the use ahead of the release still counts: a death or server stop leaves nothing

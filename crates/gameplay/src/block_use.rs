@@ -342,6 +342,8 @@ pub struct BlockUseRuntime {
     stop_repress: bool,
     pub inventory: HeldPlacementInventory,
     latched_press: bool,
+    /// The latched press waits for an owed server release, with the selection it was made for.
+    press_deferred: bool,
     waiting_for_authority: bool,
     last_use: Option<Duration>,
     /// The last success was a block interaction.
@@ -423,14 +425,28 @@ impl BlockUseRuntime {
         self.selected_item = Some(identity);
         if changed {
             self.rejected_tick = None;
+            if self.press_deferred() {
+                self.clear_press();
+            }
         }
         changed
+    }
+
+    /// Keeps the latched press until an owed server release is out or the selection changes.
+    pub fn defer_press(&mut self) {
+        self.press_deferred = true;
+    }
+
+    /// Whether the latched press waits for an owed server release.
+    pub const fn press_deferred(&self) -> bool {
+        self.latched_press && self.press_deferred
     }
 
     /// Cancels pending presses without dropping the repeat schedule or a stop destination.
     pub fn clear_press(&mut self) {
         self.rejected_tick = None;
         self.latched_press = false;
+        self.press_deferred = false;
         self.stop_repress = false;
     }
 
@@ -439,6 +455,7 @@ impl BlockUseRuntime {
         self.stopping = false;
         self.stop_repress = false;
         self.latched_press = false;
+        self.press_deferred = false;
         self.slow_repeat = false;
         self.intention = BuildIntention::default();
     }

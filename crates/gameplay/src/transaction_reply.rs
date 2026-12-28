@@ -75,7 +75,8 @@ impl RequestedItems {
 pub struct ReplyContext<'a> {
     pub sequence: u64,
     pub held: FrozenMiningSelection,
-    pub player_position: [f32; 3],
+    /// `None` while movement has no position to report.
+    pub player_position: Option<[f32; 3]>,
     /// The last completed tick, which item cooldowns run on.
     pub tick: u64,
     pub world: &'a WorldAuthority,
@@ -85,7 +86,7 @@ pub struct ReplyContext<'a> {
 }
 
 /// Answers `request` as the native client does, whether or not the action has an effect. `None`
-/// when it owes no reply.
+/// when it owes no reply or has no position to give.
 pub fn transaction_reply(
     request: TransactionRequestEvent,
     context: ReplyContext<'_>,
@@ -97,9 +98,17 @@ pub fn transaction_reply(
         tick,
         world,
         physics,
-        item_use,
+        mut item_use,
         melee,
     } = context;
+    if request == TransactionRequestEvent::ReleaseItem
+        && !item_use
+            .as_deref_mut()?
+            .settle_server_release(sequence, physics)
+    {
+        return None;
+    }
+    let player_position = player_position?;
     let held = HeldItemRequest {
         hand: ItemUseHand::Mainhand,
         selected_slot: selection.slot,
@@ -145,9 +154,7 @@ pub fn transaction_reply(
             }
             Some(packet)
         }
-        TransactionRequestEvent::ReleaseItem => item_use?
-            .settle_server_release(sequence, physics)
-            .then(|| protocol::release_item_packet(held).ok())?,
+        TransactionRequestEvent::ReleaseItem => protocol::release_item_packet(held).ok(),
     }
 }
 

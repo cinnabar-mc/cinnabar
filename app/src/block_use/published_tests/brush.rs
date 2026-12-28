@@ -92,6 +92,11 @@ fn step(
 ) -> Sent {
     let buttons = if held { vec![USE_BUTTON] } else { Vec::new() };
     hold_fixed_ray(world, router, Vec::new(), buttons);
+    run_frame(world, captured)
+}
+
+/// Runs the frame [`step`] describes on input that is already routed.
+fn run_frame(world: &mut World, captured: &mut client_session::CapturedPackets) -> Sent {
     world.resource_mut::<Time<Real>>().advance_by(FRAME);
     world.run_system_cached(produce_block_use).unwrap();
     world
@@ -337,5 +342,92 @@ fn held_brushing_sweeps_dust_off_the_block_once_per_effects_cooldown() {
         assert_eq!((stroke.block, stroke.face), (FLOOR, 1));
         assert_eq!(stroke.runtime_id, strokes[0].runtime_id);
         assert_eq!(stroke.relative_hit[1], 1.0);
+    }
+}
+
+/// Runs one frame of desktop input: these Use edges in order, then a slot change when asked.
+fn desktop_step(
+    world: &mut World,
+    router: &mut crate::semantic_controls::SemanticInputRuntime,
+    captured: &mut client_session::CapturedPackets,
+    edges: &[bool],
+    reselects: bool,
+) -> Sent {
+    let mut events = semantic_input::DesktopEvents::default();
+    for &pressed in edges {
+        events.push(semantic_input::DesktopEvent::Button {
+            control: semantic_input::PhysicalControl::MouseButton(USE_BUTTON),
+            pressed,
+            modifiers: Default::default(),
+        });
+    }
+    if reselects {
+        events.push(semantic_input::DesktopEvent::Scroll { next: true });
+    }
+    let snapshot = router
+        .route_and_finalize(semantic_input::DeviceFrame {
+            desktop_events: Some(events),
+            keyboard_mouse: Some(Default::default()),
+            ..Default::default()
+        })
+        .unwrap();
+    world.insert_resource(client_state::SemanticInputSnapshot(
+        semantic_input::finalized::FinalizedInput::from_finalized(snapshot),
+    ));
+    publish_fixed_pick(world);
+    run_frame(world, captured)
+}
+
+/// A tap on a block while a server release waits brushes once that release is out, even though
+/// the button is up again by then. A slot change first cancels it.
+#[test]
+fn a_tap_behind_a_waiting_server_release_still_brushes() {
+    for reselects in [false, true] {
+        let (mut world, mut captured) = brush_fixture(None);
+        world.init_resource::<crate::melee::MeleeTarget>();
+        world.init_resource::<client_state::GameplayScreenControls>();
+        world.resource_scope(|world, mut ui: Mut<UiRuntimeResource>| {
+            let mut player = world.resource_mut::<client_state::PlayerRuntime>();
+            ui.publish_local_runtime_id(&mut player, 7, 42).unwrap();
+        });
+        item_use_tests::set_air_stack(&mut world, 1, BRUSH, 1, [].into());
+        let mut router = crate::semantic_controls::SemanticInputRuntime::default();
+        settle(&mut world, &mut router);
+        step(&mut world, &mut router, &mut captured, true);
+        assert!(using(&world));
+        let held = client_interaction::block_use::verified_use_selection(
+            world.resource::<client_state::PlayerRuntime>(),
+            world.resource::<UiRuntimeResource>(),
+        )
+        .unwrap();
+        world
+            .resource_mut::<client_interaction::item_use::ItemUseRuntime>()
+            .receive_server_release(1, &held);
+        assert!(!using(&world));
+
+        let edges = [false, true, false];
+        let waiting = desktop_step(&mut world, &mut router, &mut captured, &edges, reselects);
+        assert_eq!(waiting, Sent::default());
+
+        world.resource_scope(
+            |world, mut item_use: Mut<client_interaction::item_use::ItemUseRuntime>| {
+                let mut physics =
+                    world.resource_mut::<client_interaction::movement::LocalPhysicsController>();
+                assert!(item_use.settle_server_release(1, &mut physics));
+            },
+        );
+        let mut sent = (Vec::new(), 0);
+        for _ in 0..3 {
+            let frame = desktop_step(&mut world, &mut router, &mut captured, &[], false);
+            sent.0.extend(frame.uses);
+            sent.1 += frame.releases;
+        }
+        let expected = if reselects {
+            (Vec::new(), 0)
+        } else {
+            (vec![(Some(ItemUseTrigger::PlayerInput), FLOOR, true)], 1)
+        };
+        assert_eq!(sent, expected, "reselects: {reselects}");
+        assert!(!using(&world));
     }
 }
