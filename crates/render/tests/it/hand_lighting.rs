@@ -498,3 +498,173 @@ fn bedrock_and_java_hand_light_normals_and_compose_texture_in_gamma() {
         }
     }
 }
+
+/// Two overlapping cuboids share a pose, with the offhand item closer to the camera.
+/// The production mask fragment must partition the native draw exactly.
+#[test]
+fn hand_mask_pixels_follow_the_visible_arm_and_offhand() {
+    use crate::gpu_snapshot::{RasterState, save};
+    use render_model::{HAND_ITEM_LAYER_FLAG as ITEM, HAND_OFFHAND_LAYER_FLAG as OFF};
+    let Some(gpu) = Gpu::for_fixture("first-person mask") else {
+        return;
+    };
+    let geometry = assets::parse_skin_geometry(
+        r#"{"geometry":{"default":"geometry.fixture"}}"#,
+        r#"{"format_version":"1.12.0","minecraft:geometry":[{
+            "description":{"identifier":"geometry.fixture","texture_width":64,"texture_height":64},
+            "bones":[{"name":"root","pivot":[0,0,0],"cubes":[{"origin":[-8,-8,-8],"size":[16,16,16],"uv":[0,0]}]}]
+        }]}"#,
+    ).unwrap().unwrap();
+    let cube = render_model::skin_geometry(&geometry, render_model::EntityRigId(0)).unwrap();
+    let vertices = gpu.buffer(
+        bytemuck::cast_slice(&cube.vertices),
+        wgpu::BufferUsages::STORAGE,
+    );
+    let count = cube.vertices.len() as u32;
+    let spans = gpu.buffer(
+        bytemuck::cast_slice(&[ActorRigGeometrySpan {
+            first_vertex: 0,
+            vertex_count: count,
+        }]),
+        wgpu::BufferUsages::STORAGE,
+    );
+    let rows = |matrix: Mat4| {
+        let [x, y, z, _] = matrix.transpose().to_cols_array_2d();
+        [x, y, z]
+    };
+    let pose = gpu.buffer(
+        bytemuck::cast_slice(&rows(Mat4::IDENTITY)),
+        wgpu::BufferUsages::STORAGE,
+    );
+    let projection = gpu.buffer(&Mat4::IDENTITY.to_cols_array(), wgpu::BufferUsages::UNIFORM);
+    let instance = |layer, position, scale| ActorGpuInstance {
+        texture_layer: layer,
+        world_from_actor: rows(
+            Mat4::from_translation(position)
+                * Mat4::from_rotation_z(0.55)
+                * Mat4::from_rotation_y(0.5)
+                * Mat4::from_scale(scale),
+        ),
+        ..Default::default()
+    };
+    let instances = gpu.buffer(
+        bytemuck::cast_slice(&[
+            instance(0, Vec3::new(0.55, -0.62, 0.28), Vec3::new(0.42, 1.5, 0.3)),
+            instance(
+                ITEM | OFF,
+                Vec3::new(0.16, 0.17, 0.72),
+                Vec3::new(0.48, 0.5, 0.29),
+            ),
+        ]),
+        wgpu::BufferUsages::STORAGE,
+    );
+    let texture = |rgba: [u8; 4]| {
+        let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("hand mask fixture"),
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            texture_binding_view_dimension: None,
+            view_formats: &[],
+        });
+        gpu.queue.write_texture(
+            texture.as_image_copy(),
+            &rgba,
+            Default::default(),
+            texture.size(),
+        );
+        texture.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            ..Default::default()
+        })
+    };
+    let skin = texture([220, 145, 85, 255]);
+    let atlas = texture([52, 172, 195, 255]);
+    let glint = gpu.blank_texture_view();
+    let sampler = gpu.device.create_sampler(&Default::default());
+    let material = gpu.words(
+        &[
+            ITEM,
+            OFF,
+            render_model::hand::HAND_BLEND_LAYER_FLAG,
+            render_model::hand::HAND_CUTOUT_LAYER_FLAG,
+            render_model::hand::HAND_TEXTURE_LAYER_MASK,
+            render_model::hand::HAND_MAP_BACKGROUND_FLAG,
+            0,
+            0,
+        ],
+        wgpu::BufferUsages::UNIFORM,
+    );
+    let light = gpu.buffer(
+        bytemuck::cast_slice(&[HandRigLight::default()]),
+        wgpu::BufferUsages::UNIFORM,
+    );
+    let lightmap = gpu.lightmap(&[1.0; 256 * 4]);
+    let mut bindings = HandFragmentBindings {
+        instances: &instances,
+        skins: &skin,
+        skin_sampler: &sampler,
+        material: &material,
+        light: &light,
+        main_atlas: &atlas,
+        offhand_atlas: &atlas,
+        map_background: &atlas,
+        item_glint: &glint,
+        glint_sampler: &sampler,
+    }
+    .entries()
+    .to_vec();
+    for (binding, buffer) in [
+        (0, &projection),
+        (2, &vertices),
+        (3, &spans),
+        (4, &pose),
+        (5, &pose),
+        (20, &lightmap),
+    ] {
+        bindings.push(wgpu::BindGroupEntry {
+            binding,
+            resource: buffer.as_entire_binding(),
+        });
+    }
+    let render = |defs: &[&str], bindings: &[wgpu::BindGroupEntry<'_>]| {
+        gpu.render_with_state(
+            &source_with_definitions(defs),
+            "hand_vertex",
+            &[Draw {
+                fragment: "hand_fragment",
+                vertices: 0..count,
+                bindings,
+                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                write_depth: true,
+            }],
+            RasterState {
+                instance_ranges: std::iter::once(0..2).collect(),
+                clear_color: wgpu::Color::TRANSPARENT,
+                ..Default::default()
+            },
+        )
+    };
+    let native = render(&["ENCODED_HAND_COLOR"], &bindings);
+    bindings.retain(|entry| !matches!(entry.binding, 12 | 13));
+    let arm = render(&["MASK_HAND"], &bindings);
+    let item = render(&["MASK_ITEM"], &bindings);
+    let both = render(&["MASK_HAND", "MASK_ITEM"], &bindings);
+    save("hand-before", &native);
+    save("hand-mask", &both);
+    let mut counts = [0; 2];
+    for i in (0..native.len()).step_by(4) {
+        assert_eq!(native[i + 3], both[i]);
+        assert_eq!(u16::from(arm[i]) + u16::from(item[i]), u16::from(both[i]));
+        counts[0] += usize::from(arm[i] != 0);
+        counts[1] += usize::from(item[i] != 0);
+    }
+    assert!(counts.iter().all(|&n| n > 1000), "{counts:?}");
+}

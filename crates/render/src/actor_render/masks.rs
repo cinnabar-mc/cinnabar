@@ -1,5 +1,6 @@
 //! Bounded owner-only actor coverage, using the scene's exact meshes, poses and cutouts.
 
+pub(crate) mod hand;
 use super::*;
 use bevy::render::render_resource::BufferInitDescriptor;
 use bevy::{
@@ -16,6 +17,7 @@ use bevy::{
 use mod_api::drawing::{
     DrawingHandle, MAX_MASK_ATTACHMENT_BYTES, MAX_MASK_VERTICES, MaskDepth, MaskEntity,
 };
+use mod_render::masks::Subjects;
 use std::collections::{BTreeMap, HashMap};
 
 pub(crate) const FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
@@ -149,6 +151,8 @@ pub(crate) struct MaskTarget {
     placement: Buffer,
     placement_binding: BindGroup,
     draws: Vec<Vec<(crate::actor::gpu::ActorDrawSpan, CachedRenderPipelineId)>>,
+    subjects: Subjects,
+    remaining_vertices: u64,
     frame_generation: u64,
     ready: bool,
     encoded: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -230,6 +234,8 @@ impl MaskTarget {
             placement,
             placement_binding,
             draws: Vec::new(),
+            subjects: Subjects::default(),
+            remaining_vertices: 0,
             frame_generation: 0,
             ready: false,
             encoded: Default::default(),
@@ -252,6 +258,8 @@ impl MaskTarget {
 
 #[derive(Resource)]
 pub(crate) struct MaskGpu {
+    hands: hand::Views,
+    hand_pipelines: hand::Pipelines,
     variants: Variants<RenderPipeline, MaskSpecializer>,
     pub(crate) targets: HashMap<(Entity, DrawingHandle), MaskTarget>,
     pub(crate) attachment_bytes: u64,
@@ -264,6 +272,8 @@ impl FromWorld for MaskGpu {
         let descriptor =
             actor_pipeline_descriptor(world.resource::<ActorPipeline>().bind_group_layout.clone());
         Self {
+            hands: default(),
+            hand_pipelines: default(),
             variants: Variants::new(MaskSpecializer, descriptor),
             targets: HashMap::new(),
             attachment_bytes: 0,
@@ -361,6 +371,7 @@ fn compatible(a: &mod_render::masks::Mask, b: &mod_render::masks::Mask) -> bool 
     a.session.connection == b.session.connection
         && a.session.dimension == b.session.dimension
         && a.depth == b.depth
+        && a.subjects == b.subjects
         && a.entities == b.entities
         && a.position == b.position
 }
@@ -395,6 +406,9 @@ fn selection(
     mask: &mod_render::masks::Mask,
     gpu: &ActorGpu,
 ) -> Option<Vec<crate::actor::gpu::ActorDrawSpan>> {
+    if mask.entities.is_empty() {
+        return Some(Vec::new());
+    }
     if gpu.instance_count == 0 {
         return None;
     }
@@ -459,6 +473,7 @@ pub(crate) fn prepare(
     cache: Res<PipelineCache>,
     views: Query<(Entity, &Msaa, &ViewDepthStencilTexture)>,
 ) {
+    masks.hands.clear();
     let mut retired = Vec::new();
     let (Some(scene), Some(gpu)) = (scene, gpu) else {
         let old = std::mem::take(&mut masks.targets);
@@ -471,7 +486,9 @@ pub(crate) fn prepare(
     let active: Vec<_> = scene
         .masks
         .iter()
-        .filter(|mask| mask.authorized() && !mask.entities.is_empty())
+        .filter(|mask| {
+            mask.authorized() && (!mask.entities.is_empty() || mask.subjects != Subjects::default())
+        })
         .collect();
     let costs = views
         .iter()
@@ -585,7 +602,19 @@ pub(crate) fn prepare(
                 });
                 draws.entry(owner).or_default().push((span, id));
             }
+            if mask.subjects != Subjects::default() && ready {
+                masks.hands.entry(entity).or_default();
+            }
             let target = masks.targets.get_mut(&key).unwrap();
+            target.subjects = mask.subjects;
+            if mask.subjects != Subjects::default() {
+                target.remaining_vertices = MAX_MASK_VERTICES
+                    - draws
+                        .values()
+                        .flatten()
+                        .map(|(span, _)| u64::from(span.vertex_count))
+                        .sum::<u64>();
+            }
             let displacement = displacement(mask, &gpu);
             queue.write_buffer(&target.placement, 0, bytemuck::cast_slice(&displacement));
             if target.dissolve_binding.is_none() {
@@ -695,9 +724,18 @@ fn draw(
             resolution,
             crate::render_bounds::extent(&target.render_view),
         );
+        let hand = (target.subjects != Subjects::default())
+            .then(|| masks.hands.get(&entity)?.get())
+            .flatten();
+        let ready = ready
+            && hand.is_none_or(|frame| {
+                frame
+                    .vertices()
+                    .is_some_and(|n| n <= target.remaining_vertices)
+            });
         let Some(viewport) = viewport
             .as_ref()
-            .filter(|_| ready && !target.draws.is_empty())
+            .filter(|_| ready && (!target.draws.is_empty() || hand.is_some()))
         else {
             let attachments = [Some(coverage_attachment(target, 0, 1))];
             drop(context.begin_tracked_render_pass(RenderPassDescriptor {
@@ -715,6 +753,14 @@ fn draw(
             }
             continue;
         };
+        if let Some(frame) = hand
+            && frame
+                .encode(world, &mut context, target, offset.offset)
+                .is_none()
+        {
+            continue;
+        }
+        let first = usize::from(hand.is_some());
         for (index, draws) in target.draws.iter().enumerate() {
             let paired = draws.iter().any(|(span, _)| {
                 let kind = span.material & assets::EntityRenderMaterialState::KIND_MASK;
@@ -738,7 +784,11 @@ fn draw(
                     }),
                     stencil_ops: None,
                 };
-                let attachments = [Some(coverage_attachment(target, index, target.draws.len()))];
+                let attachments = [Some(coverage_attachment(
+                    target,
+                    index + first,
+                    target.draws.len() + first,
+                ))];
                 let mut pass = context.begin_tracked_render_pass(RenderPassDescriptor {
                     label: Some(if prepass {
                         "private mask dissolve depth"

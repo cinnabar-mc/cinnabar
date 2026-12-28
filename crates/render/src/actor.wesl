@@ -506,7 +506,10 @@ fn actor_colour(input: VertexOutput, front: bool) -> vec4<f32> {
 
 @fragment
 fn actor_fragment(input: VertexOutput, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
-    return actor_colour(input, front);
+    let output = actor_colour(input, front);
+    @if(HAND_LAYER_MASK && MASK_LAYER_SELECTED) return vec4(vec3(1.0), output.a);
+    @if(HAND_LAYER_MASK && !MASK_LAYER_SELECTED) return vec4(vec3(0.0), output.a);
+    @if(!HAND_LAYER_MASK) return output;
 }
 
 @if(MASK_DISSOLVE && !MASK_DISSOLVE_MSAA)
