@@ -32,6 +32,7 @@ pub enum LocalWorldAction {
     RemovePack(PackKind, usize),
     /// Moves the pack at this index one place toward the front (`true`) or back.
     MovePack(PackKind, usize, bool),
+    CycleSubpack(PackKind, usize),
     /// Copies the pack at this index, which the world lists without holding, from the Bedrock game.
     FindPack(PackKind, usize),
     Create,
@@ -53,6 +54,7 @@ pub struct PackRowControls {
     /// Absent for the last pack.
     pub later: Option<LocalWorldAction>,
     pub remove: LocalWorldAction,
+    pub subpack: Option<LocalWorldAction>,
 }
 
 impl PackRowControls {
@@ -67,14 +69,24 @@ impl PackRowControls {
             later: (index + 1 < packs.len())
                 .then_some(LocalWorldAction::MovePack(kind, index, false)),
             remove: LocalWorldAction::RemovePack(kind, index),
+            subpack: packs
+                .get(index)
+                .filter(|pack| !pack.external && !pack.subpacks.is_empty())
+                .map(|_| LocalWorldAction::CycleSubpack(kind, index)),
         }
     }
 
     /// The available controls in focus order.
     pub fn actions(self) -> impl Iterator<Item = LocalWorldAction> {
-        [self.find, self.earlier, self.later, Some(self.remove)]
-            .into_iter()
-            .flatten()
+        [
+            self.find,
+            self.earlier,
+            self.later,
+            Some(self.remove),
+            self.subpack,
+        ]
+        .into_iter()
+        .flatten()
     }
 }
 
@@ -117,6 +129,7 @@ impl LocalWorldAction {
             Self::AddPack(kind) => Input::AddPack(kind),
             Self::RemovePack(kind, index) => Input::RemovePack(kind, index),
             Self::MovePack(kind, index, earlier) => Input::MovePack(kind, index, earlier),
+            Self::CycleSubpack(kind, index) => Input::CycleSubpack(kind, index),
             Self::FindPack(kind, index) => Input::FindPack(kind, index),
             Self::Create => Input::SubmitCreate,
             Self::PlayFromEdit => Input::PlayFromEdit,
@@ -207,6 +220,8 @@ mod tests {
                     version: [1, 0, 0],
                     name: String::new(),
                     description: String::new(),
+                    subpacks: vec![],
+                    subpack: None,
                     external,
                 })
                 .collect()

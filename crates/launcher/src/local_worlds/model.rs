@@ -6,7 +6,7 @@ use bridge::{Backend, GameMode, WorldState};
 use std::path::PathBuf;
 
 use super::form::{CreateForm, EditForm, validate_name};
-use super::packs::{PackKind, PackState, StagedPack, WorldPacks};
+use super::packs::{PackKind, PackState, StagedPack, SubpackSelection, WorldPacks};
 use super::progress::{self, Progress};
 use super::prompt::{DOCKER_URL, Prompt, PromptButton, PromptFor, PromptKind};
 use super::tab::Tab;
@@ -81,6 +81,7 @@ pub enum Input {
     RemovePack(PackKind, usize),
     /// Moves the pack at this index one place toward the front (`true`) or back of its list.
     MovePack(PackKind, usize, bool),
+    CycleSubpack(PackKind, usize),
     /// Copies the pack at this index, which the edited world lists without holding, from the
     /// Bedrock game's pack folders.
     FindPack(PackKind, usize),
@@ -135,6 +136,11 @@ pub enum Effect {
         kind: PackKind,
         pack: String,
         to: usize,
+    },
+    SelectSubpack {
+        id: String,
+        kind: PackKind,
+        selection: SubpackSelection,
     },
     Open(String),
     /// Reads the open world's status once it changes, or after a short wait.
@@ -532,11 +538,14 @@ impl WorldsMenu {
             Input::AddPack(_)
             | Input::RemovePack(..)
             | Input::MovePack(..)
+            | Input::CycleSubpack(..)
             | Input::FindPack(..)
                 if matches!(self.screen, Screen::Edit | Screen::Create)
                     && self.view().tab_available(Tab::ResourcePacks) =>
             {
-                self.pack_request(input)
+                let effect = self.packs.request(input);
+                self.busy |= effect.is_some();
+                effect.into_iter().collect()
             }
             Input::SetGameMode(mode) => {
                 match (&mut self.edit, self.screen) {
@@ -733,13 +742,6 @@ impl WorldsMenu {
             self.form_error = Some("Enter a valid number within the displayed range");
         }
         invalid
-    }
-
-    /// Runs a pack edit of the edited world, holding the form until the worker answers.
-    fn pack_request(&mut self, input: Input) -> Vec<Effect> {
-        let effect = self.packs.request(input);
-        self.busy |= effect.is_some();
-        effect.into_iter().collect()
     }
 
     fn back(&mut self) -> Vec<Effect> {
