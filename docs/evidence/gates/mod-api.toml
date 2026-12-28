@@ -245,7 +245,7 @@ closes_when = "Production passes and failures retry."
 
 [[gap]]
 id = "mod-api-actor-bones"
-kind = "defect"
+kind = "unverified"
 paths = ["app/src/modding/actor_bones.rs", "crates/mod-host/src/player_state/bones.rs"]
 summary = "Live acceptance of named body poses against the rendered frame is missing."
 closes_when = "Compare pivots and axes with animated, scaled, baby, mounted, swimming and sneaking bodies, third-person skins and pack models far from the origin. Check culling, mask-only actors and life changes."
