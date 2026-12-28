@@ -42,6 +42,7 @@ impl ActorStore {
             sequence,
             render_revision,
             fact,
+            &self.facts.property_registry,
             &mut self.hitbox_budget,
         );
         actor.interaction_traits = interaction_traits;

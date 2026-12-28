@@ -7,7 +7,7 @@ impl ActorStore {
     pub(super) fn update_unspawned_local_actor(
         &mut self,
         runtime_id: u64,
-        update: impl FnOnce(&mut ActorSnapshot, &mut hitbox::Budget),
+        update: impl FnOnce(&mut ActorSnapshot, &mut hitbox::Budget, &properties::PropertyRegistry),
     ) {
         if self.remote_state_excluded_runtime_id != Some(runtime_id) {
             return;
@@ -41,10 +41,15 @@ impl ActorStore {
                     self.local_feed.local_actor_revision,
                     self.allocate_render_revision(),
                     EntityFacts::pinned().player(),
+                    &self.facts.property_registry,
                     &mut self.hitbox_budget,
                 )
             });
-        update(&mut actor, &mut self.hitbox_budget);
+        update(
+            &mut actor,
+            &mut self.hitbox_budget,
+            &self.facts.property_registry,
+        );
         self.local_feed.pending_local_actor = Some(actor);
     }
 
