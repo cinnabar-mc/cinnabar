@@ -99,6 +99,58 @@ fn a_teleport_tick_keeps_what_the_next_sprint_is_judged_by() {
     assert_eq!(sprint_after_teleport([0.0, 1.0, 3.0]), [true, true, true]);
 }
 
+/// Sprints four ticks, respawns `offset` away from where the last tick started and returns
+/// whether each of the next two ticks sprints.
+fn sprint_after_respawn(offset: [f32; 3]) -> Vec<bool> {
+    let world = VersionedFloor(1);
+    let (mut physics, mut ticker) = walked_physics(1);
+    let input = MovementInput {
+        sprinting: true,
+        ..forward_physics_input()
+    };
+    let run = physics.advance(Duration::from_millis(200), input, &world);
+    let before_last = run.samples[run.samples.len() - 2].position;
+    let position = std::array::from_fn(|axis| before_last[axis] + offset[axis]);
+    crate::committed_control::CommittedGameplayState {
+        movement: &mut ticker,
+        physics: &mut physics,
+        effects: &mut super::LocalMovementEffectTimeline::default(),
+        speed: &mut super::LocalMovementSpeedAuthority::default(),
+        session_generation: 7,
+        dimension: 0,
+        dimension_transfer_active: false,
+    }
+    .apply(
+        client_world::CommittedControlEvent::Respawn {
+            sequence: 1,
+            respawn: protocol::RespawnEvent {
+                position,
+                state: 1,
+                runtime_entity_id: 0,
+            },
+            resolved: client_world::ResolvedServerPosition {
+                position,
+                surface_anchor: None,
+            },
+        },
+        &world,
+        |_| {},
+    );
+    // The time of the frame the respawn arrived in runs no tick.
+    (0..3)
+        .flat_map(|_| physics.advance(Duration::from_millis(50), input, &world).samples)
+        .map(|sample| sample.sprinting)
+        .collect()
+}
+
+/// A respawn in the place the last move started from blocks the sprint for one tick, like a
+/// teleport there.
+#[test]
+fn a_respawn_keeps_what_the_next_sprint_is_judged_by() {
+    assert_eq!(sprint_after_respawn([0.0; 3]), [false, true]);
+    assert_eq!(sprint_after_respawn([0.0, 0.0, 3.0]), [true, true]);
+}
+
 /// Water contact survives the stationary tick and selects the next liquid travel.
 #[test]
 fn snapped_teleport_samples_water_before_travel_resumes() {

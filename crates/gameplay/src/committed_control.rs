@@ -553,15 +553,18 @@ impl CommittedGameplayState<'_> {
                     self.movement
                         .note_server_teleport(ServerTeleportKind::Respawn);
                     let previous = self.physics.network_position().unwrap_or(resolved.position);
-                    if let Ok(outcome) = reconcile_candidate_physics_correction(
-                        self.movement,
-                        self.physics,
-                        resolved.position,
-                        tick,
-                        false,
-                        PhysicsCorrectionMode::Snap,
-                        world,
-                    ) {
+                    let movement = &mut *self.movement;
+                    if let Ok(outcome) = self.physics.respawn_keeping_sprint_origin(|physics| {
+                        reconcile_candidate_physics_correction(
+                            movement,
+                            physics,
+                            resolved.position,
+                            tick,
+                            false,
+                            PhysicsCorrectionMode::Snap,
+                            world,
+                        )
+                    }) {
                         observe(ControlObservation::Correction {
                             outcome,
                             previous,
