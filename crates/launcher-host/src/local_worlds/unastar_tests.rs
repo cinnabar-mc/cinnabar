@@ -63,7 +63,7 @@ fn explicit_binary_must_exist_and_precedes_install_then_core_sibling() {
 }
 
 /// Report a build's capabilities and leave evidence of every probe beside the executable.
-pub(super) fn mock_capabilities(root: &Path, generators: &[&str]) -> PathBuf {
+fn mock_capabilities(root: &Path, generators: &[&str]) -> PathBuf {
     let json = serde_json::json!({
         "game_version": protocol::GAME_VERSION,
         "protocol": protocol::PROTOCOL_VERSION,
@@ -114,7 +114,7 @@ echo {json}
 }
 
 /// Read the effective generator from the same TOML the server receives.
-pub(super) fn configured_kind(runner: &UnastarRunner, generator: Generator) -> String {
+fn configured_kind(runner: &UnastarRunner, generator: Generator) -> String {
     let mut spec = spec(&runner.runtime);
     spec.world.generator = generator;
     spec.world.backend = Backend::Unastar;
@@ -126,6 +126,21 @@ pub(super) fn configured_kind(runner: &UnastarRunner, generator: Generator) -> S
         .as_str()
         .unwrap()
         .to_owned()
+}
+
+#[test]
+fn infinite_prefers_java_on_local_builds_without_runtime_data() {
+    for (generators, choice) in [
+        (&[BEDROCK, JAVA][..], None),
+        (&[JAVA][..], Some("")),
+        (&[BEDROCK][..], Some(JAVA)),
+    ] {
+        let dir = scratch();
+        let mut runner = runner(dir.path());
+        runner.binary_override = Some(mock_capabilities(dir.path(), generators));
+        runner.generator = choice.map(str::to_owned);
+        assert_eq!(configured_kind(&runner, Generator::Normal), "java");
+    }
 }
 
 #[test]

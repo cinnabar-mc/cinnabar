@@ -687,11 +687,10 @@ impl UnastarProvision {
         Ok((destination, generator))
     }
 
-    /// Java always gets the pinned JAR, even on local builds without runtime pack support.
+    /// Builds without runtime data support can use cached files offline.
     pub(super) fn configure_data(
         &self,
         command: &mut Command,
-        kind: &str,
         required: bool,
         cancel: &Cancel,
     ) -> Result<(), WorldError> {
@@ -707,11 +706,11 @@ impl UnastarProvision {
                 sources.java.version, sources.java.jar.sha256
             ))
             .join("server.jar");
-        let present = |path: &Path, required: bool| match path.try_exists() {
+        let present = |path: &Path| match path.try_exists() {
             Err(_) if !required => Ok(false),
             result => result.map_err(io_error),
         };
-        let has_bds_dir = present(&bds, required)?;
+        let has_bds_dir = present(&bds)?;
         let has_bds = has_bds_dir && packs_ready(&bds, &sources.bds);
         if required && !has_bds {
             if has_bds_dir {
@@ -727,18 +726,17 @@ impl UnastarProvision {
                 .env("UNASTAR_BDS_DIR", &bds)
                 .env("UNASTAR_DATA_DIR", &bds);
         }
-        let require_jar = required || kind == super::JAVA;
-        let has_jar_file = present(&jar, require_jar)?;
+        let has_jar_file = present(&jar)?;
         let hash =
             || verified(&jar, &sources.java.jar, cancel).map(|matches| matches.then_some(()));
         let has_jar = has_jar_file && self.verified_jars.get_or_check(&jar, hash)?.is_some();
-        if require_jar && !has_jar {
+        if required && !has_jar {
             if has_jar_file {
                 return Err(failed(format!("invalid Java cache at {}", jar.display())));
             }
             self.install_jar(&jar, &sources.java, cancel)?;
         }
-        if require_jar || has_jar {
+        if required || has_jar {
             command.env("UNASTAR_JAVA_SERVER_JAR", jar);
         }
         Ok(())

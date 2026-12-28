@@ -54,8 +54,8 @@ Failed updates leave the previous build available offline. No other backend open
 
 The launcher checks each binary's capabilities and the JAR's SHA-256 once per session, and
 again whenever the file changes. It tries to replace a damaged managed binary.
-Local builds reporting `runtime_data: true` also require the data. Other local builds use
-cached files if available and require the JAR for `java`.
+Local builds reporting `runtime_data: true` require the packs and JAR for every generator.
+Other local builds can use cached files offline without downloading either.
 The cache lives under `<user_data_root>/unastar/worldgen-data/`.
 The launcher verifies SHA-256 before installing each download. It passes these paths to Unastar.
 

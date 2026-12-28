@@ -782,7 +782,7 @@ fn unchanged_binaries_and_jars_are_verified_once_and_changed_ones_again() {
     // Hashing checks for cancellation, so only a kept result can succeed here.
     let (handle, cancelled) = cancel_pair();
     drop(handle);
-    let configure = || cache.configure_data(&mut Command::new("unused"), FLAT, true, &cancelled);
+    let configure = || cache.configure_data(&mut Command::new("unused"), true, &cancelled);
     configure().unwrap();
     let jar = env_path(&command, "UNASTAR_JAVA_SERVER_JAR");
     let bytes = fs::read(&jar).unwrap();

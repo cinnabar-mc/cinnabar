@@ -222,11 +222,10 @@ impl UnastarRunner {
                 .get_or_check(&binary, probe)?
                 .unwrap_or((FLAT, false))
         };
-        let kind = self.generator_kind(generator, normal);
         let mut command = Command::new(binary);
         self.provision
-            .configure_data(&mut command, kind, required, cancel)?;
-        Ok((command, kind, pending))
+            .configure_data(&mut command, required, cancel)?;
+        Ok((command, self.generator_kind(generator, normal), pending))
     }
 
     /// The child changes working directories before reading its environment.
