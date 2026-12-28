@@ -18,6 +18,8 @@ pub(super) type PendingSubChunkColumn = BTreeMap<i32, PendingSubChunk>;
 /// `due` passes, for as long as its column stays in view, so a slow server never leaves a hole.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct SubChunkRecovery {
+    /// Only replies to this demand can settle the slot during backoff.
+    pub(super) demand: u64,
     /// When to ask again; `None` until the next recovery pass times the latest abandonment.
     pub(super) due: Option<Instant>,
     /// How many times it was abandoned, which spaces the next request.
@@ -286,6 +288,13 @@ pub struct SubChunkRequestBatch {
     pub(super) intents: Vec<PendingSubChunkRequest>,
 }
 
+impl SubChunkRequestBatch {
+    /// Counts the column intents charged to this packet's dispatch budget.
+    pub fn intent_count(&self) -> usize {
+        self.intents.len()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum RetrySchedule {
     Scheduled,
@@ -506,7 +515,6 @@ pub(super) enum NormalizationErrorReason {
     UnsupportedLevelChunkDimension,
     OutboundRequestPlacementFailure,
     RequestEncodingFailure,
-    DeferredRetryCapacityFailure,
     BiomeDefinitionResolutionFailure,
     BiomeTintRevisionOverflow,
     InvalidActorBlockSync,
@@ -543,9 +551,6 @@ impl WorldStreamNormalizationStats {
                 &mut self.outbound_request_placement_failures
             }
             NormalizationErrorReason::RequestEncodingFailure => &mut self.request_encoding_failures,
-            NormalizationErrorReason::DeferredRetryCapacityFailure => {
-                &mut self.deferred_retry_capacity_failures
-            }
             NormalizationErrorReason::BiomeDefinitionResolutionFailure => {
                 &mut self.biome_definition_resolution_failures
             }

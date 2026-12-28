@@ -344,7 +344,14 @@ impl WorldStream {
             return false;
         }
         let admitted = self.requests.consume_admitted_reply(key);
-        if !self.requests.is_expected(key) {
+        let expected = self.requests.is_expected(key)
+            || (admitted
+                && matches!(
+                    entry.result,
+                    PreparedSubChunkResult::Decoded(_) | PreparedSubChunkResult::AllAir
+                )
+                && self.requests.resume_late_reply(key));
+        if !expected {
             self.stats.publication_outcomes.stale =
                 self.stats.publication_outcomes.stale.saturating_add(1);
             if admitted && self.requests.consume_correlated_attempt(key) {
@@ -528,6 +535,11 @@ impl WorldStream {
                 );
                 self.publisher.radius_chunks = Some(cohort.radius.min(MAX_VIEW_RADIUS_CHUNKS));
                 if self.publisher.cohort != Some(cohort) {
+                    if self.retention.chunk_radius.is_none() {
+                        // A moving publisher can be the only scope change before a grant.
+                        self.retention.retention_due = true;
+                        self.retention.retention_cursor = None;
+                    }
                     self.reset_light_column_waits();
                     if self.publisher.provisional_rebase {
                         self.publisher.required_columns =

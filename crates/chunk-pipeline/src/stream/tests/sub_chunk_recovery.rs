@@ -281,3 +281,68 @@ fn recovery_cursor_resumes_after_its_column_is_evicted() {
         assert_eq!(stream.outstanding_sub_chunk_count(), index);
     }
 }
+
+/// A late data reply can settle its own generation during backoff, once.
+#[test]
+fn late_terrain_during_backoff_completes_only_the_missing_slot() {
+    let (mut stream, keys, initial) = stream_with_unsent_sub_chunks(2);
+    let abandoned = abandon(&mut stream, initial, Instant::now());
+    stream.request_due_sub_chunk_recoveries(abandoned);
+    let key = keys[0];
+    let decoded = world::DecodedSubChunk::decode(
+        key,
+        include_bytes!("../../../../world/fixtures/uniform_non_air.bin"),
+        &RAW_IDS,
+    );
+    stream.record_sub_chunk_reply_admission(&protocol::SubChunkReplyAdmissionEvent {
+        dimension: key.dimension,
+        positions: vec![[key.x, key.y, key.z]],
+    });
+    apply_sub_chunk_result(&mut stream, key, PreparedSubChunkResult::Decoded(decoded));
+    assert!(stream.authority.terrain().is_sub_chunk_loaded(key));
+    assert!(!stream.authority.terrain().is_chunk_loaded(key.chunk()));
+    apply_sub_chunk_result(&mut stream, key, PreparedSubChunkResult::AllAir);
+    assert!(stream.authority.terrain().sub_chunk(key).is_some());
+    stream.request_due_sub_chunk_recoveries(abandoned + SUB_CHUNK_RECOVERY_DELAY);
+    let retry = stream.pop_next_request().unwrap();
+    assert_eq!(retry.keys().collect::<Vec<_>>(), keys[1..]);
+    apply_sub_chunk_result(&mut stream, keys[1], PreparedSubChunkResult::AllAir);
+    assert!(stream.authority.terrain().is_chunk_loaded(key.chunk()));
+    assert!(stream.requests.recoveries.is_empty());
+}
+
+/// Admitted late terrain waits for decode, and eviction before commit still wins.
+#[test]
+fn late_air_cancels_recovery_only_for_the_surviving_generation() {
+    for evict in [false, true] {
+        let (mut stream, keys, initial) = stream_with_unsent_sub_chunks(1);
+        let abandoned = abandon(&mut stream, initial, Instant::now());
+        let key = keys[0];
+        stream.request_due_sub_chunk_recoveries(abandoned);
+        stream
+            .submit(
+                2,
+                WorldEvent::SubChunks(SubChunkBatchEvent {
+                    dimension: key.dimension,
+                    entries: vec![SubChunkEntryEvent {
+                        diagnostics: None,
+                        position: [key.x, key.y, key.z],
+                        result: SubChunkResult::AllAir,
+                    }],
+                }),
+            )
+            .unwrap();
+        stream.request_due_sub_chunk_recoveries(abandoned + SUB_CHUNK_RECOVERY_DELAY);
+        assert!(stream.pop_next_request().is_none());
+        if evict {
+            stream.evict_column(key.chunk());
+        }
+        complete_pending_decode_jobs(&mut stream);
+        assert_eq!(
+            stream.authority.terrain().is_chunk_loaded(key.chunk()),
+            !evict
+        );
+        assert!(stream.requests.recoveries.is_empty());
+        assert!(stream.requests.deadlines.is_empty());
+    }
+}

@@ -15,7 +15,7 @@ id = "P2-CHUNK-PUBLICATION"
 phase = 2
 title = "Chunk publication and streaming"
 status = "open"
-built = "Bounded request origin, FIFO grouping, transport membership, deferred-mesh promotion, contended mailbox deferral, coalesced light notifications and stalled cached-terrain recovery."
+built = "Bounded request origins, nearest-first frame dispatch, transport membership, deferred-mesh promotion, contended mailbox deferral, coalesced light notifications and stalled cached-terrain recovery."
 tests = "Authored for CI in protocol, stream, transport and app: paused publication, later collection, backpressure, shutdown and service notification; settled dependencies, stale light, priority and bounded deferred-mesh work; cache deadlines for idle input, cancellation, full-column payload retention, shared-hash retries, ordering and resets; reclaim progress, full intake windows, bounded worker continuation and foreground handoff credit."
 performance = "Whole-output light and valid provenance equality reuses boundary evidence only while prior identities match; changed outputs keep their scans. Workers finalize shared geometry streams, and publication and extraction keep their allocations; pointer-identity and upload-byte regressions are authored for CI."
 open = [
@@ -211,11 +211,11 @@ closes_when = "Hardware captures record all three."
 
 [[gap]]
 id = "world-sub-chunk-request-limits"
-kind = "provisional"
+kind = "unverified"
 gate = "P2-CHUNK-PUBLICATION"
-paths = ["crates/chunk-pipeline/src/stream/requests.rs", "crates/protocol/src/world/requests.rs"]
-summary = "Terrain requests carry at most 1,024 positions because common server software disconnects above that; splitting, retry timing and radius limits are unverified against retail."
-closes_when = "A version-matched capture confirms or replaces the split, retry, deadline and radius rules."
+paths = ["crates/chunk-pipeline/src/stream/requests.rs", "app/src/runtime/world/sub_chunk_requests.rs", "crates/protocol/src/world/requests.rs"]
+summary = "Pre-grant retention, tall-column splitting, nearest-first pacing, the 1,024-position compatibility cap, retry deadlines and late replies lack a matched retail comparison."
+closes_when = "Version-matched captures confirm or replace these rules by comparing packet bodies, order, timing and resulting terrain."
 
 [[gap]]
 id = "world-blob-reply-ordering"

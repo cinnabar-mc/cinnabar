@@ -435,7 +435,7 @@ impl WorldStream {
         self.retention.chunk_radius
     }
 
-    /// The radius the client's chunk grid retains, once the server has confirmed one.
+    /// The retained grid radius, including the player's request while a grant is pending.
     #[must_use]
     pub fn retained_view_radius(&self) -> Option<i32> {
         self.retained_radius()
