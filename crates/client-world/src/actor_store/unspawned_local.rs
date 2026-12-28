@@ -121,4 +121,32 @@ mod tests {
         store.sync_local_player(7, 70, &super::super::local_tests::local_feed(0.0, 0.0));
         assert!(!store.actors[&7].attributes.contains_key(name));
     }
+
+    #[test]
+    fn a_dimension_reset_shows_the_name_again_beside_the_flags_it_keeps() {
+        let mut store = ActorStore::new(1, 0);
+        store.exclude_remote_state_for(7);
+        let key = ActorDataKey::Flags.wire_value();
+        store.apply(
+            1,
+            1,
+            ActorEvent::Metadata(protocol::ActorMetadataUpdateEvent {
+                dimension: 0,
+                runtime_id: 7,
+                tick: 0,
+                metadata: [ActorMetadata {
+                    key,
+                    value: ActorMetadataValue::Flags(1 << ActorFlag::NoAI.wire_value()),
+                }]
+                .into(),
+                properties: [].into(),
+            }),
+        );
+        store.reset_dimension(1, 2, 1);
+        store.sync_local_player(7, 70, &super::super::local_tests::local_feed(0.0, 0.0));
+        for flag in [ActorFlag::NoAI, ActorFlag::ShowName] {
+            assert!(store.actors[&7].flag(flag.wire_value()), "{flag:?}");
+        }
+        assert!(!store.actors[&7].flag(ActorFlag::HasGravity.wire_value()));
+    }
 }

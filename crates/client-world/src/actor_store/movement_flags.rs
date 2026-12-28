@@ -20,7 +20,8 @@ const SERVER_OWNED: [ActorFlag; 6] = [
     ActorFlag::PushTowardsClosestSpace,
 ];
 
-/// The metadata words `actor` was sent, reduced to their [`SERVER_OWNED`] flags.
+/// The metadata words `actor` was sent, reduced to their [`SERVER_OWNED`] flags. The name shows
+/// again until the server hides it, as on any new local actor.
 pub(super) fn server_owned_flags(actor: &ActorSnapshot) -> Vec<(u32, ActorMetadataValue)> {
     FLAG_KEYS
         .into_iter()
@@ -32,10 +33,12 @@ pub(super) fn server_owned_flags(actor: &ActorSnapshot) -> Vec<(u32, ActorMetada
                 .filter(|bit| bit / 64 == index)
                 .fold(0_u64, |mask, bit| mask | 1 << (bit % 64));
             let key = key.wire_value();
+            let show_name = ActorFlag::ShowName.wire_value();
+            let default = u64::from(show_name / 64 == index) << (show_name % 64);
             let value = match actor.metadata.get(&key)? {
-                ActorMetadataValue::Flags(word) => ActorMetadataValue::Flags(word & kept),
+                ActorMetadataValue::Flags(word) => ActorMetadataValue::Flags(word & kept | default),
                 ActorMetadataValue::FlagsExtended(word) => {
-                    ActorMetadataValue::FlagsExtended(word & kept)
+                    ActorMetadataValue::FlagsExtended(word & kept | default)
                 }
                 _ => return None,
             };
