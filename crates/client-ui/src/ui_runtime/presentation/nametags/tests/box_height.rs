@@ -91,3 +91,53 @@ fn labels_clear_the_box_by_vanilla_seven_tenths_of_a_block() {
         .insert(METADATA_HEIGHT, ActorMetadataValue::Float(0.0));
     assert!((tag_height(&actor) - (client_world::MIN_COLLISION_DIMENSION + 0.7)).abs() < 1e-6);
 }
+
+#[test]
+fn near_zero_scale_floating_text_tags_keep_the_clearance_above_the_minimum_box() {
+    let mut actor = actor();
+    actor.kind = ActorKind::Entity {
+        identifier: "minecraft:falling_block".into(),
+    };
+    actor
+        .metadata
+        .insert(METADATA_ALWAYS_SHOW_NAMETAG, ActorMetadataValue::Byte(1));
+    for (height, scale, expected) in [
+        (
+            0.98,
+            0.000_000_1,
+            client_world::MIN_COLLISION_DIMENSION + HEAD_CLEARANCE,
+        ),
+        (
+            0.98,
+            0.0,
+            client_world::MIN_COLLISION_DIMENSION + HEAD_CLEARANCE,
+        ),
+        // An empty published box is a size, not a missing one.
+        (
+            0.0,
+            1.0,
+            client_world::MIN_COLLISION_DIMENSION + HEAD_CLEARANCE,
+        ),
+    ] {
+        actor
+            .metadata
+            .insert(METADATA_HEIGHT, ActorMetadataValue::Float(height));
+        actor.metadata.insert(38, ActorMetadataValue::Float(scale));
+        let anchor = extract_nametag(
+            &actor,
+            view(Vec3::new(0.0, 1.62, 5.0)),
+            None,
+            "Floating text".into(),
+            &ui::ScoreboardStore::default(),
+            0.5,
+        )
+        .expect("an always-shown tag at any scale");
+        let feet = Vec3::from_array(actor.interpolated_position(0.5).unwrap().into_inner());
+        let lift = anchor.position - feet;
+        assert!(lift.is_finite());
+        assert!(
+            (lift.y - expected).abs() < 1e-5,
+            "height {height} at scale {scale} lifted the tag {lift}"
+        );
+    }
+}
