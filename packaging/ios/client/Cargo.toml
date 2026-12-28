@@ -27,7 +27,7 @@ first-run = { path = "../../../crates/first-run" }
 launcher = { path = "../../../crates/launcher" }
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSArray", "NSDate", "NSDictionary", "NSEnumerator", "NSSet", "NSString", "NSTimer", "NSURL"] }
-objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-core-foundation", "NSLayoutAnchor", "NSLayoutConstraint", "UIAction", "UIApplication", "UIButton", "UIButtonConfiguration", "UIColor", "UIControl", "UIFont", "UILabel", "UILayoutGuide", "UIMenuElement", "UIProgressView", "UIResponder", "UIScene", "UIScrollView", "UIStackView", "UITextView", "UIView", "UIViewController", "UIWindow", "UIWindowScene"] }
+objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-core-foundation", "NSLayoutAnchor", "NSLayoutConstraint", "UIAction", "UIApplication", "UIButton", "UIButtonConfiguration", "UIColor", "UIControl", "UIFont", "UIInterface", "UILabel", "UILayoutGuide", "UIMenuElement", "UIProgressView", "UIResponder", "UIScene", "UIScrollView", "UIStackView", "UITextView", "UIView", "UIViewController", "UIWindow", "UIWindowScene"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

@@ -22,7 +22,7 @@ use objc2_foundation::{NSArray, NSDictionary, NSString, NSTimer, NSURL};
 use objc2_ui_kit::{
     NSLayoutConstraint, UIAction, UIApplication, UIButton, UIButtonConfiguration, UIColor, UIFont,
     UILabel, UILayoutConstraintAxis, UIProgressView, UIStackView, UIStackViewDistribution,
-    UITextView, UIView, UIViewController, UIWindow, UIWindowScene,
+    UITextView, UIUserInterfaceStyle, UIView, UIViewController, UIWindow, UIWindowScene,
 };
 
 /// How often the main thread draws what the worker reported.
@@ -191,6 +191,7 @@ impl Screen {
             .anyObject()?;
         let scene = scene.downcast_ref::<UIWindowScene>()?;
         let window = UIWindow::initWithWindowScene(UIWindow::alloc(mtm), scene);
+        window.setOverrideUserInterfaceStyle(UIUserInterfaceStyle::Dark);
         let controller = UIViewController::new(mtm);
         let root = controller.view()?;
         root.setBackgroundColor(Some(&UIColor::colorWithWhite_alpha(0.1, 1.0)));
@@ -306,10 +307,12 @@ impl Screen {
         }
     }
 
+    /// `body` holds paragraphs split on newlines, some of them empty.
     fn text(&self, title: &str, body: &str) {
         self.title.setText(Some(&NSString::from_str(title)));
+        let paragraphs: Vec<_> = body.lines().filter(|line| !line.is_empty()).collect();
         self.body
-            .setText(Some(&NSString::from_str(&body.replace('\n', "\n\n"))));
+            .setText(Some(&NSString::from_str(&paragraphs.join("\n\n"))));
     }
 
     fn clear_buttons(&mut self) {
