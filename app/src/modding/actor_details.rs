@@ -5,7 +5,7 @@ use client_world::{
 };
 use mod_host::{
     ActorEffect, ActorEquipment, PlayerStateSlot,
-    module_observations::{ActorDetails, ActorImports, ActorRows},
+    module_observations::{ActorDetails, ActorImports, ActorRows, ModuleObservations},
 };
 use protocol::ActorHandedness;
 use std::{collections::HashMap, sync::Arc};
@@ -56,6 +56,7 @@ struct Sources {
 #[derive(Default)]
 pub(super) struct Snapshot {
     readers: Readers,
+    /// Each actor store has its own registry generations, so these also separate sessions.
     registry: Option<Arc<()>>,
     sources: HashMap<u64, Sources>,
     rows: Option<Arc<ActorRows>>,
@@ -141,6 +142,64 @@ impl Snapshot {
             Arc::make_mut(rows).retain(|id, _| self.sources.contains_key(id));
         }
         Some(rows.clone())
+    }
+}
+
+/// Rows retained between frames for the reads that take runtime IDs.
+#[derive(Default)]
+pub(super) struct ActorObserver {
+    lives: super::actor_lives::Lives,
+    details: Snapshot,
+}
+
+/// One frame's rows, captured at most once and only when an active reader's callback needs them.
+pub(super) struct FrameActors<'a> {
+    observer: &'a mut ActorObserver,
+    world: Option<&'a WorldAuthority>,
+    rows: Option<ModuleObservations>,
+}
+
+impl<'a> FrameActors<'a> {
+    /// Without a live `world` every read is absent.
+    pub fn new(observer: &'a mut ActorObserver, world: Option<&'a WorldAuthority>) -> Self {
+        Self {
+            observer,
+            world,
+            rows: None,
+        }
+    }
+
+    /// Installs the rows for an event callback, which runs before the frame's observations.
+    pub fn observe(&mut self, hosts: &mut super::ModHosts, index: usize) -> anyhow::Result<()> {
+        let host = hosts.host(index);
+        let grants = host.grants();
+        if !host.is_active() || !host.has_events() || !(grants.players || grants.entities) {
+            return Ok(());
+        }
+        let rows = self.capture(hosts);
+        hosts.host_mut(index).observe_modules(rows)
+    }
+
+    /// The rows for frame callbacks, or none once event callbacks stopped every reader.
+    pub fn finish(mut self, hosts: &super::ModHosts) -> ModuleObservations {
+        self.capture(hosts)
+    }
+
+    /// Samples the active readers now, reusing rows already captured in this frame.
+    fn capture(&mut self, hosts: &super::ModHosts) -> ModuleObservations {
+        let readers = super::presentation_facts::Readers::active(hosts);
+        let Some(world) = self.world.filter(|_| readers.actors) else {
+            self.observer.details = Default::default();
+            return Default::default();
+        };
+        let observer = &mut *self.observer;
+        self.rows
+            .get_or_insert_with(|| ModuleObservations {
+                actor_lives: observer.lives.publish(Some(world)),
+                actor_details: observer.details.capture(world, readers.details),
+                ..Default::default()
+            })
+            .clone()
     }
 }
 

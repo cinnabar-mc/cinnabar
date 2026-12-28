@@ -22,8 +22,6 @@ pub(super) struct ModuleObserver {
     sequence: u64,
     history: VecDeque<RecordedCombatObservation>,
     ping: PingPoll,
-    lives: super::actor_lives::Lives,
-    details: super::actor_details::Snapshot,
 }
 
 /// Converts a HUD stat's retained counters back to attribute points, as mods read them.
@@ -400,11 +398,6 @@ fn observed_actor(
 }
 
 impl ModuleObserver {
-    /// Release cached rows when no runtime is driving callbacks.
-    pub(super) fn clear_details(&mut self) {
-        self.details = Default::default();
-    }
-
     /// Appends retained facts with a monotonic cursor, allowing independent incremental consumers.
     fn push(&mut self, mut event: CombatObservation, life: Option<u64>) {
         let Some(sequence) = self.sequence.checked_add(1) else {
@@ -457,7 +450,6 @@ impl ModuleObserver {
     /// Fences retained evidence to one session and dimension while keeping cursors unique.
     fn bind_scope(&mut self, scope: (u64, i32), server_revision: u64, attack_revision: u64) {
         if self.scope != Some(scope) {
-            self.details = Default::default();
             self.scope = Some(scope);
             self.history.clear();
             self.server_revision = server_revision;
@@ -465,8 +457,8 @@ impl ModuleObserver {
         }
     }
 
-    /// Observes native owners without depending on gameplay input capture. Actor lives are
-    /// published only when a mod may read them.
+    /// Adds native owners' facts to the frame's `actors` rows, without depending on gameplay
+    /// input capture. Those rows need no `world` identity.
     pub(super) fn capture(
         &mut self,
         gameplay: &GameplayContext<'_>,
@@ -474,14 +466,14 @@ impl ModuleObserver {
         world: Option<&WorldObservation>,
         player: &player_state::PlayerState,
         interaction: Option<&super::interaction::ModInteraction>,
-        readers: &super::presentation_facts::Readers,
+        actor_reads: bool,
+        actors: ModuleObservations,
     ) -> (ModuleObservations, BlockPick) {
         let Some(world) = world else {
             self.scope = None;
             self.history.clear();
             self.ping.sample(0, 0, None, Instant::now());
-            self.details = Default::default();
-            return (ModuleObservations::default(), BlockPick::Fresh);
+            return (actors, BlockPick::Fresh);
         };
         let Some(authority) = gameplay
             .world
@@ -489,8 +481,7 @@ impl ModuleObserver {
             .and_then(|world| world.stream())
             .map(|stream| stream.authority())
         else {
-            self.details = Default::default();
-            return (ModuleObservations::default(), BlockPick::Fresh);
+            return (actors, BlockPick::Fresh);
         };
         let scope = (world.session, world.dimension);
         self.bind_scope(
@@ -544,7 +535,7 @@ impl ModuleObserver {
         });
         let partial = gameplay.actor_partial.as_ref().map_or(0., |tick| tick.0);
         let mut block_pick = BlockPick::Fresh;
-        let actors = capture_actors(readers.actors, authority, world, partial, || {
+        let nearby = capture_actors(actor_reads, authority, world, partial, || {
             current_target(gameplay, ui, interaction, &mut block_pick)
         });
         if let Some(attack) = gameplay
@@ -583,18 +574,13 @@ impl ModuleObserver {
             Instant::now(),
         );
         let modules = ModuleObservations {
-            actor_details: self.details.capture(authority, readers.details),
             world_time: gameplay.world_time(world),
             motion,
             vitals,
             ping_ms,
-            actors,
+            actors: nearby,
             combat: self.history.iter().cloned().collect(),
-            actor_lives: if readers.actors {
-                self.lives.publish(Some(authority))
-            } else {
-                Default::default()
-            },
+            ..actors
         };
         (modules, block_pick)
     }
