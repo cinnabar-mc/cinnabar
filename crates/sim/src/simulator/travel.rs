@@ -210,7 +210,10 @@ pub(super) fn tick_mode(
     let collision_box = next.collision_box(height);
     let view = ScaffoldingView::new(world, collision_box, sampled.descend_through)
         .with_powder_snow(next.fall_distance, input.can_stand_on_snow);
-    let stuck = super::inside::stuck_multiplier(next.stuck.unwrap_or(sampled.stuck), &input);
+    let stuck = super::inside::stuck_multiplier(
+        super::inside::entry_contact(next.stuck, sampled.stuck, &input),
+        &input,
+    );
     let mut retained_velocity =
         super::move_limits::limit_request(&mut next.velocity, stuck, input.no_clip);
     if input.sneak_control() && !input.no_clip && grounded_at_start {
