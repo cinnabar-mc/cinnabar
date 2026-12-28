@@ -41,7 +41,7 @@ impl Page {
 #[cfg_attr(not(windows), expect(dead_code, reason = "no window on this platform"))]
 enum Answer {
     Redirect(String),
-    /// The player chose the code, or the window could not show the page.
+    /// The window could not show the page.
     UseCode,
 }
 

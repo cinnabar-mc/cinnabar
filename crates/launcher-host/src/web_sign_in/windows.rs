@@ -12,12 +12,11 @@ use std::{
 use webview2_com::{
     CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
     Microsoft::Web::WebView2::Win32::{
-        COREWEBVIEW2_MOVE_FOCUS_REASON_NEXT, COREWEBVIEW2_MOVE_FOCUS_REASON_PREVIOUS,
         COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC, CreateCoreWebView2EnvironmentWithOptions,
         GetAvailableCoreWebView2BrowserVersionString, ICoreWebView2Controller,
         ICoreWebView2Environment10,
     },
-    MoveFocusRequestedEventHandler, NavigationStartingEventHandler, SourceChangedEventHandler,
+    NavigationStartingEventHandler,
 };
 use windows::{
     Win32::{
@@ -30,17 +29,15 @@ use windows::{
             LibraryLoader::GetModuleHandleW,
         },
         UI::{
-            Controls::DRAWITEMSTRUCT,
             HiDpi::GetDpiForSystem,
-            Input::KeyboardAndMouse::{GetKeyState, SetFocus, VK_SHIFT, VK_TAB},
             WindowsAndMessaging::{
                 CreateWindowExW, DefWindowProcW, DispatchMessageW, GWLP_USERDATA,
                 GetForegroundWindow, GetMessageW, GetWindowLongPtrW, IDC_ARROW, LoadCursorW,
                 MINMAXINFO, MSG, PostMessageW, PostQuitMessage, RegisterClassW, SW_SHOW,
                 SWP_NOACTIVATE, SWP_NOZORDER, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
-                ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WM_CLOSE, WM_COMMAND, WM_DESTROY,
-                WM_DPICHANGED, WM_DRAWITEM, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_PAINT,
-                WM_SETFOCUS, WM_SIZE, WNDCLASSW, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
+                ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WM_CLOSE, WM_DESTROY, WM_DPICHANGED,
+                WM_ERASEBKGND, WM_GETMINMAXINFO, WM_PAINT, WM_SETFOCUS, WM_SIZE, WNDCLASSW,
+                WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
             },
         },
     },
@@ -48,7 +45,7 @@ use windows::{
 };
 
 use super::{Answer, Page};
-use frame::{Frame, USE_CODE, dpi, scale};
+use frame::{Frame, client, dpi, scale};
 
 mod frame;
 
@@ -158,7 +155,7 @@ fn run(page: &Page, data: &Path, open: Arc<Mutex<Open>>) -> Result<Option<Answer
         post_close(window);
     }
     // Also after a failure: the window must be destroyed before `state` is.
-    pump(&state);
+    pump();
     if let Some(controller) = state.controller.get() {
         // SAFETY: the controller belongs to this thread.
         let _ = unsafe { controller.Close() };
@@ -223,11 +220,7 @@ fn create(state: &State) -> Result<HWND> {
             None,
         )?;
         SetWindowLongPtrW(window, GWLP_USERDATA, std::ptr::from_ref(state) as isize);
-        if let Err(error) = state.frame.attach(window) {
-            post_close(window);
-            pump(state);
-            return Err(error);
-        }
+        state.frame.attach(window);
         let mut open = state.open.lock().unwrap_or_else(PoisonError::into_inner);
         open.window = Some(window.0 as isize);
         if open.closed {
@@ -244,7 +237,7 @@ fn show(window: HWND, page: &Page, data: &Path, state: &State) -> Result<()> {
         let _ = ShowWindow(window, SW_SHOW);
         let _ = SetForegroundWindow(window);
         let data = HSTRING::from(data);
-        let environment = wait(state, |sender| {
+        let environment = wait(|sender| {
             CreateCoreWebView2EnvironmentWithOptions(
                 PCWSTR::null(),
                 &data,
@@ -261,7 +254,7 @@ fn show(window: HWND, page: &Page, data: &Path, state: &State) -> Result<()> {
         .cast::<ICoreWebView2Environment10>()?;
         let options = environment.CreateCoreWebView2ControllerOptions()?;
         options.SetIsInPrivateModeEnabled(true)?;
-        let controller = wait(state, |sender| {
+        let controller = wait(|sender| {
             environment.CreateCoreWebView2ControllerWithOptions(
                 window,
                 &options,
@@ -293,32 +286,6 @@ fn show(window: HWND, page: &Page, data: &Path, state: &State) -> Result<()> {
             })),
             &mut 0,
         )?;
-        view.add_SourceChanged(
-            &SourceChangedEventHandler::create(Box::new(move |view, _| {
-                let Some(view) = view else { return Ok(()) };
-                let mut uri = PWSTR::null();
-                view.Source(&raw mut uri)?;
-                let window = HWND(window_id as _);
-                if let Ok(url) = url::Url::parse(&webview2_com::take_pwstr(uri))
-                    && let Some(state) = self::state(window)
-                {
-                    state
-                        .frame
-                        .show_site(window, url.host_str().unwrap_or_default());
-                }
-                Ok(())
-            })),
-            &mut 0,
-        )?;
-        // Tab leaves the page for the footer button, and `dispatch_one` brings it back.
-        let button = state.frame.button().0 as isize;
-        controller.add_MoveFocusRequested(
-            &MoveFocusRequestedEventHandler::create(Box::new(move |_, event| {
-                let _ = SetFocus(Some(HWND(button as _)));
-                event.map_or(Ok(()), |event| event.SetHandled(true))
-            })),
-            &mut 0,
-        )?;
         resize(window, controller);
         let _ = controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
         view.Navigate(&HSTRING::from(page.authorize_url.as_str()))
@@ -327,14 +294,14 @@ fn show(window: HWND, page: &Page, data: &Path, state: &State) -> Result<()> {
 
 /// Runs an asynchronous WebView2 call, dispatching messages until its handler sent the result.
 /// Fails with `E_ABORT` when the window is closed first.
-fn wait<T>(state: &State, start: impl FnOnce(mpsc::Sender<Result<T>>) -> Result<()>) -> Result<T> {
+fn wait<T>(start: impl FnOnce(mpsc::Sender<Result<T>>) -> Result<()>) -> Result<T> {
     let (sender, receiver) = mpsc::channel();
     start(sender)?;
     loop {
         if let Ok(result) = receiver.try_recv() {
             return result;
         }
-        if !dispatch_one(state) {
+        if !dispatch_one() {
             // SAFETY: re-posts the quit this loop consumed, for `pump`.
             unsafe { PostQuitMessage(0) };
             return Err(windows::Win32::Foundation::E_ABORT.into());
@@ -343,30 +310,17 @@ fn wait<T>(state: &State, start: impl FnOnce(mpsc::Sender<Result<T>>) -> Result<
 }
 
 /// Dispatches messages until the window is destroyed.
-fn pump(state: &State) {
-    while dispatch_one(state) {}
+fn pump() {
+    while dispatch_one() {}
 }
 
 /// Waits for and dispatches one message; `false` on quit.
-fn dispatch_one(state: &State) -> bool {
+fn dispatch_one() -> bool {
     let mut message = MSG::default();
     // SAFETY: `message` is a valid out-pointer for this thread's queue.
     unsafe {
         if GetMessageW(&raw mut message, None, 0, 0).0 <= 0 {
             return false;
-        }
-        if message.message == WM_KEYDOWN
-            && message.wParam.0 == usize::from(VK_TAB.0)
-            && message.hwnd == state.frame.button()
-            && let Some(controller) = state.controller.get()
-        {
-            let reason = if GetKeyState(i32::from(VK_SHIFT.0)) < 0 {
-                COREWEBVIEW2_MOVE_FOCUS_REASON_PREVIOUS
-            } else {
-                COREWEBVIEW2_MOVE_FOCUS_REASON_NEXT
-            };
-            let _ = controller.MoveFocus(reason);
-            return true;
         }
         let _ = TranslateMessage(&raw const message);
         DispatchMessageW(&raw const message);
@@ -395,7 +349,7 @@ fn state<'a>(window: HWND) -> Option<&'a State> {
 
 fn resize(window: HWND, controller: &ICoreWebView2Controller) {
     // SAFETY: the controller belongs to this thread.
-    let _ = unsafe { controller.SetBounds(Frame::browser_bounds(window)) };
+    let _ = unsafe { controller.SetBounds(client(window)) };
 }
 
 extern "system" fn procedure(
@@ -407,7 +361,6 @@ extern "system" fn procedure(
     if let Some(state) = state(window) {
         match message {
             WM_SIZE => {
-                state.frame.layout(window);
                 if let Some(controller) = state.controller.get() {
                     resize(window, controller);
                 }
@@ -426,13 +379,6 @@ extern "system" fn procedure(
             }
             // `paint` covers the whole surface.
             WM_ERASEBKGND => return LRESULT(1),
-            WM_DRAWITEM => {
-                // SAFETY: WM_DRAWITEM carries a valid item for the duration of the message.
-                state
-                    .frame
-                    .draw_button(unsafe { &*(lparam.0 as *const DRAWITEMSTRUCT) });
-                return LRESULT(1);
-            }
             WM_GETMINMAXINFO => {
                 let dpi = dpi(window);
                 // SAFETY: WM_GETMINMAXINFO carries a valid, writable structure.
@@ -459,7 +405,6 @@ extern "system" fn procedure(
                 state.frame.rescale(window);
                 return LRESULT(0);
             }
-            WM_COMMAND if wparam.0 & 0xffff == USE_CODE => answer(window, Answer::UseCode),
             WM_DESTROY => {
                 state
                     .open
