@@ -821,9 +821,7 @@ impl Instance {
             "controls capability denied"
         );
         self.ui_generation = self.ui_generation.wrapping_add(1);
-        let controls = &mut self.store.data_mut().controls;
-        controls.panel = Some(Arc::new(bundle.panel.clone()));
-        controls.bundle = Some(bundle);
+        self.store.data_mut().controls.admit_bundle(bundle);
         Ok(())
     }
     /// Keeps the local catalog available when a component reload creates a fresh instance.

@@ -23,7 +23,7 @@ use render_model::UiTexturePage;
 
 use crate::revision::{AtlasRevision, Revision};
 use crate::sources::{ImageWork, LocalPack, RemoteSource, is_remote};
-use residency::{Page, Residency};
+use residency::Residency;
 
 mod client_rasters;
 mod fallbacks;
@@ -792,12 +792,13 @@ impl ServerAtlas {
             (source.packed, rgba, Some(source))
         };
         // A surface can paint before the roster. Spare its previous frame as well.
-        let protected = if key.starts_with(SURFACE_HEADS) {
+        let heads = key.starts_with(SURFACE_HEADS);
+        let protected = if heads {
             self.recent()
         } else {
             self.protected()
         };
-        let Some((index, origin)) = self.slot(size, protected) else {
+        let Some((index, origin)) = self.residency.slot(size, heads, protected) else {
             overflow.extend(source.map(|source| (key, source)));
             return None;
         };
@@ -821,43 +822,6 @@ impl ServerAtlas {
             },
         );
         Some(index)
-    }
-
-    /// Room for `size`: an existing page, a new page, or the least recently
-    /// drawn page not drawn this frame, cleared.
-    fn slot(&mut self, size: [u32; 2], protected: u64) -> Option<(usize, [u32; 2])> {
-        for (index, page) in self.residency.pages.iter_mut().enumerate() {
-            if let Some(origin) = page.allocate(size) {
-                return Some((index, origin));
-            }
-        }
-        if self.residency.pages.len() < self.residency.max_pages {
-            self.residency.pages.push(Page::blank()?);
-            let index = self.residency.pages.len() - 1;
-            return Some((index, self.residency.pages[index].allocate(size)?));
-        }
-        let (index, _) = self
-            .residency
-            .pages
-            .iter()
-            .enumerate()
-            .filter(|(_, page)| page.used < protected)
-            .min_by_key(|(_, page)| page.used)?;
-        let page = &mut self.residency.pages[index];
-        for key in page.keys.drain(..) {
-            if self
-                .residency
-                .resident
-                .get(&key)
-                .is_some_and(|slot| usize::from(slot.page) == index)
-            {
-                self.residency.resident.remove(&key);
-            }
-        }
-        self.revision.bump();
-        page.pixels.fill(0);
-        page.cursor = [0; 3];
-        Some((index, page.allocate(size)?))
     }
 }
 

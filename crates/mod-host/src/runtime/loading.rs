@@ -178,11 +178,7 @@ impl Instance {
             .component_type()
             .imports(pre.engine())
             .any(|(name, _)| name.split('@').next() == Some("cinnabar:extension/clock"));
-        state.controls.panel = state
-            .controls
-            .bundle
-            .as_ref()
-            .map(|bundle| Arc::new(bundle.panel.clone()));
+        state.controls.restore_bundle_panel();
         state.controls.finish_text_frame(false);
         state.controls.layout = None;
         state.controls.press = None;

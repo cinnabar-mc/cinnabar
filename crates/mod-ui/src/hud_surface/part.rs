@@ -14,7 +14,10 @@ use ui_engine::{
     },
 };
 
-use super::document::PartSpec;
+use super::{
+    document::PartSpec,
+    heads::{BoundHeads, Heads},
+};
 
 /// Everything a cached paint depends on beyond the part's own data.
 type PaintKey = [u64; 9];
@@ -46,6 +49,7 @@ pub(crate) struct Part {
     prepared: Option<u64>,
     /// Whether the part reads host identity bindings.
     identity: bool,
+    pub heads: BoundHeads,
     /// Paints run, for cache tests and measurements.
     pub paints: usize,
 }
@@ -77,6 +81,7 @@ impl Part {
             language: [0; 3],
             canvas: [0.; 2],
             prepared: None,
+            heads: BoundHeads::default(),
             paints: 0,
         }
     }
@@ -143,23 +148,16 @@ impl Part {
     }
 
     /// Rebinds player pictures on first paint and when the roster changes.
-    pub fn write_heads(
-        &mut self,
-        heads: &super::heads::Heads,
-        surface: &ui::mod_panel::Surface,
-        granted: bool,
-    ) {
-        for name in &self.spec.bindings {
-            if let Some(value @ ui::mod_panel::SurfaceValue::PlayerHead(_)) =
-                surface.bindings.get(name)
-                && heads.write(
-                    &mut self.data,
-                    name,
-                    value.player_head().filter(|_| granted),
-                )
-            {
-                self.revision += 1;
-            }
+    pub fn write_heads(&mut self, heads: &Heads, surface: &ui::mod_panel::Surface, granted: bool) {
+        let names = self.spec.bindings.iter();
+        let rebound = self
+            .heads
+            .write(heads, &mut self.data, surface, granted, names);
+        if rebound.restart {
+            self.screen.restart_bindings();
+        }
+        if rebound.changed || rebound.restart {
+            self.revision += 1;
         }
     }
 

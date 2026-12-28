@@ -46,6 +46,7 @@ const SCREEN: &str = "cinnabar_personal.panel";
 pub(super) struct ModPanel {
     pub(super) owner: PanelUiOwner,
     embeds: crate::hud_surface::embed::Embeds,
+    heads: crate::hud_surface::heads::BoundHeads,
     panel: Panel,
     open: bool,
     catalog: Option<Arc<Catalog>>,
@@ -168,6 +169,11 @@ impl ModUi {
             let data_changed = !same_shape || !data::same_values(&current.panel, panel);
             if current.owner != owner {
                 current.embeds = Default::default();
+                if !std::mem::take(&mut current.heads).is_empty()
+                    && let Some(previous) = self.prepared_panel_ui.get_mut(&current.owner)
+                {
+                    previous.restart_bindings();
+                }
             }
             if !same_shape {
                 let transitions = (current.owner == owner && current.open)
@@ -223,6 +229,7 @@ impl ModUi {
             self.mod_panel = Some(ModPanel {
                 owner,
                 embeds: Default::default(),
+                heads: Default::default(),
                 panel: panel.clone(),
                 open: false,
                 catalog: prepared.as_ref().map(|route| Arc::clone(&route.catalog)),
@@ -492,15 +499,18 @@ impl ModUi {
             panel.motion.write(Arc::make_mut(&mut panel.data));
             panel.motion_data_dirty = false;
         }
-        for (name, value) in &panel.panel.surface.bindings {
-            if matches!(value, ui::mod_panel::SurfaceValue::PlayerHead(_)) {
-                self.hud_surfaces.heads.write(
-                    &mut panel.data,
-                    name,
-                    value
-                        .player_head()
-                        .filter(|_| self.panel_actor_authority.players),
-                );
+        let surface = &panel.panel.surface;
+        let rebound = panel.heads.write(
+            &self.hud_surfaces.heads,
+            &mut panel.data,
+            surface,
+            self.panel_actor_authority.players,
+            surface.bindings.keys(),
+        );
+        if rebound.restart {
+            panel.screen.restart_bindings();
+            if let Some(owner) = self.prepared_panel_ui.get_mut(&panel.owner) {
+                owner.restart_bindings();
             }
         }
         self.local_player_identity.write(&mut panel.data);
