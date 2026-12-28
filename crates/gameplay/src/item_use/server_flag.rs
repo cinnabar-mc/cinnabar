@@ -21,6 +21,15 @@ pub(super) enum ServerUseState {
     StopAfterInput,
 }
 
+/// Releases yet to take their turn, which protect the use from what comes after them.
+#[derive(Debug, Default, Clone, Copy)]
+pub(super) struct WaitingReleases {
+    /// A queued, unresolved button sequence could release the current use.
+    pub(super) button: bool,
+    /// A received server release waits for older inputs to send.
+    pub(super) server: bool,
+}
+
 /// An owned release is observed once, then keeps its captured facts through admission retries.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ReleaseState {
@@ -87,7 +96,7 @@ impl ItemUseRuntime {
         later: impl IntoIterator<Item = bool>,
     ) {
         self.observe_use_button(held);
-        self.deferred_button_release = !self.has_pending_release()
+        self.waiting.button = !self.has_pending_release()
             && self.active.as_ref().is_some_and(|active| {
                 let mut owned = active.button_owned;
                 later.into_iter().any(|held| {
@@ -100,7 +109,7 @@ impl ItemUseRuntime {
 
     /// Finishes or expires the queued edges; a stop they no longer protect applies now.
     pub fn finish_ordered_use_buttons(&mut self) {
-        self.deferred_button_release = false;
+        self.waiting.button = false;
         self.settle_server_stop();
     }
 
@@ -108,7 +117,7 @@ impl ItemUseRuntime {
     /// A release that ends the use consumes the stop with its transaction.
     fn settle_server_stop(&mut self) {
         if self.server_using == ServerUseState::StopAfterInput
-            && !self.deferred_button_release
+            && !self.waiting.button
             && !self.is_releasing(self.button_held)
         {
             self.server_using = ServerUseState::Idle;
@@ -141,7 +150,7 @@ impl ItemUseRuntime {
             self.server_using,
             ServerUseState::Stop | ServerUseState::StopAfterInput
         ) {
-            if self.awaits_server_release {
+            if self.waiting.server {
                 return false;
             }
             // A release observed already, or in this frame's input, ends the use
@@ -196,7 +205,7 @@ impl ItemUseRuntime {
         let world = Some((session, dimension));
         if self.world.is_some() && self.world != world {
             self.server_using = ServerUseState::Idle;
-            self.deferred_button_release = false;
+            self.waiting.button = false;
         }
         self.world = world;
     }
@@ -213,14 +222,13 @@ impl ItemUseRuntime {
     /// Notes whether a received server release still `waits` for its turn. Until then nothing
     /// received later may end the running use, unless the button already let go of it.
     pub fn await_server_release(&mut self, waits: bool) {
-        self.awaits_server_release =
-            waits && (self.awaits_server_release || !self.has_pending_release());
+        self.waiting.server = waits && (self.waiting.server || !self.has_pending_release());
     }
 
     /// Applies a death or respawn in packet order, ending even a use that a server release behind
     /// it names.
     pub fn retire_for_respawn(&mut self) {
-        self.awaits_server_release = false;
+        self.waiting.server = false;
         self.cancel_for_respawn();
     }
 
@@ -235,7 +243,7 @@ impl ItemUseRuntime {
             // An earlier control already ended the use.
             self.stop_for_server_control();
         }
-        self.awaits_server_release = false;
+        self.waiting.server = false;
         let owed = self
             .active
             .as_ref()
