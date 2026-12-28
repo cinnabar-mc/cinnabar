@@ -180,21 +180,18 @@ pub(super) fn label_metrics<'a>(
     factor: f32,
 ) -> LabelMetrics<'a> {
     let frame_scale = metrics.scale;
+    let mut smooth = None;
     if std::ptr::eq(default, selected) {
         metrics.line_height_64 = TEXT_PITCH * FONT_DESIGN_PIXEL_TEXELS * 64;
     } else if let Some(source) = selected.line_metrics() {
-        let height = source.ascent_64 + source.descent_64;
         if smooth_face(default, selected) {
             let size = metrics.scale.get() * FONT_INK_TEXELS as f32;
             if let Ok(scale) = UiScale::new_display(size * 64.0 / source.em_64 as f32) {
                 metrics.scale = scale;
-                metrics.line_height_64 = source.em_64;
-                let baseline =
-                    u64::from(source.ascent_64) * u64::from(source.em_64) + u64::from(height) / 2;
-                metrics.baseline_64 =
-                    u32::try_from(baseline / u64::from(height)).unwrap_or(source.ascent_64);
+                smooth = Some(source);
             }
         } else {
+            let height = source.ascent_64 + source.descent_64;
             let size =
                 metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32 * OUTLINE_LABEL_HEIGHT_GUI;
             if let Ok(scale) = UiScale::new_display(size * 64.0 / height as f32) {
@@ -210,7 +207,18 @@ pub(super) fn label_metrics<'a>(
     {
         metrics.scale = scale;
     }
-    metrics.scale = metrics.scale.quantized();
+    let scale = metrics.scale.quantized();
+    if let Some(source) = smooth {
+        // Layout truncates after scaling. Use the largest texel height that stays
+        // below the next 1/64 pixel, even when a magnified texel spans several pixels.
+        let em_64 = source.em_64 as f32 * metrics.scale.get();
+        metrics.line_height_64 = ((em_64.floor() + 1.0) / scale.get()).ceil() as u32 - 1;
+        let height = source.ascent_64 + source.descent_64;
+        metrics.baseline_64 = (metrics.line_height_64 as f32 * source.ascent_64 as f32
+            / height as f32)
+            .round() as u32;
+    }
+    metrics.scale = scale;
     LabelMetrics {
         metrics,
         font: selected,
