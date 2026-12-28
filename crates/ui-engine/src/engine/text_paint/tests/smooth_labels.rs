@@ -59,7 +59,7 @@ fn smooth_font() -> (RuntimeFontCatalog, assets::carriers::FontFace) {
     (font, profile)
 }
 
-/// Two ems fit at either DPI, even when a glyph texel spans multiple output pixels.
+/// The last smooth line needs 9⅓ GUI pixels of its ten-pixel pitch at either DPI.
 #[test]
 fn smooth_multiline_capacity_is_independent_of_dpi() {
     let (font, profile) = smooth_font();
@@ -69,10 +69,19 @@ fn smooth_multiline_capacity_is_independent_of_dpi() {
         ..Default::default()
     };
     let mut layouts = TextLayoutCache::new(4, 1 << 20);
-    for (dpi, factor) in [(1.0, 1.0), (2.0, 1.0), (1.0, 8.0), (2.0, 8.0)] {
+    for dpi in [1.0, 2.0] {
         let metrics = TextMetrics::for_gui_scale(DpiScale::new(dpi).unwrap(), 2.0);
         let px = metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
-        for (height, lines) in [(16.0 * factor, 2), (16.0 * factor - 1.0, 1)] {
+        for (factor, height, lines) in [
+            (1.0, 16.0, 1),
+            (1.0, 19.0, 1),
+            (1.0, 20.0, 2),
+            (2.0, 38.0, 1),
+            (2.0, 39.0, 2),
+            (8.0, 154.0, 1),
+            (8.0, 155.0, 2),
+            (8.0, 160.0, 2),
+        ] {
             let request = painted_label_request(
                 metrics,
                 "A\nA",
@@ -87,7 +96,9 @@ fn smooth_multiline_capacity_is_independent_of_dpi() {
             let layout = layouts.layout(request).unwrap();
             assert_eq!(layout.line_count(), lines, "DPI {dpi}, height {height}");
             assert_eq!(layout.ellipsized(), lines == 1);
-            assert!(layout.size_64()[1] as f32 <= height * px * 64.0);
+            let pitch = 10.0 * factor * px * 64.0;
+            let actual = layout.size_64()[1] as f32 / lines as f32;
+            assert!(actual <= pitch && pitch - actual < request.scale.get().ceil());
         }
     }
 }
@@ -130,7 +141,7 @@ fn smooth_labels_measure_with_the_smooth_face_advances() {
 
 /// A plate sized `100%sm + 10px` leaves five GUI pixels on each side of right-aligned ink.
 #[test]
-fn smooth_labels_size_to_an_eight_gui_pixel_em_and_one_em_line_box() {
+fn smooth_labels_use_an_eight_pixel_em_and_ten_pixel_pitch() {
     let (font, profile) = smooth_font();
     let alias = profile.json_ui_alias.unwrap();
     let metrics = TextMetrics::for_viewport([1280, 720], DpiScale::new(1.0).unwrap(), Some(2));
@@ -143,12 +154,7 @@ fn smooth_labels_size_to_an_eight_gui_pixel_em_and_one_em_line_box() {
     let selected = font.font_named(alias);
     let source = selected.line_metrics().unwrap();
     let label = label_metrics(metrics, &font, selected, factor);
-    let height_64 = f64::from(label.metrics.line_height_64) * f64::from(label.metrics.scale.get());
     let expected_em_64 = 8.0 * f64::from(factor) * f64::from(px) * 64.0;
-    assert!(
-        (height_64 - expected_em_64).abs() <= 1.0,
-        "smooth line height {height_64}, expected {expected_em_64}"
-    );
     let ascent = f64::from(source.ascent_64);
     let height = ascent + f64::from(source.descent_64);
     let baseline = f64::from(label.metrics.baseline_64) * f64::from(label.metrics.scale.get())
@@ -162,7 +168,7 @@ fn smooth_labels_size_to_an_eight_gui_pixel_em_and_one_em_line_box() {
     );
     let mut layouts = TextLayoutCache::new(8, 1 << 20);
     let text = "AutoReconnect";
-    let [measured, _] = Measure {
+    let [measured, measured_height] = Measure {
         layouts: &RefCell::new(&mut layouts),
         font: &font,
         metrics,
@@ -181,6 +187,7 @@ fn smooth_labels_size_to_an_eight_gui_pixel_em_and_one_em_line_box() {
             caret_line: false,
         },
     );
+    assert_eq!(measured_height, 12.0);
     let padding = 5.0 * px;
     let plate_width = (measured as f32 + 10.0) * px;
     let request = painted_label_request(
@@ -196,11 +203,7 @@ fn smooth_labels_size_to_an_eight_gui_pixel_em_and_one_em_line_box() {
     let layout = layouts.layout(request).unwrap();
     let [left, _, right, _] = glyph_ink(layout.glyphs()).unwrap();
     assert_eq!([left, plate_width - right], [padding; 2]);
-    let line_height = layout.size_64()[1];
-    assert!(
-        (f64::from(line_height) - expected_em_64).abs() <= 2.0,
-        "smooth layout height {line_height}, expected {expected_em_64}"
-    );
+    assert_eq!(layout.size_64()[1], (12.0 * px * 64.0) as u32);
     let width = layout.glyphs().last().unwrap().pen_64[1] - layout.glyphs()[0].pen_64[0];
     let expected_width = 7.135 * expected_em_64;
     assert!(

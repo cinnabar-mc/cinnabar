@@ -125,9 +125,7 @@ fn draws_text(font: &RuntimeFontCatalog, name: &str, text: &str) -> bool {
     face_draws_text(font.font_named(name), line_feed, fallback, text)
 }
 
-/// Whether `selected` is the shipped `smooth` face. Native smooth labels size glyphs from an
-/// eight-GUI-pixel em inside a one-em line box; other native outline faces fill the
-/// twelve-GUI-pixel outline line box instead.
+/// The shipped `smooth` face uses an eight-GUI-pixel em with the bitmap font's ten-pixel pitch.
 fn smooth_face(font: &RuntimeFontCatalog, selected: &RuntimeFontCatalog) -> bool {
     let Some(profile) = assets::carriers::FONT_SMOOTH.font_face else {
         return false;
@@ -143,6 +141,7 @@ pub(super) struct LabelMetrics<'a> {
     frame_scale: UiScale,
     authored_factor: f32,
     shadow_factor: f32,
+    last_line_slack: f32,
 }
 
 /// Line metrics for a fallback face of default-font texel glyphs, such as private-use sheet
@@ -202,21 +201,27 @@ pub(super) fn label_metrics<'a>(
         }
     }
     let shadow_factor = frame_scale.get() / metrics.scale.get();
+    let mut line_scale = frame_scale.get();
     if factor != 1.0
         && let Ok(scale) = UiScale::new_display(metrics.scale.get() * factor)
     {
         metrics.scale = scale;
+        line_scale *= factor;
     }
     let scale = metrics.scale.quantized();
+    let mut last_line_slack = 0.0;
     if let Some(source) = smooth {
+        let px = line_scale * FONT_DESIGN_PIXEL_TEXELS as f32;
+        let pitch_64 = px * (TEXT_PITCH * 64) as f32;
         // Layout truncates after scaling. Use the largest texel height that stays
         // below the next 1/64 pixel, even when a magnified texel spans several pixels.
-        let em_64 = source.em_64 as f32 * metrics.scale.get();
-        metrics.line_height_64 = ((em_64.floor() + 1.0) / scale.get()).ceil() as u32 - 1;
+        metrics.line_height_64 = ((pitch_64.floor() + 1.0) / scale.get()).ceil() as u32 - 1;
+        // Keep the baseline in the em as the pitch changes.
         let height = source.ascent_64 + source.descent_64;
-        metrics.baseline_64 = (metrics.line_height_64 as f32 * source.ascent_64 as f32
-            / height as f32)
-            .round() as u32;
+        metrics.baseline_64 =
+            (source.em_64 as f32 * source.ascent_64 as f32 / height as f32).round() as u32;
+        // The last line needs only 9⅓ of its ten GUI pixels.
+        last_line_slack = px * (2.0 / 3.0);
     }
     metrics.scale = scale;
     LabelMetrics {
@@ -225,6 +230,7 @@ pub(super) fn label_metrics<'a>(
         frame_scale,
         authored_factor: factor,
         shadow_factor,
+        last_line_slack,
     }
 }
 
@@ -357,7 +363,8 @@ impl<'a> LabelMetrics<'a> {
         let mut request = self.request(text, f64::from(dest[2] - dest[0]), shape, px);
         // Rounded up past the device scale's 1/65536 precision, so a label at its own measured
         // height keeps every line.
-        let height = f64::from((dest[3] - dest[1]).max(0.0)) * (1.0 + 1.0 / 65_536.0);
+        let height =
+            f64::from((dest[3] - dest[1]).max(0.0) + self.last_line_slack) * (1.0 + 1.0 / 65_536.0);
         let height_64 = (height * 64.0).ceil() as u32;
         request.wrap.max_lines = Some(request.max_lines_in_height(height_64).unwrap_or(1).max(1));
         request.wrap.align = match align {

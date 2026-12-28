@@ -488,9 +488,9 @@ closes_when = "The game's own list resolves."
 id = "ui-smooth-font"
 kind = "unverified"
 gate = "P5.2-HUD"
-paths = ["crates/ui-engine/src/text_metrics.rs", "docs/oreui.md"]
-summary = "Smooth labels lack live acceptance and a matched sizing capture."
-closes_when = "Both pass."
+paths = ["crates/ui-engine/src/engine/text_paint.rs", "docs/oreui.md"]
+summary = "Smooth labels lack a matched live comparison of glyph size, baseline and multiline wrapping."
+closes_when = "Matched captures confirm all three."
 
 [[gap]]
 id = "ui-label-wrapping"
