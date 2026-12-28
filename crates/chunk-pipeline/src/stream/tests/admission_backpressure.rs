@@ -56,7 +56,7 @@ fn dimension_change_reserves_its_entire_control_batch() {
     assert_eq!(stream.take_committed_controls().len() as u64, count);
     stream.submit(count + 1, change).unwrap();
     assert_eq!(stream.lane_context().dimension, 1);
-    assert_eq!(stream.take_committed_controls().len(), 2);
+    assert_eq!(stream.take_committed_controls().len(), 1);
 }
 
 /// A held audio event reserves the last sound slot without taking a control slot.

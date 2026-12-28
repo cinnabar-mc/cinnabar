@@ -578,7 +578,7 @@ impl ActorStore {
                 hurt_time: actor.status.hurt_time,
             })
             .or_else(|| self.vitals.pending_local_damage.take());
-        self.carry_local_flags(sequence);
+        self.carry_local_authority();
         self.actors.clear();
         self.riding.seat_bindings.clear();
         self.effect_members = Default::default();

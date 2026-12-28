@@ -149,18 +149,12 @@ fn full_window_of_links_and_transitions_preserves_local_mount_capacity() {
             .count(),
         MAX_ADMITTED_WORLD_EVENTS / 2
     );
-    assert_eq!(
-        controls
-            .iter()
-            .filter(|control| matches!(
-                control,
-                super::CommittedControlEvent::LocalMovementFlags {
-                    replacement: true,
-                    ..
-                }
-            ))
-            .count(),
-        MAX_ADMITTED_WORLD_EVENTS / 2
+    assert!(
+        !controls.iter().any(|control| matches!(
+            control,
+            super::CommittedControlEvent::LocalMovementFlags { .. }
+        )),
+        "the player stays the same actor"
     );
     assert_eq!(
         stream.form_dimension_epoch(),

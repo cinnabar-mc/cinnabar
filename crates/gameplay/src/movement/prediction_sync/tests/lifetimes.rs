@@ -243,9 +243,10 @@ fn sync_lifetime_later_server_use_wins_after_replacement() {
     assert_use(&world, &mut physics, &runtime, true);
 }
 
-/// Synthetic recreation retires explicit dimensions even without a local pose change.
+/// Synthetic recreation retires explicit dimensions even without a local pose change. In the next
+/// dimension the player is the same actor and keeps them.
 #[test]
-fn sync_lifetime_synthetic_recreation_clears_old_bounds() {
+fn sync_lifetime_only_a_new_actor_clears_old_bounds() {
     for dimension_reset in [false, true] {
         let mut world = local_actor_authority();
         let mut physics = due_physics();
@@ -277,10 +278,15 @@ fn sync_lifetime_synthetic_recreation_clears_old_bounds() {
         }
         world.sync_local_player_pose(&super::super::presentation_tests::feed());
         super::state_updates::apply_controls(&mut world, &mut physics);
+        let expected = if dimension_reset {
+            [1.0, 0.9, 0.7]
+        } else {
+            [1.0, sim::PLAYER_WIDTH as f32, sim::PLAYER_HEIGHT as f32]
+        };
         for _ in 0..2 {
             assert_eq!(
                 super::state_updates::reported_box(&mut physics, &world),
-                [1.0, sim::PLAYER_WIDTH as f32, sim::PLAYER_HEIGHT as f32],
+                expected,
                 "dimension reset: {dimension_reset}"
             );
             physics.advance(
@@ -735,6 +741,56 @@ fn sync_lifetime_dimension_change_keeps_the_attributes() {
     assert_eq!(speed.current(), Some(before));
     assert_eq!(speed.reported_current(), Some(before));
     assert_eq!(facts.movement_modifiers().air_drag, Some(2.0));
+}
+
+/// A sprinting glider keeps both in the next dimension, and with them the sprint's speed, while
+/// the server says nothing about them.
+#[test]
+fn sync_lifetime_dimension_change_keeps_sprint_and_glide() {
+    let mut world = local_actor_authority();
+    let mut physics = due_physics();
+    let mut speed = crate::movement::LocalMovementSpeedAuthority::default();
+    speed.begin_session(1, 0);
+    let mut facts = client_world::LocalPlayerFacts::new(1);
+    let flags = [ActorFlag::Sprinting, ActorFlag::Gliding]
+        .into_iter()
+        .fold(0, |word, flag| word | 1_u64 << flag.wire_value());
+    world
+        .apply_ordered_event(
+            protocol::WorldEvent::Actor(protocol::ActorEvent::Metadata(
+                protocol::ActorMetadataUpdateEvent {
+                    dimension: 0,
+                    runtime_id: 7,
+                    tick: 0,
+                    metadata: [protocol::ActorMetadata {
+                        key: ActorDataKey::Flags.wire_value(),
+                        value: ActorMetadataValue::Flags(flags),
+                    }]
+                    .into(),
+                    properties: [].into(),
+                },
+            )),
+            Some(2),
+        )
+        .unwrap();
+    apply_cached_authority(&mut world, &mut physics, &mut speed, &mut facts);
+    let kept = |physics: &LocalPhysicsController| {
+        let flags = physics.prediction_sync_flags();
+        (flags.sprinting, flags.gliding, physics.pose_flags())
+    };
+    let before = kept(&physics);
+    assert_eq!((before.0, before.1), (Some(true), Some(true)));
+
+    world.commit_dimension_change(
+        3,
+        protocol::ChangeDimensionEvent {
+            dimension: 1,
+            position: [0.5, 72.0, 0.5],
+            ..Default::default()
+        },
+    );
+    apply_cached_authority(&mut world, &mut physics, &mut speed, &mut facts);
+    assert_eq!(kept(&physics), before);
 }
 
 /// Creating a body preserves accepted effects and values retained after skipped updates.

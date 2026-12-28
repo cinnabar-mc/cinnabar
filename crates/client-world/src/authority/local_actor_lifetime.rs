@@ -6,16 +6,9 @@ use protocol_ids::Attribute;
 impl WorldAuthority {
     /// Publishes complete authority once per source lifetime, including before its body exists.
     pub(super) fn publish_local_actor_replacement(&mut self, sequence: u64) {
-        if self.publish_local_flag_replacement(sequence) {
-            self.publish_local_attribute_replacement(sequence);
-        }
-    }
-
-    /// Publishes the flags and body size of a new source lifetime, and returns whether it is one.
-    pub(super) fn publish_local_flag_replacement(&mut self, sequence: u64) -> bool {
         let revision = self.actors.local_actor_revision();
         if revision == self.local.published_local_actor_revision {
-            return false;
+            return;
         }
         self.local.published_local_actor_revision = revision;
         let actor = self
@@ -26,20 +19,6 @@ impl WorldAuthority {
             || crate::ExplicitDimensions::for_spawn(revision),
             |actor| actor.explicit_dimensions,
         );
-        self.push_committed_control(CommittedControlEvent::LocalMovementFlags {
-            sequence,
-            tick: 0,
-            flags,
-            replacement: true,
-            dimensions: Some(dimensions),
-        });
-        true
-    }
-
-    fn publish_local_attribute_replacement(&mut self, sequence: u64) {
-        let actor = self
-            .actors
-            .actor_authority(self.local.local_player_runtime_id);
         let speed = movement_attributes(
             sequence,
             self.current_dimension,
@@ -56,6 +35,13 @@ impl WorldAuthority {
                     attribute.default()
                 });
         }
+        self.push_committed_control(CommittedControlEvent::LocalMovementFlags {
+            sequence,
+            tick: 0,
+            flags,
+            replacement: true,
+            dimensions: Some(dimensions),
+        });
         self.push_committed_control(speed);
     }
 
