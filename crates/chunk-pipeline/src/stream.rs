@@ -78,6 +78,7 @@ mod meshing;
 mod model;
 mod near_drawn;
 pub use near_drawn::{TerrainPublicationCursor, TerrainTargetMaps};
+mod block_changes;
 mod particle_events;
 mod polling;
 mod prediction;
@@ -486,6 +487,7 @@ pub struct WorldStream {
     mesh_inputs: MeshInputs,
     // Field order closes the decode, mesh and light result queues in turn on drop.
     decode: DecodeQueue,
+    block_observers: block_changes::Observers,
     predictions: prediction::DeferredPredictions,
     mesh: MeshWork,
     lighting: lighting::Lighting,

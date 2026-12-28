@@ -46,9 +46,22 @@ impl WorldStream {
             *key_reach = key_reach.union(mutation.reach());
             cells.extend(mutation.changed_positions());
         }
+        let previous = self
+            .block_observers
+            .before(self.authority.terrain(), &prepared);
         let Ok(changed) = self.authority.commit_prepared_block_updates(prepared) else {
             return false;
         };
+        for (key, before) in previous {
+            let after = self.authority.terrain().sub_chunk(key);
+            self.block_observers.publish(
+                key,
+                before.as_deref(),
+                after.as_deref(),
+                self.air_block_id(),
+                &reach[&key].1,
+            );
+        }
         let now = Instant::now();
         for key in changed {
             self.reconcile_block_crack_column(key.chunk());
@@ -562,6 +575,7 @@ impl WorldStream {
                 self.priority.dimension_transfer_priority = None;
                 self.actor_block_syncs = actor_block_sync::ActorBlockSyncs::default();
                 self.replace_block_crack_dimension(sequence);
+                self.block_observers = Default::default();
                 self.clear_block_events();
                 self.evict_all_resident();
                 self.reset_far_terrain_dimension();

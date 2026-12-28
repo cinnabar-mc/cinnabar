@@ -67,6 +67,7 @@ impl State {
         } = self;
         environment.revoke();
         terrain.local = None;
+        terrain.changes = Default::default();
         motion.revoke();
         *world = Default::default();
         *pending_camera = None;

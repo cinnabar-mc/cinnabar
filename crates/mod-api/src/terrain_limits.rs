@@ -1,5 +1,9 @@
 //! Terrain observation limits shared by native and guest code.
 
+/// Terrain import attempts per callback, including rejected calls.
+pub const MAX_TERRAIN_CALLS: usize = 8;
+/// Positions retained per change subscription between successful reads.
+pub const MAX_TERRAIN_CHANGES: usize = 256;
 /// Largest terrain query extent along each axis, in blocks.
 pub const MAX_TERRAIN_EXTENT: u8 = 16;
 /// Maximum cells in one terrain query.

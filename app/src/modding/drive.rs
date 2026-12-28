@@ -435,6 +435,13 @@ pub(super) fn drive_mod(
     let scope = world_observation
         .as_ref()
         .map(|world| (world.session, world.dimension));
+    if let Some(stream) = gameplay.world.as_ref().and_then(|world| world.stream()) {
+        stream.set_block_observers(|register| {
+            for host in extension.hosts.iter_mut() {
+                host.observe_block_changes(scope, &mut *register);
+            }
+        });
+    }
     // Controller and touch gestures reach gameplay without cursor capture, so they are
     // filtered under the same source gates.
     let source_admitted = gameplay

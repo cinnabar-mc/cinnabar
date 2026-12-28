@@ -14,7 +14,7 @@ impl State {
     /// Spends one terrain call of this callback.
     fn charge_terrain_call(&mut self) -> Result<()> {
         self.terrain.calls += 1;
-        if self.terrain.calls > super::MAX_IMPORT_WRITES as usize {
+        if self.terrain.calls > mod_api::MAX_TERRAIN_CALLS {
             bail!("terrain read budget exhausted");
         }
         Ok(())
@@ -95,6 +95,43 @@ impl State {
 }
 
 impl cinnabar::extension::terrain::Host for State {
+    /// Stage the read and its acknowledgement with the frame's terrain requests.
+    fn read_block_changes(
+        &mut self,
+        min: TerrainPosition,
+        max: TerrainPosition,
+    ) -> Result<Result<cinnabar::extension::terrain::BlockChanges, TerrainReadError>> {
+        let world = match self.terrain_world()? {
+            Ok(world) => world,
+            Err(error) => return Ok(Err(error)),
+        };
+        let (x, y, z) = world.position;
+        let region = crate::terrain_changes::Region {
+            scope: (world.session, world.dimension),
+            min,
+            max,
+        };
+        let query = TerrainRequest::Blocks(TerrainQuery {
+            min,
+            max,
+            geometry: crate::TerrainGeometry::empty(),
+        });
+        if let Err(error) = crate::terrain_query_size(&query, [x, y, z]) {
+            return Ok(Err(error));
+        }
+        if self.terrain.subscriptions_full()
+            && !self
+                .terrain
+                .changes
+                .pending
+                .iter()
+                .any(|(r, _)| *r == region)
+        {
+            return Ok(Err(TerrainReadError::BudgetExhausted));
+        }
+        Ok(Ok(self.terrain.changes.read(region)))
+    }
+
     /// Admits bounded visual rules as part of the normal callback transaction.
     fn set_surface_rules(
         &mut self,
@@ -273,7 +310,7 @@ impl local::Host for State {
         after: Option<local::Stamp>,
     ) -> Result<Result<local::ReadResult, local::ReadError>> {
         self.terrain.calls += 1;
-        if self.terrain.calls > super::MAX_IMPORT_WRITES as usize {
+        if self.terrain.calls > mod_api::MAX_TERRAIN_CALLS {
             return Ok(Err(local::ReadError::BudgetExhausted));
         }
         if !self.grants.local_terrain || query.load && !self.grants.local_terrain_load {
@@ -435,6 +472,43 @@ pub(super) mod tests {
         value.terrain.refresh(0, |_, _| refresh);
         value.terrain.begin_frame();
     }
+    #[test]
+    fn block_changes_share_terrain_admission_and_clear_with_world() {
+        let q = query(0);
+        let mut denied = state(Default::default());
+        assert_eq!(
+            denied.read_block_changes(q.min, q.max).unwrap(),
+            Err(TerrainReadError::Denied)
+        );
+        let mut value = state(ModGrants {
+            terrain: true,
+            ..Default::default()
+        });
+        assert_eq!(
+            value.read_block_changes(q.min, q.min).unwrap(),
+            Err(TerrainReadError::InvalidQuery)
+        );
+        for x in 0..mod_api::MAX_TERRAIN_QUERIES as i32 {
+            let q = query(x);
+            let batch = value.read_block_changes(q.min, q.max).unwrap().unwrap();
+            assert_eq!((batch.session, batch.dimension, batch.sequence), (1, 0, 0));
+        }
+        assert!(value.read_block_changes(q.min, q.max).unwrap().is_ok());
+        let extra = query(10);
+        assert_eq!(
+            value.read_block_changes(extra.min, extra.max).unwrap(),
+            Err(TerrainReadError::BudgetExhausted)
+        );
+        value.terrain.commit();
+        value.terrain.begin_frame();
+        let mut callback = value.frame_transaction();
+        callback.read_block_changes(q.min, q.max).unwrap().unwrap();
+        value.accept_frame(callback, true, true, 0);
+        assert_eq!(value.terrain.changes.pending.len(), 1);
+        value.clear_world_output();
+        assert!(value.terrain.changes.pending.is_empty());
+    }
+
     #[test]
     fn terrain_is_denied_by_default() {
         let mut value = state(ModGrants::default());
@@ -860,7 +934,7 @@ pub(super) mod tests {
             read_local(&mut value, empty, None),
             Err(local::ReadError::InvalidQuery)
         );
-        for _ in 1..super::super::MAX_IMPORT_WRITES {
+        for _ in 1..mod_api::MAX_TERRAIN_CALLS {
             assert!(read_local(&mut value, local_query(), None).is_ok());
         }
         assert_eq!(

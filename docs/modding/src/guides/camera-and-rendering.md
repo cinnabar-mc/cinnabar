@@ -82,6 +82,8 @@ The region's cells are indexed `((x * size-z) + z) * size-y + y` relative to the
 
 `read_region_light` takes the same bounds and a choice of sky light, block light or both. Keep a separate stamp for this [light subscription](../appendix/terrain.md#light-reads) so relighting can update the map without copying block data. Each requested channel uses the region's cell order and reports 0–15 or 255 for unknown light.
 
+Call `read_block_changes(min, max)` each frame for [positions edited in a region](../appendix/terrain.md#block-changes). Read the region again to resolve their current states. If the batch reports overflow, refresh the whole region.
+
 `find_blocks` returns positions of loaded blocks matching 1 to `MAX_FOUND_BLOCK_IDENTIFIERS` (8) namespaced identifiers, nearest first. A new search returns nothing, and results fill in as loaded terrain is scanned between frames. Searches, block regions and light regions share the query budget and the callback's terrain call budget.
 
 `list_columns` and `read_column` suit mods that map or export the world. They copy a column's packed blocks, state names, biomes and block entities, work at any distance and keep working while a screen is open. They share the same query and call budgets; [Terrain reads](../appendix/terrain.md#whole-columns) covers their paging and limits.

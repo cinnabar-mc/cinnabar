@@ -902,3 +902,32 @@ fn a_prediction_outside_a_decoding_batch_yields_to_newer_server_terrain() {
         "finishing the batch keeps it"
     );
 }
+
+/// A mixed batch reports only actual edits, and confirmation cannot repeat a prediction.
+#[test]
+fn block_changes_filter_matching_writes_bounds_and_confirmation() {
+    let mut stream = fixture();
+    let positions = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let output = positions.clone();
+    let sink: Arc<dyn Fn([i32; 3]) + Send + Sync> =
+        Arc::new(move |p| output.lock().unwrap().push(p));
+    stream.set_block_observers(|add| add([2, -64, 2], [4, -63, 4], Arc::downgrade(&sink)));
+    let air = stream.air_block_id();
+    let p = [3, -64, 3];
+    assert!(stream.predict_blocks(&[
+        (p, 0, air),
+        (p, 0, air),
+        ([2, -64, 2], 0, 0),
+        ([4, -64, 3], 0, air)
+    ]));
+    assert_eq!(*positions.lock().unwrap(), [p]);
+    server_update(&mut stream, 2, p, air);
+    complete_pending_decode_jobs(&mut stream);
+    assert_eq!(*positions.lock().unwrap(), [p]);
+    server_update(&mut stream, 3, p, 0);
+    complete_pending_decode_jobs(&mut stream);
+    assert_eq!(*positions.lock().unwrap(), [p, p]);
+    drop(sink);
+    assert!(stream.predict_block(p, 0, air));
+    assert_eq!(*positions.lock().unwrap(), [p, p]);
+}

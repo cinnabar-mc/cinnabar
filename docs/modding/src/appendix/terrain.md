@@ -1,10 +1,10 @@
 # Terrain reads
 
 [Personal mods](personal-mods.md) with the default-denied `terrain` grant can call
-`terrain.read-region`, `terrain.read-region-light`, `terrain.find-blocks`,
+`terrain.read-region`, `terrain.read-region-light`, `terrain.read-block-changes`, `terrain.find-blocks`,
 `terrain.list-columns` and `terrain.read-column`, and read local pose from
 `gameplay.read-frame` and `gameplay.read-camera`. Actor reads
-need their own grants. Screens suspend region reads and block searches, not column
+need their own grants. Screens suspend region reads, change reads and block searches, not column
 reads. Limits are `MAX_TERRAIN_*` in
 [`mod-api`](https://github.com/cinnabar-mc/cinnabar/blob/main/crates/mod-api/src/lib.rs).
 
@@ -16,7 +16,7 @@ must fit the SDK limits. Errors are `denied`, `unavailable`, `invalid-query`,
 `out-of-range`, `budget-exhausted` or `limit-exceeded`.
 
 Queries read in a callback replace its subscriptions. Deferred/skipped callbacks
-retain them. New queries first return `pending`; the client refreshes subscriptions
+retain them. New block and light samples first return `pending`; the client refreshes subscriptions
 before callbacks. Pass the previous stamp as `after` to receive `unchanged(stamp)`
 without copying unchanged terrain. Stamps compare only within the same query,
 session, dimension and registry generation; those of one [column](#whole-columns)
@@ -27,6 +27,27 @@ change. A shared round-robin frame-cell budget defers remaining refreshes as
 `pending`. Oversized geometry/metadata/responses return `limit-exceeded`; shrink
 the query. Sampling is host work; guest pathfinding and caches still consume the
 ordinary frame fuel and should be incremental.
+
+## Block changes
+
+Call `terrain.read-block-changes(min, max)` in each gameplay frame. Use the same bounds
+as a region read. Each distinct box shares the four subscription slots and eight call
+attempts per callback with the rest of terrain. The first batch is empty with sequence
+zero. Watching begins when that frame succeeds. Skipping the call in a successful
+frame drops the subscription. A new subscription starts over, including after a
+session or dimension change.
+
+The batch names its session and dimension. Each position represents a loaded cell
+whose block layers changed in a committed edit. Loading, replacing or unloading a
+chunk or section does not count. Local predictions count immediately. A matching
+server confirmation adds nothing. A correction that changes the cell counts again.
+The same position can occur in multiple edits. Use `read-region` for current state,
+which may have changed again or become unavailable.
+
+The sequence counts positions since subscription, including dropped positions.
+Repeated reads in one frame return the same batch. Only a successful frame
+acknowledges it. If more than `MAX_TERRAIN_CHANGES` (256) positions accumulated,
+`overflow` is true and only the newest 256 remain. Refresh the full region then.
 
 ## Light reads
 
