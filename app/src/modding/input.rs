@@ -638,6 +638,12 @@ pub(super) fn prepare_mod_input(
                 scroll.as_deref(),
                 &mut events,
             );
+            if was_held && !absorbed && position.is_finite() {
+                extension.fresh_press = presentation
+                    .mod_ui()
+                    .mod_panel_press()
+                    .map(|(owner, _)| owner);
+            }
         } else if !physical.left_held {
             // A release outside the window must end capture before a later pointer re-entry.
             update(&mut presentation, |presentation| {

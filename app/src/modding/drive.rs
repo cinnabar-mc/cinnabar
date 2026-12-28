@@ -322,6 +322,7 @@ pub(super) fn drive_mod(
         .observe_hud(hud_viewport, hud_elements, label_metrics);
     let panel_layout = presentation.mod_ui().mod_panel_layout();
     let panel_press = presentation.mod_ui().mod_panel_press();
+    let fresh_press = extension.fresh_press.take();
     for index in 0..extension.hosts.host_count() {
         let owner = extension.panel_ui_owner(index);
         let host = extension.hosts.host_mut(index);
@@ -335,6 +336,7 @@ pub(super) fn drive_mod(
                 .as_ref()
                 .filter(|(pressed, _)| *pressed == owner)
                 .map(|(_, press)| press.clone()),
+            fresh_press == Some(owner),
         );
     }
     let panel_owner = extension.hosts.panel_owner();

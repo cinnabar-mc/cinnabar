@@ -272,6 +272,20 @@ record scroll {
 
 ## Functions
 
+<a id="write-clipboard"></a>
+
+### `write-clipboard`
+
+```wit
+write-clipboard: func(text: string) -> result<_, string>;
+```
+
+Requests plain text on the system clipboard with the controls grant. Only a frame
+receiving a fresh pointer press on this panel's declared control or a field submit
+may call once, including across suspension. Up to MAX_CLIPBOARD_BYTES of UTF-8.
+Tabs, CR and LF are preserved. Other control characters are refused.
+Success stages a write for callback completion. Platform failure is silent.
+
 <a id="read-container-screen"></a>
 
 ### `read-container-screen`

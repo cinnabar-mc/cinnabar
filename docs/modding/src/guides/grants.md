@@ -34,7 +34,7 @@ Grant names below are the `ModGrants` field names; the label is what the permiss
 | `entities` | Entities | Non-player actor rows in actor reads; per-actor presentation rows for other actors |
 | `hud` | HUD | HUD surfaces, nametag style and rules, annotation policy, actor tints, tooltip lines, chat actions, dropped-item sizes, the GUI scale |
 | `audio` | Sound | Observe and cancel playback with `handle-sound` and request one-shot sounds with `gameplay.play-sound` |
-| `controls` | Controls | Key edges, reserved keys, text input, touch buttons, the panel, chat-action clicks |
+| `controls` | Controls | Key edges, reserved keys, text input, touch buttons, the panel, chat-action clicks, [clipboard writes on a panel press or field submission](input.md#copying-text) |
 | `camera` | Camera rotation | Camera rotation, rigs, view tilt and scale, local hand motion, teleport handlers |
 | `interaction` | Attack reach | Bounded attack reach, held-attack press pulses and ordinary crosshair mining holds |
 | `item_use` | Item use | Item-use press pulses |

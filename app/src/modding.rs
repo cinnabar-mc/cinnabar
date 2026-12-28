@@ -38,6 +38,7 @@ pub(crate) mod bindings;
 pub(crate) mod block_geometry;
 mod block_search;
 mod chat_handler;
+mod clipboard;
 pub(crate) mod drawing_policy;
 mod drive;
 
@@ -84,6 +85,7 @@ pub(crate) struct ModRuntime {
     controls: mod_host::ControlFrame,
     /// The panel owner whose native editor owned the sampled frame's keys.
     native_editing: Option<usize>,
+    fresh_press: Option<mod_ui::PanelUiOwner>,
     /// Chat-action clicks since the last frame, for the chat-action owner's next callback.
     chat_events: Vec<mod_host::ControlEvent>,
     suspended: bool,
@@ -124,6 +126,7 @@ impl ModRuntime {
             render_merge: Default::default(),
             controls: mod_host::empty_controls(),
             native_editing: None,
+            fresh_press: None,
             chat_events: Vec::new(),
             suspended: false,
             screens: Default::default(),
@@ -521,7 +524,8 @@ fn configure_systems(app: &mut App, watching: bool) {
             .before(crate::environment::update_atmosphere_frame),
     );
     app.add_systems(Update, inventory::apply_inventory_requests.after(drive_mod))
-        .add_systems(Update, bindings::apply_binding_writes.after(drive_mod));
+        .add_systems(Update, bindings::apply_binding_writes.after(drive_mod))
+        .add_systems(Update, clipboard::apply.after(drive_mod));
 }
 
 /// The mod frame begins before world reconciliation and the chat flush, whose teleports and lines
@@ -585,6 +589,7 @@ fn begin_mod_frame(
             host.publish_mask_targets(&targets);
             host.set_file_lane(&file_lane);
         }
+        extension.fresh_press = None;
         extension.hosts.begin_frame();
     }
 }

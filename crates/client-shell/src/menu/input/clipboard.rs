@@ -42,13 +42,18 @@ impl MenuClipboard {
     /// Copies a redacted report even on phones without a text editing clipboard.
     #[must_use]
     pub fn write_performance_report(&mut self, text: String) -> bool {
+        self.write_plain_text("Performance report", text)
+    }
+
+    /// Copies plain text through the platform writer, including mobile pasteboards.
+    pub fn write_plain_text(&mut self, _label: &str, text: String) -> bool {
         #[cfg(target_os = "android")]
         if self.writer_override.is_none() {
-            return copy_android_text("Performance report", &text);
+            return copy_android_text(_label, &text);
         }
         #[cfg(target_os = "ios")]
         if self.writer_override.is_none() {
-            return copy_ios_report(&text);
+            return copy_ios_text(&text);
         }
         self.write_text(text)
     }
@@ -92,7 +97,7 @@ pub(in crate::menu) fn copy_android_text(label: &str, text: &str) -> bool {
 
 /// Writes on the UIKit thread without requesting access to the previous pasteboard contents.
 #[cfg(target_os = "ios")]
-fn copy_ios_report(text: &str) -> bool {
+fn copy_ios_text(text: &str) -> bool {
     use objc2_foundation::NSString;
     use objc2_ui_kit::UIPasteboard;
 

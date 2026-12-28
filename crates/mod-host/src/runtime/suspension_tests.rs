@@ -791,3 +791,41 @@ fn frame_shares_package_and_screen_data_without_restoring_native_changes() {
     native.accept_frame(guest, false, false, 0);
     assert!(native.screens.view.is_none());
 }
+
+#[test]
+fn clipboard_write_after_yield_uses_only_the_original_gesture_and_requires_success() {
+    // The fixture's label call has the same ABI and runs after several fuel yields.
+    let source = resumable_source()
+        .replace(
+            "(instance $input",
+            r#"(instance $input (export "write-clipboard" (func (param "text" string) (result (result (error string)))))"#,
+        )
+        .replace(r#"$hud "set-label""#, r#"$input "write-clipboard""#);
+    for (gesture, trap) in [(true, false), (false, false), (true, true)] {
+        let source = if trap {
+            source.replace(
+                "i32.const 4 i32.const 512 call $label",
+                "i32.const 4 i32.const 512 call $label unreachable",
+            )
+        } else {
+            source.clone()
+        };
+        let (mut instance, _ticker, budget) = scheduled(&source, 2_000_000);
+        let state = instance.store.data_mut();
+        state.pressed = true;
+        state.controls.begin_text_frame();
+        state.controls.fresh_press = gesture;
+        assert_eq!(
+            instance.run_frame_slice().unwrap(),
+            CallbackOutcome::Suspended
+        );
+        assert!(instance.store.data().controls.clipboard.is_none());
+        next_frame(&mut instance, &budget);
+        instance.store.data_mut().controls.fresh_press = !gesture;
+        assert_eq!(finish(&mut instance, &budget).is_err(), trap);
+        assert_eq!(
+            instance.store.data().controls.clipboard.as_deref(),
+            (gesture && !trap).then_some("ello")
+        );
+    }
+}

@@ -157,8 +157,13 @@ impl Instance {
     }
 
     /// Records this mod's open panel's last press on a declared control, for `panel.read-press`.
-    pub(crate) fn observe_panel_press(&mut self, press: Option<ui::mod_hud::PanelPress>) {
-        self.store.data_mut().controls.press = press.filter(|press| {
+    pub(crate) fn observe_panel_press(
+        &mut self,
+        press: Option<ui::mod_hud::PanelPress>,
+        fresh: bool,
+    ) {
+        let controls = &mut self.store.data_mut().controls;
+        controls.press = press.filter(|press| {
             press
                 .rect
                 .iter()
@@ -167,6 +172,7 @@ impl Instance {
                 && press.rect[2] >= 0.
                 && press.rect[3] >= 0.
         });
+        controls.fresh_press = fresh && controls.press.is_some();
     }
 
     /// Records where the host last laid out this mod's open panel, for `panel.read-layout`.
