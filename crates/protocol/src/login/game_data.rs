@@ -44,6 +44,10 @@ pub struct StartupSettings {
     /// The level's base game version as sent; [`crate::BaseGameVersion::parse`]
     /// resolves the effective version that version-gated behavior reads.
     pub base_game_version: String,
+    /// Level experiment names and enabled states in packet order, including unknown names.
+    pub experiments: Box<[(Arc<str>, bool)]>,
+    /// The level's independent history flag, even if every toggle is currently off.
+    pub experiments_previously_used: bool,
     /// The block-breaking negotiation, separate from authority over any one block.
     pub server_authoritative_block_breaking: bool,
     /// The retained prediction window, in ticks.
@@ -92,6 +96,17 @@ impl GameData {
                     .base_game_version
                     .to_string_lossy()
                     .into_owned(),
+                experiments: start_game
+                    .settings
+                    .experiments
+                    .toggles
+                    .iter()
+                    .map(|toggle| (Arc::from(toggle.name.to_string_lossy()), toggle.enabled))
+                    .collect(),
+                experiments_previously_used: start_game
+                    .settings
+                    .experiments
+                    .experiments_ever_toggled,
                 server_authoritative_block_breaking: movement.server_authoritative_block_breaking,
                 rewind_history_size: movement.rewind_history_size.0,
                 hardcore: start_game.settings.is_hardcore,

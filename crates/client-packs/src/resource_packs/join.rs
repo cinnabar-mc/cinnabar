@@ -41,6 +41,7 @@ pub fn prepare_join(
     };
     #[cfg(not(target_arch = "wasm32"))]
     if preparation.has_packs()
+        || !preparation.inputs.blocks.blocks.is_empty()
         || (!preparation.inputs.stack_required
             && bases.globals.is_some_and(|stack| !stack.packs().is_empty()))
     {
@@ -72,7 +73,11 @@ pub fn prepare_join_with(
     let packs = preparation.prepare_application(
         |preparation| {
             let inputs = Arc::clone(&preparation.inputs);
-            if stack.packs().is_empty() && stack.rejections().is_empty() {
+            // StartGame blocks can use base materials even when no archives were offered.
+            if inputs.blocks.blocks.is_empty()
+                && stack.packs().is_empty()
+                && stack.rejections().is_empty()
+            {
                 return Some(PackApplication {
                     inputs,
                     ..Default::default()
@@ -83,6 +88,7 @@ pub fn prepare_join_with(
         |packs| {
             // A reused compile holds its own copy of the server's archives; keep only that one.
             packs.server = match &packs.admission {
+                _ if matches!(preparation.admission, PackAdmission::None) => PackAdmission::None,
                 PackAdmission::Validated(compiled)
                     if composed && !Arc::ptr_eq(compiled, &stack) =>
                 {

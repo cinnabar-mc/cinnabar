@@ -269,6 +269,6 @@ closes_when = "Required and optional joins match retail for equivalent versions,
 [[gap]]
 id = "networking-packless-transfer"
 kind = "unverified"
-paths = ["app/src/runtime/network/pack_reload.rs", "crates/client-packs/src/reload_environment/publication.rs", "crates/gameplay/src/movement/session_blocks.rs"]
-summary = "Restoring particle, fog and custom collision definitions on a transfer to a packless world lacks a retail comparison."
+paths = ["app/src/runtime/network/pack_reload.rs", "crates/client-packs/src/resource_packs/join.rs", "crates/client-packs/src/reload_environment/publication.rs", "crates/gameplay/src/movement/session_blocks.rs"]
+summary = "Restoring particles, fog and collisions and applying the new custom block visuals on a packless transfer lack a retail comparison."
 closes_when = "A transfer from a packed hashed world to a packless sequential world matches retail."

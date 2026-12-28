@@ -208,6 +208,7 @@ func TestControlFramingAndContractConformance(t *testing.T) {
 		hello{Version: bridgecontract.RelayVersion, Channel: bridgecontract.RelayChannelControl, Channels: []string{bridgecontract.RelayChannelControl, bridgecontract.RelayChannelPlay}},
 		hello{Version: bridgecontract.RelayVersion, Channel: bridgecontract.RelayChannelPlay, Generation: 1},
 		hello{Version: bridgecontract.RelayVersion, Channel: bridgecontract.RelayChannelPlay, Generation: 1, Join: 2},
+		hello{Version: bridgecontract.RelayVersion, Channel: bridgecontract.RelayChannelPlay, Generation: 1, Join: 2, PackMetadata: true},
 		controlEvent{Type: bridgecontract.RelayEventWelcome, Version: bridgecontract.RelayVersion, Resume: "test-token", Generation: 1, ExpiresSeconds: int(resumeTTL / time.Second)},
 		controlRequest{Op: bridgecontract.RelayOpSignIn},
 		controlRequest{Op: bridgecontract.RelayOpPong, Resume: "test-token"},

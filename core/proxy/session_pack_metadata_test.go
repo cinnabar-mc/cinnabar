@@ -51,3 +51,34 @@ func TestSessionHandoffPreservesPackMetadataWithoutArchives(t *testing.T) {
 		}
 	})
 }
+
+// Legacy web decoders reject even null or false values for unknown handoff fields.
+func TestWebHandoffNegotiatesPackMetadata(t *testing.T) {
+	for _, stream := range []SessionPackStream{{}, {Join: 1}, {Join: 2, PackMetadata: true}} {
+		plan := sessionPlan{handoff: sessionHandoff{
+			PacksRequired: true, StackRequired: new(false), PackMetadata: &bridgecontract.PackMetadata{},
+		}}
+		delivery := sessionPackDelivery{SessionPackStream: stream}
+		if err := delivery.prepare(t.Context(), &plan); err != nil {
+			t.Fatal(err)
+		}
+		frame, err := encodeSessionHandoff(plan.handoff, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(frame[5:], &fields); err != nil {
+			t.Fatal(err)
+		}
+		if string(fields["packs_required"]) != "true" {
+			t.Error("lost required offer")
+		}
+		if stream.PackMetadata {
+			if fields["pack_metadata"] == nil || string(fields["stack_required"]) != "false" {
+				t.Errorf("missing negotiated metadata: %s", frame[5:])
+			}
+		} else if fields["pack_metadata"] != nil || fields["stack_required"] != nil {
+			t.Errorf("legacy join %d: incompatible handoff %s", stream.Join, frame[5:])
+		}
+	}
+}

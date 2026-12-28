@@ -161,6 +161,44 @@ fn a_join_with_the_same_packs_reuses_the_previous_compile() {
     );
 }
 
+#[test]
+fn packless_rejoin_recompiles_custom_blocks_without_admitting_server_packs() {
+    let _cache = overlay_cache();
+    let kept = CompiledStacks::new();
+    let globals = resource_pack::validate_handoff(Default::default());
+    for count in [1, 2] {
+        let data = protocol::GameData {
+            custom_blocks: protocol::CustomBlocks::from_definitions(
+                ["test:first", "test:second"][..count]
+                    .iter()
+                    .map(|&name| (name, [10, 0, 0].as_slice())),
+            ),
+            ..Default::default()
+        };
+        let prepared = pack_runtime::prepare_session_packs(Default::default(), &data, u64::MAX);
+        let packs = prepare_join_with(
+            &kept,
+            &prepared,
+            &data,
+            &CompileContext::default(),
+            &|| false,
+            JoinBases {
+                globals: Some(&globals),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .unwrap();
+        assert!(matches!(packs.server, PackAdmission::None));
+        assert_eq!(packs.block_overlay.unwrap().overlay.visuals.len(), count);
+        assert!(
+            packs
+                .dependencies
+                .contains_key(&pack_runtime::reload_diff::Subscriber::Icons)
+        );
+    }
+}
+
 /// Reusing compiled archives must never reuse the previous server's negotiation.
 #[test]
 fn reused_archives_take_the_current_joins_pack_metadata() {

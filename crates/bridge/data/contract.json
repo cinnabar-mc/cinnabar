@@ -604,7 +604,7 @@
   "relay": {
     "framing": "Every Hello and control message is nonzero u32 big-endian JSON length followed by that many UTF-8 bytes. Stream/message chunks are arbitrary. Play bytes after Hello use the existing bridge framing unchanged.",
     "control_hello": {"version": 3, "channel": "control", "channels": ["control", "play"], "resume": "optional bearer"},
-    "play_hello": {"version": 3, "channel": "play", "generation": 1, "join": "fresh nonzero identity for pack-stream delivery; omitted by legacy peers", "resume": "required for WebSocket; omitted for authenticated WebTransport"},
+    "play_hello": {"version": 3, "channel": "play", "generation": 1, "join": "fresh nonzero identity for pack-stream delivery; omitted by legacy peers", "pack_metadata": "true accepts pack_metadata and stack_required in the handoff", "resume": "required for WebSocket; omitted for authenticated WebTransport"},
     "welcome": {"type": "welcome", "version": 3, "resume": "rotated bearer", "generation": 1, "expires_seconds": 120},
     "request": {"op": "sign_in, sign_out or pong", "resume": "pong echoes the bearer from the received ping"},
     "event": "account carries auth.v1 under account; connect carries ConnectProgress under connect; error carries a public code under error. ping carries the same capability fields as welcome and requires pong with that resume bearer. Unanswered pings repeat the pending bearer and report its remaining expiry. Unknown fields are optional extensions; unknown operations receive error. Malformed framing ends the transport.",
@@ -613,6 +613,7 @@
       {"version": 3, "channel": "control", "channels": ["control", "play"]},
       {"version": 3, "channel": "play", "generation": 1},
       {"version": 3, "channel": "play", "generation": 1, "join": 2},
+      {"version": 3, "channel": "play", "generation": 1, "join": 2, "pack_metadata": true},
       {"type": "welcome", "version": 3, "resume": "test-token", "generation": 1, "expires_seconds": 120},
       {"op": "sign_in"},
       {"op": "pong", "resume": "test-token"},
