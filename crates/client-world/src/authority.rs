@@ -139,8 +139,8 @@ struct ServerRules {
 
 /// Dimension heights, the ones already in use and the definitions skipped.
 struct DimensionRanges {
-    dimension_ranges: std::collections::BTreeMap<i32, DimensionRange>,
-    /// The names that defined those ranges; each name defines one dimension.
+    dimension_ranges: std::collections::BTreeMap<i32, (Arc<str>, DimensionRange)>,
+    /// The names in `dimension_ranges`; each defines one dimension.
     dimension_names: BTreeSet<Arc<str>>,
     frozen_dimension_ranges: BTreeSet<i32>,
     /// StartGame's generator-selected overworld, used without a server overworld definition.

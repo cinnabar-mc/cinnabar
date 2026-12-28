@@ -16,7 +16,7 @@ impl WorldAuthority {
         self.dimensions
             .dimension_ranges
             .get(&dimension)
-            .copied()
+            .map(|(_, range)| *range)
             .or_else(|| {
                 (dimension == OVERWORLD_DIMENSION_ID)
                     .then_some(self.dimensions.start_game_overworld_range)
@@ -57,7 +57,7 @@ impl WorldAuthority {
                     && !self.dimensions.frozen_dimension_ranges.contains(&dimension)
                     && let Entry::Vacant(entry) = self.dimensions.dimension_ranges.entry(dimension)
                 {
-                    entry.insert(range);
+                    entry.insert((Arc::clone(&height.name), range));
                     self.dimensions
                         .dimension_names
                         .insert(Arc::clone(&height.name));
