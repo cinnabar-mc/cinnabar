@@ -4,7 +4,41 @@ use json_ui::{
     Draw, DrawNode,
     vanilla::{Control, Renderer},
 };
+use std::sync::{Arc, Weak};
 use ui::mod_hud::VanillaElement::{self, *};
+
+/// Classifications share the lifetime of the emitted layout, including animated relayouts.
+/// A weak identity prevents address reuse without keeping any old draw nodes alive.
+#[derive(Default)]
+pub struct ElementMap {
+    layout: Option<Weak<[DrawNode]>>,
+    kinds: Vec<Option<VanillaElement>>,
+}
+
+impl ElementMap {
+    /// Classifies a new layout once, in the order the painter visits its nodes.
+    pub fn refresh(
+        &mut self,
+        nodes: &Arc<[DrawNode]>,
+        classify: fn(&DrawNode) -> Option<VanillaElement>,
+    ) {
+        if self
+            .layout
+            .as_ref()
+            .is_some_and(|old| std::ptr::eq(old.as_ptr(), Arc::as_ptr(nodes)))
+        {
+            return;
+        }
+        self.kinds.clear();
+        self.kinds.extend(nodes.iter().map(classify));
+        self.layout = Some(Arc::downgrade(nodes));
+    }
+
+    /// The element containing a draw in this layout, if any.
+    pub fn get(&self, position: usize) -> Option<VanillaElement> {
+        self.kinds.get(position).copied().flatten()
+    }
+}
 
 /// Identifies one element without mistaking a sibling or another factory instance for it.
 pub(super) fn element(node: &DrawNode) -> Option<VanillaElement> {
@@ -40,4 +74,20 @@ pub(super) fn element(node: &DrawNode) -> Option<VanillaElement> {
             ACTIONBAR => Some(Actionbar),
             _ => None,
         })
+}
+
+#[test]
+fn named_elements_classify_once_per_layout_even_when_node_count_stays_fixed() {
+    let mut map = ElementMap::default();
+    let mut label = crate::test_support::history_node("42", 20.);
+    label.key = "hud/java_level/label".into();
+    let first = Arc::from([label.clone()]);
+    map.refresh(&first, element);
+    assert_eq!(map.get(0), Some(Experience));
+    map.refresh(&Arc::clone(&first), |_| {
+        panic!("reclassified retained layout")
+    });
+    label.key = "hud/hotbar_panel/label".into();
+    map.refresh(&Arc::from([label]), element);
+    assert_eq!(map.get(0), Some(Hotbar));
 }

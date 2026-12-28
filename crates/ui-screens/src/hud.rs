@@ -32,6 +32,7 @@ mod color_tests;
 mod crisp_tests;
 mod effects;
 mod elements;
+pub use elements::ElementMap;
 #[cfg(test)]
 mod image_tests;
 mod pack_cursor;
@@ -134,6 +135,7 @@ pub struct HudScreens {
     pub hidden: ui::mod_hud::HiddenElements,
     /// Element states retained alongside the main HUD paint.
     pub elements: ui::mod_hud::ElementStates,
+    element_map: ElementMap,
     pub hud: CachedScreen,
     /// The crosshair overlay screen.
     pub crosshair: CachedScreen,
@@ -380,8 +382,9 @@ impl HudScreens {
         let hidden = self.hidden;
         let bounds: [ui_engine::engine::PaintBounds; ui::mod_hud::VanillaElement::ALL.len()] =
             Default::default();
-        let select = |node: &json_ui::DrawNode| {
-            let element = elements::element(node)?;
+        let map = std::cell::RefCell::new(&mut self.element_map);
+        let select = |position, _: &json_ui::DrawNode| {
+            let element = map.borrow().get(position)?;
             Some((element.index(), hidden.contains(element)))
         };
         let art = ScreenArt {
@@ -440,7 +443,11 @@ impl HudScreens {
                     let mut animator = engine.animator();
                     // `art` scales no opacity, so a fade's painted alpha is all it changes.
                     animator.hold_fades();
-                    screen.animate(env, &mut animator, now, Some(clocks))
+                    let render = screen.animate(env, &mut animator, now, Some(clocks))?;
+                    if !crosshair {
+                        map.borrow_mut().refresh(&render.nodes, elements::element);
+                    }
+                    Some(render)
                 },
             )
         };

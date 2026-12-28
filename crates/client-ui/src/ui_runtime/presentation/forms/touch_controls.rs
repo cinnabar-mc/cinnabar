@@ -69,6 +69,7 @@ pub(in super::super) struct TouchControls {
     base_viewport: Option<([f32; 2], f32, ui::SafeArea)>,
     catalog: Option<Arc<Catalog>>,
     screen: CachedScreen,
+    element_map: ui_screens::hud::ElementMap,
     /// The overlay and the HUD as the last build painted them, which touches resolve against;
     /// a build that paints neither leaves none.
     frame: Option<EngineFrame>,
@@ -498,12 +499,11 @@ impl UiPresentationRuntime {
         let gameplay = preview_safe_area.is_none() && state.editor.is_none();
         let hide = gameplay && self.screens.mod_ui.hidden_hud_elements().contains(element);
         let bounds = ui_engine::engine::PaintBounds::default();
-        let is_mod = |key: &str| {
-            key.split('/').any(|part| {
-                mod_buttons::slot(part.split(['[', '~']).next().unwrap_or_default()).is_some()
-            })
+        let mixed = gameplay && !state.mod_buttons.is_empty();
+        let map = std::cell::RefCell::new(&mut state.element_map);
+        let select = |position, _: &json_ui::DrawNode| {
+            (!mixed || map.borrow().get(position).is_some()).then_some((0, hide))
         };
-        let select = |node: &json_ui::DrawNode| (!is_mod(&node.key)).then_some((0, hide));
         let art = ScreenArt {
             select_paint: if gameplay {
                 Some(ui_engine::engine::PaintSelection {
@@ -518,7 +518,7 @@ impl UiPresentationRuntime {
             ..ScreenArt::default()
         };
         state.frame = renderer.draw(art, &mut paint, |env, root| {
-            screen.render_with(
+            let render = screen.render_with(
                 SCREEN,
                 &catalog,
                 &Context::default(),
@@ -526,7 +526,14 @@ impl UiPresentationRuntime {
                 (root, px, language),
                 env,
                 &view,
-            )
+            )?;
+            if mixed {
+                map.borrow_mut().refresh(&render.nodes, |node| {
+                    (!is_mod_button(&node.key))
+                        .then_some(ui::mod_hud::VanillaElement::TouchControls)
+                });
+            }
+            Some(render)
         })?;
         if gameplay {
             self.hud.hud_elements.states[element.index()] =
@@ -536,7 +543,7 @@ impl UiPresentationRuntime {
             frame.hits = frame
                 .hits
                 .iter()
-                .filter(|hit| is_mod(&hit.key))
+                .filter(|hit| is_mod_button(&hit.key))
                 .cloned()
                 .collect();
             state.utilities_open = false;
@@ -547,6 +554,12 @@ impl UiPresentationRuntime {
         });
         Ok(())
     }
+}
+
+/// Mod buttons keep their own artwork and touch regions when gameplay controls are hidden.
+fn is_mod_button(key: &str) -> bool {
+    key.split('/')
+        .any(|part| mod_buttons::slot(part.split(['[', '~']).next().unwrap_or_default()).is_some())
 }
 
 /// Publishes which controls the mode shows.

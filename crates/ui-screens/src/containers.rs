@@ -316,7 +316,7 @@ impl ContainerScreen {
             .as_ref()
             .map(crate::menu_caret::feedback);
         let bounds = ui_engine::engine::PaintBounds::default();
-        let select = |node: &json_ui::DrawNode| {
+        let select = |_, node: &json_ui::DrawNode| {
             matches!(&node.draw, json_ui::Draw::Custom { renderer, .. } if renderer == ui_engine::engine::tooltip::RENDERER)
                 .then_some((0, self.hide_item_tooltips))
         };

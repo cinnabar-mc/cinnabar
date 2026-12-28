@@ -324,7 +324,7 @@ fn paint(
     };
     let end = base.unwrap_or(render.nodes.len());
     let overlay = |canvas: &mut Canvas<'_>, renderers: &mut [&mut dyn CustomRenderer]| {
-        paint_nodes(canvas, &render.nodes[end..], art, renderers, None)
+        paint_nodes(canvas, &render.nodes[end..], end, art, renderers, None)
     };
     if let Some(mut frame_data) = replayed {
         frame_data.top = overlay(&mut canvas, frame.renderers)?;
@@ -344,6 +344,7 @@ fn paint(
     let painted = paint_nodes(
         &mut canvas,
         &render.nodes[..end],
+        0,
         base_art,
         &mut *frame.renderers,
         controls,
@@ -415,6 +416,7 @@ fn paint(
 fn paint_nodes(
     canvas: &mut Canvas<'_>,
     nodes: &[DrawNode],
+    offset: usize,
     art: ScreenArt<'_>,
     renderers: &mut [&mut dyn CustomRenderer],
     mut controls: Option<&mut super::control_paint::Controls>,
@@ -433,7 +435,7 @@ fn paint_nodes(
             if let Some((observer, hide)) = art
                 .select_paint
                 .as_ref()
-                .and_then(|select| select.for_node(node))
+                .and_then(|select| select.for_node(offset + index, node))
                 .or_else(|| {
                     art.paint_bounds
                         .filter(|observer| node.paint_region == Some(observer.region))
