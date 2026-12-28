@@ -85,3 +85,34 @@ fn back_during_the_docker_probe_reaches_the_module() {
     menu.go_back();
     assert_eq!(menu.worlds.local_ui.actions, vec![LocalWorldAction::Back]);
 }
+
+/// Keyboard and gamepad focus reaches exactly the options the chosen server has.
+#[test]
+fn focus_skips_options_the_server_lacks() {
+    use launcher::local_worlds::options::WorldOption as O;
+    let mut menu = MenuRuntime::new(true, 2, "Steve".to_owned());
+    menu.worlds.local_ui.view.screen = Screen::Create;
+    menu.worlds.local_ui.view.tab = Tab::Advanced;
+    for (backend, chest, threads) in [(Backend::Bds, true, false), (Backend::Unastar, false, true)]
+    {
+        menu.worlds.local_ui.view.create.backend = backend;
+        let focus = menu.local_focus_actions().unwrap();
+        let reaches = |action| focus.contains(&MenuAction::LocalWorld(action));
+        assert_eq!(
+            (
+                reaches(LocalWorldAction::Option(O::BonusChest, 1)),
+                reaches(LocalWorldAction::OptionField(O::GenerationThreads)),
+            ),
+            (chest, threads),
+            "{backend:?}"
+        );
+        assert!(reaches(LocalWorldAction::OptionField(
+            O::SimulationDistance
+        )));
+        assert_eq!(
+            reaches(LocalWorldAction::Tab(Tab::Multiplayer)),
+            backend == Backend::Bds
+        );
+        assert!(reaches(LocalWorldAction::Tab(Tab::Cheats)));
+    }
+}

@@ -85,6 +85,7 @@ fn actual_control_and_committed_drain_execute_transfer_fence_with_valid_old_fron
             target: SessionTransferTarget {
                 host: "127.0.0.1".into(),
                 port: 60475,
+                loopback: false,
             },
             decode_error_count: 0,
         })

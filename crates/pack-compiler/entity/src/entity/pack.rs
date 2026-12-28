@@ -598,6 +598,49 @@ mod tests {
     }
 
     #[test]
+    fn server_face_uv_rotation_survives_normalization_and_carrier_round_trip() {
+        let compiled = compile_synthetic_geometry(json!([{"name":"panel","cubes":[{
+            "origin":[0,0,0],"size":[2,4,1],"uv":{
+                "north":{"uv":[3,4],"uv_size":[-2,4],"uv_rotation":90},
+                "east":{"uv":[1,2],"uv_rotation":180},
+                "west":{"uv":[2,3],"uv_rotation":270},
+                "south":{"uv":[4,5],"uv_rotation":45},
+                "down":{"uv":[5,6]}
+            }
+        }]}]));
+        let bytes = assets::encode_entity_blob(&compiled.assets).unwrap();
+        let runtime = assets::RuntimeEntityAssets::decode(&bytes).unwrap();
+        let assets::EntityGeometryUv::Faces(faces) = &runtime.geometries()[0].bones[0].cubes[0].uv
+        else {
+            panic!("expected per-face UVs");
+        };
+        let faces = serde_json::to_value(faces).unwrap();
+        assert_eq!(faces["north"]["uv_rotation"], 90);
+        assert_eq!(faces["east"]["uv_rotation"], 180);
+        assert_eq!(faces["west"]["uv_rotation"], 270);
+        assert_eq!(faces["south"]["uv_rotation"], Value::Null);
+        assert_eq!(faces["down"]["uv_rotation"], Value::Null);
+    }
+
+    #[test]
+    fn independent_player_roots_survive_conflicting_and_missing_aliases() {
+        let compiled = compile_entity_pack(vec![
+            file("entity/actor.json", r#"{"format_version":"1.26.0","minecraft:client_entity":{"description":{"identifier":"minecraft:player","geometry":{"default":"geometry.test"},"animations":{"nod":"animation.test.nod","other":"animation.test.other","body":"controller.animation.test","missing":"animation.test.absent"},"scripts":{"animate":["nod","body","missing"]},"render_controllers":["controller.render.test"]}}}"#),
+            file("models/entity/test.geo.json", r#"{"format_version":"1.12.0","minecraft:geometry":[{"description":{"identifier":"geometry.test","texture_width":16,"texture_height":16},"bones":[{"name":"head","pivot":[0,1,0]}]}]}"#),
+            file("animations/first.json", r#"{"format_version":"1.8.0","animations":{"animation.test.nod":{"bones":{"head":{"rotation":[30,0,0]}}},"animation.test.other":{"bones":{"head":{"rotation":[0,45,0]}}}}}"#),
+            file("animations/second.json", r#"{"format_version":"1.8.0","animations":{"animation.test.other":{"bones":{"head":{"rotation":[0,90,0]}}}}}"#),
+            file("animation_controllers/test.json", r#"{"format_version":"1.10.0","animation_controllers":{"controller.animation.test":{"states":{"default":{"animations":["nod","other","missing"]}}}}}"#),
+            file("render_controllers/test.json", r#"{"format_version":"1.8.0","render_controllers":{"controller.render.test":{"geometry":"Geometry.default","textures":["Texture.default"]}}}"#),
+        ]).unwrap().unwrap();
+        let rig = compiled.assets.rig_geometries[0];
+        assert_eq!(rig.animation_count, 1);
+        assert_eq!(rig.controller_count, 1);
+        assert_eq!(compiled.assets.controller_animations.len(), 1);
+        assert_eq!(compiled.assets.rig_animations[0].order, 0);
+        assert_eq!(compiled.assets.rig_controllers[0].order, 1);
+    }
+
+    #[test]
     fn server_entity_crowd_geometry_preserves_all_authored_bones() {
         let bones: Vec<_> = (0..1_024)
             .map(|index| {

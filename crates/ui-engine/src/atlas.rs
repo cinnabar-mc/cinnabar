@@ -33,6 +33,7 @@ pub(crate) mod gui_sheet;
 mod image_slots;
 pub mod jobs;
 mod local_sources;
+mod named_images;
 mod pending_work;
 mod residency;
 pub use client_rasters::LOCAL_PLAYER_HEAD;
@@ -54,8 +55,7 @@ pub type BuiltinImages = &'static [(&'static str, &'static [u8])];
 pub(crate) const PAGE_SIDE: u32 = 256;
 const GUTTER: u32 = 1;
 
-/// Largest texture file read from the pack stack.
-use resource_pack::MAX_PACK_TEXTURE_BYTES;
+use resource_pack::MAX_INLINE_TEXTURE_BYTES;
 
 /// The pack stack's images and sidecars by path stem, read lazily.
 struct PackTextures {
@@ -118,7 +118,7 @@ impl PackTextures {
             .layers()
             .filter_map(|layer| layer.file_size(path))
             .max()?;
-        if size > MAX_PACK_TEXTURE_BYTES {
+        if size > MAX_INLINE_TEXTURE_BYTES {
             if workers {
                 self.reads.request(key, path, &self.view, limit());
                 return None;
@@ -139,12 +139,12 @@ impl PackTextures {
             .borrow()
             .values()
             .flatten()
-            .filter(|source| source.bytes.len() as u64 > MAX_PACK_TEXTURE_BYTES)
+            .filter(|source| source.bytes.len() as u64 > MAX_INLINE_TEXTURE_BYTES)
             .map(|source| source.bytes.len())
             .sum();
         render_model::MAX_UI_NATIVE_SHEET_BYTES
             .saturating_sub(bytes)
-            .max(MAX_PACK_TEXTURE_BYTES as usize)
+            .max(MAX_INLINE_TEXTURE_BYTES as usize)
             .min(resource_pack::MAX_FILE_BYTES as usize) as u64
     }
 
@@ -170,7 +170,7 @@ impl PackTextures {
                 self.view.layers().any(|layer| {
                     layer
                         .file_size(path)
-                        .is_some_and(|size| size > MAX_PACK_TEXTURE_BYTES)
+                        .is_some_and(|size| size > MAX_INLINE_TEXTURE_BYTES)
                 })
             })
     }
@@ -199,7 +199,7 @@ impl PackTextures {
             return *found;
         }
         let found = self.sidecars.get(key).and_then(|path| {
-            let bytes = self.view.read_capped(path, MAX_PACK_TEXTURE_BYTES)?;
+            let bytes = self.view.read_capped(path, MAX_INLINE_TEXTURE_BYTES)?;
             let text = pack_json::normalize_jsonc(&bytes)?;
             parse_texture_meta(&serde_json::from_slice(&text).ok()?)
         });
@@ -219,8 +219,11 @@ fn read_source(
 ) -> Option<Source> {
     #[cfg(any(test, feature = "test-support"))]
     PACK_READS.with(|reads| reads.borrow_mut().push(key.to_owned()));
-    #[cfg(not(any(test, feature = "test-support")))]
-    let _ = key;
+    if let Some(scoped) = key.strip_prefix('\0') {
+        let (layer, _) = scoped.split_once('/')?;
+        let pack = view.stack().packs().get(layer.parse::<usize>().ok()?)?;
+        return source(pack.read_shared(path, limit).ok()??);
+    }
     source(Arc::from(view.read_capped(path, limit)?))
 }
 
@@ -315,7 +318,7 @@ impl DecodeOn {
     /// workers everything decodes inline once the budget allows.
     fn choose(workers: bool, within_budget: bool, encoded_bytes: usize) -> Self {
         match (workers, within_budget) {
-            (true, true) if encoded_bytes as u64 <= MAX_PACK_TEXTURE_BYTES => Self::Inline,
+            (true, true) if encoded_bytes as u64 <= MAX_INLINE_TEXTURE_BYTES => Self::Inline,
             (true, _) => Self::Worker,
             (false, true) => Self::Inline,
             (false, false) => Self::Later,
@@ -630,8 +633,8 @@ impl ServerAtlas {
         let found = (key.starts_with("textures/") || relative != key)
             .then(|| {
                 let path = format!("{relative}.json");
-                (root.file_size(&path)? <= MAX_PACK_TEXTURE_BYTES).then_some(())?;
-                let bytes = root.read(&path, MAX_PACK_TEXTURE_BYTES)?;
+                (root.file_size(&path)? <= MAX_INLINE_TEXTURE_BYTES).then_some(())?;
+                let bytes = root.read(&path, MAX_INLINE_TEXTURE_BYTES)?;
                 let text = pack_json::normalize_jsonc(&bytes)?;
                 let value = serde_json::from_slice(&text).ok()?;
                 parse_texture_meta(&value)

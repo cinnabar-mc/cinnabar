@@ -63,6 +63,8 @@ pub(crate) struct EntryIndex {
 pub struct ValidatedPack {
     pub(crate) pack_id: Uuid,
     pub(crate) version: Box<str>,
+    /// Normalized version for comparisons, separate from the advertised text.
+    pub(crate) cache_version: Box<str>,
     pub(crate) sub_pack_name: Box<str>,
     pub(crate) archive_bytes: usize,
     pub(crate) declared_bytes: u64,
@@ -164,7 +166,7 @@ impl ValidatedPack {
             entry.key.map(|index| &pack.keys[index])
         }
         self.pack_id == other.pack_id
-            && self.version == other.version
+            && self.cache_version == other.cache_version
             && self.sub_pack_name == other.sub_pack_name
             && self.archive_bytes == other.archive_bytes
             && self.declared_bytes == other.declared_bytes
@@ -187,13 +189,12 @@ impl ValidatedPack {
             })
     }
 
-    /// Whether `installed` is a copy of this offered pack: the same UUID and numeric version.
+    /// Whether `installed` is a copy of this offered pack: the same UUID, version triple and prerelease.
     /// An encrypted offer has none, since how vanilla treats a plain copy of one is unverified.
     fn is_installed_as(&self, installed: &Self) -> bool {
         self.keys.is_empty()
             && self.pack_id == installed.pack_id
-            && Version::parse(&self.version)
-                .is_some_and(|offered| Version::parse(&installed.version) == Some(offered))
+            && self.cache_version == installed.cache_version
     }
 
     /// This pack read through `sub_pack_name`; `None` when it cannot be admitted that way.
@@ -297,6 +298,22 @@ impl ValidatedPack {
         self.file_paths()
             .filter(|path| path.starts_with(prefix))
             .collect()
+    }
+
+    /// Lists matching loose files in ZIP order. Mounted subpacks and container members
+    /// combine multiple namespaces, so those listings keep their logical path order.
+    #[must_use]
+    pub fn archive_files<'a>(&'a self, prefix: &str, suffix: &str) -> Vec<&'a str> {
+        let mut paths: Vec<_> = self
+            .file_paths()
+            .filter(|path| path.starts_with(prefix) && path.ends_with(suffix))
+            .collect();
+        if self.sub_pack_name.is_empty()
+            && paths.iter().all(|path| self.files[*path].member.is_none())
+        {
+            paths.sort_by_cached_key(|path| self.files[*path].archive_index);
+        }
+        paths
     }
 
     /// [`Self::files_under`] with the prefix matched as reads match paths, ignoring ASCII case.
@@ -439,7 +456,7 @@ impl ValidatedPackStack {
         let packs = server.packs.iter().map(|offered| {
             let copy = copy_of(offered).and_then(|copy| {
                 let selected = copy.with_sub_pack(&offered.sub_pack_name)?;
-                placed.push(copy.pack_id);
+                placed.push((copy.pack_id, &copy.cache_version));
                 Some(selected)
             });
             copy.unwrap_or_else(|| offered.clone())
@@ -452,7 +469,7 @@ impl ValidatedPackStack {
         let below = player.packs.iter();
         let player = Self {
             packs: below
-                .filter(|pack| !placed.contains(&pack.pack_id))
+                .filter(|pack| !placed.contains(&(pack.pack_id, &pack.cache_version)))
                 .cloned()
                 .collect(),
             rejections: player.rejections.clone(),
@@ -507,7 +524,7 @@ impl ValidatedPackStack {
                 .map(|pack| {
                     (
                         pack.pack_id.to_string(),
-                        pack.version.to_string(),
+                        pack.cache_version.to_string(),
                         pack.sub_pack_name.to_string(),
                         pack.content_hash.get(&pack.archive_bytes()),
                     )

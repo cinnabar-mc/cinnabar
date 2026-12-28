@@ -24,9 +24,8 @@ pub(crate) use appearance_preparation::MAX_APPEARANCES_PUBLISHED_PER_FRAME;
 use protocol::{
     ActorAttribute, ActorEvent, ActorKind, ActorLinkEvent, ActorMetadataValue, ActorMoveEvent,
     ActorPositionOrigin, ActorProperty, ActorSpawnEvent, EquipmentEvent, ItemActorEvent,
-    MAX_ACTOR_ATTRIBUTES, MAX_ACTOR_METADATA_ENTRIES, MAX_ACTOR_PROPERTIES,
-    MAX_PLAYER_LIST_SKIN_BYTES, MovePlayerEvent, MovePlayerMode, PLAYER_NETWORK_OFFSET,
-    PlayerListEntry, PlayerSkin, PlayerSkinUnavailable,
+    MAX_ACTOR_ATTRIBUTES, MAX_ACTOR_METADATA_ENTRIES, MAX_PLAYER_LIST_SKIN_BYTES, MovePlayerEvent,
+    MovePlayerMode, PLAYER_NETWORK_OFFSET, PlayerListEntry, PlayerSkin, PlayerSkinUnavailable,
 };
 
 use crate::item::ItemStateStore;
@@ -46,8 +45,8 @@ const DEFAULT_ACTOR_COLLISION_HEIGHT: f32 = 1.8;
 
 /// A sleeping player's offset from its feet to its native actor-state position (its eye).
 pub const SLEEPING_PLAYER_NETWORK_OFFSET: f32 = 0.2;
-/// A vanilla falling block's network offset, for its vanilla box height.
-const FALLING_BLOCK_HEIGHT: f32 = 0.98;
+/// Width and height of a falling block whose size the server omits.
+const FALLING_BLOCK_SIZE: f32 = 0.98;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ActorApplyResult {
@@ -356,10 +355,10 @@ impl ActorSnapshot {
             Some(ActorMetadataValue::Float(height)) if height.is_finite() && *height >= 0.0 => {
                 *height
             }
-            _ => FALLING_BLOCK_HEIGHT,
+            _ => FALLING_BLOCK_SIZE,
         };
         let offset =
-            self.entity_fact.network_y_offset * height * self.render_scale() / FALLING_BLOCK_HEIGHT;
+            self.entity_fact.network_y_offset * height * self.render_scale() / FALLING_BLOCK_SIZE;
         if offset.is_finite() {
             offset
         } else {
@@ -459,37 +458,63 @@ impl ActorSnapshot {
         rejected
     }
 
-    fn apply_properties(&mut self, properties: &[ActorProperty]) -> bool {
+    /// Merge valid updates by shared index, preserving untouched and rejected slots.
+    fn apply_properties(
+        &mut self,
+        registry: &properties::PropertyRegistry,
+        values: &[ActorProperty],
+    ) -> bool {
+        if values.is_empty() {
+            return false;
+        }
+        let (limit, accepted) = registry.normalized(&self.kind, values);
         let mut rejected = false;
-        for property in properties {
-            match *property {
+        for property in accepted {
+            let index = properties::index(&property);
+            if self.int_properties.len() + self.float_properties.len() >= limit
+                && !self.int_properties.contains_key(&index)
+                && !self.float_properties.contains_key(&index)
+            {
+                rejected = true;
+                continue;
+            }
+            match property {
                 ActorProperty::Int { index, value } => {
-                    if !self.int_properties.contains_key(&index)
-                        && !self.float_properties.contains_key(&index)
-                        && self.int_properties.len() + self.float_properties.len()
-                            >= MAX_ACTOR_PROPERTIES
-                    {
-                        rejected = true;
-                        continue;
-                    }
                     self.float_properties.remove(&index);
                     self.int_properties.insert(index, value);
                 }
                 ActorProperty::Float { index, value } => {
-                    if !self.float_properties.contains_key(&index)
-                        && !self.int_properties.contains_key(&index)
-                        && self.int_properties.len() + self.float_properties.len()
-                            >= MAX_ACTOR_PROPERTIES
-                    {
-                        rejected = true;
-                        continue;
-                    }
                     self.int_properties.remove(&index);
                     self.float_properties.insert(index, value);
                 }
             }
         }
         rejected
+    }
+
+    /// Keep compatible values when a schema changes and discard stale wire slots.
+    fn reconcile_properties(
+        &mut self,
+        old: Option<&properties::Schema>,
+        schema: &properties::Schema,
+    ) {
+        use ActorProperty::{Float, Int};
+        self.int_properties.retain(|&index, slot| {
+            let value = *slot;
+            let Some(Int { value, .. }) = schema.revalidate(old, Int { index, value }) else {
+                return false;
+            };
+            *slot = value;
+            true
+        });
+        self.float_properties.retain(|&index, slot| {
+            let value = *slot;
+            let Some(Float { value, .. }) = schema.revalidate(old, Float { index, value }) else {
+                return false;
+            };
+            *slot = value;
+            true
+        });
     }
 }
 

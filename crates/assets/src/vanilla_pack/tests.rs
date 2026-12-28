@@ -73,6 +73,7 @@ fn pack(zip: &mut ZipWriter<File>, root: &str) {
         .unwrap();
     file(zip, &format!("{root}resource_pack/blocks.json"), b"{}");
     file(zip, &format!("{root}behavior_pack/items/a.json"), b"[1]");
+    file(zip, &format!("{root}{BEHAVIOR_BLOCKS_DIR}/a.json"), b"{}");
 }
 
 #[test]
@@ -121,6 +122,42 @@ fn archive_without_the_marker_or_with_two_roots_is_rejected() {
 }
 
 #[test]
+fn behavior_blocks_must_be_a_directory_before_publication() {
+    for root in ["", "nested/"] {
+        let fixture = Fixture::new();
+        for wrong_type in [false, true] {
+            fixture.write_zip(|zip| {
+                file(zip, &format!("{root}{MARKER}"), b"{}");
+                if wrong_type {
+                    file(zip, &format!("{root}{BEHAVIOR_BLOCKS_DIR}"), b"{}");
+                }
+            });
+            fixture.assert_rejected(&UnpackLimits::PINNED, BEHAVIOR_BLOCKS_DIR);
+        }
+    }
+}
+
+#[test]
+fn removing_behavior_blocks_invalidates_the_published_cache() {
+    let fixture = Fixture::new();
+    fixture.write_zip(|zip| pack(zip, ""));
+    fixture.unpack(&UnpackLimits::PINNED).unwrap();
+    fs::remove_dir_all(fixture.paths.cache.join(BEHAVIOR_BLOCKS_DIR)).unwrap();
+
+    assert!(fixture.paths.cache.join(MARKER).is_file());
+    assert!(!fixture.paths.is_unpacked());
+    let error = fixture
+        .unpack(&UnpackLimits::PINNED)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains(BEHAVIOR_BLOCKS_DIR), "{error}");
+    assert!(
+        error.contains(&fixture.paths.cache.display().to_string()),
+        "{error}"
+    );
+}
+
+#[test]
 fn every_limit_rejects_an_archive_just_over_it() {
     let fixture = Fixture::new();
     fixture.write_zip(|zip| {
@@ -130,10 +167,10 @@ fn every_limit_rejects_an_archive_just_over_it() {
     let cases = [
         (
             UnpackLimits {
-                max_entries: 3,
+                max_entries: 4,
                 ..UnpackLimits::PINNED
             },
-            "archive entry count 4 exceeds the maximum 3",
+            "archive entry count 5 exceeds the maximum 4",
         ),
         (
             UnpackLimits {

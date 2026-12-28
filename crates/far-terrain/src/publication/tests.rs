@@ -19,7 +19,6 @@ impl Column {
             centre: ChunkKey::new(0, 0, 0),
             horizon: 32,
             near: std::sync::Arc::new(HashMap::from([(column, live.clone())])),
-            retained: std::sync::Arc::new(keys.into_iter().collect()),
             empty_far: std::sync::Arc::new(HashSet::new()),
         };
         let mut value = Self {
@@ -61,8 +60,14 @@ impl Column {
             return false;
         }
         self.live.remove(&key);
-        self.state.withdraw(key, 2);
+        self.record(key, None);
         true
+    }
+
+    /// Reads one receipt the source gained or withdrew.
+    fn record(&mut self, key: SubChunkKey, receipt: Option<u64>) {
+        let receipts = EmptyReceipts::Changed(vec![(key, receipt)]);
+        self.state.apply_empty(receipts);
     }
 
     /// Publishes a new main-world target independently of physical work or acknowledgement.
@@ -203,7 +208,7 @@ fn newer_empty_receipts_wait_behind_old_live_geometry_without_being_discarded() 
     column.request_near(2);
     column.state.reset_draws();
     for key in column.keys {
-        column.state.publish_empty(key, 2);
+        column.record(key, Some(2));
     }
     column.frame();
     assert!(!column.state.draws_near(column.keys[0].chunk()));
@@ -227,8 +232,7 @@ fn empty_sections_and_session_replacement_use_current_publications_only() {
     }
     column.request_near(3);
     for key in column.keys {
-        column.state.publish_empty(key, 3);
-        column.state.withdraw(key, 2);
+        column.record(key, Some(3));
     }
     column.state.publish(&column.target, &column.live, |_| true);
     assert!(
@@ -260,10 +264,7 @@ fn rebuild(
     live: &HashMap<SubChunkKey, u64>,
     far: impl Fn(ChunkKey) -> bool,
 ) -> [HashSet<ChunkKey>; 2] {
-    let actual = |key: &SubChunkKey| {
-        let empty = receipts.get(key).filter(|_| target.retained.contains(key));
-        live.get(key).or(empty).copied()
-    };
+    let actual = |key: &SubChunkKey| live.get(key).or(receipts.get(key)).copied();
     let columns: HashSet<ChunkKey> = live
         .keys()
         .map(|key| key.chunk())
@@ -291,6 +292,8 @@ struct Twin {
     target: TerrainTarget,
     live: HashMap<SubChunkKey, u64>,
     receipts: HashMap<SubChunkKey, u64>,
+    /// Sections whose receipts the state has not read yet.
+    unread: HashSet<SubChunkKey>,
     far: HashSet<ChunkKey>,
     state: TerrainPublication,
     touched: HashSet<ChunkKey>,
@@ -306,11 +309,11 @@ impl Twin {
                 centre: ChunkKey::new(0, 0, 0),
                 horizon: 2,
                 near: Default::default(),
-                retained: Default::default(),
                 empty_far: Default::default(),
             },
             live: HashMap::new(),
             receipts: HashMap::new(),
+            unread: HashSet::new(),
             far: HashSet::new(),
             state: TerrainPublication::default(),
             touched: HashSet::new(),
@@ -328,6 +331,7 @@ impl Twin {
             .is_some_and(|empty| *empty <= generation)
         {
             self.receipts.remove(&key);
+            self.unread.insert(key);
         }
         self.touched.insert(key.chunk());
     }
@@ -338,6 +342,7 @@ impl Twin {
         self.touched.insert(key.chunk());
         if let Some(generation) = empty {
             self.receipts.insert(key, generation);
+            self.unread.insert(key);
         }
     }
 
@@ -353,7 +358,6 @@ impl Twin {
             .map(|y| (SubChunkKey::from_chunk(column, y), generation))
             .collect();
         let mut target = self.target.clone();
-        Arc::make_mut(&mut target.retained).extend(keys.keys().copied());
         let near = Arc::make_mut(&mut target.near);
         if keys.is_empty() {
             near.remove(&column);
@@ -372,23 +376,24 @@ impl Twin {
     fn frame(&mut self, target: TerrainTarget) {
         let far = |column: ChunkKey| self.far.contains(&column);
         let mut columns = std::mem::take(&mut self.touched);
-        columns.extend(self.state.replace_empty(self.receipts.clone()));
-        let far_changed = std::mem::take(&mut self.far_changed);
-        if (target.centre, target.horizon) == (self.target.centre, self.target.horizon) {
-            columns.extend(self.state.retargeted(&self.target, &target));
-            if far_changed {
-                columns.extend(self.state.far_decided());
-            }
-            let live: HashMap<_, _> = self
-                .live
-                .iter()
-                .filter(|(key, _)| columns.contains(&key.chunk()))
-                .map(|(key, generation)| (*key, *generation))
-                .collect();
-            self.state.publish_columns(&target, &live, columns, far);
-        } else {
-            self.state.publish(&target, &self.live, far);
+        let unread = std::mem::take(&mut self.unread).into_iter();
+        let receipts = unread.map(|key| (key, self.receipts.get(&key).copied()));
+        columns.extend(
+            self.state
+                .apply_empty(EmptyReceipts::Changed(receipts.collect())),
+        );
+        assert_eq!(self.state.empty, self.receipts);
+        columns.extend(self.state.retargeted(&self.target, &target));
+        if std::mem::take(&mut self.far_changed) {
+            columns.extend(self.state.far_decided());
         }
+        let live: HashMap<_, _> = self
+            .live
+            .iter()
+            .filter(|(key, _)| columns.contains(&key.chunk()))
+            .map(|(key, generation)| (*key, *generation))
+            .collect();
+        self.state.publish_columns(&target, &live, columns, far);
         let [near, suppressed] =
             rebuild(&self.rebuilt_near, &self.receipts, &target, &self.live, far);
         assert_eq!(self.state.near, near);
@@ -449,7 +454,7 @@ fn changed_columns_decide_like_a_whole_rebuild() {
     assert!(twin.state.owns_near(columns[3]));
     twin.require(columns[4], 0..0, 0);
 
-    // Moving the view or changing dimension decides every column again.
+    // Moving or resizing the view and changing dimension reach every column they gain or lose.
     for (centre, horizon) in [
         (ChunkKey::new(0, 3, 0), 2),
         (ChunkKey::new(0, 3, 0), 1),
@@ -494,16 +499,18 @@ fn random_changes_decide_like_a_whole_rebuild() {
                     .filter(|(key, _)| key.chunk() == column)
                     .map(|(key, generation)| (*key, *generation))
                     .collect();
-                Arc::make_mut(&mut target.retained).extend(drawn.keys().copied());
                 Arc::make_mut(&mut target.near).insert(column, drawn);
                 twin.frame(target);
             }
             9 => {
+                // A section leaves residency, and its column's requirements with it.
                 let mut target = twin.target.clone();
-                Arc::make_mut(&mut target.retained).remove(&key);
+                if let Some(keys) = Arc::make_mut(&mut target.near).get_mut(&column) {
+                    keys.remove(&key);
+                }
                 twin.frame(target);
             }
-            10 if next(8) == 0 => twin.frame(TerrainTarget {
+            10 if next(2) == 0 => twin.frame(TerrainTarget {
                 centre: ChunkKey::new(next(2) as i32, next(3) as i32 - 1, 0),
                 horizon: 1 + next(2) as i32,
                 ..twin.target.clone()
@@ -524,7 +531,6 @@ fn a_replaced_target_reports_only_the_columns_it_changes() {
     assert!(twin.state.retargeted(&old, &old.clone()).is_empty());
     let mut copied = old.clone();
     copied.near = Arc::new((*old.near).clone());
-    copied.retained = Arc::new((*old.retained).clone());
     assert!(twin.state.retargeted(&old, &copied).is_empty());
     let edited = ChunkKey::new(0, 1, 0);
     let removed = ChunkKey::new(0, -1, 0);
@@ -537,4 +543,83 @@ fn a_replaced_target_reports_only_the_columns_it_changes() {
         twin.state.retargeted(&old, &copied),
         HashSet::from([edited, removed])
     );
+}
+
+/// Chunk crossings, a teleport and a resized horizon decide exactly the columns the view gains or
+/// loses, and every drawer still matches a whole rebuild.
+#[test]
+fn a_moved_view_decides_only_the_columns_it_crosses() {
+    let side = -24..=24;
+    let columns: Vec<_> = side
+        .clone()
+        .flat_map(|x| side.clone().map(move |z| ChunkKey::new(0, x, z)))
+        .collect();
+    let mut twin = Twin::new();
+    let mut target = TerrainTarget {
+        horizon: 16,
+        ..twin.target.clone()
+    };
+    for (index, &column) in columns.iter().enumerate() {
+        twin.cover(column, true);
+        // Every third column has no mesh yet, so far terrain draws it inside the view too.
+        let key = SubChunkKey::from_chunk(column, 0);
+        Arc::make_mut(&mut target.near).insert(column, HashMap::from([(key, 1)]));
+        if index % 3 != 0 {
+            twin.upload(key, 1);
+        }
+    }
+    twin.frame(target);
+    for (x, z, horizon, crossed) in [
+        (1, 0, 16, 2 * 33),
+        (2, 1, 16, 2 * (33 + 32)),
+        (3, 1, 16, 2 * 33),
+        // The loaded square ends at 24, so the farther views hold only part of theirs.
+        (-20, 0, 16, 33 * 33 + 21 * 33 - 2 * 10 * 32),
+        (-20, 0, 12, 21 * 33 - 17 * 25),
+        (0, 0, 16, 33 * 33 + 17 * 25 - 2 * 9 * 25),
+    ] {
+        let target = TerrainTarget {
+            centre: ChunkKey::new(0, x, z),
+            horizon,
+            ..twin.target.clone()
+        };
+        let expected: HashSet<_> = columns
+            .iter()
+            .copied()
+            .filter(|column| twin.target.contains(*column) != target.contains(*column))
+            .collect();
+        let decided = twin.state.retargeted(&twin.target, &target);
+        assert_eq!(decided, expected, "{x},{z} at {horizon}");
+        assert_eq!(decided.len(), crossed, "{x},{z} at {horizon}");
+        twin.frame(target);
+    }
+}
+
+/// Replaying every receipt and applying only the changed ones leave the same receipts and report
+/// the same columns.
+#[test]
+fn changed_receipts_apply_like_a_replay() {
+    let keys: Vec<_> = (0..12).map(|y| SubChunkKey::new(0, y % 4, y, 0)).collect();
+    let [kept, renewed, withdrawn, added] = [keys[0], keys[1], keys[2], keys[3]];
+    let held: HashMap<_, _> = keys[..3].iter().map(|&key| (key, 1)).collect();
+    let mut replayed = TerrainPublication::default();
+    let columns = replayed.apply_empty(EmptyReceipts::All(held.clone()));
+    assert_eq!(columns, keys[..3].iter().map(|key| key.chunk()).collect());
+    let mut changed = replayed.clone();
+
+    let mut next = held;
+    next.extend([(renewed, 2), (added, 1)]);
+    next.remove(&withdrawn);
+    let deltas = [kept, renewed, withdrawn, added].map(|key| (key, next.get(&key).copied()));
+    let decided = changed.apply_empty(EmptyReceipts::Changed(deltas.to_vec()));
+    assert_eq!(
+        decided,
+        HashSet::from([renewed, withdrawn, added].map(|key| key.chunk()))
+    );
+    assert_eq!(
+        replayed.apply_empty(EmptyReceipts::All(next.clone())),
+        decided
+    );
+    assert_eq!(replayed.empty, next);
+    assert_eq!(changed.empty, next);
 }

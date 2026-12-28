@@ -9,7 +9,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use launcher::local_worlds::packs::{PackKind, WorldPack, WorldPacks};
+use launcher::local_worlds::packs::{
+    PackContents, PackFile, PackKind, StagedPack, SubpackSelection, WorldPack, WorldPacks,
+};
 use resource_pack::{MAX_MANIFEST_BYTES, MAX_PACKS, PackSummary, summarize_manifest};
 use serde_json::{Value, json};
 
@@ -18,10 +20,12 @@ use super::{
     store::Staging,
     unpack::{UnpackLimits, extract_archive},
     world::{WorldError, failed},
-    write_private,
 };
 
-const MANIFEST: &str = "manifest.json";
+mod metadata;
+use metadata::{read_entries, write_entries};
+
+const MANIFESTS: [&str; 2] = PackSummary::MANIFEST_NAMES;
 
 /// The largest pack archive a world accepts. Mojang's limits are unverified, so this and the other
 /// [`PACK_LIMITS`] only keep a malicious archive from filling the disk.
@@ -43,6 +47,7 @@ pub(super) const PACK_LIMITS: UnpackLimits = UnpackLimits {
 struct Files {
     folder: &'static str,
     list: &'static str,
+    history: &'static str,
 }
 
 fn files(kind: PackKind) -> Files {
@@ -50,10 +55,12 @@ fn files(kind: PackKind) -> Files {
         PackKind::Resource => Files {
             folder: "resource_packs",
             list: "world_resource_packs.json",
+            history: "world_resource_pack_history.json",
         },
         PackKind::Behaviour => Files {
             folder: "behavior_packs",
             list: "world_behavior_packs.json",
+            history: "world_behavior_pack_history.json",
         },
     }
 }
@@ -106,14 +113,40 @@ impl Installed {
 
 /// The packs of the world whose server folder is `level`.
 pub(super) fn read(level: &Path) -> Result<WorldPacks, WorldError> {
-    Ok(WorldPacks {
-        resource: list(level, PackKind::Resource)?,
-        behaviour: list(level, PackKind::Behaviour)?,
-    })
+    let mut requirements = Vec::new();
+    let mut packs = WorldPacks {
+        resource: rows(level, PackKind::Resource, &mut requirements)?,
+        behaviour: rows(level, PackKind::Behaviour, &mut requirements)?,
+        needs_beta_apis: requirements.iter().any(PackContents::needs_beta_apis),
+    };
+    let available = requirements
+        .iter()
+        .flat_map(|r| r.provided.iter().map(String::as_str))
+        .collect();
+    for (row, contents) in packs
+        .resource
+        .iter_mut()
+        .chain(&mut packs.behaviour)
+        .zip(&requirements)
+    {
+        contents.describe(row, &available);
+    }
+    Ok(packs)
+}
+
+/// Whether BDS has resource and behaviour packs to load, including external references.
+/// An unreadable list warrants diagnostics even when the launcher cannot count it.
+pub(super) fn active_lists(level: &Path) -> (bool, bool) {
+    let active = |kind| !read_entries(level, kind).is_ok_and(|entries| entries.is_empty());
+    (active(PackKind::Resource), active(PackKind::Behaviour))
 }
 
 /// Lists one kind in server order. Entries the world holds no copy of are marked external.
-fn list(level: &Path, kind: PackKind) -> Result<Vec<WorldPack>, WorldError> {
+fn rows(
+    level: &Path,
+    kind: PackKind,
+    requirements: &mut Vec<PackContents>,
+) -> Result<Vec<WorldPack>, WorldError> {
     let installed = installed(level, kind)?;
     Ok(read_entries(level, kind)?
         .iter()
@@ -122,16 +155,24 @@ fn list(level: &Path, kind: PackKind) -> Result<Vec<WorldPack>, WorldError> {
             let held = installed
                 .iter()
                 .find(|pack| pack.summary.id.to_string() == id && pack.summary.version == version);
-            Some(match held {
+            requirements.push(PackContents::collect(held.map(|pack| &pack.summary)));
+            let mut row = match held {
                 Some(pack) => world_pack(&pack.summary),
                 None => WorldPack {
                     name: id.clone(),
                     id,
                     version,
                     description: String::new(),
+                    subpacks: Vec::new(),
+                    subpack: None,
                     external: true,
                 },
-            })
+            };
+            row.subpack = entry["subpack"]
+                .as_str()
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned);
+            Some(row)
         })
         .collect())
 }
@@ -143,6 +184,8 @@ fn world_pack(summary: &PackSummary) -> WorldPack {
         version: summary.version,
         name: summary.name.clone(),
         description: summary.description.clone(),
+        subpacks: summary.subpacks.clone(),
+        subpack: None,
         external: false,
     }
 }
@@ -154,6 +197,25 @@ pub(super) fn preview(
     staging: &Staging,
     cancelled: &(dyn Fn() -> bool + Sync),
 ) -> Result<WorldPack, WorldError> {
+    let staged = stage(kind, source, staging, cancelled)?;
+    let mut row = staged.pack;
+    let provided = staged
+        .contents
+        .provided
+        .iter()
+        .map(String::as_str)
+        .collect();
+    staged.contents.describe(&mut row, &provided);
+    Ok(row)
+}
+
+/// Reads one archive without installing it, keeping the identities needed by the create form.
+pub(super) fn stage(
+    kind: PackKind,
+    source: &Path,
+    staging: &Staging,
+    cancelled: &(dyn Fn() -> bool + Sync),
+) -> Result<StagedPack, WorldError> {
     let found = unpack(kind, source, staging, cancelled)?;
     let first = found
         .matching
@@ -167,7 +229,22 @@ pub(super) fn preview(
     } else if found.matching.len() > 1 {
         pack.description = format!("This file holds {matching}");
     }
-    Ok(pack)
+    let contents = PackContents::collect(
+        found
+            .matching
+            .iter()
+            .chain(&found.linked)
+            .map(|p| &p.summary),
+    );
+    Ok(StagedPack {
+        file: PackFile {
+            kind,
+            path: source.to_owned(),
+            subpack: None,
+        },
+        pack,
+        contents: Box::new(contents),
+    })
 }
 
 /// `count` packs of `kind`, in words.
@@ -178,8 +255,8 @@ fn counted(count: usize, kind: PackKind) -> String {
 
 /// Adds the packs of `kind` found in the archive at `source` to the front of the world's list,
 /// replacing any pack with the same id and keeping the other fields of its old entry. Packs of the
-/// other kind in the archive that an added pack depends on join their own list, where one already
-/// listed keeps its place. A failure leaves the world as it was.
+/// other kind in the archive join their own list, where an existing entry keeps its place.
+/// A failure leaves the world as it was.
 pub(super) fn add(
     level: &Path,
     kind: PackKind,
@@ -229,7 +306,6 @@ impl Change {
             }
         }
         let after = list_packs(before.clone(), &packs, linked);
-        packs.retain(|pack| !pack.dir.starts_with(level));
         Ok(Self {
             kind,
             packs,
@@ -269,32 +345,23 @@ fn list_packs(mut entries: Vec<Value>, packs: &[Installed], keep_place: bool) ->
         };
         entries.insert(at, entry);
     }
+    metadata::omit_empty_subpacks(&mut entries);
     entries
 }
 
 /// Installs the packs of `changes` and saves their lists. A failure puts everything back.
 fn apply(level: &Path, changes: &[Change]) -> Result<(), WorldError> {
-    for change in changes {
-        list_bytes(&change.after)?;
-    }
+    let documents = metadata::plan(level, changes)?;
     let mut moves = Moves::default();
     for change in changes {
         for pack in &change.packs {
-            moves.install(level, change.kind, pack)?;
-        }
-    }
-    for (at, change) in changes.iter().enumerate() {
-        if change.after == change.before {
-            continue;
-        }
-        if let Err(error) = write_entries(level, change.kind, &change.after) {
-            for saved in &changes[..at] {
-                // Best effort: the error already reported is the one that matters.
-                let _ = write_entries(level, saved.kind, &saved.before);
+            // A linked pack may already have a newer version in the world.
+            if !pack.dir.starts_with(level) {
+                moves.install(level, change.kind, pack)?;
             }
-            return Err(error);
         }
     }
+    metadata::publish(documents)?;
     moves.keep();
     Ok(())
 }
@@ -324,6 +391,12 @@ impl Moves {
         kind: PackKind,
         pack: &Installed,
     ) -> Result<(), WorldError> {
+        // BDS accepts either name, but clients may require manifest.json in the transfer.
+        // Only the staged copy changes, never the source archive or Minecraft installation.
+        let [primary, legacy] = MANIFESTS.map(|name| pack.dir.join(name));
+        if kind == PackKind::Resource && !primary.exists() && legacy.is_file() {
+            self.rename(legacy, primary)?;
+        }
         let folder = level.join(files(kind).folder);
         fs::create_dir_all(&folder)
             .map_err(|error| failed(format!("create pack folder: {error}")))?;
@@ -472,7 +545,7 @@ fn copy_tree(source: &Path, destination: &Path) -> Result<(), WorldError> {
 struct Bundle {
     /// The packs of the kind being added.
     matching: Vec<Installed>,
-    /// Packs of the other kind that the matching ones depend on, directly or through each other.
+    /// All companion packs of the other kind, including independent overlays.
     linked: Vec<Installed>,
 }
 
@@ -495,16 +568,10 @@ fn unpack(
     let mut candidates = pack_candidates(&unpacked)?;
     unpack_nested(&unpacked, written, &mut candidates, cancelled)?;
     let found = find_packs(candidates.dirs)?;
-    let mut needed = vec![false; found.len()];
-    for from in (0..found.len()).filter(|&at| found[at].is(kind)) {
-        for (needed, reached) in needed.iter_mut().zip(reach(&found, from, Installed::needs)) {
-            *needed |= reached;
-        }
-    }
     let (matching, other): (Vec<_>, Vec<_>) = found
         .into_iter()
-        .zip(needed)
-        .partition(|(pack, _)| pack.is(kind));
+        .filter(|pack| pack.is(kind) || pack.is(kind.other()))
+        .partition(|pack| pack.is(kind));
     if matching.is_empty() {
         return Err(WorldError::Rejected(if other.is_empty() {
             format!("the file holds no {}", kind.noun())
@@ -514,11 +581,8 @@ fn unpack(
         }));
     }
     Ok(Bundle {
-        matching: matching.into_iter().map(|(pack, _)| pack).collect(),
-        linked: other
-            .into_iter()
-            .filter_map(|(pack, needed)| needed.then_some(pack))
-            .collect(),
+        matching,
+        linked: other,
     })
 }
 
@@ -595,12 +659,12 @@ fn remove_with(
         .into_iter()
         .filter(|old| old.summary.id.to_string() == id)
         .collect();
-    write_entries(level, kind, &entries)?;
+    write_entries(level, kind, entries)?;
     for old in held {
         if let Err(error) = delete(&old.dir) {
             // The pack is still on disk, so it stays listed; a failed restore is no worse than
             // the list the failed removal already published.
-            let _ = write_entries(level, kind, &original);
+            let _ = write_entries(level, kind, original);
             return Err(error);
         }
     }
@@ -626,7 +690,41 @@ pub(super) fn list_held(
     }
     entries.retain(|entry| names(entry).is_none());
     entries.insert(0, json!({ "pack_id": id, "version": version }));
-    write_entries(level, kind, &entries)
+    write_entries(level, kind, entries)
+}
+
+/// Changes only the named pack's selection, validating it against the installed version.
+pub(super) fn select_subpack(
+    level: &Path,
+    kind: PackKind,
+    selection: &SubpackSelection,
+) -> Result<(), WorldError> {
+    let mut entries = read_entries(level, kind)?;
+    let (entry, version) = entries
+        .iter_mut()
+        .find_map(|entry| {
+            let (id, version) = identity(entry)?;
+            (id == selection.pack).then_some((entry, version))
+        })
+        .ok_or(WorldError::NotFound)?;
+    let pack = installed(level, kind)?
+        .into_iter()
+        .find(|pack| pack.is_named_by(entry) && pack.summary.version == version)
+        .ok_or(WorldError::NotFound)?;
+    if let Some(folder) = &selection.folder {
+        if !pack
+            .summary
+            .subpacks
+            .iter()
+            .any(|variant| &variant.folder == folder)
+        {
+            return Err(WorldError::Rejected("the pack has no such subpack".into()));
+        }
+        entry["subpack"] = json!(folder);
+    } else {
+        entry.as_object_mut().unwrap().remove("subpack");
+    }
+    write_entries(level, kind, entries)
 }
 
 /// Moves pack `id` to index `to` of the world's list of `kind`.
@@ -638,53 +736,7 @@ pub(super) fn move_to(level: &Path, kind: PackKind, id: &str, to: usize) -> Resu
         .ok_or(WorldError::NotFound)?;
     let entry = entries.remove(from);
     entries.insert(to.min(entries.len()), entry);
-    write_entries(level, kind, &entries)
-}
-
-/// Reads the list file; a missing file is an empty list and a malformed one is refused, so a
-/// hand-edited file is never overwritten.
-fn read_entries(level: &Path, kind: PackKind) -> Result<Vec<Value>, WorldError> {
-    let path = level.join(files(kind).list);
-    let file = match fs::File::open(&path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(failed(format!("read pack list: {error}"))),
-    };
-    let mut bytes = Vec::new();
-    file.take(MAX_MANIFEST_BYTES as u64 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|error| failed(format!("read pack list: {error}")))?;
-    let malformed = || WorldError::Rejected("the world's pack list cannot be read".to_owned());
-    if bytes.len() > MAX_MANIFEST_BYTES {
-        return Err(malformed());
-    }
-    let text = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes);
-    match serde_json::from_slice::<Value>(text) {
-        Ok(Value::Array(entries)) => Ok(entries),
-        _ => Err(malformed()),
-    }
-}
-
-/// The list file's bytes for `entries`, refusing a list [`read_entries`] would refuse: once saved,
-/// every later read would fail.
-fn list_bytes(entries: &[Value]) -> Result<Vec<u8>, WorldError> {
-    let bytes = serde_json::to_vec_pretty(entries)
-        .map_err(|error| failed(format!("write pack list: {error}")))?;
-    if bytes.len() > MAX_MANIFEST_BYTES {
-        return Err(WorldError::Rejected(
-            "the world's pack list is too long to save".to_owned(),
-        ));
-    }
-    Ok(bytes)
-}
-
-fn write_entries(level: &Path, kind: PackKind, entries: &[Value]) -> Result<(), WorldError> {
-    let path = level.join(files(kind).list);
-    let temporary = path.with_extension("json.cinnabar");
-    let bytes = list_bytes(entries)?;
-    write_private(&temporary, &bytes)
-        .and_then(|()| fs::rename(&temporary, &path))
-        .map_err(|error| failed(format!("write pack list: {error}")))
+    write_entries(level, kind, entries)
 }
 
 /// A list entry's lowercase pack id and version, if it names a pack.
@@ -733,8 +785,17 @@ fn pack_dirs(folder: &Path) -> io::Result<Vec<PathBuf>> {
     Ok(dirs)
 }
 
+/// Prefers the current header when a legacy pack also contains a fallback.
+fn manifest_path(dir: &Path) -> Option<PathBuf> {
+    MANIFESTS
+        .iter()
+        .map(|name| dir.join(name))
+        .find(|path| path.is_file())
+}
+
+/// Reads a bounded manifest from an installed or staged folder.
 fn read_summary(dir: &Path) -> Option<PackSummary> {
-    let file = fs::File::open(dir.join(MANIFEST)).ok()?;
+    let file = fs::File::open(manifest_path(dir)?).ok()?;
     let mut bytes = Vec::new();
     file.take(MAX_MANIFEST_BYTES as u64 + 1)
         .read_to_end(&mut bytes)
@@ -764,7 +825,7 @@ fn pack_candidates(root: &Path) -> Result<Candidates, WorldError> {
     for _ in 0..=MAX_WRAPPERS {
         let mut next = Vec::new();
         for dir in level {
-            if dir.join(MANIFEST).is_file() {
+            if manifest_path(&dir).is_some() {
                 found.dirs.push(dir);
                 continue;
             }

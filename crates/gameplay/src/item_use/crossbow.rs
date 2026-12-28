@@ -109,3 +109,31 @@ pub(super) const fn is_crossbow(air_use: Option<AirUse>) -> bool {
             })
     )
 }
+
+impl super::ItemUseRuntime {
+    /// Predicts the loaded pose and ammunition together, after a successful charge.
+    pub(super) fn load_projectile(&mut self, selection: &FrozenMiningSelection, frame: &UseFrame) {
+        let (Some(projectile), Some(revision)) =
+            (&frame.charge_projectile, frame.inventory_revision)
+        else {
+            return;
+        };
+        self.crossbows
+            .predict(selection, Some(revision), Some(projectile.role));
+        self.consume_ammunition(frame);
+    }
+
+    /// Only a successful Survival draw may spend the captured backing stack.
+    pub(super) fn consume_ammunition(&mut self, frame: &UseFrame) {
+        if !frame.creative
+            && let Some(projectile) = &frame.charge_projectile
+        {
+            self.ammunition = projectile.source.clone();
+        }
+    }
+
+    /// Gives the inventory owner one decrement for an admitted Survival shot or charge.
+    pub fn take_ammunition(&mut self) -> Option<inventory::inventory_ledger::AmmunitionSource> {
+        self.ammunition.take()
+    }
+}

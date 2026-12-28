@@ -11,10 +11,12 @@ use bedrock_protocol_1_26_70::packets::CreativeContent;
 use super::{InventoryEvent, InventoryPacketError, make_stack};
 use crate::item::{ItemRegistryEntry, NetworkItemStack};
 
-/// Client policy bound on retained creative entries.
-pub const MAX_CREATIVE_ITEMS: usize = 16_384;
-/// Client policy bound on retained creative groups.
-pub const MAX_CREATIVE_GROUPS: usize = 4_096;
+/// Budget for both normalized record arrays. Names and stack data are bounded by the wire batch.
+const MAX_CREATIVE_RECORD_BYTES: usize = 16 * 1024 * 1024;
+/// Most items that fit when the catalog has no groups.
+pub const MAX_CREATIVE_ITEMS: usize = MAX_CREATIVE_RECORD_BYTES / size_of::<CreativeItem>();
+/// Most groups that fit when the catalog has no items.
+pub const MAX_CREATIVE_GROUPS: usize = MAX_CREATIVE_RECORD_BYTES / size_of::<CreativeGroup>();
 
 #[derive(Debug, Clone, Copy, Eq, Hash, PartialEq)]
 pub enum CreativeCategory {
@@ -108,10 +110,23 @@ fn catalog_count(wire: u16) -> u16 {
 pub fn normalize_creative_content(
     packet: CreativeContent,
 ) -> Result<Option<InventoryEvent>, InventoryPacketError> {
-    if packet.entries.len() > MAX_CREATIVE_ITEMS || packet.groups.len() > MAX_CREATIVE_GROUPS {
+    let item_bytes = packet
+        .entries
+        .len()
+        .saturating_mul(size_of::<CreativeItem>());
+    let group_bytes = packet
+        .groups
+        .len()
+        .saturating_mul(size_of::<CreativeGroup>());
+    if item_bytes.saturating_add(group_bytes) > MAX_CREATIVE_RECORD_BYTES {
+        tracing::warn!(
+            items = packet.entries.len(),
+            groups = packet.groups.len(),
+            "creative catalog exceeds the record budget"
+        );
         return Ok(None);
     }
-    let mut named_groups = HashMap::with_capacity(packet.groups.len());
+    let mut named_groups = HashMap::new();
     let mut group_indices = Vec::with_capacity(packet.groups.len());
     let mut groups = Vec::with_capacity(packet.groups.len());
     for group in packet.groups {
@@ -148,6 +163,7 @@ pub fn normalize_creative_content(
         };
         group_indices.push(u32::try_from(index).expect("creative group index fits in u32"));
     }
+    drop(named_groups);
     let mut skipped = 0;
     let mut items = Vec::with_capacity(packet.entries.len());
     for entry in packet.entries {
@@ -245,12 +261,41 @@ mod tests {
     }
 
     #[test]
+    fn large_pack_creative_catalog_preserves_tail_items_and_group_indices() {
+        let packet = CreativeContent {
+            groups: (0..=4096).map(|_| group(Category::Items, "", 0)).collect(),
+            entries: (1..=16_385)
+                .rev()
+                .map(|id| entry_in_group(id, 1, 4096))
+                .collect(),
+        };
+        let Some(InventoryEvent::Creative(catalog)) = normalize_creative_content(packet).unwrap()
+        else {
+            panic!("missing large creative catalog");
+        };
+        assert_eq!(catalog.groups.len(), 4097);
+        assert_eq!(catalog.items.len(), 16_385);
+        assert_eq!(catalog.skipped, 0);
+        assert_eq!(catalog.item(16_385).unwrap().group, 4096);
+        assert_eq!(catalog.item(1).unwrap().group, 4096);
+    }
+
+    #[test]
     fn oversized_creative_catalogs_are_refused_whole() {
         let packet = CreativeContent {
             groups: Vec::new(),
             entries: (0..=MAX_CREATIVE_ITEMS as u32)
                 .map(|id| entry(id, 1))
                 .collect(),
+        };
+        assert_eq!(normalize_creative_content(packet).unwrap(), None);
+    }
+
+    #[test]
+    fn items_and_groups_share_the_creative_record_budget() {
+        let packet = CreativeContent {
+            groups: vec![group(Category::Items, "", 0); MAX_CREATIVE_GROUPS],
+            entries: vec![entry(1, 1), entry(2, 1)],
         };
         assert_eq!(normalize_creative_content(packet).unwrap(), None);
     }

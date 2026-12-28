@@ -13,16 +13,16 @@ pub use player_identity::{valid_cinnabar_uuid, valid_cinnabar_xuid};
 mod cinnabar_api;
 #[cfg(not(target_arch = "wasm32"))]
 pub use cinnabar_api::{
-    CinnabarApiConfig, CinnabarLookup, cinnabar_mods, configure_cinnabar_api,
-    lookup_cinnabar_players, remove_cinnabar_mod, sync_cinnabar_players,
+    CinnabarApiConfig, CinnabarLookup, WebsiteLinkStatus, cinnabar_mods, configure_cinnabar_api,
+    link_website, lookup_cinnabar_players, remove_cinnabar_mod, sync_cinnabar_players,
 };
 /// Shared values and wire enums for the Rust and Go bridge.
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub mod contract;
 pub use contract::{
     AuthState, Backend, CinnabarRelease, ConnectStage, ConnectTarget, GameMode, LanWorld,
-    Lifecycle, MAX_FRAME_LEN, PackAcquisition, PackApplication, PackDownstreamOutcome, PackOffer,
-    Transport, WorldState,
+    Lifecycle, MAX_FRAME_LEN, PackAcquisition, PackApplication, PackDownstreamOutcome,
+    PackExperiment, PackMetadata, PackOffer, Transport, WorldState,
 };
 #[cfg(not(target_arch = "wasm32"))]
 mod endpoint;

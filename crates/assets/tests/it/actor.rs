@@ -138,6 +138,7 @@ fn omitted_face_uv_size_uses_cube_dimensions_for_bounds() {
             north: None,
             south: None,
             east: Some(EntityGeometryFaceUv {
+                uv_rotation: Default::default(),
                 uv: [Scalar::ZERO; 2],
                 uv_size: None,
             }),

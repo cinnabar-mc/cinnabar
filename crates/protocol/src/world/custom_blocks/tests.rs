@@ -738,7 +738,15 @@ fn experience_blocks_fit_the_client_bounds() {
         limit("max_state_bits"),
         u64::from(super::states::STATE_BITS)
     );
-    assert!(limit("max_permutations") <= super::MAX_PERMUTATIONS as u64);
+    let count = limit("max_permutations") as usize;
+    let permutations = (0..count)
+        .map(|_| compound(vec![("condition", text("1"))]))
+        .collect();
+    let block = custom_block(
+        "test:experience",
+        &compound(vec![("permutations", Nbt::List(permutations))]),
+    );
+    assert_eq!(block.visual.permutations.len(), count);
 }
 
 #[test]

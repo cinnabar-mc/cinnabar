@@ -18,7 +18,7 @@ use diagnostics::performance_report::{
 };
 use render_scene::{
     ChunkOcclusionCulling, FrameLane, GpuFrameTimes, RecentPerformance, RuntimeStage,
-    RuntimeStageProfiler, TerrainCulling, TerrainDrawPath, device_memory::DedicatedGraphicsMemory,
+    RuntimeStageProfiler, TerrainCulling, TerrainDrawPath, device_memory::GraphicsMemory,
     shaderpack::ShaderPackStatus,
 };
 use std::{sync::Arc, time::Duration};
@@ -108,8 +108,8 @@ fn hardware(world: &World) -> Hardware {
         chosen: selection.map(|selection| adapter(&selection.chosen)),
         selection: selection.map(|selection| selection.reason.clone()),
         video_memory_bytes: world
-            .get_resource::<DedicatedGraphicsMemory>()
-            .map(|memory| memory.0)
+            .get_resource::<GraphicsMemory>()
+            .map(|memory| memory.dedicated_bytes)
             .filter(|bytes| *bytes > 0),
     }
 }

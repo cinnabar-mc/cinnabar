@@ -223,29 +223,39 @@ fn vec3_members(prefix: &str, value: &Value, out: &mut Vec<(String, f32)>) {
 
 /// Flattens a server Molang variable map into `(name, value)` pairs without the
 /// `variable.` prefix. Accepts `{ "variable.x": value }` and `[ {"name", "value"} ]`
-/// layouts; struct values flatten to `name.member`. The wire layout needs native confirmation.
+/// layouts; typed member arrays flatten to `name.member`.
 #[must_use]
 pub fn parse_molang_variables(json: &str) -> Vec<(String, f32)> {
-    const MAX_VARIABLES: usize = 64;
     let Ok(root) = serde_json::from_str::<Value>(json) else {
         return Vec::new();
     };
     let mut out = Vec::new();
-    let entries: Vec<(&str, &Value)> = match &root {
-        Value::Object(map) => map.iter().map(|(k, v)| (k.as_str(), v)).collect(),
-        Value::Array(items) => items
-            .iter()
-            .filter_map(|item| Some((item.get("name")?.as_str()?, item.get("value")?)))
-            .collect(),
-        _ => Vec::new(),
+    let mut add = |name: &str, value: &Value| {
+        // A script can supply a bare variable name. Never import another namespace.
+        let key = variable_key(name).or_else(|| {
+            (!name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+                .then(|| name.to_ascii_lowercase())
+        });
+        if let Some(key) = key {
+            vec3_members(&key, value, &mut out);
+        }
     };
-    for (name, value) in entries.into_iter().take(MAX_VARIABLES) {
-        let Some(key) = variable_key(name) else {
-            continue;
-        };
-        // Typed wrappers such as {"type": "float", "value": 1.0} unwrap to their value.
-        let inner = value.get("value").filter(|_| value.get("type").is_some());
-        vec3_members(&key, inner.unwrap_or(value), &mut out);
+    match &root {
+        Value::Object(map) => {
+            for (name, value) in map {
+                add(name, value);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                if let (Some(name), Some(value)) =
+                    (item.get("name").and_then(Value::as_str), item.get("value"))
+                {
+                    add(name, value);
+                }
+            }
+        }
+        _ => {}
     }
     out
 }
@@ -744,6 +754,46 @@ mod tests {
         );
         assert_eq!(array, vec![("size".to_owned(), 4.0)]);
         assert!(parse_molang_variables("not json").is_empty());
+    }
+
+    #[test]
+    fn script_scalar_names_can_arrive_without_a_variable_prefix() {
+        assert_eq!(
+            parse_molang_variables(
+                r#"[{"name":"Surface_Type","value":{"type":"float","value":7}},{"name":"q.health","value":3}]"#
+            ),
+            vec![("surface_type".to_owned(), 7.)]
+        );
+    }
+
+    #[test]
+    fn packet_variables_after_the_first_sixty_four_reach_the_effect() {
+        let mut entries: Vec<_> = (0..64)
+            .map(|i| {
+                serde_json::json!({
+                    "name": format!("variable.unused{i}"), "value": {"type": "float", "value": 0}
+                })
+            })
+            .collect();
+        entries.push(serde_json::json!({"name": "v.face", "value": {
+            "type": "member_array", "value": [
+                {"name": ".x", "value": {"type": "float", "value": -1}},
+                {"name": ".y", "value": {"type": "float", "value": 0}},
+                {"name": ".z", "value": {"type": "float", "value": 1}}
+            ]
+        }}));
+        entries
+            .push(serde_json::json!({"name": "v.surface", "value": {"type": "float", "value": 4}}));
+        let vars = parse_molang_variables(&serde_json::to_string(&entries).unwrap());
+        assert_eq!(
+            &vars[64..],
+            &[
+                ("face.x".into(), -1.),
+                ("face.y".into(), 0.),
+                ("face.z".into(), 1.),
+                ("surface".into(), 4.)
+            ]
+        );
     }
 
     #[test]

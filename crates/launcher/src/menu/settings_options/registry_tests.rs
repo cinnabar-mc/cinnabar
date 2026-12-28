@@ -8,6 +8,18 @@ use crate::menu::settings_sections::{SECTION_DEFINITIONS, SETTINGS_TABS, Setting
 use std::collections::BTreeSet;
 
 #[test]
+fn fog_defaults_on_in_older_settings_and_resets_with_video() {
+    let id = SettingId::RenderFog;
+    let mut settings = SettingsOptions::decode(br#"{"values":{"render_clouds":0}}"#).unwrap();
+    assert_eq!(settings.value(id), 1);
+    settings.set(id.index(), 0);
+    let mut saved = SettingsOptions::decode(&serde_json::to_vec(&settings).unwrap()).unwrap();
+    assert_eq!(saved.value(id), 0);
+    saved.reset_group(SettingsGroup::Video);
+    assert_eq!(saved.value(id), 1);
+}
+
+#[test]
 fn nametag_background_percentage_persists_clamps_and_resets() {
     let id = SettingId::NametagBackgroundOpacity;
     let mut settings = SettingsOptions::default();

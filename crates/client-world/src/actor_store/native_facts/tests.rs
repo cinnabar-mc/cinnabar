@@ -79,6 +79,7 @@ fn custom_entities_inherit_native_class_shadow_offsets_and_effect_membership() {
             assert_eq!(
                 store.effect_members.collidable.contains(&id),
                 actor.is_collidable()
+                    || actor.entity_fact.native_class == NativeEntityClass::FallingBlock
             );
             assert_eq!(
                 actor.shadow_radius(false),

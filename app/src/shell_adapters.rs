@@ -59,7 +59,9 @@ pub(crate) fn drive_menu_services(
         client_shell::menu::sync_cinnabar_players(account, &mut runtime);
     }
     if let Some(worlds) = local_worlds.as_deref() {
-        worlds.set_player_name(if client_world.session.is_some() {
+        // Abilities come only from a server that has spawned the player, so commands can target it.
+        let spawned = player_runtime.facts.local_abilities().is_some();
+        worlds.set_player_name(if client_world.session.is_some() && spawned {
             runtime.chat_source_name()
         } else {
             ""

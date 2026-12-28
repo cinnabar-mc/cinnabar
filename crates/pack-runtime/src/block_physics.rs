@@ -3,9 +3,6 @@ use std::sync::Arc;
 use pack_entity_compiler::BlockMolang;
 use protocol::{CustomBlock, CustomBlockPhysics, CustomBlocks, CustomPhysicalComponents};
 
-/// Bounds materialized state records across a session without allocating the reserve.
-const MAX_RESOLVED_PHYSICS_STATES: usize = 1 << 18;
-
 type Condition<'a> = (BlockMolang, &'a CustomPhysicalComponents);
 
 /// Parses only conditions that can change physical components.
@@ -35,14 +32,13 @@ fn conditions(block: &CustomBlock) -> (Vec<Condition<'_>>, usize) {
 /// Resolves one physical state and records conditions whose values are unknown.
 fn evaluate(
     block: &CustomBlock,
-    state: u32,
+    values: &[protocol::CustomStateValue],
     conditions: &[Condition<'_>],
     complete: &mut bool,
-) -> Option<CustomBlockPhysics> {
-    let values = block.state_values(state)?;
+) -> CustomBlockPhysics {
     let mut physics = block.base_physics();
     for (condition, physical) in conditions {
-        let Some(value) = crate::block_condition::evaluate(condition, block, &values) else {
+        let Some(value) = crate::block_condition::evaluate(condition, block, values) else {
             *complete = false;
             continue;
         };
@@ -66,16 +62,11 @@ fn evaluate(
             physics.friction = Some(friction);
         }
     }
-    Some(physics)
+    physics
 }
 
 /// Materializes state components once; registries never evaluate conditions while moving.
 pub(crate) fn resolve(blocks: &mut CustomBlocks) {
-    resolve_bounded(blocks, MAX_RESOLVED_PHYSICS_STATES);
-}
-
-/// Retains the physical reservation independently of other state consumers.
-fn resolve_bounded(blocks: &mut CustomBlocks, mut remaining: usize) {
     for block in Arc::make_mut(&mut blocks.blocks) {
         block.state_physics_complete = false;
         if block.visual.materialization_disabled {
@@ -87,25 +78,23 @@ fn resolve_bounded(blocks: &mut CustomBlocks, mut remaining: usize) {
             block.state_physics_complete = !block.visual.components_incomplete && skipped == 0;
             continue;
         }
-        if block.visual.state_identity_incomplete || block.state_count as usize > remaining {
+        // Use the same admitted palette as rendering. A second session-wide cutoff would
+        // silently give later blocks their base boxes even when their states are known.
+        let states = block.hashed_states();
+        if states.len() != block.state_count as usize {
             blocks.skipped += 1;
             continue;
         }
         let mut evaluated = true;
-        let resolved = (0..block.state_count)
-            .map(|state| evaluate(block, state, &conditions, &mut evaluated))
-            .collect::<Option<Vec<_>>>();
+        block.state_physics = states
+            .iter()
+            .map(|state| evaluate(block, &state.values, &conditions, &mut evaluated))
+            .collect();
         if !evaluated {
             blocks.skipped += 1;
         }
-        if let Some(resolved) = resolved {
-            remaining -= resolved.len();
-            block.state_physics = resolved.into();
-            block.state_physics_complete =
-                !block.visual.components_incomplete && skipped == 0 && evaluated;
-        } else {
-            blocks.skipped += 1;
-        }
+        block.state_physics_complete =
+            !block.visual.components_incomplete && skipped == 0 && evaluated;
     }
 }
 
@@ -120,8 +109,10 @@ fn state_physics(
 ) {
     let (conditions, _) = conditions(block);
     let mut complete = true;
-    let physics =
-        evaluate(block, state, &conditions, &mut complete).unwrap_or_else(|| block.base_physics());
+    let physics = block.state_values(state).map_or_else(
+        || block.base_physics(),
+        |values| evaluate(block, &values, &conditions, &mut complete),
+    );
     (physics.collides, physics.collision_boxes, physics.selection)
 }
 

@@ -1,5 +1,4 @@
-//! Lenient manifest reading: only identity, module kinds, and subpack requirements
-//! matter for application, so every other field is ignored.
+//! Lenient manifest reading for pack application and world add-on management.
 
 use serde_json::Value;
 use uuid::Uuid;
@@ -75,6 +74,22 @@ pub struct PackSummary {
     pub behaviour: bool,
     /// The ids of the packs it depends on. Dependencies on script modules name no pack.
     pub dependencies: Vec<Uuid>,
+    /// Named script APIs and their authored versions, including prerelease suffixes.
+    pub script_dependencies: Vec<(String, String)>,
+    /// Valid variants in manifest order.
+    pub subpacks: Vec<Subpack>,
+    /// Number of subpacks when declared, for the world history entry.
+    pub subpacks_count: Option<usize>,
+}
+
+impl PackSummary {
+    /// Accepted manifest file names in preference order for installed packs and archives.
+    pub const MANIFEST_NAMES: [&'static str; 2] = crate::parser::MANIFEST_NAMES;
+
+    /// Decodes the world's pack list or history with the same JSONC rules as a manifest.
+    pub fn parse_world_document(bytes: &[u8]) -> Result<Value, serde_json::Error> {
+        parse_jsonc(bytes)
+    }
 }
 
 /// Reads a manifest's identity, display text and module kinds with the client's format rules.
@@ -99,6 +114,19 @@ pub fn summarize_manifest(bytes: &[u8]) -> Result<PackSummary, AdmissionError> {
         description: text("description"),
         resources: has_module(&["resources"]),
         behaviour: has_module(&["data", "script"]),
+        subpacks: declared_subpacks(&root),
+        subpacks_count: root["subpacks"].as_array().map(Vec::len),
+        script_dependencies: root["dependencies"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|dependency| {
+                let name = dependency["module_name"].as_str()?.trim();
+                let version = dependency["version"].as_str()?.trim();
+                (!name.is_empty() && !version.is_empty())
+                    .then(|| (name.to_owned(), version.to_owned()))
+            })
+            .collect(),
         dependencies: root["dependencies"]
             .as_array()
             .into_iter()
@@ -168,8 +196,15 @@ pub(crate) fn read_manifest_with_policy(
     if !has_resources {
         return Err(AdmissionError::InvalidModules);
     }
+    Ok(Manifest {
+        subpacks: declared_subpacks(&root),
+    })
+}
+
+/// Reads the same selectable folders for world settings and pack mounting.
+fn declared_subpacks(root: &Value) -> Vec<Subpack> {
     let subpacks = root["subpacks"].as_array().map_or(&[][..], Vec::as_slice);
-    let subpacks = subpacks
+    subpacks
         .iter()
         .filter_map(|subpack| {
             let folder = subpack["folder_name"].as_str()?;
@@ -180,8 +215,7 @@ pub(crate) fn read_manifest_with_policy(
                     memory_tier: crate::subpacks::manifest_memory_tier(subpack),
                 })
         })
-        .collect();
-    Ok(Manifest { subpacks })
+        .collect()
 }
 
 /// The engine version a pack's definitions load for, or `None` when the manifest states none the
@@ -226,6 +260,10 @@ mod tests {
             ]}"#;
         let summary = summarize_manifest(text.as_bytes()).unwrap();
         assert_eq!(summary.dependencies, [ID]);
+        assert_eq!(
+            summary.script_dependencies,
+            [("@minecraft/server".into(), "1.7.0".into())]
+        );
         assert_eq!(summary.id, ID);
         assert_eq!(summary.version, [1, 2, 3]);
         assert_eq!(

@@ -225,7 +225,9 @@ async fn shared_control_fixtures_cover_both_channel_prefixes_and_events() {
         .unwrap();
     let mut play = fixtures
         .iter()
-        .find(|fixture| fixture["channel"] == RELAY_CHANNEL_PLAY)
+        .find(|fixture| {
+            fixture["channel"] == RELAY_CHANNEL_PLAY && fixture["pack_metadata"] == true
+        })
         .unwrap()
         .clone();
     play["resume"] = welcome["resume"].clone();

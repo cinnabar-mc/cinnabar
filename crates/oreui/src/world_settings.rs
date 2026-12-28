@@ -317,7 +317,7 @@ fn create_general(
         segmented(canvas, view, [inner[0], y, inner[2], y + height], &choices)?;
         caption(
             canvas,
-            "Rust BDS requires a local unastar binary and saves worlds separately from BDS.",
+            "Rust BDS downloads automatically if needed and saves worlds separately from BDS.",
             inner,
             y + height + space(canvas, 2),
         )

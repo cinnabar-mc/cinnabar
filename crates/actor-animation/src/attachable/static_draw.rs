@@ -30,8 +30,9 @@ const POSTURES: [assets::MolangQuery; 4] = [
     assets::MolangQuery::IsSwimming,
 ];
 
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub(super) struct Inputs {
+    owner_locators: Option<Arc<RootLocators>>,
     first_person: bool,
     off_hand: bool,
     paperdoll: bool,
@@ -77,6 +78,7 @@ impl Inputs {
                 })
         };
         Self {
+            owner_locators: inherited.root_locators(),
             first_person: input.first_person,
             off_hand: input.off_hand,
             paperdoll: input.is_paperdoll,
@@ -283,28 +285,22 @@ fn captured(name: &str) -> bool {
 fn deterministic(assets: &RuntimeEntityAssets, op: MolangOp) -> bool {
     match op {
         MolangOp::LoadQuery(index)
-        | MolangOp::CallQuery(assets::MolangCall { symbol: index, .. }) => {
-            assets
-                .molang_symbols()
-                .get(index as usize)
-                .and_then(|symbol| assets::MolangQuery::from_name(&symbol.identifier))
-                .is_some_and(|query| match query {
-                    assets::MolangQuery::Blocking
-                    | assets::MolangQuery::HasTarget
-                    | assets::MolangQuery::IsUsingItem
-                    | assets::MolangQuery::MainHandItemUseDuration
-                    | assets::MolangQuery::ItemRemainingUseDuration
-                    | assets::MolangQuery::MainHandItemMaxDuration
-                    | assets::MolangQuery::GetAnimationFrame => true,
-                    query if POSTURES.contains(&query) => true,
-                    // Stock armour offsets read it; it is constant only while unimplemented.
-                    assets::MolangQuery::GetRootLocatorOffset => matches!(
-                        query.descriptor().handler,
-                        assets::MolangQueryHandler::Unimplemented
-                    ),
-                    _ => false,
-                })
-        }
+        | MolangOp::CallQuery(assets::MolangCall { symbol: index, .. }) => assets
+            .molang_symbols()
+            .get(index as usize)
+            .and_then(|symbol| assets::MolangQuery::from_name(&symbol.identifier))
+            .is_some_and(|query| match query {
+                assets::MolangQuery::Blocking
+                | assets::MolangQuery::HasTarget
+                | assets::MolangQuery::IsUsingItem
+                | assets::MolangQuery::MainHandItemUseDuration
+                | assets::MolangQuery::ItemRemainingUseDuration
+                | assets::MolangQuery::MainHandItemMaxDuration
+                | assets::MolangQuery::GetAnimationFrame
+                | assets::MolangQuery::GetRootLocatorOffset => true,
+                query if POSTURES.contains(&query) => true,
+                _ => false,
+            }),
         MolangOp::Call(
             MolangFunction::Random
             | MolangFunction::RandomInteger

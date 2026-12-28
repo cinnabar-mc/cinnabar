@@ -64,7 +64,7 @@ async fn transfer_during_held_preparation_ends_startup_before_release() {
         time(1),
         terminal(
             bridge::contract::KIND_TRANSFER,
-            serde_json::json!({"address":"next.example.test","port":19133,"reload_world":true}),
+            serde_json::json!({"address":"localhost","port":19133,"reload_world":true,"loopback":true}),
         ),
         time(2),
     ]);
@@ -80,9 +80,9 @@ async fn transfer_during_held_preparation_ends_startup_before_release() {
         .expect("the transfer must finish startup while preparation is held")
         .expect_err("a transferred startup must not succeed");
     let target = error.server_transfer().expect("the validated transfer");
-    assert_eq!(target.host, "next.example.test");
+    assert_eq!(target.host, "localhost");
     assert_eq!(target.port, 19133);
-    assert!(target.reload_world);
+    assert!(target.reload_world && target.loopback);
 }
 
 #[tokio::test]

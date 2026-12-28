@@ -226,11 +226,11 @@ closes_when = "Each matches a live server."
 
 [[gap]]
 id = "gameplay-shooter-items"
-kind = "defect"
+kind = "unverified"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
-paths = ["crates/gameplay/src/item_use/classify.rs", "crates/client-world/src/item/use_profile.rs"]
-summary = "minecraft:shooter items with ammunition entries or charge_on_draw do not work."
-closes_when = "Both shoot as native."
+paths = ["crates/gameplay/src/item_use.rs", "crates/gameplay/src/item_use/selection.rs", "crates/client-world/src/item/use_profile.rs"]
+summary = "Custom shooter release timing, ammunition prediction and use or attack cooldowns lack paired retail packet captures."
+closes_when = "Instant shots, early releases, completed charges and firing a loaded stack match retail packets, inventory and cooldowns."
 
 [[gap]]
 id = "gameplay-zero-use-duration"
@@ -436,6 +436,14 @@ summary = "Vanilla keeps some block items, such as slabs and leaves, apart by bl
 closes_when = "A version-matched packet comparison passes."
 
 [[gap]]
+id = "gameplay-creative-capacity"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/protocol/src/inventory/creative.rs", "crates/ui-screens/src/recipe_book.rs"]
+summary = "The shared Creative record budget and selection of entries beyond the first 65,536 lack a matched retail comparison."
+closes_when = "Matched clients retain the same catalogs and groups across the budget boundary and select the same items in late rows."
+
+[[gap]]
 id = "gameplay-creative-order"
 kind = "unverified"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
@@ -626,3 +634,11 @@ gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
 paths = ["app/src/semantic_controls/physical/ordered.rs", "crates/client-interaction/src/hotbar.rs"]
 summary = "In Bedrock 26.30 any hotbar selection, digit keys included, uses up the frame's wheel step, but the one-step limit here counts wheel events only."
 closes_when = "A wheel event after a digit key in the same frame leaves the digit's slot selected."
+
+[[gap]]
+id = "gameplay-mislabelled-item-blocks"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/protocol/src/inventory/air_blocks.rs", "app/src/runtime/network/equipment.rs"]
+summary = "Bedrock 26.30 drops any block a server names that is not the item's and restores the item's own, but here only air is dropped, a block item labelled with air is left with none, and a held item known only from its equipment packet keeps the label."
+closes_when = "A mislabelled block item is sent with its own block, and held items known only from equipment follow the same rule."

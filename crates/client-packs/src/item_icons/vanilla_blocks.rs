@@ -103,16 +103,17 @@ fn append_routes(
             icons.icons.push(session_icon(route, sprite));
         }
         if icons.block_sheets.len() < MAX_SESSION_ICONS
-            && let Some(sheet) =
-                render_model::equipment::blocks::overlay_face_sheet(&compiled.overlay, faces, None)
+            && let Some(sheet) = render_model::equipment::blocks::overlay_face_sheet_tinted(
+                &compiled.overlay,
+                faces,
+                None,
+                &|_| None,
+            )
         {
-            icons.block_sheets.push(session_icon(route, sheet));
             let flags = faces.iter().fold(0, |flags, &id| {
                 flags | compiled.overlay.materials[id as usize].flags
             });
-            icons
-                .block_material_flags
-                .insert(Arc::clone(&route.identifier), flags);
+            icons.push_sheet(session_icon(route, sheet.sprite), sheet.animation, flags);
         }
     }
 }

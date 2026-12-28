@@ -385,24 +385,26 @@ impl ControllerWalk<'_, '_, '_, '_, '_> {
                 .context
                 .attachable
                 .is_some_and(|input| input.worn);
-            let single_clip = |index| {
+            // Shortest-path sampling groups the clips of each state into one pose. A nested
+            // controller owns its own blend group and cannot share the parent's two poses.
+            let clips_only = |index| {
                 state_animations(assets, index).is_ok_and(|animations| {
-                    matches!(
-                        animations,
-                        [assets::EntityControllerAnimation {
-                            target: EntityControllerAnimationTarget::Clip(_),
-                            ..
-                        }]
-                    )
+                    animations.iter().all(|animation| {
+                        matches!(
+                            self.skin.target(animation),
+                            EntityControllerAnimationTarget::Clip(_)
+                        )
+                    })
                 })
             };
-            self.controllers[slot].blend_from = (worn
-                && state.blend_transition.get() > 0.0
-                && single_clip(state_index)
-                && single_clip(controller.first_state as usize + target as usize))
-            .then_some((current, entered_tick, self.frame_alpha()));
+            let blending = state.blend_transition.get() > 0.0
+                && (!state.blend_via_shortest_path
+                    || (clips_only(state_index)
+                        && clips_only(controller.first_state as usize + target as usize)));
+            self.controllers[slot].blend_from =
+                blending.then_some((current, entered_tick, self.frame_alpha()));
             chain.follow(current, target);
-            chain.ended |= worn;
+            chain.ended |= worn || blending;
             current = target;
             entered_tick = self.evaluator.anim_tick;
             let entered = assets

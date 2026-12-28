@@ -344,7 +344,14 @@ impl WorldStream {
             return false;
         }
         let admitted = self.requests.consume_admitted_reply(key);
-        if !self.requests.is_expected(key) {
+        let expected = self.requests.is_expected(key)
+            || (admitted
+                && matches!(
+                    entry.result,
+                    PreparedSubChunkResult::Decoded(_) | PreparedSubChunkResult::AllAir
+                )
+                && self.requests.resume_late_reply(key));
+        if !expected {
             self.stats.publication_outcomes.stale =
                 self.stats.publication_outcomes.stale.saturating_add(1);
             if admitted && self.requests.consume_correlated_attempt(key) {
@@ -466,6 +473,10 @@ impl WorldStream {
     pub(super) fn apply_immediate(&mut self, event: WorldEvent, sequence: Option<u64>) {
         match event {
             WorldEvent::DimensionHeights(heights) => {
+                // Earlier writes may still be decoding when admission installs the range.
+                if let Some(range) = self.authority.committing_custom_range(&heights) {
+                    self.discard_outside_height(range);
+                }
                 self.light_diagnostics.heights = heights;
             }
             WorldEvent::BiomeDefinitions(event) => {
@@ -499,8 +510,10 @@ impl WorldStream {
                         .requested_sub_chunks
                         .unwrap_or(range.sub_chunk_count)
                         .min(range.sub_chunk_count);
+                    let replaced = self.requests.take_column_attempts(key);
                     self.requests.purge_columns(&BTreeSet::from([key]));
                     self.enqueue_request(key, range.base_sub_chunk_y, count, sequence);
+                    self.requests.restore_column_attempts(replaced);
                 }
             }
             WorldEvent::BlockUpdates(_) | WorldEvent::SyncedBlockUpdates(_) => {
@@ -528,6 +541,11 @@ impl WorldStream {
                 );
                 self.publisher.radius_chunks = Some(cohort.radius.min(MAX_VIEW_RADIUS_CHUNKS));
                 if self.publisher.cohort != Some(cohort) {
+                    if self.retention.chunk_radius.is_none() {
+                        // A moving publisher can be the only scope change before a grant.
+                        self.retention.retention_due = true;
+                        self.retention.retention_cursor = None;
+                    }
                     self.reset_light_column_waits();
                     if self.publisher.provisional_rebase {
                         self.publisher.required_columns =
@@ -667,6 +685,7 @@ impl WorldStream {
             .requests(range.sub_chunk_count)
             .expect("inline LevelChunk packets are prepared on workers");
         let (biomes, block_entities) = decoded;
+        let replaced = self.requests.take_column_attempts(key);
         let biome_dirty = {
             #[cfg(feature = "tracy")]
             let _zone = tracing::info_span!("stream.request_column_replace").entered();
@@ -697,6 +716,7 @@ impl WorldStream {
             return;
         }
         self.enqueue_request(key, range.base_sub_chunk_y, count, sequence);
+        self.requests.restore_column_attempts(replaced);
         if has_authoritative_upper_air {
             let first_air_y = range
                 .base_sub_chunk_y

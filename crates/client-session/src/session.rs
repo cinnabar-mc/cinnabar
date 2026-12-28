@@ -77,6 +77,18 @@ pub enum NetworkFailureOrigin {
 pub struct SessionTransferTarget {
     pub host: String,
     pub port: u16,
+    /// The core found both servers on this device, so following the transfer needs no trust check.
+    pub loopback: bool,
+}
+
+impl From<&protocol::ServerTransferEvent> for SessionTransferTarget {
+    fn from(transfer: &protocol::ServerTransferEvent) -> Self {
+        Self {
+            host: transfer.host.clone(),
+            port: transfer.port,
+            loopback: transfer.loopback,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -110,11 +122,13 @@ pub enum NetworkControlEvent<P = ()> {
         packs: P,
         /// Whether the server sent terrain before spawn; Dragonfly sends none until initialized.
         terrain_before_spawn: bool,
-        /// StartGame's hashed world identity, absent when no level ID was supplied.
+        /// StartGame's cache candidate, including worlds with an empty level ID.
         level_identity: Option<u64>,
         /// The level display name supplied at login.
         level_name: Arc<str>,
     },
+    /// Startup recovery flushed initialization before presentation requested it.
+    StartupInitializationSent,
     SubChunkRequestSent {
         receipt: SubChunkRequestReceipt,
         sent_at: Instant,

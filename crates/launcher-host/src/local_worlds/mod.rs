@@ -12,6 +12,7 @@ mod download;
 mod export;
 #[cfg(test)]
 mod export_tests;
+mod file_cache;
 mod import;
 mod junction;
 mod level_dat;
@@ -23,7 +24,11 @@ mod process;
 mod provision;
 mod startup_timing;
 mod store;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "other crates only need the fake runner")
+)]
 mod test_support;
 mod translated;
 mod translated_setup;
@@ -36,7 +41,7 @@ pub use android_trust::refresh as refresh_android_server_trust;
 pub use core_link::{CoreLink, CoreRoute};
 pub use import::{WORLD_ARCHIVE_EXTENSION, is_world_archive};
 pub use local_terrain::LocalTerrain;
-pub use manager::{Host, Manager};
+pub use manager::{Host, Manager, WorldList};
 pub use packs::MAX_PACK_ARCHIVE_BYTES;
 pub use world::WorldError;
 
@@ -136,7 +141,22 @@ fn android_runtime_dir(user_data_root: &Path) -> PathBuf {
 
 /// A manager over the worlds in `root` with no server runners, for code that drives one in tests.
 #[cfg(any(test, feature = "test-support"))]
-pub fn open_store(root: std::path::PathBuf) -> Result<Manager, WorldError> {
+pub fn open_store(root: PathBuf) -> Result<Manager, WorldError> {
+    Ok(Manager::from_parts(test_store(root)?))
+}
+
+/// A test server that holds its save until the sender is dropped.
+#[cfg(feature = "test-support")]
+pub fn open_saving_store(root: PathBuf) -> Result<(Manager, Sender<()>), WorldError> {
+    let mut parts = test_store(root)?;
+    let (runner, save) = test_support::FakeRunner::saving();
+    parts.unastar = Some(Arc::new(runner));
+    Ok((Manager::from_parts(parts), save))
+}
+
+/// A local test store with consent already recorded.
+#[cfg(any(test, feature = "test-support"))]
+fn test_store(root: PathBuf) -> Result<manager::Parts, WorldError> {
     let store = Arc::new(store::Store::open(root.clone())?);
     let mut parts = manager::Parts::new(store);
     let setup = Arc::new(provision::Provisioner::new(
@@ -146,7 +166,7 @@ pub fn open_store(root: std::path::PathBuf) -> Result<Manager, WorldError> {
     setup.set_runtime(provision::RuntimeInfo::native());
     setup.accept_eula()?;
     parts.setup = Some(setup);
-    Ok(Manager::from_parts(parts))
+    Ok(parts)
 }
 
 /// Ends a start or another wait once its [`CancelHandle`] is dropped.

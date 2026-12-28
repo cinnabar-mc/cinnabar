@@ -56,6 +56,7 @@ fn core_stream_fixture_decodes_in_order() {
         }
     );
     assert!(handoff.client_cache && handoff.packs_required);
+    assert!(handoff.pack_metadata.is_none(), "legacy core handoff");
     let [selected] = &handoff.packs[..] else {
         panic!("one pack expected")
     };
@@ -99,7 +100,8 @@ fn core_stream_fixture_decodes_in_order() {
         SessionTransfer {
             address: "play.example.net".into(),
             port: 19132,
-            reload_world: false
+            reload_world: false,
+            loopback: false,
         }
     );
 }

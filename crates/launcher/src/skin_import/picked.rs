@@ -35,7 +35,7 @@ pub fn admit(files: &[(&str, u64)], cape: bool) -> Result<(), SkinImportError> {
             if png.replace(stem.to_owned()).is_some() {
                 return Err(SkinImportError::Metadata);
             }
-            resource_pack::MAX_PACK_TEXTURE_BYTES
+            resource_pack::MAX_INLINE_TEXTURE_BYTES
         } else if let Some(stem) = lower.strip_suffix(".json").filter(|_| !cape) {
             if json.replace(stem.to_owned()).is_some() {
                 return Err(SkinImportError::Metadata);
@@ -98,7 +98,7 @@ mod tests {
     #[test]
     fn metadata_admission_rejects_invalid_large_and_unrelated_files() {
         for files in [
-            vec![("skin.png", resource_pack::MAX_PACK_TEXTURE_BYTES + 1)],
+            vec![("skin.png", resource_pack::MAX_INLINE_TEXTURE_BYTES + 1)],
             vec![("../skin.png", 1)],
             vec![("skin.png", 1), ("other.json", 1)],
             vec![("skin.png", 1), ("skin.json", 1), ("extra.png", 1)],

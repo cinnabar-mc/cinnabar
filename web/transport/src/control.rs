@@ -16,6 +16,8 @@ pub(crate) struct Hello {
     pub generation: u64,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub join: u64,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub pack_metadata: bool,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub user_agent: String,
     #[serde(default, skip_serializing_if = "is_false")]
@@ -40,6 +42,7 @@ impl Hello {
                 Channel::Control => 0,
                 Channel::Play { join } => join,
             },
+            pack_metadata: matches!(channel, Channel::Play { .. }),
             user_agent: browser_user_agent(),
             apple_mobile: browser_apple_mobile(),
         }

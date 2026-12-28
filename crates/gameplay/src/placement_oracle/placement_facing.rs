@@ -14,7 +14,9 @@ pub(crate) fn facing_states(
     yaw: f32,
 ) -> Option<Map<String, Value>> {
     let (keys, rotation) = match identifier {
-        "minecraft:dispenser" => (&["facing_direction", "triggered_bit"][..], 0.0),
+        "minecraft:dispenser" | "minecraft:dropper" => {
+            (&["facing_direction", "triggered_bit"][..], 0.0)
+        }
         "minecraft:piston" | "minecraft:sticky_piston" => (&["facing_direction"][..], 180.0),
         _ => return None,
     };

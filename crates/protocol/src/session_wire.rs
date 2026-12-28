@@ -128,8 +128,14 @@ pub struct SessionHandoff {
     pub client_cache: bool,
     /// Whether the offer or the stack required the packs; a client that cannot apply one must leave.
     pub packs_required: bool,
+    /// The stack's own requirement, when the sender distinguishes it from the offer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stack_required: Option<bool>,
     /// Archives to apply, in application order.
     pub packs: Vec<HandoffPack>,
+    /// Absent in older handoffs and recordings that only describe selected archives.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pack_metadata: Option<Box<bridge::PackMetadata>>,
     /// The core's latency-trace ID for this connection, stamped on both processes' records; 0
     /// when the core is not tracing.
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -233,6 +239,9 @@ pub struct SessionTransfer {
     pub address: String,
     pub port: u16,
     pub reload_world: bool,
+    /// The core found both servers on this device, so following the transfer needs no trust check.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub loopback: bool,
 }
 
 /// Why the session ended.
@@ -347,6 +356,10 @@ fn invalid(reason: &'static str) -> BridgeError {
 mod tests;
 
 /// Whether an optional numeric field holds its absent value.
+fn is_false(value: &bool) -> bool {
+    !value
+}
+
 fn is_zero(value: &u64) -> bool {
     *value == 0
 }

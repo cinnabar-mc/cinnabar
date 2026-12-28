@@ -5,6 +5,35 @@ use crate::{
     EntityAssetKind, EntityAssetSource, EntityAssetSymbol,
 };
 use sha2::{Digest, Sha256};
+use std::path::Path;
+
+use super::{AssetSelection, AssetStartupError, LoadedAssets};
+
+const SYNTHETIC_FALLBACK_COLOR: u8 = 0xaa;
+
+/// Startup loader for fixtures using the original fallback art from this module.
+pub fn load_fixture_runtime_assets(
+    selection: AssetSelection,
+) -> Result<LoadedAssets, AssetStartupError> {
+    super::loading::load_runtime_assets_with_world_verifier(
+        selection,
+        &(),
+        verify_fixture_world_carrier,
+    )
+}
+
+/// Applies the pinned checks using the synthetic fallback tile's digest.
+pub(super) fn verify_fixture_world_carrier(
+    path: &Path,
+    runtime: &crate::RuntimeAssets,
+) -> Result<(), AssetStartupError> {
+    let tile = [SYNTHETIC_FALLBACK_COLOR; (crate::TILE_SIZE * crate::TILE_SIZE * 4) as usize];
+    super::world_provenance::verify_world_carrier_with_fallback(
+        path,
+        runtime,
+        Sha256::digest(tile).into(),
+    )
+}
 
 /// Installs the reviewed item facts beside a fixture's selected world carrier.
 pub fn write_pinned_item_facts(world_asset_path: &std::path::Path) {
@@ -29,6 +58,107 @@ pub fn write_pinned_facts(world_asset_path: &std::path::Path) {
 
 fn manifest() -> [u8; 32] {
     super::canonical_source_manifest_sha256(super::VANILLA_SOURCE_JSON)
+}
+
+/// A world carrier with distinct block art and a reserved fallback texture.
+pub fn synthetic_world_assets() -> crate::CompiledAssets {
+    use crate::{
+        BlockFlags, BlockVisual, CompiledAssets, CompiledBiomeAssets, ContributorRole,
+        LightProperties, Material, ModelQuad, ModelTemplate, TextureArray, TextureMip, TexturePage,
+        TextureRef, VisualKind, VisualSupport,
+        facts::{
+            block::{AIR_IDENTIFIER, RESERVED_BLOCK_NAME},
+            pack::{PINNED_BEHAVIOR_CUBES, PINNED_BEHAVIOR_NON_CUBES},
+        },
+        registry::pinned_block_identities,
+    };
+
+    let identities = pinned_block_identities();
+    let count = identities.len();
+    let diagnostic = BlockVisual::diagnostic(BlockFlags::CUBE_GEOMETRY, ContributorRole::Primary);
+    let cube = BlockVisual {
+        faces: [1; 6],
+        kind: VisualKind::Cube,
+        support: VisualSupport::Exact,
+        ..diagnostic
+    };
+    let mut visuals = vec![diagnostic; count];
+    let mut hashed = Vec::new();
+    for identity in identities {
+        let name = identity.name;
+        let visual = if name == AIR_IDENTIFIER {
+            BlockVisual {
+                flags: identity.flags,
+                contributor_role: identity.contributor_role,
+                kind: VisualKind::Invisible,
+                support: VisualSupport::Exact,
+                ..diagnostic
+            }
+        } else if name == RESERVED_BLOCK_NAME {
+            BlockVisual {
+                faces: [2; 6],
+                ..cube
+            }
+        } else if PINNED_BEHAVIOR_CUBES.contains(&name) {
+            cube
+        } else if let Some((_, kind)) = PINNED_BEHAVIOR_NON_CUBES
+            .iter()
+            .find(|(block, _)| *block == name)
+        {
+            BlockVisual {
+                kind: *kind,
+                model_template: 0,
+                flags: BlockFlags::empty(),
+                ..cube
+            }
+        } else {
+            diagnostic
+        };
+        visuals[identity.sequential_id as usize] = visual;
+        hashed.push((identity.network_hash, identity.sequential_id));
+    }
+    hashed.sort_unstable();
+    let mips = [16_u32, 8, 4, 2, 1]
+        .into_iter()
+        .map(|size| TextureMip {
+            size,
+            rgba8: [0x11, 0x77, SYNTHETIC_FALLBACK_COLOR]
+                .into_iter()
+                .flat_map(|color| std::iter::repeat_n(color, (size * size * 4) as usize))
+                .collect(),
+        })
+        .collect::<Vec<_>>();
+    CompiledAssets {
+        visuals: visuals.into(),
+        light_properties: vec![LightProperties::new(0, 15).unwrap(); count].into(),
+        hashed: hashed.into(),
+        materials: (0..3)
+            .map(|layer| Material {
+                texture: TextureRef::new(0, layer).unwrap(),
+                ..Material::unvaried()
+            })
+            .collect(),
+        model_templates: Box::new([ModelTemplate {
+            quad_start: 0,
+            quad_count: 1,
+            flags: 0,
+        }]),
+        model_quads: Box::new([ModelQuad {
+            positions: [[0, 0, 0], [0, 256, 0], [256, 256, 0], [256, 0, 0]],
+            uvs: [[0, 0], [0, 4096], [4096, 4096], [4096, 0]],
+            material: 1,
+            flags: 0,
+        }]),
+        animations: Box::new([]),
+        animation_frames: Box::new([]),
+        texture_pages: vec![TexturePage::new(TextureArray {
+            layers: 3,
+            mips: mips.into(),
+        })]
+        .into(),
+        biomes: CompiledBiomeAssets::diagnostic(),
+        provenance: *crate::pinned_world_provenance(),
+    }
 }
 
 /// An entity carrier with one original source; `seed` varies its identity.

@@ -97,22 +97,14 @@ pub(super) fn observe(
     };
     runtime.observe_armor_equip(armor_equip, armor_slot.is_some());
     let riptide_at = |position| {
-        selected_riptide_use(
-            player_runtime,
-            stream.authority(),
-            context
-                .physics
+        let wet = context.physics.as_deref().is_some_and(|physics| {
+            let rain = context
+                .weather
                 .as_deref()
-                .is_some_and(|physics| physics.in_water())
-                || riptide::in_rain(
-                    stream,
-                    position,
-                    context
-                        .weather
-                        .as_deref()
-                        .map_or(0.0, |weather| weather.current_rain_level),
-                ),
-        )
+                .map_or(0.0, |weather| weather.current_rain_level);
+            physics.in_water() || riptide::in_rain(stream, position, physics.body_size()[1], rain)
+        });
+        selected_riptide_use(player_runtime, stream.authority(), wet)
     };
     // The completed local pose remains available while its movement input waits in the FIFO.
     // Server reconciliation reads item facts; only local action observation captures releases.
@@ -163,6 +155,16 @@ pub(super) fn observe(
         ready: match air_use {
             Some(AirUse::Hold { needs, .. }) => {
                 creative || needs_met(player_runtime, stream.authority(), needs)
+            }
+            Some(AirUse::ServerRepeat {
+                shooter: Some(_), ..
+            }) => {
+                creative
+                    || needs_met(
+                        player_runtime,
+                        stream.authority(),
+                        assets::item_use::ItemUseRequirement::Arrow,
+                    )
             }
             Some(AirUse::GlideRocket) => context.physics.as_deref().is_some_and(|physics| {
                 physics.is_active() && physics.mode() == sim::MovementMode::Gliding
@@ -241,6 +243,12 @@ pub(crate) fn admit(
             .inventory
             .ledger_mut()
             .settle_use_slot_change(slot, revision, &change);
+    }
+    if let Some(source) = runtime.take_ammunition() {
+        player_runtime
+            .inventory
+            .ledger_mut()
+            .settle_ammunition(source);
     }
     if let Some((revision, change)) = runtime.take_armor_change() {
         player_runtime

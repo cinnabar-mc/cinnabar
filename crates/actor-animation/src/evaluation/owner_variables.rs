@@ -73,6 +73,11 @@ impl<'a> ActorAnimationVariables<'a> {
         self.item_context
     }
 
+    /// Root model offsets are shared across all equipment evaluating on this actor.
+    pub(crate) fn root_locators(self) -> Option<Arc<RootLocators>> {
+        self.rig?.1.layer_models.rest_pivots.locators.clone()
+    }
+
     /// Selected owner component facts also serve owning-entity queries on held attachables.
     pub(crate) fn item_timings(self) -> (Option<protocol::KineticWeaponTiming>, Option<f32>) {
         self.item_context.map_or((None, None), |context| {
@@ -214,6 +219,12 @@ impl<'a> ActorAnimationVariables<'a> {
     /// The catalog that owns these retained rig script values.
     pub(crate) fn asset_catalog(self) -> Option<&'a RuntimeEntityAssets> {
         self.assets
+    }
+
+    /// Only reuse a rig's prepared models while its geometry indices name the same catalog.
+    pub(crate) fn layer_models(self) -> Option<&'a rest_pivots::LayerModels> {
+        let models = &self.rig?.1.layer_models;
+        std::ptr::eq(models.catalog.as_ptr(), self.assets?).then_some(models)
     }
 
     /// Copies declared owner variables into the attachable catalog by name.

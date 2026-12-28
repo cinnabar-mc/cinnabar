@@ -2,7 +2,7 @@
 
 use super::{MAX_LIVE_PARTICLES, ParticleSystem};
 use crate::{
-    def::{Motion, Rate},
+    def::Rate,
     emitter::{Outputs, SpawnRequest},
 };
 
@@ -43,7 +43,7 @@ impl ParticleSystem {
         // so later block origins cannot move or retest earlier particles.
         if !matches!(def.emitter.rate, Rate::Manual { .. })
             || def.emitter.local_position
-            || matches!(def.particle.motion, Motion::Parametric { .. })
+            || def.particle.parametric.is_some()
             || def.particle.kill_plane.is_some()
         {
             return self.spawn(&request(1));

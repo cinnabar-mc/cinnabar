@@ -4,13 +4,18 @@ use super::*;
 use protocol::Packet;
 
 #[tokio::test]
-async fn status_only_delimiters_reach_the_writer_and_keep_its_failure_path() {
+async fn status_only_delimiters_report_startup_initialization_only_after_a_successful_write() {
     struct Opportunities {
         observed: Arc<Mutex<Vec<(usize, bool)>>>,
         fail: bool,
     }
     impl OutboundSession for Opportunities {
         type Error = &'static str;
+
+        // The first cache opportunity takes the one-shot initialization packets.
+        fn initialization_pending(&self) -> bool {
+            self.observed.lock().unwrap().is_empty()
+        }
 
         /// Records the actual write boundary and optionally models a stopped writer.
         async fn send_batch(
@@ -39,6 +44,7 @@ async fn status_only_delimiters_reach_the_writer_and_keep_its_failure_path() {
             .unwrap();
         drop(commands);
         let (hooks, mut received) = mpsc::unbounded_channel();
+        let (controls, mut events) = mpsc::channel::<NetworkControlEvent>(1);
         let (_shutdown, shutdown_rx) = watch::channel(false);
         super::super::outbound::run_outbound(super::super::outbound::OutboundRuntime {
             outbound: Opportunities {
@@ -46,7 +52,7 @@ async fn status_only_delimiters_reach_the_writer_and_keep_its_failure_path() {
                 fail,
             },
             commands: receiver,
-            control_event_tx: mpsc::channel::<NetworkControlEvent>(1).0,
+            control_event_tx: controls,
             hooks,
             shutdown_rx,
             experience_gate: Arc::default(),
@@ -66,7 +72,12 @@ async fn status_only_delimiters_reach_the_writer_and_keep_its_failure_path() {
                 hook,
                 super::super::outbound::PumpHook::CommandsClosed
             ));
+            assert!(matches!(
+                events.try_recv(),
+                Ok(NetworkControlEvent::StartupInitializationSent)
+            ));
         }
+        assert!(events.try_recv().is_err());
     }
 }
 
