@@ -133,7 +133,8 @@ fn winning_materials<'a>(
     // The sidecar can retain the base pack's alias, even if this build knows no alias.
     let alias = binding_name
         .filter(|&key| key != name && Some(key) != bare)
-        .or_else(|| legacy_resource_pack_block_alias(name));
+        // A bare session identifier can belong to a server-defined custom block.
+        .or_else(|| bare.and_then(|_| legacy_resource_pack_block_alias(name)));
     [alias, bare, Some(name)]
         .into_iter()
         .flatten()

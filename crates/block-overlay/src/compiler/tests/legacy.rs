@@ -203,6 +203,25 @@ fn applying_legacy_textures_prefers_pack_layer_then_spelling() {
     }
 }
 
+#[test]
+fn unqualified_custom_blocks_use_only_their_exact_texture_key() {
+    let view = legacy_view(&[
+        json!({"sea_lantern":{"textures":"brick"}}),
+        json!({"seaLantern":{"textures":"other"}}),
+    ]);
+    let blocks = empty_definitions(&["sea_lantern"]);
+    assert_eq!(blocks.blocks.len(), 1);
+    for hashed in [false, true] {
+        let compiled = compile_block_overlay(&view, &blocks, hashed, None).unwrap();
+        assert_eq!(face_color(&compiled.overlay, 0, BlockFace::Up), COLORS[7].1);
+    }
+    let bindings = super::super::legacy::TextureBindings::new(&view);
+    assert_eq!(
+        bindings.texture("minecraft:sea_lantern", "sea_lantern", 0, false),
+        Some("other")
+    );
+}
+
 fn legacy_view(layers: &[Value]) -> LayeredPackView {
     let archives = layers
         .iter()

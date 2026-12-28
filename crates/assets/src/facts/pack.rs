@@ -2,8 +2,8 @@
 
 use super::rules::BLOCK_POLICY_BYTES;
 use crate::{
-    DIAGNOSTIC_MATERIAL, EntityRenderMaterial, Material, ModelQuad, ModelTemplate, TextureRef,
-    VisualKind, model_template_parts,
+    Animation, DIAGNOSTIC_MATERIAL, EntityRenderMaterial, Material, ModelQuad, ModelTemplate,
+    NO_ANIMATION, TextureRef, VisualKind, model_template_parts,
 };
 use serde::Deserialize;
 use std::{
@@ -27,17 +27,36 @@ pub const PINNED_BEHAVIOR_NON_CUBES: [(&str, VisualKind); 2] = [
     ("minecraft:shelf_mushroom", VisualKind::Model),
 ];
 
-/// Checks a material and every positional alternative in a valid material table.
-pub fn uses_fallback_texture(
+/// Checks the base texture and flipbook frames of a material in valid carrier tables.
+pub fn material_texture_refs<'a>(
+    material: Material,
+    animations: &[Animation],
+    frames: &'a [TextureRef],
+) -> impl Iterator<Item = TextureRef> + 'a {
+    let frames = if material.animation == NO_ANIMATION {
+        &[]
+    } else {
+        let animation = animations[material.animation as usize];
+        &frames[animation.frame_start as usize..][..animation.frame_count as usize]
+    };
+    std::iter::once(material.texture).chain(frames.iter().copied())
+}
+
+/// Checks the sampled textures of a material and all positional alternatives in valid tables.
+pub fn uses_invalid_texture(
     materials: &[Material],
+    animations: &[Animation],
+    frames: &[TextureRef],
     id: u32,
-    is_missing_tile: impl Fn(TextureRef) -> bool,
+    is_invalid: impl Fn(TextureRef) -> bool,
 ) -> bool {
     let material = materials[id as usize];
     let variations = (0..material.variation_count).map(|index| material.variation_start + index);
-    std::iter::once(id)
-        .chain(variations)
-        .any(|id| id == DIAGNOSTIC_MATERIAL || is_missing_tile(materials[id as usize].texture))
+    std::iter::once(id).chain(variations).any(|id| {
+        id == DIAGNOSTIC_MATERIAL
+            || material_texture_refs(materials[id as usize], animations, frames)
+                .any(|texture| texture == TextureRef::DIAGNOSTIC || is_invalid(texture))
+    })
 }
 
 /// Requires a model to draw at least one quad and use no fallback material in its parts.

@@ -3,12 +3,12 @@
 use std::{collections::BTreeSet, path::Path};
 
 use assets::{
-    BlockFace, CompiledAssets, DIAGNOSTIC_MATERIAL, RegistryRecord, VisualKind,
+    BlockFace, CompiledAssets, RegistryRecord, TextureRef, VisualKind,
     facts::{
         block::RESERVED_BLOCK_NAME,
         pack::{
-            PINNED_BEHAVIOR_CUBES, PINNED_BEHAVIOR_NON_CUBES, model_quads_are_textured,
-            uses_fallback_texture,
+            PINNED_BEHAVIOR_CUBES, PINNED_BEHAVIOR_NON_CUBES, material_texture_refs,
+            model_quads_are_textured, uses_invalid_texture,
         },
     },
     material_keys::MaterialKeys,
@@ -43,27 +43,41 @@ pub(super) fn verify(
             format!("pinned vanilla registry has no known cube visual for {RESERVED_BLOCK_NAME}")
         })?
         .faces[BlockFace::Down as usize];
-    if fallback == DIAGNOSTIC_MATERIAL {
+    let missing_tile = compiled.materials[fallback as usize].texture;
+    let missing_textures = keys
+        .materials(MISSING_TILE_TEXTURE_KEY)
+        .iter()
+        .flat_map(|&id| {
+            material_texture_refs(
+                compiled.materials[id as usize],
+                &compiled.animations,
+                &compiled.animation_frames,
+            )
+        })
+        .collect::<BTreeSet<_>>();
+    if missing_tile == TextureRef::DIAGNOSTIC || !missing_textures.contains(&missing_tile) {
         return Err(format!(
             "pinned vanilla compilation produced no missing_tile fallback texture for {RESERVED_BLOCK_NAME}"
         ));
     }
-    let missing_textures = keys
-        .materials(MISSING_TILE_TEXTURE_KEY)
-        .iter()
-        .copied()
-        .chain([fallback])
-        .map(|id| compiled.materials[id as usize].texture)
-        .collect::<BTreeSet<_>>();
-    let is_fallback = |id| {
-        uses_fallback_texture(&compiled.materials, id, |texture| {
-            missing_textures.contains(&texture)
-        })
+    let is_invalid = |id, reserved| {
+        uses_invalid_texture(
+            &compiled.materials,
+            &compiled.animations,
+            &compiled.animation_frames,
+            id,
+            |texture| {
+                if reserved {
+                    texture != missing_tile
+                } else {
+                    missing_textures.contains(&texture)
+                }
+            },
+        )
     };
 
-    for (name, kind) in PINNED_BEHAVIOR_CUBES
-        .map(|name| (name, VisualKind::Cube))
-        .into_iter()
+    for (name, kind) in std::iter::once((RESERVED_BLOCK_NAME, VisualKind::Cube))
+        .chain(PINNED_BEHAVIOR_CUBES.map(|name| (name, VisualKind::Cube)))
         .chain(PINNED_BEHAVIOR_NON_CUBES)
     {
         let mut states = records
@@ -75,15 +89,16 @@ pub(super) fn verify(
         }
         for record in states {
             let visual = &compiled.visuals[record.sequential_id as usize];
+            let rejects = |id| is_invalid(id, name == RESERVED_BLOCK_NAME);
             let textured = visual.kind == kind
                 && if kind == VisualKind::Cube {
-                    !visual.faces.into_iter().any(is_fallback)
+                    !visual.faces.into_iter().any(rejects)
                 } else {
                     model_quads_are_textured(
                         &compiled.model_templates,
                         &compiled.model_quads,
                         visual.model_template,
-                        is_fallback,
+                        rejects,
                     )
                 };
             if !textured {

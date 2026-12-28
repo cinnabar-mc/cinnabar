@@ -67,18 +67,12 @@ impl BlockTextureMap {
         self.component_crosses.get(identifier).copied()
     }
 
-    /// Finds the qualified vanilla key before the bare key, without legacy aliases.
+    /// Shares world binding precedence while accepting bare vanilla identifiers from callers.
     fn exact_entry(&self, block_name: &str) -> Option<&BlockSourceEntry> {
-        match block_name.split_once(':') {
-            Some(("minecraft", bare)) => self
-                .entries
-                .get(block_name)
-                .or_else(|| self.entries.get(bare)),
-            Some(_) => self.entries.get(block_name),
-            None => self
-                .entries
-                .get(format!("minecraft:{block_name}").as_str())
-                .or_else(|| self.entries.get(block_name)),
+        if block_name.contains(':') {
+            self.world_entry(block_name)
+        } else {
+            self.world_entry(&format!("minecraft:{block_name}"))
         }
     }
 

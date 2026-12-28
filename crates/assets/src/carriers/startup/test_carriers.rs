@@ -41,20 +41,11 @@ pub fn synthetic_world_assets() -> crate::CompiledAssets {
             block::RESERVED_BLOCK_NAME,
             pack::{PINNED_BEHAVIOR_CUBES, PINNED_BEHAVIOR_NON_CUBES},
         },
-        pinned_block_state_by_name,
+        registry::pinned_block_identities,
     };
 
-    let reserved = pinned_block_state_by_name(RESERVED_BLOCK_NAME).unwrap() as usize;
-    let cubes =
-        PINNED_BEHAVIOR_CUBES.map(|name| pinned_block_state_by_name(name).unwrap() as usize);
-    let models = PINNED_BEHAVIOR_NON_CUBES
-        .map(|(name, kind)| (pinned_block_state_by_name(name).unwrap() as usize, kind));
-    let count = 1 + cubes
-        .into_iter()
-        .chain(models.map(|(id, _)| id))
-        .chain([reserved])
-        .max()
-        .unwrap();
+    let identities = pinned_block_identities();
+    let count = identities.len();
     let diagnostic = BlockVisual::diagnostic(BlockFlags::CUBE_GEOMETRY, ContributorRole::Primary);
     let cube = BlockVisual {
         faces: [1; 6],
@@ -64,21 +55,33 @@ pub fn synthetic_world_assets() -> crate::CompiledAssets {
     };
     let mut visuals = vec![diagnostic; count];
     visuals[0] = cube;
-    for id in cubes {
-        visuals[id] = cube;
-    }
-    for (id, kind) in models {
-        visuals[id] = BlockVisual {
-            kind,
-            model_template: 0,
-            flags: BlockFlags::empty(),
-            ..cube
+    let mut hashed = vec![(0xdbf4_4120, 0)];
+    for identity in identities {
+        let name = identity.name;
+        let visual = if name == RESERVED_BLOCK_NAME {
+            BlockVisual {
+                faces: [2; 6],
+                ..cube
+            }
+        } else if PINNED_BEHAVIOR_CUBES.contains(&name) {
+            cube
+        } else if let Some((_, kind)) = PINNED_BEHAVIOR_NON_CUBES
+            .iter()
+            .find(|(block, _)| *block == name)
+        {
+            BlockVisual {
+                kind: *kind,
+                model_template: 0,
+                flags: BlockFlags::empty(),
+                ..cube
+            }
+        } else {
+            continue;
         };
+        visuals[identity.sequential_id as usize] = visual;
+        hashed.push((identity.network_hash, identity.sequential_id));
     }
-    visuals[reserved] = BlockVisual {
-        faces: [2; 6],
-        ..cube
-    };
+    hashed.sort_unstable();
     let mips = [16_u32, 8, 4, 2, 1]
         .into_iter()
         .map(|size| TextureMip {
@@ -92,7 +95,7 @@ pub fn synthetic_world_assets() -> crate::CompiledAssets {
     CompiledAssets {
         visuals: visuals.into(),
         light_properties: vec![LightProperties::new(0, 15).unwrap(); count].into(),
-        hashed: vec![(0xdbf4_4120, 0)].into(),
+        hashed: hashed.into(),
         materials: (0..3)
             .map(|layer| Material {
                 texture: TextureRef::new(0, layer).unwrap(),

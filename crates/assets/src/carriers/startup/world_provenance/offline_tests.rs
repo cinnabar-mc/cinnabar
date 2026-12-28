@@ -169,6 +169,95 @@ fn matching_provenance_does_not_admit_fallback_variations() {
     }
 }
 
+#[test]
+fn matching_provenance_rejects_diagnostic_reserved_faces_in_all_states() {
+    use crate::{
+        DIAGNOSTIC_MATERIAL, facts::block::RESERVED_BLOCK_NAME, registry::pinned_block_identities,
+    };
+
+    let mut states = pinned_block_identities()
+        .iter()
+        .filter(|state| state.name == RESERVED_BLOCK_NAME);
+    let first = states.next().unwrap();
+    let later = states.next().unwrap();
+    for (state, face) in [(first, BlockFace::East), (later, BlockFace::Down)] {
+        let mut fixture = crate::carriers::startup::test_carriers::synthetic_world_assets();
+        fixture.visuals[state.sequential_id as usize].faces[face as usize] = DIAGNOSTIC_MATERIAL;
+        assert_texture_rejected(&fixture, RESERVED_BLOCK_NAME);
+    }
+}
+
+#[test]
+fn matching_provenance_rejects_later_fallback_flipbook_frames() {
+    use crate::{
+        Animation, Material, facts::pack::PINNED_BEHAVIOR_CUBES, pinned_block_state_by_name,
+    };
+
+    let mut fixture = crate::carriers::startup::test_carriers::synthetic_world_assets();
+    let name = PINNED_BEHAVIOR_CUBES[0];
+    let id = pinned_block_state_by_name(name).unwrap() as usize;
+    let face = BlockFace::East as usize;
+    let good = fixture.materials[fixture.visuals[id].faces[face] as usize];
+    let reserved =
+        pinned_block_state_by_name(crate::facts::block::RESERVED_BLOCK_NAME).unwrap() as usize;
+    let missing =
+        fixture.materials[fixture.visuals[reserved].faces[BlockFace::Down as usize] as usize];
+    fixture.animations = Box::new([Animation {
+        frame_start: 0,
+        frame_count: 2,
+        ticks_per_frame: 1,
+        atlas_index: 0,
+        atlas_tile_variant: 0,
+        replicate: 1,
+        flags: 0,
+    }]);
+    fixture.animation_frames = Box::new([good.texture, missing.texture]);
+    let mut materials = fixture.materials.into_vec();
+    fixture.visuals[id].faces[face] = materials.len() as u32;
+    materials.push(Material {
+        animation: 0,
+        ..good
+    });
+    fixture.materials = materials.into();
+    assert_texture_rejected(&fixture, name);
+}
+
+#[test]
+fn matching_provenance_rejects_missing_or_redirected_protected_hash() {
+    use crate::{facts::pack::PINNED_BEHAVIOR_CUBES, registry::pinned_block_identities};
+
+    let fixture = crate::carriers::startup::test_carriers::synthetic_world_assets();
+    let name = PINNED_BEHAVIOR_CUBES[0];
+    let state = pinned_block_identities()
+        .iter()
+        .find(|state| state.name == name)
+        .unwrap();
+    let mut redirected = fixture.clone();
+    let index = fixture
+        .hashed
+        .binary_search_by_key(&state.network_hash, |&(hash, _)| hash)
+        .unwrap();
+    redirected.hashed[index].1 = 0;
+    assert_texture_rejected(&redirected, name);
+
+    let mut missing = fixture;
+    let mut hashes = missing.hashed.into_vec();
+    hashes.remove(index);
+    missing.hashed = hashes.into();
+    assert_texture_rejected(&missing, name);
+}
+
+/// Checks that a structurally valid same-provenance blob fails the block texture gate.
+fn assert_texture_rejected(fixture: &crate::CompiledAssets, name: &str) {
+    let runtime = RuntimeAssets::decode(&crate::encode_blob(fixture).unwrap()).unwrap();
+    assert_eq!(runtime.provenance(), &fixture.provenance);
+    let result = verify_world_carrier(Path::new("matching-provenance.mcbea"), &runtime);
+    assert!(
+        matches!(&result, Err(AssetStartupError::WorldBlockTexture { block, .. }) if *block == name),
+        "{result:?}"
+    );
+}
+
 /// Reads a local carrier through the worktree path without rewriting installed assets.
 fn decode_installed(path: &Path) -> RuntimeAssets {
     RuntimeAssets::decode(&std::fs::read(path).unwrap()).unwrap()

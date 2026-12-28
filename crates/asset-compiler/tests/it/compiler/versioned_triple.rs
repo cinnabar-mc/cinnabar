@@ -404,4 +404,78 @@ fn pinned_compile_requires_the_reserved_fallback_texture() {
     );
     assert!(stderr.contains(RESERVED_BLOCK_NAME), "{stderr}");
     assert!(!blob.exists() && !keys.exists());
+
+    // A normal texture on the reserved cube cannot stand in for missing_tile.
+    source["texture_data"]["custom_fallback"] = json!({"textures": "textures/blocks/missing"});
+    fs::write(&terrain, serde_json::to_vec(&source).unwrap()).unwrap();
+    fs::write(
+        pack.join("blocks.json"),
+        json!({(RESERVED_BLOCK_NAME): {"textures": "custom_fallback"}}).to_string(),
+    )
+    .unwrap();
+    let invalid = compile();
+    let stderr = String::from_utf8_lossy(&invalid.stderr);
+    assert!(
+        !invalid.status.success(),
+        "compiler accepted an unrelated reserved texture"
+    );
+    assert!(stderr.contains(RESERVED_BLOCK_NAME), "{stderr}");
+    assert!(!blob.exists() && !keys.exists());
+
+    source["texture_data"][MISSING_TILE_TEXTURE_KEY] =
+        json!({"textures": "textures/blocks/missing"});
+    source["texture_data"]["stone"] = json!({"textures": "textures/blocks/stone_flipbook"});
+    fs::write(&terrain, serde_json::to_vec(&source).unwrap()).unwrap();
+    fs::write(pack.join("blocks.json"), b"{}").unwrap();
+    write_png(
+        &pack,
+        "textures/blocks/stone_flipbook",
+        TILE_SIZE,
+        TILE_SIZE * 2,
+        &[
+            solid(TILE_SIZE, TILE_SIZE, [120, 120, 120, 255]),
+            solid(TILE_SIZE, TILE_SIZE, [200, 40, 80, 255]),
+        ]
+        .concat(),
+    );
+    fs::write(
+        pack.join("textures/flipbook_textures.json"),
+        br#"[{"flipbook_texture":"textures/blocks/stone_flipbook","atlas_tile":"stone"}]"#,
+    )
+    .unwrap();
+
+    let synthetic = run_assetc_compile(root, "{}", &pack, &registry, &light);
+    assert!(
+        synthetic.status.success(),
+        "{}",
+        String::from_utf8_lossy(&synthetic.stderr)
+    );
+    let runtime = RuntimeAssets::decode(&fs::read(&blob).unwrap()).unwrap();
+    let face = |id| {
+        runtime.material(
+            runtime
+                .resolve(NetworkIdMode::Sequential, id)
+                .face(assets::BlockFace::Down)
+                .material_id(),
+        )
+    };
+    let animated = face(records[1].sequential_id);
+    let missing_tile = face(id).texture;
+    let timeline = runtime.animations()[animated.animation as usize];
+    assert_ne!(animated.texture, missing_tile);
+    assert_eq!(
+        runtime.animation_frames()[timeline.frame_start as usize + 1],
+        missing_tile
+    );
+    fs::remove_file(&blob).unwrap();
+    fs::remove_file(&keys).unwrap();
+
+    let invalid = compile();
+    let stderr = String::from_utf8_lossy(&invalid.stderr);
+    assert!(
+        !invalid.status.success(),
+        "compiler accepted a missing_tile flipbook frame"
+    );
+    assert!(stderr.contains(PINNED_BEHAVIOR_CUBES[0]), "{stderr}");
+    assert!(!blob.exists() && !keys.exists());
 }

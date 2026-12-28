@@ -2,6 +2,47 @@ use super::support::*;
 use pack_compile_input::read_pack;
 
 #[test]
+fn exact_texture_accessors_accept_legacy_block_names() {
+    use serde_json::json;
+
+    for (alias, texture) in [
+        (true, json!("lantern")),
+        (
+            true,
+            json!({"west":"lantern", "east":"lantern", "down":"lantern", "up":"lantern", "north":"lantern", "south":"lantern"}),
+        ),
+        (
+            true,
+            json!({"side":"lantern", "down":"lantern", "up":"lantern"}),
+        ),
+        (false, json!("lantern")),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let mut blocks = json!({"seaLantern":{"textures":texture, "sound":"glass"}});
+        if !alias {
+            blocks["minecraft:sea_lantern"] = json!({"textures":{"side":"lantern"}});
+        }
+        write_pack(
+            directory.path(),
+            &blocks.to_string(),
+            r#"{"texture_data":{"lantern":{"textures":"textures/blocks/lantern"}}}"#,
+            EMPTY_FLIPBOOKS,
+        );
+        let pack = read_pack(directory.path()).unwrap();
+        for name in ["minecraft:sea_lantern", "sea_lantern"] {
+            let scalar = (alias && texture.is_string()).then_some("lantern");
+            let faces = texture.get("west").is_some().then_some(["lantern"; 6]);
+            let caps = texture.get("side").is_some().then_some(["lantern"; 3]);
+            assert_eq!(pack.blocks.get_exact_scalar(name), scalar);
+            assert_eq!(pack.blocks.get_exact_scalar_plain(name, "glass"), scalar);
+            assert_eq!(pack.blocks.get_exact_faces(name), faces);
+            assert_eq!(pack.blocks.get_exact_pillar(name), caps);
+            assert_eq!(pack.blocks.get_exact_side_caps(name), caps);
+        }
+    }
+}
+
+#[test]
 fn qualified_block_entry_supplies_exact_textures_and_leaf_metadata() {
     let directory = tempfile::tempdir().expect("qualified block pack");
     write_pack(
