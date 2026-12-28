@@ -5,6 +5,35 @@ use crate::{
     EntityAssetKind, EntityAssetSource, EntityAssetSymbol,
 };
 use sha2::{Digest, Sha256};
+use std::path::Path;
+
+use super::{AssetSelection, AssetStartupError, LoadedAssets};
+
+const SYNTHETIC_FALLBACK_COLOR: u8 = 0xaa;
+
+/// Startup loader for fixtures using the original fallback art from this module.
+pub fn load_fixture_runtime_assets(
+    selection: AssetSelection,
+) -> Result<LoadedAssets, AssetStartupError> {
+    super::loading::load_runtime_assets_with_world_verifier(
+        selection,
+        &(),
+        verify_fixture_world_carrier,
+    )
+}
+
+/// Applies the pinned checks using the synthetic fallback tile's digest.
+pub(super) fn verify_fixture_world_carrier(
+    path: &Path,
+    runtime: &crate::RuntimeAssets,
+) -> Result<(), AssetStartupError> {
+    let tile = [SYNTHETIC_FALLBACK_COLOR; (crate::TILE_SIZE * crate::TILE_SIZE * 4) as usize];
+    super::world_provenance::verify_world_carrier_with_fallback(
+        path,
+        runtime,
+        Sha256::digest(tile).into(),
+    )
+}
 
 /// Installs the reviewed item facts beside a fixture's selected world carrier.
 pub fn write_pinned_item_facts(world_asset_path: &std::path::Path) {
@@ -83,7 +112,7 @@ pub fn synthetic_world_assets() -> crate::CompiledAssets {
                 ..cube
             }
         } else {
-            continue;
+            diagnostic
         };
         visuals[identity.sequential_id as usize] = visual;
         hashed.push((identity.network_hash, identity.sequential_id));
@@ -93,7 +122,7 @@ pub fn synthetic_world_assets() -> crate::CompiledAssets {
         .into_iter()
         .map(|size| TextureMip {
             size,
-            rgba8: [0x11, 0x77, 0xaa]
+            rgba8: [0x11, 0x77, SYNTHETIC_FALLBACK_COLOR]
                 .into_iter()
                 .flat_map(|color| std::iter::repeat_n(color, (size * size * 4) as usize))
                 .collect(),

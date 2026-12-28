@@ -6,11 +6,9 @@ use crate::{BlockFace, NetworkIdMode, RuntimeAssets, VisualKind, VisualSupport};
 
 use crate::carriers::startup::{
     AssetStartupError, DEFAULT_ASSET_PATH, load_runtime_assets, select_asset_path,
+    test_carriers::verify_fixture_world_carrier,
 };
-use {
-    super::verify_world_carrier,
-    crate::{active_content_registry_protocol, pinned_block_registry_bytes},
-};
+use {super::verify_world_carrier, crate::registry::pinned_block_identities};
 
 #[test]
 fn installed_carriers_reject_stale_diagnostic_geometry() {
@@ -20,33 +18,39 @@ fn installed_carriers_reject_stale_diagnostic_geometry() {
         .parent()
         .unwrap();
     let active_path = root.join(DEFAULT_ASSET_PATH);
-    // This legacy filename and runtime ID identify the owner's captured failure fixture.
+    // The legacy filename identifies the owner's captured failure fixture.
     let stale_path = active_path.with_file_name("vanilla-v2168.mcbea");
-    if !active_path.is_file() || !stale_path.is_file() {
-        eprintln!("skipping carrier replay: installed active/legacy carriers absent");
+    if !active_path.is_file() {
+        eprintln!("skipping carrier replay: installed active carrier absent");
         return;
     }
-    let observed_id = 15844;
-    let records = crate::read_registry_for_protocol(
-        pinned_block_registry_bytes(),
-        active_content_registry_protocol(),
-    )
-    .unwrap();
-    let record = records
-        .iter()
-        .find(|record| record.sequential_id == observed_id)
-        .unwrap();
-    assert_eq!(record.name.as_ref(), "minecraft:mushroom_stem");
-
     let active = decode_installed(&active_path);
     verify_world_carrier(&active_path, &active).expect("active installed carrier matches checkout");
-    let block = active.resolve(NetworkIdMode::Sequential, observed_id);
-    assert_eq!(block.kind(), VisualKind::Cube);
-    assert_eq!(block.support(), VisualSupport::Exact);
-    assert_ne!(
-        block.face(BlockFace::Up).material_id(),
-        crate::DIAGNOSTIC_MATERIAL
-    );
+    let mut stems = pinned_block_identities()
+        .iter()
+        .filter(|state| state.name == "minecraft:mushroom_stem")
+        .peekable();
+    assert!(stems.peek().is_some());
+    for state in stems {
+        let block = active.resolve(NetworkIdMode::Sequential, state.sequential_id);
+        assert_eq!(block.kind(), VisualKind::Cube, "{}", state.canonical_state);
+        assert_eq!(
+            block.support(),
+            VisualSupport::Exact,
+            "{}",
+            state.canonical_state
+        );
+        assert_ne!(
+            block.face(BlockFace::Up).material_id(),
+            crate::DIAGNOSTIC_MATERIAL,
+            "{}",
+            state.canonical_state
+        );
+    }
+    if !stale_path.is_file() {
+        eprintln!("skipping legacy carrier replay: installed legacy carrier absent");
+        return;
+    }
 
     let error = load_runtime_assets(select_asset_path(Some(&stale_path), None))
         .expect_err("startup must reject the owner's stale world carrier");
@@ -63,13 +67,7 @@ fn installed_carriers_reject_stale_diagnostic_geometry() {
             .to_string()
             .contains(&stale_path.display().to_string())
     );
-    eprintln!(
-        "CARRIER_REPLAY id={observed_id} state={} active={:?}/{:?} active_air={:?} rejected={error}",
-        record.canonical_state,
-        block.kind(),
-        block.support(),
-        active.air_network_id(NetworkIdMode::Sequential),
-    );
+    eprintln!("CARRIER_REPLAY rejected={error}");
 }
 
 #[test]
@@ -87,7 +85,7 @@ fn matching_provenance_does_not_admit_cube_fallback_faces() {
     let reserved = pinned_block_state_by_name(RESERVED_BLOCK_NAME).unwrap() as usize;
     let reserved_material = fixture.visuals[reserved].faces[BlockFace::Down as usize];
     let runtime = RuntimeAssets::decode(&crate::encode_blob(&fixture).unwrap()).unwrap();
-    verify_world_carrier(path, &runtime).unwrap();
+    verify_fixture_world_carrier(path, &runtime).unwrap();
 
     // A different material can still sample exactly the same missing texture.
     let mut materials = fixture.materials.to_vec();
@@ -102,7 +100,7 @@ fn matching_provenance_does_not_admit_cube_fallback_faces() {
         stale.visuals[id].faces[BlockFace::East as usize] = material;
         let runtime = RuntimeAssets::decode(&crate::encode_blob(&stale).unwrap()).unwrap();
         assert_eq!(runtime.provenance(), &fixture.provenance);
-        let error = verify_world_carrier(path, &runtime).unwrap_err();
+        let error = verify_fixture_world_carrier(path, &runtime).unwrap_err();
         assert!(matches!(
             &error,
             AssetStartupError::WorldBlockTexture { path: actual, block, .. }
@@ -128,7 +126,7 @@ fn matching_provenance_rejects_a_fallback_snow_covered_side() {
 
     fixture.visuals[id].variant = BLOCK_VISUAL_VARIANT_COVERED_GRASS | good;
     let runtime = RuntimeAssets::decode(&crate::encode_blob(&fixture).unwrap()).unwrap();
-    verify_world_carrier(Path::new("matching-provenance.mcbea"), &runtime).unwrap();
+    verify_fixture_world_carrier(Path::new("matching-provenance.mcbea"), &runtime).unwrap();
 
     fixture.visuals[id].variant = BLOCK_VISUAL_VARIANT_COVERED_GRASS | missing;
     assert_texture_rejected(&fixture, name);
@@ -213,7 +211,7 @@ fn matching_provenance_does_not_admit_fallback_variations() {
         (fixture, PINNED_BEHAVIOR_NON_CUBES[0].0),
     ] {
         let runtime = RuntimeAssets::decode(&crate::encode_blob(&fixture).unwrap()).unwrap();
-        let error = verify_world_carrier(path, &runtime).unwrap_err();
+        let error = verify_fixture_world_carrier(path, &runtime).unwrap_err();
         assert!(matches!(
             error,
             AssetStartupError::WorldBlockTexture { block, .. } if block == name
@@ -314,9 +312,14 @@ fn matching_provenance_rejects_missing_or_redirected_pinned_hashes() {
         .iter()
         .find(|state| state.name == PINNED_BEHAVIOR_CUBES[0])
         .unwrap();
+    let stone = identities
+        .iter()
+        .find(|state| state.name == crate::facts::pack::PackBlock::Stone.identifier())
+        .unwrap();
     for (state, wrong_id) in [
         (protected, air.sequential_id),
         (later_reserved, first_reserved.sequential_id),
+        (stone, air.sequential_id),
     ] {
         let index = fixture
             .hashed
@@ -334,11 +337,90 @@ fn matching_provenance_rejects_missing_or_redirected_pinned_hashes() {
     }
 }
 
+#[test]
+fn matching_provenance_rejects_unrelated_art_on_all_reserved_faces() {
+    use crate::{
+        Material, TextureRef,
+        facts::{block::RESERVED_BLOCK_NAME, pack::PINNED_BEHAVIOR_CUBES},
+        pinned_block_state_by_name,
+        registry::pinned_block_identities,
+    };
+
+    let mut fixture = crate::carriers::startup::test_carriers::synthetic_world_assets();
+    let cube = pinned_block_state_by_name(PINNED_BEHAVIOR_CUBES[0]).unwrap() as usize;
+    let reserved = pinned_block_state_by_name(RESERVED_BLOCK_NAME).unwrap() as usize;
+    fixture.visuals[cube].faces[0] = fixture.visuals[reserved].faces[0];
+    let unrelated = fixture.materials.len() as u32;
+    let mut materials = fixture.materials.into_vec();
+    materials.push(Material {
+        texture: TextureRef::new(0, 3).unwrap(),
+        ..Material::unvaried()
+    });
+    fixture.materials = materials.into();
+    append_unrelated_texture(&mut fixture);
+    for state in pinned_block_identities()
+        .iter()
+        .filter(|state| state.name == RESERVED_BLOCK_NAME)
+    {
+        fixture.visuals[state.sequential_id as usize]
+            .faces
+            .fill(unrelated);
+    }
+    assert_texture_rejected(&fixture, RESERVED_BLOCK_NAME);
+}
+
+#[test]
+fn matching_provenance_rejects_unrelated_animation_on_the_first_reserved_face() {
+    use crate::{
+        Animation, Material, facts::block::RESERVED_BLOCK_NAME, pinned_block_state_by_name,
+    };
+
+    let mut fixture = crate::carriers::startup::test_carriers::synthetic_world_assets();
+    let reserved = pinned_block_state_by_name(RESERVED_BLOCK_NAME).unwrap() as usize;
+    let fallback = fixture.visuals[reserved].faces[BlockFace::Down as usize] as usize;
+    fixture.animations = Box::new([Animation {
+        frame_start: 0,
+        frame_count: 2,
+        ticks_per_frame: 1,
+        atlas_index: 0,
+        atlas_tile_variant: 0,
+        replicate: 1,
+        flags: 0,
+    }]);
+    // The other frame belongs to a texture none of the guarded blocks use.
+    let unrelated = append_unrelated_texture(&mut fixture);
+    fixture.animation_frames = Box::new([fixture.materials[fallback].texture, unrelated]);
+    let mut materials = fixture.materials.into_vec();
+    fixture.visuals[reserved].faces[BlockFace::Down as usize] = materials.len() as u32;
+    materials.push(Material {
+        animation: 0,
+        ..materials[fallback]
+    });
+    fixture.materials = materials.into();
+    assert_texture_rejected(&fixture, RESERVED_BLOCK_NAME);
+}
+
+/// Appends a layer whose original texels differ from both block and fallback art.
+fn append_unrelated_texture(fixture: &mut crate::CompiledAssets) -> crate::TextureRef {
+    let page = &mut fixture.texture_pages[0].texture;
+    let reference = crate::TextureRef::new(0, page.layers).unwrap();
+    page.layers += 1;
+    for mip in &mut page.mips {
+        let mut pixels = std::mem::take(&mut mip.rgba8).into_vec();
+        pixels.extend(std::iter::repeat_n(
+            0x44,
+            (mip.size * mip.size * 4) as usize,
+        ));
+        mip.rgba8 = pixels.into();
+    }
+    reference
+}
+
 /// Checks that a structurally valid same-provenance blob fails the block texture gate.
 fn assert_texture_rejected(fixture: &crate::CompiledAssets, name: &str) {
     let runtime = RuntimeAssets::decode(&crate::encode_blob(fixture).unwrap()).unwrap();
     assert_eq!(runtime.provenance(), &fixture.provenance);
-    let result = verify_world_carrier(Path::new("matching-provenance.mcbea"), &runtime);
+    let result = verify_fixture_world_carrier(Path::new("matching-provenance.mcbea"), &runtime);
     assert!(
         matches!(&result, Err(AssetStartupError::WorldBlockTexture { block, .. }) if *block == name),
         "{result:?}"

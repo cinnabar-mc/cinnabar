@@ -131,11 +131,10 @@ fn winning_materials<'a>(
 ) -> Option<&'a [CustomMaterialInstance]> {
     let bare = name.strip_prefix("minecraft:");
     // The sidecar can retain the base pack's alias, even if this build knows no alias.
-    let alias = binding_name
-        .filter(|&key| key != name && Some(key) != bare)
-        // A bare session identifier can belong to a server-defined custom block.
-        .or_else(|| bare.and_then(|_| legacy_resource_pack_block_alias(name)));
-    [alias, bare, Some(name)]
+    // Bare and non-vanilla session identifiers can belong to custom blocks.
+    let alias = bare.and_then(|_| legacy_resource_pack_block_alias(name));
+    let sidecar_alias = bare.and(binding_name);
+    [alias, sidecar_alias, bare, Some(name)]
         .into_iter()
         .flatten()
         .filter_map(|key| bindings.get(key))

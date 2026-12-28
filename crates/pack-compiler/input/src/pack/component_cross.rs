@@ -1,6 +1,9 @@
 //! Behavior-pack materials for the built-in cross and full-block geometries.
 
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::{BTreeMap, btree_map::Entry},
+    path::Path,
+};
 
 use assets::{AssetError, ModelFamily, RegistryRecord, legacy_resource_pack_block_alias};
 use protocol_ids::BlockRenderMethod;
@@ -67,12 +70,12 @@ pub(super) fn install(
             };
             (texture, None)
         };
-        // Retain the original resource binding so session packs can still override its alias.
+        let resource_binding = blocks.world_binding_name(identifier);
+        // Keep a cross's own spelling. A legacy alias can also bind other block identifiers.
         let name = if cross.is_none() {
             legacy_resource_pack_block_alias(name).unwrap_or(name)
         } else {
-            blocks
-                .world_binding_name(identifier)
+            resource_binding
                 .filter(|&key| key == identifier)
                 .unwrap_or(name)
         };
@@ -96,14 +99,29 @@ pub(super) fn install(
                 key: identifier.into(),
             });
         }
-        blocks.entries.insert(
-            name.into(),
-            BlockSourceEntry {
-                textures: TextureValue::Key(texture.into()),
-                sound: None,
-                extra: Default::default(),
-            },
-        );
+        let alias_metadata = resource_binding
+            .filter(|&key| key != name)
+            .and_then(|key| blocks.entries.get(key))
+            .map(|entry| (entry.sound.clone(), entry.extra.clone()));
+        match blocks.entries.entry(name.into()) {
+            Entry::Occupied(mut entry) => {
+                entry.get_mut().textures = TextureValue::Key(texture.into());
+            }
+            Entry::Vacant(entry) => {
+                let (sound, mut extra) = alias_metadata.unwrap_or_default();
+                if let Some(carried) = legacy_resource_pack_block_alias(identifier)
+                    .filter(|&alias| alias != name)
+                    .and_then(|alias| blocks.carried_only.get(alias))
+                {
+                    extra.insert("carried_textures".into(), carried.to_value());
+                }
+                entry.insert(BlockSourceEntry {
+                    textures: TextureValue::Key(texture.into()),
+                    sound,
+                    extra,
+                });
+            }
+        }
     }
     Ok(())
 }

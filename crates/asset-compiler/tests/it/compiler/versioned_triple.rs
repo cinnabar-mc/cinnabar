@@ -521,4 +521,54 @@ fn pinned_compile_requires_the_reserved_fallback_texture() {
     );
     assert!(stderr.contains(PINNED_BEHAVIOR_CUBES[0]), "{stderr}");
     assert!(!blob.exists() && !keys.exists());
+
+    // A repacked model samples fresh layers even when its source is missing_tile.
+    source["texture_data"]["stone"] = json!({"textures": "textures/blocks/stone"});
+    fs::write(&terrain, serde_json::to_vec(&source).unwrap()).unwrap();
+    fs::write(pack.join("textures/flipbook_textures.json"), b"[]").unwrap();
+    let shelf = records
+        .iter()
+        .find(|record| record.name.as_ref() == PINNED_BEHAVIOR_NON_CUBES[1].0)
+        .unwrap();
+    let definition = root
+        .join(BEHAVIOR_BLOCKS_DIR)
+        .join(format!("{}.block.json", shelf.sequential_id));
+    let mut document: serde_json::Value =
+        serde_json::from_slice(&fs::read(&definition).unwrap()).unwrap();
+    document["minecraft:block"]["components"]["minecraft:material_instances"]["*"]["texture"] =
+        json!(MISSING_TILE_TEXTURE_KEY);
+    fs::write(&definition, serde_json::to_vec(&document).unwrap()).unwrap();
+    write_png(
+        &pack,
+        "textures/blocks/missing",
+        TILE_SIZE * 2,
+        TILE_SIZE * 2,
+        &solid(TILE_SIZE * 2, TILE_SIZE * 2, [200, 40, 80, 255]),
+    );
+    let synthetic = run_assetc_compile(root, "{}", &pack, &registry, &light);
+    assert!(
+        synthetic.status.success(),
+        "{}",
+        String::from_utf8_lossy(&synthetic.stderr)
+    );
+    let runtime = RuntimeAssets::decode(&fs::read(&blob).unwrap()).unwrap();
+    let model = runtime
+        .resolve(NetworkIdMode::Sequential, shelf.sequential_id)
+        .model_template()
+        .unwrap();
+    assert_ne!(
+        runtime.model_templates()[model as usize].flags & assets::MODEL_TEMPLATE_FLAG_SHEET_TILES,
+        0
+    );
+    fs::remove_file(&blob).unwrap();
+    fs::remove_file(&keys).unwrap();
+
+    let invalid = compile();
+    let stderr = String::from_utf8_lossy(&invalid.stderr);
+    assert!(
+        !invalid.status.success(),
+        "compiler accepted a repacked missing_tile model"
+    );
+    assert!(stderr.contains(shelf.name.as_ref()), "{stderr}");
+    assert!(!blob.exists() && !keys.exists());
 }

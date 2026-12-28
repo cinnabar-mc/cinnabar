@@ -6,7 +6,7 @@ use crate::{
     BLOCK_VISUAL_VARIANT_NONSEASONAL_LEAF, BLOCK_VISUAL_VARIANT_SEASONAL_LEAF, DIAGNOSTIC_MATERIAL,
     EntityRenderMaterial, Material, ModelQuad, ModelTemplate, NO_ANIMATION,
     SEASONAL_LEAF_DEEP_OFFSET, SEASONAL_LEAF_EXPOSED_OFFSET, SEASONAL_LEAF_MATERIAL_COUNT,
-    TextureRef, VisualKind, model_template_parts,
+    TextureRef, VisualKind, model_template_parts, whole_sheet_model_template,
 };
 use serde::Deserialize;
 use std::{
@@ -46,10 +46,7 @@ pub fn material_texture_refs<'a>(
 }
 
 /// Yields a material's own ID and each positional alternative in a valid table.
-pub(crate) fn material_with_variations(
-    materials: &[Material],
-    id: u32,
-) -> impl Iterator<Item = u32> {
+fn material_with_variations(materials: &[Material], id: u32) -> impl Iterator<Item = u32> {
     let material = materials[id as usize];
     std::iter::once(id)
         .chain(material.variation_start..material.variation_start + material.variation_count)
@@ -89,21 +86,26 @@ pub fn cube_variant_materials(variant: u32) -> impl Iterator<Item = u32> {
     ranges.into_iter().flatten()
 }
 
-/// Requires a model to draw at least one quad and use no fallback material in its parts.
+/// Requires textured quads on the drawn model and its source sheet, if it was repacked.
 pub fn model_quads_are_textured(
     templates: &[ModelTemplate],
     quads: &[ModelQuad],
     template: u32,
     is_fallback: impl Fn(u32) -> bool,
 ) -> bool {
-    let Some(parts) = model_template_parts(templates, template) else {
-        return false;
-    };
-    let mut quads = parts
-        .iter()
-        .flat_map(|part| &quads[part.quad_start as usize..][..part.quad_count as usize])
-        .peekable();
-    quads.peek().is_some() && !quads.any(|quad| is_fallback(quad.material))
+    let whole_sheet = whole_sheet_model_template(templates, template);
+    std::iter::once(template)
+        .chain((whole_sheet != template).then_some(whole_sheet))
+        .all(|template| {
+            let Some(parts) = model_template_parts(templates, template) else {
+                return false;
+            };
+            let mut quads = parts
+                .iter()
+                .flat_map(|part| &quads[part.quad_start as usize..][..part.quad_count as usize])
+                .peekable();
+            quads.peek().is_some() && !quads.any(|quad| is_fallback(quad.material))
+        })
 }
 
 macro_rules! domain {
