@@ -26,7 +26,6 @@ impl LocalPhysicsController {
             self.retained.controller_history.clear();
             self.motion.motion_ticks.clear();
             self.motion.motion_anchor = None;
-            self.server_motions.clear();
             self.corrections.deferred_corrections = Default::default();
             self.jump.previous_jump_held = false;
             self.jump.jump_edge_pending = false;
@@ -42,7 +41,6 @@ impl LocalPhysicsController {
             self.dimension_waiting = true;
         }
         let state = self.state.as_mut().expect("active local state checked");
-        state.velocity = Vec3::ZERO;
         state.movement = Vec3::ZERO;
         state.requested_movement = Vec3::ZERO;
         state.collisions = sim::AxisCollisions::default();
@@ -56,10 +54,6 @@ impl LocalPhysicsController {
         let allowed = frame
             .due_ticks
             .min(MAX_LOCAL_PHYSICS_TICKS_PER_FRAME as u64) as usize;
-        if allowed > 0 {
-            // A waiting tick is the one a teleport keeps from travelling.
-            self.skip_travel_pending = false;
-        }
         // No collision/environment query occurs while immobile. Empty chunk
         // provenance records exactly that, retaining the selected registry.
         let world_identity =
@@ -107,6 +101,12 @@ impl LocalPhysicsController {
                 tick,
                 ..neutral.clone()
             });
+        }
+        if frame.completed_ticks > 0 {
+            // Only a held tick consumes a server impulse or a teleport's skipped travel.
+            state.velocity = Vec3::ZERO;
+            self.server_motions.clear();
+            self.skip_travel_pending = false;
         }
         // The hold can end before the terrain arrives, and never resumes the earlier controls.
         self.hold_neutral_controls(neutral);

@@ -49,13 +49,13 @@ fn loading_keeps_destination_stationary_and_input_ticks_contiguous() {
         assert_eq!(frame.dropped_ticks, 0);
         for sample in frame.samples {
             assert_eq!(sample.position, position);
+            assert_eq!(physics.state().unwrap().velocity, Vec3::ZERO);
             assert_eq!(sample.velocity, [0.0; 3]);
             assert_eq!(sample.movement, [0.0; 3]);
             assert!(sample.world_identity.chunks.is_empty());
             ticker.enqueue_completed_physics(sample).unwrap();
         }
         assert_eq!(physics.network_position(), Some(position));
-        assert_eq!(physics.state().unwrap().velocity, Vec3::ZERO);
     }
     let snapshots = ticker.pending_snapshots();
     assert_eq!(snapshots.len(), 10);
@@ -89,6 +89,41 @@ fn loading_reports_the_height_the_server_sent() {
         &mut NoMovementEffects,
     );
     assert_eq!(frame.samples[0].position, position);
+}
+
+/// A frame between ticks must leave the server's impulse for the first playable tick.
+#[test]
+fn server_motion_survives_a_zero_tick_loading_frame() {
+    for already_waiting in [false, true] {
+        for stamp in [0, 100] {
+            let mut physics = LocalPhysicsController::default();
+            physics.reanchor_network_position([0.5, 72.0, 0.5], 99, false);
+            if already_waiting {
+                physics.advance_dimension_wait(
+                    simulation_clock::TICK_DURATION,
+                    0.0,
+                    PhysicsSampleContext::default(),
+                    registry(),
+                    &mut NoMovementEffects,
+                );
+            }
+            let motion = [0.25, 0.125, -0.5];
+            assert_eq!(physics.queue_server_motion(motion, stamp), None);
+            let half_tick = simulation_clock::TICK_DURATION / 2;
+            let waiting = physics.advance_dimension_wait(
+                half_tick,
+                0.0,
+                PhysicsSampleContext::default(),
+                registry(),
+                &mut NoMovementEffects,
+            );
+            assert_eq!(waiting.due_ticks, 0);
+            assert!(waiting.samples.is_empty());
+            let released = physics.advance(half_tick, MovementInput::default(), &EmptyWorld);
+            assert_eq!(released.completed_ticks, 1);
+            assert_eq!(released.samples[0].movement, motion);
+        }
+    }
 }
 
 #[test]

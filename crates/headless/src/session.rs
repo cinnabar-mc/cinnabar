@@ -329,8 +329,9 @@ impl Session {
                 }
                 Control::Transferred { target, .. } => return Ok(Some(target)),
                 Control::Stopped { .. } => bail!("session ended"),
-                // Headless tracks no request send times, chat acknowledgements or cache statistics.
-                Control::SubChunkRequestSent { .. }
+                // Headless already queues initialization at bootstrap.
+                Control::StartupInitializationSent
+                | Control::SubChunkRequestSent { .. }
                 | Control::ChatPacketSent { .. }
                 | Control::BlobCacheTelemetry { .. } => {}
             }

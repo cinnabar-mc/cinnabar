@@ -123,6 +123,14 @@ summary = "Sprint, double-tap and toggle timing (including touch sprint and crou
 closes_when = "A strict live server accepts each without corrections."
 
 [[gap]]
+id = "movement-join-hold"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/gameplay/src/movement/physics/dimension_wait.rs", "app/src/movement/runtime_system.rs"]
+summary = "The join hold, a server impulse just before release and release after stalled startup lack paired retail packet captures."
+closes_when = "Paired retail and Cinnabar runs match PlayerAuthInput bodies, order and tick offsets around SetLocalPlayerAsInitialized for each case."
+
+[[gap]]
 id = "movement-late-chunk-waits"
 kind = "unverified"
 gate = "P3-MOVEMENT"

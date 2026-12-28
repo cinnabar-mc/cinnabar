@@ -115,6 +115,8 @@ pub enum NetworkControlEvent<P = ()> {
         /// The level display name supplied at login.
         level_name: Arc<str>,
     },
+    /// Startup recovery flushed initialization before presentation requested it.
+    StartupInitializationSent,
     SubChunkRequestSent {
         receipt: SubChunkRequestReceipt,
         sent_at: Instant,

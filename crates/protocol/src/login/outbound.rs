@@ -222,6 +222,11 @@ impl PlayOutbound {
         .await
     }
 
+    /// True until presentation or startup recovery takes the initialization packets.
+    pub fn initialization_pending(&self) -> bool {
+        !self.finish_loading.is_empty()
+    }
+
     /// Takes the one-shot loading-end and initialization packets the session would send.
     pub fn take_finish_loading(&mut self) -> Vec<Packet> {
         std::mem::take(&mut self.finish_loading)

@@ -734,10 +734,12 @@ async fn unanswered_startup_column_initializes_once_and_keeps_late_terrain() {
         .await
         .unwrap();
     assert_eq!(decode(read_frame(&mut peer).await).len(), 1);
+    assert!(outbound.initialization_pending());
     outbound
         .send_batch(vec![ordinary()], Some(later))
         .await
         .unwrap();
+    assert!(!outbound.initialization_pending());
     let frame = decode(read_frame(&mut peer).await);
     assert_eq!(frame.len(), 3);
     assert!(matches!(*frame[0].data, packets::Packet::SetTime(_)));
