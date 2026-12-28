@@ -195,8 +195,12 @@ pub(crate) fn advance(
     let Some(stream) = context.client_world.stream() else {
         return false;
     };
-    // A press that waited for a server release may only start the use it was made for.
-    if runtime.deferred_target().is_some() && resolved.outcome != LocalUse::UseItem {
+    // A press that waited for a server release never moves to a block that replaced its own.
+    let clicked = (observed.target.position, observed.target.runtime_id);
+    if runtime
+        .deferred_target()
+        .is_some_and(|made_on| made_on != clicked)
+    {
         runtime.clear_press();
         return false;
     }
@@ -227,7 +231,7 @@ pub(crate) fn advance(
     }
     // Sent now, the use it starts would reach the server ahead of that release and be ended by it.
     if resolved.outcome == LocalUse::UseItem && item_use.owes_server_release() {
-        runtime.defer_press(observed.target.position);
+        runtime.defer_press(clicked);
         return false;
     }
     let start_destination = runtime

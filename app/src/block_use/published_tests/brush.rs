@@ -386,7 +386,7 @@ fn desktop_step(
 #[test]
 fn a_tap_behind_a_waiting_server_release_brushes_only_its_own_block() {
     type Change = fn(&mut World);
-    let changes: [(&str, Change); 5] = [
+    let changes: [(&str, Change); 6] = [
         ("nothing", |_| {}),
         ("slot", |world| {
             world
@@ -409,8 +409,11 @@ fn a_tap_behind_a_waiting_server_release_brushes_only_its_own_block() {
             };
             actor_use_tests::spawn_without_pick(world, 7.3, kind);
         }),
-        ("block replaced", |world| {
+        ("crafting table instead", |world| {
             set_blocks(world, EYE, &[(FLOOR, "minecraft:crafting_table")]);
+        }),
+        ("jukebox instead", |world| {
+            set_blocks(world, EYE, &[(FLOOR, "minecraft:jukebox")]);
         }),
     ];
     let mut wrong = Vec::new();

@@ -342,8 +342,8 @@ pub struct BlockUseRuntime {
     stop_repress: bool,
     pub inventory: HeldPlacementInventory,
     latched_press: bool,
-    /// The block whose latched press waits for an owed server release.
-    deferred_target: Option<[i32; 3]>,
+    /// Position and runtime id of the block whose latched press waits for an owed server release.
+    deferred_target: Option<([i32; 3], u32)>,
     waiting_for_authority: bool,
     last_use: Option<Duration>,
     /// The last success was a block interaction.
@@ -432,14 +432,14 @@ impl BlockUseRuntime {
         changed
     }
 
-    /// Keeps the latched press on `target` until an owed server release is out or the selection
+    /// Keeps the latched press on `block` until an owed server release is out or the selection
     /// changes.
-    pub fn defer_press(&mut self, target: [i32; 3]) {
-        self.deferred_target = Some(target);
+    pub fn defer_press(&mut self, block: ([i32; 3], u32)) {
+        self.deferred_target = Some(block);
     }
 
-    /// The block whose latched press waits for an owed server release, the only one it may act on.
-    pub fn deferred_target(&self) -> Option<[i32; 3]> {
+    /// Position and runtime id of the only block a press waiting for a server release may act on.
+    pub fn deferred_target(&self) -> Option<([i32; 3], u32)> {
         self.deferred_target.filter(|_| self.latched_press)
     }
 

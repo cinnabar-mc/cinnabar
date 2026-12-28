@@ -126,10 +126,10 @@ pub(super) fn maintain_block_use(
     };
     runtime.selection_changed(&selection);
     // A press that waited for a server release never moves to another block or an actor.
-    if let (Some(target), Some(pick)) = (runtime.deferred_target(), &pick)
+    if let (Some((position, _)), Some(pick)) = (runtime.deferred_target(), &pick)
         && !matches!(
             pick.hits.ordinary,
-            Some(gameplay::block_use::PickResult::Block(block)) if block.position == target
+            Some(gameplay::block_use::PickResult::Block(block)) if block.position == position
         )
     {
         runtime.clear_press();
