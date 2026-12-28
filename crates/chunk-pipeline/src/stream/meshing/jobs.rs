@@ -204,7 +204,7 @@ impl WorldStream {
                 }
                 // Air needs no worker, so its removal never waits for an older build in flight.
                 if !self.mesh_requires_geometry(key) {
-                    self.mesh.air_removals.insert(key, pending.revision);
+                    self.queue_air_removal(key, pending.revision);
                     continue;
                 }
                 if self.mesh.mesh_jobs.in_flight.contains_key(&key) || seen.contains(&key) {
