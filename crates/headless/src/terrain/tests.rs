@@ -541,23 +541,26 @@ fn a_block_placed_into_water_keeps_it() -> Result<()> {
     Ok(())
 }
 
-/// An update that names another block is counted and leaves the session running.
+/// An update for terrain that is not loaded, or one that names another block, is counted and
+/// leaves the session running.
 #[test]
-fn a_mismatched_block_entity_update_is_ignored() -> Result<()> {
+fn a_block_entity_update_without_a_place_is_ignored() -> Result<()> {
     let mut terrain = fixture()?;
     let physics = registries()?;
-    load_air_column(&mut terrain, 0, 0)?;
-    // A compound with only `x: 5`.
-    let nbt = vec![0x0a, 0x00, 0x03, 0x01, b'x', 0x0a, 0x00];
-    terrain.apply(
-        WorldEvent::BlockEntityUpdate(protocol::BlockEntityUpdateEvent {
-            dimension: 0,
-            position: [0; 3],
-            nbt,
-        }),
-        &physics,
-    )?;
-    assert_eq!(terrain.ignored["BlockEntityUpdate"], 1);
+    for ignored in [1, 2] {
+        // A compound with only `x: 5`.
+        let nbt = vec![0x0a, 0x00, 0x03, 0x01, b'x', 0x0a, 0x00];
+        terrain.apply(
+            WorldEvent::BlockEntityUpdate(protocol::BlockEntityUpdateEvent {
+                dimension: 0,
+                position: [0; 3],
+                nbt,
+            }),
+            &physics,
+        )?;
+        assert_eq!(terrain.ignored["BlockEntityUpdate"], ignored);
+        load_air_column(&mut terrain, 0, 0)?;
+    }
     Ok(())
 }
 

@@ -584,6 +584,8 @@ impl Terrain {
                     if committed.is_err() {
                         self.count_ignored("BlockEntityUpdate".into());
                     }
+                } else {
+                    self.count_ignored("BlockEntityUpdate".into());
                 }
             }
             WorldEvent::BlockEvent(event) => self
