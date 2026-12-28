@@ -7,6 +7,7 @@ use super::draws::DrawKind;
 use super::effects::textures::{ShaderpackEffectTextures, prepare_effect_textures};
 use super::effects::{Effect, EffectCamera, EffectInputs};
 use super::frame_geometry::{FrameGeometry, TerrainDraws};
+use super::geometry::shadow_cull::ShadowBounds;
 use super::geometry::{
     GeometryCategory, ShaderpackBlockIds, ShaderpackGeometry, ShaderpackGeometryPlugin,
     ShaderpackGeometrySettings, ShadowFrustum, UNASSIGNED_BLOCK_ID, device_geometry_budget,
@@ -57,6 +58,50 @@ const MIN_PACK_FAR: f32 = 32.0;
 #[derive(Resource, ExtractResource, Clone, Default)]
 #[extract_app(bevy::render::RenderApp)]
 pub(crate) struct LoadedShaderPack(pub Option<Arc<PackGpu>>);
+
+/// Shadow casters must cover the same cameras and full render distance as the draw pass.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct TerrainViews<'w, 's> {
+    pack: Option<Res<'w, LoadedShaderPack>>,
+    frame: Option<Res<'w, ShaderPackFrameInputs>>,
+    cameras: Query<'w, 's, &'static ExtractedView, With<ShaderPackRendering>>,
+}
+
+impl TerrainViews<'_, '_> {
+    /// Unclamped by the geometry budget, which depends on this frame's expansion.
+    pub(crate) fn render_distance(&self) -> Option<f32> {
+        self.frame
+            .as_deref()
+            .map(|frame| frame.render_distance)
+            .filter(|far| *far > 0.0)
+    }
+
+    /// A standalone geometry adapter has no pack directives and must keep every caster.
+    pub(crate) fn shadow_bounds(&self) -> ShadowBounds {
+        let Some(pack) = self.pack.as_deref().and_then(|loaded| loaded.0.as_deref()) else {
+            return ShadowBounds::ALL;
+        };
+        if pack.shadow.is_some()
+            && pack.draws.iter().any(|draw| match draw.kind {
+                DrawKind::ShadowSolid | DrawKind::ShadowCutout => pack.shadow_terrain,
+                DrawKind::ShadowTranslucent => pack.shadow_translucent,
+                _ => false,
+            })
+        {
+            let eyes = self
+                .cameras
+                .iter()
+                .map(|view| view.world_from_view.translation().as_dvec3());
+            ShadowBounds::new(
+                &pack.settings.shadow,
+                self.render_distance().unwrap_or_default(),
+                eyes,
+            )
+        } else {
+            ShadowBounds::NONE
+        }
+    }
+}
 
 /// Render-world state of every view drawing through the pack.
 #[derive(Resource, Default)]

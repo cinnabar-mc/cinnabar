@@ -16,7 +16,8 @@
 //! plane, the plane through that edge parallel to the light. A section outside any of them
 //! casts no shadow into the view.
 
-use bevy::math::{DVec3, Mat4, Vec3, Vec4, Vec4Swizzles};
+use super::draw::SECTION_SIZE;
+use bevy::math::{DVec3, IVec3, Mat4, Vec3, Vec4, Vec4Swizzles};
 
 /// The pack's `shadow.culling` directive.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -71,6 +72,78 @@ impl Default for ShadowCullSettings {
     }
 }
 
+impl ShadowCullSettings {
+    /// Voxelizing packs keep off-screen terrain unless they opt into frustum culling.
+    fn distance_only(&self) -> bool {
+        self.culling == ShadowCulling::Distance
+            || (self.culling == ShadowCulling::Default && self.voxelizes)
+    }
+
+    /// The safe zone defaults to the pack's own distance.
+    fn multiplier(&self) -> f64 {
+        if self.culling == ShadowCulling::SafeZone && self.render_mul < 0.0 {
+            1.0
+        } else {
+            f64::from(self.render_mul)
+        }
+    }
+
+    /// Outer half-extent used by both expansion and shadow draws. None keeps all distances.
+    fn distance_limit(&self, render_distance: f32) -> Option<f64> {
+        let distance = f64::from(self.shadow_distance) * self.multiplier();
+        let far = f64::from(render_distance);
+        let bounded = if self.distance_only() {
+            distance > 0.0 && distance <= far
+        } else {
+            self.culling == ShadowCulling::SafeZone || (self.render_mul >= 0.0 && distance < far)
+        };
+        bounded.then_some(distance)
+    }
+}
+
+/// Inclusive section origins covered by the shadow views, independent of camera rotation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ShadowBounds {
+    min: IVec3,
+    max: IVec3,
+}
+
+impl ShadowBounds {
+    pub(crate) const NONE: Self = Self {
+        min: IVec3::MAX,
+        max: IVec3::MIN,
+    };
+    pub(crate) const ALL: Self = Self {
+        min: IVec3::MIN,
+        max: IVec3::MAX,
+    };
+
+    /// Round out to the section grid, including sections touching either boundary.
+    pub(crate) fn new(
+        settings: &ShadowCullSettings,
+        render_distance: f32,
+        eyes: impl IntoIterator<Item = DVec3>,
+    ) -> Self {
+        let Some(half) = settings.distance_limit(render_distance) else {
+            return Self::ALL;
+        };
+        let mut bounds = Self::NONE;
+        for eye in eyes {
+            let first = ((eye - DVec3::splat(half)) / SECTION_SIZE).ceil() - DVec3::ONE;
+            let last = ((eye + DVec3::splat(half)) / SECTION_SIZE).floor();
+            bounds.min = bounds.min.min((first * SECTION_SIZE).as_ivec3());
+            bounds.max = bounds.max.max((last * SECTION_SIZE).as_ivec3());
+        }
+        bounds
+    }
+
+    /// Whether any view can need this section for shadows.
+    pub(crate) fn contains(self, origin: [i32; 3]) -> bool {
+        let origin = IVec3::from_array(origin);
+        self.min.cmple(origin).all() && origin.cmple(self.max).all()
+    }
+}
+
 /// Planes that bound the light-extruded camera frustum: at most the six frustum planes and
 /// one edge plane per back/front pair.
 const MAX_PLANES: usize = 6 + 12;
@@ -99,47 +172,13 @@ impl ShadowFrustum {
         view_projection: Mat4,
         light: Vec3,
     ) -> Self {
-        let render_distance = f64::from(render_distance);
-        let half_plane = f64::from(settings.shadow_distance);
-        let mut mul = f64::from(settings.render_mul);
-        let distance_only = settings.culling == ShadowCulling::Distance
-            || (settings.culling == ShadowCulling::Default && settings.voxelizes);
-        if distance_only {
-            let distance = half_plane * mul;
-            return Self {
-                eye,
-                distance: (distance > 0.0 && distance <= render_distance).then_some(distance),
-                keep: None,
-                planes: None,
-            };
-        }
-        let safe_zone = settings.culling == ShadowCulling::SafeZone;
-        if safe_zone && mul < 0.0 {
-            mul = 1.0;
-        }
-        let inner = if mul < 0.0 {
-            render_distance
-        } else if safe_zone {
-            f64::from(settings.voxel_distance) * mul
-        } else {
-            half_plane * mul
-        };
-        let inner = (safe_zone || inner < render_distance).then_some(inner);
-        let planes = Some(extruded_planes(view_projection, light.normalize_or_zero()));
-        if safe_zone {
-            Self {
-                eye,
-                distance: Some(half_plane * mul),
-                keep: inner,
-                planes,
-            }
-        } else {
-            Self {
-                eye,
-                distance: inner,
-                keep: None,
-                planes,
-            }
+        Self {
+            eye,
+            distance: settings.distance_limit(render_distance),
+            keep: (settings.culling == ShadowCulling::SafeZone)
+                .then(|| f64::from(settings.voxel_distance) * settings.multiplier()),
+            planes: (!settings.distance_only())
+                .then(|| extruded_planes(view_projection, light.normalize_or_zero())),
         }
     }
 
@@ -150,7 +189,7 @@ impl ShadowFrustum {
             f64::from(origin[1]),
             f64::from(origin[2]),
         ) - self.eye;
-        let max = min + DVec3::splat(16.0);
+        let max = min + DVec3::splat(SECTION_SIZE);
         let within =
             |half: f64| min.cmple(DVec3::splat(half)).all() && max.cmpge(DVec3::splat(-half)).all();
         if self.distance.is_some_and(|half| !within(half)) {
@@ -305,6 +344,24 @@ mod tests {
         far.shadow_distance = 1024.0;
         let frustum = ShadowFrustum::new(&far, 256.0, DVec3::ZERO, camera(), Vec3::Y);
         assert!(frustum.visible([2000, 0, 0]));
+    }
+
+    #[test]
+    fn expansion_preserves_the_shadow_pass_distance_rules() {
+        let eyes = [DVec3::new(-16.5, 0.0, 0.0), DVec3::X * 256.0];
+        let mut pack = settings(ShadowCulling::Distance);
+        pack.render_mul = 0.5;
+        let bounds = ShadowBounds::new(&pack, 512.0, eyes);
+        assert!(bounds.contains([-96, 0, 0]));
+        assert!(!bounds.contains([-112, 0, 0]));
+        assert!(bounds.contains([320, 0, 0]));
+        assert!(!bounds.contains([336, 0, 0]));
+        pack.render_mul = -1.0;
+        assert_eq!(ShadowBounds::new(&pack, 512.0, eyes), ShadowBounds::ALL);
+        pack.culling = ShadowCulling::SafeZone;
+        let safe = ShadowBounds::new(&pack, 512.0, eyes);
+        assert!(safe.contains([384, 0, 0]));
+        assert!(!safe.contains([400, 0, 0]));
     }
 
     #[test]
