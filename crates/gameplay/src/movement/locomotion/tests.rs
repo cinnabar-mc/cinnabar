@@ -342,6 +342,41 @@ fn mounting_overrides_every_other_mode_and_dismounting_resumes_walking() {
     );
 }
 
+/// A player that flew onto a mount falls once it is gone, until the server sends flight anew.
+#[test]
+fn mounting_ends_flight() {
+    use client_world::game_mode_capabilities::FlightAuthority;
+    let mut tracker = ModeTracker::default();
+    let flying = ModeIntent {
+        can_fly: true,
+        flight: FlightAuthority::Mutable(true),
+        ..ModeIntent::default()
+    };
+    let mounted = ModeIntent {
+        ride: Some(RideKind::Minecart),
+        ..flying
+    };
+    assert_eq!(pick(&mut tracker, flying, airborne()), MovementMode::Flying);
+    for _ in 0..2 {
+        assert_eq!(
+            pick(&mut tracker, mounted, airborne()),
+            MovementMode::Riding
+        );
+    }
+    assert_eq!(
+        pick(&mut tracker, flying, airborne()),
+        MovementMode::Walking
+    );
+    let renewed = ModeIntent {
+        ability_sequence: Some(1),
+        ..flying
+    };
+    assert_eq!(
+        pick(&mut tracker, renewed, airborne()),
+        MovementMode::Flying
+    );
+}
+
 #[test]
 fn rides_classify_by_native_facts() {
     for (id, kind) in [

@@ -405,6 +405,10 @@ impl ModeTracker {
             }
         };
         if intent.ride.is_some() {
+            // Getting on ends flight, and only the server or the player starts it again.
+            if self.mode != MovementMode::Riding {
+                self.flying = false;
+            }
             self.last_flight = intent.flight;
             self.last_ability_sequence = intent.ability_sequence;
             self.mode = MovementMode::Riding;
