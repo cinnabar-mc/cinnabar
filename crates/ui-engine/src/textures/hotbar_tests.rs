@@ -493,7 +493,7 @@ fn gui_png_worker_slicing_handles_large_sheets_mixed_case_and_toggle_reenable() 
     let bytes = assets::encode_ui_catalog([4; 32], &[carrier_page], &placements, &[], &[]).unwrap();
     let assets = Arc::new(RuntimeUiAssets::decode(&bytes).unwrap());
 
-    // Build a valid 6x HD (1536x1536) gui.png larger than MAX_PACK_TEXTURE_BYTES (4 MiB).
+    // Build a valid 6x HD (1536x1536) gui.png larger than MAX_INLINE_TEXTURE_BYTES (4 MiB).
     let mut sheet = image::RgbaImage::new(1536, 1536);
     let mut noise = 0x8a35_7d21u32;
     for y in 400..1536u32 {
@@ -523,7 +523,7 @@ fn gui_png_worker_slicing_handles_large_sheets_mixed_case_and_toggle_reenable() 
         .write_to(&mut encoded, image::ImageFormat::Png)
         .unwrap();
     let encoded = encoded.into_inner();
-    assert!(encoded.len() as u64 > resource_pack::MAX_PACK_TEXTURE_BYTES);
+    assert!(encoded.len() as u64 > resource_pack::MAX_INLINE_TEXTURE_BYTES);
 
     let pack = resource_pack::test_support::pack_view(&[("textures/gui/gui.png".into(), encoded)]);
     let mut set = TextureSet::new(1, Arc::new(NoDownloads), ImageWork::default());

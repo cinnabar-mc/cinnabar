@@ -533,6 +533,14 @@ summary = "A skin's resource patch cannot replace animation controllers, hide ar
 closes_when = "Each field acts as in retail and any pack animation resolves."
 
 [[gap]]
+id = "actors-server-animation-history"
+kind = "unverified"
+gate = "P4.3-RIGS"
+paths = ["crates/actor-animation/src/server_animation.rs"]
+summary = "An actor refuses new server animations when all 32 definitions are live or reachable, and this limit lacks a retail comparison."
+closes_when = "Matched runs confirm admission, later transitions and blend timing across the limit."
+
+[[gap]]
 id = "actors-controller-blend-frames"
 kind = "unverified"
 gate = "P4.3-RIGS"
@@ -765,6 +773,14 @@ gate = "P4.5-ITEM-ACTIONS"
 paths = ["crates/client-world/src/actor_store/dropped.rs"]
 summary = "Invisible item actors carrying a visible rider lack a matched ground and pickup capture."
 closes_when = "Both clients draw only the rider while the item is hidden."
+
+[[gap]]
+id = "actors-dropped-item-growth"
+kind = "unverified"
+gate = "P4.5-ITEM-ACTIONS"
+paths = ["crates/client-world/src/actor_store/dropped.rs", "crates/render/src/dropped_item_render/batching.rs"]
+summary = "Scenes with more than 1,024 dropped copies lack matched retail frames and hardware timings during instance buffer growth."
+closes_when = "Matched captures show the same visible drops and hardware frame times stay within budget."
 
 [[gap]]
 id = "actors-dropped-items"
