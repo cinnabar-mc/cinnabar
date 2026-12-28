@@ -54,7 +54,9 @@ class PushTests(unittest.TestCase):
     def test_pushes_to_main_share_one_queue(self):
         """A run for each merge fills every hosted runner during a burst and blocks pull requests."""
         header = WORKFLOW.read_text().split("\njobs:\n", 1)[0]
-        self.assertIn("(github.event_name == 'push' && 'push') || github.ref }}\n", header)
+        # The whole expression: an earlier fallback would split pushes up or mix them with full runs.
+        self.assertIn("  group: ci-${{ github.event.pull_request.number"
+                      " || (github.event_name == 'push' && 'push') || github.ref }}\n", header)
         # A finished run per burst: cancelling the running one could leave main untested for hours.
         self.assertIn("  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n", header)
 
