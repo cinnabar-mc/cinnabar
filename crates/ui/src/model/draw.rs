@@ -539,20 +539,26 @@ impl TextWindow {
 const MAX_LABEL_QUADS: usize = UiLimits::MAX_UI_VERTICES / 4 * 3 / 4;
 
 /// The indexed glyphs each of a label's `passes` draws: those `window` shows, up to the
-/// label's quads. A bold glyph takes two, its second copy offset.
+/// label's quads. Marks may take half of them, so text after a tall stack still draws.
+/// A bold glyph takes two quads, its second copy offset.
 pub(super) fn drawn_glyphs(
     layout: &crate::TextLayout,
     window: Option<TextWindow>,
     passes: usize,
 ) -> impl Iterator<Item = (usize, &GlyphQuad)> {
     let mut left = MAX_LABEL_QUADS / passes;
+    let mut left_for_marks = left / 2;
     let glyphs = layout.glyphs().iter().enumerate();
     glyphs
         .filter(move |(_, glyph)| window.is_none_or(|window| window.shows(glyph)))
-        .take_while(move |(_, glyph)| {
+        .filter(move |(_, glyph)| {
             let quads = 1 + usize::from(glyph.style.bold);
-            let fits = quads <= left;
-            left = left.saturating_sub(quads);
+            let mark = glyph.pen_64[0] == glyph.pen_64[1];
+            let fits = quads <= left && (!mark || quads <= left_for_marks);
+            if fits {
+                left -= quads;
+                left_for_marks -= if mark { quads } else { 0 };
+            }
             fits
         })
 }

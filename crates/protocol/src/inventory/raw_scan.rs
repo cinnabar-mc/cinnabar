@@ -142,9 +142,9 @@ fn scan_stack_responses(
                 if read_presence(body)? {
                     read_var_i32(body)?;
                 }
-                scan_response_name(body, semantic_error)?;
+                skip_string(body)?;
                 if read_presence(body)? {
-                    scan_response_name(body, semantic_error)?;
+                    skip_string(body)?;
                 }
                 read_var_i32(body)?;
             }
@@ -153,20 +153,9 @@ fn scan_stack_responses(
     Ok(())
 }
 
-fn scan_response_name(
-    body: &mut Bytes,
-    semantic_error: &mut Option<InventoryPacketError>,
-) -> Result<(), InventoryPacketError> {
+/// Skips one length-prefixed string.
+fn skip_string(body: &mut Bytes) -> Result<(), InventoryPacketError> {
     let length = read_count(body)?;
-    if length > MAX_RESPONSE_NAME_BYTES {
-        defer_inventory_error(
-            semantic_error,
-            InventoryPacketError::ResponseNameTooLong {
-                bytes: length,
-                max: MAX_RESPONSE_NAME_BYTES,
-            },
-        );
-    }
     take_bytes(body, length)
 }
 

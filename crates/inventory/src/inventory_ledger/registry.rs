@@ -75,10 +75,11 @@ impl PlayerInventoryLedger {
         let affected_requests: Vec<i32> = self
             .queue
             .iter()
+            // The server settles sent requests, whatever their items mean now.
+            .filter(|pending| pending.state == super::InventoryPendingState::AwaitingTransport)
             .filter(|pending| {
                 // Item facts feed derived results, so any unsent one is recomputed by a new take.
-                (pending.state == super::InventoryPendingState::AwaitingTransport
-                    && pending.predicts_derived_result())
+                pending.predicts_derived_result()
                     || self.placement_admission_changes(pending, &facts)
                     || pending
                         .predicted
@@ -101,7 +102,9 @@ impl PlayerInventoryLedger {
             .collect();
         self.abandon_requests(|pending| affected_requests.contains(&pending.request_id));
         for cell in affected_cells {
-            self.forget_cell_history(cell);
+            if let Some(held) = self.confirmed.get_mut(cell) {
+                held.overlay = None;
+            }
         }
         self.item_registry = Some(std::sync::Arc::new(next));
         self.item_facts = facts;

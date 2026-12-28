@@ -9,11 +9,11 @@ type CompoundEntry<'a> = (&'a [u8], u8, &'a [u8]);
 /// Unsupported or malformed data retains strict byte comparison.
 pub(super) fn same_extra(a: &[u8], b: &[u8]) -> bool {
     // The held stack is compared with the announced one every frame, almost always unchanged.
-    // Only a NaN makes equal bytes differ, so one pass that allocates nothing settles those.
-    if a == b {
-        return !holds_nan(a).unwrap_or(false);
+    // Only a NaN can make equal bytes differ, so one pass that allocates nothing settles the rest.
+    if a == b && holds_nan(a) != Some(true) {
+        return true;
     }
-    compare_extra(a, b).unwrap_or(false)
+    compare_extra(a, b).unwrap_or(a == b)
 }
 
 /// Whether well-formed user data contains a NaN; `None` for unsupported or malformed data.
@@ -330,6 +330,14 @@ mod tests {
             vec![0xff, 0xff, 2],
             extra(&[3, 1, 0, b'x']),
             extra(&[3, 1, 0, b'x', 1, 0, 0, 0, 3, 1, 0, b'x', 2, 0, 0, 0]),
+            // A repeated name leaves no values to compare, so its NaN decides nothing.
+            extra(
+                &[
+                    field(5, b"x", &f32::NAN.to_le_bytes()),
+                    field(3, b"x", &2i32.to_le_bytes()),
+                ]
+                .concat(),
+            ),
         ] {
             assert!(same_extra(&bytes, &bytes));
             let mut different = bytes.clone();

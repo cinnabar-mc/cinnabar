@@ -180,13 +180,10 @@ pub(super) fn merge_response_overlay(
     overlay.durability_correction = (damage >= 0).then_some(damage);
 }
 
-/// Applies response identity fields to retained NBT before future gestures compare it.
-/// Normalizes the response damage while retaining the stored integer's full width.
-/// Malformed or oversized edits leave the retained item and its overlay unchanged.
-pub(super) fn apply_response_item_data(
-    held: &mut Held,
-    correction: &StackResponseSlot,
-) -> Option<()> {
+/// Applies a correction's name and damage. Retained NBT takes them so future gestures compare
+/// it, with the stored damage integer's full width. Item data that cannot hold the edit stays as
+/// the server last sent it, and the overlay alone shows the change.
+pub(super) fn apply_response_item_data(held: &mut Held, correction: &StackResponseSlot) {
     let damage = i32::from(correction.durability_correction as i16);
     let previous = protocol::item_extra_damage_integer(&held.stack.extra_data).unwrap_or(0);
     let rename = !correction.custom_name.is_empty()
@@ -196,7 +193,7 @@ pub(super) fn apply_response_item_data(
                 != (!correction.filtered_custom_name.is_empty())
                     .then_some(correction.filtered_custom_name.as_ref()));
     if previous != damage || rename {
-        let extra_data = protocol::edit_item_extra(
+        let edited = protocol::edit_item_extra(
             &held.stack.extra_data,
             &protocol::ItemNbtEdit {
                 damage: (previous != damage).then_some(damage),
@@ -207,10 +204,15 @@ pub(super) fn apply_response_item_data(
                 }),
                 ..Default::default()
             },
-        )?;
-        held.stack.nbt_digest = Sha256::digest(&extra_data).into();
-        held.stack.extra_data = extra_data;
+        );
+        if let Some(extra_data) = edited {
+            held.stack.nbt_digest = Sha256::digest(&extra_data).into();
+            held.stack.extra_data = extra_data;
+        } else {
+            tracing::warn!(target: "cinnabar::inventory_requests",
+                bytes = held.stack.extra_data.len(), name_bytes = correction.custom_name.len(),
+                "item data cannot hold a response's name or damage");
+        }
     }
     merge_response_overlay(&mut held.overlay, correction);
-    Some(())
 }

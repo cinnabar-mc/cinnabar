@@ -417,20 +417,14 @@ fn live_stack_response_checks_nested_counts_before_owned_decoder() {
         (
             raw_packet(
                 PacketId::ItemStackResponse,
-                &accepted_response_with_name_lengths(
-                    (crate::MAX_RESPONSE_NAME_BYTES + 1) as u32,
-                    0,
-                ),
+                &accepted_response_with_name_lengths(1_025, 0),
             ),
             "unredacted name",
         ),
         (
             raw_packet(
                 PacketId::ItemStackResponse,
-                &accepted_response_with_name_lengths(
-                    0,
-                    (crate::MAX_RESPONSE_NAME_BYTES + 1) as u32,
-                ),
+                &accepted_response_with_name_lengths(0, 1_025),
             ),
             "redacted name",
         ),
@@ -556,7 +550,7 @@ fn accepted_response_with_name_lengths(unredacted: u32, redacted: u32) -> Vec<u8
     wire::Writer::new(&mut body)
         .write_var_u32(unredacted)
         .unwrap();
-    if unredacted <= crate::MAX_RESPONSE_NAME_BYTES as u32 {
+    if unredacted == 0 {
         body.put_u8(1);
         wire::Writer::new(&mut body)
             .write_var_u32(redacted)

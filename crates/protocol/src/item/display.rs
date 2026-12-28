@@ -14,9 +14,49 @@ const TAG_COMPOUND: u8 = 10;
 pub struct ItemDisplay {
     /// The `display.Name` an anvil or command set.
     pub name: Option<Arc<str>>,
-    pub lore: Vec<Arc<str>>,
+    pub lore: ItemLore,
     /// `(enchantment id, level)` from the root `ench` list.
     pub enchantments: Vec<(i16, u8)>,
+}
+
+/// An item's lore lines in one buffer: a line may be two bytes on the wire, too little to pay
+/// for an allocation of its own.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ItemLore {
+    text: String,
+    /// Where each line ends in `text`.
+    ends: Vec<u32>,
+}
+
+impl ItemLore {
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.ends.len()
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.ends.is_empty()
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &str> {
+        let starts = std::iter::once(0).chain(self.ends.iter().copied());
+        starts
+            .zip(&self.ends)
+            .map(|(start, end)| &self.text[start as usize..*end as usize])
+    }
+
+    /// The heap bytes the lines keep.
+    pub(super) fn retained_bytes(&self) -> usize {
+        self.text.capacity() + self.ends.capacity() * size_of::<u32>()
+    }
+
+    /// Adds one line, replacing invalid UTF-8.
+    fn push(&mut self, line: &[u8]) -> Option<()> {
+        self.text.push_str(&String::from_utf8_lossy(line));
+        self.ends.push(u32::try_from(self.text.len()).ok()?);
+        Some(())
+    }
 }
 
 /// Reads a stack's custom name, lore and enchantments; malformed data reads as absent.
@@ -148,10 +188,16 @@ pub fn item_bundle_id(extra_data: &[u8]) -> Option<u32> {
 }
 
 pub(super) fn read_text(cursor: &mut &[u8]) -> Option<Arc<str>> {
+    let bytes = read_string(cursor)?;
+    Some(Arc::from(String::from_utf8_lossy(bytes).as_ref()))
+}
+
+/// Borrows one string payload.
+fn read_string<'a>(cursor: &mut &'a [u8]) -> Option<&'a [u8]> {
     let length = usize::from(read_u16_le(cursor)?);
     let bytes = cursor.get(..length)?;
     *cursor = cursor.get(length..)?;
-    Some(Arc::from(String::from_utf8_lossy(bytes).as_ref()))
+    Some(bytes)
 }
 
 fn read_display(mut payload: &[u8], display: &mut ItemDisplay) {
@@ -172,7 +218,7 @@ fn read_display(mut payload: &[u8], display: &mut ItemDisplay) {
                     }
                     let count = usize::try_from(read_i32_le(&mut payload)?).ok()?;
                     for _ in 0..count {
-                        display.lore.push(read_text(&mut payload)?);
+                        display.lore.push(read_string(&mut payload)?)?;
                     }
                 }
                 _ => skip_le_payload(&mut payload, tag, 1)?,
@@ -361,7 +407,7 @@ mod tests {
         let mut lines: Vec<String> = (0..200).map(|line| format!("line {line}")).collect();
         lines[3] = "§".repeat(1_000) + "x" + &"界".repeat(2_000);
         let display = item_display(&extra(|nbt| lore_tag(nbt, &lines)));
-        assert!(display.lore.iter().map(|line| &**line).eq(&lines));
+        assert!(display.lore.iter().eq(&lines));
     }
 
     /// The `ench` list follows the lore, so neither may stop the other from being read whole.

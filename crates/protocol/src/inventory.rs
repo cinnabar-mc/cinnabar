@@ -109,7 +109,6 @@ pub const MAX_CONTAINER_SLOTS: usize = 4_096;
 pub const MAX_ITEM_NBT_BYTES: usize = 1_048_576;
 pub const MAX_STACK_RESPONSES: usize = 512;
 pub const MAX_RESPONSE_CONTAINERS: usize = 128;
-pub const MAX_RESPONSE_NAME_BYTES: usize = 1_024;
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum InventoryAuthority {
@@ -340,8 +339,6 @@ pub enum InventoryPacketError {
     TooManyResponseContainers { count: usize, max: usize },
     #[error("stack response container has {count} slots, exceeding {max}")]
     TooManyResponseSlots { count: usize, max: usize },
-    #[error("stack response name has {bytes} bytes, exceeding {max}")]
-    ResponseNameTooLong { bytes: usize, max: usize },
     #[error("rejected stack response unexpectedly has content")]
     UnexpectedResponseContent,
     #[error("item network ID {0} is invalid")]
@@ -622,8 +619,6 @@ pub(crate) fn normalize_response(
                             .redacted
                             .map(|name| name.to_string_lossy().into_owned())
                             .unwrap_or_default();
-                        validate_response_name(&custom_name)?;
-                        validate_response_name(&filtered_custom_name)?;
                         // An absent stack net ID means the server did not track this
                         // slot, which the app models as -1 rather than as a rejection.
                         // A well-framed odd value is data, not framing failure.
@@ -921,16 +916,6 @@ fn raw_container_slot(value: ContainerEnumName) -> Result<u8, InventoryPacketErr
 
 fn raw_window_type(value: u8) -> Result<i8, InventoryPacketError> {
     Ok(i8::from_ne_bytes([value]))
-}
-
-fn validate_response_name(value: &str) -> Result<(), InventoryPacketError> {
-    if value.len() > MAX_RESPONSE_NAME_BYTES {
-        return Err(InventoryPacketError::ResponseNameTooLong {
-            bytes: value.len(),
-            max: MAX_RESPONSE_NAME_BYTES,
-        });
-    }
-    Ok(())
 }
 
 #[cfg(test)]

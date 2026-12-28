@@ -440,7 +440,7 @@ fn unsupported_stack_shapes_never_guess_a_merge_rule_and_registry_shapes_bind_na
 }
 
 #[test]
-fn equivalent_registry_repeats_preserve_pending_but_replacement_drops_it() {
+fn equivalent_registry_repeats_preserve_pending_but_replacement_drops_unsent_work() {
     for admitted in [false, true] {
         let original = apple_registry();
         let mut ledger = player_ledger(Some(original.clone()), stack(6, 60, 60), stack(6, 33, 33));
@@ -464,11 +464,100 @@ fn equivalent_registry_repeats_preserve_pending_but_replacement_drops_it() {
             true,
             false,
         )]));
-        assert_eq!(ledger.pending_request_id(), None);
-        ledger.apply(&response(request, StackResponseStatus::Accepted));
+        assert_eq!(ledger.pending_request_id(), admitted.then_some(request));
+        ledger.apply(&response(request, StackResponseStatus::Rejected));
         assert_eq!(ledger.pending_request_id(), None);
         assert!(ledger.begin_click(0).is_ok());
     }
+}
+
+/// A sent request is the server's to answer, whatever a later registry does to its item. Its
+/// counts and stack IDs still apply, even past a limit the new registry lowered.
+#[test]
+fn a_registry_change_keeps_a_sent_request_until_its_answer() {
+    for (identifier, capacity) in [("minecraft:stick", 64), ("minecraft:apple", 16)] {
+        let sent = || {
+            let mut ledger =
+                player_ledger(Some(apple_registry()), stack(6, 60, 60), stack(6, 33, 33));
+            let request = ledger.begin_click(0).unwrap();
+            assert!(ledger.mark_transport_enqueued(10));
+            ledger.apply_registry(&registry(vec![entry(
+                6,
+                identifier,
+                Some(capacity),
+                true,
+                false,
+            )]));
+            (ledger, request)
+        };
+        let named = |stack: Option<&NetworkItemStack>| {
+            stack.map(|stack| (stack.count, stack.stack_network_id))
+        };
+
+        let (mut accepted, request) = sent();
+        accepted.apply(&accepted_response(request));
+        assert_eq!(accepted.pending_request_id(), None);
+        assert_eq!(named(accepted.displayed_stack(0)), Some((64, 61)));
+        assert_eq!(named(accepted.cursor_stack()), Some((29, 34)));
+
+        let (mut rejected, request) = sent();
+        rejected.apply(&response(request, StackResponseStatus::Rejected));
+        assert_eq!(named(rejected.displayed_stack(0)), Some((60, 60)));
+        assert_eq!(named(rejected.cursor_stack()), Some((33, 33)));
+    }
+}
+
+/// A sent world drop is history the server may still correct after the registry changes.
+#[test]
+fn a_registry_change_keeps_a_sent_world_drop_correctable() {
+    let mut ledger = player_ledger(
+        Some(apple_registry()),
+        stack(6, 60, 60),
+        NetworkItemStack::empty(),
+    );
+    ledger.begin_world_drop(0, Some(1)).unwrap();
+    let legacy = ledger
+        .newest_request()
+        .unwrap()
+        .world_drop
+        .unwrap()
+        .legacy_request_id;
+    assert!(ledger.mark_transport_enqueued(10));
+    ledger.apply_registry(&registry(vec![entry(
+        6,
+        "minecraft:stick",
+        Some(64),
+        true,
+        false,
+    )]));
+    ledger.apply(&InventoryEvent::Response(ItemStackResponseEvent {
+        responses: Arc::from([StackResponse {
+            status: StackResponseStatus::Accepted,
+            request_id: legacy,
+            containers: Arc::from([StackResponseContainer {
+                container: ContainerIdentity {
+                    window_id: None,
+                    slot_type: Some(CONTAINER_NAME_COMBINED_HOTBAR_AND_INVENTORY),
+                    dynamic_id: None,
+                },
+                slots: Arc::from([StackResponseSlot {
+                    slot: 0,
+                    hotbar_slot: 0,
+                    count: 58,
+                    item_stack_id: 93,
+                    custom_name: Arc::from(""),
+                    filtered_custom_name: Arc::from(""),
+                    durability_correction: 0,
+                }]),
+            }]),
+        }]),
+    }));
+    assert_eq!(
+        ledger
+            .displayed_stack(0)
+            .map(|stack| (stack.count, stack.stack_network_id)),
+        Some((58, 93))
+    );
 }
 
 #[test]
@@ -504,7 +593,7 @@ fn capacity_only_change_rebinds_future_merges_without_invalidating_idle_cells() 
 
     for admitted in [false, true] {
         let mut pending = player_ledger(Some(apple_registry()), stack(6, 60, 60), stack(6, 33, 3));
-        pending.begin_click(0).unwrap();
+        let request = pending.begin_click(0).unwrap();
         if admitted {
             assert!(pending.mark_transport_enqueued(10));
         }
@@ -515,7 +604,7 @@ fn capacity_only_change_rebinds_future_merges_without_invalidating_idle_cells() 
             true,
             false,
         )]));
-        assert_eq!(pending.pending_request_id(), None);
+        assert_eq!(pending.pending_request_id(), admitted.then_some(request));
         assert!(!pending.resync_required());
     }
 }

@@ -305,11 +305,12 @@ impl PlayerInventoryLedger {
         (fuel.eligible() == Some(true)).then(|| u8::from(fuel.ingredient_first() != Some(true)))
     }
 
-    /// Retires quick moves whose recipes or admitted item facts change their destinations.
+    /// Retires unsent quick moves whose recipes or admitted item facts change their destinations.
     pub(super) fn retire_rerouted_quick_moves(&mut self) {
         let rerouted: Vec<i32> = self
             .queue
             .iter()
+            .filter(|pending| pending.state == super::InventoryPendingState::AwaitingTransport)
             .filter(|pending| {
                 pending.quick_move_route.as_ref().is_some_and(|route| {
                     self.quick_move_route_for_window(route.window, &route.stack) != *route

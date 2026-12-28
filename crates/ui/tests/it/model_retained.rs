@@ -875,15 +875,15 @@ fn long_labels_draw_only_the_lines_their_clip_shows() {
 }
 
 /// Marks stacked on one letter all draw in its place, where no clip hides them. A label full of
-/// them must leave the frame room for everything else.
+/// them must leave room for its own later text and for the rest of the frame.
 #[test]
 fn a_label_of_stacked_marks_leaves_the_rest_of_the_frame_drawn() {
     let font = font();
-    let label = text(&font, &format!("§lب{}", "\u{64e}".repeat(100_000)));
-    assert_eq!(label.glyphs().len(), 100_001);
+    let label = text(&font, &format!("§lب{}\nB", "\u{64e}".repeat(100_000)));
+    assert_eq!(label.glyphs().len(), 100_002);
     let place = label.glyphs()[1].bounds_64;
     assert!(
-        label.glyphs()[1..]
+        label.glyphs()[1..=100_000]
             .iter()
             .all(|glyph| glyph.bounds_64 == place)
     );
@@ -900,8 +900,12 @@ fn a_label_of_stacked_marks_leaves_the_rest_of_the_frame_drawn() {
             }),
         ];
         let draw = full(&nodes);
-        assert!(draw.vertices.len() > UiLimits::MAX_UI_VERTICES / 2);
+        assert!(draw.vertices.len() > UiLimits::MAX_UI_VERTICES / 3);
         assert_eq!(draw.vertices.last().unwrap().color, [9; 4]);
+        assert!(
+            draw.batches.iter().any(|batch| batch.texture_page == 1),
+            "the line after the marks draws"
+        );
         assert_eq!(retained(&nodes).draw.draw_list().vertices, draw.vertices);
     }
 }

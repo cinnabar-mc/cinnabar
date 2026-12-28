@@ -11,27 +11,27 @@ fn a_retained_crafting_input_allows_a_real_block_use_transaction() {
         ));
         assert!(ledger.request_personal_open(42));
         assert!(ledger.mark_transport_enqueued(10));
+        let input = protocol::NetworkItemStack {
+            network_id: 6,
+            count: 1,
+            stack_network_id: 201,
+            ..protocol::NetworkItemStack::empty()
+        };
         ledger.apply(&InventoryEvent::Slot(InventorySlotEvent {
             identity: SlotIdentity {
                 container: ContainerIdentity::window(protocol::UI_INVENTORY_WINDOW_ID),
                 slot: 28,
             },
-            stack: protocol::NetworkItemStack {
-                network_id: 6,
-                count: 1,
-                stack_network_id: 201,
-                ..protocol::NetworkItemStack::empty()
-            },
+            stack: input.clone(),
             storage_item: None,
         }));
         ledger.request_personal_close();
         assert!(
             ledger.poll_timeout(10 + inventory::inventory_ledger::INVENTORY_REQUEST_TIMEOUT_MILLIS)
         );
-        assert!(
-            ledger
-                .target_stack(inventory::inventory_ledger::InventoryTarget::Craft(28))
-                .is_some(),
+        assert_eq!(
+            ledger.target_stack(inventory::inventory_ledger::InventoryTarget::Craft(28)),
+            Some(&input),
             "the closed inventory keeps its crafting input"
         );
     });

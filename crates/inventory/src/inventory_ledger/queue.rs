@@ -596,11 +596,20 @@ impl PlayerInventoryLedger {
                     .and_then(|mining| mining.current_source(&self.confirmed))
             })
             .cloned();
+        // A registry that lowered the item's limit after sending cannot void counts the request
+        // itself moved.
+        let moved = prediction
+            .into_iter()
+            .flat_map(|prediction| [&prediction.held, &prediction.before])
+            .flatten()
+            .map(|held| held.stack.count)
+            .max();
         if held.as_ref().is_some_and(|held| {
             self.negotiated_item_entry(held.stack.network_id)
                 .and_then(super::registry::entry_capacity)
                 .is_some_and(|capacity| correction.count > capacity)
-        }) {
+        }) && moved.is_none_or(|moved| u16::from(correction.count) > moved)
+        {
             self.note_unrouted_container();
             return;
         }
@@ -616,10 +625,7 @@ impl PlayerInventoryLedger {
                 consumed.stack_network_id
             });
             held.acknowledged_request_id = Some(request.request_id);
-            if apply_response_item_data(held, correction).is_none() {
-                self.note_unrouted_container();
-                return;
-            }
+            apply_response_item_data(held, correction);
         } else if !matches!(cell, Cell::Craft(_) | Cell::CreatedOutput) {
             self.forget_cell_history(cell);
         }
@@ -763,8 +769,7 @@ impl PlayerInventoryLedger {
                 count: held.stack.count as u8,
                 item_stack_id: held.stack.stack_network_id,
             },
-        )
-        .expect("valid fixture data");
+        );
         held.overlay = Some(overlay);
         self.refold();
     }

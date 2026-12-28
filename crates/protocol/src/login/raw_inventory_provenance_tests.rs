@@ -213,10 +213,11 @@ fn complete_oversized_stack_response_levels_remain_semantic_without_owned_decode
     }
 }
 
+/// A long item name in one slot must not cost the packet its answers.
 #[test]
-fn complete_oversized_response_names_remain_semantic_without_owned_decode() {
+fn long_response_names_keep_the_response() {
     for redacted in [false, true] {
-        let name_len = crate::MAX_RESPONSE_NAME_BYTES + 1;
+        let name_len = 5_000;
         let mut body = response_container_prefix(1);
         body.extend_from_slice(&[0, 0]);
         write_var_u32(&mut body, 1);
@@ -231,22 +232,27 @@ fn complete_oversized_response_names_remain_semantic_without_owned_decode() {
             write_var_u32(&mut body, 0);
         }
         write_var_u32(&mut body, 0);
-        let decoder_called = Cell::new(false);
 
-        let error =
-            decode_world_raw_with(raw_packet(PacketId::ItemStackResponse, &body), 0, |_| {
-                decoder_called.set(true);
-                unreachable!("semantic response-name rejection precedes owned decode")
-            })
-            .expect_err("complete oversized response name");
-
-        assert!(!decoder_called.get());
-        assert!(matches!(
-            error,
-            ProtocolError::World(WorldPacketError::Inventory(
-                InventoryPacketError::ResponseNameTooLong { bytes, .. }
-            )) if bytes == name_len
-        ));
+        let event = decode_world_raw_with(
+            raw_packet(PacketId::ItemStackResponse, &body),
+            0,
+            super::decode_test_raw,
+        )
+        .expect("a response naming a long item");
+        let Some(crate::WorldEvent::Inventory(crate::InventoryEvent::Response(event))) = event
+        else {
+            panic!("the answer must reach the inventory ledger");
+        };
+        let slot = &event.responses[0].containers[0].slots[0];
+        let names = [&slot.custom_name, &slot.filtered_custom_name].map(|name| name.len());
+        assert_eq!(
+            names,
+            if redacted {
+                [0, name_len]
+            } else {
+                [name_len, 0]
+            }
+        );
     }
 }
 

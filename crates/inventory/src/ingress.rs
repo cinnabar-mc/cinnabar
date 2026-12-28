@@ -151,6 +151,7 @@ impl InventorySession {
                 }
             }
         }
+        self.adopt_restated_equipment();
         let writes = match sequenced.event {
             InventoryAuthorityEvent::Inventory(_) => self.inventory_ledger.personal_updates(),
             InventoryAuthorityEvent::Registry(_) => {

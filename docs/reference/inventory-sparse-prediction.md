@@ -71,12 +71,17 @@ three close/reopen cycles. Screenshots remain local, outside git.
 
 Real drop/pickup also passed through the separate
 [normal transaction receive path](inventory-normal-transactions.md).
-Bounded transport pressure, request retirement on a registry change or a full
-refresh, and multi-screen UI admission remain Cinnabar policies, not a claim that
-every vanilla inventory manager lifecycle and arbitrary container has been reproduced.
+Bounded transport pressure, dropping unsent requests on a registry change and
+unanswered ones on a full refresh, and multi-screen UI admission remain Cinnabar
+policies, not a claim that every vanilla inventory manager lifecycle and arbitrary
+container has been reproduced. A request already sent outlives a registry change and
+settles on its own answer. A correction always settles its count and stack ID, even
+when the item data cannot hold the name or damage that came with it.
 As in vanilla, a late answer does not refuse gestures on the cells it concerns. An
 unanswered prediction stays presented, later gestures build on it, and the answer still
 settles it. Unlike vanilla, a request unanswered after `INVENTORY_REQUEST_TIMEOUT_MILLIS`
 is dropped once the server restates every surface it touched, or once its window's close
-goes unanswered as long. A window the server closes or replaces drops its requests at once.
+goes unanswered as long. One that changed a bundle waits for its answer or its window's end,
+because no refresh restates a bundle. A window the server closes or replaces drops its
+requests at once.
 The refusals that remain are gaps in the gameplay ledger.
