@@ -157,7 +157,7 @@ id = "world-custom-dimension-count"
 kind = "unverified"
 paths = ["crates/client-world/src/authority/dimension_ranges.rs", "crates/protocol/src/world/diagnostics.rs"]
 summary = "Servers defining more than 64 custom dimensions, or repeating a name or ID, have no side-by-side retail run."
-closes_when = "Retail and Cinnabar enter the 65th defined dimension with the same height range."
+closes_when = "Retail and Cinnabar enter the 65th defined dimension, one with a repeated name and one with a repeated ID, each with the same height range."
 
 [[gap]]
 id = "world-classic-overworld-range"

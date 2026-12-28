@@ -383,9 +383,9 @@ closes_when = "Each refusal is gone or matches native."
 id = "gameplay-large-item-data"
 kind = "provisional"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
-paths = ["crates/protocol/src/item/user_data.rs", "crates/protocol/src/item/nbt_edit.rs"]
-summary = "Item data over 1 MiB, a bound of ours, lists no blocks it can be placed on or destroy and cannot stack or swap with the same item; a server rename or damage change that would exceed it shows but is not written into the item."
-closes_when = "The bound is gone or matches native."
+paths = ["crates/protocol/src/item/user_data.rs", "crates/protocol/src/item/nbt_edit.rs", "crates/protocol/src/item/facts.rs"]
+summary = "Item data over 1 MiB, a bound of ours, lists no blocks it can be placed on or destroy and cannot stack or swap with the same item; a server rename or damage change that would exceed it shows but is not written into the item; and past about 1.3 MB a stack's tooltip facts can be read again on every lookup instead of cached."
+closes_when = "The bounds are gone or match native, and an unchanged stack is read once."
 
 [[gap]]
 id = "gameplay-client-inventory-actions"

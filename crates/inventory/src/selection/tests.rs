@@ -271,6 +271,49 @@ fn a_reordered_restatement_is_compared_once() {
     assert_eq!(unchanged(&session), [false; 2]);
 }
 
+/// A changed held item waits to be announced; other slots' updates must not compare it each time.
+#[test]
+fn unrelated_updates_do_not_each_compare_a_changed_held_item() {
+    use sha2::{Digest, Sha256};
+    let stack = |extra_data: Arc<[u8]>| protocol::NetworkItemStack {
+        network_id: 7,
+        count: 1,
+        nbt_digest: Sha256::digest(&extra_data).into(),
+        extra_data,
+        ..protocol::NetworkItemStack::empty()
+    };
+    let mut session = InventorySession::new(1);
+    session.publish_local_runtime_id(1, 42).unwrap();
+    replace_held_stack(&mut session, stack(held_compound(false, 2)));
+    session.queue_local_hotbar_selection(2, Some(PlayerGameMode::Survival));
+    assert!(session.clear_pending_hotbar_selection(2));
+
+    let mut sequence = 0;
+    let mut drain = |session: &mut InventorySession, updates: usize| {
+        for _ in 0..updates {
+            sequence += 1;
+            let update = InventoryEvent::Slot(InventorySlotEvent {
+                identity: protocol::SlotIdentity {
+                    container: ContainerIdentity::window(0),
+                    slot: 20,
+                },
+                stack: stack(Arc::from([])),
+                storage_item: None,
+            });
+            session
+                .enqueue_inventory_event(1, sequence, update)
+                .unwrap();
+        }
+        test_alloc::count(|| session.drain_pending_inventory()).1
+    };
+    drain(&mut session, 9);
+    let unchanged = [1, 9].map(|updates| drain(&mut session, updates));
+    replace_held_stack(&mut session, stack(held_compound(false, 4)));
+    let changed = [1, 9].map(|updates| drain(&mut session, updates));
+    assert!(changed[0] > unchanged[0], "the change is compared");
+    assert_eq!(changed[1] - unchanged[1], changed[0] - unchanged[0]);
+}
+
 #[test]
 fn held_equipment_resends_same_slot_count_changes_and_depletion() {
     let mut session = InventorySession::new(1);

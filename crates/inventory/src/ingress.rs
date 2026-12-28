@@ -151,7 +151,10 @@ impl InventorySession {
                 }
             }
         }
-        self.adopt_restated_equipment();
+        // Once per drain: a held item that really changed stays unequal until it is announced.
+        if self.pending_inventory.is_empty() {
+            self.adopt_restated_equipment();
+        }
         let writes = match sequenced.event {
             InventoryAuthorityEvent::Inventory(_) => self.inventory_ledger.personal_updates(),
             InventoryAuthorityEvent::Registry(_) => {
