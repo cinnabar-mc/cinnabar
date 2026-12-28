@@ -308,7 +308,6 @@ fn enabling_far_terrain_reuses_full_and_empty_gpu_publications_across_toggle_cyc
             ),
             (air_column, std::collections::HashMap::from([(air, 1)])),
         ])),
-        retained: std::sync::Arc::new([solid, empty, air].into_iter().collect()),
         empty_far: std::sync::Arc::new(Default::default()),
     });
     let tiles: Arc<[Arc<TileMesh>]> = [column, air_column]
@@ -584,7 +583,6 @@ fn publication_membership_growth_and_retirement_refresh_cached_sources_and_targe
 
     stream.evict_publication_fixture_column(first.chunk());
     refresh_target(&mut far, &mut stream, 32, &mut scene);
-    assert!(scene.target.as_ref().unwrap().retained.is_empty());
     assert!(scene.target.as_ref().unwrap().near.is_empty());
     assert!(empty_receipts(&source).is_empty());
     source.record(second, b.generation + 1, true);
@@ -780,7 +778,6 @@ fn far_tile_changes_reuse_section_requirements() {
         assert!(!Arc::ptr_eq(&before, after));
         assert_eq!(after.near.len(), count as usize);
         assert!(Arc::ptr_eq(&before.near, &after.near));
-        assert!(Arc::ptr_eq(&before.retained, &after.retained));
         work.push(allocations);
     }
     assert_eq!(
@@ -869,10 +866,6 @@ fn remeshed_sections_update_the_target_without_rereading_other_columns() {
             assert_eq!(target.near.len(), count as usize);
             assert_eq!(target.near[&edited.chunk()][&edited], generation);
             assert_eq!(target.near, stream.terrain_publication_target(256).near);
-            assert!(Arc::ptr_eq(
-                &target.retained,
-                &before.as_ref().unwrap().retained
-            ));
             if round == 5 {
                 work.push(allocations);
             }

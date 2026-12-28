@@ -16,8 +16,6 @@ pub struct TerrainTarget {
     pub centre: ChunkKey,
     pub horizon: i32,
     pub near: Arc<HashMap<ChunkKey, HashMap<SubChunkKey, u64>>>,
-    /// Every section whose receipts count, including all that `near` requires.
-    pub retained: Arc<HashSet<SubChunkKey>>,
     pub empty_far: Arc<HashSet<ColumnPos>>,
 }
 
@@ -49,7 +47,7 @@ pub struct TerrainPublication {
     suppressed: HashSet<ChunkKey>,
     /// Columns whose drawer follows far availability alone, so a far change decides them again.
     far_decided: HashSet<ChunkKey>,
-    /// Exactly the source's empty receipts as last read, since changes to them arrive only once.
+    /// Exactly the source's empty receipts as last read; it alone withdraws them.
     empty: HashMap<SubChunkKey, u64>,
 }
 
@@ -62,6 +60,7 @@ impl TerrainPublication {
     }
 
     /// Installs the current source's empty receipts and returns the columns where they differ.
+    /// The source withdraws a receipt once a mesh or a retired section supersedes it.
     pub fn apply_empty(&mut self, receipts: EmptyReceipts) -> HashSet<ChunkKey> {
         match receipts {
             EmptyReceipts::All(empty) => {
@@ -82,23 +81,6 @@ impl TerrainPublication {
                 })
                 .collect(),
         }
-    }
-
-    /// A withdrawal cannot later satisfy an incoming empty-section requirement.
-    pub fn withdraw(&mut self, key: SubChunkKey, generation: u64) {
-        if self
-            .empty
-            .get(&key)
-            .is_some_and(|empty| *empty <= generation)
-        {
-            self.empty.remove(&key);
-        }
-    }
-
-    /// Records a successfully prepared zero-byte publication, before any main-world receipt.
-    pub fn publish_empty(&mut self, key: SubChunkKey, generation: u64) {
-        let current = self.empty.entry(key).or_default();
-        *current = (*current).max(generation);
     }
 
     /// Publishes both drawers' admission from the same actual GPU allocation snapshot.
@@ -158,7 +140,7 @@ impl TerrainPublication {
         target.near.get(&column).is_some_and(|keys| {
             !keys.is_empty()
                 && keys.iter().all(|(key, generation)| {
-                    *generation != 0 && self.receipt(key, target, live) == Some(*generation)
+                    *generation != 0 && self.receipt(key, live) == Some(*generation)
                 })
         })
     }
@@ -174,7 +156,7 @@ impl TerrainPublication {
             && target.near.get(&column).is_some_and(|keys| {
                 !keys.is_empty()
                     && keys.iter().all(|(key, generation)| {
-                        self.receipt(key, target, live)
+                        self.receipt(key, live)
                             .is_some_and(|actual| actual != 0 && actual <= *generation)
                     })
             })
@@ -184,16 +166,9 @@ impl TerrainPublication {
     fn receipt<S: BuildHasher>(
         &self,
         key: &SubChunkKey,
-        target: &TerrainTarget,
         live: &HashMap<SubChunkKey, u64, S>,
     ) -> Option<u64> {
-        live.get(key)
-            .or_else(|| {
-                self.empty
-                    .get(key)
-                    .filter(|_| target.retained.contains(key))
-            })
-            .copied()
+        live.get(key).or_else(|| self.empty.get(key)).copied()
     }
 
     /// The columns `target` can decide differently from `old`: those requiring other sections, and

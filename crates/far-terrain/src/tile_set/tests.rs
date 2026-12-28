@@ -377,12 +377,18 @@ fn partial_coarsening_keeps_all_children_drawn() {
                 ..Default::default()
             },
         );
-        tiles.accept_mesh(BuiltTile {
+        let revision = tiles.revision();
+        assert!(tiles.accept_mesh(BuiltTile {
             key: parent,
             token: 1,
             mesh: mesh_tile(&TileGrid::build(parent, &columns)),
-        });
+        }));
         tiles.retire_covered();
+        assert_eq!(
+            tiles.revision(),
+            revision,
+            "a mesh behind its fallbacks draws nothing, empty={empty}"
+        );
 
         for column in parent.columns() {
             assert_eq!(
@@ -409,6 +415,7 @@ fn partial_coarsening_keeps_all_children_drawn() {
             mesh: mesh_tile(&TileGrid::build(parent, &columns)),
         });
         tiles.retire_covered();
+        assert!(tiles.revision() > revision);
         assert!(parent.columns().all(|column| tiles.ready(column)));
         if empty {
             assert!(tiles.drawn().is_empty());

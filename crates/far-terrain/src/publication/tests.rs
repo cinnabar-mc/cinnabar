@@ -19,7 +19,6 @@ impl Column {
             centre: ChunkKey::new(0, 0, 0),
             horizon: 32,
             near: std::sync::Arc::new(HashMap::from([(column, live.clone())])),
-            retained: std::sync::Arc::new(keys.into_iter().collect()),
             empty_far: std::sync::Arc::new(HashSet::new()),
         };
         let mut value = Self {
@@ -61,8 +60,14 @@ impl Column {
             return false;
         }
         self.live.remove(&key);
-        self.state.withdraw(key, 2);
+        self.record(key, None);
         true
+    }
+
+    /// Reads one receipt the source gained or withdrew.
+    fn record(&mut self, key: SubChunkKey, receipt: Option<u64>) {
+        let receipts = EmptyReceipts::Changed(vec![(key, receipt)]);
+        self.state.apply_empty(receipts);
     }
 
     /// Publishes a new main-world target independently of physical work or acknowledgement.
@@ -203,7 +208,7 @@ fn newer_empty_receipts_wait_behind_old_live_geometry_without_being_discarded() 
     column.request_near(2);
     column.state.reset_draws();
     for key in column.keys {
-        column.state.publish_empty(key, 2);
+        column.record(key, Some(2));
     }
     column.frame();
     assert!(!column.state.draws_near(column.keys[0].chunk()));
@@ -227,8 +232,7 @@ fn empty_sections_and_session_replacement_use_current_publications_only() {
     }
     column.request_near(3);
     for key in column.keys {
-        column.state.publish_empty(key, 3);
-        column.state.withdraw(key, 2);
+        column.record(key, Some(3));
     }
     column.state.publish(&column.target, &column.live, |_| true);
     assert!(
@@ -260,10 +264,7 @@ fn rebuild(
     live: &HashMap<SubChunkKey, u64>,
     far: impl Fn(ChunkKey) -> bool,
 ) -> [HashSet<ChunkKey>; 2] {
-    let actual = |key: &SubChunkKey| {
-        let empty = receipts.get(key).filter(|_| target.retained.contains(key));
-        live.get(key).or(empty).copied()
-    };
+    let actual = |key: &SubChunkKey| live.get(key).or(receipts.get(key)).copied();
     let columns: HashSet<ChunkKey> = live
         .keys()
         .map(|key| key.chunk())
@@ -308,7 +309,6 @@ impl Twin {
                 centre: ChunkKey::new(0, 0, 0),
                 horizon: 2,
                 near: Default::default(),
-                retained: Default::default(),
                 empty_far: Default::default(),
             },
             live: HashMap::new(),
@@ -358,7 +358,6 @@ impl Twin {
             .map(|y| (SubChunkKey::from_chunk(column, y), generation))
             .collect();
         let mut target = self.target.clone();
-        Arc::make_mut(&mut target.retained).extend(keys.keys().copied());
         let near = Arc::make_mut(&mut target.near);
         if keys.is_empty() {
             near.remove(&column);
@@ -500,14 +499,12 @@ fn random_changes_decide_like_a_whole_rebuild() {
                     .filter(|(key, _)| key.chunk() == column)
                     .map(|(key, generation)| (*key, *generation))
                     .collect();
-                Arc::make_mut(&mut target.retained).extend(drawn.keys().copied());
                 Arc::make_mut(&mut target.near).insert(column, drawn);
                 twin.frame(target);
             }
             9 => {
                 // A section leaves residency, and its column's requirements with it.
                 let mut target = twin.target.clone();
-                Arc::make_mut(&mut target.retained).remove(&key);
                 if let Some(keys) = Arc::make_mut(&mut target.near).get_mut(&column) {
                     keys.remove(&key);
                 }
@@ -534,7 +531,6 @@ fn a_replaced_target_reports_only_the_columns_it_changes() {
     assert!(twin.state.retargeted(&old, &old.clone()).is_empty());
     let mut copied = old.clone();
     copied.near = Arc::new((*old.near).clone());
-    copied.retained = Arc::new((*old.retained).clone());
     assert!(twin.state.retargeted(&old, &copied).is_empty());
     let edited = ChunkKey::new(0, 1, 0);
     let removed = ChunkKey::new(0, -1, 0);
@@ -568,7 +564,6 @@ fn a_moved_view_decides_only_the_columns_it_crosses() {
         // Every third column has no mesh yet, so far terrain draws it inside the view too.
         let key = SubChunkKey::from_chunk(column, 0);
         Arc::make_mut(&mut target.near).insert(column, HashMap::from([(key, 1)]));
-        Arc::make_mut(&mut target.retained).insert(key);
         if index % 3 != 0 {
             twin.upload(key, 1);
         }

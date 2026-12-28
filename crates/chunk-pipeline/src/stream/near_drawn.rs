@@ -88,9 +88,6 @@ pub struct TerrainTargetMaps {
     /// The dimension the maps were built in; another one needs new maps.
     dimension: Option<i32>,
     near: PublishedMap<NearSections>,
-    retained: PublishedMap<std::collections::HashSet<SubChunkKey>>,
-    /// Every section height the maps have held, to find a changed column's old sections.
-    heights: BTreeSet<i32>,
 }
 
 impl WorldStream {
@@ -104,15 +101,6 @@ impl WorldStream {
             self.residency.resident.membership_revision(),
             self.residency.known_air.membership_revision(),
         )
-    }
-
-    /// Sections whose latest publication receipts may still be used by this stream.
-    pub fn terrain_publication_sections(&self) -> impl Iterator<Item = SubChunkKey> + '_ {
-        self.residency
-            .resident
-            .iter()
-            .chain(self.residency.known_air.iter())
-            .copied()
     }
 
     /// Consumes changed columns, including empty deletions, or bootstraps a new consumer.
@@ -179,7 +167,6 @@ impl WorldStream {
             centre: self.far_terrain_centre(),
             horizon,
             near: near.into(),
-            retained: Arc::new(self.terrain_publication_sections().collect()),
             empty_far: Default::default(),
         }
     }
@@ -197,24 +184,17 @@ impl WorldStream {
         let requirements = self.near_drawn.requirement_changes.take(cursor);
         let dimension = Some(self.current_dimension());
         let incremental = maps.dimension == dimension && !self.detail_membership_settling();
-        let (Some(mut members), Some(air), Some(mut required), true) =
+        let (Some(members), Some(air), Some(mut required), true) =
             (resident, air, requirements, incremental)
         else {
             let target = self.terrain_publication_target(horizon);
             maps.dimension = dimension;
             maps.near.restart(&target.near);
-            maps.retained.restart(&target.retained);
-            maps.heights = target.retained.iter().map(|key| key.y).collect();
             return target;
         };
         let stream = &*self;
-        members.extend(air);
-        required.extend(members.iter().copied());
-        for &column in &members {
-            maps.heights
-                .extend(stream.sections(column).map(|key| key.y));
-        }
-        let heights = &maps.heights;
+        required.extend(members);
+        required.extend(air);
         TerrainTarget {
             centre: stream.far_terrain_centre(),
             horizon,
@@ -224,12 +204,6 @@ impl WorldStream {
                 if keys.is_empty() {
                     near.remove(&column);
                 }
-            }),
-            retained: maps.retained.update(&members, |retained, column| {
-                for &y in heights {
-                    retained.remove(&SubChunkKey::from_chunk(column, y));
-                }
-                retained.extend(stream.sections(column));
             }),
             empty_far: Default::default(),
         }
