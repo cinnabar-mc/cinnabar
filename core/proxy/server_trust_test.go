@@ -5,15 +5,18 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -25,8 +28,10 @@ import (
 	"github.com/go-jose/go-jose/v4/jwt"
 	"github.com/hashimthearab/rust-mcbe/core/authcache"
 	"github.com/hashimthearab/rust-mcbe/core/internal/bridgecontract"
+	"github.com/hashimthearab/rust-mcbe/core/internal/streamnet"
 	"github.com/hashimthearab/rust-mcbe/core/internal/testwait"
 	"github.com/sandertv/gophertunnel/minecraft"
+	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
 
 func TestServerTrustFileRoundTripsKeys(t *testing.T) {
@@ -331,7 +336,7 @@ func TestTransferHopsCarryTheConfiguredTrust(t *testing.T) {
 	}
 }
 
-// Both login hops and transfers reselected by the launcher must honor a refusal.
+// Remote login hops and explicit targets reselected by the launcher must honor a refusal.
 func TestLoopbackTransferRequiresServerTrust(t *testing.T) {
 	address := trustedListenerAddress(t)
 	check := func(t *testing.T, network minecraft.Network, trust *denyingTrust) {
@@ -357,6 +362,156 @@ func TestLoopbackTransferRequiresServerTrust(t *testing.T) {
 			check(t, target.network, trust)
 		})
 	}
+}
+
+// acceptingTrust approves every server and records the hosts it was asked about.
+type acceptingTrust struct {
+	mu    sync.Mutex
+	asked []string
+}
+
+func (trust *acceptingTrust) TrustServer(_ context.Context, address string, _ *ecdsa.PublicKey) (bool, error) {
+	server, err := url.Parse(address)
+	trust.mu.Lock()
+	defer trust.mu.Unlock()
+	trust.asked = append(trust.asked, server.Hostname())
+	return true, err
+}
+
+// transferringServer sends its player to host:port, after StartGame when inGame, and returns its own port.
+func transferringServer(t *testing.T, host string, port uint16, inGame bool) uint16 {
+	t.Helper()
+	log := slog.New(slog.DiscardHandler)
+	signaling := endpoint.HandlerConfig{Logger: log}.New()
+	listener, err := minecraft.ListenConfig{AuthenticationDisabled: true, ErrorLog: log}.ListenNetwork(minecraft.NetherNet{
+		Signaling: signaling, Log: log,
+		ListenConfig: nethernet.ListenConfig{API: localNetherNetAPI(), Log: log, AllowAnonymous: true, DisableTrickleICE: true},
+	}, signaling.NetworkID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	go func() {
+		accepted, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		t.Cleanup(func() { _ = accepted.Close() })
+		conn := accepted.(*minecraft.Conn)
+		if inGame {
+			_ = conn.WritePacketImmediate(&packet.StartGame{EntityRuntimeID: 9})
+		}
+		_ = conn.WritePacketImmediate(&packet.Transfer{Address: host, Port: port})
+	}()
+	server := httptest.NewServer(signaling)
+	t.Cleanup(server.Close)
+	return netip.MustParseAddrPort(server.Listener.Addr().String()).Port()
+}
+
+// A transfer skips the key check only when the server that sent it and its target are both on this
+// device, even when the session reached that server through others.
+func TestTransferTrustFollowsTheSendingServer(t *testing.T) {
+	const elsewhere = "localhost." // resolves here without naming this device, as a remote host would
+	for name, test := range map[string]struct {
+		login    []string // the joined server, then each login transfer's target
+		next     string   // the in-game transfer's target
+		asked    []string
+		loopback bool
+	}{
+		"loopback to loopback":                {login: []string{"127.0.0.1"}, next: "localhost", loopback: true},
+		"loopback login hop":                  {login: []string{"localhost", "127.0.0.1"}, next: "::1", loopback: true},
+		"loopback to remote":                  {login: []string{"127.0.0.1"}, next: "play.example"},
+		"loopback to remote login hop":        {login: []string{"127.0.0.1", elsewhere}, next: "play.example", asked: []string{elsewhere}},
+		"remote to loopback":                  {login: []string{elsewhere}, next: "127.0.0.1", asked: []string{elsewhere}},
+		"remote to loopback login hop":        {login: []string{elsewhere, "127.0.0.1"}, next: "play.example", asked: []string{elsewhere, "127.0.0.1"}},
+		"loopback through remote to loopback": {login: []string{"127.0.0.1", elsewhere}, next: "localhost", asked: []string{elsewhere}},
+		"login hops through remote":           {login: []string{"127.0.0.1", elsewhere, "127.0.0.1"}, next: "localhost", asked: []string{elsewhere, "127.0.0.1"}, loopback: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			host, port := test.next, uint16(19133)
+			for index, server := range slices.Backward(test.login) {
+				host, port = server, transferringServer(t, host, port, index == len(test.login)-1)
+			}
+			var output lockedBuffer
+			trust := new(acceptingTrust)
+			dir := t.TempDir()
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			done := make(chan error, 1)
+			go func() {
+				done <- Serve(ctx, Config{
+					SocketDir: dir, Upstream: net.JoinHostPort(host, strconv.Itoa(int(port))), ServerTrust: trust,
+					Logger: slog.New(slog.NewTextHandler(&output, nil)),
+				})
+			}()
+			defer func() {
+				cancel()
+				if err := <-done; err != nil {
+					t.Error(err)
+				}
+			}()
+			if !output.waitFor(ctx, "listener ready") {
+				t.Fatal("session endpoint unavailable")
+			}
+			_, frames := dialTestSession(t, dir, testSessionConnect(t))
+			var transfer struct {
+				Address  string
+				Loopback bool
+			}
+			for frame := range frames {
+				if frame[0] == bridgecontract.SessionKindTransfer {
+					if err := json.Unmarshal(frame[1:], &transfer); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if transfer.Address != test.next || transfer.Loopback != test.loopback {
+				t.Errorf("transfer = %+v, want %s with loopback = %t\n%s", transfer, test.next, test.loopback, output.String())
+			}
+			trust.mu.Lock()
+			defer trust.mu.Unlock()
+			if !slices.Equal(trust.asked, test.asked) {
+				t.Errorf("asked about %q, want %q", trust.asked, test.asked)
+			}
+		})
+	}
+}
+
+// Older browsers reject unknown transfer fields, and browser joins never ask about servers.
+func TestBrowserTransfersOmitTheLoopbackField(t *testing.T) {
+	port := transferringServer(t, "localhost", 19133, true)
+	handler, err := NewSessionHandler(SessionHandlerConfig{
+		Dialer: new(net.Dialer), AllowPeer: allowAnyPeer, Logger: slog.New(slog.DiscardHandler),
+		SelectTarget: func(_ context.Context, _, value string) (string, error) { return value, nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer handler.Close()
+	browser, relay := net.Pipe()
+	defer browser.Close()
+	served := make(chan error, 1)
+	go func() { served <- handler.ServeConn(t.Context(), relay) }()
+	defer func() { <-served }()
+	frames := readSessionFrames(browser)
+	request := testSessionConnect(t)
+	request.Target = &sessionTarget{Kind: "server", Value: net.JoinHostPort("127.0.0.1", strconv.Itoa(int(port)))}
+	connect, err := encodeSessionJSON(bridgecontract.SessionKindConnect, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := streamnet.NewFramedConn(browser).Write(connect); err != nil {
+		t.Fatal(err)
+	}
+	for frame := range frames {
+		if frame[0] != bridgecontract.SessionKindTransfer {
+			continue
+		}
+		if want := `{"address":"localhost","port":19133,"reload_world":false}`; string(frame[1:]) != want {
+			t.Fatalf("transfer = %s, want %s", frame[1:], want)
+		}
+		return
+	}
+	t.Fatal("the session ended without its transfer")
 }
 
 // Only explicit HTTP signaling is available without a Microsoft session.

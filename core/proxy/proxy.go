@@ -59,7 +59,8 @@ type Config struct {
 	// falls back to Upstream. Upstream may then be empty.
 	LocalTarget LocalTargetFunc
 	PacketDelay *PacketDelay
-	// ServerTrust decides addressed joins and transfers except direct loopback selections.
+	// ServerTrust decides addressed joins and transfers, except loopback servers chosen by the player
+	// or by another loopback server.
 	ServerTrust minecraft.ServerTrust
 	// SessionTarget, when set, maps a session Connect's connect.v1 target to a proxy target for that
 	// session alone and drops any pending transfer, as connect.v1 does; nil rejects targeted Connects.
@@ -115,7 +116,7 @@ func Serve(ctx context.Context, cfg Config) (err error) {
 	online := func(ctx context.Context) (*resolvedUpstreamTarget, error) {
 		return dial(ctx, cfg.Upstream)
 	}
-	// A recorded transfer uses the same explicit target as a launcher reconnect.
+	// A recorded transfer does not keep its sender, so it always asks about an unknown server.
 	transfer := func(ctx context.Context, address string) (*resolvedUpstreamTarget, error) {
 		return dial(ctx, netherNetHTTPPrefix+address)
 	}
@@ -232,6 +233,9 @@ func connectUpstream(
 func networkForAddress(target *resolvedUpstreamTarget, address string, trust minecraft.ServerTrust) minecraft.Network {
 	if target.matchesAddress(address) {
 		return target.network
+	}
+	if isLoopbackTransfer(target.lastHop, address) {
+		return loopbackServerNetwork(slog.Default(), trust)
 	}
 	return remoteServerNetwork(slog.Default(), trust, target.relay)
 }

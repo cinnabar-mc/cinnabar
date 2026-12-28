@@ -77,6 +77,18 @@ pub enum NetworkFailureOrigin {
 pub struct SessionTransferTarget {
     pub host: String,
     pub port: u16,
+    /// The core found both servers on this device, so following the transfer needs no trust check.
+    pub loopback: bool,
+}
+
+impl From<&protocol::ServerTransferEvent> for SessionTransferTarget {
+    fn from(transfer: &protocol::ServerTransferEvent) -> Self {
+        Self {
+            host: transfer.host.clone(),
+            port: transfer.port,
+            loopback: transfer.loopback,
+        }
+    }
 }
 
 #[derive(Debug)]

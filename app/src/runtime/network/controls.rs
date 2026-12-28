@@ -96,10 +96,19 @@ pub(super) fn apply(
             decode_error_count,
         ),
         NetworkControlEvent::Transferred {
-            target: SessionTransferTarget { host, port },
+            target:
+                SessionTransferTarget {
+                    host,
+                    port,
+                    loopback,
+                },
             decode_error_count,
         } => (
-            EndCause::Transferred(TransferNotice { host, port }),
+            EndCause::Transferred(TransferNotice {
+                host,
+                port,
+                loopback,
+            }),
             decode_error_count,
         ),
         NetworkControlEvent::Stopped { decode_error_count } => {

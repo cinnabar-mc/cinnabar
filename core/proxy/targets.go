@@ -56,6 +56,15 @@ func remoteServerNetwork(logger *slog.Logger, trust minecraft.ServerTrust, relay
 	}, relay: relay}
 }
 
+// loopbackServerNetwork joins a server on this device without first-use trust. It still requires
+// the server's identity when trust is configured.
+func loopbackServerNetwork(logger *slog.Logger, trust minecraft.ServerTrust) addressedServerNetwork {
+	network := remoteServerNetwork(logger, nil, nil)
+	network.NetherNet.Dialer.AllowIdentitylessServer = trust == nil
+	network.HTTPClient = loopbackSignalingClient
+	return network
+}
+
 // addressedServerNetwork presents a self-signed identity on signed-out dials, which BDS requires
 // even with online-mode off; signed-in dials present the account's.
 type addressedServerNetwork struct {
@@ -128,6 +137,7 @@ func dialSignedOut(ctx context.Context, network minecraft.NetherNetHTTP, address
 
 type resolvedUpstreamTarget struct {
 	address         string
+	lastHop         string // address of the last login hop, whose server sends the next transfer
 	network         minecraft.Network
 	relay           *joinRelay              // signed-in relay config for addressed NetherNet joins and transfers
 	clientData      func(*login.ClientData) // applies a joined session's login fields
@@ -171,8 +181,8 @@ func (target *resolvedUpstreamTarget) close() error {
 	return joined
 }
 
-// resolveUpstreamTarget skips first-use trust only for a player-selected loopback host:port.
-// Transfers and assignments use explicit signaling or a separate hop network.
+// resolveUpstreamTarget skips first-use trust only for a plain loopback host:port, which the player
+// or another loopback server chose. Other transfers and assignments use explicit signaling.
 func resolveUpstreamTarget(ctx context.Context, address string, account *authcache.Account, logger *slog.Logger, trust minecraft.ServerTrust, accountRelay *xboxRelay) (*resolvedUpstreamTarget, error) {
 	address = strings.TrimSpace(address)
 	if address == "" {
@@ -204,11 +214,7 @@ func resolveUpstreamTarget(ctx context.Context, address string, account *authcac
 	case account != nil && isRawNetherNetAddress(address):
 		return nil, fmt.Errorf("NetherNet target %q needs its signaling: use %s%s/<id>", address, NetherNetTargetPrefix, NetherNetSignalingJSONRPC)
 	case isLoopbackServer(address):
-		network := remoteServerNetwork(logger, nil, nil)
-		// Skip the key store without relaxing the server's identity requirement.
-		network.NetherNet.Dialer.AllowIdentitylessServer = trust == nil
-		network.HTTPClient = loopbackSignalingClient
-		return withRelay(&resolvedUpstreamTarget{address: address, network: network, keylessFallback: account != nil}, nil)
+		return withRelay(&resolvedUpstreamTarget{address: address, network: loopbackServerNetwork(logger, trust), keylessFallback: account != nil}, nil)
 	default:
 		return withRelay(&resolvedUpstreamTarget{address: address, network: remoteServerNetwork(logger, trust, relay)}, nil)
 	}
@@ -370,6 +376,12 @@ func isLoopbackServer(address string) bool {
 		return false
 	}
 	return strings.ToLower(host) == "localhost" || net.ParseIP(host).IsLoopback()
+}
+
+// isLoopbackTransfer reports whether a server on this device sent the player to another one. Only
+// then may a transfer skip first-use trust: a remote server must never open a local one unasked.
+func isLoopbackTransfer(from, to string) bool {
+	return isLoopbackServer(from) && isLoopbackServer(to)
 }
 
 // newNetherNetTarget signals over JSON-RPC with the account's Minecraft service token.

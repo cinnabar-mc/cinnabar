@@ -239,6 +239,9 @@ pub struct SessionTransfer {
     pub address: String,
     pub port: u16,
     pub reload_world: bool,
+    /// The core found both servers on this device, so following the transfer needs no trust check.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub loopback: bool,
 }
 
 /// Why the session ended.
@@ -353,6 +356,10 @@ fn invalid(reason: &'static str) -> BridgeError {
 mod tests;
 
 /// Whether an optional numeric field holds its absent value.
+fn is_false(value: &bool) -> bool {
+    !value
+}
+
 fn is_zero(value: &u64) -> bool {
     *value == 0
 }

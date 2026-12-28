@@ -179,6 +179,9 @@ func (server *sessionServer) serveConnWithPacks(ctx context.Context, raw net.Con
 		if err := delivery.prepare(sessionCtx, &plan); err != nil {
 			return errors.Join(err, prepared.close())
 		}
+	} else {
+		// Browser joins never ask about servers, and older browsers reject the transfer's field.
+		session.server = prepared.server
 	}
 	return handOffSession(sessionCtx, session, prepared, plan)
 }

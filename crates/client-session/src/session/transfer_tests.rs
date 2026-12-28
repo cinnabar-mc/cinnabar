@@ -8,8 +8,9 @@ use std::collections::VecDeque;
 
 fn transfer_target() -> SessionTransferTarget {
     SessionTransferTarget {
-        host: "game.example.net".to_owned(),
+        host: "localhost".to_owned(),
         port: 19133,
+        loopback: true,
     }
 }
 
@@ -69,6 +70,7 @@ fn transferred(transfer_target: SessionTransferTarget) -> protocol::ServerTransf
         host: transfer_target.host,
         port: transfer_target.port,
         reload_world: false,
+        loopback: transfer_target.loopback,
     }
 }
 
