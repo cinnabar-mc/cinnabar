@@ -655,6 +655,7 @@ fn published_lives(
         (1..=count)
             .map(
                 |runtime_id| crate::module_observations::ActorLifeObservation {
+                    head_available: false,
                     runtime_id,
                     player: runtime_id % 2 == 1,
                     life: crate::ActorLife {
@@ -1120,4 +1121,44 @@ fn invocation_revision_allocation_does_not_fork_native_comparison_tokens() {
     let current = native.read_revisions().unwrap().unwrap().unwrap();
     assert!(current.equipment > frozen.equipment);
     assert!(current.effects > frozen.effects);
+}
+
+#[test]
+fn player_heads_read_only_available_players_with_surface_and_player_grants() {
+    let mut state = State::new(ModGrants::default(), String::new(), Default::default());
+    let mut rows = published_lives(3);
+    Arc::make_mut(&mut rows)[0].head_available = true;
+    state.player_state.observations.actor_lives = rows;
+    state.grants.hud = true;
+    assert!(state.read_player_heads(vec![1]).unwrap().is_err());
+    state.grants.players = true;
+    assert_eq!(
+        state
+            .read_player_heads(vec![1, 2, 3, 99, 1])
+            .unwrap()
+            .unwrap(),
+        [true, false, false, false, true]
+    );
+    state.grants.hud = false;
+    assert!(state.read_player_heads(vec![1]).unwrap().is_err());
+    state.grants.controls = true;
+    assert!(
+        state
+            .read_player_heads(vec![1; mod_api::MAX_PLAYER_HEADS + 1])
+            .unwrap()
+            .is_err()
+    );
+    assert_eq!(
+        state
+            .read_player_heads(vec![1; mod_api::MAX_PLAYER_HEADS])
+            .unwrap()
+            .unwrap(),
+        vec![true; mod_api::MAX_PLAYER_HEADS]
+    );
+    state.player_state.clear_presentation();
+    assert_eq!(state.read_player_heads(vec![1]).unwrap().unwrap(), [false]);
+    for _ in 6..MAX_IMPORT_WRITES {
+        state.read_player_heads(vec![]).unwrap().unwrap();
+    }
+    assert!(state.read_player_heads(vec![1]).is_err());
 }

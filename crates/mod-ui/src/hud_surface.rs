@@ -6,6 +6,7 @@
 
 mod document;
 pub(crate) mod embed;
+mod heads;
 mod layer;
 mod part;
 #[cfg(test)]
@@ -51,6 +52,7 @@ pub struct PublishedHudSurface<'a> {
 #[derive(Default)]
 pub(crate) struct HudSurfaces {
     layers: Vec<Layer>,
+    pub(crate) heads: heads::Heads,
     catalog: Option<Arc<Catalog>>,
     screen: CachedScreen,
     /// The replay screen's empty data, shared so steady frames allocate nothing.
@@ -237,6 +239,7 @@ impl ModUi {
                 if part.spec.floating.is_some() && layer.moves[index].is_none() {
                     continue;
                 }
+                part.write_heads(&surfaces.heads, &layer.surface, layer.authority.players);
                 part.write_identity(&self.local_player_identity);
                 if let Err(error) = part.prepare(engine, frame, size, icon, false) {
                     tracing::warn!(%error, "HUD surface control preparation failed");

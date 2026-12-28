@@ -68,11 +68,12 @@ impl UiPresentationRuntime {
             renderers: &mut [],
         };
         list.set_header(runtime.session.player_roster.level_name());
-        list.paint(
+        list.paint_with_heads(
             renderer,
             runtime.session.player_roster.rows(),
             &mut paint_frame,
             available_y,
+            &|index| runtime.session.player_roster.row_head(index),
         )?;
         Ok(())
     }

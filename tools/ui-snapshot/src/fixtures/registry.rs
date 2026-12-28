@@ -39,6 +39,7 @@ pub(super) const STATES: &[State] = &[
     asset_free("crosshair-coverage", [640, 240], || {
         Fixture::CrosshairCoverage { fixed: true }
     }),
+    asset_free("mod-player-heads", [364, 364], hud_surface::heads),
     State {
         name: "mod-hud-surface",
         size: SIZE,

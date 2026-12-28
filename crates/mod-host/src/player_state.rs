@@ -253,6 +253,24 @@ impl cinnabar::extension::player_state::Host for State {
             .read_actor_observations(limit)?
             .map(|actors| actors.cloned().collect()))
     }
+    fn read_player_heads(&mut self, runtime_ids: Vec<u64>) -> Result<Result<Vec<bool>, String>> {
+        self.player_state.read_budget()?;
+        if !self.grants.players || !(self.grants.hud || self.grants.controls) {
+            return Ok(Err("player head capability denied".into()));
+        }
+        if runtime_ids.len() > mod_api::MAX_PLAYER_HEADS {
+            return Ok(Err("player head read exceeds bounds".into()));
+        }
+        let lives = &self.player_state.observations.actor_lives;
+        Ok(Ok(runtime_ids
+            .into_iter()
+            .map(|id| {
+                lives
+                    .binary_search_by_key(&id, |row| row.runtime_id)
+                    .is_ok_and(|i| lives[i].player && lives[i].head_available)
+            })
+            .collect()))
+    }
     fn read_actor_lives(
         &mut self,
         runtime_ids: Vec<u64>,

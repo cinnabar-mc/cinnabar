@@ -142,6 +142,27 @@ impl Part {
         self.laid = None;
     }
 
+    /// Rebinds player pictures on first paint and when the roster changes.
+    pub fn write_heads(
+        &mut self,
+        heads: &super::heads::Heads,
+        surface: &ui::mod_panel::Surface,
+        granted: bool,
+    ) {
+        for name in &self.spec.bindings {
+            if let Some(value @ ui::mod_panel::SurfaceValue::PlayerHead(_)) =
+                surface.bindings.get(name)
+                && heads.write(
+                    &mut self.data,
+                    name,
+                    value.player_head().filter(|_| granted),
+                )
+            {
+                self.revision += 1;
+            }
+        }
+    }
+
     /// Applies host identity bindings when this part reads them.
     pub fn write_identity(&mut self, identity: &crate::local_player_identity::LocalPlayerIdentity) {
         if !self.identity {

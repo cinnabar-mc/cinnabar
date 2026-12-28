@@ -80,7 +80,7 @@ impl HudState {
             if surface
                 .bindings
                 .values()
-                .any(|value| value.active_projection().is_some())
+                .any(|value| value.active_projection().is_some() || value.player_head().is_some())
             {
                 super::world_lifecycle::clear_surface_world(Arc::make_mut(surface));
                 changed = true;

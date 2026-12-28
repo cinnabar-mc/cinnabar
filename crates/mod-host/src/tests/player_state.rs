@@ -149,6 +149,7 @@ fn actor_lives_cross_the_component_boundary_for_one_callback() {
     .unwrap();
     let observations = || crate::module_observations::ModuleObservations {
         actor_lives: std::sync::Arc::new(vec![crate::module_observations::ActorLifeObservation {
+            head_available: false,
             runtime_id: 9,
             player: true,
             life: crate::ActorLife {

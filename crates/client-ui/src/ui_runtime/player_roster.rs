@@ -8,6 +8,25 @@ use std::{
 use ui::mod_presentation::Spans;
 use ui_screens::player_list::RosterRow;
 
+/// Maximum shared roster portraits. The app checks this against the surface read limit.
+pub const MAX_PLAYER_HEADS: usize = 128;
+
+/// An immutable skin and its lazy result, including failed extraction.
+#[derive(Clone, Debug)]
+struct Portrait {
+    skin: render_api::StandardSkin,
+    image: Arc<std::sync::OnceLock<Option<render_model::UiTexturePage>>>,
+}
+
+impl Portrait {
+    /// Shares the same image across roster snapshots and every surface.
+    fn image(&self) -> Option<&render_model::UiTexturePage> {
+        self.image
+            .get_or_init(|| render_model::actor::skin_portrait::extract(&self.skin))
+            .as_ref()
+    }
+}
+
 /// The session's named roster entries and their tab-list rows.
 #[derive(Clone, Debug, Default)]
 pub struct PlayerRoster {
@@ -17,6 +36,7 @@ pub struct PlayerRoster {
     reported: Arc<HashSet<String>>,
     hide_badges: bool,
     rows: Vec<RosterRow>,
+    portraits: HashMap<[u8; 16], Portrait>,
     annotations: HashMap<[u8; 16], Arc<Spans>>,
 }
 
@@ -47,6 +67,12 @@ impl PlayerRoster {
     pub fn set_entries(&mut self, entries: Vec<(Arc<str>, Arc<str>, [u8; 16])>) -> bool {
         let changed = self.entries != entries;
         if changed {
+            self.portraits.retain(|uuid, _| {
+                entries
+                    .iter()
+                    .take(MAX_PLAYER_HEADS)
+                    .any(|entry| &entry.2 == uuid)
+            });
             self.entries = entries;
             self.rows.clear();
             self.revision = self.revision.wrapping_add(1);
@@ -119,12 +145,51 @@ impl PlayerRoster {
         skin: impl Fn(&[u8; 16]) -> Option<render_api::StandardSkin>,
     ) -> bool {
         let mut changed = false;
-        for ((_, _, uuid), row) in self.entries.iter().zip(&mut self.rows) {
+        for (index, ((_, _, uuid), row)) in self.entries.iter().zip(&mut self.rows).enumerate() {
             let next = skin(uuid);
+            if index < MAX_PLAYER_HEADS
+                && self.portraits.get(uuid).map(|old| &old.skin) != next.as_ref()
+            {
+                self.portraits.remove(uuid);
+                if let Some(skin) = &next {
+                    self.portraits.insert(
+                        *uuid,
+                        Portrait {
+                            skin: skin.clone(),
+                            image: Default::default(),
+                        },
+                    );
+                }
+            }
             changed |= row.skin != next;
             row.skin = next;
         }
         changed
+    }
+
+    /// Resolves only a current listed player in this world, including after runtime ID reuse.
+    pub fn player_head(
+        &self,
+        authority: &client_world::WorldAuthority,
+        id: u64,
+    ) -> Option<&render_model::UiTexturePage> {
+        let (_, uuid) = authority.actor_player_roster_identity(id)?;
+        let portrait = self.portraits.get(uuid)?;
+        let protocol::PlayerSkin::Standard(current) = authority.player_list_skin(uuid)? else {
+            return None;
+        };
+        if current != &portrait.skin {
+            return None;
+        }
+        portrait.image()
+    }
+
+    /// Shares extraction with the roster painter, which supplies its own missing-face fallback.
+    pub(super) fn row_head(&self, index: usize) -> Option<render_model::UiTexturePage> {
+        self.portraits
+            .get(&self.entries.get(index)?.2)?
+            .image()
+            .cloned()
     }
 
     /// Controls both tab-list and name-tag badges without changing API visibility or answers.
@@ -286,6 +351,45 @@ mod tests {
         assert_eq!(roster.rows()[1].annotation, Some(spans));
         roster.set_annotations(HashMap::new());
         assert!(roster.rows().iter().all(|row| row.annotation.is_none()));
+    }
+
+    #[test]
+    fn player_heads_share_results_until_replacement_or_departure() {
+        let mut roster = PlayerRoster::default();
+        let count = mod_api::MAX_PLAYER_HEADS;
+        roster.set_entries(
+            (0..=count)
+                .map(|i| {
+                    (
+                        Arc::from("Player"),
+                        Arc::from(""),
+                        (i as u128).to_le_bytes(),
+                    )
+                })
+                .collect(),
+        );
+        let skin = |shade| render_api::StandardSkin {
+            width: 64,
+            height: 64,
+            rgba8: [shade, 100, 120, 255].repeat(64 * 64).into(),
+            cape: None,
+            geometry: None,
+        };
+        let original = skin(80);
+        roster.set_skins(|_| Some(original.clone()));
+        assert_eq!(roster.portraits.len(), count);
+        assert!(roster.row_head(count).is_none());
+        let snapshot = roster.clone();
+        let first = roster.row_head(0).unwrap();
+        let copy = snapshot.row_head(0).unwrap();
+        assert!(std::ptr::eq(
+            first.pixels().as_ptr(),
+            copy.pixels().as_ptr()
+        ));
+        roster.set_skins(|_| Some(skin(90)));
+        assert_ne!(first.identity(), roster.row_head(0).unwrap().identity());
+        roster.set_entries(Vec::new());
+        assert!(roster.portraits.is_empty());
     }
 
     #[test]

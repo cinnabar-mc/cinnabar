@@ -51,6 +51,8 @@ pub use handler_limits::{
 
 /// Guest fuel for one synchronous action-filter call, independent of frame callbacks.
 pub const ACTION_FILTER_FUEL: u64 = 200_000;
+/// Shared allowance for player-state reads and the standard import write budget.
+pub const MAX_IMPORT_WRITES: u32 = 8;
 /// Selected-slot reads one callback may make, apart from the player-state read allowance.
 pub const MAX_SELECTED_SLOT_READS: u32 = 8;
 
@@ -227,7 +229,7 @@ mod observations;
 pub use observations::{
     MAX_ACTOR_LIFE_READS, MAX_COMBAT_LIFE_READS, MAX_COMBAT_READ_EVENTS, MAX_OBSERVED_ACTOR_BOXES,
     MAX_OBSERVED_ACTOR_NAME_BYTES, MAX_OBSERVED_ACTORS, MAX_OBSERVED_COMBAT_EVENTS,
-    MAX_READ_ACTORS, MAX_WORLD_IDENTITY_BYTES, OBSERVED_ACTOR_RANGE_BLOCKS,
+    MAX_PLAYER_HEADS, MAX_READ_ACTORS, MAX_WORLD_IDENTITY_BYTES, OBSERVED_ACTOR_RANGE_BLOCKS,
 };
 
 /// Limits of the `presentation` interface.

@@ -492,6 +492,17 @@ impl ModUi {
             panel.motion.write(Arc::make_mut(&mut panel.data));
             panel.motion_data_dirty = false;
         }
+        for (name, value) in &panel.panel.surface.bindings {
+            if matches!(value, ui::mod_panel::SurfaceValue::PlayerHead(_)) {
+                self.hud_surfaces.heads.write(
+                    &mut panel.data,
+                    name,
+                    value
+                        .player_head()
+                        .filter(|_| self.panel_actor_authority.players),
+                );
+            }
+        }
         self.local_player_identity.write(&mut panel.data);
         panel.resolve_items(icon);
         let data = Arc::clone(&panel.data);
@@ -700,6 +711,11 @@ fn out_of_render(panel: &mut ModPanel, paint_frame: &mut PaintFrame<'_>, rollbac
 }
 
 impl ModPanel {
+    /// The selected surface whose world references need resolving.
+    pub(crate) fn surface(&self) -> &ui::mod_panel::Surface {
+        &self.panel.surface
+    }
+
     /// Reuses mapped actions until layout, animation or the collection order changes.
     fn resolve_hits(&mut self, hits: &mut Arc<[json_ui::HitRegion]>) {
         if let Some(unique) = Arc::get_mut(hits) {

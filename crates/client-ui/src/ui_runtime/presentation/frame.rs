@@ -80,6 +80,9 @@ impl UiPresentationRuntime {
             .observe_session_items(runtime.session_items());
         self.observe_server_ui(runtime.server_ui());
         self.publish_local_player_identity(runtime.session_id());
+        if let Some(engine) = self.engine.as_deref() {
+            self.screens.mod_ui.prepare_player_heads(engine);
+        }
         session_glyphs::observe(self, Some(runtime.session_glyphs()));
         // Install artwork before any screen resolves its pixel UVs.
         self.poll_menu_artwork();

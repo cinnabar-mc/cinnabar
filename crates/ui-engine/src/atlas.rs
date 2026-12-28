@@ -36,7 +36,7 @@ mod local_sources;
 mod named_images;
 mod pending_work;
 mod residency;
-pub use client_rasters::LOCAL_PLAYER_HEAD;
+pub use client_rasters::{LOCAL_PLAYER_HEAD, SURFACE_HEADS};
 pub mod native_sheets;
 pub mod preread;
 mod source_reads;
@@ -791,7 +791,13 @@ impl ServerAtlas {
             let rgba = self.decodes.get(key, &source, decode_on)?;
             (source.packed, rgba, Some(source))
         };
-        let Some((index, origin)) = self.slot(size) else {
+        // A surface can paint before the roster. Spare its previous frame as well.
+        let protected = if key.starts_with(SURFACE_HEADS) {
+            self.recent()
+        } else {
+            self.protected()
+        };
+        let Some((index, origin)) = self.slot(size, protected) else {
             overflow.extend(source.map(|source| (key, source)));
             return None;
         };
@@ -819,7 +825,7 @@ impl ServerAtlas {
 
     /// Room for `size`: an existing page, a new page, or the least recently
     /// drawn page not drawn this frame, cleared.
-    fn slot(&mut self, size: [u32; 2]) -> Option<(usize, [u32; 2])> {
+    fn slot(&mut self, size: [u32; 2], protected: u64) -> Option<(usize, [u32; 2])> {
         for (index, page) in self.residency.pages.iter_mut().enumerate() {
             if let Some(origin) = page.allocate(size) {
                 return Some((index, origin));
@@ -830,7 +836,6 @@ impl ServerAtlas {
             let index = self.residency.pages.len() - 1;
             return Some((index, self.residency.pages[index].allocate(size)?));
         }
-        let protected = self.protected();
         let (index, _) = self
             .residency
             .pages

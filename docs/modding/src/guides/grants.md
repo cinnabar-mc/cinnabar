@@ -26,11 +26,11 @@ Grant names below are the `ModGrants` field names; the label is what the permiss
 
 | Grant | Label | Admits |
 | --- | --- | --- |
-| `player_state` | Player status | `player-state` reads other than the actor and actor-life reads; also the `facts` interface |
+| `player_state` | Player status | `player-state` reads other than the actor, actor-life and player-head reads; also the `facts` interface |
 | `clock` | Clock | `clock.read-local-time` |
 | `environment` | Environment | Visual time and weather overrides, local fog suppression, local menu branding |
 | `fullbright` | Fullbright | `environment.set-fullbright`, separately from `environment` |
-| `players` | Player poses | Remote player rows in actor reads; `gameplay.read-frame` and `gameplay.read-camera`; per-actor presentation rows for players |
+| `players` | Player poses | Remote player rows in actor reads, player-head images and availability with `hud` or `controls`; `gameplay.read-frame` and `gameplay.read-camera`; per-actor presentation rows for players |
 | `entities` | Entities | Non-player actor rows in actor reads; per-actor presentation rows for other actors |
 | `hud` | HUD | HUD surfaces, nametag style and rules, annotation policy, actor tints, tooltip lines, chat actions, dropped-item sizes, the GUI scale |
 | `audio` | Sound | Observe and cancel playback with `handle-sound` and request one-shot sounds with `gameplay.play-sound` |

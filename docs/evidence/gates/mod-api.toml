@@ -242,3 +242,10 @@ kind = "defect"
 paths = ["docs/marketplace.md", "crates/launcher-host/src/marketplace.rs"]
 summary = "Marketplace entry points stay hidden; a first send that fails is not retried until an account change or restart, and production and real-domain acceptance are missing."
 closes_when = "Production passes and failures retry."
+
+[[gap]]
+id = "mod-api-player-heads"
+kind = "unverified"
+paths = ["crates/mod-ui/src/hud_surface/heads.rs", "crates/client-ui/src/ui_runtime/player_roster.rs"]
+summary = "Player-head images on mod HUDs and panels lack live acceptance."
+closes_when = "A live capture confirms hat layers, skin updates, departures, world changes and grant revocation alongside the player list."

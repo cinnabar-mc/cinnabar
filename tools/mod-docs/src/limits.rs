@@ -54,6 +54,7 @@ pub(super) fn render() -> String {
     );
     page.push_str("After the host observes a new world session, each personal mod may run one frame callback with `WORLD_ENTRY_FRAME_FUEL`. Across all local mods, only one such callback is admitted per game update. It needs a full `FRAME_FUEL` reservation for admission and receives the full world-entry allowance. Its actual fuel use is charged to the shared frame pool; unused reservation fuel is refunded, and use beyond the pool reduces later frames' capacity. If the extra slot is busy, ordinary callbacks can continue and the mod keeps its pending allowance. A temporary missing world, dimension change, guest recovery or hot replacement does not renew a used allowance.\n\nThe guest's `budget.remaining-fuel` reports its cumulative invocation allowance across suspension. Elapsed time only schedules suspendible frames; fuel is their only execution fault limit. Host-call limits, validation, events, loading and synchronous decision-handler instances keep their separate limits. Fuel does not guarantee a wall-clock duration.\n\n");
     section!("Controls and presentation",
+        mod_api::MAX_IMPORT_WRITES => "Shared player-state read allowance per frame and standard import write allowance.",
         mod_api::MAX_SELECTED_SLOT_READS => "Selected-slot reads per callback, apart from the player-state read allowance.",
         mod_api::MAX_INPUT_BINDINGS_PER_READ => "Physical binding entries copied per read.",
         mod_api::MAX_INPUT_BINDING_WRITES => "Actions whose player binding changes may await application at once.",
@@ -119,6 +120,7 @@ pub(super) fn render() -> String {
         mod_api::MAX_OBSERVED_ACTORS => "Actors of each kind observed per callback, and the largest `read-actors-limited` limit.",
         mod_api::OBSERVED_ACTOR_RANGE_BLOCKS => "Radius of actor observations around the local feet, in blocks.",
         mod_api::MAX_OBSERVED_ACTOR_BOXES => "Boxes per observed actor.",
+        mod_api::MAX_PLAYER_HEADS => "Player-list entries eligible for surface images and IDs per head read.",
         mod_api::MAX_ACTOR_LIFE_READS => "Actor IDs per life lookup.",
         mod_api::MAX_COMBAT_READ_EVENTS => "Combat events per incremental read.",
         mod_api::MAX_COMBAT_LIFE_READS => "Event sequences per combat-life lookup.",

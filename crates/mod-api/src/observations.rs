@@ -14,6 +14,8 @@ pub const OBSERVED_ACTOR_RANGE_BLOCKS: f32 = 128.0;
 pub const MAX_OBSERVED_ACTOR_BOXES: usize = 8;
 pub const MAX_OBSERVED_ACTOR_NAME_BYTES: usize = 128;
 pub const MAX_OBSERVED_COMBAT_EVENTS: usize = 64;
+/// Roster entries available to surface images and IDs per availability read.
+pub const MAX_PLAYER_HEADS: usize = 128;
 /// Runtime IDs one `read-actor-lives` call may request.
 pub const MAX_ACTOR_LIFE_READS: usize = 64;
 /// Sequences one `read-combat-lives` call may request, covering the retained history.

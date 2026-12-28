@@ -133,7 +133,18 @@ impl PlayerList {
         }
     }
 
+    #[cfg(test)]
     fn refresh(&mut self, players: &[RosterRow], rows: usize) -> [usize; 2] {
+        self.refresh_heads(players, rows, &|i| extract_row(&players[i]))
+    }
+
+    /// Only a changed roster requests images from the shared source.
+    fn refresh_heads(
+        &mut self,
+        players: &[RosterRow],
+        rows: usize,
+        head: &dyn Fn(usize) -> Option<render_model::UiTexturePage>,
+    ) -> [usize; 2] {
         let shown = &players[..players.len().min(MAX_PLAYERS)];
         let columns = shown.len().div_ceil(rows).max(1);
         let rows = shown.len().div_ceil(columns).max(1);
@@ -141,19 +152,16 @@ impl PlayerList {
             let mut portraits = BTreeMap::new();
             self.heads = shown
                 .iter()
-                .map(|row| {
+                .enumerate()
+                .map(|(index, row)| {
                     // Joins and leaves move rows, so a head is found by skin, not position.
                     let previous = (self.rows.iter())
                         .position(|old| same_head(old.skin.as_ref(), row.skin.as_ref()))
                         .and_then(|index| self.heads.get(index))
                         .and_then(|key| self.portraits.get(key))
                         .cloned();
-                    let image = previous.unwrap_or_else(|| {
-                        row.skin
-                            .as_ref()
-                            .and_then(render_model::actor::skin_portrait::extract)
-                            .unwrap_or_else(steve_portrait)
-                    });
+                    let image =
+                        previous.unwrap_or_else(|| head(index).unwrap_or_else(steve_portrait));
                     let key = portrait_key(&image);
                     portraits.entry(key.clone()).or_insert(image);
                     key
@@ -287,6 +295,13 @@ fn row_widths(row: &RosterRow, text: &dyn json_ui::TextMeasure) -> RowWidths {
     widths
 }
 
+/// Standalone roster paints have no session cache.
+fn extract_row(row: &RosterRow) -> Option<render_model::UiTexturePage> {
+    row.skin
+        .as_ref()
+        .and_then(render_model::actor::skin_portrait::extract)
+}
+
 /// Atlas namespace owned by the roster's prepared portrait textures.
 pub const PORTRAIT_RASTER_NAMESPACE: &str = "client-raster:tab-head/";
 
@@ -331,6 +346,20 @@ impl PlayerList {
         frame: &mut PaintFrame<'_>,
         available_y: std::ops::Range<f32>,
     ) -> Result<(), PaintError> {
+        self.paint_with_heads(engine, players, frame, available_y, &|i| {
+            extract_row(&players[i])
+        })
+    }
+
+    /// Paints with the session's cached faces in roster order.
+    pub fn paint_with_heads(
+        &mut self,
+        engine: &FormEngine,
+        players: &[RosterRow],
+        frame: &mut PaintFrame<'_>,
+        available_y: std::ops::Range<f32>,
+        head: &dyn Fn(usize) -> Option<render_model::UiTexturePage>,
+    ) -> Result<(), PaintError> {
         let px = frame.metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
         let language = frame.language;
         let top_inset = available_y.start.clamp(0., frame.content[1]);
@@ -339,7 +368,7 @@ impl PlayerList {
             / ROW_HEIGHT)
             .floor()
             .clamp(1.0, MAX_ROWS as f64) as usize;
-        let [columns, rows] = self.refresh(players, max_rows);
+        let [columns, rows] = self.refresh_heads(players, max_rows, head);
         engine
             .textures
             .lock()

@@ -6,7 +6,7 @@
 
 Read-only, session-bound facts about the local player's presented inventory and effects.
 
-**Grants:** `player_state` for local observations; actor reads instead require `players` or `entities` for their kind.
+**Grants:** `player_state` for local observations, `players` or `entities` for the corresponding actor kind. Player heads also require `hud` or `controls`.
 
 ## Types
 
@@ -628,6 +628,18 @@ caller lacks the grant for its kind. Player rows require players, other rows ent
 At most MAX_ACTOR_LIFE_READS IDs; shares the actor reads' callback allowance.
 
 Types: [`actor-life`](player-state.md#type-actor-life).
+
+<a id="read-player-heads"></a>
+
+### `read-player-heads`
+
+```wit
+read-player-heads: func(runtime-ids: list<u64>) -> result<list<bool>, string>;
+```
+
+Whether each runtime ID has a usable player-head surface image, in request order.
+Requires players and either hud or controls. At most MAX_PLAYER_HEADS IDs per call.
+Shares the actor reads' MAX_IMPORT_WRITES allowance. Missing and unsupported skins return false.
 
 <a id="read-combat"></a>
 

@@ -2,10 +2,37 @@
 
 use super::*;
 
+/// Surface portraits have lower eviction priority than recently drawn native artwork.
+pub const SURFACE_HEADS: &str = "client-raster:surface-head/";
+
 /// Reserved texture for the host local player portrait, including its hat layer; it is its own namespace.
 pub const LOCAL_PLAYER_HEAD: &str = "client-raster:local-player-head";
 
 impl ServerAtlas {
+    /// Installs the active faces as one batch. Refusal releases obsolete sources too.
+    pub fn set_surface_heads(&mut self, images: &BTreeMap<String, UiTexturePage>) {
+        if images.is_empty()
+            && !self
+                .client_rasters
+                .keys()
+                .any(|key| key.starts_with(SURFACE_HEADS))
+        {
+            return;
+        }
+        if !self.admits_client_rasters(
+            SURFACE_HEADS,
+            images.len(),
+            images.values().map(|p| p.pixels().len()).sum(),
+        ) {
+            self.set_client_rasters(SURFACE_HEADS, &BTreeMap::new());
+            return;
+        }
+        self.set_client_rasters(SURFACE_HEADS, images);
+        if !images.is_empty() {
+            self.require(images.keys().map(String::as_str));
+        }
+    }
+
     /// Updates the single host-owned local head without replacing other painters' rasters.
     pub fn set_local_player_head(&mut self, image: Option<&UiTexturePage>) {
         let previous = self.client_rasters.get(LOCAL_PLAYER_HEAD);
@@ -155,6 +182,33 @@ mod tests {
             "client-raster:test".into(),
             UiTexturePage::owned([8; 2], vec![color; 8 * 8 * 4].into()).unwrap(),
         )])
+    }
+
+    #[test]
+    fn player_heads_wait_for_an_idle_page_before_replacing_native_art() {
+        let mut atlas = ServerAtlas::new(&[], None, 1);
+        let full = UiTexturePage::owned(
+            [PAGE_SIDE; 2],
+            vec![255; (PAGE_SIDE * PAGE_SIDE * 4) as usize].into(),
+        )
+        .unwrap();
+        atlas.begin_frame();
+        atlas.set_local_player_head(Some(&full));
+        atlas.require([LOCAL_PLAYER_HEAD]);
+        let heads = BTreeMap::from([(format!("{SURFACE_HEADS}1"), full)]);
+        atlas.begin_frame();
+        atlas.set_surface_heads(&heads);
+        assert!(atlas.placement(LOCAL_PLAYER_HEAD).is_some());
+        assert!(atlas.placement(&format!("{SURFACE_HEADS}1")).is_none());
+        atlas.begin_frame();
+        atlas.set_surface_heads(&heads);
+        assert!(atlas.placement(&format!("{SURFACE_HEADS}1")).is_some());
+        atlas.take_dirty();
+        atlas.begin_frame();
+        atlas.set_surface_heads(&heads);
+        assert!(!atlas.take_dirty());
+        atlas.set_surface_heads(&BTreeMap::new());
+        assert!(atlas.placement(&format!("{SURFACE_HEADS}1")).is_none());
     }
 
     #[test]

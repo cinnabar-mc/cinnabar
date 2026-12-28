@@ -467,7 +467,7 @@ impl ModuleObserver {
         world: Option<&WorldObservation>,
         player: &player_state::PlayerState,
         interaction: Option<&super::interaction::ModInteraction>,
-        actor_reads: bool,
+        readers: &super::presentation_facts::Readers,
     ) -> (ModuleObservations, BlockPick) {
         let Some(world) = world else {
             self.scope = None;
@@ -535,7 +535,7 @@ impl ModuleObserver {
         });
         let partial = gameplay.actor_partial.as_ref().map_or(0., |tick| tick.0);
         let mut block_pick = BlockPick::Fresh;
-        let actors = capture_actors(actor_reads, authority, world, partial, || {
+        let actors = capture_actors(readers.actors, authority, world, partial, || {
             current_target(gameplay, ui, interaction, &mut block_pick)
         });
         if let Some(attack) = gameplay
@@ -580,8 +580,15 @@ impl ModuleObserver {
             ping_ms,
             actors,
             combat: self.history.iter().cloned().collect(),
-            actor_lives: if actor_reads {
-                self.lives.publish(Some(authority))
+            actor_lives: if readers.actors {
+                self.lives.publish(Some(authority), |id| {
+                    readers.heads
+                        && ui
+                            .session
+                            .player_roster
+                            .player_head(authority, id)
+                            .is_some()
+                })
             } else {
                 Default::default()
             },

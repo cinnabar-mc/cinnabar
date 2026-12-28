@@ -22,10 +22,21 @@ pub enum SurfaceValue {
     /// `{"item":{"identifier":..,"metadata":..}}`: item artwork bound as
     /// `#item_renderer_data`. Invalid or unknown items draw nothing.
     Item(ItemValue),
+    /// A host-resolved image texture for one player runtime ID.
+    PlayerHead(PlayerHeadValue),
     /// `{"project":{"world":[x,y,z]}}` or `{"project":{"actor":id,"offset":[x,y,z]}}`: a
     /// point the host projects every frame to an `[x, y]` GUI offset from the root's top
     /// left, with a bool `<name>_visible` companion.
     Project(ProjectValue),
+}
+
+/// The host invalidates the reference at a world boundary.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlayerHeadValue {
+    player_head: u64,
+    #[serde(skip)]
+    invalidated: bool,
 }
 
 /// The wire wrapper of an item value.
@@ -83,6 +94,7 @@ impl SurfaceValue {
     pub fn validate(&self) -> Result<(), String> {
         let valid = match self {
             Self::Bool(_) => true,
+            Self::PlayerHead(value) => value.player_head != 0,
             Self::Number(number) => bounded(number),
             Self::Text(text) => text.len() <= 256 && !text.chars().any(char::is_control),
             Self::Vector(numbers) => {
@@ -122,6 +134,22 @@ impl SurfaceValue {
             Self::Project(value) if !value.invalidated => Some(&value.project),
             _ => None,
         }
+    }
+
+    /// The runtime ID while the binding still belongs to this world.
+    pub fn player_head(&self) -> Option<u64> {
+        match self {
+            Self::PlayerHead(value) if !value.invalidated => Some(value.player_head),
+            _ => None,
+        }
+    }
+
+    /// Clears world references without removing their controls.
+    pub fn invalidate_world(&mut self) {
+        if let Self::PlayerHead(value) = self {
+            value.invalidated = true;
+        }
+        self.invalidate_projection();
     }
 
     /// Hides a projected binding until its next publication, preserving its control semantics.
