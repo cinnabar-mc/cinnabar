@@ -47,7 +47,8 @@ pub(super) fn select(
             && primary_is_air(world, above)? == Some(false));
     }
 
-    // Hunger, mounting and a released touch sprint are separate native stop requests. Continued swimming does not require the sprint flag or forward input.
+    // Hunger, mounting and a released touch sprint are separate native stop requests. Continued
+    // swimming needs neither the sprint flag nor forward input.
     let keep = input_magnitude(observed) >= MIN_SWIM_INPUT
         && !intent.swim_hunger_blocked
         && !released
