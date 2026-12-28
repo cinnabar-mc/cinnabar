@@ -195,6 +195,11 @@ pub(crate) fn advance(
     let Some(stream) = context.client_world.stream() else {
         return false;
     };
+    // A press that waited for a server release may only start the use it was made for.
+    if runtime.deferred_target().is_some() && resolved.outcome != LocalUse::UseItem {
+        runtime.clear_press();
+        return false;
+    }
     if trigger == ItemUseTrigger::SimulationTick && !resolved.repeats_while_held {
         runtime.record(trigger, due, tick, LocalUse::Nothing, false, clock);
         return false;
@@ -222,7 +227,7 @@ pub(crate) fn advance(
     }
     // Sent now, the use it starts would reach the server ahead of that release and be ended by it.
     if resolved.outcome == LocalUse::UseItem && item_use.owes_server_release() {
-        runtime.defer_press();
+        runtime.defer_press(observed.target.position);
         return false;
     }
     let start_destination = runtime

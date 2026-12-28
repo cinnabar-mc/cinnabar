@@ -342,8 +342,8 @@ pub struct BlockUseRuntime {
     stop_repress: bool,
     pub inventory: HeldPlacementInventory,
     latched_press: bool,
-    /// The latched press waits for an owed server release, with the selection it was made for.
-    press_deferred: bool,
+    /// The block whose latched press waits for an owed server release.
+    deferred_target: Option<[i32; 3]>,
     waiting_for_authority: bool,
     last_use: Option<Duration>,
     /// The last success was a block interaction.
@@ -425,28 +425,29 @@ impl BlockUseRuntime {
         self.selected_item = Some(identity);
         if changed {
             self.rejected_tick = None;
-            if self.press_deferred() {
+            if self.deferred_target().is_some() {
                 self.clear_press();
             }
         }
         changed
     }
 
-    /// Keeps the latched press until an owed server release is out or the selection changes.
-    pub fn defer_press(&mut self) {
-        self.press_deferred = true;
+    /// Keeps the latched press on `target` until an owed server release is out or the selection
+    /// changes.
+    pub fn defer_press(&mut self, target: [i32; 3]) {
+        self.deferred_target = Some(target);
     }
 
-    /// Whether the latched press waits for an owed server release.
-    pub const fn press_deferred(&self) -> bool {
-        self.latched_press && self.press_deferred
+    /// The block whose latched press waits for an owed server release, the only one it may act on.
+    pub fn deferred_target(&self) -> Option<[i32; 3]> {
+        self.deferred_target.filter(|_| self.latched_press)
     }
 
     /// Cancels pending presses without dropping the repeat schedule or a stop destination.
     pub fn clear_press(&mut self) {
         self.rejected_tick = None;
         self.latched_press = false;
-        self.press_deferred = false;
+        self.deferred_target = None;
         self.stop_repress = false;
     }
 
@@ -455,7 +456,7 @@ impl BlockUseRuntime {
         self.stopping = false;
         self.stop_repress = false;
         self.latched_press = false;
-        self.press_deferred = false;
+        self.deferred_target = None;
         self.slow_repeat = false;
         self.intention = BuildIntention::default();
     }

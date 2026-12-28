@@ -123,7 +123,7 @@ pub(crate) fn press(
         )
     })();
     // Held maintenance starts a press that waits for a server release, even after button-up.
-    if !runtime.press_deferred() {
+    if runtime.deferred_target().is_none() {
         runtime.clear_press();
     }
     resolved

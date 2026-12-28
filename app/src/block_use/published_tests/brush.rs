@@ -78,6 +78,7 @@ struct Sent {
     swings: usize,
     uses: Vec<(Option<ItemUseTrigger>, [i32; 3], bool)>,
     releases: usize,
+    actors: usize,
     /// Whether the frame's simulated tick reports that an item use started.
     started_using: bool,
 }
@@ -132,6 +133,10 @@ fn run_frame(world: &mut World, captured: &mut client_session::CapturedPackets) 
             .iter()
             .filter(|transaction| transaction.release().is_some())
             .count(),
+        actors: transactions
+            .iter()
+            .filter(|transaction| transaction.actor_use().is_some())
+            .count(),
         started_using,
     }
 }
@@ -169,6 +174,7 @@ fn holding_use_with_a_brush_brushes_until_the_button_comes_up() {
             swings: 0,
             uses: vec![(Some(ItemUseTrigger::PlayerInput), FLOOR, true)],
             releases: 0,
+            actors: 0,
             started_using: true,
         }
     );
@@ -253,6 +259,7 @@ fn a_held_brush_reaching_a_block_starts_its_use_on_the_build_tick() {
             swings: 0,
             uses: vec![(Some(ItemUseTrigger::SimulationTick), FLOOR, true)],
             releases: 0,
+            actors: 0,
             started_using: true,
         },
         "{frames:?}"
@@ -345,13 +352,12 @@ fn held_brushing_sweeps_dust_off_the_block_once_per_effects_cooldown() {
     }
 }
 
-/// Runs one frame of desktop input: these Use edges in order, then a slot change when asked.
+/// Runs one frame of desktop input: these Use edges in order.
 fn desktop_step(
     world: &mut World,
     router: &mut crate::semantic_controls::SemanticInputRuntime,
     captured: &mut client_session::CapturedPackets,
     edges: &[bool],
-    reselects: bool,
 ) -> Sent {
     let mut events = semantic_input::DesktopEvents::default();
     for &pressed in edges {
@@ -360,9 +366,6 @@ fn desktop_step(
             pressed,
             modifiers: Default::default(),
         });
-    }
-    if reselects {
-        events.push(semantic_input::DesktopEvent::Scroll { next: true });
     }
     let snapshot = router
         .route_and_finalize(semantic_input::DeviceFrame {
@@ -378,11 +381,40 @@ fn desktop_step(
     run_frame(world, captured)
 }
 
-/// A tap on a block while a server release waits brushes once that release is out, even though
-/// the button is up again by then. A slot change first cancels it.
+/// A tap on a block while a server release waits brushes that block once the release is out, even
+/// though the button is up again by then. It never reaches another item, block or actor.
 #[test]
-fn a_tap_behind_a_waiting_server_release_still_brushes() {
-    for reselects in [false, true] {
+fn a_tap_behind_a_waiting_server_release_brushes_only_its_own_block() {
+    type Change = fn(&mut World);
+    let changes: [(&str, Change); 5] = [
+        ("nothing", |_| {}),
+        ("slot", |world| {
+            world
+                .run_system_cached_with(crate::hotbar::ordered::select, Action::Hotbar2)
+                .unwrap();
+            // The next tick announces the slot, which verifies its item.
+            let announced = world
+                .run_system_cached(crate::hotbar::ordered::flush_existing)
+                .unwrap();
+            assert!(announced);
+        }),
+        ("aim at another block", |world| {
+            let aim = Quat::from_rotation_x(-0.75);
+            let origin = frame_origin(world, Vec3::from_array(EYE), aim);
+            retain_pick(world, &origin);
+        }),
+        ("actor in front", |world| {
+            let kind = protocol::ActorKind::Entity {
+                identifier: "minecraft:villager_v2".into(),
+            };
+            actor_use_tests::spawn_without_pick(world, 7.3, kind);
+        }),
+        ("block replaced", |world| {
+            set_blocks(world, EYE, &[(FLOOR, "minecraft:crafting_table")]);
+        }),
+    ];
+    let mut wrong = Vec::new();
+    for (name, change) in changes {
         let (mut world, mut captured) = brush_fixture(None);
         world.init_resource::<crate::melee::MeleeTarget>();
         world.init_resource::<client_state::GameplayScreenControls>();
@@ -406,9 +438,10 @@ fn a_tap_behind_a_waiting_server_release_still_brushes() {
         assert!(!using(&world));
 
         let edges = [false, true, false];
-        let waiting = desktop_step(&mut world, &mut router, &mut captured, &edges, reselects);
-        assert_eq!(waiting, Sent::default());
+        let waiting = desktop_step(&mut world, &mut router, &mut captured, &edges);
+        assert_eq!(waiting, Sent::default(), "{name}");
 
+        change(&mut world);
         world.resource_scope(
             |world, mut item_use: Mut<client_interaction::item_use::ItemUseRuntime>| {
                 let mut physics =
@@ -416,18 +449,26 @@ fn a_tap_behind_a_waiting_server_release_still_brushes() {
                 assert!(item_use.settle_server_release(1, &mut physics));
             },
         );
-        let mut sent = (Vec::new(), 0);
+        let mut sent = Sent::default();
         for _ in 0..3 {
-            let frame = desktop_step(&mut world, &mut router, &mut captured, &[], false);
-            sent.0.extend(frame.uses);
-            sent.1 += frame.releases;
+            let frame = desktop_step(&mut world, &mut router, &mut captured, &[]);
+            sent.uses.extend(frame.uses);
+            sent.releases += frame.releases;
+            sent.actors += frame.actors;
         }
-        let expected = if reselects {
-            (Vec::new(), 0)
+        let expected = if name == "nothing" {
+            Sent {
+                uses: vec![(Some(ItemUseTrigger::PlayerInput), FLOOR, true)],
+                releases: 1,
+                ..Sent::default()
+            }
         } else {
-            (vec![(Some(ItemUseTrigger::PlayerInput), FLOOR, true)], 1)
+            Sent::default()
         };
-        assert_eq!(sent, expected, "reselects: {reselects}");
-        assert!(!using(&world));
+        assert!(!using(&world), "{name}");
+        if sent != expected || world.resource::<BlockUseRuntime>().press_pending() {
+            wrong.push((name, sent));
+        }
     }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
