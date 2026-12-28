@@ -126,7 +126,8 @@ Send each line as a separate `local_worlds` call, replacing `SAVE` with the `id`
 - Open starts BDS and joins when the core has routed the world. Poll list for setup failures or
   prompts. If `screen` is `Eula`, only with permission to accept the Minecraft EULA send
   `{"action":"accept_eula"}` to continue. Use `wait_for` with `{"condition":"in_world"}` for the join.
-- In a world, `state.packs` reports admitted server `resource_packs` by ID, version and subpack,
+- In a world, `state.packs.resource_packs` lists the session's admitted layers by ID, version
+  and subpack. A matching installed copy can supply a server layer. `state.packs` also reports
   `rejected_resource_packs`, `custom_blocks`, non-Minecraft registry entries in `custom_items`,
   and enabled StartGame `experiments`. The `synced_actor_property_schemas` count includes each
   actor type once as its schema arrives and excludes pack-only defaults. Outside a session

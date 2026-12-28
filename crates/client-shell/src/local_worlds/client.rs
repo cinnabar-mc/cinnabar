@@ -277,7 +277,7 @@ fn execute(
         },
         Effect::Open(id) => match manager.open(&id, None) {
             Ok(()) => Event::Status(route.status(manager)),
-            Err(WorldError::EulaRequired) => Event::EulaRequired,
+            Err(WorldError::EulaRequired) => Event::EulaRequired(id),
             Err(error) => failed(error),
         },
         Effect::LoadPrefs | Effect::PollPrefs => prefs_event(manager, PrefsUpdate::default()),
@@ -592,6 +592,51 @@ mod tests {
             assert_eq!(worlds.menu.view().exported, exported);
             assert!(!worlds.menu.busy() && !worlds.menu.exporting());
         }
+    }
+
+    #[cfg(feature = "developer-control")]
+    #[test]
+    fn control_open_preserves_a_pending_join_when_it_pumps_running_status() {
+        use developer_control::{protocol::LocalWorldAction, server};
+        use launcher::local_worlds::{Input, Screen, world::WorldStatus};
+
+        let dir = tempfile::tempdir().unwrap();
+        let manager = launcher_host::local_worlds::open_store(dir.path().join("worlds")).unwrap();
+        let [first, second] = ["First", "Second"].map(|name| {
+            manager
+                .create(&NewWorld {
+                    name: name.into(),
+                    ..NewWorld::default()
+                })
+                .unwrap()
+        });
+        let (mut worlds, requests, replies) =
+            queued_worlds(manager.clone(), dir.path().join("no-core"));
+        worlds
+            .menu
+            .apply(Event::Listed(vec![first.clone(), second.clone()]));
+        worlds.input(Input::Play);
+        assert!(
+            matches!(requests.try_recv(), Ok(Request::Effect(Effect::Open(id))) if id == first.id)
+        );
+        replies
+            .send(Reply {
+                event: Event::Status(WorldStatus {
+                    state: bridge::WorldState::Running,
+                    world_id: Some(first.id.clone()),
+                    ..manager.status()
+                }),
+                thumbnails: Vec::new(),
+            })
+            .unwrap();
+
+        let (reply, result) = server::Reply::channel();
+        worlds.control(LocalWorldAction::Open { id: second.id }, reply);
+        assert!(result.try_recv().unwrap().is_err());
+        assert_eq!(worlds.menu().screen(), Screen::List);
+        assert!(requests.is_empty());
+        assert_eq!(worlds.take_ready(), Some(first.id));
+        assert!(worlds.take_ready().is_none());
     }
 
     /// A world that finished opening just before a detach is closed by it, so it is not joined.

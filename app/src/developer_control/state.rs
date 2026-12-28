@@ -323,7 +323,8 @@ fn player_motion(world: &World) -> Option<Value> {
     }))
 }
 
-/// Reports joined server content separately from global layers and launcher save metadata.
+/// Reports the session's admitted resource pack stack and live game definitions.
+/// A pack's ID, version and subpack identify its layer without establishing archive provenance.
 fn packs(world: &World) -> Option<Value> {
     let stream = world.get_resource::<ClientWorld>()?.stream()?;
     let (server, inputs) = world
