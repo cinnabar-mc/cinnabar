@@ -47,16 +47,19 @@ pub(super) fn overlay_components(
     profile: &mut ItemUseProfile,
     components: &protocol::ItemComponents,
 ) {
+    use assets::facts::ItemUseAnimationFact as Fact;
+    let declared = components
+        .use_animation
+        .as_deref()
+        .map(|name| Fact::from_component(name).unwrap_or(Fact::None));
     let overlay = assets::equipment::CompiledItemUseOverlay {
         identifier: Box::from(""),
         duration_ticks: components.use_duration_ticks,
         food_can_always_eat: components.food_can_always_eat,
-        consumption: components
-            .use_animation
-            .as_deref()
+        consumption: declared
             .map(|animation| match animation {
-                "eat" => ItemConsumption::Eat,
-                "drink" => ItemConsumption::Drink,
+                Fact::Eat => ItemConsumption::Eat,
+                Fact::Drink => ItemConsumption::Drink,
                 _ => ItemConsumption::None,
             })
             .or_else(|| components.food.then_some(ItemConsumption::Eat)),
@@ -70,15 +73,13 @@ pub(super) fn overlay_components(
         }),
     };
     overlay_authored(profile, &overlay);
-    if let (ItemUseProfile::Provisional { animation, .. }, Some(name)) =
-        (profile, components.use_animation.as_deref())
-    {
+    if let (ItemUseProfile::Provisional { animation, .. }, Some(fact)) = (profile, declared) {
         use assets::item_use::ItemUseAnimation as Animation;
-        *animation = match name {
-            "bow" => Animation::Bow,
-            "crossbow" => Animation::Crossbow,
-            "spear" => Animation::Spear,
-            "brush" => Animation::Brush,
+        *animation = match fact {
+            Fact::Bow => Animation::Bow,
+            Fact::Crossbow => Animation::Crossbow,
+            Fact::Spear => Animation::Spear,
+            Fact::Brush => Animation::Brush,
             _ => Animation::None,
         };
     }
