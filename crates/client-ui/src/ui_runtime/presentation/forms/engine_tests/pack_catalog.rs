@@ -359,3 +359,59 @@ fn builtin_sidebar_preserves_its_position_for_different_row_counts() {
         }
     }
 }
+
+#[test]
+fn server_hud_frames_the_selected_item_and_popup_text_uses_the_background_setting() {
+    let base = Catalog::from_files([
+        ("ui/_global_variables.json", b"{}".as_slice()),
+        ("ui/_ui_defs.json", br#"{"ui_defs":["ui/hud_screen.json"]}"#),
+        ("ui/hud_screen.json", br#"{
+          "namespace":"hud",
+          "hud_screen":{"type":"panel","controls":[{"item_text_factory":{
+            "type":"factory","control_ids":{"item_text":"@hud.java_item_name_text","jukebox_text":"@hud.jukebox_popup_text"}
+          }}]},
+          "item_name_text_root":{"type":"panel","$show_text_background|default":false,"controls":[
+             {"frame":{"type":"image","texture":"test/frame","size":[30,10],
+                "ignored":"(not $show_text_background)","alpha":"$item_text_background_alpha"}}
+          ]},
+          "jukebox_popup_text@hud.item_name_text_root":{}
+        }"#),
+    ]).unwrap();
+    let builtin = layer_pack_catalog(&base, &[]);
+    let server = layer_pack_catalog(
+        &base,
+        &[layer(
+            br#"{"namespace":"hud","hud_actionbar_text":{"offset":[-10,-2]}}"#,
+        )],
+    );
+    let text = || {
+        Some(Timed {
+            text: "Sample".into(),
+            born: 0.,
+        })
+    };
+    let backgrounds = |catalog: &Catalog, item_name, popup, jukebox_popup| {
+        let model = HudModel {
+            item_name,
+            popup,
+            jukebox_popup,
+            text_background_alpha: 0.625,
+            ..Default::default()
+        };
+        let frame = render_model(catalog, &model, [320., 180.]);
+        frame
+            .nodes
+            .iter()
+            .filter_map(|node| match &node.draw {
+                Draw::Sprite { texture, .. } if texture == "test/frame" => Some(
+                    node.animate(&mut json_ui::Animator::new(), 0., None, None)
+                        .opacity,
+                ),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(backgrounds(&builtin, text(), None, None).is_empty());
+    assert_eq!(backgrounds(&server, text(), None, None), [0.625]);
+    assert_eq!(backgrounds(&server, None, text(), text()), [0.625, 0.625]);
+}

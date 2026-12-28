@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use super::{
-    def::{Curve, CurveKind, Motion},
+    def::{Curve, CurveKind, DynamicMotion, ParametricMotion},
     emitter::{Emitter, EventSource, Outputs, transform},
     molang::{Program, Queries, Rng, V_PARTICLE_AGE, Variables},
     world::{CollisionBoxes, Fluid, ParticleWorld},
@@ -408,67 +408,67 @@ impl Emitter {
                 update.eval(&mut p.vars, rng, &queries);
             }
             let start = exact(p.pos, p.remainder);
-            match &def.particle.motion {
-                Motion::Dynamic {
-                    acceleration,
-                    drag,
-                    rotation_acceleration,
-                    rotation_drag,
-                } => {
-                    let acc = eval3(acceleration, &mut p.vars, rng, &queries);
-                    let drag = drag.eval(&mut p.vars, rng, &queries);
-                    let mut shifts = [0.0f32; 3];
-                    for (axis, acceleration) in acc.into_iter().enumerate() {
-                        let (velocity, shift) = integrate(p.vel[axis], acceleration, drag, dt);
-                        p.vel[axis] = velocity;
-                        shifts[axis] = shift;
-                    }
-                    if def.emitter.local_velocity && !local {
-                        shifts = transform(&basis, shifts);
-                    }
-                    (p.pos, p.remainder) = offset_exact(p.pos, p.remainder, shifts);
-                    let spin_acc = rotation_acceleration.eval(&mut p.vars, rng, &queries);
-                    let spin_drag = rotation_drag.eval(&mut p.vars, rng, &queries);
-                    let rate = p.rotation_rate + (spin_acc - spin_drag * p.rotation_rate) * dt;
-                    p.rotation_rate = rate;
-                    p.rotation += rate * dt;
+            if let Some(DynamicMotion {
+                acceleration,
+                drag,
+                rotation_acceleration,
+                rotation_drag,
+            }) = def.particle.dynamic.as_deref()
+            {
+                let acc = eval3(acceleration, &mut p.vars, rng, &queries);
+                let drag = drag.eval(&mut p.vars, rng, &queries);
+                let mut shifts = [0.0f32; 3];
+                for (axis, acceleration) in acc.into_iter().enumerate() {
+                    let (velocity, shift) = integrate(p.vel[axis], acceleration, drag, dt);
+                    p.vel[axis] = velocity;
+                    shifts[axis] = shift;
                 }
-                Motion::Parametric {
-                    position,
-                    direction,
-                    rotation,
-                } => {
-                    if let Some(position) = position {
-                        let relative = eval3(position, &mut p.vars, rng, &queries);
-                        (p.pos, p.remainder) = if local {
-                            (relative, [0.0; 3])
-                        } else {
-                            offset_exact(origin, origin_remainder, transform(&basis, relative))
-                        };
-                    }
-                    if let Some(direction) = direction {
-                        let authored = eval3(direction, &mut p.vars, rng, &queries);
-                        let authored = if def.emitter.local_velocity {
-                            authored
-                        } else {
-                            transform(&basis, authored)
-                        };
-                        let speed = p.vel.iter().map(|v| v * v).sum::<f32>().sqrt();
-                        let length = authored.iter().map(|v| v * v).sum::<f32>().sqrt();
-                        p.vel = if speed < f32::EPSILON {
-                            authored
-                        } else if length < PARAMETRIC_DIRECTION_MIN_LENGTH {
-                            [0.0; 3]
-                        } else {
-                            authored.map(|v| v * speed / length)
-                        };
-                    }
-                    if let Some(rotation) = rotation {
-                        p.rotation = rotation.eval(&mut p.vars, rng, &queries);
-                    }
+                if def.emitter.local_velocity && !local {
+                    shifts = transform(&basis, shifts);
                 }
-                Motion::None => {}
+                (p.pos, p.remainder) = offset_exact(p.pos, p.remainder, shifts);
+                let spin_acc = rotation_acceleration.eval(&mut p.vars, rng, &queries);
+                let spin_drag = rotation_drag.eval(&mut p.vars, rng, &queries);
+                let rate = p.rotation_rate + (spin_acc - spin_drag * p.rotation_rate) * dt;
+                p.rotation_rate = rate;
+                p.rotation += rate * dt;
             }
+            if let Some(ParametricMotion {
+                position,
+                direction,
+                rotation,
+            }) = def.particle.parametric.as_deref()
+            {
+                if let Some(position) = position {
+                    let relative = eval3(position, &mut p.vars, rng, &queries);
+                    (p.pos, p.remainder) = if local {
+                        (relative, [0.0; 3])
+                    } else {
+                        offset_exact(origin, origin_remainder, transform(&basis, relative))
+                    };
+                }
+                if let Some(direction) = direction {
+                    let authored = eval3(direction, &mut p.vars, rng, &queries);
+                    let authored = if def.emitter.local_velocity || def.emitter.local_rotation {
+                        authored
+                    } else {
+                        transform(&basis, authored)
+                    };
+                    let speed = p.vel.iter().map(|v| v * v).sum::<f32>().sqrt();
+                    let length = authored.iter().map(|v| v * v).sum::<f32>().sqrt();
+                    p.vel = if speed < f32::EPSILON {
+                        authored
+                    } else if length < PARAMETRIC_DIRECTION_MIN_LENGTH {
+                        [0.0; 3]
+                    } else {
+                        authored.map(|v| v * speed / length)
+                    };
+                }
+                if let Some(rotation) = rotation {
+                    p.rotation = rotation.eval(&mut p.vars, rng, &queries);
+                }
+            }
+
             let expired = def
                 .particle
                 .expiration
@@ -477,7 +477,7 @@ impl Emitter {
             let mut alive = p.age < p.lifetime && !expired;
             if let Some(collision) = def.particle.collision.as_ref().filter(|_| !local)
                 && collision.enabled.eval(&mut p.vars, rng, &queries) != 0.0
-                && !matches!(def.particle.motion, Motion::Parametric { .. })
+                && (def.particle.dynamic.is_some() || def.particle.parametric.is_none())
             {
                 let radius = collision.radius.eval(&mut p.vars, rng, &queries).max(0.0);
                 let restitution = collision
@@ -515,14 +515,18 @@ impl Emitter {
                 }
             }
             let (position, remainder) = if local {
-                offset_exact(origin, origin_remainder, transform(&basis, p.pos))
+                offset_exact(
+                    origin,
+                    origin_remainder,
+                    def.emitter.world_offset(&basis, p.pos),
+                )
             } else {
                 (p.pos, p.remainder)
             };
             let source = EventSource {
                 position,
                 remainder,
-                velocity: p.vel,
+                velocity: def.emitter.world_velocity(&basis, p.vel),
             };
             if let Some(plane) = def.particle.kill_plane {
                 let rel = if local {
@@ -857,14 +861,16 @@ mod tests {
     #[test]
     fn dynamic_spin_updates_angular_rate_before_angle_with_euler_drag() {
         let mut emitter = falling("");
-        let Motion::Dynamic {
+        let DynamicMotion {
             rotation_acceleration,
             rotation_drag,
             ..
-        } = &mut Arc::get_mut(&mut emitter.def).unwrap().particle.motion
-        else {
-            panic!("dynamic motion fixture");
-        };
+        } = Arc::get_mut(&mut emitter.def)
+            .unwrap()
+            .particle
+            .dynamic
+            .as_deref_mut()
+            .unwrap();
         *rotation_acceleration = Program::constant(3.0);
         *rotation_drag = Program::constant(2.0);
         emitter.particles[0].rotation_rate = 4.0;

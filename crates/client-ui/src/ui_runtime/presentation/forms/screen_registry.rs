@@ -21,6 +21,26 @@ fn compose() -> ScreenRegistry {
     let (path, bytes) = assets::TOUCH_UTILITIES_ICON;
     registry.builtin_image(path, bytes);
     let catalog = registry.catalog_mut();
+    // A server HUD uses the item text frame at the user's background opacity.
+    // Set the built-in template before layering so the pack can still override it.
+    catalog.restore_before(ui_engine::engine::pack_catalog::CarrierRestore {
+        authored: |catalog, files| {
+            catalog
+                .overlay_controls(
+                    files
+                        .iter()
+                        .map(|(path, bytes)| (path.as_str(), bytes.as_slice())),
+                )
+                .iter()
+                .any(|control| control.namespace == "hud")
+        },
+        restore: |catalog, _| {
+            if let Some(item) = catalog.lookup_mut("hud", "java_item_name_text") {
+                item.props
+                    .insert("$show_text_background".into(), true.into());
+            }
+        },
+    });
     catalog.layer_builtin(ui_screens::menu_renderers::install_brand_overlays);
     catalog.layer_builtin(ui_screens::menu_policy::apply);
     catalog.after_layers(|catalog, _| {

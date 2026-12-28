@@ -639,3 +639,68 @@ fn controller_effects_are_drawn_alike_near_and_far_from_the_origin() {
         assert!(alike, "{kind}: {near:?} {far:?}");
     }
 }
+
+#[test]
+fn hand_layer_locator_tracks_the_drawn_pose_and_projection() {
+    let stream = stream();
+    let mut frame = ActorParticleFrame::new(&stream, 0.5);
+    let actor = stream.authority().actor(42).unwrap();
+    let sample = frame.sample(42);
+    let rig = sample.rig.as_ref().unwrap();
+    let base = render_model::EntityRigId(rig.rig.0);
+    let (_, geometry) = rig.geometry_source().unwrap();
+    let geometry = render_model::layer_geometry_rig_id(base, geometry as u32);
+    let rows = |x| [[1., 0., 0., x], [0., 1., 0., 0.], [0., 0., 1., 0.]];
+    let published = render_model::ActorRigRenderFrame {
+        instances: Arc::from([render_model::ActorGpuInstance {
+            world_from_actor: [[1., 0., 0., 0.], [0., 1., 0., -0.5], [0., 0., 1., -2.]],
+            partial_tick: 0.25,
+            ..Default::default()
+        }]),
+        previous_bones: Arc::from([rows(1.)]),
+        current_bones: Arc::from([rows(2.)]),
+        manifest: Arc::from([render_model::ActorDrawManifestEntry {
+            identity: render_model::ActorRenderIdentity {
+                session_id: 1,
+                dimension: 0,
+                runtime_id: render_model::hand::HAND_LAYER_RUNTIME_ID,
+                spawn_revision: std::num::NonZeroU64::MIN,
+                ingress_sequence: 1,
+                source_tick: None,
+                movement_revision: 1,
+                pose_generation: render_api::PoseGeneration::new(1),
+                layer: render_model::ACTOR_LAYER_BODY,
+            },
+            rig: geometry,
+            completed_tick: 1,
+            reset_generation: 1,
+            route: render_model::ActorRigRoute::Compiled,
+            instance_index: 0,
+            previous_bone_base: 0,
+            current_bone_base: 0,
+            bone_count: 1,
+        }]),
+        ..Default::default()
+    };
+    let hand = HandPlacement {
+        published: &published,
+        view: ParticleView {
+            position: [10., 20., 30.],
+            right: [0., 0., 1.],
+            up: [0., 1., 0.],
+            forward: [1., 0., 0.],
+            half_diagonal: 1.,
+        },
+        projection_scale: 2.,
+    };
+    let placed = |hand| {
+        sample
+            .placement(actor, Some("tip"), 0.5, hand)
+            .unwrap()
+            .0
+            .position
+    };
+    assert_eq!(placed(None), [1., 1., 0.]);
+    // Camera-local tip (0.25, 0.5, -2) with world projection twice as wide.
+    assert_eq!(placed(Some(hand)), [12., 21., 30.5]);
+}

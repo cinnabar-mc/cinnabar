@@ -60,16 +60,19 @@ pub fn compile_particle_assets(
         &mut json_paths,
         &mut budget,
     )?;
-    let mut effects = Vec::new();
+    // Use the same lexical traversal and last declaration as a pack reload.
+    json_paths.sort_unstable();
+    let mut effects = std::collections::BTreeMap::new();
     let mut effects_skipped = 0usize;
     for relative in &json_paths {
         match read_effect(pack, relative)? {
-            Some(effect) => effects.push(effect),
+            Some(effect) => {
+                effects.insert(effect.identifier.clone(), effect);
+            }
             None => effects_skipped += 1,
         }
     }
-    effects.sort_by(|a, b| a.identifier.cmp(&b.identifier));
-    effects.dedup_by(|a, b| a.identifier == b.identifier);
+    let effects: Vec<_> = effects.into_values().collect();
 
     let mut png_paths = std::collections::BTreeSet::new();
     for effect in &effects {
@@ -376,5 +379,25 @@ mod tests {
             assets.texture("textures/particle/particles").unwrap().width,
             8
         );
+    }
+
+    #[test]
+    fn duplicate_effects_use_the_last_path_like_pack_reload() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["a", "b", "c", "d", "z"] {
+            let effect = serde_json::json!({"particle_effect":{"description":{
+                "identifier":"test:flash", "basic_render_parameters":{"texture":format!("textures/{name}")}
+            }}});
+            write(
+                dir.path(),
+                &format!("particles/{name}.json"),
+                &serde_json::to_vec(&effect).unwrap(),
+            );
+        }
+        write(dir.path(), "textures/z.png", &png(2, 2));
+        let compiled = compile_particle_assets(dir.path(), MANIFEST).unwrap();
+        let assets = decode_particle_carrier(&compiled.bytes).unwrap();
+        assert_eq!(compiled.report.effects, 1);
+        assert!(assets.texture("textures/z").is_some());
     }
 }

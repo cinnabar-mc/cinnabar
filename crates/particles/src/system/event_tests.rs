@@ -166,3 +166,49 @@ fn exhausted_work_is_shared_with_later_emitters_and_resets_for_the_next_step() {
         .unwrap();
     assert_eq!(emitter.vars[slot], 1.0);
 }
+
+#[test]
+fn particle_events_emit_one_child_and_also_play_the_sound() {
+    for (kind, count, speed) in [
+        ("particle", 1, 0.0),
+        ("particle_with_velocity", 1, 2.0),
+        ("emitter", 4, 0.0),
+    ] {
+        let mut system = ParticleSystem::default();
+        assert!(system.register_effect(&document(
+            json!({
+                "minecraft:particle_initial_speed": 2,
+                "minecraft:particle_lifetime_events": {"timeline": {"0.01": "trail"}}
+            }),
+            json!({"trail": {
+                "particle_effect": {"type": kind, "effect": "test:trail"},
+                "sound_effect": {"event_name": "test:pop"}
+            }})
+        )));
+        let mut child: serde_json::Value = serde_json::from_slice(&document(
+            if kind == "emitter" {
+                json!({"minecraft:emitter_rate_instant": {"num_particles": 4}})
+            } else {
+                json!({"minecraft:emitter_rate_manual": {"max_particles": 4}})
+            },
+            json!({}),
+        ))
+        .unwrap();
+        child["particle_effect"]["description"]["identifier"] = json!("test:trail");
+        assert!(system.register_effect(&serde_json::to_vec(&child).unwrap()));
+        system
+            .spawn(&SpawnRequest {
+                effect: "test:budget".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        system.step(0.02, &EmptyWorld);
+        system.step(0.02, &EmptyWorld);
+        let sounds = system.take_sounds();
+        assert_eq!(sounds.len(), 1);
+        assert_eq!(&*sounds[0].name, "test:pop");
+        let trail = &system.emitters[1].particles;
+        assert_eq!(trail.len(), count, "{kind}");
+        assert_eq!(trail[0].vel, [speed, 0., 0.]);
+    }
+}
