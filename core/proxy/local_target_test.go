@@ -51,7 +51,7 @@ func TestPendingTransferOutranksSelectedLocalWorld(t *testing.T) {
 	local := withLocalTarget(func(context.Context) (localworld.ConnectionTarget, bool, error) {
 		return localworld.ConnectionTarget{Address: "127.0.0.1:5000", Transport: localworld.TransportNetherNetHTTP}, true, nil
 	}, onlineStub("online:19132"))
-	dial := func(_ context.Context, address string) (*resolvedUpstreamTarget, error) {
+	dial := func(_ context.Context, address string, _ bool) (*resolvedUpstreamTarget, error) {
 		return &resolvedUpstreamTarget{address: address}, nil
 	}
 	resolve := withPendingTransfer(&transfers, dial, local)
