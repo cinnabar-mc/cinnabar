@@ -1191,3 +1191,75 @@ fn landing_ignores_old_cached_body_resolved_after_redispatch() {
         }
     }
 }
+
+/// An epoch can change even when both block centers occupy the same chunk.
+#[test]
+fn publisher_epoch_move_inside_one_chunk_retires_preload() {
+    let mut stream = stream_after_publisher_shrink();
+    let epoch = stream.publisher.epoch;
+    announce_landing_column(&mut stream, 4, ChunkKey::new(0, -9, -16));
+    complete_pending_decode_jobs(&mut stream);
+    stream
+        .submit(
+            5,
+            WorldEvent::PublisherUpdate(PublisherUpdateEvent {
+                center: [-501, 64, -512],
+                radius_blocks: 32,
+            }),
+        )
+        .unwrap();
+    assert_ne!(stream.publisher.epoch, epoch);
+    stream.submit(6, landing_teleport()).unwrap();
+    complete_pending_decode_jobs(&mut stream);
+    assert!(stream.tracked_columns().is_empty());
+}
+
+/// A newer recovery owns its resident sections and the rest of its pending demand.
+#[test]
+fn resync_supersedes_preload_before_live_updates() {
+    let mut stream = stream_after_publisher_shrink();
+    let column = ChunkKey::new(0, -21, -32);
+    announce_landing_column(&mut stream, 4, column);
+    complete_pending_decode_jobs(&mut stream);
+    assert!(stream.retain_local([-495.0, 43.62, -511.0]));
+    stream
+        .submit(
+            5,
+            WorldEvent::ChunkResync(ChunkResyncEvent {
+                dimension: column.dimension,
+                x: column.x,
+                z: column.z,
+                requested_sub_chunks: None,
+                requested_sub_chunk_ys: None,
+            }),
+        )
+        .unwrap();
+    complete_pending_decode_jobs(&mut stream);
+    let recovery = stream.pop_next_request().unwrap();
+    assert_eq!(recovery.chunk, column);
+    let section = SubChunkKey::from_chunk(column, 0);
+    assert!(stream.requests.is_expected(section));
+    let SubChunkResult::Success { mut payload } = non_air_landing_reply() else {
+        unreachable!()
+    };
+    payload[2] = 0;
+    submit_landing_reply(&mut stream, 6, section, SubChunkResult::Success { payload });
+    complete_pending_decode_jobs(&mut stream);
+    assert!(stream.authority.terrain().sub_chunk(section).is_some());
+    let waiting = stream.outstanding_sub_chunk_count();
+    assert_eq!(waiting + 1, recovery.position_count());
+    stream
+        .submit(
+            7,
+            WorldEvent::BlockUpdates(vec![BlockUpdateEvent {
+                dimension: 0,
+                position: [column.x * 16, 16, column.z * 16],
+                layer: 0,
+                network_id: 1,
+            }]),
+        )
+        .unwrap();
+    complete_pending_decode_jobs(&mut stream);
+    assert!(stream.authority.terrain().sub_chunk(section).is_some());
+    assert_eq!(stream.outstanding_sub_chunk_count(), waiting);
+}

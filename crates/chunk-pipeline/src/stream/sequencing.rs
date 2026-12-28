@@ -504,8 +504,12 @@ impl WorldStream {
                     return;
                 }
                 if let Some(ys) = event.requested_sub_chunk_ys.as_deref() {
+                    // A partial recovery still needs the rest of the announced column.
+                    self.claim_early_column_for_mutation(key);
                     self.enqueue_exact_recovery_requests(key, range, ys, sequence);
                 } else {
+                    // Full recovery supersedes the older snapshot and all of its requests.
+                    self.publisher.early_columns.remove(key);
                     let count = event
                         .requested_sub_chunks
                         .unwrap_or(range.sub_chunk_count)
@@ -535,12 +539,13 @@ impl WorldStream {
                 self.reevaluate_chunk_retention();
             }
             WorldEvent::PublisherUpdate(update) => {
-                let previous_scope = self.publisher.center.map(|[x, _, z]| {
-                    (
-                        [x.div_euclid(16), z.div_euclid(16)],
-                        self.active_radius_chunks(),
-                    )
-                });
+                // The publisher epoch uses the raw horizontal geometry. Rounding to chunks
+                // would let a preload survive a move inside the same chunk.
+                let repeats_scope = self
+                    .publisher
+                    .center
+                    .is_some_and(|[x, _, z]| x == update.center[0] && z == update.center[2])
+                    && self.publisher.radius_blocks == Some(update.radius_blocks);
                 self.publisher.center = Some(update.center);
                 self.publisher.radius_blocks = Some(update.radius_blocks);
                 let cohort = ViewCohort::from_publisher(
@@ -572,7 +577,7 @@ impl WorldStream {
                 self.prune_column_deadlines();
                 self.publisher.provisional_rebase = false;
                 let radius = self.active_radius_chunks();
-                if previous_scope != Some((cohort.center, radius)) {
+                if !repeats_scope {
                     self.accept_early_columns(Self::column_is_active);
                 } else if self.publisher.early_columns.scope_expanded {
                     // A radius grant can widen this view before the server republishes it.
