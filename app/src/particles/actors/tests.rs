@@ -640,8 +640,12 @@ fn controller_effects_are_drawn_alike_near_and_far_from_the_origin() {
     }
 }
 
-#[test]
-fn hand_layer_locator_tracks_the_drawn_pose_and_projection() {
+/// Samples the same tip with and without the published first-person layer.
+fn hand_layer_tip(
+    view: ParticleView,
+    projection: &bevy::camera::Projection,
+    hand_fov: f32,
+) -> ([f32; 3], [f32; 3]) {
     let stream = stream();
     let mut frame = ActorParticleFrame::new(&stream, 0.5);
     let actor = stream.authority().actor(42).unwrap();
@@ -682,17 +686,9 @@ fn hand_layer_locator_tracks_the_drawn_pose_and_projection() {
         }]),
         ..Default::default()
     };
-    let hand = HandPlacement {
-        published: &published,
-        view: ParticleView {
-            position: [10., 20., 30.],
-            right: [0., 0., 1.],
-            up: [0., 1., 0.],
-            forward: [1., 0., 0.],
-            half_diagonal: 1.,
-        },
-        projection_scale: 2.,
-    };
+    let mut hand_frame = ActorParticleFrame::new(&stream, 0.5);
+    hand_frame.set_hand(&published, view, projection, hand_fov);
+    let hand = hand_frame.hand_for(stream.local_player_runtime_id());
     let placed = |hand| {
         sample
             .placement(actor, Some("tip"), 0.5, hand)
@@ -700,7 +696,72 @@ fn hand_layer_locator_tracks_the_drawn_pose_and_projection() {
             .0
             .position
     };
-    assert_eq!(placed(None), [1., 1., 0.]);
+    (placed(None), placed(hand))
+}
+
+#[test]
+fn hand_layer_locator_tracks_the_drawn_pose_and_projection() {
+    let view = ParticleView {
+        position: [10., 20., 30.],
+        right: [0., 0., 1.],
+        up: [0., 1., 0.],
+        forward: [1., 0., 0.],
+        half_diagonal: 1.,
+    };
+    let projection = bevy::camera::Projection::Perspective(bevy::camera::PerspectiveProjection {
+        fov: 2. * 2_f32.atan(),
+        near: render_api::CAMERA_NEAR_PLANE_BLOCKS,
+        near_clip_plane: bevy::math::Vec4::new(0., 0., -1., -render_api::CAMERA_NEAR_PLANE_BLOCKS),
+        ..Default::default()
+    });
+    let (body, hand) = hand_layer_tip(view, &projection, std::f32::consts::FRAC_PI_2);
+    assert_eq!(body, [1., 1., 0.]);
     // Camera-local tip (0.25, 0.5, -2) with world projection twice as wide.
-    assert_eq!(placed(Some(hand)), [12., 21., 30.5]);
+    assert_eq!(hand, [12., 21., 30.5]);
+}
+
+#[test]
+fn visible_hand_keeps_particle_locators_on_screen_in_a_portal() {
+    use bevy::{
+        camera::CameraProjection,
+        prelude::*,
+        window::{CursorOptions, PrimaryWindow},
+    };
+    use client_presentation::camera::{
+        FlyCamera, PortalProgress, first_person_hand_fov, perspective_ref,
+    };
+
+    let mut app = App::new();
+    app.insert_resource(client_state::PlayerRuntime(player_state::PlayerState::new(
+        1,
+    )))
+    .init_resource::<Time>()
+    .add_plugins(crate::camera::FlyCameraPlugin::default());
+    app.world_mut()
+        .spawn((Window::default(), CursorOptions::default(), PrimaryWindow));
+    app.world_mut()
+        .resource_mut::<PortalProgress>()
+        .advance(true, 1.0);
+    app.update();
+    let projection = app
+        .world_mut()
+        .query_filtered::<&Projection, With<FlyCamera>>()
+        .single(app.world())
+        .unwrap();
+    assert!(matches!(projection, Projection::Custom(_)));
+    let hand_fov = first_person_hand_fov(projection).unwrap();
+    let view =
+        render_scene::particle_view(&GlobalTransform::IDENTITY, Default::default(), projection);
+    let (_, anchor) = hand_layer_tip(view, projection, hand_fov);
+    let clip = projection
+        .get_clip_from_view()
+        .project_point3(anchor.into());
+    let hand_clip = PerspectiveProjection {
+        fov: hand_fov,
+        aspect_ratio: perspective_ref(projection).unwrap().aspect_ratio,
+        ..default()
+    }
+    .get_clip_from_view()
+    .project_point3(Vec3::new(0.25, 0.5, -2.));
+    assert!(clip.truncate().abs_diff_eq(hand_clip.truncate(), 1e-5));
 }

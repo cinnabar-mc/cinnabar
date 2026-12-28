@@ -449,7 +449,7 @@ impl Emitter {
                 }
                 if let Some(direction) = direction {
                     let authored = eval3(direction, &mut p.vars, rng, &queries);
-                    let authored = if def.emitter.local_velocity || def.emitter.local_rotation {
+                    let authored = if def.emitter.uses_local_velocity() {
                         authored
                     } else {
                         transform(&basis, authored)
@@ -498,7 +498,7 @@ impl Emitter {
                         let source = EventSource {
                             position: p.pos,
                             remainder: p.remainder,
-                            velocity: p.vel,
+                            velocity: def.emitter.world_velocity(&basis, p.vel),
                         };
                         if speed >= event.min_speed
                             && !defer(output, &mut pending, &event.event, source)

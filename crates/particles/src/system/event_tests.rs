@@ -212,3 +212,46 @@ fn particle_events_emit_one_child_and_also_play_the_sound() {
         assert_eq!(trail[0].vel, [speed, 0., 0.]);
     }
 }
+
+#[test]
+fn rotated_children_inherit_world_motion_once_at_creation_and_on_the_timeline() {
+    let mut system = ParticleSystem::default();
+    assert!(system.register_effect(&document(
+        json!({
+            "minecraft:emitter_local_space": {"position": true, "rotation": true},
+            "minecraft:particle_initial_speed": 2,
+            "minecraft:particle_lifetime_events": {
+                "creation_event": "trail", "timeline": {"0.1": "trail"}
+            }
+        }),
+        json!({"trail": {"particle_effect": {
+            "type": "particle_with_velocity", "effect": "test:trail"
+        }}})
+    )));
+    let mut child: serde_json::Value = serde_json::from_slice(&document(
+        json!({
+            "minecraft:emitter_local_space": {"position": true, "rotation": true},
+            "minecraft:emitter_shape_point": {"direction": [0, 1, 0]},
+            "minecraft:particle_initial_speed": 1,
+            "minecraft:particle_motion_dynamic": {}
+        }),
+        json!({}),
+    ))
+    .unwrap();
+    child["particle_effect"]["description"]["identifier"] = json!("test:trail");
+    assert!(system.register_effect(&serde_json::to_vec(&child).unwrap()));
+    system
+        .spawn(&SpawnRequest {
+            effect: "test:budget".into(),
+            basis: Some([[0., 2., 0.], [-1., 0., 0.], [0., 0., 1.]]),
+            ..Default::default()
+        })
+        .unwrap();
+    system.step(0.25, &EmptyWorld);
+    system.step(0.25, &EmptyWorld);
+    assert_eq!(system.emitter_count(), 3);
+    for child in system.emitters.iter().skip(1) {
+        // Local X carries the parent's speed along world Y. The child's own Y points left.
+        assert_eq!(child.world_position(0).0, [-0.25, 1., 0.]);
+    }
+}

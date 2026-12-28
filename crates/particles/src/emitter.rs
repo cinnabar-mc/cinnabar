@@ -65,6 +65,7 @@ pub struct SpawnRequest {
     /// Compiled controller initialization, run once after the emitter has its own context.
     pub initialization: Option<Arc<crate::actor::ActorInitialization>>,
     pub tile: Option<TileRequest>,
+    /// World-space velocity of the particle that triggered this spawn.
     pub inherit_velocity: Option<[f32; 3]>,
     /// Emit exactly this many particles from a manual-rate emitter.
     pub manual_count: Option<u32>,
@@ -142,8 +143,13 @@ impl EmitterDef {
     }
 
     /// A rotating particle carries its velocity in the same frame as its position.
+    pub(super) fn uses_local_velocity(&self) -> bool {
+        self.local_rotation || self.local_velocity
+    }
+
+    /// Returns the motion seen by world-space events and billboards.
     pub(super) fn world_velocity(&self, basis: &[[f32; 3]; 3], velocity: [f32; 3]) -> [f32; 3] {
-        if self.local_rotation || self.local_velocity {
+        if self.uses_local_velocity() {
             transform(basis, velocity)
         } else {
             velocity
@@ -215,21 +221,32 @@ impl Emitter {
         if let Some(attachment) = &mut actor_attachment {
             attachment.require(def.interner.actor_queries());
         }
+        let basis = request
+            .basis
+            .unwrap_or(glam::Mat3::IDENTITY.to_cols_array_2d());
+        // Combine both velocities in the child's simulation space. Locator axes can carry
+        // scale, so transposing the basis would change the speed inherited from the parent.
+        let inherit_velocity = match request.inherit_velocity {
+            Some(world) if def.emitter.uses_local_velocity() => {
+                (glam::Mat3::from_cols_array_2d(&basis).inverse_or_zero() * glam::Vec3::from(world))
+                    .to_array()
+            }
+            Some(world) => world,
+            None => [0.; 3],
+        };
         Self {
             id,
             def,
             texture,
             pos,
             remainder: request.position_remainder,
-            basis: request
-                .basis
-                .unwrap_or([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]),
+            basis,
             age: 0.0,
             vars,
             rng,
             queries,
             particles: VecDeque::new(),
-            inherit_velocity: request.inherit_velocity.unwrap_or([0.0; 3]),
+            inherit_velocity,
             depth: request.depth,
             done: false,
             bound: request.bound,
@@ -372,7 +389,7 @@ impl Emitter {
             transform(&self.basis, offset)
         };
         // Local-space velocity stays in the emitter frame and is rotated as the particle moves.
-        let local_velocity = def.emitter.local_velocity || def.emitter.local_rotation;
+        let local_velocity = def.emitter.uses_local_velocity();
         let direction = if local_velocity {
             direction
         } else {

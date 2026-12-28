@@ -1,5 +1,9 @@
 //! Camera-space controller models use the hand pass's pose and projection.
-use bevy::math::{Mat4, Vec3, Vec4};
+use bevy::{
+    camera::Projection,
+    math::{Mat4, Vec3, Vec4},
+};
+use client_presentation::camera::{hand_point_to_world_view, perspective_ref};
 use render_model::{
     ActorEmitterTransform, ActorRigRenderFrame, EntityRigId, RenderBoneTransform,
     hand::HAND_LAYER_RUNTIME_ID, is_layer_geometry_rig_id, is_pack_rig_id, layer_geometry_rig_id,
@@ -10,9 +14,10 @@ use super::{ActorParticleFrame, ActorParticleSample};
 
 #[derive(Clone, Copy)]
 pub(super) struct HandPlacement<'a> {
-    pub(super) published: &'a ActorRigRenderFrame,
-    pub(super) view: particles::ParticleView,
-    pub(super) projection_scale: f32,
+    published: &'a ActorRigRenderFrame,
+    view: particles::ParticleView,
+    projection: &'a Projection,
+    hand_fov: f32,
 }
 
 impl<'a> ActorParticleFrame<'a> {
@@ -21,17 +26,15 @@ impl<'a> ActorParticleFrame<'a> {
         &mut self,
         published: &'a ActorRigRenderFrame,
         view: particles::ParticleView,
-        world_fov: f32,
+        projection: &'a Projection,
         hand_fov: f32,
     ) {
-        let projection_scale = (world_fov * 0.5).tan() / (hand_fov * 0.5).tan();
-        if projection_scale.is_finite() && projection_scale > 0.0 {
-            self.hand = Some(HandPlacement {
-                published,
-                view,
-                projection_scale,
-            });
-        }
+        self.hand = Some(HandPlacement {
+            published,
+            view,
+            projection,
+            hand_fov,
+        });
     }
 
     /// Other actors still use their world poses in first person.
@@ -142,10 +145,15 @@ impl HandPlacement<'_> {
                 - Vec3::from_array(view.forward) * z)
                 .to_array()
         };
-        // Match the hand's screen position while keeping its physical depth and speed.
-        let [x, y, z] = local.position;
+        // Only the anchor is reprojected. Emission axes follow the physical hand pose.
+        let position = hand_point_to_world_view(
+            local.position,
+            self.projection,
+            perspective_ref(self.projection)?.aspect_ratio,
+            self.hand_fov,
+        )?;
         let offset = ActorEmitterTransform {
-            position: rotate([x * self.projection_scale, y * self.projection_scale, z]),
+            position: rotate(position.to_array()),
             basis: local.basis.map(rotate),
         };
         let origin = view.position.map(|v| v as f32);
