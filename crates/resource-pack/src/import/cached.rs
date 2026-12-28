@@ -22,7 +22,8 @@ pub fn cached_pack_metadata(reader: impl Read + Seek) -> Option<CachedPackMetada
         .min_by(|left, right| left.len().cmp(&right.len()).then_with(|| left.cmp(right)))?
         .to_owned();
     let bytes = read(&mut archive, &manifest, MAX_MANIFEST_BYTES)?;
-    let mut metadata = super::read_metadata(&bytes).ok()??;
+    let document = pack_json::parse_jsonc(&bytes).ok()?;
+    let mut metadata = super::read_metadata(&bytes, &document).ok()??;
     let prefix = manifest.strip_suffix("manifest.json")?;
     if let Some(language) = read(
         &mut archive,
