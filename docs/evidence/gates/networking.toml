@@ -147,6 +147,13 @@ summary = "Addressed-server joins and refusing gatherings assigned DEFAULT are u
 closes_when = "A retail comparison settles both."
 
 [[gap]]
+id = "networking-ice-offers"
+kind = "unverified"
+paths = ["core/go.mod", "core/proxy/nethernet_offers_test.go"]
+summary = "ICE offer fields and candidate ordering for LAN, local, addressed and web relay joins lack a version-matched retail comparison."
+closes_when = "Repeated joins agree on deterministic SDP fields, credential lengths, candidate order and signaling timing."
+
+[[gap]]
 id = "networking-ice-lite-nomination"
 kind = "unverified"
 paths = ["core/go.mod", "core/proxy/nethernet_ice_test.go"]
@@ -177,9 +184,9 @@ closes_when = "A relay-only network joins."
 [[gap]]
 id = "networking-sctp-window"
 kind = "unverified"
-paths = ["core/proxy/prepared_transport.go"]
-summary = "The 5 MiB SCTP receive window comes from libwebrtc and BDS; the client's own is unverified."
-closes_when = "The client's window is read."
+paths = ["core/proxy/nethernet_receive_window_test.go"]
+summary = "Windows Bedrock 26.70 configures a 5 MiB dcSCTP receive window, but its advertised initial credit has not been compared on the wire."
+closes_when = "A version-matched retail join and Cinnabar advertise the same initial receive credit."
 
 [[gap]]
 id = "networking-host-candidates"

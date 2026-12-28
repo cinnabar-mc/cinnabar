@@ -126,9 +126,9 @@ func TestDiagnosticDialStagesFollowLANJoin(t *testing.T) {
 	output := captureJoinProfile(t)
 	ctx, cancel := context.WithTimeout(joinprofile.Start(t.Context(), 42), testwait.DefaultTimeout)
 	signaling := serveDiagnosticJoin(t, ctx, cancel)
-	conn, err := withDiagnosticDialStages(ctx, minecraft.NetherNet{Signaling: signaling, Dialer: nethernet.Dialer{
-		Log: slog.Default(), AllowIdentitylessServer: true,
-	}}, minecraft.Dialer{}).DialContext(ctx, oneServerNetworkID)
+	network := lanNetwork(signaling)
+	network.Dialer.Log = slog.Default()
+	conn, err := withDiagnosticDialStages(ctx, network, minecraft.Dialer{}).DialContext(ctx, oneServerNetworkID)
 	if err != nil {
 		t.Fatal(err)
 	}
