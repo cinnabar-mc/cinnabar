@@ -699,7 +699,7 @@ id = "movement-dimension-change-lifetime"
 kind = "unverified"
 gate = "P3-MOVEMENT"
 paths = ["crates/client-world/src/actor_store/unspawned_local.rs", "crates/client-world/src/authority/local_actor_lifetime.rs"]
-summary = "A dimension change keeps only the local player's server-owned flags and resets its poses, attributes and body size, without a retail recording that shows what survives."
+summary = "A dimension change keeps the local player's server-owned flags and health but resets its poses, other attributes and body size, without a retail recording that shows what survives."
 closes_when = "A retail recording through a dimension change matches the flags, attributes and size this revision keeps."
 
 [[gap]]

@@ -669,23 +669,49 @@ fn local_actor_reports_admitted_local_metadata() {
 fn a_dimension_change_keeps_the_flags_the_server_owns_and_resets_poses() {
     let mut authority = spawn_authority();
     let write = |flags: &[ActorFlag]| {
-        WorldEvent::Actor(ActorEvent::Metadata(protocol::ActorMetadataUpdateEvent {
+        let word = |index| {
+            flags
+                .iter()
+                .map(|flag| flag.wire_value())
+                .filter(|bit| bit / 64 == index)
+                .fold(0_u64, |word, bit| word | 1 << (bit % 64))
+        };
+        WorldEvent::Actor(ActorEvent::Metadata(ActorMetadataUpdateEvent {
             dimension: 2,
             runtime_id: 41,
             tick: 0,
-            metadata: [ActorMetadata {
-                key: ActorDataKey::Flags.wire_value(),
-                value: ActorMetadataValue::Flags(
-                    flags
-                        .iter()
-                        .fold(0, |word, flag| word | 1 << flag.wire_value()),
+            metadata: [
+                (ActorDataKey::Flags, ActorMetadataValue::Flags(word(0))),
+                (
+                    ActorDataKey::FlagsTwo,
+                    ActorMetadataValue::FlagsExtended(word(1)),
                 ),
-            }]
+                (
+                    ActorDataKey::FlagsThird,
+                    ActorMetadataValue::FlagsExtended(word(2)),
+                ),
+            ]
+            .map(|(key, value)| ActorMetadata {
+                key: key.wire_value(),
+                value,
+            })
             .into(),
             properties: [].into(),
         }))
     };
-    for (sequence, spawned) in [(1, false), (4, true)] {
+    let local_flags = |authority: &mut WorldAuthority, replaces: bool| {
+        authority
+            .take_committed_controls()
+            .into_iter()
+            .find_map(|control| match control {
+                CommittedControlEvent::LocalMovementFlags {
+                    flags, replacement, ..
+                } => (replacement == replaces).then_some(flags),
+                _ => None,
+            })
+            .expect("local movement flags")
+    };
+    for (sequence, spawned) in [(1, false), (5, true)] {
         if spawned {
             authority
                 .apply_ordered_event(
@@ -696,24 +722,48 @@ fn a_dimension_change_keeps_the_flags_the_server_owns_and_resets_poses() {
         }
         authority
             .apply_ordered_event(
-                write(&[ActorFlag::NoAI, ActorFlag::Sneaking]),
+                write(&[
+                    ActorFlag::NoAI,
+                    ActorFlag::Sneaking,
+                    ActorFlag::PushTowardsClosestSpace,
+                    ActorFlag::Crawling,
+                    ActorFlag::UsesLegacyFriction,
+                    ActorFlag::UsesUniformAirDrag,
+                ]),
                 Some(sequence + 1),
             )
             .unwrap();
         authority.take_committed_controls();
         authority.reset_dimension(sequence + 2, 2);
-        let flags = authority
-            .take_committed_controls()
-            .into_iter()
-            .find_map(|control| match control {
-                CommittedControlEvent::LocalMovementFlags {
-                    flags, replacement, ..
-                } => replacement.then_some(flags),
-                _ => None,
-            })
-            .expect("a dimension change replaces the local actor");
-        assert_eq!(flags.immobile, Some(true), "spawned {spawned}");
-        assert_eq!(flags.has_gravity, Some(false), "spawned {spawned}");
-        assert_eq!(flags.sneaking, Some(false), "spawned {spawned}");
+        let kept = local_flags(&mut authority, true);
+        assert_eq!(kept.immobile, Some(true), "spawned {spawned}");
+        assert_eq!(kept.has_gravity, Some(false), "spawned {spawned}");
+        assert_eq!(kept.has_collision, Some(false), "spawned {spawned}");
+        assert_eq!(
+            kept.push_towards_closest_space,
+            Some(true),
+            "spawned {spawned}"
+        );
+        assert_eq!(kept.legacy_friction, Some(true), "spawned {spawned}");
+        assert_eq!(kept.uniform_air_drag, Some(true), "spawned {spawned}");
+        assert_eq!(kept.sneaking, Some(false), "spawned {spawned}");
+        assert_eq!(kept.crawling, Some(false), "spawned {spawned}");
+        authority
+            .apply_ordered_event(
+                write(&[ActorFlag::HasGravity, ActorFlag::HasCollision]),
+                Some(sequence + 3),
+            )
+            .unwrap();
+        let released = local_flags(&mut authority, false);
+        assert_eq!(released.immobile, Some(false), "spawned {spawned}");
+        assert_eq!(released.has_gravity, Some(true), "spawned {spawned}");
+        assert_eq!(released.has_collision, Some(true), "spawned {spawned}");
+        assert_eq!(
+            released.push_towards_closest_space,
+            Some(false),
+            "spawned {spawned}"
+        );
+        assert_eq!(released.legacy_friction, Some(false), "spawned {spawned}");
+        assert_eq!(released.uniform_air_drag, Some(false), "spawned {spawned}");
     }
 }
