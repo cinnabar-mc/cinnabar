@@ -163,6 +163,48 @@ fn an_open_panel_repeats_between_pointer_changes() {
     harness.assert_repeats("the pointer remains outside");
 }
 
+/// A worker finishing a head changes no input, so the held list must notice it by itself.
+#[test]
+fn a_held_player_list_builds_once_for_a_finished_head() {
+    use render_model::actor::skin_portrait::PendingPortrait;
+    let skin = render_api::StandardSkin {
+        width: 64,
+        height: 64,
+        rgba8: [40, 100, 200, 255].repeat(64 * 64).into(),
+        cape: None,
+        geometry: None,
+    };
+    let list = |harness: &mut Harness, portrait: &PendingPortrait| {
+        harness
+            .change(|_, runtime| (runtime.session.player_roster).set_portraits(|_| Some(portrait)));
+    };
+    let mut harness = settled();
+    let head = PendingPortrait::default();
+    harness.change(|_, runtime| {
+        let entry = ("Alex".into(), "11".into(), [1; 16]);
+        runtime.session.player_roster.set_entries(vec![entry]);
+        runtime.set_player_list_held(true);
+        true
+    });
+    list(&mut harness, &head);
+    harness.assert_changes("the held list", true);
+    harness.assert_idles("a list waiting for its head");
+    head.finish(&skin);
+    harness.assert_changes("the finished head", true);
+    harness.assert_idles("the drawn head");
+
+    let hidden = PendingPortrait::default();
+    list(&mut harness, &hidden);
+    harness.assert_builds("a changed skin");
+    harness.change(|_, runtime| {
+        runtime.set_player_list_held(false);
+        true
+    });
+    harness.assert_builds("the released list");
+    hidden.finish(&skin);
+    harness.assert_idles("a head finished for a hidden list");
+}
+
 #[test]
 fn chat_repeats_between_blinks_and_rebuilds_at_the_edge() {
     let mut harness = settled();

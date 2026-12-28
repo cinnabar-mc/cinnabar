@@ -140,9 +140,7 @@ impl PlayerList {
         let shown = &players[..players.len().min(MAX_PLAYERS)];
         let columns = shown.len().div_ceil(rows).max(1);
         let rows = shown.len().div_ceil(columns).max(1);
-        let drawn_portraits = (shown.iter())
-            .filter(|row| row.portrait.as_ref().is_some_and(PendingPortrait::finished))
-            .count();
+        let drawn_portraits = finished_portraits(shown);
         if self.rows != shown
             || self.drawn_portraits != drawn_portraits
             || self.total != players.len()
@@ -290,6 +288,13 @@ fn row_widths(row: &RosterRow, text: &dyn json_ui::TextMeasure) -> RowWidths {
     widths
 }
 
+/// Rows whose head a worker finished drawing.
+fn finished_portraits(rows: &[RosterRow]) -> usize {
+    (rows.iter())
+        .filter(|row| row.portrait.as_ref().is_some_and(PendingPortrait::finished))
+        .count()
+}
+
 /// Atlas namespace owned by the roster's prepared portrait textures.
 pub const PORTRAIT_RASTER_NAMESPACE: &str = "client-raster:tab-head/";
 
@@ -392,6 +397,11 @@ impl PlayerList {
             )
         })?;
         Ok(())
+    }
+
+    /// Whether a head finished since the last paint, which only another paint shows.
+    pub fn portraits_waiting(&self) -> bool {
+        self.drawn_portraits != finished_portraits(&self.rows)
     }
 
     /// Bind+layout passes the roster screen ran.
