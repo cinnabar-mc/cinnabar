@@ -9,6 +9,41 @@ const FLAG_KEYS: [ActorDataKey; 3] = [
     ActorDataKey::FlagsThird,
 ];
 
+/// Flags that only the server decides. The player keeps them in the next dimension, unlike its
+/// poses, whose last server write can be older than what the player does now.
+const SERVER_OWNED: [ActorFlag; 6] = [
+    ActorFlag::NoAI,
+    ActorFlag::HasGravity,
+    ActorFlag::HasCollision,
+    ActorFlag::UsesUniformAirDrag,
+    ActorFlag::UsesLegacyFriction,
+    ActorFlag::PushTowardsClosestSpace,
+];
+
+/// The metadata words `actor` was sent, reduced to their [`SERVER_OWNED`] flags.
+pub(super) fn server_owned_flags(actor: &ActorSnapshot) -> Vec<(u32, ActorMetadataValue)> {
+    FLAG_KEYS
+        .into_iter()
+        .zip(0_u32..)
+        .filter_map(|(key, index)| {
+            let kept = SERVER_OWNED
+                .map(ActorFlag::wire_value)
+                .into_iter()
+                .filter(|bit| bit / 64 == index)
+                .fold(0_u64, |mask, bit| mask | 1 << (bit % 64));
+            let key = key.wire_value();
+            let value = match actor.metadata.get(&key)? {
+                ActorMetadataValue::Flags(word) => ActorMetadataValue::Flags(word & kept),
+                ActorMetadataValue::FlagsExtended(word) => {
+                    ActorMetadataValue::FlagsExtended(word & kept)
+                }
+                _ => return None,
+            };
+            Some((key, value))
+        })
+        .collect()
+}
+
 /// Movement-affecting metadata one local-player update carries; `None`
 /// when the flag word holding it was absent.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

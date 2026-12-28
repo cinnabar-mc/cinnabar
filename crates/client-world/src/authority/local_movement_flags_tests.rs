@@ -663,3 +663,57 @@ fn local_actor_reports_admitted_local_metadata() {
         Some(ActorMetadataValue::Int(0x4C_0003))
     );
 }
+
+/// Proxies freeze the player, send it to the next dimension and release it there.
+#[test]
+fn a_dimension_change_keeps_the_flags_the_server_owns_and_resets_poses() {
+    let mut authority = spawn_authority();
+    let write = |flags: &[ActorFlag]| {
+        WorldEvent::Actor(ActorEvent::Metadata(protocol::ActorMetadataUpdateEvent {
+            dimension: 2,
+            runtime_id: 41,
+            tick: 0,
+            metadata: [ActorMetadata {
+                key: ActorDataKey::Flags.wire_value(),
+                value: ActorMetadataValue::Flags(
+                    flags
+                        .iter()
+                        .fold(0, |word, flag| word | 1 << flag.wire_value()),
+                ),
+            }]
+            .into(),
+            properties: [].into(),
+        }))
+    };
+    for (sequence, spawned) in [(1, false), (4, true)] {
+        if spawned {
+            authority
+                .apply_ordered_event(
+                    WorldEvent::Actor(ActorEvent::Spawn(spawn_with_use(None))),
+                    Some(sequence),
+                )
+                .unwrap();
+        }
+        authority
+            .apply_ordered_event(
+                write(&[ActorFlag::NoAI, ActorFlag::Sneaking]),
+                Some(sequence + 1),
+            )
+            .unwrap();
+        authority.take_committed_controls();
+        authority.reset_dimension(sequence + 2, 2);
+        let flags = authority
+            .take_committed_controls()
+            .into_iter()
+            .find_map(|control| match control {
+                CommittedControlEvent::LocalMovementFlags {
+                    flags, replacement, ..
+                } => replacement.then_some(flags),
+                _ => None,
+            })
+            .expect("a dimension change replaces the local actor");
+        assert_eq!(flags.immobile, Some(true), "spawned {spawned}");
+        assert_eq!(flags.has_gravity, Some(false), "spawned {spawned}");
+        assert_eq!(flags.sneaking, Some(false), "spawned {spawned}");
+    }
+}

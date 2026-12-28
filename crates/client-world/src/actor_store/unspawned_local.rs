@@ -53,6 +53,21 @@ impl ActorStore {
         self.local_feed.pending_local_actor = Some(actor);
     }
 
+    /// Starts the local player's lifetime in the next dimension, where the flags the server
+    /// owns still hold. Call it before the actors of the old one are dropped.
+    pub(super) fn carry_local_flags(&mut self, revision: u64) {
+        let flags = self
+            .remote_state_excluded_runtime_id
+            .and_then(|runtime_id| self.actor_authority(runtime_id))
+            .map(|actor| (actor.runtime_id, movement_flags::server_owned_flags(actor)));
+        self.replace_local_actor_lifetime(revision);
+        if let Some((runtime_id, flags)) = flags.filter(|(_, flags)| !flags.is_empty()) {
+            self.update_unspawned_local_actor(runtime_id, |actor, _, _| {
+                actor.metadata.extend(flags)
+            });
+        }
+    }
+
     /// Starts the source lifetime before any data for its presentation actor can arrive.
     pub(crate) fn replace_local_actor_lifetime(&mut self, revision: u64) {
         self.local_feed.pending_local_actor = None;
