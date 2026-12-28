@@ -18,8 +18,15 @@ pub(in crate::stream) struct AirRemovals {
     first: HashMap<ChunkKey, AirPriority>,   // Columns served first; each has entries.
 }
 
-/// Prioritized columns by need, then squared distance from the camera; the last goes first.
-type RankedColumns = Vec<(AirPriority, u64, ChunkKey)>;
+/// Prioritized columns by need, startup class, then distance from the camera; the last goes first.
+type RankedColumns = Vec<(AirPriority, u8, u32, ChunkKey)>;
+
+/// Squared horizontal distance from the camera to a column's centre.
+fn column_distance_squared(column: ChunkKey, camera: [f32; 3]) -> f32 {
+    let dx = column.x as f32 * 16.0 + 8.0 - camera[0];
+    let dz = column.z as f32 * 16.0 + 8.0 - camera[2];
+    dx.mul_add(dx, dz * dz)
+}
 
 impl AirRemovals {
     pub(in crate::stream) fn insert(&mut self, key: SubChunkKey, revision: u64) {
@@ -36,10 +43,15 @@ impl AirRemovals {
         }
     }
 
-    /// Serves a column's queued sections ahead of the rotation.
-    fn prioritize(&mut self, column: ChunkKey, priority: AirPriority) {
-        if self.column(column).next().is_some() {
-            self.first.insert(column, priority);
+    /// Serves a column's queued sections ahead of the rotation, or within it without a priority.
+    fn prioritize(&mut self, column: ChunkKey, priority: Option<AirPriority>) {
+        match priority {
+            Some(priority) if self.column(column).next().is_some() => {
+                self.first.insert(column, priority);
+            }
+            _ => {
+                self.first.remove(&column);
+            }
         }
     }
 
@@ -55,14 +67,17 @@ impl AirRemovals {
 
     /// The first `limit` prioritized columns, in reverse order of service.
     fn first_columns(&self, view: SchedulerView, limit: usize) -> RankedColumns {
-        let [x, _, z] = view.cell();
         let mut ranked: RankedColumns = self
             .first
             .iter()
             .map(|(column, priority)| {
-                let [dx, dz] = [column.x.abs_diff(x), column.z.abs_diff(z)]
-                    .map(|distance| u64::from(distance).pow(2));
-                (*priority, dx.saturating_add(dz), *column)
+                (
+                    *priority,
+                    view.startup_class(SubChunkKey::from_chunk(*column, 0)),
+                    // Distances are never negative, so their bits order as they do.
+                    column_distance_squared(*column, view.position).to_bits(),
+                    *column,
+                )
             })
             .collect();
         if ranked.len() > limit {
@@ -132,16 +147,42 @@ impl WorldStream {
         }
     }
 
-    /// Moves a column's queued air ahead of far air once its coverage depends on it.
+    /// Moves a column's queued air ahead of far air while its coverage depends on it.
     pub(in crate::stream) fn prioritize_air_column(&mut self, column: ChunkKey) {
         let priority = if self.wants_mesh(column) {
-            AirPriority::Near
+            Some(AirPriority::Near)
         } else if self.near_drawn_contains(column) {
-            AirPriority::Empty
+            Some(AirPriority::Empty)
         } else {
-            return;
+            None
         };
         self.mesh.air_removals.prioritize(column, priority);
+    }
+
+    /// The distance the renderer orders a removal by: its column's, so a column's receipts stay
+    /// together, and infinite for far columns, which wait for every near one.
+    pub fn removal_distance_squared(&self, key: SubChunkKey, camera: [f32; 3]) -> f32 {
+        if self.wants_mesh(key.chunk()) {
+            column_distance_squared(key.chunk(), camera)
+        } else {
+            f32::INFINITY
+        }
+    }
+
+    /// Returns removals an earlier pass left unpublished to the set, to be ranked again beside
+    /// columns queued since. Urgent ones keep their place while their column wants near meshes.
+    fn requeue_ready_removals(&mut self) {
+        let mut ready = std::mem::take(&mut self.mesh.mesh_jobs.lanes[MESH_REMOVAL_LANE].ready);
+        while let Some(candidate) = ready.pop() {
+            let key = candidate.key;
+            if candidate.urgent && self.wants_mesh(key.chunk()) {
+                self.mesh.mesh_jobs.lanes[MESH_REMOVAL_LANE]
+                    .ready
+                    .push(candidate);
+            } else if let Some(pending) = self.mesh.mesh_jobs.pending.get(&key) {
+                self.queue_air_removal(key, pending.revision);
+            }
+        }
     }
 
     /// Services staged results, then publishes and counts air without geometry ingress.
@@ -182,7 +223,6 @@ impl WorldStream {
             self.route_air_removals(view, &mut Vec::new(), 0, scan_limit);
             return 0;
         }
-        let mut ranked = self.mesh.air_removals.first_columns(view, scan_limit);
         for index in 0..REMOVAL_ROUTING_BATCH {
             if index != 0 && self.poll_budget_exhausted() {
                 break;
@@ -193,6 +233,10 @@ impl WorldStream {
             };
             lane.ready.push(candidate);
         }
+        if !self.mesh.air_removals.first.is_empty() {
+            self.requeue_ready_removals();
+        }
+        let mut ranked = self.mesh.air_removals.first_columns(view, scan_limit);
         let mut scanned = 0;
         let mut removed = 0;
         for _ in 0..MAX_PENDING_MESH_QUEUE_WORK_PER_POLL {
@@ -385,7 +429,7 @@ mod tests {
             (3, AirPriority::Near),
             (5, AirPriority::Near),
         ] {
-            removals.prioritize(key(x, 0).chunk(), priority);
+            removals.prioritize(key(x, 0).chunk(), Some(priority));
         }
         assert_eq!(removals.first.len(), 3, "nothing is queued at 5");
         assert_eq!(removals.first_columns(view, 2).len(), 2);

@@ -546,6 +546,122 @@ fn a_wanted_column_publishes_before_a_closer_empty_far_one() {
     assert_eq!(changes[0].key().chunk(), wanted);
 }
 
+/// Far air a full frame left routed but unpublished waits for a near column that arrives later.
+#[test]
+fn leftover_far_air_waits_for_a_newly_queued_near_column() {
+    let mut stream = stream_behind_far_air();
+    let config = super::PublicationServiceConfig::DEFAULT;
+    let allowance = super::PublicationAllowance::new(config);
+    let begin = |frame| {
+        allowance.begin_frame(frame, 0, 0, REMOVALS_PER_FRAME, config.maximum_frame_items);
+    };
+    begin(1);
+    let held: Vec<_> = (0..REMOVALS_PER_FRAME)
+        .map(|_| allowance.try_admit_zero_byte().unwrap())
+        .collect();
+    begin(2);
+    stream.set_publication_allowance(allowance.clone());
+    stream.dispatch_mesh_jobs_with_limits([8.0, 0.0, 8.0], 0, REMOVALS_PER_FRAME);
+    assert!(stream.take_mesh_changes().is_empty());
+    assert!(
+        !stream.mesh.mesh_jobs.lanes[MESH_REMOVAL_LANE]
+            .ready
+            .is_empty(),
+        "far air is left over"
+    );
+    drop(held);
+    stream
+        .submit(1, inline_block_entity_event(1, 7, Vec::new()))
+        .unwrap();
+    complete_pending_decode_jobs(&mut stream);
+
+    stream.dispatch_mesh_jobs_with_limits([8.0, 0.0, 8.0], 0, 1);
+
+    let changes = stream.take_mesh_changes();
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].key().chunk(), ChunkKey::new(0, 1, 0));
+}
+
+/// Shrinking the radius drops a column's place among those that still want near meshes, however
+/// close to the camera it is.
+#[test]
+fn a_demoted_column_loses_its_place_to_a_retained_one() {
+    let mut stream = stream_behind_far_air();
+    stream.set_full_detail_radius(Some(10));
+    let (retained, demoted) = (ChunkKey::new(0, 0, 0), ChunkKey::new(0, 9, 0));
+    for (sequence, column) in [(1, retained), (2, demoted)] {
+        stream
+            .submit(sequence, inline_block_entity_event(column.x, 7, Vec::new()))
+            .unwrap();
+    }
+    complete_pending_decode_jobs(&mut stream);
+    assert!(stream.wants_mesh(demoted));
+    stream.retention.local_player_chunk = Some(ChunkKey::new(0, 3, 0));
+    stream.set_full_detail_radius(Some(2));
+    assert!(stream.wants_mesh(retained));
+    assert!(!stream.wants_mesh(demoted));
+
+    stream.dispatch_mesh_jobs_with_limits([152.0, 0.0, 8.0], 0, 1);
+
+    let changes = stream.take_mesh_changes();
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].key().chunk(), retained);
+}
+
+/// Columns rank by distance from the camera itself, not from the chunk it stands in.
+#[test]
+fn columns_rank_by_the_cameras_position_inside_its_chunk() {
+    let mut stream = stream_behind_far_air();
+    let [closer, farther] = [SubChunkKey::new(0, 1, 0, 1), SubChunkKey::new(0, -1, 0, 0)];
+    for key in [farther, closer] {
+        stream.record_known_air(key);
+        stream.mark_dirty_exact(key, Instant::now());
+    }
+
+    stream.dispatch_mesh_jobs_with_limits([15.9, 0.0, 8.0], 0, 1);
+
+    let changes = stream.take_mesh_changes();
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].key(), closer);
+}
+
+/// The renderer's order keeps a column's receipts together and far air last, whatever the
+/// sections' heights.
+#[test]
+fn renderer_order_ignores_section_height_and_leaves_far_air_last() {
+    let mut stream = stream_behind_far_air();
+    let camera = [72.0, 0.0, 8.0];
+    stream.retention.local_player_chunk = Some(ChunkKey::new(0, 2, 0));
+    stream.reevaluate_full_detail();
+    let distance = |x, y| stream.removal_distance_squared(SubChunkKey::new(0, x, y, 0), camera);
+
+    assert_eq!(distance(3, -4), distance(3, 19));
+    assert!(distance(3, 19) < distance(1, 0));
+    assert!(!stream.wants_mesh(ChunkKey::new(0, 5, 0)));
+    assert!(
+        distance(1, 19) < distance(5, 0),
+        "far air waits though closer"
+    );
+}
+
+/// Spawn columns publish one at a time too, so the closest is not held up by its own height.
+#[test]
+fn startup_columns_publish_whole_and_nearest_first() {
+    let mut stream = stream_behind_far_air();
+    stream.set_startup_priority(true);
+    let [last, adjacent] = [SubChunkKey::new(0, 0, 19, 0), SubChunkKey::new(0, 1, 0, 0)];
+    for key in [adjacent, last] {
+        stream.record_known_air(key);
+        stream.mark_dirty_exact(key, Instant::now());
+    }
+
+    stream.dispatch_mesh_jobs_with_limits([8.0, 0.0, 8.0], 0, 1);
+
+    let changes = stream.take_mesh_changes();
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].key(), last);
+}
+
 /// Air still queued from when its column was far moves ahead once the radius reaches it.
 #[test]
 fn a_promoted_column_brings_its_queued_air_forward() {

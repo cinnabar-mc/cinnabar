@@ -506,7 +506,7 @@ impl WorldStream {
         } else {
             self.mesh.mesh_jobs.enqueue_unrouted(key, pending);
             self.queue_air_removal(key, pending.revision);
-            if pending.urgent || startup {
+            if pending.urgent {
                 let candidate = PendingSchedulerCandidate::new(
                     key,
                     pending.revision,
