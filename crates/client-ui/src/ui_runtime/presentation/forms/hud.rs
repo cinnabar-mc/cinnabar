@@ -122,6 +122,7 @@ impl UiPresentationRuntime {
             return Ok(true);
         }
         let hidden = self.screens.mod_ui.hidden_hud_elements();
+        self.screens.hud.hidden = hidden;
         let placement = self.hud_placement();
         let context = self.screens.hud.context(renderer.context(), placement);
         let reference = if crosshair {
@@ -280,6 +281,9 @@ impl UiPresentationRuntime {
                 hud_origin,
             );
         } else {
+            let main = VanillaElement::Health.index()..=VanillaElement::Actionbar.index();
+            self.hud.hud_elements.states[main.clone()]
+                .copy_from_slice(&self.screens.hud.elements[main]);
             let effects = self.screens.hud.effect_bounds();
             self.hud.hud_elements.observe_hud(
                 self.screens.hud.hud.nodes(),

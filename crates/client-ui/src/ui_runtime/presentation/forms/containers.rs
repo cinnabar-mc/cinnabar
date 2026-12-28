@@ -513,6 +513,9 @@ impl UiPresentationRuntime {
             dynamic_renderer: PreviewRenderer::handles,
             id_aux: &id_aux,
         };
+        let element = ui::mod_hud::VanillaElement::ItemTooltips;
+        self.screens.containers.hide_item_tooltips =
+            self.screens.mod_ui.hidden_hud_elements().contains(element);
         let drawn = if prepare {
             let translator = runtime.translator();
             let resources = ui_engine::engine::layout_task::LayoutResources {
@@ -537,6 +540,9 @@ impl UiPresentationRuntime {
                 .containers
                 .paint(renderer, &source, &items, input, &mut paint_frame)
         };
+        if drawn.is_some() {
+            self.hud.hud_elements.states[element.index()] = self.screens.containers.item_tooltip;
+        }
         if prepare {
             time.holds_until(Some(f64::INFINITY));
         } else if let (Some(old), Some(new)) = (previous, &drawn)

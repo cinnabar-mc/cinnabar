@@ -370,6 +370,10 @@ fn combined_hotbar_renderer_paints_every_slot_from_its_anchor() {
         1.0,
         1,
     );
+    assert_eq!(
+        screens.elements[ui::mod_hud::VanillaElement::Hotbar.index()].bounds,
+        Some([30., 10., 180., 22.])
+    );
     let sprites = nodes
         .iter()
         .filter(|node| matches!(node.visual(), UiVisual::Sprite { .. }))
@@ -502,5 +506,75 @@ fn status_overrides_fall_back_to_the_regular_sprite_when_absent() {
             1,
         );
         assert!(nodes.iter().any(|node| matches!(node.visual(), UiVisual::Sprite { uv, .. } if u32::from(uv[2] - uv[0]) == side)));
+    }
+}
+
+/// Hiding a group preserves its paint bounds and the neighbour's position across replays.
+#[test]
+fn named_elements_retain_clipped_art_and_reuse_hidden_paint() {
+    use ui::mod_hud::{
+        HiddenElements,
+        VanillaElement::{Experience, Hotbar},
+    };
+    let mut engine = engine_with_hud(
+        r#"{"namespace":"hud","hud_screen":{"type":"screen","controls":[
+        {"hotbar_panel":{"type":"image","texture":"textures/ui/cross_hair","size":[20,10],
+            "anchor_from":"top_left","anchor_to":"top_left","offset":[30,40]}},
+        {"java_exp_bar":{"type":"image","texture":"textures/ui/cross_hair","size":[16,4],
+            "anchor_from":"top_left","anchor_to":"top_left","offset":[32,34]}}
+    ]}}"#,
+    );
+    replace_texture(&mut engine, 16);
+    let mut screens = HudScreens::default();
+    let font = fixture_font();
+    let mut layouts = TextLayoutCache::new(32, 1024 * 1024);
+    let metrics = TextMetrics::for_viewport([640, 400], DpiScale::new(1.).unwrap(), Some(2));
+    let data = Arc::new(DataSource::default());
+    let context = Context::desktop();
+    for (hidden, replay) in [(false, false), (true, false), (true, true), (false, false)] {
+        screens.hidden = HiddenElements::from_elements(hidden.then_some(Hotbar));
+        let mut nodes = Vec::new();
+        screens
+            .paint(
+                &engine,
+                HudInput {
+                    renderers_unchanged: true,
+                    crosshair: false,
+                    catalog: engine.catalog(),
+                    context: &context,
+                    data: Arc::clone(&data),
+                    paint: &HudPaint::default(),
+                    icons: &[],
+                },
+                &mut PaintFrame {
+                    layouts: &mut layouts,
+                    font: &font,
+                    metrics,
+                    solid_page: 0,
+                    safe_area: SafeArea::ZERO,
+                    content: [640., 400.],
+                    translate: &|_| None,
+                    language: [0; 3],
+                    now: 0.,
+                    nodes: &mut nodes,
+                    next: &mut 1,
+                    renderers: &mut [],
+                },
+            )
+            .unwrap();
+        assert_eq!(screens.reused(false), replay);
+        // The square texture keeps its aspect ratio inside each wider control.
+        assert_eq!(
+            screens.elements[Hotbar.index()].bounds,
+            Some([35., 40., 10., 10.])
+        );
+        assert_eq!(
+            screens.elements[Experience.index()].bounds,
+            Some([38., 34., 4., 4.])
+        );
+        assert_eq!(
+            nodes.iter().filter(|node| node.parent().is_some()).count(),
+            if hidden { 1 } else { 2 }
+        );
     }
 }

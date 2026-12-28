@@ -120,9 +120,12 @@ impl HudElements {
 
     /// Clears what a hidden HUD can no longer report.
     pub fn hide_all(&mut self) {
-        for state in &mut self.states {
+        // The enum interface retains its last measured bounds across skipped scenes.
+        let (legacy, named) = self.states.split_at_mut(VanillaElement::Health.index());
+        for state in legacy {
             state.visible = false;
         }
+        named.fill(ElementState::default());
     }
 }
 

@@ -393,3 +393,71 @@ fn rollback_restores_the_committed_surface_index_before_a_guest_patch() {
         ui::mod_panel::SurfaceValue::Text("recovered".into())
     );
 }
+
+#[test]
+fn named_elements_validate_before_replacing_and_share_the_callback_budget() {
+    let mut state = state(ModGrants::default());
+    let names = || vec!["health".to_owned()];
+    assert!(surface::read_named(&mut state, names()).unwrap().is_err());
+    assert!(surface::set_named(&mut state, names()).unwrap().is_err());
+    state.grants.hud = true;
+    surface::set_named(&mut state, names()).unwrap().unwrap();
+    for bad in [
+        vec!["armor".into(), "unknown".into()],
+        vec!["health".into(); mod_api::MAX_HUD_ELEMENT_NAMES + 1],
+        vec!["x".repeat(mod_api::MAX_HUD_ELEMENT_NAME_BYTES + 1)],
+    ] {
+        assert!(surface::set_named(&mut state, bad).unwrap().is_err());
+    }
+    assert!(
+        surface::read_named(&mut state, vec!["Health".into()])
+            .unwrap()
+            .is_err()
+    );
+    surface::read_named(&mut state, names()).unwrap().unwrap();
+    assert!(surface::read_named(&mut state, names()).is_err());
+    state.hud.commit();
+    assert_eq!(
+        state.hud.hidden_elements().iter().collect::<Vec<_>>(),
+        [ui::mod_hud::VanillaElement::Health]
+    );
+}
+
+#[test]
+fn named_elements_commit_independently_and_clear_with_the_world_or_grant() {
+    use ui::mod_hud::VanillaElement::{Health, Hunger};
+    let mut state = state(hud());
+    let names = || vec!["health".to_owned(), "hunger".to_owned()];
+    state.hud.elements[Health.index()] = ElementState {
+        visible: true,
+        bounds: Some([1., 2., 3., 4.]),
+    };
+    surface::set_hidden(&mut state, vec![wit::VanillaElement::Hunger])
+        .unwrap()
+        .unwrap();
+    state.hud.commit();
+    surface::set_named(&mut state, names()).unwrap().unwrap();
+    state.hud.rollback();
+    assert!(!state.hud.hidden_elements().contains(Health));
+    surface::set_named(&mut state, names()).unwrap().unwrap();
+    assert!(!state.hud.hidden_elements().contains(Health));
+    state.hud.commit();
+    assert!(state.hud.hidden_elements().contains(Health));
+    let rows = surface::read_named(&mut state, names()).unwrap().unwrap();
+    assert!(rows[0].visible);
+    assert_eq!(rows[0].bounds.unwrap().height, 4.);
+    assert_eq!(rows[1].name, "hunger");
+    surface::set_named(&mut state, vec![]).unwrap().unwrap();
+    state.hud.commit();
+    assert!(state.hud.hidden_elements().contains(Hunger));
+    assert!(!state.hud.hidden_elements().contains(Health));
+    surface::set_named(&mut state, names()).unwrap().unwrap();
+    state.hud.commit();
+    state.clear_world_output();
+    assert!(!state.hud.hidden_elements().contains(Health));
+    assert_eq!(state.hud.elements[Health.index()], ElementState::default());
+    surface::set_named(&mut state, names()).unwrap().unwrap();
+    state.hud.commit();
+    state.hud.revoke();
+    assert!(state.hud.hidden_elements().is_empty());
+}

@@ -426,21 +426,32 @@ fn paint_nodes(
         if !art.omits(node) && view.is_none_or(|view| node.shown(view)) {
             canvas.enter_filter(node)?;
             let start = canvas.nodes.len();
-            if let Some(observer) = art
-                .paint_bounds
-                .filter(|observer| node.paint_region == Some(observer.region))
+            let slot = controls
+                .as_deref_mut()
+                .filter(|_| index < overlay_start)
+                .and_then(|controls| controls.slot(node));
+            if let Some((observer, hide)) = art
+                .select_paint
+                .as_ref()
+                .and_then(|select| select.for_node(node))
+                .or_else(|| {
+                    art.paint_bounds
+                        .filter(|observer| node.paint_region == Some(observer.region))
+                        .map(|observer| (observer.bounds, false))
+                })
             {
+                let rollback = (*canvas.next, canvas.clip);
                 let (painted, bounds) =
-                    canvas.capture_paint_bounds(|canvas| canvas.paint(node, renderers, None));
+                    canvas.capture_paint_bounds(|canvas| canvas.paint(node, renderers, slot));
                 if let Some(bounds) = bounds {
-                    observer.bounds.include(bounds);
+                    observer.include(bounds);
                 }
                 painted?;
+                if hide {
+                    canvas.nodes.truncate(start);
+                    (*canvas.next, canvas.clip) = rollback;
+                }
             } else {
-                let slot = controls
-                    .as_deref_mut()
-                    .filter(|_| index < overlay_start)
-                    .and_then(|controls| controls.slot(node));
                 canvas.paint(node, renderers, slot)?;
             }
             let lifted = index >= overlay_start

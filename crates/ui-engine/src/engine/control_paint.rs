@@ -44,6 +44,30 @@ struct Leaf {
     painted: UiNode,
 }
 
+impl Leaf {
+    /// Rejoins the current clip and contributes the same bounds as an uncached push.
+    fn replay(&self, canvas: &mut Canvas<'_>, clip: [f32; 4]) -> Result<(), PaintError> {
+        let parent = canvas.group(clip)?;
+        if canvas.paint_bounds.is_some() {
+            let rect = self.painted.bounds();
+            canvas.observe_paint_bounds(
+                [
+                    rect.min().x() + clip[0],
+                    rect.min().y() + clip[1],
+                    rect.max().x() + clip[0],
+                    rect.max().y() + clip[1],
+                ],
+                clip,
+            );
+        }
+        let id = canvas.id();
+        canvas
+            .nodes
+            .push(self.painted.clone().with_identity(id, Some(parent)));
+        Ok(())
+    }
+}
+
 impl Controls {
     /// Keeps one slot per draw in the current layout. Custom draws always run their renderer.
     pub(super) fn begin(
@@ -112,11 +136,7 @@ impl Slot<'_> {
         else {
             return Ok(false);
         };
-        let parent = canvas.group(clip)?;
-        let id = canvas.id();
-        canvas
-            .nodes
-            .push(leaf.painted.clone().with_identity(id, Some(parent)));
+        leaf.replay(canvas, clip)?;
         Ok(true)
     }
 
@@ -137,11 +157,7 @@ impl Slot<'_> {
                 .map(|(text, face)| (text.as_str(), *face))
                 == label
         {
-            let parent = canvas.group(clip)?;
-            let id = canvas.id();
-            canvas
-                .nodes
-                .push(leaf.painted.clone().with_identity(id, Some(parent)));
+            leaf.replay(canvas, clip)?;
             return Ok(());
         }
         *self.rebuilt += 1;

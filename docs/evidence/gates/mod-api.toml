@@ -242,3 +242,10 @@ kind = "defect"
 paths = ["docs/marketplace.md", "crates/launcher-host/src/marketplace.rs"]
 summary = "Marketplace entry points stay hidden; a first send that fails is not retried until an account change or restart, and production and real-domain acceptance are missing."
 closes_when = "Production passes and failures retry."
+
+[[gap]]
+id = "mod-api-named-hud-elements"
+kind = "unverified"
+paths = ["crates/mod-host/src/hud/surface.rs", "crates/ui-screens/src/hud/elements.rs"]
+summary = "Named HUD visibility, painted bounds and hidden touch regions lack live acceptance across layouts and pack changes."
+closes_when = "Live frames confirm bounds, independent hiding, touch routing and restoration after a dimension change."

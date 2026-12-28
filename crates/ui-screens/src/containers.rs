@@ -143,6 +143,10 @@ pub fn player_cell(collection: &str, index: usize) -> Option<InventoryCellHit> {
 /// The container screens' retained layout and recipe rows, carried across builds.
 #[derive(Default)]
 pub struct ContainerScreen {
+    /// Suppress only the native item hover renderer, leaving the pointer and held stack intact.
+    pub hide_item_tooltips: bool,
+    /// The last successful paint's tooltip before suppression.
+    pub item_tooltip: ui::mod_hud::ElementState,
     /// The last container screen's layout, other than the personal inventory.
     cache: Option<ScreenCache>,
     /// The personal inventory's layout, kept apart so other containers never evict it and opening
@@ -311,7 +315,16 @@ impl ContainerScreen {
             .or(screen.book.as_ref().and_then(|book| book.caret))
             .as_ref()
             .map(crate::menu_caret::feedback);
+        let bounds = ui_engine::engine::PaintBounds::default();
+        let select = |node: &json_ui::DrawNode| {
+            matches!(&node.draw, json_ui::Draw::Custom { renderer, .. } if renderer == ui_engine::engine::tooltip::RENDERER)
+                .then_some((0, self.hide_item_tooltips))
+        };
         let art = ScreenArt {
+            select_paint: tooltip.map(|_| ui_engine::engine::PaintSelection {
+                bounds: std::slice::from_ref(&bounds),
+                select: &select,
+            }),
             view: Some(&view),
             tooltip,
             pointer,
@@ -362,6 +375,9 @@ impl ContainerScreen {
         };
         frame.renderers = caller;
         icons.truncate(base_icons);
+        // An item tooltip is always painted separately on replay, above the cached base.
+        let px = frame.metrics.scale.get() * ui::FONT_DESIGN_PIXEL_TEXELS as f32;
+        self.item_tooltip = ui::mod_hud::ElementState::from_paint(bounds.get(), px);
         if self.paint.retained.paints != paints {
             self.paint
                 .remember(cache.as_ref(), icons, id_aux, dynamic_renderer);

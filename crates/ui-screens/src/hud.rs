@@ -31,6 +31,7 @@ mod color_tests;
 #[cfg(test)]
 mod crisp_tests;
 mod effects;
+mod elements;
 #[cfg(test)]
 mod image_tests;
 mod pack_cursor;
@@ -129,6 +130,10 @@ fn install_java_hud(catalog: &mut Catalog) {
 /// The HUD and crosshair screens, carried across frames.
 #[derive(Default)]
 pub struct HudScreens {
+    /// Visibility applied only when the main HUD paints.
+    pub hidden: ui::mod_hud::HiddenElements,
+    /// Element states retained alongside the main HUD paint.
+    pub elements: ui::mod_hud::ElementStates,
     pub hud: CachedScreen,
     /// The crosshair overlay screen.
     pub crosshair: CachedScreen,
@@ -163,6 +168,7 @@ pub struct HudScreens {
 /// One HUD screen's retained paint and the HUD state it was painted from.
 #[derive(Default)]
 struct RetainedHud {
+    hidden: ui::mod_hud::HiddenElements,
     paint: RetainedPaint,
     /// The native renderers' state, item icons, and chat and mention colours the retained paint
     /// drew.
@@ -371,7 +377,22 @@ impl HudScreens {
             )
         };
         let clocks = &self.clocks;
+        let hidden = self.hidden;
+        let bounds: [ui_engine::engine::PaintBounds; ui::mod_hud::VanillaElement::ALL.len()] =
+            Default::default();
+        let select = |node: &json_ui::DrawNode| {
+            let element = elements::element(node)?;
+            Some((element.index(), hidden.contains(element)))
+        };
         let art = ScreenArt {
+            select_paint: if crosshair {
+                None
+            } else {
+                Some(ui_engine::engine::PaintSelection {
+                    bounds: &bounds,
+                    select: &select,
+                })
+            },
             text_format: Some(&text_format),
             nearest_sampling: true,
             clocks: Some(clocks),
@@ -386,7 +407,8 @@ impl HudScreens {
         };
         screen.keeps_bindings = true;
         screen.tree_hook = (!crosshair).then_some(pack_cursor::drop_fixed);
-        let reuse = renderers_unchanged
+        let reuse = (crosshair || retained.hidden == hidden)
+            && renderers_unchanged
             && retained.unchanged(paint, icons, [color, mention], &hunger_animation.borrow());
         let paints = retained.paint.paints;
         let caller = std::mem::take(&mut frame.renderers);
@@ -431,6 +453,11 @@ impl HudScreens {
                 hunger_animation.advance(&control.key, control.instance);
             }
         } else {
+            if !crosshair {
+                retained.hidden = hidden;
+                self.elements =
+                    bounds.map(|bounds| ui::mod_hud::ElementState::from_paint(bounds.get(), px));
+            }
             retained.effect_bounds = effect_bounds.get();
             retained.cursors = cursors.into_inner();
             retained.drawn = matches!(drawn, Ok(Some(_)))

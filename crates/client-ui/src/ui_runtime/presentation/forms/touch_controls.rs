@@ -494,7 +494,25 @@ impl UiPresentationRuntime {
         utilities::place_dropdown(state.base.as_ref(), &mut view, &scales, content, px);
         let screen = &mut state.screen;
         let opacity = f32::from(state.opacity.0) / 100.0;
+        let element = ui::mod_hud::VanillaElement::TouchControls;
+        let gameplay = preview_safe_area.is_none() && state.editor.is_none();
+        let hide = gameplay && self.screens.mod_ui.hidden_hud_elements().contains(element);
+        let bounds = ui_engine::engine::PaintBounds::default();
+        let is_mod = |key: &str| {
+            key.split('/').any(|part| {
+                mod_buttons::slot(part.split(['[', '~']).next().unwrap_or_default()).is_some()
+            })
+        };
+        let select = |node: &json_ui::DrawNode| (!is_mod(&node.key)).then_some((0, hide));
         let art = ScreenArt {
+            select_paint: if gameplay {
+                Some(ui_engine::engine::PaintSelection {
+                    bounds: std::slice::from_ref(&bounds),
+                    select: &select,
+                })
+            } else {
+                None
+            },
             view: Some(&view),
             opacity_scale: (opacity < 1.0).then_some(opacity),
             ..ScreenArt::default()
@@ -510,6 +528,19 @@ impl UiPresentationRuntime {
                 &view,
             )
         })?;
+        if gameplay {
+            self.hud.hud_elements.states[element.index()] =
+                ui::mod_hud::ElementState::from_paint(bounds.get(), px);
+        }
+        if hide && let Some(frame) = &mut state.frame {
+            frame.hits = frame
+                .hits
+                .iter()
+                .filter(|hit| is_mod(&hit.key))
+                .cloned()
+                .collect();
+            state.utilities_open = false;
+        }
         state.knob = state.frame.as_ref().and_then(|frame| {
             let knob = frame.hits.iter().find(|hit| hit.name == "knob")?;
             Some((knob.key.clone(), [knob.rect.w, knob.rect.h]))
@@ -812,6 +843,59 @@ mod tests {
             arrow_hit.bounds.max[0] - arrow_hit.bounds.min[0]
                 > 2.0 * (centre_hit.bounds.max[0] - centre_hit.bounds.min[0])
         );
+    }
+
+    #[test]
+    fn named_elements_hide_touch_art_and_retire_its_hits() {
+        use ui::mod_hud::{HiddenElements, VanillaElement::TouchControls};
+        let mut presentation = crate::test_support::mini_engine_presentation();
+        presentation
+            .enable_json_ui_inline(crate::test_support::mini_carrier_with_textures(&[
+                assets::UiTexturePlacement {
+                    path: "textures/gui/controls/jump_dpad".into(),
+                    page: 0,
+                    x: 0,
+                    y: 0,
+                    width: 4,
+                    height: 4,
+                },
+            ]))
+            .unwrap();
+        presentation.enable_touch_controls(true);
+        presentation.set_touch_control_mode(TouchControlMode::Classic);
+        let mut shown = None;
+        for hidden in [false, true, false] {
+            presentation
+                .mod_ui_mut()
+                .set_hidden_hud_elements(HiddenElements::from_elements(
+                    hidden.then_some(TouchControls),
+                ));
+            let mut nodes = Vec::new();
+            presentation
+                .append_touch_controls(
+                    &UiRuntime::new(1),
+                    &mut nodes,
+                    &mut 0,
+                    TextMetrics::for_viewport([854, 480], ui::DpiScale::new(1.).unwrap(), None),
+                    [854., 480.],
+                )
+                .unwrap();
+            let state = presentation.hud_elements().1[TouchControls.index()];
+            assert_eq!(state, *shown.get_or_insert(state));
+            assert!(state.visible && state.bounds.is_some());
+            assert_eq!(nodes.is_empty(), hidden);
+            assert_eq!(
+                presentation
+                    .screens
+                    .touch
+                    .frame
+                    .as_ref()
+                    .unwrap()
+                    .hits
+                    .is_empty(),
+                hidden
+            );
+        }
     }
 
     /// Hotbar cells and overlay controls from an earlier build cannot take touches once a build

@@ -91,3 +91,19 @@ impl Canvas<'_> {
         }
     }
 }
+
+/// Selects a bounds collector and whether to discard this control's artwork.
+/// Retained callers must invalidate on selection changes and retain the measured bounds.
+#[derive(Clone, Copy)]
+pub struct PaintSelection<'a> {
+    pub bounds: &'a [PaintBounds],
+    pub select: &'a dyn Fn(&json_ui::DrawNode) -> Option<(usize, bool)>,
+}
+
+impl PaintSelection<'_> {
+    /// Resolves an in-range collector and its suppression flag.
+    pub(super) fn for_node(&self, node: &json_ui::DrawNode) -> Option<(&PaintBounds, bool)> {
+        let (index, hide) = (self.select)(node)?;
+        Some((self.bounds.get(index)?, hide))
+    }
+}
