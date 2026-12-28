@@ -23,6 +23,7 @@ pub(super) struct EarlyColumn {
     pub(super) snapshot: EarlyColumnSnapshot,
     pub(super) blocks: EarlyBlockUpdates,
     pub(super) entities: BTreeMap<BlockEntityKey, world::BlockEntityNbt>,
+    pub(super) actor_syncs: Vec<SyncedBlockUpdateEvent>,
 }
 
 /// A recent preload in wire order, with indexed replacement by column.
@@ -30,16 +31,24 @@ pub(super) struct EarlyColumn {
 pub(super) struct EarlyColumns {
     by_sequence: BTreeMap<u64, EarlyColumn>,
     by_column: BTreeMap<ChunkKey, u64>,
+    last_landing_sequence: Option<u64>,
+    actor_sync_count: usize,
     radius_updates: u8,
     /// A wider radius grant may have brought pending columns into publisher scope.
     pub(super) scope_expanded: bool,
 }
 
 impl EarlyColumns {
+    /// Allows a full destination view before the server grants its radius.
+    pub(super) const CAPACITY: usize =
+        (2 * (render_api::MAX_VIEW_RADIUS_CHUNKS + world::CHUNK_VIEW_SLACK) + 1).pow(2) as usize;
+
     /// Takes a pending announcement before a replacement or a newer live mutation.
     pub(super) fn remove(&mut self, key: ChunkKey) -> Option<EarlyColumn> {
         let sequence = self.by_column.remove(&key)?;
-        self.by_sequence.remove(&sequence)
+        let column = self.by_sequence.remove(&sequence)?;
+        self.actor_sync_count -= column.actor_syncs.len();
+        Some(column)
     }
 
     /// Finds the current snapshot to attach a newer live update to it.
@@ -48,17 +57,10 @@ impl EarlyColumns {
     }
 
     /// Remembers decoded terrain or recovery without holding an outbound reservation.
-    pub(super) fn insert(
-        &mut self,
-        sequence: u64,
-        key: ChunkKey,
-        snapshot: EarlyColumnSnapshot,
-        radius: i32,
-    ) {
+    pub(super) fn insert(&mut self, sequence: u64, key: ChunkKey, snapshot: EarlyColumnSnapshot) {
         self.radius_updates = 0;
-        if let Some(previous) = self.by_column.insert(key, sequence) {
-            self.by_sequence.remove(&previous);
-        }
+        self.remove(key);
+        self.by_column.insert(key, sequence);
         self.by_sequence.insert(
             sequence,
             EarlyColumn {
@@ -66,21 +68,68 @@ impl EarlyColumns {
                 snapshot,
                 blocks: BTreeMap::new(),
                 entities: BTreeMap::new(),
+                actor_syncs: Vec::new(),
             },
         );
-        // Keep at most a full grid, allowing for a publisher shrink before the new radius is known.
-        let radius = radius.max(render_api::UNGRANTED_VIEW_RADIUS_CHUNKS);
-        let width = (2 * (radius + world::CHUNK_VIEW_SLACK) + 1) as usize;
-        while self.by_sequence.len() > width * width
+        if self.by_sequence.len() > Self::CAPACITY
             && let Some((_, oldest)) = self.by_sequence.pop_first()
         {
             self.by_column.remove(&oldest.key);
+            self.actor_sync_count -= oldest.actor_syncs.len();
         }
     }
 
-    /// Takes the pending announcements in wire order.
-    pub(super) fn into_columns(self) -> impl Iterator<Item = EarlyColumn> {
-        self.by_sequence.into_values()
+    /// Keeps a visibility transition until the associated terrain can publish a mesh.
+    pub(super) fn stage_actor_sync(
+        &mut self,
+        key: ChunkKey,
+        event: SyncedBlockUpdateEvent,
+    ) -> bool {
+        if self.actor_sync_count == super::actor_block_sync::MAX_PENDING_ACTOR_BLOCK_SYNCS {
+            return false;
+        }
+        if let Some(column) = self.get_mut(key) {
+            column.actor_syncs.push(event);
+            self.actor_sync_count += 1;
+        }
+        true
+    }
+
+    /// A candidate left outside its first landing may still enter through radius expansion.
+    /// A later teleport retires any of that landing's candidates that remain unclaimed.
+    pub(super) fn begin_landing(&mut self, sequence: u64) {
+        if let Some(previous) = self.last_landing_sequence.replace(sequence) {
+            for (_, column) in self.by_sequence.extract_if(..previous, |_, _| true) {
+                self.by_column.remove(&column.key);
+                self.actor_sync_count -= column.actor_syncs.len();
+            }
+        }
+    }
+
+    /// Claims announcements in the retained player grid in their original order.
+    pub(super) fn take_player_grid(&mut self, center: ChunkKey, radius: i32) -> Vec<EarlyColumn> {
+        if self.by_column.is_empty() {
+            return Vec::new();
+        }
+        let edge = radius + world::CHUNK_VIEW_SLACK;
+        let mut matches = Vec::new();
+        for x in center.x.saturating_sub(edge)..=center.x.saturating_add(edge) {
+            let first = ChunkKey::new(center.dimension, x, center.z.saturating_sub(edge));
+            let last = ChunkKey::new(center.dimension, x, center.z.saturating_add(edge));
+            matches.extend(
+                self.by_column
+                    .range(first..=last)
+                    .filter_map(|(&key, &seq)| {
+                        chunk_in_view(radius, [key.x, key.z], [center.x, center.z])
+                            .then_some((seq, key))
+                    }),
+            );
+        }
+        matches.sort_unstable();
+        matches
+            .into_iter()
+            .filter_map(|(_, key)| self.remove(key))
+            .collect()
     }
 
     /// Takes matching announcements in wire order and keeps the remaining entries indexed.
@@ -88,12 +137,13 @@ impl EarlyColumns {
         &'a mut self,
         mut matches: impl FnMut(ChunkKey) -> bool + 'a,
     ) -> impl Iterator<Item = EarlyColumn> + 'a {
-        self.scope_expanded = false;
         let by_column = &mut self.by_column;
+        let actor_sync_count = &mut self.actor_sync_count;
         self.by_sequence
             .extract_if(.., move |_, column| matches(column.key))
             .map(move |(_, column)| {
                 by_column.remove(&column.key);
+                *actor_sync_count -= column.actor_syncs.len();
                 column
             })
     }

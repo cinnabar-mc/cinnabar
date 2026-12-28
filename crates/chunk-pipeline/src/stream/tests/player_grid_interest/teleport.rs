@@ -326,14 +326,36 @@ fn stale_announcements_do_not_follow_the_player() {
 #[test]
 fn continuous_preload_has_a_column_limit() {
     let mut stream = stream_after_publisher_shrink();
-    let width = 2 * (render_api::UNGRANTED_VIEW_RADIUS_CHUNKS + world::CHUNK_VIEW_SLACK) + 1;
-    let capacity = width * width;
+    let capacity = crate::stream::cohort::EarlyColumns::CAPACITY as i32;
     for x in 0..=capacity {
-        announce_landing_column(&mut stream, 4 + x as u64, ChunkKey::new(0, x, 0));
-        complete_pending_decode_jobs(&mut stream);
+        assert!(stream.stage_early_column(
+            ChunkKey::new(0, x, 0),
+            crate::stream::cohort::EarlyColumnSnapshot::Recovery(None),
+            Some(4 + x as u64),
+        ));
     }
-    let early = std::mem::take(&mut stream.publisher.early_columns);
-    assert_eq!(early.into_columns().count(), capacity as usize);
+    assert!(
+        stream
+            .publisher
+            .early_columns
+            .remove(ChunkKey::new(0, 0, 0))
+            .is_none()
+    );
+    assert!(
+        stream
+            .publisher
+            .early_columns
+            .remove(ChunkKey::new(0, capacity, 0))
+            .is_some()
+    );
+    assert_eq!(
+        stream
+            .publisher
+            .early_columns
+            .take_matching(|_| true)
+            .count(),
+        capacity as usize - 1,
+    );
     assert!(stream.tracked_columns().is_empty());
 }
 
@@ -946,3 +968,5 @@ fn landing_confirms_an_ambiguous_reply_after_redispatch() {
         assert!(stream.prepare_sub_chunk_request(center, 1).is_none());
     }
 }
+
+mod pending;

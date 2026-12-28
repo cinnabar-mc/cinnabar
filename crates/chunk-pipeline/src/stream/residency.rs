@@ -32,31 +32,28 @@ impl WorldStream {
         if let Some(sequence) = sequence
             && key.dimension == self.current_dimension()
         {
-            let radius = self
-                .retained_radius()
-                .unwrap_or_else(|| self.active_radius_chunks());
-            self.publisher
-                .early_columns
-                .insert(sequence, key, snapshot, radius);
+            self.publisher.early_columns.insert(sequence, key, snapshot);
             return true;
         }
         false
     }
 
-    /// A teleport claims the landing and retires all remaining unconfirmed columns.
-    pub(super) fn accept_landing_columns(&mut self) {
-        for column in std::mem::take(&mut self.publisher.early_columns).into_columns() {
-            if self.column_is_data_interesting(column.key) {
-                self.retention.landing_columns.push_back(column);
-                self.retention.retention_due = true;
-            }
-        }
+    /// Claims the current view, while leaving its unconfirmed edges eligible for a wider grant.
+    pub(super) fn accept_landing_columns(&mut self, sequence: u64) {
+        let mut early = std::mem::take(&mut self.publisher.early_columns);
+        let mut claimed = std::mem::take(&mut self.retention.landing_columns);
+        early.begin_landing(sequence);
+        claimed.extend(early.take_matching(|key| self.column_is_data_interesting(key)));
+        self.retention.landing_columns = claimed;
+        self.publisher.early_columns = early;
+        self.retention.retention_due |= !self.retention.landing_columns.is_empty();
     }
 
     /// Claims the publisher's current scope. A changed publisher also retains candidates
     /// near its new center for a player move that can arrive after the publisher update.
     pub(super) fn accept_publisher_columns(&mut self, cohort: ViewCohort, changed: bool) {
         let mut early = std::mem::take(&mut self.publisher.early_columns);
+        early.scope_expanded = false;
         let view = ViewCohort {
             radius: self.active_radius_chunks(),
             ..cohort
@@ -90,7 +87,7 @@ impl WorldStream {
         match column.snapshot {
             cohort::EarlyColumnSnapshot::Request(event, decoded) => {
                 self.apply_request_level_chunk(event, decoded, None);
-                self.requests.fence_replayed_column(key);
+                self.requests.fence_unsent_column(key);
             }
             cohort::EarlyColumnSnapshot::Inline(event, decoded) => {
                 self.commit_inline_level_chunk(event, decoded, Vec::new(), key);
@@ -98,10 +95,11 @@ impl WorldStream {
             cohort::EarlyColumnSnapshot::Recovery(count) => {
                 self.record_required_level_chunk(key);
                 self.recover_full_column(key, count, None);
-                self.requests.fence_replayed_column(key);
+                self.requests.fence_unsent_column(key);
             }
         }
         self.apply_early_block_updates(column.blocks);
+        self.queue_actor_block_syncs(column.actor_syncs);
         for (key, nbt) in column.entities {
             self.commit_live_block_entity(key, nbt);
         }
@@ -525,6 +523,13 @@ impl WorldStream {
             self.retention.last_retention_radius = grid_radius;
             self.retention.retention_cursor = None;
             self.retention.retention_due = true;
+            if let Some(radius) = grid_radius {
+                self.retention.landing_columns.extend(
+                    self.publisher
+                        .early_columns
+                        .take_player_grid(center, radius),
+                );
+            }
         }
         let mut items = 0;
         while !self.maintenance_should_yield(items) {

@@ -294,15 +294,15 @@ id = "world-early-teleport-columns"
 kind = "unverified"
 gate = "P2-CHUNK-PUBLICATION"
 paths = ["crates/chunk-pipeline/src/stream/sequencing.rs", "crates/chunk-pipeline/src/stream/residency.rs"]
-summary = "Preload lifetime across radius and publisher updates and ordering of inline columns, cache recovery and live mutations before a local teleport lack a matched retail comparison."
-closes_when = "A matched trace verifies which early columns are requested and the order and timing of requests, including bursts that span several decode windows."
+summary = "Preload lifetime across radius and publisher updates and ordering of inline columns, cache recovery and live mutations before a local teleport lack a matched retail comparison and maximum-view cost measurement."
+closes_when = "A matched trace verifies request membership, order and timing across decode windows and a full-view capture measures preload memory and streaming frame cost."
 
 [[gap]]
 id = "world-revisited-subchunk-replies"
 kind = "unverified"
 gate = "P2-CHUNK-PUBLICATION"
 paths = ["crates/chunk-pipeline/src/stream/sequencing.rs", "crates/chunk-pipeline/src/stream/requests/dispatch.rs"]
-summary = "SubChunk replies have no request ID, so confirmation after a return teleport assumes ordered replies and cannot identify stale responses beyond the bounded history of retired writes."
+summary = "A fresh SubChunk reply that arrives before a retired reply can be discarded as ambiguous, allowing the subsequent stale reply to publish terrain, and the bounded history also cannot identify replies to forgotten writes."
 closes_when = "Version-matched traces establish response ordering when re-requesting a pending section after a return teleport and any reproducible stale ordering has regression coverage."
 
 [[gap]]

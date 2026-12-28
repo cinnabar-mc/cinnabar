@@ -1,6 +1,6 @@
 use super::*;
 
-const MAX_PENDING_ACTOR_BLOCK_SYNCS: usize = 16_384;
+pub(super) const MAX_PENDING_ACTOR_BLOCK_SYNCS: usize = 16_384;
 
 #[derive(Debug)]
 struct PendingSync {

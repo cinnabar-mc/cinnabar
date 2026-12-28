@@ -38,7 +38,9 @@ impl WorldStream {
                 Ok((key, update)) if self.column_is_data_interesting(key.chunk()) => {
                     grouped.entry(key).or_default().push(update);
                 }
-                Ok((key, update)) => self.stage_early_block_update(key, update, event.position[1]),
+                Ok((key, update)) => {
+                    self.stage_early_block_update(key, update, event.position[1]);
+                }
                 Err(_) => {
                     self.record_normalization_error(NormalizationErrorReason::MalformedBlockUpdate)
                 }
@@ -57,7 +59,7 @@ impl WorldStream {
             .collect()
     }
     /// Keeps only valid live writes to an already announced, inactive column.
-    fn stage_early_block_update(&mut self, key: SubChunkKey, update: BlockUpdate, y: i32) {
+    fn stage_early_block_update(&mut self, key: SubChunkKey, update: BlockUpdate, y: i32) -> bool {
         if update.layer < world::MAX_STORAGE_COUNT as u32
             && block_y_is_valid(self.authority.dimension_range(key.dimension), y)
             && let Some(column) = self.publisher.early_columns.get_mut(key.chunk())
@@ -67,9 +69,10 @@ impl WorldStream {
                 .entry(key)
                 .or_default()
                 .insert(([update.x, update.y, update.z], update.layer), update);
-        } else {
-            self.record_normalization_error(NormalizationErrorReason::InactiveBlockUpdate);
+            return true;
         }
+        self.record_normalization_error(NormalizationErrorReason::InactiveBlockUpdate);
+        false
     }
 
     /// Publishes live writes that followed a claimed snapshot using the normal mutation path.
@@ -158,7 +161,19 @@ impl WorldStream {
                     true
                 }
                 Ok((key, update)) if event.update.layer <= 1 => {
-                    self.stage_early_block_update(key, update, event.update.position[1]);
+                    if self.stage_early_block_update(key, update, event.update.position[1])
+                        && event.update.layer == 0
+                        && event.sync.actor_unique_id != -1
+                        && event.sync.message != 0
+                        && !self
+                            .publisher
+                            .early_columns
+                            .stage_actor_sync(key.chunk(), *event)
+                    {
+                        self.record_normalization_error(
+                            NormalizationErrorReason::ActorBlockSyncCapacity,
+                        );
+                    }
                     false
                 }
                 Ok(_) => {

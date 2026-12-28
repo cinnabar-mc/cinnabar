@@ -45,7 +45,9 @@ impl WorldStream {
                     (removed, expected.is_empty())
                 });
         if let Some(pending) = removed
-            && (pending.pending_transport_attempts != 0 || pending.confirmed_attempts != 0)
+            && (pending.pending_transport_attempts != 0
+                || pending.confirmed_attempts != 0
+                || pending.direct_attempts != 0)
         {
             self.requests.correlated_attempts.insert(
                 key,
@@ -53,7 +55,9 @@ impl WorldStream {
                     demand: pending.demand,
                     answered_transport_packet: pending.answered_transport_packet,
                     pending_transport_attempts: pending.pending_transport_attempts,
-                    confirmed_attempts: pending.confirmed_attempts,
+                    confirmed_attempts: pending
+                        .confirmed_attempts
+                        .saturating_add(pending.direct_attempts),
                 },
             );
         }

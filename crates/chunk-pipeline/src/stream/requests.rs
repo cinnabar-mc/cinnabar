@@ -37,20 +37,17 @@ impl RetiredWrites {
     const LIMIT: usize = OUTBOUND_REQUEST_CAPACITY * MAX_SUB_CHUNK_COLUMN_HEIGHT;
 
     /// Carries unanswered attempts across eviction, excluding replies already in decode.
-    fn remember(&mut self, key: SubChunkKey, pending: PendingSubChunk, admitted: u8) {
-        let count = pending
-            .confirmed_attempts
-            .saturating_add(pending.pending_transport_attempts)
-            .saturating_add(pending.direct_attempts)
-            .saturating_sub(admitted);
+    fn remember(&mut self, key: SubChunkKey, demand: u64, attempts: u8, answered: u8) {
+        let count = attempts.saturating_sub(answered);
         if count == 0 {
             return;
         }
-        let id = pending.demand;
+        let mut id = demand;
         let mut total = count;
         if let Some((old, outstanding)) = self.by_key.remove(&key) {
             self.by_age.remove(&(old, key));
             total = total.saturating_add(outstanding);
+            id = id.max(old);
         }
         self.by_key.insert(key, (id, total));
         self.by_age.insert((id, key));
@@ -73,9 +70,32 @@ impl RetiredWrites {
         }
         true
     }
+
+    /// Starts a slot fenced when any previous demand for it can still answer.
+    fn new_pending(&self, key: SubChunkKey, demand: u64) -> PendingSubChunk {
+        PendingSubChunk {
+            demand,
+            reply_after_sequence: if self.by_key.contains_key(&key) {
+                u64::MAX
+            } else {
+                0
+            },
+            ..Default::default()
+        }
+    }
 }
 
 impl SubChunkRequests {
+    /// A replacement needs a new dispatch fence when a previous snapshot could still answer.
+    pub(super) fn has_dispatched_demand(&self, chunk: ChunkKey) -> bool {
+        self.requested.get(&chunk).is_some_and(|column| {
+            column
+                .values()
+                .any(|pending| pending.direct_attempts != 0 || pending.latest_transport_packet != 0)
+        }) || self.correlated_attempts.contains_column(chunk)
+            || self.admitted_replies.contains_column(chunk)
+    }
+
     /// A replay can race replies to retired writes even after its own dispatch.
     /// Charge the oldest outstanding write first, once per packet entry, not again
     /// when a cached body resolves. The caller confirms an ambiguous answer.
@@ -216,26 +236,61 @@ impl SubChunkRequests {
     /// Removes request bookkeeping by column, preserving unrelated queue order.
     pub(super) fn purge_columns(&mut self, chunks: &BTreeSet<ChunkKey>) {
         for &chunk in chunks {
-            if let Some(pending) = self.requested.remove(&chunk) {
-                for (y, pending) in pending {
+            let pending_column = self.requested.remove(&chunk);
+            if let Some(pending) = &pending_column {
+                for (&y, pending) in pending {
                     let key = SubChunkKey::from_chunk(chunk, y);
                     let admitted = self.admitted_replies.get(&key).copied().unwrap_or(0);
-                    self.retired.remember(key, pending, admitted);
+                    let answered = u8::from(
+                        self.transport
+                            .contains_key(&pending.answered_transport_packet),
+                    );
+                    let attempts = pending
+                        .confirmed_attempts
+                        .saturating_add(pending.pending_transport_attempts)
+                        .saturating_add(pending.direct_attempts);
+                    self.retired.remember(
+                        key,
+                        pending.demand,
+                        attempts,
+                        admitted.saturating_add(answered),
+                    );
                     if let Some(deadline) = pending.response_deadline {
-                        self.deadlines
-                            .remove(&(deadline, SubChunkKey::from_chunk(chunk, y)));
+                        self.deadlines.remove(&(deadline, key));
                     }
                 }
             }
+            for (key, attempts) in self.correlated_attempts.remove_column(chunk) {
+                let admitted = if pending_column
+                    .as_ref()
+                    .is_some_and(|column| column.contains_key(&key.y))
+                {
+                    0
+                } else {
+                    self.admitted_replies.get(&key).copied().unwrap_or(0)
+                };
+                let answered = u8::from(
+                    self.transport
+                        .contains_key(&attempts.answered_transport_packet),
+                );
+                let count = attempts
+                    .confirmed_attempts
+                    .saturating_add(attempts.pending_transport_attempts);
+                self.retired.remember(
+                    key,
+                    attempts.demand,
+                    count,
+                    admitted.saturating_add(answered),
+                );
+            }
+            self.admitted_replies.remove_column(chunk);
+            self.recoveries.remove(&chunk);
+            self.unencodable.remove(&chunk);
         }
         self.queue.cancel_columns(chunks);
         for &chunk in chunks {
             self.deferred_retries.remove_column(chunk);
             self.deferred_recovery.remove_column(chunk);
-            self.correlated_attempts.remove_column(chunk);
-            self.admitted_replies.remove_column(chunk);
-            self.recoveries.remove(&chunk);
-            self.unencodable.remove(&chunk);
         }
     }
     /// Reads and resets record visits made by the shared column cleanup helpers.
@@ -260,7 +315,7 @@ impl SubChunkRequests {
             .is_some_and(|expected| expected.contains_key(&key.y))
     }
 
-    /// Only a replayed announcement has an ingress fence against the previous visit.
+    /// Tests the ingress fence for an announcement that may replace an older demand.
     pub(super) fn reply_predates_dispatch(
         &self,
         key: SubChunkKey,
@@ -276,8 +331,8 @@ impl SubChunkRequests {
             })
     }
 
-    /// A late reply to the previous visit cannot answer a replayed announcement's unsent demand.
-    pub(super) fn fence_replayed_column(&mut self, chunk: ChunkKey) {
+    /// Requires a new handoff before a reply can answer the column's new demand.
+    pub(super) fn fence_unsent_column(&mut self, chunk: ChunkKey) {
         if let Some(column) = self.requested.get_mut(&chunk) {
             for pending in column.values_mut() {
                 pending.reply_after_sequence = u64::MAX;
@@ -409,12 +464,12 @@ impl WorldStream {
                 }
                 let expected = (0..count)
                     .map(|offset| {
+                        let y = base_sub_chunk_y.saturating_add(offset as i32);
                         (
-                            base_sub_chunk_y.saturating_add(offset as i32),
-                            PendingSubChunk {
-                                demand,
-                                ..Default::default()
-                            },
+                            y,
+                            self.requests
+                                .retired
+                                .new_pending(SubChunkKey::from_chunk(key, y), demand),
                         )
                     })
                     .collect::<PendingSubChunkColumn>();
@@ -472,13 +527,13 @@ impl WorldStream {
                 .publication_stages
                 .requests_constructed
                 .saturating_add(requests.len() as u64);
+            let retired = &self.requests.retired;
             let expected = self.requests.requested.entry(key).or_default();
             for request in &requests {
                 for sub_chunk in request.keys() {
-                    expected.entry(sub_chunk.y).or_insert(PendingSubChunk {
-                        demand: request.demand,
-                        ..Default::default()
-                    });
+                    expected
+                        .entry(sub_chunk.y)
+                        .or_insert_with(|| retired.new_pending(sub_chunk, request.demand));
                 }
             }
         }
@@ -539,15 +594,7 @@ mod cleanup_tests {
         let mut retired = RetiredWrites::default();
         let key = |x| SubChunkKey::new(0, x, 0, 0);
         for x in 0..=RetiredWrites::LIMIT {
-            retired.remember(
-                key(x as i32),
-                PendingSubChunk {
-                    demand: x as u64,
-                    confirmed_attempts: 2,
-                    ..Default::default()
-                },
-                1,
-            );
+            retired.remember(key(x as i32), x as u64, 2, 1);
         }
         assert_eq!(retired.by_key.len(), RetiredWrites::LIMIT);
         assert_eq!(retired.by_age.len(), RetiredWrites::LIMIT);

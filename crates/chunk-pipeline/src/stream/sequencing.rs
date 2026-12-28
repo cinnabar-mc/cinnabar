@@ -531,7 +531,7 @@ impl WorldStream {
                 if movement.mode.is_teleport() {
                     self.retention.local_player_chunk = None;
                     self.provisionally_rebase_for_local_teleport(resolved.position);
-                    self.accept_landing_columns();
+                    self.accept_landing_columns(sequence);
                     self.reevaluate_chunk_retention();
                 }
             }
@@ -601,6 +601,7 @@ impl WorldStream {
             .requests(range.sub_chunk_count)
             .expect("inline LevelChunk packets are prepared on workers");
         let (biomes, block_entities) = decoded;
+        let replaces_dispatched = self.requests.has_dispatched_demand(key);
         let biome_dirty = {
             #[cfg(feature = "tracy")]
             let _zone = tracing::info_span!("stream.request_column_replace").entered();
@@ -631,6 +632,9 @@ impl WorldStream {
             return;
         }
         self.enqueue_request(key, range.base_sub_chunk_y, count, sequence);
+        if replaces_dispatched {
+            self.requests.fence_unsent_column(key);
+        }
         if has_authoritative_upper_air {
             let first_air_y = range
                 .base_sub_chunk_y
@@ -677,8 +681,12 @@ impl WorldStream {
         let count = requested
             .unwrap_or(range.sub_chunk_count)
             .min(range.sub_chunk_count);
+        let replaces_dispatched = self.requests.has_dispatched_demand(key);
         self.requests.purge_columns(&BTreeSet::from([key]));
         self.enqueue_request(key, range.base_sub_chunk_y, count, sequence);
+        if replaces_dispatched {
+            self.requests.fence_unsent_column(key);
+        }
     }
 
     /// Updates a block entity and invalidates meshes that consume its cell overlays.
