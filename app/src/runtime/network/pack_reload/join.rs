@@ -48,7 +48,7 @@ impl JoinLayers {
     pub(super) fn capture(
         &mut self,
         assets: &Arc<assets::RuntimeAssets>,
-        environment: &EnvironmentPublication<'_>,
+        environment: &EnvironmentPublication<'_, '_>,
         equipment: Option<&client_presentation::presentation::equipment::EquipmentRuntime>,
     ) {
         if self.carriers.as_ref().is_some_and(|base| {
@@ -74,14 +74,18 @@ impl JoinLayers {
         context: &CompileContext,
     ) -> Option<PreparedEnvironment> {
         let base = self.carriers.as_ref()?;
-        let PackAdmission::Validated(stack) = &packs.admission else {
-            return None;
+        let stack = match &packs.admission {
+            // No layers still needs a fresh environment built from the startup carriers.
+            PackAdmission::None => empty_stack(),
+            // Optional layers sharing the server allocation failed to compose. Reload reports it.
+            PackAdmission::Validated(stack)
+                if !packs.inputs.stack_required
+                    && matches!(&packs.server, PackAdmission::Validated(server) if Arc::ptr_eq(stack, server)) =>
+            {
+                return None;
+            }
+            PackAdmission::Validated(stack) => Arc::clone(stack),
         };
-        // A failed composition leaves the server alone in both fields. Reload reports the error.
-        if matches!(&packs.server, PackAdmission::Validated(server) if Arc::ptr_eq(stack, server)) {
-            return None;
-        }
-        let stack = Arc::clone(stack);
         let prepare = |packs: &mut PackApplication| {
             let view = resource_pack::LayeredPackView::new(stack.clone());
             let (environment, ()) = parallel(
@@ -244,6 +248,16 @@ mod tests {
 
     /// Captures a worker before its bootstrap can finish or be cancelled.
     fn joining() -> (PackReload, impl FnOnce() -> PackApplication) {
+        joining_with(protocol::ResourcePackHandoff::from_archives(vec![archive(
+            0x659,
+            &[("texts/en_US.lang", b"test.join=ok")],
+        )]))
+    }
+
+    /// Captures the carriers for a join with an explicit server stack.
+    fn joining_with(
+        handoff: protocol::ResourcePackHandoff,
+    ) -> (PackReload, impl FnOnce() -> PackApplication) {
         let mut reload = PackReload::default();
         reload.globals.carriers = Some(Carriers {
             assets: Arc::new(assets::RuntimeAssets::diagnostic()),
@@ -261,10 +275,6 @@ mod tests {
             entity_context: CompileContext::default(),
             physical_memory_bytes: u64::MAX,
         };
-        let handoff = protocol::ResourcePackHandoff::from_archives(vec![archive(
-            0x659,
-            &[("texts/en_US.lang", b"test.join=ok")],
-        )]);
         (reload, move || {
             preparation
                 .run(handoff, &protocol::GameData::default(), &|| false)
@@ -272,6 +282,25 @@ mod tests {
                 .unwrap()
                 .packs
         })
+    }
+
+    #[test]
+    fn packless_and_required_joins_prepare_their_own_environment() {
+        let _guard = overlay_cache();
+        for handoff in [
+            protocol::ResourcePackHandoff::default(),
+            protocol::ResourcePackHandoff::from_archives(vec![archive(0x660, &[])])
+                .with_required(true),
+        ] {
+            let (mut reload, prepare) = joining_with(handoff);
+            let mut packs = prepare();
+            let registries = packs.registries.take().unwrap();
+            reload.begin_session(3, &packs);
+            reload.adopt_join(&packs, &registries.assets);
+            assert!(
+                matches!(reload.take_result(), Some(Finished::Ready(result)) if result.environment.is_some())
+            );
+        }
     }
 
     #[test]

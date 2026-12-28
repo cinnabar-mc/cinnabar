@@ -799,3 +799,17 @@ async fn a_relay_starts_with_the_session_and_adds_its_packs() {
 mod prepared;
 
 mod preparation_terminal;
+
+#[test]
+fn offer_and_stack_requirements_survive_the_session_handoff_separately() {
+    for (offer, stack) in [(false, true), (true, false), (false, false), (true, true)] {
+        let handoff = serde_json::from_value(serde_json::json!({
+            "identity": identity("Fixture"), "client_cache": false,
+            "packs_required": offer || stack, "stack_required": stack, "packs": []
+        }))
+        .unwrap();
+        let packs = resource_pack_handoff(&handoff, vec![]).unwrap();
+        assert_eq!(packs.required(), offer || stack);
+        assert_eq!(packs.stack_required(), stack);
+    }
+}

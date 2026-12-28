@@ -13,7 +13,7 @@ use crate::property_defaults::pack_property_defaults;
 pub struct JoinBases<'a> {
     pub actor_artwork: Option<&'a render_model::ActorArtworkPages>,
     pub ui_catalog: Option<&'a Arc<json_ui::Catalog>>,
-    /// The player's active packs, which lie below the server's.
+    /// The player's active packs, which lie below optional server stacks.
     pub globals: Option<&'a resource_pack::ValidatedPackStack>,
 }
 
@@ -40,7 +40,10 @@ pub fn prepare_join(
         })
     };
     #[cfg(not(target_arch = "wasm32"))]
-    if preparation.has_packs() || bases.globals.is_some_and(|stack| !stack.packs().is_empty()) {
+    if preparation.has_packs()
+        || (!preparation.inputs.stack_required
+            && bases.globals.is_some_and(|stack| !stack.packs().is_empty()))
+    {
         return chunk_pipeline::on_idle_world_cores(prepare);
     }
     prepare()
@@ -61,12 +64,10 @@ pub fn prepare_join_with(
         PackAdmission::Validated(stack) => Arc::clone(stack),
     };
     // Packs that together exceed the stack bounds are left to the reload, which reports it.
-    let stack = bases
-        .globals
-        .and_then(|globals| {
-            resource_pack::ValidatedPackStack::compose_session(globals, &server).ok()
-        })
-        .map_or_else(|| Arc::clone(&server), Arc::new);
+    let stack = preparation
+        .inputs
+        .session_stack(bases.globals, &server)
+        .unwrap_or_else(|_| Arc::clone(&server));
     let composed = !Arc::ptr_eq(&stack, &server);
     let packs = preparation.prepare_application(
         |preparation| {

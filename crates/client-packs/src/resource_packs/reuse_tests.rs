@@ -965,3 +965,36 @@ fn leaving_releases_all_decoded_outputs_but_keeps_the_archives() {
         "compressed archives remain available"
     );
 }
+
+#[test]
+fn required_stacks_suppress_globals_even_when_empty_or_reused() {
+    let _cache = overlay_cache();
+    let kept = CompiledStacks::new();
+    let globals = admitted(&every_subscriber_archive(45, b"global=player"));
+    let data = game_data();
+    for has_server in [true, false] {
+        for required in [false, true, true, false] {
+            let archives = has_server
+                .then(|| every_subscriber_archive(46, b"server=kept"))
+                .into_iter()
+                .collect();
+            let handoff = ResourcePackHandoff::from_archives(archives).with_required(required);
+            let packs = prepare_join_with(
+                &kept,
+                &pack_runtime::prepare_session_packs(handoff, &data, u64::MAX),
+                &data,
+                &CompileContext::default(),
+                &|| false,
+                JoinBases {
+                    globals: Some(&globals),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .unwrap();
+            let lookup = |key| packs.server_lang.as_ref().and_then(|lang| lang.lookup(key));
+            assert_eq!(lookup("global"), (!required).then_some("player"));
+            assert_eq!(lookup("server"), has_server.then_some("kept"));
+        }
+    }
+}

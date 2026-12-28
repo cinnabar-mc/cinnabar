@@ -1,6 +1,6 @@
 //! StartGame pack facts, validation, and generation ownership.
 
-use resource_pack::PackAdmission;
+use resource_pack::{PackAdmission, ValidatedPackStack};
 use std::{collections::HashSet, sync::Arc};
 
 /// Session facts needed to compile visuals again without another StartGame.
@@ -20,6 +20,20 @@ pub struct PackInputs {
 }
 
 impl PackInputs {
+    /// Composes the same layers for a join and each subsequent live reload.
+    pub fn session_stack(
+        &self,
+        globals: Option<&ValidatedPackStack>,
+        server: &Arc<ValidatedPackStack>,
+    ) -> Result<Arc<ValidatedPackStack>, resource_pack::AdmissionError> {
+        match globals {
+            Some(globals) if !self.stack_required => {
+                ValidatedPackStack::compose_session(globals, server).map(Arc::new)
+            }
+            _ => Ok(Arc::clone(server)),
+        }
+    }
+
     /// Whether block visuals compiled for `other` also hold for these facts.
     #[must_use]
     pub fn same_blocks(&self, other: &Self) -> bool {
