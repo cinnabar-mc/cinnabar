@@ -790,6 +790,24 @@ fn failed_apply_leaves_persisted_selection_and_composition_gives_higher_layer_pr
 }
 
 #[test]
+fn imported_pack_names_use_language_comments_and_escapes() {
+    let fixture = Fixture::new();
+    let mut library = fixture.library();
+    let manifest = manifest(1, "resources", "").replace("Fixture", "pack.name");
+    let lang = "PACK.NAME=§bSky #1\\nIslands\ttranslator note\npack.name=## ignored";
+    let report = library
+        .import(&fixture.write(
+            "language.mcpack",
+            &zip(&[
+                ("manifest.json", manifest.as_bytes()),
+                ("texts/en_US.lang", lang.as_bytes()),
+            ]),
+        ))
+        .unwrap();
+    assert_eq!(report.imported[0].name, "§bSky #1\nIslands");
+}
+
+#[test]
 fn localizes_known_manifest_keys_and_retains_literal_descriptions() {
     let fixture = Fixture::new();
     let mut library = fixture.library();

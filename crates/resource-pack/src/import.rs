@@ -399,19 +399,12 @@ fn localize_metadata(metadata: &mut InstalledPack, bytes: &[u8]) {
         return;
     };
     let (name_key, description_key) = (metadata.name.clone(), metadata.description.clone());
-    for line in text.trim_start_matches('\u{feff}').lines() {
-        let Some((key, value)) = line.split_once('=') else {
-            continue;
-        };
-        let value = value
-            .split_once("##")
-            .map_or(value, |(text, _)| text)
-            .trim();
-        if key.trim() == name_key {
-            metadata.name = value.to_owned();
+    for (key, value) in pack_json::lang::translations(text).flatten() {
+        if key.eq_ignore_ascii_case(&name_key) {
+            metadata.name = value.trim().to_owned();
         }
-        if key.trim() == description_key {
-            metadata.description = value.to_owned();
+        if key.eq_ignore_ascii_case(&description_key) {
+            metadata.description = value.trim().to_owned();
         }
     }
 }

@@ -252,7 +252,7 @@ forbidden_dependencies = ["asset-compiler", "assets"]
 [[crates]]
 name = "assets"
 path = "crates/assets"
-allowed_dependencies = ["block-transform", "protocol-ids", "render-api"]
+allowed_dependencies = ["block-transform", "pack-json", "protocol-ids", "render-api"]
 forbidden_dependencies = ["asset-compiler", "clap", "image", "diagnostics", "pack-runtime", "render", "render-model"]
 forbidden_transitive_dependencies = ["protocol", "tokio"]
 test_support_features = ["test-support"]
