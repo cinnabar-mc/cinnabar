@@ -74,6 +74,8 @@ pub(super) struct Canvas<'a> {
     pub(super) rem: f32,
     pub(super) hits: Vec<(MenuAction, UiRect)>,
     pub(super) focus_hits: Vec<(MenuAction, UiRect)>,
+    /// Controls outside the scroll view whose columns they share; focus does not scroll to them.
+    pub(super) fixed_focus: Vec<MenuAction>,
     pub(super) focus_targets: Vec<SettingsFocusTarget>,
     pub(super) landmarks: super::focus::Landmarks,
     /// Opacity multiplier for everything drawn, for fading screens in.
@@ -161,6 +163,7 @@ impl<'a> Canvas<'a> {
             rem: gui_pixel * super::theme::GUI_PIXELS_PER_REM,
             hits: Vec::new(),
             focus_hits: Vec::new(),
+            fixed_focus: Vec::new(),
             focus_targets: Vec::new(),
             landmarks: super::focus::Landmarks::default(),
             alpha: 1.0,

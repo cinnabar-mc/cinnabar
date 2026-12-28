@@ -92,7 +92,8 @@ head tracking.
 
 The Cosmetics section groups items by collection, the first catalog tag, and lists each slot's worn
 item under the character with its own remove button. Slot tabs only filter; they never unequip.
-"Owned only" hides locked items. A bar that stays in view names the chosen item and equips it.
+"Owned only" hides locked items. A bar that stays in view names the chosen item and equips it; in
+very short windows it follows the gallery instead.
 An item tagged `exclusive` is listed only for accounts that own it, and `free` is never a
 collection name.
 

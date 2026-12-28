@@ -20,11 +20,15 @@ pub(super) fn draw(
     b: Bounds,
     viewport: Bounds,
     preview: &mut PreviewArea,
+    inline_details: bool,
 ) -> Result<f32, PaintError> {
     let top = toolbar(canvas, view, b)?;
-    let end = collection(canvas, view, [b[0], top, b[2], b[3]], viewport, preview)?;
+    let mut end = collection(canvas, view, [b[0], top, b[2], b[3]], viewport, preview)?;
     if view.dressing_room.section != DressingRoomSection::Cosmetics {
         return Ok(end);
+    }
+    if inline_details {
+        end = super::inline_details(canvas, view, [b[0], end, b[2]])?;
     }
     // A slot with few items must not end the page above its own tabs, which would move the
     // pressed tab from under the pointer.

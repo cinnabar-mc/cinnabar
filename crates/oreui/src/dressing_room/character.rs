@@ -5,7 +5,7 @@ use super::super::{
     widgets::{self, Variant},
 };
 use super::{PreviewArea, command, enabled, outfit};
-use launcher::dressing_room::{Action, CosmeticCategory, DressingRoomSection, SkinModel};
+use launcher::dressing_room::{Action, DressingRoomSection, SkinModel};
 use launcher::menu::MenuView;
 use ui_engine::engine::screen::PaintError;
 
@@ -24,8 +24,6 @@ pub(super) fn draw(
     let hat_tab = view.dressing_room.section == DressingRoomSection::Cosmetics;
     if hat_tab {
         let button_width = canvas.r(12.0).min(width * 0.44);
-        let worn = CosmeticCategory::slots()
-            .any(|category| view.dressing_room.worn_cosmetic(category).is_some());
         widgets::button(
             canvas,
             view,
@@ -37,7 +35,8 @@ pub(super) fn draw(
             ],
             Variant::Neutral,
             "Remove all",
-            (enabled(view) && worn).then_some(command(Action::SelectCosmetic(None))),
+            (enabled(view) && view.dressing_room.has_saved_cosmetics())
+                .then_some(command(Action::SelectCosmetic(None))),
         )?;
     } else {
         let badge_width = canvas.r(9.2).min(width * 0.38);

@@ -93,6 +93,7 @@ impl Canvas<'_> {
 
     pub(super) fn clear_focus_geometry(&mut self) {
         self.focus_hits.clear();
+        self.fixed_focus.clear();
         self.focus_targets.clear();
         self.landmarks.regions.clear();
         self.landmarks.parent = None;

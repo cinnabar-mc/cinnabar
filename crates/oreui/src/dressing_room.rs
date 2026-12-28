@@ -52,10 +52,11 @@ pub(super) fn draw(
     if grid.narrow || bottom - top < canvas.r(44.0) {
         let [left, right] = grid.span(0, if grid.narrow { 8 } else { 12 });
         let top = library::message(canvas, view, [left, top, right, bottom])?;
-        if let Some(bar) = details_bar(canvas, view, [left, top, right, bottom]) {
+        let bar = details_bar(canvas, view, [left, top, right, bottom]);
+        if let Some(bar) = bar {
             let pad = space(canvas, 2);
             widgets::panel(canvas, bar)?;
-            details::draw(canvas, view, [bar[0] + pad, bar[1], bar[2] - pad, bar[3]])?;
+            pinned_details(canvas, view, [bar[0] + pad, bar[1], bar[2] - pad, bar[3]])?;
             bottom = bar[1] - space(canvas, 2);
         }
         let viewport = [left, top, right, bottom.max(top + canvas.r(4.0))];
@@ -80,6 +81,7 @@ pub(super) fn draw(
             [left, preview_bottom + space(canvas, 4), right, bottom],
             viewport,
             &mut preview,
+            bar.is_none(),
         )?;
         canvas.end_scroll(scroll, end - start + space(canvas, 2))?;
         hats::keep_thumbnails(view, &mut preview);
@@ -95,6 +97,7 @@ pub(super) fn draw(
     )?;
     widgets::panel(canvas, [library_left, top, library_right, bottom])?;
     let pad = space(canvas, 4);
+    let first = canvas.focus_hits.len();
     let body_top = library::toolbar(
         canvas,
         view,
@@ -105,7 +108,8 @@ pub(super) fn draw(
             bottom,
         ],
     )?;
-    if let Some(bar) = details_bar(
+    fix_focus(canvas, first);
+    let bar = details_bar(
         canvas,
         view,
         [
@@ -114,9 +118,10 @@ pub(super) fn draw(
             library_right - pad - space(canvas, 2),
             bottom,
         ],
-    ) {
+    );
+    if let Some(bar) = bar {
         widgets::divider(canvas, library_left, library_right, bar[1])?;
-        details::draw(canvas, view, bar)?;
+        pinned_details(canvas, view, bar)?;
         bottom = bar[1];
     }
     let mut viewport = [
@@ -128,19 +133,27 @@ pub(super) fn draw(
     viewport[1] = library::message(canvas, view, viewport)?;
     let scroll = canvas.begin_scroll(&scroll_key(view, false), viewport)?;
     let start = viewport[1] - scroll.offset;
-    let end = library::collection(
+    let mut end = library::collection(
         canvas,
         view,
         [viewport[0], start, viewport[2] - space(canvas, 2), bottom],
         viewport,
         &mut preview,
     )?;
+    if bar.is_none() {
+        end = inline_details(
+            canvas,
+            view,
+            [viewport[0], end, viewport[2] - space(canvas, 2)],
+        )?;
+    }
     canvas.end_scroll(scroll, end - start + space(canvas, 2))?;
     hats::keep_thumbnails(view, &mut preview);
     Ok(preview)
 }
 
-/// The bottom strip describing the chosen cosmetic, unless it would crowd out the gallery.
+/// The bottom strip describing the chosen cosmetic. Windows too short to spare it get
+/// [`inline_details`] instead.
 fn details_bar(
     canvas: &Canvas<'_>,
     view: &MenuView,
@@ -148,8 +161,37 @@ fn details_bar(
 ) -> Option<Bounds> {
     let bar_top = bottom - canvas.r(details::HEIGHT);
     (view.dressing_room.section == DressingRoomSection::Cosmetics
-        && bar_top - top >= canvas.r(20.0))
+        && bar_top - top >= canvas.r(18.0))
     .then_some([left, bar_top, right, bottom])
+}
+
+/// Fills the strip, whose button must not scroll the gallery above it when focused.
+fn pinned_details(canvas: &mut Canvas<'_>, view: &MenuView, bar: Bounds) -> Result<(), PaintError> {
+    let first = canvas.focus_hits.len();
+    details::draw(canvas, view, bar)?;
+    fix_focus(canvas, first);
+    Ok(())
+}
+
+/// Marks the controls painted since `first` as outside the scroll view below or above them.
+fn fix_focus(canvas: &mut Canvas<'_>, first: usize) {
+    let painted = canvas.focus_hits[first..].iter().map(|(action, _)| *action);
+    canvas.fixed_focus.extend(painted);
+}
+
+/// Describes the chosen cosmetic after the gallery it scrolls with, returning its bottom edge.
+fn inline_details(
+    canvas: &mut Canvas<'_>,
+    view: &MenuView,
+    [left, top, right]: [f32; 3],
+) -> Result<f32, PaintError> {
+    if view.dressing_room.section != DressingRoomSection::Cosmetics {
+        return Ok(top);
+    }
+    let bottom = top + canvas.r(details::HEIGHT);
+    widgets::divider(canvas, left, right, top)?;
+    details::draw(canvas, view, [left, top, right, bottom])?;
+    Ok(bottom)
 }
 
 /// Retains separate scroll positions for sections and layouts, and for cosmetic categories

@@ -64,7 +64,7 @@ pub enum Action {
     /// Describes an item without wearing it.
     InspectCosmetic(cosmetics::Item),
     /// Equips or removes the described item.
-    ToggleDescribedCosmetic,
+    ToggleDescribedCosmetic(cosmetics::Item),
     ClearCosmeticSlot(CosmeticCategory),
     SetModel(SkinModel),
     BeginRename(usize),
@@ -257,19 +257,21 @@ impl DressingRoomView {
         CosmeticCategory::slots().any(|category| self.worn_cosmetic(category) == Some(item))
     }
 
-    /// The last chosen item of the open slot tab while it stays listed, or else its first worn one.
+    /// Whether any slot has a saved choice, including one that currently cannot be worn.
+    pub fn has_saved_cosmetics(&self) -> bool {
+        self.selected_cosmetics.values().any(Option::is_some)
+    }
+
+    /// The last chosen item while the gallery lists it. Nothing stands in for it, so its button
+    /// never acts on an item the player did not choose.
     pub fn described_cosmetic(&self) -> Option<cosmetics::Item> {
-        let in_tab = |item: &cosmetics::Item| {
-            self.cosmetic_category
-                .includes_slot(&item.descriptor().slot)
-        };
         self.inspected_cosmetic
             .and_then(|item| cosmetics::Item::from_id(item.id()))
-            .filter(|item| listed(*item) && in_tab(item))
-            .or_else(|| {
-                CosmeticCategory::slots()
-                    .filter_map(|category| self.worn_cosmetic(category))
-                    .find(in_tab)
+            .filter(|item| {
+                listed(*item)
+                    && self
+                        .cosmetic_category
+                        .includes_slot(&item.descriptor().slot)
             })
     }
 
@@ -320,7 +322,7 @@ impl DressingRoomView {
             .filter(|category| self.worn_cosmetic(*category).is_some())
             .collect();
         let mut actions = Vec::new();
-        if !worn.is_empty() {
+        if self.has_saved_cosmetics() {
             actions.push(Action::SelectCosmetic(None));
         }
         actions.extend(worn.into_iter().map(Action::ClearCosmeticSlot));
@@ -337,12 +339,11 @@ impl DressingRoomView {
                 .flat_map(|collection| collection.items)
                 .map(|(_, item)| gallery_action(item)),
         );
-        if self
-            .described_cosmetic()
-            .is_some_and(cosmetics::Item::is_owned)
-        {
-            actions.push(Action::ToggleDescribedCosmetic);
-        }
+        actions.extend(
+            self.described_cosmetic()
+                .filter(|item| item.is_owned())
+                .map(Action::ToggleDescribedCosmetic),
+        );
         actions
     }
 
@@ -439,7 +440,8 @@ mod tests {
     #[test]
     fn exclusive_items_are_listed_only_for_their_owners() {
         let hidden = item("exclusive-unowned", &["club", "exclusive"], false);
-        let shown = item("exclusive-owned", &["club", "exclusive"], true);
+        let shown = item("exclusive-owned", &["club", "exclusive"], false);
+        cosmetics::set_ownership("1", &[shown.id().into()]);
         let mut view = wearing(&[]);
         let club = view
             .cosmetic_collections()
@@ -455,6 +457,13 @@ mod tests {
                 .cosmetic_focus()
                 .contains(&Action::InspectCosmetic(hidden))
         );
+        cosmetics::set_ownership("", &[]);
+        assert!(
+            view.cosmetic_collections()
+                .iter()
+                .all(|group| group.name != "Club"),
+            "a withdrawn grant hides the item again"
+        );
     }
 
     #[test]
@@ -464,13 +473,13 @@ mod tests {
         let mut view = wearing(&[free]);
         assert_eq!(view.worn_cosmetic(CosmeticCategory::Aura), Some(free));
         assert_eq!(view.worn_cosmetic(CosmeticCategory::All), None);
-        assert_eq!(view.described_cosmetic(), Some(free));
+        assert_eq!(view.described_cosmetic(), None, "nothing was chosen yet");
         view.inspected_cosmetic = Some(lost);
         assert_eq!(view.described_cosmetic(), Some(lost));
         let focus = view.cosmetic_focus();
         assert!(focus.contains(&Action::ClearCosmeticSlot(CosmeticCategory::Aura)));
         assert!(focus.contains(&Action::InspectCosmetic(lost)));
-        assert!(!focus.contains(&Action::ToggleDescribedCosmetic));
+        assert!(!focus.contains(&Action::ToggleDescribedCosmetic(lost)));
         view.cosmetic_category = CosmeticCategory::Pet;
         assert_eq!(
             view.described_cosmetic(),
@@ -481,9 +490,9 @@ mod tests {
         assert_eq!(view.worn_cosmetic(CosmeticCategory::Aura), None);
         assert!(!view.is_wearing(lost));
         assert!(
-            !view
-                .cosmetic_focus()
-                .contains(&Action::SelectCosmetic(None))
+            view.cosmetic_focus()
+                .contains(&Action::SelectCosmetic(None)),
+            "a saved choice stays removable while it cannot be worn"
         );
     }
 

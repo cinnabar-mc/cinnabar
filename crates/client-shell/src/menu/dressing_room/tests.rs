@@ -624,6 +624,38 @@ fn slot_tabs_keep_equipped_items_and_move_focus_into_the_gallery() {
 }
 
 #[test]
+fn equipping_and_removing_a_cosmetic_keeps_focus_on_its_tile() {
+    let tile = MenuAction::DressingRoom(Action::SelectCosmetic(Some(
+        render_model::hats::fixture::dragon_wings(),
+    )));
+    let mut menu = MenuRuntime::new(false, 2, "fixture".to_owned());
+    let mut local = menu.skins.player_skin.clone();
+    let mut world = None;
+    menu.activate(MenuAction::Navigate(MenuScreen::DressingRoom));
+    wait(&mut menu, &mut local, &mut world);
+    menu.activate(MenuAction::DressingRoom(Action::SetSection(
+        launcher::dressing_room::DressingRoomSection::Cosmetics,
+    )));
+    menu.activate(MenuAction::DressingRoom(Action::SelectCosmetic(None)));
+    wait(&mut menu, &mut local, &mut world);
+    let index = |menu: &MenuRuntime| {
+        menu.dressing_room_focus()
+            .iter()
+            .position(|action| *action == tile)
+            .unwrap()
+    };
+    menu.nav.focused = index(&menu);
+    let bare = menu.nav.focused;
+    for worn in [1, 0] {
+        menu.activate(tile);
+        wait(&mut menu, &mut local, &mut world);
+        assert_eq!(local.cosmetics.len(), worn);
+        assert_eq!(menu.nav.focused, index(&menu));
+        assert_eq!(menu.nav.focused == bare, worn == 0);
+    }
+}
+
+#[test]
 fn worn_cosmetics_are_removed_one_slot_at_a_time() {
     use launcher::dressing_room::{CosmeticCategory, DressingRoomSection};
     let head = render_model::hats::fixture::bunny();
@@ -650,7 +682,7 @@ fn worn_cosmetics_are_removed_one_slot_at_a_time() {
     assert_eq!((worn.len(), described), (2, Some(back)));
     let (worn, described) = act(Action::ClearCosmeticSlot(CosmeticCategory::Back));
     assert_eq!((worn, described), (vec![head], Some(back)));
-    let (worn, _) = act(Action::ToggleDescribedCosmetic);
+    let (worn, _) = act(Action::ToggleDescribedCosmetic(back));
     assert_eq!(
         worn.len(),
         2,

@@ -103,7 +103,7 @@ fn heading(
 }
 
 /// Owned tiles equip on activation; unowned ones stay dimmed and only show their details.
-fn tile(
+pub(super) fn tile(
     canvas: &mut Canvas<'_>,
     view: &MenuView,
     b: Bounds,
@@ -140,13 +140,13 @@ fn tile(
     }
     let width = b[2] - b[0] - pad * 2.0;
     let style = widgets::fitted(canvas, item.name(), width, CAPTION)?;
-    canvas.text_centred(
-        item.name(),
-        [b[0] + pad, name_top, b[2] - pad, b[3] - canvas.r(0.4)],
-        style,
-        if owned { TEXT } else { TEXT_DIMMER },
-        false,
-    )?;
+    let color = if owned { TEXT } else { TEXT_DIMMER };
+    let name = [b[0] + pad, name_top, b[2] - pad, b[3] - canvas.r(0.4)];
+    if canvas.measure(item.name(), style)? > width {
+        canvas.text_line_vertically_centred(item.name(), name, style, color)?;
+    } else {
+        canvas.text_centred(item.name(), name, style, color, false)?;
+    }
     let badge = if !owned {
         Some((Icon::Lock, canvas.appearance.surface(theme::BORDER)))
     } else if worn {

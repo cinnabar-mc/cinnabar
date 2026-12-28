@@ -170,16 +170,21 @@ fn chosen_cosmetic_keeps_its_equip_button_below_the_scrolling_gallery() {
     render_model::hats::fixture::gallery();
     let owned = render_model::hats::fixture::bunny();
     let locked = render_model::hats::fixture::locked_bunny();
-    let equip = command(Action::ToggleDescribedCosmetic);
-    for size in [[1280.0, 720.0], [480.0, 1280.0]] {
+    // 960 by 540 is a 1080p window at its Auto scale.
+    for size in [[1280.0, 720.0], [960.0, 540.0], [480.0, 1280.0]] {
         for (item, offered) in [(owned, true), (locked, false)] {
+            let equip = command(Action::ToggleDescribedCosmetic(item));
             let mut view = view(STARTER_SKIN_NAMES.len());
             let wardrobe = Arc::make_mut(&mut view.dressing_room);
             wardrobe.section = DressingRoomSection::Cosmetics;
             wardrobe.inspected_cosmetic = Some(item);
+            let mut fixed = false;
             let (scrolls, hits, _) = paint(HashMap::new(), |canvas| {
+                canvas.capture_focus = true;
                 draw(canvas, &view, size).unwrap();
+                fixed = canvas.fixed_focus.contains(&equip);
             });
+            assert_eq!(fixed, offered, "focusing it must not scroll the gallery");
             let button = hits
                 .iter()
                 .find_map(|(action, bounds)| (*action == equip).then_some(bounds));
@@ -190,6 +195,56 @@ fn chosen_cosmetic_keeps_its_equip_button_below_the_scrolling_gallery() {
                 assert!(button.max().y() <= size[1] && button.max().x() <= size[0]);
             }
         }
+    }
+}
+
+#[test]
+fn short_windows_scroll_to_the_chosen_cosmetics_equip_button() {
+    render_model::hats::fixture::gallery();
+    let item = render_model::hats::fixture::bunny();
+    let equip = command(Action::ToggleDescribedCosmetic(item));
+    let mut view = view(STARTER_SKIN_NAMES.len());
+    let wardrobe = Arc::make_mut(&mut view.dressing_room);
+    wardrobe.section = DressingRoomSection::Cosmetics;
+    wardrobe.inspected_cosmetic = Some(item);
+    for size in [[480.0, 280.0], [960.0, 280.0]] {
+        let mut target = None;
+        let (scrolls, ..) = paint(HashMap::new(), |canvas| {
+            canvas.capture_focus = true;
+            draw(canvas, &view, size).unwrap();
+            assert!(!canvas.fixed_focus.contains(&equip));
+            target = canvas
+                .focus_hits
+                .iter()
+                .find_map(|(action, bounds)| (*action == equip).then_some(*bounds));
+        });
+        let target = target.expect("keyboard focus only offers painted controls");
+        let scroll = scrolls.iter().find(|scroll| scroll.max > 0.0).unwrap();
+        let offset = (target.max().y() - scroll.viewport.max().y()).clamp(0.0, scroll.max);
+        let (_, hits, _) = paint(HashMap::from([(scroll.key.clone(), offset)]), |canvas| {
+            draw(canvas, &view, size).unwrap();
+        });
+        assert!(hits.iter().any(|(action, _)| *action == equip), "{size:?}");
+    }
+}
+
+#[test]
+fn long_cosmetic_names_stay_on_one_line_inside_their_tile() {
+    let mut descriptor = render_model::hats::fixture::bunny().descriptor().clone();
+    descriptor.id = "fixture:long-name".into();
+    descriptor.display_name = "An exceptionally long and winding cosmetic display name".into();
+    descriptor.tags = vec!["aaa-long".into()];
+    let item = cosmetics::Item::admit(descriptor).unwrap();
+    let view = view(STARTER_SKIN_NAMES.len());
+    let tile = [40.0, 40.0, 140.0, 174.0];
+    let (_, _, nodes) = paint(HashMap::new(), |canvas| {
+        hats::tile(canvas, &view, tile, item).unwrap();
+    });
+    let names = text_bounds(nodes, [1280.0, 720.0]);
+    assert!(!names.is_empty());
+    for (_, bounds) in names {
+        assert!(bounds.min().y() >= tile[1] && bounds.max().y() <= tile[3]);
+        assert!(bounds.min().x() >= tile[0] && bounds.max().x() <= tile[2]);
     }
 }
 
@@ -268,7 +323,13 @@ fn cosmetic_viewport_reports_only_intersecting_gallery_tiles() {
         .unwrap();
         visible = preview.visible_cosmetics;
     });
-    assert_eq!(visible, vec![0, 1]);
+    let first_row: Vec<_> = view.dressing_room.cosmetic_collections()[0]
+        .items
+        .iter()
+        .take(2)
+        .map(|(index, _)| *index)
+        .collect();
+    assert_eq!(visible, first_row);
 }
 
 fn text_bounds(nodes: Vec<ui::UiNode>, size: [f32; 2]) -> Vec<([u8; 32], ui::UiRect)> {

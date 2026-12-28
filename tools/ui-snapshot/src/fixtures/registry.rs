@@ -253,6 +253,13 @@ pub(super) const STATES: &[State] = &[
     },
     #[cfg(feature = "test-support")]
     State {
+        name: "dressing-room-cosmetics-locked-auto-1080p",
+        size: [1920, 1080],
+        gui_scale: 4,
+        fixture: cosmetics::locked_cosmetics,
+    },
+    #[cfg(feature = "test-support")]
+    State {
         name: "dressing-room-cosmetics-locked-narrow",
         size: [480, 1280],
         gui_scale: GUI_SCALE,

@@ -13,7 +13,7 @@ use launcher::{
 use ui_engine::engine::screen::PaintError;
 
 /// Bar height in rem.
-pub(super) const HEIGHT: f32 = 8.0;
+pub(super) const HEIGHT: f32 = 6.0;
 
 pub(super) fn draw(canvas: &mut Canvas<'_>, view: &MenuView, b: Bounds) -> Result<(), PaintError> {
     let room = &view.dressing_room;
@@ -26,7 +26,7 @@ pub(super) fn draw(canvas: &mut Canvas<'_>, view: &MenuView, b: Bounds) -> Resul
             false,
         );
     };
-    let pad = canvas.r(1.0);
+    let pad = canvas.r(0.6);
     let side = b[3] - b[1] - pad * 2.0;
     hats::thumbnail(canvas, item, [b[0], b[1] + pad, b[0] + side, b[3] - pad])?;
     let button_width = canvas.r(14.8).min((b[2] - b[0]) * 0.32);
@@ -51,14 +51,14 @@ pub(super) fn draw(canvas: &mut Canvas<'_>, view: &MenuView, b: Bounds) -> Resul
         button,
         variant,
         label,
-        (enabled(view) && owned).then_some(command(Action::ToggleDescribedCosmetic)),
+        (enabled(view) && owned).then_some(command(Action::ToggleDescribedCosmetic(item))),
     )?;
     let left = b[0] + side + pad;
     let width = button[0] - pad - left;
     let style = widgets::fitted(canvas, item.name(), width, HEADER5)?;
     canvas.text_line(
         item.name(),
-        [left, b[1] + canvas.r(1.6)],
+        [left, b[1] + canvas.r(0.8)],
         width,
         style,
         TEXT,
@@ -66,7 +66,7 @@ pub(super) fn draw(canvas: &mut Canvas<'_>, view: &MenuView, b: Bounds) -> Resul
     let caption = format!("{} · {}", slot_label(item), collection_name(item));
     canvas.text_line(
         &caption,
-        [left, b[1] + canvas.r(4.4)],
+        [left, b[1] + canvas.r(3.4)],
         width,
         CAPTION,
         TEXT_DIMMER,
