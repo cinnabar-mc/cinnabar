@@ -424,7 +424,7 @@ fn named_elements_validate_before_replacing_and_share_the_callback_budget() {
 }
 
 #[test]
-fn named_elements_commit_independently_and_clear_with_the_world_or_grant() {
+fn named_elements_commit_independently_and_survive_until_revoked() {
     use ui::mod_hud::VanillaElement::{Health, Hunger};
     let mut state = state(hud());
     let names = || vec!["health".to_owned(), "hunger".to_owned()];
@@ -454,10 +454,12 @@ fn named_elements_commit_independently_and_clear_with_the_world_or_grant() {
     surface::set_named(&mut state, names()).unwrap().unwrap();
     state.hud.commit();
     state.clear_world_output();
-    assert!(!state.hud.hidden_elements().contains(Health));
-    assert_eq!(state.hud.elements[Health.index()], ElementState::default());
-    surface::set_named(&mut state, names()).unwrap().unwrap();
-    state.hud.commit();
+    assert!(state.hud.hidden_elements().contains(Health));
+    assert!(state.hud.hidden_elements().contains(Hunger));
+    assert_eq!(
+        state.hud.elements[Health.index()].bounds,
+        Some([1., 2., 3., 4.])
+    );
     state.hud.revoke();
     assert!(state.hud.hidden_elements().is_empty());
 }

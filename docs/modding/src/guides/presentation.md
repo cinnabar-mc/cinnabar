@@ -28,7 +28,8 @@ Use these exact names:
 
 `hud.set-hidden-element-names` replaces your named set when the callback succeeds.
 Pass an empty list to clear it. It combines with `hud.set-hidden-elements` and with
-other granted requests. Reapply the named set after a world or dimension change.
+other granted requests. Both sets survive dimension changes and clear on a new connection,
+unload, quarantine or revocation.
 Both named calls reject the entire list for an unknown name or a [limit](../reference/limits.md)
 violation. Both consume the shared import write budget. Exceeding that budget traps the callback.
 

@@ -240,7 +240,7 @@ fn dimension_loading_preserves_the_published_surface_and_connection_change_remov
 }
 
 #[test]
-fn named_elements_publish_only_on_guest_success_and_clear_on_dimension_change() {
+fn named_elements_publish_only_on_guest_success_and_survive_dimension_changes() {
     use mod_api::drawing::{DrawingPermissions, DrawingSession};
     let (_dir, mut denied) = load("", "call $hide-health", false);
     denied.frame(false).unwrap();
@@ -265,5 +265,7 @@ fn named_elements_publish_only_on_guest_success_and_clear_on_dimension_change() 
         dimension: 1,
         ..session
     });
+    assert!(host.hidden_hud_elements().contains(VanillaElement::Health));
+    host.revoke();
     assert!(host.hidden_hud_elements().is_empty());
 }

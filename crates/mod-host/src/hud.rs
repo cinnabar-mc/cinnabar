@@ -39,8 +39,6 @@ pub(super) struct HudState {
     pub viewport: Option<HudViewport>,
     /// Vanilla element states of the last laid-out frame.
     pub elements: ElementStates,
-    /// The first observation after a world switch still belongs to the preceding paint.
-    pub discard_previous_paint: bool,
     pub text: Option<Arc<dyn HudTextMeasure>>,
 }
 
@@ -66,7 +64,6 @@ impl HudState {
             measures: 0,
             viewport: self.viewport,
             elements: self.elements,
-            discard_previous_paint: self.discard_previous_paint,
             text: self.text.clone(),
         }
     }
@@ -84,10 +81,6 @@ impl HudState {
 
     /// Invalidates world projections without rebuilding unaffected retained HUD surfaces.
     pub(super) fn clear_world_projections(&mut self) {
-        self.named = HiddenElements::default();
-        self.pending_named = None;
-        self.elements = Default::default();
-        self.discard_previous_paint = true;
         let mut changed = false;
         for surface in self
             .surface
@@ -124,7 +117,6 @@ impl HudState {
             measures,
             viewport: _,
             elements: _,
-            discard_previous_paint: _,
             text: _,
         } = self;
         *pending_surface = None;
@@ -151,7 +143,6 @@ impl HudState {
         *self = Self {
             viewport: self.viewport,
             elements: self.elements,
-            discard_previous_paint: self.discard_previous_paint,
             text: self.text.take(),
             ..Self::default()
         };

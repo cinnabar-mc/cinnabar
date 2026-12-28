@@ -153,9 +153,7 @@ impl Instance {
     ) {
         let hud = &mut self.store.data_mut().hud;
         hud.viewport = viewport.filter(|viewport| viewport.valid());
-        if !std::mem::take(&mut hud.discard_previous_paint) {
-            hud.elements = elements.map(ui::mod_hud::ElementState::sanitized);
-        }
+        hud.elements = elements.map(ui::mod_hud::ElementState::sanitized);
     }
 
     /// Records this mod's open panel's last press on a declared control, for `panel.read-press`.
