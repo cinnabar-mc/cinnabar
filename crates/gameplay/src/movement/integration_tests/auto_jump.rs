@@ -297,15 +297,16 @@ fn touch_auto_jump_does_not_arm_flight_even_after_replay() {
     let jump = takeoff.unwrap();
     let check = |physics: &LocalPhysicsController| {
         let flags = |tick| input_flags(physics.sample_at(tick).unwrap(), Default::default()).bits();
-        let jumped =
-            PlayerInputFlags::JUMPING | PlayerInputFlags::WANT_UP | PlayerInputFlags::START_JUMPING;
-        let button = PlayerInputFlags::JUMP_DOWN
+        let jumped = PlayerInputFlags::JUMPING | PlayerInputFlags::START_JUMPING;
+        let held = PlayerInputFlags::JUMP_DOWN | PlayerInputFlags::WANT_UP;
+        let button = held
+            | PlayerInputFlags::ASCEND
             | PlayerInputFlags::JUMP_PRESSED_RAW
             | PlayerInputFlags::JUMP_CURRENT_RAW
             | PlayerInputFlags::JUMP_RELEASED_RAW;
         assert_eq!(flags(jump) & (jumped | button).bits(), jumped.bits());
         assert_eq!(flags(jump + 1) & button.bits(), 0);
-        assert_ne!(flags(jump + 2) & PlayerInputFlags::JUMP_DOWN.bits(), 0);
+        assert_eq!(flags(jump + 2) & held.bits(), held.bits());
         assert_eq!(flags(jump + 2) & PlayerInputFlags::START_FLYING.bits(), 0);
         assert!(physics.mode().is_walking());
     };
