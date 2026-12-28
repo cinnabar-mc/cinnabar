@@ -149,7 +149,21 @@ impl Instance {
     ) -> Result<Self> {
         let mut store = Store::new(pre.engine(), state);
         let (exports, last_fuel) = Self::initialize(&pre, &mut store)?;
+        let engine = pre.engine();
+        let mut actor_imports = crate::module_observations::ActorImports::default();
+        for (name, item) in pre.component().component_type().imports(engine) {
+            if name.split('@').next() == Some("cinnabar:extension/player-state")
+                && let wasmtime::component::types::ComponentItem::ComponentInstance(instance) = item
+            {
+                actor_imports.equipment |= instance
+                    .get_export(engine, "read-actor-equipment")
+                    .is_some();
+                actor_imports.effects |=
+                    instance.get_export(engine, "read-actor-effects").is_some();
+            }
+        }
         Ok(Self {
+            actor_imports,
             store: suspension::InstanceStore::new(store),
             pre,
             exports,

@@ -100,6 +100,11 @@ impl ActorSnapshot {
     /// Number of entries in the synced visible effects word.
     pub const MAX_VISIBLE_EFFECTS: u32 = 8;
 
+    /// Masked synced word for consumers caching the decoded effects.
+    pub fn visible_effect_word(&self) -> Option<u64> {
+        packed_mob_effects(self)
+    }
+
     /// Effect IDs and ambient bits in metadata order. Missing or mistyped metadata is unknown.
     pub fn visible_effects(&self) -> Option<impl Iterator<Item = (u8, bool)>> {
         let mut packed = packed_mob_effects(self)?;

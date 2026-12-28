@@ -759,3 +759,46 @@ fn an_idle_watched_mod_keeps_a_packet_sessions_panel() {
     assert_idles(app, "a packet session's panel");
     assert_eq!(publish(app), Ok(false));
 }
+
+/// Import and grant must belong to the same active component.
+#[test]
+fn actor_details_require_a_matching_granted_import() {
+    use crate::modding::presentation_facts::Readers;
+    use mod_host::module_observations::ActorImports;
+    let (name, version) = package();
+    let effects = format!(
+        r#"(component
+        (import "{name}/player-state@{version}" (instance
+          (type $e (record (field "effect-id" u8) (field "ambient" bool)))
+          (export "actor-effect" (type $effect (eq $e)))
+          (export "read-actor-effects" (func (param "runtime-ids" (list u64))
+            (result (result (list (option (list $effect))) (error string)))))))
+        (core module $m (func (export "init")) (func (export "frame") unreachable))
+        (core instance $i (instantiate $m))
+        (func (export "init") (canon lift (core func $i "init")))
+        (func (export "frame") (canon lift (core func $i "frame"))))"#
+    );
+    let players = ModGrants {
+        players: true,
+        ..Default::default()
+    };
+    let unrelated = load(&label_guest(""), players, 1);
+    let denied = load(&effects, ModGrants::default(), 1);
+    let mut hosts = ModHosts::new(unrelated, vec![denied]);
+    assert!(Readers::active(&hosts).details == Default::default());
+    let granted = load(
+        &effects,
+        ModGrants {
+            entities: true,
+            ..Default::default()
+        },
+        1,
+    );
+    *hosts.host_mut(1) = granted;
+    let reads = Readers::active(&hosts).details;
+    assert!(reads.players == ActorImports::default());
+    assert!(reads.entities.effects && !reads.entities.equipment);
+    assert!(hosts.host_mut(1).frame(false).is_err());
+    assert!(!hosts.host(1).is_active());
+    assert!(Readers::active(&hosts).details == Default::default());
+}

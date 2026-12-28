@@ -1128,29 +1128,28 @@ fn actor_details_follow_lives_and_expire_with_callback_reads() {
     let mut native = State::new(ModGrants::default(), String::new(), Default::default());
     let facts = &mut native.player_state.observations;
     facts.actor_lives = published_lives(3);
-    facts.actor_equipment = Some(|_, id| {
-        assert_eq!(id, 1, "denied rows are never projected");
-        let empty = PlayerStateSlot {
-            known: true,
-            item: None,
-        };
-        Some(crate::ActorEquipment {
-            main_hand: empty.clone(),
-            offhand: empty.clone(),
-            helmet: empty.clone(),
-            chestplate: empty.clone(),
-            leggings: empty.clone(),
-            boots: empty.clone(),
-            body: empty,
-        })
-    });
-    facts.actor_effects = Some(|_, id| {
-        assert_eq!(id, 2);
-        Some(vec![crate::ActorEffect {
+    use crate::module_observations::ActorDetails;
+    let empty = PlayerStateSlot {
+        known: true,
+        item: None,
+    };
+    let gear = crate::ActorEquipment {
+        main_hand: empty.clone(),
+        offhand: empty.clone(),
+        helmet: empty.clone(),
+        chestplate: empty.clone(),
+        leggings: empty.clone(),
+        boots: empty.clone(),
+        body: empty,
+    };
+    let row = Arc::new(ActorDetails {
+        equipment: Some(gear),
+        effects: Some(vec![crate::ActorEffect {
             effect_id: 19,
             ambient: true,
-        }])
+        }]),
     });
+    facts.actor_details = Some(Arc::new([(1, row.clone()), (2, row)].into()));
     let mut state = native.frame_transaction();
     assert!(state.read_actor_equipment(vec![1]).unwrap().is_err());
     assert!(state.read_actor_effects(vec![2]).unwrap().is_err());
@@ -1193,6 +1192,5 @@ fn actor_details_follow_lives_and_expire_with_callback_reads() {
     assert!(native.read_actor_equipment(vec![1]).unwrap().unwrap()[0].is_none());
     assert!(native.read_actor_effects(vec![1]).unwrap().unwrap()[0].is_none());
     native.player_state.revoke();
-    assert!(native.player_state.observations.actor_equipment.is_none());
-    assert!(native.player_state.observations.actor_effects.is_none());
+    assert!(native.player_state.observations.actor_details.is_none());
 }

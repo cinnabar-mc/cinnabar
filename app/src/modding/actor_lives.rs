@@ -85,14 +85,9 @@ mod tests {
             .unwrap();
     }
 
-    /// The same world supplies lives and lazy details, including unknown and known-empty cells.
-    #[test]
-    fn actor_details_use_current_world_evidence_only() {
-        use crate::modding::actor_details::{during_frame, effects, equipment, scope};
-        use protocol::{
-            ActorEvent, ActorMetadata, ActorMetadataUpdateEvent, ActorMetadataValue, WorldEvent,
-        };
-        let mut stream = chunk_pipeline::WorldStream::new(protocol::WorldBootstrap {
+    /// A world with a local player and no remote actors.
+    fn stream() -> chunk_pipeline::WorldStream {
+        chunk_pipeline::WorldStream::new(protocol::WorldBootstrap {
             dimension: 0,
             local_player_runtime_id: 1,
             local_player_unique_id: 1,
@@ -100,34 +95,85 @@ mod tests {
             world_spawn_position: [0; 3],
             air_network_id: 0,
             block_network_ids_are_hashes: false,
-        });
-        spawn(
-            &mut stream,
-            1,
-            2,
-            protocol::ActorKind::Entity {
-                identifier: "minecraft:bee".into(),
-            },
-            [0.; 3],
-        );
+        })
+    }
+
+    /// Readers for both imports on both kinds.
+    fn all_reads() -> crate::modding::actor_details::Readers {
+        let both = mod_host::module_observations::ActorImports {
+            equipment: true,
+            effects: true,
+        };
+        crate::modding::actor_details::Readers {
+            players: both,
+            entities: both,
+        }
+    }
+
+    /// Changes the visible effect word through actor metadata.
+    fn effects(
+        stream: &mut chunk_pipeline::WorldStream,
+        sequence: u64,
+        runtime_id: u64,
+        packed: i64,
+    ) {
+        use protocol::{
+            ActorEvent, ActorMetadata, ActorMetadataUpdateEvent, ActorMetadataValue, WorldEvent,
+        };
+        stream
+            .submit(
+                sequence,
+                WorldEvent::Actor(ActorEvent::Metadata(ActorMetadataUpdateEvent {
+                    dimension: 0,
+                    runtime_id,
+                    metadata: [ActorMetadata {
+                        key: protocol_ids::ActorDataKey::VisibleMobEffects.wire_value(),
+                        value: ActorMetadataValue::Long(packed),
+                    }]
+                    .into(),
+                    properties: [].into(),
+                    tick: 0,
+                })),
+            )
+            .unwrap();
+    }
+
+    /// Frozen rows survive hand, armor, registry and metadata updates and ID reuse.
+    #[test]
+    fn actor_details_reuse_only_unchanged_rows() {
+        use crate::modding::actor_details::Snapshot;
+        use protocol::{ActorKind, WorldEvent};
+        let mut stream = stream();
+        let mut cache = Snapshot::default();
+        let kind = || ActorKind::Entity {
+            identifier: "minecraft:bee".into(),
+        };
+        spawn(&mut stream, 1, 2, kind(), [0.; 3]);
         spawn(
             &mut stream,
             2,
             3,
-            protocol::ActorKind::Player {
+            ActorKind::Player {
                 uuid: [3; 16],
                 username: "fixture".into(),
             },
             [0.; 3],
         );
-        let initial = scope(stream.authority());
-        during_frame(Some(stream.authority()), || {
-            assert!(!equipment(initial, 2).unwrap().main_hand.known);
-            let player = equipment(initial, 3).unwrap();
-            assert!(player.main_hand.known && player.main_hand.item.is_none());
-            assert!(!player.offhand.known && !player.body.known);
-            assert!(effects(initial, 2).is_none());
-        });
+        assert!(
+            cache
+                .capture(stream.authority(), Default::default())
+                .is_none()
+        );
+        let capture = |cache: &mut Snapshot, stream: &chunk_pipeline::WorldStream| {
+            cache.capture(stream.authority(), all_reads()).unwrap()
+        };
+        let first = capture(&mut cache, &stream);
+        assert!(Arc::ptr_eq(&first, &capture(&mut cache, &stream)));
+        assert!(!first[&2].equipment.as_ref().unwrap().main_hand.known);
+        let player = first[&3].equipment.as_ref().unwrap();
+        assert!(player.main_hand.known && player.main_hand.item.is_none());
+        assert!(!player.offhand.known && !player.body.known);
+        assert!(first[&2].effects.is_none());
         let item = protocol::NetworkItemStack {
             network_id: 42,
             count: 3,
@@ -146,6 +192,21 @@ mod tests {
                 }),
             )
             .unwrap();
+        let hand = capture(&mut cache, &stream);
+        assert!(!Arc::ptr_eq(&first[&2], &hand[&2]));
+        assert!(Arc::ptr_eq(&first[&3], &hand[&3]));
+        assert_eq!(
+            hand[&2]
+                .equipment
+                .as_ref()
+                .unwrap()
+                .offhand
+                .item
+                .as_ref()
+                .unwrap()
+                .count,
+            3
+        );
         stream
             .submit(
                 4,
@@ -159,59 +220,83 @@ mod tests {
                 })),
             )
             .unwrap();
-        for (sequence, packed) in [(5, (19 << 8) | 3), (6, 0)] {
-            stream
-                .submit(
-                    sequence,
-                    WorldEvent::Actor(ActorEvent::Metadata(ActorMetadataUpdateEvent {
-                        dimension: 0,
-                        runtime_id: 2,
-                        metadata: [ActorMetadata {
-                            key: protocol_ids::ActorDataKey::VisibleMobEffects.wire_value(),
-                            value: ActorMetadataValue::Long(packed),
-                        }]
-                        .into(),
-                        properties: [].into(),
-                        tick: 0,
-                    })),
-                )
-                .unwrap();
-            let current = scope(stream.authority());
-            during_frame(Some(stream.authority()), || {
-                assert!(equipment(initial, 2).is_none());
-                let gear = equipment(current, 2).unwrap();
-                assert_eq!(gear.offhand.item.unwrap().count, 3);
-                assert_eq!(gear.body.item.unwrap().network_id, 42);
-                assert!(gear.helmet.known && gear.helmet.item.is_none());
-                let rows = effects(current, 2).unwrap();
-                if packed == 0 {
-                    assert!(rows.is_empty());
-                } else {
-                    assert_eq!(
-                        rows.iter()
-                            .map(|r| (r.effect_id, r.ambient))
-                            .collect::<Vec<_>>(),
-                        [(1, true), (19, false)]
-                    );
-                }
-            });
+        let armor = capture(&mut cache, &stream);
+        assert!(!Arc::ptr_eq(&hand[&2], &armor[&2]));
+        let gear = armor[&2].equipment.as_ref().unwrap();
+        assert_eq!(gear.body.item.as_ref().unwrap().network_id, 42);
+        assert!(gear.helmet.known && gear.helmet.item.is_none());
+        assert!(stream.seed_item_registry(
+            protocol::test_support::items::named_empty_item_registry("test:gear", 42, false)
+        ));
+        let registry = capture(&mut cache, &stream);
+        let changed = registry[&2].equipment.as_ref().unwrap();
+        for cell in [&changed.offhand, &changed.body] {
+            assert_eq!(
+                cell.item.as_ref().unwrap().identifier.as_deref(),
+                Some("test:gear")
+            );
         }
-        assert!(equipment(initial, 2).is_none() && effects(initial, 2).is_none());
+        assert_ne!(
+            gear.body.item.as_ref().unwrap().identifier.as_deref(),
+            Some("test:gear")
+        );
+        effects(&mut stream, 5, 2, (19 << 8) | 3);
+        let active = capture(&mut cache, &stream);
+        effects(&mut stream, 6, 2, 0);
+        let cleared = capture(&mut cache, &stream);
+        assert!(cleared[&2].effects.as_ref().unwrap().is_empty());
+        assert_eq!(
+            active[&2]
+                .effects
+                .as_ref()
+                .unwrap()
+                .iter()
+                .map(|r| (r.effect_id, r.ambient))
+                .collect::<Vec<_>>(),
+            [(1, true), (19, false)]
+        );
+        spawn(&mut stream, 7, 2, kind(), [0.; 3]);
+        let spawned = capture(&mut cache, &stream);
+        assert!(spawned[&2].effects.is_none());
+        assert!(!spawned[&2].equipment.as_ref().unwrap().body.known);
+        spawn(&mut stream, 8, 2, kind(), [0.; 3]);
+        assert!(!Arc::ptr_eq(
+            &spawned[&2],
+            &capture(&mut cache, &stream)[&2]
+        ));
+        stream
+            .submit(
+                9,
+                WorldEvent::Actor(protocol::ActorEvent::Remove(protocol::ActorRemoveEvent {
+                    dimension: 0,
+                    unique_id: 2,
+                })),
+            )
+            .unwrap();
+        assert!(!capture(&mut cache, &stream).contains_key(&2));
+        stream
+            .submit(
+                10,
+                WorldEvent::ChangeDimension(protocol::ChangeDimensionEvent {
+                    dimension: 1,
+                    position: [0.; 3],
+                    ..Default::default()
+                }),
+            )
+            .unwrap();
+        assert!(capture(&mut cache, &stream).is_empty());
+        assert!(
+            cache
+                .capture(stream.authority(), Default::default())
+                .is_none()
+        );
     }
 
     /// Every admitted actor is published, however far away and however many, sorted with its
     /// kind and current life; the publication's allocation is reused once released.
     #[test]
     fn lives_cover_every_admitted_actor_beyond_the_actor_reads() {
-        let mut stream = chunk_pipeline::WorldStream::new(protocol::WorldBootstrap {
-            dimension: 0,
-            local_player_runtime_id: 1,
-            local_player_unique_id: 1,
-            player_position: [0.; 3],
-            world_spawn_position: [0; 3],
-            air_network_id: 0,
-            block_network_ids_are_hashes: false,
-        });
+        let mut stream = stream();
         let count = 2 * mod_api::MAX_OBSERVED_ACTORS as u64;
         for index in 0..count {
             let runtime_id = count + 1 - index;

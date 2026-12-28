@@ -181,7 +181,10 @@ impl State {
     fn read_admitted<T>(
         &mut self,
         runtime_ids: Vec<u64>,
-        read: impl Fn(crate::module_observations::ActorLifeObservation) -> Option<T>,
+        read: impl Fn(
+            crate::module_observations::ActorLifeObservation,
+            &crate::module_observations::ModuleObservations,
+        ) -> Option<T>,
     ) -> Result<Result<Vec<Option<T>>, String>> {
         self.player_state.read_budget()?;
         if runtime_ids.len() > mod_api::MAX_ACTOR_LIFE_READS {
@@ -203,7 +206,11 @@ impl State {
                 } else {
                     self.grants.entities
                 };
-                if granted { read(observed) } else { None }
+                if granted {
+                    read(observed, &self.player_state.observations)
+                } else {
+                    None
+                }
             })
             .collect()))
     }
@@ -288,17 +295,20 @@ impl cinnabar::extension::player_state::Host for State {
         &mut self,
         runtime_ids: Vec<u64>,
     ) -> Result<Result<Vec<Option<crate::ActorLife>>, String>> {
-        self.read_admitted(runtime_ids, |row| Some(row.life))
+        self.read_admitted(runtime_ids, |row, _| Some(row.life))
     }
 
     fn read_actor_equipment(
         &mut self,
         runtime_ids: Vec<u64>,
     ) -> Result<Result<Vec<Option<crate::ActorEquipment>>, String>> {
-        let scope = self.player_state.observations.actor_scope;
-        let lookup = self.player_state.observations.actor_equipment;
-        self.read_admitted(runtime_ids, |row| {
-            let equipment = lookup?(scope, row.runtime_id)?;
+        self.read_admitted(runtime_ids, |row, facts| {
+            let equipment = facts
+                .actor_details
+                .as_ref()?
+                .get(&row.runtime_id)?
+                .equipment
+                .as_ref()?;
             let valid = [
                 &equipment.main_hand,
                 &equipment.offhand,
@@ -310,7 +320,7 @@ impl cinnabar::extension::player_state::Host for State {
             ]
             .into_iter()
             .all(valid_slot);
-            valid.then_some(equipment)
+            valid.then(|| equipment.clone())
         })
     }
 
@@ -318,11 +328,15 @@ impl cinnabar::extension::player_state::Host for State {
         &mut self,
         runtime_ids: Vec<u64>,
     ) -> Result<Result<Vec<Option<Vec<crate::ActorEffect>>>, String>> {
-        let scope = self.player_state.observations.actor_scope;
-        let lookup = self.player_state.observations.actor_effects;
-        self.read_admitted(runtime_ids, |row| {
-            lookup?(scope, row.runtime_id)
+        self.read_admitted(runtime_ids, |row, facts| {
+            facts
+                .actor_details
+                .as_ref()?
+                .get(&row.runtime_id)?
+                .effects
+                .as_ref()
                 .filter(|effects| effects.len() <= mod_api::MAX_ACTOR_EFFECTS)
+                .cloned()
         })
     }
 

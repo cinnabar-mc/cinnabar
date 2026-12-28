@@ -687,7 +687,7 @@ read-actor-equipment: func(runtime-ids: list<u64>) -> result<list<option<actor-e
 
 One entry per ID, with the same admission, grants, order, MAX_ACTOR_LIFE_READS
 limit and shared allowance as read-actor-lives. The local player gives none.
-After suspension, an advanced actor stream also gives none.
+Rows are frozen when the callback starts.
 
 Types: [`actor-equipment`](player-state.md#type-actor-equipment).
 

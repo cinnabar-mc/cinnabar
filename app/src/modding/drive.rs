@@ -185,6 +185,7 @@ pub(super) fn drive_mod(
         gameplay.apply_movement_intents(None, false);
         gameplay.apply_control_modes(None);
         gameplay.apply_movement_input(None, false, &ui);
+        module_observer.clear_details();
         return;
     };
     if extension.suspended {
@@ -225,6 +226,7 @@ pub(super) fn drive_mod(
             );
         }
         clear_touch_buttons(&mut presentation);
+        module_observer.clear_details();
         return;
     }
     // Screen authority and cursor capture may change after wheel input was staged.
@@ -306,7 +308,7 @@ pub(super) fn drive_mod(
         world_observation.as_ref(),
         &player_runtime,
         Some(&interaction),
-        readers.actors,
+        &readers,
     );
     let (chat, sidebar) = snapshots.hud(
         &ui,
@@ -366,52 +368,43 @@ pub(super) fn drive_mod(
         local_worlds.as_deref(),
         gameplay.session.as_deref(),
     );
-    let frame = multi::FrameInput {
-        pressed,
-        controls: &controls,
-        native_editing,
-        previous_cues: &previous_cues,
-        player_state: player_state.as_ref(),
-        world_observation: world_observation.as_ref(),
-        fps,
-        modules: Some(&modules),
-        sidebar,
-        chat,
-        chat_events: &chat_events,
-        gameplay_facts: gameplay.facts(
-            captured && !absorbed,
-            readers.terrain.then_some(block_pick),
-            cameras.single().ok().map(|(camera, _)| camera),
-            world_observation
-                .as_ref()
-                .and(damage_shake.as_deref())
-                .and_then(|shake| shake.0),
-            camera
-                .as_deref()
-                .filter(|_| gameplay.live_world(&ui))
-                .map(|camera| camera.player_perspective()),
-        ),
-    };
-    let actor_world = gameplay
-        .world
-        .as_ref()
-        .filter(|_| !modules.actor_lives.is_empty())
-        .and_then(|world| world.stream())
-        .map(|stream| stream.authority());
-    actor_details::during_frame(actor_world, || {
-        multi::run_frame_callbacks(
-            &mut extension.hosts,
-            frame,
-            |grants| {
-                let snapshot = gameplay.snapshot(captured && !absorbed, grants);
-                let movement = gameplay.movement_snapshot(captured && !absorbed, grants, &ui);
-                (snapshot, movement)
-            },
-            |index, error| {
-                callback_failures.push((index, error));
-            },
-        )
-    });
+    multi::run_frame_callbacks(
+        &mut extension.hosts,
+        multi::FrameInput {
+            pressed,
+            controls: &controls,
+            native_editing,
+            previous_cues: &previous_cues,
+            player_state: player_state.as_ref(),
+            world_observation: world_observation.as_ref(),
+            fps,
+            modules: Some(&modules),
+            sidebar,
+            chat,
+            chat_events: &chat_events,
+            gameplay_facts: gameplay.facts(
+                captured && !absorbed,
+                readers.terrain.then_some(block_pick),
+                cameras.single().ok().map(|(camera, _)| camera),
+                world_observation
+                    .as_ref()
+                    .and(damage_shake.as_deref())
+                    .and_then(|shake| shake.0),
+                camera
+                    .as_deref()
+                    .filter(|_| gameplay.live_world(&ui))
+                    .map(|camera| camera.player_perspective()),
+            ),
+        },
+        |grants| {
+            let snapshot = gameplay.snapshot(captured && !absorbed, grants);
+            let movement = gameplay.movement_snapshot(captured && !absorbed, grants, &ui);
+            (snapshot, movement)
+        },
+        |index, error| {
+            callback_failures.push((index, error));
+        },
+    );
     if panel_was_recovering && !extension.hosts.host(panel_owner).is_recovering() {
         presentation.mod_ui_mut().cancel_mod_panel_edit();
         presentation.mod_ui_mut().cancel_mod_panel_pointer_input();

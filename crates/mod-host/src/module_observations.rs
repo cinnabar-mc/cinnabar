@@ -25,16 +25,21 @@ pub struct RecordedCombatObservation {
     pub life: Option<u64>,
 }
 
-/// The world and actor stream frontier that supplied the admitted IDs.
+/// Actor reads a component imports, independent of its current grants.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub struct ActorScope {
-    pub session: u64,
-    pub dimension: i32,
-    pub sequence: u64,
+pub struct ActorImports {
+    pub equipment: bool,
+    pub effects: bool,
 }
 
-/// A borrowed-world lookup must decline a suspended callback whose scope has expired.
-pub type ActorLookup<T> = fn(ActorScope, u64) -> Option<T>;
+/// One remote actor's immutable observations at callback entry.
+pub struct ActorDetails {
+    pub equipment: Option<crate::ActorEquipment>,
+    pub effects: Option<Vec<crate::ActorEffect>>,
+}
+
+/// A frame shares one table, including unchanged rows from previous frames.
+pub type ActorRows = std::collections::HashMap<u64, Arc<ActorDetails>>;
 
 /// Callback-scoped read-only facts captured by native owning adapters.
 #[derive(Clone, Default)]
@@ -51,10 +56,8 @@ pub struct ModuleObservations {
     /// Every admitted actor in the current dimension, sorted by runtime ID; shared by every mod
     /// in one frame.
     pub actor_lives: Arc<Vec<ActorLifeObservation>>,
-    pub actor_scope: ActorScope,
-    /// Lazy lookups into the frame's world, called only after admission and kind checks.
-    pub actor_equipment: Option<ActorLookup<crate::ActorEquipment>>,
-    pub actor_effects: Option<ActorLookup<Vec<crate::ActorEffect>>>,
+    /// Absent when no active component imports either read with a matching grant.
+    pub actor_details: Option<Arc<ActorRows>>,
 }
 
 /// Checks one finite world vector without inventing missing native evidence.
