@@ -108,7 +108,6 @@ pub const MAX_CONTAINER_SLOTS: usize = 4_096;
 pub const MAX_ITEM_NBT_BYTES: usize = 1_048_576;
 pub const MAX_STACK_RESPONSES: usize = 512;
 pub const MAX_RESPONSE_CONTAINERS: usize = 128;
-pub const MAX_ITEM_EXTRA_BYTES: usize = 64 * 1_024;
 pub const MAX_RESPONSE_NAME_BYTES: usize = 1_024;
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
@@ -334,8 +333,6 @@ pub enum InventoryPacketError {
     TooManySlots { count: usize, max: usize },
     #[error("item NBT has {bytes} bytes, exceeding {max}")]
     ItemNbtTooLarge { bytes: usize, max: usize },
-    #[error("item extra data has {bytes} bytes, exceeding {max}")]
-    ItemExtraTooLarge { bytes: usize, max: usize },
     #[error("stack response packet has {count} responses, exceeding {max}")]
     TooManyResponses { count: usize, max: usize },
     #[error("stack response has {count} containers, exceeding {max}")]
@@ -835,12 +832,6 @@ fn make_stack(
             stack_network_id,
         ));
     }
-    if extra_data.len() > MAX_ITEM_EXTRA_BYTES {
-        return Err(InventoryPacketError::ItemExtraTooLarge {
-            bytes: extra_data.len(),
-            max: MAX_ITEM_EXTRA_BYTES,
-        });
-    }
     let extra_data = crate::item::readable_user_data(extra_data);
     Ok(NetworkItemStack {
         network_id,
@@ -854,12 +845,6 @@ fn make_stack(
 }
 
 fn validate_stack_shape(stack: &NetworkItemStack) -> Result<(), InventoryPacketError> {
-    if stack.extra_data.len() > MAX_ITEM_EXTRA_BYTES {
-        return Err(InventoryPacketError::ItemExtraTooLarge {
-            bytes: stack.extra_data.len(),
-            max: MAX_ITEM_EXTRA_BYTES,
-        });
-    }
     if stack.is_empty() {
         if stack != &NetworkItemStack::empty() {
             return Err(InventoryPacketError::ContradictoryEmptyItem);

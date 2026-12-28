@@ -71,11 +71,10 @@ three close/reopen cycles. Screenshots remain local, outside git.
 
 Real drop/pickup also passed through the separate
 [normal transaction receive path](inventory-normal-transactions.md).
-Existing bounded transport-pressure,
-timeout/refresh recovery, registry-change recovery, and multi-screen UI admission
-policies remain Cinnabar safety policies, not a claim that every vanilla inventory
-manager lifecycle and arbitrary container has been reproduced.
-Vanilla keeps no response deadline, so these refusals are bounded: when no
-authoritative restatement arrives within `INVENTORY_RECOVERY_WINDOW_MILLIS`, the
-ledger trusts its retained cells again. Unanswered predictions stay presented and
-still settle on a late answer, as vanilla's do.
+Bounded transport pressure, request retirement on a registry change or a full
+refresh, and multi-screen UI admission remain Cinnabar policies, not a claim that
+every vanilla inventory manager lifecycle and arbitrary container has been reproduced.
+As in vanilla, no missing answer refuses a gesture. An unanswered prediction stays
+presented, later gestures build on it, and a late answer still settles it. Unlike
+vanilla, a request unanswered after `INVENTORY_REQUEST_TIMEOUT_MILLIS` is dropped once
+the server restates every surface it touched.

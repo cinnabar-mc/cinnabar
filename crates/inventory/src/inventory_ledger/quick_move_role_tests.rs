@@ -511,7 +511,7 @@ fn registry_role_changes_retire_unsent_quick_moves_and_restore_the_source() {
 }
 
 #[test]
-fn a_role_change_after_transport_requires_authoritative_recovery() {
+fn a_role_change_after_transport_routes_the_next_move_by_the_new_role() {
     let entry = tagged_entry("custom:ruby_ingot", "minecraft:trim_materials", None);
     let mut ledger = ledger(&entry, 0);
     open(&mut ledger, protocol::WINDOW_TYPE_SMITHING_TABLE);
@@ -523,11 +523,7 @@ fn a_role_change_after_transport_requires_authoritative_recovery() {
     assert_eq!(ledger.pending_request_count(), 0);
     assert!(ledger.pending_batch().unwrap().is_none());
     assert!(ledger.target_stack(InventoryTarget::Craft(52)).is_none());
-    assert!(ledger.resync_required());
-    assert_eq!(
-        ledger.begin_quick_move(InventoryTarget::Player(SOURCE_SLOT)),
-        Err(InventoryGestureError::ResyncRequired)
-    );
+    assert_quick_move(&mut ledger, &replacement, InventoryTarget::Craft(53));
 }
 
 #[test]
@@ -627,17 +623,9 @@ fn assert_station_route_refresh(
             assert_eq!(ledger.pending_request_count(), 0, "{identifier}");
             assert!(ledger.pending_batch().unwrap().is_none());
             assert!(ledger.target_stack(old_target).is_none());
-            if transported {
-                assert!(ledger.resync_required());
-                assert_eq!(
-                    ledger.begin_quick_move(InventoryTarget::Player(SOURCE_SLOT)),
-                    Err(InventoryGestureError::ResyncRequired),
-                );
-            } else {
-                assert_eq!(ledger.displayed_stack(SOURCE_SLOT), Some(&source));
-                assert!(!ledger.resync_required());
-                assert_quick_move(&mut ledger, replacement, new_target);
-            }
+            assert_eq!(ledger.displayed_stack(SOURCE_SLOT), Some(&source));
+            assert!(!ledger.resync_required());
+            assert_quick_move(&mut ledger, replacement, new_target);
         }
     }
 }

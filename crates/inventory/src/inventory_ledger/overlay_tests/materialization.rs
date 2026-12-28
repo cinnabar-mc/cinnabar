@@ -28,7 +28,7 @@ fn oversized_response_item_data_preserves_usable_backing() {
         ("New", "Filtered", 0),
         ("New", "Filtered", 3),
     ] {
-        let original = padded_stack(protocol::MAX_ITEM_EXTRA_BYTES);
+        let original = padded_stack(protocol::MAX_ITEM_NBT_BYTES);
         let mut ledger = open_ledger(&[(0, original.clone())]);
         let request = ledger
             .begin_drop(DropSource::Target(InventoryTarget::Player(0)), Some(1))
@@ -68,9 +68,9 @@ fn oversized_response_item_data_preserves_usable_backing() {
     }
 }
 
-/// Corrections may fill the descriptor exactly and still serialize in a later normal drop.
+/// Corrections may fill the edit limit exactly and still serialize in a later normal drop.
 #[test]
-fn response_item_data_at_descriptor_limit_remains_usable() {
+fn response_item_data_at_the_edit_limit_remains_usable() {
     let edit = protocol::ItemNbtEdit {
         damage: Some(3),
         custom_name: Some(Some("New".into())),
@@ -82,7 +82,7 @@ fn response_item_data_at_descriptor_limit_remains_usable() {
         .unwrap()
         .len()
         - probe.extra_data.len();
-    let original = padded_stack(protocol::MAX_ITEM_EXTRA_BYTES - growth);
+    let original = padded_stack(protocol::MAX_ITEM_NBT_BYTES - growth);
     let mut ledger = open_ledger(&[(0, original)]);
     let request = ledger
         .begin_drop(DropSource::Target(InventoryTarget::Player(0)), Some(1))
@@ -103,7 +103,7 @@ fn response_item_data_at_descriptor_limit_remains_usable() {
 
     assert_eq!(ledger.authoritative_slot_revision(0), Some(revision + 1));
     let retained = ledger.displayed_stack(0).unwrap();
-    assert_eq!(retained.extra_data.len(), protocol::MAX_ITEM_EXTRA_BYTES);
+    assert_eq!(retained.extra_data.len(), protocol::MAX_ITEM_NBT_BYTES);
     assert_eq!((retained.count, retained.stack_network_id), (2, 12));
     assert_eq!(
         protocol::item_custom_name(&retained.extra_data).as_deref(),

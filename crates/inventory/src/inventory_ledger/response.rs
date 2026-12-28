@@ -146,9 +146,6 @@ impl PlayerInventoryLedger {
                     pending.request_id == response.request_id
                 }
             }) else {
-                if !accepted {
-                    self.settle_abandoned_rejection(response.request_id);
-                }
                 continue;
             };
             let request = self.queue.remove(index).expect("index observed");
@@ -211,12 +208,6 @@ pub(super) fn apply_response_item_data(
                 ..Default::default()
             },
         )?;
-        if extra_data.len() > protocol::MAX_ITEM_EXTRA_BYTES {
-            tracing::warn!(target: "cinnabar::inventory_requests",
-                bytes = extra_data.len(), max = protocol::MAX_ITEM_EXTRA_BYTES,
-                "skipping oversized response item data");
-            return None;
-        }
         held.stack.nbt_digest = Sha256::digest(&extra_data).into();
         held.stack.extra_data = extra_data;
     }

@@ -440,7 +440,7 @@ fn unsupported_stack_shapes_never_guess_a_merge_rule_and_registry_shapes_bind_na
 }
 
 #[test]
-fn equivalent_registry_repeats_preserve_pending_but_replacement_requires_resync() {
+fn equivalent_registry_repeats_preserve_pending_but_replacement_drops_it() {
     for admitted in [false, true] {
         let original = apple_registry();
         let mut ledger = player_ledger(Some(original.clone()), stack(6, 60, 60), stack(6, 33, 33));
@@ -465,9 +465,9 @@ fn equivalent_registry_repeats_preserve_pending_but_replacement_requires_resync(
             false,
         )]));
         assert_eq!(ledger.pending_request_id(), None);
-        assert!(ledger.resync_required());
         ledger.apply(&response(request, StackResponseStatus::Accepted));
         assert_eq!(ledger.pending_request_id(), None);
+        assert!(ledger.begin_click(0).is_ok());
     }
 }
 
@@ -516,14 +516,21 @@ fn capacity_only_change_rebinds_future_merges_without_invalidating_idle_cells() 
             false,
         )]));
         assert_eq!(pending.pending_request_id(), None);
-        assert_eq!(pending.resync_required(), admitted);
+        assert!(!pending.resync_required());
     }
 }
 
 #[test]
-fn unsupported_identifier_rebind_still_invalidates_retained_cells() {
+fn unsupported_identifier_rebind_drops_the_old_items_response_data() {
     let original = registry(vec![entry(91, "minecraft:custom_a", None, true, false)]);
     let mut ledger = player_ledger(Some(original), stack(91, 60, 1), stack(91, 33, 1));
+    ledger.set_confirmed_overlay(
+        Cell::Inventory(0),
+        super::StackResponseOverlay {
+            custom_name: Some(Arc::from("Named by the old item")),
+            ..Default::default()
+        },
+    );
     ledger.apply_registry(&registry(vec![entry(
         91,
         "minecraft:custom_b",
@@ -531,11 +538,11 @@ fn unsupported_identifier_rebind_still_invalidates_retained_cells() {
         true,
         false,
     )]));
-    assert!(ledger.resync_required());
+    assert!(ledger.presented_slot_overlay(0).is_none());
 }
 
 #[test]
-fn reused_runtime_id_requires_restated_cells_before_using_new_binding() {
+fn reused_runtime_id_follows_its_new_binding() {
     let mut ledger = player_ledger(Some(apple_registry()), stack(6, 60, 60), stack(6, 33, 3));
     ledger.apply_registry(&registry(vec![entry(
         6,
@@ -544,10 +551,10 @@ fn reused_runtime_id_requires_restated_cells_before_using_new_binding() {
         false,
         true,
     )]));
-    assert!(ledger.resync_required());
     assert_eq!(
         ledger.begin_click(0),
-        Err(InventoryGestureError::ResyncRequired)
+        Err(InventoryGestureError::InvalidRequest),
+        "sixty of the old item leave no room under the new capacity"
     );
 
     let mut slots = vec![NetworkItemStack::default(); PLAYER_INVENTORY_SLOT_COUNT];
@@ -557,9 +564,7 @@ fn reused_runtime_id_requires_restated_cells_before_using_new_binding() {
         slots: slots.into(),
         storage_item: NetworkItemStack::default(),
     }));
-    assert!(ledger.resync_required());
     ledger.apply(&cursor_content(stack(6, 71, 1)));
-    assert!(!ledger.resync_required());
     assert_eq!(ledger.begin_click(0), Ok(-3));
     assert_eq!(ledger.displayed_stack(0).unwrap().count, 16);
     assert!(ledger.cursor_stack().is_none());
@@ -624,14 +629,17 @@ fn accepted_and_rejected_occupied_merges_reconcile_or_rollback() {
 }
 
 #[test]
-fn accepted_partial_occupied_merge_requires_distinct_authoritative_identities() {
+fn accepted_partial_occupied_merge_keeps_the_identities_the_server_states() {
     let mut ledger = player_ledger(Some(apple_registry()), stack(6, 60, 60), stack(6, 33, 33));
     let request = ledger.begin_click(0).unwrap();
     assert!(ledger.mark_transport_enqueued(10));
     ledger.apply(&accepted_response_with_ids(request, 77, 77));
 
-    assert!(ledger.resync_required());
     assert_eq!(ledger.pending_request_id(), None);
+    assert_eq!(ledger.displayed_stack(0).unwrap().stack_network_id, 77);
+    assert_eq!(ledger.cursor_stack().unwrap().stack_network_id, 77);
+    assert!(ledger.begin_take_count(1, 1).is_err(), "slot 1 is empty");
+    assert!(ledger.begin_click(1).is_ok());
 }
 
 #[test]
@@ -684,8 +692,10 @@ fn both_storage_sizes_merge_and_new_storage_generation_rejects_old_response() {
             position: [2, 64, 2],
             runtime_entity_id: -1,
         }));
+        let cursor = ledger.cursor_stack().cloned();
         ledger.apply(&response(request, StackResponseStatus::Accepted));
-        assert!(ledger.resync_required());
+        assert_eq!(ledger.cursor_stack(), cursor.as_ref());
+        assert!(ledger.storage_stack(2).is_none());
     }
 }
 
@@ -716,34 +726,9 @@ fn session_replacement_drops_registry_rules() {
     );
 }
 
-/// Registry invalidation still needs authoritative content after a rejection.
+/// A late rejection cannot bring back a cursor the server's close discarded.
 #[test]
-fn late_rejection_preserves_registry_identity_recovery() {
-    let mut ledger = player_ledger(Some(apple_registry()), stack(6, 60, 60), stack(6, 33, 33));
-    let request = ledger.begin_click(0).unwrap();
-    assert!(ledger.mark_transport_enqueued(10));
-    ledger.apply_registry(&registry(vec![entry(
-        6,
-        "minecraft:stick",
-        Some(64),
-        true,
-        false,
-    )]));
-    assert!(ledger.resync_required());
-    ledger.apply(&response(request, StackResponseStatus::Rejected));
-    assert!(
-        ledger.resync_required(),
-        "rejection did not restate item identity"
-    );
-    assert_eq!(
-        ledger.begin_click(0),
-        Err(InventoryGestureError::ResyncRequired)
-    );
-}
-
-/// Discarding a confirmed cursor needs recovery even when the request was rejected.
-#[test]
-fn late_rejection_preserves_discarded_personal_cursor_recovery() {
+fn late_rejection_keeps_a_discarded_personal_cursor_empty() {
     for target_count in [0, 60] {
         let target = if target_count == 0 {
             NetworkItemStack::default()
@@ -760,13 +745,10 @@ fn late_rejection_preserves_discarded_personal_cursor_recovery() {
         }));
         assert_eq!(ledger.cursor_stack(), None);
         ledger.apply(&response(request, StackResponseStatus::Rejected));
-        assert!(
-            ledger.resync_required(),
-            "the confirmed cursor was discarded"
-        );
+        assert_eq!(ledger.cursor_stack(), None);
         assert_eq!(
-            ledger.begin_world_drop(0, Some(1)),
-            Err(InventoryGestureError::ResyncRequired)
+            ledger.begin_world_drop(0, Some(1)).is_ok(),
+            target_count > 0
         );
     }
 }

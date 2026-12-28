@@ -24,10 +24,10 @@ pub(crate) fn validate_raw_inventory_packet(
                 );
             }
             for _ in 0..count {
-                scan_item_descriptor(&mut body, &mut semantic_error)?;
+                scan_item_descriptor(&mut body)?;
             }
             scan_full_container(&mut body)?;
-            scan_item_descriptor(&mut body, &mut semantic_error)?;
+            scan_item_descriptor(&mut body)?;
             true
         }
         PacketId::InventorySlot => {
@@ -38,9 +38,9 @@ pub(crate) fn validate_raw_inventory_packet(
                 scan_full_container(&mut body)?;
             }
             if read_presence(&mut body)? {
-                scan_item_descriptor(&mut body, &mut semantic_error)?;
+                scan_item_descriptor(&mut body)?;
             }
-            scan_item_descriptor(&mut body, &mut semantic_error)?;
+            scan_item_descriptor(&mut body)?;
             true
         }
         PacketId::ItemStackResponse => {
@@ -63,7 +63,7 @@ pub(crate) fn validate_raw_inventory_packet(
                 );
             }
             for _ in 0..count {
-                scan_item_descriptor(&mut body, &mut semantic_error)?;
+                scan_item_descriptor(&mut body)?;
             }
             true
         }
@@ -177,34 +177,15 @@ fn scan_response_name(
 /// net ID (presence byte then one zigzag varint -- the old model wrote two
 /// varints here for its `empty`/`id` pair), `block_runtime_id` varint, and the
 /// length-prefixed user-data buffer.
-fn scan_item_descriptor(
-    body: &mut Bytes,
-    semantic_error: &mut Option<InventoryPacketError>,
-) -> Result<(), InventoryPacketError> {
+fn scan_item_descriptor(body: &mut Bytes) -> Result<(), InventoryPacketError> {
     take_bytes(body, 4)?;
     read_var_i32(body)?;
     if read_presence(body)? {
         read_var_i32(body)?;
     }
     read_var_i32(body)?;
-    scan_item_extra(body, semantic_error)
-}
-
-fn scan_item_extra(
-    body: &mut Bytes,
-    semantic_error: &mut Option<InventoryPacketError>,
-) -> Result<(), InventoryPacketError> {
-    let bytes = read_count(body)?;
-    if bytes > MAX_ITEM_EXTRA_BYTES {
-        defer_inventory_error(
-            semantic_error,
-            InventoryPacketError::ItemExtraTooLarge {
-                bytes,
-                max: MAX_ITEM_EXTRA_BYTES,
-            },
-        );
-    }
-    take_bytes(body, bytes)
+    let user_data_bytes = read_count(body)?;
+    take_bytes(body, user_data_bytes)
 }
 
 fn scan_full_container(body: &mut Bytes) -> Result<(), InventoryPacketError> {

@@ -123,9 +123,10 @@ fn complete_oversized_inventory_content_remains_semantic_without_owned_decode() 
     ));
 }
 
+/// The raw gate bounds an item's user data only by the packet that carries it.
 #[test]
-fn complete_oversized_item_extra_remains_semantic_without_owned_decode() {
-    let extra_len = crate::MAX_ITEM_EXTRA_BYTES + 1;
+fn large_item_user_data_passes_the_raw_gate() {
+    let extra_len = 300_000;
     let mut body = BytesMut::new();
     body.put_u8(0);
     write_var_u32(&mut body, 0);
@@ -138,21 +139,17 @@ fn complete_oversized_item_extra_remains_semantic_without_owned_decode() {
     write_var_u32(&mut body, 0);
     write_var_u32(&mut body, extra_len as u32);
     body.resize(body.len() + extra_len, 0);
-    let decoder_called = Cell::new(false);
 
-    let error = decode_world_raw_with(raw_packet(PacketId::InventorySlot, &body), 0, |_| {
-        decoder_called.set(true);
-        unreachable!("semantic extra-size rejection precedes owned decode")
-    })
-    .expect_err("complete oversized item extra");
-
-    assert!(!decoder_called.get());
-    assert!(matches!(
-        error,
-        ProtocolError::World(WorldPacketError::Inventory(
-            InventoryPacketError::ItemExtraTooLarge { bytes, .. }
-        )) if bytes == extra_len
-    ));
+    let event = decode_world_raw_with(
+        raw_packet(PacketId::InventorySlot, &body),
+        0,
+        super::decode_test_raw,
+    )
+    .expect("an item with large user data");
+    let Some(crate::WorldEvent::Inventory(crate::InventoryEvent::Slot(slot))) = event else {
+        panic!("the slot must reach the inventory ledger");
+    };
+    assert_eq!(slot.stack.extra_data.len(), extra_len);
 }
 
 #[test]

@@ -461,14 +461,14 @@ fn live_inventory_items_check_extra_length_before_owned_decoder() {
     let mut content = Vec::new();
     wire::Writer::new(&mut content).write_var_u32(0).unwrap();
     wire::Writer::new(&mut content).write_var_u32(1).unwrap();
-    append_item_v4_prefix(&mut content, (crate::MAX_ITEM_EXTRA_BYTES + 1) as u32);
+    append_item_v4_prefix(&mut content, 65_537);
 
     let mut slot = Vec::new();
     wire::Writer::new(&mut slot).write_var_u32(0).unwrap();
     wire::Writer::new(&mut slot).write_var_u32(0).unwrap();
     slot.put_u8(0);
     slot.put_u8(0);
-    append_item_new_prefix(&mut slot, (crate::MAX_ITEM_EXTRA_BYTES + 1) as u32);
+    append_item_new_prefix(&mut slot, 65_537);
 
     for (id, body) in [
         (PacketId::InventoryContent, content),
@@ -478,9 +478,9 @@ fn live_inventory_items_check_extra_length_before_owned_decoder() {
         let decoder_called = Cell::new(false);
         let error = decode_world_raw_with(raw, 0, |_| {
             decoder_called.set(true);
-            panic!("oversized item extra must fail before owned decoding")
+            panic!("item extra past the packet must fail before owned decoding")
         })
-        .expect_err("oversized item extra");
+        .expect_err("item extra past the packet");
         assert!(!decoder_called.get());
         assert!(matches!(
             error,

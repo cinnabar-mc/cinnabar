@@ -1,6 +1,6 @@
 //! Compares item user data without treating compound entry order as identity.
 
-use super::{MAX_ITEM_EXTRA_BYTES, read_i32_le, read_u8, read_u16_le, skip_le_payload};
+use super::{read_i32_le, read_u8, read_u16_le, skip_le_payload};
 
 /// Borrows a compound entry's name, tag type, and payload bytes.
 type CompoundEntry<'a> = (&'a [u8], u8, &'a [u8]);
@@ -28,9 +28,6 @@ fn compare_extra(a: &[u8], b: &[u8]) -> Option<bool> {
 
 /// Borrows the compound body and trailing lists, normalizing an absent compound.
 fn split_extra(extra: &[u8]) -> Option<(&[u8], &[u8])> {
-    if extra.len() > MAX_ITEM_EXTRA_BYTES {
-        return None;
-    }
     if extra.is_empty() {
         return Some((&[0], &[0; 8]));
     }
@@ -190,6 +187,19 @@ mod tests {
                 &extra(&[changed, b.clone()].concat())
             ));
         }
+    }
+
+    /// Large containers compare by value too, so entry order never makes them differ.
+    #[test]
+    fn large_compounds_ignore_order() {
+        let mut books = 100_000i32.to_le_bytes().to_vec();
+        books.resize(books.len() + 100_000, 7);
+        let books = field(7, b"books", &books);
+        let color = field(3, b"color", &2i32.to_le_bytes());
+        assert!(same_extra(
+            &extra(&[books.clone(), color.clone()].concat()),
+            &extra(&[color, books].concat())
+        ));
     }
 
     #[test]

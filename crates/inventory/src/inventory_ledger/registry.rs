@@ -101,7 +101,7 @@ impl PlayerInventoryLedger {
             .collect();
         self.abandon_requests(|pending| affected_requests.contains(&pending.request_id));
         for cell in affected_cells {
-            self.mark_cell_recovery(cell);
+            self.forget_cell_history(cell);
         }
         self.item_registry = Some(std::sync::Arc::new(next));
         self.item_facts = facts;

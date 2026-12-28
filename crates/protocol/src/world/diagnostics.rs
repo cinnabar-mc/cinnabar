@@ -77,12 +77,11 @@ fn summarize_heightmap(kind: u8, rows: Option<&[Vec<wire::I8>; 16]>) -> Heightma
     result
 }
 
-/// The first [`super::MAX_DIMENSION_DEFINITIONS`] advertised dimension bounds.
+/// Every advertised dimension's bounds, in packet order.
 pub(super) fn normalize_dimension_data(packet: DimensionData) -> Vec<DimensionHeightDiagnostic> {
     packet
         .definitions
         .into_iter()
-        .take(super::MAX_DIMENSION_DEFINITIONS)
         .map(|(name, definition)| DimensionHeightDiagnostic {
             name: Arc::from(name.to_string_lossy()),
             dimension: definition.dimension_type.0,

@@ -489,10 +489,7 @@ fn timeout_retires_only_after_full_refresh() {
     send_all(&mut ledger);
     ledger.poll_timeout(10 + INVENTORY_REQUEST_TIMEOUT_MILLIS);
     assert_eq!(ledger.pending_request_count(), 1);
-    assert_eq!(
-        ledger.begin_click(1),
-        Err(InventoryGestureError::ResyncRequired)
-    );
+    assert!(ledger.resync_required());
 
     ledger.apply(&player_content(&[(0, stack(6, 10, 4))]));
     assert_eq!(
@@ -536,10 +533,6 @@ fn mining_requests_queue_at_their_wire_position_without_locking() {
         "an unanswered break is forgotten"
     );
     assert!(ledger.queue.iter().all(|pending| pending.mining.is_none()));
-    assert!(
-        !ledger.surface_flagged(CellSurface::Crafting)
-            && !ledger.surface_flagged(CellSurface::Armor)
-    );
 }
 
 /// An accepted mining response settles through the shared path, carrying its
@@ -607,10 +600,11 @@ fn timeouts_skip_accepted_requests_and_gate_only_their_surfaces() {
         "accepted requests never wait behind a head"
     );
     assert!(ledger.begin_quick_move(InventoryTarget::Player(20)).is_ok());
-    assert_eq!(
-        ledger.begin_drop(DropSource::Target(InventoryTarget::Offhand), Some(1)),
-        Err(InventoryGestureError::ResyncRequired),
-        "the offhand is still unverified"
+    assert!(
+        ledger
+            .begin_drop(DropSource::Target(InventoryTarget::Offhand), Some(1))
+            .is_ok(),
+        "an unanswered drop refuses no other"
     );
     respond(&mut ledger, head, StackResponseStatus::Accepted, Vec::new());
     assert!(!ledger.resync_required());

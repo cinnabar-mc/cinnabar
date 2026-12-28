@@ -356,6 +356,22 @@ summary = "Entity-backed storage closes beyond 11.5 blocks, confirmed live only 
 closes_when = "A retail run sets each rule."
 
 [[gap]]
+id = "gameplay-late-inventory-answers"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/inventory/src/inventory_ledger/queue.rs", "docs/reference/inventory-sparse-prediction.md"]
+summary = "A request unanswered after 1.5 seconds is dropped by the next full refresh, so a later acceptance can leave stale cells; the native client keeps the prediction until the answer or the screen closes."
+closes_when = "Late answers settle as native, and gestures over a slow server match retail."
+
+[[gap]]
+id = "gameplay-large-item-data"
+kind = "provisional"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/protocol/src/item/user_data.rs", "crates/protocol/src/item/nbt_edit.rs"]
+summary = "Item data over 1 MiB, a bound of ours, ignores server renames and damage and lists no blocks it can be placed on or destroy."
+closes_when = "The bound is gone or matches native."
+
+[[gap]]
 id = "gameplay-client-inventory-actions"
 kind = "defect"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
@@ -544,7 +560,7 @@ id = "gameplay-tooltips"
 kind = "defect"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
 paths = ["crates/client-ui/src/ui_runtime/presentation/inventory_tooltip.rs", "docs/reference/item-display-names.md"]
-summary = "Tooltips lack confirmed equipment line order, colour and units; unknown shulker contents are omitted; the selected-item label lists none; JSON lore shows raw; lore keeps 32 lines; and #hover_text omits enchantments, attributes, descriptions and name colours."
+summary = "Tooltips lack confirmed equipment line order, colour and units; unknown shulker contents are omitted; the selected-item label lists none; JSON lore shows raw; and #hover_text omits enchantments, attributes, descriptions and name colours."
 closes_when = "Matched retail tooltips pass per family."
 
 [[gap]]
