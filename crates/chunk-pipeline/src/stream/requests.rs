@@ -96,14 +96,15 @@ struct ReplyConfirmation {
 
 impl ReplyConfirmation {
     /// Compare only terrain. Transport metadata can differ on a cache hit.
-    fn observe(&mut self, result: &client_world::ingestion::SubChunkResult) -> bool {
-        use client_world::ingestion::SubChunkResult;
+    fn observe(
+        &mut self,
+        result: Result<Option<&[u8]>, client_world::ingestion::SubChunkUnavailable>,
+    ) -> bool {
         use sha2::{Digest, Sha256};
-        let body = match result {
-            SubChunkResult::Success { payload } => Some(Sha256::digest(payload).into()),
-            SubChunkResult::AllAir => None,
-            SubChunkResult::Unavailable(_) => return false,
+        let Ok(payload) = result else {
+            return false;
         };
+        let body = payload.map(|bytes| Sha256::digest(bytes).into());
         if self.body != body {
             self.matches = 0;
             self.body = body;
@@ -137,7 +138,7 @@ impl SubChunkRequests {
         key: SubChunkKey,
         sequence: u64,
         cache_id: u64,
-        result: &client_world::ingestion::SubChunkResult,
+        result: Result<Option<&[u8]>, client_world::ingestion::SubChunkUnavailable>,
     ) -> bool {
         if !self.awaits_confirmation(key) {
             return false;

@@ -43,6 +43,6 @@ pub use protocol::{
     GameModeUpdate, HeightmapDiagnostic, ItemCooldownEvent, ItemRegistryEvent, LevelChunkEvent,
     LevelChunkMode, MapDataEvent, NetworkItemStack, OpenSignEvent, PLAYER_NETWORK_OFFSET,
     ParticleEvent, SubChunkBatchEvent, SubChunkDiagnostic, SubChunkReplyAdmissionEvent,
-    SubChunkResult, SubChunkUnavailable, SyncedBlockUpdateEvent, WorldBootstrap, WorldEvent,
+    SubChunkUnavailable, SyncedBlockUpdateEvent, WorldBootstrap, WorldEvent,
     vanilla_dimension_range,
 };

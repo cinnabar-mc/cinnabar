@@ -83,7 +83,7 @@ impl WorldStream {
                 .map_or(0, |metadata| metadata.cache_reply_id);
             if self
                 .requests
-                .hold_reply(key, sequence, cache_id, &entry.result)
+                .hold_reply(key, sequence, cache_id, entry.result.terrain_payload())
             {
                 self.confirm_reply(key);
                 continue;
