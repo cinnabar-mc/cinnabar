@@ -21,6 +21,7 @@ pub(super) struct PlayerState {
     revision: u64,
     reads: u32,
     selected_slot_reads: u32,
+    display_reads: u32,
     split: split::SplitState,
     pub observations: crate::module_observations::ModuleObservations,
     pub world: Option<crate::WorldObservation>,
@@ -40,6 +41,7 @@ impl PlayerState {
             revision: 0,
             reads: 0,
             selected_slot_reads: 0,
+            display_reads: 0,
             split: self.split.transaction(),
             observations: self.observations.clone(),
             world: self.world.clone(),
@@ -65,12 +67,14 @@ impl PlayerState {
         self.current_revision = None;
         self.reads = 0;
         self.selected_slot_reads = 0;
+        self.display_reads = 0;
         self.split.begin_frame();
     }
 
     /// Renews allowances scoped to one callback rather than one frame.
     pub fn begin_callback(&mut self) {
         self.selected_slot_reads = 0;
+        self.display_reads = 0;
     }
 
     /// Compares validated callback facts with the last snapshot imported by the guest.
@@ -177,6 +181,27 @@ pub(super) fn validate(snapshot: Option<&PlayerStateSnapshot>) -> Result<()> {
 }
 
 impl State {
+    /// Charge all display imports together, including cheap revision checks.
+    fn display(&mut self) -> Result<Result<Option<&crate::display::Display>, String>> {
+        let player = &mut self.player_state;
+        ensure!(
+            player.display_reads < mod_api::MAX_DISPLAY_READS,
+            "display read budget exhausted"
+        );
+        player.display_reads += 1;
+        if !self.grants.player_state {
+            return Ok(Err("player-state capability denied".into()));
+        }
+        Ok(Ok(player.observations.display.as_deref().filter(
+            |display| {
+                player
+                    .world
+                    .as_ref()
+                    .is_some_and(|world| display.matches(world))
+            },
+        )))
+    }
+
     /// Applies the combat stream's grants to both events and their retained lives.
     fn can_read_combat(&self, event: &crate::CombatObservation) -> bool {
         event.local
@@ -365,6 +390,24 @@ impl cinnabar::extension::player_state::Host for State {
             return Ok(Err("player-state capability denied".into()));
         }
         Ok(Ok(self.player_state.fps))
+    }
+    fn read_display_revision(&mut self) -> Result<Result<Option<u64>, String>> {
+        Ok(self.display()?.map(|d| d.map(|display| display.revision)))
+    }
+    fn read_display_texts(&mut self) -> Result<Result<Vec<crate::DisplayText>, String>> {
+        Ok(self
+            .display()?
+            .map(|d| d.map_or_else(Vec::new, crate::display::Display::texts)))
+    }
+    fn read_boss_bars(&mut self) -> Result<Result<Vec<crate::BossBar>, String>> {
+        Ok(self
+            .display()?
+            .map(|d| d.map_or_else(Vec::new, crate::display::Display::bars)))
+    }
+    fn read_open_form(&mut self) -> Result<Result<Option<crate::OpenForm>, String>> {
+        Ok(self
+            .display()?
+            .map(|d| d.and_then(crate::display::Display::form)))
     }
     fn read_sidebar(&mut self) -> Result<Result<Option<crate::SidebarSnapshot>, String>> {
         self.player_state.read_budget()?;

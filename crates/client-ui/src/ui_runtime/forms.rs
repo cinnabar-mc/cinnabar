@@ -38,6 +38,8 @@ pub struct ServerFormEntry {
     pub form_id: u32,
     pub kind: FormKind,
     pub title: Option<Arc<str>>,
+    /// Original request content, independent of edits to the controls.
+    pub json: Arc<str>,
     pub model: ServerFormModel,
     fifo_sequence: u64,
     npc_actor: Option<ActorLifetimeId>,
@@ -194,6 +196,7 @@ impl ServerFormStore {
             form_id: event.form_id,
             kind: event.kind,
             title: event.title,
+            json: event.json,
             model: event.model,
             fifo_sequence,
             npc_actor: None,

@@ -300,13 +300,22 @@ pub(super) fn drive_mod(
     let player_state = gameplay.player_state(readers.player, &player_runtime, &ui);
     extension.hosts.set_food_catalog(ui.food_catalog());
     let world_observation = gameplay.world_observation(&ui);
-    let (modules, block_pick) = module_observer.capture(
+    let (mut modules, block_pick) = module_observer.capture(
         &gameplay,
         &ui,
         world_observation.as_ref(),
         &player_runtime,
         Some(&interaction),
         readers.actors,
+    );
+    modules.display = snapshots.display.capture(
+        world_observation.as_ref().filter(|_| readers.player),
+        ui.hud(),
+        ui.boss_bars(),
+        ui.server_forms().active().map(|entry| {
+            let id = entry.identity;
+            (id.session, id.form_id, id.revision, &entry.json)
+        }),
     );
     let (chat, sidebar) = snapshots.hud(
         &ui,

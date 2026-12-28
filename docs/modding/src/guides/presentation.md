@@ -12,6 +12,14 @@ use mod_api::bindings::cinnabar::extension::presentation::{
 
 Types below are the generated Rust names for the WIT records in the [presentation reference](../reference/presentation.md).
 
+## Reading the server display
+
+With `player_state`, call `player-state.read-display-revision` once per callback and skip the following reads while the token is unchanged. Discard cached rows when it returns none. The token covers all three reads and changes across sessions and dimensions. Menus leave these reads available in a live world. The four functions share `MAX_DISPLAY_READS` calls per callback. Exceeding the limit traps the callback.
+
+- `read-display-texts` returns resolved, nonempty rows while the HUD timers are active. A pack can draw or hide those rows independently. The kinds are `title`, `subtitle`, `actionbar`, `tip`, `popup` and `jukebox-popup`. Rows over `MAX_DISPLAY_TEXT_BYTES` are omitted.
+- `read-boss-bars` returns bars in first-show order. Each has a signed target entity ID, title, progress, color and overlay. Colors are `pink`, `blue`, `red`, `green`, `yellow`, `purple`, `rebecca-purple` and `white`. Overlays are `progress`, `notched-6`, `notched-10`, `notched-12` and `notched-20`.
+- `read-open-form` returns none or the active form's session, ID, revision and original request JSON. For NPC dialogue this is the action JSON. Check `truncated` before parsing. The UTF-8 prefix fits `MAX_OPEN_FORM_BYTES`. A form can remain visible briefly after submission. This read exposes no edited answers and sends no response.
+
 ## Nametag style
 
 `set_nametag_style` takes an optional `nametag-style`; none releases your mod's style so the next mod's style, or native nametags, can apply. The style covers how every tag looks: `opacity` from 0 to 1, `scale` from 0.5 to 3, `border_width` from 0 to 8, `shadow`, and optional `rgba` colours for text, your own text, border and background. Present text colours replace the native ones; annotation spans keep their own colours.

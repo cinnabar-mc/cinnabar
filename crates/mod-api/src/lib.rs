@@ -64,6 +64,13 @@ pub const MAX_GAMEPLAY_PLAYERS: usize = 128;
 /// Fixed player inventory and worn armor lengths in local player-state snapshots.
 pub const PLAYER_STATE_INVENTORY_SLOTS: usize = 36;
 pub const PLAYER_STATE_ARMOR_SLOTS: usize = 4;
+/// Callback and payload bounds for server display observations.
+pub const MAX_DISPLAY_READS: u32 = 8;
+pub const MAX_DISPLAY_TEXTS: usize = 6;
+pub const MAX_DISPLAY_TEXT_BYTES: usize = 65_536;
+pub const MAX_DISPLAY_BARS: usize = 64;
+pub const MAX_DISPLAY_BAR_TITLE_BYTES: usize = 16_384;
+pub const MAX_OPEN_FORM_BYTES: usize = 65_536;
 /// Bounds for read-only local player-state payloads.
 pub const MAX_PLAYER_STATE_EFFECTS: usize = 32;
 pub const MAX_ITEM_IDENTIFIER_BYTES: usize = 128;

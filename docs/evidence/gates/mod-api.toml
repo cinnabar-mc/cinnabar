@@ -242,3 +242,10 @@ kind = "defect"
 paths = ["docs/marketplace.md", "crates/launcher-host/src/marketplace.rs"]
 summary = "Marketplace entry points stay hidden; a first send that fails is not retried until an account change or restart, and production and real-domain acceptance are missing."
 closes_when = "Production passes and failures retry."
+
+[[gap]]
+id = "mod-api-display-observations"
+kind = "unverified"
+paths = ["crates/mod-host/src/display.rs", "app/src/modding/drive.rs"]
+summary = "Live acceptance of resolved HUD text, boss bars and active form reads across menus and world transitions is missing."
+closes_when = "A live component observes updates, expiry, dismissal and session changes without sending a response."

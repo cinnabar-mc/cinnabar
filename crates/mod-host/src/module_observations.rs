@@ -28,6 +28,7 @@ pub struct RecordedCombatObservation {
 /// Callback-scoped read-only facts captured by native owning adapters.
 #[derive(Clone, Default)]
 pub struct ModuleObservations {
+    pub display: Option<Arc<crate::display::Display>>,
     /// The server world clock, fenced to the session that set it.
     pub world_time: Option<WorldTimeObservation>,
     pub motion: Option<MotionObservation>,
