@@ -73,6 +73,8 @@ pub const MAX_ENTITY_REACH_BLOCKS: f32 = 6.0;
 pub const MAX_SETTINGS_BYTES: usize = 16 * 1024;
 /// State one publication through `packet-link` may carry.
 pub const MAX_PACKET_LINK_BYTES: usize = 64 * 1024;
+/// Physical slots available to inventory selection requests.
+pub const HOTBAR_SLOT_COUNT: u8 = 9;
 /// Inventory requests one player-mod callback may make.
 pub const MAX_INVENTORY_REQUESTS: usize = 4;
 /// Optional top-level component data containing one existing personal panel bundle.

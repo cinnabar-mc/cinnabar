@@ -218,7 +218,7 @@ grants! {
     /// Allows delivering a package's declared keys.
     #[permission("Keys", true)]
     pub keys: bool,
-    /// Allows a package's vanilla inventory requests: creative takes and recipe fills.
+    /// Allows hotbar selection, offhand exchanges, creative takes and recipe fills.
     #[permission("Inventory requests", true)]
     pub inventory: bool,
     /// Allows a packet mod's explicit full-block highlights in its render frame.

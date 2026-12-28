@@ -520,8 +520,13 @@ fn configure_systems(app: &mut App, watching: bool) {
             .before(ClientFrameSet::UiPublication)
             .before(crate::environment::update_atmosphere_frame),
     );
-    app.add_systems(Update, inventory::apply_inventory_requests.after(drive_mod))
-        .add_systems(Update, bindings::apply_binding_writes.after(drive_mod));
+    app.add_systems(
+        Update,
+        inventory::apply_inventory_requests
+            .after(drive_mod)
+            .before(crate::hotbar::flush_hotbar_selection),
+    )
+    .add_systems(Update, bindings::apply_binding_writes.after(drive_mod));
 }
 
 /// The mod frame begins before world reconciliation and the chat flush, whose teleports and lines

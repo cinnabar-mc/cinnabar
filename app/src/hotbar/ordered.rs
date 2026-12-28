@@ -13,7 +13,16 @@ pub(crate) fn select(
     let Some(target) = client_interaction::hotbar::slot_for_action(action, current) else {
         return;
     };
-    if current == target {
+    select_slot(&mut player, &mut item_use, target);
+}
+
+/// Predicts a slot change and stops use of the prior hand before any later hand action.
+pub(crate) fn select_slot(
+    player: &mut player_state::PlayerState,
+    item_use: &mut client_interaction::item_use::ItemUseRuntime,
+    target: u8,
+) {
+    if player.selected_hotbar_slot().unwrap_or(0) == target {
         return;
     }
     let game_mode = player.facts.player_game_mode();

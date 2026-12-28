@@ -27,7 +27,21 @@ impl InventoryRequests {
     }
 
     pub(super) fn commit(&mut self) {
-        self.committed.append(&mut self.pending);
+        // Count every call during staging, but only apply the final selection at its position.
+        let last = self
+            .pending
+            .iter()
+            .rposition(|request| matches!(request, InventoryRequest::SelectHotbar { .. }));
+        self.committed.extend(
+            self.pending
+                .drain(..)
+                .enumerate()
+                .filter_map(|(index, request)| {
+                    (Some(index) == last
+                        || !matches!(request, InventoryRequest::SelectHotbar { .. }))
+                    .then_some(request)
+                }),
+        );
         self.committed.truncate(MAX_INVENTORY_REQUESTS);
     }
 
@@ -37,6 +51,14 @@ impl InventoryRequests {
 }
 
 impl State {
+    /// Gameplay inventory actions require an observed world and unblocked input.
+    fn focused_inventory_frame(&self) -> Option<&crate::GameplaySnapshot> {
+        let controls = &self.controls.frame;
+        self.snapshot
+            .as_ref()
+            .filter(|_| controls.focused && controls.gameplay && !controls.panel_open)
+    }
+
     fn stage_inventory(&mut self, request: InventoryRequest) -> Result<Result<(), String>> {
         self.charge()?;
         if !self.grants.inventory {
@@ -52,16 +74,28 @@ impl State {
 }
 
 impl inventory::Host for State {
+    fn select_hotbar(&mut self, slot: u8) -> Result<Result<(), String>> {
+        if slot >= mod_api::HOTBAR_SLOT_COUNT {
+            self.charge()?;
+            return Ok(Err("invalid hotbar slot".into()));
+        }
+        let Some(frame) = self.focused_inventory_frame() else {
+            self.charge()?;
+            return Ok(Err("hotbar selection requires focused gameplay".into()));
+        };
+        self.stage_inventory(InventoryRequest::SelectHotbar {
+            session: frame.session,
+            dimension: frame.dimension,
+            slot,
+        })
+    }
+
     fn swap_offhand(&mut self, slot: u8) -> Result<Result<(), String>> {
         if usize::from(slot) >= mod_api::PLAYER_STATE_INVENTORY_SLOTS {
             self.charge()?;
             return Ok(Err("invalid player slot".into()));
         }
-        let Some(frame) = self.snapshot.as_ref().filter(|_| {
-            self.controls.frame.focused
-                && self.controls.frame.gameplay
-                && !self.controls.frame.panel_open
-        }) else {
+        let Some(frame) = self.focused_inventory_frame() else {
             self.charge()?;
             return Ok(Err("offhand swap requires focused gameplay".into()));
         };
@@ -175,28 +209,13 @@ mod tests {
     /// Swap requests require focused gameplay, a valid source, and a successful callback.
     #[test]
     fn offhand_swaps_are_granted_bounded_and_transactional() {
-        use crate::GameplaySnapshot;
         let mut state = state(true);
         assert!(
             inventory::Host::swap_offhand(&mut state, 0)
                 .unwrap()
                 .is_err()
         );
-        state.snapshot = Some(GameplaySnapshot {
-            session: 7,
-            dimension: 0,
-            eye: crate::GameplayVector3 {
-                x: 0.,
-                y: 0.,
-                z: 0.,
-            },
-            yaw: 0.,
-            pitch: 0.,
-            attack_held: false,
-            frame_seconds: 0.01,
-        });
-        state.controls.frame.focused = true;
-        state.controls.frame.gameplay = true;
+        focus(&mut state);
         assert!(
             inventory::Host::swap_offhand(&mut state, 36)
                 .unwrap()
@@ -232,6 +251,64 @@ mod tests {
                 session: 7,
                 slot: 20
             }]
+        );
+        state.inventory.revoke();
+        assert!(state.inventory.committed.is_empty());
+    }
+
+    /// Supplies an observed session with gameplay input.
+    fn focus(state: &mut State) {
+        use crate::GameplaySnapshot;
+        state.snapshot = Some(GameplaySnapshot {
+            session: 7,
+            dimension: 0,
+            eye: crate::GameplayVector3 {
+                x: 0.,
+                y: 0.,
+                z: 0.,
+            },
+            yaw: 0.,
+            pitch: 0.,
+            attack_held: false,
+            frame_seconds: 0.01,
+        });
+        state.controls.frame.focused = true;
+        state.controls.frame.gameplay = true;
+    }
+
+    #[test]
+    fn hotbar_selection_shares_the_budget_and_commits_only_the_last_accepted_slot() {
+        use inventory::Host;
+        let mut state = state(false);
+        focus(&mut state);
+        assert!(state.select_hotbar(0).unwrap().is_err());
+        state.grants.inventory = true;
+        state.controls.frame.panel_open = true;
+        assert!(state.select_hotbar(0).unwrap().is_err());
+        state.controls.frame.panel_open = false;
+        assert!(state.select_hotbar(9).unwrap().is_err());
+        state.select_hotbar(0).unwrap().unwrap();
+        state.inventory.begin();
+        state.inventory.commit();
+        assert!(state.inventory.committed.is_empty());
+
+        state.fill_recipe(1).unwrap().unwrap();
+        for _ in 2..MAX_INVENTORY_REQUESTS {
+            state.select_hotbar(0).unwrap().unwrap();
+        }
+        state.select_hotbar(8).unwrap().unwrap();
+        assert!(state.select_hotbar(1).unwrap().is_err());
+        state.inventory.commit();
+        assert_eq!(
+            state.inventory.committed,
+            [
+                InventoryRequest::FillRecipe { network_id: 1 },
+                InventoryRequest::SelectHotbar {
+                    session: 7,
+                    dimension: 0,
+                    slot: 8
+                },
+            ]
         );
         state.inventory.revoke();
         assert!(state.inventory.committed.is_empty());

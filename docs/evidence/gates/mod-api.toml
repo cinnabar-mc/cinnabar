@@ -242,3 +242,10 @@ kind = "defect"
 paths = ["docs/marketplace.md", "crates/launcher-host/src/marketplace.rs"]
 summary = "Marketplace entry points stay hidden; a first send that fails is not retried until an account change or restart, and production and real-domain acceptance are missing."
 closes_when = "Production passes and failures retry."
+
+[[gap]]
+id = "mod-api-hotbar-selection"
+kind = "unverified"
+paths = ["app/src/modding/inventory.rs", "app/src/hotbar/ordered.rs"]
+summary = "Mod hotbar selection lacks live acceptance for equipment announcements, same-frame attacks and use, and interruption of active item use."
+closes_when = "Live comparisons match player input for packet bodies, order and timing, including reselecting the current slot."

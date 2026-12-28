@@ -1,7 +1,7 @@
-//! Player mods' committed inventory requests, made as the vanilla creative catalog and recipe
-//! book make them; the server checks each one.
+//! Committed inventory requests use the player's hotbar and screen input paths.
 
 use bevy::prelude::*;
+use client_interaction::item_use::ItemUseRuntime;
 use client_shell::ui_resources::UiRuntimeResource;
 use inventory::inventory_ledger::InventoryGestureError;
 use mod_host::InventoryRequest;
@@ -9,22 +9,31 @@ use mod_host::InventoryRequest;
 use super::ModRuntime;
 use session_world::ClientWorld;
 
+const _: () = assert!(mod_api::HOTBAR_SLOT_COUNT == protocol::HOTBAR_SLOT_COUNT);
+
 pub(super) fn apply_inventory_requests(
     extension: Option<ResMut<ModRuntime>>,
     mut player_runtime: ResMut<client_state::PlayerRuntime>,
+    mut item_use: ResMut<ItemUseRuntime>,
     mut ui: ResMut<UiRuntimeResource>,
     world: Option<Res<ClientWorld>>,
 ) {
     let Some(mut extension) = extension else {
         return;
     };
-    let actor_session = world
+    let scope = world
         .as_ref()
         .and_then(|world| world.stream())
-        .map(|stream| stream.authority().actor_session_id());
+        .map(|stream| {
+            (
+                stream.authority().actor_session_id(),
+                stream.current_dimension(),
+            )
+        });
     for index in 0..extension.hosts.host_count() {
         for request in extension.hosts.host_mut(index).take_inventory_requests() {
-            let result = apply_request(&request, actor_session, &mut player_runtime, &mut ui);
+            let result =
+                apply_request(&request, scope, &mut player_runtime, &mut ui, &mut item_use);
             if let Err(error) = result {
                 debug!(?request, ?error, "mod inventory request refused");
             }
@@ -35,13 +44,25 @@ pub(super) fn apply_inventory_requests(
 /// Resolves a committed request against the same actor-session namespace the guest observed.
 fn apply_request(
     request: &InventoryRequest,
-    actor_session: Option<u64>,
+    scope: Option<(u64, i32)>,
     player: &mut player_state::PlayerState,
     ui: &mut client_ui::ui_runtime::UiRuntime,
-) -> Result<i32, InventoryGestureError> {
+    item_use: &mut ItemUseRuntime,
+) -> Result<(), InventoryGestureError> {
     match request {
+        InventoryRequest::SelectHotbar {
+            session,
+            dimension,
+            slot,
+        } => {
+            if scope != Some((*session, *dimension)) {
+                return Err(InventoryGestureError::AuthorityUnavailable);
+            }
+            crate::hotbar::ordered::select_slot(player, item_use, *slot);
+            return Ok(());
+        }
         InventoryRequest::SwapOffhand { session, slot } => {
-            if Some(*session) != actor_session {
+            if Some(*session) != scope.map(|(session, _)| session) {
                 return Err(InventoryGestureError::AuthorityUnavailable);
             }
             ui.mod_swap_offhand(player, *slot)
@@ -53,6 +74,7 @@ fn apply_request(
         } => ui.mod_creative_take(player, identifier, *aux, *count),
         InventoryRequest::FillRecipe { network_id } => ui.mod_fill_recipe(player, *network_id),
     }
+    .map(|_| ())
 }
 
 #[cfg(test)]
@@ -111,14 +133,21 @@ mod tests {
         };
         let mut player = player();
         let mut ui = client_ui::ui_runtime::UiRuntime::new(1);
+        let mut item_use = ItemUseRuntime::default();
         for actor_session in [None, Some(8), Some(player.facts.session_id())] {
             assert_eq!(
-                apply_request(&request, actor_session, &mut player, &mut ui),
+                apply_request(
+                    &request,
+                    actor_session.map(|id| (id, 0)),
+                    &mut player,
+                    &mut ui,
+                    &mut item_use
+                ),
                 Err(InventoryGestureError::AuthorityUnavailable)
             );
             assert_eq!(player.inventory.ledger().pending_request_count(), 0);
         }
-        apply_request(&request, Some(7), &mut player, &mut ui).unwrap();
+        apply_request(&request, Some((7, 0)), &mut player, &mut ui, &mut item_use).unwrap();
         let ledger = player.inventory.ledger();
         assert!(ledger.displayed_stack(20).is_none());
         assert_eq!(
@@ -129,5 +158,30 @@ mod tests {
             6
         );
         assert_eq!(ledger.pending_request_count(), 1);
+    }
+
+    #[test]
+    fn hotbar_selection_requires_the_observed_world_and_only_queues_changes() {
+        let mut player = player();
+        player.inventory.set_local_selected_slot(2);
+        let mut ui = client_ui::ui_runtime::UiRuntime::new(1);
+        let mut item_use = ItemUseRuntime::default();
+        let request = |slot| InventoryRequest::SelectHotbar {
+            session: 7,
+            dimension: 1,
+            slot,
+        };
+        for scope in [None, Some((8, 1)), Some((7, 0))] {
+            assert_eq!(
+                apply_request(&request(8), scope, &mut player, &mut ui, &mut item_use),
+                Err(InventoryGestureError::AuthorityUnavailable)
+            );
+        }
+        let scope = Some((7, 1));
+        apply_request(&request(2), scope, &mut player, &mut ui, &mut item_use).unwrap();
+        assert_eq!(player.inventory.pending_hotbar_selection(), None);
+        apply_request(&request(8), scope, &mut player, &mut ui, &mut item_use).unwrap();
+        assert_eq!(player.selected_hotbar_slot(), Some(8));
+        assert_eq!(player.inventory.pending_hotbar_selection(), Some(8));
     }
 }
