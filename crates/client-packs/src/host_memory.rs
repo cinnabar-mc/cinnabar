@@ -15,32 +15,33 @@ impl Default for HostMemory {
     }
 }
 
-/// Drops retired session data on a worker, then returns freed pages and logs the footprint.
+/// Drops retired session data on a worker, then trims and logs the footprint on glibc.
 pub fn release_off_frame_trimmed(retired: impl Send + 'static, milestone: &'static str) {
     client_runtime::session::release_off_frame_after(retired, move || trim_and_log(milestone));
 }
 
-/// Schedules a background allocator return and footprint log after a publication.
-pub fn trim_after_publication(milestone: &'static str) {
-    #[cfg(not(target_arch = "wasm32"))]
-    rayon::spawn(move || trim_and_log(milestone));
-    #[cfg(target_arch = "wasm32")]
-    let _ = milestone;
+/// Drops what a publication left behind, then trims as [`release_off_frame_trimmed`] does.
+/// Without glibc there is nothing to trim, so it drops in place and schedules nothing.
+pub fn trim_after_publication(retired: impl Send + 'static, milestone: &'static str) {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    release_off_frame_trimmed(retired, milestone);
+    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+    drop((retired, milestone));
 }
 
 /// Returns freed allocator pages, logging process and glibc arena memory before and after.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
 fn trim_and_log(milestone: &'static str) {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        log_process_footprint(milestone, "before_trim", false);
-        let trimmed = launcher_host::memory::return_freed_pages();
-        log_process_footprint(milestone, "after_trim", trimmed);
-    }
-    #[cfg(target_arch = "wasm32")]
-    let _ = milestone;
+    log_process_footprint(milestone, "before_trim", false);
+    let trimmed = launcher_host::memory::return_freed_pages();
+    log_process_footprint(milestone, "after_trim", trimmed);
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+/// Only glibc can be trimmed, so other platforms log nothing.
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+fn trim_and_log(_milestone: &'static str) {}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
 fn log_process_footprint(milestone: &'static str, phase: &'static str, trimmed: bool) {
     let memory = launcher_host::memory::process_memory();
     let mib = |bytes: u64| bytes / (1024 * 1024);

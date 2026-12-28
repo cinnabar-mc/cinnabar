@@ -61,21 +61,7 @@ pub fn return_freed_pages() -> bool {
 /// Reads `mallinfo2` through the loaded libc, since older glibc releases lack the symbol.
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 fn allocator_memory() -> Option<AllocatorMemory> {
-    // `struct mallinfo2` from glibc's <malloc.h>; every field is a size_t.
-    #[repr(C)]
-    struct Mallinfo2 {
-        arena: usize,
-        _ordblks: usize,
-        _smblks: usize,
-        _hblks: usize,
-        hblkhd: usize,
-        _usmblks: usize,
-        _fsmblks: usize,
-        uordblks: usize,
-        fordblks: usize,
-        keepcost: usize,
-    }
-    type Mallinfo2Fn = unsafe extern "C" fn() -> Mallinfo2;
+    type Mallinfo2Fn = unsafe extern "C" fn() -> libc::mallinfo2;
     static MALLINFO2: std::sync::LazyLock<Option<Mallinfo2Fn>> = std::sync::LazyLock::new(|| {
         // SAFETY: RTLD_DEFAULT searches already-loaded libraries; a missing symbol returns null.
         let symbol = unsafe { libc::dlsym(libc::RTLD_DEFAULT, c"mallinfo2".as_ptr()) };
@@ -228,7 +214,20 @@ VmSwap:\t    250000 kB
         let high_water = memory.high_water_bytes.expect("Linux reports VmHWM");
         assert!(rss > 0);
         assert!(high_water >= rss);
-        assert!(memory.allocator.is_some(), "glibc 2.33+ provides mallinfo2");
+        match memory.allocator {
+            Some(allocator) => assert!(allocator.allocated_bytes > 0),
+            None => assert!(glibc_version() < (2, 33), "glibc 2.33+ provides mallinfo2"),
+        }
+    }
+
+    /// The running glibc's major and minor version.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    fn glibc_version() -> (u32, u32) {
+        // SAFETY: glibc returns a static NUL-terminated string.
+        let version = unsafe { std::ffi::CStr::from_ptr(libc::gnu_get_libc_version()) };
+        let mut parts = version.to_str().expect("ASCII version").split('.');
+        let mut part = || parts.next()?.parse().ok();
+        part().zip(part()).expect("glibc reports major.minor")
     }
 
     #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]

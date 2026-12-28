@@ -405,7 +405,8 @@ return at join publication (`join_published`), pack preparation and replacement
 `VmHWM`, plus glibc `mallinfo2` arena, in-use, free, mmapped and keep bytes in MiB. On Linux
 glibc each boundary calls `malloc_trim(0)` off the frame; compare `arena_mib`/`free_mib` across
 joins and the before/after lines to distinguish live allocations from retained freed heap. The
-allocator fields stay zero without glibc's `mallinfo2` or on other platforms.
+allocator fields stay zero before glibc 2.33, which added `mallinfo2`. Other platforms neither
+trim nor log.
 
 The once-a-second `CINNABAR_VISIBILITY_SNAPSHOT` line stops with the startup visibility
 probe. Runs with `--acceptance-seconds` or `--metrics-out` keep it for the whole session.
