@@ -519,7 +519,7 @@ fn follow_transfer(
         JoinIntent {
             address: address.clone(),
             auth_cache,
-            requires_server_trust: true,
+            requires_server_trust: !notice.loopback,
             local_world: false,
         },
     );

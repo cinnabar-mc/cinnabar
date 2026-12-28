@@ -114,9 +114,9 @@ closes_when = "Each passes live with session identity kept."
 [[gap]]
 id = "networking-loopback-trust"
 kind = "unverified"
-paths = ["core/proxy/targets.go", "crates/client-session/src/connection.rs", "crates/client-shell/src/menu/reconnect.rs", "crates/client-shell/src/discord_presence.rs"]
+paths = ["core/proxy/targets.go", "core/proxy/session_conn.go", "crates/client-session/src/connection.rs", "crates/client-shell/src/menu/reconnect.rs", "crates/client-shell/src/discord_presence.rs"]
 summary = "Loopback joins, transfers, retries and Discord invites lack a live launcher check of trust prompts and saved keys."
-closes_when = "A direct join leaves the key file unchanged and transfers, invites and their retries prompt for the same unknown key and honor refusal."
+closes_when = "A direct join and a transfer between loopback servers leave the key file unchanged; other transfers, invites and their retries prompt for the same unknown key and honor refusal."
 
 [[gap]]
 id = "networking-transfer-matrix"

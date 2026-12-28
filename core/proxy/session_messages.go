@@ -84,6 +84,7 @@ type sessionTransfer struct {
 	Address     string `json:"address"`
 	Port        uint16 `json:"port"`
 	ReloadWorld bool   `json:"reload_world"`
+	Loopback    bool   `json:"loopback,omitempty"` // isLoopbackTransfer: the next join needs no trust check
 }
 
 // sessionDisconnect ends a session with the server's reason or a join-failure lang key.

@@ -100,7 +100,8 @@ fn core_stream_fixture_decodes_in_order() {
         SessionTransfer {
             address: "play.example.net".into(),
             port: 19132,
-            reload_world: false
+            reload_world: false,
+            loopback: false,
         }
     );
 }

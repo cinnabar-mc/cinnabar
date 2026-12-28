@@ -71,7 +71,9 @@ func NewSessionHandler(cfg SessionHandlerConfig) (*SessionHandler, error) {
 		return &resolvedUpstreamTarget{address: address, network: network}, nil
 	}
 	prepared.dialTarget = consumeTransferOnDial(prepared.dialTarget, transfers)
-	prepared.resolveTarget = withPendingTransfer(transfers, dial, func(context.Context) (*resolvedUpstreamTarget, error) {
+	prepared.resolveTarget = withPendingTransfer(transfers, func(ctx context.Context, address string, _ bool) (*resolvedUpstreamTarget, error) {
+		return dial(ctx, address)
+	}, func(context.Context) (*resolvedUpstreamTarget, error) {
 		return nil, errors.New("proxy: session has no target")
 	})
 	var selectTarget func(ctx context.Context, kind, value string) (string, error)

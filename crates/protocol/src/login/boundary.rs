@@ -84,11 +84,7 @@ impl<R: bridge::FrameRead> PlaySession<R> {
     pub(super) fn absorb_terminal(&mut self, terminal: Terminal) -> Result<bool, ProtocolError> {
         let name = match terminal {
             Terminal::Transfer(transfer) => {
-                match ServerTransferEvent::from_target(
-                    &transfer.address,
-                    transfer.port,
-                    transfer.reload_world,
-                ) {
+                match ServerTransferEvent::from_session(&transfer) {
                     Ok(event) => self.server_transfer = Some(event),
                     Err(_) => {
                         self.transfer_skips = self.transfer_skips.saturating_add(1);
@@ -148,7 +144,7 @@ mod tests {
         }
         let mut transfer = vec![bridge::contract::KIND_TRANSFER];
         transfer.extend_from_slice(
-            br#"{"address":"game.example.test","port":19133,"reload_world":false}"#,
+            br#"{"address":"localhost","port":19133,"reload_world":false,"loopback":true}"#,
         );
         write_frame(&mut peer, &transfer).await;
         drop(peer);
@@ -161,8 +157,8 @@ mod tests {
             .take_server_transfer()
             .expect("the transfer is retained");
         assert_eq!(
-            (transfer.host.as_str(), transfer.port),
-            ("game.example.test", 19133)
+            (transfer.host.as_str(), transfer.port, transfer.loopback),
+            ("localhost", 19133, true)
         );
     }
 
