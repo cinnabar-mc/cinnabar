@@ -39,15 +39,19 @@ pub fn game_data_roots() -> Vec<PathBuf> {
 
 /// The `minecraftpe` folder of the release profile played last, once the player has agreed to import.
 pub(crate) fn last_played_profile(config_root: &Path) -> Option<PathBuf> {
-    last_played(config_root, &locations::release())
+    last_played(config_root, locations::release)
 }
 
 /// Minecraft rewrites a profile's `telemetry_info.json` at every start, which dates its last use.
-fn last_played(config_root: &Path, locations: &[locations::Location]) -> Option<PathBuf> {
+/// `locations` lists folders, so it runs only once the player has agreed.
+fn last_played(
+    config_root: &Path,
+    locations: impl FnOnce() -> Vec<locations::Location>,
+) -> Option<PathBuf> {
     if !storage::accepted(config_root) {
         return None;
     }
-    locations
+    locations()
         .iter()
         .filter_map(|location| locations::discover(std::slice::from_ref(location)).ok())
         .flatten()

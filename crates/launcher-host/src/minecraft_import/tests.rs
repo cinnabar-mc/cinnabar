@@ -901,12 +901,12 @@ fn last_played_profile_needs_consent_and_follows_minecrafts_last_start() {
     let (latest, _) = install("first", "200", Some(30));
     let (_, second) = install("second", "300", Some(20));
     install("second", "400", None);
-    let locations = [first, second];
+    let unasked = || panic!("folders were listed without consent");
 
-    assert_eq!(last_played(&config, &locations), None);
+    assert_eq!(last_played(&config, unasked), None);
     storage::answer(&config, false).unwrap();
-    assert_eq!(last_played(&config, &locations), None);
+    assert_eq!(last_played(&config, unasked), None);
     storage::answer(&config, true).unwrap();
-    assert_eq!(last_played(&config, &locations), Some(latest));
-    assert_eq!(last_played(&config, &[]), None);
+    assert_eq!(last_played(&config, || vec![first, second]), Some(latest));
+    assert_eq!(last_played(&config, Vec::new), None);
 }

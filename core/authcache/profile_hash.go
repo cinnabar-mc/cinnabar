@@ -28,15 +28,16 @@ func (s *Account) ProfileHash(ctx context.Context) (string, error) {
 	if err := s.prepare(ctx); err != nil {
 		return "", err
 	}
-	if err := s.lock(ctx); err != nil {
-		return "", err
-	}
-	cached := s.profileHash
-	s.unlock()
-	if cached != nil {
-		return *cached, nil
-	}
 	return awaitFlight(s, ctx, "profile-hash", func(ctx context.Context) (string, error) {
+		// Checked inside the flight, so a caller that arrives as another flight lands reuses its hash.
+		if err := s.lock(ctx); err != nil {
+			return "", err
+		}
+		cached := s.profileHash
+		s.unlock()
+		if cached != nil {
+			return *cached, nil
+		}
 		hash, err := s.deps.profileHash(ctx, s)
 		if err != nil {
 			return "", err
