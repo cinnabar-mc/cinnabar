@@ -1,4 +1,4 @@
-//! Commit local clipboard requests without waiting for desktop or Android clipboard I/O.
+//! Commit local clipboard requests without waiting for platform clipboard I/O.
 
 use bevy::prelude::*;
 use client_shell::menu::MenuClipboard;
@@ -6,8 +6,7 @@ use client_shell::menu::MenuClipboard;
 /// Drain every host once. If several callbacks finish together, load order breaks the tie.
 pub(super) fn apply(
     runtime: Option<ResMut<super::ModRuntime>>,
-    #[cfg(target_os = "ios")] _main_thread: bevy::ecs::system::NonSendMarker,
-    #[cfg(not(target_os = "ios"))] mut worker: Local<Option<std::thread::JoinHandle<()>>>,
+    mut worker: Local<Option<std::thread::JoinHandle<()>>>,
 ) {
     let Some(mut runtime) = runtime else { return };
     let mut first = None;
@@ -17,14 +16,10 @@ pub(super) fn apply(
     let Some(text) = first.filter(|_| !runtime.suspended) else {
         return;
     };
-    #[cfg(target_os = "ios")]
-    let _ = MenuClipboard::default().write_plain_text("Text", text);
-    #[cfg(not(target_os = "ios"))]
-    dispatch(&mut worker, MenuClipboard::default(), text);
+    dispatch(&mut worker, MenuClipboard::background(), text);
 }
 
 /// Drop writes while the platform is busy instead of accumulating work or reordering copies.
-#[cfg(not(target_os = "ios"))]
 fn dispatch(
     worker: &mut Option<std::thread::JoinHandle<()>>,
     mut clipboard: MenuClipboard,
@@ -41,7 +36,7 @@ fn dispatch(
         .ok();
 }
 
-#[cfg(all(test, not(target_os = "ios")))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

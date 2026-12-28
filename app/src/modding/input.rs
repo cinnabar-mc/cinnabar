@@ -35,6 +35,8 @@ pub(super) struct PanelInput<'w> {
     scroll: Option<ResMut<'w, AccumulatedMouseScroll>>,
     wheel_events: Option<Res<'w, Messages<MouseWheel>>>,
     reserved: Option<ResMut<'w, super::ReservedControls>>,
+    #[cfg(all(feature = "developer-control", not(target_arch = "wasm32")))]
+    isolation: Option<Res<'w, crate::developer_control::cursor_isolation::Isolation>>,
 }
 
 pub(super) const POINTER_BUTTONS: [(MouseButton, &str); 3] = [
@@ -51,6 +53,9 @@ pub(super) struct PhysicalControls {
     wheel: MessageCursor<MouseWheel>,
     ime: MessageCursor<Ime>,
     ordered: MessageCursor<WindowEvent>,
+    pointer: MessageCursor<WindowEvent>,
+    /// Where the cursor ended last frame, which this frame's ordered moves start from.
+    cursor: Option<Vec2>,
     ime_owned: bool,
     left_held: bool,
     held_keys: Vec<String>,
@@ -107,25 +112,29 @@ fn panel_ui<'a>(presentation: &'a mut ResMut<UiPresentationResource>) -> &'a mut
     }
 }
 
-/// A stationary pointer can still scroll or acquire a new hover after layout changes.
+/// A stationary pointer can still scroll or acquire a new hover after layout changes. A press
+/// acts where it landed, before the pointer moves on to its final position.
 fn panel_pointer(
     presentation: &mut ResMut<UiPresentationResource>,
     position: Vec2,
-    pressed: bool,
+    press: Option<Vec2>,
     held: bool,
     scroll: Option<&AccumulatedMouseScroll>,
     events: &mut Vec<ui::mod_panel::Event>,
 ) {
     update(presentation, |presentation| {
         let ui = presentation.mod_ui_mut();
-        let position = position.to_array();
-        let routed = ui.update_mod_panel_pointer(position, pressed, held);
-        let changed = routed.is_some();
-        events.extend(routed.into_iter().flatten());
+        let mut changed = false;
+        let moved = (press != Some(position)).then_some((position, false));
+        for (at, pressed) in press.map(|at| (at, true)).into_iter().chain(moved) {
+            let routed = ui.update_mod_panel_pointer(at.to_array(), pressed, held);
+            changed |= routed.is_some();
+            events.extend(routed.into_iter().flatten());
+        }
         changed
             | scroll.is_some_and(|scroll| {
                 ui.scroll_mod_panel(
-                    position,
+                    position.to_array(),
                     f64::from(scroll.delta.y),
                     scroll.unit == MouseScrollUnit::Pixel,
                 )
@@ -176,7 +185,21 @@ pub(super) fn prepare_mod_input(
         mut scroll,
         wheel_events,
         mut reserved,
+        #[cfg(all(feature = "developer-control", not(target_arch = "wasm32")))]
+        isolation,
     } = input;
+    // Followed before any early return, so a later press never starts from an old cursor.
+    let primary_press = windows.single().ok().and_then(|(entity, window, _)| {
+        physical.primary_press(ordered_events.as_deref(), entity, window, |_id| {
+            #[cfg(all(feature = "developer-control", not(target_arch = "wasm32")))]
+            if driven.is_some() {
+                return isolation
+                    .as_ref()
+                    .is_some_and(|state| state.is_virtual_move(_id));
+            }
+            true
+        })
+    });
     if let Some(reserved) = reserved.as_mut() {
         reserved.keys.clear();
         reserved.scroll = false;
@@ -435,7 +458,7 @@ pub(super) fn prepare_mod_input(
                 panel_pointer(
                     &mut presentation,
                     position,
-                    primary_pressed,
+                    primary_press.filter(|_| primary_pressed),
                     physical.left_held,
                     scroll.as_deref(),
                     &mut events,
@@ -630,15 +653,16 @@ pub(super) fn prepare_mod_input(
         .is_some_and(|buttons| buttons.just_pressed(MouseButton::Left));
     if open && focused {
         if let Some(position) = window.cursor_position() {
+            let press = primary_press.filter(|_| was_held);
             panel_pointer(
                 &mut presentation,
                 position,
-                was_held,
+                press,
                 physical.left_held,
                 scroll.as_deref(),
                 &mut events,
             );
-            if was_held && !absorbed && position.is_finite() {
+            if !absorbed && press.is_some_and(Vec2::is_finite) {
                 extension.fresh_press = presentation
                     .mod_ui()
                     .mod_panel_press()

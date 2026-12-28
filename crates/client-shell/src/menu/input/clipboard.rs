@@ -25,6 +25,21 @@ impl MenuClipboard {
         }
     }
 
+    /// A clipboard for copies made on a worker, which cannot read. A slow copy never delays the
+    /// player's own copy or paste.
+    pub fn background() -> Self {
+        Self {
+            reader: Box::new(|_| None),
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            writer_override: Some(Box::new(|text| {
+                PlatformClipboard.write_text_in_background(text).is_ok()
+            })),
+            // Phones have no shared connection to wait for.
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            writer_override: None,
+        }
+    }
+
     /// Passes the byte limit to the reader without changing the returned text.
     pub(super) fn read_text_bounded(&mut self, maximum_bytes: usize) -> Option<String> {
         (self.reader)(maximum_bytes)
@@ -95,17 +110,15 @@ pub(in crate::menu) fn copy_android_text(label: &str, text: &str) -> bool {
     .unwrap_or(false)
 }
 
-/// Writes on the UIKit thread without requesting access to the previous pasteboard contents.
+/// Writes without requesting access to the previous pasteboard contents.
 #[cfg(target_os = "ios")]
 fn copy_ios_text(text: &str) -> bool {
     use objc2_foundation::NSString;
     use objc2_ui_kit::UIPasteboard;
 
-    let Some(_main_thread) = objc2::MainThreadMarker::new() else {
-        return false;
-    };
     let board = UIPasteboard::generalPasteboard();
-    // SAFETY: The non-atomic string setter runs on the main thread and copies the string.
+    // SAFETY: UIKit marks UIPasteboard sendable (`Send + Sync` here), so any thread may use it,
+    // and the setter copies the string.
     unsafe { board.setString(Some(&NSString::from_str(text))) };
     true
 }

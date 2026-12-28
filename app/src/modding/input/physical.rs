@@ -3,7 +3,9 @@
 use super::{POINTER_BUTTONS, PhysicalControls};
 use bevy::{
     input::{ButtonState, keyboard::KeyboardInput, mouse::MouseButtonInput},
-    prelude::{ButtonInput, Entity, KeyCode, Messages, MouseButton},
+    math::Vec2,
+    prelude::{ButtonInput, Entity, KeyCode, Messages, MouseButton, Window},
+    window::WindowEvent,
 };
 
 impl PhysicalControls {
@@ -98,6 +100,47 @@ impl PhysicalControls {
             self.track_held((*name).into(), down[index]);
         }
         pressed
+    }
+
+    /// Where this frame's last primary press landed, if there was one, or `None` outside the
+    /// window. The cursor may move on within the frame, so the ordered stream decides; `follows`
+    /// rejects moves, by message id, that do not drive this window's cursor. A press without an
+    /// ordered event, as from a touch, already placed the cursor.
+    pub(super) fn primary_press(
+        &mut self,
+        ordered: Option<&Messages<WindowEvent>>,
+        window: Entity,
+        state: &Window,
+        follows: impl Fn(usize) -> bool,
+    ) -> Option<Vec2> {
+        let end = state.cursor_position();
+        let mut at = std::mem::replace(&mut self.cursor, end);
+        let mut moved = false;
+        let mut press = None;
+        let Some(events) = ordered else { return end };
+        for (event, id) in self.pointer.read_with_id(events) {
+            match event {
+                WindowEvent::CursorMoved(event) if event.window == window && follows(id.id) => {
+                    let scale = f64::from(state.scale_factor());
+                    at = Some((event.physical_position / scale).as_vec2());
+                    moved = true;
+                }
+                WindowEvent::CursorLeft(event) if event.window == window && follows(id.id) => {
+                    at = None;
+                    moved = true;
+                }
+                WindowEvent::MouseButtonInput(event)
+                    if event.window == window
+                        && event.button == MouseButton::Left
+                        && event.state == ButtonState::Pressed =>
+                {
+                    press = Some(at);
+                }
+                _ => {}
+            }
+        }
+        // Without cursor events, whatever placed the cursor did so before the press.
+        press.filter(|_| moved).unwrap_or(end)
     }
 
     /// Remembers input ownership independently of guest reload or quarantine.
