@@ -4,9 +4,9 @@ name: CI
 # preflight's `devtool ci-plan` limits tests to changed crates and their dependents. Lints cover the
 # whole workspace, and test builds the affected packages (`test_packages.py`), so the cache leaves
 # only those crates to compile. Scheduled and manual runs are full: every test, clippy and Go check
-# on all three OSes, so they are what finds Windows and macOS breakage. Each push to main runs the
-# full checks on Linux only, so a regression names the merge that caused it. `ci-ok` passes when
-# every job succeeded or was intentionally skipped.
+# on all three OSes, so they are what finds Windows and macOS breakage. Pushes to main run the full
+# checks on Linux only, one run at a time: merges that land during a run share the next one. `ci-ok`
+# passes when every job succeeded or was intentionally skipped.
 on:
   pull_request:
   push:
@@ -16,8 +16,9 @@ on:
   workflow_dispatch:
 
 concurrency:
-  # Pushes get a group each: a shared one keeps only the newest pending run and skips merges.
-  group: ci-${{ github.event.pull_request.number || (github.event_name == 'push' && github.sha) || github.ref }}
+  # Pushes share a group, where a newer push replaces the waiting run but never stops the running
+  # one. Theirs is apart from full runs, which would otherwise replace them and be replaced.
+  group: ci-${{ github.event.pull_request.number || (github.event_name == 'push' && 'push') || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Verification needs assertions, but not large debug-symbol artifacts.
@@ -564,8 +565,8 @@ jobs:
           sudo apt-get install --yes valgrind libwayland-dev libxkbcommon-dev libasound2-dev libudev-dev
       - name: Build the budget runner
         run: cargo build -p devtool --locked
-      # Full runs on main count each merge, so nothing is measured twice. A base without counts
-      # yet leaves only the committed budgets to apply.
+      # Full runs on main count the merges they test, so nothing is measured twice. A base without
+      # counts leaves only the committed budgets to apply.
       - name: Download the merge base's counts
         if: github.event_name == 'pull_request'
         continue-on-error: true
@@ -586,7 +587,7 @@ jobs:
               exit 0
             fi
           done
-          echo "::notice::No counts for merge base $base yet; checking the committed budgets only"
+          echo "::notice::No counts for merge base $base; checking the committed budgets only"
       # Reads the description now, so a rerun sees a `perf-accepted:` line added after the push.
       - name: Check performance budgets
         id: budgets
@@ -752,7 +753,7 @@ jobs:
           done < <(git ls-files '*go.mod')
           exit "$status"
 
-      # ci-cache.yml saves main's Linux caches, so a run per push need not.
+      # ci-cache.yml saves main's Linux caches, so push runs need not.
       - name: Save Go build cache
         if: ${{ !cancelled() && github.event_name != 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
         uses: ./.github/actions/build-cache
@@ -817,9 +818,25 @@ jobs:
       - go
       - packaging
       - macos-physics-bootstrap
+    permissions:
+      actions: write
+      contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
       - name: Require every job to pass or be skipped
         if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
         run: exit 1
+      # A rerun or a push delivered late can replace the newest commit's waiting run with an older
+      # one. That older run ends here, so main's newest commit still gets tested after it.
+      - name: Requeue main's newest commit if its run was replaced
+        if: always() && github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REF: ${{ github.ref_name }}
+        run: |
+          tip=$(gh api "repos/$REPO/commits/$REF" --jq .sha)
+          run=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?event=push&head_sha=$tip" \
+            --jq '.workflow_runs[] | select(.conclusion == "cancelled") | .id')
+          if [ -n "$run" ]; then gh api --method POST "repos/$REPO/actions/runs/$run/rerun"; fi
