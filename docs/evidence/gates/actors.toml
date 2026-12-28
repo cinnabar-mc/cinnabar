@@ -525,6 +525,14 @@ summary = "A skin's resource patch cannot replace animation controllers, hide ar
 closes_when = "Each field acts as in retail and any pack animation resolves."
 
 [[gap]]
+id = "actors-controller-blend-frames"
+kind = "unverified"
+gate = "P4.3-RIGS"
+paths = ["crates/actor-animation/src/tick/controller.rs", "crates/actor-animation/src/pose.rs"]
+summary = "Multi-clip transitions lack matched retail frames, and shortest-path blends do not compose nested controller poses."
+closes_when = "Matched captures confirm entry, interruption and exit for direct clips and nested controllers."
+
+[[gap]]
 id = "actors-controller-instances"
 kind = "defect"
 gate = "P4.3-RIGS"
@@ -952,6 +960,14 @@ summary = "variable.is_holding_spyglass and variable.is_tooting_goat_horn are un
 closes_when = "Both follow native registration."
 
 # Actor materials
+[[gap]]
+id = "actors-hurt-color-frames"
+kind = "unverified"
+gate = "P4.3-RIGS"
+paths = ["crates/actor-animation/src/render.rs", "crates/client-presentation/src/presentation/entity_layers.rs", "crates/client-presentation/src/presentation/equipment/runtime/style.rs"]
+summary = "Transparent hurt colours on body and worn layers and the dragon's death mask lack matched retail frames."
+closes_when = "Captures match through damage and recovery and at fractional ticks during the death dissolve."
+
 [[gap]]
 id = "actors-declared-material-states"
 kind = "provisional"
