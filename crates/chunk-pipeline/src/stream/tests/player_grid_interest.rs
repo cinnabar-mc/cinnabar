@@ -524,3 +524,137 @@ fn confirmed_radius_shrink_prunes_outer_requirement_but_keeps_inner_pending() {
     assert_eq!(status.missing_target, 1);
     assert!(!status.target_is_complete());
 }
+
+/// A server can announce the landing column before either change to the client's view.
+#[test]
+fn early_destination_columns_survive_a_local_teleport() {
+    let mut stream = stream_after_publisher_shrink();
+    let destination = ChunkKey::new(0, -9, -16);
+    for (sequence, x, z) in [(4, -9, -16), (5, -10, -17), (6, 41, 42)] {
+        stream
+            .submit(
+                sequence,
+                request_level_chunk_event(
+                    0,
+                    x,
+                    z,
+                    LevelChunkMode::LimitedRequests { highest: 9 },
+                    1,
+                ),
+            )
+            .unwrap();
+    }
+    complete_pending_decode_jobs(&mut stream);
+    assert_eq!(stream.outstanding_sub_chunk_count(), 0);
+    assert!(stream.tracked_columns().is_empty());
+
+    stream.submit(7, landing_teleport()).unwrap();
+    stream
+        .submit(
+            8,
+            WorldEvent::PublisherUpdate(PublisherUpdateEvent {
+                center: [-129, 68, -240],
+                radius_blocks: 128,
+            }),
+        )
+        .unwrap();
+    stream.poll([-129.5, 69.62, -240.5], 0);
+    assert_eq!(stream.outstanding_sub_chunk_count(), 18);
+    assert_eq!(
+        stream.required_columns(),
+        &BTreeSet::from([destination, ChunkKey::new(0, -10, -17)])
+    );
+    let request = stream.pop_next_request().unwrap();
+    assert_eq!(request.chunk, destination);
+    assert_eq!(request.position_count(), 9);
+}
+
+/// Lands just across a negative chunk boundary from the published block coordinate.
+fn landing_teleport() -> WorldEvent {
+    WorldEvent::MovePlayer(MovePlayerEvent {
+        runtime_id: 1,
+        position: [-129.5, 69.62, -240.5],
+        mode: MovePlayerMode::Teleport,
+        teleported: true,
+        ..Default::default()
+    })
+}
+
+/// A replacement owns the request even if later decodes have reserved every slot.
+#[test]
+fn landing_uses_latest_announcement_after_queue_pressure() {
+    let mut stream = stream_after_publisher_shrink();
+    for (sequence, highest) in [(4, 2), (5, 9)] {
+        stream
+            .submit(
+                sequence,
+                request_level_chunk_event(
+                    0,
+                    -9,
+                    -16,
+                    LevelChunkMode::LimitedRequests { highest },
+                    1,
+                ),
+            )
+            .unwrap();
+    }
+    complete_pending_decode_jobs(&mut stream);
+    for offset in 0..OUTBOUND_REQUEST_CAPACITY {
+        stream.requests.queue.reserve(7 + offset as u64);
+    }
+    stream.submit(6, landing_teleport()).unwrap();
+    assert_eq!(stream.outstanding_sub_chunk_count(), 9);
+    assert!(stream.pop_next_request().is_none());
+    for offset in 0..OUTBOUND_REQUEST_CAPACITY {
+        stream.cancel_request_reservation(7 + offset as u64);
+    }
+    let request = stream.pop_next_request().unwrap();
+    assert_eq!(request.chunk, ChunkKey::new(0, -9, -16));
+    assert_eq!(request.position_count(), 9);
+    assert!(stream.pop_next_request().is_none());
+}
+
+/// Neither an intervening publisher nor an old burst can supply a later landing.
+#[test]
+fn stale_announcements_do_not_follow_the_player() {
+    for republish in [false, true] {
+        let mut stream = stream_after_publisher_shrink();
+        stream
+            .submit(
+                4,
+                request_level_chunk_event(
+                    0,
+                    -9,
+                    -16,
+                    LevelChunkMode::LimitedRequests { highest: 9 },
+                    1,
+                ),
+            )
+            .unwrap();
+        complete_pending_decode_jobs(&mut stream);
+        let next = if republish {
+            stream
+                .submit(
+                    5,
+                    WorldEvent::PublisherUpdate(PublisherUpdateEvent {
+                        center: [-512, 64, -512],
+                        radius_blocks: 32,
+                    }),
+                )
+                .unwrap();
+            6
+        } else {
+            let next = 5 + MAX_ADMITTED_HEAVY_EVENTS as u64;
+            for sequence in 5..next {
+                stream
+                    .submit(sequence, WorldEvent::ChunkRadiusUpdated(8))
+                    .unwrap();
+            }
+            next
+        };
+        stream.submit(next, landing_teleport()).unwrap();
+        assert_eq!(stream.publisher.center, Some([-130, 69, -241]));
+        assert!(stream.tracked_columns().is_empty());
+        assert!(stream.pop_next_request().is_none());
+    }
+}

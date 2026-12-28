@@ -4,6 +4,19 @@ use super::*;
 // Vanilla's join loading waits on the nine columns around the player.
 pub(super) const STARTUP_RADIUS: i32 = 1;
 
+/// An announcement outside the old view has no authority until the player lands there.
+pub(super) struct EarlyColumn {
+    pub(super) event: LevelChunkEvent,
+    pub(super) decoded: (DecodedBiomeColumn, DecodedBlockEntities),
+}
+
+impl EarlyColumn {
+    /// Identifies replacements independently of the order workers finish decoding.
+    pub(super) fn key(&self) -> ChunkKey {
+        ChunkKey::new(self.event.dimension, self.event.x, self.event.z)
+    }
+}
+
 /// Server publisher scope, the view cohort committed from it, and the columns it requires.
 #[derive(Default)]
 pub(super) struct PublisherScope {
@@ -14,10 +27,17 @@ pub(super) struct PublisherScope {
     /// A local teleport dropped the cohort; the next publisher update recommits it.
     pub(super) provisional_rebase: bool,
     pub(super) epoch: u64,
+    /// One ingress window in wire order. These hold no request reservations.
+    pub(super) early_columns: BTreeMap<u64, EarlyColumn>,
     pub(super) required_columns: BTreeSet<ChunkKey>,
 }
 
 impl PublisherScope {
+    /// A newer column supersedes any pending announcement at the same coordinates.
+    pub(super) fn forget_early_column(&mut self, key: ChunkKey) {
+        self.early_columns.retain(|_, column| column.key() != key);
+    }
+
     /// Drops the committed cohort until the server republishes after a local teleport.
     pub(super) fn begin_local_rebase(&mut self) {
         self.cohort = None;
@@ -27,6 +47,7 @@ impl PublisherScope {
 
     /// Restarts scope at a new dimension's position; the epoch survives.
     pub(super) fn reset_for_dimension(&mut self, center: [i32; 3]) {
+        self.early_columns.clear();
         self.center = Some(center);
         self.radius_blocks = None;
         self.radius_chunks = None;

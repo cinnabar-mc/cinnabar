@@ -290,6 +290,14 @@ summary = "Publisher membership and retention lack acceptance: the saved chunk p
 closes_when = "FIFO-committed announcements and epoch identity pass live acceptance, with raw-radius classification kept apart from confirmed player interest."
 
 [[gap]]
+id = "world-early-teleport-columns"
+kind = "unverified"
+gate = "P2-CHUNK-PUBLICATION"
+paths = ["crates/chunk-pipeline/src/stream/sequencing.rs", "crates/chunk-pipeline/src/stream/residency.rs"]
+summary = "The window for request-mode columns before a local teleport lacks a retail comparison."
+closes_when = "A matched server trace verifies which early columns are requested and the order and timing of the requests."
+
+[[gap]]
 id = "world-blob-persistence-live"
 kind = "unverified"
 paths = ["crates/client-runtime/src/blob_cache.rs", "crates/client-runtime/src/blob_cache/disk"]

@@ -368,10 +368,13 @@ impl WorldStream {
         if let Some(sequence) = sequence {
             return self.requests.queue.replace_reservation(sequence, request);
         }
+        // A landing column released its original reservation before the teleport.
+        // Later announcements may already own every slot.
         if self.requests.queue.len() >= OUTBOUND_REQUEST_CAPACITY {
-            return false;
+            self.requests.deferred_recovery.push_back(request);
+        } else {
+            self.requests.queue.push_ready(request, false);
         }
-        self.requests.queue.push_ready(request, false);
         true
     }
     pub(super) fn cancel_request_reservation(&mut self, sequence: u64) {

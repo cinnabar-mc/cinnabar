@@ -165,6 +165,7 @@ impl WorldStream {
                 urgent_work_due: false,
             },
             retention: Retention {
+                landing_columns: VecDeque::new(),
                 unsent_column_deadlines: BTreeMap::new(),
                 retention_due: false,
                 retention_cursor: None,

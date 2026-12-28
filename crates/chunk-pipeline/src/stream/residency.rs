@@ -22,6 +22,19 @@ impl WorldStream {
         self.reset_light_column_waits();
     }
 
+    /// Only the next local teleport can claim a recent announcement. Independent
+    /// columns can decode out of order, so measure the window in wire sequences.
+    pub(super) fn accept_landing_columns(&mut self, teleport: u64) {
+        for (sequence, column) in std::mem::take(&mut self.publisher.early_columns) {
+            if teleport.saturating_sub(sequence) <= MAX_ADMITTED_HEAVY_EVENTS as u64
+                && self.column_is_data_interesting(column.key())
+            {
+                self.retention.landing_columns.push_back(column);
+                self.retention.retention_due = true;
+            }
+        }
+    }
+
     pub(super) fn sync_resident(&mut self, key: SubChunkKey) {
         if self.authority.terrain().sub_chunk(key).is_some() {
             self.residency.resident.insert(key);
@@ -448,6 +461,12 @@ impl WorldStream {
                     continue;
                 }
                 if self.revisit_edge_meshes(started) {
+                    self.finish_maintenance_item(started);
+                    items += 1;
+                    continue;
+                }
+                if let Some(column) = self.retention.landing_columns.pop_front() {
+                    self.apply_request_level_chunk(column.event, column.decoded, None);
                     self.finish_maintenance_item(started);
                     items += 1;
                     continue;

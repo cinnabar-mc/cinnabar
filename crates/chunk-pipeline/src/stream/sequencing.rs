@@ -90,6 +90,7 @@ impl WorldStream {
                 self.stats.publication_stages.inline_sections_reused += work.reused_sections as u64;
                 self.stats.publication_stages.inline_decode_worker_time += duration;
                 let key = ChunkKey::new(event.dimension, event.x, event.z);
+                self.publisher.forget_early_column(key);
                 if !self.column_is_data_interesting(key) {
                     self.record_normalization_error(NormalizationErrorReason::InactiveInlineChunk);
                     return;
@@ -519,6 +520,7 @@ impl WorldStream {
                 self.reevaluate_chunk_retention();
             }
             WorldEvent::PublisherUpdate(update) => {
+                self.publisher.early_columns.clear();
                 self.publisher.center = Some(update.center);
                 self.publisher.radius_blocks = Some(update.radius_blocks);
                 let cohort = ViewCohort::from_publisher(
@@ -587,6 +589,7 @@ impl WorldStream {
                 let sequence = sequence.expect("sequenced respawns commit through submit");
                 let resolved = self.authority.commit_respawn(sequence, respawn);
                 if respawn.ready_to_spawn() {
+                    self.publisher.early_columns.clear();
                     self.retention.local_player_chunk = None;
                     self.provisionally_rebase_for_local_teleport(resolved.position);
                     self.reevaluate_chunk_retention();
@@ -606,6 +609,7 @@ impl WorldStream {
                 if movement.mode.is_teleport() {
                     self.retention.local_player_chunk = None;
                     self.provisionally_rebase_for_local_teleport(resolved.position);
+                    self.accept_landing_columns(sequence);
                     self.reevaluate_chunk_retention();
                 }
             }
@@ -650,7 +654,19 @@ impl WorldStream {
         let _zone =
             tracing::info_span!("stream.request_column", x = event.x, z = event.z).entered();
         let key = ChunkKey::new(event.dimension, event.x, event.z);
+        self.publisher.forget_early_column(key);
         if !self.column_is_data_interesting(key) {
+            if let Some(sequence) = sequence
+                && key.dimension == self.current_dimension()
+            {
+                // The first columns may precede the teleport even by a whole decode pass.
+                let early = &mut self.publisher.early_columns;
+                early.insert(sequence, cohort::EarlyColumn { event, decoded });
+                if early.len() > MAX_ADMITTED_HEAVY_EVENTS {
+                    early.pop_first();
+                }
+                return;
+            }
             self.record_normalization_error(NormalizationErrorReason::InactiveLevelChunk);
             return;
         }
