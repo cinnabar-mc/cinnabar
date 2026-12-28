@@ -24,7 +24,10 @@ use render_scene::{ChunkTextureAssets, RuntimeStage, RuntimeStageProfiler};
 use super::block_ids::{ShaderpackBlockIds, material_attribute_words};
 use super::draw::{DrawInputs, ViewDraws, face_indices};
 use super::expansion_buffers::{ExpansionBuffers, PARAM_WORDS, frame_job_capacity};
-use super::jobs::{JOB_KINDS, JobKind, MaterialTables, SectionPlan, plan_section};
+use super::jobs::{
+    FRAME_EXPANSION_FACES, JOB_KINDS, JobKind, MaterialTables, SectionPlan, admits_expansion,
+    plan_section,
+};
 use super::pipelines::{
     EXPAND_WORKGROUP_SIZE, ExpansionPipelines, output_layout, source_bindings, source_layout,
     storage_buffers_per_stage,
@@ -41,9 +44,6 @@ use crate::shaderpack::atlas::ShaderpackAtlas;
 use crate::shaderpack::buffer_groups::BufferGroups;
 use wgpu::BindGroup;
 
-/// Streaming budget of about 27 average sections per frame. A wide-layout rebase
-/// invalidates all resident faces at once, so it bypasses this budget.
-pub const FRAME_EXPANSION_FACES: u32 = 1 << 14;
 /// Camera travel, in blocks, after which sections waiting for room are tried again.
 const RETRY_DISTANCE: f64 = 16.0;
 /// Camera travel, in blocks, since the last retry that only a teleport makes.
@@ -679,14 +679,8 @@ pub(crate) fn prepare_shaderpack_geometry(
     }
     let mut expanded = 0;
     if kernels_ready && let Some(origin) = geometry.residency.origin {
-        let budget = if reexpand_rebased {
-            u32::MAX
-        } else {
-            FRAME_EXPANSION_FACES
-        };
         expanded = plan_frame(
-            geometry, &inputs, &buffers, &sections, textures, atlas, origin, &settings, budget,
-            camera,
+            geometry, &inputs, &buffers, &sections, textures, atlas, origin, &settings, camera,
         );
     }
     geometry.prepared.bindings.finish();
@@ -740,7 +734,6 @@ fn plan_frame(
     atlas: &ShaderpackAtlas,
     origin: IVec3,
     settings: &ShaderpackGeometrySettings,
-    budget: u32,
     eye: Option<DVec3>,
 ) -> u32 {
     let Some(cache) = inputs.cache.as_deref().map(|kernels| &kernels.cache) else {
@@ -764,9 +757,10 @@ fn plan_frame(
         Some(section.origin)
     });
     let mut eviction = Eviction::default();
+    let started = web_time::Instant::now();
     while let Some(Reverse(request)) = requests.pop() {
         let entity = request.entity;
-        if planned_faces >= budget {
+        if !admits_expansion(planned_faces, started.elapsed()) {
             requests.push(Reverse(request));
             geometry.residency.defer(requests);
             break;
@@ -786,7 +780,9 @@ fn plan_frame(
             geometry.release_all();
             return 0;
         }
-        if planned_jobs + job_count > job_capacity {
+        if planned_jobs + job_count > job_capacity
+            || (planned_faces > 0 && plan.faces > FRAME_EXPANSION_FACES - planned_faces)
+        {
             requests.push(Reverse(request));
             geometry.residency.defer(requests);
             break;
@@ -805,8 +801,7 @@ fn plan_frame(
                 geometry.residency.wait(entity, request.origin);
                 continue;
             }
-            // Nothing farther is left to give up its room: this and every farther section
-            // wait until room frees up or the camera moves.
+            // Keep the nearest-first horizon until the free layout or camera changes.
             overflow = true;
             requests.push(Reverse(request));
             geometry.residency.refuse(requests);

@@ -31,7 +31,7 @@ use bevy::{
         view::{ExtractedView, ViewDepthStencilTexture, ViewTarget},
     },
 };
-use render_scene::device_memory::DedicatedGraphicsMemory;
+use render_scene::device_memory::GraphicsMemory;
 use render_scene::shaderpack::{
     ShaderPackActorIds, ShaderPackDrawnCategories, ShaderPackEffects, ShaderPackFrameInputs,
     ShaderPackIdMaps, ShaderPackLoadProgress, ShaderPackRendering, ShaderPackRequest,
@@ -78,7 +78,7 @@ fn configure_geometry(
     pack: Option<Res<LoadedShaderPack>>,
     cameras: Query<(), With<ShaderPackRendering>>,
     mut settings: ResMut<ShaderpackGeometrySettings>,
-    memory: Option<Res<DedicatedGraphicsMemory>>,
+    memory: Option<Res<GraphicsMemory>>,
     (mut shown, mut revisions): (Local<Option<usize>>, Local<BlockIdRevisions>),
 ) {
     let pack = pack
@@ -88,7 +88,7 @@ fn configure_geometry(
         enabled: pack.is_some(),
         separate_ao: pack.as_ref().is_some_and(|p| p.separate_ao),
         old_lighting: pack.as_ref().is_some_and(|p| p.old_lighting),
-        budget_bytes: device_geometry_budget(memory.map_or(0, |memory| memory.0)),
+        budget_bytes: device_geometry_budget(memory.as_deref().copied().unwrap_or_default()),
         layout: pack
             .as_ref()
             .map_or(super::geometry::TerrainLayout::WIDE, |p| p.terrain_layout),
@@ -759,7 +759,7 @@ pub(super) fn finish(app: &mut App) {
                 extract_resource::<LoadedShaderPack, RenderApp, ()>,
                 extract_resource::<ShaderPackFrameInputs, RenderApp, ()>,
                 extract_resource::<ShaderPackActorIds, RenderApp, ()>,
-                extract_resource::<DedicatedGraphicsMemory, RenderApp, ()>,
+                extract_resource::<GraphicsMemory, RenderApp, ()>,
                 crate::actor::gpu::extract_artwork_raw_views,
             )
                 .in_set(super::scheduling::ShaderPackSystems),
