@@ -227,8 +227,8 @@ pub(crate) fn skins() -> Vec<render_api::StandardSkin> {
     (0..100u8)
         .map(|i| {
             let mut pixels = skin.rgba8.to_vec();
-            for pixel in pixels.chunks_exact_mut(4) {
-                if pixel == [60, 155, 100, 255] {
+            for pixel in pixels.as_chunks_mut::<4>().0 {
+                if *pixel == [60, 155, 100, 255] {
                     pixel.copy_from_slice(&[
                         45 + 20 * (i % 10),
                         65 + 18 * (i / 10),
