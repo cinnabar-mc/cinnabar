@@ -1,5 +1,5 @@
 use super::*;
-use crate::actor_store::tests::{entity_spawn, network_move, player_move};
+use crate::actor_store::tests::{entity_spawn, network_move};
 use protocol::ActorMotionEvent;
 
 const BLOCK: u64 = 1;
@@ -123,7 +123,11 @@ fn a_fast_block_is_measured_as_deep_as_it_falls() {
 fn a_sideways_move_ends_the_measurement() {
     let mut store = falling();
     let start = store.actors[&BLOCK].position;
-    store.apply(1, 3, player_move(BLOCK, start[0] + 3.0, false));
+    let protocol::ActorEvent::Move(mut push) = network_move(BLOCK, 0.0, false) else {
+        unreachable!("a move");
+    };
+    push.position = [Some(start[0] + 3.0), None, None];
+    store.apply(1, 3, protocol::ActorEvent::Move(push));
     store.set_fall_room(BLOCK, 5.0);
     store.advance_interpolation_ticks(2);
     let position = store.actors[&BLOCK].position;
