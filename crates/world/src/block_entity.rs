@@ -1,4 +1,8 @@
-use std::{collections::BTreeMap, ops::Range, sync::Arc};
+use std::{
+    collections::{BTreeMap, btree_map::Entry},
+    ops::Range,
+    sync::Arc,
+};
 
 use thiserror::Error;
 
@@ -308,6 +312,8 @@ impl BlockEntityNbt {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecodedBlockEntities {
     entities: BTreeMap<BlockEntityKey, Arc<BlockEntityNbt>>,
+    /// Later records of a taken position, kept until the column's limit settles the first.
+    duplicates: Vec<(BlockEntityKey, Arc<BlockEntityNbt>)>,
     bytes_consumed: usize,
     skipped: usize,
 }
@@ -381,18 +387,29 @@ impl DecodedBlockEntities {
     }
 
     /// Skips the entities that would take a column already retaining `retained` bytes past its
-    /// limit, and returns the bytes it then retains.
+    /// limit, and returns the bytes it then retains. A skipped entity leaves its position to the
+    /// first later record of it that fits.
     pub(crate) fn fit_column(&mut self, mut retained: usize) -> usize {
-        let decoded = self.entities.len();
-        self.entities.retain(|_, nbt| {
+        let mut admits = |nbt: &BlockEntityNbt| {
             let total = retained + nbt.bytes().len();
             let fits = total <= MAX_BLOCK_ENTITY_BYTES_PER_CHUNK;
             if fits {
                 retained = total;
             }
             fits
-        });
+        };
+        let decoded = self.entities.len();
+        self.entities.retain(|_, nbt| admits(nbt));
         self.skipped += decoded - self.entities.len();
+        for (key, nbt) in std::mem::take(&mut self.duplicates) {
+            if let Entry::Vacant(position) = self.entities.entry(key) {
+                if admits(&nbt) {
+                    position.insert(nbt);
+                } else {
+                    self.skipped += 1;
+                }
+            }
+        }
         retained
     }
 
@@ -454,9 +471,10 @@ enum BlockEntityScope {
 }
 
 /// Reads roots until the payload ends, as vanilla does, skipping malformed or oversized
-/// NBT and entities outside the scope or at an already taken position.
+/// NBT and entities outside the scope. The first record of a position takes it.
 fn decode_scoped_entities(scope: BlockEntityScope, payload: &[u8]) -> DecodedBlockEntities {
     let mut entities = BTreeMap::new();
+    let mut duplicates = Vec::new();
     let mut consumed = 0;
     let mut skipped = 0;
     while consumed < payload.len() {
@@ -490,11 +508,17 @@ fn decode_scoped_entities(scope: BlockEntityScope, payload: &[u8]) -> DecodedBlo
         };
         let key = BlockEntityKey::new(dimension, x, y, z);
         if in_scope {
-            entities.entry(key).or_insert_with(|| Arc::new(nbt));
+            match entities.entry(key) {
+                Entry::Vacant(position) => {
+                    position.insert(Arc::new(nbt));
+                }
+                Entry::Occupied(_) => duplicates.push((key, Arc::new(nbt))),
+            }
         }
     }
     DecodedBlockEntities {
         entities,
+        duplicates,
         bytes_consumed: payload.len(),
         skipped,
     }

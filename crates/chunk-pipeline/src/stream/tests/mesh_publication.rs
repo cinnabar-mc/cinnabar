@@ -596,6 +596,92 @@ fn sustained_urgent_results_cannot_starve_a_larger_staged_mesh() {
     assert_eq!(turn, Some(overtakes), "published {published:?} first");
 }
 
+/// Urgent results denied by the frame's item limit wait ahead of a staged mesh, so they must take
+/// turns with it as well.
+#[test]
+fn urgent_results_cannot_starve_a_staged_mesh_of_item_credit() {
+    let overtakes = super::URGENT_RESULTS_PER_PASS;
+    let (mut stream, allowance) = stream_with_staged_meshes(overtakes + 8);
+    let mut fresh = std::mem::take(&mut stream.mesh.staged_mesh_completions);
+    let staged = fresh.pop_front().unwrap();
+    let key = staged.key;
+    let mut urgent = fresh.pop_front().unwrap();
+    urgent.urgent = true;
+    stream.mesh.staged_mesh_completions.extend([urgent, staged]);
+    let config = render_api::PublicationServiceConfig::DEFAULT;
+    let mut published = Vec::new();
+    for (frame, mut completion) in (2..).zip(fresh) {
+        completion.urgent = true;
+        stream.mesh.mesh_tx.send(completion).unwrap();
+        allowance.begin_frame(frame, 1, config.maximum_frame_bytes, 0, 1);
+        stream.poll([0.0; 3], 32);
+        published.extend(stream.take_mesh_changes().iter().map(WorldMeshChange::key));
+    }
+    let turn = published.iter().position(|&published| published == key);
+    assert_eq!(turn, Some(overtakes + 1), "published {published:?} first");
+}
+
+/// A larger staged mesh also waits for the live window to empty, which smaller fresh results
+/// would otherwise keep refilling.
+#[test]
+fn fresh_results_do_not_refill_the_live_window_a_staged_mesh_waits_for() {
+    let (mut stream, allowance) = stream_with_staged_meshes(2);
+    let config = render_api::PublicationServiceConfig::DEFAULT;
+    let fresh = stream.mesh.staged_mesh_completions.pop_back().unwrap();
+    stream.mesh.staged_mesh_completions[0].mesh = mesh_over(config.maximum_frame_bytes);
+    let key = stream.mesh.staged_mesh_completions[0].key;
+    let begin_frame = |frame| {
+        allowance.begin_frame(
+            frame,
+            config.maximum_frame_items,
+            config.maximum_burst_bytes,
+            0,
+            config.maximum_frame_items,
+        );
+    };
+    begin_frame(2);
+    let live = allowance.try_admit_payload(1).unwrap();
+    stream.mesh.mesh_tx.send(fresh).unwrap();
+    begin_frame(3);
+    stream.poll([0.0; 3], 32);
+    assert!(stream.take_mesh_changes().is_empty());
+    assert!(live.retire());
+    begin_frame(4);
+    stream.poll([0.0; 3], 32);
+    let published = stream.take_mesh_changes();
+    assert_eq!(published.first().map(WorldMeshChange::key), Some(key));
+}
+
+/// While publication stalls, ordinary sections stop meshing at the staged byte limit and leave
+/// the rest of the output budget to urgent ones.
+#[test]
+fn staged_bytes_stop_ordinary_dispatch_but_not_urgent() {
+    let (mut stream, allowance) = stream_with_staged_meshes(3);
+    let config = render_api::PublicationServiceConfig::DEFAULT;
+    let [ordinary, urgent] = [false, true].map(|urgent| {
+        let key = stream.mesh.staged_mesh_completions.pop_back().unwrap().key;
+        stream.mark_dirty_exact_with_priority(key, Instant::now(), urgent);
+        key
+    });
+    stream.mesh.staged_mesh_completions[0].mesh = mesh_over(super::MAX_STAGED_MESH_BYTES);
+    for frame in 2..6 {
+        allowance.begin_frame(
+            frame,
+            config.maximum_frame_items,
+            0,
+            0,
+            config.maximum_frame_items,
+        );
+        stream.poll([0.0; 3], 32);
+    }
+    let pending = &stream.mesh.mesh_jobs.pending;
+    assert!(!pending.contains_key(&urgent), "the urgent section meshes");
+    assert!(
+        pending.contains_key(&ordinary),
+        "the ordinary section waits"
+    );
+}
+
 /// An urgent retry publishes before ordinary air even when that ordinary section is closer.
 #[test]
 fn urgent_mesh_completion_retry_precedes_ordinary_air() {

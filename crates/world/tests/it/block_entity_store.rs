@@ -158,19 +158,21 @@ fn chunk_tail_skips_bad_entities_individually_and_first_duplicate_wins() {
     assert_eq!(decoded.get(key).unwrap().id(), Some("Chest"));
 }
 
-/// An unknown tag leaves the stream after its header, so the next root still reads; a short read
-/// has used up the rest of the tail.
+/// An unknown tag leaves the stream after its header and a negative array length after the length,
+/// so the next root still reads; a short read has used up the rest of the tail.
 #[test]
 fn malformed_compound_does_not_hide_the_entities_after_it() {
     let chunk = ChunkKey::new(0, 0, 0);
     let key = BlockEntityKey::new(0, 1, 64, 1);
     let entity = block_entity("Chest", key.position());
-    let tail = [&[0, 10, 0, 99, 1, b'a'][..], &entity].concat();
-    let decoded = DecodedBlockEntities::decode_level_chunk_tail(chunk, OVERWORLD_Y, &tail);
-    assert_eq!(decoded.len(), 1);
-    assert_eq!(decoded.skipped(), 1);
-    assert!(decoded.get(key).is_some());
-    assert_eq!(decoded.bytes_consumed(), tail.len());
+    for malformed in [&[0, 10, 0, 99, 1, b'a'][..], &[0, 10, 0, 7, 1, b'a', 1]] {
+        let tail = [malformed, &entity].concat();
+        let decoded = DecodedBlockEntities::decode_level_chunk_tail(chunk, OVERWORLD_Y, &tail);
+        assert_eq!(decoded.len(), 1);
+        assert_eq!(decoded.skipped(), 1);
+        assert!(decoded.get(key).is_some());
+        assert_eq!(decoded.bytes_consumed(), tail.len());
+    }
 
     let truncated = [10, 0, 8, 2, b'i', b'd', 0xff, 0xff, 0x03];
     let tail = [&[0][..], &truncated, &entity].concat();
@@ -577,6 +579,43 @@ fn records_that_do_not_fit_leave_their_room_to_later_ones() {
         9
     );
     assert_eq!(store.skipped_block_entities(), 8);
+}
+
+/// A record the column has no room for leaves its position to a later one that fits, in either
+/// packet's tail.
+#[test]
+fn a_record_that_does_not_fit_leaves_its_position_to_a_later_one() {
+    let chunk = ChunkKey::new(0, 0, 0);
+    let key = SubChunkKey::from_chunk(chunk, 0);
+    let contested = BlockEntityKey::new(0, 15, 0, 0);
+    let small = block_entity("Chest", contested.position());
+    let mut tail = Vec::new();
+    for x in 0..8 {
+        tail.extend(large_block_entity([x, 0, 0]));
+    }
+    tail.extend(large_block_entity(contested.position()));
+    tail.extend(&small);
+    tail.extend(block_entity("Barrel", contested.position()));
+
+    let mut payload = uniform_sub_chunk(0, 7);
+    payload.extend(&tail);
+    let mut by_sub_chunk = ChunkStore::new();
+    by_sub_chunk
+        .commit_decoded_sub_chunk(key, DecodedSubChunk::decode(key, &payload, &IDS))
+        .unwrap();
+
+    let tail = [&[0][..], &tail].concat();
+    let decoded = DecodedBlockEntities::decode_level_chunk_tail(chunk, OVERWORLD_Y, &tail);
+    let mut by_column = ChunkStore::new();
+    by_column
+        .commit_chunk_block_entities(chunk, decoded)
+        .unwrap();
+
+    for store in [by_sub_chunk, by_column] {
+        assert_eq!(store.block_entity(contested).unwrap().bytes(), small);
+        assert_eq!(store.chunk(chunk).unwrap().block_entities().count(), 9);
+        assert_eq!(store.skipped_block_entities(), 1);
+    }
 }
 
 #[test]

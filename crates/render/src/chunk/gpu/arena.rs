@@ -505,32 +505,49 @@ pub(in crate::chunk) fn fits_once_retired(
     required: GeometryStreamCounts,
     biome_required: u32,
 ) -> bool {
-    let without = |mut len: usize, free: &FreeRanges, held: &Option<(Range<u32>, u32)>| {
-        let mut free = free.clone();
-        if let Some((range, capacity)) = held {
-            release_quad_range(&mut len, &mut free, range.start..range.start + capacity);
-        }
-        (len, free)
+    // Finds the hole each held range would leave; copying the free lists costs too much here.
+    let fits = |len: usize,
+                free: &FreeRanges,
+                held: &Option<(Range<u32>, u32)>,
+                required: u32,
+                max_items: usize,
+                alignment: u32| {
+        probe_aligned_range(len, free, required, max_items, alignment).is_some()
+            || held.as_ref().is_some_and(|(range, capacity)| {
+                let hole = free.merged(range.start..range.start + capacity);
+                let end = if hole.end as usize == len {
+                    max_items
+                } else {
+                    hole.end as usize
+                };
+                checked_align_up(hole.start, alignment)
+                    .is_some_and(|start| start as usize + required as usize <= end)
+            })
     };
     let limits = arena.limits;
-    let (quads, free_quads) = without(arena.quad_len, &arena.free_quads, &resident.quad);
-    let (words, free_words) = without(
-        arena.geometry_stream_len,
-        &arena.free_geometry_stream_words,
-        &resident.geometry,
-    );
-    let (biomes, free_biomes) = without(arena.biome_len, &arena.free_biomes, &resident.biome);
     required.layout().is_some_and(|layout| {
-        probe_range(quads, &free_quads, required.cube, limits.max_quad_items).is_some()
-            && probe_aligned_range(
-                words,
-                &free_words,
-                layout.word_count,
-                limits.max_geometry_stream_words,
-                SHARED_GEOMETRY_ALIGNMENT_WORDS,
-            )
-            .is_some()
-            && probe_range(biomes, &free_biomes, biome_required, limits.max_biome_words).is_some()
+        fits(
+            arena.quad_len,
+            &arena.free_quads,
+            &resident.quad,
+            required.cube,
+            limits.max_quad_items,
+            1,
+        ) && fits(
+            arena.geometry_stream_len,
+            &arena.free_geometry_stream_words,
+            &resident.geometry,
+            layout.word_count,
+            limits.max_geometry_stream_words,
+            SHARED_GEOMETRY_ALIGNMENT_WORDS,
+        ) && fits(
+            arena.biome_len,
+            &arena.free_biomes,
+            &resident.biome,
+            biome_required,
+            limits.max_biome_words,
+            1,
+        )
     })
 }
 

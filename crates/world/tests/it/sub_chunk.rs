@@ -372,8 +372,8 @@ fn persistent_palette_entries_skip_their_nbt_and_read_as_air() {
     assert_eq!(consumed, bytes.len() - 1);
 }
 
-/// A palette entry past an NBT limit, or with an unknown tag, reads as air without consuming the
-/// entries, layers and block entities after it.
+/// A palette entry past an NBT limit, or with an unknown tag or a negative array length, reads as
+/// air without consuming the entries, layers and block entities after it.
 #[test]
 fn unusable_persistent_palette_entries_keep_the_rest_of_the_payload_aligned() {
     struct NamedIds;
@@ -398,7 +398,11 @@ fn unusable_persistent_palette_entries_keep_the_rest_of_the_payload_aligned() {
     assert_eq!(world::MAX_NBT_STRING_BYTES + 1, 0x1_0001);
     long_name.resize(long_name.len() + world::MAX_NBT_STRING_BYTES + 1, 10);
     long_name.push(0);
-    for unusable in [long_name, vec![10, 0, 99, 1, b'a']] {
+    for unusable in [
+        long_name,
+        vec![10, 0, 99, 1, b'a'],
+        vec![10, 0, 7, 1, b'a', 1],
+    ] {
         let mut bytes = vec![9, 2, 0, 1 << 1];
         bytes.extend(std::iter::repeat_n(0, 128 * 4));
         bytes.extend(zig_zag_i32(2));

@@ -45,9 +45,14 @@ impl WorldStream {
         }
         let occupied = self.mesh.admitted_mesh_jobs.load(Ordering::Acquire);
         let mesh_worker_cap = super::admission::mesh_worker_cap();
-        // Every job dispatched here can still be staged when no publication permit is free.
-        let staging = MAX_STAGED_MESH_COMPLETIONS
-            .saturating_sub(self.mesh.staged_mesh_completions.len() + occupied);
+        // Every job dispatched here can still be staged when no publication permit is free, and
+        // stalled publication leaves the rest of the output budget to urgent sections.
+        let staging = if self.staged_mesh_bytes() >= MAX_STAGED_MESH_BYTES {
+            0
+        } else {
+            MAX_STAGED_MESH_COMPLETIONS
+                .saturating_sub(self.mesh.staged_mesh_completions.len() + occupied)
+        };
         let regular_budget = budget
             .min(mesh_worker_cap.saturating_sub(occupied))
             .min(staging);
@@ -630,29 +635,34 @@ impl WorldStream {
         {
             self.mesh.mesh_jobs.in_flight.remove(&completion.key);
         }
-        // Credit builds up for the staged front; a smaller fresh payload must not spend it first,
-        // and only one pass of urgent ones may before the next ordinary mesh gets its turn.
-        if !completion.mesh.is_empty() && self.staged_front_awaits_credit() {
-            if !completion.urgent || self.mesh.urgent_overtakes >= URGENT_RESULTS_PER_PASS {
-                self.stage_mesh_completion(completion, false);
-                return;
-            }
+        // Staged payloads go first, or smaller results would keep spending the bytes, items or live
+        // window they wait for. Only one pass of urgent results may go ahead before the next turn.
+        if !self.has_staged_payload() {
+            self.mesh.urgent_overtakes = 0;
+        } else if completion.urgent && self.mesh.urgent_overtakes < URGENT_RESULTS_PER_PASS {
             self.mesh.urgent_overtakes += 1;
+        } else if completion.urgent || !completion.mesh.is_empty() {
+            self.stage_mesh_completion(completion, false);
+            return;
         }
         if let Some(denied) = self.publish_mesh_completion(completion) {
             let urgent = denied.urgent;
             self.stage_mesh_completion(denied, urgent);
         }
     }
-    /// Whether the front staged mesh lacks publication credit that elapsed time will bring.
-    fn staged_front_awaits_credit(&self) -> bool {
+    /// Whether a mesh with geometry waits for a publication permit; empty ones use their own.
+    fn has_staged_payload(&self) -> bool {
         self.mesh
             .staged_mesh_completions
-            .front()
-            .zip(self.mesh.publication_allowance.as_ref())
-            .is_some_and(|(front, allowance)| {
-                allowance.awaits_byte_credit(chunk_publication_byte_len(&front.mesh, &front.biome))
-            })
+            .iter()
+            .any(|staged| !staged.mesh.is_empty())
+    }
+    fn staged_mesh_bytes(&self) -> u64 {
+        self.mesh
+            .staged_mesh_completions
+            .iter()
+            .map(|staged| chunk_publication_byte_len(&staged.mesh, &staged.biome))
+            .sum()
     }
     /// Retries at most `limit` permit-denied completions in arrival order.
     pub(in crate::stream) fn retry_staged_mesh_completions(&mut self, limit: usize) {

@@ -1,5 +1,5 @@
 //! Keeps a payload that cannot upload yet from holding back every other one. A payload may block
-//! the rest only while a migration or a retirement is about to make room for it.
+//! the rest only for a limited time while a migration or a retirement makes room for it.
 
 use crate::chunk::*;
 use render_scene::ChunkRenderInstance;
@@ -21,10 +21,16 @@ pub(super) fn release_obsolete_payloads(
     }
 }
 
-/// Returns the live capacity of `waiting` payloads once nothing is about to make room for them.
-pub(super) fn release_blocked_payloads(arena: &ChunkGpuArena, waiting: &[PublicationPermitSlot]) {
-    if !room_is_coming(arena) {
-        for slot in waiting {
+/// Returns the live capacity of `waiting` payloads that nothing is about to make room for, and of
+/// starved ones, since steady replacements elsewhere retire something every frame. Payloads that
+/// uploaded this frame have already given up their permits.
+pub(super) fn release_blocked_payloads(
+    arena: &ChunkGpuArena,
+    waiting: &[(PublicationPermitSlot, bool)],
+) {
+    let room_is_coming = room_is_coming(arena);
+    for (slot, starved) in waiting {
+        if *starved || !room_is_coming {
             slot.release_live_payload();
         }
     }

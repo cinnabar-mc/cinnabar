@@ -178,14 +178,6 @@ impl PublicationAllowance {
             issued_zero_byte_operations.min(state.config.maximum_zero_byte_operations_per_frame);
     }
 
-    /// Whether a payload of `bytes` still lacks byte credit, which elapsed time alone brings.
-    #[must_use]
-    pub fn awaits_byte_credit(&self, bytes: u64) -> bool {
-        let state = self.lock();
-        let charge = bytes.min(state.config.maximum_frame_bytes);
-        charge > state.remaining_bytes.min(state.frame_remaining_bytes)
-    }
-
     /// Admits a payload within the remaining credit. One larger than a whole frame needs a full
     /// frame of credit and nothing else live, so it runs alone.
     #[must_use]
@@ -782,10 +774,8 @@ mod tests {
                 allowance.try_admit_payload(bytes).is_none(),
                 "partial credit"
             );
-            assert!(allowance.awaits_byte_credit(bytes));
             let small = allowance.try_admit_payload(1).unwrap();
             allowance.begin_frame(2, 8, frame, 0, config.maximum_frame_items);
-            assert!(!allowance.awaits_byte_credit(bytes));
             assert!(
                 allowance.try_admit_payload(bytes).is_none(),
                 "another payload is live"

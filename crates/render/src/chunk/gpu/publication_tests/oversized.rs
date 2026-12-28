@@ -11,9 +11,18 @@ const OVERSIZED_QUADS: usize =
 
 /// A cube mesh whose payload is just over one publication frame.
 fn oversized_mesh() -> ChunkMesh {
+    cube_mesh(OVERSIZED_QUADS)
+}
+
+/// A cube mesh of four fifths of a frame, so two never fit [`Fixture::with_room_for_one`].
+fn ordinary_mesh() -> ChunkMesh {
+    cube_mesh(OVERSIZED_QUADS * 4 / 5)
+}
+
+fn cube_mesh(quads: usize) -> ChunkMesh {
     let cube = solid_test_mesh();
     ChunkMesh::from_streams(
-        vec![cube.quads()[0]; OVERSIZED_QUADS],
+        vec![cube.quads()[0]; quads],
         Vec::new(),
         Vec::new(),
         Vec::new(),
@@ -231,6 +240,98 @@ fn a_payload_without_room_lets_others_upload_until_it_fits() {
         .entity_mut(resident)
         .remove::<ChunkRenderInstance>();
     fixture.prepare_until_resident(waiting, 1);
+    assert_eq!(fixture.allowance.live_permits(), 0);
+}
+
+/// A payload within one frame can outgrow the room beside its predecessor just as well.
+#[test]
+fn an_ordinary_replacement_the_arena_cannot_hold_twice_still_uploads() {
+    let mut fixture = Fixture::with_room_for_one();
+    let tints = ChunkBiomeTintIdentity::default();
+    let first = fixture.publish(16, ordinary_mesh(), 1, tints).unwrap();
+    let entity = fixture.spawn(first);
+    fixture.prepare_until_resident(entity, 1);
+
+    let second = fixture.publish(16, ordinary_mesh(), 2, tints).unwrap();
+    fixture.insert(entity, second);
+    fixture.prepare_until_resident(entity, 2);
+    assert_eq!(fixture.allowance.live_permits(), 0);
+}
+
+/// An ordinary payload without room must not keep the window from one that needs all of it.
+#[test]
+fn an_ordinary_payload_without_room_does_not_hold_back_an_oversized_one() {
+    let mut fixture = Fixture::with_room_for_one();
+    let tints = ChunkBiomeTintIdentity::default();
+    let resident = fixture.publish(16, oversized_mesh(), 1, tints).unwrap();
+    let resident = fixture.spawn(resident);
+    fixture.prepare_until_resident(resident, 1);
+
+    let waiting = fixture.publish(17, ordinary_mesh(), 1, tints).unwrap();
+    let waiting = fixture.spawn(waiting);
+    fixture.prepare();
+    assert_eq!(fixture.resident(waiting), None);
+    assert!(fixture.publish(18, oversized_mesh(), 1, tints).is_some());
+    assert_eq!(fixture.resident(resident), Some(1));
+}
+
+/// Steady replacements retire something every frame. That must not look like room on its way
+/// forever, whether the waiting payload is new or replaces a resident.
+#[test]
+fn steady_replacements_do_not_keep_a_blocked_payload_waiting_forever() {
+    let mut fixture = Fixture::with_room_for_one();
+    let tints = ChunkBiomeTintIdentity::default();
+    let first = fixture.publish(16, ordinary_mesh(), 1, tints).unwrap();
+    let replaced = fixture.spawn(first);
+    fixture.prepare_until_resident(replaced, 1);
+    let small = fixture.publish(18, solid_test_mesh(), 1, tints).unwrap();
+    let small = fixture.spawn(small);
+    fixture.prepare_until_resident(small, 1);
+
+    let fresh = fixture.publish(17, ordinary_mesh(), 1, tints).unwrap();
+    let fresh = fixture.spawn(fresh);
+    let mut generation = 1;
+    let mut churn = |fixture: &mut Fixture| {
+        for _ in 0..GPU_UPDATE_STARVED_FRAMES + 8 {
+            generation += 1;
+            let next = fixture
+                .publish(18, solid_test_mesh(), generation, tints)
+                .unwrap();
+            fixture.insert(small, next);
+            fixture.prepare();
+        }
+        assert_eq!(fixture.resident(small), Some(generation));
+    };
+    churn(&mut fixture);
+    assert_eq!(fixture.resident(fresh), None);
+    let second = fixture
+        .publish(16, ordinary_mesh(), 2, tints)
+        .expect("the starved payload gave up the window");
+    fixture.app.world_mut().despawn(fresh);
+    fixture.insert(replaced, second);
+    churn(&mut fixture);
+    assert_eq!(fixture.resident(replaced), Some(2));
+}
+
+/// A payload past the adapter's binding limit can never upload. It must hold back nothing, and
+/// its section must still take a smaller mesh.
+#[test]
+fn a_payload_past_the_adapter_limit_blocks_nothing_and_can_be_replaced() {
+    let mut fixture = Fixture::new();
+    let mut arena = fixture.app.world_mut().resource_mut::<ChunkGpuArena>();
+    arena.limits.max_quad_items = OVERSIZED_QUADS / 2;
+    let tints = ChunkBiomeTintIdentity::default();
+    let hopeless = fixture.publish(16, oversized_mesh(), 1, tints).unwrap();
+    let entity = fixture.spawn(hopeless);
+    fixture.prepare();
+    let other = fixture.publish(17, solid_test_mesh(), 1, tints).unwrap();
+    let other = fixture.spawn(other);
+    fixture.prepare_until_resident(other, 1);
+    assert_eq!(fixture.resident(entity), None);
+
+    let smaller = fixture.publish(16, solid_test_mesh(), 2, tints).unwrap();
+    fixture.insert(entity, smaller);
+    fixture.prepare_until_resident(entity, 2);
     assert_eq!(fixture.allowance.live_permits(), 0);
 }
 

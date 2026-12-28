@@ -1,4 +1,3 @@
-use super::waiting::room_is_coming;
 use crate::chunk::*;
 use render_scene::{ChunkRenderInstance, ChunkUploadAcknowledgements, ChunkUploadBudget};
 
@@ -136,8 +135,7 @@ pub(super) fn retire_to_make_room(
     } else {
         instance.biome.words().len() as u32
     };
-    let makes_room =
-        !room_is_coming(arena) && fits_once_retired(arena, &resident, required, biome_words);
+    let makes_room = fits_once_retired(arena, &resident, required, biome_words);
     if makes_room {
         retire_resident(arena, resident);
     }
