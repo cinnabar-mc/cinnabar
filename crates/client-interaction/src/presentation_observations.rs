@@ -1,5 +1,6 @@
 //! Implements presentation's borrowed queries on the existing gameplay owners.
 
+use assets::facts::block::{AIR_IDENTIFIER, AIR_TAG, LAVA_TAG, WATER_TAG};
 use client_presentation::observations::{CollisionLookup, ItemUseObservation, PhysicsObservation};
 
 impl PhysicsObservation for crate::movement::LocalPhysicsController {
@@ -82,14 +83,11 @@ impl actor_animation::ActorBlockTags for ActorBlocks {
         // Some native families have no explicit tags in the collision palette.
         let registry = self.registries.registry(self.mode);
         match tag {
-            "air" => {
-                self.registries.block_identifier(self.mode, id)
-                    == Some(assets::facts::block::AIR_IDENTIFIER)
-            }
-            "lava" => registry
+            AIR_TAG => self.registries.block_identifier(self.mode, id) == Some(AIR_IDENTIFIER),
+            LAVA_TAG => registry
                 .movement_facts(id)
                 .is_some_and(|facts| facts.flags.contains(sim::BlockPhysicsFlags::LAVA)),
-            "water" => registry
+            WATER_TAG => registry
                 .movement_facts(id)
                 .is_some_and(|facts| facts.flags.contains(sim::BlockPhysicsFlags::WATER)),
             _ => false,

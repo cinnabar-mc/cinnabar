@@ -427,19 +427,6 @@ mod runtime;
 mod script_ops;
 pub use runtime::RuntimeEntityAssets;
 
-impl RuntimeEntityAssets {
-    /// The selected geometry's inherited locators, sorted by name and resolved to final pivots.
-    pub fn geometry_locators(
-        &self,
-        geometry: usize,
-    ) -> impl Iterator<Item = &EntityGeometryLocatorBinding> {
-        self.locator_catalog
-            .get(geometry)
-            .into_iter()
-            .flat_map(|catalog| catalog.values())
-    }
-}
-
 pub fn encode_entity_blob(compiled: &CompiledEntityAssets) -> Result<Box<[u8]>, AssetError> {
     v4::encode_compiled(compiled)
 }
