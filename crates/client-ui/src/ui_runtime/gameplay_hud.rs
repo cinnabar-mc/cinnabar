@@ -301,10 +301,17 @@ impl GameplayHudState {
                     .iter_mut()
                     .find(|effect| effect.effect_id == event.effect_id)
                 {
-                    existing.amplifier = event.amplifier;
-                    existing.ambient = event.ambient;
+                    // A weaker packet can change visibility without replacing the active effect.
+                    if event.amplifier >= existing.amplifier
+                        || !existing.visible_at_tick(Some(event.tick))
+                    {
+                        existing.amplifier = event.amplifier;
+                        existing.expires_at_tick = expires_at_tick;
+                        existing.ambient = event.ambient;
+                    } else {
+                        existing.ambient &= event.ambient;
+                    }
                     existing.particles = event.particles;
-                    existing.expires_at_tick = expires_at_tick;
                     return;
                 }
                 if self.effects.len() >= MAX_HUD_EFFECTS {

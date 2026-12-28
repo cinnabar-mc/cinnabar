@@ -688,6 +688,18 @@ impl ActorStore {
                     });
                     return ActorApplyResult::MissingActor;
                 };
+                if self.local_unique_id != Some(actor.unique_id)
+                    && let Some(health) = update
+                        .attributes
+                        .iter()
+                        .find(|a| a.name.as_ref() == Attribute::Health.wire_name())
+                    && let Some(old) = actor.attributes.get(Attribute::Health.wire_name())
+                    && old.current.is_finite()
+                    && health.current.is_finite()
+                    && health.current < old.current
+                {
+                    actor.status.damage.previous_health = old.current.ceil();
+                }
                 let rejected = actor.apply_attributes(&update.attributes);
                 actor.sync_status_from_health();
                 if rejected {
