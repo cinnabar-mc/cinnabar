@@ -451,3 +451,54 @@ fn a_held_item_publishes_only_its_layer_of_a_shared_page() {
         }
     }
 }
+
+#[test]
+fn hidden_pack_attachable_suppresses_the_main_icon_without_a_player_override() {
+    for java in [false, true] {
+        let ((stream, mut equipment, pages, input), entities, catalog) =
+            native_tests::fixture_with_files(
+                Some("minecraft:bow"),
+                false,
+                false,
+                true,
+                false,
+                false,
+                |files| {
+                    let (_, document) = files
+                        .iter_mut()
+                        .find(|(name, _)| name.as_ref() == "attachables/bow.json")
+                        .unwrap();
+                    let mut json: serde_json::Value = serde_json::from_slice(document).unwrap();
+                    json["minecraft:attachable"]["description"]["render_controllers"] =
+                        serde_json::json!([{"controller.render.test":"0"}]);
+                    *document = serde_json::to_vec(&json).unwrap();
+                },
+            );
+        let (pages, locations) =
+            pages.with_equipment_rasters(&EquipmentRuntime::pack_rasters(&catalog));
+        equipment.set_pack_layer(Some((entities, Some(catalog), locations)));
+        equipment.begin_frame();
+        let frame = hand_source_for_mode(
+            &stream,
+            &mut equipment,
+            &pages,
+            &input,
+            &mut java::HandCache::default(),
+            1.0,
+            java,
+        );
+        assert!(
+            frame.items[0].is_none(),
+            "the inactive model owns the hand, Java mode {java}"
+        );
+        assert!(!frame.draws_models());
+        assert!(
+            is_ready(
+                &ActorRigFrameBuilder::new([]).unwrap(),
+                Some(&frame),
+                Some(1.0)
+            ),
+            "an intentionally hidden item must not request a second fallback"
+        );
+    }
+}

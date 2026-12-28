@@ -568,8 +568,8 @@ impl EquipmentRuntime {
                 }
                 continue;
             }
-            if let routing::EquipmentRoute::Held(source) = route {
-                self.push_held(
+            if let routing::EquipmentRoute::Held(source) = route
+                && !self.push_held(
                     body,
                     item,
                     layer,
@@ -578,9 +578,8 @@ impl EquipmentRuntime {
                     (input, animation),
                     scale,
                     layers,
-                );
-            }
-            if layers.len() == before {
+                )
+            {
                 self.note_missing_layer(item, None, bone);
             }
         }
