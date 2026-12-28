@@ -4,7 +4,7 @@
 
 `cinnabar:extension/storage@0.1.0`
 
-Private byte documents. One request may be outstanding until polled to completion.
+Private byte documents. Requests return per-instance IDs and run in submission order.
 
 **Grants:** `settings`.
 
@@ -14,7 +14,7 @@ Private byte documents. One request may be outstanding until polled to completio
 
 ### `completion`
 
-Progress or successful result of the outstanding request.
+Progress or successful result of a request.
 
 ```wit
 variant completion {
@@ -41,7 +41,7 @@ variant completion {
 ### `list`
 
 ```wit
-%list: func() -> result<_, string>;
+%list: func() -> result<u32, string>;
 ```
 
 Request the sorted, lowercase document names.
@@ -51,7 +51,7 @@ Request the sorted, lowercase document names.
 ### `read`
 
 ```wit
-read: func(name: string) -> result<_, string>;
+read: func(name: string) -> result<u32, string>;
 ```
 
 Request one document by case-insensitive ASCII name.
@@ -61,7 +61,7 @@ Request one document by case-insensitive ASCII name.
 ### `write`
 
 ```wit
-write: func(name: string, data: list<u8>) -> result<_, string>;
+write: func(name: string, data: list<u8>) -> result<u32, string>;
 ```
 
 Stage an atomic replacement after this callback succeeds.
@@ -71,7 +71,7 @@ Stage an atomic replacement after this callback succeeds.
 ### `remove`
 
 ```wit
-remove: func(name: string) -> result<_, string>;
+remove: func(name: string) -> result<u32, string>;
 ```
 
 Request deletion of one document.
@@ -81,7 +81,7 @@ Request deletion of one document.
 ### `poll`
 
 ```wit
-poll: func() -> result<completion, string>;
+poll: func(request: u32) -> result<completion, string>;
 ```
 
 Consume a completed request or error. A new request stays pending through this callback.

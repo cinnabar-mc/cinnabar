@@ -25,7 +25,7 @@ Rules the host enforces on `save`:
 
 ## Private documents
 
-Use `storage::write("notes", bytes)` to save opaque bytes. An accepted request stays pending until the callback succeeds and the background worker finishes. Call `storage::poll()` once per later frame while waiting. Handle an error from either call. A failed callback discards its request and leaves any completion it polled available again.
+Use `storage::write("notes", bytes)` to save opaque bytes. Each accepted request returns a unique ID for this guest and stays pending until the callback succeeds and the background worker finishes. Call `storage::poll(id)` once per later frame while waiting. Handle an error from either call. A failed callback discards its request and leaves any completion it polled available again.
 
 | Request | Completion |
 | --- | --- |
@@ -34,9 +34,11 @@ Use `storage::write("notes", bytes)` to save opaque bytes. An accepted request s
 | `write(name, data)` | `Done` after atomic replacement |
 | `remove(name)` | `Done` or `Missing` |
 
-Only one request may be outstanding. Poll its result before submitting the next request, including a read after a write. Polling without a request returns an error. More than eight calls per callback, including polls and refusals, trap the guest. A world change or guest restart clears the pending result. Committed disk work still drains on normal exit.
+The worker runs requests in submission order. You can submit a write and a read together, then poll the read first. The worker decodes the file once per batch and atomically saves changed bytes once. An identical write succeeds without a replacement. If publication fails, the first change and subsequent requests in that batch report errors.
 
-Use visible ASCII names of up to 128 bytes. Letter case is ignored, so `Notes` and `notes` replace the same value. The [output folder](#output-folders) name restrictions apply to each name, and separators are forbidden. Each document can hold 512 KiB. The component may keep 128 documents totaling at most 32 MiB. See the [limits](../reference/limits.md) for the SDK constants.
+Up to eight requests may be outstanding, including unconsumed results. Another request returns an error. Polling an unknown or consumed ID also returns an error. More than 32 calls per callback, including polls and refusals, trap the guest. World changes preserve pending requests and results while the guest survives. A guest restart discards the IDs. Committed disk work still drains on normal exit.
+
+Use visible ASCII names of up to 128 bytes. Letter case is ignored, so `Notes` and `notes` replace the same value. The [output folder](#output-folders) name restrictions apply to each name, and separators are forbidden. Each document can hold 512 KiB. The component may keep 128 documents totaling at most 8 MiB. See the [limits](../reference/limits.md) for the SDK constants.
 
 The host stores all names and bytes in one file beside the JSON companion, replacing its final `.json` with `.documents`. It follows the same marketplace transfers and removal rules as settings. Reinstalling at the same path reuses surviving companions. Removing the mod through the library deletes its unshared companions. Move both files when moving the component yourself.
 

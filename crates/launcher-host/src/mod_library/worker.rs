@@ -216,6 +216,7 @@ pub fn perform<B: Backend>(
                         && same_path(&B::settings_companion(current.component()), &companion)
                 });
             remove::<B>(
+                super::files::Removal::Ordinary,
                 &path,
                 (!shared).then_some(companion.as_path()),
                 registration,

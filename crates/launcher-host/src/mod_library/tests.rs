@@ -772,3 +772,29 @@ fn storage_link_blocks_transfer_and_preserves_the_predecessor() {
     assert!(old.exists());
     assert_eq!(fs::read(unrelated).unwrap(), b"private");
 }
+
+#[test]
+fn failed_component_removal_preserves_both_companions() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("locked.wasm");
+    // A directory makes remove_file fail on every platform.
+    fs::create_dir(&path).unwrap();
+    let settings = Fixture::settings_companion(&path);
+    let storage = mod_api::storage::companion(&settings);
+    fs::write(&settings, b"settings").unwrap();
+    fs::write(&storage, b"documents").unwrap();
+    let receipt = Fixture::forget(root.path(), &path, "remove".into()).unwrap();
+    assert!(
+        super::files::remove::<Fixture>(
+            super::files::Removal::Ordinary,
+            &path,
+            Some(&settings),
+            root.path(),
+            &receipt,
+            &Permit(Arc::new(AtomicBool::new(true)))
+        )
+        .is_err()
+    );
+    assert_eq!(fs::read(settings).unwrap(), b"settings");
+    assert_eq!(fs::read(storage).unwrap(), b"documents");
+}

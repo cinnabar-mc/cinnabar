@@ -52,8 +52,16 @@ pub(super) fn publish_component(mods: &Path, name: &str, bytes: &[u8]) -> Result
     })
 }
 
+/// Ordinary deletion preserves data if the component is locked. Marketplace recovery
+/// needs the predecessor present until its companions have been retired.
+pub(super) enum Removal {
+    Ordinary,
+    Retirement,
+}
+
 /// Rechecks the removal's selection before deleting each retired component or owned companion.
 pub(super) fn remove<B: Backend>(
+    mode: Removal,
     path: &Path,
     companion: Option<&Path>,
     registration: &Path,
@@ -61,12 +69,11 @@ pub(super) fn remove<B: Backend>(
     permit: &B::Permit,
 ) -> Result<(), String> {
     let storage = companion.map(mod_api::storage::companion);
-    for file in storage
-        .as_deref()
-        .into_iter()
-        .chain(companion)
-        .chain(std::iter::once(path))
-    {
+    let files = match mode {
+        Removal::Ordinary => [Some(path), companion, storage.as_deref()],
+        Removal::Retirement => [storage.as_deref(), companion, Some(path)],
+    };
+    for file in files.into_iter().flatten() {
         B::confirm(receipt, registration)?;
         permit.confirm()?;
         match fs::remove_file(file) {

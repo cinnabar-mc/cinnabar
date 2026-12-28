@@ -7,11 +7,11 @@ pub const MAX_DOCUMENT_BYTES: usize = 512 * 1024;
 /// Maximum distinct names per component.
 pub const MAX_DOCUMENTS: usize = 128;
 /// Maximum sum of value lengths per component.
-pub const MAX_STORAGE_BYTES: usize = 32 * 1024 * 1024;
-/// One outstanding request per guest, including an unconsumed completion.
-pub const MAX_STORAGE_REQUESTS: usize = 1;
+pub const MAX_STORAGE_BYTES: usize = 8 * 1024 * 1024;
+/// Outstanding requests per guest, including unconsumed completions.
+pub const MAX_STORAGE_REQUESTS: usize = 8;
 /// Requests and polls per callback, including refusals.
-pub const MAX_STORAGE_CALLS: usize = 8;
+pub const MAX_STORAGE_CALLS: usize = 32;
 /// File signature followed by rows with a byte name length and little-endian u32 value length.
 pub const STORAGE_MAGIC: &[u8] = b"CB-DOCS\x01";
 /// Largest encoded companion including row headers.

@@ -182,6 +182,7 @@ pub(super) fn retire<B: Backend>(
         });
     // Keep the source until companion cleanup succeeds, so recovery can retry every file.
     files::remove::<B>(
+        files::Removal::Retirement,
         previous,
         (!shared).then_some(&companion),
         registration,

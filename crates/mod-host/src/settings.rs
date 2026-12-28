@@ -14,7 +14,7 @@ use std::{
 #[derive(Default)]
 struct Pending {
     json: Option<String>,
-    storage: Option<crate::runtime::storage::Job>,
+    storage: Vec<crate::runtime::storage::Job>,
     error: Option<String>,
     closing: bool,
 }
@@ -130,7 +130,7 @@ impl SettingsWriter {
                             .lock()
                             .unwrap_or_else(|error| error.into_inner());
                         while pending.json.is_none()
-                            && pending.storage.is_none()
+                            && pending.storage.is_empty()
                             && !pending.closing
                         {
                             pending = thread_shared
@@ -138,13 +138,13 @@ impl SettingsWriter {
                                 .wait(pending)
                                 .unwrap_or_else(|error| error.into_inner());
                         }
-                        if pending.json.is_none() && pending.storage.is_none() {
+                        if pending.json.is_none() && pending.storage.is_empty() {
                             break;
                         };
-                        (pending.json.take(), pending.storage.take())
+                        (pending.json.take(), std::mem::take(&mut pending.storage))
                     };
-                    if let Some(job) = storage {
-                        job.run(&worker_destination);
+                    if !storage.is_empty() {
+                        crate::runtime::storage::Job::run(storage, &worker_destination);
                     }
                     let Some(json) = json else {
                         continue;
@@ -184,17 +184,19 @@ impl SettingsWriter {
     }
 
     /// Never coalesce a document operation or block on disk during publication.
-    pub fn submit_storage(&self, job: crate::runtime::storage::Job) {
+    pub fn submit_storage(&self, jobs: Vec<crate::runtime::storage::Job>) {
         let mut pending = self
             .shared
             .pending
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        if pending.storage.is_some() {
-            job.refuse();
-            return;
+        for job in jobs {
+            if pending.storage.len() == mod_api::storage::MAX_STORAGE_REQUESTS {
+                job.refuse();
+            } else {
+                pending.storage.push(job);
+            }
         }
-        pending.storage = Some(job);
         self.shared.wake.notify_one();
     }
 

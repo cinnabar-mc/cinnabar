@@ -506,10 +506,10 @@ interface settings {
     save: func(json: string) -> result<_, string>;
 }
 
-/// Private byte documents. One request may be outstanding until polled to completion.
+/// Private byte documents. Requests return per-instance IDs and run in submission order.
 /// Grants: `settings`.
 interface storage {
-    /// Progress or successful result of the outstanding request.
+    /// Progress or successful result of a request.
     variant completion {
         /// Poll again in a later callback.
         pending,
@@ -523,15 +523,15 @@ interface storage {
         done,
     }
     /// Request the sorted, lowercase document names.
-    %list: func() -> result<_, string>;
+    %list: func() -> result<u32, string>;
     /// Request one document by case-insensitive ASCII name.
-    read: func(name: string) -> result<_, string>;
+    read: func(name: string) -> result<u32, string>;
     /// Stage an atomic replacement after this callback succeeds.
-    write: func(name: string, data: list<u8>) -> result<_, string>;
+    write: func(name: string, data: list<u8>) -> result<u32, string>;
     /// Request deletion of one document.
-    remove: func(name: string) -> result<_, string>;
+    remove: func(name: string) -> result<u32, string>;
     /// Consume a completed request or error. A new request stays pending through this callback.
-    poll: func() -> result<completion, string>;
+    poll: func(request: u32) -> result<completion, string>;
 }
 
 /// Output folders in the player's home folder. A mod only writes: it cannot read, list, rename
