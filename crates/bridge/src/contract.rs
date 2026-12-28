@@ -2,8 +2,11 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Largest session frame payload in bytes.
+/// Largest session frame payload the core accepts, in bytes.
 pub const MAX_FRAME_LEN: usize = 67108864;
+
+/// Largest session frame payload the core sends: a kind byte and one whole upstream batch.
+pub const MAX_CORE_FRAME_LEN: usize = 268435457;
 
 /// Largest control request or response payload in bytes.
 pub(crate) const CONTROL_MAX_FRAME_LEN: usize = 65536;

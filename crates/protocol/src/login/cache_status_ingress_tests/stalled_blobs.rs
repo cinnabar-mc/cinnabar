@@ -87,7 +87,7 @@ fn session(
     let (_, frames, _writer) = bridge::tasks::prepare_connection(
         tokio::io::empty(),
         tokio::io::sink(),
-        bridge::MAX_FRAME_LEN,
+        bridge::FrameLimits::CLIENT,
     );
     let (send, recv) = mpsc::unbounded_channel();
     let startup: Vec<_> = startup

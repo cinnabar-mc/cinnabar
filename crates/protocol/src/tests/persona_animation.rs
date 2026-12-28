@@ -4,7 +4,7 @@ use bedrock_protocol_1_26_70::types::{
     ActorUniqueID, AnimatedImageData, PlayerListData, SerializedSkinRef, SkinImage,
 };
 use bedrock_protocol_1_26_70::wire;
-use protocol::{ActorEvent, PlayerListEntry, PlayerSkin, WorldEvent, into_world_event};
+use protocol::{ActorEvent, PlayerListEntry, WorldEvent, into_world_event};
 
 #[test]
 fn persona_animation_raster_survives_player_list_normalization() {
@@ -53,13 +53,10 @@ fn persona_animation_raster_survives_player_list_normalization() {
     else {
         panic!("player list");
     };
-    let PlayerListEntry::Add {
-        skin: PlayerSkin::Standard(skin),
-        ..
-    } = &update.entries[0]
-    else {
+    let PlayerListEntry::Add { skin, .. } = &update.entries[0] else {
         panic!("persona skin");
     };
+    let skin = skin.unpacked().expect("a supported skin");
     assert!(
         skin.geometry.as_ref().unwrap().byte_len()
             >= patch.len() + geometry.len() + animation_bytes,
