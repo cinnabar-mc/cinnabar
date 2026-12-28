@@ -2,13 +2,16 @@
 
 use bevy::{prelude::Resource, render::extract_resource::ExtractResource};
 
-/// Dedicated memory of the selected adapter in bytes, 0 when the backend does not report it
-/// (integrated and unified-memory devices). Published by the shell once the renderer has
-/// chosen its adapter; renderers size their device-memory budgets from it.
+/// Installed memory and the selected adapter's working-set recommendation, sampled at startup.
 #[derive(Resource, ExtractResource, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[extract_app(bevy::render::RenderApp)]
-pub struct DedicatedGraphicsMemory(pub u64);
+pub struct GraphicsMemory {
+    pub physical_bytes: u64,
+    /// Zero for shared-memory adapters and backends that report no dedicated memory.
+    pub dedicated_bytes: u64,
+    pub recommended_working_set_bytes: Option<u64>,
+}
 
-/// Hardware tier of this device. Published by the shell with [`DedicatedGraphicsMemory`].
+/// Hardware tier of this device. Published by the shell with [`GraphicsMemory`].
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DeviceTier(pub render_api::HardwareTier);

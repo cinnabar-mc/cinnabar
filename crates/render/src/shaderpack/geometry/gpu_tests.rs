@@ -399,3 +399,13 @@ fn replacing_the_world_in_place_drops_the_old_horizon() {
     expand(&mut geometry, &new, eye, usize::MAX);
     assert_eq!(geometry.budget_horizon(), None, "the new world fits");
 }
+
+#[test]
+fn expansion_budget_uses_headroom_but_defers_after_time_or_face_limits() {
+    use std::time::Duration;
+    assert!(admits_expansion(0, Duration::MAX));
+    let time = render_api::PublicationServiceConfig::DEFAULT.maximum_frame_preparation_time;
+    assert!(admits_expansion(32_768, time / 2));
+    assert!(!admits_expansion(1, time));
+    assert!(!admits_expansion(FRAME_EXPANSION_FACES, Duration::ZERO));
+}
