@@ -113,12 +113,17 @@ impl CommittedGameplayState<'_> {
             dimension,
             movement,
             movement_received,
+            replacement,
             underwater,
             lava,
             modifiers,
             tick,
         } = control
         {
+            if replacement {
+                self.speed
+                    .replace_actor(self.session_generation, self.dimension);
+            }
             // Every attribute edit shares the packet's stamp, so one replay covers them.
             let mut rewind = None;
             if movement_received && movement.is_none() {
@@ -174,8 +179,6 @@ impl CommittedGameplayState<'_> {
         } = control
         {
             if replacement {
-                self.speed
-                    .replace_actor(self.session_generation, self.dimension);
                 self.physics
                     .replace_actor_authority(flags, dimensions.expect("replacement dimensions"));
                 return ControlDisposition::Handled;

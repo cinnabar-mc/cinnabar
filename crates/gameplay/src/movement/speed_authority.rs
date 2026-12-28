@@ -187,10 +187,13 @@ impl LocalMovementSpeedAuthority {
         self.pending_updates.push(MovementSpeedUpdate::Reset);
     }
 
-    /// Clears speed authority when the active session changes dimension.
+    /// Keeps the speed and its modifiers for the next dimension. Bedrock's player is the same
+    /// actor there, and the server need not send them again.
     pub fn replace_dimension(&mut self, session_id: u64, dimension: i32) {
         if session_id == self.session_id {
-            self.begin_session(session_id, dimension);
+            self.dimension = dimension;
+            self.last_sequence = None;
+            self.last_liquid_sequence = None;
         }
     }
 

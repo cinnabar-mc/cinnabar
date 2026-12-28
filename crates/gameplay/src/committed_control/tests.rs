@@ -104,9 +104,10 @@ fn a_spectator_game_mode_control_stops_item_use() {
 }
 
 #[test]
-fn dimension_observations_bracket_the_authoritative_snap_and_clear_old_speed() {
+fn dimension_observations_bracket_the_authoritative_snap_and_keep_the_speed() {
     let (mut movement, mut physics, mut effects, mut speed) = owners();
     assert!(speed.apply(7, 1, 0, attribute(0.25, 0.25, None)));
+    let before = speed.current();
     let position = [10.0, 80.0, 20.0];
     let control = CommittedControlEvent::ChangeDimension {
         sequence: 1,
@@ -142,7 +143,8 @@ fn dimension_observations_bracket_the_authoritative_snap_and_clear_old_speed() {
         ControlObservation::Dimension,
         ControlObservation::Correction { outcome: PhysicsCorrectionOutcome::Snapped { .. }, position: target, .. },
     ] if *observed == control && *target == position));
-    assert_eq!(speed.current(), None);
+    assert!(before.is_some());
+    assert_eq!(speed.current(), before);
     assert_eq!(physics.network_position(), Some(position));
     assert_eq!(movement.completed_tick(), 100);
     assert!(movement.physics_is_authorized());
@@ -443,6 +445,7 @@ fn a_combined_delayed_speed_update_replays_once() {
                 dimension: 0,
                 movement: Some(attribute(0.2, 0.2, None)),
                 movement_received: true,
+                replacement: false,
                 underwater,
                 lava: None,
                 modifiers: Default::default(),

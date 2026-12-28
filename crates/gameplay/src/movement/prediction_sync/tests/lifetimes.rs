@@ -586,11 +586,19 @@ fn apply_cached_authority(
         } = control
         {
             if replacement {
-                facts.clear_actor_movement_authority(1);
+                facts.clear_actor_movement_flags(1);
             }
             facts.apply_local_movement_flags(1, flags);
         }
-        if let CommittedControlEvent::LocalMovementSpeed { modifiers, .. } = control {
+        if let CommittedControlEvent::LocalMovementSpeed {
+            modifiers,
+            replacement,
+            ..
+        } = control
+        {
+            if replacement {
+                facts.clear_movement_modifiers(1);
+            }
             facts.apply_movement_modifiers(1, modifiers);
         }
         crate::committed_control::CommittedGameplayState {
@@ -676,6 +684,57 @@ fn sync_lifetime_dimension_change_stays_frozen_until_the_server_releases() {
         assert_eq!(moved, walk(&mut never_frozen, &unfrozen));
     }
     assert!(moved[1] < 0.0 && moved[2] > 0.0, "{moved:?}");
+}
+
+/// The player in the next dimension is the same actor, so it keeps its speed and air drag until the
+/// server sends other ones.
+#[test]
+fn sync_lifetime_dimension_change_keeps_the_attributes() {
+    let mut world = local_actor_authority();
+    let mut physics = due_physics();
+    let mut speed = crate::movement::LocalMovementSpeedAuthority::default();
+    speed.begin_session(1, 0);
+    let mut facts = client_world::LocalPlayerFacts::new(1);
+    let attribute = |name: protocol_ids::Attribute, current| protocol::ActorAttribute {
+        name: name.wire_name().into(),
+        min: 0.0,
+        max: f32::MAX,
+        current,
+        default: Some(current),
+        modifiers: [].into(),
+    };
+    let event = protocol::ActorAttributesUpdateEvent {
+        dimension: 0,
+        runtime_id: 7,
+        tick: 0,
+        attributes: [
+            attribute(protocol_ids::Attribute::Movement, 0.2),
+            attribute(protocol_ids::Attribute::AirDragModifier, 2.0),
+        ]
+        .into(),
+    };
+    world
+        .apply_ordered_event(
+            protocol::WorldEvent::Actor(protocol::ActorEvent::Attributes(event)),
+            Some(2),
+        )
+        .unwrap();
+    apply_cached_authority(&mut world, &mut physics, &mut speed, &mut facts);
+    let before = speed.current().expect("the received speed");
+    assert!((before - 0.2).abs() < 1.0e-6, "{before}");
+
+    world.commit_dimension_change(
+        3,
+        protocol::ChangeDimensionEvent {
+            dimension: 1,
+            position: [0.5, 72.0, 0.5],
+            ..Default::default()
+        },
+    );
+    apply_cached_authority(&mut world, &mut physics, &mut speed, &mut facts);
+    assert_eq!(speed.current(), Some(before));
+    assert_eq!(speed.reported_current(), Some(before));
+    assert_eq!(facts.movement_modifiers().air_drag, Some(2.0));
 }
 
 /// Creating a body preserves accepted effects and values retained after skipped updates.
