@@ -60,7 +60,7 @@ fn custom_use_shooter_charges_then_fires_the_loaded_stack() {
         "fixture:charge",
         protocol::ItemComponents {
             shooter: Some(protocol::ItemShooter {
-                draws: true,
+                max_draw_ticks: 20,
                 charge_on_draw: true,
                 ..Default::default()
             }),
@@ -123,6 +123,7 @@ fn custom_use_ammunition_obeys_each_search_location_and_creative_fallback() {
     for (charge, offhand, inventory, creative) in [
         (true, false, false, false),
         (true, true, false, false),
+        (true, true, true, false),
         (true, false, true, true),
         (false, false, true, false),
     ] {
@@ -207,6 +208,35 @@ fn custom_use_ammunition_obeys_each_search_location_and_creative_fallback() {
             loading_projectile(&player, &world, false).is_some(),
             charge && (inventory || offhand)
         );
+        if charge && (inventory || offhand) {
+            for creative in [true, false] {
+                let mut runtime = ItemUseRuntime::default();
+                let input = |tick| UseFrame {
+                    air_use: selected_air_use(&player, &world),
+                    charge_projectile: loading_projectile(&player, &world, creative),
+                    creative,
+                    ..item_frame(tick, true, selection(0, 15000), "fixture:shooter")
+                };
+                runtime.observe_press(true);
+                assert!(runtime.step(&input(10)).started);
+                runtime.step(&input(30));
+                if creative {
+                    assert!(runtime.take_ammunition().is_none());
+                    continue;
+                }
+                let source = runtime.take_ammunition().expect("charge consumes ammo");
+                let ledger = player.inventory.ledger_mut();
+                assert!(ledger.settle_ammunition(source));
+                assert!(runtime.take_ammunition().is_none());
+                assert_eq!(ledger.backing_stack(2).is_none(), !offhand);
+                assert_eq!(
+                    ledger.authoritative_gear_slot_state(
+                        inventory::inventory_ledger::InventoryTarget::Offhand
+                    ) == Some(inventory::PlayerInventorySlot::Empty),
+                    offhand
+                );
+            }
+        }
     }
 }
 
@@ -238,9 +268,18 @@ fn custom_use_instant_shooter_keeps_its_category_without_a_held_draw() {
             ..Default::default()
         },
     );
+    let cooldown = action.unwrap().cooldown().unwrap();
+    let mut runtime = ItemUseRuntime::default();
+    runtime.observe_press(true);
+    let mut input = item_frame(100, true, selection(0, 15000), "fixture:instant");
+    input.air_use = action;
+    assert!(!runtime.step(&input).started);
+    assert!(!runtime.cooldown_ready(cooldown, 107));
+    assert!(runtime.cooldown_ready(cooldown, 108));
     assert!(matches!(
         action,
         Some(AirUse::ServerRepeat {
+            shooter: Some(_),
             cooldown: Some(Cooldown { ticks: 8, .. })
         })
     ));
@@ -253,7 +292,7 @@ fn custom_use_loaded_shooter_keeps_charge_on_cooldown_and_spends_it_once_ready()
         "fixture:launcher",
         protocol::ItemComponents {
             shooter: Some(protocol::ItemShooter {
-                draws: true,
+                max_draw_ticks: 20,
                 charge_on_draw: true,
                 ..Default::default()
             }),
@@ -281,4 +320,191 @@ fn custom_use_loaded_shooter_keeps_charge_on_cooldown_and_spends_it_once_ready()
     assert_eq!(runtime.crossbows.air_use(&item(111)), Some(draw));
     assert!(!runtime.cooldown_ready(cooldown, 119));
     assert!(runtime.cooldown_ready(cooldown, 120));
+}
+
+#[test]
+fn custom_use_charge_threshold_is_independent_of_use_depletion() {
+    let mut components = (**shooter_registry(true, false, true, false).entries[0]
+        .components
+        .as_ref()
+        .unwrap())
+    .clone();
+    components.use_duration_ticks = Some(100);
+    let action = registered_air_use(15000, "fixture:shooter", components);
+    for elapsed in [19, 20, 99, 100] {
+        let mut runtime = ItemUseRuntime::default();
+        let input = |tick, held| UseFrame {
+            air_use: action,
+            charge_projectile: Some(assets::item_use::ItemProjectileRole::Arrow.into()),
+            ..item_frame(tick, held, selection(0, 15000), "fixture:shooter")
+        };
+        runtime.observe_press(true);
+        assert!(runtime.step(&input(10, true)).started);
+        assert_eq!(runtime.active_timing(), Some((10, 100)));
+        let release = input(10 + elapsed, false);
+        assert_eq!(runtime.step(&release).released, elapsed < 100);
+        assert_eq!(
+            runtime
+                .crossbows
+                .verified_projectile(
+                    release.selection.as_ref().unwrap(),
+                    release.inventory_revision
+                )
+                .flatten()
+                .is_some(),
+            elapsed >= 20
+        );
+    }
+}
+
+#[test]
+fn custom_use_draw_alone_does_not_start_a_use_cooldown() {
+    let action = registered_air_use(
+        15000,
+        "fixture:draw",
+        protocol::ItemComponents {
+            shooter: Some(protocol::ItemShooter {
+                max_draw_ticks: 20,
+                ..Default::default()
+            }),
+            use_duration_ticks: Some(100),
+            use_cooldown: Some(protocol::ItemUseCooldown {
+                category: "fixture:draw".into(),
+                ticks: 8,
+            }),
+            ..Default::default()
+        },
+    );
+    let mut runtime = ItemUseRuntime::default();
+    runtime.observe_press(true);
+    assert!(
+        runtime
+            .step(&UseFrame {
+                air_use: action,
+                ..item_frame(10, true, selection(0, 15000), "fixture:draw")
+            })
+            .started
+    );
+    assert!(runtime.cooldown_ready(action.unwrap().cooldown().unwrap(), 11));
+}
+
+#[test]
+fn custom_use_modifiers_can_sustain_instant_and_always_start_loaded_shots() {
+    for (draw_ticks, always, expected) in [(0, false, true), (20, false, false), (20, true, true)] {
+        let action = registered_air_use(
+            15000,
+            "fixture:modifier",
+            protocol::ItemComponents {
+                shooter: Some(protocol::ItemShooter {
+                    max_draw_ticks: draw_ticks,
+                    charge_on_draw: draw_ticks > 0,
+                    ..Default::default()
+                }),
+                use_duration_ticks: Some(100),
+                use_modifiers_present: true,
+                use_movement_modifier_bits: Some(0.5_f64.to_bits()),
+                use_start_always: always,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .with_crossbow_charge(true);
+        let mut runtime = ItemUseRuntime::default();
+        runtime.observe_press(true);
+        let mut input = item_frame(10, true, selection(0, 15000), "fixture:modifier");
+        input.air_use = Some(action);
+        input.ready = draw_ticks == 0;
+        assert_eq!(runtime.step(&input).started, expected);
+        assert_eq!(runtime.movement_modifier(), expected.then_some(0.5));
+    }
+}
+
+#[test]
+fn custom_use_attack_clock_waits_for_a_successful_release() {
+    let action = registered_air_use(
+        15000,
+        "fixture:draw",
+        protocol::ItemComponents {
+            shooter: Some(protocol::ItemShooter {
+                max_draw_ticks: 20,
+                charge_on_draw: true,
+                ..Default::default()
+            }),
+            use_duration_ticks: Some(100),
+            attack: Some(protocol::ItemAttackTiming {
+                attack_cooldown: Some(protocol::ItemAttackCooldown {
+                    category: "fixture:draw".into(),
+                    ticks: 8,
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+    );
+    let clock = action.unwrap().cooldown().unwrap();
+    for elapsed in [19, 20] {
+        let mut runtime = ItemUseRuntime::default();
+        runtime.observe_press(true);
+        let mut input = item_frame(10, true, selection(0, 15000), "fixture:draw");
+        input.air_use = action;
+        input.charge_projectile = Some(assets::item_use::ItemProjectileRole::Arrow.into());
+        assert!(runtime.step(&input).started);
+        assert!(runtime.cooldown_ready(clock, 11));
+        input.held = false;
+        input.tick += elapsed;
+        assert!(runtime.step(&input).released);
+        assert_eq!(runtime.cooldown_ready(clock, input.tick + 7), elapsed < 20);
+        assert!(runtime.cooldown_ready(clock, input.tick + 8));
+    }
+}
+
+#[test]
+fn custom_use_rejected_release_keeps_the_original_draw_progress() {
+    let action = registered_air_use(
+        15000,
+        "fixture:charge",
+        protocol::ItemComponents {
+            shooter: Some(protocol::ItemShooter {
+                max_draw_ticks: 20,
+                charge_on_draw: true,
+                ..Default::default()
+            }),
+            use_duration_ticks: Some(100),
+            ..Default::default()
+        },
+    );
+    for elapsed in [19, 20] {
+        let mut runtime = ItemUseRuntime::default();
+        let mut swings = SwingTracker::default();
+        let mut input = item_frame(10, true, selection(0, 15000), "fixture:charge");
+        input.air_use = action;
+        input.charge_projectile = Some(assets::item_use::ItemProjectileRole::Arrow.into());
+        runtime.observe_press(true);
+        assert!(runtime.step(&input).started);
+        input.held = false;
+        input.tick += elapsed;
+        step_and_send(&mut runtime, &mut swings, &input, 1, 6, |_| {
+            Err(BatchSendError::Full)
+        });
+        assert!(runtime.is_using());
+        assert!(
+            runtime
+                .crossbows
+                .verified_projectile(input.selection.as_ref().unwrap(), input.inventory_revision)
+                .is_none()
+        );
+        input.tick += 100;
+        step_and_send(&mut runtime, &mut swings, &input, 1, 6, |packets| {
+            assert_eq!(use_kind(&packets[0]), "release");
+            Ok(())
+        });
+        assert_eq!(
+            runtime
+                .crossbows
+                .verified_projectile(input.selection.as_ref().unwrap(), input.inventory_revision)
+                .flatten()
+                .is_some(),
+            elapsed == 20
+        );
+    }
 }

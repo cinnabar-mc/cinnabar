@@ -3,17 +3,20 @@
 use super::*;
 
 /// Admit an action before applying its movement, consumption and category overlays.
-/// A duration alone supplies timing. A movement value also subscribes to use, unless
-/// the shooter owns that press and must check its ammunition or fire immediately.
+/// A movement value can start a sustained use after an instant shot.
 pub(super) fn admit_component_use(
     profile: &mut ItemUseProfile,
     components: &protocol::ItemComponents,
+    has_modifier: bool,
 ) {
     if !matches!(profile, ItemUseProfile::Unresolved) {
         return;
     }
-    let (kind, requirement) = match &components.shooter {
-        Some(shooter) if !shooter.starts_held_draw() => return,
+    let (kind, requirement) = match components
+        .shooter
+        .as_ref()
+        .filter(|shooter| shooter.starts_held_draw())
+    {
         Some(shooter) if shooter.charge_on_draw => (
             ItemUseKind::Crossbow,
             ItemUseRequirement::ArrowOrOffhandRocket,
@@ -22,11 +25,7 @@ pub(super) fn admit_component_use(
             (ItemUseKind::Hold, ItemUseRequirement::Arrow)
         }
         Some(_) => (ItemUseKind::Hold, ItemUseRequirement::Nothing),
-        None if components.use_modifiers_present
-            && components.use_movement_modifier_bits.is_some() =>
-        {
-            (ItemUseKind::Hold, ItemUseRequirement::Nothing)
-        }
+        None if has_modifier => (ItemUseKind::Hold, ItemUseRequirement::Nothing),
         _ => return,
     };
     *profile = ItemUseProfile::Provisional {

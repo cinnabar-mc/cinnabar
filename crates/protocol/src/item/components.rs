@@ -22,6 +22,8 @@ pub struct ItemComponents {
     pub food_can_always_eat: Option<bool>,
     /// Whether a valid `minecraft:use_modifiers` compound was declared.
     pub use_modifiers_present: bool,
+    /// The movement modifier may start use even when another component claimed it.
+    pub use_start_always: bool,
     /// Finite nonnegative movement multiplier, retained by its IEEE bits.
     pub use_movement_modifier_bits: Option<u64>,
     /// Authored use-category timer, excluding attack cooldowns.
@@ -289,6 +291,9 @@ pub(super) fn parse_components(bytes: &[u8]) -> Option<ItemComponents> {
         food_can_always_eat: component("minecraft:food")
             .map(|food| flag(food.field("can_always_eat"))),
         use_modifiers_present: use_modifiers.is_some(),
+        use_start_always: use_modifiers
+            .and_then(|modifiers| modifiers.field("start_using"))
+            .and_then(Nbt::as_str) == Some("always"),
         use_movement_modifier_bits: use_modifiers
             .and_then(|modifiers| modifiers.field("movement_modifier"))
             .and_then(Nbt::number)

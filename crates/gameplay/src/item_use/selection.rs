@@ -191,43 +191,57 @@ fn selected_shooter(player: &PlayerState) -> Option<&protocol::ItemShooter> {
         .as_ref()
 }
 
+/// A projectile's presentation role and the backing ammunition consumed by loading it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoadingProjectile {
+    pub role: ItemProjectileRole,
+    pub(super) source: Option<inventory::inventory_ledger::AmmunitionSource>,
+}
+
+impl From<ItemProjectileRole> for LoadingProjectile {
+    /// Native and synthesized projectiles carry no component-item decrement.
+    fn from(role: ItemProjectileRole) -> Self {
+        Self { role, source: None }
+    }
+}
+
 /// Search every eligible offhand entry before inventory, then try creative supplies.
-/// A custom projectile has no native icon role, but its presence still marks a loaded stack.
 fn shooter_projectile(
     shooter: &protocol::ItemShooter,
     player: &PlayerState,
     world: &WorldAuthority,
     creative: bool,
-) -> Option<ItemProjectileRole> {
+) -> Option<(i32, Option<InventoryTarget>)> {
     let entries = &shooter.ammunition;
-    let offhand = backing_offhand(player).map(|stack| stack.network_id);
     let ledger = player.inventory.ledger();
-    let projectile = offhand
-        .and_then(|offhand| {
-            entries
-                .iter()
-                .filter(|entry| entry.use_offhand)
-                .filter_map(|entry| world.item_network_id(entry.item.as_deref()?))
-                .find(|id| *id == offhand)
-        })
-        .or_else(|| {
-            entries
-                .iter()
-                .filter(|entry| entry.search_inventory)
-                .filter_map(|entry| world.item_network_id(entry.item.as_deref()?))
-                .find(|id| {
-                    (0..protocol::PLAYER_INVENTORY_SLOTS)
-                        .filter_map(|slot| ledger.backing_stack(slot))
-                        .any(|stack| !stack.is_empty() && stack.network_id == *id)
-                })
-        })
-        .or_else(|| {
-            entries
-                .iter()
-                .filter(|entry| creative && entry.use_in_creative)
-                .find_map(|entry| world.item_network_id(entry.item.as_deref()?))
-        })?;
-    Some(world.item_use_profile(projectile).projectile)
+    if let Some(stack) = backing_offhand(player)
+        && entries
+            .iter()
+            .filter(|entry| entry.use_offhand)
+            .filter_map(|entry| world.item_network_id(entry.item.as_deref()?))
+            .any(|id| id == stack.network_id)
+    {
+        return Some((stack.network_id, Some(InventoryTarget::Offhand)));
+    }
+    for id in entries
+        .iter()
+        .filter(|entry| entry.search_inventory)
+        .filter_map(|entry| world.item_network_id(entry.item.as_deref()?))
+    {
+        for slot in 0..protocol::PLAYER_INVENTORY_SLOTS {
+            if let Some(stack) = ledger.backing_stack(slot)
+                && !stack.is_empty()
+                && stack.network_id == id
+            {
+                return Some((id, Some(InventoryTarget::Player(slot))));
+            }
+        }
+    }
+    entries
+        .iter()
+        .filter(|entry| creative && entry.use_in_creative)
+        .find_map(|entry| world.item_network_id(entry.item.as_deref()?))
+        .map(|id| (id, None))
 }
 
 /// Release checks the offhand for either projectile first, then inventory
@@ -236,12 +250,32 @@ pub fn loading_projectile(
     player: &PlayerState,
     world: &WorldAuthority,
     creative: bool,
-) -> Option<assets::item_use::ItemProjectileRole> {
+) -> Option<LoadingProjectile> {
     if let Some(shooter) = selected_shooter(player) {
-        return shooter
-            .charge_on_draw
-            .then(|| shooter_projectile(shooter, player, world, creative))
-            .flatten();
+        if !shooter.charge_on_draw {
+            return None;
+        }
+        let (id, target) = shooter_projectile(shooter, player, world, creative)?;
+        let source = target.filter(|_| !creative).and_then(|target| {
+            let ledger = player.inventory.ledger();
+            if let InventoryTarget::Player(slot) = target
+                && let Some(weapon) = player.selected_backing_stack()
+                && protocol::item_enchantment_level(
+                    &weapon.extra_data,
+                    i16::from(Enchantment::Infinity.wire_value()),
+                )
+                .is_some_and(|level| level > 0)
+                && (world.item_identifier(id).as_deref() != Some(assets::facts::ARROW_IDENTIFIER)
+                    || ledger.backing_stack(slot)?.metadata == 0)
+            {
+                return None;
+            }
+            ledger.ammunition_source(target)
+        });
+        return Some(LoadingProjectile {
+            role: world.item_use_profile(id).projectile,
+            source,
+        });
     }
     let role = |stack: &protocol::NetworkItemStack| {
         if stack.is_empty() {
@@ -253,10 +287,10 @@ pub fn loading_projectile(
     if let Some(offhand) = backing_offhand(player) {
         match role(offhand) {
             assets::item_use::ItemProjectileRole::Firework => {
-                return Some(assets::item_use::ItemProjectileRole::Firework);
+                return Some(ItemProjectileRole::Firework.into());
             }
             assets::item_use::ItemProjectileRole::Arrow => {
-                return Some(assets::item_use::ItemProjectileRole::Arrow);
+                return Some(ItemProjectileRole::Arrow.into());
             }
             _ => {}
         }
@@ -265,7 +299,7 @@ pub fn loading_projectile(
         || (0..protocol::PLAYER_INVENTORY_SLOTS)
             .filter_map(|slot| player.inventory.ledger().backing_stack(slot))
             .any(|stack| role(stack) == assets::item_use::ItemProjectileRole::Arrow))
-    .then_some(assets::item_use::ItemProjectileRole::Arrow)
+    .then_some(ItemProjectileRole::Arrow.into())
 }
 
 impl ItemUseRuntime {

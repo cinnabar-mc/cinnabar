@@ -187,6 +187,7 @@ fn summary(transaction: &TransactionObservation) -> (i32, usize, Vec<u16>, Vec<O
 #[test]
 fn crossbow_charge_follows_quick_charge_and_a_loaded_one_fires() {
     let hold = |ticks| AirUse::Hold {
+        shooter: None,
         max_ticks: ticks,
         needs: Needs::ArrowOrOffhandRocket,
         slowdown: 0.35,
@@ -217,6 +218,7 @@ fn crossbow_charge_follows_quick_charge_and_a_loaded_one_fires() {
 fn held_uses_follow_the_vanilla_item_rules() {
     let hold = |max_ticks, needs, slowdown| {
         Some(AirUse::Hold {
+            shooter: None,
             max_ticks,
             needs,
             slowdown,
@@ -303,7 +305,7 @@ fn bow_press_starts_a_use_and_button_up_releases_it() {
 fn a_depleted_crossbow_charge_ends_without_a_packet() {
     let crossbow = |tick| UseFrame {
         air_use: classify("minecraft:crossbow", false, 0, None),
-        charge_projectile: Some(assets::item_use::ItemProjectileRole::Arrow),
+        charge_projectile: Some(assets::item_use::ItemProjectileRole::Arrow.into()),
         ..frame(tick, true)
     };
     let mut runtime = ItemUseRuntime::default();
@@ -323,7 +325,7 @@ fn a_depleted_crossbow_charge_ends_without_a_packet() {
 fn a_press_on_the_tick_a_crossbow_charge_completes_does_not_fire() {
     let crossbow = |tick| UseFrame {
         air_use: classify("minecraft:crossbow", false, 0, None),
-        charge_projectile: Some(assets::item_use::ItemProjectileRole::Arrow),
+        charge_projectile: Some(assets::item_use::ItemProjectileRole::Arrow.into()),
         ..frame(tick, true)
     };
     let mut runtime = ItemUseRuntime::default();

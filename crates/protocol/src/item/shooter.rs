@@ -16,8 +16,8 @@ pub struct ShooterAmmunition {
 /// The client predicts the draw and loaded state. The server owns projectile creation.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ItemShooter {
-    /// A positive finite `max_draw_duration` distinguishes a draw from an instant shot.
-    pub draws: bool,
+    /// Full draw threshold, independent of use depletion. Zero fires on press.
+    pub max_draw_ticks: u32,
     /// `charge_on_draw` loads the item for a subsequent press.
     pub charge_on_draw: bool,
     /// Entries in declaration order. An empty list permits a draw without ammunition.
@@ -27,7 +27,7 @@ pub struct ItemShooter {
 impl ItemShooter {
     /// Draw eligibility is checked against the selected stack and inventory at use time.
     pub const fn starts_held_draw(&self) -> bool {
-        self.draws
+        self.max_draw_ticks > 0
     }
 
     /// Includes unresolved entries so a malformed list cannot escape registry accounting.
@@ -73,10 +73,16 @@ pub(super) fn parse_shooter(component: Option<Nbt<'_>>) -> Option<ItemShooter> {
         })
         .collect();
     Some(ItemShooter {
-        draws: component
+        max_draw_ticks: component
             .field("max_draw_duration")
             .and_then(Nbt::number)
-            .is_some_and(|seconds| seconds.is_finite() && seconds > 0.0),
+            .filter(|seconds| seconds.is_finite() && *seconds > 0.0)
+            .map(|seconds| {
+                // A positive sub-tick duration still starts a draw.
+                let ticks = seconds as f32 * simulation_clock::TICKS_PER_SECOND as f32;
+                (ticks as u32).clamp(1, 1200)
+            })
+            .unwrap_or_default(),
         charge_on_draw: flag(component, "charge_on_draw"),
         ammunition,
     })

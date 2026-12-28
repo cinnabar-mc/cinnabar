@@ -95,6 +95,7 @@ pub use queue::MAX_PENDING_REQUESTS;
 use queue::PendingRequest;
 pub use recovery::INVENTORY_RECOVERY_WINDOW_MILLIS;
 pub use response::StackResponseOverlay;
+pub use revisions::AmmunitionSource;
 pub use screen_actions::{ANVIL_MATERIAL_SLOT, ANVIL_TARGET_SLOT, ScreenCraft};
 
 #[cfg(test)]
@@ -221,6 +222,7 @@ pub struct PlayerInventoryLedger {
     personal_writes: u8,
     armor_known: [bool; cells::ARMOR_CELLS],
     offhand_known: bool,
+    offhand_revision: u64,
     slot_revisions: [u64; PLAYER_INVENTORY_SLOT_COUNT],
     item_registry: Option<std::sync::Arc<BTreeMap<i32, ItemRegistryEntry>>>,
     item_facts: std::sync::Arc<crate::SessionItemFacts>,
@@ -280,6 +282,7 @@ impl Default for PlayerInventoryLedger {
             personal_writes: 0,
             armor_known: [false; cells::ARMOR_CELLS],
             offhand_known: false,
+            offhand_revision: 0,
             slot_revisions: [0; PLAYER_INVENTORY_SLOT_COUNT],
             item_registry: None,
             item_facts: Default::default(),

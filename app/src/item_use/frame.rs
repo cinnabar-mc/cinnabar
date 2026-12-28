@@ -164,6 +164,16 @@ pub(super) fn observe(
             Some(AirUse::Hold { needs, .. }) => {
                 creative || needs_met(player_runtime, stream.authority(), needs)
             }
+            Some(AirUse::ServerRepeat {
+                shooter: Some(_), ..
+            }) => {
+                creative
+                    || needs_met(
+                        player_runtime,
+                        stream.authority(),
+                        assets::item_use::ItemUseRequirement::Arrow,
+                    )
+            }
             Some(AirUse::GlideRocket) => context.physics.as_deref().is_some_and(|physics| {
                 physics.is_active() && physics.mode() == sim::MovementMode::Gliding
             }),
@@ -241,6 +251,12 @@ pub(crate) fn admit(
             .inventory
             .ledger_mut()
             .settle_use_slot_change(slot, revision, &change);
+    }
+    if let Some(source) = runtime.take_ammunition() {
+        player_runtime
+            .inventory
+            .ledger_mut()
+            .settle_ammunition(source);
     }
     if let Some((revision, change)) = runtime.take_armor_change() {
         player_runtime

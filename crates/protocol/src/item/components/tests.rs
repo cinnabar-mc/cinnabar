@@ -263,6 +263,15 @@ fn shooter_draw_facts_follow_the_declared_fields() {
     };
     let drawn = shooter(&[byte("charge_on_draw", 0), float("max_draw_duration", 1.0)]);
     assert!(drawn.starts_held_draw());
+    assert_eq!(drawn.max_draw_ticks, 20);
+    assert_eq!(
+        shooter(&[float("max_draw_duration", 2.025)]).max_draw_ticks,
+        40
+    );
+    assert_eq!(
+        shooter(&[float("max_draw_duration", 70.0)]).max_draw_ticks,
+        1200
+    );
     assert!(!shooter(&[]).starts_held_draw());
     assert!(!shooter(&[float("max_draw_duration", f32::NAN)]).starts_held_draw());
     let charged = shooter(&[byte("charge_on_draw", 1), float("max_draw_duration", 1.0)]);
@@ -943,4 +952,21 @@ fn custom_use_explicit_seconds_override_legacy_tick_placeholder() {
     ))
     .unwrap();
     assert_eq!(facts.use_duration_ticks, Some(1_999_980));
+}
+
+#[test]
+fn use_modifiers_retain_the_always_start_policy() {
+    for (policy, always) in [("always", true), ("default", false)] {
+        let root = compound(
+            "",
+            &[compound(
+                "components",
+                &[compound(
+                    "minecraft:use_modifiers",
+                    &[string("start_using", policy)],
+                )],
+            )],
+        );
+        assert_eq!(parse_components(&root).unwrap().use_start_always, always);
+    }
 }

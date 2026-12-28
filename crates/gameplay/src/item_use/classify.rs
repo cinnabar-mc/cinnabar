@@ -2,12 +2,13 @@
 
 use assets::item_use::ItemUseKind;
 use assets::item_use::ItemUseRequirement as Needs;
-use client_world::EffectiveItemUse;
 use client_world::ResolvedUseCooldown as Cooldown;
+use client_world::{EffectiveItemUse, ShooterUse};
 
 /// The unloaded use retained even while a crossbow's current action is instant.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CrossbowUse {
+    pub shooter: Option<ShooterUse>,
     pub max_ticks: u32,
     pub slowdown: f64,
     pub cooldown: Option<Cooldown>,
@@ -17,6 +18,7 @@ pub struct CrossbowUse {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum AirUse {
     Hold {
+        shooter: Option<ShooterUse>,
         max_ticks: u32,
         needs: Needs,
         slowdown: f64,
@@ -31,6 +33,7 @@ pub enum AirUse {
     GlideRocket,
     /// A use left to the server, with nothing predicted beyond its held repeat.
     ServerRepeat {
+        shooter: Option<ShooterUse>,
         cooldown: Option<Cooldown>,
     },
     Instant {
@@ -39,12 +42,42 @@ pub enum AirUse {
 }
 
 impl AirUse {
+    /// Returns the component rules on both sides of a charge prediction.
+    pub(super) const fn shooter(self) -> Option<ShooterUse> {
+        match self {
+            Self::Hold { shooter, .. } | Self::ServerRepeat { shooter, .. } => shooter,
+            Self::Instant { unloaded } => unloaded.shooter,
+            _ => None,
+        }
+    }
+
+    /// Native crossbows charge at depletion. A component shooter has its own threshold.
+    pub(super) fn charge_ticks(self) -> Option<u32> {
+        match self {
+            Self::Hold {
+                max_ticks,
+                needs: Needs::ArrowOrOffhandRocket,
+                shooter,
+                ..
+            } => Some(shooter.map_or(max_ticks, |s| s.draw_ticks)),
+            _ => None,
+        }
+    }
+
+    /// Attack clocks start only when the component accepts a release.
+    pub(super) fn release_cooldown(self) -> Option<Cooldown> {
+        self.shooter()?
+            .cooldown_on_release
+            .then(|| self.cooldown())
+            .flatten()
+    }
+
     /// Returns the admitted category timer independently from charge state.
     pub const fn cooldown(self) -> Option<Cooldown> {
         match self {
             Self::Swing | Self::GlideRocket => None,
             Self::Throw { cooldown }
-            | Self::ServerRepeat { cooldown }
+            | Self::ServerRepeat { cooldown, .. }
             | Self::Hold { cooldown, .. } => cooldown,
             Self::Instant { unloaded } => unloaded.cooldown,
         }
@@ -66,11 +99,13 @@ impl AirUse {
         let unloaded = match self {
             Self::Instant { unloaded } => unloaded,
             Self::Hold {
+                shooter,
                 max_ticks,
                 needs: Needs::ArrowOrOffhandRocket,
                 slowdown,
                 cooldown,
             } => CrossbowUse {
+                shooter,
                 max_ticks,
                 slowdown,
                 cooldown,
@@ -81,6 +116,7 @@ impl AirUse {
             Self::Instant { unloaded }
         } else {
             Self::Hold {
+                shooter: unloaded.shooter,
                 max_ticks: unloaded.max_ticks,
                 needs: Needs::ArrowOrOffhandRocket,
                 slowdown: unloaded.slowdown,
@@ -94,6 +130,7 @@ impl AirUse {
 pub fn classify(profile: EffectiveItemUse, charged: bool, quick_charge: u8) -> Option<AirUse> {
     match profile.kind.unwrap_or(ItemUseKind::None) {
         ItemUseKind::None => profile.server_repeat.then_some(AirUse::ServerRepeat {
+            shooter: profile.shooter,
             cooldown: profile.cooldown,
         }),
         ItemUseKind::Swing => Some(AirUse::Swing),
@@ -113,6 +150,7 @@ pub fn classify(profile: EffectiveItemUse, charged: bool, quick_charge: u8) -> O
                 max_ticks
             };
             let action = AirUse::Hold {
+                shooter: profile.shooter,
                 max_ticks,
                 needs: profile.requirement,
                 slowdown: profile.movement,
