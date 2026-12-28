@@ -51,6 +51,8 @@ pub use handler_limits::{
 
 /// Guest fuel for one synchronous action-filter call, independent of frame callbacks.
 pub const ACTION_FILTER_FUEL: u64 = 200_000;
+/// Shared gameplay snapshot and camera reads per callback.
+pub const MAX_GAMEPLAY_READS: u32 = 8;
 /// Selected-slot reads one callback may make, apart from the player-state read allowance.
 pub const MAX_SELECTED_SLOT_READS: u32 = 8;
 

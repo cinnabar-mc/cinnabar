@@ -14,6 +14,120 @@ use client_runtime::network::NetworkHandle;
 use client_state::SemanticInputSnapshot;
 use session_world::ClientWorld;
 
+type CameraPair = (mod_host::GameplayCameraPose, mod_host::GameplayProjection);
+
+/// The view submitted after transform propagation and camera updates.
+#[derive(Resource, Default)]
+pub(super) struct PresentedCamera(Option<((u64, i32), CameraPair)>);
+
+/// Matches the session and dimension of the gameplay snapshot, including socket-only worlds.
+fn camera_scope(world: &ClientWorld) -> Option<(u64, i32)> {
+    if world.dimension_transfer_active() {
+        return None;
+    }
+    let authority = world.stream()?.authority();
+    Some((authority.actor_session_id(), authority.current_dimension()))
+}
+
+impl PresentedCamera {
+    /// A view from before a world transition cannot describe the new world.
+    fn in_world(&self, world: &ClientWorld) -> Option<CameraPair> {
+        let (scope, pair) = self.0?;
+        (scope == camera_scope(world)?).then_some(pair)
+    }
+}
+
+type CameraViews<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static GlobalTransform,
+        &'static Camera,
+        &'static Projection,
+        &'static render_scene::CameraPositionRemainder,
+        Has<render_scene::shaderpack::ShaderPackRendering>,
+    ),
+    With<client_presentation::camera::FlyCamera>,
+>;
+
+/// Freeze the final view before the next update can change either half.
+pub(super) fn capture_camera(
+    mut presented: ResMut<PresentedCamera>,
+    presentation: Res<client_shell::ui_resources::UiPresentationResource>,
+    world: Option<Res<ClientWorld>>,
+    cameras: CameraViews,
+) {
+    presented.0 = world.as_deref().and_then(camera_scope).and_then(|scope| {
+        let (transform, camera, projection, remainder, shader_pack) = cameras.single().ok()?;
+        if !camera.is_active || camera.physical_viewport_size()?.min_element() == 0 {
+            return None;
+        }
+        let perspective = client_presentation::camera::perspective_ref(projection)?;
+        // Shader packs place their geometry at the rounded eye, as in render::world_projection.
+        let offset = if shader_pack {
+            Vec3::ZERO
+        } else {
+            remainder.at(transform.translation())
+        };
+        Some((
+            scope,
+            camera_pair(transform, offset, camera, perspective, &presentation)?,
+        ))
+    });
+}
+
+/// Keep only the sub-block eye remainder before inversion. Guests subtract the rounded pose.
+fn camera_pair(
+    transform: &GlobalTransform,
+    offset: Vec3,
+    camera: &Camera,
+    perspective: &PerspectiveProjection,
+    presentation: &client_ui::ui_runtime::presentation::UiPresentationRuntime,
+) -> Option<CameraPair> {
+    let viewport = camera.logical_viewport_rect()?;
+    let size = camera.physical_target_size()?.to_array();
+    let dpi = camera.target_scaling_factor()?;
+    let origin = presentation.hud_gui_point(viewport.min.to_array(), size, dpi)?;
+    let end = presentation.hud_gui_point(viewport.max.to_array(), size, dpi)?;
+    let extent = Vec2::from(end) - Vec2::from(origin);
+    let mut relative = transform.to_matrix();
+    let position = relative.w_axis.truncate();
+    relative.w_axis = offset.extend(1.);
+    let matrix = camera.clip_from_view() * relative.inverse();
+    if !extent.is_finite()
+        || extent.min_element() <= 0.
+        || !matrix.is_finite()
+        || !position.is_finite()
+        || !perspective.fov.is_finite()
+        || perspective.fov <= 0.0
+        || !perspective.aspect_ratio.is_finite()
+        || perspective.aspect_ratio <= 0.0
+    {
+        return None;
+    }
+    let (_, rotation, _) = transform.to_scale_rotation_translation();
+    let (yaw, pitch, _) = rotation.to_euler(EulerRot::YXZ);
+    (yaw.is_finite() && pitch.is_finite()).then(|| {
+        (
+            mod_host::GameplayCameraPose {
+                position: vector(position),
+                yaw,
+                pitch,
+            },
+            mod_host::GameplayProjection {
+                x: matrix.x_axis.to_array().into(),
+                y: matrix.y_axis.to_array().into(),
+                z: matrix.z_axis.to_array().into(),
+                w: matrix.w_axis.to_array().into(),
+                vertical_fov: perspective.fov,
+                aspect_ratio: perspective.aspect_ratio,
+                hud_origin: origin.into(),
+                hud_size: extent.to_array().into(),
+            },
+        )
+    })
+}
+
 #[derive(SystemParam)]
 pub(super) struct GameplayContext<'w> {
     pub(super) native_input: Option<ResMut<'w, super::native_input::NativeInput>>,
@@ -358,7 +472,7 @@ impl GameplayContext<'_> {
         &self,
         input_owned: bool,
         block_pick: Option<BlockPick>,
-        camera: Option<&GlobalTransform>,
+        camera: Option<&PresentedCamera>,
         damage_shake: Option<client_presentation::camera::actor_effects::DamageShake>,
         perspective: Option<semantic_input::PerspectiveMode>,
     ) -> mod_host::GameplayFacts {
@@ -369,17 +483,9 @@ impl GameplayContext<'_> {
         {
             return Default::default();
         }
-        let camera = camera.filter(|_| input_owned).and_then(|camera| {
-            let (_, rotation, position) = camera.to_scale_rotation_translation();
-            let (yaw, pitch, _) = rotation.to_euler(EulerRot::YXZ);
-            (position.is_finite() && yaw.is_finite() && pitch.is_finite()).then(|| {
-                mod_host::GameplayCameraPose {
-                    position: vector(position),
-                    yaw,
-                    pitch,
-                }
-            })
-        });
+        let camera = camera
+            .filter(|_| input_owned)
+            .and_then(|camera| camera.in_world(self.world.as_deref()?));
         mod_host::GameplayFacts {
             movement_input: self
                 .input

@@ -6,6 +6,22 @@ This guide covers the camera policies, the world-space drawing interfaces and th
 
 `gameplay::read_frame` returns the current input-owned frame: session, dimension, eye position, yaw and pitch in actor YXZ radians (yaw left, pitch up), and frame seconds. It needs the `players` or `terrain` grant. Nearby players and other actors come from `player_state::read_actors`. `gameplay::read_camera` returns the last rendered camera pose, including third-person and rig offsets. Both return none when gameplay does not own input — in a menu, for instance — so treat none as "not now", not as an error.
 
+Read `gameplay::read_camera` and `gameplay::read_projection` in the same callback. Both need `players` or `terrain` and share the `MAX_GAMEPLAY_READS` allowance. Both return none until a view is available in this session and dimension. The pose and matrix stay paired even if the callback resumes later.
+
+Use the rendered camera position, including third-person offsets. Subtract it in double precision before converting the difference to floats. The matrix accounts for the fraction of the rendered eye position lost when rounding the pose. The four columns already include view rotation, roll, FOV changes and any portal distortion in the projection. The vertical FOV (radians) and aspect ratio describe the underlying perspective. Later screen-space effects such as a nonlinear post-process warp cannot be represented by this matrix.
+
+For a world point and the two successful reads, use component-wise vector arithmetic as follows.
+
+```text
+d = float3(point - double3(camera.position))
+clip = p.x * d.x + p.y * d.y + p.z * d.z + p.w
+if clip.w <= 0 or clip.z < 0 or clip.z > clip.w: skip
+uv = (0.5 + 0.5 * clip.x / clip.w, 0.5 - 0.5 * clip.y / clip.w)
+hud = p.hud_origin + uv * p.hud_size
+```
+
+Depth runs from 1 at the near plane toward 0 in the distance. The camera rectangle already includes GUI scale and can start above or left of the safe area. To clip to the HUD, compare the result with zero and the width and height from `hud::read_viewport` (requires `hud`). Projection alone says nothing about occlusion.
+
 `gameplay::rotate(yaw_delta, pitch_delta)` turns the view, in radians. It needs the `camera` grant and a current frame, commits only after the frame returns, and the accumulated change per axis in one callback is capped at `MAX_CAMERA_DELTA_RADIANS` (0.25).
 
 Conventions differ by interface on purpose: observations such as `player_state::read_motion` report degrees, while `gameplay` reports radians. `mod_api::bedrock_view_angles(yaw, pitch)` converts observed actor YXZ degrees to Bedrock view degrees.

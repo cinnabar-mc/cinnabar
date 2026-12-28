@@ -138,6 +138,13 @@ summary = "One-shot mod sounds and their interaction with built-in cues and soun
 closes_when = "A live client plays granted sounds alongside UI cues and suppresses cancelled requests."
 
 [[gap]]
+id = "mod-api-camera-projection"
+kind = "unverified"
+paths = ["app/src/modding/gameplay.rs", "crates/mod-host/src/gameplay.rs"]
+summary = "Camera projection into HUD coordinates lacks live rendered acceptance."
+closes_when = "A live overlay tracks known world points through perspective, FOV, GUI scale and safe-area changes."
+
+[[gap]]
 id = "mod-api-hand-item-gui-scales"
 kind = "unverified"
 paths = ["crates/mod-host/src/presentation_host.rs", "crates/mod-host/src/camera.rs"]

@@ -511,3 +511,60 @@ fn nearest_player_selection_matches_full_order_for_a_large_scrambled_population(
         expected
     );
 }
+
+/// The returned columns map a nearby point to GUI units even with roll far from spawn.
+#[test]
+fn camera_projection_maps_world_to_scaled_hud() {
+    use bevy::camera::CameraProjection;
+    let perspective = PerspectiveProjection {
+        fov: std::f32::consts::FRAC_PI_2,
+        aspect_ratio: 2.0,
+        ..default()
+    };
+    let transform = GlobalTransform::from(
+        Transform::from_xyz(16_000_000., 64., -16_000_000.)
+            .with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2)),
+    );
+    let mut camera = Camera::default();
+    camera.computed.clip_from_view = perspective.get_clip_from_view();
+    camera.computed.target_info = Some(bevy::camera::RenderTargetInfo {
+        physical_size: UVec2::new(1600, 800),
+        scale_factor: 1.,
+    });
+    let mut presentation = client_ui::ui_runtime::presentation::UiPresentationRuntime::new(
+        ui_engine::test_support::fixture_font(),
+    )
+    .unwrap();
+    presentation.mod_ui_mut().set_gui_scale(Some(2.));
+    presentation.set_safe_area(ui::SafeArea::new(40., 20., 0., 0.).unwrap());
+    let (pose, p) = camera_pair(
+        &transform,
+        Vec3::X * 0.125,
+        &camera,
+        &perspective,
+        &presentation,
+    )
+    .unwrap();
+    let world = ClientWorld::with_stream(stream());
+    let scope = camera_scope(&world).unwrap();
+    let captured = PresentedCamera(Some((scope, (pose, p))));
+    assert_eq!(captured.in_world(&world), Some((pose, p)));
+    assert!(
+        captured
+            .in_world(&ClientWorld::with_stream(stream()))
+            .is_none()
+    );
+    let other_dimension = PresentedCamera(Some(((scope.0, scope.1 + 1), (pose, p))));
+    assert!(other_dimension.in_world(&world).is_none());
+    assert_eq!(p.vertical_fov, perspective.fov);
+    assert_eq!(p.aspect_ratio, perspective.aspect_ratio);
+    let point = bevy::math::DVec3::new(15_999_999.875, 64.5, -16_000_000.5);
+    let eye = Vec3::new(pose.position.x, pose.position.y, pose.position.z);
+    let relative = (point - eye.as_dvec3()).as_vec3();
+    let cols = [p.x, p.y, p.z, p.w].map(<[f32; 4]>::from);
+    let clip = Mat4::from_cols_array_2d(&cols) * relative.extend(1.);
+    assert!(clip.w > 0. && (0.0..=clip.w).contains(&clip.z));
+    let hud = Vec2::from(p.hud_origin)
+        + Vec2::from(p.hud_size) * Vec2::new(1. + clip.x / clip.w, 1. - clip.y / clip.w) * 0.5;
+    assert!(hud.abs_diff_eq(Vec2::new(580., 90.), 0.001));
+}
