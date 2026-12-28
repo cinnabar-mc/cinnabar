@@ -26,6 +26,8 @@ pub(super) struct EarlyColumns {
     by_sequence: BTreeMap<u64, EarlyColumn>,
     by_column: BTreeMap<ChunkKey, u64>,
     radius_updates: u8,
+    /// A wider radius grant may have brought pending columns into publisher scope.
+    pub(super) scope_expanded: bool,
 }
 
 impl EarlyColumns {
@@ -57,9 +59,28 @@ impl EarlyColumns {
         self.by_sequence.into_values()
     }
 
+    /// Takes only announcements covered by the confirmed view, in wire order.
+    pub(super) fn take_in_scope(
+        &mut self,
+        view: ViewCohort,
+    ) -> impl Iterator<Item = EarlyColumn> + '_ {
+        self.scope_expanded = false;
+        let by_column = &mut self.by_column;
+        self.by_sequence
+            .extract_if(.., move |_, column| {
+                let key = column.key();
+                view.contains_column(key.dimension, [key.x, key.z])
+            })
+            .map(move |(_, column)| {
+                by_column.remove(&column.key());
+                column
+            })
+    }
+
     /// Expires a preload after continued radius confirmations with no new early columns.
-    pub(super) fn note_radius_update(&mut self) {
+    pub(super) fn note_radius_update(&mut self, scope_expanded: bool) {
         if !self.by_sequence.is_empty() {
+            self.scope_expanded |= scope_expanded;
             self.radius_updates += 1;
             if self.radius_updates == PRELOAD_RADIUS_UPDATE_LIMIT {
                 *self = Self::default();

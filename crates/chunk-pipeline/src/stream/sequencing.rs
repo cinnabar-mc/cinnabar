@@ -525,8 +525,12 @@ impl WorldStream {
                     self.record_normalization_error(NormalizationErrorReason::InvalidChunkRadius);
                     return;
                 }
+                let previous_radius = self.active_radius_chunks();
                 self.retention.chunk_radius = Some(radius.min(MAX_VIEW_RADIUS_CHUNKS));
-                self.publisher.early_columns.note_radius_update();
+                let scope_expanded = self.active_radius_chunks() > previous_radius;
+                self.publisher
+                    .early_columns
+                    .note_radius_update(scope_expanded);
                 self.reserve_connectivity_for_view();
                 self.reevaluate_chunk_retention();
             }
@@ -567,8 +571,17 @@ impl WorldStream {
                 self.publisher.cohort = Some(cohort);
                 self.prune_column_deadlines();
                 self.publisher.provisional_rebase = false;
-                if previous_scope != Some((cohort.center, self.active_radius_chunks())) {
+                let radius = self.active_radius_chunks();
+                if previous_scope != Some((cohort.center, radius)) {
                     self.accept_early_columns(Self::column_is_active);
+                } else if self.publisher.early_columns.scope_expanded {
+                    // A radius grant can widen this view before the server republishes it.
+                    // Keep preloads outside the widened view for the next scope change.
+                    let view = ViewCohort { radius, ..cohort };
+                    self.retention
+                        .landing_columns
+                        .extend(self.publisher.early_columns.take_in_scope(view));
+                    self.retention.retention_due |= !self.retention.landing_columns.is_empty();
                 }
             }
             WorldEvent::OpenSign(event) => self.consume_open_sign(event),

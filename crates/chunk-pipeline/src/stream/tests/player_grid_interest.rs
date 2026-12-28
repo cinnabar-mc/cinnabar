@@ -940,6 +940,52 @@ fn landing_keeps_preload_after_source_publisher_repeats() {
     assert_eq!(stream.tracked_columns(), BTreeSet::from([landing]));
 }
 
+/// A publisher confirmation claims the columns a wider grant brought into its scope.
+#[test]
+fn repeated_publisher_claims_preload_in_expanded_radius() {
+    let mut stream = stream_after_publisher_shrink();
+    stream.submit(4, landing_teleport()).unwrap();
+    let publisher = WorldEvent::PublisherUpdate(PublisherUpdateEvent {
+        center: [-130, 69, -241],
+        radius_blocks: 128,
+    });
+    stream.submit(5, publisher.clone()).unwrap();
+    stream.submit(6, WorldEvent::ChunkRadiusUpdated(2)).unwrap();
+    stream.take_committed_controls();
+    assert!(stream.retain_local([-128.0, 69.62, -240.5]));
+
+    let newly_active = ChunkKey::new(0, -2, -16);
+    let return_column = ChunkKey::new(0, PLAYER_COLUMN[0], PLAYER_COLUMN[1]);
+    announce_landing_column(&mut stream, 7, newly_active);
+    announce_landing_column(&mut stream, 8, return_column);
+    complete_pending_decode_jobs(&mut stream);
+    assert!(stream.tracked_columns().is_empty());
+
+    stream.submit(9, WorldEvent::ChunkRadiusUpdated(8)).unwrap();
+    stream.submit(10, publisher.clone()).unwrap();
+    complete_pending_decode_jobs(&mut stream);
+    assert_eq!(stream.pop_next_request().unwrap().chunk, newly_active);
+    assert_eq!(stream.tracked_columns(), BTreeSet::from([newly_active]));
+    stream.submit(11, publisher).unwrap();
+    assert!(stream.pop_next_request().is_none());
+
+    stream
+        .submit(
+            12,
+            WorldEvent::MovePlayer(MovePlayerEvent {
+                runtime_id: 1,
+                position: PLAYER_POSITION,
+                mode: MovePlayerMode::Teleport,
+                teleported: true,
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+    complete_pending_decode_jobs(&mut stream);
+    assert_eq!(stream.pop_next_request().unwrap().chunk, return_column);
+    assert_eq!(stream.tracked_columns(), BTreeSet::from([return_column]));
+}
+
 /// A publisher confirming the current scope leaves preloads for the next landing pending.
 #[test]
 fn landing_keeps_preload_when_the_source_publisher_confirms_a_provisional_rebase() {
