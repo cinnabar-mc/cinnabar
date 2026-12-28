@@ -224,3 +224,31 @@ fn wither_death_overlay_keeps_building_after_the_ordinary_death_duration() {
         0.0
     );
 }
+
+#[test]
+fn mounted_actor_damage_remembers_health_before_the_drop() {
+    let mut store = store();
+    for (sequence, current) in [(2, 15.0), (3, 10.0)] {
+        store.apply(
+            1,
+            sequence,
+            ActorEvent::Attributes(protocol::ActorAttributesUpdateEvent {
+                dimension: 0,
+                runtime_id: 1,
+                tick: sequence,
+                attributes: Arc::from([protocol::ActorAttribute {
+                    name: protocol_ids::Attribute::Health.wire_name().into(),
+                    min: 0.0,
+                    max: 30.0,
+                    current,
+                    default: Some(30.0),
+                    modifiers: Arc::from([]),
+                }]),
+            }),
+        );
+    }
+    status(&mut store, 4, ActorStatusKind::Hurt);
+    let damage = store.get(1).unwrap().status.damage;
+    assert!(damage.flash_active());
+    assert_eq!(damage.previous_health, 15.0);
+}

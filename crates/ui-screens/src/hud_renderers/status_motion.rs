@@ -119,7 +119,10 @@ mod tests {
         let row = |saturation_empty| super::super::HungerPaint {
             current: 7,
             saturation_empty,
-            sprites: Some(["background", "full", "half"]),
+            sprites: Some(
+                ["background", "full", "half"]
+                    .map(|texture| super::super::Cell::icon([0.0; 2], texture)),
+            ),
         };
         let period = 7 * 3 + 1;
         for updates in 1..period * 3 {
