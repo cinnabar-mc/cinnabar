@@ -294,6 +294,11 @@ impl WorldStream {
                 }
                 match decoded {
                     Ok(nbt) => {
+                        // Walking can bring the column into scope before the publisher moves.
+                        // Apply its snapshot first so replay cannot erase this newer update.
+                        if let Some(column) = self.publisher.early_columns.remove(key.chunk()) {
+                            self.apply_early_column(column);
+                        }
                         // The mesh draws an overlay host's block-state overlays, so a change to
                         // its block entity, or a host's taking another one, remeshes the cell.
                         let remesh = nbt.cell_overlays().is_some()
@@ -666,9 +671,14 @@ impl WorldStream {
                 && key.dimension == self.current_dimension()
             {
                 // The first columns may precede the teleport even by a whole decode pass.
-                self.publisher
-                    .early_columns
-                    .insert(sequence, cohort::EarlyColumn { event, decoded });
+                let radius = self
+                    .retained_radius()
+                    .unwrap_or_else(|| self.active_radius_chunks());
+                self.publisher.early_columns.insert(
+                    sequence,
+                    cohort::EarlyColumn { event, decoded },
+                    radius,
+                );
                 return;
             }
             self.record_normalization_error(NormalizationErrorReason::InactiveLevelChunk);

@@ -25,19 +25,27 @@ pub(super) struct EarlyColumns {
 }
 
 impl EarlyColumns {
-    /// A later announcement supersedes the one waiting at the same coordinates.
-    pub(super) fn remove(&mut self, key: ChunkKey) {
-        if let Some(sequence) = self.by_column.remove(&key) {
-            self.by_sequence.remove(&sequence);
-        }
+    /// Takes a pending announcement before a replacement or a newer live mutation.
+    pub(super) fn remove(&mut self, key: ChunkKey) -> Option<EarlyColumn> {
+        let sequence = self.by_column.remove(&key)?;
+        self.by_sequence.remove(&sequence)
     }
 
     /// Remembers decoded metadata without holding an outbound reservation.
-    pub(super) fn insert(&mut self, sequence: u64, column: EarlyColumn) {
+    pub(super) fn insert(&mut self, sequence: u64, column: EarlyColumn, radius: i32) {
         if let Some(previous) = self.by_column.insert(column.key(), sequence) {
             self.by_sequence.remove(&previous);
         }
         self.by_sequence.insert(sequence, column);
+        // A continuous stream never reaches the quiet interval. Keep at most a full
+        // grid, allowing for a publisher shrink before the new radius is known.
+        let radius = radius.max(render_api::UNGRANTED_VIEW_RADIUS_CHUNKS);
+        let width = (2 * (radius + world::CHUNK_VIEW_SLACK) + 1) as usize;
+        while self.by_sequence.len() > width * width
+            && let Some((_, oldest)) = self.by_sequence.pop_first()
+        {
+            self.by_column.remove(&oldest.key());
+        }
     }
 
     /// Takes the most recent burst. The quiet interval bounds freshness even when

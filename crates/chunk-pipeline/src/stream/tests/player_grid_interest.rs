@@ -838,3 +838,71 @@ fn stale_announcements_do_not_follow_the_player() {
         assert!(stream.pop_next_request().is_none());
     }
 }
+
+/// A continuous stream of unrelated announcements cannot retain more than one view.
+#[test]
+fn continuous_preload_has_a_column_limit() {
+    let mut stream = stream_after_publisher_shrink();
+    let width = 2 * (render_api::UNGRANTED_VIEW_RADIUS_CHUNKS + world::CHUNK_VIEW_SLACK) + 1;
+    let capacity = width * width;
+    for x in 0..=capacity {
+        announce_landing_column(&mut stream, 4 + x as u64, ChunkKey::new(0, x, 0));
+        complete_pending_decode_jobs(&mut stream);
+    }
+    let early = std::mem::take(&mut stream.publisher.early_columns);
+    assert_eq!(
+        early.into_recent(5 + capacity as u64).count(),
+        capacity as usize
+    );
+    assert!(stream.tracked_columns().is_empty());
+}
+
+/// Local movement can admit a live update before the next publisher update.
+#[test]
+fn newly_interesting_column_preserves_a_live_block_entity() {
+    let mut stream = stream_after_publisher_shrink();
+    let key = ChunkKey::new(0, -21, -32);
+    announce_landing_column(&mut stream, 4, key);
+    complete_pending_decode_jobs(&mut stream);
+    assert!(stream.tracked_columns().is_empty());
+    stream.retain_for_local_player(
+        stream.authority.actor_session_id(),
+        0,
+        stream.authority.form_dimension_epoch(),
+        [-495.0, 43.62, -511.0],
+    );
+    let position = [key.x * 16, -64, key.z * 16];
+    let entity = BlockEntityKey::new(0, position[0], position[1], position[2]);
+    stream
+        .submit(
+            5,
+            WorldEvent::BlockEntityUpdate(BlockEntityUpdateEvent {
+                dimension: 0,
+                position,
+                nbt: block_entity_nbt("Chest", position),
+            }),
+        )
+        .unwrap();
+    complete_pending_decode_jobs(&mut stream);
+    assert!(stream.authority.terrain().block_entity(entity).is_some());
+    stream
+        .submit(
+            6,
+            WorldEvent::PublisherUpdate(PublisherUpdateEvent {
+                center: position,
+                radius_blocks: 128,
+            }),
+        )
+        .unwrap();
+    complete_pending_decode_jobs(&mut stream);
+    assert_eq!(stream.pop_next_request().unwrap().chunk, key);
+    assert_eq!(
+        stream
+            .authority
+            .terrain()
+            .block_entity(entity)
+            .unwrap()
+            .id(),
+        Some("Chest")
+    );
+}

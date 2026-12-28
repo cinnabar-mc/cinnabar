@@ -36,6 +36,13 @@ impl WorldStream {
         }
     }
 
+    /// Starts fresh demand without accepting replies from before this handoff.
+    pub(super) fn apply_early_column(&mut self, column: cohort::EarlyColumn) {
+        let key = column.key();
+        self.apply_request_level_chunk(column.event, column.decoded, None);
+        self.requests.fence_replayed_column(key);
+    }
+
     pub(super) fn sync_resident(&mut self, key: SubChunkKey) {
         if self.authority.terrain().sub_chunk(key).is_some() {
             self.residency.resident.insert(key);
@@ -467,9 +474,7 @@ impl WorldStream {
                     continue;
                 }
                 if let Some(column) = self.retention.landing_columns.pop_front() {
-                    let key = column.key();
-                    self.apply_request_level_chunk(column.event, column.decoded, None);
-                    self.requests.fence_replayed_column(key);
+                    self.apply_early_column(column);
                     self.finish_maintenance_item(started);
                     items += 1;
                     continue;
