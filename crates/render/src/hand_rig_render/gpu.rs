@@ -235,7 +235,15 @@ pub(super) fn prepare(
     if let Some(clock) = clock {
         for atlas in gpu.atlases.iter_mut().flatten() {
             if let Some(playback) = &mut atlas.playback {
-                playback.update(&atlas._texture, 0, &atlas.pixels, *clock, &uploads.queue);
+                let [width, height, _] = atlas.size;
+                playback.update(
+                    &atlas._texture,
+                    0,
+                    (&atlas.pixels, [width as u16, height as u16]),
+                    *clock,
+                    &uploads.device,
+                    &uploads.queue,
+                );
             }
         }
     }

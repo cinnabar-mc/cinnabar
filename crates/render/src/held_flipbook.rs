@@ -3,7 +3,8 @@
 use std::sync::{Arc, Weak};
 
 use assets::{BLOCK_ITEM_FACE_SIDE, BLOCK_ITEM_SHEET_GRID, BLOCK_ITEM_SHEET_SIZE, Material};
-use render_model::{PagePixels, equipment::blocks::SheetAnimation};
+use bevy::render::renderer::RenderDevice;
+use render_model::{PagePixels, equipment::blocks::SheetAnimation, fit_rgba_within};
 use render_scene::{AnimationFrameSample, ChunkAnimationClock, select_animation_frames};
 
 use crate::queue_writes::ProfiledQueue as _;
@@ -46,56 +47,105 @@ impl Playback {
         &mut self,
         texture: &wgpu::Texture,
         layer: u32,
-        pixels: &PagePixels,
+        (pixels, size): (&PagePixels, [u16; 2]),
         clock: ChunkAnimationClock,
+        device: &RenderDevice,
         queue: &wgpu::Queue,
     ) {
         let Some(source) = self.source.upgrade() else {
             return;
         };
-        let [width, height] = BLOCK_ITEM_SHEET_SIZE.map(u32::from);
-        if texture.width() != width
-            || texture.height() != height
-            || layer >= texture.depth_or_array_layers()
-        {
-            return;
-        }
         let selected = samples(&source, clock);
-        if selected == self.shown {
+        if selected == self.shown || layer >= texture.depth_or_array_layers() {
             return;
         }
-        let start = layer as usize * BYTES;
-        let Some(initial) = pixels.get(start..start + BYTES) else {
+        if size[0] > BLOCK_ITEM_SHEET_SIZE[0] || size[1] > BLOCK_ITEM_SHEET_SIZE[1] {
+            return;
+        }
+        let stride = usize::from(size[0]) * usize::from(size[1]) * 4;
+        let start = layer as usize * stride;
+        let Some(initial) = pixels.get(start..start + stride) else {
             return;
         };
-        let Some(sheet) = compose(&initial, &source, selected) else {
+        let (width, height) = (texture.width(), texture.height());
+        let (native, reduced);
+        let data = if [width, height] == BLOCK_ITEM_SHEET_SIZE.map(u32::from) {
+            native = compose(&initial, &source, selected);
+            native.as_ref().map(|frame| frame.as_slice())
+        } else {
+            reduced = reduced_frame(&initial, size, &source, selected, [width, height]);
+            reduced.as_deref()
+        };
+        let Some(data) = data else {
             return;
         };
-        queue.profiled_write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d {
-                    x: 0,
-                    y: 0,
-                    z: layer,
-                },
-                aspect: wgpu::TextureAspect::All,
-            },
-            &sheet,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(width * 4),
-                rows_per_image: Some(height),
-            },
-            wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
+        let written = crate::gpu_allocation::checked(
+            device,
+            "held flipbook upload",
+            data.len() as u64,
+            || {
+                queue.profiled_write_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        texture,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d {
+                            x: 0,
+                            y: 0,
+                            z: layer,
+                        },
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    data,
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(width * 4),
+                        rows_per_image: Some(height),
+                    },
+                    wgpu::Extent3d {
+                        width,
+                        height,
+                        depth_or_array_layers: 1,
+                    },
+                );
             },
         );
-        self.shown = selected;
+        if written.is_some() {
+            self.shown = selected;
+        }
     }
+}
+
+/// Uses the same box filter as page admission and GPU recovery. If admission already
+/// reduced the source, replace only the animated contribution to each initial texel.
+fn reduced_frame(
+    initial: &[u8],
+    size: [u16; 2],
+    source: &SheetAnimation,
+    selected: Samples,
+    extent: [u32; 2],
+) -> Option<Vec<u8>> {
+    let [width, height] = BLOCK_ITEM_SHEET_SIZE;
+    let limit = extent[0].max(extent[1]);
+    let (actual, frame) = if size == BLOCK_ITEM_SHEET_SIZE {
+        fit_rgba_within(width, height, &compose(initial, source, selected)?, limit)?
+    } else {
+        let admitted = u32::from(size[0].max(size[1]));
+        let animated = |samples| {
+            let sheet = compose(&[0; BYTES], source, samples)?;
+            let (fitted, bytes) = fit_rgba_within(width, height, &sheet, admitted)?;
+            (fitted == size).then_some(bytes)
+        };
+        let first = animated(samples(source, ChunkAnimationClock::default()))?;
+        let mut frame = animated(selected)?;
+        for ((out, &base), old) in frame.iter_mut().zip(initial).zip(first) {
+            *out = (i16::from(base) + i16::from(*out) - i16::from(old)).clamp(0, 255) as u8;
+        }
+        if size.map(u32::from) == extent {
+            return Some(frame);
+        }
+        fit_rgba_within(size[0], size[1], &frame, limit)?
+    };
+    (actual.map(u32::from) == extent).then_some(frame)
 }
 
 /// Uses the terrain selector for frame boundaries, interpolation and wraparound.
@@ -145,7 +195,7 @@ fn compose(initial: &[u8], source: &SheetAnimation, selected: Samples) -> Option
             }
             let x = face % columns * SIDE;
             let y = face / columns * SIDE;
-            for (row, bytes) in tile.chunks_exact(SIDE * 4).enumerate() {
+            for (row, bytes) in tile.as_chunks::<{ SIDE * 4 }>().0.iter().enumerate() {
                 let start = ((y + row) * WIDTH + x) * 4;
                 sheet[start..start + bytes.len()].copy_from_slice(bytes);
             }

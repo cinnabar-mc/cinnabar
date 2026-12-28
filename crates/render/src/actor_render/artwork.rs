@@ -417,6 +417,7 @@ impl GpuArtwork {
         &mut self,
         frame: &ActorRenderFrame,
         clock: render_scene::ChunkAnimationClock,
+        device: &RenderDevice,
         queue: &RenderQueue,
     ) {
         if !frame.artwork.has_sheet_animations() {
@@ -432,12 +433,19 @@ impl GpuArtwork {
                 continue;
             };
             let source = &frame.artwork.pages[index];
-            if gpu.matches_original(source) {
+            if !gpu.multitexture && gpu.source.shares_pixels_with(source) {
                 gpu.playback
                     .entry(layer)
                     .and_modify(|playback| playback.rebind(animation))
                     .or_insert_with(|| crate::held_flipbook::Playback::new(animation))
-                    .update(&gpu._texture, layer, &source.rgba8, clock, queue);
+                    .update(
+                        &gpu._texture,
+                        layer,
+                        (&source.rgba8, [source.width, source.height]),
+                        clock,
+                        device,
+                        queue,
+                    );
             }
         }
     }

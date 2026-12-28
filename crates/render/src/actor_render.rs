@@ -380,7 +380,8 @@ fn prepare_actor_resources(
         &uploads.queue,
     );
     if artwork_valid && let Some(clock) = clock {
-        gpu.artwork.animate_blocks(&frame, *clock, &uploads.queue);
+        gpu.artwork
+            .animate_blocks(&frame, *clock, &uploads.device, &uploads.queue);
     }
     gpu.artwork_current = artwork_valid;
     if gpu.artwork_identity != frame.artwork.identity() {
