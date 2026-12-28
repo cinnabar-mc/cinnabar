@@ -22,13 +22,14 @@ impl WorldStream {
         self.reset_light_column_waits();
     }
 
-    /// Only the next local teleport can claim a recent announcement. Independent
-    /// columns can decode out of order, so measure the window in wire sequences.
-    pub(super) fn accept_landing_columns(&mut self, teleport: u64) {
-        for (sequence, column) in std::mem::take(&mut self.publisher.early_columns) {
-            if teleport.saturating_sub(sequence) <= MAX_ADMITTED_HEAVY_EVENTS as u64
-                && self.column_is_data_interesting(column.key())
-            {
+    /// A scope change claims only its own columns and discards the rest of the preload.
+    pub(super) fn accept_early_columns(
+        &mut self,
+        sequence: u64,
+        in_scope: impl Fn(&Self, ChunkKey) -> bool,
+    ) {
+        for column in std::mem::take(&mut self.publisher.early_columns).into_recent(sequence) {
+            if in_scope(self, column.key()) {
                 self.retention.landing_columns.push_back(column);
                 self.retention.retention_due = true;
             }
@@ -466,7 +467,9 @@ impl WorldStream {
                     continue;
                 }
                 if let Some(column) = self.retention.landing_columns.pop_front() {
+                    let key = column.key();
                     self.apply_request_level_chunk(column.event, column.decoded, None);
+                    self.requests.fence_replayed_column(key);
                     self.finish_maintenance_item(started);
                     items += 1;
                     continue;

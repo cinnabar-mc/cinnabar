@@ -65,22 +65,42 @@ impl WorldStream {
             self.finish_requested_column(chunk);
         }
     }
-    pub(super) fn record_sub_chunk_reply_admissions(&mut self, batch: &SubChunkBatchEvent) {
+    pub(super) fn record_sub_chunk_reply_admissions(
+        &mut self,
+        sequence: u64,
+        batch: &SubChunkBatchEvent,
+    ) {
         for entry in &batch.entries {
-            self.record_sub_chunk_reply_admission_position(batch.dimension, entry.position);
+            self.record_sub_chunk_reply_admission_position(
+                sequence,
+                batch.dimension,
+                entry.position,
+            );
         }
     }
     pub(super) fn record_sub_chunk_reply_admission(
         &mut self,
+        sequence: u64,
         admission: &SubChunkReplyAdmissionEvent,
     ) {
         for position in &admission.positions {
-            self.record_sub_chunk_reply_admission_position(admission.dimension, *position);
+            self.record_sub_chunk_reply_admission_position(
+                sequence,
+                admission.dimension,
+                *position,
+            );
         }
     }
-    fn record_sub_chunk_reply_admission_position(&mut self, dimension: i32, position: [i32; 3]) {
+    fn record_sub_chunk_reply_admission_position(
+        &mut self,
+        sequence: u64,
+        dimension: i32,
+        position: [i32; 3],
+    ) {
         let key = SubChunkKey::new(dimension, position[0], position[1], position[2]);
-        if !self.column_is_data_interesting(key.chunk()) {
+        if !self.column_is_data_interesting(key.chunk())
+            || self.requests.reply_predates_dispatch(key, sequence)
+        {
             return;
         }
         let expected = self.requests.is_expected(key);

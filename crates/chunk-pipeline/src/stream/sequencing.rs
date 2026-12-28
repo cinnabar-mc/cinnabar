@@ -90,7 +90,7 @@ impl WorldStream {
                 self.stats.publication_stages.inline_sections_reused += work.reused_sections as u64;
                 self.stats.publication_stages.inline_decode_worker_time += duration;
                 let key = ChunkKey::new(event.dimension, event.x, event.z);
-                self.publisher.forget_early_column(key);
+                self.publisher.early_columns.remove(key);
                 if !self.column_is_data_interesting(key) {
                     self.record_normalization_error(NormalizationErrorReason::InactiveInlineChunk);
                     return;
@@ -214,7 +214,7 @@ impl WorldStream {
                 self.stats.max_decode_duration = self.stats.max_decode_duration.max(duration);
                 let mut committed_any = false;
                 for entry in entries {
-                    committed_any |= self.apply_prepared_sub_chunk(dimension, entry);
+                    committed_any |= self.apply_prepared_sub_chunk(sequence, dimension, entry);
                 }
                 if committed_any {
                     self.stats.last_chunk_commit_at = Some(Instant::now());
@@ -226,7 +226,7 @@ impl WorldStream {
                 duration,
             } => {
                 self.stats.max_decode_duration = self.stats.max_decode_duration.max(duration);
-                if self.apply_prepared_sub_chunk(dimension, entry) {
+                if self.apply_prepared_sub_chunk(sequence, dimension, entry) {
                     self.stats.last_chunk_commit_at = Some(Instant::now());
                 }
             }
@@ -330,6 +330,7 @@ impl WorldStream {
     /// Applies one prepared sub-chunk reply and reports whether it committed terrain.
     fn apply_prepared_sub_chunk(
         &mut self,
+        sequence: Option<u64>,
         dimension: i32,
         entry: client_world::ingestion::PreparedSubChunk,
     ) -> bool {
@@ -339,7 +340,11 @@ impl WorldStream {
             entry.position[1],
             entry.position[2],
         );
-        if !self.column_is_data_interesting(key.chunk()) {
+        if !self.column_is_data_interesting(key.chunk())
+            || self
+                .requests
+                .reply_predates_dispatch(key, sequence.unwrap_or(u64::MAX))
+        {
             self.stats.publication_outcomes.stale =
                 self.stats.publication_outcomes.stale.saturating_add(1);
             return false;
@@ -520,7 +525,6 @@ impl WorldStream {
                 self.reevaluate_chunk_retention();
             }
             WorldEvent::PublisherUpdate(update) => {
-                self.publisher.early_columns.clear();
                 self.publisher.center = Some(update.center);
                 self.publisher.radius_blocks = Some(update.radius_blocks);
                 let cohort = ViewCohort::from_publisher(
@@ -551,6 +555,9 @@ impl WorldStream {
                 self.publisher.cohort = Some(cohort);
                 self.prune_column_deadlines();
                 self.publisher.provisional_rebase = false;
+                if let Some(sequence) = sequence {
+                    self.accept_early_columns(sequence, Self::column_is_active);
+                }
             }
             WorldEvent::OpenSign(event) => self.consume_open_sign(event),
             WorldEvent::OpenCommandBlock(event) => self.authority.consume_open_command_block(event),
@@ -589,7 +596,7 @@ impl WorldStream {
                 let sequence = sequence.expect("sequenced respawns commit through submit");
                 let resolved = self.authority.commit_respawn(sequence, respawn);
                 if respawn.ready_to_spawn() {
-                    self.publisher.early_columns.clear();
+                    self.publisher.early_columns = cohort::EarlyColumns::default();
                     self.retention.local_player_chunk = None;
                     self.provisionally_rebase_for_local_teleport(resolved.position);
                     self.reevaluate_chunk_retention();
@@ -609,7 +616,7 @@ impl WorldStream {
                 if movement.mode.is_teleport() {
                     self.retention.local_player_chunk = None;
                     self.provisionally_rebase_for_local_teleport(resolved.position);
-                    self.accept_landing_columns(sequence);
+                    self.accept_early_columns(sequence, Self::column_is_data_interesting);
                     self.reevaluate_chunk_retention();
                 }
             }
@@ -654,22 +661,20 @@ impl WorldStream {
         let _zone =
             tracing::info_span!("stream.request_column", x = event.x, z = event.z).entered();
         let key = ChunkKey::new(event.dimension, event.x, event.z);
-        self.publisher.forget_early_column(key);
         if !self.column_is_data_interesting(key) {
             if let Some(sequence) = sequence
                 && key.dimension == self.current_dimension()
             {
                 // The first columns may precede the teleport even by a whole decode pass.
-                let early = &mut self.publisher.early_columns;
-                early.insert(sequence, cohort::EarlyColumn { event, decoded });
-                if early.len() > MAX_ADMITTED_HEAVY_EVENTS {
-                    early.pop_first();
-                }
+                self.publisher
+                    .early_columns
+                    .insert(sequence, cohort::EarlyColumn { event, decoded });
                 return;
             }
             self.record_normalization_error(NormalizationErrorReason::InactiveLevelChunk);
             return;
         }
+        self.publisher.early_columns.remove(key);
         let Some(range) = self.authority.dimension_range(event.dimension) else {
             self.record_normalization_error(
                 NormalizationErrorReason::UnsupportedLevelChunkDimension,

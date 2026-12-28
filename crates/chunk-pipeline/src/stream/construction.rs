@@ -489,7 +489,7 @@ impl WorldStream {
                     self.apply_ready();
                     return Ok(());
                 }
-                self.record_sub_chunk_reply_admissions(&batch);
+                self.record_sub_chunk_reply_admissions(sequence, &batch);
                 let ids = self.decode_ids(batch.dimension);
                 self.enqueue_decode_job(DecodeJob::SubChunks {
                     sequence,
@@ -498,7 +498,7 @@ impl WorldStream {
                 });
             }
             WorldEvent::SubChunkReplyAdmission(admission) => {
-                self.record_sub_chunk_reply_admission(&admission);
+                self.record_sub_chunk_reply_admission(sequence, &admission);
                 if let Err(error) = self
                     .order
                     .insert_ready(sequence, PreparedWorldEvent::CommitOnly)

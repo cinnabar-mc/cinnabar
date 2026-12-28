@@ -580,6 +580,186 @@ fn landing_teleport() -> WorldEvent {
     })
 }
 
+/// A continuous preload may fill more than one decode window before the teleport.
+#[test]
+fn landing_keeps_first_column_in_a_large_preload() {
+    let mut stream = stream_after_publisher_shrink();
+    let landing = ChunkKey::new(0, -9, -16);
+    let columns = std::iter::once(landing)
+        .chain(
+            (-3..=3)
+                .flat_map(|dx| (-3..=3).map(move |dz| (dx, dz)))
+                .filter_map(|(dx, dz)| {
+                    (dx != 0 || dz != 0).then_some(ChunkKey::new(0, landing.x + dx, landing.z + dz))
+                }),
+        )
+        .take(MAX_ADMITTED_HEAVY_EVENTS + 1)
+        .collect::<Vec<_>>();
+    for (offset, &column) in columns.iter().enumerate() {
+        announce_landing_column(&mut stream, 4 + offset as u64, column);
+        complete_pending_decode_jobs(&mut stream);
+    }
+    assert!(stream.tracked_columns().is_empty());
+    stream
+        .submit(4 + columns.len() as u64, landing_teleport())
+        .unwrap();
+    complete_pending_decode_jobs(&mut stream);
+    assert_eq!(
+        stream
+            .take_requests()
+            .into_iter()
+            .map(|request| request.chunk)
+            .collect::<Vec<_>>(),
+        columns,
+    );
+}
+
+/// Publishing the destination first preserves only announcements in the new publisher scope.
+#[test]
+fn landing_keeps_columns_brought_into_scope_by_publisher() {
+    let mut stream = stream_after_publisher_shrink();
+    let landing = ChunkKey::new(0, -9, -16);
+    let outside_publisher = ChunkKey::new(0, -13, -16);
+    announce_landing_column(&mut stream, 4, landing);
+    announce_landing_column(&mut stream, 5, outside_publisher);
+    complete_pending_decode_jobs(&mut stream);
+    stream
+        .submit(
+            6,
+            WorldEvent::PublisherUpdate(PublisherUpdateEvent {
+                center: [-130, 68, -241],
+                radius_blocks: 32,
+            }),
+        )
+        .unwrap();
+    stream.submit(7, landing_teleport()).unwrap();
+    complete_pending_decode_jobs(&mut stream);
+    assert_eq!(
+        stream
+            .take_requests()
+            .into_iter()
+            .map(|request| request.chunk)
+            .collect::<Vec<_>>(),
+        [landing]
+    );
+    assert_eq!(stream.required_columns(), &BTreeSet::from([landing]));
+    assert!(!stream.tracked_columns().contains(&outside_publisher));
+}
+
+/// Returning to a column cannot give the previous visit's reply authority over a fresh request.
+#[test]
+fn landing_ignores_reply_queued_before_return_request_is_sent() {
+    let mut stream = stream_after_publisher_shrink();
+    let landing = ChunkKey::new(0, -9, -16);
+    let key = SubChunkKey::from_chunk(landing, -4);
+    let center = [landing.x, 0, landing.z];
+    announce_landing_column(&mut stream, 4, landing);
+    stream.submit(5, landing_teleport()).unwrap();
+    complete_pending_decode_jobs(&mut stream);
+    let first = stream.prepare_sub_chunk_request(center, 1).unwrap();
+    stream.record_sub_chunk_request_transport_pending(&first);
+    stream.acknowledge_sub_chunk_request_sent(&first.receipt, Instant::now());
+
+    stream
+        .submit(
+            6,
+            WorldEvent::MovePlayer(MovePlayerEvent {
+                runtime_id: 1,
+                position: PLAYER_POSITION,
+                mode: MovePlayerMode::Teleport,
+                teleported: true,
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+    assert!(!stream.tracked_columns().contains(&landing));
+    announce_landing_column(&mut stream, 7, landing);
+    stream.submit(8, landing_teleport()).unwrap();
+    complete_pending_decode_jobs(&mut stream);
+
+    submit_landing_reply(&mut stream, 9, key, SubChunkResult::AllAir);
+    let fresh = stream
+        .prepare_sub_chunk_request(center, 1)
+        .expect("the stale reply must leave the fresh request dispatchable");
+    stream.record_sub_chunk_request_transport_pending(&fresh);
+    complete_pending_decode_jobs(&mut stream);
+    assert!(stream.requests.is_expected(key));
+    assert!(!stream.residency.known_air.contains(&key));
+
+    submit_landing_reply(
+        &mut stream,
+        10,
+        key,
+        SubChunkResult::Success {
+            payload: include_bytes!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../world/fixtures/uniform_non_air.bin"
+            ))
+            .to_vec(),
+        },
+    );
+    complete_pending_decode_jobs(&mut stream);
+    assert!(stream.authority.terrain().sub_chunk(key).is_some());
+    assert!(stream.authority.terrain().is_chunk_loaded(landing));
+    assert_eq!(stream.outstanding_sub_chunk_count(), 0);
+
+    // Walking across the boundary moves the stream grid and lets the next column load.
+    stream.take_committed_controls();
+    assert!(stream.retain_local([-128.0, 69.62, -240.5]));
+    let next = ChunkKey::new(0, landing.x + 1, landing.z);
+    announce_landing_column(&mut stream, 11, next);
+    complete_pending_decode_jobs(&mut stream);
+    let next_key = SubChunkKey::from_chunk(next, -4);
+    let next_request = stream.prepare_sub_chunk_request(center, 1).unwrap();
+    assert_eq!(
+        next_request.receipt.members[0].position,
+        [next_key.x, next_key.y, next_key.z]
+    );
+    stream.record_sub_chunk_request_transport_pending(&next_request);
+    submit_landing_reply(&mut stream, 12, next_key, SubChunkResult::AllAir);
+    complete_pending_decode_jobs(&mut stream);
+    assert!(stream.authority.terrain().is_chunk_loaded(landing));
+    assert!(stream.authority.terrain().is_chunk_loaded(next));
+}
+
+/// Submits one early announcement with a single requested section.
+fn announce_landing_column(stream: &mut WorldStream, sequence: u64, column: ChunkKey) {
+    stream
+        .submit(
+            sequence,
+            request_level_chunk_event(
+                column.dimension,
+                column.x,
+                column.z,
+                LevelChunkMode::LimitedRequests { highest: 1 },
+                1,
+            ),
+        )
+        .unwrap();
+}
+
+/// Submits a reply through normal ingress so its decode can finish after dispatch.
+fn submit_landing_reply(
+    stream: &mut WorldStream,
+    sequence: u64,
+    key: SubChunkKey,
+    result: SubChunkResult,
+) {
+    stream
+        .submit(
+            sequence,
+            WorldEvent::SubChunks(SubChunkBatchEvent {
+                dimension: key.dimension,
+                entries: vec![SubChunkEntryEvent {
+                    position: [key.x, key.y, key.z],
+                    result,
+                    diagnostics: None,
+                }],
+            }),
+        )
+        .unwrap();
+}
+
 /// A replacement owns the request even if later decodes have reserved every slot.
 #[test]
 fn landing_uses_latest_announcement_after_queue_pressure() {

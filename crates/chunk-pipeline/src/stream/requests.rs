@@ -175,6 +175,25 @@ impl SubChunkRequests {
             .get(&key.chunk())
             .is_some_and(|expected| expected.contains_key(&key.y))
     }
+
+    /// Only a replayed announcement has an ingress fence against the previous visit.
+    pub(super) fn reply_predates_dispatch(&self, key: SubChunkKey, sequence: u64) -> bool {
+        self.requested
+            .get(&key.chunk())
+            .and_then(|column| column.get(&key.y))
+            .is_some_and(|pending| {
+                pending.reply_after_sequence != 0 && sequence <= pending.reply_after_sequence
+            })
+    }
+
+    /// A late reply to the previous visit cannot answer a replayed announcement's unsent demand.
+    pub(super) fn fence_replayed_column(&mut self, chunk: ChunkKey) {
+        if let Some(column) = self.requested.get_mut(&chunk) {
+            for pending in column.values_mut() {
+                pending.reply_after_sequence = u64::MAX;
+            }
+        }
+    }
 }
 
 impl WorldStream {
@@ -182,21 +201,38 @@ impl WorldStream {
         let mut ready = Vec::new();
         loop {
             self.pump_deferred_recovery_requests();
-            let mut popped = false;
+            let before = ready.len();
             while let Some(request) = self.requests.queue.pop_next() {
+                self.record_direct_request_handoff(&request);
                 self.requests.queue.confirm_popped(&request);
                 ready.push(request);
-                popped = true;
             }
-            if !popped {
+            if ready.len() == before {
                 break;
             }
         }
         ready
     }
+    /// Hands an intent directly to the caller, without a transport receipt.
     pub fn pop_next_request(&mut self) -> Option<PendingSubChunkRequest> {
         self.pump_deferred_recovery_requests();
-        self.requests.queue.pop_next()
+        let request = self.requests.queue.pop_next()?;
+        self.record_direct_request_handoff(&request);
+        Some(request)
+    }
+
+    /// Direct request consumers receive the same ingress cutoff as the batched transport.
+    fn record_direct_request_handoff(&mut self, request: &PendingSubChunkRequest) {
+        if let Some(column) = self.requests.requested.get_mut(&request.chunk) {
+            let sequence = self.order.last_admitted_sequence();
+            for key in request.keys() {
+                if let Some(pending) = column.get_mut(&key.y)
+                    && pending.demand == request.demand
+                {
+                    pending.record_dispatch(sequence);
+                }
+            }
+        }
     }
 
     pub fn retry_request_front(
@@ -205,6 +241,17 @@ impl WorldStream {
     ) -> Result<(), Box<PendingSubChunkRequest>> {
         if self.requests.queue.len() >= OUTBOUND_REQUEST_CAPACITY {
             return Err(Box::new(request));
+        }
+        if let Some(column) = self.requests.requested.get_mut(&request.chunk) {
+            for key in request.keys() {
+                if let Some(pending) = column.get_mut(&key.y)
+                    && pending.demand == request.demand
+                    && pending.latest_transport_packet == 0
+                    && pending.reply_after_sequence != 0
+                {
+                    pending.reply_after_sequence = u64::MAX;
+                }
+            }
         }
         self.requests.queue.retry_front(request);
         Ok(())

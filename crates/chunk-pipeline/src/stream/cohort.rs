@@ -4,7 +4,7 @@ use super::*;
 // Vanilla's join loading waits on the nine columns around the player.
 pub(super) const STARTUP_RADIUS: i32 = 1;
 
-/// An announcement outside the old view has no authority until the player lands there.
+/// An announcement outside both interest scopes has no world authority yet.
 pub(super) struct EarlyColumn {
     pub(super) event: LevelChunkEvent,
     pub(super) decoded: (DecodedBiomeColumn, DecodedBlockEntities),
@@ -14,6 +14,55 @@ impl EarlyColumn {
     /// Identifies replacements independently of the order workers finish decoding.
     pub(super) fn key(&self) -> ChunkKey {
         ChunkKey::new(self.event.dimension, self.event.x, self.event.z)
+    }
+}
+
+/// A recent preload in wire order, with indexed replacement by column.
+#[derive(Default)]
+pub(super) struct EarlyColumns {
+    by_sequence: BTreeMap<u64, EarlyColumn>,
+    by_column: BTreeMap<ChunkKey, u64>,
+}
+
+impl EarlyColumns {
+    /// A later announcement supersedes the one waiting at the same coordinates.
+    pub(super) fn remove(&mut self, key: ChunkKey) {
+        if let Some(sequence) = self.by_column.remove(&key) {
+            self.by_sequence.remove(&sequence);
+        }
+    }
+
+    /// Remembers decoded metadata without holding an outbound reservation.
+    pub(super) fn insert(&mut self, sequence: u64, column: EarlyColumn) {
+        if let Some(previous) = self.by_column.insert(column.key(), sequence) {
+            self.by_sequence.remove(&previous);
+        }
+        self.by_sequence.insert(sequence, column);
+    }
+
+    /// Takes the most recent burst. The quiet interval bounds freshness even when
+    /// a continuous preload spans multiple decoder admission windows.
+    pub(super) fn into_recent(self, sequence: u64) -> impl Iterator<Item = EarlyColumn> {
+        let mut first = sequence;
+        for &earlier in self.by_sequence.range(..sequence).rev().map(|(key, _)| key) {
+            if first - earlier > MAX_ADMITTED_HEAVY_EVENTS as u64 {
+                break;
+            }
+            first = earlier;
+        }
+        self.by_sequence
+            .into_iter()
+            .skip_while(move |&(key, _)| key < first)
+            .map(|(_, column)| column)
+    }
+
+    /// The completed wire prefix has moved past the whole preload's quiet interval.
+    pub(super) fn is_expired(&self, sequence: u64) -> bool {
+        self.by_sequence
+            .last_key_value()
+            .is_some_and(|(&latest, _)| {
+                sequence.saturating_sub(latest) > MAX_ADMITTED_HEAVY_EVENTS as u64
+            })
     }
 }
 
@@ -27,17 +76,11 @@ pub(super) struct PublisherScope {
     /// A local teleport dropped the cohort; the next publisher update recommits it.
     pub(super) provisional_rebase: bool,
     pub(super) epoch: u64,
-    /// One ingress window in wire order. These hold no request reservations.
-    pub(super) early_columns: BTreeMap<u64, EarlyColumn>,
+    pub(super) early_columns: EarlyColumns,
     pub(super) required_columns: BTreeSet<ChunkKey>,
 }
 
 impl PublisherScope {
-    /// A newer column supersedes any pending announcement at the same coordinates.
-    pub(super) fn forget_early_column(&mut self, key: ChunkKey) {
-        self.early_columns.retain(|_, column| column.key() != key);
-    }
-
     /// Drops the committed cohort until the server republishes after a local teleport.
     pub(super) fn begin_local_rebase(&mut self) {
         self.cohort = None;
@@ -47,7 +90,7 @@ impl PublisherScope {
 
     /// Restarts scope at a new dimension's position; the epoch survives.
     pub(super) fn reset_for_dimension(&mut self, center: [i32; 3]) {
-        self.early_columns.clear();
+        self.early_columns = EarlyColumns::default();
         self.center = Some(center);
         self.radius_blocks = None;
         self.radius_chunks = None;

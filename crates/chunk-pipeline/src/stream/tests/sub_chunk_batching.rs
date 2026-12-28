@@ -649,10 +649,13 @@ fn early_reply_and_member_retirement_do_not_rearm_completed_positions() {
     let batch = stream.prepare_sub_chunk_request([0; 3], 2).unwrap();
     stream.record_sub_chunk_request_transport_pending(&batch);
     let admitted = SubChunkKey::from_chunk(a, -4);
-    stream.record_sub_chunk_reply_admission(&protocol::SubChunkReplyAdmissionEvent {
-        dimension: 0,
-        positions: vec![[admitted.x, admitted.y, admitted.z]],
-    });
+    stream.record_sub_chunk_reply_admission(
+        0,
+        &protocol::SubChunkReplyAdmissionEvent {
+            dimension: 0,
+            positions: vec![[admitted.x, admitted.y, admitted.z]],
+        },
+    );
     stream.complete_requested_sub_chunk(SubChunkKey::from_chunk(a, -3), true);
     stream.requests.purge_columns(&BTreeSet::from([b]));
     stream.acknowledge_sub_chunk_request_sent(&batch.receipt, Instant::now());
@@ -712,10 +715,13 @@ fn mixed_confirmed_timeout_and_pending_retry_keep_local_reply_correlation() {
     assert_eq!(pending.confirmed_attempts, 1);
     assert_eq!(pending.pending_transport_attempts, 1);
 
-    stream.record_sub_chunk_reply_admission(&protocol::SubChunkReplyAdmissionEvent {
-        dimension: key.dimension,
-        positions: vec![[key.x, key.y, key.z]],
-    });
+    stream.record_sub_chunk_reply_admission(
+        0,
+        &protocol::SubChunkReplyAdmissionEvent {
+            dimension: key.dimension,
+            positions: vec![[key.x, key.y, key.z]],
+        },
+    );
     apply_sub_chunk_result(
         &mut stream,
         key,

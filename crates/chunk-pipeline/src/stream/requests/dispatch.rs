@@ -133,6 +133,7 @@ impl WorldStream {
         for intent in &batch.intents {
             self.requests.queue.confirm_popped(intent);
         }
+        let sequence = self.order.last_admitted_sequence();
         for member in receipt.members.iter() {
             let key = SubChunkKey::new(
                 receipt.dimension,
@@ -147,6 +148,7 @@ impl WorldStream {
                 .and_then(|column| column.get_mut(&key.y))
                 .filter(|pending| pending.demand == member.demand)
             {
+                pending.record_dispatch(sequence);
                 pending.latest_transport_packet = pending.latest_transport_packet.max(receipt.id);
                 pending.pending_transport_attempts = pending
                     .pending_transport_attempts

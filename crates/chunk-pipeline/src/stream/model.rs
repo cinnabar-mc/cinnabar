@@ -3,6 +3,8 @@ use {super::*, render_api::PublicationPermit};
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct PendingSubChunk {
     pub(super) demand: u64,
+    /// A replayed column requires a reply received after dispatch. MAX means unsent.
+    pub(super) reply_after_sequence: u64,
     /// Packet identities separate early responses from later retry writes.
     pub(super) latest_transport_packet: u64,
     pub(super) answered_transport_packet: u64,
@@ -10,6 +12,15 @@ pub(super) struct PendingSubChunk {
     pub(super) pending_transport_attempts: u8,
     pub(super) confirmed_attempts: u8,
     pub(super) response_deadline: Option<Instant>,
+}
+
+impl PendingSubChunk {
+    /// Opens the replay fence on first handoff, even if a reply beats the write receipt.
+    pub(super) fn record_dispatch(&mut self, sequence: u64) {
+        if self.reply_after_sequence == u64::MAX {
+            self.reply_after_sequence = sequence;
+        }
+    }
 }
 
 pub(super) type PendingSubChunkColumn = BTreeMap<i32, PendingSubChunk>;

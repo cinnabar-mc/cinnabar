@@ -294,8 +294,16 @@ id = "world-early-teleport-columns"
 kind = "unverified"
 gate = "P2-CHUNK-PUBLICATION"
 paths = ["crates/chunk-pipeline/src/stream/sequencing.rs", "crates/chunk-pipeline/src/stream/residency.rs"]
-summary = "The window for request-mode columns before a local teleport lacks a retail comparison."
-closes_when = "A matched server trace verifies which early columns are requested and the order and timing of the requests."
+summary = "Preload freshness and publisher ordering before a local teleport lack a matched retail comparison."
+closes_when = "A matched trace verifies which early columns are requested and the order and timing of requests, including bursts that span several decode windows."
+
+[[gap]]
+id = "world-revisited-subchunk-replies"
+kind = "unverified"
+gate = "P2-CHUNK-PUBLICATION"
+paths = ["crates/chunk-pipeline/src/stream/sequencing.rs", "crates/chunk-pipeline/src/stream/requests/dispatch.rs"]
+summary = "SubChunk replies carry no request ID, so a previous visit's reply first seen after redispatch can still match the new demand."
+closes_when = "Version-matched traces establish response ordering when re-requesting a pending section after a return teleport and any reproducible stale ordering has regression coverage."
 
 [[gap]]
 id = "world-blob-persistence-live"
