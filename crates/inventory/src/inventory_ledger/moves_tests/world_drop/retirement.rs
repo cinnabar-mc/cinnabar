@@ -306,9 +306,9 @@ fn storage_retirement_preserves_admitted_world_successors() {
     }
 }
 
-/// Retirement also tracks a pending empty source instead of assuming it was authoritative empty.
+/// A slot rolled back to a retired empty source stays empty, and the swapped stack stays usable.
 #[test]
-fn empty_predecessor_rollback_stays_unverified_after_retirement() {
+fn empty_predecessor_rollback_leaves_the_swapped_stack_usable() {
     let mut ledger = known_ledger(&[
         (2, digested(stack(6, 100, 5))),
         (20, digested(stack(8, 200, 3))),

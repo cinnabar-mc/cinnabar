@@ -360,8 +360,16 @@ id = "gameplay-late-inventory-answers"
 kind = "defect"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
 paths = ["crates/inventory/src/inventory_ledger/queue.rs", "docs/reference/inventory-sparse-prediction.md"]
-summary = "A request unanswered after 1.5 seconds is dropped by the next full refresh, so a later acceptance can leave stale cells; the native client keeps the prediction until the answer or the screen closes."
+summary = "A request unanswered after 1.5 seconds is dropped by the next full refresh, or once its window's close goes unanswered as long, so a later acceptance can leave stale cells; the native client keeps the prediction until the answer or the close reply."
 closes_when = "Late answers settle as native, and gestures over a slow server match retail."
+
+[[gap]]
+id = "gameplay-pending-inventory-refusals"
+kind = "provisional"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/inventory/src/inventory_ledger/gesture.rs", "crates/inventory/src/inventory_ledger/queue.rs", "crates/inventory/src/inventory_ledger/screen_actions.rs"]
+summary = "Unanswered requests still refuse gestures while their container closes, once 256 are waiting, and for a loom result whose banner was just placed."
+closes_when = "Each refusal is gone or matches native."
 
 [[gap]]
 id = "gameplay-large-item-data"

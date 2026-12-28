@@ -576,10 +576,10 @@ fn full_queue_sends_mining_without_a_request() {
     assert_eq!(ledger.queue.len(), MAX_PENDING_REQUESTS);
 }
 
-/// An answered request is retired immediately; an unanswered request's
-/// timeout gates only the surfaces it touched.
+/// An answered request is retired immediately, and an unanswered one refuses no later gesture,
+/// even on the cells it touched.
 #[test]
-fn timeouts_skip_accepted_requests_and_gate_only_their_surfaces() {
+fn timeouts_skip_accepted_requests_and_refuse_nothing() {
     let mut ledger = open_ledger(&[(0, stack(6, 10, 4)), (20, stack(7, 12, 1))]);
     ledger.apply(&InventoryEvent::Content(InventoryContentEvent {
         container: ContainerIdentity::window(protocol::OFFHAND_WINDOW_ID),

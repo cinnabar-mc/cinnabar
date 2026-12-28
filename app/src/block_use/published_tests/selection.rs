@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn world_backing_recovery_allows_a_real_block_use_transaction() {
+fn a_retained_crafting_input_allows_a_real_block_use_transaction() {
     let (mut world, mut captured) = fixture();
     world.resource_scope(|world, mut ui: Mut<UiRuntimeResource>| {
         let mut player = world.resource_mut::<client_state::PlayerRuntime>();
@@ -29,8 +29,10 @@ fn world_backing_recovery_allows_a_real_block_use_transaction() {
             ledger.poll_timeout(10 + inventory::inventory_ledger::INVENTORY_REQUEST_TIMEOUT_MILLIS)
         );
         assert!(
-            ledger.resync_required(),
-            "closed input recovery remains independently retained"
+            ledger
+                .target_stack(inventory::inventory_ledger::InventoryTarget::Craft(28))
+                .is_some(),
+            "the closed inventory keeps its crafting input"
         );
     });
     world.run_system_cached(produce_block_use).unwrap();

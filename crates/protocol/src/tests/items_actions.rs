@@ -363,7 +363,7 @@ fn non_player_spawns_receive_the_canonical_empty_stack() {
 }
 
 #[test]
-fn item_stacks_reject_invalid_identity_and_unbounded_extra_bytes() {
+fn item_stacks_reject_an_invalid_identity() {
     // A *present* stack net ID that is not a positive tracking ID. The codec
     // models the net ID as a plain `Option`, so protocol 1001's
     // "present flag says no, payload says yes" shape can no longer be

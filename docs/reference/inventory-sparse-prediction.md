@@ -74,7 +74,8 @@ Real drop/pickup also passed through the separate
 Bounded transport pressure, request retirement on a registry change or a full
 refresh, and multi-screen UI admission remain Cinnabar policies, not a claim that
 every vanilla inventory manager lifecycle and arbitrary container has been reproduced.
-As in vanilla, no missing answer refuses a gesture. An unanswered prediction stays
-presented, later gestures build on it, and a late answer still settles it. Unlike
-vanilla, a request unanswered after `INVENTORY_REQUEST_TIMEOUT_MILLIS` is dropped once
-the server restates every surface it touched.
+As in vanilla, a late answer does not refuse gestures on the cells it concerns. An
+unanswered prediction stays presented, later gestures build on it, and the answer still
+settles it. Unlike vanilla, a request unanswered after `INVENTORY_REQUEST_TIMEOUT_MILLIS`
+is dropped once the server restates every surface it touched, or once its window's close
+goes unanswered as long. The refusals that remain are gaps in the gameplay ledger.
