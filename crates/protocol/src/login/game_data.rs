@@ -24,6 +24,8 @@ pub struct GameData {
     pub level_name: Arc<str>,
     /// Initial local-player pitch and yaw in degrees, as supplied by the server.
     pub player_rotation: [f32; 2],
+    /// Network NBT describing the player's synchronized properties in index order.
+    pub player_property_data: Arc<[u8]>,
     pub environment: WorldEnvironmentBootstrap,
     pub settings: StartupSettings,
     pub items: StartupItems,
@@ -42,6 +44,10 @@ pub struct StartupSettings {
     /// The level's base game version as sent; [`crate::BaseGameVersion::parse`]
     /// resolves the effective version that version-gated behavior reads.
     pub base_game_version: String,
+    /// Level experiment names and enabled states in packet order, including unknown names.
+    pub experiments: Box<[(Arc<str>, bool)]>,
+    /// The level's independent history flag, even if every toggle is currently off.
+    pub experiments_previously_used: bool,
     /// The block-breaking negotiation, separate from authority over any one block.
     pub server_authoritative_block_breaking: bool,
     /// The retained prediction window, in ticks.
@@ -82,6 +88,7 @@ impl GameData {
             world: WorldBootstrap::from_start_game(start_game),
             level_name: Arc::from(start_game.level_name.to_string_lossy()),
             player_rotation: start_game.rotation.to_array(),
+            player_property_data: Arc::from(start_game.player_property_data.0.as_ref()),
             environment: WorldEnvironmentBootstrap::from_start_game(start_game),
             settings: StartupSettings {
                 base_game_version: start_game
@@ -89,6 +96,17 @@ impl GameData {
                     .base_game_version
                     .to_string_lossy()
                     .into_owned(),
+                experiments: start_game
+                    .settings
+                    .experiments
+                    .toggles
+                    .iter()
+                    .map(|toggle| (Arc::from(toggle.name.to_string_lossy()), toggle.enabled))
+                    .collect(),
+                experiments_previously_used: start_game
+                    .settings
+                    .experiments
+                    .experiments_ever_toggled,
                 server_authoritative_block_breaking: movement.server_authoritative_block_breaking,
                 rewind_history_size: movement.rewind_history_size.0,
                 hardcore: start_game.settings.is_hardcore,
@@ -194,6 +212,41 @@ mod tests {
     use crate::{ItemPacketError, WorldWireError};
     use bedrock_protocol_1_26_70::types::ItemData;
     use bedrock_protocol_1_26_70::wire;
+
+    #[test]
+    fn startup_preserves_player_schema_and_independent_experiment_history() {
+        use bedrock_protocol_1_26_70::types::LevelExperimentToggle;
+        let schema = b"\x0a\x00\x09\x0aproperties\x0a\x00\x00";
+        let mut start = StartGame {
+            player_property_data: wire::NetworkNbt(bytes::Bytes::from_static(schema)),
+            ..Default::default()
+        };
+        start.settings.experiments.toggles = vec![
+            LevelExperimentToggle {
+                name: "future_toggle".into(),
+                enabled: false,
+            },
+            LevelExperimentToggle {
+                name: "another_toggle".into(),
+                enabled: true,
+            },
+        ];
+        let data = GameData::from_wire(&start, &ItemRegistry::default());
+        assert_eq!(&*data.player_property_data, schema);
+        assert_eq!(
+            &*data.settings.experiments,
+            &[
+                (Arc::from("future_toggle"), false),
+                (Arc::from("another_toggle"), true)
+            ]
+        );
+        assert!(!data.settings.experiments_previously_used);
+        start.settings.experiments.toggles.clear();
+        start.settings.experiments.experiments_ever_toggled = true;
+        let settings = GameData::from_wire(&start, &ItemRegistry::default()).settings;
+        assert!(settings.experiments.is_empty());
+        assert!(settings.experiments_previously_used);
+    }
 
     /// The display label is retained independently from the optional hashed identity.
     #[test]

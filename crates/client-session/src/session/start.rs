@@ -178,11 +178,17 @@ impl<P: Send + 'static> NetworkChannels<P> {
         {
             return;
         }
-        let sequencer = NetworkSequencer::new(
+        let Some(sequencer) = start_world_ingress(
             session_generation,
-            bootstrap.dimension,
-            bootstrap.local_player_runtime_id,
-        );
+            bootstrap,
+            game_data.player_property_data,
+            &world_event_tx,
+            &mut shutdown_rx,
+        )
+        .await
+        else {
+            return;
+        };
         let pump = async {
             run_network_pump_with_readiness_ingress(
                 session,
@@ -203,6 +209,46 @@ impl<P: Send + 'static> NetworkChannels<P> {
             pump.await;
         }
     }
+}
+
+/// Publish the player schema before the pump can drain deferred AddPlayer and SetActorData packets.
+async fn start_world_ingress(
+    generation: SessionGeneration,
+    bootstrap: WorldBootstrap,
+    player_properties: Arc<[u8]>,
+    events: &mpsc::Sender<WorldIngress>,
+    shutdown: &mut watch::Receiver<bool>,
+) -> Option<NetworkSequencer> {
+    let mut sequencer = NetworkSequencer::new(
+        generation,
+        bootstrap.dimension,
+        bootstrap.local_player_runtime_id,
+    );
+    if let Some(properties) = startup_player_properties(player_properties) {
+        let event = sequencer.wrap(WorldEvent::ActorPropertySync(properties));
+        if !send_event_or_cancel(events, shutdown, WorldIngress::Event(event)).await {
+            return None;
+        }
+    }
+    Some(sequencer)
+}
+
+/// Emits a schema only for a player property list. Some servers omit the implicit player type
+/// in StartGame, while a standalone property sync must identify its target.
+fn startup_player_properties(data: Arc<[u8]>) -> Option<protocol::ActorPropertySyncEvent> {
+    const PLAYER: &str = "minecraft:player";
+    let (nbt, _) = world::BlockEntityNbt::decode_prefix(&data).ok()?;
+    let mut root = nbt.parse()?;
+    root.list("properties")?;
+    let data = match root.get("type") {
+        Some(world::NbtValue::String(name)) if name.as_ref() == PLAYER => data,
+        Some(_) => return None,
+        None => {
+            root.insert("type", world::NbtValue::String(PLAYER.into()));
+            root.encode_root().ok()?.into()
+        }
+    };
+    Some(protocol::ActorPropertySyncEvent { data })
 }
 
 /// Routes startup transfers to the same reconnect owner as play-phase transfers.
@@ -244,6 +290,70 @@ async fn send_startup_transfer<P>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn start_game_supplies_the_player_type_only_when_missing() {
+        use world::{BlockEntityNbt, NbtCompound, NbtValue};
+        let mut root = NbtCompound::default();
+        assert!(startup_player_properties(root.encode_root().unwrap().into()).is_none());
+        let mut entry = NbtCompound::default();
+        entry.insert("name", NbtValue::String("test:active".into()));
+        entry.insert("type", NbtValue::Int(2));
+        root.insert(
+            "properties",
+            NbtValue::List(vec![NbtValue::Compound(entry)]),
+        );
+        let implicit = startup_player_properties(root.encode_root().unwrap().into()).unwrap();
+        root.insert("type", NbtValue::String("minecraft:player".into()));
+        let (nbt, _) = BlockEntityNbt::decode_prefix(&implicit.data).unwrap();
+        assert_eq!(nbt.parse().unwrap(), root);
+        let typed = Arc::from(root.encode_root().unwrap());
+        let explicit = startup_player_properties(Arc::clone(&typed)).unwrap();
+        assert!(Arc::ptr_eq(&typed, &explicit.data));
+        root.insert("type", NbtValue::String("minecraft:wolf".into()));
+        assert!(startup_player_properties(root.encode_root().unwrap().into()).is_none());
+    }
+
+    #[tokio::test]
+    async fn player_schema_precedes_the_first_play_update() {
+        use world::{NbtCompound, NbtValue};
+        let mut root = NbtCompound::default();
+        let entries = (0..24)
+            .map(|i| {
+                let mut entry = NbtCompound::default();
+                entry.insert("name", NbtValue::String(format!("test:flag_{i}").into()));
+                entry.insert("type", NbtValue::Int(2));
+                NbtValue::Compound(entry)
+            })
+            .collect();
+        root.insert("properties", NbtValue::List(entries));
+        root.insert("type", NbtValue::String("minecraft:player".into()));
+        let data: Arc<[u8]> = root.encode_root().unwrap().into();
+        let (tx, mut rx) = mpsc::channel(1);
+        let (_shutdown, mut shutdown) = watch::channel(false);
+        let generation = SessionGeneration::new(3);
+        let world = protocol::GameData::default().world;
+        let mut sequencer =
+            start_world_ingress(generation, world, Arc::clone(&data), &tx, &mut shutdown)
+                .await
+                .unwrap();
+        let WorldIngress::Event(first) = rx.try_recv().unwrap() else {
+            panic!("missing schema")
+        };
+        assert_eq!(first.session_generation, generation);
+        assert_eq!(first.sequence.get(), 1);
+        assert_eq!(
+            first.event,
+            WorldEvent::ActorPropertySync(protocol::ActorPropertySyncEvent { data })
+        );
+        assert_eq!(sequencer.take_sequence().get(), 2);
+        let mut empty =
+            start_world_ingress(generation, world, Arc::from([10, 0, 0]), &tx, &mut shutdown)
+                .await
+                .unwrap();
+        assert!(rx.try_recv().is_err());
+        assert_eq!(empty.take_sequence().get(), 1);
+    }
 
     struct LoadingSession(std::sync::Arc<std::sync::atomic::AtomicUsize>);
 
