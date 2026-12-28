@@ -91,6 +91,7 @@ fn own_tag_eligibility_uses_server_metadata_and_local_pose() {
             &mut NametagTextCache::default(),
             &boards,
             stream.authority().nametag_ui(),
+            &Default::default(),
             view(Vec3::ZERO),
             None,
             1.0,

@@ -121,6 +121,7 @@ fn projected_player_tags_follow_always_show_metadata_updates() {
             &mut cache,
             &boards,
             stream.authority().nametag_ui(),
+            &Default::default(),
             view(Vec3::new(0.0, 0.0, 5.0)),
             None,
             1.0,
@@ -269,5 +270,42 @@ fn depth_tested_nameplates_keep_the_upright_quad_position() {
         assert_eq!(ordinary.anchor, tested.anchor);
         assert_eq!(ordinary.color, tested.color);
         assert_eq!(tested.depth_tested, 1);
+    }
+}
+
+#[test]
+fn display_names_refresh_cached_tags_and_keep_scores_and_authority() {
+    use ui::mod_presentation::{ActorGrants, ModPresentation, Presentation};
+    let stream = actor_stream(1, Some("7 wins".into()), 0);
+    let mut cache = NametagTextCache::default();
+    let output = ModPresentation {
+        display_names: [(1, "Alias".into())].into(),
+        ..Default::default()
+    };
+    let names = Presentation::merge([(
+        ActorGrants {
+            players: true,
+            entities: false,
+        },
+        &output,
+    )]);
+    let native = Presentation::default();
+    for (presentation, expected) in [(&native, "p"), (&names, "Alias"), (&native, "p")] {
+        let tags = project_nametags(
+            &mut cache,
+            &Default::default(),
+            stream.authority().nametag_ui(),
+            presentation,
+            view(Vec3::new(0.0, 0.0, 5.0)),
+            None,
+            1.0,
+            true,
+            |_| true,
+        );
+        assert_eq!(
+            tags[0].lines.as_ref(),
+            [Arc::from(expected), Arc::from("7 wins")]
+        );
+        assert_eq!(stream.authority().actor_name_tag(1).as_deref(), Some("p"));
     }
 }

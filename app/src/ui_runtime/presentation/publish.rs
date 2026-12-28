@@ -180,14 +180,14 @@ pub(crate) fn prepare_ui_runtime(
     // Every write below reports whether it changed anything, so an idle frame leaves the UI
     // runtime and presentation unchanged and publication may repeat the last frame.
     let mod_presentation = std::sync::Arc::clone(presentation.mod_ui().mod_presentation());
-    let annotations = roster::annotations(&mod_presentation, client_world.stream());
+    let roster_rows = roster::rows(&mod_presentation, client_world.stream());
     let now_millis = u64::try_from(time.elapsed().as_millis()).unwrap_or(u64::MAX);
     client_shell::ui_resources::update(&mut runtime, |runtime| {
         runtime.set_resource_pack_loading(
             pack_reload
                 .as_deref()
                 .is_some_and(PackReload::loading_screen),
-        ) | runtime.session.player_roster.set_annotations(annotations)
+        ) | runtime.session.player_roster.set_presentation(roster_rows)
             | runtime.advance_item_activation(now_millis)
             | runtime.advance_form_handoff(now_millis)
             | runtime.set_toast_lifetime(settings_snapshot.0.toast_lifetime_millis())
@@ -746,6 +746,7 @@ pub(crate) fn prepare_ui_runtime(
                 &mut nametag_cache,
                 runtime.scoreboards(),
                 stream.authority().nametag_ui(),
+                &mod_presentation,
                 nametag_view,
                 picked_actor.as_deref().and_then(|picked| picked.0),
                 actor_partial.0,
@@ -764,7 +765,7 @@ pub(crate) fn prepare_ui_runtime(
                         actor,
                         nametag_view,
                         None,
-                        name,
+                        mod_presentation.display_name(actor.runtime_id, true, name),
                         (!authority.remote_actors().any(|rider| {
                             authority.ridden_unique_id(rider.unique_id) == Some(actor.unique_id)
                         }))

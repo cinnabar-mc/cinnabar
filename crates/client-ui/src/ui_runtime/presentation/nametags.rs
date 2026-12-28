@@ -458,6 +458,7 @@ pub fn project_nametags(
     cache: &mut NametagTextCache,
     scoreboards: &ui::ScoreboardStore,
     names: client_world::ui_read::NametagUi<'_>,
+    presentation: &ui::mod_presentation::Presentation,
     view: NametagView,
     picked_actor: Option<u64>,
     partial_tick: f32,
@@ -489,6 +490,11 @@ pub fn project_nametags(
                 let name = authority.actor_name_tag(actor.unique_id)?;
                 let (_, distance_squared) =
                     nametag_geometry(actor, view.camera_position, picked_actor, partial_tick)?;
+                let name = presentation.display_name(
+                    actor.runtime_id,
+                    matches!(actor.kind, ActorKind::Player { .. }),
+                    name,
+                );
                 has_nametag_lines(
                     actor,
                     &name,

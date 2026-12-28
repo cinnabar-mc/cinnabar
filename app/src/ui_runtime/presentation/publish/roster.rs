@@ -1,33 +1,40 @@
-//! Maps mod player-list spans, keyed by actor runtime ID, to roster entries.
+//! Maps mod player-list names and spans to roster entries.
 
-use std::{collections::HashMap, sync::Arc};
-use ui::mod_presentation::{Presentation, Spans};
+use client_ui::ui_runtime::player_roster::RowPresentation;
+use std::collections::HashMap;
+use ui::mod_presentation::Presentation;
 
-/// Maps each mod's player-list spans from player runtime IDs to the roster UUIDs of players
-/// whose actors this session knows; other runtime IDs draw nothing.
-pub(super) fn annotations(
+/// Resolves only player actors known in this session to their roster UUIDs.
+pub(super) fn rows(
     presentation: &Presentation,
     stream: Option<&chunk_pipeline::WorldStream>,
-) -> HashMap<[u8; 16], Arc<Spans>> {
-    let Some(authority) = stream.map(|stream| stream.authority()) else {
-        return HashMap::new();
+) -> HashMap<[u8; 16], RowPresentation> {
+    let mut rows = HashMap::<_, RowPresentation>::new();
+    let Some(stream) = stream else { return rows };
+    let player_uuid = |id| match &stream.authority().actor(id)?.kind {
+        protocol::ActorKind::Player { uuid, .. } => Some(*uuid),
+        protocol::ActorKind::Entity { .. } => None,
     };
-    presentation
-        .roster
-        .iter()
-        .filter_map(
-            |(&runtime_id, spans)| match &authority.actor(runtime_id)?.kind {
-                protocol::ActorKind::Player { uuid, .. } => Some((*uuid, Arc::clone(spans))),
-                protocol::ActorKind::Entity { .. } => None,
-            },
-        )
-        .collect()
+    for (&id, spans) in &presentation.roster {
+        if let Some(uuid) = player_uuid(id) {
+            rows.entry(uuid).or_default().annotation = Some(spans.clone());
+        }
+    }
+    for (&id, names) in &presentation.display_names {
+        if let Some(name) = &names.player
+            && let Some(uuid) = player_uuid(id)
+        {
+            rows.entry(uuid).or_default().name = Some(name.clone());
+        }
+    }
+    rows
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ui::mod_presentation::{Span, SpanPosition};
+    use std::sync::Arc;
+    use ui::mod_presentation::{ByKind, Span, SpanPosition, Spans};
 
     /// Spawns one actor of the given kind through the ordered session stream.
     fn spawn(stream: &mut chunk_pipeline::WorldStream, sequence: u64, kind: protocol::ActorKind) {
@@ -59,7 +66,7 @@ mod tests {
 
     /// Player runtime IDs map to their roster UUID; mobs and unknown actors draw nothing.
     #[test]
-    fn roster_spans_follow_player_runtime_ids_to_their_uuid() {
+    fn display_names_and_spans_follow_player_runtime_ids_to_their_uuid() {
         let mut stream = chunk_pipeline::WorldStream::new(protocol::WorldBootstrap {
             dimension: 0,
             local_player_runtime_id: 1,
@@ -93,15 +100,28 @@ mod tests {
             position: SpanPosition::After,
         });
         let presentation = Presentation {
+            display_names: [2, 3, 9]
+                .into_iter()
+                .map(|id| {
+                    (
+                        id,
+                        ByKind {
+                            player: Some("Alias".into()),
+                            other: None,
+                        },
+                    )
+                })
+                .collect(),
             roster: [2, 3, 9]
                 .into_iter()
                 .map(|runtime_id| (runtime_id, Arc::clone(&spans)))
                 .collect(),
             ..Default::default()
         };
-        let mapped = annotations(&presentation, Some(&stream));
+        let mapped = rows(&presentation, Some(&stream));
         assert_eq!(mapped.len(), 1);
-        assert_eq!(mapped[&[7; 16]], spans);
-        assert!(annotations(&presentation, None).is_empty());
+        assert_eq!(mapped[&[7; 16]].annotation, Some(spans));
+        assert_eq!(mapped[&[7; 16]].name.as_deref(), Some("Alias"));
+        assert!(rows(&presentation, None).is_empty());
     }
 }

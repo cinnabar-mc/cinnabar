@@ -60,7 +60,7 @@ pub fn validate_color(color: Rgba) -> Result<(), String> {
 }
 
 /// Accepts nonempty single-line text within `max` bytes, without style codes.
-fn plain_text(text: &str, max: usize) -> bool {
+pub fn plain_text(text: &str, max: usize) -> bool {
     !text.is_empty() && text.len() <= max && !text.chars().any(|c| c.is_control() || c == '§')
 }
 
@@ -257,6 +257,7 @@ impl ChatAction {
 pub struct ModPresentation {
     pub nametag_style: Option<NametagStyle>,
     pub nametag_rules: Vec<NametagRule>,
+    pub display_names: BTreeMap<u64, Arc<str>>,
     pub annotations: BTreeMap<u64, Annotation>,
     pub tint_rules: Vec<TintRule>,
     pub tooltip_lines: Vec<TooltipLine>,
@@ -331,6 +332,7 @@ pub struct Presentation {
     pub nametag_style: Option<NametagStyle>,
     /// The owning mod's grants and nametag rules.
     pub nametag_rules: (ActorGrants, Vec<NametagRule>),
+    pub display_names: HashMap<u64, ByKind<Arc<str>>>,
     pub nametags: HashMap<u64, ByKind<Arc<Spans>>>,
     /// Player-list spans by player runtime ID; only mods with the players grant contribute.
     pub roster: HashMap<u64, Arc<Spans>>,
@@ -364,6 +366,15 @@ impl Presentation {
                         .extend(output.tint_rules.iter().filter(|rule| rule.state == state));
                 }
             }
+            if grants.players || grants.entities {
+                for (&runtime_id, name) in &output.display_names {
+                    merged
+                        .display_names
+                        .entry(runtime_id)
+                        .or_default()
+                        .offer(grants, name);
+                }
+            }
             for (&runtime_id, annotation) in &output.annotations {
                 if let Some(spans) = &annotation.nametag {
                     merged
@@ -394,6 +405,15 @@ impl Presentation {
             }
         }
         merged
+    }
+
+    /// The name to draw on an eligible tag, keeping the original when no grant applies.
+    pub fn display_name(&self, runtime_id: u64, player: bool, original: Arc<str>) -> Arc<str> {
+        self.display_names
+            .get(&runtime_id)
+            .and_then(|names| names.get(player))
+            .cloned()
+            .unwrap_or(original)
     }
 
     /// The nametag spans for one actor of this kind.
@@ -483,6 +503,27 @@ mod tests {
         players: false,
         entities: true,
     };
+
+    #[test]
+    fn display_names_resolve_independently_by_kind_and_load_order() {
+        let first = ModPresentation {
+            display_names: [(7, "first".into())].into(),
+            ..Default::default()
+        };
+        let second = ModPresentation {
+            display_names: [(7, "second".into())].into(),
+            ..Default::default()
+        };
+        let both = ActorGrants {
+            players: true,
+            entities: true,
+        };
+        let merged = Presentation::merge([(ENTITIES, &first), (both, &second)]);
+        assert_eq!(&*merged.display_name(7, false, "native".into()), "first");
+        assert_eq!(&*merged.display_name(7, true, "native".into()), "second");
+        let merged = Presentation::merge([(PLAYERS, &second)]);
+        assert_eq!(&*merged.display_name(7, false, "native".into()), "native");
+    }
 
     /// The earliest mod owns single policies and keyed rows; tooltip lines append in order.
     #[test]
