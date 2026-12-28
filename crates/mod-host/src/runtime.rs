@@ -43,7 +43,7 @@ wasmtime::component::bindgen!({
     with: { "cinnabar:extension/budget@0.1.0": crate::runtime::budget_host },
 });
 
-pub(crate) use mod_api::MAX_IMPORT_WRITES;
+pub(crate) const MAX_IMPORT_WRITES: u32 = mod_api::MAX_IMPORT_WRITES;
 /// Consecutive frame fuel overruns before a local guest loses its session authority.
 pub(crate) const MAX_CONSECUTIVE_FRAME_OVERRUNS: u32 = 3;
 #[path = "budget_host.rs"]
