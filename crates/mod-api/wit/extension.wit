@@ -1119,6 +1119,15 @@ interface camera {
     set-hand-motion: func(motion: option<hand-motion>) -> result<_, string>;
 }
 
+/// Gameplay requests without physical input.
+/// Grants: `act`.
+interface act {
+    /// Request one ordinary use tap with the selected item this gameplay frame.
+    /// Physical use takes priority. The tap cannot hold the button or bypass cooldowns.
+    /// Success stages a request only. Servers can deny it with `cinnabar:act`.
+    use-item: func() -> result<_, string>;
+}
+
 /// Opt-in item-use policy; requires the explicit item-use grant.
 /// Grants: `item_use`.
 interface item-use {
@@ -1440,6 +1449,7 @@ world extension {
     import player-state;
     import inventory;
     import item-use;
+    import act;
     import camera;
     import hud;
     import clock;
@@ -1472,7 +1482,7 @@ world extension {
 interface action-filter {
     /// Closed in this version; additional actions require a new optional export.
     enum filtered-action { attack, item-use }
-    /// Repeat is an authorized pulse on physically held attack, not another device press.
+    /// Repeat is an authorized pulse or a use tap with held-after false.
     enum transition-kind { press, release, repeat }
     /// One resolved edge, with the physical held state immediately after it.
     record transition {

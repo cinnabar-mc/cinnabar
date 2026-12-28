@@ -12,7 +12,7 @@ pub(super) fn inactive(
 ) {
     state.reset();
     if let Some(input) = input {
-        input.filter_actions(state, None, clock(time_us), [false; 2], |_| None);
+        input.filter_actions(state, None, clock(time_us), [false; 2], false, |_| None);
     }
 }
 
@@ -25,6 +25,7 @@ pub(super) fn apply(
     enabled: bool,
     time_us: u128,
     repeat: [bool; 2],
+    use_tap: bool,
 ) -> ([bool; 2], Option<(usize, String)>) {
     let Some(input) = input else {
         state.reset();
@@ -38,6 +39,7 @@ pub(super) fn apply(
         identity,
         clock(time_us),
         repeat.map(|repeat| enabled && repeat),
+        enabled && use_tap,
         |frame| {
             let index = owner?;
             match hosts.host_mut(index).filter_actions(to_guest(frame)) {

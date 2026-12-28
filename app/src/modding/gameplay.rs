@@ -45,6 +45,41 @@ pub(super) struct GameplayContext<'w> {
 const _: () = assert!(mod_api::BEDROCK_TICKS_PER_SECOND == simulation_clock::TICKS_PER_SECOND);
 
 impl GameplayContext<'_> {
+    /// Shares one use opportunity across render frames before the next gameplay tick.
+    /// A physical press consumes the opportunity without ever being filtered here.
+    pub(super) fn admit_use_tap(&self, last_tick: &mut Option<u64>, requested: bool) -> bool {
+        let Some(movement) = self.movement.as_ref() else {
+            return false;
+        };
+        let tick = movement.completed_tick();
+        if *last_tick == Some(tick) {
+            return false;
+        }
+        if self
+            .input
+            .as_ref()
+            .is_some_and(|input| input.phase(semantic_input::Action::Use).pressed)
+        {
+            *last_tick = Some(tick);
+            return false;
+        }
+        if !requested
+            || self
+                .world
+                .as_ref()
+                .is_none_or(|world| world.respawn_holds_input())
+            || !self
+                .player
+                .as_ref()
+                .and_then(|player| player.facts.game_mode_capabilities())
+                .is_some_and(|caps| caps.can_use_items)
+        {
+            return false;
+        }
+        *last_tick = Some(tick);
+        true
+    }
+
     /// Borrows the connected core endpoint independently of who owns its directory.
     pub(super) fn core_socket_directory(&self) -> Option<&std::path::Path> {
         self.network.as_ref()?.core_socket_dir()

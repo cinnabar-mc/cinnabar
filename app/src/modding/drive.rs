@@ -8,6 +8,7 @@ pub(super) struct ModObservation<'w, 's> {
     pointer: ResMut<'w, super::pointer::Pending>,
     environment: Option<ResMut<'w, crate::environment::ModEnvironment>>,
     action_filter: Local<'s, semantic_input::action_filter::ActionFilterState>,
+    last_use_tick: Local<'s, Option<u64>>,
     action_scope: Local<'s, Option<(u64, i32)>>,
     packets: Option<Res<'w, packets::PacketMods>>,
     watcher: Option<Res<'w, registration::Watcher>>,
@@ -62,6 +63,7 @@ pub(super) fn drive_mod(
         mut environment,
         mut action_filter,
         mut action_scope,
+        mut last_use_tick,
         packets,
         watcher,
         mut render_scene,
@@ -448,6 +450,9 @@ pub(super) fn drive_mod(
                 captured,
             )
         });
+    if *action_scope != scope {
+        *last_use_tick = None;
+    }
     if *action_scope != scope || !source_admitted || absorbed {
         action_filter.reset();
     }
@@ -460,6 +465,15 @@ pub(super) fn drive_mod(
         .hosts
         .iter_mut()
         .any(|host| host.use_pulse_requested());
+    let use_tap = enabled
+        && world_observation.as_ref().is_some_and(|world| world.alive)
+        && gameplay.admit_use_tap(
+            &mut last_use_tick,
+            extension
+                .hosts
+                .iter_mut()
+                .any(|host| host.use_tap_requested()),
+        );
     let ([attack_pulse, use_pulse], filter_error) = action_filter::apply(
         &mut action_filter,
         gameplay.input.as_deref_mut(),
@@ -467,6 +481,7 @@ pub(super) fn drive_mod(
         enabled,
         time.elapsed().as_micros(),
         [attack_requested, use_requested],
+        use_tap,
     );
     interaction.attack_pulse = attack_pulse;
     if let Some(policy) = item_use.as_deref_mut() {
