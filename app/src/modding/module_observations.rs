@@ -352,10 +352,16 @@ fn dropped_item_observation(
         session: world.session,
         dimension: world.dimension,
         runtime_id: actor.runtime_id,
+        // A truncated identifier would name a different item, so oversized or
+        // control-bearing names report none instead.
         identifier: item
             .identifier
             .as_deref()
-            .map(bounded_text)
+            .filter(|identifier| {
+                identifier.len() <= mod_api::MAX_ITEM_IDENTIFIER_BYTES
+                    && !identifier.chars().any(char::is_control)
+            })
+            .map(str::to_owned)
             .filter(|identifier| !identifier.is_empty()),
         metadata: item.identity.metadata,
         count: item.identity.count,

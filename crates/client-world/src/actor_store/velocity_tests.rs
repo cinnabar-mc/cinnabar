@@ -97,6 +97,23 @@ fn derived_velocity_decays_after_move_updates_stop() {
 }
 
 #[test]
+fn derived_velocity_holds_until_interpolation_owes_no_more_targets() {
+    let mut store = store();
+    let mut event = movement(Some(1.0), Some(10), false);
+    if let ActorEvent::Move(movement) = &mut event {
+        movement.interpolation.ticks = 1_000;
+    }
+    store.apply(1, 2, event);
+    assert_eq!(store.get(7).unwrap().velocity, [20.0, 0.0, 0.0]);
+    // Idle far past the decay window, but interpolation still owes ticks.
+    store.advance_interpolation_ticks(30);
+    assert_eq!(store.get(7).unwrap().velocity, [20.0, 0.0, 0.0]);
+    // Once interpolation completes and updates stay absent, it decays.
+    store.advance_interpolation_ticks(1_100);
+    assert_eq!(store.get(7).unwrap().velocity, [0.0; 3]);
+}
+
+#[test]
 fn direct_position_teleport_preserves_native_motion_but_zeroes_derived_speed() {
     let mut store = store();
     store.apply(1, 2, movement(Some(100.0), None, true));

@@ -450,7 +450,9 @@ fn number(
         // The flap scale still needs independent measurement.
         Q::CapeFlapAmount => {
             let movement = if context.is_local {
-                input.velocity
+                input
+                    .velocity
+                    .map(|axis| axis / simulation_clock::TICKS_PER_SECOND as f32)
             } else {
                 input.position_delta
             };

@@ -404,12 +404,12 @@ record dropped-item {
 | `session` | `u64` |  |
 | `dimension` | `s32` |  |
 | `runtime-id` | `u64` |  |
-| `identifier` | `option<string>` | The stack's resolved item identifier; none while the registry cannot resolve it. |
+| `identifier` | `option<string>` | The stack's resolved item identifier; none while the registry cannot resolve it<br>or the name exceeds `MAX_ITEM_IDENTIFIER_BYTES`. |
 | `metadata` | `u32` |  |
 | `count` | `u16` |  |
 | `position` | `tuple<f32, f32, f32>` | The draw origin the renderer uses before bob and mod offsets, including the item<br>actor's network offset. |
-| `velocity` | `tuple<f32, f32, f32>` | Interpolated movement in blocks per second; near zero once the item settles. |
-| `on-ground` | `option<bool>` | The server's reported ground contact; none until a move reports it. |
+| `velocity` | `tuple<f32, f32, f32>` | Movement derived from the actor's move updates, in blocks per second; it decays<br>to zero while no move updates or interpolation targets remain. |
+| `on-ground` | `option<bool>` | The last ground-contact flag a move reported; none until one does. An absent or<br>false value is not proof the item is moving — check `velocity` instead. |
 
 <a id="type-chat-message"></a>
 

@@ -52,7 +52,7 @@ fn local_cape_flap_keeps_velocity_after_a_catch_up_tick_consumes_the_position() 
     };
     advance(&actor, &mut store, context.clone());
     actor.position[2] += 0.3;
-    actor.velocity = [0.0, 0.0, 0.1];
+    actor.velocity = [0.0, 0.0, 2.0];
     for _ in 0..3 {
         advance(&actor, &mut store, context.clone());
         let rig = store.get(actor.runtime_id).unwrap();

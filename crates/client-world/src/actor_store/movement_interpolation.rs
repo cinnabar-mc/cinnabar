@@ -22,6 +22,13 @@ pub(super) struct MovementInterpolation {
     head_ticks: u32,
 }
 
+impl MovementInterpolation {
+    /// Whether a further target already waits behind the active interpolation.
+    pub(super) fn has_queued(&self) -> bool {
+        self.queued.is_some() || self.must_complete
+    }
+}
+
 /// Movement durations use the positive range of the native signed counter.
 pub(super) fn duration(interpolation: ActorInterpolation) -> Option<u32> {
     let ticks = interpolation

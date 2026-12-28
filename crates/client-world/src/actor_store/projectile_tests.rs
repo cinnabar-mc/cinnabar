@@ -73,5 +73,5 @@ fn later_arrow_motion_keeps_the_existing_rotation() {
     );
     let actor = store.get(77).unwrap();
     assert_eq!((actor.yaw, actor.pitch), (90.0, 45.0));
-    assert_eq!(actor.velocity, [-1.0, -1.0, 0.0]);
+    assert_eq!(actor.velocity, [-20.0, -20.0, 0.0]);
 }

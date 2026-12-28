@@ -367,7 +367,12 @@ impl ActorStore {
                 Default::default(),
                 &mut changed,
             );
-            write(&mut actor.velocity, feed.velocity, &mut changed);
+            write(
+                &mut actor.velocity,
+                feed.velocity
+                    .map(|axis| axis * simulation_clock::TICKS_PER_SECOND as f32),
+                &mut changed,
+            );
             actor.status.motion_idle_ticks = 0;
             write(
                 &mut actor.status.native_velocity,

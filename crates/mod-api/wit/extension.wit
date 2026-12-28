@@ -351,15 +351,18 @@ interface player-state {
     /// One dropped item stack's draw facts, for `presentation.set-item-transforms`.
     record dropped-item {
         session: u64, dimension: s32, runtime-id: u64,
-        /// The stack's resolved item identifier; none while the registry cannot resolve it.
+        /// The stack's resolved item identifier; none while the registry cannot resolve it
+        /// or the name exceeds `MAX_ITEM_IDENTIFIER_BYTES`.
         identifier: option<string>,
         metadata: u32, count: u16,
         /// The draw origin the renderer uses before bob and mod offsets, including the item
         /// actor's network offset.
         position: tuple<f32, f32, f32>,
-        /// Interpolated movement in blocks per second; near zero once the item settles.
+        /// Movement derived from the actor's move updates, in blocks per second; it decays
+        /// to zero while no move updates or interpolation targets remain.
         velocity: tuple<f32, f32, f32>,
-        /// The server's reported ground contact; none until a move reports it.
+        /// The last ground-contact flag a move reported; none until one does. An absent or
+        /// false value is not proof the item is moving — check `velocity` instead.
         on-ground: option<bool>,
     }
     /// The nearest `MAX_OBSERVED_ACTORS` dropped item stacks within
