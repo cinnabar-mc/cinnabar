@@ -88,14 +88,21 @@ fn loading_and_spawn_search_share_stationary_ticks_but_differ_in_wire_admission(
 }
 
 /// While the client joins, its inputs carry a pitch and yaw of zero and only the head follows
-/// the view. Other waits and the first tick after joining report the view.
+/// the view. Other waits and every tick after joining report the view, also without terrain.
 #[test]
 fn inputs_report_the_view_only_once_the_client_is_loaded() {
     let (mut physics, mut ticker) = walked_physics(0);
     let mut locals = super::LocomotionState::default();
     let mut speed = super::LocalMovementSpeedAuthority::default();
     let mut effects = super::LocalMovementEffectTimeline::default();
-    for hold in [Some(true), Some(false), None] {
+    let world = DeferredCollisionWorld::default();
+    for (hold, loaded) in [
+        (Some(true), false),
+        (None, false),
+        (Some(false), true),
+        (None, true),
+    ] {
+        world.available.set(loaded);
         let mut frame = speed_frame(Default::default());
         [frame.pitch, frame.yaw] = [15.0, 64.0];
         frame.hold = hold.map(|joining| super::PhysicsFrameHold {
@@ -109,7 +116,7 @@ fn inputs_report_the_view_only_once_the_client_is_loaded() {
             &mut ticker,
             &mut effects,
             &mut speed,
-            &VersionedFloor(1),
+            &world,
         ));
     }
     let views: Vec<_> = ticker
@@ -119,7 +126,12 @@ fn inputs_report_the_view_only_once_the_client_is_loaded() {
         .collect();
     assert_eq!(
         views,
-        [[0.0, 0.0, 64.0], [15.0, 64.0, 64.0], [15.0, 64.0, 64.0]]
+        [
+            [0.0, 0.0, 64.0],
+            [15.0, 64.0, 64.0],
+            [15.0, 64.0, 64.0],
+            [15.0, 64.0, 64.0]
+        ]
     );
 }
 

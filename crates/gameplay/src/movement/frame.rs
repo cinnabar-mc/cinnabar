@@ -496,17 +496,12 @@ impl LocomotionState {
             self.reset();
             movement_speed.stop_for_loading();
             requested_speed = movement_speed.prediction_speed();
-            let [yaw, pitch] = if hold.joining {
-                [0.0; 2]
-            } else {
-                [yaw, frame.pitch]
-            };
-            physics.advance_dimension_wait(
+            let mut waited = physics.advance_dimension_wait(
                 delta,
                 yaw,
                 PhysicsSampleContext {
                     movement_speed_attribute,
-                    pitch,
+                    pitch: frame.pitch,
                     head_yaw,
                     camera_orientation: frame.camera_orientation,
                     input_mode,
@@ -514,7 +509,14 @@ impl LocomotionState {
                 },
                 hold.registry,
                 movement_effects,
-            )
+            );
+            if hold.joining {
+                // The view stays held for the ticks after joining that still miss their terrain.
+                for sample in &mut waited.samples {
+                    [sample.pitch, sample.yaw] = [0.0; 2];
+                }
+            }
+            waited
         } else {
             if !active {
                 self.controls.suspend(input_mode.persists_sneak());
