@@ -251,11 +251,16 @@ func (session *sessionConn) flushLocked() error {
 		}
 		session.traceIDs, session.traceRead = session.traceIDs[:0], 0
 	}
-	// Write has returned, so the buffer is reused unless one large batch grew it.
-	if cap(session.pending) > bridgecontract.SessionPackChunkBytes {
-		session.pending = nil
-	} else {
+	const limit = bridgecontract.SessionPackChunkBytes
+	switch {
+	case cap(session.pending) <= limit:
 		session.pending = session.pending[:0]
+	case err == nil && len(session.pending) <= limit:
+		// Only append's spare capacity crossed the limit. Give the next batch room
+		// to grow without retaining the oversized backing array.
+		session.pending = make([]byte, 0, limit)
+	default:
+		session.pending = nil
 	}
 	return err
 }

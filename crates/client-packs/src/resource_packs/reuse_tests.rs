@@ -161,6 +161,74 @@ fn a_join_with_the_same_packs_reuses_the_previous_compile() {
     );
 }
 
+#[test]
+fn packless_rejoin_recompiles_custom_blocks_without_admitting_server_packs() {
+    let _cache = overlay_cache();
+    let kept = CompiledStacks::new();
+    let globals = resource_pack::validate_handoff(Default::default());
+    for count in [1, 2] {
+        let data = protocol::GameData {
+            custom_blocks: protocol::CustomBlocks::from_definitions(
+                ["test:first", "test:second"][..count]
+                    .iter()
+                    .map(|&name| (name, [10, 0, 0].as_slice())),
+            ),
+            ..Default::default()
+        };
+        let prepared = pack_runtime::prepare_session_packs(Default::default(), &data, u64::MAX);
+        let packs = prepare_join_with(
+            &kept,
+            &prepared,
+            &data,
+            &CompileContext::default(),
+            &|| false,
+            JoinBases {
+                globals: Some(&globals),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .unwrap();
+        assert!(matches!(packs.server, PackAdmission::None));
+        assert_eq!(packs.block_overlay.unwrap().overlay.visuals.len(), count);
+        assert!(
+            packs
+                .dependencies
+                .contains_key(&pack_runtime::reload_diff::Subscriber::Icons)
+        );
+    }
+}
+
+/// Reusing compiled archives must never reuse the previous server's negotiation.
+#[test]
+fn reused_archives_take_the_current_joins_pack_metadata() {
+    let _cache = overlay_cache();
+    let kept = CompiledStacks::new();
+    let archive = every_subscriber_archive(41, b"a=b");
+    let data = protocol::GameData {
+        pack_metadata: Some(Arc::new(bridge::PackMetadata {
+            has_scripts: true,
+            experiments_previously_toggled: true,
+            ..Default::default()
+        })),
+        ..Default::default()
+    };
+    let first = prepare_join_with(
+        &kept,
+        &preparation(&archive, &data),
+        &data,
+        &CompileContext::default(),
+        &|| false,
+        JoinBases::default(),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(first.inputs.pack_metadata, data.pack_metadata);
+    let second = join(&kept, &archive);
+    assert!(Arc::ptr_eq(stack(&first), stack(&second)));
+    assert!(second.inputs.pack_metadata.is_none());
+}
+
 /// A rejoin with the player's packs keeps only the first join's copy of the server's archives.
 #[test]
 fn a_rejoin_over_the_players_packs_keeps_one_copy_of_the_server_archives() {
@@ -934,4 +1002,37 @@ fn leaving_releases_all_decoded_outputs_but_keeps_the_archives() {
         archives.upgrade().is_some(),
         "compressed archives remain available"
     );
+}
+
+#[test]
+fn required_stacks_suppress_globals_even_when_empty_or_reused() {
+    let _cache = overlay_cache();
+    let kept = CompiledStacks::new();
+    let globals = admitted(&every_subscriber_archive(45, b"global=player"));
+    let data = game_data();
+    for has_server in [true, false] {
+        for required in [false, true, true, false] {
+            let archives = has_server
+                .then(|| every_subscriber_archive(46, b"server=kept"))
+                .into_iter()
+                .collect();
+            let handoff = ResourcePackHandoff::from_archives(archives).with_required(required);
+            let packs = prepare_join_with(
+                &kept,
+                &pack_runtime::prepare_session_packs(handoff, &data, u64::MAX),
+                &data,
+                &CompileContext::default(),
+                &|| false,
+                JoinBases {
+                    globals: Some(&globals),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .unwrap();
+            let lookup = |key| packs.server_lang.as_ref().and_then(|lang| lang.lookup(key));
+            assert_eq!(lookup("global"), (!required).then_some("player"));
+            assert_eq!(lookup("server"), has_server.then_some("kept"));
+        }
+    }
 }

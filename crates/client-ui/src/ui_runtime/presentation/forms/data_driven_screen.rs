@@ -1,6 +1,6 @@
 //! Draws the showing data-driven form and exposes its targets to input.
 
-use oreui::data_driven_screen::FormHit;
+use oreui::data_driven_screen::{FormHit, FormItem};
 use ui::{UiNode, UiPoint};
 use ui_engine::engine::screen::PaintFrame;
 use ui_engine::text_metrics::TextMetrics;
@@ -26,9 +26,35 @@ impl UiPresentationRuntime {
             self.screens.data_driven.reset();
             self.screens.data_driven_form = instance;
         }
-        let Some(form) = runtime.data_driven_form() else {
+        let Some(mut form) = runtime.data_driven_form() else {
             return Ok(());
         };
+        if let Some(engine) = self.engine.as_mut() {
+            let first = engine.textures.server_page;
+            let images = form.items.iter().filter_map(|entry| match &entry.item {
+                FormItem::Image { pack, src, .. } => Some((pack.as_str(), src.as_str())),
+                _ => None,
+            });
+            let placements = engine.textures.atlas_mut().require_pack_images(images);
+            let icons = form
+                .items
+                .iter_mut()
+                .filter_map(|entry| match &mut entry.item {
+                    FormItem::Image { icon, .. } => Some(icon),
+                    _ => None,
+                });
+            for (icon, placement) in icons.zip(placements) {
+                *icon = placement.map(|texture| {
+                    let [x, y, w, h] = texture.rect;
+                    ui::IconRef {
+                        page: first + texture.page,
+                        uv: [x, y, x + w, y + h],
+                        glint: false,
+                        color_mask: None,
+                    }
+                });
+            }
+        }
         let focus = runtime.data_driven_focus_items();
         self.screens.data_driven.set_editing(focus.editing);
         self.screens

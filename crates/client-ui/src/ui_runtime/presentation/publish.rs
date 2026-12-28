@@ -60,10 +60,12 @@ pub fn capture_hud_frame(
     // and sleep observations run after item capture, immediately before publication.
     let armor = observations::armor(player_runtime, runtime, world);
     runtime_changed |= runtime.set_derived_armor(armor);
-    let mount_health = runtime
-        .gameplay_hud()
-        .mount_unique_id()
-        .and_then(|unique| world.and_then(|world| world.actor_health_by_unique(unique)));
+    let mount = runtime.gameplay_hud().mount_unique_id();
+    let mount_health = mount.and_then(|unique| world?.actor_health_by_unique(unique));
+    let mount_flash = mount.and_then(|unique| {
+        let damage = world?.container_actor(unique)?.status.damage;
+        damage.flash_active().then_some(damage.previous_health)
+    });
     presentation_changed |=
         prepare_shield_art(player_runtime, runtime, presentation, world, |stack| {
             world?.canonical_item_stack(stack)
@@ -127,7 +129,7 @@ pub fn capture_hud_frame(
         },
         &icon_frames,
     );
-    let mount_jump = runtime.gameplay_hud().mount_unique_id().and_then(|unique| {
+    let mount_jump = mount.and_then(|unique| {
         world
             .filter(|world| world.mount_has_jump(unique))
             .map(|_| runtime.mount_jump_charge(now_millis))
@@ -142,6 +144,7 @@ pub fn capture_hud_frame(
     let mut changed = frame.sleep.observe(sleeping, now_millis);
     changed |= store(&mut frame.first_person, first_person);
     changed |= store(&mut frame.mount_health, mount_health);
+    changed |= store(&mut frame.mount_flash, mount_flash);
     changed |= store(&mut frame.hotbar_durability, hotbar.durability);
     changed |= store(&mut frame.hotbar_stacks, hotbar.stacks);
     changed |= store(&mut frame.offhand_durability, equipment.offhand_durability);

@@ -1,4 +1,4 @@
-//! Host identity resolution and confirmed operator grants during a world start.
+//! Host identity resolution and the operator grants of starting and running worlds.
 
 use crossbeam_channel::{Receiver, TryRecvError};
 use std::{
@@ -6,7 +6,10 @@ use std::{
     time::Instant,
 };
 
-use super::{HOST_POLL, Host, Manager, host_xuid_of};
+use bridge::{Backend, WorldState};
+use launcher::local_worlds::options::WorldOption;
+
+use super::{HOST_POLL, Host, Manager, host_xuid_of, targeting};
 use crate::local_worlds::{
     Cancel, lock,
     process::Instance,
@@ -22,6 +25,47 @@ impl Manager {
         };
         *lock(&self.inner.host) = host;
         self.inner.host_changed.notify_all();
+    }
+
+    /// Sets the login name of the host the open world's server has spawned, for targeted commands;
+    /// empty while there is none. Repeating a name retries an operator grant that is still due.
+    pub fn set_player_name(&self, name: &str) {
+        let changed = {
+            let mut current = lock(&self.inner.player_name);
+            let changed = *current != name;
+            if changed {
+                name.clone_into(&mut current);
+            }
+            changed
+        };
+        if changed {
+            // Rights granted by name end when that player leaves.
+            lock(&self.inner.life).op_granted_to = None;
+        }
+        self.grant_operator(name);
+    }
+
+    /// Makes `name` an operator of the running Rust BDS world with cheats, once per join: that
+    /// server trusts no XUID while offline. A grant its console did not take stays due.
+    pub(super) fn grant_operator(&self, name: &str) {
+        if name.is_empty() {
+            return;
+        }
+        let mut life = lock(&self.inner.life);
+        let due = life.state == WorldState::Running
+            && life.op_granted_to.as_deref() != Some(name)
+            && life.world.as_ref().is_some_and(|world| {
+                world.backend == Backend::Unastar
+                    && world.options.enabled(WorldOption::ActivateCheats)
+            });
+        let Some(instance) = life.instance.clone().filter(|_| due) else {
+            return;
+        };
+        match instance.console(&targeting("op", name)) {
+            Ok(()) => life.op_granted_to = Some(name.to_owned()),
+            // Callers repeat this every few milliseconds, and an exited server is reported elsewhere.
+            Err(error) => tracing::debug!("make the local world's host an operator: {error}"),
+        }
     }
 
     /// The host's XUID now, without waiting for one that is loading.

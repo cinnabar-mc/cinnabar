@@ -22,7 +22,7 @@ pub(super) struct HeldDraw {
     placed: [Arc<[RenderBoneTransform]>; 2],
 }
 
-/// Only unavailable models need a fallback. A pack may deliberately hide the offhand.
+/// Only unavailable models need a fallback. A pack may deliberately hide either hand.
 pub(crate) enum Undrawn {
     Hidden,
     Unavailable,
@@ -126,6 +126,7 @@ impl EquipmentRuntime {
             owner_rig,
             input,
             java_hand,
+            false,
         )
     }
 
@@ -140,6 +141,7 @@ impl EquipmentRuntime {
         owner_rig: &ActorRigSnapshot<'_>,
         input: AttachableAnimationInput<'_>,
         java_hand: Option<render_model::java_animation::JavaHand>,
+        prefer_literal: bool,
     ) -> Result<FirstPersonItem, Undrawn> {
         // First person samples only the hand's body pose, not its controller models, so roots
         // bind to and follow the body alone there.
@@ -181,15 +183,18 @@ impl EquipmentRuntime {
         let evaluated = runtime
             .evaluate(binding.attachable_identifier(), owner, owner_rig, input)
             .ok_or(Undrawn::Unavailable)?;
-        // An empty list alone can also mean a missing sampler. Suppress the offhand
-        // sprite only for an explicit controller decision or fully masked layers.
-        if from_pack
-            && input.first_person
-            && input.off_hand
-            && render_model::is_pack_rig_id(render_model::EntityRigId(owner_rig.rig.0))
-            && evaluated.hides_model()
-        {
+        // An inactive controller owns the hand even on an unmodified player rig.
+        // A missing sampler alone still permits an ordinary item fallback.
+        if from_pack && evaluated.hides_model(assets.geometries()) {
             return Err(Undrawn::Hidden);
+        }
+        // Java grips use the already uploaded literal mesh for a single unmasked pass.
+        // Check visibility first and keep controller overlays on the animated path.
+        if prefer_literal
+            && let [pass] = evaluated.render
+            && pass.hidden_bones.is_empty()
+        {
+            return Err(Undrawn::Unavailable);
         }
         let layers = super::style::held_draws(evaluated.render, evaluated.geometry);
         let undrawn = layers

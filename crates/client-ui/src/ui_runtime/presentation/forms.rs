@@ -823,7 +823,7 @@ impl UiPresentationRuntime {
                         let needs_focus = mode != json_ui::InputMode::Touch
                             && state.view.focused.is_none()
                             && state.view.hovered.is_none()
-                            && engine_focus::is_action_menu(&entry.model);
+                            && engine_focus::uses_default_focus(&entry.model);
                         let drawn = renderer.render_retained_with_initial_view(
                             reuse,
                             form,

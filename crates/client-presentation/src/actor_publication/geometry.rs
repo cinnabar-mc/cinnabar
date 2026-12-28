@@ -40,7 +40,7 @@ pub(super) fn apply_session_pack(
         }
         SessionIconInput::Staged(staged) => {
             if let Some(icons) = &staged {
-                let (extended, locations) = pages.with_equipment_rasters(icons.rasters());
+                let (extended, locations) = icons.place(pages);
                 pages = extended;
                 icon_locations = locations;
             }

@@ -350,6 +350,7 @@ pub(super) fn owner_context(
         hand_charged: input.hand_charged,
         main_hand_max_use_ticks: input.max_use_ticks,
         attachable: Some(query_context),
+        owner_locators: owner_rig.animation_variables.root_locators(),
         main_hand: input.owner_main_hand.map(Arc::from),
         off_hand: input.owner_off_hand.map(Arc::from),
         ..owner_context.cloned().unwrap_or_default()

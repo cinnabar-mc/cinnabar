@@ -50,7 +50,11 @@ fn assert_repeats_while_held(identifier: &str, components: protocol::ItemCompone
     const ITEM: i32 = 15_000;
     let cooldown_ticks = components.use_cooldown.as_ref().map(|clock| clock.ticks);
     let air_use = registered_air_use(ITEM, identifier, components);
-    let Some(AirUse::ServerRepeat { cooldown }) = air_use else {
+    let Some(AirUse::ServerRepeat {
+        cooldown,
+        shooter: None,
+    }) = air_use
+    else {
         panic!("{identifier} resolved to {air_use:?}");
     };
     assert_eq!(cooldown.map(|clock| clock.ticks), cooldown_ticks);

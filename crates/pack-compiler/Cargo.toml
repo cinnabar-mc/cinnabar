@@ -16,6 +16,7 @@ reads = [
 [dependencies]
 pack-compile-input = { path = "input" }
 pack-json = { path = "../pack-json" }
+particles = { path = "../particles" }
 assets = { path = "../assets" }
 image.workspace = true
 serde = { version = "1", features = ["derive"] }

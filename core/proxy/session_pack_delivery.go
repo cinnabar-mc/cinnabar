@@ -15,8 +15,9 @@ import (
 // SessionPackStream selects web archive delivery. Open must return a writer that resets on
 // ctx cancellation. A nil Open keeps serial delivery on the play connection.
 type SessionPackStream struct {
-	Join uint64
-	Open func(context.Context) (io.WriteCloser, error)
+	Join         uint64
+	PackMetadata bool // play Hello accepts both pack_metadata and stack_required
+	Open         func(context.Context) (io.WriteCloser, error)
 }
 
 // sessionPackDelivery owns the single archive worker for one join.
@@ -28,7 +29,7 @@ type sessionPackDelivery struct {
 }
 
 // ServeConnWithPacks verifies web archive metadata and optionally sends archives independently
-// of play. It joins the archive worker before returning; native ServeConn stays unchanged.
+// of play. It joins the archive worker before returning; the native session endpoint stays unchanged.
 func (handler *SessionHandler) ServeConnWithPacks(ctx context.Context, conn net.Conn, stream SessionPackStream) error {
 	if stream.Join == 0 {
 		return errors.New("proxy: pack delivery requires a join identity")
@@ -45,6 +46,14 @@ func (handler *SessionHandler) ServeConnWithPacks(ctx context.Context, conn net.
 
 // prepare admits the selection and declares the digest of its acquired compressed bytes.
 func (delivery *sessionPackDelivery) prepare(ctx context.Context, plan *sessionPlan) error {
+	// Legacy browsers reject unknown handoff fields, even on joins without archives.
+	if !delivery.PackMetadata {
+		plan.handoff.PackMetadata = nil
+		plan.handoff.StackRequired = nil
+	}
+	if delivery.Join == 0 {
+		return nil // Legacy inline delivery predates archive digests.
+	}
 	if len(plan.packs) != len(plan.handoff.Packs) {
 		return errors.New("proxy: invalid pack selection")
 	}

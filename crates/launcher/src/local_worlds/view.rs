@@ -2,6 +2,7 @@
 
 use super::form::{CreateForm, EditForm};
 use super::model::Screen;
+use super::options::WorldOption;
 use super::packs::WorldPacks;
 use super::progress::Progress;
 use super::prompt::Prompt;
@@ -48,15 +49,18 @@ impl WorldsView {
             .to_string()
     }
 
-    /// The seed and terrain remain available when creating a world on either server.
+    /// Whether `tab` has anything to change for the active form's server.
     pub fn tab_available(&self, tab: Tab) -> bool {
+        // Every new world chooses its seed and terrain.
         if tab == Tab::General || (tab == Tab::Advanced && self.edit.is_none()) {
             return true;
         }
         if tab.pack_kind().is_some() {
             return self.backend() == Some(Backend::Bds);
         }
-        tab.supported() && self.options_available()
+        WorldOption::ALL
+            .iter()
+            .any(|&id| id.definition().tab == tab && self.option_supported(id))
     }
 
     /// The server for the current form, once the edited world is known.
@@ -68,9 +72,17 @@ impl WorldsView {
         }
     }
 
-    /// Whether BDS can read and write the active form's level settings.
+    /// Whether the active form can show and save `id` for its server.
+    pub fn option_supported(&self, id: WorldOption) -> bool {
+        self.options_available()
+            && self
+                .backend()
+                .is_some_and(|backend| id.supported_by(backend))
+    }
+
+    /// Whether the active form's settings can be read and written.
     pub fn options_available(&self) -> bool {
-        self.backend() == Some(Backend::Bds)
+        matches!(self.backend(), Some(Backend::Bds | Backend::Unastar))
             && self
                 .edited
                 .as_ref()

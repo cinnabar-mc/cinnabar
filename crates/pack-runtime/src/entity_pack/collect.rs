@@ -547,7 +547,7 @@ fn material_files(
         for path in layer
             .files_under("materials/")
             .into_iter()
-            .filter(|path| is_material_file(path))
+            .filter(|path| pack_entity_compiler::is_unlisted_entity_material(path))
         {
             if listed_paths.contains(&path.to_ascii_lowercase()) {
                 continue;

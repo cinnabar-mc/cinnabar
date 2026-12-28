@@ -688,3 +688,22 @@ fn applied_defines_are_exactly_the_actor_defines_drawing_reads() {
         assert_eq!(changes, APPLIED_DEFINES.contains(&define), "{define}");
     }
 }
+
+#[test]
+fn unlisted_particle_library_is_not_an_entity_material_source() {
+    let documents = [
+        (
+            "materials/entity.material",
+            modern(json!({"highlight:entity_alphablend": {}})),
+        ),
+        (
+            "materials/particles.material",
+            modern(json!({"dust:particles_blend": {}})),
+        ),
+    ];
+    let states =
+        MaterialStates::from_documents(documents.iter().map(|(path, value)| (*path, value)));
+    assert_eq!(states.diagnostics(&[]).failed_materials, 0);
+    assert!(listed_definition(&documents, "highlight").is_some());
+    assert_eq!(states.diagnostics(&[]).unlisted_files, 1);
+}

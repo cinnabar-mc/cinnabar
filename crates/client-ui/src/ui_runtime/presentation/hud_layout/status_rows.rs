@@ -143,7 +143,7 @@ pub(in super::super) fn capture(
             + u32::from(!paint.armor.is_empty());
     }
     match frame.mount_health {
-        Some(health) => paint.mount_hearts = mount_hearts(health),
+        Some(health) => paint.mount_hearts = mount_hearts(health, frame.mount_flash),
         None => paint.hunger = hunger(runtime, now_tick),
     }
     paint.bubbles = bubbles(runtime);
@@ -226,14 +226,18 @@ fn hearts(
         tick: 0,
         regenerating: runtime.gameplay_hud().regeneration_active(now_tick),
         sprites: [
-            Some(Cell::icon(
-                [0.0; 2],
-                if damage.is_some() {
-                    "textures/ui/heart_blink"
-                } else {
-                    path(HudTextureRole::HeartBackground)
-                },
-            )),
+            Some(Cell {
+                preferred: (damage.is_none() && variant == HeartVariant::Poisoned)
+                    .then_some("textures/ui/poison_heart_background"),
+                ..Cell::icon(
+                    [0.0; 2],
+                    if damage.is_some() {
+                        "textures/ui/heart_blink"
+                    } else {
+                        path(HudTextureRole::HeartBackground)
+                    },
+                )
+            }),
             heart_role(variant, None, 2).and_then(sprite),
             heart_role(variant, None, 1).and_then(sprite),
             sprite(abs_full),
@@ -283,7 +287,8 @@ fn hunger(runtime: &UiRuntime, now_tick: Option<u64>) -> HungerPaint {
         return HungerPaint::default();
     };
     let current = u32::from(hunger.current()).div_ceil(u32::from(hunger.scale()).max(1));
-    let roles = if runtime.gameplay_hud().hunger_effect_active(now_tick) {
+    let affected = runtime.gameplay_hud().hunger_effect_active(now_tick);
+    let roles = if affected {
         [
             HudTextureRole::HungerEffectBackground,
             HudTextureRole::HungerEffectFull,
@@ -296,15 +301,24 @@ fn hunger(runtime: &UiRuntime, now_tick: Option<u64>) -> HungerPaint {
             HudTextureRole::HungerHalf,
         ]
     };
+    let mut sprites = roles.map(|role| Cell::icon([0.0; 2], path(role)));
+    if runtime.flashing_damage().is_some() {
+        sprites[0].preferred = Some("textures/ui/hunger_blink");
+        if affected {
+            sprites[1].preferred = Some("textures/ui/hunger_effect_flash_full");
+            sprites[2].preferred = Some("textures/ui/hunger_effect_flash_half");
+        }
+    }
     HungerPaint {
         current,
         saturation_empty: runtime.gameplay_hud().saturation_empty(),
-        sprites: Some(roles.map(path)),
+        sprites: Some(sprites),
     }
 }
 
 /// Mount hearts replace the hunger row while riding, capped at 30 over three rows.
-fn mount_hearts((current, maximum): (f32, f32)) -> Vec<Cell> {
+fn mount_hearts((current, maximum): (f32, f32), flash: Option<f32>) -> Vec<Cell> {
+    let previous = flash.unwrap_or_default().clamp(0.0, maximum).ceil() as u32;
     let hearts = (((maximum + 0.5) / 2.0) as u16).clamp(1, MAX_MOUNT_HEARTS);
     let filled = current.clamp(0.0, maximum).ceil() as u32;
     let mut cells = Vec::new();
@@ -313,7 +327,28 @@ fn mount_hearts((current, maximum): (f32, f32)) -> Vec<Cell> {
             -8.0 - (index % HEART_COLUMNS) as f32 * 8.0,
             -((index / HEART_COLUMNS) as f32) * 10.0,
         ];
-        cells.push(Cell::icon(at, path(HudTextureRole::HeartBackground)));
+        cells.push(Cell {
+            preferred: flash.map(|_| "textures/ui/heart_blink"),
+            ..Cell::icon(at, path(HudTextureRole::HeartBackground))
+        });
+        let points = previous.saturating_sub(index * 2);
+        if points > 0 {
+            let (preferred, fallback) = if points == 1 {
+                (
+                    "textures/ui/horse_heart_flash_half",
+                    HudTextureRole::HeartFlashHalf,
+                )
+            } else {
+                (
+                    "textures/ui/horse_heart_flash",
+                    HudTextureRole::HeartFlashFull,
+                )
+            };
+            cells.push(Cell {
+                preferred: Some(preferred),
+                ..Cell::icon(at, path(fallback))
+            });
+        }
         let role = match filled.saturating_sub(index * 2) {
             0 => None,
             1 => Some(HudTextureRole::MountHeartHalf),

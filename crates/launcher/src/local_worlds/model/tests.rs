@@ -156,7 +156,10 @@ fn create_lists_the_world_then_launches_it_through_every_stage() {
         menu.apply(Event::Status(status(WorldState::Running, "fresh")))
             .is_empty()
     );
+    assert!(menu.view().busy);
+    assert!(menu.update(Input::Play).is_empty());
     assert_eq!(menu.take_ready().as_deref(), Some("fresh"));
+    assert!(!menu.busy());
     assert!(menu.take_ready().is_none());
     assert_eq!((menu.screen(), menu.progress()), (Screen::List, None));
 }
@@ -312,6 +315,29 @@ fn back_while_opening_closes_and_ignores_late_status() {
         menu.take_ready().is_none(),
         "a cancelled open must not hand off"
     );
+}
+
+#[test]
+fn cancelled_open_ignores_a_late_eula_request() {
+    let mut menu = loaded(&["a"]);
+    menu.update(Input::Play);
+    assert_eq!(menu.update(Input::Back), vec![Effect::Close]);
+    assert!(menu.apply(Event::EulaRequired("id0".into())).is_empty());
+    assert_eq!(menu.screen(), Screen::List);
+    assert!(menu.update(Input::AcceptEula).is_empty());
+}
+
+#[test]
+fn cancelled_open_cannot_prompt_for_another_world() {
+    let mut menu = loaded(&["a", "b"]);
+    menu.update(Input::Play);
+    menu.update(Input::Back);
+    menu.update(Input::Select(1));
+    menu.update(Input::Play);
+    menu.apply(Event::EulaRequired("id0".into()));
+    assert_eq!(menu.screen(), Screen::Opening);
+    menu.apply(Event::Status(status(WorldState::Running, "id1")));
+    assert_eq!(menu.take_ready().as_deref(), Some("id1"));
 }
 
 #[test]
@@ -533,15 +559,6 @@ fn server_choice_is_per_world_even_without_docker() {
     menu.update(Input::Back);
     menu.update(Input::SetBackend(Backend::Unastar));
     assert!(!menu.bds_can_run());
-    assert!(menu.view().tab_available(Tab::Advanced));
-    for tab in [
-        Tab::ResourcePacks,
-        Tab::BehaviourPacks,
-        Tab::Multiplayer,
-        Tab::Cheats,
-    ] {
-        assert!(!menu.view().tab_available(tab));
-    }
     let effects = menu.update(Input::SubmitCreate);
     let [Effect::Create(spec)] = effects.as_slice() else {
         panic!("expected create, got {effects:?}");
@@ -622,13 +639,13 @@ fn docker_stopping_mid_open_offers_retry() {
 fn eula_required_prompts_then_reopens_the_same_world_after_acceptance() {
     let mut menu = loaded(&["a"]);
     menu.update(Input::Play);
-    assert!(menu.apply(Event::EulaRequired).is_empty());
+    assert!(menu.apply(Event::EulaRequired("id0".into())).is_empty());
     assert_eq!(menu.screen(), Screen::Eula);
     assert!(menu.update(Input::Back).is_empty());
     assert_eq!(menu.screen(), Screen::List);
 
     menu.update(Input::Play);
-    menu.apply(Event::EulaRequired);
+    menu.apply(Event::EulaRequired("id0".into()));
     assert_eq!(
         menu.update(Input::OpenEulaLink),
         vec![Effect::OpenUrl(EULA_URL)]
@@ -1173,3 +1190,4 @@ fn world_options_toggles_drop_invalid_text_in_gated_fields() {
 }
 
 mod packs;
+mod unastar;

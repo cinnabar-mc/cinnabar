@@ -1,6 +1,93 @@
 use super::*;
 
 #[test]
+fn positional_tokens_index_the_arguments_left_after_sequential_tokens() {
+    let arguments = ["fox".into(), "owl".into(), "bee".into()];
+    for (template, expected) in [
+        ("%s: %1$s / %2$s", "fox: owl / bee"),
+        ("%1 / %s / %2", "owl / fox / bee"),
+        ("§a%2$s§r / %s / %1$s", "§abee§r / fox / owl"),
+        ("%1$s %d %s %1$s", "bee fox owl bee"),
+        ("%s:%3$s", "fox:%3"),
+        ("%1$s: %%s", "fox: %s"),
+        ("%1$s: %.2f", "owl: fox"),
+    ] {
+        assert_eq!(
+            format_translation(template, &arguments),
+            expected,
+            "{template}"
+        );
+    }
+}
+
+#[test]
+fn mixed_numbered_forms_share_the_same_remaining_arguments() {
+    let arguments = ["Alex".into(), "41".into()];
+    assert_eq!(
+        format_translation("hello %s, you hold %2 coins (%%)", &arguments),
+        "hello Alex, you hold %2 coins (%)"
+    );
+    assert_eq!(
+        format_translation("%2$s / %1 / %s / %1$s / %2", &arguments),
+        "%2 / 41 / Alex / 41 / %2"
+    );
+}
+
+#[test]
+fn positional_lookahead_skips_unreachable_empty_arguments() {
+    let prefix = "%2".repeat(MAX_FORMATTED_PREFIX_BYTES + 1);
+    let template = prefix
+        .chars()
+        .chain(std::iter::once_with(|| panic!("read discarded suffix")));
+    assert_eq!(
+        format_translation_chars(template, &["".into(), "x".into()]),
+        "x".repeat(MAX_FORMATTED_PREFIX_BYTES)
+    );
+}
+
+#[test]
+fn empty_substitutions_cannot_exhaust_an_unbounded_stream() {
+    let consumed = Cell::new(0);
+    let template = "%1".chars().cycle().inspect(|_| {
+        consumed.set(consumed.get() + 1);
+        assert!(consumed.get() <= 2 * MAX_RAW_TEXT_EXPANSION_BYTES);
+    });
+    assert_eq!(format_translation_chars(template, &[String::new()]), "");
+}
+
+#[test]
+fn positional_lookahead_preserves_reachable_empty_arguments() {
+    let template = format!("{}%s", "%2".repeat(MAX_FORMATTED_PREFIX_BYTES + 1));
+    assert_eq!(
+        format_translation(&template, &["a".into(), "x".into(), "".into()]),
+        "a"
+    );
+}
+
+#[test]
+fn positional_lookahead_stops_at_the_literal_output_budget() {
+    let prefix = format!("%1$s{}", "x".repeat(MAX_FORMATTED_PREFIX_BYTES));
+    let template = prefix
+        .chars()
+        .chain(std::iter::once_with(|| panic!("read discarded suffix")));
+    let text = format_translation_chars(template, &["start".into()]);
+    assert_eq!(text.len(), MAX_FORMATTED_PREFIX_BYTES);
+    assert!(text.starts_with("start"));
+}
+
+#[test]
+fn positional_lookahead_is_bounded_for_repeated_references() {
+    let prefix = "%1$s".repeat(MAX_FORMATTED_PREFIX_BYTES + 1);
+    let template = prefix
+        .chars()
+        .chain(std::iter::once_with(|| panic!("read discarded suffix")));
+    assert_eq!(
+        format_translation_chars(template, &["x".into()]),
+        "x".repeat(MAX_FORMATTED_PREFIX_BYTES)
+    );
+}
+
+#[test]
 fn lazy_template_stops_consumption_at_the_existing_output_budget() {
     let consumed = Cell::new(0);
     let characters = std::iter::repeat_n('a', MAX_FORMATTED_PREFIX_BYTES * 2).inspect(|_| {
@@ -25,7 +112,7 @@ fn lazy_template_preserves_substitutions_and_malformed_specifiers() {
     ] {
         // Each scalar may come from a different localization chunk.
         let mut scalars = template.chars();
-        let characters = std::iter::from_fn(|| scalars.next());
+        let characters = std::iter::from_fn(move || scalars.next());
         assert_eq!(
             format_translation_chars(characters, &arguments),
             expected,

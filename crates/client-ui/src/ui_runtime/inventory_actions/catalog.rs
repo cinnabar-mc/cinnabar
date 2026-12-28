@@ -25,14 +25,14 @@ impl UiRuntime {
     pub(super) fn recipe_book_click(
         &mut self,
         player_runtime: &mut player_state::PlayerState,
-        index: u16,
+        index: usize,
         into_inventory: bool,
         requested: Option<u8>,
     ) -> Outcome {
         if ui_screens::furnace_book::active(player_runtime) {
             let recipe =
                 super::super::presentation::forms::furnace_book::entries(player_runtime, self)
-                    .get(usize::from(index))
+                    .get(index)
                     .cloned()
                     .ok_or(InventoryGestureError::InvalidRequest)?;
             return self
@@ -41,7 +41,7 @@ impl UiRuntime {
         }
         let entry = recipe_book_entries(player_runtime, self)
             .into_iter()
-            .nth(usize::from(index))
+            .nth(index)
             .map(|entry| match entry {
                 BookEntry::Creative { item, .. } => Clicked::Item(item.creative_network_id),
                 BookEntry::Group { index, .. } => Clicked::Group(index),

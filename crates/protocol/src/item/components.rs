@@ -22,6 +22,8 @@ pub struct ItemComponents {
     pub food_can_always_eat: Option<bool>,
     /// Whether a valid `minecraft:use_modifiers` compound was declared.
     pub use_modifiers_present: bool,
+    /// The movement modifier may start use even when another component claimed it.
+    pub use_start_always: bool,
     /// Finite nonnegative movement multiplier, retained by its IEEE bits.
     pub use_movement_modifier_bits: Option<u64>,
     /// Authored use-category timer, excluding attack cooldowns.
@@ -54,6 +56,10 @@ pub struct ItemComponents {
     pub glint: Option<bool>,
     /// Presence of an intrinsic-shine declaration, including malformed values.
     pub glint_declared: bool,
+    /// Creative block-break permission, independent of attack and hand pose.
+    pub can_destroy_in_creative: Option<bool>,
+    /// Whether the item's data value distinguishes variants when stacking.
+    pub stacked_by_data: Option<bool>,
     /// Explicit finite hand flag; absence or malformed data remains unresolved.
     pub hand_equipped: Option<bool>,
     /// Distinguishes a malformed declaration from an absent hand component.
@@ -79,7 +85,7 @@ pub struct ItemComponents {
     pub item_properties_declared: bool,
     /// The components carry a top-level `minecraft:max_stack_size` entry.
     pub max_stack_size_component_declared: bool,
-    /// `use_animation` by name (`eat`, `drink`, `bow`...); the legacy enum maps 1 and 2.
+    /// `use_animation` by name (`eat`, `drink`, `bow`...); legacy values include explicit zero.
     pub use_animation: Option<Arc<str>>,
     pub use_duration_ticks: Option<u32>,
     /// Whether `minecraft:interact_button` supplies text, present only when it takes the
@@ -102,6 +108,8 @@ pub struct ItemComponents {
     pub damage: Option<u32>,
     /// Block `minecraft:block_placer` places.
     pub block_placer: Option<Arc<str>>,
+    /// Entity identifier a successful use on a block asks the server to spawn.
+    pub entity_placer: Option<Arc<str>>,
     /// `minecraft:rarity`: `common`, `uncommon`, `rare` or `epic`.
     pub rarity: Option<Arc<str>>,
     /// `minecraft:hover_text_color` format-code name, e.g. `gold`.
@@ -131,6 +139,7 @@ impl ItemComponents {
             self.use_animation.as_deref(),
             self.wearable_slot.as_deref(),
             self.block_placer.as_deref(),
+            self.entity_placer.as_deref(),
             self.rarity.as_deref(),
             self.hover_text_color.as_deref(),
             self.use_cooldown
@@ -145,6 +154,9 @@ impl ItemComponents {
         .flatten()
         {
             bytes = bytes.saturating_add(text.len()).saturating_add(32);
+        }
+        if let Some(shooter) = &self.shooter {
+            bytes = bytes.saturating_add(shooter.retained_bytes());
         }
         if let Some(digger) = &self.digger {
             bytes = bytes.saturating_add(digger.retained_bytes());
@@ -252,14 +264,21 @@ pub(super) fn parse_components(bytes: &[u8]) -> Option<ItemComponents> {
             .filter(|value| value.is_finite() && *value >= 0.0)
             .map(|value| value.min(f64::from(u32::MAX)) as u32)
     };
-    let use_duration_ticks =
-        count(property("use_duration").or(component("minecraft:use_duration"))).or_else(|| {
-            use_modifiers
-                .and_then(|modifiers| modifiers.field("use_duration"))
-                .and_then(Nbt::number)
-                .map(|seconds| seconds as f32)
-                .and_then(simulation_clock::whole_ticks_from_seconds)
-        });
+    // A loaded modifier installs its duration after the legacy item properties.
+    let use_duration_ticks = use_modifiers
+        .and_then(|modifiers| modifiers.field("use_duration"))
+        .and_then(Nbt::number)
+        .map(|seconds| seconds as f32)
+        .and_then(simulation_clock::whole_ticks_from_seconds)
+        .or_else(|| count(property("use_duration").or(component("minecraft:use_duration"))));
+    let byte_flag = |name, key| {
+        component(key).or_else(|| property(name)).and_then(|value| {
+            match value.field("value").unwrap_or(value) {
+                Nbt::Byte(flag) => Some(flag != 0),
+                _ => None,
+            }
+        })
+    };
     let glint = declared_flag(
         property("foil").or(component("minecraft:foil")),
         component("minecraft:glint"),
@@ -272,6 +291,9 @@ pub(super) fn parse_components(bytes: &[u8]) -> Option<ItemComponents> {
         food_can_always_eat: component("minecraft:food")
             .map(|food| flag(food.field("can_always_eat"))),
         use_modifiers_present: use_modifiers.is_some(),
+        use_start_always: use_modifiers
+            .and_then(|modifiers| modifiers.field("start_using"))
+            .and_then(Nbt::as_str) == Some("always"),
         use_movement_modifier_bits: use_modifiers
             .and_then(|modifiers| modifiers.field("movement_modifier"))
             .and_then(Nbt::number)
@@ -322,6 +344,8 @@ pub(super) fn parse_components(bytes: &[u8]) -> Option<ItemComponents> {
         ),
         glint: glint.1,
         glint_declared: glint.0,
+        can_destroy_in_creative: byte_flag("can_destroy_in_creative", "minecraft:can_destroy_in_creative"),
+        stacked_by_data: byte_flag("stacked_by_data", "minecraft:stacked_by_data"),
         hand_equipped: hand_equipped.1,
         hand_equipped_declared: hand_equipped.0,
         durability_declared: component("minecraft:durability").is_some()
@@ -353,19 +377,15 @@ pub(super) fn parse_components(bytes: &[u8]) -> Option<ItemComponents> {
         stack_capacity_ambiguous,
         item_properties_declared: properties.is_some(),
         max_stack_size_component_declared: component("minecraft:max_stack_size").is_some(),
-        use_animation: text(
-            component("minecraft:use_animation").and_then(|animation| animation.field("value")),
-        )
-        .or_else(|| {
-            match property("use_animation")
-                .and_then(Nbt::number)
-                .map(|value| value as i32)
-            {
-                Some(1) => Some("eat".into()),
-                Some(2) => Some("drink".into()),
-                _ => None,
-            }
-        }),
+        use_animation: component("minecraft:use_animation")
+            .map(|value| value.field("value").unwrap_or(value))
+            .or_else(|| property("use_animation"))
+            .and_then(|animation| match animation {
+                Nbt::Byte(0) | Nbt::Short(0) | Nbt::Int(0) => Some("none".into()),
+                Nbt::Byte(1) | Nbt::Short(1) | Nbt::Int(1) => Some("eat".into()),
+                Nbt::Byte(2) | Nbt::Short(2) | Nbt::Int(2) => Some("drink".into()),
+                _ => text(Some(animation)),
+            }),
         use_duration_ticks,
         interact_text: component("minecraft:interact_button")
             .filter(|button| {
@@ -403,6 +423,7 @@ pub(super) fn parse_components(bytes: &[u8]) -> Option<ItemComponents> {
             let block = placer.field("block")?;
             text(Some(block)).or_else(|| text(block.field("name")))
         }),
+        entity_placer: text(component("minecraft:entity_placer").and_then(|placer| placer.field("entity"))),
         rarity: text(component("minecraft:rarity").and_then(|rarity| rarity.field("value"))),
         hover_text_color: text(
             component("minecraft:hover_text_color").and_then(|color| color.field("value")),

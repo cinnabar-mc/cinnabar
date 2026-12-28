@@ -21,6 +21,7 @@ use upload::{PendingPage, Progress, UPLOAD_BYTES_PER_FRAME};
 pub(super) const PAGES_PER_FRAME: usize = 4;
 
 pub(super) struct GpuArtworkPage {
+    playback: std::collections::BTreeMap<u32, crate::held_flipbook::Playback>,
     source: TextureKey,
     _texture: Texture,
     pub view: TextureView,
@@ -254,7 +255,11 @@ impl GpuArtwork {
             self.prewarm_cursor = 0;
             for (index, page) in pages.pages.iter().enumerate() {
                 if self.pages[index].as_mut().is_some_and(|gpu| {
-                    !gpu.source.contains_layers(page.layers)
+                    gpu.playback.iter().any(|(&layer, playback)| {
+                        !playback.matches(
+                            pages.sheet_animation((index + 1) as ActorArtworkPageId, layer),
+                        )
+                    }) || !gpu.source.contains_layers(page.layers)
                         || (!gpu.source.shares_pixels_with(page)
                             && pages.requires_current_pixels(index)
                             && !gpu.source.adopt_pixels(page))
@@ -405,6 +410,44 @@ impl GpuArtwork {
             Progress::Failed => return self.pages[index].is_some(),
         }
         true
+    }
+
+    /// Advances only visible carried layers after their complete page is resident.
+    pub(super) fn animate_blocks(
+        &mut self,
+        frame: &ActorRenderFrame,
+        clock: render_scene::ChunkAnimationClock,
+        device: &RenderDevice,
+        queue: &RenderQueue,
+    ) {
+        if !frame.artwork.has_sheet_animations() {
+            return;
+        }
+        for (&page, instance) in frame.instance_pages.iter().zip(frame.rig.instances.iter()) {
+            let layer = instance.texture_layer;
+            let Some(animation) = frame.artwork.sheet_animation(page, layer) else {
+                continue;
+            };
+            let index = usize::from(page) - 1;
+            let Some(gpu) = self.pages.get_mut(index).and_then(Option::as_mut) else {
+                continue;
+            };
+            let source = &frame.artwork.pages[index];
+            if !gpu.multitexture && gpu.source.shares_pixels_with(source) {
+                gpu.playback
+                    .entry(layer)
+                    .and_modify(|playback| playback.rebind(animation))
+                    .or_insert_with(|| crate::held_flipbook::Playback::new(animation))
+                    .update(
+                        &gpu._texture,
+                        layer,
+                        (&source.rgba8, [source.width, source.height]),
+                        clock,
+                        device,
+                        queue,
+                    );
+            }
+        }
     }
 
     /// Returns a page once every row is written; demand still uploading draws nothing yet.

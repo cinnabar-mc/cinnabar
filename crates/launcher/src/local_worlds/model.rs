@@ -6,7 +6,7 @@ use bridge::{Backend, GameMode, WorldState};
 use std::path::PathBuf;
 
 use super::form::{CreateForm, EditForm, validate_name};
-use super::packs::{PackKind, PackState, StagedPack, WorldPacks};
+use super::packs::{PackKind, PackState, StagedPack, SubpackSelection, WorldPacks};
 use super::progress::{self, Progress};
 use super::prompt::{DOCKER_URL, Prompt, PromptButton, PromptFor, PromptKind};
 use super::tab::Tab;
@@ -81,6 +81,7 @@ pub enum Input {
     RemovePack(PackKind, usize),
     /// Moves the pack at this index one place toward the front (`true`) or back of its list.
     MovePack(PackKind, usize, bool),
+    CycleSubpack(PackKind, usize),
     /// Copies the pack at this index, which the edited world lists without holding, from the
     /// Bedrock game's pack folders.
     FindPack(PackKind, usize),
@@ -135,6 +136,11 @@ pub enum Effect {
         kind: PackKind,
         pack: String,
         to: usize,
+    },
+    SelectSubpack {
+        id: String,
+        kind: PackKind,
+        selection: SubpackSelection,
     },
     Open(String),
     /// Reads the open world's status once it changes, or after a short wait.
@@ -193,7 +199,7 @@ pub enum Event {
     PackStageFailed(u64, String),
     Status(WorldStatus),
     Prefs(Prefs, BdsStatus),
-    EulaRequired,
+    EulaRequired(String),
     EulaAccepted,
     /// Where an export was saved, or `None` when the dialog was cancelled.
     Exported(Option<PathBuf>),
@@ -277,7 +283,7 @@ impl WorldsMenu {
             error: self.error.clone(),
             prompt: self.prompt(),
             progress: self.progress(),
-            busy: self.busy,
+            busy: self.busy(),
             bds_can_run: self.bds_can_run(),
             bds_unavailable: self.unavailable,
             exported: self.exported.clone(),
@@ -298,9 +304,9 @@ impl WorldsMenu {
         self.error.as_deref()
     }
 
-    /// True while a request is in flight; the UI should disable its buttons.
+    /// Blocks new requests until the worker replies or the caller takes the pending join.
     pub fn busy(&self) -> bool {
-        self.busy
+        self.busy || self.ready.is_some()
     }
 
     /// Takes the id of a world that finished opening; the caller then joins the session endpoint.
@@ -437,7 +443,6 @@ impl WorldsMenu {
         self.in_world.reset();
         self.opening = Some(id.clone());
         self.opening_status = None;
-        self.ready = None;
         self.screen = Screen::Opening;
         vec![Effect::Open(id)]
     }
@@ -477,7 +482,7 @@ impl WorldsMenu {
                 .into_iter()
                 .collect();
         }
-        if self.busy && !matches!(input, Input::Back) {
+        if self.busy() && !matches!(input, Input::Back) {
             return Vec::new();
         }
         match input {
@@ -532,11 +537,14 @@ impl WorldsMenu {
             Input::AddPack(_)
             | Input::RemovePack(..)
             | Input::MovePack(..)
+            | Input::CycleSubpack(..)
             | Input::FindPack(..)
                 if matches!(self.screen, Screen::Edit | Screen::Create)
                     && self.view().tab_available(Tab::ResourcePacks) =>
             {
-                self.pack_request(input)
+                let effect = self.packs.request(input);
+                self.busy |= effect.is_some();
+                effect.into_iter().collect()
             }
             Input::SetGameMode(mode) => {
                 match (&mut self.edit, self.screen) {
@@ -569,7 +577,7 @@ impl WorldsMenu {
             }
             Input::SetOption(id, value)
                 if matches!(self.screen, Screen::Create | Screen::Edit)
-                    && self.view().options_available() =>
+                    && self.view().option_supported(id) =>
             {
                 self.form_error = None;
                 let options = match (&mut self.edit, self.screen) {
@@ -591,7 +599,7 @@ impl WorldsMenu {
             }
             Input::SetOptionText(id, text)
                 if matches!(self.screen, Screen::Create | Screen::Edit)
-                    && self.view().options_available() =>
+                    && self.view().option_supported(id) =>
             {
                 let value = text.parse::<i32>().ok().filter(|value| id.accepts(*value));
                 self.option_text.insert(id, text);
@@ -609,7 +617,7 @@ impl WorldsMenu {
                 Vec::new()
             }
             Input::SubmitCreate if self.screen == Screen::Create => {
-                if self.create.backend == Backend::Bds && self.refuse_option_text() {
+                if self.refuse_option_text() {
                     return Vec::new();
                 }
                 self.gate(PromptFor::CreateBds)
@@ -723,21 +731,16 @@ impl WorldsMenu {
             (Some(edit), Screen::Edit) => (&edit.options, true),
             _ => (&self.create.options, false),
         };
+        let view = self.view();
         let invalid = self.option_text.iter().any(|(&id, text)| {
-            options.editable(id, editing)
+            view.option_supported(id)
+                && options.editable(id, editing)
                 && !text.parse::<i32>().is_ok_and(|value| id.accepts(value))
         });
         if invalid {
             self.form_error = Some("Enter a valid number within the displayed range");
         }
         invalid
-    }
-
-    /// Runs a pack edit of the edited world, holding the form until the worker answers.
-    fn pack_request(&mut self, input: Input) -> Vec<Effect> {
-        let effect = self.packs.request(input);
-        self.busy |= effect.is_some();
-        effect.into_iter().collect()
     }
 
     fn back(&mut self) -> Vec<Effect> {
@@ -903,12 +906,13 @@ impl WorldsMenu {
                 }
                 effects
             }
-            Event::EulaRequired => {
+            Event::EulaRequired(id) if self.opening.as_ref() == Some(&id) => {
                 self.eula_for = self.opening.take();
                 self.busy = false;
                 self.screen = Screen::Eula;
                 Vec::new()
             }
+            Event::EulaRequired(_) => Vec::new(),
             Event::EulaAccepted => {
                 self.busy = false;
                 match self.eula_for.take() {

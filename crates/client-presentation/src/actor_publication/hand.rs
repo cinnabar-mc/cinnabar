@@ -105,6 +105,7 @@ pub(super) fn decorated_item_atlas(
         layer.presentation.submission.input.rig = rig;
         layer.pack_model = false;
         HandItemAtlas {
+            animation: None,
             width: raster.width,
             height: raster.height,
             layers: 1,
@@ -270,8 +271,8 @@ pub(super) struct HandSource {
     pub(super) skins: Vec<ActorRigSubmission>,
     /// Whether a pack leaves an empty hand no arm, which no fallback arm then replaces.
     pub(super) hides_empty_hand: bool,
-    /// An equipped offhand the pack explicitly chose not to draw.
-    pub(super) hidden_offhand: bool,
+    /// Equipped items the pack explicitly chose not to draw.
+    pub(super) hidden_items: [bool; 2],
     pub(super) items: [Option<(FirstPersonItem, HandItemAtlas)>; 2],
     pub(super) maps: maps::MapLayers,
     /// Models and textures a pack's controllers draw on the player besides its skin.
@@ -467,7 +468,7 @@ pub(super) fn vanilla_hand_source(
     };
     let body_camera =
         bare.then(|| render_model::legacy_combat::legacy_first_person_arm(hand.swing, hand.equip));
-    let mut hidden_offhand = false;
+    let mut hidden_items = [false; 2];
     let mut items = std::array::from_fn(|index| {
         let item = [equipment_input.main.as_ref(), equipment_input.off.as_ref()][index]?;
         if item.identifier.as_ref() == assets::facts::FILLED_MAP_IDENTIFIER {
@@ -479,53 +480,19 @@ pub(super) fn vanilla_hand_source(
             let render_input =
                 attachable_hand_input(equipment_input, owner_equipment, render_input, index == 1);
             let actor = stream.authority().actor(runtime_id)?;
-            let (selected, selected_input) = if index == 0 {
-                if let Some((selected, selected_input)) = main_selection {
-                    (selected, selected_input)
-                } else {
-                    let selected =
-                        equipment.select_held_item(item, actor, &rig, render_input, java_mode);
-                    icon_fallback = selected.uses_icon_fallback();
-                    if icon_fallback {
-                        return equipment.first_person_item_icon_with_use(
-                            &presentation.submission,
-                            item,
-                            hand,
-                            profile,
-                            render_input,
-                        );
-                    }
-                    let layer = equipment.first_person_selected_attachable(
-                        &presentation.submission,
-                        item,
-                        &selected,
-                        actor,
-                        &rig,
-                        render_input,
-                        None,
-                    );
-                    return layer.ok();
-                }
+            let selection;
+            let (selected, selected_input) = if let Some(retained) =
+                main_selection.filter(|_| index == 0)
+            {
+                retained
             } else {
-                let selected =
-                    equipment.select_held_item(item, actor, &rig, render_input, java_mode);
-                icon_fallback = selected.uses_icon_fallback();
-                if icon_fallback {
-                    return equipment.first_person_offhand_icon(&presentation.submission, item);
-                }
-                let layer = equipment.first_person_selected_attachable(
-                    &presentation.submission,
-                    item,
-                    &selected,
-                    actor,
-                    &rig,
-                    render_input,
-                    None,
-                );
-                hidden_offhand = matches!(layer, Err(Undrawn::Hidden));
-                return layer.ok();
+                selection = equipment.select_held_item(item, actor, &rig, render_input, java_mode);
+                (&selection, render_input)
             };
             icon_fallback = selected.uses_icon_fallback();
+            if icon_fallback {
+                return None;
+            }
             let layer = equipment.first_person_selected_attachable(
                 &presentation.submission,
                 item,
@@ -535,9 +502,10 @@ pub(super) fn vanilla_hand_source(
                 selected_input,
                 None,
             );
+            hidden_items[index] = matches!(layer, Err(Undrawn::Hidden));
             layer.ok()
         });
-        if hidden_offhand {
+        if hidden_items[index] {
             return None;
         }
         let mut layer = modern.or_else(|| {
@@ -617,7 +585,7 @@ pub(super) fn vanilla_hand_source(
             .as_ref()
             .map(|item| item.identifier.as_ref()),
     )
-    .with_undrawn_main(items[0].is_some());
+    .with_undrawn_main(items[0].is_some() || hidden_items[0]);
     let held_models = models::take_held(&mut items);
     let presentation = if unposed && (arms.right || arms.left) {
         // The main item has no artwork, so the posed arm shows in its place.
@@ -637,6 +605,7 @@ pub(super) fn vanilla_hand_source(
         equipment.mask_first_person(&presentation.submission, arms)
     };
     (body.is_some()
+        || hidden_items[0]
         || !held_models.is_empty()
         || items.iter().any(Option::is_some)
         || maps.paper.iter().any(Option::is_some))
@@ -646,7 +615,7 @@ pub(super) fn vanilla_hand_source(
         body,
         skins: Vec::new(),
         hides_empty_hand: false,
-        hidden_offhand,
+        hidden_items,
         items,
         maps,
         models: Vec::new(),
@@ -714,6 +683,9 @@ pub(super) fn item_atlas(
         layer.into_owned().into()
     };
     Some(HandItemAtlas {
+        animation: artwork
+            .sheet_animation(location.page(), location.layer())
+            .cloned(),
         width,
         height,
         layers: 1,
@@ -770,7 +742,7 @@ pub(super) fn source(
                 body: None,
                 skins: Vec::new(),
                 hides_empty_hand: false,
-                hidden_offhand: false,
+                hidden_items: [false; 2],
                 items: [None, None],
                 maps: Default::default(),
                 models: Vec::new(),
@@ -780,12 +752,15 @@ pub(super) fn source(
                 body_camera: None,
             })
         })?;
+    let [hidden_main, hidden_off] = source.hidden_items;
+    let no_offhand = empty_offhand || hidden_off;
     if let Some(pack) = pack {
         // The controller sees the selected stack before it reaches the hand. A missing
         // retained stack still needs fallback, even if the offhand is hidden.
-        let empty_display =
-            (empty_offhand || source.hidden_offhand) && rig.main_hand_equipped.is_none();
+        let empty_display = no_offhand && (rig.main_hand_equipped.is_none() || hidden_main);
         source.apply_pack(pack, empty_handed || empty_display);
+    } else if hidden_main && no_offhand && source.body.is_none() {
+        source.hides_empty_hand = true;
     }
     for (layer, _) in source.items.iter_mut().flatten() {
         let material = &mut layer.presentation.submission.material;

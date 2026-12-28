@@ -112,3 +112,9 @@ impl<A: AnimatedActor> AnimatedActors for HashMap<u64, A> {
             .map(|actor| actor as &dyn AnimatedActor)
     }
 }
+
+/// Immutable block data from the active dimension for queries with computed offsets.
+pub trait ActorBlockTags: std::fmt::Debug + Send + Sync {
+    /// Tests the primary block at a world block position. Missing data has no tags.
+    fn has_tag(&self, position: [i32; 3], tag: &str) -> bool;
+}

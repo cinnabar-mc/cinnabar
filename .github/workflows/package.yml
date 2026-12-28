@@ -1,4 +1,6 @@
 name: Package
+# Match the concurrency group so the retry workflow can identify manual runs before any job starts.
+run-name: ${{ (github.event_name == 'schedule' || inputs.bump == 'nightly') && 'Package Nightly' || 'Package Beta' }}
 
 # A daily schedule or a manual `nightly` run refreshes the default branch's nightly prerelease;
 # other manual runs and v* tags publish tagged Beta releases as latest. Android requires its release

@@ -1043,3 +1043,53 @@ fn native_world_days_respect_clock_boundaries_and_missing_or_overflowed_time() {
     clock.server_time_anchor_seconds = None;
     assert_eq!(clock.world_day(1000.), None);
 }
+
+#[test]
+fn replacing_the_server_stack_restores_each_dimensions_own_fog() {
+    let biomes = profiles();
+    let mut fogs = fog_profiles();
+    for (id, end) in [("test:far", 130.0), ("test:near", 70.0)] {
+        fogs.push(fog_profile(
+            id,
+            FogDistanceMode::Fixed,
+            0.0,
+            end,
+            0xAF_D3_F0,
+        ));
+    }
+    let mut context = EnvironmentContext {
+        render_distance_blocks: Some(256.0),
+        ..Default::default()
+    };
+    let sample = |ctx: &EnvironmentContext| {
+        derive_profiled_atmosphere_frame(
+            WorldClock::default().with_visual_time(6_000),
+            WeatherState::default(),
+            0.0,
+            meshing::CameraMedium::Air,
+            ctx,
+            &biomes,
+            &fogs,
+            Default::default(),
+            Some(0.0),
+            0.0,
+        )
+        .0
+    };
+    for dimension in [0, 1, 2, 0] {
+        context.dimension = dimension;
+        let before = sample(&context);
+        for (first, last, end) in [
+            ("test:far", "test:near", 70.0),
+            ("test:near", "test:far", 130.0),
+        ] {
+            context.server_fog = [first, "test:unknown", last, "test:unknown"]
+                .map(Arc::from)
+                .into();
+            let frame = sample(&context);
+            assert_eq!((frame.fog_start(), frame.fog_end()), (0.0, end));
+        }
+        context.server_fog = Arc::from([]);
+        assert_eq!(sample(&context), before);
+    }
+}

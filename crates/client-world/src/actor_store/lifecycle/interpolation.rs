@@ -32,6 +32,19 @@ impl LocalHands {
 }
 
 impl ActorStore {
+    /// Whether the current server pack reads primary block tags from actor scripts.
+    pub(crate) fn needs_actor_block_tags(&self) -> bool {
+        self.animation.needs_block_tags()
+    }
+
+    /// Supplies an immutable primary block view for the next actor evaluation.
+    pub(crate) fn set_actor_block_tags(
+        &mut self,
+        tags: Option<std::sync::Arc<dyn actor_animation::ActorBlockTags>>,
+    ) {
+        self.animation.set_block_tags(tags);
+    }
+
     /// Local torso and leg ticks follow this simulation identity rather than the remote actor clock.
     pub(crate) fn set_local_motion_authority(
         &mut self,
@@ -239,6 +252,7 @@ impl ActorStore {
             let camera_rotation = self.view.camera_rotation;
             let camera_position = self.view.camera_position;
             let world_time = self.view.world_time;
+            let block_tags = self.animation.block_tags();
             let combat_visuals = self.view.combat_visuals;
             let property_registry = &self.facts.property_registry;
             let prepared = self.animation.has_skin_preparation();
@@ -488,6 +502,7 @@ impl ActorStore {
                     air_block_network_id,
                     world_game_mode,
                     world_time,
+                    block_tags: block_tags.clone(),
                     slot_items: is_local.then(|| std::sync::Arc::clone(&local_slot_items)),
                     armor: worn_armor(items, armor),
                     equipment_count: if is_local {

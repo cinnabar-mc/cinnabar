@@ -190,7 +190,7 @@ impl UiRuntime {
                 if ui_screens::furnace_book::active(player_runtime) {
                     return None;
                 }
-                match recipe_book_entries(player_runtime, self).get(usize::from(index))? {
+                match recipe_book_entries(player_runtime, self).get(index)? {
                     BookEntry::Creative { item, .. } => Some(item.creative_network_id),
                     BookEntry::Group { index, group, .. } => self
                         .inventory_ledger(player_runtime)

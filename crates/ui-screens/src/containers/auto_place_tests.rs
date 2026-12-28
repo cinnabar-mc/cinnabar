@@ -163,6 +163,21 @@ fn frame_of(screen: &str) -> EngineFrame {
 }
 
 #[test]
+fn creative_book_hit_preserves_indices_beyond_u16() {
+    let index = usize::from(u16::MAX) + 1;
+    let mut frame = frame();
+    for region in std::sync::Arc::make_mut(&mut frame.hits) {
+        region.collection = Some(crate::recipe_book::COLLECTION.into());
+        region.collection_index = Some(index);
+    }
+    let layout = ScreenLayout::Personal { book: true };
+    assert_eq!(
+        layout.hit(&frame, [10.0, 10.0]),
+        Some(InventoryCellHit::RecipeBook(index))
+    );
+}
+
+#[test]
 fn shift_clicks_on_creative_hotbar_slots_destroy_the_stack() {
     assert!(engine_auto_place_destroys(&frame(), [40.0, 10.0]));
 }

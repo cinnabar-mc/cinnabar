@@ -139,7 +139,7 @@ fn world_backing_ammunition_ignores_screen_only_arrow_changes() {
             backing_arrow
         );
         assert_eq!(
-            loading_projectile(&player, stream.authority(), false),
+            loading_projectile(&player, stream.authority(), false).map(|ammo| ammo.role),
             backing_arrow.then_some(assets::item_use::ItemProjectileRole::Arrow)
         );
     }

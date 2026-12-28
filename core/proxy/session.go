@@ -266,6 +266,8 @@ func (server *sessionServer) prepare(
 		Identity:      sessionIdentity{DisplayName: identity.DisplayName, XUID: identity.XUID, UUID: identity.Identity},
 		ClientCache:   server.prepared.upstreamClientCache && downstream.clientCache,
 		PacksRequired: prepared.packStack.required,
+		StackRequired: new(prepared.packStack.snapshot.Required()),
+		PackMetadata:  prepared.packStack.sessionMetadata(),
 		Packs:         selected,
 		TraceConn:     session.traceConn,
 	}
@@ -337,6 +339,28 @@ func readSessionStartup(upstream packetSession) (startup, rest [][]byte, err err
 				return startup, rest, nil
 			}
 		}
+	}
+}
+
+// sessionMetadata keeps offer and stack flags even when no archive was selected.
+func (stack *selectedResourcePackStack) sessionMetadata() *bridgecontract.PackMetadata {
+	offer, snapshot := stack.offer, stack.snapshot
+	toggles := snapshot.Experiments()
+	experiments := make([]bridgecontract.PackExperiment, len(toggles))
+	for i, toggle := range toggles {
+		experiments[i] = bridgecontract.PackExperiment{Name: toggle.Name, Enabled: toggle.Enabled}
+	}
+	return &bridgecontract.PackMetadata{
+		OfferRequired:                offer.TexturePackRequired(),
+		HasAddOnPacks:                offer.HasAddons(),
+		HasScripts:                   offer.HasScripts(),
+		ForceDisableVibrantVisuals:   offer.ForceDisableVibrantVisuals(),
+		WorldTemplateUUID:            offer.WorldTemplateUUID().String(),
+		WorldTemplateVersion:         offer.WorldTemplateVersion(),
+		BaseGameVersion:              snapshot.BaseGameVersion(),
+		Experiments:                  experiments,
+		ExperimentsPreviouslyToggled: snapshot.ExperimentsPreviouslyToggled(),
+		EditorPackTypes:              snapshot.EditorPackTypes(),
 	}
 }
 

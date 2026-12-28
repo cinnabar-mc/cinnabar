@@ -279,13 +279,17 @@ impl UiRuntime {
         player_runtime: &mut player_state::PlayerState,
         before: Option<u64>,
     ) -> bool {
+        let skipped_before = player_runtime
+            .inventory
+            .ledger()
+            .skipped_unknown_containers();
         let mut applied = false;
         while let Some(sequenced) = match before {
             Some(sequence) => player_runtime.inventory.apply_next_before(sequence),
             None => player_runtime.inventory.apply_next(),
         } {
             applied = true;
-            let inventory::InventoryAuthorityEvent::Inventory(event) = sequenced.event else {
+            let inventory::InventoryAuthorityEvent::Inventory(_) = sequenced.event else {
                 continue;
             };
             let ledger = player_runtime.inventory.ledger();
@@ -296,7 +300,14 @@ impl UiRuntime {
                 self.session.chat_focused = false;
             }
             self.observe_inventory_window(player_runtime);
-            self.session.gameplay_hud.apply_inventory(&event);
+        }
+        if applied {
+            let ledger = player_runtime.inventory.ledger();
+            self.session.gameplay_hud.note_unrouted_containers(
+                ledger
+                    .skipped_unknown_containers()
+                    .saturating_sub(skipped_before),
+            );
         }
         applied
     }
@@ -752,10 +763,16 @@ impl UiRuntime {
                 }
             }
             let path = identifier.strip_prefix("minecraft:").unwrap_or(identifier);
-            for key in [format!("item.{path}.name"), format!("tile.{path}.name")] {
-                if let Some(value) = self.translation(&key) {
-                    return value.as_ref().to_owned();
-                }
+            if let Some(value) = self.translation(&format!("item.{path}.name")) {
+                return value.to_string();
+            }
+            if path.contains(':')
+                && let Some(value) = self.translation(&format!("item.{path}"))
+            {
+                return value.to_string();
+            }
+            if let Some(value) = self.translation(&format!("tile.{path}.name")) {
+                return value.to_string();
             }
         }
         super::item_facts::mechanical_display_name(identifier)

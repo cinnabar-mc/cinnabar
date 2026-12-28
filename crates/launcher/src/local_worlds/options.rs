@@ -1,6 +1,7 @@
 //! Shared metadata and values for local-world options.
 
 use super::Tab;
+use bridge::Backend;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -53,12 +54,16 @@ const WAYPOINTS: &[Choice] = &[
     },
 ];
 
-/// Where BDS reads an option.
+/// Where the server reads an option.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Storage {
     Rule(&'static str),
     Level(&'static str),
+    /// A byte inside the level's experiments compound.
+    Experiment(&'static str),
     Property(&'static str, &'static str),
+    /// The server's own configuration file, never its level data.
+    Config,
     /// Composes with another setting before writing the world.
     Combined,
 }
@@ -95,8 +100,15 @@ macro_rules! options {
 }
 
 use Control::{Number, Toggle};
-use Storage::{Combined, Level, Property, Rule};
+use Storage::{Combined, Config, Experiment, Level, Property, Rule};
 options! {
+    UpcomingCreatorFeatures: "Upcoming Creator Features", Experiments, 0, Toggle, false, Experiment("upcoming_creator_features"), false;
+    BetaApis: "Beta APIs", Experiments, 0, Toggle, false, Experiment("gametest"), false;
+    CreatorCameras: "Experimental Creator Camera Features", Experiments, 0, Toggle, false, Experiment("experimental_creator_cameras"), false;
+    VillagerTradesRebalance: "Villager Trade Rebalancing", Experiments, 0, Toggle, false, Experiment("villager_trades_rebalance"), false;
+    VoxelShapes: "Experimental Voxel Shape Features", Experiments, 0, Toggle, false, Experiment("voxel_shapes"), false;
+    OffhandParity: "Off-hand Parity", Experiments, 0, Toggle, false, Experiment("offhand_parity"), false;
+    NetherSpawningBalance: "Nether Spawning Rebalancing", Experiments, 0, Toggle, false, Experiment("nether_spawning_balance"), false;
     StartingMap: "Starting map", Advanced, 0, Toggle, false, Level("startWithMapEnabled"), true;
     BonusChest: "Bonus chest", Advanced, 0, Toggle, false, Level("bonusChestEnabled"), true;
     ShowCoordinates: "Show coordinates", Advanced, 0, Toggle, false, Rule("showcoordinates"), false;
@@ -115,6 +127,7 @@ options! {
     SleepPercentage: "Players sleeping percentage", Advanced, 100, Number { min: 0, max: 100 }, false, Rule("playerssleepingpercentage"), false;
     RespawnRadius: "Respawn radius", Advanced, 10, Number { min: 0, max: 128 }, false, Rule("spawnradius"), false;
     SimulationDistance: "Simulation distance", Advanced, 4, Number { min: 4, max: 12 }, false, Property("tick-distance", "serverChunkTickRange"), false;
+    GenerationThreads: "Generation threads", Advanced, 0, Number { min: 0, max: 64 }, false, Config, false;
     Multiplayer: "Multiplayer game", Multiplayer, 1, Toggle, false, Level("MultiplayerGame"), false;
     PlayerPermissions: "Default player permission", Multiplayer, 1, Control::Choice(PERMISSIONS), false, Property("default-player-permission-level", "playerPermissionsLevel"), false;
     PlayerWaypoints: "Player waypoints", Multiplayer, 1, Control::Choice(WAYPOINTS), false, Rule("playerwaypoints"), false;
@@ -133,12 +146,17 @@ options! {
 /// Saved overrides; missing options inherit their defaults for older worlds.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(transparent)]
-pub struct WorldOptions(BTreeMap<WorldOption, i32>);
+pub struct WorldOptions {
+    values: BTreeMap<WorldOption, i32>,
+    /// On an edit form, only switches already enabled at open are immutable.
+    #[serde(skip)]
+    locked_experiments: Option<Vec<WorldOption>>,
+}
 
 impl WorldOptions {
     /// Reads an option, falling back to its default for missing or invalid saved values.
     pub fn get(&self, id: WorldOption) -> i32 {
-        self.0
+        self.values
             .get(&id)
             .copied()
             .filter(|value| id.accepts(*value))
@@ -152,33 +170,62 @@ impl WorldOptions {
 
     /// Changes a valid value and enables cheats when changing a gated option.
     pub fn set(&mut self, id: WorldOption, value: i32) -> bool {
-        if !id.accepts(value) {
+        if !id.accepts(value)
+            || self
+                .locked_experiments
+                .as_ref()
+                .is_some_and(|locked| locked.contains(&id))
+        {
             return false;
         }
         if id.definition().cheats && value != self.get(id) {
-            self.0.insert(WorldOption::ActivateCheats, 1);
+            self.values.insert(WorldOption::ActivateCheats, 1);
         }
         if id == WorldOption::ActivateCheats && value == 0 {
-            self.0.retain(|id, _| !id.definition().cheats);
+            self.values.retain(|id, _| !id.definition().cheats);
         }
         if id == WorldOption::AlwaysDay && value == 1 {
-            self.0.insert(WorldOption::DaylightCycle, 0);
+            self.values.insert(WorldOption::DaylightCycle, 0);
         }
         if id == WorldOption::DaylightCycle && value == 1 {
-            self.0.insert(WorldOption::AlwaysDay, 0);
+            self.values.insert(WorldOption::AlwaysDay, 0);
         }
-        self.0.insert(id, value);
+        self.values.insert(id, value);
         true
+    }
+
+    /// Drops saved values of options `keep` refuses.
+    pub fn retain(&mut self, keep: impl Fn(WorldOption) -> bool) {
+        self.values.retain(|id, _| keep(*id));
     }
 
     /// Restores the recorded cheats flag without changing existing world rules.
     pub fn restore_cheats(&mut self, enabled: bool) {
-        self.0
+        self.values
             .insert(WorldOption::ActivateCheats, i32::from(enabled));
+    }
+
+    /// Captures the experiment locks for an edit without changing saved values.
+    pub(super) fn edit_draft(&self) -> Self {
+        let mut draft = self.clone();
+        draft.locked_experiments = Some(
+            WorldOption::ALL
+                .iter()
+                .copied()
+                .filter(|&id| id.is_experiment() && self.enabled(id))
+                .collect(),
+        );
+        draft
     }
 
     /// Whether a control can be edited under the world's current dependencies.
     pub fn editable(&self, id: WorldOption, editing: bool) -> bool {
+        if editing && id.is_experiment() {
+            return self
+                .locked_experiments
+                .as_ref()
+                .map_or_else(|| !self.enabled(id), |locked| !locked.contains(&id));
+        }
         !(editing && id.definition().creation_only)
             && match id {
                 WorldOption::SleepPercentage => self.enabled(WorldOption::SleepSkipNight),
@@ -188,6 +235,30 @@ impl WorldOptions {
 }
 
 impl WorldOption {
+    /// Experiments belong to the BDS level and cannot be changed while playing.
+    pub const fn is_experiment(self) -> bool {
+        matches!(self.definition().storage, Storage::Experiment(_))
+    }
+
+    /// Whether worlds on `backend` have this option.
+    pub const fn supported_by(self, backend: Backend) -> bool {
+        match backend {
+            Backend::Bds => !matches!(self, Self::GenerationThreads),
+            Backend::Unastar => {
+                !self.is_experiment()
+                    && !matches!(
+                        self,
+                        Self::StartingMap
+                            | Self::BonusChest
+                            | Self::Multiplayer
+                            | Self::PlayerPermissions
+                            | Self::PlayerWaypoints
+                    )
+            }
+            Backend::LegacyDragonfly => false,
+        }
+    }
+
     /// Whether changing this toggle resets `other` ([`WorldOptions::set`]) or decides whether
     /// it can be edited ([`WorldOptions::editable`]).
     pub fn gates(self, other: WorldOption) -> bool {
@@ -277,21 +348,30 @@ impl WorldOptions {
     /// Applies recorded menu edits without re-running toggle side effects.
     pub fn apply_changes(&mut self, changes: &OptionChanges) {
         for (&id, &value) in &changes.0 {
-            if id.accepts(value) {
-                self.0.insert(id, value);
+            if id.accepts(value) && !(id.is_experiment() && self.enabled(id) && value == 0) {
+                self.values.insert(id, value);
             }
         }
     }
-    /// Refreshes active game rules while retaining launcher preferences and inactive values.
-    pub fn merge_server_rules(&mut self, saved: &Self) {
+    /// Refreshes the active game rules `backend` saved, retaining launcher preferences and
+    /// inactive values.
+    pub fn merge_server_rules(&mut self, saved: &Self, backend: Backend) {
         for &id in WorldOption::ALL {
-            if matches!(
+            if id.is_experiment() && id.supported_by(backend) && saved.enabled(id) {
+                self.values.insert(id, 1);
+            }
+            let rule = matches!(
                 id.definition().storage,
                 Storage::Rule(_) | Storage::Combined
-            ) && (id != WorldOption::SleepPercentage
-                || saved.enabled(WorldOption::SleepSkipNight))
-            {
-                self.0.insert(id, saved.get(id));
+            );
+            let inactive =
+                id == WorldOption::SleepPercentage && !saved.enabled(WorldOption::SleepSkipNight);
+            // Unastar records always day only as a stopped daylight cycle.
+            let unrecorded = backend == Backend::Unastar
+                && id == WorldOption::AlwaysDay
+                && !saved.enabled(WorldOption::DaylightCycle);
+            if rule && id.supported_by(backend) && !inactive && !unrecorded {
+                self.values.insert(id, saved.get(id));
             }
         }
     }

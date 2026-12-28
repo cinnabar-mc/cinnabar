@@ -15,6 +15,7 @@ mod server_flag;
 mod use_on;
 pub use admission::step_and_send;
 use assets::item_use::ItemUseRequirement as Needs;
+use classify::Draw;
 pub use classify::{AirUse, classify};
 use client_world::ResolvedUseCooldown as Cooldown;
 use server_flag::{ReleaseState, ServerUseState};
@@ -30,7 +31,8 @@ struct ActiveUse {
     started_tick: u64,
     max_ticks: u32,
     slowdown: f64,
-    crossbow: bool,
+    draw: Option<Draw>,
+    release_cooldown: Option<Cooldown>,
     riptide: bool,
     last_progress_tick: Option<u64>,
     /// The use button started or has held this use, so button-up releases it.
@@ -111,7 +113,7 @@ pub struct UseFrame {
     pub creative: bool,
     /// Authoritative writes, including identical rejected-charge corrections.
     pub inventory_revision: Option<u64>,
-    pub charge_projectile: Option<assets::item_use::ItemProjectileRole>,
+    pub charge_projectile: Option<selection::LoadingProjectile>,
     /// A block interaction, placement or recent attack consumed this press.
     pub press_consumed: bool,
     /// The aimed block's own use takes a held Use, so the item's held repeat waits: vanilla's
@@ -198,6 +200,7 @@ pub struct ItemUseRuntime {
         semantic_input::identity::InputSequence,
     )>,
     crossbows: crossbow::CrossbowPredictions,
+    ammunition: Option<inventory::inventory_ledger::AmmunitionSource>,
     /// Launch retained only after the release transaction was admitted.
     riptide_launch: Option<RiptideLaunch>,
     /// Selection, eligibility and facing captured together at the first release edge.
@@ -359,7 +362,7 @@ impl ItemUseRuntime {
                 level: active.riptide_launch(tick, riptide, selection),
                 facing,
             });
-            self.release = ReleaseState::Captured;
+            self.release = ReleaseState::Captured(tick);
             return true;
         }
         false
@@ -450,6 +453,7 @@ impl ItemUseRuntime {
         self.armor_use = false;
         self.armor_change = None;
         self.crossbows.clear();
+        self.ammunition = None;
     }
 
     /// Takes an admitted throw's inventory change once, including nonempty remainders.
@@ -587,27 +591,26 @@ impl ItemUseRuntime {
         let Some(active) = &self.active else {
             return false;
         };
-        let depleted =
-            frame.tick.saturating_sub(active.started_tick) >= u64::from(active.max_ticks);
-        // Queue pressure must not turn an already-observed early release into a full charge.
-        if !release_pending
-            && depleted
-            && ((frame.held && !release_observed) || active.crossbow || !active.button_owned)
-        {
-            // A depleted use finishes locally, without a release transaction.
-            // A crossbow stores its loaded projectile for the next press's pose/action.
-            if active.crossbow && frame.charge_projectile.is_some() {
-                self.crossbows.predict(
-                    &selection,
-                    frame.inventory_revision,
-                    frame.charge_projectile,
-                );
+        let elapsed = release
+            .tick(frame.tick)
+            .saturating_sub(active.started_tick)
+            .min(u64::from(active.max_ticks));
+        let draw = active.draw;
+        let loading = matches!(draw, Some(Draw::Load(_)));
+        let completed = !release_pending
+            && elapsed >= u64::from(active.max_ticks)
+            && ((frame.held && !release_observed) || loading || !active.button_owned);
+        if !completed && (frame.held || !active.button_owned) && !release_observed {
+            return false;
+        }
+        let release_cooldown = active.release_cooldown;
+        let ready = draw.is_none_or(|draw| draw.ready(elapsed, frame.charge_projectile.is_some()));
+        if completed {
+            if loading && ready {
+                self.load_projectile(&selection, frame);
             }
             self.stop_active_use();
             return true;
-        }
-        if (frame.held || !active.button_owned) && !release_pending && !release_observed {
-            return false;
         }
         let launch = self.riptide_release.take().and_then(|release| {
             selection = release.selection;
@@ -620,6 +623,16 @@ impl ItemUseRuntime {
         if let Ok(packet) = protocol::release_item_packet(held_request(&selection, frame)) {
             outcome.packets.push(packet);
             outcome.released = true;
+            if ready {
+                match draw {
+                    Some(Draw::Load(_)) => self.load_projectile(&selection, frame),
+                    Some(Draw::Fire(_)) => self.consume_ammunition(frame),
+                    Some(Draw::FireWithoutAmmo(_)) | None => {}
+                }
+                if let Some(clock) = release_cooldown {
+                    self.start_cooldown(clock, frame.tick);
+                }
+            }
             self.riptide_launch = launch;
         }
         false
@@ -704,12 +717,19 @@ impl ItemUseRuntime {
         let mut active_use = None;
         let mut predicted_stack = None;
         let mut swung = None;
-        match air_use {
+        let shooter = air_use.and_then(AirUse::shooter);
+        let sustained = match air_use {
+            Some(shot @ AirUse::Instant { .. }) if shooter.is_some_and(|s| s.always_start) => {
+                Some(shot.with_crossbow_charge(false))
+            }
+            _ => air_use,
+        };
+        match sustained {
             Some(AirUse::Hold {
                 max_ticks,
                 slowdown,
                 ..
-            }) if frame.ready
+            }) if (frame.ready || shooter.is_some_and(|s| s.always_start))
                 && !on_cooldown
                 && frame.riptide.is_none_or(|riptide| {
                     riptide.usable && (riptide.level == 0 || riptide.wet)
@@ -720,7 +740,8 @@ impl ItemUseRuntime {
                     started_tick: frame.tick,
                     max_ticks,
                     slowdown,
-                    crossbow: crossbow::is_crossbow(air_use),
+                    draw: sustained.and_then(AirUse::draw),
+                    release_cooldown: sustained.and_then(AirUse::release_cooldown),
                     riptide: frame.riptide.is_some_and(|riptide| riptide.level > 0),
                     last_progress_tick: None,
                     button_owned: true,
@@ -770,10 +791,18 @@ impl ItemUseRuntime {
             }
             self.active = active_use;
             outcome.swung = swung;
-            if (outcome.started || swung.is_some())
-                && let Some(Cooldown { category, ticks }) = cooldown
+            let fired = !on_cooldown && matches!(air_use, Some(AirUse::Instant { .. }));
+            let used = shooter.map_or(outcome.started || swung.is_some() || fired, |s| {
+                !s.cooldown_on_release
+                    && ((s.has_modifier && outcome.started)
+                        || fired
+                        || (s.draw_ticks == 0 && frame.ready))
+            });
+            if !on_cooldown
+                && used
+                && let Some(clock) = cooldown
             {
-                self.start_cooldown(Cooldown { category, ticks }, frame.tick);
+                self.start_cooldown(clock, frame.tick);
             }
             self.rocket_boost |= swung.is_some() && matches!(air_use, Some(AirUse::GlideRocket));
             if predicted_stack.is_some() {
@@ -789,7 +818,7 @@ impl ItemUseRuntime {
             if let Some(change) = armor_change {
                 self.armor_change = Some(change);
             }
-            if matches!(air_use, Some(AirUse::Instant { .. })) {
+            if fired {
                 self.crossbows
                     .predict(&selection, frame.inventory_revision, None);
             }

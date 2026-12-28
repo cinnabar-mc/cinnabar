@@ -797,7 +797,8 @@ pub(crate) fn normalize_armor_equipment(
 fn normalize_item_descriptor(
     item: ItemStackDescriptor,
 ) -> Result<NetworkItemStack, InventoryPacketError> {
-    if item.id.0 == 0 {
+    // Vanilla holds nothing where the count is zero, whatever item is named.
+    if item.id.0 == 0 || item.stack_size.0 == 0 {
         return Ok(NetworkItemStack::empty());
     }
     let stack_network_id = match item.net_id_variant {
@@ -945,6 +946,9 @@ fn validate_response_name(value: &str) -> Result<(), InventoryPacketError> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod empty_slot_tests;
 
 #[cfg(test)]
 mod tests {

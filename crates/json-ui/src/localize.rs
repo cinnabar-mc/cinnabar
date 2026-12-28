@@ -42,7 +42,7 @@ pub fn localize_text_prefix<'a>(
 pub fn localize_text_chars<'a>(
     text: &'a str,
     lookup: &'a dyn Fn(&str) -> Option<Arc<str>>,
-) -> impl Iterator<Item = char> + 'a {
+) -> impl Iterator<Item = char> + Clone + 'a {
     let mut chunks = localized_chunks(text, lookup);
     let mut current = LocalizedChunk::Literal("");
     let mut offset = 0;
@@ -60,6 +60,7 @@ pub fn localize_text_chars<'a>(
     })
 }
 
+#[derive(Clone)]
 enum LocalizedChunk<'a> {
     Literal(&'a str),
     Translation(Arc<str>),
@@ -75,6 +76,7 @@ impl LocalizedChunk<'_> {
     }
 }
 
+#[derive(Clone)]
 enum LocalizationPart {
     WholeKey,
     Literal,
@@ -86,7 +88,7 @@ enum LocalizationPart {
 fn localized_chunks<'a>(
     mut text: &'a str,
     lookup: &'a dyn Fn(&str) -> Option<Arc<str>>,
-) -> impl Iterator<Item = LocalizedChunk<'a>> + 'a {
+) -> impl Iterator<Item = LocalizedChunk<'a>> + Clone + 'a {
     let mut part = if text.contains('%') {
         LocalizationPart::Literal
     } else {

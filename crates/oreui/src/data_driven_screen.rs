@@ -14,6 +14,13 @@ use ui_engine::engine::{
 
 use super::{paint::Canvas, theme};
 
+/// One choice in the open list. Only its label appears on the collapsed face.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DropdownOption {
+    pub label: String,
+    pub description: Option<String>,
+}
+
 /// One control in a form's column; text arrives already resolved for display.
 #[derive(Clone, Debug, PartialEq)]
 pub enum FormItem {
@@ -22,6 +29,13 @@ pub enum FormItem {
     /// A full-width rule between controls.
     Divider,
     Spacer,
+    /// A pack-relative image and its current atlas placement, if loaded.
+    Image {
+        src: String,
+        pack: String,
+        fraction: f32,
+        icon: Option<ui::IconRef>,
+    },
     Button {
         label: String,
         enabled: bool,
@@ -44,8 +58,8 @@ pub enum FormItem {
     Dropdown {
         label: String,
         description: Option<String>,
-        /// Every option's label, in list order.
-        options: Vec<String>,
+        /// Choices in the server's order.
+        options: Vec<DropdownOption>,
         /// The chosen option's position in `options`.
         selected: Option<usize>,
         enabled: bool,

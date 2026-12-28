@@ -1067,3 +1067,20 @@ fn repeated_local_feed_keeps_the_presentation_revision() {
     store.advance_interpolation_frame(1);
     assert_ne!(store.presentation_revision(1), Some(sneaking));
 }
+
+#[test]
+fn a_player_spawn_without_attributes_preserves_pending_local_health() {
+    let mut store = ActorStore::new(1, 0);
+    store.exclude_remote_state_for(1);
+    store.set_local_health(1, 7);
+    let ActorEvent::Spawn(mut spawn) = super::tests::spawn(1, -1) else {
+        unreachable!()
+    };
+    spawn.kind = ActorKind::Player {
+        uuid: [1; 16],
+        username: "Local".into(),
+    };
+    store.apply(1, 1, ActorEvent::Spawn(spawn));
+    let actor = store.get(1).unwrap();
+    assert_eq!(actor.attributes[Attribute::Health.wire_name()].current, 7.0);
+}

@@ -2,6 +2,14 @@ use simulation_clock::identity::{PositionAuthorityGeneration, SessionGeneration}
 use {super::*, render_api::PublicationAllowance};
 
 impl WorldStream {
+    /// Supplies an immutable primary block view for the next actor evaluation.
+    pub fn set_actor_block_tags(
+        &mut self,
+        tags: Option<std::sync::Arc<dyn actor_animation::ActorBlockTags>>,
+    ) {
+        self.authority.set_actor_block_tags(tags);
+    }
+
     /// Distinguishes proven air data from withdrawing a non-empty column's near drawer.
     pub fn terrain_removal_kind(&self, key: SubChunkKey) -> render_api::TerrainRemovalKind {
         if self.residency.known_air.contains(&key)

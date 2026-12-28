@@ -263,10 +263,19 @@ fn shooter_draw_facts_follow_the_declared_fields() {
     };
     let drawn = shooter(&[byte("charge_on_draw", 0), float("max_draw_duration", 1.0)]);
     assert!(drawn.starts_held_draw());
+    assert_eq!(drawn.max_draw_ticks, 20);
+    assert_eq!(
+        shooter(&[float("max_draw_duration", 2.025)]).max_draw_ticks,
+        40
+    );
+    assert_eq!(
+        shooter(&[float("max_draw_duration", 70.0)]).max_draw_ticks,
+        1200
+    );
     assert!(!shooter(&[]).starts_held_draw());
     assert!(!shooter(&[float("max_draw_duration", f32::NAN)]).starts_held_draw());
     let charged = shooter(&[byte("charge_on_draw", 1), float("max_draw_duration", 1.0)]);
-    assert!(charged.charge_on_draw && !charged.starts_held_draw());
+    assert!(charged.charge_on_draw && charged.starts_held_draw());
     let root = compound("", &[compound("components", &[])]);
     assert_eq!(parse_components(&root).unwrap().shooter, None);
 }
@@ -839,4 +848,154 @@ fn trimmable_armor_tag_admits_the_icon_trim_artwork() {
         parse_components(&plain).unwrap().armor_trim.as_deref(),
         Some(&super::super::CustomArmorTrim::default())
     );
+}
+
+#[test]
+fn custom_use_legacy_animation_matches_exact_numeric_tags() {
+    let short = |value: i16| {
+        let mut bytes = name(2, "use_animation");
+        bytes.extend(value.to_le_bytes());
+        bytes
+    };
+    for (tag, expected) in [
+        (int("use_animation", 257), None),
+        (int("use_animation", -255), None),
+        (short(258), None),
+        (byte("use_animation", 0), Some("none")),
+        (short(1), Some("eat")),
+        (int("use_animation", 2), Some("drink")),
+    ] {
+        let root = compound(
+            "",
+            &[compound(
+                "components",
+                &[compound("item_properties", &[tag])],
+            )],
+        );
+        assert_eq!(
+            parse_components(&root).unwrap().use_animation.as_deref(),
+            expected
+        );
+    }
+}
+
+#[test]
+fn custom_use_preserves_explicit_silent_animation_and_long_duration() {
+    for animation in [
+        compound("item_properties", &[int("use_animation", 0)]),
+        string("minecraft:use_animation", "none"),
+        compound("minecraft:use_animation", &[string("value", "none")]),
+    ] {
+        let root = compound(
+            "",
+            &[compound(
+                "components",
+                &[
+                    animation,
+                    compound(
+                        "minecraft:food",
+                        &[
+                            byte("can_always_eat", 1),
+                            int("nutrition", 0),
+                            float("saturation_modifier", 0.0),
+                        ],
+                    ),
+                    compound(
+                        "minecraft:use_modifiers",
+                        &[
+                            float("use_duration", 99999.0),
+                            float("movement_modifier", 0.5),
+                        ],
+                    ),
+                ],
+            )],
+        );
+        let facts = parse_components(&root).unwrap();
+        assert_eq!(facts.use_animation.as_deref(), Some("none"));
+        assert_eq!(facts.use_duration_ticks, Some(1_999_980));
+        assert_eq!(facts.use_movement_modifier_bits, Some(0.5_f64.to_bits()));
+        assert_eq!(facts.food_can_always_eat, Some(true));
+        let food = facts.food_properties.unwrap();
+        assert_eq!(food.nutrition(), 0);
+        assert_eq!(food.saturation_modifier(), 0.0);
+    }
+}
+
+#[test]
+fn custom_use_break_and_stack_flags_read_nested_and_direct_forms() {
+    for enabled in [false, true] {
+        let value = u8::from(enabled);
+        for fields in [
+            vec![compound(
+                "item_properties",
+                &[
+                    byte("can_destroy_in_creative", value),
+                    byte("stacked_by_data", value),
+                ],
+            )],
+            vec![
+                compound("minecraft:can_destroy_in_creative", &[byte("value", value)]),
+                byte("minecraft:stacked_by_data", value),
+            ],
+        ] {
+            let root = compound("", &[compound("components", &fields)]);
+            let facts = parse_components(&root).unwrap();
+            assert_eq!(facts.can_destroy_in_creative, Some(enabled));
+            assert_eq!(facts.stacked_by_data, Some(enabled));
+        }
+    }
+    let root = compound(
+        "",
+        &[compound(
+            "components",
+            &[
+                compound(
+                    "minecraft:entity_placer",
+                    &[string("entity", "fixture:vehicle")],
+                ),
+                compound(
+                    "minecraft:block_placer",
+                    &[compound("block", &[string("name", "fixture:base")])],
+                ),
+            ],
+        )],
+    );
+    let facts = parse_components(&root).unwrap();
+    assert_eq!(facts.can_destroy_in_creative, None);
+    assert_eq!(facts.stacked_by_data, None);
+    assert_eq!(facts.entity_placer.as_deref(), Some("fixture:vehicle"));
+    assert_eq!(facts.block_placer.as_deref(), Some("fixture:base"));
+}
+
+#[test]
+fn custom_use_explicit_seconds_override_legacy_tick_placeholder() {
+    let facts = parse_components(&compound(
+        "",
+        &[compound(
+            "components",
+            &[
+                compound("item_properties", &[int("use_duration", 0)]),
+                compound("minecraft:use_modifiers", &[float("use_duration", 99999.0)]),
+            ],
+        )],
+    ))
+    .unwrap();
+    assert_eq!(facts.use_duration_ticks, Some(1_999_980));
+}
+
+#[test]
+fn use_modifiers_retain_the_always_start_policy() {
+    for (policy, always) in [("always", true), ("default", false)] {
+        let root = compound(
+            "",
+            &[compound(
+                "components",
+                &[compound(
+                    "minecraft:use_modifiers",
+                    &[string("start_using", policy)],
+                )],
+            )],
+        );
+        assert_eq!(parse_components(&root).unwrap().use_start_always, always);
+    }
 }

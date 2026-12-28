@@ -224,6 +224,10 @@ impl Service {
                 self.snapshot.body = format!(
                     "Settings and servers imported; resource packs are being applied. Skipped {skipped} entries. Revert restores the previous preferences and active pack order; copied packs stay installed."
                 );
+                if !preview.world_guidance.is_empty() {
+                    self.snapshot.body.push(' ');
+                    self.snapshot.body.push_str(&preview.world_guidance);
+                }
                 return Ok((Some(state), Some(stack)));
             }
             Action::Revert => {

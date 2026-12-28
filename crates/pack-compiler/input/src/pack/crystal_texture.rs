@@ -38,13 +38,8 @@ pub(super) fn install(
         if terrain.get(name).is_none() {
             continue;
         }
-        // A binding under the legacy resource-pack alias is the texture the
-        // block already draws; installing under the bare name would shadow it
-        // in `resolve_texture_key`, which prefers the bare name.
-        let alias = legacy_resource_pack_block_alias(name);
-        let bound = blocks.entries.contains_key(name)
-            || alias.is_some_and(|alias| blocks.entries.contains_key(alias));
-        if bound {
+        // Keep the existing world texture in qualified, bare, or legacy alias order.
+        if blocks.world_binding_name(identifier).is_some() {
             continue;
         }
         if blocks.entries.len() >= MAX_TEXTURE_KEYS {
@@ -53,10 +48,10 @@ pub(super) fn install(
                 max: MAX_TEXTURE_KEYS,
             });
         }
-        let carried = blocks
-            .carried_only
-            .remove(name)
-            .or_else(|| alias.and_then(|alias| blocks.carried_only.remove(alias)));
+        let carried = blocks.carried_only.remove(name).or_else(|| {
+            legacy_resource_pack_block_alias(identifier)
+                .and_then(|alias| blocks.carried_only.remove(alias))
+        });
         let extra = carried
             .map(|texture| {
                 [("carried_textures".to_owned(), texture.to_value())]

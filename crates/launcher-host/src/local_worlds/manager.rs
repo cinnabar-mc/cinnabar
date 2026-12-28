@@ -9,7 +9,7 @@ use crossbeam_channel::{Receiver, Sender, TryRecvError, TrySendError};
 use launcher::local_worlds::{
     in_world::{Applied, Timing, timing},
     options::OptionChanges,
-    packs::{PackKind, WorldPack, WorldPacks},
+    packs::{PackKind, StagedPack, SubpackSelection, WorldPack, WorldPacks},
     world::{NewWorld, Prefs, PrefsUpdate, SetupState, World, WorldUpdate},
 };
 
@@ -119,6 +119,8 @@ struct Life {
     generation: u64,
     /// Pending edits applied live by one server generation; only that server can save them.
     live_applied: Option<(u64, OptionChanges)>,
+    /// The host this server took an operator grant for; see [`Manager::grant_operator`].
+    op_granted_to: Option<String>,
 }
 
 /// A world whose exited or closing server has not finished backend cleanup, or that is exporting.
@@ -212,7 +214,13 @@ impl Manager {
         world.backend = Some(backend);
         let created = self.inner.store.create(&world)?;
         for pack in &world.packs {
-            if let Err(error) = self.add_pack(&created.id, pack.kind, &pack.path, &|| false) {
+            let result = self
+                .add_pack(&created.id, pack.kind, &pack.path, &|| false)
+                .and_then(|packs| match &pack.subpack {
+                    Some(selection) => self.select_subpack(&created.id, pack.kind, selection),
+                    None => Ok(packs),
+                });
+            if let Err(error) = result {
                 let _ = self.delete(&created.id);
                 return Err(error);
             }
@@ -230,6 +238,17 @@ impl Manager {
     ) -> Result<WorldPack, WorldError> {
         let staging = self.inner.store.staging()?;
         super::packs::preview(kind, file, &staging, cancelled)
+    }
+
+    /// Reads an archive for the create form, including dependencies on other staged files.
+    pub fn stage_pack(
+        &self,
+        kind: PackKind,
+        file: &std::path::Path,
+        cancelled: &(dyn Fn() -> bool + Sync),
+    ) -> Result<StagedPack, WorldError> {
+        let staging = self.inner.store.staging()?;
+        super::packs::stage(kind, file, &staging, cancelled)
     }
 
     /// Imports the `.mcworld` at `archive` as a new world on this machine's default backend.
@@ -278,11 +297,6 @@ impl Manager {
         self.inner.store.update(id, update)
     }
 
-    /// Sets the connected host's login name for targeted server commands.
-    pub fn set_player_name(&self, name: &str) {
-        *lock(&self.inner.player_name) = name.to_owned();
-    }
-
     /// Saves `update` to world `id` and sends the running server the commands that apply it at
     /// once; settings the server reads only at startup, or that it failed to take, apply on the
     /// next start.
@@ -309,21 +323,12 @@ impl Manager {
             });
         };
         let mut commands = super::bds::live_commands(&world, update);
-        let target_missing = if update.game_mode.is_some() {
-            let name = lock(&self.inner.player_name);
-            if name.is_empty() {
-                true
-            } else {
-                commands.push(format!(
-                    "gamemode {} {}",
-                    super::world::wire_name(world.game_mode),
-                    serde_json::to_string(name.as_str()).expect("player name serializes")
-                ));
-                false
-            }
-        } else {
-            false
-        };
+        let name = lock(&self.inner.player_name).clone();
+        let target_missing = update.game_mode.is_some() && name.is_empty();
+        if update.game_mode.is_some() && !name.is_empty() {
+            let mode = super::world::wire_name(world.game_mode);
+            commands.push(targeting(&format!("gamemode {mode}"), &name));
+        }
         let sent = commands
             .iter()
             .all(|command| match instance.console(command) {
@@ -349,6 +354,8 @@ impl Manager {
                     .extend(&changes.filtered(|id| timing(id) == Timing::Live));
             }
         }
+        // Cheats may just have come on. A failed grant is retried, so it is not a missed change.
+        self.grant_operator(&name);
         Ok(Applied {
             world,
             missed: !sent,
@@ -433,6 +440,18 @@ impl Manager {
     ) -> Result<WorldPacks, WorldError> {
         let level = self.idle_level_dir(id)?;
         super::packs::remove(&level, kind, pack)?;
+        super::packs::read(&level)
+    }
+
+    /// Saves the selected folder for a pack in an idle world.
+    pub fn select_subpack(
+        &self,
+        id: &str,
+        kind: PackKind,
+        selection: &SubpackSelection,
+    ) -> Result<WorldPacks, WorldError> {
+        let level = self.idle_level_dir(id)?;
+        super::packs::select_subpack(&level, kind, selection)?;
         super::packs::read(&level)
     }
 
@@ -549,6 +568,7 @@ impl Manager {
             .collect();
         life.generation += 1;
         life.live_applied = None;
+        life.op_granted_to = None;
         let generation = life.generation;
         life.world = Some(world.clone());
         life.instance = None;
@@ -919,6 +939,12 @@ impl Manager {
 mod host;
 #[path = "manager_report.rs"]
 mod report;
+
+/// The console `command` aimed at the player called `name`.
+fn targeting(command: &str, name: &str) -> String {
+    let name = serde_json::to_string(name).expect("player name serializes");
+    format!("{command} {name}")
+}
 
 /// The XUID `host` names, `None` while signed out or loading.
 fn host_xuid_of(host: &Host) -> Option<String> {

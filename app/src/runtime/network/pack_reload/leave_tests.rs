@@ -225,3 +225,90 @@ fn nested_reload_jobs_stay_off_the_frame_pool() {
         .unwrap();
     assert_eq!(jobs, (true, true));
 }
+
+#[test]
+fn retiring_a_world_restores_particle_and_fog_definitions_before_the_next_reload() {
+    use super::super::pack_reload_tests::{settle, stack};
+    use render_scene::{AtmosphereTextureAssets, ParticleSimulation};
+    let _sounds = client_audio::audio::SERVER_SOUNDS_TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let atmosphere = assets::RuntimeAtmosphereAssets::decode(
+        &assets::carriers::startup::test_carriers::synthetic_atmosphere_blob(),
+    )
+    .unwrap();
+    let base = AtmosphereTextureAssets::new(Arc::new(atmosphere), [7; 32]);
+    let effect = br#"{"particle_effect":{"description":{"identifier":"test:addon","basic_render_parameters":{"material":"particles_alpha","texture":"textures/particle/test"}},"components":{"minecraft:emitter_lifetime_once":{"active_time":1},"minecraft:emitter_rate_instant":{"num_particles":1},"minecraft:particle_lifetime_expression":{"max_lifetime":1},"minecraft:particle_appearance_billboard":{"size":[1,1]}}}}"#;
+    let fog = br##"{"format_version":"1.16.100","minecraft:fog_settings":{"description":{"identifier":"test:addon"},"distance":{"air":{"fog_start":1,"fog_end":24,"fog_color":"#ff0000","render_distance_type":"fixed"}}}}"##;
+    let joined = resource_packs::prepare_validated_application(
+        stack(&[("particles/addon.json", effect), ("fogs/addon.json", fog)]),
+        Arc::default(),
+    );
+    let original = std::str::from_utf8(effect)
+        .unwrap()
+        .replace("test:addon", "test:base");
+    let carrier = Arc::new(
+        assets::RuntimeParticleAssets::from_parts(
+            [3; 32],
+            vec![],
+            vec![assets::ParticleEffectFile {
+                identifier: "test:base".into(),
+                bytes: Arc::from(original.as_bytes()),
+            }],
+        )
+        .unwrap(),
+    );
+    for transfer in [true, false] {
+        let mut app = app();
+        app.insert_resource(ParticleSimulation(particles::ParticleSystem::from_assets(
+            &carrier,
+        )))
+        .insert_resource(base.clone())
+        .insert_resource(EnvironmentBase::new(
+            base.clone(),
+            Some(carrier.clone()),
+            Default::default(),
+        ));
+        app.world_mut()
+            .resource_mut::<PackReload>()
+            .begin_session(1, &joined);
+        settle(&mut app, 1);
+        let has_fog = |app: &App| {
+            app.world()
+                .resource::<AtmosphereTextureAssets>()
+                .runtime()
+                .unwrap()
+                .fog_profiles()
+                .iter()
+                .any(|fog| &*fog.identifier == "test:addon")
+        };
+        assert!(has_fog(&app));
+        assert!(
+            app.world()
+                .resource::<ParticleSimulation>()
+                .has_effect("test:addon")
+        );
+        let mut reload = app.world_mut().resource_mut::<PackReload>();
+        if transfer {
+            reload.transfer();
+        } else {
+            reload.begin_session(2, &PackApplication::default());
+        }
+        let assert_restored = |app: &App| {
+            let particles = app.world().resource::<ParticleSimulation>();
+            assert!(!particles.has_effect("test:addon"));
+            assert!(particles.has_effect("test:base"));
+            assert!(!has_fog(app));
+        };
+        app.update();
+        assert_restored(&app);
+        if transfer {
+            app.world_mut()
+                .resource_mut::<PackReload>()
+                .begin_session(2, &PackApplication::default());
+        }
+        let revision = app.world().resource::<PackReload>().revision;
+        settle(&mut app, revision);
+        assert_restored(&app);
+    }
+}

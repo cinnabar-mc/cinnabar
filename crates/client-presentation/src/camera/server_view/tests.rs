@@ -973,3 +973,54 @@ fn perspective_cameras_carry_only_root_presets_named_for_them() {
         Some(&last)
     );
 }
+
+#[test]
+fn clearing_first_person_leaves_the_fade_and_recoil_on_their_own_clocks() {
+    let mut view = ServerCameraView::default();
+    let context = ctx(Transform::IDENTITY);
+    view.apply(
+        1,
+        &registry(vec![preset("minecraft:first_person", "")]),
+        &context,
+    );
+    view.apply(2, &set_preset(0), &context);
+    view.apply(
+        3,
+        &CameraEvent::Instruction(Box::new(CameraInstructionEvent {
+            fade: Some(CameraFadeInstruction {
+                time: None,
+                color: None,
+            }),
+            ..Default::default()
+        })),
+        &context,
+    );
+    let burst = CameraEvent::Shake(CameraShakeEvent {
+        intensity: 0.05,
+        duration_seconds: 0.15,
+        shake_type: CameraShakeType::Rotational,
+        action: CameraShakeAction::Add,
+    });
+    for sequence in 4..96 {
+        view.apply(sequence, &burst, &context);
+    }
+    view.advance(0.05);
+    assert!(view.renders_first_person(false));
+    assert_eq!(view.skips().unknown_shake, 0);
+    view.apply(
+        96,
+        &CameraEvent::Instruction(Box::new(CameraInstructionEvent {
+            clear: Some(true),
+            ..Default::default()
+        })),
+        &context,
+    );
+    assert!(!view.renders_first_person(false));
+    assert!(view.shake_offset().rotation_radians.is_some());
+    assert_eq!(view.fade_overlay(), Some(([0.0; 3], 0.05)));
+    view.advance(0.45);
+    assert!(view.shake_offset().rotation_radians.is_none());
+    assert_eq!(view.fade_overlay(), Some(([0.0; 3], 0.5)));
+    view.advance(2.0);
+    assert!(view.fade_overlay().is_none());
+}

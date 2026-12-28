@@ -1,7 +1,8 @@
 //! Item sprites packed into shared atlas layers so equipment costs few texture pages.
 
 use assets::IconSprite;
-use render_model::EquipmentRaster;
+use render_model::{EquipmentRaster, equipment::blocks::SheetAnimation};
+use std::{collections::BTreeMap, sync::Arc};
 
 pub(super) const ATLAS_SIDE: u16 = 512;
 
@@ -13,24 +14,25 @@ pub(super) struct Placement {
     pub(super) y: u16,
     pub(super) width: u16,
     pub(super) height: u16,
-    side: u16,
+    extent: [u16; 2],
 }
 
 impl Placement {
     /// The sprite's `[u0, v0, u1, v1]` region of its atlas layer.
     pub(super) fn uv_rect(self) -> [f32; 4] {
-        let side = f32::from(self.side);
+        let [width, height] = self.extent.map(f32::from);
         [
-            f32::from(self.x) / side,
-            f32::from(self.y) / side,
-            f32::from(self.x + self.width) / side,
-            f32::from(self.y + self.height) / side,
+            f32::from(self.x) / width,
+            f32::from(self.y) / height,
+            f32::from(self.x + self.width) / width,
+            f32::from(self.y + self.height) / height,
         ]
     }
 }
 
 #[derive(Clone)]
 pub(super) struct SpriteAtlas {
+    pub(super) animations: BTreeMap<usize, Arc<SheetAnimation>>,
     pub(super) layers: Vec<EquipmentRaster>,
     /// Indexed like the icon catalog's sprites; `None` for one that could not be placed.
     pub(super) placements: Vec<Option<Placement>>,
@@ -72,11 +74,37 @@ impl Layer {
         self.shelf_height = shelf_height.max(height);
         Some((x, y))
     }
+
+    /// Copies a sprite only after reserving a disjoint rectangle for it.
+    fn place(&mut self, layer: usize, sprite: &IconSprite) -> Option<Placement> {
+        let (x, y) = self.reserve(sprite.width, sprite.height)?;
+        let row_bytes = usize::from(sprite.width) * 4;
+        for (row, bytes) in sprite.rgba8.chunks_exact(row_bytes).enumerate() {
+            let target = ((usize::from(y) + row) * usize::from(self.side) + usize::from(x)) * 4;
+            self.rgba8[target..target + row_bytes].copy_from_slice(bytes);
+        }
+        Some(Placement {
+            layer,
+            x,
+            y,
+            width: sprite.width,
+            height: sprite.height,
+            extent: [self.side; 2],
+        })
+    }
 }
 
 impl SpriteAtlas {
     /// Shelf-packs every valid sprite, tallest first.
     pub(super) fn pack(sprites: &[IconSprite]) -> Self {
+        Self::pack_blocks(sprites, BTreeMap::new())
+    }
+
+    /// Give animated sheets dedicated layers while the budget allows, then pack static copies.
+    pub(super) fn pack_blocks(
+        sprites: &[IconSprite],
+        mut animations: BTreeMap<usize, Arc<SheetAnimation>>,
+    ) -> Self {
         let policy = assets::texture::policy::device_policy();
         let valid = |sprite: &IconSprite| {
             sprite.width != 0
@@ -85,7 +113,7 @@ impl SpriteAtlas {
                     == Some(sprite.rgba8.len())
         };
         let mut order = (0..sprites.len())
-            .filter(|index| valid(&sprites[*index]))
+            .filter(|index| valid(&sprites[*index]) && !animations.contains_key(index))
             .collect::<Vec<_>>();
         order.sort_by_key(|index| {
             let sprite = &sprites[*index];
@@ -106,50 +134,43 @@ impl SpriteAtlas {
         let max_layers = layer_bytes.map_or(0, |bytes| {
             assets::texture::policy::MAX_SUBSCRIBER_BYTES / bytes
         });
-        let mut layers = if max_layers == 0 {
-            Vec::new()
-        } else {
-            vec![Layer::new(side)]
-        };
+        let mut layers = Vec::<Layer>::new();
         let mut placements = vec![None; sprites.len()];
         for index in order {
             let sprite = &sprites[index];
             let mut slot = layers
-                .last_mut()
-                .and_then(|layer| layer.reserve(sprite.width, sprite.height));
+                .iter_mut()
+                .enumerate()
+                .next_back()
+                .and_then(|(i, layer)| layer.place(i, sprite));
             if slot.is_none() && layers.len() < max_layers {
-                layers.push(Layer::new(side));
-                slot = layers
-                    .last_mut()
-                    .and_then(|layer| layer.reserve(sprite.width, sprite.height));
+                let mut layer = Layer::new(side);
+                slot = layer.place(layers.len(), sprite);
+                layers.push(layer);
             }
-            let Some((x, y)) = slot else {
-                continue;
+            placements[index] = slot;
+        }
+        let mut remaining = assets::texture::policy::MAX_SUBSCRIBER_BYTES
+            .saturating_sub(layers.len() * layer_bytes.unwrap_or_default());
+        animations.retain(|&index, _| {
+            let Some(sprite) = sprites.get(index) else {
+                return false;
             };
-            let layer_index = layers.len() - 1;
-            let layer = &mut layers[layer_index];
-            let row_bytes = usize::from(sprite.width) * 4;
-            for row in 0..usize::from(sprite.height) {
-                let target = ((usize::from(y) + row) * usize::from(side) + usize::from(x)) * 4;
-                layer.rgba8[target..target + row_bytes]
-                    .copy_from_slice(&sprite.rgba8[row * row_bytes..(row + 1) * row_bytes]);
+            if [sprite.width, sprite.height] != assets::BLOCK_ITEM_SHEET_SIZE || !valid(sprite) {
+                return false;
             }
-            placements[index] = Some(Placement {
-                layer: layer_index,
-                x,
-                y,
-                width: sprite.width,
-                height: sprite.height,
-                side,
-            });
-        }
-        if layers
-            .last()
-            .is_some_and(|layer| layer.shelf_height == 0 && layer.cursor_x == 0)
-        {
-            layers.pop();
-        }
-        Self {
+            if let Some(left) = remaining.checked_sub(sprite.rgba8.len()) {
+                remaining = left;
+                return true;
+            }
+            placements[index] = layers
+                .iter_mut()
+                .enumerate()
+                .find_map(|(i, layer)| layer.place(i, sprite));
+            false
+        });
+        let mut atlas = Self {
+            animations: BTreeMap::new(),
             layers: layers
                 .into_iter()
                 .map(|layer| EquipmentRaster {
@@ -159,7 +180,27 @@ impl SpriteAtlas {
                 })
                 .collect(),
             placements,
+        };
+        for (index, animation) in animations {
+            let sprite = &sprites[index];
+            let (width, height) = (sprite.width, sprite.height);
+            let layer = atlas.layers.len();
+            atlas.placements[index] = Some(Placement {
+                layer,
+                x: 0,
+                y: 0,
+                width,
+                height,
+                extent: [width, height],
+            });
+            atlas.layers.push(EquipmentRaster {
+                width,
+                height,
+                rgba8: sprite.rgba8.clone(),
+            });
+            atlas.animations.insert(layer, animation);
         }
+        atlas
     }
 }
 
@@ -224,6 +265,29 @@ mod tests {
         );
         assert!(atlas.placements[..count].iter().all(Option::is_some));
         assert!(atlas.placements[count].is_none());
+    }
+
+    #[test]
+    fn sheets_share_static_space_when_dedicated_layers_exceed_the_budget() {
+        let mut sprites = vec![sprite(1536, 1); 4];
+        let [width, height] = assets::BLOCK_ITEM_SHEET_SIZE;
+        sprites.push(IconSprite {
+            width,
+            height,
+            rgba8: vec![23; usize::from(width) * usize::from(height) * 4].into(),
+        });
+        let animation = Arc::new(SheetAnimation { tracks: Vec::new() });
+        let atlas = SpriteAtlas::pack_blocks(&sprites, BTreeMap::from([(4, animation)]));
+        let placement = atlas.placements[4].expect("the sheet fits beside a large sprite");
+        assert!(atlas.animations.is_empty());
+        assert!(atlas.placements.iter().all(Option::is_some));
+        assert_eq!(atlas.layers.len(), 4);
+        let page = &atlas.layers[placement.layer];
+        let offset =
+            (usize::from(placement.y) * usize::from(page.width) + usize::from(placement.x)) * 4;
+        assert_eq!(page.rgba8[offset], 23);
+        assert_eq!(page.rgba8[0], 1);
+        assert_eq!([placement.width, placement.height], [width, height]);
     }
 
     #[test]
