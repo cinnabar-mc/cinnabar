@@ -142,6 +142,7 @@ fn entity_carrier_round_trips_sparse_per_face_uvs() {
     let mut compiled = geometry_fixture();
     compiled.geometries[0].bones[0].cubes[0].uv = EntityGeometryUv::Faces(EntityGeometryFaceUvs {
         east: Some(EntityGeometryFaceUv {
+            uv_rotation: Default::default(),
             uv: [scalar(0.0), scalar(5.0)],
             uv_size: Some([scalar(5.0), scalar(16.0)]),
         }),

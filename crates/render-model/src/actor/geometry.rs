@@ -247,13 +247,13 @@ fn face_uv_quad(
     quad: &impl Fn([f32; 2], [f32; 2]) -> FaceUvQuad,
 ) -> Option<FaceUvQuad> {
     face.map(|face| {
-        quad(
+        face.uv_rotation.apply(quad(
             face.uv.map(|value| value.get()),
             // Vanilla box face UVs first copy the cube's
             // face dimensions, then optionally replaces them with authored uv_size.
             face.uv_size
                 .map_or(dimensions, |size| size.map(|value| value.get())),
-        )
+        ))
     })
 }
 
@@ -416,6 +416,7 @@ mod tests {
         let mut shaft = cube([0.0, -2.5, -3.0], [0.0, 5.0, 16.0], false);
         shaft.uv = EntityGeometryUv::Faces(assets::EntityGeometryFaceUvs {
             east: Some(EntityGeometryFaceUv {
+                uv_rotation: Default::default(),
                 uv: [scalar(0.0); 2],
                 uv_size: None,
             }),
@@ -574,6 +575,7 @@ mod tests {
         let mut cube = plane(0, false);
         let face = || {
             Some(EntityGeometryFaceUv {
+                uv_rotation: Default::default(),
                 uv: [scalar(0.0); 2],
                 uv_size: Some([scalar(4.0), scalar(3.0)]),
             })

@@ -718,10 +718,18 @@ fn wither_armor_adds_both_passes_at_the_same_depth() {
     assert_eq!(runtime.molang_ops(), compiled.molang_ops.as_ref());
     assert_eq!(runtime.molang_symbols(), compiled.molang_symbols.as_ref());
     for (layer, red) in render.layers.iter().zip([1.0, 0.0]) {
-        let color = layer.color.unwrap().map(|index| {
+        let [r, g, b, alpha] = layer.color.unwrap();
+        let rgb = [r, g, b].map(|index| {
             selector_value(&compiled, index, &|_| panic!("expected a literal channel"))
         });
-        assert_eq!(color, [red, red, 1.0, 1.0]);
+        assert_eq!(rgb, [red, red, 1.0]);
+        // Omitted alpha preserves the incoming tint, which is opaque on both passes.
+        let expression = compiled.molang_expressions[alpha as usize];
+        assert_eq!(expression.op_count, 1);
+        assert_eq!(
+            compiled.molang_ops[expression.first_op as usize],
+            assets::MolangOp::LoadThis
+        );
         for powered in [0.0, 1.0] {
             let visible = selector_value(&compiled, layer.condition.unwrap(), &|name| {
                 assert_eq!(name, "query.is_shield_powered");
