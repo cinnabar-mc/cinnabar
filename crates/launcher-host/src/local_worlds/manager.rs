@@ -70,6 +70,12 @@ impl Parts {
     }
 }
 
+/// A saved list or the next save to wait for before retrying.
+pub enum WorldList {
+    Ready(Vec<World>),
+    Waiting(Receiver<()>),
+}
+
 /// Owns the saved worlds and at most one running local server; clones share it.
 #[derive(Clone)]
 pub struct Manager {
@@ -183,15 +189,24 @@ impl Manager {
 
     /// Saved worlds after pending server saves finish, most recently played first.
     pub fn list(&self) -> Result<Vec<World>, WorldError> {
-        let after: Vec<_> = lock(&self.inner.life)
+        loop {
+            match self.try_list()? {
+                WorldList::Ready(worlds) => return Ok(worlds),
+                WorldList::Waiting(done) => _ = done.recv(),
+            }
+        }
+    }
+
+    /// Reads the list unless a save is pending. Retry when the returned channel disconnects.
+    pub fn try_list(&self) -> Result<WorldList, WorldError> {
+        if let Some(save) = lock(&self.inner.life)
             .retiring
             .iter()
-            .map(|retiring| retiring.done.clone())
-            .collect();
-        for done in after {
-            let _ = done.recv();
+            .find(|save| !save.done())
+        {
+            return Ok(WorldList::Waiting(save.done.clone()));
         }
-        self.inner.store.list()
+        self.inner.store.list().map(WorldList::Ready)
     }
 
     /// World `id`'s saved menu thumbnail, if one was captured.
