@@ -471,7 +471,7 @@ enum BlockEntityScope {
 }
 
 /// Reads roots until the payload ends, as vanilla does, skipping malformed or oversized
-/// NBT and entities outside the scope. The first record of a position takes it.
+/// NBT and entities outside the scope. The first record with an id takes its position.
 fn decode_scoped_entities(scope: BlockEntityScope, payload: &[u8]) -> DecodedBlockEntities {
     let mut entities = BTreeMap::new();
     let mut duplicates = Vec::new();
@@ -511,6 +511,11 @@ fn decode_scoped_entities(scope: BlockEntityScope, payload: &[u8]) -> DecodedBlo
             match entities.entry(key) {
                 Entry::Vacant(position) => {
                     position.insert(Arc::new(nbt));
+                }
+                // Without an id a record creates no actor, so it holds no position from one that does.
+                Entry::Occupied(_) if nbt.id().is_none() => {}
+                Entry::Occupied(mut first) if first.get().id().is_none() => {
+                    first.insert(Arc::new(nbt));
                 }
                 Entry::Occupied(_) => duplicates.push((key, Arc::new(nbt))),
             }

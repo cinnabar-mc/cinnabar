@@ -186,6 +186,32 @@ fn malformed_compound_does_not_hide_the_entities_after_it() {
     assert_eq!(decoded.len(), 1);
 }
 
+/// Reading on inside a malformed record can meet a nested compound that has a position but names
+/// no actor. The real block entity after it must still get that position.
+#[test]
+fn a_record_without_an_id_gives_its_position_to_one_that_has_an_id() {
+    let chunk = ChunkKey::new(0, 0, 0);
+    let key = BlockEntityKey::new(0, 1, 64, 1);
+    let mut nested = vec![10, 1, b'n'];
+    for (name, value) in [("x", 1), ("y", 64), ("z", 1)] {
+        nested.push(3);
+        string(name, &mut nested);
+        zigzag_i32(value, &mut nested);
+    }
+    nested.push(0);
+    // The array's negative length ends the outer record right before the nested compound.
+    let malformed = [&[10, 0, 7, 1, b'a', 1][..], &nested, &[0]].concat();
+    let entity = block_entity("Chest", key.position());
+    for tail in [
+        [&[0][..], &malformed, &entity].concat(),
+        [&[0][..], &entity, &nested].concat(),
+    ] {
+        let decoded = DecodedBlockEntities::decode_level_chunk_tail(chunk, OVERWORLD_Y, &tail);
+        assert_eq!(decoded.len(), 1);
+        assert_eq!(decoded.get(key).unwrap().bytes(), entity);
+    }
+}
+
 /// Well-formed roots, each past one retention limit of [`world::BlockEntityNbt`].
 fn over_limit_roots() -> Vec<(&'static str, Vec<u8>)> {
     let named = |tag: u8, out: &mut Vec<u8>| {

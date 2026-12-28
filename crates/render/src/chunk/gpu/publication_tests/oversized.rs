@@ -368,8 +368,8 @@ fn a_small_payload_does_not_take_the_space_beside_a_retiring_section() {
     assert_eq!(fixture.resident(small), None);
 }
 
-/// A payload past the adapter's binding limit can never upload. It must hold back nothing, and
-/// its section must still take a smaller mesh.
+/// A payload past the adapter's binding limit can never upload. Its publication must still finish,
+/// or terrain recovery and startup would wait for it, and its section must take a smaller mesh.
 #[test]
 fn a_payload_past_the_adapter_limit_blocks_nothing_and_can_be_replaced() {
     let mut fixture = Fixture::new();
@@ -379,6 +379,16 @@ fn a_payload_past_the_adapter_limit_blocks_nothing_and_can_be_replaced() {
     let hopeless = fixture.publish(16, oversized_mesh(), 1, tints).unwrap();
     let entity = fixture.spawn(hopeless);
     fixture.prepare();
+    let stats = *fixture.app.world().resource::<ChunkGpuUploadStats>();
+    assert!(stats.publication_complete);
+    assert_eq!(stats.chunk_updates, 0);
+    let completed = fixture.acknowledgements.drain();
+    assert_eq!(completed.len(), 1);
+    assert_eq!(
+        (completed[0].token.generation, completed[0].uploaded_bytes),
+        (1, 0)
+    );
+    assert_eq!(fixture.allowance.live_permits(), 0);
     let other = fixture.publish(17, solid_test_mesh(), 1, tints).unwrap();
     let other = fixture.spawn(other);
     fixture.prepare_until_resident(other, 1);

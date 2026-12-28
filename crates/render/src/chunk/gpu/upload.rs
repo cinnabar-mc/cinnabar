@@ -440,6 +440,19 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
         range_plans += 1;
         let Some(projected_ranges) = plan_fresh_chunk_ranges(&arena, stream_counts, biome_required)
         else {
+            if !arena.limits.can_hold(stream_counts) {
+                // Waiting for room that no arena here has would keep recovery and startup from
+                // finishing, so the publication completes without drawing its geometry.
+                if token.is_some_and(|token| !acknowledgements.try_reserve(instance.key, token)) {
+                    continue;
+                }
+                bevy::log::error!("sub-chunk geometry exceeds the GPU storage binding limit");
+                applied_tokens.extend(token.map(|token| (instance.key, token, 0)));
+                applied_publication_permits
+                    .extend(publication_permit.and_then(|slot| Some((slot.clone(), slot.take()?))));
+                successful_updates.push(entity);
+                continue;
+            }
             if reserved == Some(entity) {
                 room = room.and_then(|room| room.refit(&arena, stream_counts, biome_required));
             } else if room.is_none()

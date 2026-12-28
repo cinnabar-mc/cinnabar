@@ -53,6 +53,16 @@ pub(in crate::chunk) struct ArenaLimits {
     pub(in crate::chunk) max_biome_words: usize,
 }
 
+impl ArenaLimits {
+    /// Whether even an empty arena on this adapter could hold a section's streams.
+    pub(in crate::chunk) fn can_hold(self, required: GeometryStreamCounts) -> bool {
+        required.cube as usize <= self.max_quad_items
+            && required
+                .layout()
+                .is_some_and(|layout| layout.word_count as usize <= self.max_geometry_stream_words)
+    }
+}
+
 pub(in crate::chunk) fn arena_limits_from_device_limits(
     max_buffer_size: u64,
     max_storage_buffer_binding_size: u64,
