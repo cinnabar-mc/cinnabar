@@ -237,7 +237,7 @@ func (server *sessionServer) prepare(
 	if game, ok := prepared.upstream.(interface{ GameData() minecraft.GameData }); ok {
 		session.runtimeID.Store(game.GameData().EntityRuntimeID)
 	}
-	prepared.upstream = observeTransfers(prepared.upstream, server.transfers, server.logger)
+	prepared.upstream = observeTransfers(prepared.upstream, prepared.server, server.transfers, server.logger)
 	defer func() {
 		if err != nil {
 			err = errors.Join(err, prepared.close())

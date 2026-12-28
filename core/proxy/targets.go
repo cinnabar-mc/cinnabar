@@ -137,7 +137,8 @@ func dialSignedOut(ctx context.Context, network minecraft.NetherNetHTTP, address
 
 type resolvedUpstreamTarget struct {
 	address         string
-	lastHop         string // address of the last login hop, whose server sends the next transfer
+	localServer     string // host:port of a local world's server, whose address is not one
+	lastHop         string // host:port of the last login hop's server, which sends the next transfer
 	network         minecraft.Network
 	relay           *joinRelay              // signed-in relay config for addressed NetherNet joins and transfers
 	clientData      func(*login.ClientData) // applies a joined session's login fields
@@ -161,6 +162,14 @@ func (e *realmJoinError) Unwrap() error { return e.err }
 // matchesAddress checks byte length too so Unicode folds cannot match an ASCII host.
 func (target *resolvedUpstreamTarget) matchesAddress(address string) bool {
 	return len(address) == len(target.address) && strings.EqualFold(address, target.address)
+}
+
+// serverAt returns the host:port of the server a login hop to address reaches.
+func (target *resolvedUpstreamTarget) serverAt(address string) string {
+	if target.localServer != "" && target.matchesAddress(address) {
+		return target.localServer
+	}
+	return address
 }
 
 // close leaves the joined session before shutting down its Xbox services.

@@ -116,8 +116,11 @@ func Serve(ctx context.Context, cfg Config) (err error) {
 	online := func(ctx context.Context) (*resolvedUpstreamTarget, error) {
 		return dial(ctx, cfg.Upstream)
 	}
-	// A recorded transfer does not keep its sender, so it always asks about an unknown server.
-	transfer := func(ctx context.Context, address string) (*resolvedUpstreamTarget, error) {
+	// Explicit signaling asks about an unknown server, even on this device.
+	transfer := func(ctx context.Context, address string, loopback bool) (*resolvedUpstreamTarget, error) {
+		if loopback {
+			return dial(ctx, address)
+		}
 		return dial(ctx, netherNetHTTPPrefix+address)
 	}
 	prepared.dialTarget = consumeTransferOnDial(prepared.dialTarget, transfers)

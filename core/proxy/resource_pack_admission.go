@@ -430,7 +430,7 @@ type preparedConnection struct {
 	packetDelay   *PacketDelay
 	downstream    packetSession // attached when Accept transfers the prepared session
 	upstream      upstreamSession
-	server        string // address of the server that admitted the login, after any transfers
+	server        string // host:port of the server that admitted the login, after any transfers
 	releasePacks  func() // holds cached archives until the client session ends
 	releaseTarget func() error
 	packAdmission *resourcePackAdmissionTelemetry
@@ -546,7 +546,7 @@ func newPreparedConnections(upstreamAddress string, account *authcache.Account, 
 				}
 			}
 			network := withDiagnosticDialStages(ctx, connections.hopNetwork(target, address), attempt)
-			target.lastHop = address
+			target.lastHop = target.serverAt(address)
 			if local, ok := network.(localNetherNetNetwork); ok && target.keylessFallback && target.matchesAddress(address) {
 				observed := &localBDSAuthNetwork{localNetherNetNetwork: local}
 				upstream, err := dialMinecraftUpstream(ctx, observed, address, dial)

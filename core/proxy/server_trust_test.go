@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/df-mc/go-nethernet"
+	"github.com/df-mc/go-nethernet/discovery"
 	"github.com/df-mc/go-nethernet/endpoint"
 	"github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
@@ -30,7 +31,9 @@ import (
 	"github.com/hashimthearab/rust-mcbe/core/internal/bridgecontract"
 	"github.com/hashimthearab/rust-mcbe/core/internal/streamnet"
 	"github.com/hashimthearab/rust-mcbe/core/internal/testwait"
+	"github.com/hashimthearab/rust-mcbe/core/localworld"
 	"github.com/sandertv/gophertunnel/minecraft"
+	"github.com/sandertv/gophertunnel/minecraft/p2p"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
 
@@ -381,8 +384,43 @@ func (trust *acceptingTrust) TrustServer(_ context.Context, address string, _ *e
 // transferringServer sends its player to host:port, after StartGame when inGame, and returns its own port.
 func transferringServer(t *testing.T, host string, port uint16, inGame bool) uint16 {
 	t.Helper()
+	signaling := endpoint.HandlerConfig{Logger: slog.New(slog.DiscardHandler)}.New()
+	sendTransfer(t, signaling, host, port, inGame)
+	server := httptest.NewServer(signaling)
+	t.Cleanup(server.Close)
+	return netip.MustParseAddrPort(server.Listener.Addr().String()).Port()
+}
+
+// fixedAdvertisement keeps the game listener from replacing its LAN advertisement.
+type fixedAdvertisement struct{ *discovery.Listener }
+
+func (fixedAdvertisement) PongData([]byte) {}
+
+// transferringLANWorld is transferringServer for a world joined through LAN discovery on this device.
+func transferringLANWorld(t *testing.T, level, host string, port uint16, inGame bool) string {
+	t.Helper()
+	conn, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := conn.LocalAddr().String()
+	_ = conn.Close()
+	signaling, err := discovery.ListenConfig{DisableRequests: true, Log: slog.New(slog.DiscardHandler)}.Listen(address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = signaling.Close() })
+	signaling.ServerData(&discovery.ServerData{
+		LevelName: level, AcceptsSelfSignedAuth: true, Nonce: "fixture", ConnectionType: p2p.ConnectionTypeSignalingOverLAN,
+	})
+	sendTransfer(t, fixedAdvertisement{signaling}, host, port, inGame)
+	return address
+}
+
+// sendTransfer transfers the first player to join through signaling to host:port.
+func sendTransfer(t *testing.T, signaling nethernet.Signaling, host string, port uint16, inGame bool) {
+	t.Helper()
 	log := slog.New(slog.DiscardHandler)
-	signaling := endpoint.HandlerConfig{Logger: log}.New()
 	listener, err := minecraft.ListenConfig{AuthenticationDisabled: true, ErrorLog: log}.ListenNetwork(minecraft.NetherNet{
 		Signaling: signaling, Log: log,
 		ListenConfig: nethernet.ListenConfig{API: localNetherNetAPI(), Log: log, AllowAnonymous: true, DisableTrickleICE: true},
@@ -403,9 +441,43 @@ func transferringServer(t *testing.T, host string, port uint16, inGame bool) uin
 		}
 		_ = conn.WritePacketImmediate(&packet.Transfer{Address: host, Port: port})
 	}()
-	server := httptest.NewServer(signaling)
-	t.Cleanup(server.Close)
-	return netip.MustParseAddrPort(server.Listener.Addr().String()).Port()
+}
+
+// serveWithTrust runs Serve with cfg until the test ends and returns its socket directory.
+func serveWithTrust(t *testing.T, cfg Config) string {
+	t.Helper()
+	var output lockedBuffer
+	cfg.SocketDir, cfg.Logger = t.TempDir(), slog.New(slog.NewTextHandler(&output, nil))
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	done := make(chan error, 1)
+	go func() { done <- Serve(ctx, cfg) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+		if t.Failed() {
+			t.Log(output.String())
+		}
+	})
+	if !output.waitFor(ctx, "listener ready") {
+		t.Fatal("session endpoint unavailable")
+	}
+	return cfg.SocketDir
+}
+
+// joinUntilTransfer joins without a target and returns the transfer that ends the session.
+func joinUntilTransfer(t *testing.T, dir string) (transfer sessionTransfer) {
+	t.Helper()
+	_, frames := dialTestSession(t, dir, testSessionConnect(t))
+	for frame := range frames {
+		if frame[0] == bridgecontract.SessionKindTransfer {
+			if err := json.Unmarshal(frame[1:], &transfer); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	return transfer
 }
 
 // A transfer skips the key check only when the server that sent it and its target are both on this
@@ -432,40 +504,84 @@ func TestTransferTrustFollowsTheSendingServer(t *testing.T) {
 			for index, server := range slices.Backward(test.login) {
 				host, port = server, transferringServer(t, host, port, index == len(test.login)-1)
 			}
-			var output lockedBuffer
 			trust := new(acceptingTrust)
-			dir := t.TempDir()
-			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
-			done := make(chan error, 1)
-			go func() {
-				done <- Serve(ctx, Config{
-					SocketDir: dir, Upstream: net.JoinHostPort(host, strconv.Itoa(int(port))), ServerTrust: trust,
-					Logger: slog.New(slog.NewTextHandler(&output, nil)),
-				})
-			}()
-			defer func() {
-				cancel()
-				if err := <-done; err != nil {
-					t.Error(err)
-				}
-			}()
-			if !output.waitFor(ctx, "listener ready") {
-				t.Fatal("session endpoint unavailable")
-			}
-			_, frames := dialTestSession(t, dir, testSessionConnect(t))
-			var transfer struct {
-				Address  string
-				Loopback bool
-			}
-			for frame := range frames {
-				if frame[0] == bridgecontract.SessionKindTransfer {
-					if err := json.Unmarshal(frame[1:], &transfer); err != nil {
-						t.Fatal(err)
-					}
-				}
-			}
+			dir := serveWithTrust(t, Config{Upstream: net.JoinHostPort(host, strconv.Itoa(int(port))), ServerTrust: trust})
+			transfer := joinUntilTransfer(t, dir)
 			if transfer.Address != test.next || transfer.Loopback != test.loopback {
-				t.Errorf("transfer = %+v, want %s with loopback = %t\n%s", transfer, test.next, test.loopback, output.String())
+				t.Errorf("transfer = %+v, want %s with loopback = %t", transfer, test.next, test.loopback)
+			}
+			trust.mu.Lock()
+			defer trust.mu.Unlock()
+			if !slices.Equal(trust.asked, test.asked) {
+				t.Errorf("asked about %q, want %q", trust.asked, test.asked)
+			}
+		})
+	}
+}
+
+// A hosted world runs on this device, though its target address is a URL or a network ID.
+func TestHostedWorldTransfersFollowLoopbackTrust(t *testing.T) {
+	const elsewhere = "localhost." // resolves here without naming this device, as a remote host would
+	for _, transport := range []localworld.Transport{localworld.TransportNetherNetHTTP, localworld.TransportNetherNetLAN} {
+		for name, test := range map[string]struct {
+			hop      string // the server a login transfer reaches; empty stays in the hosted world
+			next     string
+			asked    []string
+			loopback bool
+		}{
+			"in game to loopback":     {next: "localhost", loopback: true},
+			"in game to remote":       {next: "play.example"},
+			"login hop to loopback":   {hop: "127.0.0.1", next: "::1", loopback: true},
+			"through remote to local": {hop: elsewhere, next: "127.0.0.1", asked: []string{elsewhere}},
+		} {
+			t.Run(string(transport)+" "+name, func(t *testing.T) {
+				host, port := test.next, uint16(19133)
+				if test.hop != "" {
+					host, port = test.hop, transferringServer(t, host, port, true)
+				}
+				world := localworld.ConnectionTarget{Transport: transport, LevelName: "selected"}
+				if transport == localworld.TransportNetherNetLAN {
+					world.LANAddress = transferringLANWorld(t, world.LevelName, host, port, test.hop == "")
+				} else {
+					world.Address = net.JoinHostPort("127.0.0.1", strconv.Itoa(int(transferringServer(t, host, port, test.hop == ""))))
+				}
+				trust := new(acceptingTrust)
+				transfer := joinUntilTransfer(t, serveWithTrust(t, Config{
+					ServerTrust: trust,
+					LocalTarget: func(context.Context) (localworld.ConnectionTarget, bool, error) { return world, true, nil },
+				}))
+				if transfer.Address != test.next || transfer.Loopback != test.loopback {
+					t.Errorf("transfer = %+v, want %s with loopback = %t", transfer, test.next, test.loopback)
+				}
+				trust.mu.Lock()
+				defer trust.mu.Unlock()
+				if !slices.Equal(trust.asked, test.asked) {
+					t.Errorf("asked about %q, want %q", trust.asked, test.asked)
+				}
+			})
+		}
+	}
+}
+
+// A targetless Connect follows the recorded transfer under the same rule as a targeted one.
+func TestTargetlessReconnectTrustFollowsTheSendingServer(t *testing.T) {
+	const elsewhere = "localhost." // resolves here without naming this device, as a remote host would
+	for name, test := range map[string]struct {
+		from, to string
+		asked    []string
+	}{
+		"loopback to loopback": {from: "127.0.0.1", to: "localhost"},
+		"remote to loopback":   {from: elsewhere, to: "127.0.0.1", asked: []string{elsewhere, "127.0.0.1"}},
+		"loopback to remote":   {from: "127.0.0.1", to: elsewhere, asked: []string{elsewhere}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			first := transferringServer(t, test.to, transferringServer(t, "play.example", 19133, true), true)
+			trust := new(acceptingTrust)
+			dir := serveWithTrust(t, Config{Upstream: net.JoinHostPort(test.from, strconv.Itoa(int(first))), ServerTrust: trust})
+			for _, want := range []string{test.to, "play.example"} {
+				if transfer := joinUntilTransfer(t, dir); transfer.Address != want {
+					t.Fatalf("transfer = %+v, want %s", transfer, want)
+				}
 			}
 			trust.mu.Lock()
 			defer trust.mu.Unlock()
@@ -553,7 +669,7 @@ func TestTransferAddressComparison(t *testing.T) {
 	}
 }
 
-// A targetless session follows the recorded transfer even when it names the selected address.
+// A transfer recorded without its sender asks, even when it names the selected address.
 func TestPendingLoopbackTransferRequiresServerTrust(t *testing.T) {
 	address := netip.MustParseAddrPort(trustedListenerAddress(t))
 	transfers := new(TransferState)
