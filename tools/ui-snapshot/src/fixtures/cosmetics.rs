@@ -19,10 +19,13 @@ pub(super) fn wardrobe() -> Fixture {
     Fixture::Menu(Box::new(view))
 }
 
-/// Shows free and unowned items together without account data.
+/// Shows free and unowned collections together, describing an unowned item.
 pub(super) fn locked_cosmetics() -> Fixture {
-    let fixture = wardrobe();
-    render_model::hats::fixture::locked_bunny();
+    let mut fixture = wardrobe();
+    let locked = render_model::hats::fixture::locked_bunny();
+    if let Fixture::Menu(view) = &mut fixture {
+        Arc::make_mut(&mut view.dressing_room).inspected_cosmetic = Some(locked);
+    }
     fixture
 }
 
@@ -31,15 +34,6 @@ pub(super) fn cosmetic_category(category: launcher::dressing_room::CosmeticCateg
     let mut fixture = wardrobe();
     if let Fixture::Menu(view) = &mut fixture {
         Arc::make_mut(&mut view.dressing_room).cosmetic_category = category;
-    }
-    fixture
-}
-
-/// Shows the anchored category choices with a selected filter.
-pub(super) fn cosmetic_filter() -> Fixture {
-    let mut fixture = cosmetic_category(launcher::dressing_room::CosmeticCategory::Head);
-    if let Fixture::Menu(view) = &mut fixture {
-        Arc::make_mut(&mut view.dressing_room).cosmetic_filter_open = true;
     }
     fixture
 }

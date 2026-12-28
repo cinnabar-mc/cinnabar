@@ -4,8 +4,8 @@ use super::super::{
     theme::{self, BODY, CAPTION, EDGE, HEADER5, TEXT, TEXT_DIMMER},
     widgets::{self, Variant},
 };
-use super::{PreviewArea, command, enabled};
-use launcher::dressing_room::{Action, DressingRoomSection, SkinModel};
+use super::{PreviewArea, command, enabled, outfit};
+use launcher::dressing_room::{Action, CosmeticCategory, DressingRoomSection, SkinModel};
 use launcher::menu::MenuView;
 use ui_engine::engine::screen::PaintError;
 
@@ -20,20 +20,37 @@ pub(super) fn draw(
     let [left, right] = [b[0] + pad, b[2] - pad];
     let width = right - left;
     canvas.text_line("YOUR LOOK", [left, b[1] + pad], width, HEADER5, TEXT)?;
-    let badge_width = canvas.r(9.2).min(width * 0.38);
-    let badge = [
-        right - badge_width,
-        b[1] + pad - canvas.r(0.2),
-        right,
-        b[1] + pad + canvas.r(2.2),
-    ];
-    canvas.fill(badge, theme::PRIMARY_ROLE.shadow)?;
-    canvas.text_centred("EQUIPPED", badge, CAPTION, TEXT, false)?;
     let cape_tab = view.dressing_room.section == DressingRoomSection::Capes;
     let hat_tab = view.dressing_room.section == DressingRoomSection::Cosmetics;
-    let custom = if hat_tab {
-        false
-    } else if cape_tab {
+    if hat_tab {
+        let button_width = canvas.r(12.0).min(width * 0.44);
+        let worn = CosmeticCategory::slots()
+            .any(|category| view.dressing_room.worn_cosmetic(category).is_some());
+        widgets::button(
+            canvas,
+            view,
+            [
+                right - button_width,
+                b[1] + pad - canvas.r(1.0),
+                right,
+                b[1] + pad + canvas.r(3.0),
+            ],
+            Variant::Neutral,
+            "Remove all",
+            (enabled(view) && worn).then_some(command(Action::SelectCosmetic(None))),
+        )?;
+    } else {
+        let badge_width = canvas.r(9.2).min(width * 0.38);
+        let badge = [
+            right - badge_width,
+            b[1] + pad - canvas.r(0.2),
+            right,
+            b[1] + pad + canvas.r(2.2),
+        ];
+        canvas.fill(badge, theme::PRIMARY_ROLE.shadow)?;
+        canvas.text_centred("EQUIPPED", badge, CAPTION, TEXT, false)?;
+    }
+    let custom = if cape_tab {
         view.dressing_room
             .selected_cape()
             .is_some_and(|cape| cape.imported)
@@ -42,7 +59,9 @@ pub(super) fn draw(
             .selected_skin()
             .is_some_and(|skin| skin.imported)
     };
-    let details_height = if !cape_tab && custom {
+    let details_height = if hat_tab {
+        outfit::HEIGHT + 0.8
+    } else if !cape_tab && custom {
         18.2
     } else if custom {
         12.2
@@ -76,17 +95,23 @@ pub(super) fn draw(
         [left, hint_bottom, right, hint_bottom + canvas.r(EDGE)],
         theme::BEVEL_LIGHT,
     )?;
-    let (name, caption) = if hat_tab {
-        let selected = view
-            .dressing_room
-            .selected_cosmetics
-            .values()
-            .filter_map(|id| cosmetics::Item::from_id(id.as_deref()?))
-            .next();
-        selected.map_or(("No cosmetics", "Your original look"), |item| {
-            (item.name(), "Select again to remove")
-        })
-    } else if cape_tab {
+    let area = PreviewArea {
+        control,
+        clip: [
+            stage[0].max(viewport[0]),
+            stage[1].max(viewport[1]),
+            stage[2].min(viewport[2]),
+            stage[3].min(viewport[3]),
+        ],
+        visible_skins: Vec::new(),
+        visible_capes: Vec::new(),
+        visible_cosmetics: Vec::new(),
+    };
+    if hat_tab {
+        outfit::draw(canvas, view, [left, details_top + canvas.r(0.8), right])?;
+        return Ok(area);
+    }
+    let (name, caption) = if cape_tab {
         view.dressing_room
             .selected_cape()
             .map_or(("No cape", "A clean silhouette."), |cape| {
@@ -121,7 +146,7 @@ pub(super) fn draw(
         CAPTION,
         TEXT_DIMMER,
     )?;
-    if !cape_tab && !hat_tab {
+    if !cape_tab {
         let skin = view.dressing_room.selected_skin();
         let mut y = details_top + canvas.r(6.2);
         if custom && skin.is_some_and(|skin| skin.model != SkinModel::Custom) {
@@ -178,19 +203,7 @@ pub(super) fn draw(
             Action::BeginDeleteCape(index),
         )?;
     }
-    Ok(PreviewArea {
-        control,
-        clip: [
-            stage[0].max(viewport[0]),
-            stage[1].max(viewport[1]),
-            stage[2].min(viewport[2]),
-            stage[3].min(viewport[3]),
-        ],
-        visible_skins: Vec::new(),
-        visible_capes: Vec::new(),
-        visible_cosmetics: Vec::new(),
-        filter_anchor: None,
-    })
+    Ok(area)
 }
 
 fn manage(

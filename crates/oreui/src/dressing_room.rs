@@ -1,17 +1,18 @@
 //! An equipped character beside its skin and cape wardrobe.
 
 mod character;
+mod details;
 mod editor;
-mod filter;
 mod hats;
 mod library;
+mod outfit;
 #[cfg(test)]
 mod tests;
 
 use super::grid::{Grid, space};
 use super::paint::{Bounds, Canvas};
 use super::widgets;
-use launcher::dressing_room::Action;
+use launcher::dressing_room::{Action, DressingRoomSection};
 use launcher::menu::{MenuAction, MenuView};
 use ui_engine::engine::screen::PaintError;
 
@@ -21,7 +22,6 @@ pub(super) struct PreviewArea {
     pub(super) visible_skins: Vec<usize>,
     pub(super) visible_capes: Vec<usize>,
     pub(super) visible_cosmetics: Vec<usize>,
-    pub(super) filter_anchor: Option<Bounds>,
 }
 
 fn command(action: Action) -> MenuAction {
@@ -47,18 +47,25 @@ pub(super) fn draw(
             .is_none()
             .then_some(MenuAction::AddBack),
     )? + space(canvas, 4);
-    let bottom = size[1] - space(canvas, 4);
+    let mut bottom = size[1] - space(canvas, 4);
     let grid = Grid::new(canvas.rem, size[0]);
     if grid.narrow || bottom - top < canvas.r(44.0) {
         let [left, right] = grid.span(0, if grid.narrow { 8 } else { 12 });
         let top = library::message(canvas, view, [left, top, right, bottom])?;
+        if let Some(bar) = details_bar(canvas, view, [left, top, right, bottom]) {
+            let pad = space(canvas, 2);
+            widgets::panel(canvas, bar)?;
+            details::draw(canvas, view, [bar[0] + pad, bar[1], bar[2] - pad, bar[3]])?;
+            bottom = bar[1] - space(canvas, 2);
+        }
         let viewport = [left, top, right, bottom.max(top + canvas.r(4.0))];
         let scroll = canvas.begin_scroll(&scroll_key(view, true), viewport)?;
         let start = top - scroll.offset;
-        let height = if view
-            .dressing_room
-            .selected_skin()
-            .is_some_and(|skin| skin.imported)
+        let height = if view.dressing_room.section == DressingRoomSection::Cosmetics
+            || view
+                .dressing_room
+                .selected_skin()
+                .is_some_and(|skin| skin.imported)
         {
             58.0
         } else {
@@ -75,6 +82,7 @@ pub(super) fn draw(
             &mut preview,
         )?;
         canvas.end_scroll(scroll, end - start + space(canvas, 2))?;
+        hats::keep_thumbnails(view, &mut preview);
         return Ok(preview);
     }
     let [left, right] = grid.span(0, 5);
@@ -97,6 +105,20 @@ pub(super) fn draw(
             bottom,
         ],
     )?;
+    if let Some(bar) = details_bar(
+        canvas,
+        view,
+        [
+            library_left + pad,
+            body_top,
+            library_right - pad - space(canvas, 2),
+            bottom,
+        ],
+    ) {
+        widgets::divider(canvas, library_left, library_right, bar[1])?;
+        details::draw(canvas, view, bar)?;
+        bottom = bar[1];
+    }
     let mut viewport = [
         library_left + pad,
         body_top,
@@ -114,12 +136,26 @@ pub(super) fn draw(
         &mut preview,
     )?;
     canvas.end_scroll(scroll, end - start + space(canvas, 2))?;
+    hats::keep_thumbnails(view, &mut preview);
     Ok(preview)
 }
 
-/// Retains separate scroll positions for sections, layouts and cosmetic categories.
+/// The bottom strip describing the chosen cosmetic, unless it would crowd out the gallery.
+fn details_bar(
+    canvas: &Canvas<'_>,
+    view: &MenuView,
+    [left, top, right, bottom]: Bounds,
+) -> Option<Bounds> {
+    let bar_top = bottom - canvas.r(details::HEIGHT);
+    (view.dressing_room.section == DressingRoomSection::Cosmetics
+        && bar_top - top >= canvas.r(20.0))
+    .then_some([left, bar_top, right, bottom])
+}
+
+/// Retains separate scroll positions for sections and layouts, and for cosmetic categories
+/// unless their tabs scroll with the page.
 fn scroll_key(view: &MenuView, stacked: bool) -> std::borrow::Cow<'static, str> {
-    use launcher::dressing_room::{CosmeticCategory, DressingRoomSection};
+    use launcher::dressing_room::CosmeticCategory;
     let base = match (view.dressing_room.section, stacked) {
         (DressingRoomSection::Skins, true) => "dressing_room",
         (DressingRoomSection::Capes, true) => "dressing_room_capes",
@@ -129,7 +165,8 @@ fn scroll_key(view: &MenuView, stacked: bool) -> std::borrow::Cow<'static, str> 
         (DressingRoomSection::Cosmetics, false) => "hat_library",
     };
     let category = view.dressing_room.cosmetic_category;
-    if view.dressing_room.section == DressingRoomSection::Cosmetics
+    if !stacked
+        && view.dressing_room.section == DressingRoomSection::Cosmetics
         && category != CosmeticCategory::All
     {
         return format!("{base}:{}", category.label()).into();
@@ -137,20 +174,14 @@ fn scroll_key(view: &MenuView, stacked: bool) -> std::borrow::Cow<'static, str> 
     base.into()
 }
 
-/// Paints the active wardrobe overlay after the character preview.
+/// Paints the open skin or cape editor after the character preview.
 pub(super) fn draw_overlay(
     canvas: &mut Canvas<'_>,
     view: &MenuView,
     size: [f32; 2],
-    filter_anchor: Option<Bounds>,
 ) -> Result<(), PaintError> {
     if view.dressing_room.editor.is_some() {
         editor::draw(canvas, view, size)
-    } else if view.dressing_room.cosmetic_filter_open
-        && enabled(view)
-        && let Some(anchor) = filter_anchor
-    {
-        filter::popup(canvas, view, size, anchor)
     } else {
         Ok(())
     }

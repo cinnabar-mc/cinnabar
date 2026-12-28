@@ -267,20 +267,6 @@ pub(super) const STATES: &[State] = &[
     },
     #[cfg(feature = "test-support")]
     State {
-        name: "dressing-room-cosmetics-filter",
-        size: SIZE,
-        gui_scale: GUI_SCALE,
-        fixture: cosmetics::cosmetic_filter,
-    },
-    #[cfg(feature = "test-support")]
-    State {
-        name: "dressing-room-cosmetics-filter-narrow",
-        size: [320, 720],
-        gui_scale: GUI_SCALE,
-        fixture: cosmetics::cosmetic_filter,
-    },
-    #[cfg(feature = "test-support")]
-    State {
         name: "dressing-room-cosmetics-back",
         size: SIZE,
         gui_scale: GUI_SCALE,

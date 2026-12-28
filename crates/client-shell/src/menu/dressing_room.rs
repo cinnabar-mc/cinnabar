@@ -316,24 +316,38 @@ impl MenuRuntime {
             Action::SetSection(section) => {
                 let view = Arc::make_mut(&mut self.skins.dressing_room);
                 view.section = section;
-                view.cosmetic_filter_open = false;
                 self.text.field = None;
                 self.nav.hovered = None;
                 self.nav.pressed = None;
                 self.nav.focused = 0;
             }
-            Action::ToggleCosmeticFilter => {
-                self.set_cosmetic_filter_open(!self.skins.dressing_room.cosmetic_filter_open);
-            }
             Action::SetCosmeticCategory(category) => {
                 Arc::make_mut(&mut self.skins.dressing_room).cosmetic_category = category;
-                self.set_cosmetic_filter_open(false);
+                self.focus_cosmetic_gallery();
+            }
+            Action::ToggleOwnedCosmetics => {
+                let view = Arc::make_mut(&mut self.skins.dressing_room);
+                view.owned_cosmetics_only = !view.owned_cosmetics_only;
+            }
+            Action::InspectCosmetic(item) => {
+                Arc::make_mut(&mut self.skins.dressing_room).inspected_cosmetic = Some(item);
+            }
+            Action::ToggleDescribedCosmetic => {
+                if let Some(item) = self.skins.dressing_room.described_cosmetic() {
+                    self.toggle_cosmetic(item);
+                }
+            }
+            Action::ClearCosmeticSlot(category) => {
+                if let Some(item) = self.skins.dressing_room.worn_cosmetic(category) {
+                    self.queue_skin_job(Job::SelectCosmetic(Some(item)));
+                }
             }
             Action::Select(index) => self.queue_skin_job(Job::Select(index)),
             Action::Import => self.queue_skin_job(Job::Import(None)),
             Action::ImportCape => self.queue_skin_job(Job::ImportCape(None)),
             Action::SelectCape(index) => self.queue_skin_job(Job::SelectCape(index)),
-            Action::SelectCosmetic(hat) => self.queue_skin_job(Job::SelectCosmetic(hat)),
+            Action::SelectCosmetic(Some(item)) => self.toggle_cosmetic(item),
+            Action::SelectCosmetic(None) => self.queue_skin_job(Job::SelectCosmetic(None)),
             Action::SetModel(model) => self.queue_skin_job(Job::Model(model)),
             Action::BeginRename(index) => self.begin_skin_editor(
                 index,
@@ -361,17 +375,26 @@ impl MenuRuntime {
         }
     }
 
-    /// Opens category choices or restores focus to their filter button after dismissal.
-    fn set_cosmetic_filter_open(&mut self, open: bool) {
-        Arc::make_mut(&mut self.skins.dressing_room).cosmetic_filter_open = open;
-        self.text.field = None;
+    /// Describes an item and queues equipping or removing it.
+    fn toggle_cosmetic(&mut self, item: cosmetics::Item) {
+        Arc::make_mut(&mut self.skins.dressing_room).inspected_cosmetic = Some(item);
+        self.queue_skin_job(Job::SelectCosmetic(Some(item)));
+    }
+
+    /// Moves focus into the new category, whose own tab is no longer a target.
+    fn focus_cosmetic_gallery(&mut self) {
         self.nav.hovered = None;
         self.nav.pressed = None;
-        let action = MenuAction::DressingRoom(if open {
-            Action::SetCosmeticCategory(self.skins.dressing_room.cosmetic_category)
-        } else {
-            Action::ToggleCosmeticFilter
-        });
+        let action = self
+            .skins
+            .dressing_room
+            .cosmetic_collections()
+            .first()
+            .and_then(|collection| collection.items.first())
+            .map_or(Action::ToggleOwnedCosmetics, |(_, item)| {
+                launcher::dressing_room::gallery_action(*item)
+            });
+        let action = MenuAction::DressingRoom(action);
         self.nav.focused = self
             .dressing_room_focus()
             .iter()
@@ -434,7 +457,8 @@ impl MenuRuntime {
                 result.view.busy = worker.pending != 0;
                 result.view.section = self.skins.dressing_room.section;
                 result.view.cosmetic_category = self.skins.dressing_room.cosmetic_category;
-                result.view.cosmetic_filter_open = self.skins.dressing_room.cosmetic_filter_open;
+                result.view.owned_cosmetics_only = self.skins.dressing_room.owned_cosmetics_only;
+                result.view.inspected_cosmetic = self.skins.dressing_room.inspected_cosmetic;
                 if !result.completed_command {
                     result.view.editor = self.skins.dressing_room.editor.clone();
                     result.view.message = self.skins.dressing_room.message.clone();
@@ -582,15 +606,6 @@ impl MenuRuntime {
         if self.skins.dressing_room.busy {
             return actions;
         }
-        if self.skins.dressing_room.cosmetic_filter_open {
-            return std::iter::once(MenuAction::DressingRoom(Action::ToggleCosmeticFilter))
-                .chain(
-                    launcher::dressing_room::CosmeticCategory::ALL.map(|category| {
-                        MenuAction::DressingRoom(Action::SetCosmeticCategory(category))
-                    }),
-                )
-                .collect();
-        }
         actions.extend(
             launcher::dressing_room::DressingRoomSection::ALL
                 .into_iter()
@@ -623,20 +638,12 @@ impl MenuRuntime {
         if self.skins.dressing_room.section
             == launcher::dressing_room::DressingRoomSection::Cosmetics
         {
-            actions.push(MenuAction::DressingRoom(Action::ToggleCosmeticFilter));
-            actions.push(MenuAction::DressingRoom(Action::SelectCosmetic(None)));
             actions.extend(
-                cosmetics::Item::all()
-                    .iter()
-                    .filter(|item| {
-                        item.is_owned()
-                            && self
-                                .skins
-                                .dressing_room
-                                .cosmetic_category
-                                .includes_slot(&item.descriptor().slot)
-                    })
-                    .map(|hat| MenuAction::DressingRoom(Action::SelectCosmetic(Some(*hat)))),
+                self.skins
+                    .dressing_room
+                    .cosmetic_focus()
+                    .into_iter()
+                    .map(MenuAction::DressingRoom),
             );
             return actions;
         }
