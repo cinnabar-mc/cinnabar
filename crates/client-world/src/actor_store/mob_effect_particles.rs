@@ -26,7 +26,7 @@ const SPREAD: f32 = 1.1;
 
 /// The synced word packs up to eight effects from its low end: an ambient bit, then the id.
 const EFFECT_BITS: u32 = 7;
-const PACKED_EFFECTS_MASK: u64 = (1 << (8 * EFFECT_BITS)) - 1;
+const PACKED_EFFECTS_MASK: u64 = (1 << (ActorSnapshot::MAX_VISIBLE_EFFECTS * EFFECT_BITS)) - 1;
 const EFFECT_ID_MASK: u64 = 0x3f;
 
 /// The RGB tint and particles of one status effect's swirls.
@@ -93,16 +93,35 @@ static EFFECT_SWIRLS: [EffectSwirl; 38] = [
 
 /// Whether the server lists visible effects on an actor whose class draws them.
 pub(super) fn shows_mob_effects(actor: &ActorSnapshot) -> bool {
-    ticks_as_mob(actor) && packed_mob_effects(actor) != 0
+    ticks_as_mob(actor) && packed_mob_effects(actor).unwrap_or_default() != 0
 }
 
-fn packed_mob_effects(actor: &ActorSnapshot) -> u64 {
+impl ActorSnapshot {
+    /// Number of entries in the synced visible effects word.
+    pub const MAX_VISIBLE_EFFECTS: u32 = 8;
+
+    /// Effect IDs and ambient bits in metadata order. Missing or mistyped metadata is unknown.
+    pub fn visible_effects(&self) -> Option<impl Iterator<Item = (u8, bool)>> {
+        let mut packed = packed_mob_effects(self)?;
+        Some(std::iter::from_fn(move || {
+            if packed == 0 {
+                return None;
+            }
+            let entry = (((packed >> 1) & EFFECT_ID_MASK) as u8, packed & 1 != 0);
+            packed >>= EFFECT_BITS;
+            Some(entry)
+        }))
+    }
+}
+
+/// Retains a reported zero separately from absent effect metadata.
+fn packed_mob_effects(actor: &ActorSnapshot) -> Option<u64> {
     match actor
         .metadata
         .get(&ActorDataKey::VisibleMobEffects.wire_value())
     {
-        Some(ActorMetadataValue::Long(packed)) => *packed as u64 & PACKED_EFFECTS_MASK,
-        _ => 0,
+        Some(ActorMetadataValue::Long(packed)) => Some(*packed as u64 & PACKED_EFFECTS_MASK),
+        _ => None,
     }
 }
 
@@ -123,7 +142,7 @@ fn ticks_as_mob(actor: &ActorSnapshot) -> bool {
 
 /// Rolls this tick's swirl: one listed effect at random, in its own colour.
 fn roll_mob_effect_swirl(actor: &ActorSnapshot, dimension: u8) -> Option<SpawnParticleEffectEvent> {
-    let packed = packed_mob_effects(actor);
+    let packed = packed_mob_effects(actor)?;
     let count = (u64::BITS - packed.leading_zeros()).div_ceil(EFFECT_BITS);
     let mut seed = actor.runtime_id ^ u64::from(actor.status.age_ticks).rotate_left(32);
     let index = (next_unit(&mut seed) * count as f32) as u32;

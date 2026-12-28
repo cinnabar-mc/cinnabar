@@ -574,6 +574,9 @@ impl ModuleObserver {
             Instant::now(),
         );
         let modules = ModuleObservations {
+            actor_scope: super::actor_details::scope(authority),
+            actor_equipment: Some(super::actor_details::equipment),
+            actor_effects: Some(super::actor_details::effects),
             world_time: gameplay.world_time(world),
             motion,
             vitals,

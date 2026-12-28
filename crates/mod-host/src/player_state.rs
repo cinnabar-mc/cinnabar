@@ -177,6 +177,37 @@ pub(super) fn validate(snapshot: Option<&PlayerStateSnapshot>) -> Result<()> {
 }
 
 impl State {
+    /// Charges the shared allowance and resolves only admitted IDs of a granted kind.
+    fn read_admitted<T>(
+        &mut self,
+        runtime_ids: Vec<u64>,
+        read: impl Fn(crate::module_observations::ActorLifeObservation) -> Option<T>,
+    ) -> Result<Result<Vec<Option<T>>, String>> {
+        self.player_state.read_budget()?;
+        if runtime_ids.len() > mod_api::MAX_ACTOR_LIFE_READS {
+            return Ok(Err("actor read exceeds bounds".into()));
+        }
+        if !self.grants.players && !self.grants.entities {
+            return Ok(Err("actor observation capability denied".into()));
+        }
+        let lives = &self.player_state.observations.actor_lives;
+        Ok(Ok(runtime_ids
+            .into_iter()
+            .map(|runtime_id| {
+                let index = lives
+                    .binary_search_by_key(&runtime_id, |observed| observed.runtime_id)
+                    .ok()?;
+                let observed = lives[index];
+                let granted = if observed.player {
+                    self.grants.players
+                } else {
+                    self.grants.entities
+                };
+                if granted { read(observed) } else { None }
+            })
+            .collect()))
+    }
+
     /// Applies the combat stream's grants to both events and their retained lives.
     fn can_read_combat(&self, event: &crate::CombatObservation) -> bool {
         event.local
@@ -257,30 +288,44 @@ impl cinnabar::extension::player_state::Host for State {
         &mut self,
         runtime_ids: Vec<u64>,
     ) -> Result<Result<Vec<Option<crate::ActorLife>>, String>> {
-        self.player_state.read_budget()?;
-        if runtime_ids.len() > mod_api::MAX_ACTOR_LIFE_READS {
-            return Ok(Err("actor life read exceeds bounds".into()));
-        }
-        if !self.grants.players && !self.grants.entities {
-            return Ok(Err("actor observation capability denied".into()));
-        }
-        let lives = &self.player_state.observations.actor_lives;
-        Ok(Ok(runtime_ids
-            .into_iter()
-            .map(|runtime_id| {
-                let index = lives
-                    .binary_search_by_key(&runtime_id, |observed| observed.runtime_id)
-                    .ok()?;
-                let observed = lives[index];
-                let granted = if observed.player {
-                    self.grants.players
-                } else {
-                    self.grants.entities
-                };
-                granted.then_some(observed.life)
-            })
-            .collect()))
+        self.read_admitted(runtime_ids, |row| Some(row.life))
     }
+
+    fn read_actor_equipment(
+        &mut self,
+        runtime_ids: Vec<u64>,
+    ) -> Result<Result<Vec<Option<crate::ActorEquipment>>, String>> {
+        let scope = self.player_state.observations.actor_scope;
+        let lookup = self.player_state.observations.actor_equipment;
+        self.read_admitted(runtime_ids, |row| {
+            let equipment = lookup?(scope, row.runtime_id)?;
+            let valid = [
+                &equipment.main_hand,
+                &equipment.offhand,
+                &equipment.helmet,
+                &equipment.chestplate,
+                &equipment.leggings,
+                &equipment.boots,
+                &equipment.body,
+            ]
+            .into_iter()
+            .all(valid_slot);
+            valid.then_some(equipment)
+        })
+    }
+
+    fn read_actor_effects(
+        &mut self,
+        runtime_ids: Vec<u64>,
+    ) -> Result<Result<Vec<Option<Vec<crate::ActorEffect>>>, String>> {
+        let scope = self.player_state.observations.actor_scope;
+        let lookup = self.player_state.observations.actor_effects;
+        self.read_admitted(runtime_ids, |row| {
+            lookup?(scope, row.runtime_id)
+                .filter(|effects| effects.len() <= mod_api::MAX_ACTOR_EFFECTS)
+        })
+    }
+
     fn read_combat(
         &mut self,
         after: u64,

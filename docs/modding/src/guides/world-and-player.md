@@ -4,7 +4,7 @@ These interfaces expose the `player-state` observations, the `facts` tables, the
 
 ## Player state
 
-Most `player-state` reads need the `player_state` grant; actor and actor-life reads instead need `players` or `entities`. Many observation records carry a `session` and `dimension`, but some reads return bare values, and chat, sidebar and world-time records do not carry both fields. Use `read_world` to track your current session and dimension, and compare session-scoped values only within one session.
+Most `player-state` reads need the `player_state` grant; actor reads need `players` or `entities`. Many observation records carry a `session` and `dimension`, but some reads return bare values, and chat, sidebar and world-time records do not carry both fields. Use `read_world` to track your current session and dimension, and compare session-scoped values only within one session.
 
 | Read | Returns |
 | --- | --- |
@@ -15,6 +15,8 @@ Most `player-state` reads need the `player_state` grant; actor and actor-life re
 | `read_vitals` | Hunger, maximum hunger and saturation as attribute points, and the held item's server food definition |
 | `read_actors`, `read_actors_limited` | The nearest 16 (`MAX_READ_ACTORS`) actors within 128 blocks; the limited form reads the nearest 1 to 64 (`MAX_OBSERVED_ACTORS`) and adds each actor's maximum health and unique ID |
 | `read_actor_lives` | Per runtime id, the actor's current `life` and whether it is dead; at most `MAX_ACTOR_LIFE_READS` (64) ids |
+| `read_actor_equipment` | Main hand, offhand, helmet, chestplate, leggings, boots and body per ID. Each slot distinguishes unknown from known empty. |
+| `read_actor_effects` | Visible effect IDs and ambient flags per ID. Missing metadata gives none, an explicit clear gives an empty list. |
 | `read_combat`, `read_combat_lives` | Retained combat events — `attack-admitted`, `hurt`, `death`, `totem` — at most 4 events per `read_combat`; `read_combat_lives` takes up to `MAX_COMBAT_LIFE_READS` (64) event sequences and returns the actor life at each |
 | `read_chat` | Newest 32 retained received messages, filtered by sequence, at most 4 per read, each text at most 256 bytes |
 | `read_world_time` | The server world clock: absolute ticks last set, advanced 20 per second while the daylight cycle runs, 24,000 per day |
@@ -22,7 +24,7 @@ Most `player-state` reads need the `player_state` grant; actor and actor-life re
 | `read_ping` | Measured upstream round-trip milliseconds |
 | `read_fps` | Measured completed client frames per real second, never the configured limit |
 
-Players among actors need the `players` grant, other actors need `entities`; rows you cannot see are filtered before the requested prefix is taken. `read_actor_lives` returns one optional result per requested runtime id, including actors beyond the nearby-actor limit. `read_snapshot` and its revision family are available while a screen owns input, because they carry no camera, interaction or packet authority. All these imports share an allowance of 8 reads (`MAX_IMPORT_WRITES` in `mod-host`), including denied calls; a ninth traps the callback. The host renews it with the frame lifecycle, so event callbacks between resets share that allowance too. Prefer the narrow read: check `read_revisions` and only re-read equipment when its token moved, instead of pulling a full snapshot every frame.
+Players among actors need the `players` grant, other actors need `entities`; rows you cannot see are filtered before the requested prefix is taken. The three actor ID reads each accept up to `MAX_ACTOR_LIFE_READS` IDs and return one optional result per requested runtime id, including actors beyond the nearby-actor limit. Equipment and visible effects are for remote actors only. If a callback resumes after the actor stream advances, these two reads return none for each ID. `read_snapshot` and its revision family are available while a screen owns input, because they carry no camera, interaction or packet authority. All these imports share an allowance of 8 reads (`MAX_IMPORT_WRITES` in `mod-host`), including denied calls; a ninth traps the callback. The host renews it with the frame lifecycle, so event callbacks between resets share that allowance too. Prefer the narrow read: check `read_revisions` and only re-read equipment when its token moved, instead of pulling a full snapshot every frame.
 
 Two cautions belong in your head while reading combat events. `attack-admitted` is outbound intent, not server confirmation — it records that the client admitted your attack. And `hurt` carries no attacker attribution. A life value changes whenever an actor spawns again or dies; death events carry the life after the death, which is how you tell one life of a runtime id from the next.
 

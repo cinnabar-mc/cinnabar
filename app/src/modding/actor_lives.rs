@@ -85,6 +85,120 @@ mod tests {
             .unwrap();
     }
 
+    /// The same world supplies lives and lazy details, including unknown and known-empty cells.
+    #[test]
+    fn actor_details_use_current_world_evidence_only() {
+        use crate::modding::actor_details::{during_frame, effects, equipment, scope};
+        use protocol::{
+            ActorEvent, ActorMetadata, ActorMetadataUpdateEvent, ActorMetadataValue, WorldEvent,
+        };
+        let mut stream = chunk_pipeline::WorldStream::new(protocol::WorldBootstrap {
+            dimension: 0,
+            local_player_runtime_id: 1,
+            local_player_unique_id: 1,
+            player_position: [0.; 3],
+            world_spawn_position: [0; 3],
+            air_network_id: 0,
+            block_network_ids_are_hashes: false,
+        });
+        spawn(
+            &mut stream,
+            1,
+            2,
+            protocol::ActorKind::Entity {
+                identifier: "minecraft:bee".into(),
+            },
+            [0.; 3],
+        );
+        spawn(
+            &mut stream,
+            2,
+            3,
+            protocol::ActorKind::Player {
+                uuid: [3; 16],
+                username: "fixture".into(),
+            },
+            [0.; 3],
+        );
+        let initial = scope(stream.authority());
+        during_frame(Some(stream.authority()), || {
+            assert!(!equipment(initial, 2).unwrap().main_hand.known);
+            let player = equipment(initial, 3).unwrap();
+            assert!(player.main_hand.known && player.main_hand.item.is_none());
+            assert!(!player.offhand.known && !player.body.known);
+            assert!(effects(initial, 2).is_none());
+        });
+        let item = protocol::NetworkItemStack {
+            network_id: 42,
+            count: 3,
+            ..Default::default()
+        };
+        stream
+            .submit(
+                3,
+                WorldEvent::Equipment(protocol::EquipmentEvent {
+                    actor_runtime_id: 2,
+                    stack: item.clone(),
+                    inventory_slot: 0,
+                    selected_slot: 0,
+                    window_id: 119,
+                    handedness: Some(protocol::ActorHandedness::Left),
+                }),
+            )
+            .unwrap();
+        stream
+            .submit(
+                4,
+                WorldEvent::ArmorEquipment(Box::new(protocol::ArmorEquipmentEvent {
+                    actor_runtime_id: 2,
+                    helmet: Default::default(),
+                    chestplate: Default::default(),
+                    leggings: Default::default(),
+                    boots: Default::default(),
+                    body: item,
+                })),
+            )
+            .unwrap();
+        for (sequence, packed) in [(5, (19 << 8) | 3), (6, 0)] {
+            stream
+                .submit(
+                    sequence,
+                    WorldEvent::Actor(ActorEvent::Metadata(ActorMetadataUpdateEvent {
+                        dimension: 0,
+                        runtime_id: 2,
+                        metadata: [ActorMetadata {
+                            key: protocol_ids::ActorDataKey::VisibleMobEffects.wire_value(),
+                            value: ActorMetadataValue::Long(packed),
+                        }]
+                        .into(),
+                        properties: [].into(),
+                        tick: 0,
+                    })),
+                )
+                .unwrap();
+            let current = scope(stream.authority());
+            during_frame(Some(stream.authority()), || {
+                assert!(equipment(initial, 2).is_none());
+                let gear = equipment(current, 2).unwrap();
+                assert_eq!(gear.offhand.item.unwrap().count, 3);
+                assert_eq!(gear.body.item.unwrap().network_id, 42);
+                assert!(gear.helmet.known && gear.helmet.item.is_none());
+                let rows = effects(current, 2).unwrap();
+                if packed == 0 {
+                    assert!(rows.is_empty());
+                } else {
+                    assert_eq!(
+                        rows.iter()
+                            .map(|r| (r.effect_id, r.ambient))
+                            .collect::<Vec<_>>(),
+                        [(1, true), (19, false)]
+                    );
+                }
+            });
+        }
+        assert!(equipment(initial, 2).is_none() && effects(initial, 2).is_none());
+    }
+
     /// Every admitted actor is published, however far away and however many, sorted with its
     /// kind and current life; the publication's allocation is reused once released.
     #[test]

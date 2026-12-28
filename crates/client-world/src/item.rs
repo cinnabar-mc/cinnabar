@@ -125,6 +125,17 @@ pub struct ActorEquipmentSnapshot {
     pub hand_defaulted: bool,
 }
 
+impl ActorEquipmentSnapshot {
+    /// Spawn snapshots have no equipment window. Only player spawns report a hand stack.
+    const SPAWN_WINDOW: u8 = u8::MAX;
+
+    /// Excludes the placeholder stack installed for a non-player spawn.
+    pub fn reported_item(&self, kind: &protocol::ActorKind) -> Option<&CanonicalItemStack> {
+        (self.window_id != Self::SPAWN_WINDOW || matches!(kind, protocol::ActorKind::Player { .. }))
+            .then_some(&self.item)
+    }
+}
+
 /// One worn armor stack with the dye colour its NBT carries.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ActorArmorPiece {
@@ -383,7 +394,7 @@ impl ItemStateStore {
                 item,
                 inventory_slot: -1,
                 selected_slot: 0,
-                window_id: u8::MAX,
+                window_id: ActorEquipmentSnapshot::SPAWN_WINDOW,
                 hand: ActorHandedness::Right,
                 hand_defaulted: true,
             },

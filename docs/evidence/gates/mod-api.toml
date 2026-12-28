@@ -242,3 +242,10 @@ kind = "defect"
 paths = ["docs/marketplace.md", "crates/launcher-host/src/marketplace.rs"]
 summary = "Marketplace entry points stay hidden; a first send that fails is not retried until an account change or restart, and production and real-domain acceptance are missing."
 closes_when = "Production passes and failures retry."
+
+[[gap]]
+id = "mod-api-actor-details"
+kind = "unverified"
+paths = ["app/src/modding/actor_details.rs", "crates/mod-host/src/player_state.rs"]
+summary = "Actor equipment and visible effect reads lack live acceptance across equipment changes, effect clears and dimension changes."
+closes_when = "A live component observes each change under the appropriate actor grant."

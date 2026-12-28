@@ -2363,6 +2363,7 @@ dependencies = [
  "resource-pack",
  "rich-presence",
  "sadness-generator",
+ "scoped-tls",
  "semantic-input",
  "serde",
  "serde_json",

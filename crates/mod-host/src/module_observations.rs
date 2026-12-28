@@ -25,6 +25,17 @@ pub struct RecordedCombatObservation {
     pub life: Option<u64>,
 }
 
+/// The world and actor stream frontier that supplied the admitted IDs.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub struct ActorScope {
+    pub session: u64,
+    pub dimension: i32,
+    pub sequence: u64,
+}
+
+/// A borrowed-world lookup must decline a suspended callback whose scope has expired.
+pub type ActorLookup<T> = fn(ActorScope, u64) -> Option<T>;
+
 /// Callback-scoped read-only facts captured by native owning adapters.
 #[derive(Clone, Default)]
 pub struct ModuleObservations {
@@ -40,6 +51,10 @@ pub struct ModuleObservations {
     /// Every admitted actor in the current dimension, sorted by runtime ID; shared by every mod
     /// in one frame.
     pub actor_lives: Arc<Vec<ActorLifeObservation>>,
+    pub actor_scope: ActorScope,
+    /// Lazy lookups into the frame's world, called only after admission and kind checks.
+    pub actor_equipment: Option<ActorLookup<crate::ActorEquipment>>,
+    pub actor_effects: Option<ActorLookup<Vec<crate::ActorEffect>>>,
 }
 
 /// Checks one finite world vector without inventing missing native evidence.

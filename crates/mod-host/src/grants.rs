@@ -146,7 +146,7 @@ grants! {
     /// Allows this instance to replace visual time, weather, fog and local menu branding.
     #[permission("Environment", false)]
     pub environment: bool,
-    /// Allows current-frame remote player and camera pose reads with independent user consent.
+    /// Allows camera poses and remote player observations, including equipment and visible effects.
     #[permission("Player poses", false)]
     pub players: bool,
     /// Allows bounded local camera rotation, rigs, view tilt and scale, and teleport handlers.
@@ -197,7 +197,7 @@ grants! {
     /// Lets render passes read scene depth.
     #[permission("Scene depth", false)]
     pub render_depth: bool,
-    /// Allows current-frame reads of nearby non-player actors.
+    /// Allows non-player actor observations, including equipment and visible effects.
     #[permission("Entities", false)]
     pub entities: bool,
     /// Command names this instance may request; empty denies command requests.
