@@ -13,6 +13,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 pub(crate) struct BlockOverlay {
     visuals: Vec<BlockVisual>,
     carried_cube_faces: Vec<(u32, [u32; 6])>,
+    cull_groups: Vec<[u32; 2]>,
     light_properties: Vec<LightProperties>,
     materials: Vec<Material>,
     model_templates: Vec<ModelTemplate>,

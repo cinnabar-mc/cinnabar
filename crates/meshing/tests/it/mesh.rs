@@ -29,6 +29,7 @@ include!("mesh/stairs.rs");
 include!("mesh/doors.rs");
 include!("mesh/support.rs");
 include!("mesh/core.rs");
+include!("mesh/custom_culling.rs");
 include!("mesh/variations.rs");
 include!("mesh/cube_layout.rs");
 include!("mesh/mesh_inputs.rs");

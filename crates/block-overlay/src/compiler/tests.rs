@@ -18,6 +18,7 @@ mod capacity;
 mod connection;
 mod empty_geometry;
 mod flipbooks;
+mod geometry_component;
 mod hd_textures;
 mod legacy;
 mod lighting;
@@ -735,6 +736,7 @@ fn scaled_and_translated_full_blocks_draw_their_transformed_bounds() {
             rotation: [0, 1, 0],
             scale,
             translation,
+            ..Default::default()
         }),
         ..CustomVisualComponents::default()
     };
@@ -797,9 +799,8 @@ fn translated_full_block_keeps_its_overhanging_underside_above_an_opaque_cube() 
     let shifted = CustomVisualComponents {
         materials: materials("lucky"),
         transformation: Some(CustomTransformation {
-            rotation: [0; 3],
-            scale: [1.0; 3],
             translation: [0.25, 0.0, 0.0],
+            ..Default::default()
         }),
         ..CustomVisualComponents::default()
     };

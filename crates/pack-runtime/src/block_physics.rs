@@ -61,6 +61,12 @@ fn evaluate(
         if let Some(friction) = physical.friction {
             physics.friction = Some(friction);
         }
+        if let Some(masks) = physical.liquid_masks {
+            physics.liquid_masks = Some(masks);
+        }
+        if let Some(climbable) = physical.climbable {
+            physics.climbable = Some(climbable);
+        }
     }
     physics
 }

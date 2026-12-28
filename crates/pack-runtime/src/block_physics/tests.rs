@@ -17,9 +17,14 @@ fn mining_only_states_do_not_allocate_physics() {
     }]
     .into();
     let mut shape = slab();
-    Arc::make_mut(&mut shape.visual).permutations[0]
-        .physical
-        .friction = Some(0.2);
+    let climbable = Some(protocol::CustomClimbable {
+        can_climb: true,
+        can_hold_position_while_sneaking: true,
+    });
+    let physical = &mut Arc::make_mut(&mut shape.visual).permutations[0].physical;
+    physical.friction = Some(0.2);
+    physical.climbable = climbable;
+    physical.liquid_masks = Some([4, 32]);
     let mut blocks = CustomBlocks {
         blocks: std::iter::repeat_n(mining_only, 64)
             .chain([shape])
@@ -44,6 +49,10 @@ fn mining_only_states_do_not_allocate_physics() {
         CustomSelection::Disabled
     );
     assert_eq!(shape.physics_for_state(1).friction, Some(0.2));
+    assert_eq!(shape.physics_for_state(1).climbable, climbable);
+    assert_eq!(shape.physics_for_state(3).climbable, None);
+    assert_eq!(shape.physics_for_state(1).liquid_masks, Some([4, 32]));
+    assert_eq!(shape.physics_for_state(3).liquid_masks, None);
 }
 
 #[test]
@@ -371,6 +380,8 @@ fn preparation_materializes_state_physics_for_registry_consumers() {
                 collision_boxes,
                 selection,
                 friction: None,
+                climbable: None,
+                liquid_masks: None,
             }
         );
     }
@@ -891,7 +902,7 @@ fn cardinal_permutations_turn_collision_and_selection_with_the_model() {
     encoded.push(0);
     encoded.extend(named(9, "permutations"));
     encoded.extend([10, 8]);
-    for (name, quarter_turns) in [("north", 0_i32), ("south", 2), ("west", -1), ("east", 1)] {
+    for (name, quarter_turns) in [("north", 0_i32), ("south", 2), ("west", 3), ("east", 1)] {
         encoded.extend(named(8, "condition"));
         encoded.extend(text(&format!(
             "q.block_state('minecraft:cardinal_direction') == '{name}'"

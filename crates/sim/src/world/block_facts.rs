@@ -16,7 +16,20 @@ impl BlockPhysicsFlags {
     pub const POWDER_SNOW: Self = Self(1 << 4);
     pub const SCAFFOLDING: Self = Self(1 << 5);
     pub const PASSABLE: Self = Self(1 << 6);
+    /// Qualifies [`Self::CLIMBABLE`]: sneaking slides down the block instead of holding on.
+    pub const NO_CLIMB_HOLD: Self = Self(1 << 7);
+    /// Bits permitted in the vanilla physics registry. NO_CLIMB_HOLD is session-only.
     pub const KNOWN_BITS: u8 = (1 << 7) - 1;
+
+    /// A ladder supplied by the session may let sneaking players slide down.
+    #[must_use]
+    pub const fn climbable(hold: bool) -> Self {
+        if hold {
+            Self::CLIMBABLE
+        } else {
+            Self(Self::CLIMBABLE.0 | Self::NO_CLIMB_HOLD.0)
+        }
+    }
 
     #[must_use]
     pub const fn from_bits(bits: u8) -> Option<Self> {

@@ -55,10 +55,10 @@ pub use self::clocks::{
 pub(crate) use self::custom_blocks::VANILLA_NAMESPACE;
 pub use self::custom_blocks::{
     CustomBlock, CustomBlockMining, CustomBlockPhysics, CustomBlockVisuals, CustomBlocks,
-    CustomBox, CustomCollision, CustomHashedState, CustomMaterialInstance, CustomMiningItem,
-    CustomMiningSpeed, CustomPermutation, CustomPhysicalComponents, CustomPlacement,
-    CustomSelection, CustomStateAxis, CustomStateValue, CustomTransformation,
-    CustomVisualComponents, block_name_sort_key, block_state_network_hash,
+    CustomBox, CustomClimbable, CustomCollision, CustomHashedState, CustomMaterialInstance,
+    CustomMiningItem, CustomMiningSpeed, CustomPermutation, CustomPhysicalComponents,
+    CustomPlacement, CustomSelection, CustomStateAxis, CustomStateValue, CustomTransformation,
+    CustomUvLock, CustomVisualComponents, block_name_sort_key, block_state_network_hash,
 };
 pub use self::diagnostics::{DimensionHeightDiagnostic, HeightmapDiagnostic, SubChunkDiagnostic};
 pub use self::environment::WorldEnvironmentBootstrap;

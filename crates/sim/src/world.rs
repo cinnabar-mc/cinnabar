@@ -135,6 +135,7 @@ struct BlockPhysics {
     door: Option<DoorState>,
     one_way: bool,
     flow: Option<FlowBlockFacts>,
+    lava_blocked_faces: Option<u8>,
     /// Shared among every state registered with bit-identical shapes.
     shapes: Arc<[Aabb]>,
     /// Shapes the interaction ray targets instead of `shapes` (selection boxes).
@@ -300,6 +301,7 @@ impl CollisionRegistry {
                 door: None,
                 one_way: false,
                 flow: None,
+                lava_blocked_faces: None,
                 shapes,
                 pick_shapes: None,
                 pick_rule: assets::block_shapes::PickRule::Always,

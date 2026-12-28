@@ -830,6 +830,13 @@ summary = "Import from Java launcher folders and live rendering with real Java p
 closes_when = "Real packs import and render."
 
 [[gap]]
+id = "rendering-custom-component-comparison"
+kind = "unverified"
+paths = ["crates/block-overlay/src/compiler", "crates/pack-compiler/src/block_geometry.rs", "crates/protocol/src/item/components.rs"]
+summary = "Custom geometry pivots, bone inflation, UV locking, neighbour culling and legacy armour protection lack paired retail captures."
+closes_when = "Matching packs produce the same faces, texture orientation and armour display in both clients."
+
+[[gap]]
 id = "rendering-pack-runtime-compatibility"
 kind = "defect"
 paths = ["crates/pack-runtime/src/lib.rs", "crates/block-overlay/src/compiler"]

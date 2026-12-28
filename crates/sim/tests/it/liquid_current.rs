@@ -78,6 +78,11 @@ fn registry() -> CollisionRegistry {
             },
         );
     }
+    for id in [18, 19] {
+        add(id, dry, SOLID);
+    }
+    registry.set_custom_flow(18, SOLID, [16, 0]);
+    registry.set_custom_flow(19, SOLID, [0, 16]);
     registry
 }
 
@@ -188,4 +193,10 @@ fn current_across_a_section_edge_keeps_both_columns_and_replays_the_same_flow() 
     assert_eq!(current.identity.chunks.len(), 2);
     let replay = world.snapshot().unwrap();
     assert_eq!(replay.liquid_current(body).unwrap(), Some(current));
+}
+
+#[test]
+fn a_custom_west_face_can_stop_only_water_or_only_lava() {
+    assert_eq!(current(&[(EAST, 18, WATER + 2)]), Some((0.0, 0.0)));
+    assert_eq!(current(&[(EAST, 19, WATER + 2)]), Some((PUSH, 0.0)));
 }
