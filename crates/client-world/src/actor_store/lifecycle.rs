@@ -658,7 +658,7 @@ impl ActorStore {
                             update.runtime_id,
                             |actor, budget, registry| {
                                 actor.apply_metadata(&update.metadata, sequence, budget);
-                                registry.apply_values(actor, &update.properties);
+                                actor.apply_properties(registry, &update.properties);
                             },
                         );
                     }
@@ -672,10 +672,7 @@ impl ActorStore {
                 actor.metadata_revision = sequence;
                 let rejected =
                     actor.apply_metadata(&update.metadata, sequence, &mut self.hitbox_budget)
-                        | self
-                            .facts
-                            .property_registry
-                            .apply_values(actor, &update.properties);
+                        | actor.apply_properties(&self.facts.property_registry, &update.properties);
                 self.effect_members.update(actor);
                 if incompatible {
                     self.animation.mark_reset(update.runtime_id);

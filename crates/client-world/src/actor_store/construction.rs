@@ -78,7 +78,7 @@ impl ActorSnapshot {
         snapshot.apply_metadata(&spawn.metadata, spawn_revision, hitbox_budget);
         snapshot.apply_attributes(&spawn.attributes);
         snapshot.sync_status_from_health();
-        registry.apply_values(&mut snapshot, &spawn.properties);
+        snapshot.apply_properties(registry, &spawn.properties);
         snapshot
     }
 

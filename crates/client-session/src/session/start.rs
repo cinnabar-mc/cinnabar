@@ -233,22 +233,12 @@ async fn start_world_ingress(
     Some(sequencer)
 }
 
-/// Emits a schema only for a player property list. Some servers omit the implicit player type
-/// in StartGame, while a standalone property sync must identify its target.
+/// Skip empty startup compounds without spending a sequence number. The world owner
+/// resolves the implicit player identity and validates the original bytes.
 fn startup_player_properties(data: Arc<[u8]>) -> Option<protocol::ActorPropertySyncEvent> {
-    const PLAYER: &str = "minecraft:player";
     let (nbt, _) = world::BlockEntityNbt::decode_prefix(&data).ok()?;
-    let mut root = nbt.parse()?;
-    root.list("properties")?;
-    let data = match root.get("type") {
-        Some(world::NbtValue::String(name)) if name.as_ref() == PLAYER => data,
-        Some(_) => return None,
-        None => {
-            root.insert("type", world::NbtValue::String(PLAYER.into()));
-            root.encode_root().ok()?.into()
-        }
-    };
-    Some(protocol::ActorPropertySyncEvent { data })
+    nbt.parse()?.list("properties")?;
+    Some(protocol::ActorPropertySyncEvent::StartGamePlayer(data))
 }
 
 /// Routes startup transfers to the same reconnect owner as play-phase transfers.
@@ -291,29 +281,6 @@ async fn send_startup_transfer<P>(
 mod tests {
     use super::*;
 
-    #[test]
-    fn start_game_supplies_the_player_type_only_when_missing() {
-        use world::{BlockEntityNbt, NbtCompound, NbtValue};
-        let mut root = NbtCompound::default();
-        assert!(startup_player_properties(root.encode_root().unwrap().into()).is_none());
-        let mut entry = NbtCompound::default();
-        entry.insert("name", NbtValue::String("test:active".into()));
-        entry.insert("type", NbtValue::Int(2));
-        root.insert(
-            "properties",
-            NbtValue::List(vec![NbtValue::Compound(entry)]),
-        );
-        let implicit = startup_player_properties(root.encode_root().unwrap().into()).unwrap();
-        root.insert("type", NbtValue::String("minecraft:player".into()));
-        let (nbt, _) = BlockEntityNbt::decode_prefix(&implicit.data).unwrap();
-        assert_eq!(nbt.parse().unwrap(), root);
-        let typed = Arc::from(root.encode_root().unwrap());
-        let explicit = startup_player_properties(Arc::clone(&typed)).unwrap();
-        assert!(Arc::ptr_eq(&typed, &explicit.data));
-        root.insert("type", NbtValue::String("minecraft:wolf".into()));
-        assert!(startup_player_properties(root.encode_root().unwrap().into()).is_none());
-    }
-
     #[tokio::test]
     async fn player_schema_precedes_the_first_play_update() {
         use world::{NbtCompound, NbtValue};
@@ -327,7 +294,6 @@ mod tests {
             })
             .collect();
         root.insert("properties", NbtValue::List(entries));
-        root.insert("type", NbtValue::String("minecraft:player".into()));
         let data: Arc<[u8]> = root.encode_root().unwrap().into();
         let (tx, mut rx) = mpsc::channel(1);
         let (_shutdown, mut shutdown) = watch::channel(false);
@@ -344,7 +310,7 @@ mod tests {
         assert_eq!(first.sequence.get(), 1);
         assert_eq!(
             first.event,
-            WorldEvent::ActorPropertySync(protocol::ActorPropertySyncEvent { data })
+            WorldEvent::ActorPropertySync(protocol::ActorPropertySyncEvent::StartGamePlayer(data))
         );
         assert_eq!(sequencer.take_sequence().get(), 2);
         let mut empty =

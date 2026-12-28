@@ -452,9 +452,7 @@ world_packets! {
         if data.len() > MAX_ACTOR_PROPERTY_SYNC_BYTES {
             return Ok(None);
         }
-        WorldEvent::ActorPropertySync(ActorPropertySyncEvent {
-            data: Arc::from(&data[..]),
-        })
+        WorldEvent::ActorPropertySync(ActorPropertySyncEvent::SyncActorProperty(Arc::from(&data[..])))
     },
     SetActorLink(packet) => {
         WorldEvent::ActorLink(normalize_set_entity_link(packet, current_dimension))

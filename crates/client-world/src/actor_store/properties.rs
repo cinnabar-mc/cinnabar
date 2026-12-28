@@ -4,7 +4,7 @@ use std::sync::Arc;
 use protocol::{ActorKind, ActorProperty, ActorPropertySyncEvent};
 use world::{BlockEntityNbt, NbtCompound, NbtValue};
 
-use super::{ActorSnapshot, ActorStore};
+use super::ActorStore;
 use actor_animation::{PropertyDefinition, PropertyKind};
 
 /// A property default from a pack's behavior definition of an entity type.
@@ -24,13 +24,13 @@ pub(crate) struct PropertyRegistry {
 }
 
 /// Query definitions and the matching validation rules, absent for pack-only defaults.
-#[derive(Debug)]
-struct Schema {
+#[derive(Debug, PartialEq)]
+pub(super) struct Schema {
     definitions: Arc<[PropertyDefinition]>,
     rules: Option<Box<[Rule]>>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 enum Rule {
     Int(i32, i32),
     Float(f32, f32),
@@ -60,16 +60,53 @@ impl Rule {
     }
 }
 
+/// The same identity selects both the startup schema and every player snapshot.
+fn player_identifier() -> &'static str {
+    assets::facts::entity::NativeEntityClass::Player
+        .identifier()
+        .expect("pinned player identity")
+}
+
+/// Both actor kinds share the registry's entity type namespace.
+fn entity_type(kind: &ActorKind) -> &str {
+    match kind {
+        ActorKind::Entity { identifier } => identifier,
+        ActorKind::Player { .. } => player_identifier(),
+    }
+}
+
+/// Integer and float updates use the same wire index space.
+pub(super) fn index(property: &ActorProperty) -> u32 {
+    match property {
+        ActorProperty::Int { index, .. } | ActorProperty::Float { index, .. } => *index,
+    }
+}
+
+impl Schema {
+    /// Recheck a retained value against the new bounds without transferring it to a
+    /// different property or interpreting an old enum ordinal under different labels.
+    pub(super) fn revalidate(
+        &self,
+        previous: Option<&Self>,
+        value: ActorProperty,
+    ) -> Option<ActorProperty> {
+        let i = index(&value) as usize;
+        let rule = self.rules.as_ref()?.get(i)?;
+        if let Some(old) = previous {
+            let before = old.definitions.get(i)?;
+            let after = &self.definitions[i];
+            if before.name != after.name || before.kind != after.kind {
+                return None;
+            }
+        }
+        rule.normalize(&value)
+    }
+}
+
 impl PropertyRegistry {
-    /// Resolves both player and ordinary actor identities through the same registry.
+    /// Returns the schema registered for this snapshot's type.
     fn schema(&self, kind: &ActorKind) -> Option<&Schema> {
-        let name = match kind {
-            ActorKind::Entity { identifier } => identifier.as_ref(),
-            ActorKind::Player { .. } => assets::facts::entity::NativeEntityClass::Player
-                .identifier()
-                .expect("pinned player identity"),
-        };
-        self.by_type.get(name)
+        self.by_type.get(entity_type(kind))
     }
 
     /// Definitions in the shared index space used by property queries.
@@ -77,31 +114,23 @@ impl PropertyRegistry {
         Some(Arc::clone(&self.schema(kind)?.definitions))
     }
 
-    /// Applies a sparse update without discarding other indices. Unregistered actors retain
-    /// their raw values until the server provides a schema.
-    pub(super) fn apply_values(&self, actor: &mut ActorSnapshot, values: &[ActorProperty]) -> bool {
-        if values.is_empty() {
-            return false;
-        }
-        let Some(rules) = self
-            .schema(&actor.kind)
-            .and_then(|schema| schema.rules.as_deref())
-        else {
-            return actor.apply_properties(values);
-        };
-        let mut rejected = false;
-        for value in values {
-            let index = match value {
-                ActorProperty::Int { index, .. } | ActorProperty::Float { index, .. } => *index,
-            };
-            if let Some(value) = rules
-                .get(index as usize)
-                .and_then(|rule| rule.normalize(value))
-            {
-                rejected |= actor.apply_properties(std::slice::from_ref(&value));
-            }
-        }
-        rejected
+    /// Bound raw values until a schema arrives. A packet limit must not truncate
+    /// a larger definition array populated across multiple sparse updates.
+    pub(super) fn normalized<'a>(
+        &'a self,
+        kind: &ActorKind,
+        values: &'a [ActorProperty],
+    ) -> (usize, impl Iterator<Item = ActorProperty> + 'a) {
+        let schema = self.schema(kind);
+        let limit = schema
+            .map_or(0, |s| s.definitions.len())
+            .max(protocol::MAX_ACTOR_PROPERTIES);
+        let rules = schema.and_then(|s| s.rules.as_deref());
+        let accepted = values.iter().filter_map(move |value| match rules {
+            Some(rules) => rules.get(index(value) as usize)?.normalize(value),
+            None => Some(value.clone()),
+        });
+        (limit, accepted)
     }
 
     /// Seeds one type's definitions from pack defaults, in the given order, unless the
@@ -131,22 +160,24 @@ impl PropertyRegistry {
             },
         );
     }
-
-    /// A malformed replacement must not corrupt an already usable index mapping.
-    pub(crate) fn apply(&mut self, event: &ActorPropertySyncEvent) -> bool {
-        let Some((entity_type, schema)) = parse(&event.data) else {
-            return false;
-        };
-        self.by_type.insert(entity_type, schema);
-        true
-    }
 }
 
 /// Decode the complete list before publishing any of its wire indices.
-fn parse(data: &[u8]) -> Option<(Arc<str>, Schema)> {
+fn parse(event: &ActorPropertySyncEvent) -> Option<(Arc<str>, Schema)> {
+    use ActorPropertySyncEvent::{StartGamePlayer, SyncActorProperty};
+    let (StartGamePlayer(data) | SyncActorProperty(data)) = event;
     let (nbt, _) = BlockEntityNbt::decode_prefix(data).ok()?;
     let root = nbt.parse()?;
-    let entity_type = root.string("type")?;
+    let entity_type = match event {
+        StartGamePlayer(_) => {
+            let player = player_identifier();
+            if root.get("type").is_some() && root.string("type") != Some(player) {
+                return None;
+            }
+            player
+        }
+        SyncActorProperty(_) => root.string("type")?,
+    };
     let entries = root.list("properties")?;
     let mut definitions = Vec::with_capacity(entries.len());
     let mut rules = Vec::with_capacity(entries.len());
@@ -248,14 +279,34 @@ impl ActorStore {
         }
     }
 
+    /// Publish a complete schema only after reconciling any values using the old mapping.
     pub(crate) fn apply_property_sync(&mut self, event: &ActorPropertySyncEvent) -> bool {
-        self.facts.property_registry.apply(event)
+        let Some((name, schema)) = parse(event) else {
+            return false;
+        };
+        let registry = &mut self.facts.property_registry;
+        let old = registry.by_type.get(&name);
+        if old == Some(&schema) {
+            return true;
+        }
+        let matches = |actor: &super::ActorSnapshot| entity_type(&actor.kind) == name.as_ref();
+        let pending = self
+            .local_feed
+            .pending_local_actor
+            .as_mut()
+            .filter(|a| matches(a));
+        for actor in self.actors.matching_mut(matches).chain(pending) {
+            actor.reconcile_properties(old, &schema);
+        }
+        registry.by_type.insert(name, schema);
+        true
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ActorPropertySyncEvent::{StartGamePlayer, SyncActorProperty};
 
     fn string(out: &mut Vec<u8>, text: &str) {
         out.push(text.len() as u8);
@@ -289,7 +340,7 @@ mod tests {
             nbt.push(0);
         }
         nbt.push(0);
-        ActorPropertySyncEvent { data: nbt.into() }
+        SyncActorProperty(nbt.into())
     }
 
     /// Builds a player schema with mixed types in their shared index space.
@@ -327,9 +378,35 @@ mod tests {
             entries.push(Compound(entry));
         }
         root.insert("properties", List(entries));
-        ActorPropertySyncEvent {
-            data: root.encode_root().unwrap().into(),
+        SyncActorProperty(root.encode_root().unwrap().into())
+    }
+
+    #[test]
+    fn only_start_game_can_supply_an_implicit_player_type() {
+        use world::NbtValue::{Compound, Int, List, String};
+        let mut store = ActorStore::new(1, 0);
+        let mut root = NbtCompound::default();
+        let mut entry = NbtCompound::default();
+        entry.insert("name", String("test:active".into()));
+        entry.insert("type", Int(2));
+        root.insert("properties", List(vec![Compound(entry)]));
+        let data = root.encode_root().unwrap().into();
+        assert!(!store.apply_property_sync(&SyncActorProperty(Arc::clone(&data))));
+        assert!(store.apply_property_sync(&StartGamePlayer(data)));
+        let player = player_identifier();
+        assert_eq!(
+            &*store.facts.property_registry.by_type[player].definitions[0].name,
+            "test:active"
+        );
+        root.insert("type", String(player.into()));
+        assert!(store.apply_property_sync(&StartGamePlayer(root.encode_root().unwrap().into())));
+        for invalid in [String("test:other".into()), Int(1)] {
+            root.insert("type", invalid);
+            assert!(
+                !store.apply_property_sync(&StartGamePlayer(root.encode_root().unwrap().into()))
+            );
         }
+        assert_eq!(store.facts.property_registry.by_type.len(), 1);
     }
 
     #[test]
@@ -444,33 +521,95 @@ mod tests {
     }
 
     #[test]
+    fn replacement_revalidates_live_and_pending_player_values() {
+        use protocol::{ActorEvent, ActorMetadataUpdateEvent, ActorProperty::*};
+        let mut store = ActorStore::new(1, 0);
+        store.exclude_remote_state_for(7);
+        let schema = player_sync_with(&[]);
+        assert!(store.apply_property_sync(&schema));
+        let ActorEvent::Spawn(mut spawn) = super::super::tests::spawn(42, 42) else {
+            unreachable!()
+        };
+        spawn.kind = ActorKind::Player {
+            uuid: [1; 16],
+            username: "test".into(),
+        };
+        let values: Arc<[_]> = [
+            Int { index: 0, value: 8 },
+            Float {
+                index: 1,
+                value: 0.5,
+            },
+            Int { index: 2, value: 1 },
+        ]
+        .into();
+        spawn.properties = Arc::clone(&values);
+        store.apply(1, 1, ActorEvent::Spawn(spawn));
+        store.apply(
+            1,
+            2,
+            ActorEvent::Metadata(ActorMetadataUpdateEvent {
+                dimension: 0,
+                runtime_id: 7,
+                metadata: Arc::from([]),
+                properties: values,
+                tick: 0,
+            }),
+        );
+
+        let SyncActorProperty(data) = schema else {
+            unreachable!()
+        };
+        let (nbt, _) = BlockEntityNbt::decode_prefix(&data).unwrap();
+        let mut root = nbt.parse().unwrap();
+        let entries = root.list("properties").unwrap();
+        let NbtValue::Compound(mut count) = entries[0].clone() else {
+            unreachable!()
+        };
+        count.insert("max", NbtValue::Int(4));
+        root.insert(
+            "properties",
+            NbtValue::List(vec![NbtValue::Compound(count), entries[3].clone()]),
+        );
+        assert!(store.apply_property_sync(&SyncActorProperty(root.encode_root().unwrap().into())));
+        store.sync_local_player(7, 70, &super::super::local_tests::local_feed(0.0, 0.0));
+        for id in [42, 7] {
+            let actor = store.get(id).unwrap();
+            assert!(actor.float_properties.is_empty());
+            assert_eq!(actor.int_properties.len(), 1);
+            assert_eq!(actor.int_properties[&0], 4);
+        }
+    }
+
+    #[test]
     fn malformed_replacement_preserves_the_previous_schema() {
-        let mut registry = PropertyRegistry::default();
-        assert!(registry.apply(&sync(&[("test:active", 2, &[])])));
+        let mut store = ActorStore::new(1, 0);
+        assert!(store.apply_property_sync(&sync(&[("test:active", 2, &[])])));
         for kind in [0, 1, 3, 4] {
-            assert!(!registry.apply(&sync(&[("test:bad", kind, &[])])));
+            assert!(!store.apply_property_sync(&sync(&[("test:bad", kind, &[])])));
         }
         assert_eq!(
-            &*registry.by_type["minecraft:wolf"].definitions[0].name,
+            &*store.facts.property_registry.by_type["minecraft:wolf"].definitions[0].name,
             "test:active"
         );
     }
 
     #[test]
     fn large_registries_keep_late_types_and_indices() {
-        let mut registry = PropertyRegistry::default();
+        use protocol::{ActorEvent, ActorMetadataUpdateEvent, ActorProperty::Int};
+        let mut store = ActorStore::new(1, 0);
         let default = PropertyDefault {
             name: "test:active".into(),
             values: None,
             default: 0.0,
         };
         for i in 0..1024 {
-            registry.seed(
+            store.facts.property_registry.seed(
                 format!("test:mob_{i}").into(),
                 std::slice::from_ref(&default),
             );
         }
-        assert!(registry.apply(&player_sync_with(&[])));
+        assert!(store.apply_property_sync(&player_sync_with(&[])));
         let mut root = NbtCompound::default();
         root.insert("type", NbtValue::String("test:mob_0".into()));
         let entries = (0..=256)
@@ -482,42 +621,74 @@ mod tests {
             })
             .collect();
         root.insert("properties", NbtValue::List(entries));
-        assert!(registry.apply(&ActorPropertySyncEvent {
-            data: root.encode_root().unwrap().into()
-        }));
+        assert!(store.apply_property_sync(&SyncActorProperty(root.encode_root().unwrap().into())));
         assert_eq!(
-            &*registry.by_type["test:mob_0"].definitions[256].name,
+            &*store.facts.property_registry.by_type["test:mob_0"].definitions[256].name,
             "test:flag_256"
         );
+        let ActorEvent::Spawn(mut spawn) =
+            super::super::tests::entity_spawn(42, 42, "test:mob_0", [].into())
+        else {
+            unreachable!()
+        };
+        spawn.properties = (0..256).map(|index| Int { index, value: 1 }).collect();
+        store.apply(1, 1, ActorEvent::Spawn(spawn));
+        store.apply(
+            1,
+            2,
+            ActorEvent::Metadata(ActorMetadataUpdateEvent {
+                dimension: 0,
+                runtime_id: 42,
+                metadata: Arc::from([]),
+                properties: [Int {
+                    index: 256,
+                    value: 1,
+                }]
+                .into(),
+                tick: 0,
+            }),
+        );
+        let actor = store.get(42).unwrap();
+        assert_eq!(actor.int_properties.len(), 257);
+        assert_eq!(actor.int_properties[&256], 1);
     }
 
     // Pack defaults seed an unsynced type and never replace a server sync.
     #[test]
     fn pack_defaults_seed_only_unsynced_types() {
-        let mut registry = PropertyRegistry::default();
+        let mut store = ActorStore::new(1, 0);
         let default = |name: &str, value: f32| PropertyDefault {
             name: name.into(),
             values: None,
             default: value,
         };
-        registry.seed("pack:mob".into(), &[default("pack:level", 3.0)]);
-        assert_eq!(registry.by_type["pack:mob"].definitions[0].default, 3.0);
-        assert!(registry.apply(&sync(&[("minecraft:angry", 2, &[])])));
-        registry.seed("minecraft:wolf".into(), &[default("x", 1.0)]);
+        store
+            .facts
+            .property_registry
+            .seed("pack:mob".into(), &[default("pack:level", 3.0)]);
         assert_eq!(
-            &*registry.by_type["minecraft:wolf"].definitions[0].name,
+            store.facts.property_registry.by_type["pack:mob"].definitions[0].default,
+            3.0
+        );
+        assert!(store.apply_property_sync(&sync(&[("minecraft:angry", 2, &[])])));
+        store
+            .facts
+            .property_registry
+            .seed("minecraft:wolf".into(), &[default("x", 1.0)]);
+        assert_eq!(
+            &*store.facts.property_registry.by_type["minecraft:wolf"].definitions[0].name,
             "minecraft:angry"
         );
     }
 
     #[test]
     fn registry_keeps_wire_order_and_enum_values() {
-        let mut registry = PropertyRegistry::default();
-        assert!(registry.apply(&sync(&[
+        let mut store = ActorStore::new(1, 0);
+        assert!(store.apply_property_sync(&sync(&[
             ("minecraft:angry", 2, &[]),
             ("minecraft:variant", 3, &["pale", "ashen"]),
         ])));
-        let definitions = &registry.by_type["minecraft:wolf"].definitions;
+        let definitions = &store.facts.property_registry.by_type["minecraft:wolf"].definitions;
         assert_eq!(definitions[0].name.as_ref(), "minecraft:angry");
         assert_eq!(definitions[0].kind, PropertyKind::Number);
         let PropertyKind::Enum(values) = &definitions[1].kind else {
@@ -528,9 +699,7 @@ mod tests {
 
     #[test]
     fn malformed_sync_is_dropped() {
-        let mut registry = PropertyRegistry::default();
-        assert!(!registry.apply(&ActorPropertySyncEvent {
-            data: Arc::from([10u8, 0, 8].as_slice()),
-        }));
+        let mut store = ActorStore::new(1, 0);
+        assert!(!store.apply_property_sync(&SyncActorProperty([10u8, 0, 8].into())));
     }
 }
