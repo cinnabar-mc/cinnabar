@@ -630,6 +630,29 @@ func TestBrowserTransfersOmitTheLoopbackField(t *testing.T) {
 	t.Fatal("the session ended without its transfer")
 }
 
+// A checked loopback server may later send its player on unasked, so it must really be on this
+// device even where localhost resolves elsewhere.
+func TestCheckedLoopbackServersSignalOnlyOnThisDevice(t *testing.T) {
+	const remote = "play.example:19132"
+	trust := new(denyingTrust)
+	for _, server := range []string{"localhost:19132", "127.0.0.1:19132", "[::1]:19132", remote} {
+		target, err := resolveUpstreamTarget(t.Context(), netherNetHTTPPrefix+server, nil, slog.Default(), trust, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hop := networkForAddress(&resolvedUpstreamTarget{address: "entry.example:19132"}, server, trust)
+		for route, network := range map[string]minecraft.Network{"explicit target": target.network, "login hop": hop} {
+			addressed := network.(addressedServerNetwork)
+			if addressed.ServerTrust != trust {
+				t.Errorf("%s to %s skips trust", route, server)
+			}
+			if confined := addressed.HTTPClient == loopbackSignalingClient; confined != (server != remote) {
+				t.Errorf("%s to %s confined to this device = %t", route, server, confined)
+			}
+		}
+	}
+}
+
 // Only explicit HTTP signaling is available without a Microsoft session.
 func TestSignedOutTransfersKeepAccountTargetsLocked(t *testing.T) {
 	for _, address := range []string{

@@ -240,7 +240,7 @@ func networkForAddress(target *resolvedUpstreamTarget, address string, trust min
 	if isLoopbackTransfer(target.lastHop, address) {
 		return loopbackServerNetwork(slog.Default(), trust)
 	}
-	return remoteServerNetwork(slog.Default(), trust, target.relay)
+	return checkedServerNetwork(slog.Default(), address, trust, target.relay)
 }
 
 func dialFollowingTransfers(

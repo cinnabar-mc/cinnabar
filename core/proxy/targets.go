@@ -56,6 +56,16 @@ func remoteServerNetwork(logger *slog.Logger, trust minecraft.ServerTrust, relay
 	}, relay: relay}
 }
 
+// checkedServerNetwork joins the server at address, asking trust about it. A loopback address signals
+// only on this device, since the server there may send its player on unasked.
+func checkedServerNetwork(logger *slog.Logger, address string, trust minecraft.ServerTrust, relay *joinRelay) addressedServerNetwork {
+	network := remoteServerNetwork(logger, trust, relay)
+	if isLoopbackServer(address) {
+		network.HTTPClient = loopbackSignalingClient
+	}
+	return network
+}
+
 // loopbackServerNetwork joins a server on this device without first-use trust. It still requires
 // the server's identity when trust is configured.
 func loopbackServerNetwork(logger *slog.Logger, trust minecraft.ServerTrust) addressedServerNetwork {
@@ -340,7 +350,7 @@ func resolveRawNetherNetTarget(_ context.Context, address string, account *authc
 		return nil, err
 	}
 	if signaling == NetherNetSignalingHTTP {
-		return &resolvedUpstreamTarget{address: value, network: remoteServerNetwork(logger, trust, relay)}, nil
+		return &resolvedUpstreamTarget{address: value, network: checkedServerNetwork(logger, value, trust, relay)}, nil
 	}
 	return newNetherNetTarget(value, account, logger), nil
 }
