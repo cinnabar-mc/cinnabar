@@ -57,8 +57,13 @@ const fn pack_files(kind: PackKind) -> Filter {
 
 /// Work kept on the local-world worker, including thumbnail persistence.
 enum Request {
+    #[cfg(feature = "developer-control")]
+    Control(super::control::Request),
     Effect(Effect),
-    SaveThumbnail { id: String, image: Arc<[u8]> },
+    SaveThumbnail {
+        id: String,
+        image: Arc<[u8]>,
+    },
 }
 
 /// A menu answer and newly loaded thumbnails, read together by the world worker.
@@ -137,6 +142,14 @@ impl WorldsClient {
                 while let Ok(request) = queued.take().map_or_else(|| effect_rx.recv(), Ok) {
                     let effect = match request {
                         Request::Effect(effect) => effect,
+                        #[cfg(feature = "developer-control")]
+                        Request::Control(request) => {
+                            request.run(&manager, &route, &|| *lock(&worker_revoked), |event| {
+                                let thumbnails = read_thumbnails(&manager, &event, &mut loaded);
+                                let _ = event_tx.send(Reply { event, thumbnails });
+                            });
+                            continue;
+                        }
                         Request::SaveThumbnail { id, image } => {
                             if let Err(error) = manager.save_thumbnail(&id, &image) {
                                 bevy::log::warn!(%error, "could not save the world thumbnail");
@@ -196,6 +209,12 @@ impl WorldsClient {
     /// world closed after this stays closed.
     pub fn revoke(&self) {
         *lock(&self.revoked) = true;
+    }
+
+    /// Shares the same ordered queue and detach cancellation as menu requests.
+    #[cfg(feature = "developer-control")]
+    pub(super) fn control(&self, request: super::control::Request) {
+        let _ = self.effects.send(Request::Control(request));
     }
 
     pub fn send(&self, effect: Effect) {

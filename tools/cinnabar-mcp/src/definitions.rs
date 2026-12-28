@@ -26,6 +26,7 @@ pub fn definitions() -> Value {
         "description": "Exactly one of: {\"in_world\": null}, {\"chunks_loaded\": {\"radius\": 4}}, {\"screen\": {\"name\": \"Gameplay\"}}, {\"entity\": {\"matches\": \"cinnabar:hollow_warden\", \"radius\": 32}}, {\"camera_finished\": null}, {\"inventory_ready\": null} (an inventory screen is open and accepts clicks), {\"inventory_settled\": null} (no inventory request awaits the server). Unit conditions may also be given as the bare strings \"in_world\" / \"camera_finished\" / \"inventory_ready\" / \"inventory_settled\"."
     });
     // Built separately: one `json!` holding every tool exceeds the macro recursion limit.
+    let local_worlds = local_worlds_schema();
     let log_filter_set = json!({
         "name": "log_filter_set",
         "description": "Replace the client's runtime log filter and return the resulting {spec, effective}. spec is comma-separated directives: category=level for the categories net, world, render, ui, packs, audio, input, core and session (levels error, warn, info, debug, trace), and raw tracing EnvFilter directives such as wgpu=warn. Each call replaces the previous runtime spec; the defaults and RUST_LOG stay underneath. An unparsable spec returns its parse error.",
@@ -161,12 +162,13 @@ pub fn definitions() -> Value {
                 ], "description": "Indices follow the last reported available (activate) or active (deactivate) list." }
             }, "additionalProperties": false }
         },
+        local_worlds,
         log_filter_set,
         log_filter_get,
         crash,
         {
             "name": "state",
-            "description": "Position, rotation (Bedrock view angles in degrees: yaw 0 faces +Z/south, +90 faces -X/west; pitch positive looks down, negative up), health, dimension, loaded chunk columns, nearby actors (nearest first), screen stack, menu, sign-in status (signed_in, checking or signed_out), camera and recording status, and game time. aim_forward is the unit forward vector derived from rotation, not the quantized pick ray. view_tilt.pitch_degrees is an additive picture tilt in degrees with pitch positive up, not the camera aim; do not read it as a heading. See docs/reference/angle-conventions.md.",
+            "description": "Position, rotation (Bedrock view angles in degrees: yaw 0 faces +Z/south, +90 faces -X/west; pitch positive looks down, negative up), health, dimension, loaded chunk columns, nearby actors (nearest first), screen stack, menu, sign-in status (signed_in, checking or signed_out), camera and recording status, game time and active server packs, custom content counts and experiments. aim_forward is the unit forward vector derived from rotation, not the quantized pick ray. view_tilt.pitch_degrees is an additive picture tilt in degrees with pitch positive up, not the camera aim; do not read it as a heading. See docs/reference/angle-conventions.md.",
             "inputSchema": { "type": "object", "properties": {} }
         },
         benchmark_state,
@@ -210,4 +212,48 @@ pub fn definitions() -> Value {
         },
         look_at
     ])
+}
+
+/// One externally tagged action, as on the developer-control wire.
+fn local_worlds_schema() -> Value {
+    let action = |name: &str, properties: Value, required: &[&str]| {
+        json!({
+            "type": "object", "properties": { (name): {
+                "type": "object", "properties": properties,
+                "required": required, "additionalProperties": false
+            } }, "required": [name], "additionalProperties": false
+        })
+    };
+    let id = json!({"type": "string", "description": "Saved world id from list or create"});
+    let by_id = |name| action(name, json!({"id": id}), &["id"]);
+    let create = action(
+        "create",
+        json!({
+            "name": {"type": "string"},
+            "gamemode": {"enum": ["survival", "creative", "adventure"], "default": "survival"},
+            "seed": {"type": ["string", "integer"], "description": "Text or signed 64-bit seed. Omit for random."},
+            "flat": {"type": "boolean", "default": false},
+            "cheats": {"type": "boolean", "description": "Defaults on in creative, off otherwise."},
+            "experiments": {"type": "array", "items": {"type": "string"}, "description": "Experiment keys from list.available_experiments, e.g. gametest for Beta APIs."}
+        }),
+        &["name"],
+    );
+    let import = action(
+        "import",
+        json!({
+            "id": id, "kind": {"enum": ["behaviour", "behavior", "resource"]},
+            "path": {"type": "string", "description": "Absolute or checkout-relative .mcpack, .mcaddon or .zip"}
+        }),
+        &["id", "kind", "path"],
+    );
+    json!({
+        "name": "local_worlds",
+        "description": "List local saves and server status (default), create a single-player BDS world, import or inspect packs while closed, open and join, close, or permanently delete by id. Open starts asynchronously. Check list for errors or Eula and wait_for in_world. Only use accept_eula with authorization at the Minecraft EULA prompt.",
+        "inputSchema": {"type": "object", "properties": {
+            "action": {"oneOf": [
+                {"enum": ["list", "close", "accept_eula"]},
+                create, import, by_id("inspect"), by_id("open"), by_id("delete")
+            ]}
+        }, "additionalProperties": false}
+    })
 }

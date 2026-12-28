@@ -271,6 +271,16 @@ fn parse_entry(entry: &NbtCompound) -> Option<(PropertyDefinition, Rule)> {
 }
 
 impl ActorStore {
+    /// Counts distinct server schemas, excluding types known only through pack defaults.
+    pub(crate) fn synced_property_schema_count(&self) -> usize {
+        self.facts
+            .property_registry
+            .by_type
+            .values()
+            .filter(|schema| schema.rules.is_some())
+            .count()
+    }
+
     pub(crate) fn seed_property_defaults(&mut self, types: &[(Arc<str>, Vec<PropertyDefault>)]) {
         for (entity_type, defaults) in types {
             self.facts
@@ -407,6 +417,26 @@ mod tests {
             );
         }
         assert_eq!(store.facts.property_registry.by_type.len(), 1);
+    }
+
+    #[test]
+    fn synced_count_excludes_defaults_and_replacements_do_not_add_types() {
+        let mut store = ActorStore::new(1, 0);
+        store.seed_property_defaults(&[(
+            "test:local".into(),
+            vec![PropertyDefault {
+                name: "test:active".into(),
+                values: None,
+                default: 0.,
+            }],
+        )]);
+        assert_eq!(store.synced_property_schema_count(), 0);
+        for _ in 0..2 {
+            assert!(store.apply_property_sync(&player_sync_with(&[])));
+            assert_eq!(store.synced_property_schema_count(), 1);
+        }
+        store.begin_session(2, 0);
+        assert_eq!(store.synced_property_schema_count(), 0);
     }
 
     #[test]
