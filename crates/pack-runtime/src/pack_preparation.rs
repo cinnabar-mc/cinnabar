@@ -6,7 +6,7 @@ use std::{collections::HashSet, sync::Arc};
 /// Session facts needed to compile visuals again without another StartGame.
 #[derive(Clone, Debug, Default)]
 pub struct PackInputs {
-    /// Whether the server's stack suppresses global resource packs.
+    /// Required stacks exclude the player's global packs for the whole session.
     pub stack_required: bool,
     pub blocks: protocol::CustomBlocks,
     pub icons: Vec<(Arc<str>, Arc<str>)>,

@@ -35,6 +35,8 @@ type sessionTarget struct {
 
 // sessionHandoff is everything the client needs before play; StartGame travels in the startup packets.
 type sessionHandoff struct {
+	PackMetadata *bridgecontract.PackMetadata `json:"pack_metadata,omitempty"`
+
 	PackStream    uint64          `json:"pack_stream,omitempty"` // web join whose archives arrive on a separate stream
 	Identity      sessionIdentity `json:"identity"`
 	ClientCache   bool            `json:"client_cache"`             // the upstream login advertised blob-cache support
@@ -42,8 +44,6 @@ type sessionHandoff struct {
 	StackRequired *bool           `json:"stack_required,omitempty"` // only a required stack suppresses globals
 	Packs         []sessionPack   `json:"packs"`                    // application order; uncached archives follow as PackData
 	TraceConn     int64           `json:"trace_conn,omitempty"`     // latency-trace ID both processes stamp on this connection
-
-	PackMetadata *bridgecontract.PackMetadata `json:"pack_metadata,omitempty"`
 }
 
 // sessionIdentity is the upstream login's canonical player identity.
