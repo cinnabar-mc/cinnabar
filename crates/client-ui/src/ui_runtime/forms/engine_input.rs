@@ -144,7 +144,7 @@ pub fn drive(runtime: &mut UiRuntime, frame: &EngineFrame, input: EngineInput<'_
     });
     let frame = survivors.as_ref().unwrap_or(frame);
     let menu_mode =
-        engine_focus::is_action_menu(&entry.model).then(|| engine_mode(runtime.input_mode()));
+        engine_focus::uses_default_focus(&entry.model).then(|| engine_mode(runtime.input_mode()));
     let engine = runtime.server_forms_mut().engine_mut();
     let dispatched = dispatch_frame(engine, frame, input, menu_mode);
     let Some(entry) = runtime
@@ -197,7 +197,7 @@ pub fn dispatch(
     dispatch_frame(engine, frame, input, None)
 }
 
-/// Routes input, letting a newly opened action menu establish focus before the first key press.
+/// Routes input, letting a newly opened form establish focus before the first key press.
 fn dispatch_frame(
     engine: &mut FormEngineState,
     frame: &EngineFrame,
@@ -217,10 +217,10 @@ fn dispatch_frame(
             mode
         }
     });
-    let action_focus = menu_mode.is_some_and(|mode| mode != InputMode::Touch);
+    let menu_focus = menu_mode.is_some_and(|mode| mode != InputMode::Touch);
     let point = menu_pointer(input.cursor, input.touch, menu_mode)
         .map(|cursor| frame.to_virtual(cursor))
-        .filter(|&point| !action_focus || point_in_viewport(point, frame.report.viewport));
+        .filter(|&point| !menu_focus || point_in_viewport(point, frame.report.viewport));
     let control = is_chat_edit_shortcut(input.keys);
     let mut events = Vec::new();
     let delta = (input.now - engine.clock).max(0.0);
@@ -248,7 +248,7 @@ fn dispatch_frame(
         .dispatcher
         .pointer(&frame.hits, &mut engine.view, pointer);
     if engine.keyboard_hover.is_some() && follow_pointer {
-        let keep_focus = action_focus
+        let keep_focus = menu_focus
             && !pointer_acted
             && !engine_focus::hovered_target(&engine.view, &frame.hits, viewport, true)
                 .is_some_and(|region| region.takes_focus() || region.widget.hover_without_focus);
@@ -309,7 +309,7 @@ fn dispatch_frame(
                 now: input.now,
                 mode: pointer.mode,
             },
-            |region| !action_focus || point.is_some_and(|point| region.contains(point)),
+            |region| !menu_focus || point.is_some_and(|point| region.contains(point)),
         )
     };
     for down in edges {
@@ -352,7 +352,7 @@ fn dispatch_frame(
             key,
             text.as_deref(),
             control,
-            action_focus,
+            menu_focus,
             &mut PlatformClipboard,
         ));
     }
@@ -488,7 +488,7 @@ fn keyboard<C: ChatClipboard>(
     key: KeyboardKey,
     text: Option<&str>,
     control: bool,
-    action_menu: bool,
+    default_focus: bool,
     clipboard: &mut C,
 ) -> Vec<ScreenEvent> {
     let typed = editing(engine, frame)
@@ -524,7 +524,7 @@ fn keyboard<C: ChatClipboard>(
             mode: InputMode::Mouse,
             now: engine.clock,
         };
-        if !action_menu || id != OK {
+        if !default_focus || id != OK {
             return engine
                 .dispatcher
                 .button(&frame.hits, &mut engine.view, input);
