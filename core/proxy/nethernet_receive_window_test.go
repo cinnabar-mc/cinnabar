@@ -28,7 +28,7 @@ func TestNetherNetDialersReceiveMessagesUpToTheVanillaWindow(t *testing.T) {
 		"addressed server":   remoteServerNetwork(logger, nil, nil).NetherNet.Dialer,
 		"web relay":          {API: peerFilteredAPI(allowAnyPeer), AllowIdentitylessServer: true},
 		"JSON-RPC signaling": scopedNetherNetNetwork{logger: logger}.transport().Dialer,
-		"local server":       {API: localNetherNetAPI(), AllowIdentitylessServer: true},
+		"local server":       {API: (localNetherNetNetwork{}).forDial().Dialer.API, AllowIdentitylessServer: true},
 	}
 	// One unsegmented message, well over pion's 1 MiB default and inside vanilla's 5 MiB window.
 	message := bytes.Repeat([]byte{0x5a}, 4<<20)

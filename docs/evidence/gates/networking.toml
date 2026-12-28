@@ -147,6 +147,13 @@ summary = "Addressed-server joins and refusing gatherings assigned DEFAULT are u
 closes_when = "A retail comparison settles both."
 
 [[gap]]
+id = "networking-ice-offers"
+kind = "unverified"
+paths = ["core/go.mod", "core/proxy/nethernet_offers_test.go"]
+summary = "ICE offer fields and candidate ordering for LAN, local, addressed and web relay joins lack a version-matched retail comparison."
+closes_when = "Repeated joins agree on deterministic SDP fields, credential lengths, candidate order and signaling timing."
+
+[[gap]]
 id = "networking-ice-lite-nomination"
 kind = "unverified"
 paths = ["core/go.mod", "core/proxy/nethernet_ice_test.go"]
