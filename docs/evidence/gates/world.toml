@@ -302,7 +302,7 @@ id = "world-revisited-subchunk-replies"
 kind = "unverified"
 gate = "P2-CHUNK-PUBLICATION"
 paths = ["crates/chunk-pipeline/src/stream/sequencing.rs", "crates/chunk-pipeline/src/stream/requests/dispatch.rs"]
-summary = "A fresh SubChunk reply that arrives before a retired reply can be discarded as ambiguous, allowing the subsequent stale reply to publish terrain, and the bounded history also cannot identify replies to forgotten writes."
+summary = "Confirmation of matching SubChunk bodies after a return teleport lacks a matched retail trace, and replies to writes outside the bounded history remain indistinguishable."
 closes_when = "Version-matched traces establish response ordering when re-requesting a pending section after a return teleport and any reproducible stale ordering has regression coverage."
 
 [[gap]]

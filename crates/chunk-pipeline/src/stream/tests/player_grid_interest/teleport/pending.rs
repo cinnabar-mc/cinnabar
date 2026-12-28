@@ -121,7 +121,7 @@ fn staged_synced_block_update_fences_actor_visibility() {
 }
 
 /// Encodes and acknowledges the currently queued request for the landing.
-fn dispatch_landing(stream: &mut WorldStream, column: ChunkKey, at: Instant) {
+pub(super) fn dispatch_landing(stream: &mut WorldStream, column: ChunkKey, at: Instant) {
     let batch = stream
         .prepare_sub_chunk_request([column.x, 0, column.z], 1)
         .unwrap();
@@ -165,7 +165,8 @@ fn completed_landing_retires_unanswered_retry_or_confirmation() {
         dispatch_landing(&mut stream, landing, now);
         complete_pending_decode_jobs(&mut stream);
         if confirmation {
-            submit_landing_reply(&mut stream, sequence, key, SubChunkResult::AllAir);
+            // Two equal replies complete the slot with the confirmation still in flight.
+            submit_landing_reply(&mut stream, sequence, key, non_air_landing_reply());
             sequence += 1;
             complete_pending_decode_jobs(&mut stream);
         } else {
@@ -201,6 +202,86 @@ fn completed_landing_retires_unanswered_retry_or_confirmation() {
         assert!(!stream.residency.known_air.contains(&key));
         submit_landing_reply(&mut stream, sequence + 5, key, non_air_landing_reply());
         complete_pending_decode_jobs(&mut stream);
+        assert!(stream.requests.is_expected(key));
+        assert!(!stream.residency.known_air.contains(&key));
+        dispatch_landing(&mut stream, landing, now);
+        submit_landing_reply(&mut stream, sequence + 6, key, non_air_landing_reply());
+        complete_pending_decode_jobs(&mut stream);
         assert!(stream.authority.terrain().is_chunk_loaded(landing));
     }
+}
+
+/// A server can finish the newer request before the one issued on the first visit.
+#[test]
+fn reordered_return_replies_must_not_publish_retired_terrain() {
+    let (mut stream, landing) = replayed_landing_request();
+    let key = SubChunkKey::from_chunk(landing, -4);
+    dispatch_landing(&mut stream, landing, Instant::now());
+    submit_landing_reply(&mut stream, 9, key, non_air_landing_reply());
+    complete_pending_decode_jobs(&mut stream);
+    submit_landing_reply(&mut stream, 10, key, SubChunkResult::AllAir);
+    complete_pending_decode_jobs(&mut stream);
+    assert!(!stream.residency.known_air.contains(&key));
+    assert!(stream.requests.is_expected(key));
+    for sequence in [11, 12] {
+        dispatch_landing(&mut stream, landing, Instant::now());
+        submit_landing_reply(&mut stream, sequence, key, non_air_landing_reply());
+        complete_pending_decode_jobs(&mut stream);
+    }
+    assert!(stream.authority.terrain().sub_chunk(key).is_some());
+    assert!(stream.authority.terrain().is_chunk_loaded(landing));
+    assert_eq!(stream.outstanding_sub_chunk_count(), 0);
+}
+
+/// A delayed solid section cannot create a collision wall at an empty destination.
+#[test]
+fn fresh_air_preceding_retired_solid_waits_for_confirmation() {
+    let (mut stream, landing) = replayed_landing_request();
+    let key = SubChunkKey::from_chunk(landing, -4);
+    let now = Instant::now();
+    dispatch_landing(&mut stream, landing, now);
+    submit_landing_reply(&mut stream, 9, key, SubChunkResult::AllAir);
+    complete_pending_decode_jobs(&mut stream);
+    dispatch_landing(&mut stream, landing, now);
+    submit_landing_reply(&mut stream, 10, key, non_air_landing_reply());
+    complete_pending_decode_jobs(&mut stream);
+    assert!(stream.requests.is_expected(key));
+    assert!(stream.authority.terrain().sub_chunk(key).is_none());
+    for sequence in [11, 12] {
+        dispatch_landing(&mut stream, landing, now);
+        submit_landing_reply(&mut stream, sequence, key, SubChunkResult::AllAir);
+        complete_pending_decode_jobs(&mut stream);
+    }
+    assert!(stream.residency.known_air.contains(&key));
+    assert!(stream.authority.terrain().is_chunk_loaded(landing));
+    assert_eq!(stream.outstanding_sub_chunk_count(), 0);
+}
+
+/// An unstable section must eventually yield to timeout recovery.
+#[test]
+fn contradictory_replies_do_not_request_immediate_confirmation_forever() {
+    let (mut stream, landing) = replayed_landing_request();
+    let key = SubChunkKey::from_chunk(landing, -4);
+    let now = Instant::now();
+    let mut sequence = 9;
+    while let Some(batch) = stream.prepare_sub_chunk_request([landing.x, 0, landing.z], 1) {
+        assert!(sequence < 20);
+        stream.record_sub_chunk_request_transport_pending(&batch, 0);
+        stream.acknowledge_sub_chunk_request_sent(&batch.receipt, now);
+        let result = if sequence & 1 == 0 {
+            non_air_landing_reply()
+        } else {
+            SubChunkResult::AllAir
+        };
+        submit_landing_reply(&mut stream, sequence, key, result);
+        complete_pending_decode_jobs(&mut stream);
+        sequence += 1;
+    }
+    assert!(sequence > 11);
+    assert!(stream.requests.is_expected(key));
+    assert!(!stream.residency.known_air.contains(&key));
+    assert!(stream.authority.terrain().sub_chunk(key).is_none());
+    stream.expire_sub_chunk_deadlines(now + SUB_CHUNK_RESPONSE_TIMEOUT);
+    assert!(!stream.requests.is_expected(key));
+    assert!(!stream.authority.terrain().is_chunk_loaded(landing));
 }

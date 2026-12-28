@@ -23,6 +23,7 @@ pub(super) struct SubChunkRequests {
     pub(super) latest_cache_reply_id: u64,
     next_identity: u64,
     retired: RetiredWrites,
+    confirming: ColumnRecords<SubChunkKey, ReplyConfirmation>,
 }
 
 /// Unanswered writes have no wire ID. Remember only the most recent outbound
@@ -85,6 +86,33 @@ impl RetiredWrites {
     }
 }
 
+/// Only reused slots with a reply in flight need confirmation. With N unanswered
+/// writes, N + 1 matching bodies must include a reply to the current request.
+struct ReplyConfirmation {
+    retired: u8,
+    matches: u16,
+    body: Option<[u8; 32]>,
+}
+
+impl ReplyConfirmation {
+    /// Compare only terrain. Transport metadata can differ on a cache hit.
+    fn observe(&mut self, result: &client_world::ingestion::SubChunkResult) -> bool {
+        use client_world::ingestion::SubChunkResult;
+        use sha2::{Digest, Sha256};
+        let body = match result {
+            SubChunkResult::Success { payload } => Some(Sha256::digest(payload).into()),
+            SubChunkResult::AllAir => None,
+            SubChunkResult::Unavailable(_) => return false,
+        };
+        if self.body != body {
+            self.matches = 0;
+            self.body = body;
+        }
+        self.matches += 1;
+        self.matches > u16::from(self.retired)
+    }
+}
+
 impl SubChunkRequests {
     /// A replacement needs a new dispatch fence when a previous snapshot could still answer.
     pub(super) fn has_dispatched_demand(&self, chunk: ChunkKey) -> bool {
@@ -96,31 +124,101 @@ impl SubChunkRequests {
             || self.admitted_replies.contains_column(chunk)
     }
 
-    /// A replay can race replies to retired writes even after its own dispatch.
-    /// Charge the oldest outstanding write first, once per packet entry, not again
-    /// when a cached body resolves. The caller confirms an ambiguous answer.
-    pub(super) fn retire_old_reply(
+    /// Cached admission has no terrain to compare. Keep its request active until
+    /// the resolver delivers the body with the same identity.
+    fn awaits_confirmation(&self, key: SubChunkKey) -> bool {
+        self.retired.by_key.contains_key(&key) || self.confirming.contains_key(&key)
+    }
+
+    /// Reject ambiguous terrain before decode can commit it. A pre-dispatch
+    /// reply can only belong to a previous visit and needs no confirmation.
+    pub(super) fn hold_reply(
+        &mut self,
+        key: SubChunkKey,
+        sequence: u64,
+        cache_id: u64,
+        result: &client_world::ingestion::SubChunkResult,
+    ) -> bool {
+        if !self.awaits_confirmation(key) {
+            return false;
+        }
+        if !self.is_expected(key) || self.reply_predates_dispatch(key, sequence, cache_id) {
+            if cache_id == 0 && !self.confirming.contains_key(&key) {
+                self.retired.consume(key);
+            }
+            return false;
+        }
+        if let Some(&(_, retired)) = self.retired.by_key.get(&key)
+            && !self.confirming.contains_key(&key)
+        {
+            self.confirming.insert(
+                key,
+                ReplyConfirmation {
+                    retired,
+                    matches: 0,
+                    body: None,
+                },
+            );
+        }
+        let retired = self.retired.consume(key);
+        if self
+            .confirming
+            .get_mut(&key)
+            .expect("ambiguous reply")
+            .observe(result)
+        {
+            self.confirming.remove(&key);
+            return false;
+        }
+        if !retired {
+            self.consume_confirmed_attempt(key);
+        }
+        let pending = self
+            .requested
+            .get_mut(&key.chunk())
+            .and_then(|column| column.get_mut(&key.y))
+            .expect("only an expected reply can need confirmation");
+        pending.reply_after_sequence = sequence;
+        pending.reply_after_cache_id = pending.reply_after_cache_id.max(cache_id);
+        true
+    }
+
+    /// A cached response received before dispatch accounts for an old write
+    /// even if the resolver produces its body much later.
+    pub(super) fn defer_cache_admission(
         &mut self,
         key: SubChunkKey,
         sequence: u64,
         cache_id: u64,
     ) -> bool {
-        if !self.retired.consume(key) {
+        if !self.awaits_confirmation(key) {
             return false;
         }
-        let Some(pending) = self
-            .requested
-            .get_mut(&key.chunk())
-            .and_then(|column| column.get_mut(&key.y))
-        else {
-            return false;
-        };
-        if pending.reply_after_sequence == 0 || sequence <= pending.reply_after_sequence {
+        if !self.is_expected(key) || self.reply_predates_dispatch(key, sequence, cache_id) {
+            self.retired.consume(key);
             return false;
         }
-        pending.reply_after_sequence = sequence;
-        pending.reply_after_cache_id = pending.reply_after_cache_id.max(cache_id);
         true
+    }
+
+    /// Bound immediate confirmation traffic. Interleaving N old replies among
+    /// fresh ones can break a run of matching terrain up to N times.
+    pub(super) fn confirmation_exhausted(&self, key: SubChunkKey) -> bool {
+        self.confirming.get(&key).is_some_and(|confirmation| {
+            let limit = confirmation
+                .retired
+                .saturating_mul(2)
+                .saturating_add(MAX_SUB_CHUNK_RETRIES);
+            self.requested
+                .get(&key.chunk())
+                .and_then(|column| column.get(&key.y))
+                .is_some_and(|pending| pending.retry_attempts >= limit)
+        })
+    }
+
+    /// A completed or abandoned slot no longer owns a candidate body.
+    pub(super) fn forget_confirmation(&mut self, key: SubChunkKey) {
+        self.confirming.remove(&key);
     }
 
     /// Clears the column failure only when no missing heights remain.
@@ -283,6 +381,7 @@ impl SubChunkRequests {
                     admitted.saturating_add(answered),
                 );
             }
+            self.confirming.remove_column(chunk);
             self.admitted_replies.remove_column(chunk);
             self.recoveries.remove(&chunk);
             self.unencodable.remove(&chunk);

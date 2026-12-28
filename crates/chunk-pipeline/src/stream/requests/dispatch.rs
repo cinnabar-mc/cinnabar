@@ -267,6 +267,7 @@ impl WorldStream {
                 self.settle_light_column(key.chunk());
             }
         }
+        self.requests.forget_confirmation(key);
         self.requests.admitted_replies.remove(&key);
         self.requests.correlated_attempts.remove(&key);
         if let Some(column) = self.requests.recoveries.get_mut(&key.chunk()) {

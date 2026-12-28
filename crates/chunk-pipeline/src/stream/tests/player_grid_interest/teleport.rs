@@ -690,6 +690,15 @@ fn landing_ignores_old_cached_body_resolved_after_redispatch() {
         stream.submit(11, admission(2)).unwrap();
         stream.submit(12, body(2, non_air_landing_reply())).unwrap();
         complete_pending_decode_jobs(&mut stream);
+        if queued && !batched {
+            // Both responses crossed the direct handoff and disagree.
+            assert!(stream.requests.is_expected(key));
+            assert!(!stream.residency.known_air.contains(&key));
+            assert_eq!(stream.pop_next_request().unwrap().chunk, landing);
+            stream.submit(13, admission(3)).unwrap();
+            stream.submit(14, body(3, non_air_landing_reply())).unwrap();
+            complete_pending_decode_jobs(&mut stream);
+        }
         assert!(stream.authority.terrain().sub_chunk(key).is_some());
         assert!(stream.authority.terrain().is_chunk_loaded(landing));
         assert_eq!(stream.outstanding_sub_chunk_count(), 0);
@@ -962,6 +971,13 @@ fn landing_confirms_an_ambiguous_reply_after_redispatch() {
         }
         submit_landing_reply(&mut stream, 10, key, non_air_landing_reply());
         complete_pending_decode_jobs(&mut stream);
+        if old_reply_arrives {
+            assert!(stream.requests.is_expected(key));
+            assert!(!stream.residency.known_air.contains(&key));
+            pending::dispatch_landing(&mut stream, landing, Instant::now());
+            submit_landing_reply(&mut stream, 11, key, non_air_landing_reply());
+            complete_pending_decode_jobs(&mut stream);
+        }
         assert!(stream.authority.terrain().sub_chunk(key).is_some());
         assert!(stream.authority.terrain().is_chunk_loaded(landing));
         assert_eq!(stream.outstanding_sub_chunk_count(), 0);
