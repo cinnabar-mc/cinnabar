@@ -661,3 +661,11 @@ gate = "P3-MOVEMENT"
 paths = ["crates/client-world/src/actor_store/movement_interpolation.rs"]
 summary = "Live-server pickup, remote stance and remote movement lack acceptance."
 closes_when = "A second client matches retail for each."
+
+[[gap]]
+id = "movement-unresolved-spawn-height"
+kind = "defect"
+gate = "P3-MOVEMENT"
+paths = ["crates/client-world/src/server_position.rs"]
+summary = "A server height of 32000 or more, which some servers send to new players, becomes 80 until the server places the player, while a retail client stood and fell at 32769.62 after a correction there."
+closes_when = "Inputs carry the height the server sent, and a new player's join still loads the terrain around the final spawn."
