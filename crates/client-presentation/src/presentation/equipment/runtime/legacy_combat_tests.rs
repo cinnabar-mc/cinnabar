@@ -141,7 +141,7 @@ fn all_worn_slots_keep_dye_and_glint_with_legacy_precedence_over_java() {
 }
 
 /// Adds an authored controller and optional overlay-suppression material to the fixture helmet.
-fn controller_pack(suppressed: bool) -> Vec<(Box<str>, Vec<u8>)> {
+fn controller_pack(suppressed: bool, transparent_hurt: bool) -> Vec<(Box<str>, Vec<u8>)> {
     let mut files = crown_pack();
     let mut declaration: serde_json::Value = serde_json::from_slice(&files[0].1).unwrap();
     let description = &mut declaration["minecraft:attachable"]["description"];
@@ -157,6 +157,9 @@ fn controller_pack(suppressed: bool) -> Vec<(Box<str>, Vec<u8>)> {
     if !suppressed {
         controller["overlay_color"] = serde_json::json!({"r":0.2,"g":0.3,"b":0.8,"a":0.7});
     }
+    if transparent_hurt {
+        controller["is_hurt_color"] = serde_json::json!({"r":0,"g":0,"b":0,"a":0});
+    }
     files.push(("render_controllers/fixture.json".into(),serde_json::to_vec(&serde_json::json!({"format_version":"1.8.0","render_controllers":{"controller.render.fixture":controller}})).unwrap()));
     files.push(("materials/fixture.material".into(),serde_json::to_vec(&serde_json::json!({"materials":{"version":"1.0.0","fixture_hidden:entity_alphatest":{"-defines":["USE_OVERLAY"]}}})).unwrap()));
     files
@@ -164,8 +167,8 @@ fn controller_pack(suppressed: bool) -> Vec<(Box<str>, Vec<u8>)> {
 
 #[test]
 fn worn_controllers_keep_explicit_overlay_and_suppression() {
-    for suppressed in [false, true] {
-        let (mut runtime, _) = pack_runtime(controller_pack(suppressed));
+    for (suppressed, transparent_hurt) in [(false, false), (true, false), (false, true)] {
+        let (mut runtime, _) = pack_runtime(controller_pack(suppressed, transparent_hurt));
         let mut body = player_body(&mut runtime);
         body.overlay_rgba8 = render_model::pack_overlay_rgba8(BEDROCK_112.hurt_overlay);
         let items = session_items(
@@ -183,7 +186,8 @@ fn worn_controllers_keep_explicit_overlay_and_suppression() {
             armor: [Some(stack("test:crown", false, false)), None, None, None],
             ..Default::default()
         };
-        let owner = owner();
+        let mut owner = owner();
+        owner.status.hurt_time = client_world::HURT_DURATION_TICKS;
         let names = [Box::<str>::from("head")];
         let rig = owner_rig(&owner, &names, 7);
         let layers = runtime
@@ -204,6 +208,8 @@ fn worn_controllers_keep_explicit_overlay_and_suppression() {
         if suppressed {
             assert!(worn.material.state.unwrap().disable_overlay);
             assert_eq!(worn.overlay_rgba8, 0);
+        } else if transparent_hurt {
+            assert_eq!(worn.overlay_rgba8, 0);
         } else {
             assert_eq!(
                 worn.overlay_rgba8,
@@ -220,7 +226,7 @@ fn worn_style_pack(
     overlay: [f32; 4],
     authored_state: bool,
 ) -> Vec<(Box<str>, Vec<u8>)> {
-    let mut files = controller_pack(false);
+    let mut files = controller_pack(false, false);
     if !authored_state {
         files.retain(|(path, _)| path.as_ref() != "materials/fixture.material");
     }

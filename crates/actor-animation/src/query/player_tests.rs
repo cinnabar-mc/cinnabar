@@ -151,3 +151,13 @@ fn player_animation_armor_presence_uses_worn_slots_and_fire_uses_actor_state() {
     actor.status.on_fire_time = Some(12);
     assert_eq!(read(&actor, &context, "query.on_fire_time", &[]), 12.0);
 }
+
+#[test]
+fn explicit_death_overrides_the_missing_health_default() {
+    let mut actor = super::super::tests::actor_with_metadata(HashMap::new());
+    let context = ActorTickContext::default();
+    assert!(actor.attributes.is_empty());
+    assert_eq!(read(&actor, &context, "query.is_alive", &[]), 1.0);
+    actor.status.dead = true;
+    assert_eq!(read(&actor, &context, "query.is_alive", &[]), 0.0);
+}

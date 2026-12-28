@@ -819,6 +819,18 @@ fn overlay_face_sheet_tinted(
             .get(id as usize)
             .filter(|_| id != DIAGNOSTIC_MATERIAL)?;
         let mut material = *material;
+        // Carried sheets are static. Sample the first scheduled frame without changing
+        // the animation used for the placed block.
+        if material.animation != NO_ANIMATION {
+            let animation = overlay.animations.get(material.animation as usize)?;
+            if animation.frame_count == 0 {
+                return None;
+            }
+            material.texture = *overlay
+                .animation_frames
+                .get(animation.frame_start as usize)?;
+            material.animation = NO_ANIMATION;
+        }
         let color = if material.flags & assets::MATERIAL_FLAG_TINT_MASK != 0 {
             Some(tint(material.flags)?)
         } else {

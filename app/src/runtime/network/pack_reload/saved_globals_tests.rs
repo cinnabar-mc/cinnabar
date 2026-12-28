@@ -95,7 +95,7 @@ fn joined_server_packs_allow_global_replacement_and_removal() {
 
 /// Joins a server offering a pack at 1.1.31 while a pack of the same UUID at `version` is active,
 /// then reloads the player's packs with and without it. Returns the shared text at each step.
-fn text_over_an_offered_pack(version: [u32; 3]) -> [String; 3] {
+fn text_over_an_offered_pack(version: [u32; 3], required: bool) -> [String; 3] {
     use client_packs::resource_packs::join::{JoinBases, prepare_join};
     use server_experience::policy::MARKER_PATH;
 
@@ -126,7 +126,7 @@ fn text_over_an_offered_pack(version: [u32; 3]) -> [String; 3] {
             offered.archive_bytes().to_vec(),
         ),
     ])
-    .with_required(true);
+    .with_required(required);
     let game_data = protocol::GameData::default();
     let joined = prepare_join(
         &pack_runtime::prepare_session_packs(handoff, &game_data, u64::MAX),
@@ -161,9 +161,9 @@ fn text_over_an_offered_pack(version: [u32; 3]) -> [String; 3] {
 }
 
 #[test]
-fn an_active_copy_of_a_required_server_pack_applies_in_its_place() {
+fn an_active_copy_of_an_optional_server_pack_applies_in_its_place() {
     assert_eq!(
-        text_over_an_offered_pack([1, 1, 31]),
+        text_over_an_offered_pack([1, 1, 31], false),
         ["player", "server", "player"]
     );
 }
@@ -171,6 +171,11 @@ fn an_active_copy_of_a_required_server_pack_applies_in_its_place() {
 #[test]
 fn another_version_of_a_server_pack_stays_below_it() {
     for version in [[1, 1, 30], [1, 1, 32]] {
-        assert_eq!(text_over_an_offered_pack(version), ["server"; 3]);
+        assert_eq!(text_over_an_offered_pack(version, false), ["server"; 3]);
     }
+}
+
+#[test]
+fn required_stacks_suppress_globals_at_join_and_reload() {
+    assert_eq!(text_over_an_offered_pack([1, 1, 31], true), ["server"; 3]);
 }

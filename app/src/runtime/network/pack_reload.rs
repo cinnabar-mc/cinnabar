@@ -218,6 +218,8 @@ pub(crate) struct PackReload {
     /// When the newest global stack was requested; the publication log reports latency from it.
     requested_at: Option<Instant>,
     previous: Option<PackApplication>,
+    /// Restore startup definitions before another frame can consume the retired session.
+    reset_environment: bool,
     aim_assist_textures: [Option<Arc<render_scene::AimAssistTexture>>; 2],
     previous_assets: Option<Arc<assets::RuntimeAssets>>,
     /// Recently joined stacks, which stand in for a missing previous application.
@@ -239,6 +241,7 @@ impl Default for PackReload {
             last_duration: None,
             requested_at: None,
             previous: None,
+            reset_environment: false,
             aim_assist_textures: Default::default(),
             previous_assets: None,
             kept: resource_packs::compiled_stacks(),
@@ -341,11 +344,12 @@ impl PackReload {
         self.last_duration
     }
 
-    /// Retains server-owned facts while keeping user packs below the server stack.
+    /// Retains the server layers and their composition policy throughout the session.
     pub(super) fn begin_session(&mut self, generation: u64, packs: &PackApplication) {
         self.aim_assist_textures = packs.aim_assist_textures.clone();
         self.replace_previous(Some(packs.clone()));
         self.previous_assets = None;
+        self.reset_environment = true;
         self.scope = ReloadScope::Session {
             generation,
             server: match &packs.server {
@@ -379,6 +383,7 @@ impl PackReload {
             return;
         }
         self.scope = ReloadScope::Menu;
+        self.reset_environment = true;
         self.aim_assist_textures = Default::default();
         self.replace_previous(None);
         self.revision += 1;
@@ -511,7 +516,8 @@ impl PackReload {
         let work = move || {
             let start = Instant::now();
             let _zone = bevy::log::info_span!("pack_apply.prepare").entered();
-            let result = ValidatedPackStack::compose_session(&globals, &server)
+            let result = inputs
+                .session_stack(Some(&globals), &server)
                 .map_err(|error| error.to_string())
                 .map(|stack| {
                     let mut changes = {
@@ -528,7 +534,6 @@ impl PackReload {
                         changes.atmosphere = true;
                         changes.particles = true;
                     }
-                    let stack = Arc::new(stack);
                     let view = resource_pack::LayeredPackView::new(stack.clone());
                     // Environment layers and the other subscribers read the stack independently.
                     let (environment, mut application) = parallel(
@@ -713,6 +718,9 @@ pub(crate) fn reload_resource_packs(
     reload
         .globals
         .capture(&world.runtime_assets, &environment, equipment.as_deref());
+    if std::mem::take(&mut reload.reset_environment) {
+        environment.restore_base();
+    }
     let gpu_reload = gpu_reload.as_deref();
     if let (Some(gpu), Some(current)) = (gpu_reload, textures.as_deref()) {
         start_early_geometry(&mut reload, world.stream(), current, &chunks, gpu);

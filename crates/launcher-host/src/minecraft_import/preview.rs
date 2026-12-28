@@ -23,6 +23,7 @@ pub(super) struct Preview {
     pub selection: Vec<resource_pack::ActivePack>,
     pub skipped: usize,
     pub body: String,
+    pub world_guidance: String,
 }
 
 /// Reads just the allowlisted files and user pack directory for one selected profile.
@@ -40,7 +41,7 @@ pub(super) fn prepare(source: &Source, state: &UserState, library: &GlobalPackLi
         .map_or_else(ParsedGlobalSelection::default, |bytes| {
             resource_pack::parse_global_selection(&bytes)
         });
-    let packs = super::packs::prepare(source, &selection.entries, library, &mut skipped);
+    let (packs, world) = super::packs::prepare(source, &selection.entries, library, &mut skipped);
     let (merged, duplicates) = merge_servers(&state.servers, &servers.entries);
     skipped += options.skipped + servers.skipped + selection.skipped + duplicates;
     let mut checked = state.settings.clone();
@@ -87,8 +88,17 @@ pub(super) fn prepare(source: &Source, state: &UserState, library: &GlobalPackLi
                 .map(|pack| pack.name.as_str())
         })
         .collect::<Vec<_>>();
+    let world_guidance = world.world_pack_guidance();
+    let world_section = if world.world_packs.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "\n\nWorld packs (not copied)\n{}\n{world_guidance}",
+            names(world.world_packs.iter().map(String::as_str))
+        )
+    };
     let body = format!(
-        "{}\n\nSettings ({})\n{}\n\nNew servers ({})\n{}\n\nResource packs ({})\n{}\n\nActive packs, highest priority first ({})\n{}\n\nSkipped: {skipped} unsupported, duplicate or unavailable entries.\n\nRevert later in Settings; copied packs stay installed.",
+        "{}\n\nSettings ({})\n{}\n\nNew servers ({})\n{}\n\nResource packs ({})\n{}\n\nActive packs, highest priority first ({})\n{}{world_section}\n\nSkipped: {skipped} unsupported, duplicate or unavailable entries.\n\nRevert later in Settings; copied packs stay installed.",
         source.label,
         options.count(),
         options.summary(),
@@ -108,6 +118,7 @@ pub(super) fn prepare(source: &Source, state: &UserState, library: &GlobalPackLi
         selection: ordered,
         skipped,
         body,
+        world_guidance,
     }
 }
 

@@ -140,7 +140,9 @@ impl LoginSequence {
             settings.view_distance_chunks,
             |start_game, item_registry| {
                 prepared_job = Some(preparation.submit(move || {
-                    prepare(packs, GameData::from_wire(&start_game, &item_registry))
+                    let mut data = GameData::from_wire(&start_game, &item_registry);
+                    data.pack_metadata = handoff.pack_metadata.map(Arc::from);
+                    prepare(packs, data)
                 }));
             },
         )
@@ -316,7 +318,9 @@ fn resource_pack_handoff(
             ))
         })
         .collect::<Result<Vec<_>, ProtocolError>>()?;
-    Ok(ResourcePackHandoff::from_archives(archives).with_required(handoff.packs_required))
+    Ok(ResourcePackHandoff::from_archives(archives)
+        .with_required(handoff.packs_required)
+        .with_stack_required(handoff.stack_required.unwrap_or(handoff.packs_required)))
 }
 
 #[cfg(all(test, unix))]

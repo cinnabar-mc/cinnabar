@@ -51,6 +51,11 @@ pub(super) fn model_with(
             let start = quads.len();
             quads.extend((start..start + count as usize).map(|index| ModelQuad {
                 material: quad_materials[index % quad_materials.len()],
+                flags: if flags == assets::MODEL_TEMPLATE_FLAG_FENCE_WOOD {
+                    BlockFace::ALL[index % BlockFace::ALL.len()].model_quad_face_id()
+                } else {
+                    quad.flags
+                },
                 ..quad
             }));
             template

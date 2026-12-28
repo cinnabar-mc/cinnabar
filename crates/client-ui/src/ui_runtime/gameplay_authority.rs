@@ -763,10 +763,16 @@ impl UiRuntime {
                 }
             }
             let path = identifier.strip_prefix("minecraft:").unwrap_or(identifier);
-            for key in [format!("item.{path}.name"), format!("tile.{path}.name")] {
-                if let Some(value) = self.translation(&key) {
-                    return value.as_ref().to_owned();
-                }
+            if let Some(value) = self.translation(&format!("item.{path}.name")) {
+                return value.to_string();
+            }
+            if path.contains(':')
+                && let Some(value) = self.translation(&format!("item.{path}"))
+            {
+                return value.to_string();
+            }
+            if let Some(value) = self.translation(&format!("tile.{path}.name")) {
+                return value.to_string();
             }
         }
         super::item_facts::mechanical_display_name(identifier)

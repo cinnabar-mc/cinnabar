@@ -248,7 +248,7 @@ func (c *Cache) Store(ctx context.Context, key minecraft.ResourcePackCacheKey, p
 		return err
 	}
 	defer release()
-	if pack == nil || !key.Matches(pack) {
+	if !matches(key, pack) {
 		return errors.New("packcache: resource pack does not match key")
 	}
 	if key.Size > c.quota {
@@ -498,6 +498,7 @@ func objectName(key minecraft.ResourcePackCacheKey) (string, error) {
 	if key.UUID == [16]byte{} || key.Size > uint64(^uint(0)>>1) || key.Size > math.MaxInt64 || len(key.Version) == 0 || len(key.Version) > maxVersionBytes || !utf8.ValidString(key.Version) {
 		return "", errors.New("packcache: invalid resource pack key")
 	}
+	key.Version = canonicalVersion(key.Version)
 	h := sha256.New()
 	h.Write(key.UUID[:])
 	var lengths [10]byte
@@ -542,7 +543,7 @@ func readVerified(ctx context.Context, path string, key minecraft.ResourcePackCa
 		return nil, false, nil
 	}
 	pack, err := resource.ReadBytes(data)
-	if err != nil || !key.Matches(pack) {
+	if err != nil || !matches(key, pack) {
 		return nil, false, nil
 	}
 	return pack, true, nil

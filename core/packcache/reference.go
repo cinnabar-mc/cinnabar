@@ -16,7 +16,11 @@ func (c *Cache) Reference(pack *resource.Pack) (path string, checksum [32]byte, 
 	if pack == nil {
 		return "", checksum, nil, errors.New("packcache: nil pack")
 	}
-	key := minecraft.ResourcePackCacheKey{UUID: pack.UUID(), Version: pack.Version(), Size: uint64(pack.Size())}
+	version, err := archiveVersion(pack)
+	if err != nil {
+		return "", checksum, nil, err
+	}
+	key := minecraft.ResourcePackCacheKey{UUID: pack.UUID(), Version: version, Size: uint64(pack.Size())}
 	name, finish, err := c.acquire(key)
 	if err != nil {
 		return "", checksum, nil, err

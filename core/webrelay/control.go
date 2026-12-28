@@ -19,14 +19,15 @@ import (
 
 // hello identifies a reliable channel before any account or play operation.
 type hello struct {
-	Join        uint64   `json:"join,omitempty"`
-	Version     uint32   `json:"version"`
-	Channel     string   `json:"channel"`
-	Channels    []string `json:"channels,omitempty"`
-	Resume      string   `json:"resume,omitempty"`
-	Generation  uint64   `json:"generation,omitempty"`
-	UserAgent   string   `json:"user_agent,omitempty"`
-	AppleMobile bool     `json:"apple_mobile,omitempty"`
+	PackMetadata bool     `json:"pack_metadata,omitempty"`
+	Join         uint64   `json:"join,omitempty"`
+	Version      uint32   `json:"version"`
+	Channel      string   `json:"channel"`
+	Channels     []string `json:"channels,omitempty"`
+	Resume       string   `json:"resume,omitempty"`
+	Generation   uint64   `json:"generation,omitempty"`
+	UserAgent    string   `json:"user_agent,omitempty"`
+	AppleMobile  bool     `json:"apple_mobile,omitempty"`
 }
 
 // browserUserAgent prefers framed browser metadata when the transport omits HTTP user-agent headers.
@@ -275,7 +276,7 @@ func (relay *Relay) runPlay(ctx context.Context, conn net.Conn, client netip.Add
 	if !session.claimPackJoin(controlCtx, request.Join) {
 		return
 	}
-	delivery := proxy.SessionPackStream{Join: request.Join}
+	delivery := proxy.SessionPackStream{Join: request.Join, PackMetadata: request.PackMetadata}
 	if transport, ok := conn.(*transportConn); ok {
 		delivery.Open = func(ctx context.Context) (io.WriteCloser, error) {
 			stream, err := transport.session.OpenUniStreamSync(ctx)

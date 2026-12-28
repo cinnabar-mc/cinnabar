@@ -94,6 +94,24 @@ fn server_ui_reservation_keeps_eight_full_page_images_resident_in_one_frame() {
 }
 
 #[test]
+fn named_pack_images_stay_resident_when_they_start_the_frame() {
+    let art = png(768, 768);
+    let files: Vec<_> = (0..5)
+        .map(|i| (format!("textures/ui/form{i}.png"), art.clone()))
+        .collect();
+    let pack = pack_view(&files);
+    let id = pack.stack().packs()[0].pack_id().to_string();
+    let mut atlas = ServerAtlas::new(&[], Some(pack), crate::pages::SERVER_UI_PAGES)
+        .with_native_sheets(true)
+        .with_image_work(ImageWork::inline());
+    atlas.begin_frame();
+    let placements =
+        atlas.require_pack_images(files.iter().map(|(path, _)| (id.as_str(), path.as_str())));
+    assert_eq!(placements.len(), files.len());
+    assert!(placements.iter().all(Option::is_some), "{placements:?}");
+}
+
+#[test]
 fn cold_loading_backdrop_precedes_an_expensive_title_decode() {
     let files = vec![
         ("textures/ui/title.png".to_owned(), png(1992, 669)),

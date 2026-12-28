@@ -177,9 +177,8 @@ pub(crate) fn configure_particles(app: &mut App) {
             drive_particles
                 .run_if(resource_exists::<PhysicsCollisionRegistries>)
                 .after(client_presentation::camera::FlyCameraUpdateSet)
-                .after(client_state::ClientFrameSet::ActorPreparation)
-                // Cosmetic emitters follow the attachments this frame's actor finalization placed.
-                .after(client_state::ClientFrameSet::ActorFinalization)
+                // Hand locators need this frame's published bones alongside its hand FOV.
+                .after(client_state::ClientFrameSet::ActorPublication)
                 // A late session end's restart can wait for the end of the frame.
                 .after_ignore_deferred(crate::environment::update_seasonal_foliage),
         );
@@ -701,6 +700,8 @@ type ParticleFrameContext<'w, 's> = (
     Option<Res<'w, client_presentation::actor_publication::GroundEffectWearers>>,
     Option<Res<'w, client_interaction::movement::MovementTicker>>,
     Local<'s, sim::ParticleCollisionScratch>,
+    Option<Res<'w, render_scene::ActorRenderFrame>>,
+    Option<Res<'w, render_scene::HandRigScene>>,
 );
 
 #[allow(clippy::too_many_arguments)]
@@ -736,6 +737,8 @@ fn drive_particles(
         ground_wearers,
         movement,
         mut scratch,
+        actors,
+        hand,
     ): ParticleFrameContext<'_, '_>,
 ) {
     let (time, actor_alpha) = frame_time;
@@ -884,6 +887,14 @@ fn drive_particles(
     }
     let mut actor_frame =
         ActorParticleFrame::new(stream, actor_alpha.as_ref().map_or(0.0, |alpha| alpha.0));
+    if first_person
+        && let Some(actors) = actors.as_deref()
+        && let Some(fov) = hand
+            .as_deref()
+            .and_then(render_scene::HandRigScene::model_layers)
+    {
+        actor_frame.set_hand(&actors.rig, view, projection, fov);
+    }
     queue_actor_particles(&mut actor_frame, &mut system, &mut inbox.actor_commands);
     route_actor_particles(&mut system, &mut inbox.actor_commands);
     play_clip_effects(&mut actor_frame, &mut system, inbox.clip_effects.drain(..));

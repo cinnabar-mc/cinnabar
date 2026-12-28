@@ -130,20 +130,24 @@ fn overlays_remain_flat_for_positive_ticks_and_restart_on_real_damage() {
     );
 }
 
-#[test]
-fn wither_spawn_fade_reaches_pack_body_without_authored_overlay() {
-    use crate::presentation::{actors, entity_layers};
-
-    let wither = assets::facts::VanillaEntity::Wither.identifier();
+/// Creates a replacement body with a single controller and optional damage tint.
+fn pack_body(identifier: &str, hurt: bool) -> (WorldStream, render_model::ActorArtworkPages) {
+    let mut controller = serde_json::json!({
+        "geometry":"Geometry.default","materials":[{"*":"Material.default"}],
+        "textures":["Texture.default"],"ignore_lighting":true
+    });
+    if hurt {
+        controller["is_hurt_color"] = serde_json::json!({"r":0,"g":0,"b":0,"a":0});
+    }
     let mut texture = std::io::Cursor::new(Vec::new());
     image::RgbaImage::from_pixel(1, 1, image::Rgba([30, 40, 50, 255]))
         .write_to(&mut texture, image::ImageFormat::Png)
         .unwrap();
     let pack = pack_entity_compiler::compile_actor_pack(vec![
         ("textures/fixture.png".into(), texture.into_inner()),
-        ("entity/wither.json".into(), serde_json::to_vec(&serde_json::json!({
+        ("entity/fixture.json".into(), serde_json::to_vec(&serde_json::json!({
             "format_version": "1.10.0", "minecraft:client_entity": {"description": {
-                "identifier": wither, "materials": {"default": "entity"},
+                "identifier": identifier, "materials": {"default": "entity"},
                 "textures": {"default": "textures/fixture"},
                 "geometry": {"default": "geometry.fixture"},
                 "render_controllers": ["controller.render.fixture"]
@@ -155,12 +159,9 @@ fn wither_spawn_fade_reaches_pack_body_without_authored_overlay() {
                 "bones":[{"name":"body","pivot":[0,0,0],"cubes":[{"origin":[0,0,0],"size":[4,4,4],"uv":[0,0]}]}]
             }]
         }"#.to_vec()),
-        ("render_controllers/fixture.json".into(), br#"{
-            "format_version":"1.8.0","render_controllers":{"controller.render.fixture":{
-                "geometry":"Geometry.default","materials":[{"*":"Material.default"}],
-                "textures":["Texture.default"],"ignore_lighting":true
-            }}
-        }"#.to_vec()),
+        ("render_controllers/fixture.json".into(), serde_json::to_vec(&serde_json::json!({
+            "format_version":"1.8.0","render_controllers":{"controller.render.fixture":controller}
+        })).unwrap()),
     ])
     .unwrap()
     .unwrap();
@@ -170,13 +171,51 @@ fn wither_spawn_fade_reaches_pack_body_without_authored_overlay() {
         &Default::default(),
     );
     let entities = Arc::new(assets::RuntimeEntityAssets::from_compiled(pack.entities).unwrap());
-    let mut stream = actor_stream(
+    let stream = actor_stream(
         1,
         protocol::ActorKind::Entity {
-            identifier: wither.into(),
+            identifier: identifier.into(),
         },
         Some(entities),
     );
+    (stream, artwork)
+}
+
+#[test]
+fn transparent_hurt_color_cancels_the_inherited_flash_on_body_and_equipment() {
+    use crate::presentation::{actors, entity_layers};
+
+    for authored in [false, true] {
+        let (mut stream, artwork) = pack_body("custom:target", authored);
+        event(&mut stream, 2, ActorStatusKind::Hurt);
+        stream.advance_actor_interpolation_frame(1);
+        let world = stream.authority();
+        let actor = world.actor(2).unwrap();
+        let rig = world.actor_rig(2).unwrap();
+        let body = actors::entity_rig_presentation(&rig, actor, &artwork, 1.0).unwrap();
+        let mut batch = actors::select_actor_presentations(1, false, None, [body]);
+        let mut frame = world.actor_render_frame(1.0);
+        let sampled = frame.layers_with_skin(2).unwrap();
+        let body = &batch.submissions[0];
+        assert_ne!(body.overlay_rgba8, 0);
+        let expected = if authored { 0 } else { body.overlay_rgba8 };
+        let style = entity_layers::controller_style(body, &sampled.render, &artwork, false);
+        entity_layers::apply_render_layers_cached(
+            &mut batch,
+            |_| Some(sampled.clone()),
+            &artwork,
+            &mut Default::default(),
+        );
+        assert_eq!(batch.submissions[0].overlay_rgba8, expected);
+        assert_eq!(style.overlay_rgba8, expected);
+    }
+}
+
+#[test]
+fn wither_spawn_fade_reaches_pack_body_without_authored_overlay() {
+    use crate::presentation::{actors, entity_layers};
+
+    let (mut stream, artwork) = pack_body(assets::facts::VanillaEntity::Wither.identifier(), false);
     stream
         .submit(
             2,
