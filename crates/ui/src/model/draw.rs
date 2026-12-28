@@ -534,6 +534,29 @@ impl TextWindow {
     }
 }
 
+/// Quads one label may draw. Marks stacked on one letter share its place, so no clip hides
+/// them; the rest of the frame keeps the remaining quarter of the vertex limit.
+const MAX_LABEL_QUADS: usize = UiLimits::MAX_UI_VERTICES / 4 * 3 / 4;
+
+/// The indexed glyphs each of a label's `passes` draws: those `window` shows, up to the
+/// label's quads. A bold glyph takes two, its second copy offset.
+pub(super) fn drawn_glyphs(
+    layout: &crate::TextLayout,
+    window: Option<TextWindow>,
+    passes: usize,
+) -> impl Iterator<Item = (usize, &GlyphQuad)> {
+    let mut left = MAX_LABEL_QUADS / passes;
+    let glyphs = layout.glyphs().iter().enumerate();
+    glyphs
+        .filter(move |(_, glyph)| window.is_none_or(|window| window.shows(glyph)))
+        .take_while(move |(_, glyph)| {
+            let quads = 1 + usize::from(glyph.style.bold);
+            let fits = quads <= left;
+            left = left.saturating_sub(quads);
+            fits
+        })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn emit_text(
     layout: &crate::TextLayout,
@@ -570,10 +593,7 @@ fn emit_text(
         TextShadow::Offset64(offset_64) => Some((scale * offset_64 as f32 / 64.0, true)),
     };
     for (offset, shadowed) in shadow_pass.into_iter().chain(std::iter::once((0.0, false))) {
-        for (index, glyph) in layout.glyphs().iter().enumerate() {
-            if window.is_some_and(|window| !window.shows(glyph)) {
-                continue;
-            }
+        for (index, glyph) in drawn_glyphs(layout, window, shadow.passes()) {
             let glyph_bounds = UiRect::new(
                 UiPoint::new(
                     bounds.min().x() + glyph.bounds_64[0] as f32 / 64.0 + offset,

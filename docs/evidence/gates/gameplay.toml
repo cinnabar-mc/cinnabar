@@ -360,7 +360,7 @@ id = "gameplay-late-inventory-answers"
 kind = "defect"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
 paths = ["crates/inventory/src/inventory_ledger/queue.rs", "docs/reference/inventory-sparse-prediction.md"]
-summary = "A request unanswered after 1.5 seconds is dropped by the next full refresh, or once its window's close goes unanswered as long, and an item registry change can drop any request, so a later acceptance can leave stale cells; the native client keeps the prediction until the answer or the close reply."
+summary = "A request unanswered after 1.5 seconds is dropped by the next full refresh, or once its window's close goes unanswered as long; a replaced or server-closed window and an item registry change drop requests at once; so a later acceptance can leave stale cells; the native client keeps the prediction until the answer or the close reply."
 closes_when = "Late answers settle as native, and gestures over a slow server match retail."
 
 [[gap]]

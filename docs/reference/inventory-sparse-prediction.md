@@ -78,4 +78,5 @@ As in vanilla, a late answer does not refuse gestures on the cells it concerns. 
 unanswered prediction stays presented, later gestures build on it, and the answer still
 settles it. Unlike vanilla, a request unanswered after `INVENTORY_REQUEST_TIMEOUT_MILLIS`
 is dropped once the server restates every surface it touched, or once its window's close
-goes unanswered as long. The refusals that remain are gaps in the gameplay ledger.
+goes unanswered as long. A window the server closes or replaces drops its requests at once.
+The refusals that remain are gaps in the gameplay ledger.
