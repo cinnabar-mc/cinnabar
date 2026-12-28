@@ -42,7 +42,7 @@ pub fn load_for(layout: &InstallLayout) -> io::Result<ClientRandomId> {
     }
 }
 
-/// Reuses a nonzero signed ID or saves a new full-width OS-random value before returning it.
+/// Reuses a nonzero signed ID or, as Minecraft does, saves 64 secure random bits as a bare signed decimal.
 pub fn load(root: &Path) -> io::Result<ClientRandomId> {
     load_with_entropy(root, |bytes| {
         getrandom::fill(bytes).map_err(|error| io::Error::other(error.to_string()))
@@ -83,7 +83,7 @@ fn load_with_entropy(
         }
     };
     let mut temporary = tempfile::NamedTempFile::new_in(root)?;
-    writeln!(temporary, "{}", id.get())?;
+    write!(temporary, "{}", id.get())?;
     temporary.as_file().sync_all()?;
     temporary.persist(&path).map_err(|error| error.error)?;
     Ok(id)
@@ -179,7 +179,7 @@ mod tests {
                 id
             );
             assert_eq!(
-                fs::read_to_string(root.join(FILE_NAME)).unwrap().trim(),
+                fs::read_to_string(root.join(FILE_NAME)).unwrap(),
                 value.to_string()
             );
         }
