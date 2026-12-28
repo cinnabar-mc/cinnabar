@@ -134,7 +134,7 @@ mod tests {
                 dimension: 0,
                 runtime_id: 7,
                 tick: 0,
-                metadata: [ActorMetadata {
+                metadata: [protocol::ActorMetadata {
                     key,
                     value: ActorMetadataValue::Flags(1 << ActorFlag::NoAI.wire_value()),
                 }]
