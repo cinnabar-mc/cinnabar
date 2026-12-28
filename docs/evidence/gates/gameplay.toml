@@ -172,7 +172,7 @@ id = "gameplay-hotbar-packet-order"
 kind = "defect"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
 paths = ["app/src/hotbar.rs", "crates/gameplay/src/ordered_interactions.rs"]
-summary = "The native packet order of coalesced hotbar announcements and same-frame hand actions is incomplete: a press during an accepted release expires, uses and picks still announce the slot ahead of themselves without a retail comparison, and mouse-wheel order is unverified."
+summary = "The native packet order of coalesced hotbar announcements and same-frame hand actions is incomplete: a press during an accepted release expires, uses and picks still announce the slot ahead of themselves without a retail comparison, and queued attacks and mouse-wheel order are unverified."
 closes_when = "A retail capture matches byte for byte."
 
 [[gap]]
