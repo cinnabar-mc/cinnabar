@@ -174,8 +174,8 @@ mod tests {
         }
         assert_eq!(
             HudPlacement::from_settings(&SettingsOptions::default()),
-            HudPlacement::new(false, true),
-            "vanilla Bedrock's hotbar height and bottom chat are the defaults"
+            HudPlacement::new(true, true),
+            "top chat and Bedrock hotbar height are the defaults"
         );
     }
 }

@@ -3,7 +3,7 @@
 //! each test skips when it is absent.
 
 use json_ui::{Draw, DrawNode};
-use launcher::menu::settings_options::SettingId;
+use launcher::menu::settings_options::{CHAT_INPUT_OPTION, SettingId, SettingsOptions};
 
 use super::engine_hud_tests::{engine_presentation, engine_presentation_with};
 use super::*;
@@ -289,6 +289,9 @@ fn open_chat_draws_the_java_line_with_history_and_the_hud() {
         );
         return;
     };
+    let mut settings = SettingsOptions::default();
+    settings.set(CHAT_INPUT_OPTION.id.index(), CHAT_INPUT_OPTION.min);
+    presentation.set_chat_settings_snapshot((Arc::new(settings), None));
     let mut runtime = gameplay_runtime(&mut player_runtime);
     chat(
         &mut player_runtime,
@@ -465,6 +468,9 @@ fn server_suggestion_offset_keeps_the_builtin_anchor_and_hits() {
         );
         return;
     };
+    let mut settings = SettingsOptions::default();
+    settings.set(CHAT_INPUT_OPTION.id.index(), CHAT_INPUT_OPTION.min);
+    presentation.set_chat_settings_snapshot((Arc::new(settings), None));
     let mut runtime = UiRuntime::new(1);
     runtime.open_chat(&mut player_runtime);
     suggestions(&mut player_runtime, &mut runtime, 4);
