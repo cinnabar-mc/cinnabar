@@ -29,13 +29,38 @@ fn has_carriers(directory: &Path) -> bool {
 }
 
 impl InstallLayout {
-    /// Prefer the bundle's assets, then a complete set copied into the app's Documents/data.
-    /// Both mirror `.local/` so iOS never starts the desktop preparation helper.
+    /// Carriers supplied with the app: the bundle's, or else a complete set copied into its
+    /// Documents/data. Both mirror `.local/`; nothing here says they fit this build.
+    #[must_use]
+    pub fn ios_supplied(resource_root: PathBuf, container: &Path, executable: PathBuf) -> Self {
+        let mut layout = Self::ios_bundled(resource_root, container, executable);
+        let prepared = layout.prepared_assets_dir();
+        let prepared_pack = layout.user_data_root.join(vanilla_pack_relative());
+        if has_carriers(&prepared)
+            && !has_carriers(&layout.compiled_assets)
+            && nonempty_file(&prepared_pack.join("manifest.json"))
+        {
+            // The pack follows its carriers. The pinned physics registry stays in the IPA.
+            layout.resource_root = layout.user_data_root.clone();
+            layout.compiled_assets = prepared;
+        }
+        layout
+    }
+
+    /// Carriers that first-run setup prepares in Documents/data from the bundle's prep kit.
     #[must_use]
     pub fn ios(resource_root: PathBuf, container: &Path, executable: PathBuf) -> Self {
+        let mut layout = Self::ios_bundled(resource_root, container, executable);
+        layout.installed = true;
+        layout.compiled_assets = layout.prepared_assets_dir();
+        layout
+    }
+
+    /// The read-only bundle's resources with the container's writable roots.
+    fn ios_bundled(resource_root: PathBuf, container: &Path, executable: PathBuf) -> Self {
         let documents = container.join("Documents");
         let runtime_root = container.join("tmp/run");
-        let mut layout = Self {
+        Self {
             installed: false,
             compiled_assets: resource_root.join("assets/compiled"),
             physics_registry: resource_root
@@ -48,18 +73,7 @@ impl InstallLayout {
             user_data_root: documents.join("data"),
             transient_runtime_root: runtime_root.clone(),
             runtime_root,
-        };
-        let prepared = layout.prepared_assets_dir();
-        let prepared_pack = layout.user_data_root.join(vanilla_pack_relative());
-        if has_carriers(&prepared)
-            && !has_carriers(&layout.compiled_assets)
-            && nonempty_file(&prepared_pack.join("manifest.json"))
-        {
-            // The pack follows its carriers. The pinned physics registry stays in the IPA.
-            layout.resource_root = layout.user_data_root.clone();
-            layout.compiled_assets = prepared;
         }
-        layout
     }
 }
 
@@ -131,7 +145,7 @@ mod tests {
         stage_pack(&resources);
         stage_carriers(&container.join("Documents/data/assets/compiled"));
         stage_pack(&container.join("Documents/data"));
-        let layout = InstallLayout::ios(resources.clone(), &container, executable.clone())
+        let layout = InstallLayout::ios_supplied(resources.clone(), &container, executable.clone())
             .with_prepared_assets();
         assert!(!layout.is_installed());
         assert_eq!(layout.compiled_assets, resources.join("assets/compiled"));
@@ -159,7 +173,8 @@ mod tests {
         let bundle = root.path().join("Cinnabar.app");
         let resources = bundle.join("local");
         let home = root.path().join("guest");
-        let resolve = || InstallLayout::ios(resources.clone(), &home, bundle.join("Cinnabar"));
+        let resolve =
+            || InstallLayout::ios_supplied(resources.clone(), &home, bundle.join("Cinnabar"));
         stage_pack(&resources);
         let bundled = resolve();
         stage_carriers(&bundled.prepared_assets_dir());
@@ -181,7 +196,8 @@ mod tests {
         let bundle = host.join("Applications/app.cinnabar.client.app");
         let resources = bundle.join("local");
         let guest = host.join("Data/Application/Guest");
-        let resolve = || InstallLayout::ios(resources.clone(), &guest, bundle.join("Cinnabar"));
+        let resolve =
+            || InstallLayout::ios_supplied(resources.clone(), &guest, bundle.join("Cinnabar"));
         let bundled = resolve();
         let prepared = bundled.prepared_assets_dir();
         stage_carriers(&prepared);
@@ -217,7 +233,8 @@ mod tests {
         stage_carriers(&home.join("Documents/data/assets/compiled"));
         stage_pack(&home.join("Documents/data"));
         let bundle = root.path().join("Cinnabar.app");
-        let layout = InstallLayout::ios(bundle.join("local"), &home, bundle.join("Cinnabar"));
+        let layout =
+            InstallLayout::ios_supplied(bundle.join("local"), &home, bundle.join("Cinnabar"));
         let world = layout.world_assets();
         assert!(world.starts_with(layout.prepared_assets_dir()));
         let custom = root.path().join("override/custom.mcbea");
@@ -232,6 +249,32 @@ mod tests {
         assert_eq!(
             select_asset_path_with_default(None, Some(Default::default()), &world).path,
             world
+        );
+    }
+    /// Setup reads the kit from the signed bundle but must write everything to the container,
+    /// even when the bundle or Documents holds carriers from another build.
+    #[test]
+    fn prepared_carriers_live_in_the_container_while_the_kit_stays_in_the_bundle() {
+        let root = tempfile::tempdir().unwrap();
+        let resources = root.path().join("Cinnabar.app/local");
+        let home = root.path().join("home");
+        stage_carriers(&resources.join("assets/compiled"));
+        stage_pack(&resources);
+        let layout = InstallLayout::ios(
+            resources.clone(),
+            &home,
+            root.path().join("Cinnabar.app/Cinnabar"),
+        );
+        assert!(layout.is_installed());
+        assert_eq!(layout.prep_kit(), resources.join("prep-kit"));
+        assert!(layout.physics_registry.starts_with(&resources));
+        let data = home.join("Documents/data");
+        assert_eq!(layout.compiled_assets, data.join("assets/compiled"));
+        assert_eq!(layout.compiled_assets, layout.prepared_assets_dir());
+        assert_eq!(layout.prepare_workspace(), data.join("prepare"));
+        assert_eq!(
+            layout.vanilla_pack_dir(),
+            data.join(vanilla_pack_relative())
         );
     }
 }

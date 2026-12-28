@@ -8,12 +8,15 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail};
-use assets::carriers::{self, COMPILED_DIR};
+use assets::carriers::{
+    self, COMPILED_DIR,
+    preparation::{Event, Selection},
+};
 use diagnostics::session_log::{Family, Retention, SessionLog, SharedLog};
 
 use super::{
     download, next,
-    runner::{self, Compiler, Event, Selection},
+    runner::{self, Compiler},
     status::{Phase, Status},
 };
 use launcher::install_layout::InstallLayout;

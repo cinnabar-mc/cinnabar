@@ -31,9 +31,9 @@ pub(super) fn compile(
         return Err("vocabulary archive does not match the pinned SHA-256".into());
     }
     vanilla_pack::unpack(&paths, &UnpackLimits::PINNED, &|| false)?;
-    let (vocabulary, actors) = asset_compiler::vocabulary::generate(&paths.cache)?;
+    let (vocabulary, actors) = crate::vocabulary::generate(&paths.cache)?;
     let ui = ui_out
-        .map(|_| asset_compiler::ui_vocabulary::generate(&paths.cache))
+        .map(|_| crate::ui_vocabulary::generate(&paths.cache))
         .transpose()?;
     let mut outputs = vec![
         (out, vocabulary.as_slice()),

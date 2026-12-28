@@ -15,7 +15,7 @@ pub(super) fn compile_actor_assets_command(
     out: &Path,
     report: &Path,
     behavior_pack: Option<&Path>,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<String, Box<dyn std::error::Error>> {
     let root = fs::canonicalize(pack).map_err(|source| AssetError::Io {
         path: pack.into(),
         source,
@@ -33,10 +33,9 @@ pub(super) fn compile_actor_assets_command(
     report_bytes.push(b'\n');
     validate_output_bundle(out, report)?;
     write_output_bundle(&[(out, &compiled.bytes), (report, &report_bytes)])?;
-    println!(
+    Ok(format!(
         "compiled {} neutral actor bindings; {} observable fallbacks",
         compiled.report.bindings,
         compiled.report.fallbacks.len()
-    );
-    Ok(())
+    ))
 }

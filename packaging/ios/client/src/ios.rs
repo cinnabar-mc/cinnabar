@@ -1,10 +1,13 @@
 //! The bundle supplies the read-only resources and the app container the writable roots; the Go
-//! core is linked into this executable and runs in-process.
+//! core is linked into this executable and runs in-process. The first launch prepares the game's
+//! carriers here too, before the game starts.
 
 use std::{fs, io::Write, path::PathBuf};
 
 use anyhow::{Context, Result};
 use launcher::install_layout::{InstallLayout, configure_ios};
+
+use crate::setup;
 
 /// Names shared with `packaging/ios/build-ipa.sh` and `add-assets.py`.
 #[derive(serde::Deserialize)]
@@ -20,7 +23,13 @@ unsafe extern "C" {
 }
 
 pub(crate) fn main() {
-    let code = match run_client() {
+    exit(run_client());
+}
+
+/// Ends the process with `result`. UIKit's run loop never returns once the window opens, so this
+/// ends only failed starts.
+fn exit(result: Result<()>) -> ! {
+    let code = match result {
         Ok(()) => 0,
         Err(error) => {
             // The console mirrors into the session's client.log, the one place an iOS user can
@@ -34,7 +43,6 @@ pub(crate) fn main() {
             1
         }
     };
-    // UIKit's run loop never returns once the window opens, so this ends only failed starts.
     std::process::exit(code);
 }
 
@@ -47,11 +55,8 @@ fn run_client() -> Result<()> {
         .context("the app executable is outside its bundle")?;
     let container =
         PathBuf::from(std::env::var_os("HOME").context("iOS reported no app container directory")?);
-    let layout = InstallLayout::ios(
-        bundle.join(&runtime.resource_dir),
-        &container,
-        executable.clone(),
-    );
+    let resources = bundle.join(&runtime.resource_dir);
+    let layout = InstallLayout::ios(resources.clone(), &container, executable.clone());
     // Bridge endpoints whose socket path would not fit sun_path are relative to the working
     // directory, which must be this private runtime root before any core starts. Go's runtime
     // moves the working directory to the bundle while it initializes on a thread of its own, so
@@ -63,7 +68,22 @@ fn run_client() -> Result<()> {
         .with_context(|| format!("create {}", runtime_root.display()))?;
     std::env::set_current_dir(runtime_root)
         .with_context(|| format!("enter {}", runtime_root.display()))?;
-    configure_ios(layout)?;
+    // Carriers added to the app skip setup, but only when this build's compiler made them.
+    let supplied = InstallLayout::ios_supplied(resources, &container, executable.clone());
+    let layout = if first_run::supplied_current(&layout, &supplied) {
+        supplied
+    } else {
+        layout
+    };
+    configure_ios(layout.clone())?;
+    if layout.is_installed() && first_run::needs_preparation(&layout) {
+        cinnabar::lifecycle::start_setup();
+        return setup::run(layout, || exit(start_game()));
+    }
+    start_game()
+}
+
+fn start_game() -> Result<()> {
     if cinnabar::lifecycle::before_run(false, false)? {
         cinnabar::run(cinnabar::args::ClientArgs {
             force_vsync: true,

@@ -120,10 +120,19 @@ pub fn preload(rewritten: bool) {
     crate::app::startup::preload(&layout, rewritten);
 }
 
-/// Starts client logging and this session's log files, so Android's setup activity records its
-/// ownership check even when the player quits before [`preload`].
+/// Starts client logging and this session's log files, so mobile setup records what it did even
+/// when the player quits before the game starts.
 pub fn start_logging() {
     let _ = start_session(false);
+}
+
+/// Readies the process for iOS's in-process setup, which runs before [`before_run`]: its logs, the
+/// scene delegate UIKit looks up by name, and the shared pool, which keeps its first size.
+#[cfg(target_os = "ios")]
+pub fn start_setup() {
+    start_logging();
+    crate::thread_budget::ThreadBudget::configure_global_rayon();
+    client_shell::ios_scene::register_delegate();
 }
 
 /// Starts client logging, crash capture and this session's log files on the first call in the

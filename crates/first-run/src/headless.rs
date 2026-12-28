@@ -1,6 +1,7 @@
 //! Consent and ordered preparation for setup without a window or native dialogs.
 
 use std::{
+    cell::{Cell, RefCell},
     fs::{self, OpenOptions},
     io::Write,
     sync::atomic::{AtomicBool, Ordering},
@@ -12,7 +13,8 @@ use launcher::install_layout::InstallLayout;
 use launcher_host::local_worlds::WorldError;
 
 use crate::{
-    CONSENT_BODY, Outcome, Progress, consent_recorded, prepare, record_consent, reporter, runner,
+    CONSENT_BODY, GateHost, Outcome, Progress, Prompt, consent_recorded, prepare, record_consent,
+    reporter, runner,
     screen::Meter,
     setup_title,
     status::{Phase, Status},
@@ -146,6 +148,40 @@ pub fn prepare_headless(
         },
         &mut Installed,
     )
+}
+
+/// Prepares through `host`, for an app that shows setup itself and cannot close when setup stops:
+/// a failure offers to retry, and a run stopped by setting `cancel` returns to the consent screen,
+/// which starts it again. Returns whether the game can start; `false` means the host closed.
+pub fn prepare_with_host(
+    layout: &InstallLayout,
+    cancel: &AtomicBool,
+    host: &mut dyn GateHost,
+) -> bool {
+    let host = RefCell::new(host);
+    let open = Cell::new(true);
+    let ask = |prompt: &Prompt| {
+        open.set(host.borrow_mut().choose(prompt).is_some());
+        open.get()
+    };
+    loop {
+        cancel.store(false, Ordering::Relaxed);
+        let updating = updating(layout);
+        let outcome = prepare_headless(
+            layout,
+            cancel,
+            |_, _| ask(&Prompt::consent(updating)),
+            |update| host.borrow_mut().progress(update),
+        );
+        let prompt = match outcome {
+            Ok(Outcome::Prepared | Outcome::NotNeeded) => return true,
+            Ok(Outcome::Quit) => Prompt::consent(updating),
+            Err(error) => Prompt::failure(updating, format!("{error:#}")),
+        };
+        if !open.get() || !ask(&prompt) {
+            return false;
+        }
+    }
 }
 
 /// Runs the same setup flow with explicit preparation operations.

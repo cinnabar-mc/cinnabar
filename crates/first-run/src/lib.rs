@@ -4,7 +4,7 @@
 //! the pinned sample pack and the optional Java font. Android also prepares local worlds.
 //! A setup window in a child process shows desktop setup;
 //! without one, native dialogs do. Android's setup activity draws setup, gate included, on its
-//! startup screen.
+//! startup screen. The iOS app draws setup with UIKit and compiles in its own process.
 //! Progress is mirrored to `logs/first-run-status.json`.
 
 mod download;
@@ -26,7 +26,7 @@ use std::{fs, path::PathBuf, sync::atomic::AtomicBool};
 use anyhow::{Context, Result, bail};
 use sha2::{Digest, Sha256};
 
-pub use headless::prepare_headless;
+pub use headless::{prepare_headless, prepare_with_host};
 pub use next::prepare_next_release;
 pub use ownership::{Button, GateHost, Prompt, verify_with_host};
 use prepare::prepare;
@@ -82,9 +82,9 @@ fn ensure(layout: &InstallLayout, prepare: bool) -> Result<Outcome> {
             Outcome::NotNeeded
         });
     }
-    if cfg!(target_os = "android") {
-        // Android's setup activity runs the gate and `prepare_headless` before the game activity
-        // starts; a game restored after the process ended can only point back to it.
+    if cfg!(any(target_os = "android", target_os = "ios")) {
+        // Both hosts run the gate and preparation before the game starts; a game that Android
+        // restored after the process ended can only point back to them.
         if plan.verify {
             bail!(
                 "{}",
@@ -147,8 +147,17 @@ fn after_window(
 
 /// Whether required assets need setup. Local worlds are optional, so an unprepared server
 /// never blocks remote play. An unreadable kit is reported during setup.
-fn needs_preparation(layout: &InstallLayout) -> bool {
+pub fn needs_preparation(layout: &InstallLayout) -> bool {
     headless::assets_needed(layout)
+}
+
+/// Whether the carriers and pack `supplied` brings, such as those added to an IPA, were built for
+/// the kit `layout` ships, so the game can start on them without setup.
+pub fn supplied_current(layout: &InstallLayout, supplied: &InstallLayout) -> bool {
+    let carriers = &supplied.compiled_assets;
+    supplied.vanilla_pack_dir().is_dir()
+        && assets::carriers::required_present(carriers)
+        && prepare::check(layout, carriers).is_ok_and(|selection| selection.is_current())
 }
 
 /// An earlier set exists, so this run updates rather than sets up.

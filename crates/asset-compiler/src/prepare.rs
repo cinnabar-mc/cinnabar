@@ -1,5 +1,5 @@
-//! `assetc prepare`: builds every stale carrier in the carrier table in one process, running
-//! independent recipes in parallel and each recipe only after the carriers it reads.
+//! Builds every stale carrier in the carrier table in one process, running independent recipes in
+//! parallel and each recipe only after the carriers it reads.
 
 use std::{
     collections::HashMap,
@@ -9,64 +9,95 @@ use std::{
     path::PathBuf,
     sync::{Condvar, Mutex},
     thread,
-    time::{Duration, Instant},
+    time::Instant,
 };
 
-use assets::carriers::{self, COMPILED_DIR, Carrier, Input, Recipe, Sources, VANILLA_MANIFEST};
-use assets::java_font;
+use assets::{
+    carriers::{
+        self, Carrier, Input, Recipe, Sources, VANILLA_MANIFEST,
+        preparation::{Event, Selection},
+    },
+    java_font,
+};
 use pack_font_compiler::JavaFont;
-use serde_json::json;
 
-use super::{
-    Command,
-    prepare_plan::{Context, Entry, Plan, Stamp, plan, read_stamp, write_stamp},
-};
+use crate::command::{self, cli::Command, vanilla_pack_command};
+
+pub(crate) mod plan;
+use plan::{Context, Entry, Plan, Stamp, plan, plan_with_cache, read_stamp, write_stamp};
 
 /// Digest of the compiler's own sources, from the build script.
-pub(super) const COMPILER: &str = env!("ASSETC_SOURCE_SHA256");
+const COMPILER: &str = env!("ASSETC_SOURCE_SHA256");
 
-pub(super) struct Options {
-    pub root: PathBuf,
-    pub kit: Option<PathBuf>,
-    pub workspace: Option<PathBuf>,
-    pub out: Option<PathBuf>,
+/// One run's inputs, output directory and limits.
+pub struct Options {
+    pub sources: Sources,
+    /// Holds the unpacked sample pack and the Java font cache.
+    pub workspace: PathBuf,
+    pub out: PathBuf,
+    /// Carriers to build, plus the carriers they read; empty builds every carrier.
     pub only: Vec<String>,
-    pub check: bool,
-    pub json: bool,
+    /// The user accepted the Minecraft EULA, so missing inputs may be downloaded.
     pub accept_eula: bool,
     pub clouds_override: Option<PathBuf>,
+    /// Most carriers built at once; `None` means one per core.
     pub jobs: Option<usize>,
-    pub lifeline: bool,
 }
 
-pub(super) fn prepare(options: Options) -> Result<(), Box<dyn Error>> {
-    prepare_with(options, super::vanilla_pack_command::acquire_java_font)
+impl Options {
+    fn context(&self) -> Result<Context, Box<dyn Error>> {
+        Context::new(
+            self.sources.clone(),
+            self.workspace.clone(),
+            self.out.clone(),
+            self.clouds_override.clone(),
+        )
+    }
+}
+
+/// Watches a run. Carriers build on several threads, which all report here.
+pub trait Monitor: Sync {
+    fn event(&self, _event: &Event) {}
+    /// One line about finished work.
+    fn note(&self, _line: &str) {}
+    /// One line about a problem the run continues past.
+    fn warn(&self, _line: &str) {}
+    /// Checked before each carrier starts; carriers already building finish first.
+    fn cancelled(&self) -> bool {
+        false
+    }
+}
+
+/// Ignores every report and never cancels.
+impl Monitor for () {}
+
+/// The carriers in the output directory that are stale; builds and downloads nothing.
+pub fn check(options: &Options) -> Result<Selection, Box<dyn Error>> {
+    let context = options.context()?;
+    let plan = plan(&context, COMPILER, &options.only, &read_stamp(&context.out))?;
+    Ok(Selection {
+        stale: plan.stale_names(),
+        needs_pack: plan.needs_pack(),
+        needs_java_font: plan.needs_java_font(),
+    })
+}
+
+/// Rebuilds the stale carriers and returns a summary. A cancelled run succeeds with the carriers
+/// it finished, so the caller decides what its cancellation means.
+pub fn prepare(options: &Options, monitor: &dyn Monitor) -> Result<String, Box<dyn Error>> {
+    prepare_with(options, monitor, vanilla_pack_command::acquire_java_font)
 }
 
 /// Only an explicitly consented build may turn a cache miss into a download.
 fn prepare_with(
-    options: Options,
+    options: &Options,
+    monitor: &dyn Monitor,
     fetch: impl Fn(&java_font::Source) -> Result<java_font::Files, Box<dyn Error>>,
-) -> Result<(), Box<dyn Error>> {
-    if options.lifeline {
-        exit_when_stdin_closes();
-    }
-    let workspace = options
-        .workspace
-        .clone()
-        .unwrap_or_else(|| options.root.clone());
-    let sources = match &options.kit {
-        Some(kit) => Sources::Kit(kit.clone()),
-        None => Sources::Checkout(options.root.clone()),
-    };
-    let out = options
-        .out
-        .clone()
-        .unwrap_or_else(|| workspace.join(COMPILED_DIR));
-    let context = Context::new(sources, workspace, out, options.clouds_override.clone())?;
+) -> Result<String, Box<dyn Error>> {
+    let context = options.context()?;
     let mut stamp = read_stamp(&context.out);
-    let plan = if options.accept_eula && !options.check {
-        super::prepare_plan::plan_with_cache(&context, COMPILER, &options.only, &stamp, || {
+    let plan = if options.accept_eula {
+        plan_with_cache(&context, COMPILER, &options.only, &stamp, || {
             let source = java_font::Source::read(&context.sources, &context.workspace)?;
             match source.cached() {
                 Ok(files) => Ok(files),
@@ -76,28 +107,30 @@ fn prepare_with(
     } else {
         plan(&context, COMPILER, &options.only, &stamp)?
     };
-    let report = Reporter { json: options.json };
-    if options.check {
-        let stale: Vec<_> = plan.stale.iter().map(|carrier| carrier.name).collect();
-        println!(
-            "{}",
-            json!({"current": stale.is_empty(), "stale": stale, "needs_pack": plan.needs_pack(), "needs_java_font": plan.needs_java_font()})
-        );
-        return Ok(());
-    }
     if let Some(Err(error)) = &plan.java_font {
-        eprintln!("warning: Java font unavailable, keeping the Cinnangles Sans outline: {error}");
+        monitor.warn(&format!(
+            "Java font unavailable, keeping the Cinnangles Sans outline: {error}"
+        ));
     }
     let started = Instant::now();
-    report.plan(&plan);
+    let summary = || {
+        format!(
+            "prepare: {} rebuilt, {} current in {:.2?}",
+            plan.stale.len(),
+            plan.selected.len() - plan.stale.len(),
+            started.elapsed()
+        )
+    };
+    monitor.event(&Event::Plan {
+        stale: plan.stale_names(),
+    });
     let refreshed = stamp.inputs != plan.inputs;
     stamp.inputs.clone_from(&plan.inputs);
     if plan.stale.is_empty() {
         if refreshed && context.out.is_dir() {
             write_stamp(&context.out, &stamp)?;
         }
-        report.summary(&plan, started.elapsed());
-        return Ok(());
+        return Ok(summary());
     }
     if plan.needs_pack() && !context.pack.is_unpacked() {
         if !options.accept_eula {
@@ -108,7 +141,12 @@ fn prepare_with(
             .into());
         }
         let manifest = context.sources.resolve(VANILLA_MANIFEST);
-        super::vanilla_pack_command::acquire(&manifest, &context.workspace, true)?;
+        monitor.note(&vanilla_pack_command::acquire(
+            &manifest,
+            &context.workspace,
+            true,
+            monitor,
+        )?);
     }
     fs::create_dir_all(&context.out)?;
     for carrier in &plan.stale {
@@ -116,17 +154,8 @@ fn prepare_with(
         clear_outputs(carrier, &context);
     }
     write_stamp(&context.out, &stamp)?;
-    let result = execute(&context, &plan, stamp, &report, options.jobs);
-    report.summary(&plan, started.elapsed());
-    result.map_err(Into::into)
-}
-
-/// Ends the process once stdin reaches EOF, which a parent's exit or crash also causes.
-fn exit_when_stdin_closes() {
-    thread::spawn(|| {
-        let _ = std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink());
-        std::process::exit(1);
-    });
+    execute(&context, &plan, stamp, monitor, options.jobs)?;
+    Ok(summary())
 }
 
 /// Removes a carrier's earlier outputs so a failed optional rebuild leaves nothing stale behind.
@@ -155,7 +184,7 @@ fn execute(
     context: &Context,
     plan: &Plan,
     stamp: Stamp,
-    report: &Reporter,
+    monitor: &dyn Monitor,
     workers: Option<usize>,
 ) -> Result<(), String> {
     let jobs = &plan.stale;
@@ -172,9 +201,12 @@ fn execute(
     thread::scope(|scope| {
         for _ in 0..workers {
             scope.spawn(|| {
-                while let Some((index, blocked)) = next_job(&queue, &changed, jobs) {
+                while let Some((index, blocked)) = next_job(&queue, &changed, jobs, monitor) {
                     let carrier = jobs[index];
-                    report.start(carrier);
+                    monitor.event(&Event::Start {
+                        name: carrier.name.into(),
+                        label: carrier.label.into(),
+                    });
                     let started = Instant::now();
                     let java = carrier.inputs.contains(&Input::JavaFont);
                     let mut overlay = plan
@@ -184,16 +216,16 @@ fn execute(
                         .filter(|_| java);
                     let mut result = match blocked {
                         Some(dependency) => Err(format!("needs {dependency}, which failed")),
-                        None => build(carrier, context, overlay),
+                        None => build(carrier, context, overlay, monitor),
                     };
                     if overlay.is_some()
                         && let Err(error) = &result
                     {
-                        eprintln!(
-                            "warning: Java overlay failed, rebuilding Cinnangles Sans: {error}"
-                        );
+                        monitor.warn(&format!(
+                            "Java overlay failed, rebuilding Cinnangles Sans: {error}"
+                        ));
                         overlay = None;
-                        result = build(carrier, context, None);
+                        result = build(carrier, context, None, monitor);
                     }
                     let recorded = record(
                         context,
@@ -203,7 +235,7 @@ fn execute(
                         &result,
                         java && overlay.is_none(),
                     );
-                    report.finish(carrier, &result, started.elapsed());
+                    monitor.event(&finished(carrier, &result, started));
                     let mut queue = queue.lock().unwrap();
                     queue.finished.insert(carrier.name, result.is_ok());
                     let failure = result.err().filter(|_| carrier.required).or(recorded.err());
@@ -225,10 +257,11 @@ fn next_job(
     queue: &Mutex<Queue>,
     changed: &Condvar,
     jobs: &[&'static Carrier],
+    monitor: &dyn Monitor,
 ) -> Option<(usize, Option<&'static str>)> {
     let mut queue = queue.lock().unwrap();
     loop {
-        if queue.abort.is_some() {
+        if queue.abort.is_some() || monitor.cancelled() {
             queue.pending.clear();
         }
         if queue.pending.is_empty() {
@@ -289,10 +322,31 @@ fn record(
     write_stamp(&context.out, &stamp).map_err(|error| format!("write the stamp: {error}"))
 }
 
-fn build(carrier: &Carrier, context: &Context, overlay: Option<&JavaFont>) -> Result<(), String> {
+/// The report for a carrier that finished building with `result`.
+fn finished(carrier: &Carrier, result: &Result<(), String>, started: Instant) -> Event {
+    match result {
+        Ok(()) => Event::Done {
+            name: carrier.name.into(),
+            seconds: started.elapsed().as_secs_f64(),
+        },
+        Err(error) => Event::Failed {
+            name: carrier.name.into(),
+            label: carrier.label.into(),
+            required: carrier.required,
+            error: error.clone(),
+        },
+    }
+}
+
+fn build(
+    carrier: &Carrier,
+    context: &Context,
+    overlay: Option<&JavaFont>,
+    monitor: &dyn Monitor,
+) -> Result<(), String> {
     let command = command(carrier, context).map_err(|error| error.to_string())?;
-    panic::catch_unwind(AssertUnwindSafe(|| {
-        super::run_with_font(command, overlay).map_err(|error| error.to_string())
+    let text = panic::catch_unwind(AssertUnwindSafe(|| {
+        command::run_with_font(command, overlay, monitor).map_err(|error| error.to_string())
     }))
     .unwrap_or_else(|payload| {
         let message = payload
@@ -301,11 +355,15 @@ fn build(carrier: &Carrier, context: &Context, overlay: Option<&JavaFont>) -> Re
             .or_else(|| payload.downcast_ref::<String>().cloned())
             .unwrap_or_default();
         Err(format!("the compiler panicked: {message}"))
-    })
+    })?;
+    if !text.is_empty() {
+        monitor.note(&text);
+    }
+    Ok(())
 }
 
 /// The single-carrier command a recipe runs, with every path taken from the carrier table.
-pub(super) fn command(carrier: &Carrier, context: &Context) -> Result<Command, Box<dyn Error>> {
+fn command(carrier: &Carrier, context: &Context) -> Result<Command, Box<dyn Error>> {
     let pack = context.resource_pack();
     let out = context.out.join(carrier.output);
     let report = || {
@@ -450,71 +508,5 @@ pub(super) fn command(carrier: &Carrier, context: &Context) -> Result<Command, B
     })
 }
 
-/// Progress for people, or JSON lines for first-run setup.
-struct Reporter {
-    json: bool,
-}
-
-impl Reporter {
-    fn plan(&self, plan: &Plan) {
-        let stale: Vec<_> = plan.stale.iter().map(|carrier| carrier.name).collect();
-        if self.json {
-            println!("{}", json!({"event": "plan", "stale": stale}));
-        } else if !stale.is_empty() {
-            println!("prepare: rebuilding {}", stale.join(", "));
-        }
-    }
-
-    fn start(&self, carrier: &Carrier) {
-        if self.json {
-            println!(
-                "{}",
-                json!({"event": "start", "name": carrier.name, "label": carrier.label})
-            );
-        }
-    }
-
-    fn finish(&self, carrier: &Carrier, result: &Result<(), String>, took: Duration) {
-        match (result, self.json) {
-            (Ok(()), true) => println!(
-                "{}",
-                json!({"event": "done", "name": carrier.name, "seconds": took.as_secs_f64()})
-            ),
-            (Ok(()), false) => println!("prepare: {} built in {:.2?}", carrier.name, took),
-            (Err(error), true) => println!(
-                "{}",
-                json!({
-                    "event": "failed",
-                    "name": carrier.name,
-                    "label": carrier.label,
-                    "required": carrier.required,
-                    "error": error,
-                })
-            ),
-            (Err(error), false) => eprintln!(
-                "prepare: {} failed{}: {error}",
-                carrier.name,
-                if carrier.required {
-                    ""
-                } else {
-                    " (optional, skipped)"
-                }
-            ),
-        }
-    }
-
-    fn summary(&self, plan: &Plan, took: Duration) {
-        if !self.json {
-            println!(
-                "prepare: {} rebuilt, {} current in {:.2?}",
-                plan.stale.len(),
-                plan.selected.len() - plan.stale.len(),
-                took
-            );
-        }
-    }
-}
-
 #[cfg(test)]
-#[path = "prepare_tests.rs"]
 mod tests;

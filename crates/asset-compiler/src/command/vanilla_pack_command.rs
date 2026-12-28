@@ -7,12 +7,16 @@ use assets::{
     vanilla_pack::{self, UnpackLimits, sha256_file},
 };
 
-/// `workspace` is the directory the manifest's `.local/assets` paths resolve against.
-pub(super) fn acquire(
+use crate::prepare::Monitor;
+
+/// Fetches, verifies and unpacks the pinned pack; `workspace` is the directory the manifest's
+/// `.local/assets` paths resolve against. Returns where the pack is.
+pub(crate) fn acquire(
     manifest: &Path,
     workspace: &Path,
     accept_eula: bool,
-) -> Result<(), Box<dyn Error>> {
+    monitor: &dyn Monitor,
+) -> Result<String, Box<dyn Error>> {
     if !accept_eula {
         return Err(
             "refusing to fetch Mojang assets without the explicit --accept-eula flag".into(),
@@ -22,15 +26,17 @@ pub(super) fn acquire(
     let paths = source.local_paths(workspace)?;
     if paths.check_cache()? {
         paths.reclaim_stale_staging();
-        println!(
+        return Ok(format!(
             "Vanilla source is already available: {}",
             paths.cache.display()
-        );
-        return Ok(());
+        ));
     }
     let expected = source.sha256.to_ascii_lowercase();
     if paths.archive.is_file() && sha256_file(&paths.archive)? == expected {
-        println!("Using verified archive: {}", paths.archive.display());
+        monitor.note(&format!(
+            "Using verified archive: {}",
+            paths.archive.display()
+        ));
     } else {
         if !source.url.starts_with("https://") {
             return Err(format!("sample pack URL is not HTTPS: {}", source.url).into());
@@ -38,7 +44,7 @@ pub(super) fn acquire(
         if let Some(parent) = paths.archive.parent() {
             fs::create_dir_all(parent)?;
         }
-        println!("Downloading {}", source.url);
+        monitor.note(&format!("Downloading {}", source.url));
         download(&source.url, &mut fs::File::create(&paths.partial)?, None)?;
         let actual = sha256_file(&paths.partial)?;
         if actual != expected {
@@ -48,12 +54,12 @@ pub(super) fn acquire(
         fs::rename(&paths.partial, &paths.archive)?;
     }
     vanilla_pack::unpack(&paths, &UnpackLimits::PINNED, &|| false)?;
-    println!("Vanilla source ready: {}", paths.cache.display());
-    Ok(())
+    Ok(format!("Vanilla source ready: {}", paths.cache.display()))
 }
 
-/// An anonymous temporary file releases the JAR on success, error or process exit.
-pub(super) fn acquire_java_font(
+/// Fetches the optional Java font. An anonymous temporary file releases the JAR on success, error
+/// or process exit.
+pub(crate) fn acquire_java_font(
     source: &java_font::Source,
 ) -> Result<java_font::Files, Box<dyn Error>> {
     let mut file = tempfile::tempfile_in(source.staging_root()?)?;
@@ -130,7 +136,7 @@ mod tests {
         fs::write(stale.join("leftover.bin"), b"x").unwrap();
         backdate(&stale, Duration::from_secs(3 * 24 * 60 * 60));
 
-        acquire(&manifest, workspace.path(), true).unwrap();
+        acquire(&manifest, workspace.path(), true, &()).unwrap();
         assert!(!stale.exists());
         assert!(paths.is_unpacked());
     }
@@ -147,7 +153,7 @@ mod tests {
         fs::create_dir_all(paths.cache.join("resource_pack")).unwrap();
         fs::write(paths.cache.join("resource_pack/blocks.json"), b"{}").unwrap();
 
-        let error = acquire(&manifest, workspace.path(), true)
+        let error = acquire(&manifest, workspace.path(), true, &())
             .unwrap_err()
             .to_string();
         assert!(error.contains(vanilla_pack::BEHAVIOR_BLOCKS_DIR), "{error}");
