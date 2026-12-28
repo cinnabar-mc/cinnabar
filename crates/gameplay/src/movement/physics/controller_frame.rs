@@ -169,10 +169,8 @@ impl ControllerFrame {
             .filter(super::movement_lerp::MovementLerp::is_retained)
             .or(*movement_lerp);
         self.movement_lerp = lerp;
-        input.eased = lerp.is_some_and(|lerp| lerp.moves());
-        if let Some(lerp) = lerp {
-            *movement_lerp = lerp.step(state, &mut self.network_height);
-        }
+        *movement_lerp = lerp.and_then(|lerp| lerp.step(state, &mut self.network_height));
+        input.eased = movement_lerp.is_some();
         input.no_clip = self.intent.no_clip;
         let previous_sprinting = input.sprinting;
         self.grounded_before_tick = state.on_ground;

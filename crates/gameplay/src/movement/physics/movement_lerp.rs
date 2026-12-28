@@ -89,11 +89,6 @@ impl MovementLerp {
         self.position.remaining >= client_world::ACTOR_INTERPOLATION_TICKS
     }
 
-    /// Whether the next step moves the position rather than only the aim.
-    pub(super) fn moves(&self) -> bool {
-        self.position.remaining > 0
-    }
-
     /// Advances the physical aim one step.
     pub(super) fn step_rotation(self, current: [f32; 2]) -> Option<[f32; 2]> {
         let RotationEase { target, remaining } = self.rotation?;

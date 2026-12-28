@@ -309,7 +309,7 @@ fn an_impulse_for_the_newest_tick_replays_a_nearby_teleport() {
     assert_ne!(physics.sample_at(104).unwrap().movement, [0.0; 3]);
 }
 
-/// Blocks nudge an embedded player only once a server move has finished easing it in.
+/// Blocks nudge an embedded player from the tick in which a server move finishes easing it in.
 #[test]
 fn an_eased_player_is_not_nudged_out_of_blocks() {
     let (mut physics, _) = walked_physics(0);
@@ -319,7 +319,7 @@ fn an_eased_player_is_not_nudged_out_of_blocks() {
         push_towards_closest_space: true,
         ..Default::default()
     };
-    for eased in [true, true, true, false] {
+    for eased in [true, true, false] {
         let frame = physics.advance(simulation_clock::TICK_DURATION, input, &WORLD);
         assert_eq!(frame.samples[0].velocity[0] == 0.0, eased);
     }

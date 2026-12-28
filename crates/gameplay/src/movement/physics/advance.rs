@@ -175,7 +175,7 @@ impl LocalPhysicsController {
                 self.easing.movement_lerp = lerp.step(state, &mut self.easing.network_height);
                 entry
             });
-            input.eased = movement_lerp.is_some_and(|lerp| lerp.moves());
+            input.eased = self.easing.movement_lerp.is_some();
             let grounded_before_tick = state.on_ground;
             let mut jump_repeated = !input.immobile
                 && input.jumping
