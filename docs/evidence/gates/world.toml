@@ -329,8 +329,8 @@ closes_when = "Those captures are approved, and a pack that has not opted in sho
 [[gap]]
 id = "world-far-terrain-hardware"
 kind = "unmeasured"
-paths = ["crates/far-terrain/src/budget.rs", "crates/far-terrain/benches", "crates/render/src/far_terrain.wesl", "crates/chunk-pipeline/src/stream/far_summaries.rs"]
-summary = "Far terrain lacks hardware profiles of summary admission, fades and tier ceilings at 32+ chunks."
+paths = ["crates/far-terrain/src/budget.rs", "crates/far-terrain/benches", "crates/render/src/far_terrain.wesl", "crates/render/src/chunk/coverage.rs", "crates/chunk-pipeline/src/stream/far_summaries.rs"]
+summary = "Far terrain lacks hardware profiles of summary admission, coverage moves, fades and tier ceilings at 32+ chunks."
 closes_when = "UHD 620 and Metal profiles record quads, frame cost and tier budgets, and a 128 blocks-per-second flight is hitch-free."
 
 [[gap]]

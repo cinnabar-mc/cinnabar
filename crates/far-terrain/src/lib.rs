@@ -28,7 +28,7 @@ pub use budget::SummaryBudget;
 pub use cache::{FarTerrainCache, RetiringSession};
 pub use disk::{DiskBounds, DiskCache, DiskEvent, ResolutionIntent};
 pub use identity::{NamespaceKey, ServerKey, WorldKey};
-pub use publication::{TerrainPublication, TerrainTarget};
+pub use publication::{EmptyReceipts, TerrainPublication, TerrainTarget};
 pub use quad::{
     FACE_DOWN, FACE_NEGATIVE_X, FACE_NEGATIVE_Z, FACE_POSITIVE_X, FACE_POSITIVE_Z, FACE_UP,
     FarQuad, PackedQuad, QUAD_CELL_BITS, QUAD_FACE_BITS, QUAD_HEIGHT_BITS, QUAD_OPACITY_BITS,
