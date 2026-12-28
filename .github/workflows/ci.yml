@@ -902,9 +902,25 @@ jobs:
       - platform
       - packaging
       - macos-physics-bootstrap
+    permissions:
+      actions: write
+      contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
       - name: Require every job to pass or be skipped
         if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
         run: exit 1
+      # A rerun or a push delivered late can replace the newest commit's waiting run with an older
+      # one. That older run ends here, so main's newest commit still gets tested after it.
+      - name: Requeue main's newest commit if its run was replaced
+        if: always() && github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REF: ${{ github.ref_name }}
+        run: |
+          tip=$(gh api "repos/$REPO/commits/$REF" --jq .sha)
+          run=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?event=push&head_sha=$tip" \
+            --jq '.workflow_runs[] | select(.conclusion == "cancelled") | .id')
+          if [ -n "$run" ]; then gh api --method POST "repos/$REPO/actions/runs/$run/rerun"; fi

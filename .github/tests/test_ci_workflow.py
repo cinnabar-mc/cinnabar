@@ -60,6 +60,36 @@ class PushTests(unittest.TestCase):
         # A finished run per burst: cancelling the running one could leave main untested for hours.
         self.assertIn("  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n", header)
 
+    def requeued(self, *conclusions):
+        """End a push run while main's newest commit has push runs like these; return the reruns."""
+        lines = step("ci-ok", "name: Requeue main's newest commit")
+        self.assertIn("        if: always() && github.event_name == 'push'\n", lines)
+        self.assertIn("      actions: write\n", jobs()["ci-ok"])
+        script = textwrap.dedent(lines.split("        run: |\n")[1])
+        with tempfile.TemporaryDirectory() as directory:
+            gh, runs, posted = (Path(directory, name) for name in ("gh", "runs", "posted"))
+            runs.write_text(json.dumps({"workflow_runs": [
+                {"id": number, "conclusion": conclusion} for number, conclusion in enumerate(conclusions, 7)]}))
+            posted.touch()
+            gh.write_text(
+                '#!/bin/sh\ncase "$*" in\n'
+                '  "api repos/o/r/commits/main --jq .sha") echo newest ;;\n'
+                '  "api repos/o/r/actions/workflows/ci.yml/runs?event=push&head_sha=newest --jq "*)\n'
+                f'    jq -r "$4" "{runs}" ;;\n'
+                f'  "api --method POST "*) echo "$4" >> "{posted}" ;;\n'
+                '  *) exit 1 ;;\nesac\n')
+            gh.chmod(0o755)
+            env = {"PATH": f"{directory}:{os.environ['PATH']}", "REPO": "o/r", "REF": "main"}
+            subprocess.run(["bash", "-e", "-c", script], env=env, check=True)
+            return posted.read_text().splitlines()
+
+    def test_replaced_newest_commit_is_requeued(self):
+        """GitHub keeps the last run to arrive, so a rerun or late push could leave main's tip untested."""
+        self.assertEqual(self.requeued("cancelled"), ["repos/o/r/actions/runs/7/rerun"])
+        # Not created yet, still waiting or running, or already tested.
+        for conclusions in ((), (None,), ("success",), ("failure",)):
+            self.assertEqual(self.requeued(*conclusions), [], conclusions)
+
 
 class GuardrailTests(unittest.TestCase):
     def test_rust_pins_match_the_workspace_toolchain(self):
