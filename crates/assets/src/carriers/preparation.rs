@@ -1,9 +1,45 @@
-//! What a preparation run reports, written by the asset compiler and read by first-run setup.
+//! The contract between the asset compiler and first-run setup, which never link each other.
 //!
-//! They exchange it as JSON when the compiler is its own process, and an update's compiler can
-//! run under an older client, so a new field needs a default and existing ones keep their names.
+//! They exchange [`Selection`] and [`Event`] as JSON when the compiler is its own process, and an
+//! update's compiler can run under an older client, so a new field needs a default and existing
+//! ones keep their names.
+
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
+
+use super::Sources;
+
+/// One run's inputs, output directory and limits.
+pub struct Options {
+    pub sources: Sources,
+    /// Holds the unpacked sample pack and the Java font cache.
+    pub workspace: PathBuf,
+    pub out: PathBuf,
+    /// Carriers to build, plus the carriers they read; empty builds every carrier.
+    pub only: Vec<String>,
+    /// The user accepted the Minecraft EULA, so missing inputs may be downloaded.
+    pub accept_eula: bool,
+    pub clouds_override: Option<PathBuf>,
+    /// Most carriers built at once; `None` means one per core.
+    pub jobs: Option<usize>,
+}
+
+/// Watches a run. Carriers build on several threads, which all report here.
+pub trait Monitor: Sync {
+    fn event(&self, _event: &Event) {}
+    /// One line about finished work.
+    fn note(&self, _line: &str) {}
+    /// One line about a problem the run continues past.
+    fn warn(&self, _line: &str) {}
+    /// Checked before each carrier starts; carriers already building finish first.
+    fn cancelled(&self) -> bool {
+        false
+    }
+}
+
+/// Ignores every report and never cancels.
+impl Monitor for () {}
 
 /// The carriers a run would rebuild and what it needs for them.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]

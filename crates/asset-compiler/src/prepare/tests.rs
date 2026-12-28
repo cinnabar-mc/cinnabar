@@ -4,6 +4,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use assets::carriers::preparation::{Event, Monitor, Options};
 use assets::carriers::{
     self, AUDIO, BLOCK_PHYSICS, CARRIERS, Carrier, FONT, HUD, ICON, Input, Sources, WEATHER, WORLD,
 };
@@ -678,7 +679,7 @@ fn java_font_is_only_fetched_by_consented_builds_and_an_offline_fallback_stays_c
     stage_kit(&kit);
     let out = dir.path().join("out");
     let only = [FONT.name.to_owned()];
-    let options = |accept_eula| super::Options {
+    let options = |accept_eula| Options {
         sources: Sources::Kit(kit.clone()),
         workspace: dir.path().to_owned(),
         out: out.clone(),
@@ -786,9 +787,9 @@ struct StopAfterOne {
     finished: std::sync::atomic::AtomicUsize,
 }
 
-impl super::Monitor for StopAfterOne {
-    fn event(&self, event: &carriers::preparation::Event) {
-        if matches!(event, carriers::preparation::Event::Done { .. }) {
+impl Monitor for StopAfterOne {
+    fn event(&self, event: &Event) {
+        if matches!(event, Event::Done { .. }) {
             self.finished
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
@@ -806,7 +807,7 @@ fn cancelling_starts_no_further_carrier_and_keeps_finished_ones() {
     let dir = tempfile::tempdir().unwrap();
     let kit = dir.path().join("kit");
     stage_kit(&kit);
-    let options = super::Options {
+    let options = Options {
         sources: Sources::Kit(kit),
         workspace: dir.path().to_owned(),
         out: dir.path().join("out"),

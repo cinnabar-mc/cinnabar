@@ -7,7 +7,7 @@ publish = false
 
 [package.metadata.cinnabar]
 platform-specific = ["macos", "windows"]
-reads = ["assets/fonts/CinnanglesSans.ttf", "packaging/common/prep-kit-files.txt"]
+reads = ["assets/fonts/CinnanglesSans.ttf"]
 
 [dependencies]
 anyhow.workspace = true
@@ -29,12 +29,7 @@ winit = { version = "0.30", default-features = false, features = ["rwh_06", "way
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", default-features = false, features = ["fs", "process", "std", "stdio"] }
 
-# iOS apps cannot start the kit's compiler, so they link it.
-[target.'cfg(target_os = "ios")'.dependencies]
-asset-compiler = { path = "../asset-compiler" }
-
 [dev-dependencies]
-asset-compiler = { path = "../asset-compiler" }
 image.workspace = true
 tempfile = "3"
 test-time = { path = "../test-time" }

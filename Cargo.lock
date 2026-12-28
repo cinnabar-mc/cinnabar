@@ -2468,6 +2468,8 @@ name = "cinnabar-ios"
 version = "0.4.4"
 dependencies = [
  "anyhow",
+ "asset-compiler",
+ "assets",
  "block2 0.6.2",
  "cinnabar",
  "diagnostics",
@@ -2479,6 +2481,7 @@ dependencies = [
  "serde",
  "serde_json",
  "shaderpack",
+ "tempfile",
 ]
 
 [[package]]
@@ -4221,7 +4224,6 @@ name = "first-run"
 version = "0.4.4"
 dependencies = [
  "anyhow",
- "asset-compiler",
  "assets",
  "bootstrap-ui",
  "diagnostics",

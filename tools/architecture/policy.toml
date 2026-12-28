@@ -615,8 +615,8 @@ forbidden_dependencies = ["asset-compiler"]
 [[crates]]
 name = "cinnabar-ios"
 path = "packaging/ios/client"
-allowed_dependencies = ["app", "diagnostics", "launcher", "shaderpack"]
-forbidden_dependencies = ["asset-compiler"]
+# iOS starts no other process, so this host alone links the compiler and hands it to `first-run`.
+allowed_dependencies = ["app", "asset-compiler", "assets", "diagnostics", "first-run", "launcher", "shaderpack"]
 
 [[crates]]
 name = "sim"
@@ -1288,7 +1288,7 @@ test_support_features = ["test-support"]
 [[crates]]
 name = "first-run"
 path = "crates/first-run"
-allowed_dependencies = ["asset-compiler", "assets", "bootstrap-ui", "diagnostics", "launcher", "launcher-host", "render-model", "test-time", "ui"]
+allowed_dependencies = ["assets", "bootstrap-ui", "diagnostics", "launcher", "launcher-host", "render-model", "test-time", "ui"]
 forbidden_transitive_dependencies = ["app", "cinnabar", "client-ui", "render", "bevy", "bevy_*"]
 
 # The pre-game window stack (winit, wgpu, CPU-drawn OreUI) the setup and crash windows share.

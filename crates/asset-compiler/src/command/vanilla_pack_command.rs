@@ -3,11 +3,11 @@
 use std::{error::Error, fs, io::Write, path::Path};
 
 use assets::{
-    VanillaSource, java_font,
+    VanillaSource,
+    carriers::preparation::Monitor,
+    java_font,
     vanilla_pack::{self, UnpackLimits, sha256_file},
 };
-
-use crate::prepare::Monitor;
 
 /// Fetches, verifies and unpacks the pinned pack; `workspace` is the directory the manifest's
 /// `.local/assets` paths resolve against. Returns where the pack is.

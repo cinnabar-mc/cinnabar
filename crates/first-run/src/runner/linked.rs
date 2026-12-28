@@ -1,9 +1,11 @@
-//! Runs the asset compiler linked into this process, for systems whose apps cannot start another.
+//! Runs an asset compiler linked into this process, for apps whose system lets them start no other.
 
 use std::{
+    error::Error,
     io::Write,
     path::Path,
     sync::{
+        OnceLock,
         atomic::{AtomicBool, Ordering},
         mpsc::{Sender, channel},
     },
@@ -11,10 +13,9 @@ use std::{
 };
 
 use anyhow::{Result, anyhow};
-use asset_compiler::prepare::{self, Monitor, Options};
 use assets::carriers::{
     self, Sources,
-    preparation::{Event, Selection},
+    preparation::{Event, Monitor, Options, Selection},
 };
 use diagnostics::session_log::SharedLog;
 
@@ -23,48 +24,71 @@ use super::{Cancelled, Compiler};
 /// Two carriers at once peak below 0.5 GB, well inside what iOS grants an app.
 const JOBS: usize = 2;
 
-/// Whether `kit` ships no compiler of its own, as in an iOS app.
-pub(super) fn needed(kit: &Path) -> bool {
-    !carriers::kit_compiler(kit).is_file()
+static LINKED: OnceLock<LinkedCompiler> = OnceLock::new();
+
+/// The entry points of a compiler inside this process.
+#[derive(Clone, Copy)]
+pub struct LinkedCompiler {
+    /// Plans a run without building or downloading anything.
+    pub check: fn(&Options) -> Result<Selection, Box<dyn Error>>,
+    /// Rebuilds the stale carriers and returns a summary for the log.
+    pub prepare: fn(&Options, &dyn Monitor) -> Result<String, Box<dyn Error>>,
 }
 
-/// The carriers in `out` that the kit's pins make stale.
-pub(super) fn check(compiler: &Compiler<'_>, out: &Path) -> Result<Selection> {
-    prepare::check(&options(compiler, out, false)).map_err(|error| anyhow!("{error}"))
+/// Makes setup call `compiler` for a kit that ships no executable. The app host sets it once,
+/// before anything asks whether carriers are current.
+pub fn link_compiler(compiler: LinkedCompiler) {
+    let _ = LINKED.set(compiler);
 }
 
-/// Rebuilds the stale carriers in `out`, handing each event to `progress` on the calling thread.
-/// Cancelling waits for the carriers already building.
-pub(super) fn prepare(
-    compiler: &Compiler<'_>,
-    out: &Path,
-    fetch_font: bool,
-    mut progress: impl FnMut(&Event),
-) -> Result<()> {
-    let options = options(compiler, out, fetch_font);
-    let (sender, events) = channel();
-    let observer = Observer {
-        events: sender,
-        log: compiler.log.clone(),
-        cancel: compiler.cancel,
-    };
-    let result = thread::scope(|scope| {
-        // The run owns the only sender, so the loop below ends with it.
-        let run = scope.spawn(move || {
-            prepare::prepare(&options, &observer)
-                .map(|summary| observer.note(&summary))
-                .map_err(|error| anyhow!("{error}"))
-        });
-        for event in events {
-            progress(&event);
-        }
-        run.join()
-            .unwrap_or_else(|_| Err(anyhow!("the asset compiler panicked")))
-    });
-    if compiler.cancel.load(Ordering::Relaxed) {
-        return Err(Cancelled.into());
+/// The linked compiler, when `kit` has no executable of its own.
+pub(super) fn instead_of(kit: &Path) -> Option<LinkedCompiler> {
+    LINKED
+        .get()
+        .copied()
+        .filter(|_| !carriers::kit_compiler(kit).is_file())
+}
+
+impl LinkedCompiler {
+    /// The carriers in `out` that the kit's pins make stale.
+    pub(super) fn check(self, compiler: &Compiler<'_>, out: &Path) -> Result<Selection> {
+        (self.check)(&options(compiler, out, false)).map_err(|error| anyhow!("{error}"))
     }
-    result
+
+    /// Rebuilds the stale carriers in `out`, handing each event to `progress` on the calling
+    /// thread. Cancelling waits for the carriers already building.
+    pub(super) fn prepare(
+        self,
+        compiler: &Compiler<'_>,
+        out: &Path,
+        fetch_font: bool,
+        mut progress: impl FnMut(&Event),
+    ) -> Result<()> {
+        let options = options(compiler, out, fetch_font);
+        let (sender, events) = channel();
+        let observer = Observer {
+            events: sender,
+            log: compiler.log.clone(),
+            cancel: compiler.cancel,
+        };
+        let result = thread::scope(|scope| {
+            // The run owns the only sender, so the loop below ends with it.
+            let run = scope.spawn(move || {
+                (self.prepare)(&options, &observer)
+                    .map(|summary| observer.note(&summary))
+                    .map_err(|error| anyhow!("{error}"))
+            });
+            for event in events {
+                progress(&event);
+            }
+            run.join()
+                .unwrap_or_else(|_| Err(anyhow!("the asset compiler panicked")))
+        });
+        if compiler.cancel.load(Ordering::Relaxed) {
+            return Err(Cancelled.into());
+        }
+        result
+    }
 }
 
 fn options(compiler: &Compiler<'_>, out: &Path, accept_eula: bool) -> Options {

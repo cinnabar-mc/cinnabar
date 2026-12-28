@@ -7,14 +7,11 @@
 
 use std::{error::Error, thread, time::Duration};
 
-use asset_compiler::{
-    command::{
-        self,
-        cli::{Cli, Command},
-    },
-    prepare::Monitor,
+use asset_compiler::command::{
+    self,
+    cli::{Cli, Command},
 };
-use assets::carriers::preparation::Event;
+use assets::carriers::preparation::{Event, Monitor};
 use clap::Parser;
 
 fn main() -> Result<(), Box<dyn Error>> {

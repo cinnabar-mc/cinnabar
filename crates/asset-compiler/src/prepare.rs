@@ -14,8 +14,8 @@ use std::{
 
 use assets::{
     carriers::{
-        self, Carrier, Input, Recipe, Sources, VANILLA_MANIFEST,
-        preparation::{Event, Selection},
+        self, Carrier, Input, Recipe, VANILLA_MANIFEST,
+        preparation::{Event, Monitor, Options, Selection},
     },
     java_font,
 };
@@ -29,51 +29,19 @@ use plan::{Context, Entry, Plan, Stamp, plan, plan_with_cache, read_stamp, write
 /// Digest of the compiler's own sources, from the build script.
 const COMPILER: &str = env!("ASSETC_SOURCE_SHA256");
 
-/// One run's inputs, output directory and limits.
-pub struct Options {
-    pub sources: Sources,
-    /// Holds the unpacked sample pack and the Java font cache.
-    pub workspace: PathBuf,
-    pub out: PathBuf,
-    /// Carriers to build, plus the carriers they read; empty builds every carrier.
-    pub only: Vec<String>,
-    /// The user accepted the Minecraft EULA, so missing inputs may be downloaded.
-    pub accept_eula: bool,
-    pub clouds_override: Option<PathBuf>,
-    /// Most carriers built at once; `None` means one per core.
-    pub jobs: Option<usize>,
+/// Resolves the pinned pack that `options` reads.
+fn context(options: &Options) -> Result<Context, Box<dyn Error>> {
+    Context::new(
+        options.sources.clone(),
+        options.workspace.clone(),
+        options.out.clone(),
+        options.clouds_override.clone(),
+    )
 }
-
-impl Options {
-    fn context(&self) -> Result<Context, Box<dyn Error>> {
-        Context::new(
-            self.sources.clone(),
-            self.workspace.clone(),
-            self.out.clone(),
-            self.clouds_override.clone(),
-        )
-    }
-}
-
-/// Watches a run. Carriers build on several threads, which all report here.
-pub trait Monitor: Sync {
-    fn event(&self, _event: &Event) {}
-    /// One line about finished work.
-    fn note(&self, _line: &str) {}
-    /// One line about a problem the run continues past.
-    fn warn(&self, _line: &str) {}
-    /// Checked before each carrier starts; carriers already building finish first.
-    fn cancelled(&self) -> bool {
-        false
-    }
-}
-
-/// Ignores every report and never cancels.
-impl Monitor for () {}
 
 /// The carriers in the output directory that are stale; builds and downloads nothing.
 pub fn check(options: &Options) -> Result<Selection, Box<dyn Error>> {
-    let context = options.context()?;
+    let context = context(options)?;
     let plan = plan(&context, COMPILER, &options.only, &read_stamp(&context.out))?;
     Ok(Selection {
         stale: plan.stale_names(),
@@ -94,7 +62,7 @@ fn prepare_with(
     monitor: &dyn Monitor,
     fetch: impl Fn(&java_font::Source) -> Result<java_font::Files, Box<dyn Error>>,
 ) -> Result<String, Box<dyn Error>> {
-    let context = options.context()?;
+    let context = context(options)?;
     let mut stamp = read_stamp(&context.out);
     let plan = if options.accept_eula {
         plan_with_cache(&context, COMPILER, &options.only, &stamp, || {

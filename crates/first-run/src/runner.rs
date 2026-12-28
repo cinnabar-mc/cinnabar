@@ -20,8 +20,7 @@ use diagnostics::session_log::SharedLog;
 
 use super::fs_retry;
 
-#[cfg(any(target_os = "ios", test))]
-mod linked;
+pub(super) mod linked;
 mod process;
 use process::CompilerChild;
 
@@ -70,9 +69,8 @@ impl Compiler<'_> {
 
     /// The carriers in `out` that the kit's pins make stale.
     pub(super) fn check(&self, out: &Path) -> Result<Selection> {
-        #[cfg(any(target_os = "ios", test))]
-        if linked::needed(&self.kit) {
-            return linked::check(self, out);
+        if let Some(linked) = linked::instead_of(&self.kit) {
+            return linked.check(self, out);
         }
         let mut args = self.prepare_args(out);
         args.push("--check".into());
@@ -92,9 +90,8 @@ impl Compiler<'_> {
         fetch_font: bool,
         progress: impl FnMut(&Event),
     ) -> Result<()> {
-        #[cfg(any(target_os = "ios", test))]
-        if linked::needed(&self.kit) {
-            return linked::prepare(self, out, fetch_font, progress);
+        if let Some(linked) = linked::instead_of(&self.kit) {
+            return linked.prepare(self, out, fetch_font, progress);
         }
         let mut args = self.prepare_args(out);
         args.push("--json".into());

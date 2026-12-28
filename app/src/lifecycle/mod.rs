@@ -126,8 +126,7 @@ pub fn start_logging() {
     let _ = start_session(false);
 }
 
-/// Readies the process for iOS's in-process setup, which runs before [`before_run`]: its logs, the
-/// scene delegate UIKit looks up by name, and the shared pool, which keeps its first size.
+/// Readies logs, UIKit's scene delegate and the shared thread pool for setup inside this process.
 #[cfg(target_os = "ios")]
 pub fn start_setup() {
     start_logging();

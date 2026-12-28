@@ -68,15 +68,19 @@ fn run_client() -> Result<()> {
         .with_context(|| format!("create {}", runtime_root.display()))?;
     std::env::set_current_dir(runtime_root)
         .with_context(|| format!("enter {}", runtime_root.display()))?;
+    first_run::link_compiler(first_run::LinkedCompiler {
+        check: asset_compiler::prepare::check,
+        prepare: asset_compiler::prepare::prepare,
+    });
     // Carriers added to the app skip setup, but only when this build's compiler made them.
-    let supplied = InstallLayout::ios_supplied(resources, &container, executable.clone());
+    let supplied = InstallLayout::ios_supplied(resources, &container, executable);
     let layout = if first_run::supplied_current(&layout, &supplied) {
         supplied
     } else {
         layout
     };
     configure_ios(layout.clone())?;
-    if layout.is_installed() && first_run::needs_preparation(&layout) {
+    if first_run::needs_preparation(&layout) {
         cinnabar::lifecycle::start_setup();
         return setup::run(layout, || exit(start_game()));
     }

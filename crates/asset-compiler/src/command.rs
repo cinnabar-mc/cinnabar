@@ -9,7 +9,10 @@ use std::{
 use assets::{
     AssetError, AtmosphereRole, BlobProvenance, EntityAssetSource, EntityAssetSymbol,
     ItemVisualDefinitionRoute, MATERIAL_FLAG_ALPHA_CUTOUT,
-    carriers::{COMPILED_DIR, Sources},
+    carriers::{
+        COMPILED_DIR, Sources,
+        preparation::{Monitor, Options},
+    },
     encode_atmosphere_blob, encode_blob, encode_entity_blob, read_biome_registry,
     write_blob_atomic,
 };
@@ -58,7 +61,7 @@ use output_validation::validate_output_bundle;
 use particle_command::compile_particle_assets_command;
 use ui_command::compile_ui_assets_command;
 
-use crate::prepare::{self, Monitor};
+use crate::prepare;
 
 const MAX_REGISTRY_FILE_BYTES: usize = 128 * 1024 * 1024;
 const MAX_SOURCE_MANIFEST_BYTES: usize = 1024 * 1024;
@@ -450,7 +453,7 @@ pub(crate) fn run_with_font(
             lifeline: _,
         } => {
             let workspace = workspace.unwrap_or_else(|| root.clone());
-            let options = prepare::Options {
+            let options = Options {
                 sources: kit.map_or(Sources::Checkout(root), Sources::Kit),
                 out: out.unwrap_or_else(|| workspace.join(COMPILED_DIR)),
                 workspace,

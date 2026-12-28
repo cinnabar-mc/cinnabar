@@ -1,5 +1,6 @@
-use std::{cell::Cell, fs, path::PathBuf};
+use std::{fs, time::Duration};
 
+use assets::carriers::{STAMP_FILE, WORLD};
 use launcher::install_layout::InstallLayout;
 use sha2::{Digest, Sha256};
 
@@ -10,87 +11,133 @@ use crate::{
     test_support::{Dir, pack_archive, write_vanilla_manifest},
 };
 
-const KIT_LIST: &str = "packaging/common/prep-kit-files.txt";
+const CONSENT: &str = "First-time setup";
+const FAILED: &str = "Setup failed";
+/// Kit generations whose build fails, or runs until it is cancelled.
+const BROKEN: &str = "broken";
+const ENDLESS: &str = "endless";
 
-fn repository() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+/// A compiler driven by the kit's `generation` file, which it also writes as the stamp.
+const FAKE: LinkedCompiler = LinkedCompiler {
+    check: |options| {
+        let current = fs::read_to_string(options.out.join(STAMP_FILE))
+            .is_ok_and(|stamp| generation(options).is_ok_and(|kit| kit == stamp));
+        Ok(Selection {
+            stale: (!current)
+                .then(|| WORLD.name.to_owned())
+                .into_iter()
+                .collect(),
+            needs_pack: !current,
+            needs_java_font: false,
+        })
+    },
+    prepare: |options, monitor| {
+        let generation = generation(options)?;
+        monitor.event(&Event::Start {
+            name: WORLD.name.into(),
+            label: WORLD.label.into(),
+        });
+        if generation == BROKEN {
+            monitor.event(&Event::Failed {
+                name: WORLD.name.into(),
+                label: WORLD.label.into(),
+                required: true,
+                error: "no blocks".into(),
+            });
+            return Err(format!("{}: no blocks", WORLD.label).into());
+        }
+        if generation == ENDLESS {
+            assert!(test_time::wait_until(Duration::from_secs(30), || {
+                monitor.cancelled()
+            }));
+            return Ok("stopped".into());
+        }
+        for carrier in carriers::required() {
+            fs::write(options.out.join(carrier.output), &generation)?;
+        }
+        fs::write(options.out.join(STAMP_FILE), &generation)?;
+        Ok("built".into())
+    },
+};
+
+fn generation(options: &Options) -> Result<String, Box<dyn Error>> {
+    Ok(fs::read_to_string(options.sources.resolve("generation"))?)
 }
 
-/// An iOS app whose bundle holds the packaged kit, which has no compiler.
-fn app(dir: &Dir) -> InstallLayout {
-    let bundle = dir.path().join("Cinnabar.app");
-    let layout = InstallLayout::ios(
-        bundle.join("local"),
-        &dir.path().join("home"),
-        bundle.join("Cinnabar"),
-    );
-    let checkout = Sources::Checkout(repository());
-    let kit = Sources::Kit(layout.prep_kit());
-    let list = fs::read_to_string(repository().join(KIT_LIST)).unwrap();
-    for file in list.lines() {
-        let target = kit.resolve(file);
-        fs::create_dir_all(target.parent().unwrap()).unwrap();
-        fs::copy(checkout.resolve(file), target).unwrap();
+/// An iOS app whose kit holds `generation` and pins a pack that is already downloaded.
+struct App {
+    dir: Dir,
+    layout: InstallLayout,
+}
+
+impl App {
+    fn new(label: &str, generation: &str) -> Self {
+        link_compiler(FAKE);
+        let dir = Dir::new(label);
+        let bundle = dir.path().join("Cinnabar.app");
+        let layout = InstallLayout::ios(
+            bundle.join("local"),
+            &dir.path().join("home"),
+            bundle.join("Cinnabar"),
+        );
+        let archive = pack_archive(b"texture");
+        write_vanilla_manifest(
+            &layout.prep_kit(),
+            "https://127.0.0.1:9/pack.zip",
+            &format!("{:x}", Sha256::digest(&archive)),
+            "pack.zip",
+        );
+        let downloads = layout
+            .prepare_workspace()
+            .join(assets::vanilla_pack::DOWNLOAD_DIR);
+        fs::create_dir_all(&downloads).unwrap();
+        fs::write(downloads.join("pack.zip"), archive).unwrap();
+        let app = Self { dir, layout };
+        app.set_generation(generation);
+        app
     }
-    layout
+
+    /// Installs another version of the app's kit.
+    fn set_generation(&self, generation: &str) {
+        fs::write(self.layout.prep_kit().join("generation"), generation).unwrap();
+    }
+
+    fn world(&self) -> String {
+        fs::read_to_string(self.layout.compiled_assets.join(WORLD.output)).unwrap()
+    }
+
+    /// Runs setup with `answer` deciding whether each prompt's first button is pressed; returns
+    /// whether the game could start, the prompts' titles and every progress detail.
+    fn set_up(&self, answer: impl FnMut(&Prompt) -> bool) -> (bool, Vec<String>, Vec<String>) {
+        let cancel = AtomicBool::new(false);
+        let mut player = Player {
+            answer,
+            cancel: &cancel,
+            endless: fs::read_to_string(self.layout.prep_kit().join("generation")).unwrap()
+                == ENDLESS,
+            titles: Vec::new(),
+            details: Vec::new(),
+        };
+        let started = prepare_with_host(&self.layout, &cancel, &mut player);
+        (started, player.titles, player.details)
+    }
 }
 
-/// Pins the kit to a tiny pack that is already downloaded and that no required recipe accepts.
-fn pin_unusable_pack(layout: &InstallLayout) {
-    let archive = pack_archive(b"not an image");
-    let sha = format!("{:x}", Sha256::digest(&archive));
-    write_vanilla_manifest(
-        &layout.prep_kit(),
-        "https://127.0.0.1:9/pack.zip",
-        &sha,
-        "pack.zip",
-    );
-    let downloads = layout
-        .prepare_workspace()
-        .join(assets::vanilla_pack::DOWNLOAD_DIR);
-    fs::create_dir_all(&downloads).unwrap();
-    fs::write(downloads.join("pack.zip"), archive).unwrap();
-}
-
-/// Keeps the optional Java font offline: its pin no longer matches, so nothing is requested.
-fn unpin_java_font(layout: &InstallLayout) {
-    let kit = Sources::Kit(layout.prep_kit());
-    fs::write(kit.resolve(assets::java_font::MANIFEST), b"{}").unwrap();
-}
-
-/// Presses the first button of `answers` prompts, then closes.
-struct Player<'a> {
-    answers: usize,
-    /// Presses Cancel as soon as a carrier starts compiling.
-    cancel: Option<&'a AtomicBool>,
-    prompts: Vec<Prompt>,
+struct Player<'a, F> {
+    answer: F,
+    cancel: &'a AtomicBool,
+    /// The build never ends by itself, so press Cancel once it starts.
+    endless: bool,
+    titles: Vec<String>,
     details: Vec<String>,
 }
 
-impl Player<'_> {
-    fn new(answers: usize) -> Self {
-        Self {
-            answers,
-            cancel: None,
-            prompts: Vec::new(),
-            details: Vec::new(),
-        }
-    }
-
-    fn titles(&self) -> Vec<&str> {
-        self.prompts
-            .iter()
-            .map(|prompt| prompt.title.as_str())
-            .collect()
-    }
-}
-
-impl GateHost for Player<'_> {
+impl<F: FnMut(&Prompt) -> bool> GateHost for Player<'_, F> {
     fn progress(&mut self, update: &Progress) {
-        if update.detail.contains(": Compiling")
-            && let Some(cancel) = self.cancel
-        {
-            cancel.store(true, Ordering::Relaxed);
+        if self.endless && update.detail.contains(WORLD.label) {
+            assert_eq!(update.cancel.as_deref(), Some("Cancel"));
+            self.endless = false;
+            self.cancel.store(true, Ordering::Relaxed);
         }
         self.details.push(update.detail.clone());
     }
@@ -100,176 +147,136 @@ impl GateHost for Player<'_> {
     }
 
     fn choose(&mut self, prompt: &Prompt) -> Option<usize> {
-        self.prompts.push(prompt.clone());
-        (self.prompts.len() <= self.answers).then_some(0)
+        self.titles.push(prompt.title.clone());
+        (self.answer)(prompt).then_some(0)
     }
-}
-
-const CONSENT: &str = "First-time setup";
-const FAILED: &str = "Setup failed";
-
-#[test]
-fn a_kit_without_a_compiler_is_planned_in_process() {
-    let dir = Dir::new("linked-plan");
-    let layout = app(&dir);
-    let selection = crate::prepare::check(&layout, &layout.prepared_assets_dir()).unwrap();
-    assert_eq!(selection.stale.len(), carriers::CARRIERS.len());
-    assert!(selection.needs_pack);
-    assert!(needs_preparation(&layout));
-    // Planning is part of every launch, so it must leave nothing behind.
-    assert!(!layout.user_data_root.exists());
-}
-
-/// Files with the right names say nothing about which build made them.
-#[test]
-fn supplied_carriers_without_a_matching_stamp_are_refused() {
-    let dir = Dir::new("linked-supplied");
-    let layout = app(&dir);
-    let supplied = InstallLayout::ios_supplied(
-        layout.resource_root.clone(),
-        &dir.path().join("home"),
-        layout.core_executable.clone(),
-    );
-    fs::create_dir_all(supplied.vanilla_pack_dir()).unwrap();
-    fs::create_dir_all(&supplied.compiled_assets).unwrap();
-    for carrier in carriers::CARRIERS {
-        fs::write(supplied.compiled_assets.join(carrier.output), b"old").unwrap();
-    }
-    assert!(carriers::required_present(&supplied.compiled_assets));
-    assert!(!supplied_current(&layout, &supplied));
 }
 
 #[test]
 fn declining_consent_prepares_nothing() {
-    let dir = Dir::new("linked-decline");
-    let layout = app(&dir);
-    let mut player = Player::new(0);
-    assert!(!prepare_with_host(
-        &layout,
-        &AtomicBool::new(false),
-        &mut player
-    ));
-    assert_eq!(player.titles(), [CONSENT]);
-    assert_eq!(player.prompts[0].body, crate::CONSENT_BODY);
-    let links: Vec<_> = player.prompts[0]
-        .buttons
-        .iter()
-        .filter_map(|button| button.open.as_deref())
-        .collect();
-    assert_eq!(links, [crate::EULA_URL]);
-    assert!(!consent_marker(&layout).exists());
-    assert!(!layout.prepared_assets_dir().exists());
-}
-
-/// A failed build must name the carrier, publish nothing and leave setup able to run again.
-#[test]
-fn a_failed_build_offers_a_retry_that_runs_setup_again() {
-    let dir = Dir::new("linked-failure");
-    let layout = app(&dir);
-    pin_unusable_pack(&layout);
-    unpin_java_font(&layout);
-    let mut player = Player::new(2);
-    assert!(!prepare_with_host(
-        &layout,
-        &AtomicBool::new(false),
-        &mut player
-    ));
-    assert_eq!(player.titles(), [CONSENT, FAILED, FAILED]);
-    let message = &player.prompts[1].body;
-    assert!(
-        carriers::required().any(|carrier| message.starts_with(&format!("{}: ", carrier.label))),
-        "{message}"
-    );
-    assert_eq!(player.prompts[1].buttons[0].label, "Retry");
-    assert!(!layout.prepared_assets_dir().exists());
-    assert!(needs_preparation(&layout));
-    let log = fs::read_to_string(crate::prepare::log_path(&layout)).unwrap();
-    assert!(log.contains("first-run preparation failed"), "{log}");
+    let app = App::new("linked-decline", "one");
+    let (started, titles, details) = app.set_up(|prompt| {
+        assert_eq!(prompt.body, crate::CONSENT_BODY);
+        assert!(
+            prompt
+                .buttons
+                .iter()
+                .any(|button| button.open.as_deref() == Some(crate::EULA_URL))
+        );
+        false
+    });
+    assert!(!started && details.is_empty());
+    assert_eq!(titles, [CONSENT]);
+    assert!(!consent_marker(&app.layout).exists());
+    assert!(!app.layout.prepared_assets_dir().exists());
 }
 
 #[test]
-fn cancelling_a_build_returns_to_the_consent_screen() {
-    let dir = Dir::new("linked-cancel");
-    let layout = app(&dir);
-    pin_unusable_pack(&layout);
-    unpin_java_font(&layout);
-    let cancel = AtomicBool::new(false);
-    let mut player = Player {
-        cancel: Some(&cancel),
-        ..Player::new(1)
-    };
-    assert!(!prepare_with_host(&layout, &cancel, &mut player));
-    assert_eq!(player.titles(), [CONSENT, CONSENT]);
-    assert!(!layout.prepared_assets_dir().exists());
+fn setup_runs_once_and_again_only_after_an_update() {
+    let app = App::new("linked-once", "one");
+    assert!(needs_preparation(&app.layout));
+    let (started, titles, _) = app.set_up(|_| true);
+    assert!(started);
+    assert_eq!((titles, app.world()), (vec![CONSENT.into()], "one".into()));
+    assert!(app.layout.vanilla_pack_dir().join("textures").is_dir());
+
+    assert!(!needs_preparation(&app.layout));
+    let (started, titles, details) = app.set_up(|_| panic!("asked again"));
+    assert!(started && titles.is_empty() && details.is_empty());
+
+    // An update rebuilds from the pack already on the device, without a prompt or a download.
+    app.set_generation("two");
+    assert!(needs_preparation(&app.layout));
+    let (started, _, details) = app.set_up(|_| panic!("asked again"));
+    assert!(started && details.iter().all(|detail| !detail.contains("MB")));
+    assert_eq!(app.world(), "two");
 }
 
-/// The whole first launch from the pinned pack, offline, then what later launches decide.
 #[test]
-fn the_pinned_pack_prepares_an_app_once() {
-    let dir = Dir::new("linked-pinned");
-    let layout = app(&dir);
-    unpin_java_font(&layout);
-    let source = assets::vanilla_source();
-    let downloads = Path::new(assets::vanilla_pack::DOWNLOAD_DIR);
-    let archive = repository().join(downloads).join(&*source.archive);
-    if !archive.is_file() {
-        #[expect(
-            clippy::print_stderr,
-            reason = "names the skipped test's missing fixture"
-        )]
-        {
-            eprintln!(
-                "missing fixture: sample pack archive at {}; skipping (run `make vanilla-assets`)",
-                archive.display()
-            );
+fn a_failed_build_publishes_nothing_and_can_be_retried() {
+    let app = App::new("linked-failure", BROKEN);
+    let mut failures = 0;
+    let (started, titles, _) = app.set_up(|prompt| {
+        if prompt.title == FAILED {
+            assert_eq!(prompt.body, format!("{}: no blocks", WORLD.label));
+            assert_eq!(prompt.buttons[0].label, "Retry");
+            assert!(!app.layout.prepared_assets_dir().exists());
+            assert!(needs_preparation(&app.layout));
+            failures += 1;
+            if failures == 2 {
+                app.set_generation("fixed");
+            }
         }
-        return;
-    }
-    let local = layout.prepare_workspace().join(downloads);
-    fs::create_dir_all(&local).unwrap();
-    fs::copy(&archive, local.join(&*source.archive)).unwrap();
+        true
+    });
+    assert!(started);
+    assert_eq!(titles, [CONSENT, FAILED, FAILED]);
+    assert_eq!(app.world(), "fixed");
+}
 
-    let cancel = AtomicBool::new(false);
-    let mut player = Player::new(1);
-    assert!(prepare_with_host(&layout, &cancel, &mut player));
-    assert_eq!(player.titles(), [CONSENT]);
-    assert!(carriers::required_present(&layout.compiled_assets));
-    assert!(layout.vanilla_pack_dir().join("textures").is_dir());
+#[test]
+fn cancelling_returns_to_a_screen_that_starts_setup_again() {
+    let app = App::new("linked-cancel", ENDLESS);
+    let mut asked = 0;
+    let (started, titles, _) = app.set_up(|_| {
+        asked += 1;
+        if asked == 2 {
+            assert!(!app.layout.prepared_assets_dir().exists());
+            app.set_generation("one");
+        }
+        true
+    });
+    assert!(started);
+    assert_eq!(titles, [CONSENT, CONSENT]);
+}
 
-    // The next launch starts the game without setup.
-    assert!(!needs_preparation(&layout));
-    let mut player = Player::new(0);
-    assert!(prepare_with_host(&layout, &cancel, &mut player));
-    assert!(player.prompts.is_empty() && player.details.is_empty());
+/// iOS can end the app at any point of a build or publication.
+#[test]
+fn an_app_killed_during_setup_recovers_on_the_next_launch() {
+    let app = App::new("linked-killed", "one");
+    let staged = app.layout.prepare_workspace().join(carriers::COMPILED_DIR);
+    fs::create_dir_all(&staged).unwrap();
+    fs::write(staged.join(WORLD.output), b"half").unwrap();
+    fs::write(staged.join("leftover"), b"half").unwrap();
+    assert!(app.set_up(|_| true).0);
+    assert_eq!(app.world(), "one");
+    let prepared = app.layout.prepared_assets_dir();
+    assert!(!prepared.join("leftover").exists());
 
-    // The same carriers inside the app skip setup too, until the kit changes.
+    // Between the two renames of a publication, only the earlier set exists.
+    fs::rename(&prepared, prepared.with_extension("previous")).unwrap();
+    assert!(!needs_preparation(&app.layout));
+    assert_eq!(app.world(), "one");
+}
+
+#[test]
+fn supplied_carriers_skip_setup_only_when_this_build_made_them() {
+    let app = App::new("linked-supplied", "one");
     let supplied = InstallLayout::ios_supplied(
-        layout.resource_root.clone(),
-        &dir.path().join("other-home"),
-        layout.core_executable.clone(),
+        app.layout.resource_root.clone(),
+        &app.dir.path().join("other-home"),
+        app.layout.core_executable.clone(),
     );
-    super::super::copy_tree(&layout.compiled_assets, &supplied.compiled_assets).unwrap();
     fs::create_dir_all(supplied.vanilla_pack_dir()).unwrap();
-    assert!(supplied_current(&layout, &supplied));
-
-    // A lost carrier is rebuilt from the kept pack without asking again.
-    let lost = layout.compiled_assets.join(carriers::HUD.output);
-    fs::remove_file(&lost).unwrap();
-    assert!(needs_preparation(&layout));
-    let mut player = Player::new(0);
-    assert!(prepare_with_host(&layout, &cancel, &mut player));
-    assert!(lost.is_file() && player.prompts.is_empty());
-    let steps = Cell::new(0);
-    for detail in &player.details {
-        assert!(!detail.contains("MB"), "{detail}");
-        steps.set(steps.get() + usize::from(detail.contains(carriers::HUD.label)));
+    fs::create_dir_all(&supplied.compiled_assets).unwrap();
+    for carrier in carriers::required() {
+        fs::write(supplied.compiled_assets.join(carrier.output), b"one").unwrap();
     }
-    assert_ne!(steps.get(), 0);
+    assert!(!supplied_current(&app.layout, &supplied), "no stamp");
+    fs::write(supplied.compiled_assets.join(STAMP_FILE), b"one").unwrap();
+    assert!(supplied_current(&app.layout, &supplied));
+    app.set_generation("two");
+    assert!(!supplied_current(&app.layout, &supplied), "another build");
+}
 
-    fs::write(
-        Sources::Kit(layout.prep_kit()).resolve(carriers::FONT_MANIFEST),
-        b"changed",
-    )
-    .unwrap();
-    assert!(!supplied_current(&layout, &supplied));
+/// Desktop and Android kits bring a compiler, which must stay the one that runs.
+#[test]
+fn a_kit_with_its_own_compiler_is_not_replaced() {
+    let app = App::new("linked-precedence", "one");
+    let kit = app.layout.prep_kit();
+    assert!(instead_of(&kit).is_some());
+    let compiler = carriers::kit_compiler(&kit);
+    fs::create_dir_all(compiler.parent().unwrap()).unwrap();
+    fs::write(compiler, b"").unwrap();
+    assert!(instead_of(&kit).is_none());
 }

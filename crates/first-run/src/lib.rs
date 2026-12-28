@@ -4,7 +4,7 @@
 //! the pinned sample pack and the optional Java font. Android also prepares local worlds.
 //! A setup window in a child process shows desktop setup;
 //! without one, native dialogs do. Android's setup activity draws setup, gate included, on its
-//! startup screen. The iOS app draws setup with UIKit and compiles in its own process.
+//! startup screen. The iOS app draws setup with UIKit and links the compiler.
 //! Progress is mirrored to `logs/first-run-status.json`.
 
 mod download;
@@ -31,6 +31,7 @@ pub use next::prepare_next_release;
 pub use ownership::{Button, GateHost, Prompt, verify_with_host};
 use prepare::prepare;
 pub use progress::Progress;
+pub use runner::linked::{LinkedCompiler, link_compiler};
 use status::Status;
 pub use window::{SETUP_FLAG, run_setup_process};
 use {
