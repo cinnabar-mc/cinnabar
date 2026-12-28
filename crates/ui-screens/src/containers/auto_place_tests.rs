@@ -327,30 +327,33 @@ fn screen_cells_use_transformed_clipped_rows_and_skip_hidden_slots() {
 }
 
 /// The vanilla crafter draws a disabled slot's button slightly off its cell, whose edge then
-/// still takes presses.
+/// still takes presses. A pack may cover the cell exactly.
 #[test]
 fn screen_cells_place_a_disabled_crafter_slot_at_its_button() {
-    let mut frame = frame();
-    let hits = std::sync::Arc::make_mut(&mut frame.hits);
-    for (region, index) in [(0, 0), (2, 1)] {
-        hits[region].collection = Some("container_items".into());
-        hits[region].collection_index = Some(index);
-        hits[region].enabled = true;
-    }
-    hits[1].name = "disabled_slot_0_button".into();
-    hits[1].rect.x = 0.5;
+    use crate::container_actions::Widget;
     let kind = crate::container_kinds::window_kind(protocol::WindowKind::Crafter).unwrap();
     let layout = ScreenLayout::Station(kind);
-    assert_eq!(
-        layout.hit(&frame, [0.25, 10.]),
-        Some(InventoryCellHit::Storage(0)),
-        "the cell shows from under its button"
-    );
-    assert_eq!(
-        layout.cell_boxes(&frame).collect::<Vec<_>>(),
-        [
-            ("container_items", 0, [0.5, 0., 20.5, 20.], [10.5, 10.]),
-            ("container_items", 1, [60., 0., 80., 20.], [70., 10.]),
-        ]
-    );
+    for (left, edge) in [
+        (0., InventoryCellHit::Widget(Widget::CrafterSlot(0))),
+        (0.5, InventoryCellHit::Storage(0)),
+    ] {
+        let mut frame = frame();
+        let hits = std::sync::Arc::make_mut(&mut frame.hits);
+        for (region, index) in [(0, 0), (2, 1)] {
+            hits[region].collection = Some("container_items".into());
+            hits[region].collection_index = Some(index);
+            hits[region].enabled = true;
+        }
+        hits[1].name = "disabled_slot_0_button".into();
+        hits[1].rect.x = left;
+        assert_eq!(layout.hit(&frame, [0.25, 10.]), Some(edge));
+        let button = [left, 0., left + 20., 20.];
+        assert_eq!(
+            layout.cell_boxes(&frame).collect::<Vec<_>>(),
+            [
+                ("container_items", 0, button, [left + 10., 10.]),
+                ("container_items", 1, [60., 0., 80., 20.], [70., 10.]),
+            ]
+        );
+    }
 }
