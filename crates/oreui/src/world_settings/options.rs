@@ -2,7 +2,7 @@
 
 use super::*;
 use launcher::local_worlds::options::{Control, WorldOption as O};
-use launcher::local_worlds::packs::{PackKind, WorldPack};
+use launcher::local_worlds::packs::WorldPack;
 use launcher::menu::worlds_tab::PackRowControls;
 
 /// Paints every available option in the selected tab and returns the content's bottom.
@@ -22,6 +22,16 @@ pub(super) fn draw(
         .as_ref()
         .filter(|_| editing)
         .map_or(&local_view.create.options, |edit| &edit.options);
+    if local_view.tab == Tab::Experiments {
+        y = sections::row(canvas, area, y, |canvas, inner| {
+            caption(
+                canvas,
+                "Experiments can break your world. Save a backup before you continue. Enabled experiments are locked once saved.",
+                inner,
+                inner[1],
+            )
+        })?;
+    }
     for &id in O::ALL {
         let definition = id.definition();
         if definition.tab != local_view.tab
@@ -144,19 +154,10 @@ pub(super) fn draw_packs(
             &format!("Add {}", kind.noun()),
             enabled.then_some(local(A::AddPack(kind))),
         )?;
-        let note = match (kind, editing) {
-            (PackKind::Resource, true) => {
-                "Choose a .mcpack, .mcaddon or .zip file. The first pack has the highest priority."
-            }
-            (PackKind::Behaviour, true) => {
-                "Choose a .mcpack, .mcaddon or .zip file. Packs apply the next time the world opens."
-            }
-            (PackKind::Resource, false) => {
-                "Choose a .mcpack, .mcaddon or .zip file. Packs are added when you create the world; the first has the highest priority."
-            }
-            (PackKind::Behaviour, false) => {
-                "Choose a .mcpack, .mcaddon or .zip file. Packs are added when you create the world."
-            }
+        let note = if editing {
+            "Choose a .mcpack, .mcaddon or .zip file. Add-ons install all included packs. The first pack has the highest priority. Changes apply when the world opens."
+        } else {
+            "Choose a .mcpack, .mcaddon or .zip file. Each add-on installs all included packs when you create the world. The first pack has the highest priority."
         };
         caption(canvas, note, inner, b[3] + space(canvas, 1))
     })?;
@@ -182,6 +183,21 @@ pub(super) fn draw_packs(
             caption(canvas, "Loading packs…", inner, inner[1])
         });
     };
+    let options = local_view
+        .edit
+        .as_ref()
+        .filter(|_| editing)
+        .map_or(&local_view.create.options, |edit| &edit.options);
+    if packs.needs_beta_apis && !options.enabled(O::BetaApis) {
+        y = sections::row(canvas, area, y, |canvas, inner| {
+            caption(
+                canvas,
+                "A pack requires Beta APIs. Turn on Beta APIs in Experiments to run its scripts.",
+                inner,
+                inner[1],
+            )
+        })?;
+    }
     let list = packs.list(kind);
     if list.is_empty() {
         return sections::row(canvas, area, y, |canvas, inner| {

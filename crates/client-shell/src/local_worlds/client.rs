@@ -9,7 +9,7 @@ use std::{
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use launcher::local_worlds::{
-    packs::{PackFile, PackKind, StagedPack, WorldPacks},
+    packs::{PackKind, WorldPacks},
     world::{PrefsUpdate, WorldThumbnail},
 };
 use launcher_host::desktop::picker::{self, Filter};
@@ -46,8 +46,8 @@ const fn pack_files(kind: PackKind) -> Filter {
             PackKind::Behaviour => "Add behaviour pack",
         },
         name: match kind {
-            PackKind::Resource => "Resource packs",
-            PackKind::Behaviour => "Behaviour packs",
+            PackKind::Resource => "Resource packs and add-ons",
+            PackKind::Behaviour => "Behaviour packs and add-ons",
         },
         extensions: &resource_pack::PACK_IMPORT_EXTENSIONS,
         unavailable_hint: "Packs can also be copied into the world's folder and added to its pack list file.",
@@ -315,22 +315,13 @@ fn execute(
             "Add packs from Edit world once the world is created.".to_owned(),
         ),
         Effect::StagePack(kind, form) => match picker::pick(&pack_files(kind)) {
-            Ok(Some(file)) => {
-                let path = file.as_ref().to_path_buf();
-                match manager.preview_pack(kind, &path, cancelled) {
-                    Ok(pack) => Event::PackStaged(
-                        form,
-                        Some(StagedPack {
-                            file: PackFile { kind, path },
-                            pack,
-                        }),
-                    ),
-                    Err(error) => {
-                        bevy::log::warn!(%error, "could not read a pack for a new world");
-                        Event::PackStageFailed(form, capitalized(error.public_message()))
-                    }
+            Ok(Some(file)) => match manager.stage_pack(kind, file.as_ref(), cancelled) {
+                Ok(staged) => Event::PackStaged(form, Some(staged)),
+                Err(error) => {
+                    bevy::log::warn!(%error, "could not read a pack for a new world");
+                    Event::PackStageFailed(form, capitalized(error.public_message()))
                 }
-            }
+            },
             Ok(None) => Event::PackStaged(form, None),
             Err(message) => Event::PackStageFailed(form, message),
         },

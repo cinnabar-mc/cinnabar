@@ -28,7 +28,7 @@ fn editing_packs() -> WorldsMenu {
         id: "id0".to_owned(),
         packs: WorldPacks {
             resource: vec![pack("a"), pack("b")],
-            behaviour: Vec::new(),
+            ..WorldPacks::default()
         },
     });
     menu
@@ -39,7 +39,7 @@ fn pack_tabs_open_only_for_a_bds_world() {
     let mut menu = editing_packs();
     menu.update(Input::SelectTab(Tab::ResourcePacks));
     assert_eq!(menu.view().tab, Tab::ResourcePacks);
-    assert!(!menu.view().tab_available(Tab::Experiments));
+    assert!(menu.view().tab_available(Tab::Experiments));
 
     let mut menu = loaded(&["a"]);
     menu.update(Input::BeginEdit(0));
@@ -138,6 +138,7 @@ fn staged(kind: PackKind, file: &str, id: &str) -> StagedPack {
             path: file.into(),
         },
         pack: pack(id),
+        contents: Default::default(),
     }
 }
 
@@ -365,7 +366,7 @@ fn only_a_pack_the_world_lacks_can_be_found_in_the_game_folders() {
                     ..pack("b")
                 },
             ],
-            behaviour: Vec::new(),
+            ..WorldPacks::default()
         },
     });
     assert!(
@@ -393,4 +394,50 @@ fn only_a_pack_the_world_lacks_can_be_found_in_the_game_folders() {
     });
     assert!(!menu.busy());
     assert_eq!(menu.view().pack_error.as_deref(), Some("No copy"));
+}
+
+#[test]
+fn experiments_allow_changes_before_save_and_lock_saved_toggles() {
+    use crate::local_worlds::options::WorldOption as O;
+    let mut menu = editing_packs();
+    let beta = O::ALL
+        .iter()
+        .copied()
+        .find(|id| id.definition().label == "Beta APIs")
+        .unwrap();
+    menu.update(Input::SelectTab(Tab::Experiments));
+    assert_eq!(menu.view().tab, Tab::Experiments);
+    for value in [1, 0, 1] {
+        menu.update(Input::SetOption(beta, value));
+        assert_eq!(menu.view().edit.unwrap().options.get(beta), value);
+    }
+    let mut saved = menu.view().edited.unwrap();
+    saved.options.set(beta, 1);
+    let mut menu = WorldsMenu::default();
+    menu.apply(Event::Listed(vec![saved]));
+    menu.update(Input::BeginEdit(0));
+    menu.update(Input::SetOption(beta, 0));
+    assert!(menu.view().edit.unwrap().options.enabled(beta));
+    assert!(!beta.supported_by(Backend::Unastar));
+}
+
+#[test]
+fn staged_dependencies_follow_additions_and_removals_on_either_tab() {
+    let mut menu = loaded(&[]);
+    menu.update(Input::BeginCreate);
+    let mut rules = staged(PackKind::Behaviour, "rules.mcpack", "rules");
+    rules.contents.required.push("art".into());
+    let mut art = staged(PackKind::Resource, "art.mcpack", "art");
+    art.contents.provided.push("art".into());
+    let missing = |menu: &WorldsMenu| {
+        menu.view().packs.unwrap().behaviour[0]
+            .description
+            .contains("Missing pack art")
+    };
+    menu.apply(Event::PackStaged(menu.packs.form(), Some(rules)));
+    assert!(missing(&menu));
+    menu.apply(Event::PackStaged(menu.packs.form(), Some(art)));
+    assert!(!missing(&menu));
+    menu.update(Input::RemovePack(PackKind::Resource, 0));
+    assert!(missing(&menu));
 }

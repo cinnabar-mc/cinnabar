@@ -6,7 +6,7 @@ use super::{
 };
 use bridge::GameMode;
 use launcher::local_worlds::{
-    options::{Control, Storage, WorldOption as O},
+    options::{Control, Storage, WorldOption as O, WorldOptions},
     world::{Difficulty, World},
 };
 use std::{
@@ -98,6 +98,9 @@ fn configured_fields(world: &World, bytes: &[u8], fresh: bool) -> Option<([u8; 4
     put(&mut fields, "LevelName", 8, &string(&world.name));
     let was_always_day = scalar(&fields, "daylightCycle") == Some(1);
     let options = &world.options;
+    if world.backend == bridge::Backend::Bds {
+        configure_experiments(&mut fields, options)?;
+    }
     for &id in O::ALL {
         let definition = id.definition();
         if !id.supported_by(world.backend) || (definition.creation_only && !fresh) {
@@ -105,7 +108,7 @@ fn configured_fields(world: &World, bytes: &[u8], fresh: bool) -> Option<([u8; 4
         }
         let key = match definition.storage {
             Storage::Rule(key) | Storage::Level(key) | Storage::Property(_, key) => key,
-            Storage::Combined | Storage::Config => continue,
+            Storage::Combined | Storage::Config | Storage::Experiment(_) => continue,
         };
         let value = if id == O::SleepPercentage && !options.enabled(O::SleepSkipNight) {
             super::bds::SLEEP_DISABLED_PERCENTAGE
@@ -151,6 +154,44 @@ fn configured_fields(world: &World, bytes: &[u8], fresh: bool) -> Option<([u8; 4
         put(&mut fields, "Time", 4, &noon.to_le_bytes());
     }
     Some((version, fields))
+}
+
+/// Reads the original compound, retaining unknown and retired switches verbatim.
+fn experiments(fields: &Fields) -> Option<Fields> {
+    match fields.iter().find(|(name, _)| name == b"experiments") {
+        Some((_, tag)) => read_fields(tag),
+        None => Some(Fields::new()),
+    }
+}
+
+/// Active switches are stored only when enabled. A stale launcher record cannot turn a
+/// saved experiment off or erase the fact that this world once used experiments.
+fn configure_experiments(fields: &mut Fields, options: &WorldOptions) -> Option<()> {
+    let mut toggles = experiments(fields)?;
+    let mut active = false;
+    for &id in O::ALL {
+        if let Storage::Experiment(key) = id.definition().storage
+            && (options.enabled(id) || scalar(&toggles, key).is_some_and(|v| v != 0))
+        {
+            put(&mut toggles, key, 1, &[1]);
+            active = true;
+        }
+    }
+    let ever = active || scalar(&toggles, "experiments_ever_used").is_some_and(|v| v != 0);
+    put(&mut toggles, "experiments_ever_used", 1, &[u8::from(ever)]);
+    put(
+        &mut toggles,
+        "saved_with_toggled_experiments",
+        1,
+        &[u8::from(active)],
+    );
+    let mut payload = Vec::new();
+    for (_, tag) in toggles {
+        payload.extend(tag);
+    }
+    payload.push(0);
+    put(fields, "experiments", 10, &payload);
+    Some(())
 }
 
 /// Writes root fields back as a complete level-data file.
@@ -296,11 +337,18 @@ pub(super) fn options_from(bytes: &[u8]) -> Option<launcher::local_worlds::optio
         return None;
     }
     let fields = read_fields(bytes.get(8..)?)?;
+    let toggles = experiments(&fields)?;
     // BDS saves `MultiplayerGameIntent` as 0 even for multiplayer worlds; only the effective
     // `MultiplayerGame` flag describes a saved world.
     for &id in O::ALL {
         let key = match id.definition().storage {
             Storage::Rule(key) | Storage::Level(key) | Storage::Property(_, key) => key,
+            Storage::Experiment(key) => {
+                if scalar(&toggles, key).is_some_and(|v| v != 0) {
+                    options.set(id, 1);
+                }
+                continue;
+            }
             Storage::Combined | Storage::Config => continue,
         };
         if let Some((_, tag)) = fields.iter().find(|(name, _)| name == key.as_bytes()) {

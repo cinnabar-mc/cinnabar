@@ -74,7 +74,7 @@ fn world_sidebar_and_form_have_solid_enclosing_panels() {
 }
 
 #[test]
-fn unsupported_world_settings_do_not_publish_inputs() {
+fn bds_create_opens_every_world_settings_tab() {
     let view = MenuView::new(true, "Fixture".into());
     let (_, hits, _) = paint(Default::default(), |canvas| {
         draw(canvas, &view, [1280.0, 900.0], Screen::Create).unwrap();
@@ -90,8 +90,8 @@ fn unsupported_world_settings_do_not_publish_inputs() {
             _ => None,
         })
         .collect();
-    assert_eq!(tabs.len(), 6, "every tab but Experiments opens: {tabs:?}");
-    assert!(!tabs.contains(&Tab::Experiments));
+    assert_eq!(tabs.len(), Tab::ALL.len());
+    assert!(tabs.contains(&Tab::Experiments));
 }
 
 #[test]
@@ -167,7 +167,12 @@ fn advanced_world_form_exposes_terrain_and_catalog_options() {
     use launcher::local_worlds::options::{Control, WorldOption as O};
     let mut view = MenuView::new(true, "Fixture".into());
     let servers = launcher::local_worlds::form::CREATE_BACKENDS;
-    let tabs = [Tab::Advanced, Tab::Multiplayer, Tab::Cheats];
+    let tabs = [
+        Tab::Advanced,
+        Tab::Multiplayer,
+        Tab::Cheats,
+        Tab::Experiments,
+    ];
     for (backend, tab) in servers
         .into_iter()
         .flat_map(|backend| tabs.map(|tab| (backend, tab)))
@@ -383,4 +388,33 @@ fn a_failed_pack_read_replaces_the_loading_text_with_its_error() {
     let text = shown(&menu);
     assert!(text.contains("Disk unreadable"), "{text}");
     assert!(!text.contains("Loading packs"), "{text}");
+}
+
+#[test]
+fn either_pack_tab_points_to_beta_apis_only_while_the_requirement_is_unmet() {
+    use launcher::local_worlds::{options::WorldOption as O, packs::WorldPacks};
+    let mut view = MenuView::new(true, "Fixture".into());
+    view.local.packs = Some(WorldPacks {
+        needs_beta_apis: true,
+        ..Default::default()
+    });
+    for tab in [Tab::BehaviourPacks, Tab::ResourcePacks] {
+        view.local.tab = tab;
+        for value in [0, 1] {
+            view.local.create.options.set(O::BetaApis, value);
+            let (_, _, nodes) = paint(Default::default(), |canvas| {
+                draw(canvas, &view, [1280.0, 900.0], Screen::Create).unwrap();
+            });
+            let warning = nodes.iter().any(|node| match node.visual() {
+                ui::UiVisual::Text { layout, .. } => layout
+                    .glyphs()
+                    .iter()
+                    .map(|glyph| glyph.codepoint)
+                    .collect::<String>()
+                    .contains("Beta APIs"),
+                _ => false,
+            });
+            assert_eq!(warning, value == 0);
+        }
+    }
 }

@@ -9,7 +9,7 @@ use crossbeam_channel::{Receiver, Sender, TryRecvError, TrySendError};
 use launcher::local_worlds::{
     in_world::{Applied, Timing, timing},
     options::OptionChanges,
-    packs::{PackKind, WorldPack, WorldPacks},
+    packs::{PackKind, StagedPack, WorldPack, WorldPacks},
     world::{NewWorld, Prefs, PrefsUpdate, SetupState, World, WorldUpdate},
 };
 
@@ -232,6 +232,17 @@ impl Manager {
     ) -> Result<WorldPack, WorldError> {
         let staging = self.inner.store.staging()?;
         super::packs::preview(kind, file, &staging, cancelled)
+    }
+
+    /// Reads an archive for the create form, including dependencies on other staged files.
+    pub fn stage_pack(
+        &self,
+        kind: PackKind,
+        file: &std::path::Path,
+        cancelled: &(dyn Fn() -> bool + Sync),
+    ) -> Result<StagedPack, WorldError> {
+        let staging = self.inner.store.staging()?;
+        super::packs::stage(kind, file, &staging, cancelled)
     }
 
     /// Imports the `.mcworld` at `archive` as a new world on this machine's default backend.
