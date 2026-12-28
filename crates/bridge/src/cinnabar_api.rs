@@ -107,11 +107,14 @@ pub async fn link_website(
     socket_dir: &Path,
     xuid: &str,
     code: &str,
+    launcher_key: Option<&str>,
 ) -> Result<WebsiteLinkStatus, BridgeError> {
     #[derive(Serialize)]
     struct Request<'a> {
         xuid: &'a str,
         code: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        launcher_key: Option<&'a str>,
     }
     #[derive(Deserialize)]
     struct Response {
@@ -120,7 +123,11 @@ pub async fn link_website(
     let reply: Response = call(
         socket_dir,
         crate::contract::METHOD_CINNABAR_LINK,
-        Some(Request { xuid, code }),
+        Some(Request {
+            xuid,
+            code,
+            launcher_key,
+        }),
     )
     .await?;
     Ok(reply.status)

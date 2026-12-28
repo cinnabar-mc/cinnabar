@@ -12,7 +12,10 @@ and each handshake signs a fresh challenge. Tokens, challenges and lookup conten
 Server addresses and names are not sent, but roster lookups can reveal which players share a server.
 
 **Website linking.** On an explicit submission in Settings → Account, the local
-`cinnabar_link.v1` call checks the expected signed-in Xbox account. The core sends
+`cinnabar_link.v1` call checks the expected signed-in Xbox account. On Windows the
+control endpoint uses loopback TCP, so the launcher also provides a random per-process
+key to its account core through the child environment. Without matching proof the core
+rejects the request. The key stays local. The core sends
 only `account_link` and the one-time code through its authenticated connection.
 The API derives the identity from that connection and confirms with `account_link_result`.
 One attempt can be outstanding per connection. An unanswered request closes the socket

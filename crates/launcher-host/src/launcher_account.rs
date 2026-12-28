@@ -704,7 +704,12 @@ impl AccountControl for LauncherAccount {
                 let result = runtime.block_on(async {
                     tokio::time::timeout(
                         Duration::from_secs(15),
-                        bridge::link_website(&dir, &xuid, &code),
+                        bridge::link_website(
+                            &dir,
+                            &xuid,
+                            &code,
+                            crate::launcher_core::website_link_key(),
+                        ),
                     )
                     .await
                 });

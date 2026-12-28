@@ -119,6 +119,21 @@ fn prepare(
     Ok(socket_dir)
 }
 
+/// Windows account cores share a fresh process key with this launcher over the child
+/// environment. An entropy failure leaves linking unavailable without breaking sign-in.
+pub(crate) fn website_link_key() -> Option<&'static str> {
+    if !cfg!(windows) {
+        return None;
+    }
+    static KEY: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    KEY.get_or_init(|| {
+        let mut bytes = [0u8; 16];
+        getrandom::fill(&mut bytes).ok()?;
+        Some(format!("{:032x}", u128::from_le_bytes(bytes)))
+    })
+    .as_deref()
+}
+
 /// Builds the account core command from its install and session settings.
 fn launcher_command(
     layout: &InstallLayout,
@@ -130,6 +145,12 @@ fn launcher_command(
     lease_game_cache: bool,
 ) -> Command {
     let mut command = Command::new(executable);
+    if cfg!(windows) {
+        command.env(
+            "CINNABAR_LAUNCHER_LINK_KEY",
+            website_link_key().unwrap_or_default(),
+        );
+    }
     command
         .arg("-socket-dir")
         .arg(socket_dir)
@@ -263,6 +284,34 @@ mod tests {
         core.write_u32(response.len() as u32).await.unwrap();
         core.write_all(&response).await.unwrap();
         assert_eq!(selecting.await.unwrap(), Ok(()));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn launcher_shares_link_key_only_through_the_child_environment() {
+        let layout = launcher::test_support::scratch("link-key");
+        let command = launcher_command(
+            &layout,
+            Path::new("core.exe"),
+            Path::new("socket"),
+            None,
+            false,
+            None,
+            false,
+        );
+        let key = website_link_key().expect("OS randomness");
+        assert_eq!(key.len(), 32);
+        assert!(
+            command
+                .get_envs()
+                .any(|(name, value)| name == "CINNABAR_LAUNCHER_LINK_KEY"
+                    && value == Some(std::ffi::OsStr::new(key)))
+        );
+        assert!(
+            !command
+                .get_args()
+                .any(|arg| arg.to_string_lossy().contains(key))
+        );
     }
 
     #[test]
