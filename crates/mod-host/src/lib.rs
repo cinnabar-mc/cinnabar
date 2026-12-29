@@ -79,12 +79,13 @@ pub use runtime::cinnabar::extension::gameplay::{
     MovementOverride as GameplayMovementOverride, Vector3 as GameplayVector3,
 };
 pub use runtime::cinnabar::extension::player_state::{
-    Actor as ActorObservation, ActorLife, Bounds as ActorObservationBounds,
-    ChatMessage as ObservedChatMessage, CombatEvent as CombatObservation, CombatKind,
-    Effect as PlayerStateEffect, Food as FoodObservation, Item as PlayerStateItem,
-    Motion as MotionObservation, ObservedActor, Sidebar as SidebarSnapshot, SidebarRow,
-    Slot as PlayerStateSlot, Snapshot as PlayerStateSnapshot, Vitals as VitalsObservation,
-    WorldObservation, WorldTime as WorldTimeObservation,
+    Abilities, Actor as ActorObservation, ActorLife, Attribute, Attributes,
+    Bounds as ActorObservationBounds, ChatMessage as ObservedChatMessage,
+    CombatEvent as CombatObservation, CombatKind, Effect as PlayerStateEffect,
+    Food as FoodObservation, Item as PlayerStateItem, Motion as MotionObservation, MovementStates,
+    ObservedActor, Sidebar as SidebarSnapshot, SidebarRow, Slot as PlayerStateSlot,
+    Snapshot as PlayerStateSnapshot, Vitals as VitalsObservation, WorldObservation,
+    WorldTime as WorldTimeObservation,
 };
 pub use runtime::cinnabar::extension::{
     camera::DamageShake, events::Cue as ModCue, input::Controls as ControlFrame,

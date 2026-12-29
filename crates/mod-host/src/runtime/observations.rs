@@ -254,4 +254,76 @@ mod tests {
         assert_eq!(frozen.read_sidebar().unwrap().unwrap(), Some(sidebar));
         assert_eq!(frozen.read_chat(0, 1).unwrap().unwrap()[0].text, "line");
     }
+
+    /// Retained facts of an earlier session or dimension read as absent beside the current one.
+    #[test]
+    fn local_facts_of_another_session_or_dimension_are_absent() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut host = crate::ModHost::load_snapshot_with_grants(
+            &directory.path().join("fenced.wat"),
+            crate::tests::fixture("", "fenced").as_bytes(),
+            ModGrants {
+                player_state: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let world = crate::WorldObservation {
+            session: 7,
+            world: "remote:example:19132".into(),
+            dimension: 2,
+            position: (0., 0., 0.),
+            alive: true,
+            runtime_id: 1,
+        };
+        let snapshot = crate::PlayerStateSnapshot {
+            session: 7,
+            dimension: 2,
+            selected_slot: None,
+            inventory: Vec::new(),
+            armor: Vec::new(),
+            offhand: crate::PlayerStateSlot {
+                known: false,
+                item: None,
+            },
+            effects: Vec::new(),
+        };
+        // A session without a world identity is known only from the callback's snapshot.
+        for (world, snapshot) in [(Some(world), None), (None, Some(snapshot)), (None, None)] {
+            let live = world.is_some() || snapshot.is_some();
+            for (session, dimension) in [(7, 2), (6, 2), (7, 0)] {
+                let facts = ModuleObservations {
+                    attributes: Some(Arc::new(crate::Attributes {
+                        session,
+                        dimension,
+                        rows: Vec::new(),
+                    })),
+                    abilities: Some(Arc::new(crate::Abilities {
+                        session,
+                        dimension,
+                        game_mode: None,
+                        names: Vec::new(),
+                    })),
+                    movement_states: Some(Arc::new(crate::MovementStates {
+                        session,
+                        dimension,
+                        names: Vec::new(),
+                    })),
+                    ..Default::default()
+                };
+                let frame = FrameObservations::new(world.clone(), None, None, &[], facts).unwrap();
+                host.begin_frame();
+                host.observe_shared(&frame);
+                let state = host.instance.store.data_mut();
+                state.player_state.set_snapshot(snapshot.clone()).unwrap();
+                let present = live && (session, dimension) == (7, 2);
+                assert_eq!(state.read_attributes().unwrap().unwrap().is_some(), present);
+                assert_eq!(state.read_abilities().unwrap().unwrap().is_some(), present);
+                assert_eq!(
+                    state.read_movement_states().unwrap().unwrap().is_some(),
+                    present
+                );
+            }
+        }
+    }
 }
