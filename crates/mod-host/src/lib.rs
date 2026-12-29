@@ -55,6 +55,7 @@ pub mod server;
 mod server_policy;
 mod settings;
 mod terrain;
+mod terrain_changes;
 mod terrain_columns;
 pub use settings::{SettingsSnapshot, settings_companion};
 
