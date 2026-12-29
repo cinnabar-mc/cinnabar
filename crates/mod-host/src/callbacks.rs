@@ -199,6 +199,11 @@ impl ModHost {
         self.instance.take_inventory_requests()
     }
 
+    /// Identifies the running guest that owns accepted inventory requests, while it is granted.
+    pub fn inventory_owner(&self) -> Option<u64> {
+        self.instance.inventory_owner()
+    }
+
     /// Cues the next callback can poll, typically last frame's from every loaded mod.
     pub fn deliver_cues(&mut self, cues: Vec<ModCue>) {
         self.instance.deliver_cues(cues);

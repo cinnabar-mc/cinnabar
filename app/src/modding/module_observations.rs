@@ -939,3 +939,18 @@ mod actor_tests;
 #[cfg(test)]
 #[path = "module_observations/combat_tests.rs"]
 mod combat_tests;
+#[cfg(test)]
+pub(super) use combat_tests::fixture as local_actor_fixture;
+
+/// Admits a player for presentation tests sharing the observation fixture.
+#[cfg(test)]
+pub(super) fn spawn_player_fixture(authority: &mut client_world::WorldAuthority, id: u64) {
+    actor_tests::spawn(
+        authority,
+        id,
+        (id, id as i64),
+        actor_tests::player(id),
+        [1., 0., 0.],
+        vec![],
+    );
+}

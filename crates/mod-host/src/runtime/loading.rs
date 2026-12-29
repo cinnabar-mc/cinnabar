@@ -3,7 +3,7 @@ use super::*;
 use crate::execution::CompileWorkers;
 use wasmtime::{
     Engine,
-    component::{Component, HasSelf, Linker},
+    component::{Component, HasSelf, Linker, types::ComponentItem},
 };
 
 #[cfg(test)]
@@ -193,6 +193,15 @@ impl Instance {
                 && matches!(item, wasmtime::component::types::ComponentItem::ComponentInstance(instance)
                     if instance.get_export(pre.engine(), "cells").is_some())
         });
+        state.player_state.imports_bones = pre
+            .component()
+            .component_type()
+            .imports(pre.engine())
+            .any(|(name, item)| {
+                name.split('@').next() == Some("cinnabar:extension/player-state")
+                    && matches!(item, ComponentItem::ComponentInstance(instance)
+                        if instance.get_export(pre.engine(), "read-actor-bones").is_some())
+            });
         state.imports_clock = pre
             .component()
             .component_type()

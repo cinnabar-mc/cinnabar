@@ -1,4 +1,5 @@
 mod boat;
+mod boat_inside;
 mod buoyancy;
 mod collision;
 mod controls;
@@ -285,16 +286,39 @@ impl Simulator {
         for moved in [bounced_by, raised].into_iter().flatten() {
             sampled.identity.merge_in_place(&moved)?;
         }
+        let liquid_position = if let Some(from) = input.eased_from {
+            let left = sample(
+                world,
+                from,
+                next.body_width(),
+                next.moving_height(next.hitbox_height(input)),
+                input.liquid_contact_height,
+            );
+            // A move can leave terrain that is not loaded, which holds no liquid.
+            let left = match left {
+                Err(crate::WorldQueryError::UnloadedChunk(_)) => None,
+                left => Some(left?),
+            };
+            if let Some(left) = &left {
+                sampled.identity.merge_in_place(&left.identity)?;
+            }
+            sampled.movement.in_water = left.as_ref().is_some_and(|left| left.movement.in_water);
+            sampled.movement.in_lava = left.as_ref().is_some_and(|left| left.movement.in_lava);
+            left.map(|_| from)
+        } else {
+            Some(next.position)
+        };
         fall::sense_liquid(&mut next.fall_distance, &sampled.movement);
         // Mounts do not climb.
         sampled.movement.on_climbable &= next.mount.is_none();
         let shallow_water = if input.riptide.is_some_and(RiptideLaunch::is_supported)
             && next.on_ground
             && sampled.movement.in_water
+            && let Some(position) = liquid_position
         {
             let head = water::sample_water_head(
                 world,
-                next.position,
+                position,
                 input.liquid_attach_height.unwrap_or(crate::PLAYER_HEIGHT),
             )?;
             sampled.identity.merge_in_place(&head.identity)?;
@@ -306,6 +330,7 @@ impl Simulator {
         riptide::launch(&mut next, input, shallow_water);
         riptide::settle(&mut next, input.struck_mobs);
         if input.travel() != MovementMode::Riding
+            && input.eased_from.is_none()
             && input
                 .liquid_flow_enabled
                 .unwrap_or(input.travel() != MovementMode::Flying)
@@ -336,13 +361,17 @@ impl Simulator {
             && input.travel() == MovementMode::Swimming
             && let Some(attach_height) = input.liquid_attach_height
         {
-            if sampled.block_samples == MAX_BLOCK_SAMPLES_PER_TICK {
-                return Err(crate::WorldQueryError::QueryExtentExceeded.into());
+            if let Some(position) = liquid_position {
+                if sampled.block_samples == MAX_BLOCK_SAMPLES_PER_TICK {
+                    return Err(crate::WorldQueryError::QueryExtentExceeded.into());
+                }
+                let head = water::sample_water_head(world, position, attach_height)?;
+                sampled.identity.merge_in_place(&head.identity)?;
+                sampled.block_samples += 1;
+                Some(head.value)
+            } else {
+                Some(false)
             }
-            let head = water::sample_water_head(world, next.position, attach_height)?;
-            sampled.identity.merge_in_place(&head.identity)?;
-            sampled.block_samples += 1;
-            Some(head.value)
         } else {
             None
         };
@@ -482,7 +511,10 @@ impl Simulator {
             next.velocity.y =
                 f64::from(next.velocity.y as f32 * (sampled.movement.vertical_speed_factor) as f32);
         }
-        let stuck = inside::stuck_multiplier(next.stuck.unwrap_or(sampled.stuck), &input);
+        let stuck = inside::stuck_multiplier(
+            inside::entry_contact(next.stuck, sampled.stuck, &input),
+            &input,
+        );
         let mut retained_velocity =
             move_limits::limit_request(&mut next.velocity, stuck, input.no_clip);
         let mut identity = sampled.take_identity();

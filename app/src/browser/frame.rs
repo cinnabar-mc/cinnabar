@@ -29,7 +29,7 @@ pub(super) fn configure(app: &mut App) {
     .init_resource::<session_world::WorldStreamFramePoll>()
     .init_resource::<client_state::ScreenInputConsumed>()
     .init_resource::<crate::ui_runtime::presentation::publish::PreparedUiPublication>()
-    .init_resource::<crate::melee::MeleeTarget>()
+    .init_session_resource::<crate::melee::MeleeTarget>()
     .init_session_resource::<client_presentation::server_camera::ServerCameraInstructions>()
     .init_resource::<client_presentation::local_player_camera_receipt::CameraPublicationAttempt>()
     .add_message::<client_audio::audio_ingress::SequencedAudioEvent>()

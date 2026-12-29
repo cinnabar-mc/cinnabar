@@ -161,8 +161,11 @@ func TestQUICFailedHandshakeReturnsAdmission(t *testing.T) {
 }
 
 func TestQUICInitialDeadlineCoversEveryPreHelloStage(t *testing.T) {
+	// Each stage owns its relay and listener, so their real deadlines can run together.
+	t.Parallel()
 	for _, stage := range []string{"ping_only", "stream_prefix", "uni_prefix", "http_headers", "no_control_stream", "control_header"} {
 		t.Run(stage, func(t *testing.T) {
+			t.Parallel()
 			relay := testRelay(t)
 			address := admittedQUICServer(t, relay)
 			ctx, cancel := context.WithTimeout(t.Context(), helloTimeout+testwait.DefaultTimeout)

@@ -31,6 +31,7 @@ const DEMO_KEY: KeyCode = KeyCode::F8;
 const RELOAD_INTERVAL: Duration = Duration::from_millis(500);
 
 mod action_filter;
+pub(crate) mod actor_bones;
 mod actor_details;
 mod actor_lives;
 mod admission;
@@ -478,7 +479,9 @@ fn install(app: &mut App, mut hosts: Vec<ModHost>) {
 }
 
 fn configure_systems(app: &mut App, watching: bool) {
+    use session_scope::SessionScopeExt;
     pointer::configure(app);
+    app.init_session_resource::<actor_bones::Publication>();
     app.init_resource::<native_input::NativeInput>();
     app.init_resource::<ModControlModes>();
     app.init_resource::<ModMovementInputActive>();
@@ -495,7 +498,8 @@ fn configure_systems(app: &mut App, watching: bool) {
     app.add_systems(Update, environment_loader::poll.before(begin_mod_frame));
     app.add_systems(
         Update,
-        anchors::publish
+        (anchors::publish, actor_bones::publish)
+            .chain()
             .in_set(DrawingPublication)
             .after(ClientFrameSet::ActorPublication)
             .after(drive_mod)
@@ -515,8 +519,14 @@ fn configure_systems(app: &mut App, watching: bool) {
         .add_systems(Last, gameplay::capture_camera)
         .add_systems(Update, mod_frame_start());
     app.add_systems(Update, mod_frame_drive());
-    app.add_systems(Update, inventory::apply_inventory_requests.after(drive_mod))
-        .add_systems(Update, bindings::apply_binding_writes.after(drive_mod));
+    session_scope::SessionScopeExt::init_session_resource::<inventory::DeferredSelection>(app);
+    app.add_systems(
+        Update,
+        inventory::apply_inventory_requests
+            .after(drive_mod)
+            .before(crate::hotbar::flush_hotbar_selection),
+    )
+    .add_systems(Update, bindings::apply_binding_writes.after(drive_mod));
 }
 
 /// The mod frame begins before world reconciliation and the chat flush, whose teleports and lines
@@ -767,6 +777,9 @@ mod tests {
             .insert_resource(client_state::PlayerRuntime(
                 ::player_state::PlayerState::new(1),
             ))
+            .init_resource::<client_interaction::item_use::ItemUseRuntime>()
+            .init_resource::<client_interaction::movement::MovementTicker>()
+            .init_resource::<client_state::ScreenFocus>()
             .insert_resource(ButtonInput::<KeyCode>::default());
         let window = app
             .world_mut()
@@ -822,7 +835,7 @@ mod gameplay;
 mod input;
 mod terrain_surfaces;
 use crate::interaction_override as interaction;
-mod inventory;
+pub(crate) mod inventory;
 mod module_observations;
 pub(crate) mod render;
 mod screens;

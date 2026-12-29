@@ -61,7 +61,7 @@ prep_kit_files() {
 # stage_prep_kit <kit_dir> [assetc_binary]: each listed file at its checkout path, plus the compiler
 # unless the app links it, as on iOS.
 stage_prep_kit() {
-    local kit="$1" assetc="${2:-}" file
+    local kit="$1" assetc="${2:-}" file target
     require_file "$prep_kit_list" "$prep_kit_hint"
     rm -rf "$kit"
     if [[ -n "$assetc" ]]; then
@@ -69,8 +69,9 @@ stage_prep_kit() {
         install -m 0755 "$assetc" "$kit/bin/$(basename "$assetc")"
     fi
     while IFS= read -r file; do
-        mkdir -p "$kit/$(dirname -- "$file")"
-        install -m 0644 "$repo_root/$file" "$kit/$file"
+        target="$kit/$file"
+        [[ -d "${target%/*}" ]] || mkdir -p "${target%/*}"
+        install -m 0644 "$repo_root/$file" "$target"
     done < <(prep_kit_files)
 }
 

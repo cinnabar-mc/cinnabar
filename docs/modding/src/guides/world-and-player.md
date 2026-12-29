@@ -17,6 +17,7 @@ Most `player-state` reads need the `player_state` grant; actor reads need `playe
 | `read_abilities` | Known game mode and names of active abilities |
 | `read_movement_states` | Current physics mode and independent sneak, sprint, water and fire states |
 | `read_actors`, `read_actors_limited` | The nearest 16 (`MAX_READ_ACTORS`) actors within 128 blocks; the limited form reads the nearest 1 to 64 (`MAX_OBSERVED_ACTORS`) and adds each actor's maximum health and unique ID |
+| `read_actor_bones` | Each requested body’s named bone pivots and axes in the last presented frame |
 | `read_actor_lives` | Per runtime id, the actor's current `life` and whether it is dead; at most `MAX_ACTOR_LIFE_READS` (64) ids |
 | `read_actor_equipment` | Main hand, offhand, helmet, chestplate, leggings, boots and body per ID. Each slot distinguishes unknown from known empty. |
 | `read_actor_effects` | Visible effect IDs and ambient flags per ID. Missing metadata gives none, an explicit clear gives an empty list. |
@@ -36,6 +37,16 @@ Game modes are `survival`, `creative`, `adventure` and `spectator`. Ability name
 Movement reports the simulated mode (`walking`, `swimming`, `crawling`, `gliding`, `flying` or `riding`) when available, plus `sneaking` and `sprinting` from the last completed tick, and `in-water` and `on-fire` when active. For example, permission to fly and current flight are separate observations.
 
 Two cautions belong in your head while reading combat events. `attack-admitted` is outbound intent, not server confirmation — it records that the client admitted your attack. And `hurt` carries no attacker attribution. A life value changes whenever an actor spawns again or dies; death events carry the life after the death, which is how you tell one life of a runtime id from the next.
+
+## Body poses
+
+Pass runtime IDs and a list of exact, case-sensitive model bone names to `player-state.read-actor-bones`. An empty name list selects the whole model. Results follow the IDs, including repeats. Each available body returns matching bones once in model order. Unknown names match nothing. While a player performs an emote, the drawn model can have extra joints with their own names. A parent keeps its model name even when filtered out. Roots have no parent.
+
+A pose comes from the last published main-pass body, the frame that `gameplay.read-camera` describes when available in the same invocation. Both stay frozen across suspension. The pivot is a world position in blocks. Subtract the camera position in double precision before converting to single precision. The three axes are the columns of the drawn linear transform, including animation, rotation and scale. They need not have unit length or be perpendicular.
+
+A player body requires `players`, including your own third-person body. Other bodies require `entities`. With neither grant the call fails. Each unauthorized, unknown, hidden, culled, dead or unloaded body gives none, as does a body without matching model data or whose session, dimension or life has changed. A body whose graphics upload failed also gives none, but the renderer can report a new failure one callback late. Admission means the body was submitted for drawing. A wall may still obscure it, and the skeleton includes joints without visible cubes. Equipment, the first-person hand and actors prepared only for drawing masks are excluded. This read never requests a pose or changes culling. Capture begins with the first actor publication after an authorized component imports the read.
+
+A call accepts up to 64 IDs and 128 names and returns at most 2,048 bones across all results. Input and output list data together may use up to 256 KiB, including UTF-8 strings. Exceeding a limit returns an error. Request fewer IDs or narrow the name list to retry.
 
 ## Facts
 

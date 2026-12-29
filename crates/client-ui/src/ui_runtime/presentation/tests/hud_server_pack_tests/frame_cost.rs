@@ -184,6 +184,7 @@ fn lobby_ui_publication_cost() {
             runtime_id: index + 10,
             position: glam::Vec3::new(index as f32 * 0.7, 66.0, 4.0 + index as f32),
             position_remainder: glam::Vec3::ZERO,
+            facing: 0,
             lines: vec![
                 Arc::from(format!("§a[Member] §fPlayer{index}")),
                 Arc::from(format!("§c{} ❤", 20 - index % 20)),

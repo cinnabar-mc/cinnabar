@@ -107,6 +107,8 @@ pub const MAX_ENTITY_REACH_BLOCKS: f32 = 6.0;
 pub const MAX_SETTINGS_BYTES: usize = 16 * 1024;
 /// State one publication through `packet-link` may carry.
 pub const MAX_PACKET_LINK_BYTES: usize = 64 * 1024;
+/// Physical slots available to inventory selection requests.
+pub const HOTBAR_SLOT_COUNT: u8 = 9;
 /// Inventory requests one player-mod callback may make.
 pub const MAX_INVENTORY_REQUESTS: usize = 4;
 
@@ -223,6 +225,7 @@ pub mod packet_handler;
 
 mod observations;
 pub use observations::{
+    MAX_ACTOR_BONE_BYTES, MAX_ACTOR_BONE_IDS, MAX_ACTOR_BONE_NAMES, MAX_ACTOR_BONE_ROWS,
     MAX_ACTOR_EFFECTS, MAX_ACTOR_LIFE_READS, MAX_COMBAT_LIFE_READS, MAX_COMBAT_READ_EVENTS,
     MAX_OBSERVED_ACTOR_BOXES, MAX_OBSERVED_ACTOR_NAME_BYTES, MAX_OBSERVED_ACTORS,
     MAX_OBSERVED_COMBAT_EVENTS, MAX_READ_ACTORS, MAX_WORLD_IDENTITY_BYTES,

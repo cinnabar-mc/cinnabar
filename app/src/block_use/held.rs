@@ -70,15 +70,25 @@ pub(super) fn maintain_block_use(
         use_phase.pressed = false;
         use_phase.released = false;
     }
+    // A waiting selection can stop the old hand's use. Apply its veto only
+    // after the selected stack is known, including when a press spans frames.
+    #[cfg(not(target_arch = "wasm32"))]
+    let waiting = context
+        .deferred
+        .as_deref()
+        .is_some_and(crate::modding::inventory::DeferredSelection::pending);
+    #[cfg(target_arch = "wasm32")]
+    let waiting = false;
     // Eating or another item use ignores block and actor use, held repeats included. A press
     // it ignores does nothing at all: it stops no held action and is never kept for later.
-    let vetoed = item_use.vetoes_build_action(
-        &player_runtime,
-        context
-            .client_world
-            .stream()
-            .map(|stream| stream.authority()),
-    );
+    let vetoed = !waiting
+        && item_use.vetoes_build_action(
+            &player_runtime,
+            context
+                .client_world
+                .stream()
+                .map(|stream| stream.authority()),
+        );
     if context.food_hold.captured().is_some() {
         runtime.clear_press();
         use_phase = Default::default();
@@ -107,6 +117,9 @@ pub(super) fn maintain_block_use(
         attacking,
         movement.accepts_block_interactions(),
     ) {
+        return;
+    }
+    if waiting {
         return;
     }
     if vetoed {

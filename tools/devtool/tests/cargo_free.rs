@@ -39,6 +39,44 @@ subprocess.run([os.environ['RUSTC_WORKSPACE_WRAPPER'], sys.executable, '-c', "im
     }
 
     #[test]
+    fn gate_clippy_reuses_only_its_workspaces_clippy_cache() {
+        let temp = tempfile::tempdir().unwrap();
+        let fake = temp.path().join("fake-cargo");
+        fs::write(
+            &fake,
+            r#"#!/usr/bin/env python3
+import json, os, sys
+if 'metadata' in sys.argv:
+    print(json.dumps({'workspace_root': os.getcwd()}))
+else:
+    print(os.environ['CARGO_BUILD_BUILD_DIR'])
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+        let wrapper = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../cargo-free");
+        let cache = |workspace: &str, args: &[&str]| {
+            let root = temp.path().join(workspace);
+            fs::create_dir_all(&root).unwrap();
+            let result = Command::new(&wrapper)
+                .current_dir(root)
+                .env("CARGO_FREE_CARGO", &fake)
+                .env("CARGO_FREE_BUILD_ROOT", temp.path().join("build"))
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(result.status.success(), "{result:?}");
+            String::from_utf8(result.stdout).unwrap()
+        };
+        let first = cache("first", &["gate-clippy"]);
+        assert_eq!(first, cache("first", &["clippy"]));
+        assert_ne!(first, cache("other", &["gate-clippy"]));
+        let shared = cache("first", &["run"]);
+        assert_ne!(first, shared);
+        assert_eq!(shared, cache("first", &["run", "--", "gate-clippy"]));
+    }
+
+    #[test]
     fn clippy_reads_each_worktrees_source() {
         let temp = tempfile::tempdir().unwrap();
         let wrapper = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../cargo-free");

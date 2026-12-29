@@ -328,6 +328,20 @@ summary = "Private document persistence and marketplace transfer lack live deskt
 closes_when = "A live mod reads its saved bytes after restart and update, reports a write failure and loses the documents on removal."
 
 [[gap]]
+id = "mod-api-hotbar-selection"
+kind = "unverified"
+paths = ["app/src/modding/inventory.rs", "app/src/hotbar/ordered.rs"]
+summary = "Mod hotbar selection lacks live acceptance for equipment announcements, same-frame attacks and use, and interruption of active item use."
+closes_when = "Live comparisons match player input for packet bodies, order and timing, including reselecting the current slot."
+
+[[gap]]
+id = "mod-api-actor-bones"
+kind = "unverified"
+paths = ["app/src/modding/actor_bones.rs", "crates/mod-host/src/player_state/bones.rs"]
+summary = "Live acceptance of named body poses against the rendered frame is missing."
+closes_when = "Compare pivots and axes with animated, scaled, baby, mounted, swimming and sneaking bodies, third-person skins and pack models far from the origin. Check culling, mask-only actors and life changes."
+
+[[gap]]
 id = "mod-api-display-observations"
 kind = "unverified"
 paths = ["crates/mod-host/src/display.rs", "app/src/modding/drive.rs"]

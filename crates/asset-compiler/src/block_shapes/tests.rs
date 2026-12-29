@@ -209,6 +209,52 @@ fn bamboo_offset_requires_an_admitted_primary_stalk_state() {
     }
 }
 
+/// The runtime moves the collision and the selection of a spike by the same column offset, so
+/// both have to be sampled at the origin. A vanilla server had icicles exactly in their cell.
+#[test]
+fn spikes_collide_where_they_are_drawn() {
+    let sampled = block_transform::random_offset::POINTED_DRIPSTONE.offset([0; 3]);
+    assert!(sampled[0] != 0.0 && sampled[2] != 0.0 && sampled[0] != sampled[2]);
+    let (records, seed) = fixture();
+    for (name, slides) in [
+        ("minecraft:pointed_dripstone", true),
+        ("minecraft:sulfur_spike", true),
+        ("minecraft:icicle", false),
+    ] {
+        let [x, _, z] = if slides { sampled } else { [0.0; 3] };
+        let mut states = 0;
+        for record in records.iter().filter(|record| record.name.as_ref() == name) {
+            let input = seed.by_sequential_id(record.sequential_id).unwrap();
+            let output = compile(record, input);
+            let shapes = output.shapes.unwrap();
+            assert_eq!(shapes.flags.contains(ShapeFlags::DRIPSTONE_OFFSET), slides);
+            let [selection] = shapes.selection.as_ref() else {
+                panic!("{name} has one selection box");
+            };
+            assert_eq!(output.boxes.as_ref(), [super::collision_box(*selection)]);
+            let units = |offset: f32| {
+                (f64::from(offset) * f64::from(assets::block_shapes::COLLISION_UNITS_PER_BLOCK))
+                    .round() as i32
+            };
+            let ([drawn], [plain]) = (output.boxes.as_ref(), input.boxes.as_ref()) else {
+                panic!("{name} has one collision box");
+            };
+            for (moved, still, offset) in [
+                (drawn.min_x, plain.min_x, units(x)),
+                (drawn.max_x, plain.max_x, units(x)),
+                (drawn.min_z, plain.min_z, units(z)),
+                (drawn.max_z, plain.max_z, units(z)),
+                (drawn.min_y, plain.min_y, 0),
+                (drawn.max_y, plain.max_y, 0),
+            ] {
+                assert!((moved - still - offset).abs() <= 8, "{name}: {drawn:?}");
+            }
+            states += 1;
+        }
+        assert!(states >= 10, "{name}: {states}");
+    }
+}
+
 #[test]
 fn movement_height_does_not_define_a_class_visual_box() {
     for name in [

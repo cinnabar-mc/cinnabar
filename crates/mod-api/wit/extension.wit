@@ -381,6 +381,19 @@ interface player-state {
     /// Same lookup rules as read-actor-equipment. Missing metadata also gives none.
     /// A present list has at most MAX_ACTOR_EFFECTS entries and can be empty.
     read-actor-effects: func(runtime-ids: list<u64>) -> result<list<option<list<actor-effect>>>, string>;
+    /// The model's own names, world pivot in blocks and world basis columns including scale.
+    record actor-bone {
+        name: string,
+        parent: option<string>,
+        pivot: tuple<f64, f64, f64>,
+        axis-x: tuple<f32, f32, f32>,
+        axis-y: tuple<f32, f32, f32>,
+        axis-z: tuple<f32, f32, f32>,
+    }
+    /// Last presented body poses in request order. None for unavailable bodies or kinds
+    /// without players or entities permission. An empty name list selects all bones.
+    /// Exact names select in model order. Shares the actor read allowance. See MAX_ACTOR_BONE_* limits.
+    read-actor-bones: func(runtime-ids: list<u64>, names: list<string>) -> result<list<option<list<actor-bone>>>, string>;
     /// Incremental retained evidence, at most 4 entries per read. Requires player-state authority.
     /// Attack admission is outbound intent, NOT server confirmation; hurt carries NO attacker attribution.
     read-combat: func(after: u64, limit: u32) -> result<list<combat-event>, string>;
@@ -1181,12 +1194,17 @@ interface screen {
     elapsed-seconds: func() -> f64;
 }
 
-/// Vanilla inventory requests a player mod asks for; each is one the vanilla screens can make,
-/// and the server checks it. Every function errs without the `inventory` permission. Requests
-/// are sent after the callback returns, at most `MAX_INVENTORY_REQUESTS` per callback.
+/// Inventory requests use the player's normal hotbar and screen controls. Every function
+/// errs without the `inventory` permission. Up to `MAX_INVENTORY_REQUESTS` requests can
+/// be staged per callback and commit only when it succeeds.
 /// Grants: `inventory`.
 interface inventory {
     use cinnabar:session/items@0.1.0.{item-key};
+
+    /// Selects a hotbar slot (0..8) during focused gameplay before hand actions.
+    /// Each request counts toward the inventory limit. Only the last accepted selection
+    /// in a successful callback applies. Selecting the current slot does nothing.
+    select-hotbar: func(slot: u8) -> result<_, string>;
 
     /// Exchanges player inventory cell `slot` (0..35, hotbar first) with the offhand.
     /// Requires focused gameplay and inventory authority; occupied equipment must admit the

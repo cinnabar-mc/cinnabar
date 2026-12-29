@@ -218,6 +218,7 @@ fn event_callbacks_read_the_display_of_its_own_world_until_the_frame_ends() {
         ..Default::default()
     };
     let mut state = State::new(grants, String::new(), Default::default());
+    let poses = Arc::default();
     for (scope, rows) in [(Some(shown), 1), (Some(elsewhere), 0), (None, 0)] {
         state
             .player_state
@@ -233,10 +234,13 @@ fn event_callbacks_read_the_display_of_its_own_world_until_the_frame_ends() {
                         dead: false,
                     },
                 }]),
+                actor_bones: Some(Arc::clone(&poses)),
                 ..Default::default()
             })
             .unwrap();
         assert_eq!(state.player_state.observations.actor_lives[0].runtime_id, 9);
+        let bones = state.player_state.observations.actor_bones.as_ref();
+        assert!(Arc::ptr_eq(bones.unwrap(), &poses));
         assert_eq!(state.read_display_texts().unwrap().unwrap().len(), rows);
         assert_eq!(
             state.read_display_revision().unwrap().unwrap().is_some(),
