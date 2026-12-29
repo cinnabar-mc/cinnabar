@@ -41,7 +41,8 @@ err = sender.Clear() // when the match ends
   confirm that a policy was applied, so do not treat it as anticheat.
 - A `Sender` numbers its messages from 1. If several processes write to the same
   client connection, such as servers behind a proxy, let one of them own the
-  `Sender`.
+  `Sender`, or have each send its policy, or `Clear`, whenever the player arrives. The
+  client applies the last message it receives.
 
 `Send` returns an error, without sending anything, when a policy breaks a limit in the
 package documentation.
