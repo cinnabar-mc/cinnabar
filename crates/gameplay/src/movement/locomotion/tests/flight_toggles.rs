@@ -72,3 +72,45 @@ fn a_flight_toggle_ends_or_starts_a_held_sneak_in_its_own_tick() {
         assert_eq!(toggled.sneaking, was_flying);
     }
 }
+
+/// A toggle that a fixed ability layer refuses must not start or end a held sneak.
+#[test]
+fn a_flight_toggle_a_fixed_layer_refuses_keeps_the_held_sneak() {
+    for flying in [false, true] {
+        let intent = ModeIntent {
+            can_fly: true,
+            flight: FlightAuthority::Fixed(flying),
+            ..ModeIntent::default()
+        };
+        let mut tracker = ModeTracker {
+            flying,
+            last_flight: intent.flight,
+            sneaking: !flying,
+            ..ModeTracker::default()
+        };
+        let mut requests = Vec::new();
+        for jump_down in [true, false, true, false] {
+            let choice = tracker
+                .select(
+                    intent,
+                    ModeObservation {
+                        sneaking: true,
+                        jump_down,
+                        ..airborne()
+                    },
+                    &Ceiling(None),
+                )
+                .unwrap();
+            requests.push(choice.flight_request);
+            assert_eq!(choice.sneaking, !flying, "fixed flight: {flying}");
+            tracker.record_controls(
+                sim::MovementInput {
+                    jumping: jump_down,
+                    ..Default::default()
+                },
+                true,
+            );
+        }
+        assert_eq!(requests, [None, None, Some(!flying), None]);
+    }
+}
