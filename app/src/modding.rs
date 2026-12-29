@@ -31,6 +31,7 @@ const DEMO_KEY: KeyCode = KeyCode::F8;
 const RELOAD_INTERVAL: Duration = Duration::from_millis(500);
 
 mod action_filter;
+pub(crate) mod actor_bones;
 mod actor_details;
 mod actor_lives;
 mod admission;
@@ -478,7 +479,9 @@ fn install(app: &mut App, mut hosts: Vec<ModHost>) {
 }
 
 fn configure_systems(app: &mut App, watching: bool) {
+    use session_scope::SessionScopeExt;
     pointer::configure(app);
+    app.init_session_resource::<actor_bones::Publication>();
     app.init_resource::<native_input::NativeInput>();
     app.init_resource::<ModControlModes>();
     app.init_resource::<ModMovementInputActive>();
@@ -495,7 +498,8 @@ fn configure_systems(app: &mut App, watching: bool) {
     app.add_systems(Update, environment_loader::poll.before(begin_mod_frame));
     app.add_systems(
         Update,
-        anchors::publish
+        (anchors::publish, actor_bones::publish)
+            .chain()
             .in_set(DrawingPublication)
             .after(ClientFrameSet::ActorPublication)
             .after(drive_mod)

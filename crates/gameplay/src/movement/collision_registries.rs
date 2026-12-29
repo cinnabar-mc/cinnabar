@@ -348,6 +348,12 @@ impl PhysicsCollisionRegistries {
                 {
                     registry.set_raises_occupant(id);
                 }
+                if record
+                    .traits
+                    .contains(assets::registry::BlockTraits::SHULKER_BOX)
+                {
+                    registry.set_shulker_box(id);
+                }
                 if record.name.as_ref() == assets::facts::block::BORDER_IDENTIFIER {
                     registry.set_full_height(id);
                 }

@@ -113,6 +113,8 @@ pub struct ChunkStore {
     simulation_tick: u64,
     /// Piston arm actors whose client motion may still change.
     moving_pistons: BTreeSet<BlockEntityKey>,
+    /// Shulker boxes whose lid does not rest shut.
+    open_lids: BTreeSet<BlockEntityKey>,
     skipped_block_entities: u64, // see [`Self::skipped_block_entities`]
 }
 
@@ -129,6 +131,7 @@ impl Default for ChunkStore {
             content: ContentRevisions::default(),
             simulation_tick: 0,
             moving_pistons: BTreeSet::new(),
+            open_lids: BTreeSet::new(),
             skipped_block_entities: 0,
         }
     }
@@ -354,6 +357,7 @@ impl ChunkStore {
             self.reserve_actor_replacement(key.chunk(), Some(key), block_entities.entities())?;
         let changed = self.commit_sub_chunk(key, sub_chunk)?;
         self.replace_sub_chunk_block_entities(key, block_entities, column_bytes);
+        self.forget_removed_lids();
         self.apply_reserved_revision(key.chunk(), actor_revision);
         Ok(changed)
     }
@@ -391,7 +395,11 @@ impl ChunkStore {
         let replacement_bytes = retained_bytes.saturating_add(nbt.bytes().len());
         ensure_chunk_block_entity_bytes(replacement_bytes)?;
         let motion = nbt.report_piston(replacing, self.simulation_tick);
+        nbt.keep_lid(replacing);
         let actor_revision = self.reserve_actor_update(key.chunk(), replacing, Some(&nbt))?;
+        if nbt.shulker_lid().is_none() {
+            self.open_lids.remove(&key);
+        }
         let chunk = self
             .chunks
             .column_or_default(&mut self.content, key.chunk());
@@ -430,6 +438,7 @@ impl ChunkStore {
         self.remove_empty_chunk(key.chunk());
         self.apply_reserved_revision(key.chunk(), actor_revision);
         self.moving_pistons.remove(&key);
+        self.open_lids.remove(&key);
         Ok(true)
     }
 
@@ -465,6 +474,7 @@ impl ChunkStore {
             .sum();
         chunk.block_entities = Arc::new(replacement);
         self.remove_empty_chunk(key);
+        self.forget_removed_lids();
         self.apply_reserved_revision(key, actor_revision);
         Ok(())
     }
@@ -482,6 +492,7 @@ impl ChunkStore {
             self.reserve_actor_replacement(key.chunk(), Some(key), std::iter::empty())?;
         let changed = self.remove_sub_chunk(key)?;
         self.clear_sub_chunk_block_entities(key);
+        self.forget_removed_lids();
         self.apply_reserved_revision(key.chunk(), actor_revision);
         Ok(changed)
     }
@@ -660,6 +671,7 @@ impl ChunkStore {
                 retired.push(chunk);
             }
         }
+        self.forget_removed_lids();
         (removed, retired)
     }
 
@@ -870,3 +882,4 @@ mod collision_revision_allocator_tests;
 #[cfg(test)]
 mod content_revision_tests;
 mod shape_revisions;
+mod shulker_lids;

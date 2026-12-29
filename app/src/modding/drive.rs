@@ -17,6 +17,7 @@ pub(super) struct ModObservation<'w, 's> {
     presented_camera: Option<Res<'w, gameplay::PresentedCamera>>,
     frame_rate: Local<'s, presentation_facts::FrameRate>,
     snapshots: Local<'s, presentation_facts::Snapshots>,
+    bones: Option<ResMut<'w, actor_bones::Publication>>,
     module_observer: Local<'s, module_observations::ModuleObserver>,
     actor_observer: Local<'s, actor_details::ActorObserver>,
     terrain: Local<'s, terrain::TerrainSampling>,
@@ -66,6 +67,7 @@ pub(super) fn drive_mod(
         presented_camera,
         mut frame_rate,
         mut snapshots,
+        mut bones,
         mut module_observer,
         mut actor_observer,
         mut terrain,
@@ -296,7 +298,11 @@ pub(super) fn drive_mod(
             .hosts
             .set_invisible_effects(snapshots.invisible(&ui, &presentation));
     }
-    let mut actors = FrameActors::new(&mut actor_observer, gameplay.live_actors(&ui));
+    let mut actors = FrameActors::new(
+        &mut actor_observer,
+        gameplay.live_actors(&ui),
+        bones.as_deref_mut(),
+    );
     client_shell::ui_resources::update(&mut presentation, |presentation| {
         screens::drive(
             &mut extension,
