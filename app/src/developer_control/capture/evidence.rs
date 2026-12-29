@@ -293,9 +293,11 @@ fn resource_packs(world: &World) -> Vec<ResourcePack> {
                 source: PackSource::Global,
                 id: applied.id.to_string(),
                 version: None,
+                // Deselecting a pack moves it between the lists before anything is applied.
                 name: packs
                     .active
                     .iter()
+                    .chain(&packs.available)
                     .find(|pack| pack.id == applied.id)
                     .map(|pack| public_name(&pack.name)),
             })

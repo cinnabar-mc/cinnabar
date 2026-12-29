@@ -185,3 +185,58 @@ fn a_loopback_server_is_local_and_leaving_does_not_forget_a_remote_one() {
     evidence.observe(&world, 1);
     assert_eq!(evidence.server_type, ServerType::Remote);
 }
+
+/// Applying global packs changes what is drawn; choosing them in settings does not yet.
+#[test]
+fn a_pack_change_is_reported_when_applied_and_not_while_staged() {
+    let (mut world, _packets) = world();
+    let id = uuid::Uuid::from_u128(7);
+    let pack = resource_pack::InstalledPack {
+        id,
+        version: [1, 0, 0],
+        name: "Faithful from play.example.net".into(),
+        description: String::new(),
+        min_engine_version: None,
+        subpacks: Vec::new(),
+        revision: 0,
+    };
+    let applied = resource_pack::ActivePack {
+        id,
+        subpack: String::new(),
+        revision: 0,
+    };
+    let show = |world: &mut World, snapshot: launcher::global_resources::Snapshot| {
+        let mut menu = client_shell::menu::MenuRuntime::new(false, 2, "Player".into());
+        menu.content.global_resources = std::sync::Arc::new(snapshot);
+        world.insert_resource(menu);
+    };
+    show(&mut world, Default::default());
+    let mut evidence = evidence(&mut world);
+    show(
+        &mut world,
+        launcher::global_resources::Snapshot {
+            active: vec![pack.clone()],
+            applied_selection: Some(vec![applied.clone()]),
+            ..Default::default()
+        },
+    );
+    evidence.observe(&world, 0);
+    show(
+        &mut world,
+        launcher::global_resources::Snapshot {
+            available: vec![pack],
+            applied_selection: Some(vec![applied]),
+            ..Default::default()
+        },
+    );
+    evidence.observe(&world, 1);
+    let kinds = kinds(&evidence);
+    assert_eq!(kinds.len(), 1, "{kinds:?}");
+    assert_eq!(kinds[0]["kind"], "pack_changed");
+    let reported = &kinds[0]["resource_packs"][0];
+    assert_eq!(reported["source"], "global");
+    assert_eq!(reported["id"], id.to_string());
+    let name = reported["name"].as_str().unwrap();
+    assert!(name.starts_with("Faithful"), "{name}");
+    assert!(!name.contains("example"), "{name}");
+}
