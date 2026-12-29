@@ -214,6 +214,7 @@ fn event_callbacks_read_the_display_of_its_own_world_until_the_frame_ends() {
         .unwrap();
     let grants = ModGrants {
         player_state: true,
+        players: true,
         ..Default::default()
     };
     let mut state = State::new(grants, String::new(), Default::default());
@@ -221,6 +222,21 @@ fn event_callbacks_read_the_display_of_its_own_world_until_the_frame_ends() {
         state
             .player_state
             .set_display(world, Some(Arc::clone(&display)));
+        state
+            .player_state
+            .set_event_actors(crate::module_observations::ModuleObservations {
+                actor_lives: Arc::new(vec![crate::module_observations::ActorLifeObservation {
+                    runtime_id: 9,
+                    player: true,
+                    life: crate::ActorLife {
+                        life: 77,
+                        dead: false,
+                    },
+                }]),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(state.player_state.observations.actor_lives[0].runtime_id, 9);
         assert_eq!(state.read_display_texts().unwrap().unwrap().len(), rows);
         assert_eq!(
             state.read_display_revision().unwrap().unwrap().is_some(),

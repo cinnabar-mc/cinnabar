@@ -127,6 +127,18 @@ impl PlayerState {
             display.filter(|display| world.is_some_and(|world| display.matches(world)));
     }
 
+    /// Only update the actor rows used by screen events. Other event inputs have
+    /// their own publication order and are replaced together at the next frame.
+    pub fn set_event_actors(
+        &mut self,
+        rows: crate::module_observations::ModuleObservations,
+    ) -> Result<()> {
+        crate::module_observations::validate(&rows)?;
+        self.observations.actor_lives = rows.actor_lives;
+        self.observations.actor_details = rows.actor_details;
+        Ok(())
+    }
+
     /// Advances an instance-scoped content revision without wrapping the counter.
     fn advance_revision(&mut self) -> Result<()> {
         let Some(revision) = self.revision.checked_add(1) else {

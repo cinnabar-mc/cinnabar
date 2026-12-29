@@ -137,6 +137,8 @@ pub(super) struct Retained {
     pub(super) seen: BTreeMap<usize, bool>,
     /// Whether the control or an ancestor was hidden when the last refresh ended.
     pub(super) hidden: bool,
+    /// Text actually applied by a scheduled HUD binding, before views rewrite the target.
+    pub(super) hud_inputs: BTreeMap<usize, String>,
     /// Last source value each registered view observed.
     pub(super) views: BTreeMap<usize, Option<Scalar>>,
     /// The source control each view last ran against, by key; `None` when it did not resolve.

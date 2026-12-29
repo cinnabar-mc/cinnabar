@@ -54,6 +54,28 @@ impl Binder<'_> {
             };
             if due {
                 self.run(control, binding, scope, own, native);
+                // A view can format its own source in place. Keep the unformatted text
+                // only when this binding runs, so a latched title keeps its old input.
+                if let Kind::Global {
+                    source: Source::Simple(name),
+                    rename,
+                } = &binding.kind
+                    && crate::HudText::is_text_binding(name)
+                {
+                    let target = if rename.is_empty() { name } else { rename };
+                    match own.get(target) {
+                        Some(Scalar::Text(value) | Scalar::LiteralText(value)) => {
+                            memory
+                                .hud_inputs
+                                .entry(index)
+                                .or_default()
+                                .clone_from(value);
+                        }
+                        _ => {
+                            memory.hud_inputs.remove(&index);
+                        }
+                    }
+                }
             }
         }
     }

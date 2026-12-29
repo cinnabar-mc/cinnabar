@@ -175,9 +175,16 @@ impl BindState {
                 // A global binding reads the controller directly. A latched target can still
                 // hold an older value even when another binding has read the current title.
                 if matches!(&binding.kind, Kind::Global { .. }) {
-                    if source.properties().any(|name| name == input)
-                        && matches!(node.own.get(property), Some(Scalar::Text(value) | Scalar::LiteralText(value)) if value == current)
-                    {
+                    let applied = match source {
+                        spec::Source::Simple(_) => node
+                            .memory
+                            .hud_inputs
+                            .get(&index)
+                            .is_some_and(|value| value == current),
+                        spec::Source::Expression { .. } => matches!(node.own.get(property),
+                            Some(Scalar::Text(value) | Scalar::LiteralText(value)) if value == current),
+                    };
+                    if applied && source.properties().any(|name| name == input) {
                         return true;
                     }
                     continue;

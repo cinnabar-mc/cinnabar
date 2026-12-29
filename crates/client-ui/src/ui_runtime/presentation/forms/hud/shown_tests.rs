@@ -678,3 +678,30 @@ fn inherited_actionbar_text_stops_at_the_nearest_property_definition() {
     assert_eq!(fixture.draw(100).actionbar.as_deref(), Some("Status"));
     assert_eq!(fixture.tick(1700).actionbar, None);
 }
+
+#[test]
+fn a_view_can_format_a_title_in_the_same_property() {
+    let mut fixture = Fixture::with(
+        json!([]),
+        json!([
+            {"heading":{"type":"label","text":"#text","localize":false,"bindings":[
+                {"binding_name":"#hud_title_text_string","binding_name_override":"#text"},
+                {"binding_type":"view","source_property_name":"(#text - 'panel.')",
+                 "target_property_name":"#text"}
+            ]}}
+        ]),
+    );
+    fixture.hud().set_title("panel.Score".into(), 1, 100);
+    let shown = fixture.draw(100);
+    assert!(
+        fixture
+            .presentation
+            .screens
+            .hud
+            .hud
+            .nodes()
+            .iter()
+            .any(|node| matches!(&node.draw, json_ui::Draw::Text { text, .. } if text == "Score"))
+    );
+    assert_eq!(shown.title.as_deref(), Some("panel.Score"));
+}

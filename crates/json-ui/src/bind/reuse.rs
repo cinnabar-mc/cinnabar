@@ -674,6 +674,7 @@ impl Binder<'_> {
             && native == node.native
             && memory.once == node.memory.once
             && memory.seen == node.memory.seen
+            && memory.hud_inputs == node.memory.hud_inputs
     }
 }
 

@@ -202,6 +202,14 @@ impl HudText {
         }
     }
 
+    /// Whether the controller supplies this property as one of the observed server texts.
+    pub(crate) fn is_text_binding(name: &str) -> bool {
+        matches!(
+            name,
+            TITLE_BINDING | SUBTITLE_BINDING | TIP_BINDING | ITEM_BINDING | JUKEBOX_BINDING
+        )
+    }
+
     /// Factory expressions may combine several channels in one resolved label.
     pub(crate) fn source_bit(self) -> u8 {
         1 << (self as u8)

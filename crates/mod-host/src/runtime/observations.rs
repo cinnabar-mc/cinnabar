@@ -40,6 +40,15 @@ impl crate::ModHost {
         state.player_state.set_display(world, display);
     }
 
+    /// Event actors arrive after the screen's display has already been fenced to its world.
+    pub fn observe_event_actors(&mut self, rows: ModuleObservations) -> Result<()> {
+        self.instance
+            .store
+            .data_mut()
+            .player_state
+            .set_event_actors(rows)
+    }
+
     /// Installs this frame's observations while keeping session and grant checks host-local.
     pub fn observe_shared(&mut self, frame: &FrameObservations) {
         self.instance.publish_presentation(&frame.presentation);
