@@ -176,24 +176,9 @@ fn spreading_sample(sample_position: vec2<f32>, destination: vec2<f32>, z: f32, 
     return color;
 }
 
-// A linear scene tap can include up to four texels, each with its own actor coverage.
-fn stationary_actor(pixel: vec2<i32>) -> bool {
-    let actor = object_motion(pixel);
+// Each texel with stationary actor coverage protects the whole bilinear tap.
+fn stationary_actor(actor: vec4<f32>) -> bool {
     return actor.z >= 0.5 && length(actor.xy * exposure.viewport.zw * exposure.strength.x) < MIN_BLUR_SPEED;
-}
-
-fn stationary_actor_in_footprint(position: vec2<f32>) -> bool {
-    if exposure.strength.z <= 0.0 {
-        return false;
-    }
-    let texel = position - vec2<f32>(0.5);
-    let corner = vec2<i32>(floor(texel));
-    let weight = fract(texel);
-    // Zero-weight neighbours neither contribute colour nor need an in-bounds motion lookup.
-    return stationary_actor(corner)
-        || (weight.x > 0.0 && stationary_actor(corner + vec2<i32>(1, 0)))
-        || (weight.y > 0.0 && stationary_actor(corner + vec2<i32>(0, 1)))
-        || (weight.x > 0.0 && weight.y > 0.0 && stationary_actor(corner + vec2<i32>(1, 1)));
 }
 
 // A continuous moving surface may slope toward the camera without becoming its own occluder.
@@ -225,7 +210,7 @@ fn vertex(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
 }
 
 // Gather the destination surface's own motion while protecting stationary actor samples.
-fn surface_gather(position: vec2<f32>, velocity: vec2<f32>, base: vec4<f32>) -> vec4<f32> {
+fn surface_gather(position: vec2<f32>, velocity: vec2<f32>, base: vec4<f32>, world: bool) -> vec4<f32> {
     let speed = length(velocity);
     if speed < MIN_BLUR_SPEED {
         return base;
@@ -238,33 +223,54 @@ fn surface_gather(position: vec2<f32>, velocity: vec2<f32>, base: vec4<f32>) -> 
     var color = vec4<f32>(0.0);
     var accepted = 0u;
     for (var i = 0u; i < count; i++) {
-        let step = f32(i) / f32(count - 1u) - 0.5;
-        let sample_position = clamp(position + bounded * step, lower, upper);
-        if stationary_actor_in_footprint(sample_position) {
+        // The middle world tap is exactly this pixel, with no neighbouring coverage.
+        if world && 2u * i == count - 1u {
+            color += base;
+            accepted += 1u;
             continue;
         }
-        if object_motion(vec2<i32>(position)).z < 0.5 {
-            // Keep the world's camera blur while actor exposure follows its own motion and depth.
-            let texel = sample_position - vec2<f32>(0.5);
-            let corner = vec2<i32>(floor(texel));
-            let weight = fract(texel);
+        let step = f32(i) / f32(count - 1u) - 0.5;
+        let sample_position = clamp(position + bounded * step, lower, upper);
+        let texel = sample_position - vec2<f32>(0.5);
+        let lo = vec2<i32>(floor(texel));
+        // The four motion reads below include zero-weight neighbours on the last row or column.
+        let hi = min(lo + vec2<i32>(1), vec2<i32>(upper));
+        let w = fract(texel);
+        var amount = vec4<f32>(1.0 - w.x, w.x, 1.0 - w.x, w.x)
+            * vec4<f32>(1.0 - w.y, 1.0 - w.y, w.y, w.y);
+        if exposure.strength.z > 0.0 {
+            // Share the four coverage reads between stationary rejection and colour masking.
+            let a = object_motion(lo);
+            let b = object_motion(vec2<i32>(hi.x, lo.y));
+            let c = object_motion(vec2<i32>(lo.x, hi.y));
+            let d = object_motion(hi);
+            if stationary_actor(a) || (w.x > 0.0 && stationary_actor(b))
+                || (w.y > 0.0 && stationary_actor(c))
+                || (w.x > 0.0 && w.y > 0.0 && stationary_actor(d)) {
+                continue;
+            }
+            // Moving actors contribute their own exposure, never their colour to a world tap.
+            amount = select(vec4<f32>(0.0), amount, vec4<f32>(a.z, b.z, c.z, d.z) < vec4<f32>(0.5));
+        }
+        if world {
             var tap = base;
-            for (var y = 0; y <= 1; y++) {
-                for (var x = 0; x <= 1; x++) {
-                    let source = corner + vec2<i32>(x, y);
-                    let amount = select(1.0 - weight.x, weight.x, x == 1) * select(1.0 - weight.y, weight.y, y == 1);
-                    if amount > 0.0 && object_motion(source).z < 0.5 {
-                        tap += (textureLoad(scene, source, 0) - base) * amount;
-                    }
-                }
+            if amount.x > 0.0 {
+                tap += (textureLoad(scene, lo, 0) - base) * amount.x;
+            }
+            if amount.y > 0.0 {
+                tap += (textureLoad(scene, vec2<i32>(hi.x, lo.y), 0) - base) * amount.y;
+            }
+            if amount.z > 0.0 {
+                tap += (textureLoad(scene, vec2<i32>(lo.x, hi.y), 0) - base) * amount.z;
+            }
+            if amount.w > 0.0 {
+                tap += (textureLoad(scene, hi, 0) - base) * amount.w;
             }
             color += tap;
+        } else if nearer_occluder_in_footprint(sample_position, actor_depth(vec2<i32>(position)), bounded) {
+            color += base;
         } else {
-            if nearer_occluder_in_footprint(sample_position, actor_depth(vec2<i32>(position)), bounded) {
-                color += base;
-            } else {
-                color += textureSampleLevel(scene, scene_sampler, sample_position / dimensions, 0.0);
-            }
+            color += textureSampleLevel(scene, scene_sampler, sample_position / dimensions, 0.0);
         }
         accepted += 1u;
     }
@@ -297,7 +303,7 @@ fn fragment(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     if actor.z >= 0.5 && (length(velocity) < MIN_BLUR_SPEED || z > actor_depth(pixel)) {
         return base;
     }
-    let background = surface_gather(position.xy, velocity, base);
+    let background = surface_gather(position.xy, velocity, base, actor.z < 0.5);
     let neighbour = neighbouring_velocity(pixel);
     if actor.z >= 0.5 || length(neighbour) < MIN_BLUR_SPEED {
         return background;

@@ -193,6 +193,19 @@ pub(crate) fn update_atmosphere_frame(
         .with_vision_effects(blindness, darkness, vision.night_vision);
     // Blindness and darkness shorten the native fog range, so it stays while either is active.
     let can_suppress_fog = blindness <= 0.0 && darkness <= 0.0;
+    let mut next_frame = next_frame;
+    if let Some(options) = &options {
+        if options.value(SettingId::Stars) == 0 {
+            next_frame = next_frame.without_stars();
+        }
+        if options.value(SettingId::SunMoon) == 0 {
+            next_frame = next_frame.without_sun_and_moon();
+        }
+        let start = options.value(SettingId::FogStart);
+        if can_suppress_fog && start != 0 {
+            next_frame = next_frame.with_air_fog_start(start as f32 / 5.0);
+        }
+    }
     let next_frame = if can_suppress_fog && fog_suppression.covers(medium.0) {
         next_frame.without_distance_fog()
     } else {

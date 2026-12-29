@@ -499,6 +499,59 @@ fn motion_blur_rotating_camera_smears_pixels_along_its_rotation_axis() {
     save("off", &input);
 }
 
+/// Half-pixel diagonal steps give a quarter of a texel's colour to each neighbour.
+#[test]
+fn world_exposure_preserves_diagonal_weights_and_clamped_edges() {
+    let Some(raster) = Raster::new("world exposure footprint") else {
+        return;
+    };
+    let mid = SIDE / 2;
+    let input = image(|x, y| {
+        let bright = x == y && (x == mid || x == 0 || x == SIDE - 1);
+        [if bright { 200 } else { 0 }, 0, 0, 255]
+    });
+    for &samples in &raster.depth_samples {
+        for (taps, travel, center, edge) in [(5, 2.0, 60, 130), (4, 3.0, 25, 112)] {
+            let shift = 2.0 * travel / SIDE as f32;
+            let mut uniform = exposure(Mat4::IDENTITY);
+            uniform.previous_clip_from_clip = Mat4::from_translation(Vec3::new(-shift, shift, 0.0));
+            uniform.strength = Vec4::new(1.0, taps as f32, 0.0, 0.0);
+            let output = raster.draw(&input, uniform, samples, 0.5);
+            let red = |x: u32, y: u32| output[((y * SIDE + x) * 4) as usize];
+            assert!(red(mid, mid).abs_diff(center) <= 1);
+            for corner in [0, SIDE - 1] {
+                assert!(red(corner, corner).abs_diff(edge) <= 1);
+            }
+            if taps == 5 {
+                assert!(red(mid + 1, mid).abs_diff(10) <= 1);
+                assert!(red(mid + 1, mid + 1).abs_diff(50) <= 1);
+            }
+            let last = SIDE - 1;
+            // A horizontal streak stays on the last row, even for a diagonal camera tap.
+            for dx in [0.0, 2.0 / SIDE as f32] {
+                let covered = raster.draw_with_motion(
+                    &input,
+                    uniform,
+                    samples,
+                    0.5,
+                    Some(ActorMotion {
+                        depth: None,
+                        velocity: [dx, 0.0, 1.0, 1.0],
+                        bounds: UVec4::new(last, last, 1, 1),
+                    }),
+                );
+                let diagonal = |i: u32| covered[((i * SIDE + i) * 4) as usize];
+                if dx == 0.0 {
+                    assert_eq!(diagonal(last), 200);
+                }
+                assert_eq!(diagonal(last - 1), 0);
+                assert_eq!(diagonal(0), red(0, 0));
+                assert_eq!(diagonal(mid), red(mid, mid));
+            }
+        }
+    }
+}
+
 #[test]
 fn motion_blur_translation_uses_depth_and_keeps_sky_stationary() {
     let Some(raster) = Raster::new("motion blur translation raster") else {

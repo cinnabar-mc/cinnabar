@@ -89,11 +89,13 @@ fn display_value(
 ) -> String {
     match option.id {
         SettingId::FieldOfView | SettingId::GuiScale | SettingId::Msaa => value.to_string(),
-        SettingId::MaxFramerate => launcher::menu::settings_options::frame_rate_label(
-            value,
-            options.vsync().enabled(),
-            translate,
-        ),
+        SettingId::MaxFramerate | SettingId::BackgroundFramerate => {
+            launcher::menu::settings_options::frame_rate_label(
+                value,
+                options.vsync().enabled(),
+                translate,
+            )
+        }
         SettingId::RenderDistance => {
             translate("options.renderDistanceFormat").replace("%s", &value.to_string())
         }
@@ -170,7 +172,7 @@ mod tests {
 
     /// Unlimited sits at the end of the slider, one step past the highest cap.
     #[test]
-    fn max_framerate_slider_binds_the_top_cap_and_unlimited() {
+    fn frame_rate_sliders_bind_the_top_cap_and_unlimited() {
         use launcher::menu::settings_options::{FRAME_RATE_UNLIMITED, MAX_FIXED_FRAME_RATE};
         let option = SettingId::MaxFramerate.definition();
         let position =
@@ -192,11 +194,14 @@ mod tests {
         ] {
             options.set(SettingId::Vsync.index(), mode as i32);
             options.set(option.id.index(), value);
+            options.set(SettingId::BackgroundFramerate.index(), value);
             let mut actual = DataSource::default();
             bind_values(&options, None, &mut actual, &str::to_owned);
             let mut expected = actual.clone();
             expected.set_global("#max_framerate", Scalar::Num(position(value)));
-            expected.set_global("#max_framerate_text_value", Scalar::Text(shown));
+            expected.set_global("#max_framerate_text_value", Scalar::Text(shown.clone()));
+            expected.set_global("#background_framerate", Scalar::Num(position(value)));
+            expected.set_global("#background_framerate_text_value", Scalar::Text(shown));
             assert_eq!(actual, expected);
         }
         assert_eq!(position(FRAME_RATE_UNLIMITED), 1.0);

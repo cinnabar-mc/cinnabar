@@ -103,6 +103,22 @@ fn volume_may_be_visible(shadow: &EntityShadow, player: bool, view: ActorCullVie
     view.may_see_box(low.into(), high.into())
 }
 
+/// A disabled scene publishes one empty list. Subsequent frames skip caster preparation.
+fn shadows_disabled(
+    enabled: bool,
+    scene: &mut bevy::prelude::ResMut<EntityShadowScene>,
+    staging: &mut Vec<EntityShadow>,
+) -> bool {
+    if enabled {
+        return false;
+    }
+    staging.clear();
+    if scene.bypass_change_detection().0.publish(staging) {
+        scene.set_changed();
+    }
+    true
+}
+
 /// Samples the local visibility carrier and publishes shadows from the drawn actor frame.
 #[allow(clippy::too_many_arguments)]
 pub fn drive_entity_shadows(
@@ -123,6 +139,9 @@ pub fn drive_entity_shadows(
     let Some(mut scene) = scene else {
         return;
     };
+    if shadows_disabled(settings.feel().entity_shadows, &mut scene, &mut staging) {
+        return;
+    }
     let local = stream.map(|stream| {
         let runtime_id = stream.local_player_runtime_id();
         crate::entity_shadows::LocalShadowSource {

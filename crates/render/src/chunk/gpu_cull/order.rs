@@ -75,11 +75,17 @@ impl DrawOrder {
         }
     }
 
+    /// Whether there are ranks to stage before opening a GPU error scope.
+    pub fn needs_upload(&self) -> bool {
+        self.stale_from < self.slots.len()
+    }
+
     /// The first rank the GPU copy lacks with the slots from there on, now counted as written.
     pub fn take_stale(&mut self) -> Option<(u32, &[u32])> {
+        let dirty = self.needs_upload();
         let first = self.stale_from;
         self.stale_from = self.slots.len();
-        (first < self.slots.len()).then(|| (first as u32, &self.slots[first..]))
+        dirty.then(|| (first as u32, &self.slots[first..]))
     }
 
     /// Rewrites every rank, after the GPU copy was reallocated.

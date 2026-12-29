@@ -71,10 +71,14 @@ impl ParticleSystem {
         let live_budget = MAX_LIVE_PARTICLES.saturating_sub(self.live_particles());
         let emitter = &mut self.emitters[index];
         let id = emitter.id;
-        let mut output = Outputs::default();
+        let mut output = Outputs {
+            thinning: self.thinning,
+            ..Outputs::default()
+        };
         self.bookkeeping.edit(emitter, &mut self.atlas, |emitter| {
             emitter.emit_cached_manual(position, &mut output, live_budget);
         });
+        self.thinning = output.thinning;
         self.accept_outputs(output);
         Some(id)
     }

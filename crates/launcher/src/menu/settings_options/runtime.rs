@@ -79,6 +79,8 @@ impl SettingsOptions {
         settings.video.camera_shake = self.value(SettingId::CameraShake) != 0;
         settings.video.damage_bob = self.value(SettingId::DamageBob) as f32 / 100.0;
         settings.video.frame_rate_limit = frame_rate_limit(self.value(SettingId::MaxFramerate));
+        settings.video.background_frame_rate_limit =
+            frame_rate_limit(self.value(SettingId::BackgroundFramerate));
         settings.video.vsync = self.vsync();
         settings.video.vrr =
             render_api::VrrPreference::from_value(self.value(super::VRR_OPTION.id));
@@ -90,6 +92,22 @@ impl SettingsOptions {
         settings.video.motion_blur =
             ui::MotionBlurQuality::from_index(self.value(MOTION_BLUR_OPTION.id));
         settings.video.smaa_mode = ui::SmaaMode::from_value(self.value(SMAA_OPTION.id));
+        // The single-sample path can reuse the world color target when no post effect
+        // needs it. Override only this snapshot so disabling Fast Render restores all three.
+        if self.value(SettingId::FastRender) != 0 {
+            settings.video.anti_aliasing_samples = 1;
+            settings.video.motion_blur = ui::MotionBlurQuality::Off;
+            settings.video.smaa_mode = ui::SmaaMode::Off;
+        }
+        settings.video.particles = match self.value(SettingId::Particles) {
+            1 => ui::ParticleDensity::Decreased,
+            2 => ui::ParticleDensity::Minimal,
+            3 => ui::ParticleDensity::Off,
+            _ => ui::ParticleDensity::All,
+        };
+        settings.video.entity_shadows = self.value(SettingId::EntityShadows) != 0;
+        settings.video.rain_snow = self.value(SettingId::RainSnow) != 0;
+        settings.video.animated_textures = self.value(SettingId::AnimatedTextures) != 0;
         settings.video.render_distance_chunks = self.value(SettingId::RenderDistance) as u8;
         settings.video.far_terrain =
             render_api::far_terrain::FarTerrainMode::from_index(self.value(SettingId::FarTerrain));
@@ -141,6 +159,45 @@ impl SettingsOptions {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fast_render_only_overrides_the_runtime_snapshot() {
+        let mut options = SettingsOptions::default();
+        options.set(SettingId::Msaa.index(), 4);
+        options.set(SettingId::Smaa.index(), 1);
+        options.set(SettingId::MotionBlur.index(), 2);
+        let saved = options.user_settings().video;
+        assert_eq!(saved.motion_blur, ui::MotionBlurQuality::Medium);
+        assert_eq!(saved.smaa_mode, ui::SmaaMode::Smaa);
+        options.set(SettingId::FastRender.index(), 1);
+        let mut restored = SettingsOptions::decode(&serde_json::to_vec(&options).unwrap()).unwrap();
+        let active = restored.user_settings().video;
+        assert_eq!(active.anti_aliasing_samples, 1);
+        assert_eq!(active.smaa_mode, ui::SmaaMode::Off);
+        assert_eq!(active.motion_blur, ui::MotionBlurQuality::Off);
+        restored.set(SettingId::FastRender.index(), 0);
+        assert_eq!(restored.user_settings().video, saved);
+    }
+
+    #[test]
+    fn lightweight_presets_use_visual_settings_and_balanced_restores_them() {
+        use super::super::video_presets::VideoPreset;
+        let mut options = SettingsOptions::default();
+        let original = options.user_settings().video;
+        options.apply_video_preset(VideoPreset::Minimum);
+        let minimum = options.user_settings().video;
+        assert!(!minimum.entity_shadows && !minimum.rain_snow);
+        assert_eq!(minimum.particles, ui::ParticleDensity::Minimal);
+        assert!(!minimum.animated_textures);
+        assert_eq!(options.value(SettingId::SunMoon), 0);
+        assert_eq!(options.value(SettingId::RenderFog), 0);
+        options.apply_video_preset(VideoPreset::Performance);
+        let fast = options.user_settings().video;
+        assert!(!fast.entity_shadows && fast.rain_snow);
+        assert_eq!(fast.particles, ui::ParticleDensity::Decreased);
+        options.apply_video_preset(VideoPreset::Balanced);
+        assert_eq!(options.user_settings().video, original);
+    }
 
     #[test]
     fn other_player_cosmetics_survive_save_and_reset() {

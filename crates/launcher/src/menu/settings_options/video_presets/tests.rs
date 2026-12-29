@@ -260,6 +260,7 @@ fn detected_hardware_is_never_saved() {
 fn presets_never_control_frame_pacing_or_render_resolution() {
     for id in [
         SettingId::MaxFramerate,
+        SettingId::BackgroundFramerate,
         SettingId::Vsync,
         SettingId::Vrr,
         SettingId::RenderResolution,
@@ -410,7 +411,12 @@ fn old_files_derive_the_matching_preset_or_custom() {
     let balanced = SettingsOptions::decode(br#"{"schema":1,"values":{"gamma":60}}"#).unwrap();
     assert_eq!(balanced.video_preset(), Some(VideoPreset::Balanced));
     let performance = SettingsOptions::decode(br#"{"schema":1,"values":{"render_distance":5,"msaa":1,"vsync":0,"graphics_mode":0,"smooth_lighting":0,"fancy_skies":0,"render_clouds":0,"transparent_leaves":0,"bubble_particles":0}}"#).unwrap();
-    assert_eq!(performance.video_preset(), Some(VideoPreset::Performance));
+    // Older files keep their original effects. The new Performance preset also
+    // changes particles, shadows and the rendering path.
+    assert_eq!(performance.video_preset(), None);
+    assert_eq!(performance.value(SettingId::FastRender), 0);
+    assert_eq!(performance.value(SettingId::EntityShadows), 1);
+    assert_eq!(performance.value(SettingId::Particles), 0);
     let custom =
         SettingsOptions::decode(br#"{"schema":1,"values":{"render_distance":4}}"#).unwrap();
     assert_eq!(custom.value(SettingId::RenderDistance), 4);

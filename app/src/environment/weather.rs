@@ -117,6 +117,7 @@ fn biome_climate(stream: &WorldStream, position: [f32; 3]) -> Option<(f32, f32)>
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn update_precipitation_scene(
     frame: Res<AtmosphereFrame>,
+    settings: Option<Res<client_state::RuntimeSettings>>,
     client_world: Res<ClientWorld>,
     camera: Query<&Transform, With<FlyCamera>>,
     time: Res<Time<Real>>,
@@ -127,17 +128,32 @@ pub(crate) fn update_precipitation_scene(
     mut picked: Local<Vec<[f32; 3]>>,
 ) {
     let level = frame.rain_level();
+    let video = settings
+        .as_ref()
+        .map(|settings| &settings.user_settings_update().1.video);
+    let show_splashes = video.is_none_or(|v| {
+        matches!(
+            v.particles,
+            ui::ParticleDensity::All | ui::ParticleDensity::Decreased
+        )
+    });
+    if !show_splashes && !splashes.positions.is_empty() {
+        splashes.positions.clear();
+    }
     let stream = client_world.stream();
     let camera = camera.single().ok();
     let (Some(stream), Some(camera), true) = (
         stream,
         camera,
-        level > 0.0 && frame.sky_kind() == SkyKind::Overworld,
+        level > 0.0 && frame.sky_kind() == SkyKind::Overworld && video.is_none_or(|v| v.rain_snow),
     ) else {
         if !scene.layers.is_empty() {
             scene.layers.clear();
         }
         mix.set_if_neq(PrecipitationMixResource(PrecipitationMix::default()));
+        if !splashes.positions.is_empty() {
+            splashes.positions.clear();
+        }
         *cadence = None;
         return;
     };
@@ -189,8 +205,10 @@ pub(crate) fn update_precipitation_scene(
         if splashes.positions.len() > MAX_QUEUED_SPLASHES {
             splashes.positions.clear();
         }
-        pick_rain_splashes(grid, level, tick, &mut picked);
-        splashes.positions.extend_from_slice(&picked);
+        if show_splashes {
+            pick_rain_splashes(grid, level, tick, &mut picked);
+            splashes.positions.extend_from_slice(&picked);
+        }
     }
     scene.forward_offset = precipitation_forward_offset(camera.forward().as_vec3().to_array());
     let PrecipitationScene {
@@ -242,5 +260,75 @@ pub(crate) fn update_lightning(
     }
     if had_records || !scene.records.is_empty() {
         scene.set_changed();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::prelude::{App, Update};
+    use client_state::RuntimeSettings;
+
+    #[test]
+    fn precipitation_switches_clear_queued_visuals_but_keep_the_weather() {
+        let mut app = App::new();
+        let stream = WorldStream::new(protocol::WorldBootstrap {
+            dimension: 0,
+            local_player_runtime_id: 1,
+            local_player_unique_id: 1,
+            player_position: [0.0; 3],
+            world_spawn_position: [0; 3],
+            air_network_id: 0,
+            block_network_ids_are_hashes: true,
+        });
+        app.insert_resource(ClientWorld::with_stream(stream))
+            .insert_resource(AtmosphereFrame::from_bedrock_time(6000.0, 1.0, 0.0))
+            .init_resource::<RuntimeSettings>()
+            .init_resource::<Time<Real>>()
+            .init_resource::<PrecipitationScene>()
+            .init_resource::<PrecipitationMixResource>()
+            .init_resource::<RainSplashQueue>()
+            .add_systems(Update, update_precipitation_scene);
+        app.world_mut()
+            .spawn((FlyCamera::default(), Transform::default()));
+        for (rain_snow, particles) in [
+            (true, ui::ParticleDensity::Minimal),
+            (false, ui::ParticleDensity::All),
+        ] {
+            let mut user = ui::UserSettings::default();
+            user.video.rain_snow = rain_snow;
+            user.video.particles = particles;
+            app.world_mut()
+                .resource_mut::<RuntimeSettings>()
+                .replace_user_settings(user);
+            app.world_mut()
+                .resource_mut::<RainSplashQueue>()
+                .positions
+                .push([0.0; 3]);
+            app.world_mut()
+                .resource_mut::<PrecipitationScene>()
+                .layers
+                .push(Default::default());
+            app.update();
+            assert!(
+                app.world()
+                    .resource::<RainSplashQueue>()
+                    .positions
+                    .is_empty()
+            );
+            assert_eq!(app.world().resource::<AtmosphereFrame>().rain_level(), 1.0);
+            if !rain_snow {
+                assert!(
+                    app.world()
+                        .resource::<PrecipitationScene>()
+                        .layers
+                        .is_empty()
+                );
+                assert_eq!(
+                    *app.world().resource::<PrecipitationMixResource>(),
+                    PrecipitationMixResource::default()
+                );
+            }
+        }
     }
 }

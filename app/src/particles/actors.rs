@@ -13,7 +13,7 @@ mod hand;
 use hand::HandPlacement;
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 /// Spreads consecutive seeds over the whole word.
 const SEED_STEP: u64 = 0x9e37_79b9_7f4a_7c15;
@@ -164,6 +164,7 @@ pub(super) fn play_clip_effects(
     frame: &mut ActorParticleFrame<'_>,
     system: &mut ParticleSystem,
     played: impl Iterator<Item = ActorClipEffects>,
+    show_particles: bool,
 ) {
     let stream = frame.stream;
     for (occurrence, span) in played.enumerate() {
@@ -184,7 +185,7 @@ pub(super) fn play_clip_effects(
         ) {
             match effect {
                 ClipEffect::Particle(effect) => {
-                    if system.has_effect(effect.identifier) {
+                    if show_particles && system.has_effect(effect.identifier) {
                         requests.extend(spawn_request(frame, system, actor, &effect, 0));
                     }
                 }

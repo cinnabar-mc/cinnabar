@@ -111,10 +111,38 @@ pub(in crate::chunk) fn upload_distance_key(distance: f32) -> u32 {
 
 pub(in crate::chunk) fn update_chunk_animation_clock(
     time: Option<Res<Time>>,
+    animations: Res<render_scene::chunk::textures::AnimatedTextures>,
     mut clock: ResMut<ChunkAnimationClock>,
 ) {
-    let elapsed_seconds = time.map_or(0.0, |time| time.elapsed_secs_f64());
-    *clock = ChunkAnimationClock::from_elapsed_seconds(elapsed_seconds);
+    // At frame zero there is no blend, so the terrain and liquid shaders skip
+    // the second texture sample. Resuming follows world time without catching up.
+    let next = if animations.0 {
+        ChunkAnimationClock::from_elapsed_seconds(time.map_or(0.0, |time| time.elapsed_secs_f64()))
+    } else {
+        ChunkAnimationClock::default()
+    };
+    clock.set_if_neq(next);
+}
+
+#[test]
+fn disabling_flipbooks_keeps_the_first_frame_and_reenabling_uses_live_time() {
+    use render_scene::chunk::textures::AnimatedTextures;
+    let mut app = bevy::prelude::App::new();
+    app.init_resource::<Time>()
+        .init_resource::<ChunkAnimationClock>()
+        .add_systems(bevy::prelude::Update, update_chunk_animation_clock);
+    for (second, enabled) in [(1, true), (2, false), (3, false), (4, true)] {
+        app.insert_resource(AnimatedTextures(enabled));
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_secs(1));
+        app.update();
+        let expected = if enabled { second as f64 } else { 0.0 };
+        assert_eq!(
+            *app.world().resource::<ChunkAnimationClock>(),
+            ChunkAnimationClock::from_elapsed_seconds(expected)
+        );
+    }
 }
 
 type MainUploadPriorities = RetainedUploadPriorities<(SubChunkKey, bool), (u32, SubChunkKey)>;

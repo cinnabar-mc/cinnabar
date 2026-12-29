@@ -36,6 +36,13 @@ pub struct ParticleGpuFrame {
 }
 
 impl ParticleGpuFrame {
+    /// Retire the last draw once when particles are disabled, preserving atlas identity
+    /// and patch sequence for the next enabled frame.
+    #[must_use]
+    pub fn clear_instances(&mut self) -> bool {
+        self.set_lists(&DrawLists::default())
+    }
+
     #[must_use]
     pub fn instance_count(&self) -> usize {
         self.opaque.len() + self.blend.len() + self.add.len()

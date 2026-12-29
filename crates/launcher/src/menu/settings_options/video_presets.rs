@@ -157,6 +157,42 @@ const PRESET_OPTIONS: &[PresetOption] = &[
         id: SettingId::ChunkOcclusionCulling,
         values: [Fixed(1), Fixed(1), Default, Fixed(1), Fixed(1)],
     },
+    PresetOption {
+        id: SettingId::FastRender,
+        values: [Fixed(1), Fixed(1), Default, Default, Default],
+    },
+    PresetOption {
+        id: SettingId::Particles,
+        values: [Fixed(2), Fixed(1), Default, Default, Default],
+    },
+    PresetOption {
+        id: SettingId::EntityShadows,
+        values: [Fixed(0), Fixed(0), Default, Default, Default],
+    },
+    PresetOption {
+        id: SettingId::RainSnow,
+        values: [Fixed(0), Fixed(1), Default, Default, Default],
+    },
+    PresetOption {
+        id: SettingId::Stars,
+        values: [Fixed(0), Fixed(1), Default, Default, Default],
+    },
+    PresetOption {
+        id: SettingId::SunMoon,
+        values: [Fixed(0), Default, Default, Default, Default],
+    },
+    PresetOption {
+        id: SettingId::AnimatedTextures,
+        values: [Fixed(0), Default, Default, Default, Default],
+    },
+    PresetOption {
+        id: SettingId::RenderFog,
+        values: [Fixed(0), Default, Default, Default, Default],
+    },
+    PresetOption {
+        id: SettingId::FogStart,
+        values: [Default, Default, Default, Default, Default],
+    },
 ];
 
 /// Quality's distance before the device limit; never below the recommendation.

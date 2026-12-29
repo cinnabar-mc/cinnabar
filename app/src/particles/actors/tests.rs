@@ -42,6 +42,15 @@ fn stream_with_animation(controller: &str, rotation: &str) -> WorldStream {
 
 /// Compiles an actor definition with its controllers and frame-dependent root rotation.
 fn stream_with_definition(entity: &str, controller: &str, rotation: &str) -> WorldStream {
+    actor_fixture(entity, controller, rotation, 1)
+}
+
+fn actor_fixture(
+    entity: &str,
+    controller: &str,
+    rotation: &str,
+    local_player_runtime_id: u64,
+) -> WorldStream {
     let animation = format!(
         r#"{{"format_version":"1.8.0","animations":{{"animation.test.idle":{{"loop":true,"bones":{{"root":{{"rotation":[0,0,"{rotation}"]}}}}}}}}}}"#
     );
@@ -67,7 +76,7 @@ fn stream_with_definition(entity: &str, controller: &str, rotation: &str) -> Wor
         protocol::WorldBootstrap {
             dimension: 0,
             local_player_unique_id: 1,
-            local_player_runtime_id: 1,
+            local_player_runtime_id,
             player_position: [0.0; 3],
             world_spawn_position: [0; 3],
             air_network_id: protocol_ids::SEQUENTIAL_AIR_NETWORK_ID,
@@ -648,8 +657,39 @@ fn hand_layer_tip(
     overlay: Option<[[f32; 4]; 3]>,
 ) -> ([f32; 3], [f32; 3]) {
     let stream = stream();
+    let published = published_hand(&stream, overlay);
     let mut frame = ActorParticleFrame::new(&stream, 0.5);
     let actor = stream.authority().actor(42).unwrap();
+    let sample = frame.sample(42);
+    let mut hand_frame = ActorParticleFrame::new(&stream, 0.5);
+    hand_frame.set_hand(&published, view, projection, hand_fov);
+    let hand = hand_frame.hand_for(stream.local_player_runtime_id());
+    let placed = |hand| {
+        sample
+            .placement(actor, Some("tip"), 0.5, hand)
+            .unwrap()
+            .0
+            .position
+    };
+    (placed(None), placed(hand))
+}
+
+/// Reuse the hand locator geometry in the end-to-end particle and audio drive.
+pub(in crate::particles) fn local_hand_fixture() -> (
+    WorldStream,
+    render_model::ActorRigRenderFrame,
+    ParticleSystem,
+) {
+    let stream = actor_fixture(ENTITY, CONTROLLER, "0", 42);
+    let published = published_hand(&stream, None);
+    (stream, published, particle_system(CONTROLLER))
+}
+
+fn published_hand(
+    stream: &WorldStream,
+    overlay: Option<[[f32; 4]; 3]>,
+) -> render_model::ActorRigRenderFrame {
+    let mut frame = ActorParticleFrame::new(stream, 0.5);
     let sample = frame.sample(42);
     let rig = sample.rig.as_ref().unwrap();
     let base = render_model::EntityRigId(rig.rig.0);
@@ -699,17 +739,7 @@ fn hand_layer_tip(
         published.previous_bones = Arc::from([rows(1.), pose]);
         published.current_bones = Arc::from([rows(2.), pose]);
     }
-    let mut hand_frame = ActorParticleFrame::new(&stream, 0.5);
-    hand_frame.set_hand(&published, view, projection, hand_fov);
-    let hand = hand_frame.hand_for(stream.local_player_runtime_id());
-    let placed = |hand| {
-        sample
-            .placement(actor, Some("tip"), 0.5, hand)
-            .unwrap()
-            .0
-            .position
-    };
-    (placed(None), placed(hand))
+    published
 }
 
 #[test]

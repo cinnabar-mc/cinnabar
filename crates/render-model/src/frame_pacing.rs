@@ -1,12 +1,13 @@
 //! Frame admission cadence and the frame rate each window state allows.
 
+use render_api::FrameRateLimit;
 use std::num::NonZeroU32;
 
 const NANOS_PER_SECOND_MILLI: u128 = 1_000_000_000_000;
 
-/// Cadence for a visible window without focus: still animated, never competing with the
-/// foreground application for the CPU or GPU.
-pub const UNFOCUSED_FRAME_RATE: FrameRate = FrameRate::from_hz_const(30);
+/// Default cadence while a visible window is unfocused.
+pub const UNFOCUSED_FRAME_RATE: FrameRate =
+    FrameRate::from_hz_const(FrameRateLimit::DEFAULT_BACKGROUND_FPS.get() as u32);
 /// Cadence for an occluded window: one update per 20 Hz authoritative tick keeps input,
 /// network and simulation serviced while presenting as little as possible.
 pub const OCCLUDED_FRAME_RATE: FrameRate = FrameRate::from_hz_const(20);
@@ -53,7 +54,7 @@ impl FrameRate {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum WindowActivity {
     Focused,
-    Unfocused,
+    Unfocused(FrameRateLimit),
     Occluded,
 }
 
@@ -65,7 +66,10 @@ pub fn effective_frame_rate(
 ) -> Option<FrameRate> {
     let background = match activity {
         WindowActivity::Focused => return requested,
-        WindowActivity::Unfocused => UNFOCUSED_FRAME_RATE,
+        WindowActivity::Unfocused(FrameRateLimit::Unlimited) => return requested,
+        WindowActivity::Unfocused(FrameRateLimit::Fixed(fps)) => {
+            FrameRate::from_hz_const(u32::from(fps.get()))
+        }
         WindowActivity::Occluded => OCCLUDED_FRAME_RATE,
     };
     Some(requested.map_or(background, |rate| rate.min(background)))

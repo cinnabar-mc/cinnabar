@@ -19,7 +19,7 @@ impl Emitter {
         let room = capacity.saturating_sub(self.particles.len());
         self.pos = position;
         self.manual_pending = 0;
-        if room > 0 && live_budget > 0 {
+        if room > 0 && output.thinning.keep(1) > 0 && live_budget > 0 {
             self.spawn_particle(output);
         }
     }

@@ -258,7 +258,7 @@ pub struct AtmosphereFrame {
     sunrise_band: Vec4,
     /// Star alpha, celestial angle in turns, lightning flash, then `sky kind + 4 * medium`.
     sky_extra: Vec4,
-    /// Ordinary liquid alpha's distance control in x; remaining channels are reserved.
+    /// Liquid alpha distance in x, hidden stars in y, hidden sun and moon in z.
     liquid_distance: Vec4,
 }
 

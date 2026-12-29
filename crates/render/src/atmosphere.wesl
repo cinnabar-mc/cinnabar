@@ -11,6 +11,7 @@ struct AtmosphereUniform {
     fog_end_time: vec4<f32>,
     sunrise_band: vec4<f32>,
     sky_extra: vec4<f32>,
+    liquid_distance: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> view: View;
@@ -296,6 +297,9 @@ fn atmosphere_fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         return sky_output(end_sky(ray, in.fog_gamma));
     }
     var colour = native_sky_colour(native_sky_fog_weight(ray), in.zenith_gamma, in.horizon_gamma);
+    if (atmosphere.liquid_distance.z != 0.0) {
+        return sky_output(colour);
+    }
 
     let sun_direction = normalize(atmosphere.sun_direction_daylight.xyz);
     let sun = sample_sun(ray, sun_direction);

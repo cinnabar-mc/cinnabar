@@ -108,17 +108,23 @@ fn each_slot_admits_at_most_one_frame_however_often_admission_is_asked() {
 fn background_states_cap_the_requested_rate() {
     let fast = FrameRate::from_hz(240);
     let slow = FrameRate::from_hz(10);
+    let default = WindowActivity::Unfocused(FrameRateLimit::Fixed(
+        FrameRateLimit::DEFAULT_BACKGROUND_FPS,
+    ));
+    let uncapped = WindowActivity::Unfocused(FrameRateLimit::Unlimited);
+    assert_eq!(effective_frame_rate(fast, uncapped), fast);
+    assert_eq!(effective_frame_rate(None, uncapped), None);
     assert_eq!(effective_frame_rate(fast, WindowActivity::Focused), fast);
     assert_eq!(effective_frame_rate(None, WindowActivity::Focused), None);
     assert_eq!(
-        effective_frame_rate(fast, WindowActivity::Unfocused),
+        effective_frame_rate(fast, default),
         Some(UNFOCUSED_FRAME_RATE)
     );
     assert_eq!(
         effective_frame_rate(None, WindowActivity::Occluded),
         Some(OCCLUDED_FRAME_RATE)
     );
-    assert_eq!(effective_frame_rate(slow, WindowActivity::Unfocused), slow);
+    assert_eq!(effective_frame_rate(slow, default), slow);
     assert!(OCCLUDED_FRAME_RATE < UNFOCUSED_FRAME_RATE);
 }
 

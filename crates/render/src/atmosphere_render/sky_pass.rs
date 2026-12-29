@@ -254,6 +254,12 @@ mod tests {
         assert!(sky_overlays(Some(&noon), true).eq([(false, true)]));
         assert!(sky_overlays(Some(&night), false).eq([(true, false)]));
         assert!(sky_overlays(Some(&night), true).eq([(true, false), (false, true)]));
+        assert!(
+            sky_overlays(Some(&night.without_stars()), false)
+                .next()
+                .is_none()
+        );
+        assert!(sky_overlays(Some(&night.without_stars()), true).eq([(false, true)]));
         assert!(sky_overlays(None, false).eq([(true, false)]));
     }
 }

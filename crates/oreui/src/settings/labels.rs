@@ -59,7 +59,13 @@ impl Content<'_, '_> {
         .map(str::to_owned)
         .or_else(|| (self.translate)(&description_key).map(|text| text.to_string()))
         .unwrap_or_default();
-        let description = if id == SettingId::Vsync && self.view.vsync.forced.is_some() {
+        let description = if matches!(
+            id,
+            SettingId::Msaa | SettingId::Smaa | SettingId::MotionBlur
+        ) && self.view.settings_options.value(SettingId::FastRender) != 0
+        {
+            self.word("This choice takes effect when Fast Render is off.")
+        } else if id == SettingId::Vsync && self.view.vsync.forced.is_some() {
             self.word(
                 "Controlled by the launch options. Remove the VSync override to change it here.",
             )

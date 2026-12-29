@@ -6,7 +6,7 @@ use render_model::{
 };
 
 use super::*;
-use crate::frame_pacing::tests::pacing_app_with;
+use crate::frame_pacing::tests::{pacing_app_with, set_focus, uncapped_background_app};
 
 /// A watch that has just detected a driver cap on a display of `refresh` hertz.
 pub(crate) fn held_watch(refresh: u32) -> RefreshCapWatch {
@@ -44,6 +44,32 @@ fn published(app: &App) -> bool {
         held
     );
     held
+}
+
+/// Returning from an uncapped background window starts a fresh measurement interval.
+#[test]
+fn background_frames_cannot_trigger_a_refresh_cap_warning() {
+    let (mut app, window) = uncapped_background_app();
+    install(&mut app);
+    set_focus(&mut app, window, false);
+    assert_eq!(app.world().resource::<FramePacing>().rate, None);
+
+    let request = RefreshCapRequest {
+        intent: PresentationIntent::LowLatency,
+        mode: PresentModeKind::Immediate,
+        frame_cap: None,
+        refresh: FrameRate::from_hz(120),
+    };
+    let resumed = app.world().resource::<Time<Real>>().elapsed() + RefreshCapMonitor::WINDOW;
+    let mut watch = app.world_mut().resource_mut::<RefreshCapWatch>();
+    let mut readings = 0;
+    for (now, expected) in [(resumed, 0), (resumed + RefreshCapMonitor::WINDOW, 1)] {
+        watch.0.update(now, request, true, |_| {
+            readings += 1;
+            None
+        });
+        assert_eq!(readings, expected);
+    }
 }
 
 /// The settings screen keeps a gameplay reading in capped menus and drops it with VSync On.

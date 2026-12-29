@@ -73,11 +73,19 @@ fn matches(terms: &[String], text: &str) -> bool {
 
 fn aliases(id: SettingId) -> &'static str {
     match id {
+        SettingId::BackgroundFramerate => {
+            "fps background unfocused inactive arrière-plan hors focus"
+        }
         SettingId::MaxFramerate => "fps frame rate cap limit lag",
         SettingId::RenderDistance => "lag chunks view distance",
         SettingId::RenderResolution => "lag resolution scaling",
         SettingId::Upscaling => "lag fps fsr1 sharpness bilinear resolution scaling",
         SettingId::DynamicResolution => "lag fps drs adaptive automatic resolution scaling",
+        SettingId::FastRender => "fps fast-render rendu rapide",
+        SettingId::Particles => "particles particules minimal",
+        SettingId::RenderFog | SettingId::FogStart => "fog brouillard",
+        SettingId::RainSnow => "weather pluie neige météo",
+        SettingId::AnimatedTextures => "water lava fire eau lave feu",
         SettingId::EntityDistance => "lag mobs items",
         SettingId::FieldOfView => "fov zoom",
         SettingId::Gamma => "brightness luminosité",

@@ -493,7 +493,7 @@ id = "rendering-displayed-cadence"
 kind = "unmeasured"
 gate = "P5.7-PARITY-PERF"
 paths = ["crates/render-model/src/frame_pacing.rs", "app/src/frame_pacing.rs"]
-summary = "Displayed cadence, input latency, reconfiguration stalls, macOS automatic VRR and fullscreen VSync-off cadence are unmeasured; hidden debug captures do not count."
+summary = "Displayed cadence during focus changes with custom background limits, input latency, reconfiguration stalls, macOS automatic VRR and fullscreen VSync-off cadence remain unmeasured."
 closes_when = "Displayed-frame captures on reference hardware pass."
 
 [[gap]]

@@ -19,6 +19,29 @@ fn fog_defaults_on_in_older_settings_and_resets_with_video() {
     assert_eq!(saved.value(id), 1);
 }
 
+/// Older files keep vanilla visuals, and each new video option persists and resets with Video.
+#[test]
+fn performance_video_options_default_persist_and_reset() {
+    for (id, default) in [
+        (SettingId::FastRender, 0),
+        (SettingId::Particles, 0),
+        (SettingId::EntityShadows, 1),
+        (SettingId::FogStart, 0),
+        (SettingId::RainSnow, 1),
+        (SettingId::Stars, 1),
+        (SettingId::SunMoon, 1),
+        (SettingId::AnimatedTextures, 1),
+    ] {
+        let mut settings = SettingsOptions::decode(br#"{"values":{}}"#).unwrap();
+        assert_eq!(settings.value(id), default, "{id:?}");
+        assert!(settings.set(id.index(), 1 - default));
+        let mut saved = SettingsOptions::decode(&serde_json::to_vec(&settings).unwrap()).unwrap();
+        assert_eq!(saved.value(id), 1 - default, "{id:?}");
+        saved.reset_group(SettingsGroup::Video);
+        assert_eq!(saved.value(id), default, "{id:?}");
+    }
+}
+
 #[test]
 fn nametag_background_percentage_persists_clamps_and_resets() {
     let id = SettingId::NametagBackgroundOpacity;

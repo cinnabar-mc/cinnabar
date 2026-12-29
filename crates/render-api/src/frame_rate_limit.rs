@@ -10,3 +10,8 @@ pub enum FrameRateLimit {
     #[default]
     Unlimited,
 }
+
+impl FrameRateLimit {
+    /// Default cap for a visible window that does not have focus.
+    pub const DEFAULT_BACKGROUND_FPS: NonZeroU16 = NonZeroU16::new(30).unwrap();
+}

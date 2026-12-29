@@ -7,7 +7,7 @@ use assets::RuntimeParticleAssets;
 use super::{
     atlas::{ParticleAtlas, Placement},
     def::TextureSource,
-    emitter::{Emitter, Outputs, ParticleSound, SpawnRequest},
+    emitter::{Emitter, Outputs, ParticleSound, SpawnRequest, Thinning},
     event_budget::{EventOverflows, MAX_QUEUED_SOUNDS},
     library::EffectLibrary,
     material::ParticleMaterials,
@@ -19,6 +19,8 @@ mod biome_tinted;
 mod bookkeeping;
 #[cfg(test)]
 mod cosmetic_tests;
+#[cfg(test)]
+mod emission_stride_tests;
 #[cfg(test)]
 mod event_tests;
 
@@ -61,6 +63,7 @@ pub struct ParticleSystem {
     sounds: Vec<ParticleSound>,
     next_id: u64,
     seed: u64,
+    thinning: Thinning,
     camera: [f32; 3],
     boxes: Vec<[f32; 6]>,
     /// Reused draw-list building buffers.
@@ -162,12 +165,23 @@ impl ParticleSystem {
         self.emitters.len() - self.bookkeeping.tick_emitters() >= MAX_EMITTERS
     }
 
+    /// Emits one requested particle in 2 or 8; any other stride emits all of them.
+    pub fn set_emission_stride(&mut self, stride: u8) {
+        self.thinning.set_stride(stride);
+    }
+
     /// Removes every emitter and particle (dimension change, disconnect).
     pub fn clear(&mut self) {
+        self.clear_visuals();
+        self.sounds.clear();
+    }
+
+    /// Retires all active visuals, leaving queued clip sounds for the audio system.
+    pub fn clear_visuals(&mut self) {
         self.emitters.clear();
         self.bookkeeping.clear(&mut self.atlas);
-        self.sounds.clear();
         self.actor_emitters.clear();
+        self.thinning.reset();
     }
 
     /// The atlas's static-region snapshot; see [`ParticleAtlas::base`].
@@ -504,6 +518,7 @@ impl ParticleSystem {
         let live = self.live_particles();
         let mut budget = MAX_LIVE_PARTICLES.saturating_sub(live);
         let mut boxes = std::mem::take(&mut self.boxes);
+        output.thinning = self.thinning;
         for emitter in &mut self.emitters {
             self.bookkeeping.edit(emitter, &mut self.atlas, |emitter| {
                 let before = emitter.particles.len();
@@ -513,6 +528,7 @@ impl ParticleSystem {
             });
         }
         self.boxes = boxes;
+        self.thinning = output.thinning;
         self.emitters.retain(|emitter| {
             if emitter.is_finished() {
                 self.bookkeeping.remove(emitter, &mut self.atlas);

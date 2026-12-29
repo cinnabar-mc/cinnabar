@@ -668,6 +668,10 @@ impl Content<'_, '_> {
         if id == SettingId::BorderlessFullscreen && platform != Platform::Macos {
             return false;
         }
+        if id == SettingId::FogStart && self.view.settings_options.value(SettingId::RenderFog) == 0
+        {
+            return false;
+        }
         if id == SettingId::GraphicsApi && platform.backends().len() < 2 {
             return false;
         }
@@ -745,11 +749,13 @@ impl Content<'_, '_> {
                                 .replace("%s", &chunks.to_string())
                         })
                     }
-                    SettingId::MaxFramerate => launcher::menu::settings_options::frame_rate_label(
-                        value,
-                        self.view.vsync_enabled(),
-                        &|key| self.word(key),
-                    ),
+                    SettingId::MaxFramerate | SettingId::BackgroundFramerate => {
+                        launcher::menu::settings_options::frame_rate_label(
+                            value,
+                            self.view.vsync_enabled(),
+                            &|key| self.word(key),
+                        )
+                    }
                     SettingId::Msaa => value.to_string(),
                     SettingId::ChatFontSize => format!("{}%", value * 10),
                     _ => format!("{value}%"),
