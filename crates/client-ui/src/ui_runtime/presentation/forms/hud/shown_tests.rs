@@ -160,7 +160,11 @@ fn texts_a_pack_keeps_stay_shown_past_their_timers_until_cleared() {
     assert!(fixture.runtime.hud().actionbar().is_none());
 
     fixture.hud().set_actionbar("Next".into(), 4, 60_000);
-    assert_eq!(fixture.tick(60_000).actionbar, None);
+    assert_eq!(
+        fixture.tick(60_000).actionbar.as_deref(),
+        Some("Status"),
+        "still on the HUD until the next paint"
+    );
     assert_eq!(fixture.draw(60_000).actionbar.as_deref(), Some("Next"));
     fixture.hud().clear_titles();
     let cleared = fixture.draw(60_016);
@@ -170,6 +174,62 @@ fn texts_a_pack_keeps_stay_shown_past_their_timers_until_cleared() {
         Some("Arena"),
         "the pack's own label still draws the latest title"
     );
+}
+
+#[test]
+fn a_text_sent_again_never_drops_the_painted_row() {
+    let mut fixture = Fixture::with(
+        json!(["@hud.stay"]),
+        json!([
+            {"title_label":label("#hud_title_text_string")},
+            {"subtitle_label":label("#hud_subtitle_text_string")},
+            {"tip_label":label("#tip_text")},
+            {"item_label":label("#item_text")},
+            {"record_label":label("#jukebox_text")}
+        ]),
+    );
+    let send = |fixture: &mut Fixture, text: &str, id: u64, now: u64| {
+        let hud = fixture.hud();
+        hud.set_subtitle(text.into(), id, now);
+        hud.set_title(text.into(), id + 1, now);
+        hud.set_actionbar(text.into(), id + 2, now);
+        hud.set_tip(text.into(), id + 3, now);
+        hud.set_popup(text.into(), id + 4, now);
+        hud.set_jukebox_popup(text.into(), id + 5, now);
+    };
+    send(&mut fixture, "First", 1, 100);
+    let mut painted = fixture.draw(100);
+    let rows = [
+        &painted.title,
+        &painted.subtitle,
+        &painted.actionbar,
+        &painted.tip,
+        &painted.popup,
+        &painted.jukebox_popup,
+    ];
+    assert!(rows.iter().all(|row| row.is_some()), "{painted:?}");
+    for (index, text) in ["First", "Second", "Second"].into_iter().enumerate() {
+        let now = 200 + 100 * index as u64;
+        // Mods read between the arrival of a text and the paint that draws it.
+        send(&mut fixture, text, 10 * (index as u64 + 1), now);
+        assert_eq!(fixture.tick(now), painted, "{now}");
+        let next = fixture.draw(now);
+        assert_eq!(next.title.as_deref(), Some(text));
+        assert_eq!(next.actionbar.as_deref(), Some(text));
+        assert_eq!(next == painted, index != 1, "{now}");
+        painted = next;
+    }
+}
+
+#[test]
+fn a_replaced_text_still_ends_with_its_own_fade() {
+    let mut fixture = Fixture::new(json!(["@hud.stay"]));
+    fixture.hud().set_actionbar("First".into(), 1, 100);
+    assert!(fixture.draw(100).actionbar.is_some());
+    fixture.hud().set_actionbar("Second".into(), 2, 1_500);
+    assert_eq!(fixture.tick(1_500).actionbar.as_deref(), Some("First"));
+    assert_eq!(fixture.tick(1_700).actionbar, None);
+    assert_eq!(fixture.draw(1_700).actionbar.as_deref(), Some("Second"));
 }
 
 #[test]

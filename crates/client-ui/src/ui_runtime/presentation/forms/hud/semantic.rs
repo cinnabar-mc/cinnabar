@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use json_ui::{Catalog, HudChanges, HudModel, HudSlot, HudTitle, Timed};
+use json_ui::{Catalog, HudChanges, HudModel, HudSlot, HudText, HudTitle, Timed};
 use launcher::menu::settings_options::{SettingId, SettingsOptions};
 use ui::{BossBarView, IconRef, MAX_SHOWN_BOSS_BARS, TimedText};
 use ui_screens::text::bounded_text;
@@ -35,6 +35,8 @@ pub(super) enum LayoutState {
 pub(in crate::ui_runtime::presentation) struct SemanticHud {
     pub(super) model: HudModel,
     pub(super) shown: super::shown::Cache,
+    /// The server texts `model` was built from, in [`HudText`] order.
+    pub(super) texts: [Option<Arc<str>>; 6],
     pub(in crate::ui_runtime::presentation) icons: Vec<IconRef>,
     session: Option<u64>,
     pub(super) layout: LayoutState,
@@ -342,6 +344,8 @@ impl SemanticHud {
         frame: &HudFrame,
         clock: &FrameClock,
     ) -> bool {
+        self.texts = latest_texts(player, runtime)
+            .map(|(_, latest)| latest.map(|(text, _)| Arc::clone(text)));
         let visible = |text: &&TimedText| clock.before(text.expires_millis);
         let [popup, jukebox] = popups(player, runtime);
         let title = runtime.hud().title().filter(visible);
@@ -499,6 +503,34 @@ pub(super) fn popups<'a>(
         .popup_request()
         .filter(|text| changed.is_none_or(|changed| text.started_millis >= changed));
     [popup, runtime.hud().jukebox_popup_request()]
+}
+
+/// A server text and the millisecond its default timer ends.
+type LatestText<'a> = (&'a Arc<str>, u64);
+
+/// The latest nonempty text of each channel, in [`HudText`] order.
+/// Packs may keep a label on the latest title after its own control is gone.
+pub(super) fn latest_texts<'a>(
+    player: &player_state::PlayerState,
+    runtime: &'a UiRuntime,
+) -> [(HudText, Option<LatestText<'a>>); 6] {
+    let hud = runtime.hud();
+    let [popup, jukebox] = popups(player, runtime);
+    let expires = |text: Option<&TimedText>| text.map_or(0, |text| text.expires_millis);
+    let request = |text: Option<&'a TimedText>| text.map(|text| (&text.text, text.expires_millis));
+    let title = hud.latest_title().map(|text| (text, expires(hud.title())));
+    let subtitle = hud
+        .latest_subtitle()
+        .map(|text| (text, expires(hud.subtitle())));
+    [
+        (HudText::Title, title),
+        (HudText::Subtitle, subtitle),
+        (HudText::ActionBar, request(hud.actionbar_request())),
+        (HudText::Tip, request(hud.tip_request())),
+        (HudText::Popup, request(popup)),
+        (HudText::JukeboxPopup, request(jukebox)),
+    ]
+    .map(|(kind, latest)| (kind, latest.filter(|(text, _)| !text.is_empty())))
 }
 
 /// Replaces a cheap semantic value and reports whether its bindings need refreshing.

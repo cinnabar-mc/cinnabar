@@ -2,9 +2,9 @@
 
 use std::sync::Arc;
 
-use json_ui::{Animator, Draw, HudText, Timed};
+use json_ui::{Animator, Draw, HudText};
+use ui::ShownTexts;
 use ui::mod_hud::{HiddenElements, VanillaElement};
-use ui::{ShownTexts, TimedText};
 use ui_screens::hud::HudScreens;
 use ui_screens::text::bounded_text;
 
@@ -191,14 +191,6 @@ impl Painted<'_> {
     }
 }
 
-/// Whether the HUD was last painted with this request rather than an earlier one.
-fn painted_from(model: &Option<Timed>, request: &TimedText) -> bool {
-    model.as_ref().is_some_and(|model| {
-        model.born == semantic::seconds(request.started_millis)
-            && model.text == bounded_text(&request.text, protocol::MAX_UI_TEXT_BYTES)
-    })
-}
-
 impl UiPresentationRuntime {
     /// A pack may omit the boss collection, hide individual rows or draw a row more than once.
     /// Keep the stack order and identities that supplied the painted controls.
@@ -256,24 +248,19 @@ impl UiPresentationRuntime {
     }
 
     /// Before this session's first HUD layout, use the timers and element visibility.
-    /// After that, report a request only once the pack draws it. A pack may omit a
-    /// channel, or keep its label for longer or shorter than the default timer.
+    /// After that, report what the pack last drew. A pack may omit a channel, or keep its
+    /// label for longer or shorter than the default timer.
+    ///
+    /// This runs after new server texts arrive and before they are drawn, so a replaced text
+    /// stands until the next layout. Once it is off the HUD, it does not come back.
     pub fn shown_texts(
         &mut self,
         player: &player_state::PlayerState,
         runtime: &UiRuntime,
         now_millis: u64,
     ) -> ShownTexts {
-        if !self.shows_gameplay_hud(player, runtime) {
-            return ShownTexts::default();
-        }
-        let hud = runtime.hud();
-        let initialized = match self.hud.hud_cache.layout_for(runtime) {
-            semantic::LayoutState::Initial => false,
-            semantic::LayoutState::Painted => true,
-            semantic::LayoutState::Invalidated => return ShownTexts::default(),
-        };
-        let model = &self.hud.hud_cache.model;
+        let shows_hud = self.shows_gameplay_hud(player, runtime);
+        let layout = self.hud.hud_cache.layout_for(runtime);
         let animator = self.engine.as_ref().map(|engine| engine.animator());
         let painted = Painted {
             screens: &self.screens.hud,
@@ -281,67 +268,36 @@ impl UiPresentationRuntime {
             live: animator.as_deref(),
             now: semantic::seconds(now_millis),
         };
-        let cache = &mut self.hud.hud_cache.shown;
-        cache.refresh(&painted);
-        let creation_id = model.actionbar_creation_id;
-        let mut shown = |kind, model: &Option<Timed>, request: Option<&TimedText>| {
-            let request = request.filter(|request| !request.text.is_empty())?;
-            let timed = request.visible_at(now_millis);
-            let current = painted_from(model, request)
-                && (kind != HudText::ActionBar || creation_id == Some(request.fifo_sequence));
-            // Timer expiry drops the popup factory request at the next build. An
-            // independent bound label may still show the same controller text.
-            let retained_popup =
-                !timed && model.is_none() && matches!(kind, HudText::Popup | HudText::JukeboxPopup);
-            let visible = if initialized {
-                (current || retained_popup) && cache.shows(&painted, kind, &request.text)
-            } else {
-                timed && painted.can_show_initial(kind)
-            };
-            visible.then(|| Arc::clone(&request.text))
-        };
-        let actionbar = shown(
-            HudText::ActionBar,
-            &model.actionbar,
-            hud.actionbar_request(),
-        );
-        let tip = shown(HudText::Tip, &model.tip, hud.tip_request());
-        let [popup, jukebox] = semantic::popups(player, runtime);
-        let popup = shown(HudText::Popup, &model.popup, popup);
-        let jukebox_popup = shown(HudText::JukeboxPopup, &model.jukebox_popup, jukebox);
-        // Packs may keep a label on the latest title after its own control is gone.
-        let title = hud.title().filter(|text| text.visible_at(now_millis));
-        let title_model = &model.title;
-        let mut latest = |kind, text: Option<&Arc<str>>, model: &Option<String>, timed| {
-            let text = text.filter(|text| !text.is_empty())?;
-            let current = model.as_deref() == Some(bounded_text(text, protocol::MAX_UI_TEXT_BYTES));
-            let current = current
-                && title.is_none_or(|title| {
-                    title_model
-                        .as_ref()
-                        .is_some_and(|painted| painted.creation_id == title.fifo_sequence)
-                });
-            let visible = if initialized {
-                current && cache.shows(&painted, kind, text)
-            } else {
-                timed && painted.can_show_initial(kind)
-            };
-            visible.then(|| Arc::clone(text))
-        };
+        let semantic::SemanticHud {
+            shown: cache,
+            texts,
+            ..
+        } = &mut self.hud.hud_cache;
+        if shows_hud {
+            cache.refresh(&painted);
+        }
+        let [title, subtitle, actionbar, tip, popup, jukebox_popup] =
+            semantic::latest_texts(player, runtime).map(|(kind, latest)| match layout {
+                semantic::LayoutState::Initial => latest
+                    .filter(|(_, expires_millis)| {
+                        shows_hud && now_millis < *expires_millis && painted.can_show_initial(kind)
+                    })
+                    .map(|(text, _)| Arc::clone(text)),
+                semantic::LayoutState::Painted => {
+                    let slot = &mut texts[kind as usize];
+                    let text = slot.take()?;
+                    let (latest, _) = latest?;
+                    let visible = shows_hud && cache.shows(&painted, kind, &text);
+                    if visible || Arc::ptr_eq(&text, latest) {
+                        *slot = Some(Arc::clone(&text));
+                    }
+                    visible.then_some(text)
+                }
+                semantic::LayoutState::Invalidated => None,
+            });
         ShownTexts {
-            title: latest(
-                HudText::Title,
-                hud.latest_title(),
-                &model.title_text,
-                title.is_some(),
-            ),
-            subtitle: latest(
-                HudText::Subtitle,
-                hud.latest_subtitle(),
-                &model.subtitle_text,
-                hud.subtitle()
-                    .is_some_and(|text| text.visible_at(now_millis)),
-            ),
+            title,
+            subtitle,
             actionbar,
             tip,
             popup,
