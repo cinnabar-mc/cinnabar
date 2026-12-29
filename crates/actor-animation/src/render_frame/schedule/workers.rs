@@ -8,7 +8,7 @@ use std::sync::{
 
 /// Samples one claim takes, so a crowd costs a few locks rather than two per actor.
 const CHUNK: usize = 4;
-/// Helpers one batch may wake. Waking more costs a crowd longer than its short samples save.
+/// Helpers one batch may wake. A paced crowd has a few chunks due, which more do not finish sooner.
 const MAX_HELPERS: usize = 3;
 // A fresh frame's budget reserves a full chunk of ordinary rigs for every participant.
 const _: () = assert!(

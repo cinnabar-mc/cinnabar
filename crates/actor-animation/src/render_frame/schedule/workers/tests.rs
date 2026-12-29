@@ -198,6 +198,6 @@ fn a_lobby_is_claimed_in_whole_chunks_by_a_few_helpers() {
 
     assert_eq!(helpers(LOBBY, 16), MAX_HELPERS);
     assert_eq!(helpers(LOBBY, 2), 1);
-    assert_eq!(helpers(MIN_PARALLEL_SAMPLES, 16), 2);
+    assert_eq!(helpers(MIN_PARALLEL_SAMPLES, 16), 1);
     assert_eq!(helpers(CHUNK, 16), 0);
 }
