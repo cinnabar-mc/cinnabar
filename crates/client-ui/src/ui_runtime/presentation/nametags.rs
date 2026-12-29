@@ -686,15 +686,16 @@ pub fn build_nametag_scene<'p>(
         } else {
             0.0
         };
+        let rows = placed.len() + usize::from(separate);
         // Ordinary names draw at full opacity over geometry, including server cosmetics
         // that extend above the published actor bounds. Sneaking names still test depth.
         let common = NametagRecord {
             anchor: anchor.position.to_array(),
             anchor_remainder: anchor.position_remainder.to_array(),
             runtime_id: anchor.runtime_id,
-            facing: anchor.facing,
-            line_lift: EXTRA_LINE_LIFT
-                * (placed.len() + usize::from(separate)).saturating_sub(1) as f32,
+            // The budget or atlas can leave one row of a taller tag, which draws as a single-row tag.
+            facing: if rows > 1 { anchor.facing } else { 0 },
+            line_lift: EXTRA_LINE_LIFT * rows.saturating_sub(1) as f32,
             depth_tested: u32::from(anchor.depth_tested),
             ..NametagRecord::default()
         };
@@ -707,7 +708,7 @@ pub fn build_nametag_scene<'p>(
             widest = widest.max(counter_width);
         }
         records.push(NametagRecord {
-            rect: nametag_background(widest, placed.len() + usize::from(separate)),
+            rect: nametag_background(widest, rows),
             uv: [0.0, 0.0, -1.0, -1.0],
             color: PLATE_COLOR,
             ..common

@@ -5,7 +5,8 @@
 Single-line actor names use Java Edition camera alignment, including the front-view
 pitch sign. Labels with several rows, including a one-line name with a separate counter
 row, face the eye from the unlifted anchor using the Bedrock cubic angles described below. The CPU packs yaw and pitch into two signed
-16-bit fractions of pi for both visibility and rendering. The shader preserves each
+16-bit fractions of pi for both visibility and rendering. A tag that the record budget or
+atlas cuts to one drawn row uses the single-row alignment. The shader preserves each
 corner's perspective depth on these tilted planes. Both modes use a fixed
 `1.6 / 60` blocks per font pixel. The head anchor uses Java's fixed `1.8`-block
 standing height for upright players, so crouching collision height does not lower

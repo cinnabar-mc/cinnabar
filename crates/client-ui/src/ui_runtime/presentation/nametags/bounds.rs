@@ -223,7 +223,8 @@ fn measure_bounds(
 }
 
 impl MeasuredBounds {
-    /// Applies live sneak placement and projects the complete range of possible line lifts.
+    /// Applies live sneak placement and projects the complete range of possible line lifts, plus
+    /// the camera-aligned plane a turned tag uses when only one of its rows is drawn.
     fn intersects_view(self, anchor: &NametagAnchor, clip: Mat4, rotation: Quat) -> bool {
         let mut rect = self.rect;
         if anchor.sneaking {
@@ -254,7 +255,21 @@ impl MeasuredBounds {
                 lifted[index - 4]
             })
         });
-        render_model::visibility_bounds::points_intersect_view(clip, points)
+        if render_model::visibility_bounds::points_intersect_view(clip, points) {
+            return true;
+        }
+        anchor.facing != 0
+            && NametagRecord {
+                facing: 0,
+                ..record
+            }
+            .world_corners(rotation)
+            .is_none_or(|corners| {
+                render_model::visibility_bounds::points_intersect_view(
+                    clip,
+                    corners.map(Vec3::from_array),
+                )
+            })
     }
 }
 
