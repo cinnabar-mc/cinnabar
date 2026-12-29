@@ -181,6 +181,9 @@ func (server *sessionServer) serveConnWithPacks(ctx context.Context, raw net.Con
 		if err := delivery.prepare(sessionCtx, &plan); err != nil {
 			return errors.Join(err, prepared.close())
 		}
+	} else {
+		// Browser joins never ask about servers, and older browsers reject the transfer's field.
+		session.server = prepared.server
 	}
 	return handOffSession(sessionCtx, session, prepared, plan)
 }
@@ -236,7 +239,7 @@ func (server *sessionServer) prepare(
 	if game, ok := prepared.upstream.(interface{ GameData() minecraft.GameData }); ok {
 		session.runtimeID.Store(game.GameData().EntityRuntimeID)
 	}
-	prepared.upstream = observeTransfers(prepared.upstream, server.transfers, server.logger)
+	prepared.upstream = observeTransfers(prepared.upstream, prepared.server, server.transfers, server.logger)
 	defer func() {
 		if err != nil {
 			err = errors.Join(err, prepared.close())
@@ -330,7 +333,7 @@ func readSessionStartup(upstream packetSession) (startup, rest [][]byte, err err
 			return nil, nil, err
 		}
 		for index, raw := range batch {
-			if size += len(raw.Data); size > streamnet.MaxFrameLen {
+			if size += len(raw.Data); size > streamnet.MaxCoreFrameLen {
 				return nil, nil, errors.New("proxy: session startup packets exceed one frame")
 			}
 			startup = append(startup, raw.Data)

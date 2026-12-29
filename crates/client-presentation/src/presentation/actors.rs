@@ -33,7 +33,6 @@ pub(crate) use model_frame::RigPlacement;
 mod residency;
 pub use residency::BatchArtwork;
 use residency::SkinAdmission;
-pub(crate) use residency::SkinReservations;
 use thrown_trident::present_thrown_trident;
 mod tick_cache;
 pub use tick_cache::PoseConversions;
@@ -868,7 +867,7 @@ fn player_route_and_skin(
 }
 
 /// The native-sized skin a player's body draws with.
-pub(crate) fn player_skin(actor: &ActorSnapshot, profile: Option<&PlayerProfile>) -> SkinRgba8 {
+fn player_skin(actor: &ActorSnapshot, profile: Option<&PlayerProfile>) -> SkinRgba8 {
     profile
         .filter(|profile| profile.unique_id == actor.unique_id)
         .and_then(|profile| match &profile.skin {
@@ -879,7 +878,7 @@ pub(crate) fn player_skin(actor: &ActorSnapshot, profile: Option<&PlayerProfile>
                     rgba8: skin.rgba8.clone(),
                 })
             }
-            PlayerSkin::Unavailable(_) => None,
+            PlayerSkin::Packed(_) | PlayerSkin::Unavailable(_) => None,
         })
         .unwrap_or_else(default_actor_skin_rgba8)
 }

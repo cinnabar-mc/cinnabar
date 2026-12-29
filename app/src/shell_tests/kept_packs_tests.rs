@@ -120,6 +120,7 @@ fn a_failed_transfer_keeps_the_server_packs_for_a_rejoin() {
     client_world.connection.transfer_notice = Some(TransferNotice {
         host: "transfer.example.net".to_owned(),
         port: 19132,
+        loopback: false,
     });
     run_session(
         root.path(),

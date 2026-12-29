@@ -115,6 +115,7 @@ pub(crate) fn apply_committed_control(
         | CommittedControlEvent::LocalMovementFlags { .. }
         | CommittedControlEvent::LocalGameMode { .. }
         | CommittedControlEvent::NetworkStackLatency { .. }
+        | CommittedControlEvent::TransactionRequest { .. }
         | CommittedControlEvent::LocalActorMotion { .. }
         | CommittedControlEvent::LocalMovementBoost { .. }
         | CommittedControlEvent::LocalDeath { .. }

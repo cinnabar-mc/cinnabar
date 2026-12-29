@@ -1,3 +1,4 @@
+use crate::runtime_profile_trace::SetupBoundary;
 use bevy::{ecs::schedule::Schedule, prelude::*, render::RenderSystems};
 
 /// The queues capture allocation identities and water-ref ranges. Publish all
@@ -14,7 +15,8 @@ pub(crate) enum ChunkPublicationStage {
     ModelSort,
 }
 
-/// Publishes geometry and deferred admission changes before every terrain draw queue.
+/// Publishes geometry and deferred admission changes before every terrain draw queue, and after
+/// the profiler closes its setup section.
 pub(in crate::chunk) fn configure_chunk_publication(schedule: &mut Schedule) {
     schedule.configure_sets(
         (
@@ -28,6 +30,7 @@ pub(in crate::chunk) fn configure_chunk_publication(schedule: &mut Schedule) {
         )
             .chain()
             .after(RenderSystems::PrepareViews)
+            .after(SetupBoundary::End)
             .before(RenderSystems::Queue),
     );
 }

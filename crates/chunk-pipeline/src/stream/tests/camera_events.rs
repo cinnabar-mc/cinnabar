@@ -113,6 +113,6 @@ fn full_camera_and_cooldown_queues_leave_controls_and_audio_available() {
     assert_eq!(stream.take_committed_camera().len() as u64, capacity);
     assert!(stream.can_admit(&shake(0.5)));
     assert!(!stream.can_admit(&cooldown));
-    assert!(stream.pop_item_cooldown().is_some());
+    assert!(stream.pop_item_cooldown(u64::MAX).is_some());
     assert!(stream.can_admit(&cooldown));
 }

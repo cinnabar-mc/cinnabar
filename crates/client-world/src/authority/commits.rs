@@ -48,6 +48,19 @@ impl WorldAuthority {
                     creation_time,
                 });
             }
+            // Vanilla drops a transaction whose actor does not exist. The local player does from
+            // the start, before its first pose publishes it.
+            WorldEvent::TransactionRequest(request) => {
+                if !matches!(request, protocol::TransactionRequestEvent::Actor { actor_runtime_id, .. }
+                    if actor_runtime_id != self.local.local_player_runtime_id
+                        && self.actors.get(actor_runtime_id).is_none())
+                {
+                    self.push_committed_control(CommittedControlEvent::TransactionRequest {
+                        sequence: sequence.expect("transaction requests commit through submit"),
+                        request,
+                    });
+                }
+            }
             WorldEvent::ActorMotion(motion) => {
                 let sequence = sequence.expect("sequenced actor motion commits through submit");
                 if motion.actor_runtime_id != self.local.local_player_runtime_id {
@@ -143,7 +156,10 @@ impl WorldAuthority {
             }
             WorldEvent::ItemCooldown(event) => {
                 assert!(self.committed.committed_item_cooldowns.len() < WORLD_EVENT_CAPACITY);
-                self.committed.committed_item_cooldowns.push_back(event);
+                let sequence = sequence.expect("item cooldowns commit through submit");
+                self.committed
+                    .committed_item_cooldowns
+                    .push_back((sequence, event));
             }
             WorldEvent::Camera(protocol::CameraEvent::InputLocks(locks)) => {
                 let sequence = sequence.expect("input locks commit through submit");

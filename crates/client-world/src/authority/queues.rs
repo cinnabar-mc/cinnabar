@@ -317,9 +317,12 @@ impl WorldAuthority {
     pub fn pop_primitive_shapes(&mut self) -> Option<PrimitiveShapesEvent> {
         self.committed.committed_primitive_shapes.pop_front()
     }
-    /// Removes the next server-started item cooldown.
-    pub fn pop_item_cooldown(&mut self) -> Option<protocol::ItemCooldownEvent> {
-        self.committed.committed_item_cooldowns.pop_front()
+    /// Removes the next server-started item cooldown received before sequence `before`.
+    pub fn pop_item_cooldown(&mut self, before: u64) -> Option<protocol::ItemCooldownEvent> {
+        let queue = &mut self.committed.committed_item_cooldowns;
+        queue
+            .pop_front_if(|(sequence, _)| *sequence < before)
+            .map(|(_, event)| event)
     }
 
     /// Drains committed camera events in their original order.

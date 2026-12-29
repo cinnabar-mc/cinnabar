@@ -274,7 +274,7 @@ impl UiRuntime {
 
     /// Updates inventory presentation only through the transport prefix before an item event;
     /// whether any event applied.
-    pub(super) fn drain_inventory_prefix(
+    pub fn drain_inventory_prefix(
         &mut self,
         player_runtime: &mut player_state::PlayerState,
         before: Option<u64>,

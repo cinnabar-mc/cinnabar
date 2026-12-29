@@ -198,6 +198,23 @@ fn a_failed_optional_carrier_waits_for_new_inputs() {
     assert!(stale(dir.path(), "compiler-b").contains(&WEATHER.name));
 }
 
+/// Earlier versions stamped a failed Sans build as done, leaving menu text blank on every launch.
+#[test]
+fn a_required_carrier_stamped_as_failed_is_rebuilt() {
+    let dir = checkout();
+    build_all(dir.path());
+    let out = dir.path().join("out");
+    let mut stamp = read_stamp(&out);
+    for carrier in [&FONT, &WEATHER] {
+        stamp.carriers.get_mut(carrier.name).unwrap().failed = true;
+        for path in carrier.outputs(&out) {
+            fs::remove_file(path).unwrap();
+        }
+    }
+    write_stamp(&out, &stamp).unwrap();
+    assert_eq!(stale(dir.path(), COMPILER), [FONT.name]);
+}
+
 #[test]
 fn only_selects_a_carrier_and_what_it_reads() {
     let dir = checkout();
@@ -301,6 +318,15 @@ fn an_optional_failure_is_stamped_and_a_required_failure_aborts() {
     let error = result.unwrap_err();
     assert!(error.starts_with(&format!("{}: ", HUD.label)), "{error}");
     assert!(!stamp.carriers.contains_key(HUD.name));
+}
+
+#[test]
+fn a_failed_sans_build_aborts_setup_and_leaves_no_failed_stamp() {
+    let dir = checkout();
+    let (result, stamp) = run(dir.path(), FONT.name);
+    let error = result.unwrap_err();
+    assert!(error.starts_with(&format!("{}: ", FONT.label)), "{error}");
+    assert!(!stamp.carriers.contains_key(FONT.name));
 }
 
 #[test]

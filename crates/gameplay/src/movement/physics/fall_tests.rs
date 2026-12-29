@@ -93,6 +93,7 @@ impl CollisionWorld for PowderSnow {
         Ok(sim::CollisionQuery::synthetic(sim::MoverColliders {
             colliders: Vec::new(),
             powder_snow: vec![self.0],
+            falling_blocks: Vec::new(),
         }))
     }
 }
@@ -204,6 +205,7 @@ fn flight_actions_clear_fall_distance_before_movement() {
                     sim::MovementEnvironment::default(),
                     &mut state,
                     &mut input,
+                    &mut Default::default(),
                     &mut None,
                     &Air,
                 )

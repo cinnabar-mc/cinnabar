@@ -10,6 +10,7 @@ mod geyser;
 mod immobile;
 mod input;
 mod inside;
+mod ledge;
 mod mode;
 mod move_limits;
 #[cfg(test)]
@@ -50,7 +51,7 @@ pub(crate) fn validate_player_state(state: &PlayerState) -> Result<(), Simulatio
     state::validate(state)
 }
 
-const DEFAULT_JUMP_HEIGHT: f64 = 0.42;
+const DEFAULT_JUMP_HEIGHT: f32 = 0.42;
 const DEFAULT_AIR_FRICTION: f64 = 0.91;
 const NORMAL_GRAVITY_MULTIPLIER: f64 = 0.98;
 pub const NORMAL_GRAVITY: f64 = 0.08;
@@ -782,6 +783,14 @@ fn movement_impulse(axis: f64) -> f64 {
 #[cfg(test)]
 mod environment_review_tests;
 
+/// Ground jump impulse before surface modifiers or existing upward motion.
+fn ground_jump_velocity(effects: MovementEffects) -> f32 {
+    let boost = effects
+        .jump_boost
+        .map_or(0.0, |amplifier| 0.1_f32 * (amplifier as f32 + 1.0));
+    DEFAULT_JUMP_HEIGHT + boost
+}
+
 /// Applies ground-jump motion independently of travel, including its cooldown and sprint impulse.
 fn jump_from_ground(
     next: &mut PlayerState,
@@ -808,12 +817,8 @@ fn jump_from_ground(
         } else {
             1.0
         };
-        let boost = input
-            .effects
-            .jump_boost
-            .map_or(0.0, |amplifier| 0.1_f32 * (amplifier as f32 + 1.0));
-        next.velocity.y =
-            f64::from((next.velocity.y as f32).max((DEFAULT_JUMP_HEIGHT as f32 + boost) * honey));
+        let impulse = ground_jump_velocity(input.effects) * honey;
+        next.velocity.y = f64::from((next.velocity.y as f32).max(impulse));
         next.jump_delay = JUMP_DELAY_TICKS;
         if input.sprinting {
             let yaw = f64::from((input.yaw_degrees as f32).to_radians());

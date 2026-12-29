@@ -329,6 +329,18 @@ pub(super) const PAGE_STATES: &[State] = &[
         fixture: || video_tab(VideoTab::Performance),
     },
     State {
+        name: "settings-video-vsync",
+        size: [1280, 720],
+        gui_scale: GUI_SCALE,
+        fixture: || {
+            let mut view = settings(SettingSection::Video.definition().name);
+            view.settings.video_tab = VideoTab::Performance;
+            Arc::make_mut(&mut view.settings_options)
+                .set(SettingId::Vsync.index(), render_api::VsyncMode::On as i32);
+            Fixture::Menu(Box::new(view))
+        },
+    },
+    State {
         name: "settings-video-camera",
         size: [1280, 1150],
         gui_scale: GUI_SCALE,
@@ -336,7 +348,7 @@ pub(super) const PAGE_STATES: &[State] = &[
     },
     State {
         name: "settings-video-graphics",
-        size: [1280, 1370],
+        size: [1280, 1450],
         gui_scale: GUI_SCALE,
         fixture: || video_tab(VideoTab::Graphics),
     },

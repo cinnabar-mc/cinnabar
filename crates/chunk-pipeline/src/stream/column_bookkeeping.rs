@@ -8,6 +8,12 @@ pub(super) trait ColumnOwned {
     fn column(&self) -> Option<ChunkKey>;
 }
 
+impl ColumnOwned for ChunkKey {
+    fn column(&self) -> Option<ChunkKey> {
+        Some(*self)
+    }
+}
+
 impl ColumnOwned for SubChunkKey {
     fn column(&self) -> Option<ChunkKey> {
         Some(self.chunk())
@@ -59,6 +65,11 @@ impl<K: ColumnOwned + Copy + Ord, V> ColumnRecords<K, V> {
     /// Tests whether a record is live.
     pub(super) fn contains_key(&self, key: &K) -> bool {
         self.get(key).is_some()
+    }
+
+    /// Tests for live records belonging to a column.
+    pub(super) fn contains_column(&self, column: ChunkKey) -> bool {
+        self.columns.contains_key(&column)
     }
 
     /// Inserts or replaces a record in its authoritative column bucket.

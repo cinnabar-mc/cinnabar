@@ -66,6 +66,8 @@ pub(super) fn tick_without_travel(
     next.movement = Vec3::ZERO;
     next.requested_movement = Vec3::ZERO;
     let mut identity = sampled.take_identity();
+    // The look still steers a swimmer whose travel a teleport suppresses.
+    super::water::steer_swimmer(world, &mut next, &input, &mut sampled, &mut identity)?;
     let height = next.hitbox_height(input);
     next.reshape_collision_box(height);
     super::inside::after_move(
@@ -151,16 +153,7 @@ pub(super) fn tick_mode(
                 input.yaw_degrees,
                 super::flight::horizontal_speed(&input),
             );
-            if input.swim_flag && in_water {
-                let rises = super::water::flight_swim_rises(world, &next, &input, &mut sampled)?;
-                identity.merge_in_place(&rises.identity)?;
-                super::water::steer(
-                    &mut next.velocity.y,
-                    &input,
-                    next.previous_rotation,
-                    rises.value,
-                );
-            }
+            super::water::steer_swimmer(world, &mut next, &input, &mut sampled, &mut identity)?;
             super::flight::lift_off(&mut next.velocity, grounded_at_start);
         }
         MovementMode::Swimming if in_water => {
@@ -171,29 +164,7 @@ pub(super) fn tick_mode(
                 input.yaw_degrees,
                 super::water_travel_speed(&input, grounded_at_start),
             );
-            if !input.jumping {
-                let attach = input
-                    .liquid_attach_height
-                    .map(|height| {
-                        super::water::sample_attach(
-                            world,
-                            next.position,
-                            height,
-                            sampled.block_samples,
-                        )
-                    })
-                    .transpose()?;
-                if let Some(attach) = &attach {
-                    identity.merge_in_place(&attach.identity)?;
-                    sampled.block_samples += 1;
-                }
-                super::water::steer(
-                    &mut next.velocity.y,
-                    &input,
-                    next.previous_rotation,
-                    attach.is_none_or(|sample| sample.value),
-                );
-            }
+            super::water::steer_swimmer(world, &mut next, &input, &mut sampled, &mut identity)?;
         }
         MovementMode::Gliding => {
             // A slow glide keeps the fall distance at one block.
@@ -289,7 +260,10 @@ pub(super) fn tick_mode(
             super::water::apply_drag(&mut next.velocity, &input, next.on_ground);
             effects::apply_vertical(&mut next.velocity.y, input.effects, 0.0, 1.0);
         }
-        MovementMode::Gliding => {}
+        // The glide has its own gravity and drag, but levitation still lifts it after the move.
+        MovementMode::Gliding => {
+            effects::apply_vertical(&mut next.velocity.y, input.effects, 0.0, 1.0);
+        }
         _ => {
             effects::apply_vertical(
                 &mut next.velocity.y,

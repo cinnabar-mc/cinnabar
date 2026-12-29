@@ -1,6 +1,6 @@
 //! Compares item user data without treating compound entry order as identity.
 
-use super::{MAX_ITEM_EXTRA_BYTES, read_i32_le, read_u8, read_u16_le, skip_le_payload};
+use super::{read_i32_le, read_u8, read_u16_le, skip_le_payload};
 
 /// Borrows a compound entry's name, tag type, and payload bytes.
 type CompoundEntry<'a> = (&'a [u8], u8, &'a [u8]);
@@ -8,12 +8,46 @@ type CompoundEntry<'a> = (&'a [u8], u8, &'a [u8]);
 /// Compares parsed compound values and the unchanged item-data trailer.
 /// Unsupported or malformed data retains strict byte comparison.
 pub(super) fn same_extra(a: &[u8], b: &[u8]) -> bool {
-    // Both normalize to an empty compound with an empty trailer, which always compare equal;
-    // an empty held hand is compared every frame.
-    if a.is_empty() && b.is_empty() {
+    // The held stack is compared with the announced one every frame, almost always unchanged.
+    // Only a NaN can make equal bytes differ, so one pass that allocates nothing settles the rest.
+    if a == b && holds_nan(a) != Some(true) {
         return true;
     }
-    compare_extra(a, b).unwrap_or_else(|| a == b)
+    compare_extra(a, b).unwrap_or(a == b)
+}
+
+/// Whether well-formed user data contains a NaN; `None` for unsupported or malformed data.
+fn holds_nan(extra: &[u8]) -> Option<bool> {
+    let (mut compound, _) = split_extra(extra)?;
+    payload_holds_nan(&mut compound, 10, 0)
+}
+
+/// Consumes one payload and reports whether any float inside it is a NaN.
+fn payload_holds_nan(cursor: &mut &[u8], tag: u8, depth: u32) -> Option<bool> {
+    let start = *cursor;
+    let mut found = false;
+    match tag {
+        5 => found = f32::from_le_bytes(start.get(..4)?.try_into().ok()?).is_nan(),
+        6 => found = f64::from_le_bytes(start.get(..8)?.try_into().ok()?).is_nan(),
+        9 if matches!(start.first(), Some(5 | 6 | 9 | 10)) => {
+            let element = read_u8(cursor)?;
+            for _ in 0..read_i32_le(cursor)? {
+                found |= payload_holds_nan(cursor, element, depth.checked_add(1)?)?;
+            }
+            return Some(found);
+        }
+        10 => loop {
+            let entry = read_u8(cursor)?;
+            if entry == 0 {
+                return Some(found);
+            }
+            read_name(cursor)?;
+            found |= payload_holds_nan(cursor, entry, depth.checked_add(1)?)?;
+        },
+        _ => {}
+    }
+    skip_le_payload(cursor, tag, depth)?;
+    Some(found)
 }
 
 /// Separates framing failures from a well-formed value difference.
@@ -28,9 +62,6 @@ fn compare_extra(a: &[u8], b: &[u8]) -> Option<bool> {
 
 /// Borrows the compound body and trailing lists, normalizing an absent compound.
 fn split_extra(extra: &[u8]) -> Option<(&[u8], &[u8])> {
-    if extra.len() > MAX_ITEM_EXTRA_BYTES {
-        return None;
-    }
     if extra.is_empty() {
         return Some((&[0], &[0; 8]));
     }
@@ -192,6 +223,53 @@ mod tests {
         }
     }
 
+    /// Large containers compare by value too, so entry order never makes them differ.
+    #[test]
+    fn large_compounds_ignore_order() {
+        let mut books = 100_000i32.to_le_bytes().to_vec();
+        books.resize(books.len() + 100_000, 7);
+        let books = field(7, b"books", &books);
+        let color = field(3, b"color", &2i32.to_le_bytes());
+        assert!(same_extra(
+            &extra(&[books.clone(), color.clone()].concat()),
+            &extra(&[color, books].concat())
+        ));
+    }
+
+    /// An unchanged held stack is compared with its own bytes every frame.
+    #[test]
+    fn unchanged_data_compares_without_allocating_and_keeps_nan_unequal() {
+        let list = |element: u8, items: &[Vec<u8>]| {
+            let count = i32::try_from(items.len()).unwrap().to_le_bytes();
+            [&[element][..], &count, &items.concat()].concat()
+        };
+        let slot = |value: f32| {
+            let floats = list(
+                5,
+                &[1f32.to_le_bytes().to_vec(), value.to_le_bytes().to_vec()],
+            );
+            let mut slot = [
+                field(3, b"count", &1i32.to_le_bytes()),
+                field(9, b"f", &floats),
+            ]
+            .concat();
+            slot.push(0);
+            slot
+        };
+        let items = |last: f32| {
+            let mut slots = vec![slot(0.0); 999];
+            slots.push(slot(last));
+            extra(&field(9, b"Items", &list(10, &slots)))
+        };
+        let held = items(2.0);
+        let resent = held.clone();
+        let (same, allocations) = test_alloc::count(|| same_extra(&held, &resent));
+        assert!(same);
+        assert_eq!(allocations, 0);
+        let nan = items(f32::NAN);
+        assert!(!same_extra(&nan, &nan));
+    }
+
     #[test]
     fn lists_keep_order_and_element_type_even_when_empty() {
         let list = |element: u8, values: &[i32]| {
@@ -252,6 +330,14 @@ mod tests {
             vec![0xff, 0xff, 2],
             extra(&[3, 1, 0, b'x']),
             extra(&[3, 1, 0, b'x', 1, 0, 0, 0, 3, 1, 0, b'x', 2, 0, 0, 0]),
+            // A repeated name leaves no values to compare, so its NaN decides nothing.
+            extra(
+                &[
+                    field(5, b"x", &f32::NAN.to_le_bytes()),
+                    field(3, b"x", &2i32.to_le_bytes()),
+                ]
+                .concat(),
+            ),
         ] {
             assert!(same_extra(&bytes, &bytes));
             let mut different = bytes.clone();

@@ -1,5 +1,4 @@
 use bedrock_protocol_1_26_70::packets::PacketId;
-use std::mem::size_of;
 
 use super::{Inbound, RawPacket, SessionError, SessionTransport};
 
@@ -16,12 +15,7 @@ impl BlobScan {
     pub(super) fn consume_front(&mut self, packet: &RawPacket) {
         if self.cursor != 0 {
             self.cursor -= 1;
-            self.bytes = self.bytes.saturating_sub(
-                packet
-                    .inner_frame()
-                    .len()
-                    .saturating_add(size_of::<RawPacket>()),
-            );
+            self.bytes = self.bytes.saturating_sub(packet.held_bytes());
         }
     }
 }
@@ -52,6 +46,7 @@ impl<R: bridge::FrameRead> SessionTransport<R> {
                         .received
                         .remove(self.blob_scan.cursor)
                         .expect("scanned packet");
+                    self.restored.take(self.blob_scan.cursor, &packet);
                     self.observe(&packet);
                     return Ok(Some(Inbound::Packet(packet)));
                 }
@@ -65,12 +60,7 @@ impl<R: bridge::FrameRead> SessionTransport<R> {
                 }
                 // A small retained update must not keep the body's whole batch allocation alive.
                 *packet = packet.clone().into_retention_bounded();
-                self.blob_scan.bytes = self.blob_scan.bytes.saturating_add(
-                    packet
-                        .inner_frame()
-                        .len()
-                        .saturating_add(size_of::<RawPacket>()),
-                );
+                self.blob_scan.bytes = self.blob_scan.bytes.saturating_add(packet.held_bytes());
                 self.blob_scan.cursor += 1;
             }
             if self.blob_scan.bytes.saturating_add(self.ahead_bytes) >= max_bytes

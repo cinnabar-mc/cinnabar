@@ -466,9 +466,9 @@ fn assert_player_capacity(custom_model: bool, offscreen: usize) {
     }
 }
 
-/// Later runtime ids stand nearer, so admission by runtime id would keep exactly the wrong bodies.
+/// Later runtime ids stand nearer, so admission by runtime id would keep exactly the wrong skins.
 #[test]
-fn crowds_past_the_skin_arrays_draw_the_nearest_players_and_never_sample_the_rest() {
+fn crowds_past_the_skin_arrays_draw_everyone_and_keep_the_nearest_skins() {
     let slots = render_model::MAX_PLAYER_SKIN_SLOTS as u64;
     let (assets, artwork) = catalog(Some("query.frame_alpha < 0.75"), true, "Geometry.default");
     for count in [150, slots + 8] {
@@ -481,26 +481,19 @@ fn crowds_past_the_skin_arrays_draw_the_nearest_players_and_never_sample_the_res
         let (sampled, _) = Caches::default().sample(&stream, &artwork, 0.5);
         let batch =
             select_actor_presentations(sampled.local_runtime_id, false, None, sampled.remotes);
-        let mut drawn: Vec<_> = batch
-            .submissions
-            .iter()
-            .filter(|draw| draw.route != ActorRigRoute::NoDraw)
-            .map(|draw| draw.input.identity.runtime_id)
-            .collect();
-        drawn.sort_unstable();
-        let first_drawn = count.saturating_sub(slots) + 1;
-        assert!(
-            drawn.iter().copied().eq(first_drawn..=count),
-            "{count} players: only the farthest may be dropped, drew {drawn:?}"
-        );
-        let mut frame = sampled.render_frame.unwrap();
-        for id in 1..=count {
-            let before = frame.remaining_ops();
-            frame.layers(id).unwrap();
+        assert_eq!(batch.submissions.len() as u64, count);
+        // The default skin takes one of the slots once they run out.
+        let own = if count > slots { slots - 1 } else { count };
+        for draw in &batch.submissions {
+            let id = draw.input.identity.runtime_id;
+            assert_ne!(draw.route, ActorRigRoute::NoDraw, "{count} players: {id}");
+            let protocol::PlayerSkin::Standard(listed) = skin(id, false) else {
+                unreachable!()
+            };
             assert_eq!(
-                frame.remaining_ops() == before,
-                id >= first_drawn,
-                "{count} players: actor {id} is sampled only when drawn"
+                batch.skin_layers[draw.texture_layer as usize] == listed.rgba8,
+                id > count - own,
+                "{count} players: only the farthest may wear the default, not {id}"
             );
         }
     }

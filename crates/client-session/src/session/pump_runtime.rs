@@ -199,10 +199,7 @@ async fn run_network_pump_with_readiness_ingress_and_trace<S, F, W, P, E>(
             return;
         }
         send_final_blob_cache_telemetry(session, control_event_tx, timers).await;
-        let target = SessionTransferTarget {
-            host: transfer.host,
-            port: transfer.port,
-        };
+        let target = SessionTransferTarget::from(&transfer);
         emit_network_pump_transfer_marker(
             &target,
             transfer.reload_world,

@@ -126,9 +126,9 @@ fn screen_only_book_does_not_open() {
     assert!(runtime.session.screen.book.is_none());
 }
 
-/// An unrelated retained input does not prevent an admitted backing-book initialization.
+/// An input the closed inventory left in its grid does not stop the held book from opening.
 #[test]
-fn held_book_opens_during_crafting_recovery() {
+fn held_book_opens_over_a_retained_crafting_input() {
     let (mut player, mut runtime) = held_book();
     open_inventory(&mut player);
     let ledger = player.inventory.ledger_mut();
@@ -150,7 +150,6 @@ fn held_book_opens_during_crafting_recovery() {
             server_initiated: true,
         },
     ));
-    assert!(ledger.resync_required());
     let mut sent = 0;
     assert!(
         runtime.open_held_book(&mut player, Some([0.0, 70.0, 0.0]), |_| {

@@ -90,6 +90,31 @@ pub async fn sync_cinnabar_players(
     .await
 }
 
+/// Final answer for one link attempt. Unknown responses fail decoding rather than implying success.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum WebsiteLinkStatus {
+    Linked,
+    Invalid,
+    Expired,
+    AlreadyLinked,
+    RateLimited,
+    Unavailable,
+}
+
+/// Transport the link envelope. The launcher authenticates the Windows reply before using it.
+pub async fn link_website(
+    socket_dir: &Path,
+    params: impl Serialize,
+) -> Result<serde_json::Value, BridgeError> {
+    call(
+        socket_dir,
+        crate::contract::METHOD_CINNABAR_LINK,
+        Some(params),
+    )
+    .await
+}
+
 /// Reads the live account's marketplace hints; every install still requires signed evidence.
 pub async fn cinnabar_mods(
     socket_dir: &Path,

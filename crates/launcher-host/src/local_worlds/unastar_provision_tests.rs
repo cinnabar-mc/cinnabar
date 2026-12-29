@@ -3,9 +3,9 @@
 use std::sync::atomic::Ordering;
 
 use bridge::Backend;
-use launcher::local_worlds::world::{NewWorld, UnavailableReason};
+use launcher::local_worlds::world::{Generator, NewWorld, UnavailableReason};
 
-use super::super::{BDS_TRANSPORT, BEDROCK, FLAT, UnastarRunner};
+use super::super::{BDS_TRANSPORT, BEDROCK, FLAT, JAVA, UnastarRunner};
 use super::*;
 use crate::local_worlds::{
     Manager, cancel_pair,
@@ -293,10 +293,12 @@ fn local_builds_skip_release_downloads_and_reuse_verified_worldgen_data() {
     let local = dir
         .path()
         .join(if cfg!(windows) { "local.cmd" } else { "local" });
+    let mut build = capabilities();
+    build["generators"] = serde_json::json!([BEDROCK, JAVA, FLAT]);
     #[cfg(unix)]
-    crate::local_worlds::test_support::write_script(&local, &mock_binary(true));
+    crate::local_worlds::test_support::write_script(&local, &script(&build));
     #[cfg(windows)]
-    fs::write(&local, mock_binary(true)).unwrap();
+    fs::write(&local, script(&build)).unwrap();
     runner.binary_override = Some(local.clone());
     runner.provision.downloads.accept_eula().unwrap();
     let mut spec = spec(dir.path());
@@ -315,7 +317,8 @@ fn local_builds_skip_release_downloads_and_reuse_verified_worldgen_data() {
             sources.java.version, sources.java.jar.sha256
         ))
         .join("server.jar");
-    for _ in 0..2 {
+    for generator in [Generator::Flat, Generator::Normal] {
+        spec.world.generator = generator;
         let (command, _, _) = runner.configure(&spec, 1, &Cancel::never()).unwrap();
         assert_eq!(command.get_program(), local.as_os_str());
         assert_eq!(env_path(&command, "UNASTAR_BDS_DIR"), bds);
@@ -340,7 +343,10 @@ fn local_builds_skip_release_downloads_and_reuse_verified_worldgen_data() {
     publish().unwrap();
     let damaged = vec![0; fs::read(&jar).unwrap().len()];
     rewrite(&jar, &damaged);
-    assert!(runner.configure(&spec, 1, &Cancel::never()).is_err());
+    assert!(matches!(
+        runner.configure(&spec, 1, &Cancel::never()),
+        Err(WorldError::Failed(message)) if message.contains("invalid Java cache")
+    ));
     assert_eq!(hits(&servers), [0, 1, 2]);
     assert!(publish().is_err());
     assert_eq!(fs::read(&jar).unwrap(), damaged);
@@ -414,6 +420,40 @@ fn legacy_binary_without_runtime_support_never_fetches_anything() {
         .unwrap();
     assert_eq!(hits(&servers), [0, 0, 0]);
     assert!(!runner.provision.root.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_java_capable_local_build_reopens_a_bedrock_world_offline_without_a_jar() {
+    use crate::local_worlds::{
+        store::UNASTAR_LEVEL_DIR,
+        test_support::{write_created_level_dat, write_script},
+    };
+
+    let dir = scratch();
+    let (mut runner, servers) = fixture(dir.path());
+    runner.provision.downloads.accept_eula().unwrap();
+    runner.provision.downloads.allow_host = Arc::new(|_| false);
+    let local = dir.path().join("local");
+    let mut build = capabilities();
+    build["runtime_data"] = false.into();
+    build["generators"] = serde_json::json!([BEDROCK, JAVA, FLAT]);
+    write_script(&local, &script(&build));
+    runner.binary_override = Some(local);
+    let mut spec = spec(dir.path());
+    spec.world.backend = Backend::Unastar;
+    spec.world.generator = Generator::Normal;
+    let open = |runner: &UnastarRunner| {
+        let server = runner.start(&spec, &Cancel::never()).unwrap();
+        server.stop(test_time::DEFAULT_TIMEOUT).unwrap();
+    };
+    runner.generator = Some(BEDROCK.into());
+    open(&runner);
+    write_created_level_dat(&spec.dir.join(UNASTAR_LEVEL_DIR));
+    runner.generator = None;
+    open(&runner);
+    assert_eq!(hits(&servers), [0, 0, 0]);
+    assert!(!runner.provision.root.join("worldgen-data").exists());
 }
 
 #[test]
@@ -556,7 +596,7 @@ fn managed_retries_require_a_successful_probe_and_finish_interrupted_data_setup(
     runner.provision.downloads.accept_eula().unwrap();
     let mut spec = spec(dir.path());
     spec.world.backend = Backend::Unastar;
-    spec.world.generator = launcher::local_worlds::world::Generator::Normal;
+    spec.world.generator = Generator::Normal;
     servers[1].stall_after.store(15, Ordering::SeqCst);
     let (handle, cancel) = cancel_pair();
     std::thread::scope(|scope| {

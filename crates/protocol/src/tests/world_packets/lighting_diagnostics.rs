@@ -71,7 +71,7 @@ fn retains_sub_chunk_payload_presence_and_server_heightmap_facts() {
 }
 
 #[test]
-fn bounds_advertised_dimension_heights_without_rejecting_custom_ranges() {
+fn every_advertised_dimension_height_is_kept() {
     let packet = DimensionData {
         definitions: (0..1000)
             .map(|dimension| {
@@ -93,12 +93,12 @@ fn bounds_advertised_dimension_heights_without_rejecting_custom_ranges() {
     else {
         panic!("expected dimension height facts");
     };
-    assert_eq!(heights.len(), 64);
+    assert_eq!(heights.len(), 1000);
     assert_eq!(heights[0].dimension, 0);
     assert_eq!(heights[0].name.as_ref(), "custom:0");
     assert_eq!(heights[0].minimum_y, -128);
     assert_eq!(heights[0].maximum_y, 1024);
-    assert_eq!(heights.last().unwrap().dimension, 63);
+    assert_eq!(heights.last().unwrap().dimension, 999);
 }
 
 #[test]

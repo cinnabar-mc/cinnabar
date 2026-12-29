@@ -8,6 +8,18 @@ use crate::menu::settings_sections::{SECTION_DEFINITIONS, SETTINGS_TABS, Setting
 use std::collections::BTreeSet;
 
 #[test]
+fn fog_defaults_on_in_older_settings_and_resets_with_video() {
+    let id = SettingId::RenderFog;
+    let mut settings = SettingsOptions::decode(br#"{"values":{"render_clouds":0}}"#).unwrap();
+    assert_eq!(settings.value(id), 1);
+    settings.set(id.index(), 0);
+    let mut saved = SettingsOptions::decode(&serde_json::to_vec(&settings).unwrap()).unwrap();
+    assert_eq!(saved.value(id), 0);
+    saved.reset_group(SettingsGroup::Video);
+    assert_eq!(saved.value(id), 1);
+}
+
+#[test]
 fn nametag_background_percentage_persists_clamps_and_resets() {
     let id = SettingId::NametagBackgroundOpacity;
     let mut settings = SettingsOptions::default();
@@ -120,6 +132,22 @@ fn section_rows_keep_order_and_shared_controls_from_the_registry() {
             .map(|row| row.id)
             .collect::<Vec<_>>(),
         volume_settings().map(|row| row.id).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn video_groups_frame_pacing_controls_in_overview_and_performance() {
+    use SettingId::{FieldOfView, Gamma, MaxFramerate, RenderDistance, Vrr, Vsync};
+    let rows = |panel: SettingPanel| panel.options().map(|row| row.id).collect::<Vec<_>>();
+    assert_eq!(
+        rows(SettingPanel::VideoOverview),
+        [FieldOfView, RenderDistance, Gamma, MaxFramerate, Vsync]
+    );
+    assert!(rows(SettingPanel::VideoPerformance).starts_with(&[MaxFramerate, Vsync, Vrr]));
+    assert!(
+        rows(SettingPanel::VideoDisplay)
+            .iter()
+            .all(|id| !matches!(id, Vsync | Vrr))
     );
 }
 

@@ -94,20 +94,27 @@ fn perspective_and_hotbar_can_share_a_key_across_remaps_reset_and_reload() {
 }
 
 #[test]
-fn chat_position_defaults_to_bottom_persists_and_resets_only_with_chat() {
-    let mut settings = SettingsOptions::decode(br#"{"values":{}}"#).unwrap();
-    assert!(!settings.chat_at_top());
-    let index = SETTINGS_OPTIONS
-        .iter()
-        .position(|option| option.name == CHAT_POSITION_OPTION.name)
-        .unwrap();
-    settings.set(index, CHAT_POSITION_OPTION.max);
+fn chat_defaults_to_top_and_bedrock_unless_explicitly_set() {
+    for defaults in [
+        SettingsOptions::default(),
+        SettingsOptions::decode(br#"{"values":{}}"#).unwrap(),
+    ] {
+        assert!(defaults.chat_at_top());
+        assert!(defaults.bedrock_chat_input());
+    }
+
+    let mut settings = SettingsOptions::decode(
+        br#"{"values":{"cinnabar_chat_position":0,"cinnabar_chat_input":0}}"#,
+    )
+    .unwrap();
+    settings.reset_group(SettingsGroup::Video);
     let mut saved = SettingsOptions::decode(&serde_json::to_vec(&settings).unwrap()).unwrap();
-    assert!(saved.chat_at_top());
-    saved.reset_group(SettingsGroup::Video);
-    assert!(saved.chat_at_top());
-    saved.reset_group(SettingsGroup::Chat);
     assert!(!saved.chat_at_top());
+    assert!(!saved.bedrock_chat_input());
+
+    assert!(saved.reset_group(SettingsGroup::Chat));
+    assert!(saved.chat_at_top());
+    assert!(saved.bedrock_chat_input());
 }
 
 #[test]
@@ -614,6 +621,20 @@ fn touch_button_modes_persist_independently() {
         assert_eq!(gameplay.touch_toggle_sneak, sneak != 0);
         assert!(!gameplay.toggle_sprint && !gameplay.toggle_sneak);
     }
+}
+
+#[test]
+fn touch_auto_jump_is_opt_in_and_persists() {
+    let mut settings = SettingsOptions::default();
+    assert!(
+        layout::SettingPanel::Touch
+            .options()
+            .any(|option| option.id == SettingId::TouchAutoJump)
+    );
+    assert!(!settings.user_settings().gameplay.touch_auto_jump);
+    settings.set(index("touch_auto_jump"), 1);
+    let loaded = SettingsOptions::decode(&serde_json::to_vec(&settings).unwrap()).unwrap();
+    assert!(loaded.user_settings().gameplay.touch_auto_jump);
 }
 
 #[test]

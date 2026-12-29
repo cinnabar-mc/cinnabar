@@ -166,8 +166,27 @@ func isServiceMethod(method string) bool {
 // SetAuth publishes the sign-in state.
 func (store *Store) SetAuth(auth AuthV1) {
 	store.mu.Lock()
+	if auth.State != store.auth.State || auth.XUID != store.auth.XUID {
+		if store.cancelAuth != nil {
+			store.cancelAuth()
+			store.authContext, store.cancelAuth = nil, nil
+		}
+		if auth.State == AuthSignedIn && auth.XUID != "" {
+			store.authContext, store.cancelAuth = context.WithCancel(context.Background())
+		}
+	}
 	store.auth = auth
 	store.mu.Unlock()
+}
+
+// signInContext identifies the current sign-in and ends when that account is withdrawn.
+func (store *Store) signInContext(xuid string) context.Context {
+	store.mu.RLock()
+	defer store.mu.RUnlock()
+	if store.auth.XUID != xuid {
+		return nil
+	}
+	return store.authContext
 }
 
 // Auth returns the sign-in state.

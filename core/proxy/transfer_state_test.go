@@ -59,7 +59,7 @@ func TestObserveTransfersRecordsAndStillRelays(t *testing.T) {
 	up.reads <- packetResult{packet: transfer}
 	up.reads <- packetResult{err: io.EOF}
 	var state TransferState
-	session := observeTransfers(up, &state, nil)
+	session := observeTransfers(up, "", &state, nil)
 	for _, want := range []packet.Packet{bad, transfer} {
 		batch, err := session.ReadBatchRaw(nil)
 		if err != nil || len(batch) != 1 || packetFromRaw(batch[0].Data) != want {
@@ -76,7 +76,7 @@ func TestObserveTransfersRecordsAndStillRelays(t *testing.T) {
 
 func TestObserveTransfersWithoutStateIsPassThrough(t *testing.T) {
 	up := newFakeUpstream(nil)
-	if observeTransfers(up, nil, nil) != upstreamSession(up) {
+	if observeTransfers(up, "", nil, nil) != upstreamSession(up) {
 		t.Fatal("nil state must not wrap the session")
 	}
 }
@@ -197,7 +197,7 @@ func TestTransferTargetDialsWhileOldUpstreamCloseBlocks(t *testing.T) {
 	downstream := newFakeDownstream(nil)
 	served := make(chan error, 1)
 	go func() {
-		served <- servePreparedConnection(ctx, downstream, &preparedConnection{upstream: observeTransfers(old, transfers, nil)})
+		served <- servePreparedConnection(ctx, downstream, &preparedConnection{upstream: observeTransfers(old, "", transfers, nil)})
 	}()
 	old.reads <- packetResult{packet: &packet.Transfer{Address: "pvp.inpvp.net", Port: 19132}}
 	for !slices.ContainsFunc(downstream.written(), func(value packet.Packet) bool { _, ok := value.(*packet.Transfer); return ok }) {
@@ -215,7 +215,7 @@ func TestTransferTargetDialsWhileOldUpstreamCloseBlocks(t *testing.T) {
 	}
 
 	connections := newPreparedConnections("zeqa.net:19132", nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	connections.resolveTarget = withPendingTransfer(transfers, func(_ context.Context, address string) (*resolvedUpstreamTarget, error) {
+	connections.resolveTarget = withPendingTransfer(transfers, func(_ context.Context, address string, _ bool) (*resolvedUpstreamTarget, error) {
 		return &resolvedUpstreamTarget{address: address, network: minecraft.NetherNetHTTP{}}, nil
 	}, func(context.Context) (*resolvedUpstreamTarget, error) {
 		return nil, errors.New("pending transfer was not dialed")

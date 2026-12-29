@@ -1,11 +1,11 @@
 {
   "cinnabar tests::actor_frame_allocations::instruction_budget_steady_actor_frames": {
-    "instructions": null
+    "instructions": 45156921
   },
   "cinnabar tests::menu_scene::fight_hud::instruction_budget_settled_fight_hud_frames": {
-    "instructions": null
+    "instructions": 5135609
   },
   "cinnabar tests::remote_equipment_path::ffa_crowd::instruction_budget_ffa_crowd_frames": {
-    "instructions": null
+    "instructions": 203897046
   }
 }
