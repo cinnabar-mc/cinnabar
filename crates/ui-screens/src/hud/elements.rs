@@ -72,12 +72,19 @@ pub(super) fn element(node: &DrawNode) -> Option<VanillaElement> {
         .key
         .split('/')
         .map(|part| part.split(['[', '~']).next().unwrap_or_default());
-    if parts.clone().any(|part| {
-        matches!(
-            part,
-            "empty_progress_bar" | "full_progress_bar" | "progress_bar_nub" | "progress_text_label"
-        )
-    }) {
+    // Boss bars and other widgets reuse these names. Only search below an XP root.
+    let mut experience = parts.clone();
+    if experience.any(|part| matches!(part, "exp_rend" | "exp_rend_resizable" | "java_exp_bar"))
+        && experience.any(|part| {
+            matches!(
+                part,
+                "empty_progress_bar"
+                    | "full_progress_bar"
+                    | "progress_bar_nub"
+                    | "progress_text_label"
+            )
+        })
+    {
         return Some(Experience);
     }
     parts.find_map(|part| match part {
@@ -127,4 +134,21 @@ fn named_elements_separate_native_experience_from_hotbar_and_locator_art() {
     assert_eq!(element(&label), None);
     label.key = "hud/hotbar_panel/exp_rend/resizing_xp_bar_with_hotbar/slot".into();
     assert_eq!(element(&label), Some(Hotbar));
+}
+
+#[test]
+fn named_elements_keep_shared_progress_art_with_its_owner() {
+    let mut label = crate::test_support::history_node("42", 20.);
+    for (parent, expected) in [
+        (
+            "boss_health_panel[0]/progress_bar_for_collections",
+            Some(BossBars),
+        ),
+        ("hotbar_panel", Some(Hotbar)),
+        ("unrelated", None),
+        ("hotbar_panel/exp_rend_resizable~1", Some(Experience)),
+    ] {
+        label.key = format!("hud/{parent}/empty_progress_bar/draw");
+        assert_eq!(element(&label), expected, "{parent}");
+    }
 }

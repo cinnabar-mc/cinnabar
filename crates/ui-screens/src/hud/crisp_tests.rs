@@ -526,21 +526,27 @@ fn named_elements_retain_clipped_art_and_reuse_hidden_paint() {
 }
 
 #[test]
-fn named_elements_hide_the_native_experience_bar_without_moving_the_hotbar() {
-    use ui::mod_hud::VanillaElement::Experience;
-    check_hidden_group(
-        r#"{"namespace":"hud","hud_screen":{"type":"screen","controls":[
+fn named_elements_hide_experience_and_boss_bars_independently() {
+    use ui::mod_hud::VanillaElement::{BossBars, Experience};
+    let layout = r#"{"namespace":"hud","hud_screen":{"type":"screen","controls":[
         {"hotbar_panel":{"type":"image","texture":"textures/ui/cross_hair","size":[20,10],
             "anchor_from":"top_left","anchor_to":"top_left","offset":[30,40]}},
+        {"boss_health_panel":{"type":"panel","size":["100%","100%"],"controls":[
+            {"progress_bar_for_collections":{"type":"panel","size":["100%","100%"],"controls":[
+                {"empty_progress_bar":{"type":"image","texture":"textures/ui/cross_hair","size":[16,4],
+                    "anchor_from":"top_left","anchor_to":"top_left","offset":[32,8]}}
+            ]}}
+        ]}},
         {"exp_rend":{"type":"panel","size":["100%","100%"],"controls":[
             {"resizing_xp_bar_with_hotbar":{"type":"panel","size":["100%","100%"],"controls":[
                 {"empty_progress_bar":{"type":"image","texture":"textures/ui/cross_hair","size":[16,4],
                     "anchor_from":"top_left","anchor_to":"top_left","offset":[32,34]}}
             ]}}
         ]}}
-    ]}}"#,
-        Experience,
-    );
+    ]}}"#;
+    for group in [Experience, BossBars] {
+        check_hidden_group(layout, group);
+    }
 }
 
 fn check_hidden_group(layout: &str, group: ui::mod_hud::VanillaElement) {
@@ -600,7 +606,7 @@ fn check_hidden_group(layout: &str, group: ui::mod_hud::VanillaElement) {
         );
         assert_eq!(
             nodes.iter().filter(|node| node.parent().is_some()).count(),
-            if hidden { 1 } else { 2 } + usize::from(group == Hotbar)
+            if hidden { 2 } else { 3 }
         );
         if group == Hotbar {
             let ink = screens.elements[ui::mod_hud::VanillaElement::Title.index()]
@@ -608,6 +614,11 @@ fn check_hidden_group(layout: &str, group: ui::mod_hud::VanillaElement) {
                 .unwrap();
             assert!(ink[2] < 150.);
             assert_eq!(ink, *first_ink.get_or_insert(ink));
+        } else {
+            assert_eq!(
+                screens.elements[ui::mod_hud::VanillaElement::BossBars.index()].bounds,
+                Some([38., 8., 4., 4.])
+            );
         }
     }
 }
