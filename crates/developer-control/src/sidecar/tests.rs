@@ -134,11 +134,17 @@ fn both_sidecars_name_the_video_without_its_folder() {
         (r"C:\Users\someone\clips\clip.mp4", "clip.mp4"),
         (r"/repo/C:\Users\someone\clip.mp4", "clip.mp4"),
         (r"\\host\someone\clip.mp4", "clip.mp4"),
+        (r"C:/Users\alice\clip.mp4", "clip.mp4"),
+        (r"/repo/C:/Users\alice\clip.mp4", "clip.mp4"),
+        (r"\\server\share/dir\clip.mp4", "clip.mp4"),
+        (r"/repo/\\server\share/dir\clip.mp4", "clip.mp4"),
+        (r"//server/share\alice\clip.mp4", "clip.mp4"),
         ("clip.mp4", "clip.mp4"),
         ("clips/r\u{e9}sum\u{e9}.mp4", "r\u{e9}sum\u{e9}.mp4"),
     ];
     if cfg!(unix) {
         paths.push((r"clips/weird\name.mp4", r"weird\name.mp4"));
+        paths.push((r"/clips/a:b/weird\name.mp4", r"weird\name.mp4"));
     }
     for (path, name) in paths {
         let video = Path::new(path);
