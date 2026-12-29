@@ -132,6 +132,7 @@ pub(in crate::ui_runtime::presentation) fn anchor(name: &str) -> NametagAnchor {
         view_depth: 5.0,
         camera_forward_y: 0.0,
         cinnabar_badge: false,
+        contributor_frame: None,
         annotation: None,
     }
 }

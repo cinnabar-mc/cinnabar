@@ -19,6 +19,50 @@ fn names(count: usize) -> Vec<(Arc<str>, Arc<str>, [u8; 16])> {
         .collect()
 }
 
+/// The held list redraws for a contributor's sparkle without a new layout, and holds between them.
+#[test]
+fn a_contributors_badge_sparkles_without_laying_out_again() {
+    use ui_screens::contributor_badge::{STEP_MILLIS, next_change};
+    let mut presentation = mini_hud_presentation();
+    let player = player_state::PlayerState::new(1);
+    let mut runtime = UiRuntime::new(1);
+    let roster = &mut runtime.session.player_roster;
+    roster.set_entries(vec![("Player00".into(), "11".into(), [0; 16])]);
+    let reported = Arc::new(std::collections::HashSet::from(["11".to_owned()]));
+    roster.set_cinnabar(Arc::clone(&reported));
+    runtime.set_player_list_held(true);
+    // Each badge's image decodes in the background; the third build has it and nothing new to load.
+    let mut frame = |runtime: &UiRuntime, now| {
+        let [.., input] = [(); 3].map(|()| {
+            let input = presentation.build(
+                &player,
+                runtime,
+                now,
+                [1280, 720],
+                DpiScale::new(1.0).unwrap(),
+            );
+            let engine = presentation.engine.as_deref().unwrap();
+            test_time::eventually("badge image", || !engine.image_work_in_flight());
+            input.unwrap()
+        });
+        let holds = presentation.time.clock.clone();
+        let passes = presentation.screens.player_list.as_ref().unwrap().passes();
+        (input.vertices, holds, passes)
+    };
+    let rest = 1_000;
+    let sparkle = next_change(rest / STEP_MILLIS) * STEP_MILLIS;
+    let (gem, holds, _) = frame(&runtime, rest);
+    assert!(holds.holds_at(sparkle), "a plain gem waits for no sparkle");
+    runtime.session.player_roster.set_contributors(reported);
+    let (own, holds, passes) = frame(&runtime, rest);
+    assert_ne!(own, gem);
+    assert!(holds.holds_at(sparkle - 1) && !holds.holds_at(sparkle));
+    let (lit, holds, sparkled) = frame(&runtime, sparkle);
+    assert_ne!(lit, own);
+    assert_eq!(sparkled, passes);
+    assert!(!holds.holds_at(sparkle + STEP_MILLIS));
+}
+
 #[test]
 fn hold_release_roster_changes_and_chat_focus_drive_the_rendered_overlay() {
     let mut presentation = mini_hud_presentation();

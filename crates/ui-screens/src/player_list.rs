@@ -8,10 +8,12 @@ use ui::FONT_DESIGN_PIXEL_TEXELS;
 use ui_engine::{
     cached_screen::CachedScreen,
     engine::{
-        FormEngine, ScreenArt,
-        screen::{PaintError, PaintFrame},
+        Canvas, FormEngine, ScreenArt,
+        screen::{CustomDraw, CustomRenderer, PaintError, PaintFrame},
     },
 };
+
+use crate::contributor_badge::{self, CONTRIBUTOR_BADGE};
 
 const MAX_PLAYERS: usize = 80;
 const MAX_ROWS: usize = 20;
@@ -32,6 +34,8 @@ const HEAD_WIDTH: f64 = 9.0;
 pub struct RosterRow {
     pub name: Arc<str>,
     pub badged: bool,
+    /// Whether that badge is the contributors' one.
+    pub contributor_badge: bool,
     /// Mod spans beside the name; spans placed above follow it, as a row has no line above.
     pub annotation: Option<Arc<ui::mod_presentation::Spans>>,
     /// The head for this UUID; Steve shows while it is absent, unusable or still drawing.
@@ -58,6 +62,7 @@ pub struct PlayerList {
     data: Arc<DataSource>,
     dimensions: [usize; 2],
     geometry: Option<Geometry>,
+    badge_frame: u32,
     header_source: String,
     header: String,
     context: Context,
@@ -89,12 +94,18 @@ impl PlayerList {
             data: Arc::default(),
             dimensions: [0, 0],
             geometry: None,
+            badge_frame: 0,
             header_source: String::new(),
             header: String::new(),
             context: Context::default(),
             portraits: BTreeMap::new(),
             heads: Vec::new(),
         }
+    }
+
+    /// Chooses the sparkle frame that contributors' badges draw at.
+    pub fn set_badge_frame(&mut self, frame: u32) {
+        self.badge_frame = frame;
     }
 
     /// Updates the optional level heading without rebuilding unchanged player portraits.
@@ -219,7 +230,11 @@ impl PlayerList {
                     )
                     .with(
                         "#cinnabar_badge",
-                        Scalar::Bool(row.is_some_and(|row| row.badged)),
+                        Scalar::Bool(row.is_some_and(|row| row.badged && !row.contributor_badge)),
+                    )
+                    .with(
+                        "#cinnabar_contributor_badge",
+                        Scalar::Bool(row.is_some_and(|row| row.badged && row.contributor_badge)),
                     )
                     .with(
                         "#name_offset",
@@ -332,10 +347,14 @@ impl PlayerList {
             .floor()
             .clamp(1.0, MAX_ROWS as f64) as usize;
         let [columns, rows] = self.refresh(players, max_rows);
+        let renderers: &mut [&mut dyn CustomRenderer] = &mut [&mut ContributorBadge {
+            frame: self.badge_frame,
+        }];
         engine
             .textures
             .lock()
             .set_client_rasters(PORTRAIT_RASTER_NAMESPACE, &self.portraits);
+        let frame = &mut frame.with_renderers(renderers);
         engine.draw(ScreenArt::default(), frame, |env, root| {
             let badge = self.rows.iter().any(|row| row.badged);
             let geometry = Geometry {
@@ -407,6 +426,49 @@ impl PlayerList {
     /// Bind+layout passes the roster screen ran.
     pub fn passes(&self) -> usize {
         self.screen.passes
+    }
+}
+
+/// The `custom` control name of a contributor's badge.
+const CONTRIBUTOR_RENDERER: &str = "cinnabar_contributor_badge";
+
+/// Draws contributors' badges at one frame of their sparkle, which needs no new layout.
+struct ContributorBadge {
+    frame: u32,
+}
+
+impl CustomRenderer for ContributorBadge {
+    fn paint(
+        &mut self,
+        node: &CustomDraw<'_>,
+        canvas: &mut Canvas<'_>,
+    ) -> Result<bool, PaintError> {
+        if node.renderer != CONTRIBUTOR_RENDERER {
+            return Ok(false);
+        }
+        let [u0, u1] = contributor_badge::span(self.frame);
+        let uv = json_ui::UvRect {
+            u0,
+            v0: 0.0,
+            u1,
+            v1: 1.0,
+        };
+        let badge = canvas.sprite(
+            CONTRIBUTOR_BADGE,
+            uv,
+            node.alpha([255; 4]),
+            json_ui::SpriteFilter::default(),
+        );
+        if let Some(badge) = badge {
+            canvas.push(badge, node.dest)?;
+        }
+        Ok(true)
+    }
+
+    fn textures<'s>(&'s self, drawn: &dyn Fn(&str) -> bool, texture: &mut dyn FnMut(&'s str)) {
+        if drawn(CONTRIBUTOR_RENDERER) {
+            texture(CONTRIBUTOR_BADGE);
+        }
     }
 }
 

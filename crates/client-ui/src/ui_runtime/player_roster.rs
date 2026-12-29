@@ -16,6 +16,7 @@ pub struct PlayerRoster {
     level_name: Arc<str>,
     revision: u64,
     reported: Arc<HashSet<String>>,
+    contributors: Arc<HashSet<String>>,
     hide_badges: bool,
     rows: Vec<RosterRow>,
     annotations: HashMap<[u8; 16], Arc<Spans>>,
@@ -108,6 +109,19 @@ impl PlayerRoster {
         }
     }
 
+    /// Whether [`Self::set_contributors`] with `contributors` would change nothing.
+    pub fn contributors_are(&self, contributors: &Arc<HashSet<String>>) -> bool {
+        Arc::ptr_eq(&self.contributors, contributors)
+    }
+
+    /// Applies the reported XUIDs and UUIDs that belong to contributors, who have their own badge.
+    pub fn set_contributors(&mut self, contributors: Arc<HashSet<String>>) {
+        if !self.contributors_are(&contributors) {
+            self.contributors = contributors;
+            self.rebadge();
+        }
+    }
+
     /// One tab-list row per entry, in roster order.
     pub fn rows(&self) -> &[RosterRow] {
         &self.rows
@@ -144,13 +158,12 @@ impl PlayerRoster {
 
     /// Whether this roster identity has a visible, currently reported badge.
     pub fn has_badge(&self, xuid: &str, uuid: &[u8; 16]) -> bool {
-        let mut buffer = [0; 36];
-        let uuid = uuid::Uuid::from_bytes(*uuid);
-        !self.hide_badges
-            && ((!xuid.is_empty() && self.reported.contains(xuid))
-                || self
-                    .reported
-                    .contains(&*uuid.hyphenated().encode_lower(&mut buffer)))
+        !self.hide_badges && listed(&self.reported, xuid, uuid)
+    }
+
+    /// Whether this roster identity's visible badge is the contributors' one.
+    pub fn contributor_badge(&self, xuid: &str, uuid: &[u8; 16]) -> bool {
+        self.has_badge(xuid, uuid) && listed(&self.contributors, xuid, uuid)
     }
 
     /// Rebuilds tab rows only when roster identities, API answers or display policy change.
@@ -162,11 +175,20 @@ impl PlayerRoster {
             .map(|(index, (name, xuid, uuid))| RosterRow {
                 name: Arc::clone(name),
                 badged: self.has_badge(xuid, uuid),
+                contributor_badge: self.contributor_badge(xuid, uuid),
                 annotation: self.annotations.get(uuid).cloned(),
                 portrait: self.rows.get(index).and_then(|row| row.portrait.clone()),
             })
             .collect();
     }
+}
+
+/// Whether `ids` holds this player's XUID or roster UUID.
+fn listed(ids: &HashSet<String>, xuid: &str, uuid: &[u8; 16]) -> bool {
+    let mut buffer = [0; 36];
+    let uuid = uuid::Uuid::from_bytes(*uuid);
+    (!xuid.is_empty() && ids.contains(xuid))
+        || ids.contains(&*uuid.hyphenated().encode_lower(&mut buffer))
 }
 
 #[cfg(test)]
@@ -246,6 +268,51 @@ mod tests {
         roster.set_show_badges(false);
         roster.set_cinnabar(Arc::new(HashSet::from(["11".to_owned()])));
         assert!(!roster.rows()[0].badged && !roster.has_badge("11", &[0; 16]));
+    }
+
+    /// Only a contributor's visible badge is the contributors' one, by XUID or UUID, on both surfaces alike.
+    #[test]
+    fn contributors_have_their_own_badge_while_it_shows() {
+        let uuid = uuid::Uuid::from_u128(7);
+        let mut roster = PlayerRoster::default();
+        roster.set_entries(vec![
+            entry("Alex", "11"),
+            entry("Steve", "22"),
+            ("Zoe".into(), "".into(), uuid.into_bytes()),
+        ]);
+        let own = |roster: &PlayerRoster| {
+            let rows: Vec<bool> = roster
+                .rows()
+                .iter()
+                .map(|row| row.contributor_badge)
+                .collect();
+            assert_eq!(rows[0], roster.contributor_badge("11", &[0; 16]));
+            assert_eq!(rows[2], roster.contributor_badge("", uuid.as_bytes()));
+            rows
+        };
+        let contributors = Arc::new(HashSet::from(["11".to_owned(), uuid.to_string()]));
+        roster.set_contributors(Arc::clone(&contributors));
+        assert!(roster.contributors_are(&contributors));
+        assert_eq!(
+            own(&roster),
+            [false; 3],
+            "contributors show no badge until reported"
+        );
+        roster.set_cinnabar(Arc::new(HashSet::from([
+            "11".to_owned(),
+            "22".to_owned(),
+            uuid.to_string(),
+        ])));
+        assert_eq!(own(&roster), [true, false, true]);
+        roster.set_show_badges(false);
+        assert_eq!(own(&roster), [false; 3]);
+        roster.set_show_badges(true);
+        roster.set_contributors(Arc::default());
+        assert_eq!(own(&roster), [false; 3]);
+        assert_eq!(
+            badges(&roster).iter().filter(|(_, badged)| *badged).count(),
+            3
+        );
     }
 
     /// Servers that omit XUIDs still badge by UUID, and mixed rosters key each player by XUID first.

@@ -96,6 +96,37 @@ fn badge_shares_text_visibility_and_opacity() {
     }
 }
 
+/// A contributor's badge takes the gem's place and draws its own frame of the pinned sheet.
+#[test]
+fn contributor_badge_replaces_the_gem_and_sparkles() {
+    use ui_screens::contributor_badge::FRAMES;
+    let mut tag = anchor("ExamplePlayer");
+    tag.set_cinnabar_badge(true);
+    let plain = scene(std::slice::from_ref(&tag));
+    let gem = plain.records[2];
+    let side = gem.uv[2] - gem.uv[0];
+    let mut shown = vec![gem.uv];
+    for frame in 0..FRAMES {
+        tag.set_contributor_frame(Some(frame));
+        let own = scene(std::slice::from_ref(&tag));
+        assert_eq!(own.records[..2], plain.records[..2]);
+        let badge = own.records[2];
+        assert_eq!(
+            NametagRecord {
+                uv: gem.uv,
+                ..badge
+            },
+            gem
+        );
+        let left = gem.uv[0] + side * (frame + 1) as f32;
+        assert_eq!(badge.uv, [left, gem.uv[1], left + side, gem.uv[3]]);
+        assert!(!shown.contains(&badge.uv));
+        shown.push(badge.uv);
+    }
+    tag.set_cinnabar_badge(false);
+    assert_eq!(scene(&[tag]).records.len(), 2, "no badge, no sparkle");
+}
+
 /// Badged tags must still respect the shared GPU draw-record limit for either depth policy.
 #[test]
 fn badge_records_fit_the_scene_budget() {
