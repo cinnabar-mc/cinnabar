@@ -33,6 +33,8 @@ pub struct WorldStreamFramePoll {
 pub struct TransferNotice {
     pub host: String,
     pub port: u16,
+    /// The core found both servers on this device, so following the transfer needs no trust check.
+    pub loopback: bool,
 }
 
 #[derive(Resource)]
@@ -78,8 +80,12 @@ pub struct WorldSession {
     pub pending_digger_registry: Option<PendingRegistry>,
     pub pending_surface_spawn: Option<[i32; 2]>,
     pub dimension_transfer: client_world::DimensionTransfer,
+    /// Set from StartGame until the client reports itself loaded. Vanilla ticks the player
+    /// without moving them until then.
+    pub joining: bool,
     pub respawn: gameplay::respawn::RespawnLifecycle,
-    /// StartGame's hashed world identity, absent when no level ID was supplied.
+    pub requested_items: gameplay::transaction_reply::RequestedItems,
+    /// StartGame's cache candidate, including worlds with an empty level ID.
     pub level_identity: Option<u64>,
 }
 
@@ -105,7 +111,9 @@ impl WorldSession {
             pending_digger_registry: None,
             pending_surface_spawn: None,
             dimension_transfer: Default::default(),
+            joining: false,
             respawn: Default::default(),
+            requested_items: Default::default(),
             level_identity: None,
         }
     }

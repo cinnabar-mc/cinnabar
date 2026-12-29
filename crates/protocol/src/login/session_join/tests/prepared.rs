@@ -63,7 +63,7 @@ async fn prepared_io_accepts_a_late_radius_reply_after_spawn_without_radius_repl
     }
     let (output, peer) = tokio::io::duplex(8192);
     let (_, frames, writer) =
-        bridge::tasks::prepare_connection(tokio::io::empty(), output, bridge::MAX_FRAME_LEN);
+        bridge::tasks::prepare_connection(tokio::io::empty(), output, bridge::FrameLimits::CLIENT);
     let writer = tokio::spawn(writer);
     let preparation = LocalPreparation(Rc::new(Cell::new(0)));
     let settings = LoginSettings::default();
@@ -143,7 +143,7 @@ async fn prepared_io_joins_an_addressed_server_and_retains_spawn_and_transfer() 
     let (client, peer) = tokio::io::duplex(8192);
     let (read, write) = tokio::io::split(client);
     let (reader, frames, writer) =
-        bridge::tasks::prepare_bounded_connection(read, write, bridge::MAX_FRAME_LEN, 4096);
+        bridge::tasks::prepare_bounded_connection(read, write, bridge::FrameLimits::CLIENT, 4096);
     let writer = tokio::spawn(writer);
     let jobs = Rc::new(Cell::new(0));
     let preparation = LocalPreparation(Rc::clone(&jobs));

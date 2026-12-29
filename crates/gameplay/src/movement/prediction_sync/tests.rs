@@ -58,12 +58,9 @@ fn local_walking_size_uses_the_latest_resize() {
     let standing = [1.0, sim::PLAYER_WIDTH as f32, sim::PLAYER_HEIGHT as f32];
     let crouching =
         sim::MovementMode::Walking.hitbox_height(true, sim::SneakProfile::Current) as f32;
+    assert_eq!(predicted_bounding_box(&metadata, None, [0; 3]), standing);
     assert_eq!(
-        predicted_bounding_box(&metadata, None, false, [0; 3]),
-        standing
-    );
-    assert_eq!(
-        predicted_bounding_box(&metadata, Some([standing[1], crouching]), false, [0; 3]),
+        predicted_bounding_box(&metadata, Some([standing[1], crouching]), [0; 3]),
         [1.0, standing[1], crouching]
     );
     for height in [0.6, 1.5, 2.0] {
@@ -72,7 +69,7 @@ fn local_walking_size_uses_the_latest_resize() {
             ActorMetadataValue::Float(height),
         )]);
         assert_eq!(
-            predicted_bounding_box(&explicit, None, true, [0; 3]),
+            predicted_bounding_box(&explicit, None, [0; 3]),
             [1.0, standing[1], height]
         );
     }
@@ -81,7 +78,7 @@ fn local_walking_size_uses_the_latest_resize() {
         ActorMetadataValue::Float(2.0),
     )]);
     assert_eq!(
-        predicted_bounding_box(&scaled, Some([standing[1], crouching]), false, [0; 3]),
+        predicted_bounding_box(&scaled, Some([standing[1], crouching]), [0; 3]),
         [2.0, standing[1], crouching]
     );
 }
@@ -405,7 +402,6 @@ fn sync_moving_flag_is_unchanged_when_a_placement_is_replayed() {
                 velocity: Some(first.velocity),
             },
             crate::movement::PhysicsCorrectionMode::ReplayIfRetained,
-            None,
             &OpenWorld,
         )
         .expect("placement replay succeeds");
@@ -723,7 +719,6 @@ fn a_snapped_correction_keeps_the_climber_contact() {
                 velocity: None,
             },
             crate::movement::PhysicsCorrectionMode::Snap,
-            None,
             &ScaffoldOverAir,
         )
         .unwrap();
@@ -764,7 +759,6 @@ fn a_snapped_freeze_over_unreadable_terrain_reports_the_kept_contact() {
                 velocity: None,
             },
             crate::movement::PhysicsCorrectionMode::Snap,
-            None,
             &Unreadable,
         )
         .unwrap();
@@ -895,26 +889,33 @@ fn climber_sync_flags(freeze: Freeze) -> [u64; 3] {
         .expect("wrong packet")
 }
 
+/// A sync due on the first riding tick already reports fixed flight on and ordinary flight ended.
 #[test]
-fn riding_sync_retains_the_effective_flight_ability() {
+fn riding_sync_reports_the_effective_flight_ability_from_the_first_tick() {
     use client_world::game_mode_capabilities::FlightAuthority;
-    for flying in [false, true] {
+    for (flight, flying, ticks) in [
+        (FlightAuthority::Fixed(false), false, 1),
+        (FlightAuthority::Fixed(true), true, 1),
+        (FlightAuthority::Fixed(true), true, 2),
+        (FlightAuthority::Mutable(true), false, 1),
+    ] {
         let mut physics = due_physics();
         let frame = physics.advance_with_context(
-            std::time::Duration::from_millis(100),
+            std::time::Duration::from_millis(50 * ticks),
             sim::MovementInput::default(),
             super::super::PhysicsSampleContext {
                 mode_intent: super::super::ModeIntent {
                     ride: Some(super::super::RideKind::Other),
+                    mount_unique_id: Some(1),
                     can_fly: true,
-                    flight: FlightAuthority::Fixed(flying),
+                    flight,
                     ..Default::default()
                 },
                 ..Default::default()
             },
             &OpenWorld,
         );
-        assert!(frame.completed_ticks > 0);
+        assert_eq!(frame.completed_ticks as u64, ticks);
         assert_eq!(physics.mode(), sim::MovementMode::Riding);
         let mut sent = None;
         send_movement_prediction_sync(&mut physics, &local_actor(), None, None, None, |packet| {
@@ -987,7 +988,6 @@ fn only_replayed_corrections_schedule_a_sync() {
                     velocity: Some(first.velocity),
                 },
                 mode,
-                None,
                 &OpenWorld,
             )
             .expect("correction applies");
@@ -1059,7 +1059,7 @@ fn correction_sync_retry_preserves_server_posture_without_a_completed_tick() {
                                 1.0,
                                 sim::PLAYER_WIDTH as f32,
                                 sim::MovementMode::Walking
-                                    .hitbox_height(accepted.0, sim::SneakProfile::Current)
+                                    .hitbox_height(completed.0, sim::SneakProfile::Current)
                                     as f32,
                             ],
                             attributes: [0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 1.0, 0.0, 1.0],
@@ -1104,7 +1104,7 @@ fn correction_sync_posture_replaces_only_supplied_flags_until_the_next_tick() {
     assert_eq!(physics.prediction_sync_posture(), Some((false, true)));
     assert_eq!(
         physics.prediction_sync_walking_height(),
-        Some(sim::PLAYER_HEIGHT as f32),
+        Some(sim::SneakProfile::Current.height() as f32),
     );
     physics.take_server_control_flags();
     let frame = physics.advance(std::time::Duration::from_millis(50), input, &OpenWorld);

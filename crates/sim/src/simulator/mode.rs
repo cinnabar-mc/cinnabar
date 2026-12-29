@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{Aabb, CollisionWorld, PLAYER_HEIGHT, PLAYER_WIDTH, Vec3, WorldQueryError};
+use crate::{Aabb, ActorMover, CollisionWorld, PLAYER_HEIGHT, PLAYER_WIDTH, Vec3, WorldQueryError};
 
 /// Sneaking collision height for base game versions at or after the change.
 const SNEAK_HEIGHT: f64 = 1.49_f32 as f64;
@@ -91,7 +91,9 @@ pub fn crawls_in_low_spaces(base_game_version: Option<[u16; 3]>) -> bool {
     base_game_version.is_none_or(|version| version >= LOW_SPACE_CRAWL_VERSION)
 }
 
-/// Whether the player box for `mode` fits at `feet` without touching a solid.
+/// Whether the player box for `mode` fits at `feet` without touching a solid block. Scaffolding and
+/// powder snow the feet are inside leave room, as they hold only bodies above them, and so do solid
+/// actors.
 pub fn pose_fits(
     world: &(impl CollisionWorld + ?Sized),
     feet: Vec3,
@@ -103,8 +105,12 @@ pub fn pose_fits(
     crate::world::validate_collision_query(query)?;
     let inset = Vec3::new(FIT_INSET, FIT_INSET, FIT_INSET);
     let probe = Aabb::new(query.min + inset, query.max - inset);
-    let boxes = world.collision_boxes(probe)?;
-    Ok(!boxes.value.into_iter().any(|shape| shape.intersects(probe)))
+    let colliders = super::scaffolding::ScaffoldingView::new(world, query, false)
+        .collision_boxes_with_provenance(probe)?;
+    let actors = world.actor_boxes(ActorMover::Player, probe);
+    Ok(!colliders.value.iter().any(|collider| {
+        collider.aabb.intersects(probe) && super::depenetration::is_terrain(collider, &actors)
+    }))
 }
 
 #[cfg(test)]

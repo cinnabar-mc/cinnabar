@@ -25,7 +25,8 @@ pub(in crate::world) fn trace_without_sharing(
     let mut inspected = BTreeSet::new();
     let mut revisions = BTreeMap::new();
     let mut best = None;
-    let mut cells = vec![state.cell];
+    let eyes = state.cell;
+    let mut cells = vec![eyes];
     loop {
         for cell in cells {
             let [x, y, z] = world.registry.selection_ray_halo();
@@ -38,6 +39,7 @@ pub(in crate::world) fn trace_without_sharing(
                                 world,
                                 block,
                                 (ray, direction),
+                                block == eyes,
                                 expected,
                                 &mut revisions,
                                 &mut best,
@@ -79,6 +81,7 @@ fn inspect(
     world: &PaletteWorld<'_>,
     block: [i32; 3],
     (ray, direction): (FloatRay, Vec3),
+    around_eyes: bool,
     expected: Option<&WorldCollisionIdentity>,
     revisions: &mut BTreeMap<ChunkKey, ChunkCollisionRevision>,
     best: &mut Option<Candidate>,
@@ -92,6 +95,19 @@ fn inspect(
         1
     };
     let mut section = SectionCache::default();
+    let blocks = section.get(
+        world,
+        ::world::SubChunkKey::new(world.dimension, block[0] >> 4, block[1] >> 4, block[2] >> 4),
+    );
+    if around_eyes && let Some(liquid) = world.liquid_around_eyes(block, blocks.flatten(), ray) {
+        if best
+            .as_ref()
+            .is_none_or(|previous| candidate_precedes(&liquid, previous))
+        {
+            *best = Some(liquid);
+        }
+        return Ok(());
+    }
     for runtime_id in world.layers_at(block, &mut section)?.iter().take(layers) {
         let physics = world
             .registry

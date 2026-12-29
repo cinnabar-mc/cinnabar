@@ -507,14 +507,12 @@ mod tests {
             .unwrap()
             .pop()
             .unwrap();
-        let Some(crate::WorldEvent::Actor(crate::ActorEvent::Skin {
-            skin: crate::PlayerSkin::Standard(received),
-            ..
-        })) = crate::into_world_event(packet, 0).unwrap()
+        let Some(crate::WorldEvent::Actor(crate::ActorEvent::Skin { skin: received, .. })) =
+            crate::into_world_event(packet, 0).unwrap()
         else {
             panic!("skin update")
         };
-        assert_eq!(received.geometry, skin.geometry);
+        assert_eq!(received.unpacked().unwrap().geometry, skin.geometry);
     }
 
     /// A re-vendored codec fails here until the target manifest records its pin.

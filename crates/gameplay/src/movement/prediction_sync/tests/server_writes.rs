@@ -384,7 +384,6 @@ fn sync_mount_cache_survives_server_updates_and_corrections() {
                     velocity: Some(first.velocity),
                 },
                 crate::movement::PhysicsCorrectionMode::ReplayIfRetained,
-                None,
                 &OpenWorld,
             )
             .unwrap();
@@ -617,20 +616,18 @@ fn sync_pose_echo_uses_the_effective_live_word() {
     assert!(flag_set(&words, ActorFlag::Gliding));
 }
 
-/// A reset keeps the level profile for server posture writes received before another tick.
+/// A reset keeps the level profile for the sneak that sizes the body next.
 #[test]
-fn legacy_profile_survives_runtime_reset_before_server_resize() {
+fn legacy_profile_survives_runtime_reset_before_the_next_resize() {
     let mut physics = due_physics();
     physics.set_base_game_version(protocol::BaseGameVersion::parse("1.19.80"));
     physics.deactivate();
     physics.reanchor_network_position([0.5, 72.0, 0.5], 100, false);
-    physics.apply_server_movement_flags(
-        0,
-        client_world::MovementFlagUpdate {
-            sneaking: Some(true),
-            ..Default::default()
-        },
-    );
+    let sneak = sim::MovementInput {
+        sneaking: true,
+        ..Default::default()
+    };
+    physics.advance(simulation_clock::TICK_DURATION, sneak, &OpenWorld);
     assert_eq!(physics.sneak_profile(), sim::SneakProfile::Legacy);
     assert_eq!(
         physics.prediction_sync_walking_height(),

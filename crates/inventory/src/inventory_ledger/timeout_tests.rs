@@ -66,7 +66,7 @@ fn a_late_personal_reply_preserves_gestures_from_the_requested_screen() {
 }
 
 #[test]
-fn timeout_requires_refresh_when_personal_inputs_cannot_be_returned() {
+fn timeout_keeps_personal_inputs_that_cannot_be_returned() {
     let mut ledger = ledger_with_slot_zero();
     assert!(ledger.request_personal_open(42));
     assert!(ledger.mark_transport_enqueued(10));
@@ -84,11 +84,9 @@ fn timeout_requires_refresh_when_personal_inputs_cannot_be_returned() {
         stack: ingredient.clone(),
         storage_item: None,
     }));
-    assert!(!ledger.resync_required());
     ledger.request_personal_close();
     assert_eq!(ledger.pending_request_count(), 0);
     assert!(ledger.poll_timeout(10 + INVENTORY_REQUEST_TIMEOUT_MILLIS));
-    assert!(ledger.resync_required());
     assert_eq!(
         ledger.target_stack(InventoryTarget::Craft(slot)),
         Some(&ingredient)

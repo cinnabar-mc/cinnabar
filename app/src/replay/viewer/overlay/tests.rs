@@ -77,7 +77,7 @@ impl Editing {
         let font = ui_engine::test_support::fixture_font();
         app.insert_resource(playback())
             .insert_resource(Overlay::new(
-                StandalonePainter::new(font, None, None, 0).unwrap(),
+                StandalonePainter::new(font, None, None, ui::GuiScaleModifier::default()).unwrap(),
                 settings.into(),
             ))
             .init_resource::<ButtonInput<MouseButton>>()

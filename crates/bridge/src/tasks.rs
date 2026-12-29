@@ -5,7 +5,7 @@ use std::future::Future;
 use std::{pin::Pin, time::Duration};
 use tokio::io::{AsyncRead, AsyncWrite};
 
-use crate::{FrameQueue, FramedReader};
+use crate::{FrameLimits, FrameQueue, FramedReader};
 
 /// A host timer, local to the browser event loop and movable on native executors.
 #[cfg(not(target_arch = "wasm32"))]
@@ -38,9 +38,9 @@ impl Timers {
 pub fn prepare_connection<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
     read: R,
     write: W,
-    maximum: usize,
+    limits: FrameLimits,
 ) -> (FramedReader<R>, FrameQueue, impl Future<Output = ()>) {
-    crate::framed::prepare(read, write, maximum)
+    crate::framed::prepare(read, write, limits)
 }
 
 /// Prepares the shared codec with a byte budget in addition to its frame count bound.
@@ -49,10 +49,10 @@ pub fn prepare_connection<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
 pub fn prepare_bounded_connection<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
     read: R,
     write: W,
-    maximum: usize,
+    limits: FrameLimits,
     budget: usize,
 ) -> (FramedReader<R>, FrameQueue, impl Future<Output = ()>) {
-    crate::framed::prepare_bounded(read, write, maximum, Some(budget), None)
+    crate::framed::prepare_bounded(read, write, limits, Some(budget), None)
 }
 
 /// A caller-supplied deadline expired before the operation completed.
@@ -83,10 +83,10 @@ mod tests {
     async fn host_driven_writer_preserves_order_and_completion() {
         let (local, peer) = tokio::io::duplex(32);
         let (read, write) = tokio::io::split(local);
-        let (mut received, frames, writer) = prepare_connection(read, write, 8);
+        let (mut received, frames, writer) = prepare_connection(read, write, FrameLimits::both(8));
         let (peer_read, peer_write) = tokio::io::split(peer);
         let (mut peer_received, peer_frames, peer_writer) =
-            prepare_connection(peer_read, peer_write, 8);
+            prepare_connection(peer_read, peer_write, FrameLimits::both(8));
         let first = frames.accept(Bytes::from_static(b"one")).await.unwrap();
         let second = frames.accept(Bytes::from_static(b"two")).await.unwrap();
         drop(frames);
@@ -109,7 +109,7 @@ mod tests {
     async fn dropping_unspawned_writer_closes_queue() {
         let (local, _peer) = tokio::io::duplex(8);
         let (read, write) = tokio::io::split(local);
-        let (_, frames, writer) = prepare_connection(read, write, 8);
+        let (_, frames, writer) = prepare_connection(read, write, FrameLimits::both(8));
         let written = frames.accept(Bytes::from_static(b"one")).await.unwrap();
         drop(writer);
         assert!(written.await.is_err());
@@ -159,7 +159,7 @@ mod tests {
     async fn byte_budget_admits_one_large_frame_and_cancellation_releases_waiters() {
         let (stream, _peer) = tokio::io::duplex(1);
         let (read, write) = tokio::io::split(stream);
-        let (_, frames, writer) = prepare_bounded_connection(read, write, 32, 8);
+        let (_, frames, writer) = prepare_bounded_connection(read, write, FrameLimits::both(32), 8);
         let first = frames.accept(Bytes::from(vec![1; 9])).await.unwrap();
         let mut waiting = Box::pin(frames.accept(Bytes::from_static(b"x")));
         assert!(waiting.as_mut().now_or_never().is_none());

@@ -13,9 +13,21 @@
 //! gate does.
 
 use std::ops::Range;
+use std::time::Duration;
 
 use assets::{Material, ModelQuad, ModelTemplate};
 use meshing::{PackedLiquidQuad, PackedModelDrawRef, PackedModelRef, PackedQuad};
+
+/// Maximum expanded faces per frame, except for a single larger section.
+pub const FRAME_EXPANSION_FACES: u32 = 1 << 17;
+
+/// Always allows one section, then stops at the CPU deadline or GPU work limit.
+pub(super) fn admits_expansion(planned: u32, elapsed: Duration) -> bool {
+    planned == 0
+        || (planned < FRAME_EXPANSION_FACES
+            && elapsed
+                < render_api::PublicationServiceConfig::DEFAULT.maximum_frame_preparation_time)
+}
 
 /// Job flag: the slot after the face holds a grass-side overlay face.
 pub(crate) const JOB_OVERLAY_FACE: u32 = 1 << 20;

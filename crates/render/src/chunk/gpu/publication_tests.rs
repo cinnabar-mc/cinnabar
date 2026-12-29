@@ -9,6 +9,8 @@ use render_scene::{
 mod empty;
 #[path = "publication_tests/full_arena.rs"]
 mod full_arena;
+#[path = "publication_tests/oversized.rs"]
+mod oversized;
 #[path = "publication_removal_tests.rs"]
 mod removal_pressure;
 

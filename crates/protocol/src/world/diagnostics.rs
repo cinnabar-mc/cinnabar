@@ -36,6 +36,8 @@ pub struct HeightmapDiagnostic {
 /// Metadata accompanying a sub-chunk result; no light arrays are carried by this packet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SubChunkDiagnostic {
+    /// Resolver identity of the incoming reply, or zero for an uncached reply.
+    pub cache_reply_id: u64,
     /// Payload available to decoding, including data reconstructed from cached blobs.
     pub payload_present: bool,
     pub heightmap: HeightmapDiagnostic,
@@ -47,6 +49,7 @@ impl SubChunkDiagnostic {
     pub(super) fn from_entry(entry: &SubChunkData) -> Self {
         let data = &entry.height_map_data;
         Self {
+            cache_reply_id: 0,
             payload_present: entry.serialized_sub_chunk.is_some(),
             heightmap: summarize_heightmap(
                 data.height_map_type.to_raw(),
@@ -77,12 +80,11 @@ fn summarize_heightmap(kind: u8, rows: Option<&[Vec<wire::I8>; 16]>) -> Heightma
     result
 }
 
-/// The first [`super::MAX_DIMENSION_DEFINITIONS`] advertised dimension bounds.
+/// Every advertised dimension's bounds, in packet order.
 pub(super) fn normalize_dimension_data(packet: DimensionData) -> Vec<DimensionHeightDiagnostic> {
     packet
         .definitions
         .into_iter()
-        .take(super::MAX_DIMENSION_DEFINITIONS)
         .map(|(name, definition)| DimensionHeightDiagnostic {
             name: Arc::from(name.to_string_lossy()),
             dimension: definition.dimension_type.0,

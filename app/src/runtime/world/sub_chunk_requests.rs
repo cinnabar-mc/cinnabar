@@ -31,43 +31,53 @@ pub(crate) fn sub_chunk_request_center(
     ])
 }
 
-/// Flattens at most `intent_budget` column intents into one atomic transport handoff.
+/// Bound packet work even when successive columns need different origins.
+const PACKETS_PER_FRAME: usize = 4;
+
+/// Sends the nearest ready intents until the frame budget or transport fills.
 pub(crate) fn flush_sub_chunk_requests(
     stream: &mut WorldStream,
-    intent_budget: usize,
+    mut intent_budget: usize,
     center: [i32; 3],
     mut send: impl FnMut(
         render_api::sub_chunk_requests::SubChunkRequestReceipt,
         protocol::Packet,
-    ) -> Result<(), client_session::PacketSendError>,
+    ) -> Result<u64, client_session::PacketSendError>,
 ) -> Result<usize, String> {
-    let Some(batch) = stream.prepare_sub_chunk_request(center, intent_budget) else {
-        return Ok(0);
-    };
-    let packet = protocol::request_sub_chunks(
-        batch.receipt.dimension,
-        batch.center,
-        batch.receipt.members.iter().map(|member| member.position),
-    )
-    .expect("bounded current request members have admitted offsets");
-    match send(batch.receipt.clone(), packet) {
-        Ok(()) => {
-            stream.record_sub_chunk_request_transport_pending(&batch);
-            Ok(1)
-        }
-        Err(error) => {
-            let closed = error.is_closed();
-            if stream.retry_sub_chunk_request_front(batch).is_err() {
-                return Err(
-                    "failed to restore an unsent SubChunkRequest to the bounded FIFO".to_owned(),
-                );
+    let mut sent = 0;
+    stream.prioritize_sub_chunk_requests(center);
+    while sent < PACKETS_PER_FRAME && intent_budget != 0 {
+        let Some(batch) = stream.prepare_sub_chunk_request(center, intent_budget) else {
+            break;
+        };
+        let packet = protocol::request_sub_chunks(
+            batch.receipt.dimension,
+            batch.center,
+            batch.receipt.members.iter().map(|member| member.position),
+        )
+        .expect("bounded current request members have admitted offsets");
+        let queued_reply_sequence = match send(batch.receipt.clone(), packet) {
+            Ok(sequence) => sequence,
+            Err(error) => {
+                let closed = error.is_closed();
+                if stream.retry_sub_chunk_request_front(batch).is_err() {
+                    return Err(
+                        "failed to restore an unsent SubChunkRequest to the bounded FIFO"
+                            .to_owned(),
+                    );
+                }
+                if closed {
+                    return Err(
+                        "failed to send SubChunkRequest: network command channel is closed"
+                            .to_owned(),
+                    );
+                }
+                break;
             }
-            if closed {
-                return Err(
-                    "failed to send SubChunkRequest: network command channel is closed".to_owned(),
-                );
-            }
-            Ok(0)
-        }
+        };
+        intent_budget -= batch.intent_count();
+        stream.record_sub_chunk_request_transport_pending(&batch, queued_reply_sequence);
+        sent += 1;
     }
+    Ok(sent)
 }

@@ -203,6 +203,7 @@ fn worlds_with_more_than_stored_terrain_are_read_directly() {
         bounds: query,
         collidable: true,
         stackable: false,
+        falling_block: false,
         ejection_limit: [0.0; 3],
     };
     let world = plain(&store, &registry);

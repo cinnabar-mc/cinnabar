@@ -36,6 +36,7 @@ fn transferred() -> EndCause {
     EndCause::Transferred(TransferNotice {
         host: "next.example.net".to_owned(),
         port: 19132,
+        loopback: false,
     })
 }
 
@@ -260,6 +261,7 @@ fn ending_returns_the_whole_world_and_keeps_process_assets() {
     world.connection.transfer_notice = Some(TransferNotice {
         host: "next.example.net".to_owned(),
         port: 19132,
+        loopback: false,
     });
     let actors = world.stream().unwrap().authority().actor_session_id();
 

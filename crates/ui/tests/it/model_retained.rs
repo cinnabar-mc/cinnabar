@@ -23,7 +23,7 @@ fn id(value: u32) -> UiNodeId {
     UiNodeId::new(value)
 }
 
-/// A two-page font: `A` on page 0, `B` on page 1.
+/// A two-page font: `A` on page 0, `B` on page 1, and an Arabic letter with a mark.
 fn font() -> CompiledFontCatalog {
     let page = |index: u8| {
         let pixels = vec![255; 4].into_boxed_slice();
@@ -44,7 +44,14 @@ fn font() -> CompiledFontCatalog {
         bearing: [0, 0],
         advance_64: 64,
     };
-    let glyphs = [glyph('A', 0), glyph('B', 1), glyph('\u{fffd}', 0)];
+    let glyphs = [
+        ('A', 0),
+        ('B', 1),
+        ('ب', 0),
+        ('\u{64e}', 0),
+        ('\u{fffd}', 0),
+    ]
+    .map(|(codepoint, page)| glyph(codepoint, page));
     let bytes = encode_font_catalog([9; 32], &glyphs, &[page(0), page(1)]).unwrap();
     CompiledFontCatalog::decode(&bytes, [9; 32]).unwrap()
 }
@@ -864,6 +871,42 @@ fn long_labels_draw_only_the_lines_their_clip_shows() {
                 "row {row} is blank at scroll {scroll}"
             );
         }
+    }
+}
+
+/// Marks stacked on one letter all draw in its place, where no clip hides them. A label full of
+/// them must leave room for its own later text and for the rest of the frame.
+#[test]
+fn a_label_of_stacked_marks_leaves_the_rest_of_the_frame_drawn() {
+    let font = font();
+    let label = text(&font, &format!("§lب{}\nB", "\u{64e}".repeat(100_000)));
+    assert_eq!(label.glyphs().len(), 100_002);
+    let place = label.glyphs()[1].bounds_64;
+    assert!(
+        label.glyphs()[1..=100_000]
+            .iter()
+            .all(|glyph| glyph.bounds_64 == place)
+    );
+    for shadow in [TextShadow::None, TextShadow::Offset64(64)] {
+        let nodes = [
+            UiNode::new(id(1), None, rect(8.0, 8.0, 40.0, 40.0)).with_visual(UiVisual::Text {
+                layout: Arc::clone(&label),
+                color: [255; 4],
+                shadow,
+            }),
+            UiNode::new(id(2), None, rect(0.0, 0.0, 8.0, 8.0)).with_visual(UiVisual::Solid {
+                texture_page: 0,
+                color: [9; 4],
+            }),
+        ];
+        let draw = full(&nodes);
+        assert!(draw.vertices.len() > UiLimits::MAX_UI_VERTICES / 3);
+        assert_eq!(draw.vertices.last().unwrap().color, [9; 4]);
+        assert!(
+            draw.batches.iter().any(|batch| batch.texture_page == 1),
+            "the line after the marks draws"
+        );
+        assert_eq!(retained(&nodes).draw.draw_list().vertices, draw.vertices);
     }
 }
 

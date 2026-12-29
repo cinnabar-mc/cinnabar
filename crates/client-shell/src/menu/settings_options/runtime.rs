@@ -172,6 +172,7 @@ impl MenuRuntime {
     /// Flushes even edits made after the last frame, waiting only during orderly shutdown.
     pub(in crate::menu) fn flush_user_settings(&mut self) -> std::io::Result<()> {
         self.finish_settings_import();
+        crate::menu::video_settings::flush_video_settings(self);
         if self.preferences.settings_dirty {
             self.queue_user_settings()?;
         }

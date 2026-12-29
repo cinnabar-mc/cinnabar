@@ -59,6 +59,8 @@ fn consume_equipment_route(
             fifo_sequence,
             event,
         } => {
+            // An older hotbar change still queued must not replace this selection.
+            runtime.drain_inventory_prefix(player_runtime, Some(fifo_sequence));
             runtime.retain_local_selected_equipment(player_runtime, fifo_sequence, event);
             EquipmentIngress::CommitOnly { fifo_sequence }
         }

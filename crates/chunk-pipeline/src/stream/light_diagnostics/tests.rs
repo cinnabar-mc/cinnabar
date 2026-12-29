@@ -152,6 +152,7 @@ fn report_formats_heightmaps_advertised_bounds_and_filter_above_the_eye() {
         key,
         &PreparedSubChunkResult::AllAir,
         Some(SubChunkDiagnostic {
+            cache_reply_id: 0,
             payload_present: false,
             heightmap: map,
             render_heightmap: map,

@@ -272,8 +272,8 @@ fn large_numbered_faces_replace_only_their_slots_and_reload_with_the_pack() {
         image::ExtendedColorType::Rgba8,
     )
     .unwrap();
-    assert!(large.len() < resource_pack::MAX_PACK_TEXTURE_BYTES as usize);
-    assert!(uncompressed.len() > resource_pack::MAX_PACK_TEXTURE_BYTES as usize);
+    assert!(large.len() < resource_pack::MAX_INLINE_TEXTURE_BYTES as usize);
+    assert!(uncompressed.len() > resource_pack::MAX_INLINE_TEXTURE_BYTES as usize);
     let packs = stack(&[&lower, &[(&paths[1], &large), (&paths[4], &uncompressed)]]);
     let packs = LayeredPackView::tracked(packs.shared_stack());
     let base = atmosphere_base();
@@ -393,7 +393,7 @@ fn oversized_winning_skybox_face_does_not_reveal_a_lower_pack() {
         assets::SkyboxDimension::Overworld.texture_prefix()
     );
     let low = skybox_png(1, 1, [10, 20, 30, 255]);
-    let oversized = vec![0; resource_pack::MAX_PACK_TEXTURE_BYTES as usize + 1];
+    let oversized = vec![0; resource_pack::MAX_FILE_BYTES as usize + 1];
     let packs = stack(&[&[(&path, &low)], &[(&path, &oversized)]]);
     let cubes = pack_runtime::pack_skybox::prepare_pack_skyboxes(&packs);
     assert_eq!(

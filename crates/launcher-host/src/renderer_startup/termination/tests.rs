@@ -25,7 +25,7 @@ fn termination_fixture() {
         Path::new(&root),
         crate::video_settings::SavedVideoSettings {
             fullscreen: true,
-            gui_scale_offset: 0,
+            gui_scale: ui::GuiScaleModifier::LegacyOffset(0),
         },
     )
     .unwrap();

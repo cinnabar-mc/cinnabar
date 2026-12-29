@@ -6,7 +6,7 @@ pub const PLAYER_WIDTH: f64 = 0.6;
 pub const PLAYER_HEIGHT: f64 = 1.8;
 
 /// Face penetrations within this distance count as contact rather than overlap.
-const FACE_CONTACT_TOLERANCE: f32 = 1.0e-6;
+pub(crate) const FACE_CONTACT_TOLERANCE: f32 = 1.0e-6;
 /// Axes below this squared float displacement do not supply a clipping plane.
 const CLIP_AXIS_EPSILON_SQUARED: f32 = 1e-7;
 
@@ -31,8 +31,14 @@ impl Aabb {
     /// Player box with a pose-dependent height (sneaking, swimming, crawling).
     #[must_use]
     pub fn player_with_height_at(feet: Vec3, height: f64) -> Self {
+        Self::standing_at(feet, PLAYER_WIDTH, height)
+    }
+
+    /// Box of a body standing with its feet centred at `feet`.
+    #[must_use]
+    pub fn standing_at(feet: Vec3, width: f64, height: f64) -> Self {
         // Vanilla builds and retains full-width faces.
-        let half_width = PLAYER_WIDTH as f32 * 0.5;
+        let half_width = width as f32 * 0.5;
         let [x, y, z] = [feet.x as f32, feet.y as f32, feet.z as f32];
         Self::new(
             Vec3::new(

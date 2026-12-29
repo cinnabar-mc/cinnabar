@@ -105,7 +105,7 @@ impl RespawnLifecycle {
             return true;
         }
         if let Some(item_use) = item_use {
-            item_use.cancel_for_respawn();
+            item_use.retire_for_respawn();
         }
         self.phase = RespawnPhase::Completing { actor: local_actor };
         false
@@ -121,7 +121,7 @@ impl RespawnLifecycle {
         if self.phase != RespawnPhase::Searching {
             movement.begin_respawn_search(physics);
             if let Some(item_use) = item_use {
-                item_use.cancel_for_respawn();
+                item_use.retire_for_respawn();
             }
         }
         self.phase = RespawnPhase::Searching;
