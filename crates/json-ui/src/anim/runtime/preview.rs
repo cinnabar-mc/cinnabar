@@ -1,6 +1,7 @@
 //! Read-only observation of retained animation state.
 
 use super::{AnimKind, Animator, Component, ControlAnims, NodeAnim, State};
+use crate::anim::Easing;
 use std::sync::Arc;
 
 impl NodeAnim {
@@ -92,10 +93,13 @@ impl Component {
                     } else {
                         1.0
                     };
-                    alpha = alpha.max(node.to[0] * scale);
-                    if hop != 0 && node.duration > 0.0 {
-                        alpha = alpha.max(node.from[0] * scale);
-                    }
+                    let to = node.to[0] * scale;
+                    let peak = if node.duration > 0.0 {
+                        fade_peak(node.easing, node.from[0] * scale, to, hop == 0)
+                    } else {
+                        to
+                    };
+                    alpha = alpha.max(peak);
                 }
                 if node
                     .destroy_at_end
@@ -110,5 +114,21 @@ impl Component {
             }
         }
         alpha
+    }
+}
+
+/// An active monotone fade has already passed its start. A bounce can revisit it,
+/// and an overshooting curve can brighten again even after crossing zero.
+fn fade_peak(easing: Easing, from: f32, to: f32, active: bool) -> f32 {
+    use Easing::*;
+    let high = from.max(to);
+    let span = (to - from).abs();
+    match easing {
+        InBounce | OutBounce | InOutBounce => high,
+        InBack | OutBack | InOutBack | InElastic | OutElastic | InOutElastic => high + span,
+        // Spring multiplies a damped wave plus time by a factor of at most 2.2.
+        Spring => from + 2.2 * span,
+        _ if active => to,
+        _ => high,
     }
 }

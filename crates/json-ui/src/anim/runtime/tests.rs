@@ -292,6 +292,26 @@ fn a_sprite_chain_that_never_finishes_cannot_reveal_a_faded_control() {
 }
 
 #[test]
+fn an_elastic_fade_can_reappear_after_crossing_zero_but_expires_at_the_end() {
+    let mut fade = node("alpha", 1.0, 0.0);
+    fade.easing = Easing::OutElastic;
+    let alpha = control(vec![fade], vec![0]);
+    let draw = NodeAnim {
+        alpha: vec![alpha.clone()],
+        alpha_static: 1.0,
+        ..Default::default()
+    };
+    let mut animator = Animator::new();
+    animator.sample(&alpha, 0.0, None);
+    assert!(animator.sample(&alpha, 0.1, None).alpha.unwrap() < 0.0);
+    let peak = animator.fade_opacity(&draw);
+    let rebound = animator.sample(&alpha, 0.3, None).alpha.unwrap();
+    assert!(rebound > 0.0 && rebound <= peak);
+    animator.sample(&alpha, 1.0, None);
+    assert_eq!(animator.fade_opacity(&draw), 0.0);
+}
+
+#[test]
 fn tint_rounding_preserves_a_pending_fade_in_but_not_a_fade_out() {
     use crate::{
         emit::{Draw, DrawNode},

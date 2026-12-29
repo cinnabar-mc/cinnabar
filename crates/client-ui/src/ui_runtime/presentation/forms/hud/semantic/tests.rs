@@ -49,8 +49,15 @@ impl Default for Fixture {
 }
 
 impl Fixture {
-    /// Checks the retained model, icon references and bindings against the uncached projection.
+    /// Simulates a successful paint after the binding update.
     fn check(&mut self, cache: &mut SemanticHud) -> HudChanges {
+        let changes = self.bind(cache);
+        cache.layout = LayoutState::Painted;
+        changes
+    }
+
+    /// Checks the retained model, icon references and bindings against the uncached projection.
+    fn bind(&mut self, cache: &mut SemanticHud) -> HudChanges {
         let key = (
             self.runtime.scoreboards().revision(),
             self.names.revision(),
@@ -123,6 +130,17 @@ fn stack(count: u16) -> protocol::NetworkItemStack {
         block_runtime_id: 0,
         extra_data: Arc::from([]),
     }
+}
+
+#[test]
+fn an_unpainted_refresh_retries_every_binding_until_paint_succeeds() {
+    let mut fixture = Fixture::default();
+    let mut cache = SemanticHud::default();
+    assert_eq!(fixture.bind(&mut cache), HudChanges::ALL);
+    assert_eq!(fixture.check(&mut cache), HudChanges::ALL);
+    assert_eq!(fixture.bind(&mut cache), HudChanges::default());
+    assert_eq!(fixture.check(&mut cache), HudChanges::ALL);
+    assert_eq!(fixture.check(&mut cache), HudChanges::default());
 }
 
 #[test]

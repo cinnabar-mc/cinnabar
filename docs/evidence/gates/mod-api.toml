@@ -332,4 +332,4 @@ id = "mod-api-display-observations"
 kind = "unverified"
 paths = ["crates/mod-host/src/display.rs", "app/src/modding/drive.rs"]
 summary = "Live acceptance of resolved HUD text, boss bars and active form reads across menus and world transitions is missing."
-closes_when = "A live component observes updates, expiry, dismissal and session changes without sending a response."
+closes_when = "A live component observes updates, expiry and dismissal, reads through a non-form menu and checks dimension and session changes without sending a response."
