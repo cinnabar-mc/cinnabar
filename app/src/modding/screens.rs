@@ -25,7 +25,7 @@ use {
     mod_host::{KeyModifiers, ModEvent, ModHost},
 };
 
-use super::ModRuntime;
+use super::{ModHosts, ModRuntime, actor_details::FrameActors};
 
 /// What the adapter keeps between frames.
 #[derive(Default)]
@@ -145,6 +145,7 @@ impl ScreenInput<'_, '_> {
 )]
 pub(super) fn drive(
     runtime: &mut ModRuntime,
+    actors: &mut FrameActors<'_>,
     player_runtime: &player_state::PlayerState,
     ui: &UiRuntime,
     presentation: &mut UiPresentationRuntime,
@@ -174,16 +175,19 @@ pub(super) fn drive(
             }
         }
     }
-    set_owner(runtime, owner);
+    set_owner(runtime, actors, owner);
     for (index, event) in changes {
         if Some(index) == owner {
             runtime.screens.data_change = Some(event);
-        } else if let Err(error) = runtime.hosts.host_mut(index).dispatch(vec![event]) {
+        } else if let Err(error) = actors
+            .observe(&mut runtime.hosts, index)
+            .and_then(|()| runtime.hosts.host_mut(index).dispatch(vec![event]))
+        {
             warn!("Cinnabar mod data-changed failed: {error:#}");
         }
     }
     let owner = runtime.hosts.screen_owner();
-    set_owner(runtime, owner);
+    set_owner(runtime, actors, owner);
     let Some(owner) = owner else {
         input.modifiers(false);
         input.buttons.clear();
@@ -192,8 +196,10 @@ pub(super) fn drive(
     };
     let mut state = std::mem::take(&mut runtime.screens);
     let changed = drive_owner(
-        runtime.hosts.host_mut(owner),
+        &mut runtime.hosts,
+        owner,
         &mut state,
+        actors,
         player_runtime,
         ui,
         presentation,
@@ -207,14 +213,17 @@ pub(super) fn drive(
 }
 
 /// Closes the departing owner's layout before any pending session notification.
-fn set_owner(runtime: &mut ModRuntime, owner: Option<usize>) {
+fn set_owner(runtime: &mut ModRuntime, actors: &mut FrameActors<'_>, owner: Option<usize>) {
     if owner == runtime.screens.owner {
         return;
     }
     if let Some(previous) = runtime.screens.owner {
         let mut events = vec![ModEvent::ScreenChanged(None)];
         events.extend(runtime.screens.data_change.take());
-        if let Err(error) = runtime.hosts.host_mut(previous).dispatch(events) {
+        if let Err(error) = actors
+            .observe(&mut runtime.hosts, previous)
+            .and_then(|()| runtime.hosts.host_mut(previous).dispatch(events))
+        {
             warn!("Cinnabar departing mod screen closure failed: {error:#}");
         }
     }
@@ -229,8 +238,10 @@ fn set_owner(runtime: &mut ModRuntime, owner: Option<usize>) {
     reason = "Player authority is borrowed separately from UI state."
 )]
 fn drive_owner(
-    host: &mut ModHost,
+    hosts: &mut ModHosts,
+    owner: usize,
     state: &mut ScreenState,
+    actors: &mut FrameActors<'_>,
     player_runtime: &player_state::PlayerState,
     ui: &UiRuntime,
     presentation: &mut UiPresentationRuntime,
@@ -239,6 +250,7 @@ fn drive_owner(
     focused: bool,
     input: &mut ScreenInput,
 ) -> bool {
+    let host = hosts.host_mut(owner);
     let Some(package) = host.package() else {
         return false;
     };
@@ -282,17 +294,22 @@ fn drive_owner(
         input.buttons.clear();
         input.wheel.clear();
     }
-    let result = if close_view {
-        host.dispatch_and_close_view(events)
-    } else if !events.is_empty() {
-        host.dispatch(events).map(|_| ())
+    let result = if close_view || !events.is_empty() {
+        actors.observe(hosts, owner).and_then(|()| {
+            let host = hosts.host_mut(owner);
+            if close_view {
+                host.dispatch_and_close_view(events)
+            } else {
+                host.dispatch(events).map(|_| ())
+            }
+        })
     } else {
         Ok(())
     };
     if let Err(error) = result {
         warn!("Cinnabar mod event refused: {error:#}");
     }
-    changed | up | publish(host, presentation)
+    changed | up | publish(hosts.host(owner), presentation)
 }
 
 /// The overlay's and view's hover, wheel, presses and secondary presses; returns whether the

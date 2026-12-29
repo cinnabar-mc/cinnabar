@@ -326,6 +326,15 @@ impl GameplayContext<'_> {
             && !world.dimension_transfer_active()
     }
 
+    /// The admitted actors of a live world, with or without a destination identity.
+    pub(super) fn live_actors(
+        &self,
+        ui: &client_ui::ui_runtime::UiRuntime,
+    ) -> Option<&client_world::WorldAuthority> {
+        let world = self.world.as_ref().filter(|_| self.live_world(ui))?;
+        Some(world.stream()?.authority())
+    }
+
     /// The live session and its world's authority, which need no destination identity.
     pub(super) fn live_authority(
         &self,
