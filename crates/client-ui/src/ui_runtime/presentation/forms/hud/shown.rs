@@ -17,18 +17,16 @@ pub(super) struct Cache {
     clocks: std::collections::BTreeMap<String, f64>,
     events: u64,
     hidden: HiddenElements,
-    channels: [Option<Sample>; 6],
+    channels: [Option<(Arc<str>, Sources)>; 6],
     #[cfg(test)]
     source_scans: usize,
-    bar_draws: Option<Vec<(usize, usize)>>,
+    bar_draws: Option<Vec<(usize, Sources)>>,
     bars: Vec<ui::BossBarView>,
 }
 
 struct Sample {
-    text: Arc<str>,
     at: f64,
-    sources: Sources,
-    visible_label: Option<usize>,
+    visible_draw: Option<usize>,
     record: json_ui::AnimationRecord,
 }
 
@@ -58,40 +56,21 @@ impl Cache {
 
     fn shows(&mut self, painted: &Painted<'_>, kind: HudText, text: &Arc<str>) -> bool {
         let slot = &mut self.channels[kind as usize];
-        if let Some(sample) = slot
-            && Arc::ptr_eq(text, &sample.text)
-            && painted.now >= sample.at
-            && let Some(live) = painted.live
-            && let Some(until) = live.holds_until(&sample.record)
-            && painted.now < until
-            // A sibling outside the factory can destroy a label's parent without relayout.
-            && sample.visible_label.is_none_or(|index| {
-                !live.is_destroyed(&painted.screens.hud.nodes()[index].key)
-            })
+        if let Some((previous, sources)) = slot
+            && Arc::ptr_eq(previous, text)
         {
-            return sample.visible_label.is_some();
+            return sources.visible(painted);
         }
-        // Animation time changes visibility, not the bindings or removal targets.
-        let sources = slot
-            .take()
-            .filter(|sample| Arc::ptr_eq(text, &sample.text))
-            .map(|sample| sample.sources)
-            .unwrap_or_else(|| {
-                #[cfg(test)]
-                {
-                    self.source_scans += 1;
-                }
-                painted.sources(kind, bounded_text(text, protocol::MAX_UI_TEXT_BYTES))
-            });
-        let (visible_label, record) = painted.sample(&sources);
-        *slot = Some(Sample {
-            text: Arc::clone(text),
-            at: painted.now,
-            sources,
-            visible_label,
-            record,
-        });
-        visible_label.is_some()
+        #[cfg(test)]
+        {
+            self.source_scans += 1;
+        }
+        let labels = painted
+            .screens
+            .hud
+            .hud_text_draws(kind, bounded_text(text, protocol::MAX_UI_TEXT_BYTES));
+        let (_, sources) = slot.insert((Arc::clone(text), painted.sources(labels)));
+        sources.visible(painted)
     }
 }
 
@@ -103,25 +82,48 @@ struct Painted<'a> {
     now: f64,
 }
 
-/// Indices in one painted layout. Only the source labels and timers that can remove
-/// them need sampling while the same server message is fading.
+/// Draws for one message or boss row, including timers outside its subtree.
 struct Sources {
-    labels: Vec<usize>,
+    draws: Vec<usize>,
     timers: Vec<usize>,
+    sample: Option<Sample>,
+}
+
+impl Sources {
+    fn visible(&mut self, painted: &Painted<'_>) -> bool {
+        if let Some(sample) = &self.sample
+            && painted.now >= sample.at
+            && let Some(live) = painted.live
+            && let Some(until) = live.holds_until(&sample.record)
+            && painted.now < until
+            // A sibling can destroy a parent without relayout.
+            && sample.visible_draw.is_none_or(|index| {
+                !live.is_destroyed(&painted.screens.hud.nodes()[index].key)
+            })
+        {
+            return sample.visible_draw.is_some();
+        }
+        let (visible_draw, record) = painted.sample(self);
+        self.sample = Some(Sample {
+            at: painted.now,
+            visible_draw,
+            record,
+        });
+        visible_draw.is_some()
+    }
 }
 
 impl Painted<'_> {
-    fn sources(&self, kind: HudText, current: &str) -> Sources {
-        let labels = self.screens.hud.hud_text_draws(kind, current);
+    fn sources(&self, indices: Vec<usize>) -> Sources {
         let draws = self.screens.hud.nodes();
         let mut ancestors = std::collections::HashSet::new();
-        for &index in &labels {
+        for &index in &indices {
             let key = draws[index].key.as_str();
             ancestors.insert(key);
             ancestors.extend(key.match_indices('/').map(|(i, _)| &key[..i]));
         }
         let mut timers = Vec::new();
-        if !labels.is_empty() {
+        if !indices.is_empty() {
             for (index, draw) in draws.iter().enumerate() {
                 if let Some(anim) = draw.anim.as_deref()
                     && anim.can_remove_any(&ancestors)
@@ -130,23 +132,35 @@ impl Painted<'_> {
                 }
             }
         }
-        Sources { labels, timers }
+        Sources {
+            draws: indices,
+            timers,
+            sample: None,
+        }
     }
 
     fn sample(&self, sources: &Sources) -> (Option<usize>, json_ui::AnimationRecord) {
         let shown = |&index: &usize| self.screens.shown_hud_draw(index, self.hidden);
-        if !sources.labels.iter().any(|index| shown(index).is_some()) {
+        if !sources.draws.iter().any(|index| shown(index).is_some()) {
             return (None, Default::default());
+        }
+        if sources.timers.is_empty()
+            && sources.draws.iter().filter_map(shown).all(|node| {
+                node.anim.is_none() && !self.live.is_some_and(|live| live.is_destroyed(&node.key))
+            })
+        {
+            let visible = sources
+                .draws
+                .iter()
+                .copied()
+                .find(|index| shown(index).is_some_and(json_ui::DrawNode::paints_static));
+            return (visible, Default::default());
         }
         let timers = sources.timers.iter().filter_map(shown);
         let mut animator = self
             .live
             .map(|live| {
-                live.preview_for(
-                    timers
-                        .clone()
-                        .chain(sources.labels.iter().filter_map(shown)),
-                )
+                live.preview_for(timers.clone().chain(sources.draws.iter().filter_map(shown)))
             })
             .unwrap_or_default();
         animator.record();
@@ -154,12 +168,12 @@ impl Painted<'_> {
         for node in timers {
             node.lasts(&mut animator, self.now, Some(self.screens.clocks()));
         }
-        let visible_label = sources.labels.iter().copied().find(|index| {
+        let visible_draw = sources.draws.iter().copied().find(|index| {
             shown(index).is_some_and(|node| {
                 node.lasts(&mut animator, self.now, Some(self.screens.clocks()))
             })
         });
-        (visible_label, animator.finish_record())
+        (visible_draw, animator.finish_record())
     }
 }
 
@@ -195,45 +209,21 @@ impl UiPresentationRuntime {
         };
         let cache = &mut hud.shown;
         cache.refresh(&painted);
-        let draws = cache
-            .bar_draws
-            .get_or_insert_with(|| painted.screens.hud.boss_bar_draws());
-        let nodes = || {
-            draws.iter().filter_map(|&(index, row)| {
-                Some((painted.screens.shown_hud_draw(index, painted.hidden)?, row))
-            })
-        };
-        let mut visible = [false; ui::MAX_SHOWN_BOSS_BARS];
-        let clocks = Some(painted.screens.clocks());
-        // A later child can remove an entire row, including its earlier static draws.
-        let mut preview = nodes()
-            .any(|(node, _)| {
-                node.anim.is_some()
-                    || painted
-                        .live
-                        .is_some_and(|live| live.is_destroyed(&node.key))
-            })
-            .then(|| {
-                let mut animator = painted
-                    .live
-                    .map(|live| live.preview_for(nodes().map(|(draw, _)| draw)))
-                    .unwrap_or_default();
-                for (node, _) in nodes().filter(|(node, _)| node.anim.is_some()) {
-                    node.lasts(&mut animator, painted.now, clocks);
+        let rows = cache.bar_draws.get_or_insert_with(|| {
+            let mut indices = [const { Vec::new() }; ui::MAX_SHOWN_BOSS_BARS];
+            for (index, row) in painted.screens.hud.boss_bar_draws() {
+                if let Some(draws) = indices.get_mut(row)
+                    && !matches!(&painted.screens.hud.nodes()[index].draw, Draw::Text { text, .. } if text.is_empty())
+                {
+                    draws.push(index);
                 }
-                animator
-            });
-        for (node, row) in nodes() {
-            let Some(shown) = visible.get_mut(row) else {
-                continue;
-            };
-            if *shown || matches!(&node.draw, Draw::Text{text, ..} if text.is_empty()) {
-                continue;
             }
-            *shown = match &mut preview {
-                Some(animator) => node.lasts(animator, painted.now, clocks),
-                None => node.paints_static(),
-            };
+            indices.into_iter().enumerate().filter(|(_, draws)| !draws.is_empty())
+                .map(|(row, draws)| (row, painted.sources(draws))).collect()
+        });
+        let mut visible = [false; ui::MAX_SHOWN_BOSS_BARS];
+        for (row, sources) in rows {
+            visible[*row] = sources.visible(&painted);
         }
         cache.bars.clear();
         // Preserve the painted order when an earlier bar disappears between builds.

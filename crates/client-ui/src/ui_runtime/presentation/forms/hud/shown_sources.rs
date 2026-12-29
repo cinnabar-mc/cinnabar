@@ -239,3 +239,67 @@ fn repeated_fade_samples_share_one_source_scan_on_a_label_heavy_hud() {
     assert_eq!(fixture.tick(1_700).actionbar, None);
     assert_eq!(fixture.presentation.hud.hud_cache.shown.source_scans, 1);
 }
+
+#[test]
+fn an_external_timer_can_remove_a_standalone_boss_label_before_repaint() {
+    let mut fixture = Fixture::with(
+        json!([]),
+        json!([{"custom_panel":{"type":"panel","controls":[
+            {"heading":{"type":"label","text":"#bossName","bindings":[
+                {"binding_type":"collection","binding_collection_name":"boss_bars",
+                    "binding_name":"#bossName"}]}},
+            {"timer":{"type":"label","text":"time","anims":["@hud.dismiss_panel"]}}
+        ]}}]),
+    );
+    show_bosses(&mut fixture);
+    fixture.draw(100);
+    for (now, expected) in [(100, 1), (200, 1), (800, 0)] {
+        fixture.tick(now);
+        assert_eq!(
+            fixture
+                .presentation
+                .shown_boss_bars(&fixture.player, &fixture.runtime)
+                .unwrap()
+                .len(),
+            expected
+        );
+    }
+}
+
+#[test]
+fn a_finished_boss_animation_needs_no_more_preview_allocations() {
+    let mut fixture = Fixture::with(
+        json!([]),
+        json!([{"heading":{"type":"label","text":"#bossName","anims":["@hud.fade"],
+            "bindings":[{"binding_type":"collection","binding_collection_name":"boss_bars",
+                "binding_name":"#bossName"}]}}]),
+    );
+    show_bosses(&mut fixture);
+    let count = |fixture: &mut Fixture| {
+        fixture
+            .presentation
+            .shown_boss_bars(&fixture.player, &fixture.runtime)
+            .unwrap()
+            .len()
+    };
+    fixture.draw(100);
+    assert_eq!(count(&mut fixture), 1);
+    fixture.draw(900);
+    assert!(
+        fixture
+            .presentation
+            .screens
+            .hud
+            .hud
+            .nodes()
+            .iter()
+            .any(|node| node.name == "heading" && node.anim.is_some())
+    );
+    assert_eq!(count(&mut fixture), 0);
+    let (_, allocations) = test_alloc::count(|| {
+        for _ in 0..8 {
+            assert_eq!(count(&mut fixture), 0);
+        }
+    });
+    assert_eq!(allocations, 0);
+}
