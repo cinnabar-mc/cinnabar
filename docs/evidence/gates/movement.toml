@@ -147,6 +147,14 @@ summary = "A mount the player gets on and then off on the client within one fram
 closes_when = "That boarding ends ordinary flight and a retail recording matches this revision."
 
 [[gap]]
+id = "movement-flight-toggles"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/gameplay/src/movement/locomotion.rs", "crates/sim/src/simulator/inside.rs"]
+summary = "The packets of a flight toggle that a fixed ability layer refuses, creative flight that starts or ends in a web, and the corrections left when a swim starts under a ceiling lack a matched retail recording."
+closes_when = "Retail recordings of each match this revision's input flags, movement and corrections."
+
+[[gap]]
 id = "movement-late-chunk-waits"
 kind = "unverified"
 gate = "P3-MOVEMENT"
