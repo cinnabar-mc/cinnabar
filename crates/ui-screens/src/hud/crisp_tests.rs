@@ -512,18 +512,42 @@ fn status_overrides_fall_back_to_the_regular_sprite_when_absent() {
 /// Hiding a group preserves its paint bounds and the neighbour's position across replays.
 #[test]
 fn named_elements_retain_clipped_art_and_reuse_hidden_paint() {
-    use ui::mod_hud::{
-        HiddenElements,
-        VanillaElement::{Experience, Hotbar},
-    };
-    let mut engine = engine_with_hud(
+    use ui::mod_hud::VanillaElement::Hotbar;
+    check_hidden_group(
         r#"{"namespace":"hud","hud_screen":{"type":"screen","controls":[
         {"hotbar_panel":{"type":"image","texture":"textures/ui/cross_hair","size":[20,10],
             "anchor_from":"top_left","anchor_to":"top_left","offset":[30,40]}},
         {"java_exp_bar":{"type":"image","texture":"textures/ui/cross_hair","size":[16,4],
             "anchor_from":"top_left","anchor_to":"top_left","offset":[32,34]}}
     ]}}"#,
+        Hotbar,
     );
+}
+
+#[test]
+fn named_elements_hide_the_native_experience_bar_without_moving_the_hotbar() {
+    use ui::mod_hud::VanillaElement::Experience;
+    check_hidden_group(
+        r#"{"namespace":"hud","hud_screen":{"type":"screen","controls":[
+        {"hotbar_panel":{"type":"image","texture":"textures/ui/cross_hair","size":[20,10],
+            "anchor_from":"top_left","anchor_to":"top_left","offset":[30,40]}},
+        {"exp_rend":{"type":"panel","size":["100%","100%"],"controls":[
+            {"resizing_xp_bar_with_hotbar":{"type":"panel","size":["100%","100%"],"controls":[
+                {"empty_progress_bar":{"type":"image","texture":"textures/ui/cross_hair","size":[16,4],
+                    "anchor_from":"top_left","anchor_to":"top_left","offset":[32,34]}}
+            ]}}
+        ]}}
+    ]}}"#,
+        Experience,
+    );
+}
+
+fn check_hidden_group(layout: &str, group: ui::mod_hud::VanillaElement) {
+    use ui::mod_hud::{
+        HiddenElements,
+        VanillaElement::{Experience, Hotbar},
+    };
+    let mut engine = engine_with_hud(layout);
     replace_texture(&mut engine, 16);
     let mut screens = HudScreens::default();
     let font = fixture_font();
@@ -532,7 +556,7 @@ fn named_elements_retain_clipped_art_and_reuse_hidden_paint() {
     let data = Arc::new(DataSource::default());
     let context = Context::desktop();
     for (hidden, replay) in [(false, false), (true, false), (true, true), (false, false)] {
-        screens.hidden = HiddenElements::from_elements(hidden.then_some(Hotbar));
+        screens.hidden = HiddenElements::from_elements(hidden.then_some(group));
         let mut nodes = Vec::new();
         screens
             .paint(

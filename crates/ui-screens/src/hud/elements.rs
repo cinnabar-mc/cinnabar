@@ -66,17 +66,29 @@ pub(super) fn element(node: &DrawNode) -> Option<VanillaElement> {
     const ITEM: &str = Control::ItemNameText.as_str();
     const TITLE: &str = Control::HudTitleText.as_str();
     const ACTIONBAR: &str = Control::HudActionbarText.as_str();
-    node.key
+    // The native bar and level share a container with the hotbar. Classify the
+    // artwork itself, including the level beside a locator bar, before its parent.
+    let mut parts = node
+        .key
         .split('/')
-        .find_map(|part| match part.split(['[', '~']).next()? {
-            "java_exp_bar" | "java_level" => Some(Experience),
-            HOTBAR | "java_offhand" => Some(Hotbar),
-            ITEM => Some(SelectedItemName),
-            "boss_health_panel" => Some(BossBars),
-            TITLE => Some(Title),
-            ACTIONBAR => Some(Actionbar),
-            _ => None,
-        })
+        .map(|part| part.split(['[', '~']).next().unwrap_or_default());
+    if parts.clone().any(|part| {
+        matches!(
+            part,
+            "empty_progress_bar" | "full_progress_bar" | "progress_bar_nub" | "progress_text_label"
+        )
+    }) {
+        return Some(Experience);
+    }
+    parts.find_map(|part| match part {
+        "java_exp_bar" | "java_level" => Some(Experience),
+        HOTBAR | "java_offhand" => Some(Hotbar),
+        ITEM => Some(SelectedItemName),
+        "boss_health_panel" => Some(BossBars),
+        TITLE => Some(Title),
+        ACTIONBAR => Some(Actionbar),
+        _ => None,
+    })
 }
 
 #[test]
@@ -93,4 +105,26 @@ fn named_elements_classify_once_per_layout_even_when_node_count_stays_fixed() {
     label.key = "hud/hotbar_panel/label".into();
     map.refresh(&Arc::from([label]), element);
     assert_eq!(map.get(0), Some(Hotbar));
+}
+
+#[test]
+fn named_elements_separate_native_experience_from_hotbar_and_locator_art() {
+    let mut label = crate::test_support::history_node("42", 20.);
+    for parent in ["hotbar_panel/exp_rend", "exp_rend_resizable"] {
+        for child in [
+            "empty_progress_bar",
+            "full_progress_bar",
+            "progress_bar_nub",
+            "progress_text_label",
+        ] {
+            label.key = format!("hud/{parent}/resizing_xp_bar_with_hotbar/{child}[0]/draw");
+            assert_eq!(element(&label), Some(Experience), "{child}");
+        }
+    }
+    label.key = "hud/exp_rend_resizable/resizing_locator_bar/progress_text_label".into();
+    assert_eq!(element(&label), Some(Experience));
+    label.key = "hud/exp_rend_resizable/resizing_locator_bar/locator_bar".into();
+    assert_eq!(element(&label), None);
+    label.key = "hud/hotbar_panel/exp_rend/resizing_xp_bar_with_hotbar/slot".into();
+    assert_eq!(element(&label), Some(Hotbar));
 }
