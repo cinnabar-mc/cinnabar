@@ -80,7 +80,7 @@ pub(crate) fn press(
             clock.now,
             clock,
         ) {
-            return actor_use::advance(&mut context, &mut runtime, &actor);
+            return actor_use::advance(&mut context, &mut runtime, &mut movement, &actor);
         }
         let Some(observed) = observe_use_target(
             &player,

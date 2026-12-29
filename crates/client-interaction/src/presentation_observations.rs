@@ -50,6 +50,9 @@ impl PhysicsObservation for crate::movement::LocalPhysicsController {
     fn tick_alpha(&self) -> f32 {
         std::ops::Deref::deref(self).tick_alpha()
     }
+    fn frame_aim(&self, live: [f32; 2]) -> [f32; 2] {
+        std::ops::Deref::deref(self).frame_aim(live)
+    }
 }
 
 /// A tick's palette and chunks must use the same network ID mode and dimension.

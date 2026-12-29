@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds an unsigned arm64 iPhone/iPad IPA. iOS cannot spawn processes, so the Go core links into
-# the app as a static archive. The app ships the shared resources only: no prep kit (iOS runs no
-# helper executables) and no game assets; add-assets.py injects a user's own compiled carriers.
+# the app as a static archive and the asset compiler is part of the app, whose prep kit holds only
+# the compiler's inputs. The IPA ships no game assets: the first launch prepares them on the device.
 #
 # Needs macOS with the Xcode version runtime.json pins (/Applications/Xcode_<version>.app is
 # selected when present), the aarch64-apple-ios Rust target, Go, zip and librsvg or ImageMagick.
@@ -85,7 +85,7 @@ build="$(xcrun vtool -show-build "$app/$executable" | awk '$1 == "platform" || $
 }
 
 # The resource root mirrors .local/; see runtime.json's resource_dir for the names iOS forbids.
-stage_shared_resources "$app/$(pin resource_dir)"
+stage_resources "$app/$(pin resource_dir)"
 
 sed -e "s|@EXECUTABLE@|$executable|g" -e "s|@BUNDLE_ID@|$(pin bundle_id)|g" \
     -e "s|@PRODUCT_NAME@|$product|g" -e "s|@VERSION@|$version|g" \

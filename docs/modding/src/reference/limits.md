@@ -4,6 +4,22 @@
 
 These are Cinnabar sandbox and API limits. Counts apply per mod unless stated otherwise. Bytes count UTF-8 or encoded data, not characters. Fuel measures guest execution; host imports have separate allowances. Handle errors and spread work across callbacks.
 
+## Container screens
+
+| Constant | Value | Scope |
+| --- | ---: | --- |
+| `mod_api::MAX_SCREEN_CELLS` | 1024 | Visible slots per snapshot. |
+| `mod_api::MAX_SCREEN_COLLECTION_BYTES` | 256 | Bytes per slot collection name. |
+| `mod_api::MAX_PLAYER_MOD_CALLS` | 1024 | Shared player-mod host calls per callback, including screen reads. |
+
+## Environment
+
+| Constant | Value | Scope |
+| --- | ---: | --- |
+| `mod_api::MAX_IMPORT_WRITES` | 8 | Shared setter calls per callback. |
+| `mod_api::presentation::MAX_HIDDEN_VISUALS` | 16 | Names per hidden visual list, including duplicates. |
+| `mod_api::presentation::MAX_VISUAL_NAME_BYTES` | 32 | UTF-8 bytes per visual name. |
+
 ## Gameplay requests
 
 | Constant | Value | Scope |

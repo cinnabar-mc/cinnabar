@@ -16,6 +16,7 @@ pub mod play;
 pub mod profile;
 pub mod profile_achievements;
 pub mod realm_membership;
+pub mod server_directory;
 pub mod server_list;
 pub mod settings_options;
 pub mod settings_sections;
@@ -164,7 +165,7 @@ pub enum MenuAction {
     OpenSignInLink,
     PlayAddServer,
     PlaySaved(usize),
-    PlayFeatured(usize),
+    PlayCatalog(server_list::ServerRow),
     PlayRealm(usize),
     /// Opens or advances Realm membership through an invite link or code.
     RealmMembership(realm_membership::Action),

@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use crate::{
     commands::{self, CALL_TIMEOUT, resolve},
-    processes::{Client, Launch, LocalServer},
+    processes::{Client, EXIT_GRACE, Launch, LocalServer},
 };
 
 const DEFAULT_SIZE: [u32; 2] = [1920, 1080];
@@ -268,14 +268,23 @@ impl Server {
     }
 
     fn quit(&mut self) -> Value {
-        let requested = self.send(&Command::Quit, CALL_TIMEOUT).is_ok();
+        let reply = self.send(&Command::Quit, CALL_TIMEOUT);
         self.controller = None;
         self.endpoint = None;
         if let Some(mut client) = self.client.take() {
-            client.stop();
+            client.stop(exit_grace(&reply));
         }
         let server_stopped = self.local_server.take().is_some();
-        json!({ "quit_requested": requested, "local_server_stopped": server_stopped })
+        json!({ "quit_requested": reply.is_ok(), "local_server_stopped": server_stopped })
+    }
+}
+
+/// How long the client may take to exit after `reply` to its quit request: finishing a
+/// recording takes as long then as after `record_stop`.
+pub(crate) fn exit_grace(reply: &Result<Value, String>) -> Duration {
+    match reply {
+        Ok(reply) if reply["finishing_recording"] == true => commands::RECORD_STOP_TIMEOUT,
+        _ => EXIT_GRACE,
     }
 }
 

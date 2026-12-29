@@ -830,7 +830,7 @@ interface chat-handling {
 }
 
 /// Local presentation only; no world mutation or outbound packets.
-/// Grants: `environment` for weather, time and fog; `fullbright` for lighting.
+/// Grants: `environment` for weather, time, fog and hidden visuals; `fullbright` for lighting.
 interface environment {
     /// Local visual weather target; none restores tracked server weather.
     enum weather { clear, rain, thunder }
@@ -845,9 +845,14 @@ interface environment {
     flags fog-mediums { air, water, lava, powder-snow }
     /// Retained local fog suppression: the view skips the distance fog of each listed medium, and
     /// the empty set restores native fog. Loaded mods' requests combine. Blindness and darkness
-    /// bring the native fog back while active, and server boss fog still applies. Requires the
+    /// bring the native fog back while visible, and server boss fog still applies. Requires the
     /// environment grant.
     set-fog-suppression: func(mediums: fog-mediums) -> result<_, string>;
+
+    /// Replace this mod's retained set of hidden local visuals. Names are nausea, blindness,
+    /// darkness, night-vision and movement-speed-fov. Unknown names reject the whole request.
+    /// Sets combine across mods. An empty list clears this mod's set. Requires environment.
+    set-hidden-visuals: func(names: list<string>) -> result<_, string>;
 }
 
 /// Explicit local gameplay capabilities; no raw packet access.
@@ -1060,7 +1065,7 @@ interface render {
 /// `ui/<name>.json` files `mod.toml` indexes, in the mod's own namespace; they resolve only
 /// against the vanilla catalog, as a client part's modal templates do. Every
 /// mutation errs when the `screen` permission is denied.
-/// Grants: `screen` for mutations; layout, held-modifiers and elapsed-seconds need no grant.
+/// Grants: `screen` for cells and mutations; layout, held-modifiers and elapsed-seconds need no grant.
 interface screen {
     use cinnabar:server-experience/ui@1.5.0.{value, gui-size};
 
@@ -1070,6 +1075,16 @@ interface screen {
         y: f64,
         width: f64,
         height: f64,
+    }
+
+    /// A drawn slot identified by its JSON-UI collection and zero-based row.
+    record cell {
+        collection: string,
+        index: u32,
+        bounds: rect,
+        /// The x and y of a point in `bounds` where a pointer press reaches the slot: the
+        /// centre, unless another control covers it.
+        press: tuple<f64, f64>,
     }
 
     /// The open container screen as laid out for this frame.
@@ -1097,6 +1112,10 @@ interface screen {
 
     /// The open container screen's layout; none while no container screen is up.
     layout: func() -> option<screen-layout>;
+
+    /// Visible slots in GUI units after scrolling and clipping. Empty under a view.
+    /// None without the screen grant, an open container or a bounded snapshot.
+    cells: func() -> option<list<cell>>;
     /// Draws `template` beside every container screen, laid out over the whole root but drawn
     /// and hit only outside `gui` and the exclusions; none removes it.
     set-overlay: func(template: option<string>) -> result<_, string>;

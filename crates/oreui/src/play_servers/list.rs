@@ -256,7 +256,9 @@ pub(super) fn entry(
         }
         text_left = avatar_bounds[2] + canvas.r(0.8);
     }
-    server_text(canvas, [text_left, b[1], right, b[3]], name, caption)
+    let badge = view.server_rows().badge(row);
+    let text = [text_left, b[1], right, b[3]];
+    server_text(canvas, text, name, caption, badge.as_deref())
 }
 
 fn header(

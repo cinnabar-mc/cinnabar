@@ -58,13 +58,16 @@ prep_kit_files() {
     tr -d '\r' < "$prep_kit_list"
 }
 
-# stage_prep_kit <kit_dir> <assetc_binary>: the compiler plus each listed file at its checkout path.
+# stage_prep_kit <kit_dir> [assetc_binary]: each listed file at its checkout path, plus the compiler
+# unless the app links it, as on iOS.
 stage_prep_kit() {
-    local kit="$1" assetc="$2" file
+    local kit="$1" assetc="${2:-}" file
     require_file "$prep_kit_list" "$prep_kit_hint"
     rm -rf "$kit"
-    mkdir -p "$kit/bin"
-    install -m 0755 "$assetc" "$kit/bin/$(basename "$assetc")"
+    if [[ -n "$assetc" ]]; then
+        mkdir -p "$kit/bin"
+        install -m 0755 "$assetc" "$kit/bin/$(basename "$assetc")"
+    fi
     while IFS= read -r file; do
         mkdir -p "$kit/$(dirname -- "$file")"
         install -m 0644 "$repo_root/$file" "$kit/$file"
@@ -72,7 +75,7 @@ stage_prep_kit() {
 }
 
 # stage_shared_resources <resource_root>: physics registry, notices, licenses and UI font, the
-# resources every platform ships, including those that cannot run the prep kit.
+# resources every platform ships.
 stage_shared_resources() {
     local resources="$1" codec file
     mkdir -p "$resources/assets"
@@ -97,10 +100,10 @@ stage_shared_resources() {
     install -m 0644 "$font" "$resources/fonts/${font##*/}"
 }
 
-# stage_resources <resource_root> <assetc_binary>: the shared resources plus the prep kit.
+# stage_resources <resource_root> [assetc_binary]: the shared resources plus the prep kit.
 stage_resources() {
     stage_shared_resources "$1"
-    stage_prep_kit "$1/prep-kit" "$2"
+    stage_prep_kit "$1/prep-kit" "${2:-}"
 }
 
 # ui_font_path: the bundled Cinnangles Sans source; first-run draws with it.

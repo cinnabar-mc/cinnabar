@@ -79,7 +79,7 @@ fn buttons_require_controls_and_valid_bounded_input() {
     assert!(state.touch.committed.is_empty());
 
     state.touch.begin_callback();
-    for _ in 0..MAX_IMPORT_WRITES {
+    for _ in 0..mod_api::MAX_IMPORT_WRITES {
         state.set_buttons(Vec::new()).unwrap().unwrap();
     }
     assert!(state.set_buttons(Vec::new()).is_err());

@@ -1,4 +1,4 @@
-use super::{MAX_IMPORT_WRITES, State, cinnabar};
+use super::{State, cinnabar};
 use crate::{
     CameraDelta, GameplayCameraPose, GameplayCameraRig, GameplayControlModes, GameplayFacts,
     GameplayMovementIntents, GameplayMovementSnapshot, GameplayProjection, GameplaySnapshot,
@@ -210,7 +210,7 @@ impl cinnabar::extension::events::Host for State {
 
     fn poll(&mut self) -> Result<Vec<ModCue>> {
         self.world.polls += 1;
-        if self.world.polls > MAX_IMPORT_WRITES {
+        if self.world.polls > mod_api::MAX_IMPORT_WRITES {
             bail!("cue poll budget exhausted");
         }
         Ok(self.world.incoming.clone())
@@ -563,7 +563,7 @@ impl cinnabar::extension::gameplay::Host for State {
 
     fn set_camera_rig(&mut self, rig: Option<GameplayCameraRig>) -> Result<Result<(), String>> {
         self.camera_writes += 1;
-        if self.camera_writes > MAX_IMPORT_WRITES {
+        if self.camera_writes > mod_api::MAX_IMPORT_WRITES {
             bail!("camera import budget exhausted");
         }
         if self.exclusive.camera {
@@ -632,7 +632,7 @@ impl cinnabar::extension::gameplay::Host for State {
 
     fn rotate(&mut self, yaw_delta: f32, pitch_delta: f32) -> Result<Result<(), String>> {
         self.camera_writes += 1;
-        if self.camera_writes > MAX_IMPORT_WRITES {
+        if self.camera_writes > mod_api::MAX_IMPORT_WRITES {
             bail!("camera import budget exhausted");
         }
         if self.exclusive.camera {

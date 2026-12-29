@@ -1,12 +1,12 @@
 //! The wire: one JSON request per line carrying the token, an id and a `cmd`.
 
-use std::path::PathBuf;
+use std::path::{Component, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::camera::CameraPath;
-use video_encode::Codec;
+use crate::{camera::CameraPath, sidecar::SidecarPaths};
+use video_encode::{Codec, EncoderChoice};
 
 /// Bedrock view angles in degrees: yaw 0 faces +Z (south), yaw 90 faces -X (west) and positive
 /// pitch looks down. The picture tilt in `state.view_tilt` has the opposite pitch sign.
@@ -335,12 +335,77 @@ pub struct RecordSettings {
     pub fps: u32,
     #[serde(default)]
     pub codec: Codec,
+    /// Hardware that is missing or fails to start falls back to software.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub encoder: EncoderChoice,
+    /// Even physical pixels the window renders at while recording; omitted keeps its size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<[u32; 2]>,
     /// Advance simulation exactly 1/fps per rendered frame instead of following the wall clock.
     #[serde(default = "default_true")]
     pub fixed_clock: bool,
     /// Also capture the game's mixed audio and mux it into the video.
     #[serde(default = "default_true")]
     pub audio: bool,
+}
+
+/// Fastest recording; above any display or upload rate.
+pub const MAX_FPS: u32 = 240;
+/// Largest requested recording, either way up: 8K, about the most H.264 allows.
+pub const MAX_SIZE: [u32; 2] = [7680, 4320];
+
+impl RecordSettings {
+    /// Rejects what no encoder could honour and paths that are not a video file, before
+    /// anything is changed or removed.
+    pub fn validate(&self) -> Result<(), String> {
+        if !(1..=MAX_FPS).contains(&self.fps) {
+            return Err(format!("`fps` must be from 1 to {MAX_FPS}"));
+        }
+        if let Some(size) = self.size {
+            let [long, short] = MAX_SIZE;
+            let fits = size[0].max(size[1]) <= long && size[0].min(size[1]) <= short;
+            if !fits || !crate::valid_size(size) || size.iter().any(|side| !side.is_multiple_of(2))
+            {
+                return Err(format!(
+                    "`size` must be [width, height] with even sides from 16 up to {long}x{short}, either way up"
+                ));
+            }
+        }
+        if self
+            .path
+            .components()
+            .any(|part| part == Component::ParentDir)
+        {
+            return Err("`path` must not contain `..`".into());
+        }
+        if !self
+            .path
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("mp4"))
+        {
+            return Err("`path` must name an .mp4 file".into());
+        }
+        let sidecars = SidecarPaths::of(&self.path);
+        let outputs = [self.path.clone(), sidecars.manifest, sidecars.events];
+        match outputs
+            .into_iter()
+            .chain(self.audio_path())
+            .find(|output| output.is_dir())
+        {
+            Some(folder) => Err(format!("{} is a directory", folder.display())),
+            None => Ok(()),
+        }
+    }
+
+    /// Where captured audio goes before it is muxed in; `None` for a silent recording.
+    pub fn audio_path(&self) -> Option<PathBuf> {
+        self.audio.then(|| self.path.with_extension("wav"))
+    }
+}
+
+/// Lets a request that uses no newer field reach a client that does not know it.
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
 }
 
 pub const DEFAULT_FPS: u32 = 60;

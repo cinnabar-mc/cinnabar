@@ -362,7 +362,7 @@ fn empty_annotations_are_dropped_and_writes_are_bounded() {
     state.presentation.commit();
     assert!(state.presentation.output().0.annotations.is_empty());
     state.presentation.begin();
-    for _ in 0..MAX_IMPORT_WRITES {
+    for _ in 0..mod_api::MAX_IMPORT_WRITES {
         state.set_chat_actions(Vec::new()).unwrap().unwrap();
     }
     assert!(state.set_chat_actions(Vec::new()).is_err(), "budget traps");
