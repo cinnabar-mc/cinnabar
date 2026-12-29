@@ -51,6 +51,9 @@ impl FramesInFlight {
     /// Records `submission`, the frame's last submission, and polls the device once: without
     /// blocking while at most [`MAX_FRAMES_IN_FLIGHT`] frames are outstanding, otherwise until
     /// the oldest one completes. Callbacks of every finished submission fire before it returns.
+    ///
+    /// Waiting on a frame the GPU already finished costs one fence read. Tracking completions to
+    /// avoid it costs more: each callback reserves a submission index and flushes staged writes.
     pub(crate) fn finish_frame(
         &self,
         device: &wgpu::Device,

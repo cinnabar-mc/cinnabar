@@ -271,16 +271,10 @@ pub(super) fn join_ended(message: CoreMessage) -> ProtocolError {
             &disconnect.filtered_message,
         )
         .into(),
-        CoreMessage::Transfer(transfer) => {
-            match ServerTransferEvent::from_target(
-                &transfer.address,
-                transfer.port,
-                transfer.reload_world,
-            ) {
-                Ok(target) => SessionFailure::ServerTransfer(target).into(),
-                Err(_) => unexpected("unusable transfer before the handoff"),
-            }
-        }
+        CoreMessage::Transfer(transfer) => match ServerTransferEvent::from_session(&transfer) {
+            Ok(target) => SessionFailure::ServerTransfer(target).into(),
+            Err(_) => unexpected("unusable transfer before the handoff"),
+        },
         CoreMessage::Handoff(_) => unexpected("repeated handoff"),
         CoreMessage::PackData { .. } => unexpected("pack data before the handoff"),
         CoreMessage::Batch(_) => unexpected("batch before the handoff completed"),

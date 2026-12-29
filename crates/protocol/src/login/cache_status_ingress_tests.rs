@@ -31,7 +31,7 @@ async fn cache_status_aggregation_does_not_hold_ready_ingress_for_writes() {
     let (reader, frames, _writer) = bridge::tasks::prepare_connection(
         tokio::io::empty(),
         tokio::io::sink(),
-        bridge::MAX_FRAME_LEN,
+        bridge::FrameLimits::CLIENT,
     );
     let transport = SessionTransport::new(reader, frames, &startup);
     let mut session = PlaySession::new(transport, Some(cache), 1, false);

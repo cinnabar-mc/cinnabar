@@ -1,8 +1,8 @@
 use super::WorldAuthority;
-use protocol::{ActorMoveEvent, ActorPositionOrigin};
+use protocol::{ActorKind, ActorMoveEvent, ActorPositionOrigin};
 use world::ChunkKey;
 
-/// Forced actor moves snap when their displacement reaches half a block.
+/// Teleported players snap when their displacement reaches half a block.
 const ACTOR_TELEPORT_DISTANCE_SQUARED: f32 = 0.25;
 
 impl WorldAuthority {
@@ -31,7 +31,10 @@ impl WorldAuthority {
         ))
     }
 
-    /// Resolves MoveActor snapping against its decoded target and currently resident terrain.
+    /// Resolves whether a MoveActor update snaps its actor or eases it over the usual ticks.
+    ///
+    /// Players snap on a far teleport or without resident terrain at the target. Every other
+    /// actor always eases, however far it goes.
     pub(super) fn resolve_actor_teleport(&self, movement: &mut ActorMoveEvent) {
         if movement.player_mode.is_some()
             || movement.position_origin != ActorPositionOrigin::NetworkOffset
@@ -43,6 +46,12 @@ impl WorldAuthority {
         let Some(actor) = self.actors.get(movement.runtime_id) else {
             return;
         };
+        if !matches!(actor.kind, ActorKind::Player { .. }) {
+            // A teleport still applies to the vehicle the local player steers.
+            movement.force_local_move |= movement.teleported;
+            movement.teleported = false;
+            return;
+        }
         let mut target = actor.last_received_native_position();
         for (coordinate, update) in target.iter_mut().zip(movement.position) {
             if let Some(value) = update.filter(|value| value.is_finite()) {

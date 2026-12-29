@@ -430,6 +430,7 @@ type preparedConnection struct {
 	packetDelay   *PacketDelay
 	downstream    packetSession // attached when Accept transfers the prepared session
 	upstream      upstreamSession
+	server        string // host:port of the server that admitted the login, after any transfers
 	releasePacks  func() // holds cached archives until the client session ends
 	releaseTarget func() error
 	packAdmission *resourcePackAdmissionTelemetry
@@ -490,11 +491,12 @@ type preparedConnections struct {
 	currentAccount              func() *authcache.Account // nil keeps account
 	logger                      *slog.Logger
 	upstreamClientCache         bool
+	profileHash                 ProfileHashFunc // nil keeps the client's claim
 	connectPrepared             func(context.Context, dialerDownstream) (*preparedConnection, error)
 	resolveTarget               func(context.Context) (*resolvedUpstreamTarget, error)
-	httpClient                  *http.Client          // nil keeps the native pack downloader
-	addressNetwork              minecraft.Network     // joins transfer hops; nil uses remoteServerNetwork
-	serverTrust                 minecraft.ServerTrust // decides transfer hops to addressed servers
+	httpClient                  *http.Client             // nil keeps the native pack downloader
+	addressNetwork              func() minecraft.Network // web relay transport for each dial, including transfers
+	serverTrust                 minecraft.ServerTrust    // decides transfer hops to addressed servers
 	loopbackAccountWait         time.Duration
 	dialTarget                  func(context.Context, *resolvedUpstreamTarget, minecraft.Dialer) (upstreamSession, error)
 	captureResourcePackStack    func(upstreamSession, func(*resource.Pack) bool) (*selectedResourcePackStack, error)
@@ -535,6 +537,7 @@ func newPreparedConnections(upstreamAddress string, account *authcache.Account, 
 		logger := joinprofile.Logger(ctx, logger)
 		return connectUpstream(ctx, target.address, authenticationMode(dialer.TokenSource), logger, func(ctx context.Context, address string) (upstreamSession, error) {
 			attempt := withJoinStages(ctx, localHopDialer(target, address, dialer, accountTokenSource(connections.joinAccount())), logger)
+			connections.claimPersona(ctx, target, &attempt)
 			login := func(ctx context.Context, network minecraft.Network, address string) (*minecraft.Conn, error) {
 				return dialLogin(ctx, attempt, network, address)
 			}
@@ -545,6 +548,7 @@ func newPreparedConnections(upstreamAddress string, account *authcache.Account, 
 				}
 			}
 			network := withDiagnosticDialStages(ctx, connections.hopNetwork(target, address), attempt)
+			target.lastHop = target.serverAt(address)
 			if local, ok := network.(localNetherNetNetwork); ok && target.keylessFallback && target.matchesAddress(address) {
 				observed := &localBDSAuthNetwork{localNetherNetNetwork: local}
 				upstream, err := dialMinecraftUpstream(ctx, observed, address, dial)
@@ -761,6 +765,7 @@ func (connections *preparedConnections) connect(ctx context.Context, downstream 
 	packAdmission.observeOffer(upstream)
 	result = &preparedConnection{
 		upstream:      upstream,
+		server:        target.lastHop,
 		releaseTarget: target.close,
 		packAdmission: packAdmission,
 		packStack:     packStack,

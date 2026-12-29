@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/hashimthearab/rust-mcbe/core/authcache"
 	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/device"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
@@ -71,6 +73,7 @@ func TestSessionDialerDerivesSelfSignedIDFromCoreDevice(t *testing.T) {
 			profile.Apply(&want)
 			want.SelfSignedID = ""
 			want.MarkClaims("SelfSignedId")
+			slices.Sort(want.ClaimOrder)
 			wantJSON, err := json.Marshal(want)
 			if err != nil {
 				t.Fatal(err)
@@ -205,5 +208,77 @@ func TestSessionDialerSelfSignedIDVectors(t *testing.T) {
 			}
 			assertSessionDialerSelfSignedID(t, downstream, test.want)
 		})
+	}
+}
+
+// TestSessionLoginClaimsAreSortedAndHashTheWindowsDevice pins the claim order and Win32 device ID a
+// server receives, with and without a host's nonce.
+func TestSessionLoginClaimsAreSortedAndHashTheWindowsDevice(t *testing.T) {
+	t.Parallel()
+	// The saved ID has a random UUID's version and variant digits.
+	profile := device.Profile{OS: protocol.DeviceWin32, Model: "Fixture", ID: "0f0f0f0f0f0f4f0f8f0f0f0f0f0f0f0f"}
+	request := testSessionConnect(t)
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(request.ClientData, &fields); err != nil {
+		t.Fatal(err)
+	}
+	// The Rust client sends sorted claims, an empty PlayFabId and no device claims.
+	fields["PlayFabId"], fields["ProfileHash"] = json.RawMessage(`""`), json.RawMessage(`""`)
+	for _, name := range []string{"SkinId", "UIProfile", "ThirdPartyName"} {
+		if _, ok := fields[name]; !ok {
+			fields[name] = json.RawMessage(`""`)
+		}
+	}
+	fields["UIProfile"] = json.RawMessage(`0`)
+	for _, name := range []string{"DefaultInputMode", "DeviceId", "DeviceModel", "DeviceOS", "SelfSignedId"} {
+		delete(fields, name)
+	}
+	request.ClientData, _ = json.Marshal(fields)
+	for _, nonce := range []string{"", "host-nonce"} {
+		downstream, err := newSessionDownstream(request, &profile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data := downstream.ClientData()
+		data.Nonce = nonce
+		encoded, err := json.Marshal(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var sent login.ClientData
+		if err := json.Unmarshal(encoded, &sent); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.IsSorted(sent.ClaimOrder) {
+			t.Errorf("nonce %q: login claims are not sorted: %v", nonce, sent.ClaimOrder)
+		}
+		if slices.Contains(sent.ClaimOrder, "Nonce") != (nonce != "") || sent.Nonce != nonce {
+			t.Errorf("nonce %q: sent %q", nonce, sent.Nonce)
+		}
+		if want := login.DeviceID("3703a2559ac9fc438feb1f8f169be00b"); sent.DeviceID != want {
+			t.Errorf("login device ID = %q, want %q", sent.DeviceID, want)
+		}
+	}
+}
+
+// The login device ID replaces the saved one upstream and in SelfSignedId, while offline players keep the
+// identity their saved device gave them.
+func TestSessionServerClaimsLoginDeviceID(t *testing.T) {
+	const loginID = "cce5c55d799a14039c0f3ead28b87e53"
+	profile := device.Profile{OS: protocol.DeviceWin32, Model: "Fixture", ID: "00112233445566778899aabbccddeeff"}
+	for _, test := range []struct{ configured, want login.DeviceID }{{"", authcache.LoginDeviceID(profile)}, {loginID, loginID}} {
+		server := &sessionServer{device: &profile, loginDeviceID: test.configured}
+		downstream, err := server.newDownstream(testSessionConnect(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		data := downstream.ClientData()
+		if data.DeviceID != test.want {
+			t.Errorf("configured %q: login device ID = %q, want %q", test.configured, data.DeviceID, test.want)
+		}
+		if want := authcache.OfflineIdentity(profile, data.ThirdPartyName); downstream.identity != want {
+			t.Errorf("configured %q: offline identity = %+v, want %+v", test.configured, downstream.identity, want)
+		}
+		assertSessionDialerSelfSignedID(t, downstream, login.DeriveSelfSignedID(data.ClientRandomID, string(test.want)))
 	}
 }

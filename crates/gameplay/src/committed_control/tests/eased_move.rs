@@ -6,7 +6,7 @@ use crate::movement::{PhysicsMovementSample, flush_player_auth_inputs};
 mod normal_targets;
 
 /// A floor under the whole fixture; the far half reports unloaded terrain.
-struct Floor;
+pub(super) struct Floor;
 
 impl CollisionWorld for Floor {
     fn ensure_movement_origin(&self, feet: sim::Vec3) -> Result<(), sim::WorldQueryError> {

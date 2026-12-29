@@ -69,6 +69,7 @@ enum PublicationPermitClass {
 struct LivePermit {
     stage: PublicationPermitStage,
     class: PublicationPermitClass,
+    counted: bool, // whether its payload still counts towards the live limits
 }
 
 #[derive(Debug)]
@@ -85,6 +86,25 @@ struct PublicationAllowanceState {
     live_payload_bytes: u64,
     live_zero_byte_operations: usize,
     live: BTreeMap<u64, LivePermit>,
+}
+
+impl PublicationAllowanceState {
+    /// The part of one frame's bytes a payload takes, or none while it must wait. A payload larger
+    /// than the frame takes all of it; comparing its real size would refuse it forever.
+    fn payload_charge(&self, bytes: u64) -> Option<u64> {
+        let charge = bytes.min(self.config.maximum_frame_bytes);
+        (charge != 0
+            && self.remaining_items != 0
+            && self.frame_remaining_operations != 0
+            && charge <= self.remaining_bytes
+            && charge <= self.frame_remaining_bytes
+            && self.live_payload_items < self.config.maximum_frame_items
+            && self
+                .live_payload_bytes
+                .checked_add(charge)
+                .is_some_and(|total| total <= self.config.maximum_frame_bytes))
+        .then_some(charge)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -158,28 +178,16 @@ impl PublicationAllowance {
             issued_zero_byte_operations.min(state.config.maximum_zero_byte_operations_per_frame);
     }
 
+    /// Admits a payload within the remaining credit. One larger than a whole frame needs a full
+    /// frame of credit and nothing else live, so it runs alone.
     #[must_use]
     pub fn try_admit_payload(&self, bytes: u64) -> Option<PublicationPermit> {
-        if bytes == 0 {
-            return None;
-        }
         let mut state = self.lock();
-        if state.remaining_items == 0
-            || state.frame_remaining_operations == 0
-            || bytes > state.remaining_bytes
-            || bytes > state.frame_remaining_bytes
-            || state.live_payload_items >= state.config.maximum_frame_items
-            || state
-                .live_payload_bytes
-                .checked_add(bytes)
-                .is_none_or(|total| total > state.config.maximum_frame_bytes)
-        {
-            return None;
-        }
+        let charge = state.payload_charge(bytes)?;
         state.remaining_items = state.remaining_items.checked_sub(1)?;
-        state.remaining_bytes = state.remaining_bytes.checked_sub(bytes)?;
+        state.remaining_bytes = state.remaining_bytes.saturating_sub(bytes);
         state.frame_remaining_operations = state.frame_remaining_operations.checked_sub(1)?;
-        state.frame_remaining_bytes = state.frame_remaining_bytes.checked_sub(bytes)?;
+        state.frame_remaining_bytes = state.frame_remaining_bytes.checked_sub(charge)?;
         Some(insert_permit(
             &mut state,
             &self.inner,
@@ -272,19 +280,12 @@ impl PublicationAllowance {
         self.lock().live.len()
     }
 
-    /// Total bytes held by live payload permits; a value pinned near the
+    /// Total bytes counted by live payload permits; a value pinned near the
     /// frame maximum while the render queue is empty means permits are
     /// stranded downstream of admission.
     #[must_use]
     pub fn live_payload_bytes(&self) -> u64 {
-        self.lock()
-            .live
-            .values()
-            .map(|permit| match permit.class {
-                PublicationPermitClass::Payload { bytes } => bytes,
-                PublicationPermitClass::ZeroByte => 0,
-            })
-            .sum()
+        self.lock().live_payload_bytes
     }
 
     /// Recovers the shared allowance state even if an earlier holder panicked.
@@ -318,6 +319,18 @@ impl PublicationPermit {
             .live
             .get(&self.id)
             .is_some_and(|permit| matches!(permit.class, PublicationPermitClass::ZeroByte))
+    }
+
+    /// Stops counting a waiting payload as live, so that it no longer holds back others. It may
+    /// still upload: admission already spent its credit.
+    pub fn release_live_payload(&self) {
+        let mut state = self.lock();
+        let Some(permit) = state.live.get_mut(&self.id) else {
+            return;
+        };
+        let released = *permit;
+        permit.counted = false;
+        uncount_payload(&mut state, released);
     }
 
     /// Moves the same permit to its next stage only when its current stage matches.
@@ -406,7 +419,9 @@ impl PublicationPermit {
         };
         state.remaining_bytes -= additional_bytes;
         state.frame_remaining_bytes -= additional_bytes;
-        state.live_payload_bytes += additional_bytes;
+        if permit.counted {
+            state.live_payload_bytes += additional_bytes;
+        }
         let live = state
             .live
             .get_mut(&self.id)
@@ -459,6 +474,7 @@ fn insert_permit(
         LivePermit {
             stage: PublicationPermitStage::MeshReady,
             class,
+            counted: true,
         },
     );
     assert!(replaced.is_none(), "live publication permit id collided");
@@ -481,16 +497,21 @@ fn remove_live_permit(state: &mut PublicationAllowanceState, id: u64) -> bool {
     let Some(permit) = state.live.remove(&id) else {
         return false;
     };
-    match permit.class {
-        PublicationPermitClass::Payload { bytes } => {
-            state.live_payload_items = state.live_payload_items.saturating_sub(1);
-            state.live_payload_bytes = state.live_payload_bytes.saturating_sub(bytes);
-        }
-        PublicationPermitClass::ZeroByte => {
-            state.live_zero_byte_operations = state.live_zero_byte_operations.saturating_sub(1);
-        }
+    if permit.class == PublicationPermitClass::ZeroByte {
+        state.live_zero_byte_operations = state.live_zero_byte_operations.saturating_sub(1);
     }
+    uncount_payload(state, permit);
     true
+}
+
+/// Returns the live capacity a payload permit counted for, if it still did.
+fn uncount_payload(state: &mut PublicationAllowanceState, permit: LivePermit) {
+    if let PublicationPermitClass::Payload { bytes } = permit.class
+        && permit.counted
+    {
+        state.live_payload_items = state.live_payload_items.saturating_sub(1);
+        state.live_payload_bytes = state.live_payload_bytes.saturating_sub(bytes);
+    }
 }
 
 #[cfg(test)]
@@ -738,6 +759,82 @@ mod tests {
             .into_gpu_prepared_with_additional_bytes(1)
             .unwrap_err();
         assert!(permit.retire());
+    }
+
+    /// A payload no frame can hold waits for a full frame of credit and an empty pipeline, then
+    /// spends what it really uploads.
+    #[test]
+    fn a_payload_larger_than_a_frame_is_admitted_alone() {
+        let config = PublicationServiceConfig::DEFAULT;
+        let frame = config.maximum_frame_bytes;
+        for bytes in [frame + 1, config.maximum_burst_bytes + 1] {
+            let allowance = PublicationAllowance::new(config);
+            allowance.begin_frame(1, 8, frame - 1, 0, config.maximum_frame_items);
+            assert!(
+                allowance.try_admit_payload(bytes).is_none(),
+                "partial credit"
+            );
+            let small = allowance.try_admit_payload(1).unwrap();
+            allowance.begin_frame(2, 8, frame, 0, config.maximum_frame_items);
+            assert!(
+                allowance.try_admit_payload(bytes).is_none(),
+                "another payload is live"
+            );
+            assert!(small.retire());
+            let credit = allowance.remaining_bytes();
+            let large = allowance.try_admit_payload(bytes).unwrap();
+            assert_eq!(large.bytes(), Some(bytes));
+            assert_eq!(allowance.remaining_bytes(), credit.saturating_sub(bytes));
+            assert_eq!(allowance.frame_remaining_bytes(), 0);
+            allowance.begin_frame(3, 8, frame, 0, config.maximum_frame_items);
+            assert!(
+                allowance.try_admit_payload(1).is_none(),
+                "it runs alone until retired"
+            );
+            assert!(large.retire());
+            assert!(allowance.try_admit_payload(1).is_some());
+            assert_eq!(allowance.live_payload_bytes(), 0);
+        }
+    }
+
+    /// A waiting payload that stops counting keeps its own stages and gives its share back once.
+    #[test]
+    fn a_released_payload_frees_the_live_window_and_still_completes() {
+        let config = PublicationServiceConfig::DEFAULT;
+        let frame = config.maximum_frame_bytes;
+        let allowance = PublicationAllowance::new(config);
+        allowance.begin_frame(1, 8, frame, 0, config.maximum_frame_items);
+        let waiting = allowance.try_admit_payload(frame + 1).unwrap();
+        allowance.begin_frame(2, 8, frame, 0, config.maximum_frame_items);
+        waiting.release_live_payload();
+        waiting.release_live_payload();
+        assert_eq!(allowance.live_payload_bytes(), 0);
+        assert_eq!(waiting.bytes(), Some(frame + 1));
+
+        let other = allowance.try_admit_payload(64).unwrap();
+        let waiting = waiting
+            .into_handoff()
+            .unwrap()
+            .into_render_entity()
+            .unwrap();
+        assert!(waiting.into_gpu_prepared().unwrap().retire());
+        assert_eq!(allowance.live_payload_bytes(), 64);
+        assert!(other.retire());
+        assert_eq!(allowance.live_payload_bytes(), 0);
+        assert_eq!(allowance.live_permits(), 0);
+    }
+
+    /// A frame without room for any byte admits nothing, rather than charging everything as free.
+    #[test]
+    fn a_zero_byte_frame_admits_no_payload() {
+        let config = PublicationServiceConfig {
+            maximum_frame_bytes: 0,
+            ..PublicationServiceConfig::DEFAULT
+        };
+        let allowance = PublicationAllowance::new(config);
+        allowance.begin_frame(1, 8, 1024, 0, config.maximum_frame_items);
+        assert!(allowance.try_admit_payload(1).is_none());
+        assert_eq!(allowance.live_permits(), 0);
     }
 
     #[test]

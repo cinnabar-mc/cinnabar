@@ -1,6 +1,6 @@
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, AtomicU64, Ordering},
+    atomic::{AtomicU64, Ordering},
 };
 
 use super::*;
@@ -13,7 +13,6 @@ use super::*;
 pub struct CollisionSnapshot {
     data: Arc<SnapshotData>,
     tick: AtomicU64,
-    pistons_settled: AtomicBool,
 }
 
 #[derive(Debug)]
@@ -31,7 +30,6 @@ impl Clone for CollisionSnapshot {
         Self {
             data: Arc::clone(&self.data),
             tick: AtomicU64::new(self.tick.load(Ordering::Relaxed)),
-            pistons_settled: AtomicBool::new(self.pistons_settled.load(Ordering::Relaxed)),
         }
     }
 }
@@ -57,7 +55,6 @@ impl CollisionSnapshot {
                 dimension_bottom: world.dimension_bottom,
             }),
             tick: AtomicU64::new(world.tick()),
-            pistons_settled: AtomicBool::new(false),
         }
     }
 
@@ -74,9 +71,6 @@ impl CollisionSnapshot {
         world.actor_colliders = data.actor_colliders.clone();
         world.dimension_bottom = data.dimension_bottom;
         world.begin_tick(self.tick.load(Ordering::Relaxed));
-        if self.pistons_settled.load(Ordering::Relaxed) {
-            world.settle_pistons();
-        }
         world
     }
 }
@@ -93,19 +87,13 @@ impl CollisionWorld for CollisionSnapshot {
 
     fn begin_tick(&self, tick: u64) {
         self.tick.store(tick, Ordering::Relaxed);
-        self.pistons_settled.store(false, Ordering::Relaxed);
     }
 
-    fn settle_pistons(&self) {
-        self.pistons_settled.store(true, Ordering::Relaxed);
-    }
-
-    fn piston_pushes(
+    fn moved_slime(
         &self,
         query: Aabb,
-        tick: u64,
-    ) -> Result<Option<CollisionQuery<Vec<PistonPush>>>, WorldQueryError> {
-        self.world().piston_pushes(query, tick)
+    ) -> Result<Option<CollisionQuery<Vec<Aabb>>>, WorldQueryError> {
+        self.world().moved_slime(query)
     }
 
     fn liquid_current(
@@ -119,8 +107,16 @@ impl CollisionWorld for CollisionSnapshot {
         self.world().actor_ejection_limit(mover, body)
     }
 
+    fn actor_boxes(&self, mover: ActorMover, query: Aabb) -> Vec<Aabb> {
+        self.world().actor_boxes(mover, query)
+    }
+
     fn is_one_way(&self, runtime_id: u64) -> bool {
         self.data.registry.is_one_way(runtime_id)
+    }
+
+    fn raises_occupant(&self, runtime_id: u64) -> bool {
+        self.data.registry.raises_occupant(runtime_id)
     }
 
     fn collision_boxes(&self, query: Aabb) -> Result<CollisionQuery<Vec<Aabb>>, WorldQueryError> {

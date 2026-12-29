@@ -35,7 +35,7 @@ struct Layout {
 /// Fits the complete consent and wrapped title before choosing the final physical scale.
 fn layout(canvas: &Canvas, text: &mut Text, screen: &Screen, style: &Style<'_>) -> Layout {
     let (width, height) = (canvas.width as f32, canvas.height as f32);
-    let mut rem = style.rem.max(1.0);
+    let mut rem = style.rem;
     loop {
         let margin = theme::SPACE[4] * rem;
         let pad = theme::LOADING_PAD * rem;

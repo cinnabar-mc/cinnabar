@@ -96,7 +96,7 @@ fn emote_source_readiness_rebuilds_static_crop_coordinates() {
     ));
     pack.textures[0]
         .1
-        .resize(resource_pack::MAX_PACK_TEXTURE_BYTES as usize + 1, 0);
+        .resize(resource_pack::MAX_INLINE_TEXTURE_BYTES as usize + 1, 0);
     pack.view = Some(resource_pack::test_support::pack_view(&pack.textures));
     pack.textures.clear();
     let mut player = player_state::PlayerState::new(1);
@@ -146,7 +146,7 @@ fn inventory_source_readiness_rebuilds_static_crop_coordinates() {
     ));
     pack.textures[0]
         .1
-        .resize(resource_pack::MAX_PACK_TEXTURE_BYTES as usize + 1, 0);
+        .resize(resource_pack::MAX_INLINE_TEXTURE_BYTES as usize + 1, 0);
     pack.view = Some(resource_pack::test_support::pack_view(&pack.textures));
     pack.textures.clear();
     let mut player = player_state::PlayerState::new(1);
@@ -199,7 +199,7 @@ fn archive_source_readiness_rebuilds_static_crop_coordinates() {
     ));
     pack.textures[0]
         .1
-        .resize(resource_pack::MAX_PACK_TEXTURE_BYTES as usize + 1, 0);
+        .resize(resource_pack::MAX_INLINE_TEXTURE_BYTES as usize + 1, 0);
     pack.view = Some(resource_pack::test_support::pack_view(&pack.textures));
     pack.textures.clear();
     let mut runtime = UiRuntime::new(1);

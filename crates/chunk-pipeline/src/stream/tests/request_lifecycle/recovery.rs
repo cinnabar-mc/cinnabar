@@ -62,6 +62,7 @@ fn cached_subchunk_admission_cancels_deadline_without_completing_expected_y() {
         .submit(
             2,
             WorldEvent::SubChunkReplyAdmission(SubChunkReplyAdmissionEvent {
+                cache_reply_id: 0,
                 dimension: key.dimension,
                 positions: vec![[key.x, key.y, key.z]],
             }),
@@ -90,6 +91,7 @@ fn abandoned_cached_subchunk_rolls_back_admission_and_queues_retry() {
         .submit(
             2,
             WorldEvent::SubChunkReplyAdmission(SubChunkReplyAdmissionEvent {
+                cache_reply_id: 0,
                 dimension: key.dimension,
                 positions: vec![[key.x, key.y, key.z]],
             }),
@@ -152,6 +154,7 @@ fn recovery_clears_stale_admission_after_another_reply_completed_the_y() {
         .submit(
             2,
             WorldEvent::SubChunkReplyAdmission(SubChunkReplyAdmissionEvent {
+                cache_reply_id: 0,
                 dimension: key.dimension,
                 positions: vec![[key.x, key.y, key.z]],
             }),
@@ -232,6 +235,7 @@ fn reconstructed_subchunk_after_original_deadline_commits_without_stale_classifi
         .submit(
             2,
             WorldEvent::SubChunkReplyAdmission(SubChunkReplyAdmissionEvent {
+                cache_reply_id: 0,
                 dimension: key.dimension,
                 positions: vec![[key.x, key.y, key.z]],
             }),

@@ -529,7 +529,9 @@ fn raster_batch_in_scene(
             fragment: state.actor_fragment.unwrap_or("actor_fragment"),
             vertices: vertices.clone(),
             bindings: &bindings,
-            blend: render::actor_material_blend_state(&material.raster()),
+            blend: state
+                .actor_blend
+                .or_else(|| render::actor_material_blend_state(&material.raster())),
             write_depth: state.actor_fragment.is_none() && material.raster().depth.write,
         })
         .collect();

@@ -235,6 +235,20 @@ fn retirement_budget_backpressures_without_overcommit_and_recovers_after_release
     assert_eq!(budget.bytes(), 64);
 }
 
+/// One allocation larger than the whole budget could otherwise never retire, and its waiting
+/// removal would hold back every fresh upload.
+#[test]
+fn retirement_budget_admits_one_allocation_larger_than_itself() {
+    let mut budget = TransparentRetirementBudget::with_limits(4, 64);
+    assert!(budget.try_reserve(1, 32));
+    assert!(!budget.can_reserve(1, 33), "an ordinary allocation waits");
+    assert!(budget.try_reserve(1, 65));
+    assert!(!budget.can_reserve(1, 65));
+    assert!(!budget.can_reserve(1, 1));
+    budget.release(1, 65);
+    assert!(budget.try_reserve(1, 32));
+}
+
 #[test]
 fn moved_or_shrunk_liquid_contract_requires_copy_on_write_but_containment_does_not() {
     let old = retirement_test_allocation();

@@ -84,6 +84,7 @@ impl Lifecycle {
             // the caller hands the rest to `Motion::apply`.
             CommittedControlEvent::ClientInputLocks { .. }
             | CommittedControlEvent::NetworkStackLatency { .. }
+            | CommittedControlEvent::TransactionRequest { .. }
             | CommittedControlEvent::LocalMovementEffect { .. }
             | CommittedControlEvent::LocalGameMode { .. }
             | CommittedControlEvent::LocalMovementFlags { .. }

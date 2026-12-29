@@ -24,9 +24,11 @@ mod placement_stacking;
 mod placement_stairs;
 pub mod placement_state;
 mod placement_support;
+mod placement_turned;
 mod placement_vines;
 pub mod respawn;
 pub mod survival_mining;
+pub mod transaction_reply;
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;

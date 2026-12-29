@@ -72,6 +72,15 @@ impl PackedChunkSources<'_> {
             .is_some_and(|hidden| hidden.contains(entity))
     }
 
+    /// Sections whose cave visibility changed in this extract.
+    pub(crate) fn visibility_changes(&self) -> impl Iterator<Item = Entity> + '_ {
+        self.hidden
+            .as_deref()
+            .into_iter()
+            .flat_map(ChunkHiddenEntities::changes)
+            .copied()
+    }
+
     /// Moves whenever the cave culler's hidden set changes.
     pub(crate) fn hidden_revision(&self) -> u64 {
         self.hidden
@@ -117,6 +126,21 @@ impl ResidentSections<'_, '_> {
     /// Every resident section.
     pub(crate) fn entities(&self) -> impl Iterator<Item = Entity> + '_ {
         self.sections.iter().map(|(entity, ..)| entity)
+    }
+
+    /// Block origin of a cave-hidden allocation, even while its tint table is changing.
+    pub(crate) fn hidden_origin(
+        &self,
+        entity: Entity,
+        sources: &PackedChunkSources,
+    ) -> Option<[i32; 3]> {
+        if !sources.is_hidden(entity) {
+            return None;
+        }
+        self.sections
+            .get(entity)
+            .ok()
+            .map(|(_, _, instance)| instance.origin)
     }
 
     /// The packed geometry `entity`'s current allocation was uploaded from, or `None` when the

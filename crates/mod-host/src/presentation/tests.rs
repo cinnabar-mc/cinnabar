@@ -151,6 +151,7 @@ fn receiver_keeps_one_gpu_reservation_for_all_remapped_mask_owners() {
     let mut input = planet();
     for owner in [10, 20] {
         input.masks.push(mod_render::masks::Mask {
+            subjects: Default::default(),
             handle: DrawingHandle {
                 owner,
                 generation: owner,
@@ -634,6 +635,7 @@ fn culled_mask_membership_survives_an_unrelated_publication() {
     };
     let mut input = Output::default();
     input.masks.push(mod_render::masks::Mask {
+        subjects: Default::default(),
         handle: DrawingHandle {
             owner: 1,
             generation: 1,
@@ -717,6 +719,7 @@ fn actor_admission_uses_liveness_instead_of_visible_or_published_evidence() {
         let mut input = Output::default();
         if mask {
             input.masks.push(mod_render::masks::Mask {
+                subjects: Default::default(),
                 handle: id,
                 session: Default::default(),
                 depth: mod_api::drawing::MaskDepth::Test,

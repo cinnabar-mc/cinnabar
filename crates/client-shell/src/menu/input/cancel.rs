@@ -5,6 +5,43 @@ use bevy::prelude::DetectChangesMut;
 use launcher::menu::flow::MenuInputOwner;
 
 impl GuiScaleDrag {
+    /// Whether the current finger owns the GUI-scale slider.
+    pub(super) fn touch_holds_gui_scale(&self) -> bool {
+        matches!(
+            self.touch_press,
+            Some((_, launcher::menu::MenuAction::SettingsScale(_), _))
+        )
+    }
+
+    /// Drops the original track and pointer feedback when the scale drag is over.
+    pub(super) fn finish_gui_scale_drag(&mut self, menu: &mut MenuRuntime) {
+        self.captured = false;
+        self.gui_scale_track = None;
+        if self.touch_holds_gui_scale() {
+            self.touch_press = None;
+        }
+        if menu
+            .preferences
+            .settings
+            .slider_pointer
+            .is_some_and(|pointer| usize::from(pointer.option) == SettingId::GuiScale.index())
+        {
+            menu.preferences.settings.slider_pointer = None;
+        }
+    }
+
+    /// Handles Back and ends a scale drag even if Settings consumes Back locally.
+    pub(super) fn back_from_input(
+        &mut self,
+        menu: &mut MenuRuntime,
+        presentation: &mut impl DetectChangesMut<Inner = UiPresentationResource>,
+    ) {
+        menu.go_back_from_input();
+        if self.gui_scale_track.is_some() {
+            self.cancel_pointer(menu, presentation);
+        }
+    }
+
     /// Drops every pointer and finger capture on the menu. The physical button state
     /// (`left_held`, `pointer_down`) and the pressed action stay for the caller to settle.
     /// The presentation is marked changed only when it held a gesture, so idle frames leave
@@ -25,6 +62,7 @@ impl GuiScaleDrag {
                 | presentation.cancel_menu_server_list_input()
         });
         self.captured = false;
+        self.gui_scale_track = None;
         self.pending_press = None;
         self.touch_press = None;
         self.touch_slider = None;

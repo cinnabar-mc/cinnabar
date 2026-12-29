@@ -828,7 +828,6 @@ fn urgent_pass_leaves_a_staged_backlog_for_the_poll() {
         let biome =
             super::pack_biome_record(&biome_sources, stream.authority.resolved_biome_tints());
         let mesh = ChunkMesh::default();
-        stream.mesh.staged_mesh_bytes += chunk_publication_byte_len(&mesh, &biome);
         stream
             .mesh
             .staged_mesh_completions

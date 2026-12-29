@@ -171,7 +171,7 @@ mod tests {
     };
 
     #[test]
-    fn only_player_selections_reach_the_core_as_plain_addresses() {
+    fn only_targets_without_a_trust_requirement_reach_the_core_as_plain_addresses() {
         use bridge::contract::{NETHERNET_SIGNALING_HTTP, NETHERNET_TARGET_PREFIX};
 
         for address in [

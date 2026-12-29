@@ -3,6 +3,7 @@
 mod action;
 mod chat;
 mod geometry;
+mod gui_scale;
 mod hud;
 mod icon;
 pub mod mod_hud;
@@ -28,9 +29,10 @@ pub use chat::{
     MAX_TEXT_EDITOR_BYTES, validate_chat_message,
 };
 pub use geometry::{
-    DesktopGuiScale, DesktopGuiScaleChoice, DpiScale, GeometryError, MIN_WINDOW_LOGICAL_SIZE,
-    SafeArea, UiPoint, UiRect, UiScale, fit_gui_scale, gui_scale,
+    DpiScale, GeometryError, MIN_WINDOW_LOGICAL_SIZE, SafeArea, UiPoint, UiRect, UiScale,
+    fit_gui_scale, gui_scale,
 };
+pub use gui_scale::{DesktopGuiScale, GuiScaleModifier, GuiScalePercent};
 pub use hud::{
     BoundedStat, HudExperience, HudPlayerStatus, HudStore, HudViewNode, HudViewRole, LoadingStage,
     MAX_TOAST_RETAINED_BYTES, MAX_TOASTS, ShownTexts, ShownToast, StandingToast,

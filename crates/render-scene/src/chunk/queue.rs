@@ -242,14 +242,11 @@ impl ChunkRenderQueue {
         if !permit_matches {
             return Err((mesh, biome, publication_permit));
         }
-        let old_bytes = self.pending.get(&key).map_or(0, pending_upload_byte_len);
         let replaces_existing = self.pending.contains_key(&key) || self.removals.contains_key(&key);
         let next_items = self.retained_len() + usize::from(!replaces_existing);
-        let next_bytes = self
-            .pending_bytes
-            .saturating_sub(old_bytes)
-            .saturating_add(expected_bytes);
-        if next_items > self.limits.max_items || next_bytes > self.limits.max_bytes {
+        if next_items > self.limits.max_items
+            || self.bytes_after(key, expected_bytes, true).is_none()
+        {
             return Err((mesh, biome, publication_permit));
         }
         let publication_permit = match publication_permit.into_handoff() {
@@ -530,18 +527,17 @@ impl ChunkRenderQueue {
         } else {
             priority
         };
-        let old_bytes = self.pending.get(&key).map_or(0, pending_upload_byte_len);
         let replaces_existing = self.pending.contains_key(&key) || self.removals.contains_key(&key);
         let next_items = self
             .retained_len()
             .saturating_add(usize::from(!replaces_existing));
-        let next_bytes = self
-            .pending_bytes
-            .saturating_sub(old_bytes)
-            .saturating_add(chunk_publication_byte_len(&mesh, &biome));
-        if next_items > self.limits.max_items || next_bytes > self.limits.max_bytes {
+        if next_items > self.limits.max_items {
             return Err((mesh, biome));
         }
+        let bytes = chunk_publication_byte_len(&mesh, &biome);
+        let Some(next_bytes) = self.bytes_after(key, bytes, publication_permit.is_some()) else {
+            return Err((mesh, biome));
+        };
         let previous_generation = self.previous_manifest_generation(key);
         if let Some(pending) = self.removals.remove(&key)
             && let Some(permit) = pending.publication_permit
@@ -576,6 +572,15 @@ impl ChunkRenderQueue {
         );
         self.record_tracked(key, token);
         Ok(())
+    }
+
+    /// The pending bytes once `key` holds `bytes`, or none past the byte limit. A permitted payload
+    /// larger than the whole limit may still wait alone.
+    fn bytes_after(&self, key: SubChunkKey, bytes: u64, permitted: bool) -> Option<u64> {
+        let replaced = self.pending.get(&key).map_or(0, pending_upload_byte_len);
+        let others = self.pending_bytes.saturating_sub(replaced);
+        let next = others.saturating_add(bytes);
+        (next <= self.limits.max_bytes || (permitted && others == 0)).then_some(next)
     }
 
     /// Stream generations only grow within a session, so an older tracked change was

@@ -3,17 +3,20 @@ package authflow
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"mime"
+	"net"
 	"net/http"
 	"net/url"
 	"sync/atomic"
 	"time"
 
+	"github.com/df-mc/go-xsapi/v2/xal"
 	"github.com/hashimthearab/rust-mcbe/core/authcache"
 	"github.com/sandertv/gophertunnel/minecraft/auth"
 	"golang.org/x/oauth2"
@@ -26,7 +29,7 @@ type DeviceFlow struct {
 	// Pending is the token cache whose prompt is saved while it awaits approval, so a process
 	// ended meanwhile resumes the same code; empty saves nothing. See authcache.SavePendingPrompt.
 	Pending string
-	// Logger records a prompt that could not be saved; nil discards it.
+	// Logger records retries and prompt storage failures without account details.
 	Logger *slog.Logger
 }
 
@@ -42,7 +45,7 @@ func (f DeviceFlow) Request(ctx context.Context, publish func(*oauth2.DeviceAuth
 	response, resumed := f.resume()
 	if !resumed {
 		var err error
-		response, err = f.Authorize(ctx)
+		response, err = f.requestPrompt(ctx)
 		if err != nil {
 			return nil, &deviceFailure{reason: "device_start:" + authcache.OAuthFailureReason(err)}
 		}
@@ -73,6 +76,66 @@ func (f DeviceFlow) Request(ctx context.Context, publish func(*oauth2.DeviceAuth
 		return nil, &deviceFailure{reason: reason}
 	}
 	return token, nil
+}
+
+// requestPrompt retries a lost request only while no code has reached the player.
+func (f DeviceFlow) requestPrompt(ctx context.Context) (*oauth2.DeviceAuthResponse, error) {
+	response, err := f.promptAttempt(ctx, 5*time.Second)
+	var network net.Error
+	var certificate *tls.CertificateVerificationError
+	if !errors.As(err, &network) || errors.As(err, &certificate) || ctx.Err() != nil || errors.Is(err, context.Canceled) {
+		return response, err
+	}
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-time.After(250 * time.Millisecond):
+		if f.Logger != nil {
+			f.Logger.Info("sign-in retrying device code request", "reason", authcache.OAuthFailureReason(err))
+		}
+		// Allow the full service timeout on a slow connection.
+		return f.promptAttempt(ctx, 15*time.Second)
+	}
+}
+
+// promptAttempt bounds authorization alone, leaving the browser and token polls on the caller's clock.
+func (f DeviceFlow) promptAttempt(ctx context.Context, timeout time.Duration) (*oauth2.DeviceAuthResponse, error) {
+	client := deviceClient(ctx)
+	if client.Timeout > 0 {
+		timeout = min(timeout, client.Timeout)
+	}
+	attempt, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	if err := attempt.Err(); err != nil {
+		return nil, err
+	}
+	client.Transport = promptTransport{ctx: attempt, base: client.Transport}
+	response, err := f.Authorize(context.WithValue(attempt, oauth2.HTTPClient, &client))
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	return response, err
+}
+
+// promptTransport binds the attempt to the context-free request created by oauth2.DeviceAuth.
+type promptTransport struct {
+	ctx  context.Context
+	base http.RoundTripper
+}
+
+func (t promptTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	response, err := t.base.RoundTrip(request.WithContext(t.ctx))
+	if err != nil || response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
+		return response, err
+	}
+	// Preserve a broken connection as a transport error before oauth2 flattens it to text.
+	body, err := readDeviceBody(response)
+	if err != nil {
+		return nil, err
+	}
+	response.Body = io.NopCloser(bytes.NewReader(body))
+	response.ContentLength = int64(len(body))
+	return response, nil
 }
 
 // resume returns the saved prompt still awaiting approval, if Pending names one.
@@ -133,8 +196,27 @@ func deviceCodeExpired(ctx context.Context, response *oauth2.DeviceAuthResponse,
 	return !hasDeadline || !deadline.Before(response.Expiry)
 }
 
-// maxPollResponseBytes matches the token response size oauth2 reads.
-const maxPollResponseBytes = 1 << 20
+// readDeviceBody reads at most the bytes oauth2 consumes.
+func readDeviceBody(response *http.Response) ([]byte, error) {
+	defer response.Body.Close()
+	return io.ReadAll(io.LimitReader(response.Body, 1<<20))
+}
+
+// deviceClient copies the configured client so each step can wrap its transport independently.
+func deviceClient(ctx context.Context) http.Client {
+	client, _ := ctx.Value(oauth2.HTTPClient).(*http.Client)
+	if client == nil {
+		client, _ = ctx.Value(xal.HTTPClient).(*http.Client)
+	}
+	if client == nil {
+		client = http.DefaultClient
+	}
+	clone := *client
+	if clone.Transport == nil {
+		clone.Transport = http.DefaultTransport
+	}
+	return clone
+}
 
 // Device-flow answers that tell oauth2 to keep polling, and to poll more slowly.
 var (
@@ -149,12 +231,8 @@ var (
 // backoff, rejection, cancellation and device-code expiry still end the flow. lostAnswer is set
 // when a poll's answer never arrived, because Microsoft may have redeemed the code in that poll.
 func tolerantPollContext(ctx context.Context, lostAnswer *atomic.Bool) context.Context {
-	client, _ := ctx.Value(oauth2.HTTPClient).(*http.Client)
-	if client == nil {
-		client = http.DefaultClient
-	}
-	tolerant := *client
-	tolerant.Transport = pollTransport{base: client.Transport, lostAnswer: lostAnswer}
+	tolerant := deviceClient(ctx)
+	tolerant.Transport = pollTransport{base: tolerant.Transport, lostAnswer: lostAnswer}
 	return context.WithValue(ctx, oauth2.HTTPClient, &tolerant)
 }
 
@@ -166,17 +244,12 @@ type pollTransport struct {
 }
 
 func (t pollTransport) RoundTrip(request *http.Request) (*http.Response, error) {
-	base := t.base
-	if base == nil {
-		base = http.DefaultTransport
-	}
-	response, err := base.RoundTrip(request)
+	response, err := t.base.RoundTrip(request)
 	if err != nil {
 		t.lostAnswer.Store(true)
 		return syntheticPoll(request, pendingPollResponse), nil
 	}
-	body, err := io.ReadAll(io.LimitReader(response.Body, maxPollResponseBytes))
-	_ = response.Body.Close()
+	body, err := readDeviceBody(response)
 	if err != nil {
 		t.lostAnswer.Store(true)
 		return syntheticPoll(request, pendingPollResponse), nil

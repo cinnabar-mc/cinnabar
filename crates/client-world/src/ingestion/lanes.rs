@@ -323,6 +323,10 @@ fn classify_event(event: &WorldEvent, context: LaneContext) -> Footprint {
             // The reply acknowledges earlier actor positions and collision metadata too.
             ..Footprint::session(C::CONTROLS.with(C::ACTORS))
         },
+        // The reply names an actor and the held item.
+        WorldEvent::TransactionRequest(_) => {
+            Footprint::session(C::CONTROLS.with(C::ACTORS).with(C::INVENTORY))
+        }
         WorldEvent::ActorMotion(motion) if local(motion.actor_runtime_id) => Footprint {
             local_authority: true,
             ..Footprint::session(C::ACTORS.with(C::CONTROLS))
