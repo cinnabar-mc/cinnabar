@@ -517,7 +517,11 @@ fn flight_boundary_replay_enters_terrain_that_has_arrived() {
     assert!(
         sim::Aabb::player_at(expected.position).max.x <= world::SUB_CHUNK_SIDE as f64 + 0.00001
     );
-    assert_eq!(expected.velocity.x, 0.0);
+    assert_eq!(samples[11].movement[0], 0.0);
+    assert!(
+        expected.velocity.x > 0.0,
+        "a missing column leaves the speed"
+    );
     let old = samples[7].clone();
     load_air_column(&mut store, 1);
     physics
