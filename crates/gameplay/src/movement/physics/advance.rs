@@ -688,6 +688,7 @@ pub(super) fn starts_in_water(
     previous: bool,
 ) -> bool {
     let height = input.liquid_contact_height.unwrap_or(sim::PLAYER_HEIGHT);
-    let body = sim::Aabb::player_with_height_at(state.position, height);
+    let position = input.eased_from.unwrap_or(state.position);
+    let body = sim::Aabb::player_with_height_at(position, height);
     sim::sample_actor_liquids(world, body).map_or(previous, |(water, _)| water)
 }
