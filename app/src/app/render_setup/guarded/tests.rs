@@ -116,7 +116,7 @@ fn restart_after_failure(
     render::install_error_policy(&mut app);
     install_guard(&mut app, guard, false);
     if saved_choice || !explicit {
-        install_choice_recovery(&mut app, saved_choice.then_some(backend), platform);
+        install_choice_recovery(&mut app, saved_choice.then_some(backend), platform, backend);
     }
     crate::runtime::shutdown::TerminalCause::install(&mut app);
     app.add_systems(Update, crate::runtime::shutdown::exit_on_gpu_failure);
@@ -261,6 +261,44 @@ fn android_auto_tries_gles_after_the_driver_rejects_the_first_vulkan_window() {
     }
 }
 
+/// A driver that rejects a pipeline after the first Vulkan frame leaves DX12 for the next launch.
+#[test]
+fn windows_auto_returns_to_dx12_after_the_driver_rejects_vulkan() {
+    let windows = Platform::Windows;
+    let automatic = windows.automatic_backends();
+    for (kind, presented, next) in [
+        (ErrorType::Internal, false, &[Backend::Dx12][..]),
+        (ErrorType::Internal, true, &[Backend::Dx12][..]),
+        (ErrorType::DeviceLost, true, &[Backend::Dx12][..]),
+        (ErrorType::Validation, false, &[Backend::Dx12][..]),
+        (ErrorType::Validation, true, automatic),
+        (ErrorType::OutOfMemory, true, automatic),
+    ] {
+        let recovery =
+            restart_after_render_error((windows, Backend::Vulkan), kind, presented, false, false);
+        assert_eq!(
+            candidates(automatic, automatic, None, None, recovery.failed_backends()),
+            next,
+            "{kind:?} presented: {presented}"
+        );
+    }
+}
+
+/// Only an automatic API with another one behind it stays under recovery past its first frame.
+#[test]
+fn late_recovery_covers_android_and_windows_vulkan() {
+    for (platform, chosen, late) in [
+        (Platform::Android, Backend::Vulkan, true),
+        (Platform::Android, Backend::Gl, true),
+        (Platform::Windows, Backend::Vulkan, true),
+        (Platform::Windows, Backend::Dx12, false),
+        (Platform::Linux, Backend::Vulkan, false),
+        (Platform::Macos, Backend::Metal, false),
+    ] {
+        assert_eq!(recovers_late(platform, chosen), late, "{platform:?}");
+    }
+}
+
 /// The driver compiles OpenGL shaders and configures the window after selection has succeeded.
 #[test]
 fn saved_choice_the_driver_rejects_falls_back_on_restart() {
@@ -379,42 +417,70 @@ fn exit_right_after_presentation_keeps_the_working_renderer() {
 /// that ends the process there must not be tried again by the next automatic launch.
 #[test]
 fn a_crash_while_world_pipelines_compile_excludes_the_api_on_restart() {
+    for (platform, fallback) in [
+        (Platform::Android, Backend::Gl),
+        (Platform::Windows, Backend::Dx12),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut guard = StartupGuard::open(dir.path()).unwrap();
+        guard.begin(pending_attempt(Backend::Vulkan)).unwrap();
+        let readiness = render_scene::PipelineWarmupReadiness::default();
+        let mut app = App::new();
+        app.init_resource::<StartupPresentation>()
+            .insert_resource(readiness.clone());
+        install_guard(&mut app, guard, recovers_late(platform, Backend::Vulkan));
+        app.world()
+            .resource::<StartupPresentation>()
+            .record_completed_frame();
+        // Readiness may already hold for the menu's own pipelines before the world is installed.
+        readiness.set_ready(true);
+        for _ in 0..5 {
+            app.update();
+        }
+        app.insert_resource(WorldReady);
+        app.update();
+        readiness.set_ready(false);
+        for _ in 0..5 {
+            app.update();
+        }
+        drop(app);
+
+        let next = StartupGuard::open(dir.path()).unwrap();
+        let automatic = platform.automatic_backends();
+        assert_eq!(
+            candidates(
+                automatic,
+                automatic,
+                None,
+                None,
+                next.recovery.failed_backends()
+            ),
+            [fallback],
+            "{platform:?}"
+        );
+    }
+}
+
+/// Closing the client during warm-up says nothing about the driver.
+#[test]
+fn closing_during_world_warmup_does_not_exclude_vulkan() {
     let dir = tempfile::tempdir().unwrap();
     let mut guard = StartupGuard::open(dir.path()).unwrap();
     guard.begin(pending_attempt(Backend::Vulkan)).unwrap();
-    let readiness = render_scene::PipelineWarmupReadiness::default();
     let mut app = App::new();
-    app.init_resource::<StartupPresentation>()
-        .insert_resource(readiness.clone());
+    app.init_resource::<StartupPresentation>();
     install_guard(&mut app, guard, true);
     app.world()
         .resource::<StartupPresentation>()
         .record_completed_frame();
-    // Readiness may already hold for the menu's own pipelines before the world is installed.
-    readiness.set_ready(true);
-    for _ in 0..5 {
-        app.update();
-    }
-    app.insert_resource(WorldReady);
     app.update();
-    readiness.set_ready(false);
-    for _ in 0..5 {
-        app.update();
-    }
+    assert!(StartupGuard::pending(dir.path()).unwrap().is_some());
+    app.world_mut().write_message(AppExit::Success);
+    app.update();
     drop(app);
-
     let next = StartupGuard::open(dir.path()).unwrap();
-    let automatic = Platform::Android.automatic_backends();
-    assert_eq!(
-        candidates(
-            automatic,
-            automatic,
-            None,
-            None,
-            next.recovery.failed_backends()
-        ),
-        [Backend::Gl]
-    );
+    assert!(next.interrupted.is_none());
+    assert!(next.recovery.failed_backends().is_empty());
 }
 
 #[test]

@@ -1,5 +1,5 @@
 use super::*;
-use launcher::graphics_backend::{INTEL_PCI_VENDOR, NVIDIA_PCI_VENDOR};
+use launcher::graphics_backend::{AMD_PCI_VENDOR, INTEL_PCI_VENDOR, NVIDIA_PCI_VENDOR};
 use std::sync::Arc;
 
 /// Builds a candidate with no native resources so selection policy can be tested offline.
@@ -16,7 +16,9 @@ fn candidate(backend: Backend, kind: wgpu::DeviceType, vendor: u32) -> Candidate
             integrated: kind == wgpu::DeviceType::IntegratedGpu,
         },
         device_type: kind,
+        luid: None,
         driver_rule: None,
+        preference: None,
         native: (),
     }
 }
@@ -106,7 +108,7 @@ fn discrete_vulkan_beats_integrated_or_software_dx12_and_dx12_breaks_ties_for_ev
         );
         assert_eq!(adapters[0].backend, Backend::Vulkan);
     }
-    for vendor in [NVIDIA_PCI_VENDOR, 0x1002, INTEL_PCI_VENDOR] {
+    for vendor in [NVIDIA_PCI_VENDOR, AMD_PCI_VENDOR, INTEL_PCI_VENDOR] {
         let mut adapters = vec![
             candidate(Backend::Vulkan, wgpu::DeviceType::DiscreteGpu, vendor),
             candidate(Backend::Dx12, wgpu::DeviceType::DiscreteGpu, vendor),
@@ -170,16 +172,17 @@ fn auto(
     }
     let allowed = Platform::Windows.automatic_backends();
     let mut passes = 0;
-    let mut drivers = FlaggedDrivers::default();
+    let mut policy = AutoPolicy::default();
     let (backend, kind) = with_recovery(&mut guard, allowed, false, |guard| {
         passes += 1;
         let failed = guard.recovery.failed_backends();
         let order = launcher::graphics_backend::candidates(allowed, allowed, None, None, failed);
+        policy.exclude(allowed, &order);
         let mut adapters = hardware();
         adapters.push(candidate(Backend::Dx12, wgpu::DeviceType::Cpu, 0x1414));
         adapters.retain(|a| order.contains(&a.backend));
         for adapter in &mut adapters {
-            drivers.flag(adapter, Platform::Windows, false);
+            policy.apply(adapter, Platform::Windows, false);
         }
         rank(
             &mut adapters,
@@ -187,7 +190,7 @@ fn auto(
             wgpu::PowerPreference::HighPerformance,
         );
         try_candidates(adapters, guard, false, |a| {
-            drivers.trying(&a);
+            policy.trying(&a);
             if works(&a) {
                 Ok((a.backend, a.device_type))
             } else {
@@ -196,12 +199,235 @@ fn auto(
         })
     })
     .unwrap();
-    let line = summary(None, None, backend, None, &drivers);
+    let line = summary(None, None, backend, None, &policy);
     (backend, kind, passes, line)
 }
 
 const USED: &str = "; used as a last resort despite its driver rule: test GPU ";
 const SKIPPED: &str = "; skipped test GPU ";
+
+const RX_570: u32 = 0x67df;
+const DISCRETE: wgpu::DeviceType = wgpu::DeviceType::DiscreteGpu;
+const INTEGRATED: wgpu::DeviceType = wgpu::DeviceType::IntegratedGpu;
+
+/// One GPU with current drivers as Vulkan and DX12 list it.
+fn listed(
+    kind: wgpu::DeviceType,
+    vendor: u32,
+    device: u32,
+    luid: Option<u64>,
+) -> [Candidate<()>; 2] {
+    let mut apis = gpu(kind, vendor, "999.0.0.0", "99.0.0.0");
+    for api in &mut apis {
+        api.identity.device = device;
+        api.luid = luid;
+    }
+    if vendor == AMD_PCI_VENDOR {
+        apis[0].identity.driver = "AMD proprietary driver".into();
+    }
+    apis
+}
+
+/// Windows Auto's order for `adapters`, as each API and LUID.
+fn auto_order(
+    mut adapters: Vec<Candidate<()>>,
+    preference: wgpu::PowerPreference,
+) -> Vec<(Backend, Option<u64>)> {
+    for adapter in &mut adapters {
+        AutoPolicy::default().apply(adapter, Platform::Windows, false);
+    }
+    rank(&mut adapters, Platform::Windows, preference);
+    adapters.iter().map(|a| (a.backend, a.luid)).collect()
+}
+
+#[test]
+fn windows_auto_starts_only_polaris_with_vulkan() {
+    for (vendor, device, expected) in [
+        (AMD_PCI_VENDOR, RX_570, Backend::Vulkan),
+        (AMD_PCI_VENDOR, 0x6fdf, Backend::Vulkan),
+        (AMD_PCI_VENDOR, 0x67ff, Backend::Vulkan),
+        (AMD_PCI_VENDOR, 0x699f, Backend::Vulkan),
+        (AMD_PCI_VENDOR, 0x687f, Backend::Dx12),
+        (AMD_PCI_VENDOR, 0x73ff, Backend::Dx12),
+        (NVIDIA_PCI_VENDOR, 0x2f04, Backend::Dx12),
+        (INTEL_PCI_VENDOR, 0x56a0, Backend::Dx12),
+        (0x5143, 0x0c36, Backend::Dx12),
+    ] {
+        let hardware = || Vec::from(listed(DISCRETE, vendor, device, Some(1)));
+        let (backend, kind, passes, line) = auto(None, hardware, |_| true);
+        assert_eq!(
+            (backend, kind, passes),
+            (expected, DISCRETE, 1),
+            "{vendor:#x}:{device:#x}"
+        );
+        assert_eq!(
+            line.contains("reason: preferred for this GPU: AMD Polaris"),
+            expected == Backend::Vulkan,
+            "{line}"
+        );
+    }
+}
+
+/// The GPUs of a ranking, each at its best position.
+fn gpus(order: impl IntoIterator<Item = Option<u64>>) -> Vec<Option<u64>> {
+    let mut gpus = Vec::new();
+    for gpu in order {
+        if !gpus.contains(&gpu) {
+            gpus.push(gpu);
+        }
+    }
+    gpus
+}
+
+#[test]
+fn preferring_vulkan_on_polaris_never_changes_the_order_of_gpus() {
+    for (kind, vendor, device) in [
+        (INTEGRATED, INTEL_PCI_VENDOR, 0x4680),
+        (INTEGRATED, AMD_PCI_VENDOR, 0x1638),
+        (DISCRETE, NVIDIA_PCI_VENDOR, 0x2f04),
+        (DISCRETE, AMD_PCI_VENDOR, 0x73ff),
+    ] {
+        for polaris_first in [true, false] {
+            let hardware = || {
+                let mut both = [
+                    listed(DISCRETE, AMD_PCI_VENDOR, RX_570, Some(1)),
+                    listed(kind, vendor, device, Some(2)),
+                ];
+                if !polaris_first {
+                    both.reverse();
+                }
+                Vec::from_iter(both.into_iter().flatten())
+            };
+            for power in [
+                wgpu::PowerPreference::None,
+                wgpu::PowerPreference::LowPower,
+                wgpu::PowerPreference::HighPerformance,
+            ] {
+                let mut unpreferred = hardware();
+                rank(&mut unpreferred, Platform::Windows, power);
+                let order = auto_order(hardware(), power);
+                assert_eq!(
+                    gpus(order.iter().map(|(_, luid)| *luid)),
+                    gpus(unpreferred.iter().map(|a| a.luid)),
+                    "{vendor:#x}:{device:#x} {power:?}"
+                );
+                let vulkan = order
+                    .iter()
+                    .position(|entry| *entry == (Backend::Vulkan, Some(1)))
+                    .unwrap();
+                assert_eq!(order[vulkan + 1], (Backend::Dx12, Some(1)), "{order:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn polaris_falls_back_to_its_own_dx12_when_vulkan_fails_or_has_crashed() {
+    for (kind, vendor, device) in [
+        (INTEGRATED, INTEL_PCI_VENDOR, 0x4680),
+        (DISCRETE, NVIDIA_PCI_VENDOR, 0x2f04),
+    ] {
+        let hardware = || {
+            Vec::from_iter(
+                listed(DISCRETE, AMD_PCI_VENDOR, RX_570, Some(1))
+                    .into_iter()
+                    .chain(listed(kind, vendor, device, Some(2))),
+            )
+        };
+        for (crashed, tries, history) in [
+            (
+                None,
+                &[(Backend::Vulkan, Some(1)), (Backend::Dx12, Some(1))][..],
+                "; could not start test GPU (Vulkan)",
+            ),
+            (
+                Some(Backend::Vulkan),
+                &[(Backend::Dx12, Some(1))][..],
+                "; excluded Vulkan because it failed during an earlier launch",
+            ),
+        ] {
+            let tried = std::cell::RefCell::new(Vec::new());
+            let (backend, _, passes, line) = auto(crashed, hardware, |a| {
+                tried.borrow_mut().push((a.backend, a.luid));
+                a.backend != Backend::Vulkan
+            });
+            assert_eq!((backend, passes), (Backend::Dx12, 1));
+            assert_eq!(tried.into_inner(), tries, "{vendor:#x} {crashed:?}");
+            assert!(line.ends_with(history), "{line}");
+            assert!(!line.contains("preferred"), "{line}");
+        }
+    }
+}
+
+/// Pairing the wrong cards would put one GPU's Vulkan ahead of another GPU.
+#[test]
+fn cards_without_luids_are_paired_by_pci_id_only_when_it_is_unambiguous() {
+    use Backend::{Dx12, Vulkan};
+    let cards = |luids: &[Option<u64>]| {
+        Vec::from_iter(
+            luids
+                .iter()
+                .flat_map(|luid| listed(DISCRETE, AMD_PCI_VENDOR, RX_570, *luid)),
+        )
+    };
+    for (luids, expected) in [
+        (&[None][..], vec![(Vulkan, None), (Dx12, None)]),
+        (
+            &[None, None][..],
+            vec![(Dx12, None), (Dx12, None), (Vulkan, None), (Vulkan, None)],
+        ),
+        (
+            &[Some(1), Some(2)][..],
+            vec![
+                (Vulkan, Some(1)),
+                (Dx12, Some(1)),
+                (Vulkan, Some(2)),
+                (Dx12, Some(2)),
+            ],
+        ),
+    ] {
+        let order = auto_order(cards(luids), wgpu::PowerPreference::HighPerformance);
+        assert_eq!(order, expected);
+    }
+}
+
+#[test]
+fn settings_and_the_environment_override_the_polaris_preference() {
+    use Backend::{Dx12, Gl, Vulkan};
+    let windows = Platform::Windows;
+    for (environment, video, expected) in [
+        (None, None, vec![Vulkan, Dx12]),
+        (None, Some(Dx12), vec![Dx12]),
+        (None, Some(Vulkan), vec![Vulkan]),
+        (None, Some(Gl), vec![Gl]),
+        (Some(&[Dx12][..]), Some(Vulkan), vec![Dx12]),
+        (Some(&[Vulkan][..]), Some(Dx12), vec![Vulkan]),
+        // Several requested APIs keep the platform's order.
+        (Some(&[Vulkan, Dx12][..]), None, vec![Dx12, Vulkan]),
+    ] {
+        let order = launcher::graphics_backend::candidates(
+            windows.automatic_backends(),
+            windows.backends(),
+            environment,
+            video,
+            &[],
+        );
+        let mut adapters = Vec::from(listed(DISCRETE, AMD_PCI_VENDOR, RX_570, Some(1)));
+        adapters.push(candidate(Gl, DISCRETE, AMD_PCI_VENDOR));
+        adapters.retain(|a| order.contains(&a.backend));
+        let explicit = environment.is_some() || video.is_some();
+        for adapter in &mut adapters {
+            AutoPolicy::default().apply(adapter, windows, explicit);
+        }
+        rank(
+            &mut adapters,
+            windows,
+            wgpu::PowerPreference::HighPerformance,
+        );
+        let ranked: Vec<_> = adapters.iter().map(|a| a.backend).collect();
+        assert_eq!(ranked, expected, "{environment:?} {video:?}");
+    }
+}
 
 #[test]
 fn auto_prefers_unflagged_intel_apis_then_flagged_hardware_then_software() {
@@ -346,7 +572,7 @@ fn explicit_apis_bypass_driver_rules() {
             "26.21.14.2999",
         );
         for mut old in [intel_vulkan, intel_dx12, nvidia_vulkan] {
-            FlaggedDrivers::default().flag(&mut old, Platform::Windows, explicit);
+            AutoPolicy::default().apply(&mut old, Platform::Windows, explicit);
             assert_eq!(old.driver_rule.is_none(), explicit);
         }
     }
@@ -386,7 +612,9 @@ fn owning<T>(backend: Backend, native: T) -> Candidate<T> {
         backend,
         identity: fixture.identity,
         device_type: fixture.device_type,
+        luid: None,
         driver_rule: None,
+        preference: None,
         native,
     }
 }
@@ -765,7 +993,7 @@ fn startup_summary_names_the_request_the_api_in_use_and_the_reason() {
         requested: Backend::Dx12,
         reason: "device rejected".into(),
     };
-    let none = FlaggedDrivers::default();
+    let none = AutoPolicy::default();
     let line = summary(
         None,
         Some(Backend::Dx12),

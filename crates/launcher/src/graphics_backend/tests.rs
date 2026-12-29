@@ -161,7 +161,7 @@ fn intel_dx12_needs_driver_31_0_101_3430() {
             expected,
             "{version}"
         );
-        for vendor in [NVIDIA_PCI_VENDOR, 0x1002, 0x1414] {
+        for vendor in [NVIDIA_PCI_VENDOR, AMD_PCI_VENDOR, 0x1414] {
             assert!(!rejected(Backend::Dx12, vendor, version), "{version}");
         }
     }
@@ -182,7 +182,10 @@ fn nvidia_vulkan_needs_driver_430() {
             "{version}"
         );
         assert!(!rejected(Backend::Dx12, NVIDIA_PCI_VENDOR, version));
-        assert!(!rejected(Backend::Vulkan, 0x1002, version), "{version}");
+        assert!(
+            !rejected(Backend::Vulkan, AMD_PCI_VENDOR, version),
+            "{version}"
+        );
     }
 }
 
@@ -215,7 +218,7 @@ fn unreadable_driver_versions_are_never_rejected() {
 /// A driver that reports no version packs it as zero, which every shipped rule must ignore.
 #[test]
 fn zero_packed_vulkan_versions_are_never_rejected() {
-    for vendor in [INTEL_PCI_VENDOR, NVIDIA_PCI_VENDOR] {
+    for vendor in [AMD_PCI_VENDOR, INTEL_PCI_VENDOR, NVIDIA_PCI_VENDOR] {
         let version = windows_vulkan_driver_version(vendor, 0);
         assert!(!rejected(Backend::Vulkan, vendor, &version), "{version}");
     }
@@ -227,9 +230,27 @@ fn windows_vulkan_versions_decode_by_vendor() {
         (INTEL_PCI_VENDOR, (101 << 14) | 2114, "101.2114"),
         (NVIDIA_PCI_VENDOR, (429 << 22) | (6 << 14), "429.06"),
         (NVIDIA_PCI_VENDOR, (430 << 22) | (64 << 14), "430.64"),
-        (0x1002, 8_388_910, "8388910"),
+        (AMD_PCI_VENDOR, 8_388_910, "2.0.302"),
+        (AMD_PCI_VENDOR, (2 << 22) | (1 << 12) | 353, "2.1.353"),
+        (0x5143, 8_388_910, "8388910"),
     ] {
         assert_eq!(windows_vulkan_driver_version(vendor, packed), expected);
+    }
+}
+
+/// An AMD package reports `31.0.x` through DXGI and `2.0.x` through Vulkan, so a Vulkan rule must
+/// compare the decoded Vulkan version and not the package version in the driver text.
+#[test]
+fn amd_vulkan_rules_compare_the_decoded_vulkan_version() {
+    let rule: blocklist::Rule = serde_json::from_str(
+        r#"{"platform":"windows","vendor":4098,"below_version":[2,0,300],"backend":"vulkan","reason":"Synthetic regression fixture"}"#,
+    )
+    .unwrap();
+    for (patch, expected) in [(299, true), (300, false), (353, false)] {
+        let mut gpu = adapter(AMD_PCI_VENDOR, false);
+        gpu.driver_info = "1.3.1 (AMD proprietary shader compiler)".into();
+        gpu.driver_version = windows_vulkan_driver_version(AMD_PCI_VENDOR, (2 << 22) | patch);
+        assert_eq!(rule.matches(Platform::Windows, &gpu), expected, "{patch}");
     }
 }
 

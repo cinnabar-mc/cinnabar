@@ -69,6 +69,8 @@ pub struct Adapter {
     pub backend: String,
     /// The device type, such as `DiscreteGpu`.
     pub kind: String,
+    /// The PCI vendor and device IDs; zeros where the API reports none.
+    pub pci: [u32; 2],
     pub driver: String,
     pub driver_info: String,
     pub software: bool,
@@ -385,6 +387,11 @@ impl Adapter {
             "{label}{} | {} | {}",
             self.name, self.backend, self.kind
         ));
+        // A colon between the IDs would read as a host and port, and be redacted.
+        if let [vendor @ 1.., device] = self.pci {
+            line.text
+                .push_str(&format!(" | PCI {vendor:#06x}/{device:#06x}"));
+        }
         if !self.driver_info.is_empty() {
             line.text.push_str(" | ");
             line.text.push_str(&self.driver_info);

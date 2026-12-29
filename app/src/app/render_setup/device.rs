@@ -63,6 +63,45 @@ pub(super) fn identity(adapter: &wgpu::Adapter) -> Adapter {
     }
 }
 
+/// The identifier Windows gives a GPU until the next restart, which DXGI and Vulkan both report.
+#[cfg(windows)]
+pub(super) fn luid(adapter: &wgpu::Adapter) -> Option<u64> {
+    match adapter.get_info().backend {
+        wgpu::Backend::Dx12 => {
+            // SAFETY: The guard keeps the live adapter borrowed for this read-only query.
+            let native = unsafe { adapter.as_hal::<wgpu::hal::api::Dx12>() }?;
+            // SAFETY: The description is copied out of the live DXGI adapter.
+            let luid = unsafe { native.raw_adapter().GetDesc1() }.ok()?.AdapterLuid;
+            Some((u64::from(luid.HighPart.cast_unsigned()) << 32) | u64::from(luid.LowPart))
+        }
+        wgpu::Backend::Vulkan => {
+            // SAFETY: The guard keeps the live adapter and its instance borrowed for this query.
+            let native = unsafe { adapter.as_hal::<wgpu::hal::api::Vulkan>() }?;
+            let instance = native.shared_instance();
+            if instance.instance_api_version() < ash::vk::API_VERSION_1_1 {
+                return None;
+            }
+            let mut id = ash::vk::PhysicalDeviceIDProperties::default();
+            let mut properties = ash::vk::PhysicalDeviceProperties2::default().push_next(&mut id);
+            // SAFETY: Vulkan 1.1 provides this query, and the physical device comes from the same
+            // live instance.
+            unsafe {
+                instance
+                    .raw_instance()
+                    .get_physical_device_properties2(native.raw_physical_device(), &mut properties);
+            }
+            (id.device_luid_valid == ash::vk::TRUE).then(|| u64::from_le_bytes(id.device_luid))
+        }
+        _ => None,
+    }
+}
+
+/// Only Windows lists one GPU through several automatic APIs.
+#[cfg(not(windows))]
+pub(super) fn luid(_: &wgpu::Adapter) -> Option<u64> {
+    None
+}
+
 /// Flushes each startup boundary to the file without waiting for terminal output.
 pub(super) fn log(message: std::fmt::Arguments<'_>) {
     diagnostics::console::console().write_synced(

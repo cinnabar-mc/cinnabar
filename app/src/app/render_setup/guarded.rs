@@ -6,12 +6,12 @@ use std::{
 };
 
 use super::device::{
-    backends, dxc_failed, flags, force_fallback, identity, instance, log, meets_requirements,
+    backends, dxc_failed, flags, force_fallback, identity, instance, log, luid, meets_requirements,
     request_device, requested_adapter_name,
 };
 use super::selection::{
-    Candidate, FlaggedDrivers, VideoFallback, matches_request, probe_backend, rank, summary,
-    try_apis, try_candidates, with_recovery, with_video_fallback,
+    AutoPolicy, Candidate, VideoFallback, matches_request, probe_backend, rank, summary, try_apis,
+    try_candidates, with_recovery, with_video_fallback,
 };
 use crate::app::startup::world::WorldReady;
 use anyhow::{Context, Result};
@@ -62,7 +62,7 @@ pub(crate) struct RendererSelection {
     /// Every adapter of every probed API, including incompatible ones.
     pub adapters: Vec<wgpu::AdapterInfo>,
     pub chosen: wgpu::AdapterInfo,
-    /// The requested API, the API in use, why, and how driver rules affected Auto.
+    /// The requested API, the API in use, why, and which other choices were ruled out.
     pub reason: String,
 }
 
@@ -122,7 +122,7 @@ pub(super) fn render_plugin(
     let crashed = guard.recovery.crashed_choice();
     let automatic = candidates(defaults, &supported, None, None, &[]);
     let listed = std::cell::RefCell::new(Vec::<wgpu::AdapterInfo>::new());
-    let drivers = std::cell::RefCell::new(FlaggedDrivers::default());
+    let policy = std::cell::RefCell::new(AutoPolicy::default());
     let ((creation, chosen, info), fallback) = with_video_fallback(
         environment.is_some(),
         video,
@@ -140,6 +140,7 @@ pub(super) fn render_plugin(
             with_recovery(&mut guard, &allowed, explicit, |guard| {
                 let failed = guard.recovery.failed_backends();
                 let order = candidates(&allowed, &allowed, environment.as_deref(), video, failed);
+                policy.borrow_mut().exclude(&allowed, &order);
                 log(format_args!(
                     "Renderer trying {order:?} (allowed {allowed:?}; excluded after renderer failures: {failed:?})"
                 ));
@@ -195,13 +196,15 @@ pub(super) fn render_plugin(
                                 backend,
                                 identity: identity(&adapter),
                                 device_type: adapter.get_info().device_type,
+                                luid: luid(&adapter),
                                 driver_rule: None,
+                                preference: None,
                                 native: (instance.clone(), adapter),
                             };
                             if !matches_request(&candidate, requested_name.as_deref(), software) {
                                 continue;
                             }
-                            drivers.borrow_mut().flag(&mut candidate, platform, explicit);
+                            policy.borrow_mut().apply(&mut candidate, platform, explicit);
                             failures.extend(candidate.driver_rule.clone());
                             found.push(candidate);
                         }
@@ -217,7 +220,7 @@ pub(super) fn render_plugin(
                 }
                 rank(&mut adapters, platform, settings.power_preference);
                 try_candidates(adapters, guard, explicit, |candidate| {
-                    drivers.borrow_mut().trying(&candidate);
+                    policy.borrow_mut().trying(&candidate);
                     let backend = candidate.backend;
                     let compiler = dx12_shader_compiler.borrow().clone();
                     let (instance, adapter) = fxc_on_warp(app, &settings, &compiler, candidate)?;
@@ -256,7 +259,7 @@ pub(super) fn render_plugin(
         video,
         chosen,
         fallback.as_ref(),
-        &drivers.into_inner(),
+        &policy.into_inner(),
     );
     log(format_args!("{reason}"));
     app.insert_resource(RendererSelection {
@@ -265,11 +268,11 @@ pub(super) fn render_plugin(
         reason,
     });
     let automatic = environment.is_none() && (video.is_none() || fallback.is_some());
-    install_guard(app, guard, platform == Platform::Android && automatic);
+    install_guard(app, guard, automatic && recovers_late(platform, chosen));
     if let Some(fallback) = fallback {
         install_notice(app, notice(&fallback, chosen, platform));
     } else if environment.is_none() {
-        install_choice_recovery(app, video, platform);
+        install_choice_recovery(app, video, platform, chosen);
     }
     Ok(RenderPlugin {
         render_creation: creation,
@@ -352,9 +355,19 @@ fn show_fallback_notice(
     }
 }
 
+/// Whether Auto stays ready to leave `chosen` for driver failures that appear only after selection:
+/// any API on Android, and Vulkan on Windows, where DX12 is the default.
+fn recovers_late(platform: Platform, chosen: Backend) -> bool {
+    match platform {
+        Platform::Android => true,
+        Platform::Windows => chosen == Backend::Vulkan,
+        Platform::Linux | Platform::Macos | Platform::Ios => false,
+    }
+}
+
 /// Tracks presentation and device loss before cancelling controlled exits during teardown.
 /// `through_warmup` keeps the attempt pending until the world pipelines behind the menu have
-/// compiled too, since an Android driver can end the process there.
+/// compiled too, since a Vulkan driver can end the process there.
 fn install_guard(app: &mut App, guard: StartupGuard, through_warmup: bool) {
     let mark = if through_warmup {
         mark_presented.run_if(warmup_settled)
@@ -383,10 +396,15 @@ fn record_device_loss(
     }
 }
 
-/// Watches a saved Video choice, or Auto on Android, for driver failures that appear only after
-/// selection. Auto elsewhere keeps its API unless the device is lost.
-fn install_choice_recovery(app: &mut App, video: Option<Backend>, platform: Platform) {
-    if video.is_none() && platform != Platform::Android {
+/// Watches a saved Video choice, or an automatic one that [`recovers_late`], for driver failures
+/// that appear only after selection. Auto otherwise keeps its API unless the device is lost.
+fn install_choice_recovery(
+    app: &mut App,
+    video: Option<Backend>,
+    platform: Platform,
+    chosen: Backend,
+) {
+    if video.is_none() && !recovers_late(platform, chosen) {
         return;
     }
     app.add_systems(
