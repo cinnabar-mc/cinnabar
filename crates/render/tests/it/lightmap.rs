@@ -115,44 +115,64 @@ fn all_256_pairs_remain_finite_and_dimension_builder_has_ambient_color() {
     );
 }
 
-/// Enforces the actual GPU layout and removes quantization operations from light lookups.
+/// Each native lookup is one explicit-LOD sample, including in vertex shaders and branches.
 #[test]
-fn native_light_lookup_reads_the_uploaded_byte_table_without_fragment_quantization() {
+fn native_light_lookups_use_one_filtered_sample_without_uniform_reads() {
     let source = crate::shader_source::standalone(include_str!("../../src/lighting.wesl"), &[]);
     let module = naga::front::wgsl::parse_str(&source).unwrap();
-    let (_, uniform) = module
-        .types
+    let (_, texture) = module
+        .global_variables
         .iter()
-        .find(|(_, ty)| ty.name.as_deref() == Some("LightmapUniform"))
+        .find(|(_, global)| {
+            global.binding
+                == Some(naga::ResourceBinding {
+                    group: 1,
+                    binding: 0,
+                })
+        })
         .unwrap();
-    let naga::TypeInner::Struct { span, .. } = uniform.inner else {
-        panic!("lightmap is a struct");
-    };
-    assert_eq!(
-        span as usize,
-        std::mem::size_of::<render_model::LightmapUniform>()
-    );
-    let (_, lookup) = module
-        .functions
-        .iter()
-        .find(|(_, function)| function.name.as_deref() == Some("native_light_texel"))
-        .unwrap();
-    assert!(
-        lookup.expressions.iter().all(|(_, expression)| !matches!(
-            expression,
-            naga::Expression::Math {
-                fun: naga::MathFunction::Floor | naga::MathFunction::Clamp,
-                ..
-            } | naga::Expression::Binary {
-                op: naga::BinaryOperator::Divide,
-                ..
+    assert!(matches!(
+        module.types[texture.ty].inner,
+        naga::TypeInner::Image {
+            dim: naga::ImageDimension::D2,
+            arrayed: false,
+            class: naga::ImageClass::Sampled {
+                kind: naga::ScalarKind::Float,
+                multi: false
             }
-        )),
-        "native texels must already be quantized before shading"
-    );
+        }
+    ));
+    for name in [
+        "native_light_texel",
+        "terrain_light_colour",
+        "actor_light_colour",
+    ] {
+        let (_, lookup) = module
+            .functions
+            .iter()
+            .find(|(_, function)| function.name.as_deref() == Some(name))
+            .unwrap();
+        let mut samples = 0;
+        for (_, expression) in lookup.expressions.iter() {
+            match expression {
+                naga::Expression::ImageSample {
+                    level: naga::SampleLevel::Exact(_),
+                    ..
+                } => samples += 1,
+                naga::Expression::Load { .. }
+                | naga::Expression::ImageLoad { .. }
+                | naga::Expression::Math {
+                    fun: naga::MathFunction::Mix | naga::MathFunction::Floor,
+                    ..
+                } => panic!("{name} still performs manual lightmap work"),
+                _ => {}
+            }
+        }
+        assert_eq!(samples, 1, "{name}");
+    }
 }
 
-/// Compares uploaded bytes with the old GPU quantizer while checking unchanged raw lookup values.
+/// Compares the texture with a full-precision reference retained only by this test.
 #[test]
 fn uploaded_native_lightmap_matches_gpu_quantization_at_byte_boundaries() {
     use crate::gpu_snapshot::{Draw, Gpu};
@@ -164,6 +184,7 @@ fn uploaded_native_lightmap_matches_gpu_quantization_at_byte_boundaries() {
         [boundary.next_down(), boundary, boundary.next_up(), 1.0]
     });
     let lightmap = gpu.lightmap(bytemuck::cast_slice(&raw));
+    let reference = gpu.buffer(bytemuck::cast_slice(&raw), wgpu::BufferUsages::UNIFORM);
     let mut source = crate::shader_source::standalone(include_str!("../../src/lighting.wesl"), &[])
         .replace("@group(1) @binding(0)", "@group(0) @binding(0)");
     source.push_str(
@@ -171,9 +192,10 @@ fn uploaded_native_lightmap_matches_gpu_quantization_at_byte_boundaries() {
 @vertex fn light_vertex(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
     return vec4(vec2(f32(index & 1u), f32((index >> 1u) & 1u)) * 4.0 - vec2(1.0), 0.0, 1.0);
 }
+@group(0) @binding(1) var<uniform> reference: array<vec4<f32>, 256>;
 @fragment fn light_fragment(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     let index = u32(position.x);
-    let old = floor(clamp(light_colour(index), vec3(0.0), vec3(1.0)) * 255.0) / 255.0;
+    let old = floor(clamp(reference[index].rgb, vec3(0.0), vec3(1.0)) * 255.0) / 255.0;
     let difference = abs(native_light_texel(index) - old);
     return vec4(select(vec3(0.0), vec3(1.0), difference > vec3(0.0000001)), 1.0);
 }
@@ -185,10 +207,16 @@ fn uploaded_native_lightmap_matches_gpu_quantization_at_byte_boundaries() {
         &[Draw {
             fragment: "light_fragment",
             vertices: 0..3,
-            bindings: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: lightmap.as_entire_binding(),
-            }],
+            bindings: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&lightmap),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: reference.as_entire_binding(),
+                },
+            ],
             blend: None,
             write_depth: false,
         }],
@@ -225,14 +253,14 @@ fn disabled_point_lights_preserve_actor_and_terrain_lightmap_pixels() {
     return vec4(point_lit_terrain_light_colour(vec2(0.0), vec3(0.0)), 1.0);
 }
 @fragment fn static_light_fragment() -> @location(0) vec4<f32> {
-    return vec4(light_colour(0u), 1.0);
+    return vec4(native_light_texel(0u), 1.0);
 }
 "#,
     );
     let lightmap = gpu.lightmap(&[0.25; 256 * 4]);
     let bindings = [wgpu::BindGroupEntry {
         binding: 0,
-        resource: lightmap.as_entire_binding(),
+        resource: wgpu::BindingResource::TextureView(&lightmap),
     }];
     for fragment in [
         "actor_light_fragment",
@@ -247,11 +275,7 @@ fn disabled_point_lights_preserve_actor_and_terrain_lightmap_pixels() {
             write_depth: true,
         }];
         let pixels = gpu.render(&source, "light_vertex", &draws);
-        let expected = if fragment == "static_light_fragment" {
-            64
-        } else {
-            63
-        };
+        let expected = 63;
         let offset = ((SNAPSHOT_SIDE / 2 * SNAPSHOT_SIDE + SNAPSHOT_SIDE / 2) * 4) as usize;
         assert_eq!(
             &pixels[offset..offset + 4],

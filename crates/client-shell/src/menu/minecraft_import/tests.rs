@@ -527,3 +527,56 @@ fn escape_and_generic_dismissal_cancel_confirmation_without_applying() {
         );
     }
 }
+
+/// A server list that cannot be written blocks a revert, but not the player's withdrawal of consent.
+#[test]
+fn an_unwritable_server_list_still_lets_the_player_stop_sharing_the_client_id() {
+    let mut menu = MenuRuntime::new(true, 2, "Import fixture".into());
+    let data = menu.layout.user_data_root.join("synthetic-minecraft");
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(data.join("options.txt"), b"gfx_field_of_view:80").unwrap();
+    let mut service = launcher_host::minecraft_import::Service::new_with_data_root(
+        menu.layout.user_config_root.clone(),
+        data,
+    );
+    let mut library =
+        resource_pack::GlobalPackLibrary::open(menu.layout.user_data_root.join("packs"), [0; 3])
+            .unwrap();
+    perform(&mut menu, &mut service, &mut library, Action::Begin);
+    perform(&mut menu, &mut service, &mut library, Action::Apply);
+    let shared = menu
+        .layout
+        .user_config_root
+        .join("minecraft-client-id-shared.json");
+    assert!(shared.is_file());
+
+    let list = menu.preferences.config_path.clone();
+    menu.catalog.saves = launcher_host::servers::ServerWriter::new(list.clone(), false);
+    std::fs::write(&list, b"a list this session could not read").unwrap();
+    perform(&mut menu, &mut service, &mut library, Action::Revert);
+    for action in menu.view().minecraft_import.actions() {
+        if action == Action::Close {
+            continue;
+        }
+        menu.activate(MenuAction::MinecraftImport(action));
+        for request in menu.take_minecraft_import_requests() {
+            let outcome = service.act(request, &mut library);
+            menu.publish_minecraft_import(outcome.snapshot, outcome.state);
+        }
+    }
+
+    assert!(!shared.exists(), "the client ID is still shared");
+    assert_eq!(
+        menu.preferences
+            .settings_options
+            .value(SettingId::FieldOfView),
+        80,
+        "stopping the sharing restored preferences"
+    );
+    // Replacing the writer joins it, so any write it accepted has landed.
+    menu.catalog.saves = launcher_host::servers::ServerWriter::new(list.clone(), false);
+    assert_eq!(
+        std::fs::read(&list).unwrap(),
+        b"a list this session could not read"
+    );
+}

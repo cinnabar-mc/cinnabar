@@ -708,6 +708,7 @@ criterion_group!(
     eviction_benches,
     cave_visibility_benches,
     hybrid_join_benches,
-    camera::camera_benches
+    camera::camera_benches,
+    camera::far_view_benches
 );
 criterion_main!(benches);

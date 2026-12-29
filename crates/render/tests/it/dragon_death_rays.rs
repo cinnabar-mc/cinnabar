@@ -58,7 +58,7 @@ fn raster(gpu: &Gpu, colors: &[[f32; 4]]) -> Vec<u8> {
         },
         wgpu::BindGroupEntry {
             binding: 4,
-            resource: lightmap.as_entire_binding(),
+            resource: wgpu::BindingResource::TextureView(&lightmap),
         },
         wgpu::BindGroupEntry {
             binding: 5,

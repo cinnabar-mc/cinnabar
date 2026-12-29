@@ -1,4 +1,4 @@
-//! Persistence of the user namespace's opaque login ID.
+//! Persistence of the user namespace's opaque login ID, and Minecraft's when the player shares it.
 
 use std::{
     fs::{self, File, OpenOptions},
@@ -13,10 +13,19 @@ const FILE_NAME: &str = "clientId.txt";
 const LOCK_FILE_NAME: &str = "clientId.lock";
 const MAX_STORED_BYTES: u64 = 64;
 
+/// The client IDs one join may claim. The core chooses, since it decides whether a login has an account.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct LoginClientIds {
+    /// Cinnabar's own. Offline logins claim it, because servers key their saves by an ID derived from it.
+    pub saved: ClientRandomId,
+    /// Minecraft's, for signed-in logins of a player who agreed to share it.
+    pub minecraft: Option<ClientRandomId>,
+}
+
 /// Starts storage loading on an owned worker; dropping the receiver never waits for disk I/O.
 pub fn load_async(
     layout: InstallLayout,
-) -> io::Result<std::sync::mpsc::Receiver<io::Result<ClientRandomId>>> {
+) -> io::Result<std::sync::mpsc::Receiver<io::Result<LoginClientIds>>> {
     let (sender, receiver) = std::sync::mpsc::channel();
     std::thread::Builder::new()
         .name("login-client-id".to_owned())
@@ -31,15 +40,13 @@ pub fn is_saved(root: &Path) -> bool {
     root.join(FILE_NAME).exists()
 }
 
-/// The ID of the Minecraft profile played last, when the player let Cinnabar import from Minecraft and
-/// one is found; otherwise Cinnabar's own.
-pub fn load_for(layout: &InstallLayout) -> io::Result<ClientRandomId> {
-    match crate::minecraft_import::last_played_profile(&layout.user_config_root)
-        .and_then(|profile| read(&profile.join(FILE_NAME)).ok().flatten())
-    {
-        Some(id) => Ok(id),
-        None => load(&layout.user_data_root),
-    }
+/// Cinnabar's own ID, and that of the Minecraft profile played last when the player shares it.
+pub fn load_for(layout: &InstallLayout) -> io::Result<LoginClientIds> {
+    Ok(LoginClientIds {
+        saved: load(&layout.user_data_root)?,
+        minecraft: crate::minecraft_import::last_played_profile(&layout.user_config_root)
+            .and_then(|profile| read(&profile.join(FILE_NAME)).ok().flatten()),
+    })
 }
 
 /// Reuses a nonzero signed ID or, as Minecraft does, saves 64 secure random bits as a bare signed decimal.

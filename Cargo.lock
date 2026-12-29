@@ -2295,6 +2295,7 @@ dependencies = [
  "acceptance",
  "actor-animation",
  "anyhow",
+ "ash",
  "assets",
  "base64",
  "bevy",
@@ -2469,12 +2470,21 @@ name = "cinnabar-ios"
 version = "0.4.4"
 dependencies = [
  "anyhow",
+ "asset-compiler",
+ "assets",
+ "block2 0.6.2",
  "cinnabar",
  "diagnostics",
+ "first-run",
  "launcher",
+ "objc2 0.6.4",
+ "objc2-foundation 0.3.2",
+ "objc2-ui-kit 0.3.2",
  "serde",
  "serde_json",
  "shaderpack",
+ "tempfile",
+ "test-time",
 ]
 
 [[package]]
@@ -3695,6 +3705,7 @@ dependencies = [
  "mio",
  "serde",
  "serde_json",
+ "tempfile",
  "test-time",
  "uuid",
  "video-encode",
@@ -3889,7 +3900,7 @@ checksum = "75b325c5dbd37f80359721ad39aca5a29fb04c89279657cffdda8736d0c0b9d2"
 [[package]]
 name = "dpi"
 version = "0.1.1"
-source = "git+https://github.com/cinnabar-mc/winit?rev=06434978ab6110d74c8308c17b548aa49765f388#06434978ab6110d74c8308c17b548aa49765f388"
+source = "git+https://github.com/cinnabar-mc/winit?rev=eeedd0616a1bb75077ab8e8ea41827ab1ffc0386#eeedd0616a1bb75077ab8e8ea41827ab1ffc0386"
 
 [[package]]
 name = "dragonfly-extension-client"
@@ -9911,6 +9922,9 @@ name = "video-encode"
 version = "0.4.4"
 dependencies = [
  "serde",
+ "serde_json",
+ "tempfile",
+ "test-time",
 ]
 
 [[package]]
@@ -11497,7 +11511,7 @@ checksum = "d6bbff5f0aada427a1e5a6da5f1f98158182f26556f345ac9e04d36d0ebed650"
 [[package]]
 name = "winit"
 version = "0.30.13"
-source = "git+https://github.com/cinnabar-mc/winit?rev=06434978ab6110d74c8308c17b548aa49765f388#06434978ab6110d74c8308c17b548aa49765f388"
+source = "git+https://github.com/cinnabar-mc/winit?rev=eeedd0616a1bb75077ab8e8ea41827ab1ffc0386#eeedd0616a1bb75077ab8e8ea41827ab1ffc0386"
 dependencies = [
  "ahash",
  "android-activity",

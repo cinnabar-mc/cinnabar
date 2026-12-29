@@ -119,14 +119,7 @@ impl CameraPath {
         }
         let duration = self.duration();
         let looping = self.looping && duration > 0.0;
-        let crosses = |boundary: f32| {
-            if looping {
-                ((previous - boundary) / duration).floor()
-                    < ((elapsed - boundary) / duration).floor()
-            } else {
-                previous < boundary && elapsed >= boundary
-            }
-        };
+        let crosses = |boundary: f32| self.crosses(boundary, previous, elapsed);
         for (index, frame) in self.keyframes.iter().enumerate() {
             if looping && frame.t == duration {
                 continue;
@@ -145,6 +138,30 @@ impl CameraPath {
             && self.sample(0.0).is_some_and(|first| {
                 !same_view(self.before_keyframe(self.keyframes.len() - 1), first)
             })
+    }
+
+    /// Whether play reached `boundary` after `previous`, in any loop up to `elapsed`.
+    fn crosses(&self, boundary: f32, previous: f32, elapsed: f32) -> bool {
+        let duration = self.duration();
+        if self.looping && duration > 0.0 {
+            ((previous - boundary) / duration).floor() < ((elapsed - boundary) / duration).floor()
+        } else {
+            previous < boundary && elapsed >= boundary
+        }
+    }
+
+    /// Keyframes reached after `previous` up to `elapsed`, each once however many loops passed.
+    /// Without a `previous`, those reached since the path started.
+    pub fn keyframes_reached(
+        &self,
+        previous: Option<f32>,
+        elapsed: f32,
+    ) -> impl Iterator<Item = (usize, &Keyframe)> {
+        self.keyframes.iter().enumerate().filter(move |(_, frame)| {
+            previous.map_or(elapsed >= frame.t, |previous| {
+                self.crosses(frame.t, previous, elapsed)
+            })
+        })
     }
 
     fn before_keyframe(&self, index: usize) -> CameraSample {
@@ -252,6 +269,33 @@ mod tests {
         }
         assert_eq!(Easing::EaseInOut.apply(0.5), 0.5);
         assert_eq!(Easing::Step.apply(0.99), 0.0);
+    }
+
+    #[test]
+    fn reached_keyframes_are_reported_once_per_pass() {
+        let mut path = CameraPath {
+            keyframes: vec![
+                frame(0.0, 0.0, 0.0),
+                frame(1.0, 1.0, 0.0),
+                frame(2.0, 2.0, 0.0),
+            ],
+            easing: Easing::Linear,
+            looping: false,
+            hide_hand: true,
+        };
+        let reached = |path: &CameraPath, previous, elapsed| {
+            path.keyframes_reached(previous, elapsed)
+                .map(|(index, _)| index)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(reached(&path, None, 0.0), [0]);
+        assert!(reached(&path, Some(0.0), 0.9).is_empty());
+        assert_eq!(reached(&path, Some(0.9), 1.0), [1]);
+        assert_eq!(reached(&path, Some(1.0), 5.0), [2]);
+        assert!(reached(&path, Some(5.0), 6.0).is_empty());
+        path.looping = true;
+        assert_eq!(reached(&path, Some(2.5), 3.5), [1]);
+        assert_eq!(reached(&path, Some(3.5), 9.0), [0, 1, 2]);
     }
 
     #[test]

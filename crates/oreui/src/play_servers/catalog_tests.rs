@@ -1,4 +1,4 @@
-use launcher::menu::{MenuGameCard, ServerDetails};
+use launcher::menu::{MenuGameCard, ServerDetails, server_list::ServerRow};
 use ui_engine::test_support::fixture_font;
 use {
     super::*,
@@ -16,7 +16,14 @@ fn card(name: &str, address: &str) -> MenuServerCard {
     }
 }
 
+const FEATURED: ServerRow = ServerRow::new(ServerGroup::Featured, 0);
+
 fn detail_labels(view: &MenuView) -> Vec<String> {
+    row_labels(view, FEATURED)
+}
+
+/// Every text drawn in the details of `row`.
+fn row_labels(view: &MenuView, row: ServerRow) -> Vec<String> {
     let font = fixture_font();
     let (mut nodes, mut next, mut layouts) =
         (Vec::new(), 1, ui::TextLayoutCache::new(128, 1024 * 1024));
@@ -29,8 +36,8 @@ fn detail_labels(view: &MenuView) -> Vec<String> {
     details::details_content(
         &mut canvas,
         view,
-        &view.featured[0],
-        0,
+        view.server_rows().catalog_server(row).unwrap(),
+        row,
         [400.0, 100.0, 1200.0],
         &HashMap::new(),
     )
@@ -140,8 +147,10 @@ fn groups_preserve_catalog_action_indices_and_use_real_motds() {
             ..Default::default()
         },
     );
-    assert_eq!(group_entries(&view, "featured"), vec![1]);
-    assert_eq!(group_entries(&view, "creator"), vec![0]);
+    let rows = |group| view.server_rows().group(group).collect::<Vec<_>>();
+    for (group, index) in [(ServerGroup::Featured, 1), (ServerGroup::Creator, 0)] {
+        assert_eq!(rows(group), [ServerRow::new(group, index)]);
+    }
     assert!(server_caption(&view, &view.featured[0]).is_empty());
     view.feeds.pings.insert(
         view.featured[0].address.clone(),
@@ -205,7 +214,7 @@ fn details_draw_complete_sections_and_end_at_content_with_independent_scroll() {
         &mut canvas,
         &view,
         &view.featured[0],
-        0,
+        FEATURED,
         [400.0, 100.0, 1200.0, 700.0],
         &images,
     )
@@ -244,7 +253,7 @@ fn details_draw_complete_sections_and_end_at_content_with_independent_scroll() {
         }
     )));
     let scroll = &canvas.scrolls[0];
-    assert_eq!(scroll.key, "servers.details.0");
+    assert_eq!(scroll.key, "servers.details.featured.0");
     assert!(scroll.max > 0.0);
 
     view.feeds
@@ -276,7 +285,7 @@ fn details_draw_complete_sections_and_end_at_content_with_independent_scroll() {
         &mut canvas,
         &view,
         &view.featured[0],
-        0,
+        FEATURED,
         [400.0, 100.0, 1200.0],
         &images,
     )
@@ -309,7 +318,15 @@ fn a_server_logo_is_never_stretched_into_missing_banner_art() {
         Some(2),
     );
     let mut canvas = Canvas::new(&mut nodes, &mut next, &mut layouts, &font, metrics, 0, None);
-    details::details_content(&mut canvas, &view, &server, 0, [0.0, 0.0, 800.0], &images).unwrap();
+    details::details_content(
+        &mut canvas,
+        &view,
+        &server,
+        FEATURED,
+        [0.0, 0.0, 800.0],
+        &images,
+    )
+    .unwrap();
     assert!(!canvas.nodes.iter().any(|n| matches!(
         n.visual(),
         ui::UiVisual::Sprite {
@@ -317,4 +334,58 @@ fn a_server_logo_is_never_stretched_into_missing_banner_art() {
             ..
         }
     )));
+}
+
+/// A paid row must say so in the list and again in its details; an organic row claims nothing.
+#[test]
+fn partner_rows_disclose_why_they_are_listed() {
+    let mut view = MenuView::new(true, "Fixture".into());
+    let body = serde_json::json!({
+        "revision": 1,
+        "servers": [{
+            "id": "islands", "name": "Islands", "summary": "Explore",
+            "join_host": "play.example.org", "join_port": 19132,
+            "match_hosts": [], "match_suffixes": [], "experience_ids": []
+        }],
+        "placements": [{"server_id": "islands", "relationship": "paid"}],
+        "popular": ["islands"]
+    });
+    let directory =
+        launcher::menu::server_directory::ServerDirectory::parse(body.to_string().as_bytes());
+    view.feeds.directory = std::sync::Arc::new(directory.unwrap());
+    let partner = ServerRow::new(ServerGroup::Partner, 0);
+    let popular = ServerRow::new(ServerGroup::Popular, 0);
+    let (_, _, nodes) = super::super::review_tests::paint(HashMap::new(), |canvas| {
+        draw(
+            canvas,
+            &view,
+            &Grid::new(canvas.rem, 1280.0),
+            [20.0, 100.0, 1260.0, 700.0],
+            &HashMap::new(),
+        )
+        .unwrap();
+    });
+    let listed: Vec<String> = nodes
+        .iter()
+        .filter_map(|node| match node.visual() {
+            ui::UiVisual::Text { layout, .. } => Some(
+                layout
+                    .glyphs()
+                    .iter()
+                    .map(|glyph| glyph.codepoint)
+                    .collect(),
+            ),
+            _ => None,
+        })
+        .collect();
+    for badge in ["Sponsored", "#1"] {
+        assert!(
+            listed.iter().any(|label| label == badge),
+            "{badge}: {listed:?}"
+        );
+    }
+    let squash = |labels: Vec<String>| labels.concat().replace(' ', "");
+    let paid = squash(row_labels(&view, partner));
+    assert!(paid.contains("Sponsored") && paid.contains("Thisserverpaidtobelistedhere."));
+    assert!(!squash(row_labels(&view, popular)).contains("Sponsored"));
 }

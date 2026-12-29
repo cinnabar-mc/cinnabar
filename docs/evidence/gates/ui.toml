@@ -204,6 +204,20 @@ summary = "Private-use icons in Servers tab captions draw as missing-glyph boxes
 closes_when = "The icons draw in the signed-in Servers tab."
 
 [[gap]]
+id = "ui-server-directory-live"
+kind = "unverified"
+paths = ["crates/launcher-host/src/launcher_account/directory.rs", "core/cinnabarapi/server_play.go"]
+summary = "The server directory, its change notices and play reports are tested against local fakes, not a signed-in client and the live service."
+closes_when = "A signed-in client shows a published change and its play is counted."
+
+[[gap]]
+id = "ui-server-directory-webp"
+kind = "defect"
+paths = ["crates/client-ui/src/ui_runtime/presentation/menu_artwork.rs"]
+summary = "Server directory artwork uploaded as WebP is not drawn, because the menu decodes no WebP."
+closes_when = "WebP directory artwork draws."
+
+[[gap]]
 id = "ui-glyph-sampling"
 kind = "defect"
 gate = "P5.1-UI"

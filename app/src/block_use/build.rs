@@ -313,6 +313,7 @@ pub(crate) fn advance(
     let result = (!packets.is_empty()).then(|| context.network.send_inventory_packets(packets));
     let sent = matches!(result, Some(Ok(())));
     if sent {
+        movement.report_click_aim(tick, observed.ray.direction);
         runtime.intention.record(
             trigger == ItemUseTrigger::SimulationTick,
             resolved.destination,

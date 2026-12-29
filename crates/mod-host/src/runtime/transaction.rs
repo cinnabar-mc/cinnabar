@@ -57,6 +57,8 @@ impl State {
                 modifiers: self.events.modifiers,
                 started: self.events.started,
                 elapsed: self.events.elapsed,
+                imports_cells: self.events.imports_cells,
+                cells: self.events.cells.clone(),
             },
             touch: self.touch.transaction(),
             imports_clock: self.imports_clock,
@@ -72,6 +74,7 @@ impl State {
         state.environment.begin_callback();
         state.gameplay_reads = 0;
         state.camera_writes = 0;
+        state.item_use_policy.tap_calls = 0;
         state.player_state.begin_callback();
         state.motion.begin_callback();
         state.controls.reset_budget();

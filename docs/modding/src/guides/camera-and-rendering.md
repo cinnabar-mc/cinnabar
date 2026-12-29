@@ -6,6 +6,22 @@ This guide covers the camera policies, the world-space drawing interfaces and th
 
 `gameplay::read_frame` returns the current input-owned frame: session, dimension, eye position, yaw and pitch in actor YXZ radians (yaw left, pitch up), and frame seconds. It needs the `players` or `terrain` grant. Nearby players and other actors come from `player_state::read_actors`. `gameplay::read_camera` returns the last rendered camera pose, including third-person and rig offsets. Both return none when gameplay does not own input — in a menu, for instance — so treat none as "not now", not as an error.
 
+Read `gameplay::read_camera` and `gameplay::read_projection` in the same callback. Both need `players` or `terrain` and share the `MAX_GAMEPLAY_READS` allowance. Both return none until a view is available in this session and dimension. The pose and matrix stay paired even if the callback resumes later. During portal or nausea distortion, a shader pack can project geometry differently from native draws. Both reads return none on those frames, so skip world-anchored overlays until the view is available again.
+
+Use the rendered camera position, including third-person offsets. Subtract it in double precision before converting the difference to floats. The matrix accounts for the fraction of the rendered eye position lost when rounding the pose. The four columns already include view rotation, roll, FOV changes and any portal distortion in the projection. The vertical FOV (radians) and aspect ratio describe the underlying perspective. Later screen-space effects such as a nonlinear post-process warp cannot be represented by this matrix.
+
+For a world point and the two successful reads, use component-wise vector arithmetic as follows.
+
+```text
+d = float3(point - double3(camera.position))
+clip = p.x * d.x + p.y * d.y + p.z * d.z + p.w
+if clip.w <= 0 or clip.z < 0 or clip.z > clip.w: skip
+uv = (0.5 + 0.5 * clip.x / clip.w, 0.5 - 0.5 * clip.y / clip.w)
+hud = p.hud_origin + uv * p.hud_size
+```
+
+Depth runs from 1 at the near plane toward 0 in the distance. The camera rectangle already includes GUI scale and can start above or left of the safe area. It stays available in a window too small to draw the HUD. To clip to the HUD, compare the result with zero and the width and height from `hud::read_viewport` (requires `hud`). Projection alone says nothing about occlusion.
+
 `gameplay::rotate(yaw_delta, pitch_delta)` turns the view, in radians. It needs the `camera` grant and a current frame, commits only after the frame returns, and the accumulated change per axis in one callback is capped at `MAX_CAMERA_DELTA_RADIANS` (0.25).
 
 Conventions differ by interface on purpose: observations such as `player_state::read_motion` report degrees, while `gameplay` reports radians. `mod_api::bedrock_view_angles(yaw, pitch)` converts observed actor YXZ degrees to Bedrock view degrees.
@@ -74,13 +90,15 @@ The `masks` interface builds retained union silhouettes of actors under `entity_
 
 ## Terrain
 
-The `terrain` interface reads loaded terrain under the `terrain` grant: regions and block searches near the player, and whole columns at any distance. Unknown terrain is never reported as air.
+The `terrain` interface reads loaded terrain under the `terrain` grant: regions, block changes and searches near the player, and whole columns at any distance. Unknown terrain is never reported as air.
 
 `read_region` takes a `region_query` — inclusive minimum, exclusive maximum, and requested `collision`/`selection` geometry flags — and returns `pending`, `unchanged(stamp)` or `changed(region)`. A query your callback makes becomes a subscription the client samples before later frames, so a new query reads `pending` first; pass the stamp you last received to skip unchanged data. Stamps compare only within the same query, session, dimension and registry generation.
 
 The region's cells are indexed `((x * size-z) + z) * size-y + y` relative to the minimum; the `loaded` bitfield marks known cells, `states` holds a palette index per layer slot (65535 means no layer, never air), and the palette carries each block's runtime id, identifier, canonical state, tags, physics and shape bindings. Shape 0 is known-empty; a shape binding may be `not-requested`, `fixed` or `per-cell`, and a resolved shape may be `unavailable` when the facts a geometry would need are missing.
 
 `read_region_light` takes the same bounds and a choice of sky light, block light or both. Keep a separate stamp for this [light subscription](../appendix/terrain.md#light-reads) so relighting can update the map without copying block data. Each requested channel uses the region's cell order and reports 0–15 or 255 for unknown light.
+
+Call `read_block_changes(min, max)` each frame for [positions edited in a box](../appendix/terrain.md#block-changes) up to 128 blocks per axis, even while a screen is open. Resolve current states with column reads or smaller region reads. After overflow, refresh the entire watched area.
 
 `find_blocks` returns positions of loaded blocks matching 1 to `MAX_FOUND_BLOCK_IDENTIFIERS` (8) namespaced identifiers, nearest first. A new search returns nothing, and results fill in as loaded terrain is scanned between frames. Searches, block regions and light regions share the query budget and the callback's terrain call budget.
 

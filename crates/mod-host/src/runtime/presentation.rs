@@ -4,6 +4,11 @@ use super::*;
 use wasmtime::component::{HasSelf, Linker};
 
 impl Instance {
+    /// Reads this component's committed set without entering the guest.
+    pub(crate) fn hidden_visuals(&self) -> mod_api::presentation::HiddenVisuals {
+        self.store.data().environment.hidden_visuals
+    }
+
     /// Reads the committed fog suppression without entering the component.
     pub(crate) fn fog_suppression(&self) -> mod_render::FogSuppression {
         self.store.data().environment.fog_suppression
@@ -46,6 +51,8 @@ impl State {
         self.environment.weather_override = None;
         self.environment.fullbright = false;
         self.environment.fog_suppression = Default::default();
+        self.environment.hidden_visuals = Default::default();
+        self.environment.pending_hidden_visuals = None;
     }
 
     /// Installs trusted native actor references before calling any guest import.
@@ -99,6 +106,7 @@ impl State {
         self.environment.pending_time = None;
         self.environment.pending_fullbright = None;
         self.environment.pending_fog_suppression = None;
+        self.environment.pending_hidden_visuals = None;
     }
 
     /// Publishes geometry and environment together after a successful bundle callback.
@@ -108,14 +116,7 @@ impl State {
     }
 
     /// Includes environment changes in the shared committed presentation identity.
-    pub(crate) fn presentation_key(
-        &self,
-    ) -> (
-        u64,
-        Option<u32>,
-        Option<[f32; 2]>,
-        mod_render::FogSuppression,
-    ) {
+    pub(crate) fn presentation_key(&self) -> crate::presentation::PresentationKey {
         (
             self.render.generation(),
             self.environment.time_override,
@@ -127,6 +128,7 @@ impl State {
                     cinnabar::extension::environment::Weather::Thunder => [1., 1.],
                 }),
             self.environment.fog_suppression,
+            self.environment.hidden_visuals,
         )
     }
 
@@ -154,6 +156,7 @@ impl State {
             time: self.environment.time_override,
             weather: self.presentation_key().2,
             fog: self.environment.fog_suppression,
+            hidden_visuals: self.environment.hidden_visuals,
             scene: Default::default(),
         }
     }

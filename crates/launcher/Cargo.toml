@@ -16,6 +16,7 @@ reads = [
     "core/authcache/testdata/pending_prompt.json",
     "core/catalog/artwork_limit.txt",
     "core/catalog/profile_overview_limit.txt",
+    "core/cinnabarapi/schema/v1.json",
     "packaging/android/AndroidManifest.xml",
     "packaging/ios/runtime.json",
 ]
@@ -35,7 +36,7 @@ semantic-input = { path = "../input" }
 ui = { path = "../ui" }
 shaderpack = { path = "../shaderpack" }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["raw_value"] }
 update-manifest = { path = "../update-manifest" }
 zip = { version = "7", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 thiserror.workspace = true

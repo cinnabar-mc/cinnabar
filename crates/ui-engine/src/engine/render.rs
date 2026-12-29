@@ -324,7 +324,7 @@ fn paint(
     };
     let end = base.unwrap_or(render.nodes.len());
     let overlay = |canvas: &mut Canvas<'_>, renderers: &mut [&mut dyn CustomRenderer]| {
-        paint_nodes(canvas, &render.nodes[end..], art, renderers, None)
+        paint_nodes(canvas, &render.nodes[end..], end, art, renderers, None)
     };
     if let Some(mut frame_data) = replayed {
         frame_data.top = overlay(&mut canvas, frame.renderers)?;
@@ -344,6 +344,7 @@ fn paint(
     let painted = paint_nodes(
         &mut canvas,
         &render.nodes[..end],
+        0,
         base_art,
         &mut *frame.renderers,
         controls,
@@ -415,6 +416,7 @@ fn paint(
 fn paint_nodes(
     canvas: &mut Canvas<'_>,
     nodes: &[DrawNode],
+    offset: usize,
     art: ScreenArt<'_>,
     renderers: &mut [&mut dyn CustomRenderer],
     mut controls: Option<&mut super::control_paint::Controls>,
@@ -426,22 +428,33 @@ fn paint_nodes(
         if !art.omits(node) && view.is_none_or(|view| node.shown(view)) {
             canvas.enter_filter(node)?;
             let start = canvas.nodes.len();
-            if let Some(observer) = art
-                .paint_bounds
-                .filter(|observer| node.paint_region == Some(observer.region))
+            let slot = controls
+                .as_deref_mut()
+                .filter(|_| index < overlay_start)
+                .and_then(|controls| controls.slot(node));
+            if let Some((observer, hide)) = art
+                .select_paint
+                .as_ref()
+                .and_then(|select| select.for_node(offset + index, node))
+                .or_else(|| {
+                    art.paint_bounds
+                        .filter(|observer| node.paint_region == Some(observer.region))
+                        .map(|observer| (observer.bounds, false))
+                })
             {
+                let rollback = (*canvas.next, canvas.clip);
                 let (painted, bounds) =
-                    canvas.capture_paint_bounds(|canvas| canvas.paint(node, renderers, None));
+                    canvas.capture_paint_bounds(|canvas| canvas.paint(node, renderers, slot, hide));
                 if let Some(bounds) = bounds {
-                    observer.bounds.include(bounds);
+                    observer.include(bounds);
                 }
                 painted?;
+                if hide {
+                    canvas.nodes.truncate(start);
+                    (*canvas.next, canvas.clip) = rollback;
+                }
             } else {
-                let slot = controls
-                    .as_deref_mut()
-                    .filter(|_| index < overlay_start)
-                    .and_then(|controls| controls.slot(node));
-                canvas.paint(node, renderers, slot)?;
+                canvas.paint(node, renderers, slot, false)?;
             }
             let lifted = index >= overlay_start
                 || matches!(&node.draw, Draw::Custom { renderer, .. } if renderer == tooltip::RENDERER);

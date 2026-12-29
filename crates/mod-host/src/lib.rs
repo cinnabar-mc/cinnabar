@@ -54,6 +54,7 @@ pub mod server;
 mod server_policy;
 mod settings;
 mod terrain;
+mod terrain_changes;
 mod terrain_columns;
 pub use settings::{SettingsSnapshot, settings_companion};
 
@@ -69,21 +70,24 @@ pub use runtime::legacy_input::{
     MovementSnapshot as GameplayMovementSnapshot, Snapshot as GameplaySnapshot,
 };
 pub use runtime::observations::FrameObservations;
+pub use runtime::player_mod::ScreenCells;
 pub use screens::{DataSource, KeyModifiers, LoadedPackage, ModEvent, ModScreens};
 
 pub use runtime::cinnabar::extension::gameplay::{
     BlockPosition as GameplayBlockPosition, CameraPose as GameplayCameraPose,
     CameraRig as GameplayCameraRig, ControlModes as GameplayControlModes,
     MovementInput as GameplayMovementInput, MovementIntents as GameplayMovementIntents,
-    MovementOverride as GameplayMovementOverride, Vector3 as GameplayVector3,
+    MovementOverride as GameplayMovementOverride, Projection as GameplayProjection,
+    Vector3 as GameplayVector3,
 };
 pub use runtime::cinnabar::extension::player_state::{
-    Actor as ActorObservation, ActorLife, Bounds as ActorObservationBounds,
-    ChatMessage as ObservedChatMessage, CombatEvent as CombatObservation, CombatKind,
-    Effect as PlayerStateEffect, Food as FoodObservation, Item as PlayerStateItem,
-    Motion as MotionObservation, ObservedActor, Sidebar as SidebarSnapshot, SidebarRow,
-    Slot as PlayerStateSlot, Snapshot as PlayerStateSnapshot, Vitals as VitalsObservation,
-    WorldObservation, WorldTime as WorldTimeObservation,
+    Abilities, Actor as ActorObservation, ActorEffect, ActorEquipment, ActorLife, Attribute,
+    Attributes, Bounds as ActorObservationBounds, ChatMessage as ObservedChatMessage,
+    CombatEvent as CombatObservation, CombatKind, Effect as PlayerStateEffect,
+    Food as FoodObservation, Item as PlayerStateItem, Motion as MotionObservation, MovementStates,
+    ObservedActor, Sidebar as SidebarSnapshot, SidebarRow, Slot as PlayerStateSlot,
+    Snapshot as PlayerStateSnapshot, Vitals as VitalsObservation, WorldObservation,
+    WorldTime as WorldTimeObservation,
 };
 pub use runtime::cinnabar::extension::{
     camera::DamageShake, events::Cue as ModCue, input::Controls as ControlFrame,
@@ -122,8 +126,8 @@ pub use terrain_columns::{
 pub struct GameplayFacts {
     /// Admitted controls before any mod outputs, only while gameplay owns input.
     pub movement_input: Option<GameplayMovementInput>,
-    /// The presented camera pose, including third-person and rig offsets.
-    pub camera: Option<GameplayCameraPose>,
+    /// Pose and projection from one presented camera, including third-person and rig offsets.
+    pub camera: Option<(GameplayCameraPose, GameplayProjection)>,
     /// The full-strength native damage shake of the last presented view, in a connected world.
     pub damage_shake: Option<DamageShake>,
     /// The player's own cycled perspective, before mod and presentation overrides, while a

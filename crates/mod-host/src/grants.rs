@@ -143,10 +143,10 @@ grants! {
     /// Allows reading the local wall-clock time and UTC offset.
     #[permission("Clock", false)]
     pub clock: bool,
-    /// Allows this instance to replace visual time, weather, fog and local menu branding.
+    /// Allows this instance to replace visual time, weather, fog, effect visuals and local menu branding.
     #[permission("Environment", false)]
     pub environment: bool,
-    /// Allows current-frame remote player and camera pose reads with independent user consent.
+    /// Allows camera poses and remote player observations, including equipment and visible effects.
     #[permission("Player poses", false)]
     pub players: bool,
     /// Allows bounded local camera rotation, rigs, view tilt and scale, and teleport handlers.
@@ -155,6 +155,9 @@ grants! {
     /// Allows item-use pulses that skip the client's use repeat delays.
     #[permission("Item use", true)]
     pub item_use: bool,
+    /// Lets the mod use items, attack, place blocks and send chat while you press nothing.
+    #[permission("Act without input", true)]
+    pub act: bool,
     /// Allows local key edges, reserved bindings and the retained settings panel.
     #[permission("Controls", true)]
     pub controls: bool,
@@ -197,7 +200,7 @@ grants! {
     /// Lets render passes read scene depth.
     #[permission("Scene depth", false)]
     pub render_depth: bool,
-    /// Allows current-frame reads of nearby non-player actors.
+    /// Allows non-player actor observations, including equipment and visible effects.
     #[permission("Entities", false)]
     pub entities: bool,
     /// Command names this instance may request; empty denies command requests.
@@ -295,6 +298,7 @@ impl ModGrants {
             || self.players
             || self.camera
             || self.item_use
+            || self.act
             || self.movement
             || self.interaction
             || self.inventory
@@ -409,6 +413,7 @@ mod tests {
         for name in [
             "camera",
             "item_use",
+            "act",
             "interaction",
             "packets",
             "controls",

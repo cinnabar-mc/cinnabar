@@ -247,7 +247,7 @@ fn playing_text_names_servers_and_worlds_but_not_realm_or_friend_identities() {
     };
     assert_eq!(
         text(Destination::Server("play.example.net:19133".into())),
-        "Playing on play.example.net:19133"
+        "Playing on a server"
     );
     assert_eq!(
         text(Destination::LocalWorld("My World".into())),

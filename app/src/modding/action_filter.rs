@@ -12,12 +12,13 @@ pub(super) fn inactive(
 ) {
     state.reset();
     if let Some(input) = input {
-        input.filter_actions(state, None, clock(time_us), [false; 2], |_| None);
+        input.filter_actions(state, None, clock(time_us), [false; 2], false, |_| None);
     }
 }
 
 /// Resolves one owner and applies its return value before gameplay consumes the input.
 /// `repeat` holds the attack and item-use pulses mods requested; returns those admitted.
+/// The caller admits a tap against live gameplay, independently of world-observation authority.
 pub(super) fn apply(
     state: &mut input::ActionFilterState,
     input: Option<&mut SemanticInputSnapshot>,
@@ -25,12 +26,15 @@ pub(super) fn apply(
     enabled: bool,
     time_us: u128,
     repeat: [bool; 2],
+    use_tap: bool,
 ) -> ([bool; 2], Option<(usize, String)>) {
     let Some(input) = input else {
         state.reset();
         return ([false; 2], None);
     };
-    let owner = enabled.then(|| hosts.action_filter_owner()).flatten();
+    // Ownership follows the active instance across idle frames. The drive resets continuity
+    // on scope or input changes, and the current sample decides which edges the guest may veto.
+    let owner = hosts.action_filter_owner();
     let identity = owner.and_then(|i| hosts.host(i).action_filter_identity());
     let mut error = None;
     let pulse = input.filter_actions(
@@ -38,13 +42,26 @@ pub(super) fn apply(
         identity,
         clock(time_us),
         repeat.map(|repeat| enabled && repeat),
+        use_tap,
         |frame| {
             let index = owner?;
+            if !enabled && !frame.transitions.iter().any(is_use_tap) {
+                return Some(input::ActionVerdict::passthrough(frame));
+            }
             match hosts.host_mut(index).filter_actions(to_guest(frame)) {
-                Ok(verdict) => Some(input::ActionVerdict {
-                    accepted: verdict.accepted,
-                    release: [verdict.release.attack, verdict.release.item_use],
-                }),
+                Ok(verdict) => {
+                    let mut accepted = verdict.accepted;
+                    let release = if enabled {
+                        [verdict.release.attack, verdict.release.item_use]
+                    } else {
+                        // This owner may veto the admitted tap. Other edges pass through.
+                        for (keep, transition) in accepted.iter_mut().zip(&frame.transitions) {
+                            *keep |= !is_use_tap(transition);
+                        }
+                        [true; 2]
+                    };
+                    Some(input::ActionVerdict { accepted, release })
+                }
                 Err(failure) => {
                     error = Some((index, format!("{failure:#}")));
                     None
@@ -53,6 +70,13 @@ pub(super) fn apply(
         },
     );
     (pulse, error)
+}
+
+/// Only a tap repeats use without a held source.
+fn is_use_tap(transition: &input::ActionTransition) -> bool {
+    transition.action == input::FilterAction::ItemUse
+        && transition.kind == input::TransitionKind::Repeat
+        && !transition.held_after
 }
 
 /// Keeps the contract clock monotonic even beyond the u64 microsecond range.

@@ -717,6 +717,7 @@ impl UiPresentationRuntime {
         self.gui_models.npc_portrait.placed = None;
         self.screens.mod_ui.begin_mod_screens_frame();
         self.screens.touch.begin_frame();
+        self.hud.hud_elements.begin_frame();
     }
 
     /// Samples the window pointer for the first paint of a server action menu.

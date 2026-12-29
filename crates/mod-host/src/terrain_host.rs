@@ -14,7 +14,7 @@ impl State {
     /// Spends one terrain call of this callback.
     fn charge_terrain_call(&mut self) -> Result<()> {
         self.terrain.calls += 1;
-        if self.terrain.calls > super::MAX_IMPORT_WRITES as usize {
+        if self.terrain.calls > mod_api::MAX_TERRAIN_CALLS {
             bail!("terrain read budget exhausted");
         }
         Ok(())
@@ -68,19 +68,25 @@ impl State {
         })
     }
 
+    /// Column and change reads remain available when a screen owns input.
+    fn connected_terrain_world(&self) -> Result<&crate::WorldObservation, TerrainReadError> {
+        if !self.grants.terrain {
+            return Err(TerrainReadError::Denied);
+        }
+        self.player_state
+            .world
+            .as_ref()
+            .ok_or(TerrainReadError::Unavailable)
+    }
+
     /// Subscribes one column request and returns its latest answer in the current world; none
     /// while it is pending.
     fn column_answer(
         &mut self,
         request: ColumnRequest,
     ) -> Result<Option<Arc<SharedAnswer>>, TerrainReadError> {
-        if !self.grants.terrain {
-            return Err(TerrainReadError::Denied);
-        }
-        let world = self.player_state.world.as_ref();
-        let scope = world
-            .map(|world| (world.session, world.dimension))
-            .ok_or(TerrainReadError::Unavailable)?;
+        let world = self.connected_terrain_world()?;
+        let scope = (world.session, world.dimension);
         if !request.is_valid() {
             return Err(TerrainReadError::InvalidQuery);
         }
@@ -95,6 +101,41 @@ impl State {
 }
 
 impl cinnabar::extension::terrain::Host for State {
+    /// Stage the read and its acknowledgement with the frame's terrain requests.
+    fn read_block_changes(
+        &mut self,
+        min: TerrainPosition,
+        max: TerrainPosition,
+    ) -> Result<Result<cinnabar::extension::terrain::BlockChanges, TerrainReadError>> {
+        self.charge_terrain_call()?;
+        let world = match self.connected_terrain_world() {
+            Ok(world) => world,
+            Err(error) => return Ok(Err(error)),
+        };
+        let (x, y, z) = world.position;
+        let region = crate::terrain_changes::Region {
+            scope: (world.session, world.dimension),
+            min,
+            max,
+        };
+        if let Err(error) =
+            crate::terrain::box_size(min, max, [x, y, z], mod_api::MAX_TERRAIN_CHANGE_EXTENT)
+        {
+            return Ok(Err(error));
+        }
+        if self.terrain.subscriptions_full()
+            && !self
+                .terrain
+                .changes
+                .pending
+                .iter()
+                .any(|(r, _)| *r == region)
+        {
+            return Ok(Err(TerrainReadError::BudgetExhausted));
+        }
+        Ok(Ok(self.terrain.changes.read(region)))
+    }
+
     /// Admits bounded visual rules as part of the normal callback transaction.
     fn set_surface_rules(
         &mut self,
@@ -273,7 +314,7 @@ impl local::Host for State {
         after: Option<local::Stamp>,
     ) -> Result<Result<local::ReadResult, local::ReadError>> {
         self.terrain.calls += 1;
-        if self.terrain.calls > super::MAX_IMPORT_WRITES as usize {
+        if self.terrain.calls > mod_api::MAX_TERRAIN_CALLS {
             return Ok(Err(local::ReadError::BudgetExhausted));
         }
         if !self.grants.local_terrain || query.load && !self.grants.local_terrain_load {
@@ -324,6 +365,10 @@ fn local_region(stamp: local::Stamp, region: &Region) -> local::Region {
         cells: region.cells.clone(),
     }
 }
+
+#[cfg(test)]
+#[path = "terrain_host_change_tests.rs"]
+mod change_tests;
 
 #[cfg(test)]
 #[path = "terrain_host_column_tests.rs"]
@@ -400,7 +445,7 @@ pub(super) mod tests {
         assert!(owner.environment.surface_rules.is_empty());
     }
 
-    fn query(x: i32) -> TerrainQuery {
+    pub(super) fn query(x: i32) -> TerrainQuery {
         TerrainQuery {
             min: TerrainPosition { x, y: 0, z: 0 },
             max: TerrainPosition {
@@ -860,7 +905,7 @@ pub(super) mod tests {
             read_local(&mut value, empty, None),
             Err(local::ReadError::InvalidQuery)
         );
-        for _ in 1..super::super::MAX_IMPORT_WRITES {
+        for _ in 1..mod_api::MAX_TERRAIN_CALLS {
             assert!(read_local(&mut value, local_query(), None).is_ok());
         }
         assert_eq!(

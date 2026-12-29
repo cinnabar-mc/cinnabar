@@ -119,6 +119,7 @@ fn adapter(info: &wgpu::AdapterInfo) -> Adapter {
         name: info.name.clone(),
         backend: format!("{:?}", info.backend),
         kind: format!("{:?}", info.device_type),
+        pci: [info.vendor, info.device],
         driver: info.driver.clone(),
         driver_info: info.driver_info.clone(),
         software: info.device_type == wgpu::DeviceType::Cpu,
@@ -535,6 +536,8 @@ mod tests {
         let info = wgpu::AdapterInfo {
             name: "WARP".into(),
             driver: "10.0.26100.1".into(),
+            vendor: 0x1414,
+            device: 0x8c,
             ..wgpu::AdapterInfo::new(wgpu::DeviceType::Cpu, wgpu::Backend::Dx12)
         };
         let profiler = RuntimeStageProfiler::for_gameplay(false, None);
@@ -564,7 +567,7 @@ mod tests {
         ));
         let text = sample(app.world_mut()).text(None);
         for expected in [
-            "- WARP | Dx12 | Cpu | driver 10.0.26100.1\n",
+            "- WARP | Dx12 | Cpu | PCI 0x1414/0x008c | driver 10.0.26100.1\n",
             "; used as a last resort despite its driver rule: Intel(R) UHD Graphics 620 (Dx12): \
              Intel drivers older than 31.0.101.3430 are avoided; \
              skipped Intel(R) UHD Graphics 620 (Vulkan)\n",

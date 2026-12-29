@@ -31,6 +31,8 @@ const (
 	typeLoadout           = "loadout"
 	typeCosmeticOwnership = "cosmetic_ownership"
 	typeEmoteState        = "emote_state"
+	typeServerPlay        = "server_play"
+	typeServersChanged    = "servers_changed"
 )
 
 // codeRateLimited is the error code for a refused lookup.
@@ -40,13 +42,18 @@ const codeRateLimited = "rate_limited"
 const keepalivePing = "ping"
 
 var (
-	uuidPattern    = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
-	xuidPattern    = regexp.MustCompile(`^[0-9]{1,20}$`)
+	uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	xuidPattern = regexp.MustCompile(`^[0-9]{1,20}$`)
+	// serverPattern admits directory IDs only. It has no dot or colon, so no IP or full host name can match.
+	serverPattern  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 	versionPattern = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$`)
 )
 
 // maxVersionLen bounds client_version as the API does.
 const maxVersionLen = 64
+
+// maxServerLen bounds a directory ID as the API does.
+const maxServerLen = 64
 
 // maxBuildNumber is the largest integer represented exactly by the v1 JSON server.
 const maxBuildNumber = 1<<53 - 1
@@ -69,6 +76,13 @@ type proofMessage struct {
 type visibilityMessage struct {
 	Type    string `json:"type"`
 	Visible bool   `json:"visible"`
+}
+
+// serverPlayMessage names the directory server being played; a nil Server ends the play.
+type serverPlayMessage struct {
+	Type   string  `json:"type"`
+	Server *string `json:"server"`
+	Placed bool    `json:"placed"`
 }
 
 type lookupMessage struct {
@@ -102,6 +116,7 @@ type inbound struct {
 	ID            *uint32  `json:"id"`
 	Cinnabar      []string `json:"cinnabar"`
 	CinnabarUUIDs []string `json:"cinnabar_uuids"`
+	Contributors  []string `json:"contributors"`
 	Channel       string   `json:"channel"`
 	Version       string   `json:"version"`
 	PublishedAt   string   `json:"published_at"`
@@ -127,11 +142,14 @@ func sign(key *ecdsa.PrivateKey, nonce string) (string, error) {
 // ValidXUID reports whether xuid has the decimal form the API accepts.
 func ValidXUID(xuid string) bool { return xuidPattern.MatchString(xuid) }
 
-// Valid reports whether the API would accept this identity in a hello.
+// Valid reports whether the API would accept this identity and played server.
 func (c Config) Valid() bool {
 	switch c.Channel {
 	case "stable", "beta", "nightly":
 	default:
+		return false
+	}
+	if c.Server != "" && (len(c.Server) > maxServerLen || !serverPattern.MatchString(c.Server)) {
 		return false
 	}
 	return c.ClientBuild <= maxBuildNumber && len(c.ClientVersion) <= maxVersionLen && versionPattern.MatchString(c.ClientVersion)
