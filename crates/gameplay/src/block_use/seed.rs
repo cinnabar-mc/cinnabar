@@ -43,8 +43,8 @@ fn same_block(declared: &str, identifier: &str) -> bool {
         identifier.strip_prefix("minecraft:") == Some(declared)
     };
     exact
-        || (identifier == "minecraft:grass_block"
-            && matches!(declared, "grass" | "minecraft:grass"))
+        || (matches!(declared, "grass" | "minecraft:grass")
+            && assets::legacy_resource_pack_block_alias(identifier) == Some("grass"))
 }
 
 #[cfg(test)]
