@@ -146,8 +146,7 @@ impl CommittedGameplayState<'_> {
         } = control
         {
             if replacement {
-                self.speed
-                    .replace_actor(self.session_generation, self.dimension);
+                self.speed.replace_actor(self.session_generation, dimension);
             }
             let mut edited = false;
             if movement_received && movement.is_none() {
@@ -504,7 +503,9 @@ impl CommittedGameplayState<'_> {
                     .apply_server_actor_position(resolved.position, correction.on_ground);
                 SpatialReset::Correction
             }
-            CommittedControlEvent::ChangeDimension { resolved, .. } => {
+            CommittedControlEvent::ChangeDimension {
+                resolved, change, ..
+            } => {
                 let tick = self.movement.completed_tick();
                 // Not a server teleport for HandledTeleport acknowledgement:
                 // drop any armed assertion instead of leaking it across the
@@ -514,8 +515,9 @@ impl CommittedGameplayState<'_> {
                 // boats.
                 self.physics.discard_server_flag_writes();
                 self.physics.end_vehicle_prediction();
+                // One batch can pass through several dimensions, each with its own speed updates.
                 self.speed
-                    .replace_dimension(self.session_generation, self.dimension);
+                    .replace_dimension(self.session_generation, change.dimension);
                 // The player is the same actor, which nothing moves until the client is loaded.
                 let on_ground = self.physics.state().is_some_and(|state| state.on_ground);
                 observe(ControlObservation::Dimension);

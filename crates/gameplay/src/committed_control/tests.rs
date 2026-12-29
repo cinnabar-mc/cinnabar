@@ -189,6 +189,49 @@ fn dimension_observations_bracket_the_authoritative_snap_and_keep_the_speed() {
     assert!(movement.can_advance_physics_frame());
 }
 
+/// The controls of one batch share the newest dimension, but each speed belongs to its own.
+#[test]
+fn a_speed_from_a_dimension_passed_in_one_batch_outlives_it() {
+    let (mut movement, mut physics, mut effects, mut speed) = owners();
+    let position = [10.0, 80.0, 20.0];
+    let change = |sequence, dimension| CommittedControlEvent::ChangeDimension {
+        sequence,
+        change: protocol::ChangeDimensionEvent {
+            dimension,
+            position,
+            ..Default::default()
+        },
+        resolved: ResolvedServerPosition {
+            position,
+            surface_anchor: None,
+        },
+    };
+    let faster = CommittedControlEvent::LocalMovementSpeed {
+        sequence: 2,
+        dimension: 1,
+        movement: Some(attribute(0.25, 0.25, None)),
+        movement_received: true,
+        replacement: false,
+        underwater: None,
+        lava: None,
+        modifiers: Default::default(),
+        tick: 0,
+    };
+    for control in [change(1, 1), faster, change(3, 2)] {
+        CommittedGameplayState {
+            movement: &mut movement,
+            physics: &mut physics,
+            effects: &mut effects,
+            speed: &mut speed,
+            session_generation: 7,
+            dimension: 2,
+            dimension_transfer_active: true,
+        }
+        .apply(control, &NoQueries, |_| {});
+    }
+    assert_eq!(speed.reported_current(), Some(0.25));
+}
+
 #[test]
 fn dimension_destination_and_ready_respawn_preserve_the_global_input_clock() {
     let position = [10.0, 80.0, 20.0];

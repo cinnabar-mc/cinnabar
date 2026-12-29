@@ -576,7 +576,7 @@ fn a_dimension_wait_reports_the_sprint_until_the_first_free_tick() {
     let mut frames = vec![speed_frame(held), speed_frame(held)];
     // The change discards the time of the next frame, which then completes no tick.
     frames.push(super::super::PhysicsFrameInput {
-        elapsed: Duration::ZERO,
+        delta: Duration::ZERO,
         hold: wait,
         ..speed_frame(held)
     });
