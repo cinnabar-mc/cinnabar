@@ -221,6 +221,43 @@ fn a_handoff_cut_off_from_the_camera_stays_visible() {
         [0, 1, 2, 3, 9],
         "covered columns are culled"
     );
+
+    // A search on its own knows nothing of the renderer, whatever its buffer held before.
+    let camera = section(0, -3);
+    stream.cave_visible_sub_chunks_into(camera, &mut shown.scratch, &mut shown.visible);
+    assert_eq!(shown.columns(), [0, 1, 2, 3]);
+}
+
+/// A column that comes back mid-fade is still drawn from its old mesh, whose matrix left the graph
+/// with it. It stays visible until the new mesh has replaced both.
+#[test]
+fn a_column_returning_while_it_fades_stays_visible() {
+    for unlimited in [false, true] {
+        let mut stream = handing_over_row(None);
+        finish_handoffs(&mut stream, 4..9);
+        let column = ChunkKey::new(0, 9, 0);
+        stream.finish_far_handoff(column);
+        // The renderer holds the removal back until the fade ends.
+        stream.dispatch_mesh_jobs_with_limits([0.0; 3], 0, 512);
+        stream.take_mesh_changes();
+        if unlimited {
+            stream.set_full_detail_radius(None);
+        } else {
+            stream.retention.local_player_chunk = Some(ChunkKey::new(0, 8, 0));
+            stream.reevaluate_full_detail();
+        }
+        assert!(!stream.has_pending_full_detail() && stream.wants_mesh(column));
+        assert!(!stream.has_sub_chunk_connectivity(ground(9)));
+        let mut shown = Shown::new();
+        shown.settle(&stream, section(8, -3));
+        assert!(shown.columns().contains(&9), "unlimited {unlimited}");
+
+        stream.set_connectivity(ground(9), Some(::meshing::FaceConnectivity::none()));
+        acknowledge(&mut stream, 9, None);
+        assert!(!stream.leaving_columns().contains(column));
+        shown.settle(&stream, section(8, -3));
+        assert!(shown.columns().contains(&9), "now by its own search");
+    }
 }
 
 /// The renderer draws a withdrawn mesh until it has faded, and only then acknowledges its removal.
@@ -300,6 +337,10 @@ fn a_reentered_handoff_is_culled_again() {
     let sections = stream.residency.connectivity.len();
     stream.retention.local_player_chunk = Some(ChunkKey::new(0, 6, 0));
     stream.reevaluate_full_detail();
+    // The renderer has the returning columns' refreshed meshes.
+    for x in 4..=9 {
+        acknowledge(&mut stream, x, None);
+    }
     assert_eq!(stream.residency.connectivity.len(), sections);
     shown.settle(&stream, camera);
     assert_eq!(shown.columns(), [0, 1, 2], "only those now leaving");

@@ -101,17 +101,30 @@ impl CaveVisibleSet {
             .chain(only_in(self, previous).map(|key| (key, true)))
     }
 
-    /// Replaces the kept columns, reporting the keys that appear and disappear.
+    /// Replaces the kept columns of a set not published yet.
+    pub(crate) fn set_kept(&mut self, kept: KeptColumns) {
+        self.kept = kept;
+    }
+
+    /// Replaces the kept columns, adding the keys that appear and disappear to an update's own
+    /// changes. A key those already removed cancels out when a column brings it back.
     pub(super) fn keep(
         &mut self,
         kept: KeptColumns,
         added: &mut Vec<SubChunkKey>,
         removed: &mut Vec<SubChunkKey>,
     ) {
-        added.extend(
-            kept.missing_from(&self.kept)
-                .filter(|key| !self.marked(key)),
-        );
+        for key in kept
+            .missing_from(&self.kept)
+            .filter(|key| !self.marked(key))
+        {
+            match removed.iter().position(|gone| *gone == key) {
+                Some(at) => {
+                    removed.swap_remove(at);
+                }
+                None => added.push(key),
+            }
+        }
         removed.extend(
             self.kept
                 .missing_from(&kept)
@@ -136,7 +149,8 @@ impl CaveVisibleSet {
         self.members.iter().chain(&self.neighbours).copied()
     }
 
-    /// Empties the set and recentres its window on `camera` with the grid's axis sizes.
+    /// Empties the set, kept columns included, and recentres its window on `camera` with the
+    /// grid's axis sizes.
     pub(super) fn reset(&mut self, camera: SubChunkKey, (xz_bits, y_bits): (u32, u32)) {
         let words = (1_usize << (2 * xz_bits + y_bits)).div_ceil(64);
         if (self.xz_bits, self.y_bits) == (xz_bits, y_bits) && self.bits.len() == words {
@@ -152,6 +166,7 @@ impl CaveVisibleSet {
         self.members.clear();
         self.neighbours.clear();
         self.outside.clear();
+        self.kept = KeptColumns::default();
         let half_xz = i64::from(1_u32 << xz_bits) / 2;
         let half_y = i64::from(1_u32 << y_bits) / 2;
         self.dimension = camera.dimension;
@@ -295,6 +310,7 @@ mod tests {
         let mut rng = Rng(0x5eed_1e4f);
         let mut kept = KeptColumns::default();
         let mut set = CaveVisibleSet::default();
+        let mut reached = HashSet::new();
         for _ in 0..500 {
             let before = shown(&set);
             let previous = set.clone();
@@ -307,16 +323,28 @@ mod tests {
             let (mut added, mut removed) = (Vec::new(), Vec::new());
             if rng.below(4) == 0 {
                 set.reset(SubChunkKey::new(0, 0, 0, 0), (5, 5));
+                reached.clear();
                 for key in &universe {
-                    if rng.below(2) == 0 {
-                        set.insert(*key);
+                    match rng.below(3) {
+                        0 => {
+                            set.insert(*key);
+                            reached.insert(*key);
+                        }
+                        1 => {
+                            set.insert_neighbour(*key);
+                        }
+                        _ => {}
                     }
                 }
-                set.keep(kept.clone(), &mut Vec::new(), &mut Vec::new());
+                set.set_kept(kept.clone());
             } else {
                 let key = universe[rng.below(universe.len() as u64) as usize];
+                reached.insert(key);
                 if set.insert(key) {
                     added.push(key);
+                }
+                if rng.below(3) == 0 {
+                    set.retire_neighbours(|_| false, |key| reached.contains(&key), &mut removed);
                 }
                 set.keep(kept.clone(), &mut added, &mut removed);
                 let mut published = before.clone();

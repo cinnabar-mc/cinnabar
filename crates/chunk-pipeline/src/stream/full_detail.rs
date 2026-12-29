@@ -27,7 +27,7 @@ pub(super) struct FullDetail {
     /// Near-drawn columns past the band, still meshed until far terrain covers them.
     handoffs: BTreeMap<ChunkKey, Handoff>,
     /// Every handoff, plus withdrawn columns until the renderer has given up their meshes, which
-    /// it still draws while they fade.
+    /// it still draws while they fade, and returning ones until it has their new meshes.
     leaving: crate::culling::KeptColumns,
     /// The radius changed and its scan has not visited every column yet.
     limit_changing: bool,
@@ -64,6 +64,13 @@ struct Handoff {
 }
 
 impl FullDetail {
+    /// Starts over, keeping only what the renderer still draws. Returns the rest to be dropped.
+    fn restart(&mut self) -> Self {
+        let mut retired = std::mem::take(self);
+        self.leaving = std::mem::take(&mut retired.leaving);
+        retired
+    }
+
     /// Adds membership and its resumable scan index together.
     fn insert_column(&mut self, column: ChunkKey) {
         if self.columns.insert(column) {
@@ -124,7 +131,7 @@ impl WorldStream {
             && !self.full_detail.scan_residents
             && self.full_detail.scan.is_none()
         {
-            let retired = std::mem::take(&mut self.full_detail);
+            let retired = self.full_detail.restart();
             if !retired.columns.is_empty() || !retired.handoffs.is_empty() {
                 workers::detach(move || drop(retired));
             }
@@ -189,9 +196,10 @@ impl WorldStream {
         }
     }
 
-    /// Ends a withdrawn column's protection once the renderer has acknowledged every removal,
-    /// which it does only after the meshes have faded.
-    pub(super) fn note_mesh_acknowledged(&mut self, column: ChunkKey) {
+    /// Ends a column's protection once it is not handing over and the renderer has acknowledged
+    /// all it was sent: removals, which it applies only after the meshes have faded, or the new
+    /// meshes of a column that came back.
+    pub(super) fn settle_leaving_column(&mut self, column: ChunkKey) {
         if self.full_detail.leaving.contains(column)
             && !self.full_detail.handoffs.contains_key(&column)
             && self
@@ -353,7 +361,7 @@ impl WorldStream {
                         self.refresh_full_detail_column(column);
                         self.connect_air(column);
                         self.full_detail.handoffs.remove(&column);
-                        self.set_leaving(column, false);
+                        self.settle_leaving_column(column);
                     }
                     self.full_detail.insert_column(column);
                 }
@@ -366,7 +374,7 @@ impl WorldStream {
                     self.bump_connectivity_generation();
                 }
                 if self.full_detail.radius.is_none() {
-                    let retired = std::mem::take(&mut self.full_detail);
+                    let retired = self.full_detail.restart();
                     workers::detach(move || drop(retired));
                     self.full_detail.centre = Some(centre);
                 }
@@ -416,8 +424,8 @@ impl WorldStream {
             .collect();
         self.full_detail.insert_column(column);
         self.full_detail.handoffs.remove(&column);
-        self.set_leaving(column, false);
         self.refresh_full_detail_column(column);
+        self.settle_leaving_column(column);
         for neighbour in unconnected {
             self.connect_air(neighbour);
         }

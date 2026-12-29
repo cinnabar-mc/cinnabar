@@ -283,7 +283,7 @@ impl WorldStream {
         }
         // Settled air publishes no removal, so a column of it has none left to wait for.
         for &column in &columns {
-            self.note_mesh_acknowledged(column);
+            self.settle_leaving_column(column);
         }
         if !retired.is_empty() || retired_indexes.is_some() {
             #[cfg(feature = "tracy")]
