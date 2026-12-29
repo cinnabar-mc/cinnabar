@@ -1,5 +1,6 @@
 //! Cuts worn models at the joints a dancing body bends, so armor folds with the limb it covers.
 use super::articulated::{faces, split};
+use crate::pose::{quat_from_euler, rotate_vector};
 use assets::{
     EntityGeometryBone, EntityGeometryCube, EntityGeometryScalar as Scalar, EntityGeometryUv,
 };
@@ -121,13 +122,21 @@ pub fn fold(source: &[EntityGeometryBone]) -> Option<FoldedModel> {
     let mut added = Vec::new();
     let mut folded = Vec::new();
     for (index, bone) in source.iter().enumerate() {
-        let Some((limb, root, upright)) = limb_of(source, index) else {
+        let Some((limb, root, hanging)) = limb_of(source, index) else {
             continue;
         };
         let Some(pivot) = root.pivot.filter(|_| !bone.cubes.is_empty()) else {
             continue;
         };
         let height = pivot[1].get();
+        // Horizontal cuts cross the limb squarely only where nothing is angled.
+        let upright = hanging
+            .iter()
+            .map(|bone| bone.rotation)
+            .chain([bone.bind_pose_rotation])
+            .flatten()
+            .flatten()
+            .all(|angle| angle.get() == 0.0);
         let mut upper = Vec::new();
         let mut pieces = vec![Vec::new(); limb.joints.len()];
         for cube in &bone.cubes {
@@ -137,8 +146,12 @@ pub fn fold(source: &[EntityGeometryBone]) -> Option<FoldedModel> {
                     pieces.extend(piece);
                 }
             } else {
-                let centre = centre_height(cube, bone)? - height;
-                match limb.joints.iter().rposition(|joint| centre < joint.pivot) {
+                // A cube that never draws has no centre and stays where it is.
+                let joint = centre_height(cube, bone, &hanging).and_then(|centre| {
+                    let beyond = |joint: &Joint| centre - height < joint.pivot;
+                    limb.joints.iter().rposition(beyond)
+                });
+                match joint {
                     Some(joint) => pieces[joint].push(cube.clone()),
                     None => upper.push(cube.clone()),
                 }
@@ -172,28 +185,23 @@ pub fn fold(source: &[EntityGeometryBone]) -> Option<FoldedModel> {
     (!folded.is_empty()).then_some(FoldedModel { bones, folded })
 }
 
-/// The limb a worn bone covers, that limb's own bone, and whether every bone from there down is
-/// upright, so horizontal cuts cross the limb squarely.
+/// The limb a worn bone covers, that limb's own bone, and the bones hanging from it down to the
+/// worn one, lowest first. The limb's own bone takes the body's pose, so its rotation never draws.
 fn limb_of(
     bones: &[EntityGeometryBone],
     index: usize,
-) -> Option<(&'static Limb, &EntityGeometryBone, bool)> {
+) -> Option<(&'static Limb, &EntityGeometryBone, Vec<&EntityGeometryBone>)> {
     let mut bone = &bones[index];
-    let mut upright = true;
+    let mut hanging = Vec::new();
     for _ in 0..bones.len() {
         let named = |name: &str| bone.name.eq_ignore_ascii_case(name);
         if UNBENT.into_iter().any(named) || bone.binding.is_some() {
             return None;
         }
-        upright &= bone
-            .rotation
-            .iter()
-            .chain(&bone.bind_pose_rotation)
-            .flatten()
-            .all(|angle| angle.get() == 0.0);
         if let Some(limb) = LIMBS.iter().find(|limb| named(limb.bone)) {
-            return Some((limb, bone, upright));
+            return Some((limb, bone, hanging));
         }
+        hanging.push(bone);
         let parent = bone.parent.as_deref()?;
         bone = bones
             .iter()
@@ -202,8 +210,13 @@ fn limb_of(
     None
 }
 
-/// The height of a cube's centre as drawn, with its own and its bone's bind rotation applied.
-fn centre_height(cube: &EntityGeometryCube, bone: &EntityGeometryBone) -> Option<f32> {
+/// The height of a cube's centre as drawn at rest: turned by its own and its bone's bind rotation,
+/// then by every bone from there up to the limb.
+fn centre_height(
+    cube: &EntityGeometryCube,
+    bone: &EntityGeometryBone,
+    hanging: &[&EntityGeometryBone],
+) -> Option<f32> {
     let mut alone = bone.clone();
     alone.parent = None;
     alone.cubes = Box::new([cube.clone()]);
@@ -212,8 +225,24 @@ fn centre_height(cube: &EntityGeometryCube, bone: &EntityGeometryBone) -> Option
     let drawn =
         render_model::geometry_from_bones(&[alone], (64, 64), render_model::DIAGNOSTIC_RIG_ID)
             .ok()?;
-    let heights = drawn.vertices.iter().map(|vertex| vertex.position[1]);
-    Some(heights.sum::<f32>() / drawn.vertices.len() as f32 * 16.0)
+    let mut centre: [f32; 3] = std::array::from_fn(|axis| {
+        let along = drawn.vertices.iter().map(|vertex| vertex.position[axis]);
+        along.sum::<f32>() / drawn.vertices.len() as f32
+    });
+    for bone in hanging {
+        let Some(rotation) = bone.rotation else {
+            continue;
+        };
+        // Angles turn as in the rest pose, whose X axis is mirrored.
+        let [x, y, z] = rotation.map(Scalar::get);
+        let pivot = render_model::bone_bind_pivot(bone);
+        let turned = rotate_vector(
+            quat_from_euler([-x, -y, z]),
+            std::array::from_fn(|axis| centre[axis] - pivot[axis]),
+        );
+        centre = std::array::from_fn(|axis| turned[axis] + pivot[axis]);
+    }
+    Some(centre[1] * 16.0)
 }
 
 type Pieces = (Option<EntityGeometryCube>, Vec<Option<EntityGeometryCube>>);

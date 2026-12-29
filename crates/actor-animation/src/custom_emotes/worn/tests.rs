@@ -151,6 +151,67 @@ fn an_angled_spike_bends_with_the_joint_it_ends_up_beside() {
 }
 
 #[test]
+fn angled_bones_place_their_cubes_like_angled_cubes() {
+    let joint = |cube: &str, on_cube: &str, on_bone: &str, on_parent: &str| {
+        let source = bones(&format!(
+            r#"[{{"name":"rightArm","pivot":[-5,22,0]}},
+                {{"name":"mount","parent":"rightArm","pivot":[-8,14,0],"rotation":{on_parent}}},
+                {{"name":"spike","parent":"mount","pivot":[-8,14,0],"rotation":{on_bone},"cubes":[
+                    {{{cube},"uv":[0,0],"pivot":[-8,14,0],"rotation":{on_cube}}}]}}]"#
+        ));
+        fold(&source).map(|model| {
+            assert_eq!(model.bones[3].cubes, source[2].cubes, "it moves whole");
+            model.folded[0].joint.to_string()
+        })
+    };
+    let still = "[0,0,0]";
+    let elbow = Some("rightarm.cinnabar_elbow".to_owned());
+    let tall = r#""origin":[-9,14,-1],"size":[2,8,2]"#;
+    assert_eq!(joint(tall, "[0,0,90]", still, still), elbow);
+    assert_eq!(joint(tall, still, "[0,0,90]", still), elbow);
+    assert_eq!(joint(tall, still, still, "[0,0,90]"), elbow);
+    assert_eq!(joint(tall, still, "[0,0,45]", "[0,0,45]"), elbow);
+    assert_eq!(joint(tall, still, "[0,0,-90]", "[0,0,90]"), None);
+    // One way about X lowers this one and the other lifts it.
+    let long = r#""origin":[-9,16,-9],"size":[2,2,8]"#;
+    for (angle, expected) in [("[60,0,0]", Some("wrist")), ("[-60,0,0]", None)] {
+        let expected = expected.map(|joint| format!("rightarm.cinnabar_{joint}"));
+        assert_eq!(joint(long, angle, still, still), expected, "cube {angle}");
+        assert_eq!(joint(long, still, angle, still), expected, "bone {angle}");
+        assert_eq!(joint(long, still, still, angle), expected, "parent {angle}");
+    }
+}
+
+#[test]
+fn a_limb_takes_the_bodys_angle_instead_of_its_own() {
+    let arm = |rotation: &str| {
+        bones(&format!(
+            r#"[{{"name":"rightArm","pivot":[-5,22,0],"rotation":{rotation},"cubes":[
+                {{"origin":[-8,12,-2],"size":[4,12,4],"uv":[40,16]}}]}}]"#
+        ))
+    };
+    let cubes = |source: &[EntityGeometryBone]| {
+        let bones = fold(source).unwrap().bones;
+        bones.into_iter().map(|bone| bone.cubes).collect::<Vec<_>>()
+    };
+    assert_eq!(cubes(&arm("[0,0,30]")), cubes(&arm("[0,0,0]")));
+}
+
+#[test]
+fn an_undrawn_angled_cube_does_not_keep_the_rest_from_bending() {
+    let mut source = bones(
+        r#"[{"name":"leftLeg","pivot":[1.9,12,0],
+            "cubes":[{"origin":[-0.1,0,-2],"size":[4,12,4],"uv":[0,16]}]},
+            {"name":"marker","parent":"leftLeg","pivot":[1.9,2,0],"cubes":[
+                {"origin":[0,1,0],"size":[1,1,1],"uv":[0,0],"rotation":[20,0,0]}]}]"#,
+    );
+    source[1].never_render = Some(true);
+    let model = fold(&source).unwrap();
+    assert_eq!(model.folded.len(), 2);
+    assert_eq!(model.bones[1], source[1]);
+}
+
+#[test]
 fn cut_pieces_keep_the_order_of_vanilla_armor_layers() {
     let source = bones(
         r#"[{"name":"body","pivot":[0,24,0],"cubes":[
