@@ -46,6 +46,35 @@ impl cinnabar::extension::environment::Host for State {
         Ok(Ok(()))
     }
 
+    /// Validate the entire replacement before touching a previous staged request.
+    fn set_hidden_visuals(&mut self, names: Vec<String>) -> Result<Result<(), String>> {
+        use mod_api::presentation::{HiddenVisuals, MAX_HIDDEN_VISUALS, MAX_VISUAL_NAME_BYTES};
+
+        self.environment.write()?;
+        if !self.grants.environment {
+            return Ok(Err("environment capability denied".into()));
+        }
+        if names.len() > MAX_HIDDEN_VISUALS {
+            return Ok(Err("too many visual names".into()));
+        }
+        let mut hidden = HiddenVisuals::default();
+        for name in names {
+            if name.len() > MAX_VISUAL_NAME_BYTES {
+                return Ok(Err("visual name too long".into()));
+            }
+            match name.as_str() {
+                "nausea" => hidden.nausea = true,
+                "blindness" => hidden.blindness = true,
+                "darkness" => hidden.darkness = true,
+                "night-vision" => hidden.night_vision = true,
+                "movement-speed-fov" => hidden.movement_speed_fov = true,
+                _ => return Ok(Err("unknown visual name".into())),
+            }
+        }
+        self.environment.pending_hidden_visuals = Some(hidden);
+        Ok(Ok(()))
+    }
+
     /// Stages a fixed visual clock only with explicit authority and a valid tick.
     fn set_time_override(&mut self, ticks: Option<u32>) -> Result<Result<(), String>> {
         self.environment.write()?;

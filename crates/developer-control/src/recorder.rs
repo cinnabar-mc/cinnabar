@@ -7,7 +7,7 @@ use std::{
     collections::BTreeMap,
     io::{self, Write},
     path::{Path, PathBuf},
-    process::{Child, ChildStdin, Command, Stdio},
+    process::{Command, Stdio},
     sync::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering},
@@ -16,7 +16,7 @@ use std::{
 };
 
 use crossbeam_channel::{Receiver, Sender, TrySendError};
-use video_encode::{Codec, PixelLayout, find_ffmpeg, raw_video_arguments};
+use video_encode::{Codec, Encoder, PixelLayout, find_ffmpeg, raw_video_arguments};
 
 /// Captures buffered ahead of the encoder; beyond this, [`FrameSink::try_push`] refuses.
 const QUEUE_FRAMES: usize = 8;
@@ -43,6 +43,7 @@ pub struct VideoSettings {
     pub path: PathBuf,
     pub fps: u32,
     pub codec: Codec,
+    pub encoder: Encoder,
 }
 
 /// Builds the recorder command line for a separate staging or final output path.
@@ -52,7 +53,8 @@ pub fn ffmpeg_arguments(
     layout: PixelLayout,
     output: &Path,
 ) -> Vec<String> {
-    let mut args = raw_video_arguments(settings.codec, settings.fps, size, layout);
+    let mut args =
+        raw_video_arguments(settings.encoder, settings.codec, settings.fps, size, layout);
     args.push(output.display().to_string());
     args
 }
@@ -90,10 +92,14 @@ pub fn mux_arguments(video: &Path, audio: &Path, output: &Path) -> Vec<String> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Summary {
     pub path: PathBuf,
+    /// The encoder that wrote the video: software when requested hardware failed to start.
+    pub encoder: Encoder,
     pub frames: u64,
     pub size: Option<[u32; 2]>,
     /// Slots whose capture never arrived, filled by repeating the previous frame.
     pub filled: u64,
+    /// Why capture ended early; the video is playable up to there.
+    pub interrupted: Option<String>,
 }
 
 /// Cloneable handle the capture path pushes frames through. Every clone shares one slot,
@@ -189,10 +195,10 @@ impl Recorder {
         self.sink.clone()
     }
 
-    /// Closes every [`FrameSink`] clone and waits for ffmpeg; then muxes `audio` (a WAV) in.
-    /// `scheduled` is every video slot the capture side assigned; slots whose capture was
+    /// Closes every [`FrameSink`] clone and waits for ffmpeg. `scheduled` is every video slot the capture side assigned; slots whose capture was
     /// dropped or never arrived repeat the last frame, so the video spans the whole recording.
-    pub fn finish(mut self, scheduled: u64, audio: Option<&Path>) -> Result<Summary, String> {
+    /// Fails without a single frame; a failed encode leaves no file.
+    pub fn finish(mut self, scheduled: u64) -> Result<Summary, String> {
         self.scheduled.store(scheduled, Ordering::Release);
         self.sink.close();
         let summary = match self.writer.take() {
@@ -201,23 +207,29 @@ impl Recorder {
                 .map_err(|_| "encoder thread panicked".to_owned())??,
             None => return Err("recording already finished".into()),
         };
-        let Some(audio) = audio.filter(|_| summary.frames > 0) else {
-            return Ok(summary);
-        };
-        mux::with_staged_video(&summary.path, find_ffmpeg, |ffmpeg, staged, output| {
-            let status = Command::new(ffmpeg)
-                .args(mux_arguments(staged, audio, output))
-                .stdin(Stdio::null())
-                .status()
-                .map_err(|error| format!("start ffmpeg to mux audio: {error}"))?;
-            if status.success() {
-                Ok(())
-            } else {
-                Err(format!("muxing audio failed ({status})"))
-            }
-        })?;
+        if summary.frames == 0 {
+            return Err(summary.interrupted.unwrap_or_else(|| {
+                "no captured frame reached the encoder, so there is no video".into()
+            }));
+        }
         Ok(summary)
     }
+}
+
+/// Muxes `audio` (a WAV) into a finished `video`, which stays silent if that fails.
+pub fn mux_audio(video: &Path, audio: &Path) -> Result<(), String> {
+    mux::with_staged_video(video, find_ffmpeg, |ffmpeg, staged, output| {
+        let status = Command::new(ffmpeg)
+            .args(mux_arguments(staged, audio, output))
+            .stdin(Stdio::null())
+            .status()
+            .map_err(|error| format!("start ffmpeg to mux audio: {error}"))?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(format!("muxing audio failed ({status})"))
+        }
+    })
 }
 
 impl Drop for Recorder {
@@ -229,7 +241,10 @@ impl Drop for Recorder {
     }
 }
 
+mod input;
 mod mux;
+
+use input::EncoderInput;
 
 fn encode(
     ffmpeg: &Path,
@@ -241,74 +256,65 @@ fn encode(
     let Some(first) = frames.peek() else {
         return Ok(Summary {
             path: settings.path.clone(),
+            encoder: settings.encoder,
             frames: 0,
             size: None,
             filled: 0,
+            interrupted: None,
         });
     };
     let (size, layout) = (first.size, first.layout);
-    let mut child = Command::new(ffmpeg)
-        .args(raw_video_arguments(
-            settings.codec,
-            settings.fps,
-            size,
-            layout,
-        ))
-        .arg(&settings.path)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::inherit())
-        .spawn()
-        .map_err(|error| format!("start ffmpeg: {error}"))?;
-    let stdin = child.stdin.take().ok_or("ffmpeg stdin unavailable")?;
-    let written = finish_child(child, stdin, |stdin| {
-        write_ordered(stdin, frames, size, layout, || {
-            scheduled.load(Ordering::Acquire)
-        })
+    let frame_bytes = size[0] as usize * size[1] as usize * 4;
+    let mut input = EncoderInput::start(settings.encoder, frame_bytes, |encoder| {
+        let settings = VideoSettings {
+            encoder,
+            ..settings.clone()
+        };
+        let mut command = Command::new(ffmpeg);
+        command.args(ffmpeg_arguments(&settings, size, layout, &settings.path));
+        command
+    })?;
+    let mut order = Order::default();
+    let interrupted = write_ordered(&mut order, &mut input, frames, size, layout, || {
+        scheduled.load(Ordering::Acquire)
+    })
+    .err()
+    .map(|error| error.to_string());
+    // A capture error still ends the stream cleanly, which leaves a playable video.
+    let encoder = input.finish().inspect_err(|_| {
+        let _ = std::fs::remove_file(&settings.path);
     })?;
     Ok(Summary {
         path: settings.path.clone(),
-        frames: written.frames,
+        encoder,
+        frames: order.written.frames,
         size: Some(size),
-        filled: written.filled,
+        filled: order.written.filled,
+        interrupted,
     })
-}
-
-fn finish_child<T>(
-    mut child: Child,
-    mut stdin: ChildStdin,
-    write: impl FnOnce(&mut ChildStdin) -> io::Result<T>,
-) -> Result<T, String> {
-    let written = write(&mut stdin).map_err(|error| error.to_string());
-    drop(stdin);
-    let status = child.wait().map_err(|error| error.to_string())?;
-    let written = written?;
-    if !status.success() {
-        return Err(format!("ffmpeg exited with {status}"));
-    }
-    Ok(written)
 }
 
 /// Video slots written to the encoder, and how many repeated the previous frame for a lost capture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) struct Written {
+struct Written {
     pub frames: u64,
     pub filled: u64,
 }
 
-/// Writes frames in index order from zero, holding at most [`REORDER_FRAMES`] early captures.
+/// Writes frames in index order from zero, holding at most [`REORDER_FRAMES`] early captures;
+/// `order` counts what was written even when this fails.
 /// A slot still missing beyond that window, at the end, or up to `scheduled` (read once the
 /// frames end) repeats the previous frame, so a lost capture neither stalls the stream nor
 /// shortens the video; late arrivals are dropped.
-pub(crate) fn write_ordered(
+fn write_ordered(
+    order: &mut Order,
     out: &mut impl Write,
     frames: impl Iterator<Item = Frame>,
     size: [u32; 2],
     layout: PixelLayout,
     scheduled: impl FnOnce() -> u64,
-) -> io::Result<Written> {
+) -> io::Result<()> {
     let frame_bytes = size[0] as usize * size[1] as usize * 4;
-    let mut order = Order::default();
     for frame in frames {
         if frame.size != size || frame.layout != layout || frame.data.len() != frame_bytes {
             return Err(io::Error::other(format!(
@@ -327,8 +333,7 @@ pub(crate) fn write_ordered(
         order.fill_gap(out)?;
         order.write_ready(out)?;
     }
-    order.fill_to(out, scheduled())?;
-    Ok(order.written)
+    order.fill_to(out, scheduled())
 }
 
 /// The writer's position, its early captures by index, and the last image written.
@@ -421,7 +426,21 @@ mod tests {
             path: PathBuf::from("unused.mp4"),
             fps: 60,
             codec: Codec::H264,
+            encoder: Encoder::Software,
         }
+    }
+
+    /// The frames written, by the production writer.
+    fn write_ordered(
+        out: &mut impl Write,
+        frames: impl Iterator<Item = Frame>,
+        size: [u32; 2],
+        layout: PixelLayout,
+        scheduled: impl FnOnce() -> u64,
+    ) -> io::Result<Written> {
+        let mut order = Order::default();
+        super::write_ordered(&mut order, out, frames, size, layout, scheduled)?;
+        Ok(order.written)
     }
 
     /// An encoder output the test can read while `write_ordered` is still consuming frames.
@@ -550,13 +569,15 @@ mod tests {
             frames.iter().for_each(drop);
             Ok(Summary {
                 path: settings.path.clone(),
+                encoder: settings.encoder,
                 frames: scheduled.load(Ordering::Acquire),
                 size: None,
                 filled: 0,
+                interrupted: None,
             })
         })
         .unwrap();
-        assert_eq!(recorder.finish(25, None).unwrap().frames, 25);
+        assert_eq!(recorder.finish(25).unwrap().frames, 25);
     }
 
     #[test]
@@ -566,9 +587,11 @@ mod tests {
             let _ = gate.recv();
             Ok(Summary {
                 path: settings.path.clone(),
+                encoder: settings.encoder,
                 frames: frames.iter().count() as u64,
                 size: None,
                 filled: 0,
+                interrupted: None,
             })
         })
         .unwrap();
@@ -589,10 +612,7 @@ mod tests {
         });
         assert_eq!(*refused.lock().unwrap(), 100 - QUEUE_FRAMES as u64);
         drop(release);
-        assert_eq!(
-            recorder.finish(100, None).unwrap().frames,
-            QUEUE_FRAMES as u64
-        );
+        assert_eq!(recorder.finish(100).unwrap().frames, QUEUE_FRAMES as u64);
     }
 
     #[test]
@@ -600,9 +620,11 @@ mod tests {
         let recorder = Recorder::with_encoder(settings(), |settings, frames, _| {
             Ok(Summary {
                 path: settings.path.clone(),
+                encoder: settings.encoder,
                 frames: frames.iter().count() as u64,
                 size: None,
                 filled: 0,
+                interrupted: None,
             })
         })
         .unwrap();
@@ -617,6 +639,17 @@ mod tests {
             finished.load(Ordering::Acquire)
         });
         assert!(sink.push(frame(0, 0)).is_err());
+    }
+
+    /// Losing every readback must not pass for a finished video.
+    #[test]
+    fn a_recording_without_a_frame_fails() {
+        let recorder = Recorder::with_encoder(settings(), |settings, frames, scheduled| {
+            encode(Path::new("no-such-ffmpeg"), settings, frames, scheduled)
+        })
+        .unwrap();
+        let error = recorder.finish(30).unwrap_err();
+        assert!(error.contains("no captured frame"), "{error}");
     }
 
     #[test]
@@ -634,18 +667,22 @@ mod tests {
             path: PathBuf::from("clip.mp4"),
             fps: 60,
             codec: Codec::Hevc,
+            encoder: Encoder::VideoToolbox,
         };
-        let args = raw_video_arguments(
-            settings.codec,
-            settings.fps,
+        let args = ffmpeg_arguments(
+            &settings,
             [1920, 1080],
             PixelLayout::Bgra,
+            Path::new("staged.mp4"),
         );
         let joined = args.join(" ");
         assert!(joined.contains("-pix_fmt bgra -video_size 1920x1080 -framerate 60 -i -"));
-        assert!(joined.contains("libx265"));
-        assert!(joined.contains("-pix_fmt yuv420p -movflags +faststart"));
+        assert!(joined.contains("-c:v hevc_videotoolbox"));
+        assert!(joined.ends_with("-movflags +faststart staged.mp4"));
         let mux = mux_arguments(Path::new("v.mp4"), Path::new("a.wav"), Path::new("o.mp4"));
         assert!(mux.join(" ").contains("-c:v copy -c:a aac"));
     }
+
+    #[cfg(unix)]
+    mod failing_hardware;
 }

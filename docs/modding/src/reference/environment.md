@@ -6,7 +6,7 @@
 
 Local presentation only; no world mutation or outbound packets.
 
-**Grants:** `environment` for weather, time and fog; `fullbright` for lighting.
+**Grants:** `environment` for weather, time, fog and hidden visuals; `fullbright` for lighting.
 
 ## Types
 
@@ -97,7 +97,19 @@ set-fog-suppression: func(mediums: fog-mediums) -> result<_, string>;
 
 Retained local fog suppression: the view skips the distance fog of each listed medium, and
 the empty set restores native fog. Loaded mods' requests combine. Blindness and darkness
-bring the native fog back while active, and server boss fog still applies. Requires the
+bring the native fog back while visible, and server boss fog still applies. Requires the
 environment grant.
 
 Types: [`fog-mediums`](environment.md#type-fog-mediums).
+
+<a id="set-hidden-visuals"></a>
+
+### `set-hidden-visuals`
+
+```wit
+set-hidden-visuals: func(names: list<string>) -> result<_, string>;
+```
+
+Replace this mod's retained set of hidden local visuals. Names are nausea, blindness,
+darkness, night-vision and movement-speed-fov. Unknown names reject the whole request.
+Sets combine across mods. An empty list clears this mod's set. Requires environment.

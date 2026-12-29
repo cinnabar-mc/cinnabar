@@ -3696,6 +3696,7 @@ dependencies = [
  "mio",
  "serde",
  "serde_json",
+ "tempfile",
  "test-time",
  "uuid",
  "video-encode",
@@ -9912,6 +9913,9 @@ name = "video-encode"
 version = "0.4.4"
 dependencies = [
  "serde",
+ "serde_json",
+ "tempfile",
+ "test-time",
 ]
 
 [[package]]

@@ -136,41 +136,51 @@ fn native_toggle_height(app: &App, dpi: DpiScale) -> f32 {
 
 #[test]
 fn gui_scale_minimum_on_high_dpi_resizes_native_menu_text_controls_and_pointer() {
-    let mut app = settings_app(true, None);
-    app.world_mut()
-        .resource_mut::<MenuRuntime>()
-        .activate(MenuAction::Navigate(MenuScreen::Settings));
-    let physical = [1280, 720];
     let dpi = DpiScale::new(2.0).unwrap();
-    let before = build_menu(&mut app, physical, dpi.get());
-    let before_toggle = native_toggle_height(&app, dpi);
     let point = UiPoint::new(120.0, 90.0).unwrap();
-    let before_pointer = app
-        .world()
-        .resource::<UiPresentationResource>()
-        .inventory_gui_point(point, physical, dpi.get())
-        .unwrap();
-    app.world_mut()
-        .resource_mut::<MenuRuntime>()
-        .activate(MenuAction::SettingsScale(
-            ui::GuiScalePercent::new(50).unwrap(),
-        ));
-    let after = build_menu(&mut app, physical, dpi.get());
-    assert!(largest_font_quad_height(&before) > 0.0);
-    assert_eq!(
-        largest_font_quad_height(&after),
-        largest_font_quad_height(&before) / 2.0,
-        "native scale 1 is half scale 2 even when the platform DPI is 2"
-    );
-    assert_eq!(native_toggle_height(&app, dpi), before_toggle / 2.0);
-    assert_ne!(before.revision, after.revision);
-    let presentation = app.world().resource::<UiPresentationResource>();
-    assert_eq!(
-        presentation
+    // Half scale fits above the menu floor at 1080p. At 720p the normal scale is already the
+    // floor, so the menu keeps its size while gameplay coordinates still follow the setting.
+    for (physical, menu_ratio) in [([1920, 1080], 0.5), ([1280, 720], 1.0)] {
+        let mut app = settings_app(true, None);
+        app.world_mut()
+            .resource_mut::<MenuRuntime>()
+            .activate(MenuAction::Navigate(MenuScreen::Settings));
+        let before = build_menu(&mut app, physical, dpi.get());
+        let before_toggle = native_toggle_height(&app, dpi);
+        let before_pointer = app
+            .world()
+            .resource::<UiPresentationResource>()
             .inventory_gui_point(point, physical, dpi.get())
-            .unwrap(),
-        [before_pointer[0] * 2.0, before_pointer[1] * 2.0]
-    );
+            .unwrap();
+        app.world_mut()
+            .resource_mut::<MenuRuntime>()
+            .activate(MenuAction::SettingsScale(
+                ui::GuiScalePercent::new(50).unwrap(),
+            ));
+        let after = build_menu(&mut app, physical, dpi.get());
+        assert!(largest_font_quad_height(&before) > 0.0);
+        assert_eq!(
+            largest_font_quad_height(&after),
+            largest_font_quad_height(&before) * menu_ratio,
+            "menu text at {physical:?} with a platform DPI of 2"
+        );
+        assert_eq!(
+            native_toggle_height(&app, dpi),
+            before_toggle * menu_ratio,
+            "menu controls at {physical:?} with a platform DPI of 2"
+        );
+        if menu_ratio < 1.0 {
+            assert_ne!(before.revision, after.revision);
+        }
+        let presentation = app.world().resource::<UiPresentationResource>();
+        assert_eq!(
+            presentation
+                .inventory_gui_point(point, physical, dpi.get())
+                .unwrap(),
+            [before_pointer[0] * 2.0, before_pointer[1] * 2.0],
+            "gameplay pointer at {physical:?}"
+        );
+    }
 }
 
 #[test]
@@ -275,12 +285,32 @@ fn gui_scale_keeps_the_saved_percentage_after_resize() {
         ));
     app.update();
     let capped = build_menu(&mut app, [1280, 720], 1.0);
-    assert!(body_glyph_height(&capped) < body_glyph_height(&smaller));
+    assert_eq!(
+        body_glyph_height(&capped),
+        body_glyph_height(&smaller),
+        "menu text at the readable floor does not shrink further"
+    );
+    let hud_scale = |app: &App, physical| {
+        app.world()
+            .resource::<UiPresentationResource>()
+            .effective_gui_scale(physical)
+    };
+    assert_eq!(
+        hud_scale(&app, [1280, 720]),
+        ui::gui_scale([1280, 720], None) as f32 / 2.0,
+        "the HUD follows the saved percentage below the menu floor"
+    );
     let menu = app.world().resource::<MenuRuntime>();
     assert_eq!(menu.view().gui_scale_percent.get(), 50);
     assert!(menu.view().gui_scale_modified);
     let restored = build_menu(&mut app, [1920, 1080], 1.0);
     assert!(body_glyph_height(&restored) < body_glyph_height(&automatic));
+    assert_eq!(
+        hud_scale(&app, [1920, 1080]),
+        ui::gui_scale([1920, 1080], None) as f32 / 2.0
+    );
+    let menu = app.world().resource::<MenuRuntime>();
+    assert_eq!(menu.view().gui_scale_percent.get(), 50);
 }
 
 #[test]
