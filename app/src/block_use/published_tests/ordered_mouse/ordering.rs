@@ -721,7 +721,8 @@ fn unordered_mod_selection_announces_equipment_before_the_same_frame_throw() {
 /// A wheel edge starts at the player's actual slot, even if an older tick just drained.
 #[test]
 fn ordered_mouse_mod_selection_yields_to_a_newer_wheel_edge() {
-    let (mut world, _captured) = selection_fixture();
+    let (mut world, mut captured) = selection_fixture();
+    world.insert_resource(crate::modding::inventory::inventory_guest());
     world.init_resource::<crate::modding::inventory::DeferredSelection>();
     older_tick(&mut world);
     world
@@ -734,7 +735,18 @@ fn ordered_mouse_mod_selection_yields_to_a_newer_wheel_edge() {
     );
     flush_movement(&mut world);
     next_slot(&mut world);
-    mouse_frame(&mut world, MouseButton::Left, &[]);
+    tap(&mut world, MouseButton::Left);
+    route_mouse(&mut world, MouseButton::Left, &[], |_| {});
+    world
+        .run_system_cached(crate::modding::inventory::apply_inventory_requests)
+        .unwrap();
+    assert!(
+        world
+            .resource::<crate::modding::inventory::DeferredSelection>()
+            .pending()
+    );
+    admit_mouse(&mut world);
+    assert_eq!(actor_order(&mut captured), [(ActorUseAction::Attack, 1)]);
     assert!(
         !world
             .resource::<crate::modding::inventory::DeferredSelection>()

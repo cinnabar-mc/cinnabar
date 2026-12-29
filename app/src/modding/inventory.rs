@@ -160,7 +160,7 @@ fn settle_deferred_selection(
     deferred.0.is_some()
 }
 
-pub(super) fn apply_inventory_requests(
+pub(crate) fn apply_inventory_requests(
     extension: Option<ResMut<ModRuntime>>,
     mut player_runtime: ResMut<client_state::PlayerRuntime>,
     mut item_use: ResMut<ItemUseRuntime>,
@@ -181,12 +181,14 @@ pub(super) fn apply_inventory_requests(
     if !active {
         deferred.0 = None;
     } else if deferred.0.is_some() {
+        // Keep the carried choice staged even if its release cleared at the end of
+        // the last frame. A new request below can replace it, and the interaction
+        // drain checks newer player choices before applying what remains.
         let running = extension.as_deref().filter(|runtime| !runtime.suspended);
         deferred.retain_owner(running.into_iter().flat_map(|runtime| {
             (0..runtime.hosts.host_count())
                 .filter_map(|index| runtime.hosts.host(index).inventory_owner())
         }));
-        deferred.settle_tracked(scope, &mut player_runtime, &mut item_use, &movement);
     }
     let Some(mut extension) = extension else {
         return;
@@ -263,10 +265,32 @@ fn swap_offhand(
     ui.mod_swap_offhand(player, slot)
 }
 
+/// Keeps a selection's owner live across the scheduled inventory pass.
+#[cfg(test)]
+pub(crate) fn inventory_guest() -> ModRuntime {
+    let guest = br#"(component
+        (core module $m (func (export "init")) (func (export "frame")))
+        (core instance $i (instantiate $m))
+        (func (export "init") (canon lift (core func $i "init")))
+        (func (export "frame") (canon lift (core func $i "frame"))))"#;
+    let dir = tempfile::tempdir().unwrap();
+    let host = mod_host::ModHost::load_snapshot_with_grants(
+        &dir.path().join("selection.wat"),
+        guest,
+        mod_host::ModGrants {
+            inventory: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    ModRuntime::new(host, super::registration::HostMetadata::environment(0))
+}
+
 /// Applies one committed selection for the current world through the production request path.
 #[cfg(test)]
 pub(crate) fn apply_selection(
     In(slot): In<u8>,
+    runtime: Option<Res<ModRuntime>>,
     mut player: ResMut<client_state::PlayerRuntime>,
     mut item_use: ResMut<ItemUseRuntime>,
     movement: Res<MovementTicker>,
@@ -281,8 +305,11 @@ pub(crate) fn apply_selection(
         dimension,
         slot,
     };
+    let owner = runtime.map_or(1, |runtime| {
+        runtime.hosts.host(0).inventory_owner().unwrap()
+    });
     apply_request(
-        (1, &request),
+        (owner, &request),
         scope,
         &mut player,
         &mut ui,
