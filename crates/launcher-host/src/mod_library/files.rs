@@ -106,21 +106,68 @@ pub(super) fn remove<B: Backend>(
         fs::remove_file(&moved[0].0).map_err(failed)
     })();
     if let Err(error) = result {
-        for (staged, file) in moved.iter().rev() {
-            if let Err(restore) = fs::rename(staged, file) {
-                // Dropping the directory would delete what could not be put back.
-                let kept = staging.keep();
-                return Err(format!(
-                    "{error} Its files remain in {}: {restore}",
-                    kept.display()
-                ));
-            }
-        }
-        return Err(error);
+        return Err(rollback_removal(staging, &moved, error));
     }
     staging
         .close()
         .map_err(|error| format!("Removed the mod, but could not delete its saved data: {error}"))
+}
+
+/// Puts staged files back without replacing anything that appeared during removal.
+fn rollback_removal(
+    staging: tempfile::TempDir,
+    moved: &[(PathBuf, &Path)],
+    error: String,
+) -> String {
+    let mut failure = None;
+    for (staged, file) in moved.iter().rev() {
+        if let Err(restore) = restore_staged(staged, file) {
+            failure.get_or_insert(restore);
+        }
+    }
+    if let Some(restore) = failure {
+        // Keep any files that could not be put back for recovery.
+        let kept = staging.keep();
+        return format!("{error} Its files remain in {}: {restore}", kept.display());
+    }
+    error
+}
+
+/// Restores one staged file while leaving its bytes owned by the staging directory on error.
+fn restore_staged(staged: &Path, file: &Path) -> std::io::Result<()> {
+    let mut path = tempfile::TempPath::try_from_path(staged)?;
+    path.disable_cleanup(true);
+    path.persist_noclobber(file).map_err(|error| error.error)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rollback_keeps_a_replacement_and_restores_other_files() {
+        let root = tempfile::tempdir().unwrap();
+        let staging = tempfile::tempdir_in(root.path()).unwrap();
+        let component = root.path().join("guest.wasm");
+        let companion = root.path().join("guest.settings.json");
+        let original_component = staging.path().join("0");
+        let original_companion = staging.path().join("1");
+        fs::write(&original_component, b"original component").unwrap();
+        fs::write(&original_companion, b"original companion").unwrap();
+        fs::write(&companion, b"new companion").unwrap();
+        let moved = [
+            (original_component, component.as_path()),
+            (original_companion.clone(), companion.as_path()),
+        ];
+        let error = rollback_removal(staging, &moved, "removal failed".into());
+        assert!(error.contains("Its files remain in"));
+        assert_eq!(fs::read(&component).unwrap(), b"original component");
+        assert_eq!(fs::read(&companion).unwrap(), b"new companion");
+        assert_eq!(
+            fs::read(&original_companion).unwrap(),
+            b"original companion"
+        );
+    }
 }
 
 /// Recognizes the component extension accepted by the Mods tab.

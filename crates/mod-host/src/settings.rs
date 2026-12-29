@@ -1,5 +1,6 @@
 //! A single coalescing persistence lane for the selected component's companion.
 
+use crate::runtime::storage::Job;
 use std::{
     fs::OpenOptions,
     io::{self, Write},
@@ -14,7 +15,7 @@ use std::{
 #[derive(Default)]
 struct Pending {
     json: Option<String>,
-    storage: Vec<crate::runtime::storage::Job>,
+    storage: Vec<(PathBuf, Vec<Job>)>,
     error: Option<String>,
     closing: bool,
 }
@@ -114,10 +115,13 @@ impl SettingsWriter {
         &self.documents
     }
 
-    /// Components sharing only a settings file must not exchange lanes, or one would write its
-    /// documents into the other's file.
-    pub fn shares_lane(&self, other: &Self) -> bool {
-        self.destination == other.destination && self.documents == other.documents
+    /// Reuses the predecessor's writer for a shared settings path. Document paths stay with
+    /// their component, and jobs already on the lane retain the path they were queued for.
+    pub fn inherit_lane(&mut self, previous: &mut Self) {
+        if self.destination == previous.destination {
+            std::mem::swap(self, previous);
+            std::mem::swap(&mut self.documents, &mut previous.documents);
+        }
     }
 
     pub fn activate(&mut self) {
@@ -136,7 +140,6 @@ impl SettingsWriter {
         let shared = Arc::new(Shared::default());
         let thread_shared = Arc::clone(&shared);
         let worker_destination = destination.clone();
-        let worker_documents = documents.clone();
         let worker = thread::Builder::new()
             .name("cinnabar-mod-settings".into())
             .spawn(move || {
@@ -160,8 +163,8 @@ impl SettingsWriter {
                         };
                         (pending.json.take(), std::mem::take(&mut pending.storage))
                     };
-                    if !storage.is_empty() {
-                        crate::runtime::storage::Job::run(storage, &worker_documents);
+                    for (documents, jobs) in storage {
+                        Job::run(jobs, &documents);
                     }
                     let Some(json) = json else {
                         continue;
@@ -202,18 +205,30 @@ impl SettingsWriter {
     }
 
     /// Never coalesce a document operation or block on disk during publication.
-    pub fn submit_storage(&self, jobs: Vec<crate::runtime::storage::Job>) {
+    pub fn submit_storage(&self, mut jobs: Vec<Job>) {
         let mut pending = self
             .shared
             .pending
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        for job in jobs {
-            if pending.storage.len() == mod_api::storage::MAX_STORAGE_REQUESTS {
+        let queued: usize = pending.storage.iter().map(|(_, batch)| batch.len()).sum();
+        let remaining = mod_api::storage::MAX_STORAGE_REQUESTS - queued;
+        if jobs.len() > remaining {
+            for job in jobs.drain(remaining..) {
                 job.refuse();
-            } else {
-                pending.storage.push(job);
             }
+        }
+        if jobs.is_empty() {
+            return;
+        }
+        if let Some((_, queued)) = pending
+            .storage
+            .last_mut()
+            .filter(|(path, _)| *path == self.documents)
+        {
+            queued.append(&mut jobs);
+        } else {
+            pending.storage.push((self.documents.clone(), jobs));
         }
         self.shared.wake.notify_one();
     }
@@ -279,6 +294,54 @@ pub(crate) fn replace(
 mod tests {
     use super::*;
     use std::sync::mpsc;
+
+    #[test]
+    fn successor_keeps_the_ordered_settings_lane_across_document_paths() {
+        let (started, waiting) = mpsc::sync_channel(0);
+        let (release, released) = mpsc::sync_channel(0);
+        let writes = Arc::new(Mutex::new(Vec::new()));
+        let recorded = Arc::clone(&writes);
+        let destination = PathBuf::from("notes.settings.json");
+        let mut predecessor = SettingsWriter::start(
+            destination.clone(),
+            PathBuf::from("notes.wat.documents"),
+            move |_, json| {
+                if json == "old" {
+                    started.send(()).unwrap();
+                    released.recv().unwrap();
+                }
+                recorded
+                    .lock()
+                    .unwrap()
+                    .push(("original lane", json.to_owned()));
+                Ok(())
+            },
+        )
+        .unwrap();
+        let recorded = Arc::clone(&writes);
+        let successor_documents = PathBuf::from("notes.wasm.documents");
+        let mut successor =
+            SettingsWriter::start(destination, successor_documents.clone(), move |_, json| {
+                recorded.lock().unwrap().push(("new lane", json.to_owned()));
+                Ok(())
+            })
+            .unwrap();
+        predecessor.submit("old".into());
+        waiting.recv().unwrap();
+        successor.inherit_lane(&mut predecessor);
+        successor.submit("new".into());
+        release.send(()).unwrap();
+        assert_eq!(successor.documents(), successor_documents);
+        drop(predecessor);
+        drop(successor);
+        assert_eq!(
+            *writes.lock().unwrap(),
+            [
+                ("original lane", "old".into()),
+                ("original lane", "new".into())
+            ]
+        );
+    }
 
     #[test]
     fn latest_pending_document_is_coalesced_and_flushed_on_shutdown() {

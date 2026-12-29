@@ -189,6 +189,10 @@ impl Backend for Fixture {
         {
             fs::write(directory.join("selection"), "").unwrap();
         }
+        let paused = directory.join("paused");
+        if fs::read_to_string(&paused).is_ok_and(|value| Path::new(&value) == component) {
+            fs::remove_file(paused).map_err(|error| error.to_string())?;
+        }
         fs::write(directory.join("receipt"), &request).unwrap();
         Ok(request.into_bytes())
     }
@@ -611,6 +615,23 @@ fn marketplace_expanded_grants_keep_the_old_version_until_the_new_one_is_enabled
     let successor = mod_api::storage::companion(&next);
     assert!(!successor.exists());
     assert_eq!(fs::read(&documents).unwrap(), b"previous");
+    fs::remove_file(&documents).unwrap();
+    fs::create_dir(&documents).unwrap();
+    let result = super::marketplace::enable::<Fixture>(
+        &next,
+        &config,
+        "enable-new".into(),
+        &guard,
+        3000,
+        &mut |_| Ok(Permit(Arc::new(AtomicBool::new(true)))),
+    );
+    assert!(result.is_err(), "the predecessor's companion is unreadable");
+    assert_eq!(Fixture::registered(&config)[0].component(), old);
+    assert!(!config.join("paused").exists());
+    assert!(old.exists());
+    assert!(!successor.exists());
+    fs::remove_dir(&documents).unwrap();
+    fs::write(&documents, b"previous").unwrap();
     super::marketplace::enable::<Fixture>(
         &next,
         &config,

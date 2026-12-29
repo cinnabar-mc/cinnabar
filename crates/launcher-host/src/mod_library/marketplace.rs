@@ -152,22 +152,41 @@ pub(super) fn retire<B: Backend>(
     guard: &Guard,
     retire_runtime: &mut impl FnMut(&B::Receipt) -> Result<B::Permit, String>,
 ) -> Result<(), String> {
-    let receipt = B::forget(registration, previous, request)?;
+    let transfer = successor.filter(|successor| {
+        !B::registered(registration)
+            .iter()
+            .any(|entry| same_path(entry.component(), successor))
+    });
+    let receipt = if let Some(successor) = transfer {
+        let pause = B::pause_marketplace(registration, previous, request.clone())?;
+        let prepare_removal = (|| {
+            let permit = retire_runtime(&pause)?;
+            B::confirm(&pause, registration)?;
+            permit.confirm()?;
+            if permit.shared_companion(&B::settings_companion(previous))
+                || permit.shared_companion(&B::settings_companion(successor))
+            {
+                return Err("Marketplace settings still have a running writer.".into());
+            }
+            copy_settings::<B>(previous, successor)?;
+            B::confirm(&pause, registration)?;
+            permit.confirm()?;
+            B::forget(registration, previous, request)
+        })();
+        match prepare_removal {
+            Ok(receipt) => receipt,
+            Err(error) => {
+                B::resume_marketplace(registration, &pause)
+                    .map_err(|resume| format!("{error} Could not resume predecessor: {resume}"))?;
+                return Err(error);
+            }
+        }
+    } else {
+        B::forget(registration, previous, request)?
+    };
     let permit = retire_runtime(&receipt)?;
     B::confirm(&receipt, registration)?;
     permit.confirm()?;
-    if let Some(successor) = successor
-        && !B::registered(registration)
-            .iter()
-            .any(|entry| same_path(entry.component(), successor))
-    {
-        if permit.shared_companion(&B::settings_companion(previous))
-            || permit.shared_companion(&B::settings_companion(successor))
-        {
-            return Err("Marketplace settings still have a running writer.".into());
-        }
-        copy_settings::<B>(previous, successor)?;
-    }
     // A locked file keeps the source and its companions, so recovery can retry every file.
     files::remove::<B>(previous, registration, &receipt, &permit)?;
     crate::marketplace::retire_receipt(previous, guard).map_err(|e| e.to_string())

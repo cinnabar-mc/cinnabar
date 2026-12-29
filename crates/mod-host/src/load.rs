@@ -224,9 +224,8 @@ impl ModHost {
         if let Some(previous) = previous
             && let (Some(next), Some(old)) =
                 (&mut self.settings_writer, &mut previous.settings_writer)
-            && next.shares_lane(old)
         {
-            std::mem::swap(next, old);
+            next.inherit_lane(old);
         }
         if let Some(writer) = self.settings_writer.as_mut() {
             writer.activate();
