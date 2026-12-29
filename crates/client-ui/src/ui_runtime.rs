@@ -263,16 +263,17 @@ impl UiRuntime {
     }
 
     /// Retains the local player's own MobEquipment echo. Like vanilla, an offhand echo changes
-    /// nothing: the local offhand is only ever read from the inventory ledger.
+    /// nothing: the local offhand is only ever read from the inventory ledger. Whether the
+    /// selection or the retained equipment changed.
     pub fn retain_local_selected_equipment(
         &mut self,
         player_runtime: &mut player_state::PlayerState,
         fifo_sequence: u64,
         event: EquipmentEvent,
-    ) {
+    ) -> bool {
         player_runtime
             .inventory
-            .retain_local_selected_equipment(fifo_sequence, event);
+            .retain_local_selected_equipment(fifo_sequence, event)
     }
 
     pub const fn hud(&self) -> &HudStore {

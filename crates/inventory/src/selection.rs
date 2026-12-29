@@ -64,18 +64,37 @@ impl InventorySession {
         Arc::make_mut(&mut self.equipment_router).route(session, sequence, event)
     }
     /// Retain a main-hand server selection without allowing offhand traffic to change selection.
-    pub fn retain_local_selected_equipment(&mut self, fifo_sequence: u64, event: EquipmentEvent) {
+    /// Returns whether it changed the selection or the retained equipment.
+    pub fn retain_local_selected_equipment(
+        &mut self,
+        fifo_sequence: u64,
+        event: EquipmentEvent,
+    ) -> bool {
         if event.handedness == Some(protocol::ActorHandedness::Left) {
-            return;
+            return false;
         }
+        let selection = |session: &Self| {
+            (
+                session.server_selected_slot,
+                session.local_selected_slot,
+                session.pending_hotbar_selection,
+            )
+        };
+        let previous = selection(self);
         if event.selected_slot < protocol::HOTBAR_SLOT_COUNT {
             self.apply_server_selected_slot(event.selected_slot);
         }
+        let restated = selection(self) == previous
+            && self
+                .local_selected_equipment
+                .as_ref()
+                .is_some_and(|retained| retained.event == event);
         self.local_selected_equipment = Some(SequencedLocalEquipment {
             session_id: self.session_id,
             fifo_sequence,
             event,
         });
+        !restated
     }
     /// Predict a slot and retain the latest command until transport accepts it.
     pub fn queue_local_hotbar_selection(&mut self, slot: u8, game_mode: Option<PlayerGameMode>) {

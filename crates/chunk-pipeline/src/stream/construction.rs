@@ -163,6 +163,7 @@ impl WorldStream {
                 chunk_data_offloaded: false,
                 commit_steps: 0,
                 urgent_work_due: false,
+                ingress_draining: false,
             },
             retention: Retention {
                 landing_columns: VecDeque::new(),
