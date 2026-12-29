@@ -13,9 +13,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod local_player_facts;
+
 /// Captures one bounded history and one outstanding asynchronous core status request.
 #[derive(Default)]
 pub(super) struct ModuleObserver {
+    local: local_player_facts::Cache,
     scope: Option<(u64, i32)>,
     server_revision: u64,
     attack_revision: u64,
@@ -458,9 +461,38 @@ impl ModuleObserver {
         }
     }
 
-    /// Observes native owners without depending on gameplay input capture. Actor lives are
-    /// published only when a mod may read them.
+    /// Observes native owners without depending on gameplay input capture. Local player facts
+    /// need only a live session, so they also reach mods in worlds without a stable identity.
     pub(super) fn capture(
+        &mut self,
+        gameplay: &GameplayContext<'_>,
+        ui: &UiRuntime,
+        world: Option<&WorldObservation>,
+        player: &player_state::PlayerState,
+        interaction: Option<&super::interaction::ModInteraction>,
+        readers: &super::presentation_facts::Readers,
+    ) -> (ModuleObservations, BlockPick) {
+        let (mut modules, block_pick) =
+            self.capture_world(gameplay, ui, world, player, interaction, readers.actors);
+        match gameplay.live_authority(ui) {
+            Some((session, authority))
+                if readers.player && player.facts.session_id() == session =>
+            {
+                self.local.capture(
+                    &mut modules,
+                    (session, authority.current_dimension()),
+                    authority,
+                    &player.facts,
+                    gameplay.physics.as_deref(),
+                );
+            }
+            _ => self.local = Default::default(),
+        }
+        (modules, block_pick)
+    }
+
+    /// Observes one identified world. Actor lives are published only when a mod may read them.
+    fn capture_world(
         &mut self,
         gameplay: &GameplayContext<'_>,
         ui: &UiRuntime,
@@ -586,6 +618,7 @@ impl ModuleObserver {
             } else {
                 Default::default()
             },
+            ..Default::default()
         };
         (modules, block_pick)
     }

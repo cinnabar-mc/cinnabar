@@ -77,6 +77,13 @@ pub const MAX_DISPLAY_BAR_TITLE_BYTES: usize = 16_384;
 pub const MAX_OPEN_FORM_BYTES: usize = 65_536;
 /// Bounds for read-only local player-state payloads.
 pub const MAX_PLAYER_STATE_EFFECTS: usize = 32;
+/// Shared player-state allowance, including denied reads.
+pub const MAX_PLAYER_STATE_READS: u32 = 8;
+pub const MAX_PLAYER_ATTRIBUTES: usize = 128;
+pub const MAX_PLAYER_ATTRIBUTE_NAME_BYTES: usize = 256;
+/// Bounds for each active name list and each name, including the game mode.
+pub const MAX_PLAYER_STATE_NAMES: usize = 32;
+pub const MAX_PLAYER_STATE_NAME_BYTES: usize = 32;
 pub const MAX_ITEM_IDENTIFIER_BYTES: usize = 128;
 /// Personal attack overrides never extend actor selection beyond this local bound.
 pub const MAX_ENTITY_REACH_BLOCKS: f32 = 6.0;

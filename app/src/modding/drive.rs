@@ -344,7 +344,7 @@ pub(super) fn drive_mod(
         world_observation.as_ref(),
         &player_runtime,
         Some(&interaction),
-        readers.actors,
+        &readers,
     );
     modules.display = display;
     let (chat, sidebar) = snapshots.hud(

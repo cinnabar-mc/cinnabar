@@ -142,6 +142,11 @@ The guest's `budget.remaining-fuel` reports its cumulative invocation allowance 
 | `mod_api::MAX_COMBAT_READ_EVENTS` | 4 | Combat events per incremental read. |
 | `mod_api::MAX_COMBAT_LIFE_READS` | 64 | Event sequences per combat-life lookup. |
 | `mod_api::MAX_FACT_READS` | 128 | Fact reads per callback. |
+| `mod_api::MAX_PLAYER_STATE_READS` | 8 | Shared player-state reads, including denied calls. |
+| `mod_api::MAX_PLAYER_ATTRIBUTES` | 128 | Replicated local attribute rows. |
+| `mod_api::MAX_PLAYER_ATTRIBUTE_NAME_BYTES` | 256 | Bytes per attribute name. |
+| `mod_api::MAX_PLAYER_STATE_NAMES` | 32 | Names per ability or movement list. |
+| `mod_api::MAX_PLAYER_STATE_NAME_BYTES` | 32 | Bytes per ability, movement state or game mode name. |
 | `mod_api::MAX_DISPLAY_READS` | 8 | Display revision, text, boss bar and form reads combined per callback. |
 | `mod_api::MAX_DISPLAY_TEXTS` | 6 | Active HUD text rows. |
 | `mod_api::MAX_DISPLAY_TEXT_BYTES` | 65536 | Bytes per resolved HUD text. |

@@ -33,6 +33,9 @@ pub struct ModuleObservations {
     pub world_time: Option<WorldTimeObservation>,
     pub motion: Option<MotionObservation>,
     pub vitals: Option<VitalsObservation>,
+    pub attributes: Option<Arc<crate::Attributes>>,
+    pub abilities: Option<Arc<crate::Abilities>>,
+    pub movement_states: Option<Arc<crate::MovementStates>>,
     pub ping_ms: Option<u32>,
     /// Nearest first: the nearest `MAX_OBSERVED_ACTORS` players and the nearest
     /// `MAX_OBSERVED_ACTORS` other actors, so a grant's prefix is its kinds' nearest actors.
@@ -50,6 +53,36 @@ fn finite(point: (f32, f32, f32)) -> bool {
 
 /// Rejects malformed or oversized native facts before any sandbox import can read them.
 pub(super) fn validate(facts: &ModuleObservations) -> Result<()> {
+    let valid_name =
+        |name: &str| !name.is_empty() && name.len() <= mod_api::MAX_PLAYER_STATE_NAME_BYTES;
+    let valid_names = |names: &[String]| {
+        names.len() <= mod_api::MAX_PLAYER_STATE_NAMES && names.iter().all(|name| valid_name(name))
+    };
+    ensure!(
+        facts.attributes.as_deref().is_none_or(|a| a.session != 0
+            && a.rows.len() <= mod_api::MAX_PLAYER_ATTRIBUTES
+            && a.rows.iter().all(|r| !r.name.is_empty()
+                && r.name.len() <= mod_api::MAX_PLAYER_ATTRIBUTE_NAME_BYTES
+                && r.current.is_finite()
+                && r.minimum.is_finite()
+                && r.maximum.is_finite()
+                && r.minimum <= r.maximum
+                && r.default_value.is_none_or(f32::is_finite))),
+        "invalid local attributes"
+    );
+    ensure!(
+        facts.abilities.as_deref().is_none_or(|a| a.session != 0
+            && a.game_mode.as_deref().is_none_or(valid_name)
+            && valid_names(&a.names)),
+        "invalid local abilities"
+    );
+    ensure!(
+        facts
+            .movement_states
+            .as_deref()
+            .is_none_or(|s| s.session != 0 && valid_names(&s.names)),
+        "invalid movement states"
+    );
     ensure!(
         facts.world_time.is_none_or(|time| time.session != 0),
         "invalid world time observation"
@@ -255,5 +288,34 @@ pub(crate) mod tests {
         assert!(validate(&facts).is_err());
         Arc::make_mut(&mut facts.actor_lives).pop();
         assert!(validate(&facts).is_ok());
+    }
+
+    #[test]
+    fn local_player_facts_bound_names_and_rows() {
+        let mut facts = ModuleObservations::default();
+        let row = crate::Attribute {
+            name: "a".repeat(mod_api::MAX_PLAYER_ATTRIBUTE_NAME_BYTES),
+            current: 0.,
+            minimum: -1.,
+            maximum: 1.,
+            default_value: Some(0.),
+        };
+        facts.attributes = Some(Arc::new(crate::Attributes {
+            session: 1,
+            dimension: 0,
+            rows: vec![row.clone(); mod_api::MAX_PLAYER_ATTRIBUTES],
+        }));
+        validate(&facts).unwrap();
+        Arc::make_mut(facts.attributes.as_mut().unwrap())
+            .rows
+            .push(row);
+        assert!(validate(&facts).is_err());
+        facts.attributes = None;
+        facts.movement_states = Some(Arc::new(crate::MovementStates {
+            session: 1,
+            dimension: 0,
+            names: vec!["x".into(); mod_api::MAX_PLAYER_STATE_NAMES + 1],
+        }));
+        assert!(validate(&facts).is_err());
     }
 }
