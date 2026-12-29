@@ -32,9 +32,13 @@ pub(super) struct Evidence {
     resource_packs: Vec<ResourcePack>,
     /// When the scripted path being followed started, and how far it had played.
     camera: Option<(f64, f32)>,
+    /// The session `combat_revision` and `credit` belong to; `None` outside a world.
+    combat_session: Option<u64>,
     attack_sequence: u64,
     combat_revision: u64,
     credit: CombatCredit,
+    /// Hits and kills since the last captured frame.
+    combat: Vec<EventKind>,
     chunks: ChunkMilestones,
     frame_times: FrameTimes,
 }
@@ -89,9 +93,11 @@ impl Evidence {
             shader_pack,
             resource_packs,
             camera: camera_progress(world).map(|(_, started, elapsed)| (started, elapsed)),
+            combat_session: combat_session(world),
             attack_sequence: last_attack(world).map_or(0, |attack| attack.sequence),
             combat_revision: combat_revision(world),
             credit: CombatCredit::default(),
+            combat: Vec::new(),
             chunks,
             frame_times: FrameTimes::default(),
         }
@@ -124,7 +130,7 @@ impl Evidence {
             self.shader_pack = shader_pack.clone();
             events.push(EventKind::ShaderToggled { shader_pack });
         }
-        self.observe_combat(world, &mut events);
+        events.append(&mut self.combat);
         events.extend(self.chunks.observe(loaded_columns(world)));
         events.extend(self.frame_times.sample());
         let tick = tick(world);
@@ -154,21 +160,18 @@ impl Evidence {
         );
     }
 
-    fn observe_combat(&mut self, world: &World, events: &mut Vec<EventKind>) {
-        let Some(stream) = world.resource::<ClientWorld>().stream() else {
-            return;
-        };
-        if combat_revision(world) < self.combat_revision {
-            // A new session counts statuses from zero again and reuses actor ids.
+    /// Follows attacks and statuses, on every update: the client keeps only the latest attack.
+    pub(super) fn watch_combat(&mut self, world: &World) {
+        let session = combat_session(world);
+        if session != self.combat_session {
+            // Another session counts statuses from zero again and reuses actor ids.
+            self.combat_session = session;
             self.combat_revision = 0;
             self.credit = CombatCredit::default();
         }
-        if let Some(attack) = last_attack(world)
-            && attack.sequence != self.attack_sequence
-        {
-            self.attack_sequence = attack.sequence;
-            self.credit.attacked(attack.hit.runtime_id, attack.tick);
-        }
+        let Some(stream) = world.resource::<ClientWorld>().stream() else {
+            return;
+        };
         let tick = tick(world);
         let seen = self.combat_revision;
         for status in stream
@@ -180,13 +183,20 @@ impl Evidence {
             let target = ActorTarget::new(status.player);
             match status.kind {
                 ActorCombatKind::Hurt if self.credit.hurt(status.runtime_id, tick) => {
-                    events.push(EventKind::CombatHit { target });
+                    self.combat.push(EventKind::CombatHit { target });
                 }
                 ActorCombatKind::Death if self.credit.died(status.runtime_id, tick) => {
-                    events.push(EventKind::Kill { target });
+                    self.combat.push(EventKind::Kill { target });
                 }
                 _ => {}
             }
+        }
+        // Last, since the server cannot have answered an attack sent during this update.
+        if let Some(attack) = last_attack(world)
+            && attack.sequence != self.attack_sequence
+        {
+            self.attack_sequence = attack.sequence;
+            self.credit.attacked(attack.hit.runtime_id, attack.tick);
         }
     }
 
@@ -220,6 +230,12 @@ fn last_attack(world: &World) -> Option<gameplay::melee::AdmittedActorAttack> {
     world
         .get_resource::<client_interaction::melee::MeleeRuntime>()?
         .admitted_attack()
+}
+
+fn combat_session(world: &World) -> Option<u64> {
+    world.resource::<ClientWorld>().stream()?;
+    let ui = world.get_resource::<client_shell::ui_resources::UiRuntimeResource>();
+    Some(ui.map_or(0, |ui| ui.session_id()))
 }
 
 fn combat_revision(world: &World) -> u64 {

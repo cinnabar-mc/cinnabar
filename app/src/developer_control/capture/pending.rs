@@ -21,8 +21,9 @@ pub(super) struct PendingRecording {
     /// Giving up or quitting drops it, which stops its test encode.
     probe: EncoderProbe,
     chosen: Option<Encoder>,
-    size: UVec2,
-    /// Consecutive updates rendered at `size`.
+    /// The size asked for; without one the recording follows the window.
+    size: Option<UVec2>,
+    /// Consecutive updates rendered at `size`, up to [`SETTLED_UPDATES`].
     settled: u32,
     restore_size: Option<UVec2>,
     since: Instant,
@@ -30,8 +31,8 @@ pub(super) struct PendingRecording {
 
 impl session_scope::ProcessScoped for PendingRecording {}
 
-/// Starts a recording and replies once its first frame is being captured. Software at the
-/// window's own size begins at once; otherwise the probe and the resize finish first.
+/// Starts a recording and replies once its first frame is being captured. Software without a
+/// size begins at once; otherwise the probe and the resize finish first.
 pub(crate) fn request(world: &mut World, settings: RecordSettings, reply: Reply) {
     if world.contains_resource::<Quitting>() {
         reply.send(Err("the client is quitting".to_owned()));
@@ -60,13 +61,13 @@ pub(crate) fn request(world: &mut World, settings: RecordSettings, reply: Reply)
             return;
         }
     };
-    let size = settings.size.map_or(current, UVec2::from_array);
-    let resize = size != current;
-    if settings.encoder == EncoderChoice::Libx264 && !resize {
-        reply.send(begin(world, &settings, Encoder::Software, size, None));
+    let size = settings.size.map(UVec2::from_array);
+    if settings.encoder == EncoderChoice::Libx264 && size.is_none() {
+        reply.send(begin(world, &settings, Encoder::Software, current, None));
         return;
     }
-    if resize {
+    let resized = size.filter(|size| *size != current);
+    if let Some(size) = resized {
         set_window_size(world, size);
     }
     let probe = EncoderProbe::start(
@@ -74,7 +75,7 @@ pub(crate) fn request(world: &mut World, settings: RecordSettings, reply: Reply)
         settings.encoder,
         settings.codec,
         settings.fps,
-        size.to_array(),
+        size.unwrap_or(current).to_array(),
     );
     world.insert_resource(PendingRecording {
         settings,
@@ -82,8 +83,8 @@ pub(crate) fn request(world: &mut World, settings: RecordSettings, reply: Reply)
         probe,
         chosen: None,
         size,
-        settled: if resize { 0 } else { SETTLED_UPDATES },
-        restore_size: resize.then_some(current),
+        settled: 0,
+        restore_size: resized.map(|_| current),
         since: Instant::now(),
     });
 }
@@ -103,13 +104,16 @@ pub(super) fn advance(world: &mut World) {
     if pending.chosen.is_none() {
         pending.chosen = pending.probe.poll();
     }
-    if pending.settled < SETTLED_UPDATES {
-        let rendered =
-            rendered_size(world) == Some(pending.size) && window_size(world) == Some(pending.size);
-        pending.settled = if rendered { pending.settled + 1 } else { 0 };
-    }
-    let outcome = match pending.chosen {
-        Some(encoder) if pending.settled == SETTLED_UPDATES => {
+    // Checked until the start, since the window can change again while the probe runs.
+    let window = window_size(world);
+    let rendered = window.is_some() && rendered_size(world) == window;
+    pending.settled = if rendered && pending.size.is_none_or(|size| window == Some(size)) {
+        (pending.settled + 1).min(SETTLED_UPDATES)
+    } else {
+        0
+    };
+    let outcome = match (pending.chosen, window) {
+        (Some(encoder), Some(size)) if pending.settled == SETTLED_UPDATES => {
             if encoder == Encoder::Software && pending.settings.encoder != EncoderChoice::Libx264 {
                 warn!(
                     "developer recording: no working {:?} encoder; using software",
@@ -120,7 +124,7 @@ pub(super) fn advance(world: &mut World) {
                 world,
                 &pending.settings,
                 encoder,
-                pending.size,
+                size,
                 pending.restore_size,
             )
         }
@@ -128,11 +132,10 @@ pub(super) fn advance(world: &mut World) {
             world.insert_resource(pending);
             return;
         }
-        None => Err("the encoder probe did not finish".to_owned()),
-        Some(_) => Err(format!(
-            "the window did not take {}x{} and renders at {:?}; launch the client headless",
-            pending.size.x,
-            pending.size.y,
+        (None, _) => Err("the encoder probe did not finish".to_owned()),
+        (Some(_), _) => Err(format!(
+            "the window did not settle at {:?} and renders at {:?}; launch the client headless",
+            pending.size.or(window).map(|size| size.to_array()),
             rendered_size(world).map(|size| size.to_array()),
         )),
     };

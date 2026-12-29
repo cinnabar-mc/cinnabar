@@ -388,6 +388,7 @@ fn record_frame(world: &mut World) {
         recording.pacer.frames_for(recording.started.elapsed())
     };
     if let Some(evidence) = recording.evidence.as_mut() {
+        evidence.watch_combat(world);
         if !recording.fixed_clock {
             evidence.record_frame_time(world);
         }

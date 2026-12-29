@@ -39,6 +39,13 @@ pub fn valid_size(size: [u32; 2]) -> bool {
 
 /// Whether a `host[:port]` address names this machine.
 pub fn is_loopback(address: &str) -> bool {
+    // A bare IPv6 address ends in what looks like a port.
+    if address
+        .parse::<std::net::IpAddr>()
+        .is_ok_and(|ip| ip.is_loopback())
+    {
+        return true;
+    }
     let host = match address.rsplit_once(':') {
         Some((host, port)) if port.chars().all(|c| c.is_ascii_digit()) => host,
         _ => address,
@@ -60,10 +67,11 @@ mod tests {
             "localhost:19132",
             "[::1]:19132",
             "[::1]",
+            "::1",
         ] {
             assert!(super::is_loopback(address), "{address}");
         }
-        for address in ["zeqa.net:19132", "10.0.0.2:19132"] {
+        for address in ["zeqa.net:19132", "10.0.0.2:19132", "2001:db8::1", "::2"] {
             assert!(!super::is_loopback(address), "{address}");
         }
     }

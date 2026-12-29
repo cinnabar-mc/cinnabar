@@ -10,6 +10,9 @@ use video_encode::Encoder;
 
 /// Frames hardware must take before it is trusted; ffmpeg reports a failed start within two.
 const REPLAY_FRAMES: usize = 8;
+/// And at least this much, since pipes and ffmpeg's queues accept many small frames before the
+/// encoder has seen one.
+const MIN_REPLAY_BYTES: usize = 1 << 20;
 
 /// Dropping it before [`EncoderInput::finish`] kills ffmpeg.
 pub(super) struct EncoderInput<F> {
@@ -33,7 +36,7 @@ impl<F: Fn(Encoder) -> Command> EncoderInput<F> {
             child,
             stdin,
             replay: (encoder != Encoder::Software).then(Vec::new),
-            replay_limit: frame_bytes * REPLAY_FRAMES,
+            replay_limit: (frame_bytes * REPLAY_FRAMES).max(MIN_REPLAY_BYTES),
         })
     }
 

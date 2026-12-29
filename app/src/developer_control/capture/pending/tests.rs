@@ -39,7 +39,7 @@ fn pending(chosen: Option<Encoder>, since: Instant) -> (World, Outcome) {
         reply,
         probe: spent_probe(),
         chosen,
-        size: PORTRAIT,
+        size: Some(PORTRAIT),
         settled: 0,
         restore_size: Some(WINDOW),
         since,
@@ -82,6 +82,10 @@ fn a_resize_counts_only_consecutive_updates_at_the_new_size() {
     }
     assert_eq!(settled(&world), SETTLED_UPDATES);
     assert!(outcome.is_empty(), "the encoder is not chosen yet");
+    // Another resize while the probe still runs starts the wait over.
+    render_at(&mut world, WINDOW);
+    advance(&mut world);
+    assert_eq!(settled(&world), 0);
 }
 
 #[test]
@@ -91,7 +95,7 @@ fn a_window_that_never_resizes_fails_the_request_and_gets_its_size_back() {
     render_at(&mut world, WINDOW);
     advance(&mut world);
     let error = outcome.try_recv().unwrap().unwrap_err();
-    assert!(error.contains("1080x1920"), "{error}");
+    assert!(error.contains("[1080, 1920]"), "{error}");
     assert!(!world.contains_resource::<PendingRecording>());
     assert_eq!(window_size(&mut world), Some(WINDOW));
 }
@@ -143,4 +147,31 @@ fn a_failed_start_keeps_the_earlier_video_and_leaves_audio_playing() {
         assert_eq!(std::fs::read_to_string(&video).unwrap(), "earlier");
         assert!(error.contains("capture.json"), "{error}");
     }
+}
+
+/// Right after a recording at another size, the window has its size back before the camera does.
+#[test]
+fn a_requested_size_waits_for_the_camera_even_when_the_window_has_it() {
+    if video_encode::find_ffmpeg().is_err() {
+        eprintln!("missing tool: ffmpeg");
+        return;
+    }
+    let mut world = World::new();
+    world.spawn((
+        PrimaryWindow,
+        Window {
+            resolution: WINDOW.into(),
+            ..default()
+        },
+    ));
+    world.spawn((FlyCamera::default(), Camera::default()));
+    render_at(&mut world, PORTRAIT);
+    let (reply, outcome) = Reply::channel();
+    let settings = serde_json::json!({
+        "path": "never-written.mp4", "size": WINDOW.to_array(), "audio": false
+    });
+    request(&mut world, serde_json::from_value(settings).unwrap(), reply);
+    advance(&mut world);
+    assert!(outcome.is_empty(), "started before the camera had the size");
+    assert_eq!(settled(&world), 0);
 }

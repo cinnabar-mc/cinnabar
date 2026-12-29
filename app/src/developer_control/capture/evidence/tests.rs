@@ -64,20 +64,74 @@ fn only_the_players_own_attacks_make_hits_and_kills() {
     let (mut world, _packets) = world();
     let mut evidence = evidence(&mut world);
     status(&mut world, protocol::ActorStatusKind::Hurt);
+    evidence.watch_combat(&world);
     evidence.observe(&world, 0);
     assert!(kinds(&evidence).is_empty(), "someone else's hit");
     attack(&mut world);
     assert_eq!(last_attack(&world).unwrap().hit.runtime_id, TARGET);
+    evidence.watch_combat(&world);
     evidence.observe(&world, 1);
     status(&mut world, protocol::ActorStatusKind::Hurt);
+    evidence.watch_combat(&world);
     evidence.observe(&world, 2);
     status(&mut world, protocol::ActorStatusKind::Death);
+    evidence.watch_combat(&world);
     evidence.observe(&world, 3);
+    evidence.watch_combat(&world);
     evidence.observe(&world, 4);
     let kinds = kinds(&evidence);
     let names: Vec<_> = kinds.iter().map(|kind| kind["kind"].clone()).collect();
     assert_eq!(names, [json!("combat_hit"), json!("kill")]);
     assert_eq!(evidence.log.events()[1].frame_index, 3);
+}
+
+/// The client remembers only its latest attack, and a slow recording captures frames rarely.
+#[test]
+fn a_hit_between_captured_frames_is_kept_for_the_next_one() {
+    let (mut world, _packets) = world();
+    let mut evidence = evidence(&mut world);
+    attack(&mut world);
+    assert_eq!(last_attack(&world).unwrap().hit.runtime_id, TARGET);
+    evidence.watch_combat(&world);
+    world.insert_resource(client_interaction::melee::MeleeRuntime::default());
+    status(&mut world, protocol::ActorStatusKind::Hurt);
+    evidence.watch_combat(&world);
+    evidence.observe(&world, 7);
+    assert_eq!(kinds(&evidence)[0]["kind"], "combat_hit");
+    assert_eq!(evidence.log.events()[0].frame_index, 7);
+}
+
+#[test]
+fn a_status_from_before_an_attack_is_not_its_hit() {
+    let (mut world, _packets) = world();
+    let mut evidence = evidence(&mut world);
+    status(&mut world, protocol::ActorStatusKind::Hurt);
+    attack(&mut world);
+    assert_eq!(last_attack(&world).unwrap().hit.runtime_id, TARGET);
+    evidence.watch_combat(&world);
+    evidence.watch_combat(&world);
+    evidence.observe(&world, 0);
+    assert!(kinds(&evidence).is_empty(), "{:?}", kinds(&evidence));
+}
+
+/// Servers reuse actor ids, so a death after a transfer may be a stranger's.
+#[test]
+fn an_attack_earns_nothing_in_the_next_session() {
+    use client_shell::ui_resources::UiRuntimeResource;
+    use client_ui::ui_runtime::UiRuntime;
+    let (mut world, _packets) = world();
+    let mut evidence = evidence(&mut world);
+    attack(&mut world);
+    assert_eq!(last_attack(&world).unwrap().hit.runtime_id, TARGET);
+    world.insert_resource(UiRuntimeResource(UiRuntime::new(1)));
+    evidence.watch_combat(&world);
+    let (mut next, _next_packets) = self::world();
+    world.insert_resource(next.remove_resource::<ClientWorld>().unwrap());
+    world.insert_resource(UiRuntimeResource(UiRuntime::new(2)));
+    status(&mut world, protocol::ActorStatusKind::Death);
+    evidence.watch_combat(&world);
+    evidence.observe(&world, 0);
+    assert!(kinds(&evidence).is_empty(), "{:?}", kinds(&evidence));
 }
 
 #[test]
