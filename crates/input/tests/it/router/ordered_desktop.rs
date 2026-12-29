@@ -1,12 +1,8 @@
 use super::*;
 use semantic_input::{ActionSnapshot, DesktopEvent, DesktopEvents};
 
-/// Resolves a complete arrival batch alongside its final held desktop state.
-fn resolve(
-    router: &mut SemanticInputRouter,
-    held: Vec<u8>,
-    events: &[(u8, bool)],
-) -> ActionSnapshot {
+/// Builds a complete arrival batch alongside its final held desktop state.
+fn batch(held: Vec<u8>, events: &[(u8, bool)]) -> DeviceFrame {
     let mut ordered = DesktopEvents::default();
     for &(button, pressed) in events {
         ordered.push(DesktopEvent::Button {
@@ -15,17 +11,24 @@ fn resolve(
             modifiers: ModifierChord::default(),
         });
     }
-    router
-        .route(DeviceFrame {
-            desktop_events: Some(ordered),
-            keyboard_mouse: Some(KeyboardMouseFrame {
-                activity_sequence: 1,
-                mouse_buttons: held,
-                ..Default::default()
-            }),
+    DeviceFrame {
+        desktop_events: Some(ordered),
+        keyboard_mouse: Some(KeyboardMouseFrame {
+            activity_sequence: 1,
+            mouse_buttons: held,
             ..Default::default()
-        })
-        .unwrap();
+        }),
+        ..Default::default()
+    }
+}
+
+/// Resolves a batch that nothing consumes while it is routed.
+fn resolve(
+    router: &mut SemanticInputRouter,
+    held: Vec<u8>,
+    events: &[(u8, bool)],
+) -> ActionSnapshot {
+    router.route(batch(held, events)).unwrap();
     router.finalize().unwrap()
 }
 
@@ -115,6 +118,60 @@ fn ordered_desktop_consumed_control_rearms_on_its_release_within_a_batch() {
     let snapshot = resolve(&mut router, vec![1], &[(1, true), (1, false), (1, true)]);
     assert_eq!(edges(&snapshot), [(Action::Attack, true)]);
     assert!(snapshot.phases[Action::Attack as usize].held);
+}
+
+/// Consuming one press leaves the control's other presses in the batch to gameplay, and holds the
+/// consumed one back even after a release that came before it.
+#[test]
+fn ordered_desktop_consumed_press_acts_at_its_own_event() {
+    let (down, up) = ((1, true), (1, false));
+    let (press, release) = ((Action::Attack, true), (Action::Attack, false));
+    for (held, events, later, admitted, attack) in [
+        (true, &[up, down][..], 0, &[release][..], false),
+        (false, &[down, up, down], 0, &[press, release], false),
+        (false, &[down, up, down], 1, &[press], true),
+        (false, &[down], 0, &[], false),
+        (false, &[down, up], 0, &[], false),
+    ] {
+        let name = format!("held={held} events={events:?} later={later}");
+        let mut router = SemanticInputRouter::default();
+        if held {
+            resolve(&mut router, vec![1], &[down]);
+        }
+        let buttons = if events.ends_with(&[down]) {
+            vec![1]
+        } else {
+            vec![]
+        };
+        router.route(batch(buttons.clone(), events)).unwrap();
+        router.consume_press(PhysicalControl::MouseButton(1), later);
+        let snapshot = router.finalize().unwrap();
+        assert_eq!(edges(&snapshot), admitted, "{name}");
+        // The next quiet frame keeps the same hold.
+        for snapshot in [snapshot, resolve(&mut router, buttons, &[])] {
+            let phase = snapshot.phases[Action::Attack as usize];
+            assert_eq!(phase.held, attack, "{name}");
+            assert_eq!(!snapshot.admitted_desktop.is_empty(), attack, "{name}");
+        }
+    }
+}
+
+/// A batch that is not replayed, here for its new context, still withholds the consumed press.
+#[test]
+fn ordered_desktop_consumed_press_stays_out_without_a_replay() {
+    let mut router = SemanticInputRouter::default();
+    router.set_context(InputContext::UiFocused);
+    router.set_context(InputContext::Gameplay);
+    router.route(batch(vec![1], &[(1, true)])).unwrap();
+    router.consume_press(PhysicalControl::MouseButton(1), 0);
+    for snapshot in [
+        router.finalize().unwrap(),
+        resolve(&mut router, vec![1], &[]),
+    ] {
+        let phase = snapshot.phases[Action::Attack as usize];
+        assert!(!phase.pressed && !phase.held);
+        assert!(snapshot.admitted_desktop.is_empty());
+    }
 }
 
 #[test]

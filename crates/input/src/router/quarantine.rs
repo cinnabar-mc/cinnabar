@@ -11,6 +11,17 @@ pub(super) enum QuarantinedControl {
     TouchContact(u64),
 }
 
+impl QuarantinedControl {
+    /// Names a desktop key or button; other controls are not consumed one at a time.
+    pub(super) fn desktop(control: PhysicalControl) -> Option<Self> {
+        match control {
+            PhysicalControl::KeyboardUsage(code) => Some(Self::KeyboardUsage(code)),
+            PhysicalControl::MouseButton(code) => Some(Self::MouseButton(code)),
+            _ => None,
+        }
+    }
+}
+
 pub(super) fn quarantine_active_controls(
     frame: &DeviceFrame,
     output: &mut Vec<QuarantinedControl>,

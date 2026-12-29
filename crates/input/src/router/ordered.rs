@@ -67,6 +67,12 @@ impl SemanticInputRouter {
         sample: &mut Sample,
     ) {
         let mode = InputMode::KeyboardMouse;
+        // A press consumed in this batch takes effect at its own event, not before it.
+        for press in events.consumed.iter().filter(|press| press.fresh) {
+            let control = QuarantinedControl::desktop(press.control);
+            self.quarantined_controls
+                .retain(|entry| Some(*entry) != control);
+        }
         let mut keyboard = KeyboardMouseFrame {
             keys: held.keys.clone(),
             mouse_buttons: held.mouse_buttons.clone(),
@@ -88,7 +94,7 @@ impl SemanticInputRouter {
         let mut held_modifiers = events.initial_modifiers();
         let mut active = self.sample_desktop(&state, mode).active;
         output.set_initial_buttons(ActionButtons::new(active).with_modifiers(held_modifiers));
-        for event in events.events() {
+        for (index, event) in events.events().iter().enumerate() {
             let previous = match *event {
                 DesktopEvent::Scroll { next } => {
                     if self.context == InputContext::Gameplay {
@@ -119,13 +125,11 @@ impl SemanticInputRouter {
                     set_button(keyboard, control, pressed);
                     keyboard.modifiers = modifiers;
                     held_modifiers = modifiers;
-                    let quarantined = match control {
-                        PhysicalControl::KeyboardUsage(code) => {
-                            QuarantinedControl::KeyboardUsage(code)
-                        }
-                        PhysicalControl::MouseButton(code) => QuarantinedControl::MouseButton(code),
-                        _ => unreachable!("validated desktop button"),
-                    };
+                    let quarantined =
+                        QuarantinedControl::desktop(control).expect("validated desktop button");
+                    if events.consumed.iter().any(|press| press.event == index) {
+                        push_quarantine(&mut self.quarantined_controls, quarantined);
+                    }
                     // A quarantined button stays absent from the admitted holds through release.
                     if self.quarantined_controls.contains(&quarantined) {
                         if !pressed {
@@ -309,6 +313,50 @@ mod tests {
         assert!(!buttons.held(Action::LookRight));
         assert!(snapshot.phases[Action::LookRight as usize].held);
         assert_eq!(snapshot.look_delta, [4.0, -2.0]);
+    }
+
+    #[test]
+    fn consuming_a_control_and_its_final_press_suppresses_both_clicks_in_either_order() {
+        let button = PhysicalControl::MouseButton(1);
+        for whole_first in [false, true] {
+            let mut router = SemanticInputRouter::default();
+            let mut events = DesktopEvents::default();
+            for pressed in [true, false, true] {
+                events.push(DesktopEvent::Button {
+                    control: button,
+                    pressed,
+                    modifiers: ModifierChord::default(),
+                });
+            }
+            router
+                .route(DeviceFrame {
+                    keyboard_mouse: Some(KeyboardMouseFrame {
+                        activity_sequence: 1,
+                        mouse_buttons: vec![1],
+                        ..Default::default()
+                    }),
+                    desktop_events: Some(events),
+                    ..Default::default()
+                })
+                .unwrap();
+            if whole_first {
+                router.consume_control(button);
+                router.consume_press(button, 0);
+            } else {
+                router.consume_press(button, 0);
+                router.consume_control(button);
+            }
+            let result = router.finalize().unwrap();
+            assert!(!result.admitted_desktop.contains(&button));
+            assert!(
+                result
+                    .ordered
+                    .unwrap()
+                    .events()
+                    .iter()
+                    .all(|event| event.action != Action::Attack)
+            );
+        }
     }
 
     /// Scroll observes the last admitted buttons, even across a consumed modifier release.

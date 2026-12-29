@@ -1,6 +1,7 @@
 //! Projects current player chords into the physical names observable by personal mods, and
 //! applies the binding changes mods request through the Controls settings.
 
+use crate::semantic_controls::POINTER_BUTTONS;
 use bevy::prelude::{ResMut, debug};
 use client_shell::menu::MenuRuntime;
 use launcher::menu::settings_options::KeyBindingChange;
@@ -69,7 +70,7 @@ pub(super) fn physical_name(control: PhysicalControl) -> Option<String> {
             Some(format!("{code:?}"))
         }
         PhysicalControl::MouseButton(button) => Some(
-            super::input::POINTER_BUTTONS
+            POINTER_BUTTONS
                 .iter()
                 .find(|(physical, _)| {
                     client_shell::physical_input::mouse_button_code(*physical) == Some(button)
@@ -89,9 +90,7 @@ pub(super) fn physical_control(name: &str) -> Option<PhysicalControl> {
     {
         return key.usage().map(PhysicalControl::KeyboardUsage);
     }
-    let (button, _) = super::input::POINTER_BUTTONS
-        .iter()
-        .find(|(_, button)| *button == name)?;
+    let (button, _) = POINTER_BUTTONS.iter().find(|(_, button)| *button == name)?;
     client_shell::physical_input::mouse_button_code(*button).map(PhysicalControl::MouseButton)
 }
 
