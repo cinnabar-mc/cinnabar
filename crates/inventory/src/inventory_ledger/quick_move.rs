@@ -116,7 +116,6 @@ impl PlayerInventoryLedger {
     ) -> Result<i32, InventoryGestureError> {
         let source = target.cell();
         let personal_generation = self.gesture_preflight(!matches!(source, Cell::Storage(_)))?;
-        self.check_surfaces([source])?;
         let from = self
             .movable(source)?
             .ok_or(InventoryGestureError::EmptyGesture)?;
@@ -136,7 +135,7 @@ impl PlayerInventoryLedger {
         let mut remaining = amount.map_or(from.stack.count, |amount| amount.min(from.stack.count));
         let mut actions = Vec::new();
         let mut groups = Vec::new();
-        let (mut distinct, mut registry_bound) = (false, false);
+        let mut registry_bound = false;
         for cell in &candidates {
             if remaining == 0 {
                 break;
@@ -170,7 +169,6 @@ impl PlayerInventoryLedger {
                 capacity,
             )?;
             remaining -= amount;
-            distinct |= built.requires_distinct_stack_ids;
             registry_bound |= built.registry_bound_merge;
             actions.push(built.action);
             groups.push(built.group);
@@ -200,7 +198,6 @@ impl PlayerInventoryLedger {
                 Some(amount),
             )?;
             remaining -= amount;
-            distinct |= built.requires_distinct_stack_ids;
             actions.push(built.action);
             groups.push(built.group);
         }
@@ -211,7 +208,6 @@ impl PlayerInventoryLedger {
             actions,
             groups,
             personal_generation,
-            requires_distinct_stack_ids: distinct,
             registry_bound_merge: registry_bound,
         })?;
         if let Some(pending) = self
@@ -309,11 +305,12 @@ impl PlayerInventoryLedger {
         (fuel.eligible() == Some(true)).then(|| u8::from(fuel.ingredient_first() != Some(true)))
     }
 
-    /// Retires quick moves whose recipes or admitted item facts change their destinations.
+    /// Retires unsent quick moves whose recipes or admitted item facts change their destinations.
     pub(super) fn retire_rerouted_quick_moves(&mut self) {
         let rerouted: Vec<i32> = self
             .queue
             .iter()
+            .filter(|pending| pending.state == super::InventoryPendingState::AwaitingTransport)
             .filter(|pending| {
                 pending.quick_move_route.as_ref().is_some_and(|route| {
                     self.quick_move_route_for_window(route.window, &route.stack) != *route

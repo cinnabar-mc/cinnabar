@@ -21,19 +21,25 @@ impl BlobCacheResolver {
     }
 
     /// Whether the ordinary lane has room for `count` more items of `accounted_bytes` in total.
+    /// Work larger than the whole byte quota may exceed it once, since it could never fit.
     pub(super) fn can_accept_ordinary_parts(
         &self,
         count: usize,
         accounted_bytes: usize,
     ) -> Result<bool, BlobCacheError> {
-        let retained_bytes = size_of::<(u64, ImmediateReady)>()
+        let held_bytes = self.stats.ordinary_ready_bytes;
+        let added_bytes = size_of::<(u64, ImmediateReady)>()
             .checked_mul(count)
             .and_then(|bytes| bytes.checked_add(accounted_bytes))
-            .and_then(|bytes| bytes.checked_add(self.stats.ordinary_ready_bytes))
             .ok_or(BlobCacheError::ByteCountOverflow)?;
+        let retained_bytes = held_bytes
+            .checked_add(added_bytes)
+            .ok_or(BlobCacheError::ByteCountOverflow)?;
+        let oversized = added_bytes > MAX_CLIENT_BLOB_ORDINARY_READY_BYTES;
         Ok(self.immediate_ready.len().saturating_add(count)
             <= MAX_CLIENT_BLOB_ORDINARY_READY_EVENTS
-            && retained_bytes <= MAX_CLIENT_BLOB_ORDINARY_READY_BYTES)
+            && (retained_bytes <= MAX_CLIENT_BLOB_ORDINARY_READY_BYTES
+                || oversized && held_bytes <= MAX_CLIENT_BLOB_ORDINARY_READY_BYTES))
     }
 
     /// Whether the cached lane can retain a reply as one transaction and one recovery slot per

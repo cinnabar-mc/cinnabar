@@ -179,3 +179,19 @@ fn block_speed_factors_do_not_scale_liquid_travel() {
         assert_eq!(travel(0.543), travel(1.0), "{flags:?}");
     }
 }
+
+/// Webs, berry bushes and powder snow break a fall, so powder snow below one is not landed on.
+#[test]
+fn a_slowing_block_clears_the_fall_distance() {
+    let fall = |flags| {
+        let world = Blocks {
+            floor: false,
+            flags,
+            ..Blocks::plain()
+        };
+        let state = PlayerState::new(Vec3::new(0.5, 50.0, 0.5));
+        run(&world, state, MovementInput::default(), 4).fall_distance()
+    };
+    assert!(fall(BlockPhysicsFlags::PASSABLE) > 0.0);
+    assert_eq!(fall(BlockPhysicsFlags::COBWEB), 0.0);
+}

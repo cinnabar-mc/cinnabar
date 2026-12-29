@@ -184,7 +184,6 @@ fn sync_pose_writes_keep_their_order_through_replay() {
                     velocity: Some(first.velocity),
                 },
                 crate::movement::PhysicsCorrectionMode::ReplayIfRetained,
-                None,
                 &OpenWorld,
             )
             .unwrap();

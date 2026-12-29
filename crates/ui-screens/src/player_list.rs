@@ -3,6 +3,7 @@
 use std::{collections::BTreeMap, fmt::Write, sync::Arc};
 
 use json_ui::{Catalog, CollectionItem, Context, DataSource, Scalar, ViewState};
+use render_model::actor::skin_portrait::PendingPortrait;
 use ui::FONT_DESIGN_PIXEL_TEXELS;
 use ui_engine::{
     cached_screen::CachedScreen,
@@ -33,8 +34,8 @@ pub struct RosterRow {
     pub badged: bool,
     /// Mod spans beside the name; spans placed above follow it, as a row has no line above.
     pub annotation: Option<Arc<ui::mod_presentation::Spans>>,
-    /// The admitted skin for this UUID; absent or unusable skins display Steve.
-    pub skin: Option<render_api::StandardSkin>,
+    /// The head for this UUID; Steve shows while it is absent, unusable or still drawing.
+    pub portrait: Option<PendingPortrait>,
 }
 
 /// Inputs that invalidate the roster's prepared geometry and bindings.
@@ -52,6 +53,7 @@ pub struct PlayerList {
     catalog: Arc<Catalog>,
     screen: CachedScreen,
     rows: Vec<RosterRow>,
+    drawn_portraits: usize, // finished heads among `rows` when they were last bound
     total: usize,
     data: Arc<DataSource>,
     dimensions: [usize; 2],
@@ -82,6 +84,7 @@ impl PlayerList {
             ),
             screen: CachedScreen::default(),
             rows: Vec::new(),
+            drawn_portraits: 0,
             total: 0,
             data: Arc::default(),
             dimensions: [0, 0],
@@ -133,40 +136,30 @@ impl PlayerList {
         }
     }
 
-    #[cfg(test)]
     fn refresh(&mut self, players: &[RosterRow], rows: usize) -> [usize; 2] {
-        self.refresh_heads(players, rows, &|i| extract_row(&players[i]))
-    }
-
-    /// Only a changed roster requests images from the shared source.
-    fn refresh_heads(
-        &mut self,
-        players: &[RosterRow],
-        rows: usize,
-        head: &dyn Fn(usize) -> Option<render_model::UiTexturePage>,
-    ) -> [usize; 2] {
         let shown = &players[..players.len().min(MAX_PLAYERS)];
         let columns = shown.len().div_ceil(rows).max(1);
         let rows = shown.len().div_ceil(columns).max(1);
-        if self.rows != shown || self.total != players.len() || self.dimensions != [columns, rows] {
+        let drawn_portraits = finished_portraits(shown);
+        if self.rows != shown
+            || self.drawn_portraits != drawn_portraits
+            || self.total != players.len()
+            || self.dimensions != [columns, rows]
+        {
             let mut portraits = BTreeMap::new();
             self.heads = shown
                 .iter()
-                .enumerate()
-                .map(|(index, row)| {
-                    // Joins and leaves move rows, so a head is found by skin, not position.
-                    let previous = (self.rows.iter())
-                        .position(|old| same_head(old.skin.as_ref(), row.skin.as_ref()))
-                        .and_then(|index| self.heads.get(index))
-                        .and_then(|key| self.portraits.get(key))
-                        .cloned();
-                    let image =
-                        previous.unwrap_or_else(|| head(index).unwrap_or_else(steve_portrait));
+                .map(|row| {
+                    let image = (row.portrait.as_ref())
+                        .and_then(PendingPortrait::page)
+                        .cloned()
+                        .unwrap_or_else(steve_portrait);
                     let key = portrait_key(&image);
                     portraits.entry(key.clone()).or_insert(image);
                     key
                 })
                 .collect();
+            self.drawn_portraits = drawn_portraits;
             self.portraits = portraits;
             self.rows = shown.to_vec();
             self.total = players.len();
@@ -295,31 +288,15 @@ fn row_widths(row: &RosterRow, text: &dyn json_ui::TextMeasure) -> RowWidths {
     widths
 }
 
-/// Standalone roster paints have no session cache.
-fn extract_row(row: &RosterRow) -> Option<render_model::UiTexturePage> {
-    row.skin
-        .as_ref()
-        .and_then(render_model::actor::skin_portrait::extract)
+/// Rows whose head a worker finished drawing.
+fn finished_portraits(rows: &[RosterRow]) -> usize {
+    (rows.iter())
+        .filter(|row| row.portrait.as_ref().is_some_and(PendingPortrait::finished))
+        .count()
 }
 
 /// Atlas namespace owned by the roster's prepared portrait textures.
 pub const PORTRAIT_RASTER_NAMESPACE: &str = "client-raster:tab-head/";
-
-/// Whether two skins draw the same head. Pixels compare by handle or stored hash and capes not at
-/// all; models compare by handle, or by content when a server sent the same skin again.
-fn same_head(
-    old: Option<&render_api::StandardSkin>,
-    new: Option<&render_api::StandardSkin>,
-) -> bool {
-    match (old, new) {
-        (Some(old), Some(new)) => {
-            (old.width, old.height, &old.rgba8, &old.geometry)
-                == (new.width, new.height, &new.rgba8, &new.geometry)
-        }
-        (None, None) => true,
-        _ => false,
-    }
-}
 
 /// Equal portraits share one atlas allocation, including every Steve fallback row.
 fn portrait_key(image: &render_model::UiTexturePage) -> String {
@@ -346,20 +323,6 @@ impl PlayerList {
         frame: &mut PaintFrame<'_>,
         available_y: std::ops::Range<f32>,
     ) -> Result<(), PaintError> {
-        self.paint_with_heads(engine, players, frame, available_y, &|i| {
-            extract_row(&players[i])
-        })
-    }
-
-    /// Paints with the session's cached faces in roster order.
-    pub fn paint_with_heads(
-        &mut self,
-        engine: &FormEngine,
-        players: &[RosterRow],
-        frame: &mut PaintFrame<'_>,
-        available_y: std::ops::Range<f32>,
-        head: &dyn Fn(usize) -> Option<render_model::UiTexturePage>,
-    ) -> Result<(), PaintError> {
         let px = frame.metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
         let language = frame.language;
         let top_inset = available_y.start.clamp(0., frame.content[1]);
@@ -368,7 +331,7 @@ impl PlayerList {
             / ROW_HEIGHT)
             .floor()
             .clamp(1.0, MAX_ROWS as f64) as usize;
-        let [columns, rows] = self.refresh_heads(players, max_rows, head);
+        let [columns, rows] = self.refresh(players, max_rows);
         engine
             .textures
             .lock()
@@ -434,6 +397,11 @@ impl PlayerList {
             )
         })?;
         Ok(())
+    }
+
+    /// Whether a head finished since the last paint, which only another paint shows.
+    pub fn portraits_waiting(&self) -> bool {
+        self.drawn_portraits != finished_portraits(&self.rows)
     }
 
     /// Bind+layout passes the roster screen ran.

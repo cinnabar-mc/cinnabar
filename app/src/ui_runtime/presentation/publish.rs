@@ -791,12 +791,7 @@ pub(crate) fn prepare_ui_runtime(
     let actor_stream = client_world.stream();
     client_shell::ui_resources::update(&mut presentation, |presentation| {
         let ui = presentation.mod_ui_mut();
-        let changed = ui.set_player_heads(|id| {
-            runtime
-                .session
-                .player_roster
-                .player_head(actor_stream?.authority(), id)
-        });
+        let changed = ui.set_player_heads(|id| actor_stream?.authority().actor_player_head(id));
         changed
             | ui.set_hud_projection(hud_camera, &|runtime_id| {
                 let actor = actor_stream?.authority().actor(runtime_id)?;

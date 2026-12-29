@@ -43,16 +43,6 @@ impl PistonStep {
     pub fn moved(self) -> bool {
         self.progress != self.last_progress
     }
-
-    /// The step a piston shows while it moves the actors in its way: native holds it at the
-    /// progress before the update.
-    #[must_use]
-    pub fn settled(self) -> Self {
-        Self {
-            last_progress: self.progress,
-            ..self
-        }
-    }
 }
 
 impl PistonMotion {
@@ -119,6 +109,16 @@ impl PistonMotion {
         PistonStep {
             progress: f32::from(steps) * 0.5,
             last_progress: f32::from(last) * 0.5,
+        }
+    }
+
+    /// Whether the reported motion extends the arm, or `None` once it reports an end.
+    #[must_use]
+    pub const fn extends(&self) -> Option<bool> {
+        match self.state {
+            EXPANDING => Some(true),
+            RETRACTING => Some(false),
+            _ => None,
         }
     }
 

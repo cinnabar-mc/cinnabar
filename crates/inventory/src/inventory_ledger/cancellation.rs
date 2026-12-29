@@ -4,8 +4,8 @@ use super::queue::{PendingRequest, RollbackAuthority};
 use super::{InventoryPendingState, PlayerInventoryLedger};
 
 impl PlayerInventoryLedger {
-    /// Drops matching requests and later unsent work built on them. Admitted requests
-    /// require recovery; unsent writes restore only the sparse owners they replaced.
+    /// Drops matching requests and later unsent work built on them. Unsent writes restore only
+    /// the sparse owners they replaced.
     pub(super) fn abandon_requests(&mut self, matches: impl Fn(&PendingRequest) -> bool) {
         let mut cancelled = Vec::new();
         let mut rolling_back = false;
@@ -25,8 +25,6 @@ impl PlayerInventoryLedger {
                 if unsent {
                     rolling_back = true;
                     cancelled.push(request);
-                } else if !request.locally_committed() {
-                    self.recover_abandoned(&request);
                 }
                 continue;
             }

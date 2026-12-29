@@ -447,3 +447,52 @@ fn raster_batch_refresh_survives_cpu_fallback_after_streaming() {
         "CPU fallback must include terrain streamed during raster frames"
     );
 }
+
+#[test]
+fn shader_cave_changes_survive_native_preparation_for_each_culling_path() {
+    use bevy::render::sync_world::RenderEntity;
+    use render_scene::shaderpack::ShaderPackRendering;
+
+    for (features, limit) in [
+        (WgpuFeatures::empty(), Some(4)),
+        (WgpuFeatures::empty(), None),
+        (WgpuFeatures::INDIRECT_FIRST_INSTANCE, None),
+    ] {
+        let render =
+            render_plugin_with_storage_limit(wgpu::Backends::NOOP, features, limit).unwrap();
+        let (mut app, camera) = chunk_app(render, Msaa::Off, camera_transform());
+        insert_meshes(&mut app, &KEYS[..1]);
+        frame(&mut app);
+        let chunk = app.world().resource::<ChunkEntities>().0[&KEYS[0]];
+        let entity = app.world().get::<RenderEntity>(chunk).unwrap().id();
+        app.world_mut().entity_mut(chunk).insert(Visibility::Hidden);
+        frame(&mut app);
+        app.world_mut()
+            .entity_mut(camera)
+            .insert(ShaderPackRendering);
+        frame(&mut app);
+        let hidden = app
+            .sub_app(RenderApp)
+            .world()
+            .resource::<ChunkHiddenEntities>();
+        assert!(hidden.contains(entity));
+        app.world_mut()
+            .entity_mut(chunk)
+            .insert(Visibility::Visible);
+        frame(&mut app);
+        let hidden = app
+            .sub_app(RenderApp)
+            .world()
+            .resource::<ChunkHiddenEntities>();
+        assert!(!hidden.contains(entity));
+        assert_eq!(hidden.changes(), [entity]);
+        frame(&mut app);
+        assert!(
+            app.sub_app(RenderApp)
+                .world()
+                .resource::<ChunkHiddenEntities>()
+                .changes()
+                .is_empty()
+        );
+    }
+}

@@ -21,10 +21,17 @@ pub fn frame_rate_limit(value: i32) -> FrameRateLimit {
     }
 }
 
-/// The Max Framerate caption: a numeric cap or Unlimited.
-pub fn frame_rate_label(value: i32, translate: &dyn Fn(&str) -> String) -> String {
+/// A numeric cap or localized Unlimited with the active VSync constraint.
+pub fn frame_rate_label(value: i32, vsync: bool, translate: &dyn Fn(&str) -> String) -> String {
     match frame_rate_limit(value) {
-        FrameRateLimit::Unlimited => translate("options.framerateLimit.max"),
+        FrameRateLimit::Unlimited => {
+            let label = translate("options.framerateLimit.max");
+            if vsync {
+                format!("{label} (VSync)")
+            } else {
+                label
+            }
+        }
         FrameRateLimit::Fixed(fps) => fps.to_string(),
     }
 }
@@ -39,6 +46,11 @@ pub fn full_detail_label(value: i32, chunks: &dyn Fn(i32) -> String) -> String {
 }
 
 impl SettingsOptions {
+    /// The player's choice before any launch override.
+    pub fn vsync(&self) -> render_api::VsyncMode {
+        render_api::VsyncMode::from_value(self.value(SettingId::Vsync))
+    }
+
     /// Before schema 4 the fixed caps ended at 240, so any higher saved value meant Unlimited.
     pub(super) fn keep_unlimited_frame_rate(&mut self) {
         const OLD_MAX_FIXED_FRAME_RATE: i32 = 240;
@@ -67,7 +79,7 @@ impl SettingsOptions {
         settings.video.camera_shake = self.value(SettingId::CameraShake) != 0;
         settings.video.damage_bob = self.value(SettingId::DamageBob) as f32 / 100.0;
         settings.video.frame_rate_limit = frame_rate_limit(self.value(SettingId::MaxFramerate));
-        settings.video.vsync = render_api::VsyncMode::from_value(self.value(SettingId::Vsync));
+        settings.video.vsync = self.vsync();
         settings.video.vrr =
             render_api::VrrPreference::from_value(self.value(super::VRR_OPTION.id));
         settings.video.anti_aliasing_samples = self.value(SettingId::Msaa) as u32;

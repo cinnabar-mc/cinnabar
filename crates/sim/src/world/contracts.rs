@@ -5,7 +5,7 @@ use std::ops::ControlFlow;
 use super::{
     Aabb, ActorMover, BlockPhysicsFacts, BlockPhysicsFlags, BlockPhysicsSample, CollisionQuery,
     CollisionRegistryIdentity, CollisionSnapshot, DEFAULT_SURFACE_FRICTION, LenientCollisionBoxes,
-    LenientSkipCounts, PistonPush, ProvenancedCollider, SurfaceResponse, Vec3, WorldQueryError,
+    LenientSkipCounts, ProvenancedCollider, SurfaceResponse, Vec3, WorldQueryError,
 };
 
 /// The nearest camera hit and the cells skipped along one segment.
@@ -43,6 +43,11 @@ pub trait CollisionWorld {
         false
     }
 
+    /// Whether replacing the block lifts a body standing on it. Unknown ids lift none.
+    fn raises_occupant(&self, _runtime_id: u64) -> bool {
+        false
+    }
+
     /// Retains the world read by this tick when the adapter supports historical replay.
     fn snapshot(&self) -> Option<CollisionSnapshot> {
         None
@@ -52,17 +57,12 @@ pub trait CollisionWorld {
     /// at that tick's progress. Worlds without tick-dependent geometry ignore it.
     fn begin_tick(&self, _tick: u64) {}
 
-    /// Holds every block a piston moves at the progress the shown tick reached, dropping where
-    /// the tick started, until [`Self::begin_tick`]. Pistons move actors in this state.
-    fn settle_pistons(&self) {}
-
-    /// Piston arms and the blocks they move that advance on the update of client simulation
-    /// tick `tick` and may meet `query`. Worlds without piston actors push nothing.
-    fn piston_pushes(
+    /// Where the slime blocks that pistons moved on the shown tick stand near `query`. Worlds
+    /// without piston actors move none.
+    fn moved_slime(
         &self,
         _query: Aabb,
-        _tick: u64,
-    ) -> Result<Option<CollisionQuery<Vec<PistonPush>>>, WorldQueryError> {
+    ) -> Result<Option<CollisionQuery<Vec<Aabb>>>, WorldQueryError> {
         Ok(None)
     }
 
@@ -70,6 +70,12 @@ pub trait CollisionWorld {
     /// `mover` be ejected from. Zero without any, which leaves its own limit in force.
     fn actor_ejection_limit(&self, _mover: ActorMover, _body: Aabb) -> [f32; 3] {
         [0.0; 3]
+    }
+
+    /// The boxes of the solid actors that block `mover` and meet `query`, which the collision
+    /// queries report without a block.
+    fn actor_boxes(&self, _mover: ActorMover, _query: Aabb) -> Vec<Aabb> {
+        Vec::new()
     }
 
     /// Mobs other than the player whose box meets `region`.

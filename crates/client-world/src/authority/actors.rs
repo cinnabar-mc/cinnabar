@@ -74,6 +74,19 @@ impl WorldAuthority {
     pub fn player_list_skin(&self, uuid: &[u8; 16]) -> Option<&protocol::PlayerSkin> {
         self.actors.player_list_skin(uuid)
     }
+    /// Borrows a listed player's Tab-list head, which a worker may still be drawing.
+    pub fn player_list_portrait(
+        &self,
+        uuid: &[u8; 16],
+    ) -> Option<&render_model::actor::skin_portrait::PendingPortrait> {
+        self.actors.player_list_portrait(uuid)
+    }
+
+    /// Borrows the current head of a listed player once its portrait is ready.
+    pub fn actor_player_head(&self, runtime_id: u64) -> Option<&render_model::UiTexturePage> {
+        let (_, uuid) = self.actor_player_roster_identity(runtime_id)?;
+        self.player_list_portrait(uuid)?.page()
+    }
 
     /// Counts named players on the authoritative roster.
     pub fn player_count(&self) -> usize {
@@ -385,10 +398,34 @@ impl WorldAuthority {
         self.actors
             .rider_controls_vehicle(self.local.local_player_unique_id)
     }
+    /// Whether the local player may sprint on its mount.
+    pub fn local_rider_can_sprint(&self) -> bool {
+        self.actors
+            .rider_can_sprint(self.local.local_player_unique_id)
+    }
+    /// Whether the local player gets off its mount by jumping.
+    pub fn local_jump_leaves_mount(&self) -> bool {
+        self.actors
+            .jump_leaves_vehicle(self.local.local_player_unique_id)
+    }
     /// Seat feet position and body yaw of the local player on its mount, when placed.
     pub fn local_rider_seat_pose(&self) -> Option<([f32; 3], f32)> {
         self.actors
             .rider_seat_pose(self.local.local_player_unique_id)
+    }
+    /// The local player's seat feet for each physics tick of the coming frame.
+    pub fn local_rider_seats(&self) -> Option<crate::RiderSeats> {
+        self.actors.rider_seats(self.local.local_player_unique_id)
+    }
+    /// Seat feet the local player gets off its mount from, when placed.
+    pub fn local_rider_exit_seat(&self) -> Option<[f32; 3]> {
+        self.actors
+            .rider_exit_seat(self.local.local_player_unique_id)
+    }
+    /// Records that a frame drew the actors `alpha` of the way through their current tick,
+    /// which turns the local rider's seat for the next frame's physics ticks.
+    pub fn note_drawn_frame(&mut self, alpha: f32) {
+        self.actors.note_drawn_frame(alpha);
     }
     /// Feet of the local player on its streamed mount's seat as the mount draws `alpha` of the
     /// way through the actor clock's tick, for the view and picks. The sent position stays

@@ -101,7 +101,7 @@ func TestLocalBDSLiveProductionOfflineLANTransport(t *testing.T) {
 	if err := target.close(); err != nil {
 		t.Fatal(err)
 	}
-	network, ok := target.network.(minecraft.NetherNet)
+	network, ok := target.network.(localNetherNetNetwork)
 	if !ok {
 		t.Fatal("production LAN target must retain the NetherNet adapter")
 	}

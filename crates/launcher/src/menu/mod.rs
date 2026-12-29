@@ -120,6 +120,7 @@ pub enum MenuField {
     WorldSeed,
     WorldOption(crate::local_worlds::options::WorldOption),
     SkinName,
+    WebsiteCode,
     RealmCode,
     TouchLayoutCode,
     /// One command macro slot's command box.
@@ -199,7 +200,7 @@ pub enum MenuAction {
     /// Opens the native touch-control layout draft.
     EditTouchControls,
     TouchLayout(settings_options::touch_layout::TouchLayoutAction),
-    SettingsScale(i8),
+    SettingsScale(ui::GuiScalePercent),
     SettingsFullscreen(bool),
     SettingsStorage(settings_storage::StorageAction),
     SettingsSupport(settings_support::SupportAction),

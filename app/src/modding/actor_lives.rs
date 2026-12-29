@@ -3,8 +3,6 @@
 use mod_host::module_observations::{ActorLifeObservation, MAX_ACTOR_LIVES};
 use std::sync::Arc;
 
-const _: () =
-    assert!(mod_api::MAX_PLAYER_HEADS == client_ui::ui_runtime::player_roster::MAX_PLAYER_HEADS);
 const _: () = assert!(MAX_ACTOR_LIVES == client_world::MAX_ACTOR_LIVES);
 
 /// Life revisions in store order let ordinary movement skip the sort. A revival can change

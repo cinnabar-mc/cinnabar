@@ -526,7 +526,7 @@ fn png_fixture(
                 if let (Some(preview), Some(page)) = (&paint.character_preview, character_page) {
                     character::paint(preview.control, page, &mut frame)?;
                 }
-                if view.dressing_room.editor.is_some() || view.dressing_room.cosmetic_filter_open {
+                if view.dressing_room.editor.is_some() {
                     screen
                         .paint_dressing_overlay(&paint, &view, size, &artwork, &mut frame)
                         .map_err(|error| error.to_string())?;

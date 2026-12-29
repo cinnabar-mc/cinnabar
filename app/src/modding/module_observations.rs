@@ -582,12 +582,7 @@ impl ModuleObserver {
             combat: self.history.iter().cloned().collect(),
             actor_lives: if readers.actors {
                 self.lives.publish(Some(authority), |id| {
-                    readers.heads
-                        && ui
-                            .session
-                            .player_roster
-                            .player_head(authority, id)
-                            .is_some()
+                    readers.heads && authority.actor_player_head(id).is_some()
                 })
             } else {
                 Default::default()

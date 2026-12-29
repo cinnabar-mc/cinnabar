@@ -20,6 +20,12 @@ pub(super) fn apply(
         NetworkControlEvent::Bootstrap { .. } => {
             unreachable!("bootstrap is applied before control routing")
         }
+        NetworkControlEvent::StartupInitializationSent => {
+            if let Some(session) = client_world.session.as_mut() {
+                session.joining = false;
+            }
+            return None;
+        }
         NetworkControlEvent::SubChunkRequestSent { receipt, sent_at } => {
             if let Some(stream) = client_world.stream_mut() {
                 stream.acknowledge_sub_chunk_request_sent(&receipt, sent_at);
@@ -96,10 +102,19 @@ pub(super) fn apply(
             decode_error_count,
         ),
         NetworkControlEvent::Transferred {
-            target: SessionTransferTarget { host, port },
+            target:
+                SessionTransferTarget {
+                    host,
+                    port,
+                    loopback,
+                },
             decode_error_count,
         } => (
-            EndCause::Transferred(TransferNotice { host, port }),
+            EndCause::Transferred(TransferNotice {
+                host,
+                port,
+                loopback,
+            }),
             decode_error_count,
         ),
         NetworkControlEvent::Stopped { decode_error_count } => {

@@ -205,8 +205,11 @@ type serveFunc func(context.Context, proxy.Config) error
 // Replaced in tests that must not reach the network or change process-wide state.
 var (
 	startVerifierPreload = proxy.StartVerifierPreload
-	keepAccountFresh     = (*authcache.Account).KeepFresh
-	installDiagnostics   = installProcessDiagnostics
+	keepAccountFresh     = func(account *authcache.Account, ctx context.Context) {
+		go func() { _, _ = account.ProfileHash(ctx) }() // so the first join need not wait; joins report failures
+		account.KeepFresh(ctx)
+	}
+	installDiagnostics = installProcessDiagnostics
 )
 
 // installProcessDiagnostics makes logger the process default, so library and lifeline records share
@@ -548,6 +551,8 @@ func runWithResourcePackCacheFactory(
 		ServerTrust:                 serverTrust,
 		SessionTarget:               sessionTarget,
 		Device:                      &deviceProfile,
+		LoginDeviceID:               authcache.NativeLoginDeviceID(),
+		ProfileHash:                 (*authcache.Account).ProfileHash,
 		LAN:                         lanWorlds,
 	})
 	if controlServer != nil {

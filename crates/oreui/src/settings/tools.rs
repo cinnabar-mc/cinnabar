@@ -5,9 +5,7 @@ impl Content<'_, '_> {
     pub(super) fn modified(&self, id: SettingId) -> bool {
         match id {
             SettingId::FullScreen => self.view.fullscreen,
-            SettingId::GuiScale => {
-                self.view.gui_scale_modifier != Some(0) || self.view.gui_scale_offset != 0
-            }
+            SettingId::GuiScale => self.view.gui_scale_modified,
             SettingId::Vsync if self.view.vsync.forced.is_some() => false,
             _ => self.view.settings_options.modified(id),
         }

@@ -2,14 +2,17 @@
 
 The in-game marketplace entry points are hidden until the marketplace launches
 publicly. Signed installs, library sync, revocation checks and updates remain available.
-Sign in with the same Xbox account in the client and on the website, then choose
-**Add to Cinnabar** on a mod page. New downloads appear under
+Sign in to the marketplace and choose **Link Xbox → Get link code**. In the game,
+sign in with the Xbox account you want to use. Open **Settings → Account → Link
+website account**, select **Enter code**, enter the code and press **Link**.
+Use only a code you requested on your own website account. The website shows the
+linked gamertag and lets you unlink it. Once linked, choose **Add to Cinnabar** on a mod page. New downloads appear under
 **My mods** and stay disabled until you choose **Enable** and review permissions.
 Account guidance explains sign-in; delivery messages report preparation and
 download failures separately. Local imports remain available without sign-in.
 
-The website's Add to Cinnabar action queues a release for the signed-in Xbox
-account. The account core receives the library in the authenticated API welcome
+The website's Add to Cinnabar action queues a release for the website account's
+linked Xbox identity. The account core receives the library in the authenticated API welcome
 and subsequent `mod_library` messages. `cinnabar_mods.v1` exposes only that live
 account's bounded selectors to the native client; it carries no access tokens or
 permission authority. The API schema and its immutable revision are recorded in

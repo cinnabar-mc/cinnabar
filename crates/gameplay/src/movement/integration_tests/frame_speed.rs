@@ -15,7 +15,7 @@ fn speed_frame(sprint: semantic_input::ActionPhase) -> super::PhysicsFrameInput 
             ..Default::default()
         },
         touch_steering: false,
-        yaw: 180.0,
+        yaw: -180.0,
         pitch: 0.0,
         camera_orientation: [0.0, 0.0, -1.0],
         input_mode: PlayerInputMode::Mouse,
@@ -613,7 +613,7 @@ fn a_held_gamepad_sneak_is_the_toggle_sneak_control() {
     }
 }
 
-/// Yaw wraps to vanilla's [-180, 180) and head yaw keeps the unwrapped camera angle.
+/// Body and head yaw both wrap to vanilla's [-180, 180), unlike the camera's own angle.
 #[test]
 fn outbound_yaw_and_head_yaw_use_vanilla_ranges() {
     for (degrees, yaw) in [
@@ -625,8 +625,8 @@ fn outbound_yaw_and_head_yaw_use_vanilla_ranges() {
     ] {
         assert_eq!(sim::wrap_degrees(degrees), yaw, "{degrees}");
     }
-    for (yaw, head) in [(135.0, -225.0), (90.0, 90.0), (-170.0, -170.0)] {
-        assert_eq!(super::wire_head_yaw(yaw), head, "{yaw}");
+    for (yaw, camera) in [(135.0, -225.0), (90.0, 90.0), (-170.0, -170.0)] {
+        assert_eq!(super::camera_yaw(yaw), camera, "{yaw}");
     }
     let (mut physics, mut ticker) = walked_physics(0);
     let mut locals = super::LocomotionState::default();
@@ -643,7 +643,7 @@ fn outbound_yaw_and_head_yaw_use_vanilla_ranges() {
         &VersionedFloor(1),
     ));
     let snapshot = *ticker.pending_snapshots().last().unwrap();
-    assert_eq!((snapshot.yaw, snapshot.head_yaw), (135.0, -225.0));
+    assert_eq!((snapshot.yaw, snapshot.head_yaw), (135.0, 135.0));
 }
 
 /// A one-second render stall runs two ticks and loses the rest instead of catching up.

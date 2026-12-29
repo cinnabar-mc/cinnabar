@@ -69,24 +69,37 @@ func (c *Client) loadoutPayload(s *session) []byte {
 	return payload
 }
 
-// collectLoadouts prunes departed identities without imposing a playback lease.
+// collectLoadouts hides departed identities but keeps them while the server still counts them as watched.
 func collectLoadouts(s *session, state PlayerState) []bridgecontract.CinnabarRemoteLoadout {
 	var result []bridgecontract.CinnabarRemoteLoadout
-	for key, value := range s.loadouts {
-		if !watches(state, value.XUID, value.UUID) {
-			delete(s.loadouts, key)
-			continue
+	for _, value := range s.loadouts {
+		if watches(state, value.XUID, value.UUID) {
+			result = append(result, value)
 		}
-		result = append(result, value)
 	}
 	return result
 }
 
-// receiveLoadout retains only bounded authenticated snapshots from currently watched identities.
+// subscribed reports whether the last watch list sent to the server covers an identity.
+func (s *session) subscribed(xuid, uuid string) bool {
+	return watches(PlayerState{XUIDs: s.emoteSentXUIDs, UUIDs: s.emoteSentUUIDs}, xuid, uuid)
+}
+
+// pruneLoadouts drops identities the server will replay if they are watched again.
+func pruneLoadouts(s *session) {
+	for key, value := range s.loadouts {
+		if !s.subscribed(value.XUID, value.UUID) {
+			delete(s.loadouts, key)
+		}
+	}
+}
+
+// receiveLoadout retains only bounded authenticated snapshots from subscribed identities.
+// The server replays a loadout only to a new subscription, so a shorter local absence must not refuse one.
 func (c *Client) receiveLoadout(s *session, msg inbound) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !ValidXUID(msg.XUID) || !ValidUUID(msg.UUID) || !watches(s.emoteState, msg.XUID, msg.UUID) || msg.Revision > maxBuildNumber || len(msg.Slots) > 16 {
+	if !ValidXUID(msg.XUID) || !ValidUUID(msg.UUID) || !s.subscribed(msg.XUID, msg.UUID) || msg.Revision > maxBuildNumber || len(msg.Slots) > 16 {
 		return
 	}
 	slots := make([]bridgecontract.CinnabarCosmeticSlot, 0, len(msg.Slots))

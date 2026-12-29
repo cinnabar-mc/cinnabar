@@ -5,27 +5,9 @@ use std::{
     sync::Arc,
 };
 
+use render_model::actor::skin_portrait::PendingPortrait;
 use ui::mod_presentation::Spans;
 use ui_screens::player_list::RosterRow;
-
-/// Maximum shared roster portraits. The app checks this against the surface read limit.
-pub const MAX_PLAYER_HEADS: usize = 128;
-
-/// An immutable skin and its lazy result, including failed extraction.
-#[derive(Clone, Debug)]
-struct Portrait {
-    skin: render_api::StandardSkin,
-    image: Arc<std::sync::OnceLock<Option<render_model::UiTexturePage>>>,
-}
-
-impl Portrait {
-    /// Shares the same image across roster snapshots and every surface.
-    fn image(&self) -> Option<&render_model::UiTexturePage> {
-        self.image
-            .get_or_init(|| render_model::actor::skin_portrait::extract(&self.skin))
-            .as_ref()
-    }
-}
 
 /// The session's named roster entries and their tab-list rows.
 #[derive(Clone, Debug, Default)]
@@ -36,7 +18,6 @@ pub struct PlayerRoster {
     reported: Arc<HashSet<String>>,
     hide_badges: bool,
     rows: Vec<RosterRow>,
-    portraits: HashMap<[u8; 16], Portrait>,
     annotations: HashMap<[u8; 16], Arc<Spans>>,
 }
 
@@ -67,12 +48,6 @@ impl PlayerRoster {
     pub fn set_entries(&mut self, entries: Vec<(Arc<str>, Arc<str>, [u8; 16])>) -> bool {
         let changed = self.entries != entries;
         if changed {
-            self.portraits.retain(|uuid, _| {
-                entries
-                    .iter()
-                    .take(MAX_PLAYER_HEADS)
-                    .any(|entry| &entry.2 == uuid)
-            });
             self.entries = entries;
             self.rows.clear();
             self.revision = self.revision.wrapping_add(1);
@@ -138,58 +113,21 @@ impl PlayerRoster {
         &self.rows
     }
 
-    /// Refreshes skins by UUID, including listed players outside actor render distance.
+    /// Refreshes heads by UUID, including listed players outside actor render distance.
     /// Whether any changed.
-    pub fn set_skins(
+    pub fn set_portraits<'a>(
         &mut self,
-        skin: impl Fn(&[u8; 16]) -> Option<render_api::StandardSkin>,
+        portrait: impl Fn(&[u8; 16]) -> Option<&'a PendingPortrait>,
     ) -> bool {
         let mut changed = false;
-        for (index, ((_, _, uuid), row)) in self.entries.iter().zip(&mut self.rows).enumerate() {
-            let next = skin(uuid);
-            if index < MAX_PLAYER_HEADS
-                && self.portraits.get(uuid).map(|old| &old.skin) != next.as_ref()
-            {
-                self.portraits.remove(uuid);
-                if let Some(skin) = &next {
-                    self.portraits.insert(
-                        *uuid,
-                        Portrait {
-                            skin: skin.clone(),
-                            image: Default::default(),
-                        },
-                    );
-                }
+        for ((_, _, uuid), row) in self.entries.iter().zip(&mut self.rows) {
+            let next = portrait(uuid);
+            if row.portrait.as_ref() != next {
+                row.portrait = next.cloned();
+                changed = true;
             }
-            changed |= row.skin != next;
-            row.skin = next;
         }
         changed
-    }
-
-    /// Resolves only a current listed player in this world, including after runtime ID reuse.
-    pub fn player_head(
-        &self,
-        authority: &client_world::WorldAuthority,
-        id: u64,
-    ) -> Option<&render_model::UiTexturePage> {
-        let (_, uuid) = authority.actor_player_roster_identity(id)?;
-        let portrait = self.portraits.get(uuid)?;
-        let protocol::PlayerSkin::Standard(current) = authority.player_list_skin(uuid)? else {
-            return None;
-        };
-        if current != &portrait.skin {
-            return None;
-        }
-        portrait.image()
-    }
-
-    /// Shares extraction with the roster painter, which supplies its own missing-face fallback.
-    pub(super) fn row_head(&self, index: usize) -> Option<render_model::UiTexturePage> {
-        self.portraits
-            .get(&self.entries.get(index)?.2)?
-            .image()
-            .cloned()
     }
 
     /// Controls both tab-list and name-tag badges without changing API visibility or answers.
@@ -225,7 +163,7 @@ impl PlayerRoster {
                 name: Arc::clone(name),
                 badged: self.has_badge(xuid, uuid),
                 annotation: self.annotations.get(uuid).cloned(),
-                skin: self.rows.get(index).and_then(|row| row.skin.clone()),
+                portrait: self.rows.get(index).and_then(|row| row.portrait.clone()),
             })
             .collect();
     }
@@ -354,67 +292,27 @@ mod tests {
     }
 
     #[test]
-    fn player_heads_share_results_until_replacement_or_departure() {
-        let mut roster = PlayerRoster::default();
-        let count = mod_api::MAX_PLAYER_HEADS;
-        roster.set_entries(
-            (0..=count)
-                .map(|i| {
-                    (
-                        Arc::from("Player"),
-                        Arc::from(""),
-                        (i as u128).to_le_bytes(),
-                    )
-                })
-                .collect(),
-        );
-        let skin = |shade| render_api::StandardSkin {
-            width: 64,
-            height: 64,
-            rgba8: [shade, 100, 120, 255].repeat(64 * 64).into(),
-            cape: None,
-            geometry: None,
-        };
-        let original = skin(80);
-        roster.set_skins(|_| Some(original.clone()));
-        assert_eq!(roster.portraits.len(), count);
-        assert!(roster.row_head(count).is_none());
-        let snapshot = roster.clone();
-        let first = roster.row_head(0).unwrap();
-        let copy = snapshot.row_head(0).unwrap();
-        assert!(std::ptr::eq(
-            first.pixels().as_ptr(),
-            copy.pixels().as_ptr()
-        ));
-        roster.set_skins(|_| Some(skin(90)));
-        assert_ne!(first.identity(), roster.row_head(0).unwrap().identity());
-        roster.set_entries(Vec::new());
-        assert!(roster.portraits.is_empty());
-    }
-
-    #[test]
-    fn skins_follow_uuids_and_survive_badge_changes() {
+    fn portraits_follow_uuids_and_survive_badge_changes() {
         let mut roster = PlayerRoster::default();
         roster.set_entries(vec![
             ("Alex".into(), "11".into(), [1; 16]),
             ("Alex".into(), "22".into(), [2; 16]),
         ]);
-        let skin = render_api::StandardSkin {
-            width: 64,
-            height: 64,
-            rgba8: vec![255; 64 * 64 * 4].into(),
-            cape: None,
-            geometry: None,
-        };
+        let portrait = PendingPortrait::default();
         let revision = roster.revision();
-        roster.set_skins(|uuid| (*uuid == [1; 16]).then(|| skin.clone()));
-        assert_eq!(roster.rows()[0].skin, Some(skin.clone()));
-        assert!(roster.rows()[1].skin.is_none());
+        let refresh = |roster: &mut PlayerRoster| {
+            roster.set_portraits(|uuid| (*uuid == [1; 16]).then_some(&portrait))
+        };
+        assert!(refresh(&mut roster));
+        assert!(!refresh(&mut roster));
+        assert_eq!(roster.rows()[0].portrait.as_ref(), Some(&portrait));
+        assert!(roster.rows()[1].portrait.is_none());
         roster.set_cinnabar(Arc::new(HashSet::from(["11".into()])));
         roster.set_show_badges(false);
-        assert_eq!(roster.rows()[0].skin, Some(skin));
+        assert_eq!(roster.rows()[0].portrait.as_ref(), Some(&portrait));
         assert_eq!(roster.revision(), revision);
         roster.set_entries(vec![("Alex".into(), "22".into(), [2; 16])]);
-        assert!(roster.rows()[0].skin.is_none());
+        assert!(roster.rows()[0].portrait.is_none());
+        assert!(!refresh(&mut roster));
     }
 }

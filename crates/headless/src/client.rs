@@ -54,7 +54,12 @@ impl Client {
     pub fn state(&self) -> Value {
         match &self.session {
             Some(session) => session.state(self.physics.as_ref()),
-            None => json!({"in_world":false, "session_active":false, "driven":false}),
+            None => json!({
+                "in_world": false,
+                "session_active": false,
+                "driven": false,
+                "primitive_shapes": {"shapes": 0, "skipped_entries": 0},
+            }),
         }
     }
 
@@ -145,7 +150,7 @@ impl Client {
             .transfers_left
             .checked_sub(1)
             .context("server transfer limit reached")?;
-        self.join(address.to_string(), true)
+        self.join(address.to_string(), !target.loopback)
     }
 
     /// Starts a session at `address` on the shared core, carrying nothing over from the last.

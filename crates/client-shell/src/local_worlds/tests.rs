@@ -7,6 +7,102 @@ use {
     },
 };
 
+/// A catalog entry with a distinct label, date and size.
+fn saved_world(index: u32) -> launcher::local_worlds::world::World {
+    launcher::local_worlds::world::World {
+        id: index.to_string(),
+        name: format!("World {index}"),
+        game_mode: bridge::GameMode::Survival,
+        generator: Default::default(),
+        difficulty: Default::default(),
+        backend: bridge::Backend::Bds,
+        seed: 0,
+        options: Default::default(),
+        options_unavailable: false,
+        created_unix: 1,
+        last_played_unix: i64::from(index) * 86_400,
+        size_bytes: u64::from(index) * 1024,
+    }
+}
+
+#[test]
+fn play_cards_skip_repeat_work_and_follow_catalog_order_and_resets() {
+    let mut worlds = LocalWorlds::default();
+    let mut cards = MenuList::default();
+    let mut catalog: Vec<_> = (0..128).map(saved_world).collect();
+    worlds.apply(Event::Listed(catalog.clone()));
+    worlds.sync_cards(&mut cards);
+    let original = cards.clone();
+    for _ in 0..32 {
+        assert!(!worlds.sync_cards(&mut cards), "rebuilt unchanged cards");
+    }
+    worlds.apply(Event::Listed(catalog.clone()));
+    worlds.sync_cards(&mut cards);
+    assert!(original.shares_storage(&cards));
+    for _ in 0..8 {
+        catalog.rotate_left(1);
+        worlds.apply(Event::Listed(catalog.clone()));
+        worlds.sync_cards(&mut cards);
+        let expected: Vec<_> = catalog.iter().map(world_card).collect();
+        assert_eq!(cards.as_slice(), expected);
+    }
+    assert_eq!(original[0], world_card(&saved_world(0)));
+    cards = MenuList::default();
+    worlds.sync_cards(&mut cards);
+    assert_eq!(cards[0], world_card(&catalog[0]));
+    worlds.attachment_effects();
+    worlds.sync_cards(&mut cards);
+    assert!(cards.is_empty());
+}
+
+#[test]
+fn play_cards_follow_thumbnail_replacement_and_optimistic_settings() {
+    use launcher::local_worlds::in_world::Action;
+
+    let mut worlds = LocalWorlds::default();
+    let world = saved_world(1);
+    let id = world.id.clone();
+    worlds.apply(Event::Listed(vec![world]));
+    let mut cards = MenuList::default();
+    worlds.save_thumbnail(&id, vec![1]);
+    worlds.sync_cards(&mut cards);
+    let first = cards.clone();
+    worlds.save_thumbnail(&id, vec![1]);
+    worlds.sync_cards(&mut cards);
+    assert_ne!(first[0].thumbnail, cards[0].thumbnail);
+    assert_eq!(cards[0].thumbnail, worlds.thumbnail(&id));
+    worlds.input(Input::InWorld(
+        id.clone(),
+        Action::GameMode(bridge::GameMode::Creative),
+    ));
+    worlds.sync_cards(&mut cards);
+    assert_ne!(cards[0].game_mode, first[0].game_mode);
+    worlds.apply(Event::ApplyFailed {
+        id,
+        revision: 1,
+        error: "Save failed".into(),
+    });
+    worlds.sync_cards(&mut cards);
+    assert_eq!(cards[0].game_mode, first[0].game_mode);
+}
+
+#[test]
+fn unchanged_play_cards_still_forward_the_selected_world() {
+    use crate::menu::MenuRuntime;
+    use launcher::menu::MenuAction;
+
+    let mut worlds = LocalWorlds::default();
+    worlds.apply(Event::Listed(vec![saved_world(0), saved_world(1)]));
+    let mut menu = MenuRuntime::new(true, 2, "Player".into());
+    menu.sync_local_worlds(&mut worlds, false);
+    let retained = menu.view().local_worlds;
+    menu.activate(MenuAction::PlayLocalWorld(1));
+    menu.sync_local_worlds(&mut worlds, false);
+    assert_eq!(worlds.menu().selected().unwrap().name, retained[1].name);
+    assert_eq!(worlds.menu().screen(), Screen::Opening);
+    assert!(retained.shares_storage(&menu.view().local_worlds));
+}
+
 /// Attaching the launcher loads its catalog and preferences without requesting a world start.
 #[test]
 fn attaching_never_requests_a_saved_world_start() {

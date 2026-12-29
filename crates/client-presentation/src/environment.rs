@@ -274,6 +274,7 @@ pub fn apply_environment_control(
         | CommittedControlEvent::LocalMovementFlags { .. }
         | CommittedControlEvent::LocalGameMode { .. }
         | CommittedControlEvent::NetworkStackLatency { .. }
+        | CommittedControlEvent::TransactionRequest { .. }
         | CommittedControlEvent::LocalActorMotion { .. }
         | CommittedControlEvent::LocalMovementBoost { .. }
         | CommittedControlEvent::LocalDeath { .. }

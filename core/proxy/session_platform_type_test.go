@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/hashimthearab/rust-mcbe/core/authcache"
 	"github.com/sandertv/gophertunnel/minecraft/device"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/login"
@@ -47,7 +48,7 @@ func TestSessionLoginClaimsNativeDesktopDevice(t *testing.T) {
 		if err := json.Unmarshal(encoded, &data); err != nil {
 			t.Fatal(err)
 		}
-		if data.DeviceOS != os || data.DeviceModel != profile.Model || data.DeviceID != profile.ID ||
+		if data.DeviceOS != os || data.DeviceModel != profile.Model || data.DeviceID != authcache.LoginDeviceID(profile) ||
 			data.PlatformType != login.PlatformTypeDesktop || data.DefaultInputMode != packet.InputModeMouse {
 			t.Fatalf("OS %v serialized the wrong device: %+v", os, data)
 		}

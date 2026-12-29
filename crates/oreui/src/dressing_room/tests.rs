@@ -9,7 +9,7 @@ use launcher::dressing_room::{
 use {super::*, launcher::menu::MenuAction};
 
 #[test]
-fn unowned_cosmetics_stay_visible_without_pointer_or_focus_targets() {
+fn unowned_cosmetics_stay_visible_and_only_describe_themselves() {
     let free = render_model::hats::fixture::bunny();
     let locked = render_model::hats::fixture::locked_bunny();
     let mut view = view(STARTER_SKIN_NAMES.len());
@@ -34,6 +34,11 @@ fn unowned_cosmetics_stay_visible_without_pointer_or_focus_targets() {
                 !targets.iter().any(|(action, _)| {
                     *action == command(Action::SelectCosmetic(Some(locked)))
                 })
+            );
+            assert!(
+                targets
+                    .iter()
+                    .any(|(action, _)| { *action == command(Action::InspectCosmetic(locked)) })
             );
         }
     }
@@ -77,10 +82,14 @@ fn cosmetic_categories_filter_tiles_and_keep_original_thumbnail_indices() {
                 item.name(),
             );
         }
-        assert!(!hits.iter().any(|(action, _)| matches!(
-            action,
-            MenuAction::DressingRoom(Action::SetCosmeticCategory(_))
-        )));
+        for tab in CosmeticCategory::ALL {
+            assert_eq!(
+                hits.iter()
+                    .any(|(action, _)| *action == command(Action::SetCosmeticCategory(tab))),
+                tab != category,
+                "every other slot is one press away from {category:?}",
+            );
+        }
         if category == CosmeticCategory::Back {
             let items = cosmetics::Item::all();
             assert_eq!(
@@ -96,32 +105,196 @@ fn cosmetic_categories_filter_tiles_and_keep_original_thumbnail_indices() {
 }
 
 #[test]
-fn cosmetic_filter_menu_owns_input_and_fits_the_viewport() {
+fn every_worn_cosmetic_is_removable_on_its_own() {
+    let worn = [
+        (
+            CosmeticCategory::Head,
+            render_model::hats::fixture::devil_horns(),
+        ),
+        (
+            CosmeticCategory::Back,
+            render_model::hats::fixture::dragon_wings(),
+        ),
+        (
+            CosmeticCategory::Pet,
+            render_model::hats::fixture::shoulder_parrot(),
+        ),
+    ];
+    let mut view = view(STARTER_SKIN_NAMES.len());
+    Arc::make_mut(&mut view.dressing_room).section = DressingRoomSection::Cosmetics;
+    let remove_all = command(Action::SelectCosmetic(None));
+    let targets = |view: &MenuView, size| {
+        let mut visible = Vec::new();
+        let (_, hits, _) = paint(HashMap::new(), |canvas| {
+            visible = draw(canvas, view, size).unwrap().visible_cosmetics;
+        });
+        (hits, visible)
+    };
+    for size in [[1280.0, 720.0], [480.0, 1280.0], [360.0, 1280.0]] {
+        Arc::make_mut(&mut view.dressing_room)
+            .selected_cosmetics
+            .clear();
+        let (hits, _) = targets(&view, size);
+        assert!(!hits.iter().any(|(action, _)| *action == remove_all
+            || matches!(
+                action,
+                MenuAction::DressingRoom(Action::ClearCosmeticSlot(_))
+            )));
+        for (_, item) in worn {
+            Arc::make_mut(&mut view.dressing_room)
+                .selected_cosmetics
+                .insert(item.descriptor().slot.clone(), Some(item.id().into()));
+        }
+        let (hits, visible) = targets(&view, size);
+        assert!(hits.iter().any(|(action, _)| *action == remove_all));
+        let items = cosmetics::Item::all();
+        for category in CosmeticCategory::slots() {
+            let item = worn.iter().find(|(slot, _)| *slot == category);
+            let bounds = hits.iter().find_map(|(action, bounds)| {
+                (*action == command(Action::ClearCosmeticSlot(category))).then_some(bounds)
+            });
+            assert_eq!(bounds.is_some(), item.is_some(), "{category:?} at {size:?}");
+            if let (Some((_, item)), Some(bounds)) = (item, bounds) {
+                assert!(bounds.min().x() >= 0.0 && bounds.max().x() <= size[0]);
+                assert!(
+                    visible.iter().any(|index| items[*index] == *item),
+                    "worn thumbnails load even when their tile is scrolled away"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn chosen_cosmetic_keeps_its_equip_button_below_the_scrolling_gallery() {
+    render_model::hats::fixture::gallery();
+    let owned = render_model::hats::fixture::bunny();
+    let locked = render_model::hats::fixture::locked_bunny();
+    // 960 by 540 is a 1080p window at its Auto scale.
+    for size in [[1280.0, 720.0], [960.0, 540.0], [480.0, 1280.0]] {
+        for (item, offered) in [(owned, true), (locked, false)] {
+            let equip = command(Action::ToggleDescribedCosmetic(item));
+            let mut view = view(STARTER_SKIN_NAMES.len());
+            let wardrobe = Arc::make_mut(&mut view.dressing_room);
+            wardrobe.section = DressingRoomSection::Cosmetics;
+            wardrobe.inspected_cosmetic = Some(item);
+            let mut fixed = false;
+            let (scrolls, hits, _) = paint(HashMap::new(), |canvas| {
+                canvas.capture_focus = true;
+                draw(canvas, &view, size).unwrap();
+                fixed = canvas.landmarks.is_pinned(equip);
+            });
+            assert_eq!(fixed, offered, "focusing it must not scroll the gallery");
+            let button = hits
+                .iter()
+                .find_map(|(action, bounds)| (*action == equip).then_some(bounds));
+            assert_eq!(button.is_some(), offered);
+            if let Some(button) = button {
+                let gallery = scrolls.iter().find(|scroll| scroll.max > 0.0).unwrap();
+                assert!(button.min().y() >= gallery.viewport.max().y());
+                assert!(button.max().y() <= size[1] && button.max().x() <= size[0]);
+            }
+        }
+    }
+}
+
+#[test]
+fn short_windows_keep_the_equip_button_in_view_and_every_control_reachable() {
+    render_model::hats::fixture::gallery();
+    let item = render_model::hats::fixture::bunny();
+    let equip = command(Action::ToggleDescribedCosmetic(item));
+    // The painter's GUI scale is 2, so the smallest window at scale 1 is twice its size here.
+    let smallest = ui::MIN_WINDOW_LOGICAL_SIZE.map(|side| side * 2.0);
+    for size in [[480.0, 280.0], [960.0, 280.0], smallest] {
+        for message in [
+            None,
+            Some("Could not save the change. Try again. ".repeat(8)),
+        ] {
+            let mut view = view(STARTER_SKIN_NAMES.len());
+            let wardrobe = Arc::make_mut(&mut view.dressing_room);
+            wardrobe.section = DressingRoomSection::Cosmetics;
+            wardrobe.inspected_cosmetic = Some(item);
+            wardrobe
+                .selected_cosmetics
+                .insert(item.descriptor().slot.clone(), Some(item.id().into()));
+            wardrobe.message = message;
+            let (scrolls, hits, _) = paint(HashMap::new(), |canvas| {
+                draw(canvas, &view, size).unwrap();
+            });
+            let gallery = scrolls.iter().find(|scroll| scroll.max > 0.0).unwrap();
+            let button = hits
+                .iter()
+                .find_map(|(action, bounds)| (*action == equip).then_some(bounds))
+                .expect("the chosen item is equipped without scrolling to it");
+            assert!(button.min().y() >= gallery.viewport.max().y(), "{size:?}");
+            assert!(button.max().y() <= size[1] && button.max().x() <= size[0]);
+            let focus = view.dressing_room.cosmetic_focus();
+            let tile = focus
+                .iter()
+                .find(|action| matches!(action, Action::SelectCosmetic(Some(_))))
+                .unwrap();
+            for action in [
+                Action::SelectCosmetic(None),
+                Action::ClearCosmeticSlot(CosmeticCategory::Head),
+                Action::ToggleOwnedCosmetics,
+                Action::SetCosmeticCategory(CosmeticCategory::Aura),
+                *tile,
+            ] {
+                let target = command(action);
+                let mut offsets = HashMap::new();
+                paint(HashMap::new(), |canvas| {
+                    canvas.capture_focus = true;
+                    draw(canvas, &view, size).unwrap();
+                    let mut scrolls = ui_engine::menu_scroll::MenuScrolls::default();
+                    crate::scroll_focus::reveal_action(canvas, &mut scrolls, &view, Some(target));
+                    offsets.clone_from(&canvas.offsets);
+                });
+                let (_, hits, _) = paint(offsets, |canvas| {
+                    draw(canvas, &view, size).unwrap();
+                });
+                assert!(
+                    hits.iter().any(|(hit, _)| *hit == target),
+                    "{action:?} at {size:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn long_cosmetic_names_stay_on_one_line_inside_their_tile() {
+    let mut descriptor = render_model::hats::fixture::bunny().descriptor().clone();
+    descriptor.id = "fixture:long-name".into();
+    descriptor.display_name = "An exceptionally long and winding cosmetic display name".into();
+    descriptor.tags = vec!["aaa-long".into()];
+    let item = cosmetics::Item::admit(descriptor).unwrap();
+    let view = view(STARTER_SKIN_NAMES.len());
+    let tile = [40.0, 40.0, 140.0, 174.0];
+    let (_, _, nodes) = paint(HashMap::new(), |canvas| {
+        hats::tile(canvas, &view, tile, item).unwrap();
+    });
+    let names = text_bounds(nodes, [1280.0, 720.0]);
+    assert!(!names.is_empty());
+    for (_, bounds) in names {
+        assert!(bounds.min().y() >= tile[1] && bounds.max().y() <= tile[3]);
+        assert!(bounds.min().x() >= tile[0] && bounds.max().x() <= tile[2]);
+    }
+}
+
+#[test]
+fn the_open_slot_tab_keeps_keyboard_focus_without_taking_clicks() {
     let mut view = view(STARTER_SKIN_NAMES.len());
     let wardrobe = Arc::make_mut(&mut view.dressing_room);
     wardrobe.section = DressingRoomSection::Cosmetics;
-    wardrobe.cosmetic_filter_open = true;
-    for size in [[1280.0, 720.0], [320.0, 720.0], [640.0, 240.0]] {
-        let (scrolls, hits, _) = paint(HashMap::new(), |canvas| {
-            let preview = draw(canvas, &view, size).unwrap();
-            draw_overlay(canvas, &view, size, preview.filter_anchor).unwrap();
-        });
-        assert!(scrolls.is_empty(), "the open menu owns wheel input");
-        assert!(hits.iter().all(|(action, _)| matches!(
-            action,
-            MenuAction::DressingRoom(Action::ToggleCosmeticFilter | Action::SetCosmeticCategory(_))
-        )));
-        for category in CosmeticCategory::ALL {
-            let bounds = hits
-                .iter()
-                .find_map(|(action, bounds)| {
-                    (*action == command(Action::SetCosmeticCategory(category))).then_some(bounds)
-                })
-                .expect("every category remains selectable, including the current one");
-            assert!(bounds.min().x() >= 0.0 && bounds.max().x() <= size[0]);
-            assert!(bounds.min().y() >= 0.0 && bounds.max().y() <= size[1]);
-        }
-    }
+    let open = command(Action::SetCosmeticCategory(wardrobe.cosmetic_category));
+    let mut focusable = false;
+    let (_, hits, _) = paint(HashMap::new(), |canvas| {
+        canvas.capture_focus = true;
+        draw(canvas, &view, [1280.0, 720.0]).unwrap();
+        focusable = canvas.focus_hits.iter().any(|(action, _)| *action == open);
+    });
+    assert!(focusable);
+    assert!(hits.iter().all(|(action, _)| *action != open));
 }
 
 #[test]
@@ -133,35 +306,46 @@ fn busy_cosmetics_block_category_changes() {
     let (_, hits, _) = paint(HashMap::new(), |canvas| {
         draw(canvas, &view, [1280.0, 720.0]).unwrap();
     });
-    assert!(!hits.iter().any(|(action, _)| matches!(
-        action,
-        MenuAction::DressingRoom(Action::SetCosmeticCategory(_) | Action::ToggleCosmeticFilter)
-    )));
+    assert!(
+        !hits
+            .iter()
+            .any(|(action, _)| matches!(action, MenuAction::DressingRoom(_)))
+    );
 }
 
 #[test]
 fn switching_cosmetic_categories_keeps_the_filtered_collection_visible() {
     render_model::hats::fixture::gallery();
-    let back = render_model::hats::fixture::dragon_wings();
+    let back = command(Action::SelectCosmetic(Some(
+        render_model::hats::fixture::dragon_wings(),
+    )));
+    let tab = command(Action::SetCosmeticCategory(CosmeticCategory::Back));
     let mut view = view(STARTER_SKIN_NAMES.len());
     Arc::make_mut(&mut view.dressing_room).section = DressingRoomSection::Cosmetics;
     for size in [[1280.0, 720.0], [480.0, 1280.0]] {
         Arc::make_mut(&mut view.dressing_room).cosmetic_category = CosmeticCategory::All;
-        let (scrolls, _, _) = paint(HashMap::new(), |canvas| {
+        let (scrolls, hits, _) = paint(HashMap::new(), |canvas| {
             draw(canvas, &view, size).unwrap();
         });
         let scroll = scrolls.iter().find(|scroll| scroll.max > 0.0).unwrap();
+        let tab = hits.iter().find(|(action, _)| *action == tab).unwrap().1;
+        // Tabs inside the scrolled page are reachable until they pass its top edge.
+        let offset = if tab.min().y() > scroll.viewport.min().y() {
+            tab.min().y() - scroll.viewport.min().y()
+        } else {
+            scroll.max
+        };
         Arc::make_mut(&mut view.dressing_room).cosmetic_category = CosmeticCategory::Back;
-        let (_, hits, _) = paint(
-            HashMap::from([(scroll.key.clone(), scroll.max)]),
-            |canvas| {
-                draw(canvas, &view, size).unwrap();
-            },
-        );
+        let (scrolls, hits, _) = paint(HashMap::from([(scroll.key.clone(), offset)]), |canvas| {
+            draw(canvas, &view, size).unwrap();
+        });
         assert!(
-            hits.iter()
-                .any(|(action, _)| { *action == command(Action::SelectCosmetic(Some(back))) })
+            scrolls
+                .iter()
+                .all(|area| area.key != scroll.key || area.offset == offset),
+            "the pressed tab stays under the pointer"
         );
+        assert!(hits.iter().any(|(action, _)| *action == back));
     }
 }
 
@@ -174,9 +358,8 @@ fn cosmetic_viewport_reports_only_intersecting_gallery_tiles() {
     paint(HashMap::new(), |canvas| {
         let left = 40.0;
         let top = 40.0;
-        let side = canvas.r(12.8);
-        let right = left + side * 2.0 + canvas.r(1.2);
-        let viewport = [left, top + canvas.r(6.0), right, top + canvas.r(6.0) + side];
+        let right = left + canvas.r(12.0) * 2.0 + canvas.r(0.8);
+        let viewport = [left, top, right, top + canvas.r(3.0 + 13.4)];
         let mut preview =
             character::draw(canvas, &view, [left, top, right, 680.0], viewport).unwrap();
         hats::collection(
@@ -189,7 +372,13 @@ fn cosmetic_viewport_reports_only_intersecting_gallery_tiles() {
         .unwrap();
         visible = preview.visible_cosmetics;
     });
-    assert_eq!(visible, vec![0, 1]);
+    let first_row: Vec<_> = view.dressing_room.cosmetic_collections()[0]
+        .items
+        .iter()
+        .take(2)
+        .map(|(index, _)| *index)
+        .collect();
+    assert_eq!(visible, first_row);
 }
 
 fn text_bounds(nodes: Vec<ui::UiNode>, size: [f32; 2]) -> Vec<([u8; 32], ui::UiRect)> {
@@ -740,7 +929,7 @@ fn editor_errors_remain_visible_inside_the_modal_without_covering_controls() {
                         .text_request(message, 100_000, super::super::theme::CAPTION)
                         .unwrap();
                     error_key = Some(canvas.layouts.layout(request).unwrap().key().content_sha256);
-                    draw_overlay(canvas, &view, size, None).unwrap();
+                    draw_overlay(canvas, &view, size).unwrap();
                 });
                 let surfaces = super::super::test_support::solids(&nodes);
                 let texts = text_bounds(nodes, size);
@@ -803,17 +992,13 @@ fn cosmetics_offer_equip_remove_and_tabs_without_skin_management_actions() {
             Some(render_model::hats::fixture::bunny().id().into()),
         );
         let offsets = if width < 600.0 {
-            HashMap::from([("dressing_room_hats".into(), 320.0)])
+            HashMap::from([("dressing_room_hats".into(), 420.0)])
         } else {
             HashMap::new()
         };
         let (_, hits, _) = paint(offsets, |canvas| {
             super::draw(canvas, &view, [width, 720.0]).unwrap();
         });
-        assert!(
-            hits.iter()
-                .any(|(action, _)| *action == command(Action::SelectCosmetic(None)))
-        );
         assert!(hits.iter().any(|(action, _)| *action
             == command(Action::SelectCosmetic(Some(
                 render_model::hats::fixture::bunny()

@@ -552,11 +552,11 @@ fn storage_count_operations_bind_generation_and_close_or_reset_safely() {
     }));
     assert!(admitted.newest_request().is_none());
     assert!(admitted.storage_generation().is_none());
-    assert!(admitted.resync_required());
+    assert!(admitted.cursor_stack().is_none());
 }
 
 #[test]
-fn unknown_closed_and_recovery_states_reject_count_operations() {
+fn unknown_and_closed_states_reject_count_operations() {
     let mut unauthorized = PlayerInventoryLedger::default();
     unauthorized.begin_session(1);
     assert_eq!(
@@ -589,14 +589,5 @@ fn unknown_closed_and_recovery_states_reject_count_operations() {
     assert_eq!(
         closed.begin_take_count(0, 1),
         Err(InventoryGestureError::PersonalInventoryUnavailable)
-    );
-
-    let mut recovering = player_ledger(Some(stack(44, 12)), None);
-    recovering.begin_take_count(0, 1).unwrap();
-    assert!(recovering.mark_transport_enqueued(10));
-    recovering.poll_timeout(10 + INVENTORY_REQUEST_TIMEOUT_MILLIS);
-    assert_eq!(
-        recovering.begin_take_count(0, 1),
-        Err(InventoryGestureError::ResyncRequired)
     );
 }

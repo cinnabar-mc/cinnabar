@@ -1084,3 +1084,31 @@ fn a_player_spawn_without_attributes_preserves_pending_local_health() {
     let actor = store.get(1).unwrap();
     assert_eq!(actor.attributes[Attribute::Health.wire_name()].current, 7.0);
 }
+
+#[test]
+fn local_view_refresh_keeps_the_current_tick_and_ignores_unrelated_passengers() {
+    let assets = actor_animation::test_support::counting_random_assets_for("minecraft:player");
+    let mut store = ActorStore::new_with_entity_assets(1, 0, assets);
+    store.exclude_remote_state_for(1);
+    let mut feed = local_feed(0.0, 0.0);
+    store.sync_local_player(1, -100, &feed);
+    store.advance_interpolation_frame(1);
+    let tick = store.actor_rig(1).unwrap().completed_tick;
+    let revision = store.animation.presentation_revision(1);
+    feed.yaw = 24.0;
+    store.sync_local_player(1, -100, &feed);
+    store.advance_interpolation_frame(0);
+    assert_eq!(store.animation.presentation_revision(1), revision);
+    store.riding.rider_to_ridden.extend([(10, 20), (30, -100)]);
+    store
+        .riding
+        .vehicle_riders
+        .extend([(20, vec![10]), (-100, vec![30])]);
+    feed.first_person = !feed.first_person;
+    store.sync_local_player(1, -100, &feed);
+    store.advance_interpolation_frame(0);
+    assert_ne!(store.animation.presentation_revision(1), revision);
+    assert_eq!(store.actor_rig(1).unwrap().completed_tick, tick);
+    assert_eq!(store.riding.scratch.riders.get(&-100), Some(&(true, false)));
+    assert!(!store.riding.scratch.riders.contains_key(&20));
+}

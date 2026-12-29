@@ -24,13 +24,13 @@ struct VertexOutput {
     @location(0) offset: vec3<f32>,
     @location(1) cell: vec2<f32>,
     @location(2) @interpolate(flat) light: vec3<f32>,
-    @location(3) @interpolate(flat) layer: u32,
+    @location(3) @interpolate(flat) instance: u32,
     @location(4) @interpolate(flat) shade: f32,
     // Coarser tiles hide per fragment over near columns: the tile origin in blocks, the
-    // owning block relative to it, and whether to test at all.
+    // owning block relative to it, and its detail level.
     @location(5) @interpolate(flat) origin: vec2<i32>,
     @location(6) owner_block: vec2<f32>,
-    @location(7) @interpolate(flat) coarse: u32,
+    @location(7) @interpolate(flat) level: u32,
     // Zero for each cell's own colour, else one past the cell whose colour is taken; a
     // translucent quad's names its cell and opacity instead.
     @location(8) @interpolate(flat) colour: u32,
@@ -127,11 +127,11 @@ fn near_column(column: vec2<i32>) -> bool {
 }
 
 @vertex
-fn far_vertex(@builtin(vertex_index) vertex: u32, @builtin(instance_index) slot: u32) -> VertexOutput {
+fn far_vertex(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32) -> VertexOutput {
     let quad = far_quad(quads[vertex / 6u]);
     var triangles = array<u32, 6>(0u, 1u, 2u, 0u, 2u, 3u);
     let corner = triangles[vertex % 6u];
-    let tile = tiles[slot];
+    let tile = tiles[instance >> 1u];
     let normal = far_normal(quad.face);
     let local = far_corner(quad, corner);
     let cell_blocks = f32(1u << tile.level);
@@ -150,11 +150,11 @@ fn far_vertex(@builtin(vertex_index) vertex: u32, @builtin(instance_index) slot:
     // Sample the cell that owns the face: sides belong to the cell behind them.
     out.cell = local.xz - normal.xz * 0.5;
     out.light = terrain_light_colour(terrain_light_levels(quad.light));
-    out.layer = slot;
+    out.instance = instance;
     out.shade = face_shade(normal, false);
     out.origin = origin;
     out.owner_block = out.cell * cell_blocks;
-    out.coarse = select(0u, 1u, tile.level > 0u);
+    out.level = tile.level;
     out.colour = quad.colour;
     return out;
 }
@@ -207,23 +207,29 @@ fn drawn_cell(in: VertexOutput) -> vec2<i32> {
     return clamp(vec2<i32>(floor(in.cell)), vec2(0), vec2(last));
 }
 
-// Coarse quads can straddle a near column. Their presentation always comes from the drawn cell.
-fn far_texel(in: VertexOutput, cell: vec2<i32>) -> vec4<f32> {
-    if (in.coarse != 0u) {
+// Texture position and channel of the column byte after the colour rows.
+fn presentation_address(cell: vec2<i32>, level: u32) -> vec3<i32> {
+    let column = (vec2<u32>(cell) << vec2(level)) >> vec2(4u);
+    let side = (FAR_TERRAIN_TILE_CELLS << level) >> 4u;
+    let index = column.y * side + column.x;
+    let pos = cell_at(index / 4u) + vec2(0, i32(FAR_TERRAIN_TILE_CELLS));
+    return vec3(pos, i32(index % 4u));
+}
+
+// A merged face can borrow another cell's colour. Its drawn column owns the handoff.
+fn far_presentation(in: VertexOutput, cell: vec2<i32>) -> u32 {
+    if (in.level != 0u) {
         let block = in.origin + vec2<i32>(floor(in.owner_block));
         if (near_column(vec2(block.x >> 4u, block.y >> 4u))) {
             discard;
         }
     }
-    return textureLoad(colours, cell, i32(in.layer), 0);
-}
-
-// Reuse the presentation texel when the face takes its own colour.
-fn face_rgb(in: VertexOutput, cell: vec2<i32>, texel: vec4<f32>, source: vec2<i32>) -> vec3<f32> {
-    if all(cell == source) {
-        return texel.rgb;
+    if ((in.instance & 1u) == 0u) {
+        return FAR_TERRAIN_HANDOFF_STEPS;
     }
-    return textureLoad(colours, source, i32(in.layer), 0).rgb;
+    let at = presentation_address(cell, in.level);
+    let codes = textureLoad(colours, at.xy, i32(in.instance >> 1u), 0);
+    return u32(round(codes[at.z] * 255.0));
 }
 
 fn far_colour(in: VertexOutput, rgb: vec3<f32>) -> vec3<f32> {
@@ -238,7 +244,7 @@ fn solid_cell(in: VertexOutput, cell: vec2<i32>) -> vec2<i32> {
 @fragment
 fn far_fragment_solid(in: VertexOutput) -> @location(0) vec4<f32> {
     let cell = solid_cell(in, drawn_cell(in));
-    let rgb = textureLoad(colours, cell, i32(in.layer), 0).rgb;
+    let rgb = textureLoad(colours, cell, i32(in.instance >> 1u), 0).rgb;
     return tint_to_linear(vec4(far_colour(in, rgb), 1.0));
 }
 
@@ -250,12 +256,11 @@ struct Surface {
 // Shared coverage and lighting for steady and transitioning pipeline variants.
 fn far_surface(in: VertexOutput) -> Surface {
     let cell = drawn_cell(in);
-    let texel = far_texel(in, cell);
-    let presentation = u32(round(texel.a * 255.0));
+    let presentation = far_presentation(in, cell);
     if (ordered_sample(vec2<u32>(in.position.xy)) >= solid_samples(presentation)) {
         discard;
     }
-    let rgb = face_rgb(in, cell, texel, solid_cell(in, cell));
+    let rgb = textureLoad(colours, solid_cell(in, cell), i32(in.instance >> 1u), 0).rgb;
     return Surface(tint_to_linear(vec4(far_colour(in, rgb), 1.0)), depth_rank(presentation));
 }
 
@@ -288,12 +293,11 @@ fn far_fragment_handoff(in: VertexOutput) -> HandoffOutput {
 // the same fog, so blending keeps it applied once.
 fn far_translucent(in: VertexOutput) -> vec4<f32> {
     let cell = drawn_cell(in);
-    let texel = far_texel(in, cell);
-    let presentation = u32(round(texel.a * 255.0));
+    let presentation = far_presentation(in, cell);
     if (!draws_translucent(presentation, ordered_sample(vec2<u32>(in.position.xy)))) {
         discard;
     }
-    let rgb = face_rgb(in, cell, texel, cell_at(translucent_cell(in.colour)));
+    let rgb = textureLoad(colours, cell_at(translucent_cell(in.colour)), i32(in.instance >> 1u), 0).rgb;
     return vec4(far_colour(in, rgb), translucent_opacity(in.colour));
 }
 
