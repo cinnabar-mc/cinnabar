@@ -76,6 +76,7 @@ impl MenuRuntime {
 
     /// Retires the link form and applies pending global resources before leaving Settings or its current section.
     pub(super) fn leave_settings_page(&mut self) {
+        self.preferences.settings.key_remap = None;
         self.clear_website_link();
         if self.scene() == Some(MenuScreen::Settings)
             && self.settings_section()

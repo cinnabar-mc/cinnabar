@@ -38,7 +38,10 @@ use bevy::{
 };
 use ui::{ChatEditor, UiPoint};
 
-use super::{MenuRuntime, settings_options::control_bindings::menu_cancel_mouse};
+use super::{
+    MenuRuntime,
+    settings_options::control_bindings::{menu_cancel_key, menu_cancel_mouse},
+};
 use crate::ui_resources::{UiPresentationResource, UiRuntimeResource, update};
 use client_ui::ui_runtime::{presentation::UiPresentationRuntime, scene_stack::Scene};
 use launcher::menu::MenuField;
@@ -491,7 +494,7 @@ pub fn drive_menu_input(
         return;
     }
 
-    if menu.preferences.settings.key_remap.is_some() {
+    if menu.is_remapping_key() {
         remapping::capture(
             &mut menu,
             &mut keyboard_messages,
@@ -805,6 +808,18 @@ pub fn drive_menu_input(
         if input.state != ButtonState::Pressed || !menu.is_visible() {
             continue;
         }
+        // Only Cancel takes input while checking. Preserve the covered field and its selection.
+        if menu.play.checking_connection {
+            match input.key_code {
+                _ if input.repeat => {}
+                KeyCode::Enter | KeyCode::NumpadEnter => select_focused(&mut menu, &presentation),
+                key if key == KeyCode::Escape || menu_cancel_key(Some(&menu), key) => {
+                    menu.go_back_from_input()
+                }
+                _ => {}
+            }
+            continue;
+        }
         if matches!(
             input.key_code,
             KeyCode::ArrowLeft
@@ -859,10 +874,7 @@ pub fn drive_menu_input(
             // A Menu Cancel key goes back like Escape unless a field takes typed keys.
             key if !input.repeat
                 && !menu.has_focused_field()
-                && crate::menu::settings_options::control_bindings::menu_cancel_key(
-                    Some(&*menu),
-                    key,
-                ) =>
+                && menu_cancel_key(Some(&menu), key) =>
             {
                 menu.go_back_from_input()
             }

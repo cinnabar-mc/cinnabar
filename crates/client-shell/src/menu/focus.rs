@@ -231,6 +231,9 @@ impl MenuRuntime {
     }
 
     pub(super) fn move_directional_focus(&mut self, axis: SettingsFocusAxis, direction: i32) {
+        if self.play.checking_connection {
+            return;
+        }
         if !self.is_connecting()
             && matches!(self.nav.dialog, None | Some(MenuDialog::Accounts))
             && self.sign_in_focus().is_some()

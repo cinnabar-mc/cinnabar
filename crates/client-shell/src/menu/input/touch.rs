@@ -51,6 +51,7 @@ pub(super) fn drive(
 ) -> Option<(UiPoint, MenuField)> {
     #[cfg(target_os = "ios")]
     if let Some(id) = capture.menu_touch
+        && !menu.play.checking_connection
         && menu.text.field.is_some()
         && released_outside_field(
             &mut capture.outside_field_tap,

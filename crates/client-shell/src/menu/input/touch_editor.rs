@@ -121,12 +121,12 @@ impl MenuRuntime {
             && self.nav.visible
             && self.nav.screen == launcher::menu::MenuScreen::Settings
             && self.play.disconnect_message.is_none()
-            && !self.connection_progress_visible()
+            && !self.is_connecting()
     }
 
     /// A draft owns input only while its settings surface remains unobstructed.
     pub(in crate::menu) fn touch_editor_active(&self) -> bool {
-        self.touch_editor_shown() && !self.navigation_popup_open()
+        self.touch_editor_shown() && !self.play.checking_connection && !self.navigation_popup_open()
     }
 }
 

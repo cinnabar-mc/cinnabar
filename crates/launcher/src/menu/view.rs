@@ -735,7 +735,7 @@ impl MenuView {
 
     /// Whether the touch-control draft paints; a popup hides it until answered.
     pub fn touch_editor_uncovered(&self) -> bool {
-        self.touch_editor_open && !self.popup_open()
+        self.touch_editor_open && !self.checking_connection && !self.popup_open()
     }
 
     /// The layout preview to draw in place of Settings, unless another layer covers that screen.

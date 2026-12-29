@@ -368,19 +368,44 @@ fn touch_editor_touch_undo_and_redo_restore_completed_gestures() {
     }
 }
 
+/// Moves the jump button and returns its unsaved bounds.
+fn move_jump(app: &mut App, window: Entity) -> [f32; 4] {
+    let original = bounds(app, "jump");
+    let at = center(original);
+    let moved = [at[0] - 140., at[1] - 80.];
+    touch(app, window, 1, TouchPhase::Started, at);
+    touch(app, window, 1, TouchPhase::Ended, moved);
+    let edited = bounds(app, "jump");
+    assert!(edited[0] < original[0] - 100.);
+    edited
+}
+
+#[test]
+fn checking_connection_suspends_the_touch_editor_without_losing_the_draft() {
+    let Some((mut app, window)) = fixture() else {
+        return;
+    };
+    let edited = move_jump(&mut app, window);
+    for checking in [true, false] {
+        app.world_mut()
+            .resource_mut::<MenuRuntime>()
+            .set_checking_connection(checking);
+        app.update();
+        paint(&mut app);
+        let menu = app.world().resource::<MenuRuntime>();
+        assert_eq!(menu.touch_editor_active(), !checking);
+        assert_eq!(menu.view().touch_editor_uncovered(), !checking);
+    }
+    assert_eq!(bounds(&app, "jump"), edited);
+}
+
 /// A Discord approval takes the screen from the editor, whose unsaved edits return afterwards.
 #[test]
 fn touch_editor_draft_survives_answering_a_join_request() {
     let Some((mut app, window)) = fixture() else {
         return;
     };
-    let original = bounds(&app, "jump");
-    let at = center(original);
-    let moved = [at[0] - 140., at[1] - 80.];
-    touch(&mut app, window, 1, TouchPhase::Started, at);
-    touch(&mut app, window, 1, TouchPhase::Ended, moved);
-    let edited = bounds(&app, "jump");
-    assert!(edited[0] < original[0] - 100.);
+    let edited = move_jump(&mut app, window);
 
     app.world_mut()
         .resource_mut::<MenuRuntime>()
