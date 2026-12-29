@@ -263,7 +263,7 @@ id = "movement-unstamped-teleport-beside-correction"
 kind = "unverified"
 gate = "P3-MOVEMENT"
 paths = ["crates/gameplay/src/movement/physics/actor_move.rs"]
-summary = "A teleport without a stamp that arrives with a correction due loses its place to that rewind, which a stamped one keeps; no vanilla recording covers either."
+summary = "A teleport without a stamp that arrives with a correction due loses its place to that rewind, as a stamped one does; only the stamped one has a vanilla recording."
 closes_when = "A vanilla recording with a teleport beside a correction replays exactly."
 
 [[gap]]

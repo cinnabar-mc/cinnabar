@@ -413,7 +413,10 @@ fn a_later_correction_replays_only_a_recorded_teleport() {
             );
         }
         let state = physics.state().unwrap();
-        assert_eq!(state.position.x, if stamp == 0 { 0.0 } else { 1.0 });
+        assert_eq!(
+            state.position.x,
+            if landed_tick.is_some() { 1.0 } else { 0.0 }
+        );
     }
 }
 
@@ -464,10 +467,11 @@ fn a_correction_after_a_teleport_keeps_its_stationary_tick() {
     }
 }
 
-/// A teleport of the newest tick outlives the rewind an earlier correction asked for, whether or
-/// not it can run, so the input that acknowledges it reports where the server put the player.
+/// The rewind an earlier correction asked for takes the place of a teleport of the newest tick: the
+/// player walks on from the corrected path and acknowledges the teleport there. Without a rewind
+/// the player stands at the target.
 #[test]
-fn a_teleport_behind_a_correction_is_acknowledged_where_it_landed() {
+fn a_rewind_overrules_the_teleport_that_arrived_with_it() {
     let target = [1.0, 2.620_01, 3.0];
     for rewinds in [true, false] {
         // Another registry fails the replay.
@@ -502,7 +506,15 @@ fn a_teleport_behind_a_correction_is_acknowledged_where_it_landed() {
         }
 
         let landed = run_one_tick(&mut physics, &world);
-        assert_eq!((landed.tick, landed.velocity), (105, [0.0; 3]));
+        let place = landed.position;
+        assert_eq!(landed.tick, 105);
+        if rewinds {
+            let before = physics.sample_at(104).unwrap().position;
+            assert_eq!(place[0], 0.0);
+            assert!(place[2] < before[2], "{place:?} after {before:?}");
+        } else {
+            assert_eq!((place, landed.velocity), (target, [0.0; 3]));
+        }
         ticker.enqueue_completed_physics(landed).unwrap();
         let mut acknowledged = Vec::new();
         flush_player_auth_inputs(&mut ticker, 5, Some(evidence_context()), |_, packet| {
@@ -513,7 +525,7 @@ fn a_teleport_behind_a_correction_is_acknowledged_where_it_landed() {
             Ok::<_, &str>(())
         })
         .unwrap();
-        assert_eq!(acknowledged, [(105, target)], "rewinds {rewinds}");
+        assert_eq!(acknowledged, [(105, place)], "rewinds {rewinds}");
         assert_ne!(run_one_tick(&mut physics, &world).position, target);
     }
 }
