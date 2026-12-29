@@ -170,7 +170,7 @@ grants! {
     /// Allows local physics snapshots and ordinary one-shot jump input requests.
     #[permission("Movement", true)]
     pub movement: bool,
-    /// Allows the selected component's bounded companion settings file.
+    /// Allows the selected component's bounded settings file and private byte documents.
     #[permission("Settings file", false)]
     pub settings: bool,
     /// Slash commands whose argument names a new home-folder subfolder to write files in.
@@ -221,7 +221,7 @@ grants! {
     /// Allows delivering a package's declared keys.
     #[permission("Keys", true)]
     pub keys: bool,
-    /// Allows a package's vanilla inventory requests: creative takes and recipe fills.
+    /// Allows hotbar selection, offhand exchanges, creative takes and recipe fills.
     #[permission("Inventory requests", true)]
     pub inventory: bool,
     /// Allows a packet mod's explicit full-block highlights in its render frame.

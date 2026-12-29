@@ -162,10 +162,15 @@ pub struct ModSound {
     pub pitch: f32,
 }
 
-/// A vanilla inventory request a player mod committed, consumed once; the client makes it as
-/// the vanilla screen it stands for would, and the server checks it.
+/// A committed inventory request, consumed once through the player's ordinary input path.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InventoryRequest {
+    /// Selects a physical slot in the observed world.
+    SelectHotbar {
+        session: u64,
+        dimension: i32,
+        slot: u8,
+    },
     /// Exchanges a player cell with the offhand within the observed session.
     SwapOffhand { session: u64, slot: u8 },
     /// A creative catalog take of `count` of the item `identifier` with `aux`.

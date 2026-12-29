@@ -409,25 +409,10 @@ pub(crate) fn prepare_ui_runtime(
         && gameplay_hud_enabled
         && presentation.loading_stage().is_none()
         && !menu_visible;
-    let emote_preview = runtime
+    let playing_emote = runtime
         .emotes()
         .playback()
-        .map(|playback| (playback.emote, playback.elapsed(now_millis)))
-        .or_else(|| {
-            runtime
-                .emotes()
-                .is_open()
-                .then(|| {
-                    let slots = runtime.emotes().slots();
-                    let selected = runtime
-                        .emotes()
-                        .selected_slot()
-                        .and_then(|slot| slots[slot])
-                        .or_else(|| slots.iter().copied().flatten().next())?;
-                    Some((selected, now_millis as f64 / 1_000.0))
-                })
-                .flatten()
-        });
+        .map(|playback| (playback.emote, playback.elapsed(now_millis)));
     // The live capture writes only the player model, which advances its own revision that a
     // frame reads when it draws the model.
     let live = presentation.bypass_change_detection();
@@ -455,9 +440,16 @@ pub(crate) fn prepare_ui_runtime(
                 .stream()
                 .map(|stream| stream.authority().local_player_ui()),
             doll_state.is_some_and(|state| state.swimming),
-            emote_preview,
+            playing_emote,
         );
     }
+    live.capture_emote_previews(
+        client_world
+            .stream()
+            .map(|stream| stream.authority().local_player_ui()),
+        runtime.emotes(),
+        now_millis,
+    );
     let overlays = client_presentation::presentation::visibility::GameplayOverlayVisibility::new(
         hide_hud,
         settings.value(SettingId::HideHand) != 0,
@@ -751,7 +743,10 @@ pub(crate) fn prepare_ui_runtime(
                         .is_some_and(|(xuid, uuid)| roster.contributor_badge(xuid, uuid))
                         .then_some(sparkle),
                 );
-                tag.set_annotation(mod_presentation.nametag(tag.runtime_id(), player).cloned());
+                tag.set_annotation(
+                    mod_presentation.nametag(tag.runtime_id(), player).cloned(),
+                    nametag_view,
+                );
 
                 nametag_presentation.nametag_intersects_view(tag, clip_from_world, rotation)
             };

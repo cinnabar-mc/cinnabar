@@ -1,6 +1,6 @@
 //! Physical key and pointer observations retained while personal panels consume input.
 
-use super::{POINTER_BUTTONS, PhysicalControls};
+use super::{POINTER_BUTTONS, PhysicalControls, pointer_button};
 use bevy::{
     input::{ButtonState, keyboard::KeyboardInput, mouse::MouseButtonInput},
     prelude::{ButtonInput, Entity, KeyCode, Messages, MouseButton},
@@ -66,17 +66,15 @@ impl PhysicalControls {
         focused: bool,
     ) -> Vec<String> {
         let mut pressed = Vec::new();
-        let mut down =
+        let previous =
             POINTER_BUTTONS.map(|(_, name)| self.held_keys.iter().any(|key| key == name));
+        let mut down = previous;
         if let Some(events) = events {
             for event in self.mouse.read(events) {
                 if event.window != window {
                     continue;
                 }
-                let Some(index) = POINTER_BUTTONS
-                    .iter()
-                    .position(|(button, _)| *button == event.button)
-                else {
+                let Some(index) = pointer_button(event.button) else {
                     continue;
                 };
                 let next = event.state == ButtonState::Pressed;
@@ -86,16 +84,30 @@ impl PhysicalControls {
                 down[index] = next;
             }
         } else {
-            for (index, (button, name)) in POINTER_BUTTONS.iter().enumerate() {
-                down[index] = buttons.is_some_and(|buttons| buttons.pressed(*button));
-                if focused && buttons.is_some_and(|buttons| buttons.just_pressed(*button)) {
-                    pressed.push((*name).to_owned());
+            down = Default::default();
+            if let Some(buttons) = buttons {
+                for index in buttons
+                    .get_pressed()
+                    .filter_map(|button| pointer_button(*button))
+                {
+                    down[index] = true;
+                }
+                for (index, (_, name)) in POINTER_BUTTONS.iter().enumerate() {
+                    if focused
+                        && buttons
+                            .get_just_pressed()
+                            .any(|button| pointer_button(*button) == Some(index))
+                    {
+                        pressed.push((*name).to_owned());
+                    }
                 }
             }
         }
         self.left_held = down[0];
         for (index, (_, name)) in POINTER_BUTTONS.iter().enumerate() {
-            self.track_held((*name).into(), down[index]);
+            if down[index] != previous[index] {
+                self.track_held((*name).into(), down[index]);
+            }
         }
         pressed
     }

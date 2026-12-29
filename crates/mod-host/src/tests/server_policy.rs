@@ -176,3 +176,26 @@ fn a_restored_mod_regains_the_grants_of_the_current_world() {
     assert!(host.grants().terrain);
     assert_eq!(host.drawing_session(), Some(session));
 }
+
+/// Accepted inventory requests outlive a frame only while the same permitted guest runs.
+#[test]
+fn inventory_requests_belong_to_one_running_granted_guest() {
+    let (directory, denied) = load_fixture("");
+    assert_eq!(denied.inventory_owner(), None);
+    let load = || {
+        let grants = ModGrants {
+            inventory: true,
+            ..Default::default()
+        };
+        ModHost::load_with_grants(&directory.path().join("mod.wat"), grants).unwrap()
+    };
+    let mut host = load();
+    let owner = host.inventory_owner();
+    assert!(owner.is_some());
+    assert_ne!(owner, load().inventory_owner());
+    assert!(host.set_server_disabled(true));
+    assert_eq!(host.inventory_owner(), None);
+    assert!(host.set_server_disabled(false));
+    host.revoke();
+    assert_eq!(host.inventory_owner(), None);
+}

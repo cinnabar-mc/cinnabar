@@ -136,7 +136,7 @@ pub(crate) fn configure_client_production_frame_systems(app: &mut App) {
     crate::game_frame::configure_world(app);
     crate::audio::configure(app);
     app.add_plugins(client_interaction::ClientInteractionPlugin)
-        .init_resource::<crate::melee::MeleeTarget>()
+        .init_session_resource::<crate::melee::MeleeTarget>()
         .init_session_resource::<client_presentation::server_camera::ServerCameraInstructions>()
         .init_resource::<client_presentation::local_player_camera_receipt::CameraPublicationAttempt>()
         .add_systems(

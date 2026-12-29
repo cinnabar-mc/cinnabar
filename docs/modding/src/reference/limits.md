@@ -62,6 +62,13 @@ These are Cinnabar sandbox and API limits. Counts apply per mod unless stated ot
 | `mod_host::package::MAX_PACKAGE_BYTES` | 16777216 | Indexed directory package bytes. |
 | `mod_host::MAX_LABEL_BYTES` | 256 | Plain label bytes. |
 | `mod_api::MAX_MOD_ID_BYTES` | 128 | Declared stable mod ID bytes. |
+| `mod_api::storage::MAX_DOCUMENT_NAME_BYTES` | 128 | Bytes per document name. |
+| `mod_api::storage::MAX_DOCUMENT_BYTES` | 524288 | Bytes per document. |
+| `mod_api::storage::MAX_DOCUMENTS` | 128 | Documents per mod. |
+| `mod_api::storage::MAX_STORAGE_BYTES` | 8388608 | Total document bytes per mod. |
+| `mod_api::storage::MAX_STORAGE_FILE_BYTES` | 8405640 | Encoded document file bytes including headers. |
+| `mod_api::storage::MAX_STORAGE_REQUESTS` | 8 | Outstanding storage requests per instance. |
+| `mod_api::storage::MAX_STORAGE_CALLS` | 32 | Storage calls including polls per callback. |
 | `mod_api::MAX_SETTINGS_BYTES` | 16384 | Settings JSON bytes. |
 | `mod_api::MAX_PACKET_LINK_BYTES` | 65536 | Bytes of one `packet-link` publication. |
 | `mod_api::files::MAX_PATH_BYTES` | 128 | Bytes per output folder or file path. |
@@ -209,6 +216,7 @@ The guest's `budget.remaining-fuel` reports its cumulative invocation allowance 
 | --- | ---: | --- |
 | `mod_api::MAX_CAMERA_DELTA_RADIANS` | 0.25 | Accumulated rotation per axis per callback, in radians. |
 | `mod_api::MAX_ENTITY_REACH_BLOCKS` | 6 | Local actor attack reach in blocks. |
+| `mod_api::HOTBAR_SLOT_COUNT` | 9 | Selectable hotbar slots, numbered from zero. |
 | `mod_api::MAX_INVENTORY_REQUESTS` | 4 | Inventory requests per callback. |
 | `mod_api::MAX_RIG_SIDE_BLOCKS` | 2 | Absolute rig side offset in blocks. |
 | `mod_api::MAX_RIG_VERTICAL_BLOCKS` | 2 | Absolute rig vertical offset in blocks. |

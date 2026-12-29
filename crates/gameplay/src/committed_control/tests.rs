@@ -458,6 +458,82 @@ fn a_delayed_speed_update_replays_nothing_by_itself() {
     assert_eq!(replay_queries(Some(0.05)), 0);
 }
 
+/// Only a newest-tick speed change survives a rewind before the next tick.
+#[test]
+fn a_repeated_speed_counts_after_one_for_the_newest_tick() {
+    let run = |state: &mut CommittedGameplayState<'_>| {
+        let tick = std::time::Duration::from_millis(50);
+        let frame = state
+            .physics
+            .advance(tick, sim::MovementInput::default(), &OpenAir);
+        assert_eq!(frame.completed_ticks, 1, "{:?}", frame.blocked);
+        for sample in frame.samples {
+            state.movement.enqueue_completed_physics(sample).unwrap();
+        }
+    };
+    let rewind = |state: &mut CommittedGameplayState<'_>| {
+        crate::movement::reconcile_timeline_rewind(state.movement, state.physics, 101, &OpenAir)
+            .unwrap();
+        state.physics.publish_replayed_movement_speed(state.speed);
+    };
+    let send = |state: &mut CommittedGameplayState<'_>, sequence, tick, attribute| {
+        state.apply(
+            CommittedControlEvent::LocalMovementSpeed {
+                sequence,
+                dimension: 0,
+                movement: Some(attribute),
+                movement_received: true,
+                underwater: None,
+                lava: None,
+                modifiers: Default::default(),
+                tick,
+            },
+            &OpenAir,
+            |_| {},
+        );
+    };
+    let slow = attribute(f64::from(0.1_f32), 0.1, None);
+    let steady = attribute(f64::from(0.15_f32), 0.15, None);
+    let fast = attribute(f64::from(0.2_f32), 0.2, None);
+    for (stamp, expected) in [(104, slow), (105, steady)] {
+        let (mut movement, mut physics, mut effects, mut speed) = owners();
+        let mut state = CommittedGameplayState {
+            movement: &mut movement,
+            physics: &mut physics,
+            effects: &mut effects,
+            speed: &mut speed,
+            session_generation: 7,
+            dimension: 0,
+            dimension_transfer_active: false,
+        };
+        for _ in 0..4 {
+            run(&mut state);
+        }
+        send(&mut state, 1, 101, slow);
+        send(&mut state, 2, 103, steady);
+        rewind(&mut state);
+        assert!(state.physics.recorded_speed_matches(102, &slow));
+        assert_eq!(state.speed.current(), Some(steady.current));
+
+        send(&mut state, 3, stamp, fast);
+        assert_eq!(state.speed.current(), Some(fast.current));
+        assert_eq!(
+            state.physics.recorded_speed_matches(102, &slow),
+            stamp == 104
+        );
+        rewind(&mut state);
+        assert!(state.physics.recorded_speed_matches(102, &slow));
+        run(&mut state);
+        assert_eq!(state.speed.current(), Some(steady.current));
+        send(&mut state, 4, 102, slow);
+        assert_eq!(
+            state.speed.current(),
+            Some(expected.current),
+            "stamp {stamp}"
+        );
+    }
+}
+
 /// A Speed amplifier update refreshes the effective attribute without a sprint edge.
 #[test]
 fn speed_effect_updates_refresh_current_while_sprint_is_held() {

@@ -23,6 +23,8 @@ use {
 #[derive(SystemParam)]
 pub(crate) struct PickBlockContext<'w, 's> {
     input: Res<'w, SemanticInputSnapshot>,
+    #[cfg(not(target_arch = "wasm32"))]
+    deferred: Option<Res<'w, crate::modding::inventory::DeferredSelection>>,
     origin: Res<'w, InteractionOriginSnapshot>,
     focus: Res<'w, client_state::ScreenFocus>,
     controls: Res<'w, client_state::GameplayScreenControls>,
@@ -132,6 +134,16 @@ pub(crate) fn produce_pick_block(
         .input
         .snapshot()
         .is_some_and(|input| input.ordered.is_some())
+    {
+        return;
+    }
+    // The release may have drained during item maintenance while the equipment
+    // change still waits for the next frame. This frame's pick cannot overtake it.
+    #[cfg(not(target_arch = "wasm32"))]
+    if context
+        .deferred
+        .as_deref()
+        .is_some_and(crate::modding::inventory::DeferredSelection::pending)
     {
         return;
     }
