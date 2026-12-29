@@ -13,10 +13,10 @@ pub(super) struct BeforeRewrite {
     skipped_unknown_containers: u64,
 }
 
-impl PlayerInventoryLedger {
-    /// Retains the cells before `event`, or `None` when it can do more than rewrite fixed cells
-    /// that no window or prediction covers.
-    pub(super) fn before_rewrite(&self, event: &InventoryEvent) -> Option<BeforeRewrite> {
+impl BeforeRewrite {
+    /// Retains `ledger`'s cells before `event`, or `None` when it can do more than rewrite fixed
+    /// cells that no window or prediction covers.
+    pub(super) fn of(ledger: &PlayerInventoryLedger, event: &InventoryEvent) -> Option<Self> {
         let fixed = |container: &ContainerIdentity| container.dynamic_id.is_none();
         let rewrites = match event {
             InventoryEvent::Slot(update) => fixed(&update.identity.container),
@@ -27,33 +27,34 @@ impl PlayerInventoryLedger {
                 .all(|update| fixed(&update.identity.container)),
             _ => false,
         };
-        (rewrites && self.uncovered()).then(|| BeforeRewrite {
-            cells: self.confirmed.clone(),
-            known: self.known,
-            armor_known: self.armor_known,
-            offhand_known: self.offhand_revision.is_some(),
-            skipped_unknown_containers: self.skipped_unknown_containers,
+        (rewrites && uncovered(ledger)).then(|| Self {
+            cells: ledger.confirmed.clone(),
+            known: ledger.known,
+            armor_known: ledger.armor_known,
+            offhand_known: ledger.offhand_revision.is_some(),
+            skipped_unknown_containers: ledger.skipped_unknown_containers,
         })
     }
 
-    /// The retained cells when the rewrite since `before` left every cell as it was. Keeping
-    /// them lets projections keyed by their allocations stand.
-    pub(super) fn restated_cells(&self, before: BeforeRewrite) -> Option<Cells> {
-        let restated = self.uncovered()
-            && self.known == before.known
-            && self.armor_known == before.armor_known
-            && self.offhand_revision.is_some() == before.offhand_known
-            && self.skipped_unknown_containers == before.skipped_unknown_containers
-            && self.confirmed == before.cells;
-        restated.then_some(before.cells)
+    /// The retained cells when the rewrite left every one of `ledger`'s as it was. Keeping them
+    /// lets projections keyed by their allocations stand.
+    pub(super) fn restated_cells(self, ledger: &PlayerInventoryLedger) -> Option<Cells> {
+        let restated = uncovered(ledger)
+            && ledger.known == self.known
+            && ledger.armor_known == self.armor_known
+            && ledger.offhand_revision.is_some() == self.offhand_known
+            && ledger.skipped_unknown_containers == self.skipped_unknown_containers
+            && ledger.confirmed == self.cells;
+        restated.then_some(self.cells)
     }
+}
 
-    fn uncovered(&self) -> bool {
-        self.queue.is_empty()
-            && self.view.is_none()
-            && self.personal.is_none()
-            && self.storage.is_none()
-    }
+/// Whether no window or prediction shows anything but the ledger's confirmed cells.
+fn uncovered(ledger: &PlayerInventoryLedger) -> bool {
+    ledger.queue.is_empty()
+        && ledger.view.is_none()
+        && ledger.personal.is_none()
+        && ledger.storage.is_none()
 }
 
 #[cfg(test)]
