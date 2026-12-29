@@ -36,6 +36,10 @@ refreshes coalesce older answers and drain each round before requeuing refreshed
 negotiated batches still reach the roster's tail. Positive badges expire even if a refresh fails.
 Changing server sessions clears the cache and rejects older replies; departed XUIDs are pruned.
 
+**Contributors:** a lookup answer can also mark reported players as contributors. Their badge
+is then the gem in a gold setting, with a brief sparkle every four seconds, on name tags and in the tab
+list. The mark arrives and expires with its answer; servers that omit it change nothing.
+
 **Retries and updates:** HTTP 429 and close code 4429 impose a minimum retry delay, with additional
 jitter. Server disconnects spread reconnects across 30 seconds. Repeated invalid-frame rejections
 park the API connection until restart. Release pushes schedule a signed-manifest check within five
