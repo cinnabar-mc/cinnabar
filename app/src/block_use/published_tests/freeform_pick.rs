@@ -105,6 +105,7 @@ fn a_finger_aims_along_the_aimed_look_and_not_the_drawn_one() {
 
 struct FingerFrame {
     aim: [u32; 3],
+    freeform: bool,
     fov: Option<f32>,
     rotations: Vec<[f32; 2]>,
 }
@@ -163,6 +164,13 @@ fn finger_aims(
         bevy::window::CursorOptions::default(),
         bevy::window::PrimaryWindow,
     ));
+    let queued_rotations = |movement: &MovementTicker| {
+        movement
+            .pending_snapshots()
+            .into_iter()
+            .map(|sample| sample.interact_rotation)
+            .collect::<Vec<_>>()
+    };
     hidden
         .into_iter()
         .map(|hidden| {
@@ -172,13 +180,14 @@ fn finger_aims(
             app.world_mut()
                 .resource_mut::<Time>()
                 .advance_by(std::time::Duration::from_millis(100));
-            // Two new unsent ticks must both get this frame's pick, even after a distorted frame.
+            // The finger aims the next tick. Drawing this frame must leave completed ticks alone.
             let mut movement = app.world_mut().resource_mut::<MovementTicker>();
             let tick = movement.completed_tick() + 2;
             for next in [tick - 1, tick] {
                 let sample = gameplay::test_support::survival_mining::completed(next);
                 movement.enqueue_completed_physics(sample).unwrap();
             }
+            let before = queued_rotations(&movement);
             carrier
                 .publish(client_presentation::local_player::LocalPlayerFrameSample {
                     session_generation: ray.session_generation(),
@@ -197,28 +206,15 @@ fn finger_aims(
             origin.publish_from_local_player_frame(&carrier);
             app.insert_resource(origin);
             app.update();
-            let queued = app.world().resource::<MovementTicker>().pending_snapshots();
-            let rotations: Vec<_> = queued
-                .iter()
-                .map(|sample| sample.interact_rotation)
-                .collect();
-            let picked = app
+            let rotations = queued_rotations(app.world().resource::<MovementTicker>());
+            assert_eq!(rotations, before, "drawing changed an already queued aim");
+            let ray = app
                 .world()
                 .resource::<InteractionOriginSnapshot>()
                 .outbound_ray()
-                .unwrap()
-                .freeform();
-            for sample in &queued[queued.len() - 2..] {
-                assert_eq!(sample.interact_rotation[0] != 0.0, picked);
-            }
-            let aim = app
-                .world()
-                .resource::<InteractionOriginSnapshot>()
-                .outbound_ray()
-                .unwrap()
-                .direction()
-                .to_array()
-                .map(f32::to_bits);
+                .unwrap();
+            let freeform = ray.freeform();
+            let aim = ray.direction().to_array().map(f32::to_bits);
             let projection = app
                 .world_mut()
                 .query_filtered::<&Projection, With<FlyCamera>>()
@@ -230,6 +226,7 @@ fn finger_aims(
             };
             FingerFrame {
                 aim,
+                freeform,
                 fov,
                 rotations,
             }
@@ -266,6 +263,11 @@ fn hidden_visuals_change_the_view_but_never_a_fingers_aim() {
         let modded = finger_aims(effect, [none, none, request, request, none, none]);
         assert_ne!(native[3].fov, modded[3].fov, "effect {effect} is hidden");
         for (frame, (native, modded)) in native.iter().zip(&modded).enumerate() {
+            assert_eq!(native.freeform, native.fov.is_some());
+            assert_eq!(
+                modded.freeform, native.freeform,
+                "effect {effect}, frame {frame}"
+            );
             assert_eq!(
                 native.rotations, modded.rotations,
                 "queued aim for effect {effect}, frame {frame}"
