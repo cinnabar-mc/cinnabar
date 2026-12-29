@@ -128,6 +128,11 @@ fn follow_reaimed_ray(world: &mut bevy::prelude::World) {
         world.resource_mut::<BlockUseRuntime>().clear_picks();
         crate::ordered_interactions::run_cached(world, retain_block_use_pick, ())
             .expect("block pick resources");
+    } else {
+        // Held use would still act on picks buffered before the server moved the player.
+        world
+            .resource_mut::<BlockUseRuntime>()
+            .discard_pending_picks();
     }
 }
 

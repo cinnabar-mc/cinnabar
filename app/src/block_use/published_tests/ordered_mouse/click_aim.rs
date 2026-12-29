@@ -12,6 +12,20 @@ const EYE: [f32; 3] = [4.5, 2.620_01, 8.5];
 /// Blocks in a row beside the fixture's chest, which a turning crosshair crosses.
 const ROW: [[i32; 3]; 5] = [[2, 2, 6], [3, 2, 6], [4, 2, 6], [5, 2, 6], [6, 2, 6]];
 
+/// Adds what world reconciliation reads besides the interaction fixtures.
+fn reconciliation_resources(world: &mut World) {
+    world.init_resource::<WorldClock>();
+    world.init_resource::<WeatherState>();
+    world.init_resource::<CameraSettingsAuthority>();
+    world.init_resource::<client_presentation::local_player::LocalPlayerFrameCarrier>();
+    world.init_resource::<render_scene::ChunkUploadBudget>();
+    world.init_resource::<session_world::WorldStreamFramePoll>();
+    world.init_resource::<Messages<client_audio::audio_ingress::SequencedAudioEvent>>();
+    world.init_resource::<client_presentation::server_camera::ServerCameraInstructions>();
+    world.init_resource::<client_presentation::aim_assist::ServerAimAssist>();
+    world.init_resource::<client_presentation::camera::look::LookSmoother>();
+}
+
 /// A player on a floor facing the fixture's actor, with production physics, camera and picks.
 fn turning_fixture(actor: bool) -> (World, client_session::CapturedPackets) {
     let (mut world, mut captured) = mouse_fixture();
@@ -39,10 +53,8 @@ fn turning_fixture(actor: bool) -> (World, client_session::CapturedPackets) {
     world.insert_resource(client_presentation::camera::AutoFly::new(false));
     world.insert_resource(AcceptanceRun::new(None, None, false));
     world.init_resource::<client_interaction::movement::LocalMovementSpeedAuthority>();
-    world.init_resource::<CameraSettingsAuthority>();
     world.init_resource::<CameraPose>();
     world.init_resource::<CameraPublicationAttempt>();
-    world.init_resource::<client_presentation::local_player::LocalPlayerFrameCarrier>();
     let (mut clock, mut weather) = (WorldClock::default(), WeatherState::default());
     while clock.session_generation() < 7 {
         let environment = protocol::WorldEnvironmentBootstrap {
@@ -55,16 +67,10 @@ fn turning_fixture(actor: bool) -> (World, client_session::CapturedPackets) {
         };
         replace_session(&mut clock, &mut weather, environment, 0.0);
     }
+    reconciliation_resources(&mut world);
     world.insert_resource(clock);
     world.insert_resource(weather);
     world.init_resource::<Assist>();
-    // What world reconciliation reads besides the interaction fixture.
-    world.init_resource::<render_scene::ChunkUploadBudget>();
-    world.init_resource::<session_world::WorldStreamFramePoll>();
-    world.init_resource::<Messages<client_audio::audio_ingress::SequencedAudioEvent>>();
-    world.init_resource::<client_presentation::server_camera::ServerCameraInstructions>();
-    world.init_resource::<client_presentation::aim_assist::ServerAimAssist>();
-    world.init_resource::<client_presentation::camera::look::LookSmoother>();
     world.spawn((FlyCamera::default(), Transform::default()));
     world.resource_mut::<BlockUseRuntime>().clear_picks();
     captured.drain();
@@ -555,4 +561,59 @@ fn held_mining_follows_a_reaimed_frame_at_once() {
     let assisted = Some((block, Vec3::new(5.2, 2.5, 7.0)));
     let (world, _) = act_on_reaim(false, MouseButton::Left, HOLD, left, assisted, None);
     assert_eq!(mined(&world), Some([3, 2, 6]), "after a cleared policy");
+}
+
+/// Held Use buffers every frame's pick for the next tick. A teleport or reset that keeps history,
+/// on a frame without a tick, leaves those picks behind with the pose they were taken from.
+#[test]
+fn a_move_between_ticks_drops_the_picks_held_use_buffered() {
+    use protocol::MovePlayerMode::{Reset, Teleport};
+    let eye = [4.5, 2.620_01, 8.32];
+    let placeable = Quat::from_rotation_x(-0.9601);
+    for moved in [None, Some(Teleport), Some(Reset)] {
+        let (mut world, mut captured) = frame_picks::bridge_fixture(eye, placeable);
+        reconciliation_resources(&mut world);
+        frame_picks::warm_physics(&mut world);
+        hold_use(&mut world);
+        world.resource_mut::<BlockUseRuntime>().clear_picks();
+        frame_picks::retain(&mut world, eye, placeable);
+        if let Some(mode) = moved {
+            let mut client = world.resource_mut::<session_world::ClientWorld>();
+            let stream = client.stream_mut().unwrap();
+            let sequence = stream.committed_sequence() + 1;
+            let event = protocol::MovePlayerEvent {
+                runtime_id: 42,
+                position: [4.1, eye[1], 8.32],
+                teleported: mode == Teleport,
+                mode,
+                on_ground: true,
+                ..Default::default()
+            };
+            stream
+                .submit(sequence, protocol::WorldEvent::MovePlayer(event))
+                .unwrap();
+        }
+        let authority = world
+            .resource::<MovementTicker>()
+            .position_authority_identity();
+        world
+            .run_system_cached(crate::runtime::world::reconcile_world_stream_before_physics)
+            .unwrap();
+        let movement = world.resource::<MovementTicker>();
+        assert_eq!(movement.position_authority_identity(), authority);
+        // No time passes, so this frame completes no tick; it is then drawn looking at nothing.
+        world.run_system_cached(produce_block_use).unwrap();
+        frame_picks::retain(&mut world, eye, Quat::IDENTITY);
+        world
+            .resource_mut::<Time<Real>>()
+            .advance_by(Duration::from_millis(50));
+        world.run_system_cached(produce_block_use).unwrap();
+        let placed = captured
+            .drain()
+            .iter()
+            .filter_map(frame_picks::successful_placement)
+            .count();
+        let expected = usize::from(moved.is_none());
+        assert_eq!(placed, expected, "placements after {moved:?}");
+    }
 }
