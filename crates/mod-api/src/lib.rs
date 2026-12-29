@@ -1,6 +1,9 @@
 //! Guest SDK for player mods, generated from the same `extension` WIT contract used by the host.
 //! A server Experience's client part uses `experience-sdk`'s `client` feature instead.
 
+/// Maximum use-item attempts per callback, including refused calls.
+pub const MAX_USE_ITEM_CALLS: u32 = 1;
+
 /// Maximum explicit block destruction requests committed by one mod per frame.
 pub const MAX_BLOCK_BREAKS: usize = 1024;
 /// Maximum distance of an explicit destruction request from the observed eye, in blocks.
@@ -10,7 +13,8 @@ mod terrain_limits;
 pub mod terrain_surface;
 pub use terrain_limits::{
     MAX_BLOCK_IDENTIFIER_BYTES, MAX_FOUND_BLOCK_IDENTIFIERS, MAX_FOUND_BLOCKS,
-    MAX_TERRAIN_BLOCK_ENTITY_BYTES, MAX_TERRAIN_BOXES, MAX_TERRAIN_CELLS, MAX_TERRAIN_COLUMN_BYTES,
+    MAX_TERRAIN_BLOCK_ENTITY_BYTES, MAX_TERRAIN_BOXES, MAX_TERRAIN_CALLS, MAX_TERRAIN_CELLS,
+    MAX_TERRAIN_CHANGE_EXTENT, MAX_TERRAIN_CHANGES, MAX_TERRAIN_COLUMN_BYTES,
     MAX_TERRAIN_COLUMN_EXTENT, MAX_TERRAIN_DISTANCE, MAX_TERRAIN_EXTENT, MAX_TERRAIN_FRAME_CELLS,
     MAX_TERRAIN_FRAME_COLUMN_LISTS, MAX_TERRAIN_FRAME_COLUMNS, MAX_TERRAIN_METADATA_BYTES,
     MAX_TERRAIN_QUERIES, MAX_TERRAIN_RESPONSE_BYTES, MAX_TERRAIN_RETAINED_COLUMN_BYTES,
@@ -49,8 +53,17 @@ pub use handler_limits::{
     TOTAL_CHAT_SEND_HANDLER_FUEL, TOTAL_TELEPORT_HANDLER_FUEL,
 };
 
+/// Maximum names per named HUD read or replacement.
+pub const MAX_HUD_ELEMENT_NAMES: usize = 32;
+/// Maximum UTF-8 bytes per HUD element name.
+pub const MAX_HUD_ELEMENT_NAME_BYTES: usize = 32;
+/// Shared callback budget for writes and named HUD reads.
+pub const MAX_IMPORT_WRITES: u32 = 8;
+
 /// Guest fuel for one synchronous action-filter call, independent of frame callbacks.
 pub const ACTION_FILTER_FUEL: u64 = 200_000;
+/// Shared gameplay snapshot and camera reads per callback.
+pub const MAX_GAMEPLAY_READS: u32 = 8;
 /// Selected-slot reads one callback may make, apart from the player-state read allowance.
 pub const MAX_SELECTED_SLOT_READS: u32 = 8;
 
@@ -66,6 +79,13 @@ pub const PLAYER_STATE_INVENTORY_SLOTS: usize = 36;
 pub const PLAYER_STATE_ARMOR_SLOTS: usize = 4;
 /// Bounds for read-only local player-state payloads.
 pub const MAX_PLAYER_STATE_EFFECTS: usize = 32;
+/// Shared player-state allowance, including denied reads.
+pub const MAX_PLAYER_STATE_READS: u32 = 8;
+pub const MAX_PLAYER_ATTRIBUTES: usize = 128;
+pub const MAX_PLAYER_ATTRIBUTE_NAME_BYTES: usize = 256;
+/// Bounds for each active name list and each name, including the game mode.
+pub const MAX_PLAYER_STATE_NAMES: usize = 32;
+pub const MAX_PLAYER_STATE_NAME_BYTES: usize = 32;
 pub const MAX_ITEM_IDENTIFIER_BYTES: usize = 128;
 /// Personal attack overrides never extend actor selection beyond this local bound.
 pub const MAX_ENTITY_REACH_BLOCKS: f32 = 6.0;
@@ -75,39 +95,16 @@ pub const MAX_SETTINGS_BYTES: usize = 16 * 1024;
 pub const MAX_PACKET_LINK_BYTES: usize = 64 * 1024;
 /// Inventory requests one player-mod callback may make.
 pub const MAX_INVENTORY_REQUESTS: usize = 4;
-/// Optional top-level component data containing one existing personal panel bundle.
-pub const PANEL_BUNDLE_SECTION: &str = "cinnabar:extension/panel-bundle@1";
-/// Optional top-level component data containing the same panel bundle compressed as one
-/// Brotli stream. A component carries at most one of the two panel bundle versions, and
-/// the decompressed JSON keeps the uncompressed bundle's byte limit.
-pub const COMPRESSED_PANEL_BUNDLE_SECTION: &str = "cinnabar:extension/panel-bundle@2";
-/// Optional top-level component data containing one outline font for the personal panel.
-pub const PANEL_FONT_SECTION: &str = "cinnabar:extension/font@1";
-/// Maximum source bytes in an embedded or explicitly selected personal panel font.
-pub const MAX_PANEL_FONT_BYTES: usize = 2 * 1024 * 1024;
-/// Nominal outline-font em size in personal-panel GUI coordinates.
-pub const PANEL_FONT_EM_GUI_PIXELS: f32 = 9.0;
-/// First private-use character reserved for optional personal-panel icon glyphs.
-pub const PANEL_ICON_GLYPH_START: u32 = 0xE800;
-/// Maximum number of dense icon glyphs in one personal-panel font.
-pub const MAX_PANEL_ICON_GLYPHS: u32 = 64;
-/// Optional top-level PNG data replacing the local main-menu logo.
-pub const MENU_LOGO_SECTION: &str = "cinnabar:extension/menu-logo@1";
-/// Optional top-level UTF-8 text replacing the local menu's product heading.
-pub const MENU_TITLE_SECTION: &str = "cinnabar:extension/menu-title@1";
-/// Optional top-level UTF-8 copyright and license notices, retained outside executable bytes.
-pub const NOTICES_SECTION: &str = "cinnabar:extension/notices@1";
-/// Bounded static menu-logo source and decoded image geometry.
-pub const MAX_MENU_LOGO_BYTES: usize = 2 * 1024 * 1024;
-pub const MAX_MENU_LOGO_WIDTH: u32 = 4096;
-pub const MAX_MENU_LOGO_HEIGHT: u32 = 2048;
-pub const MAX_MENU_LOGO_PIXELS: u64 = 4 * 1024 * 1024;
-/// A menu heading is one bounded, nonempty line of UTF-8 text.
-pub const MAX_MENU_TITLE_BYTES: usize = 64;
-/// Retained license text has its own static source budget.
-pub const MAX_NOTICES_BYTES: usize = 4 * 1024 * 1024;
-/// Optional top-level PNG shown beside the component in the Mods library.
-pub const ICON_SECTION: &str = "cinnabar:extension/icon@1";
+
+mod component_assets;
+pub use component_assets::{
+    COMPONENT_ASSET_SECTIONS, COMPRESSED_PANEL_BUNDLE_SECTION, ICON_SECTION, MAX_ICON_BYTES,
+    MAX_ICON_SIDE, MAX_MENU_LOGO_BYTES, MAX_MENU_LOGO_HEIGHT, MAX_MENU_LOGO_PIXELS,
+    MAX_MENU_LOGO_WIDTH, MAX_MENU_TITLE_BYTES, MAX_NOTICES_BYTES, MAX_PANEL_FONT_BYTES,
+    MAX_PANEL_ICON_GLYPHS, MENU_LOGO_SECTION, MENU_TITLE_SECTION, NOTICES_SECTION,
+    PANEL_BUNDLE_SECTION, PANEL_FONT_EM_GUI_PIXELS, PANEL_FONT_SECTION, PANEL_ICON_GLYPH_START,
+};
+
 /// Legacy repository metadata section; current clients ignore it.
 pub const UPDATE_REPOSITORY_SECTION: &str = "cinnabar:extension/update-repository@1";
 /// Legacy asset URL section; current clients ignore it.
@@ -129,19 +126,6 @@ pub fn is_mod_id(id: &str) -> bool {
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || b"_.:-".contains(&byte))
 }
-/// Bounded icon source and decoded side length; an icon outside them shows the placeholder.
-pub const MAX_ICON_BYTES: usize = 256 * 1024;
-pub const MAX_ICON_SIDE: u32 = 256;
-/// Every presentation asset section stripped from executable component bytes.
-pub const COMPONENT_ASSET_SECTIONS: [&str; 7] = [
-    PANEL_BUNDLE_SECTION,
-    COMPRESSED_PANEL_BUNDLE_SECTION,
-    PANEL_FONT_SECTION,
-    MENU_LOGO_SECTION,
-    MENU_TITLE_SECTION,
-    NOTICES_SECTION,
-    ICON_SECTION,
-];
 
 mod camera_limits;
 pub use camera_limits::{
@@ -225,9 +209,10 @@ pub mod packet_handler;
 
 mod observations;
 pub use observations::{
-    MAX_ACTOR_LIFE_READS, MAX_COMBAT_LIFE_READS, MAX_COMBAT_READ_EVENTS, MAX_OBSERVED_ACTOR_BOXES,
-    MAX_OBSERVED_ACTOR_NAME_BYTES, MAX_OBSERVED_ACTORS, MAX_OBSERVED_COMBAT_EVENTS,
-    MAX_READ_ACTORS, MAX_WORLD_IDENTITY_BYTES, OBSERVED_ACTOR_RANGE_BLOCKS,
+    MAX_ACTOR_EFFECTS, MAX_ACTOR_LIFE_READS, MAX_COMBAT_LIFE_READS, MAX_COMBAT_READ_EVENTS,
+    MAX_OBSERVED_ACTOR_BOXES, MAX_OBSERVED_ACTOR_NAME_BYTES, MAX_OBSERVED_ACTORS,
+    MAX_OBSERVED_COMBAT_EVENTS, MAX_READ_ACTORS, MAX_WORLD_IDENTITY_BYTES,
+    OBSERVED_ACTOR_RANGE_BLOCKS,
 };
 
 /// Limits of the `presentation` interface.

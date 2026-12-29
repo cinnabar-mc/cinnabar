@@ -43,7 +43,7 @@ wasmtime::component::bindgen!({
     with: { "cinnabar:extension/budget@0.1.0": crate::runtime::budget_host },
 });
 
-pub(crate) const MAX_IMPORT_WRITES: u32 = 8;
+pub(crate) const MAX_IMPORT_WRITES: u32 = mod_api::MAX_IMPORT_WRITES;
 /// Consecutive frame fuel overruns before a local guest loses its session authority.
 pub(crate) const MAX_CONSECUTIVE_FRAME_OVERRUNS: u32 = 3;
 #[path = "budget_host.rs"]
@@ -232,6 +232,17 @@ impl cinnabar::extension::hud::Host for State {
         hud::surface::set_hidden(self, elements)
     }
 
+    fn set_hidden_element_names(&mut self, names: Vec<String>) -> Result<Result<(), String>> {
+        hud::surface::set_named(self, names)
+    }
+
+    fn read_named_elements(
+        &mut self,
+        names: Vec<String>,
+    ) -> Result<Result<Vec<cinnabar::extension::hud::NamedElementState>, String>> {
+        hud::surface::read_named(self, names)
+    }
+
     fn read_elements(
         &mut self,
     ) -> Result<Result<Vec<cinnabar::extension::hud::ElementState>, String>> {
@@ -285,6 +296,7 @@ enum InstanceStatus {
 }
 
 pub(super) struct Instance {
+    pub(crate) actor_imports: crate::module_observations::ActorImports,
     store: suspension::InstanceStore,
     pre: wasmtime::component::InstancePre<State>,
     exports: exports::Exports,
@@ -645,6 +657,12 @@ impl Instance {
         state.touch.revoke();
     }
 
+    /// Whether this frame committed an ordinary use tap without a physical hold.
+    pub(super) fn use_tap_requested(&self) -> bool {
+        let state = self.store.data();
+        self.is_active() && state.item_use_policy.tap && !state.act_disabled()
+    }
+
     /// Reads the committed use pulse before output collection, without consuming it.
     pub(super) fn use_pulse_requested(&self) -> bool {
         self.is_active() && self.store.data().item_use_policy.pulse
@@ -705,6 +723,11 @@ impl Instance {
         &mut self,
     ) -> &mut [(crate::ColumnRequest, crate::terrain_columns::ColumnSample)] {
         &mut self.store.data_mut().terrain.columns.committed
+    }
+
+    /// Borrows the live subscriptions while a callback may be suspended.
+    pub(super) fn block_changes(&mut self) -> &mut crate::terrain_changes::Changes {
+        &mut self.store.data_mut().terrain.changes
     }
 
     pub(super) fn terrain_subscriptions(&self) -> usize {
@@ -785,7 +808,7 @@ impl Instance {
 
     /// Vanilla elements the committed output hides.
     pub(super) fn hidden_hud_elements(&self) -> ui::mod_hud::HiddenElements {
-        self.store.data().hud.hidden
+        self.store.data().hud.hidden_elements()
     }
 
     /// Installs the label metrics `measure-text` reads.

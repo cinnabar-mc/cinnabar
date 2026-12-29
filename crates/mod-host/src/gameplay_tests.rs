@@ -76,43 +76,93 @@ fn control_modes_are_granted_focused_and_frame_scoped() {
 
 /// The presented camera follows read-frame's grants and frame.
 #[test]
-fn camera_reads_follow_their_grants() {
+fn camera_projection_reads_follow_their_grants() {
     let camera = GameplayCameraPose {
         position: vector(1.0, 66.0, -3.0),
         yaw: 0.5,
         pitch: -0.25,
     };
+    let projection = GameplayProjection {
+        x: (1., 0., 0., 0.),
+        y: (0., 1., 0., 0.),
+        z: (0., 0., 0., -1.),
+        w: (0., 0., 0.1, 0.),
+        vertical_fov: std::f32::consts::FRAC_PI_2,
+        aspect_ratio: 1.,
+        hud_origin: (0., 0.),
+        hud_size: (400., 400.),
+    };
     let facts = GameplayFacts {
-        movement_input: None,
-        camera: Some(camera),
-        damage_shake: None,
-        use_held: false,
+        camera: Some((camera, projection)),
         ..Default::default()
     };
     let mut denied = state(ModGrants::default());
     denied.gameplay_facts = facts;
     assert!(denied.read_camera().unwrap().is_err());
-    let mut granted = state(ModGrants {
-        terrain: true,
-        ..Default::default()
-    });
-    granted.gameplay_facts = facts;
-    assert_eq!(granted.read_camera().unwrap(), Ok(Some(camera)));
-    granted.snapshot = None;
-    assert_eq!(
-        granted.read_camera().unwrap(),
-        Ok(None),
-        "the camera needs input-owned gameplay"
-    );
-    let invalid = GameplayFacts {
-        camera: Some(GameplayCameraPose {
-            yaw: f32::NAN,
-            ..camera
-        }),
-        ..facts
-    };
-    assert!(validate_facts(&invalid).is_err());
+    assert!(denied.read_projection().unwrap().is_err());
+    for players in [true, false] {
+        let mut granted = state(ModGrants {
+            players,
+            terrain: !players,
+            ..Default::default()
+        });
+        granted.gameplay_facts = facts;
+        let mut callback = granted.frame_transaction();
+        assert_eq!(callback.read_camera().unwrap(), Ok(Some(camera)));
+        granted.gameplay_facts = GameplayFacts::default();
+        assert_eq!(callback.read_projection().unwrap(), Ok(Some(projection)));
+        granted.accept_frame(callback, true, true, 0);
+        assert_eq!(granted.read_camera().unwrap(), Ok(None));
+        assert_eq!(granted.read_projection().unwrap(), Ok(None));
+        granted.gameplay_facts = facts;
+        granted.snapshot = None;
+        assert_eq!(granted.read_camera().unwrap(), Ok(None));
+        assert_eq!(granted.read_projection().unwrap(), Ok(None));
+    }
+    for pair in [
+        (
+            GameplayCameraPose {
+                yaw: f32::NAN,
+                ..camera
+            },
+            projection,
+        ),
+        (
+            camera,
+            GameplayProjection {
+                aspect_ratio: 0.,
+                ..projection
+            },
+        ),
+        (
+            camera,
+            GameplayProjection {
+                w: (0., f32::INFINITY, 0., 0.),
+                ..projection
+            },
+        ),
+    ] {
+        assert!(
+            validate_facts(&GameplayFacts {
+                camera: Some(pair),
+                ..facts
+            })
+            .is_err()
+        );
+    }
     assert!(validate_facts(&facts).is_ok());
+}
+
+/// Even denied reads share the callback allowance with the camera pose.
+#[test]
+fn camera_projection_budget_resets_with_the_callback() {
+    let mut denied = state(ModGrants::default());
+    for _ in 0..mod_api::MAX_GAMEPLAY_READS {
+        assert!(denied.read_projection().unwrap().is_err());
+    }
+    assert!(denied.read_camera().is_err());
+    denied.begin_callback();
+    assert!(denied.read_projection().unwrap().is_err());
 }
 
 /// The damage shake needs the camera grant rather than a pose grant, stays readable while a

@@ -122,6 +122,7 @@ impl UiPresentationRuntime {
             return Ok(true);
         }
         let hidden = self.screens.mod_ui.hidden_hud_elements();
+        self.screens.hud.hidden = hidden;
         let placement = self.hud_placement();
         let context = self.screens.hud.context(renderer.context(), placement);
         let reference = if crosshair {
@@ -197,7 +198,7 @@ impl UiPresentationRuntime {
         if crosshair && paint.crosshair.is_none() {
             self.hud
                 .hud_elements
-                .observe_crosshair(&[], false, [0., 0.]);
+                .observe_crosshair(&[], None, false, [0., 0.]);
             return Ok(true);
         }
         let drawn_elements = Drawn::of(&paint, sidebar_shown, position_shown);
@@ -276,10 +277,14 @@ impl UiPresentationRuntime {
             let hud_origin = [self.safe_area.left(), self.safe_area.top()].map(|inset| inset / px);
             self.hud.hud_elements.observe_crosshair(
                 self.screens.hud.crosshair.nodes(),
+                self.screens.hud.elements[VanillaElement::Crosshair.index()].bounds,
                 true,
                 hud_origin,
             );
         } else {
+            let main = VanillaElement::Health.index()..=VanillaElement::Actionbar.index();
+            self.hud.hud_elements.states[main.clone()]
+                .copy_from_slice(&self.screens.hud.elements[main]);
             let effects = self.screens.hud.effect_bounds();
             self.hud.hud_elements.observe_hud(
                 self.screens.hud.hud.nodes(),

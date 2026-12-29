@@ -400,10 +400,10 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
         None
     };
 
-    let client_random_id = connection_requested
+    let client_ids = connection_requested
         .then(|| launcher_host::client_random_id::load_for(&layout))
         .transpose()
-        .context("load persistent login client ID")?;
+        .context("load persistent login client IDs")?;
 
     // Validate local carriers before admitting a connection, including a cancelled launch.
     if let Some(address) = args.address.as_deref() {
@@ -599,7 +599,7 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
     .insert_resource(
         SessionController::new(core_process)
             .with_blob_cache(startup_cache)
-            .with_client_random_id(client_random_id)
+            .with_client_ids(client_ids)
             .with_startup_endpoint(
                 connection_requested.then_some(socket_dir),
                 args.address.as_deref(),

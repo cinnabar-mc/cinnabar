@@ -17,6 +17,7 @@ fn row(name: &str, badged: bool) -> RosterRow {
     RosterRow {
         name: Arc::from(name),
         badged,
+        contributor_badge: false,
         annotation: None,
         portrait: None,
     }
@@ -115,6 +116,35 @@ fn cinnabar_players_alone_carry_the_badge() {
     list.refresh(&roster, MAX_ROWS);
     assert!(!Arc::ptr_eq(&before, &list.data));
     assert_eq!(badges(&render(&mut list)), 1);
+}
+
+/// A contributor's badge replaces the plain gem in the same place.
+#[test]
+fn contributor_badges_take_the_gems_place() {
+    let mut list = PlayerList::new();
+    let mut roster = names(2);
+    roster[1].badged = true;
+    list.refresh(&roster, MAX_ROWS);
+    let plain: Vec<_> = render(&mut list)
+        .iter()
+        .filter(
+            |node| matches!(&node.draw, Draw::Sprite { texture, .. } if texture == CINNABAR_BADGE),
+        )
+        .map(|node| node.dest)
+        .collect();
+    roster[1].contributor_badge = true;
+    list.refresh(&roster, MAX_ROWS);
+    let nodes = render(&mut list);
+    let own: Vec<_> = nodes
+        .iter()
+        .filter(|node| {
+            matches!(&node.draw, Draw::Custom { renderer, .. } if renderer == CONTRIBUTOR_RENDERER)
+        })
+        .map(|node| node.dest)
+        .collect();
+    assert_eq!(badges(&nodes), 0);
+    assert_eq!(own, plain);
+    assert_eq!(own.len(), 1);
 }
 
 /// Two players sharing a display name draw only the badge their own row carries.

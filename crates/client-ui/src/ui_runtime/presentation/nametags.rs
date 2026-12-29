@@ -18,7 +18,7 @@ use render_model::{
 use ui::{FONT_DESIGN_PIXEL_TEXELS, TextLayoutCache};
 use ui_screens::text::bounded_text;
 
-use super::nametag_atlas::{GlyphPage, NametagAtlas};
+use super::nametag_atlas::{self, GlyphPage, NametagAtlas};
 mod annotation;
 pub(super) mod bounds;
 pub(super) mod style;
@@ -80,6 +80,8 @@ pub struct NametagAnchor {
     /// Camera depth gained by one block of world-Y lift.
     pub(super) camera_forward_y: f32,
     pub(super) cinnabar_badge: bool,
+    /// The sparkle frame of a contributor's badge; none draws the plain gem.
+    pub(super) contributor_frame: Option<u32>,
     pub(super) annotation: Option<Arc<ui::mod_presentation::Spans>>,
 }
 
@@ -103,6 +105,11 @@ impl NametagAnchor {
     /// Applies the shared roster's display decision after existing tag visibility selection.
     pub fn set_cinnabar_badge(&mut self, visible: bool) {
         self.cinnabar_badge = visible;
+    }
+
+    /// Shows the contributors' badge at this frame of its sparkle, or the plain gem for none.
+    pub fn set_contributor_frame(&mut self, frame: Option<u32>) {
+        self.contributor_frame = frame;
     }
 }
 
@@ -371,6 +378,7 @@ fn nametag_with_lines(
         view_depth,
         camera_forward_y: view.camera_forward.y,
         cinnabar_badge: false,
+        contributor_frame: None,
         annotation: None,
     })
 }
@@ -389,16 +397,26 @@ pub fn extract_nametag(
             .interpolated_position(partial_tick.clamp(0.0, 1.0))?
             .into_inner(),
     );
-    extract_nametag_at_feet(actor, view, picked_actor, name, Some(scoreboards), feet)
+    extract_nametag_at_feet(
+        actor,
+        view,
+        picked_actor,
+        name,
+        &Default::default(),
+        Some(scoreboards),
+        feet,
+    )
 }
 
 /// Extracts a tag from the same render feet as its body, without interpolating the
-/// actor again. Absent score authority suppresses the appended score line.
+/// actor again. Absent score authority suppresses the appended score line. `name` is the
+/// original: it decides whether the tag shows before `presentation` may replace it.
 pub fn extract_nametag_at_feet(
     actor: &ActorSnapshot,
     view: NametagView,
     picked_actor: Option<u64>,
     name: Arc<str>,
+    presentation: &ui::mod_presentation::Presentation,
     scoreboards: Option<&ui::ScoreboardStore>,
     feet: Vec3,
 ) -> Option<NametagAnchor> {
@@ -407,8 +425,22 @@ pub fn extract_nametag_at_feet(
     }
     let (position, distance_squared) =
         nametag_geometry_at_feet(actor, view.camera_position, picked_actor, feet)?;
+    if !has_nametag_lines(actor, &name, distance_squared, scoreboards) {
+        return None;
+    }
+    let name = displayed_name(actor, presentation, name);
     let text = tag_text(actor, name, distance_squared, scoreboards);
     nametag_with_lines(actor, position, view, nametag_lines(&text))
+}
+
+/// The name drawn on a tag that the original `name` already makes visible.
+fn displayed_name(
+    actor: &ActorSnapshot,
+    presentation: &ui::mod_presentation::Presentation,
+    name: Arc<str>,
+) -> Arc<str> {
+    let player = matches!(actor.kind, ActorKind::Player { .. });
+    presentation.display_name(actor.runtime_id, player, name)
 }
 
 /// Rejects newline-only names before selection, while allowing a visible appended score.
@@ -458,6 +490,7 @@ pub fn project_nametags(
     cache: &mut NametagTextCache,
     scoreboards: &ui::ScoreboardStore,
     names: client_world::ui_read::NametagUi<'_>,
+    presentation: &ui::mod_presentation::Presentation,
     view: NametagView,
     picked_actor: Option<u64>,
     partial_tick: f32,
@@ -495,7 +528,10 @@ pub fn project_nametags(
                     distance_squared,
                     (!mounts.contains(&actor.unique_id)).then_some(scoreboards),
                 )
-                .then_some((actor.runtime_id, name, distance_squared.sqrt()))
+                .then(|| {
+                    let name = displayed_name(actor, presentation, name);
+                    (actor.runtime_id, name, distance_squared.sqrt())
+                })
             }),
     );
     candidates.sort_unstable_by(|(a, _, a_distance), (b, _, b_distance)| {
@@ -735,7 +771,8 @@ pub fn build_nametag_scene<'p>(
                 } else {
                     0.
                 };
-            let [x, y, width, height] = badge.cell.map(|value| value as f32);
+            let [x, y, width, height] = nametag_atlas::badge_cell(badge, anchor.contributor_frame)
+                .map(|value| value as f32);
             records.push(NametagRecord {
                 text: 1,
                 rect: [

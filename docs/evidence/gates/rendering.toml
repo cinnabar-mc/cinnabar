@@ -98,7 +98,7 @@ open = ["native bucket composition", "full-frame acceptance"]
 
 [[area]]
 title = "Graphics API startup recovery"
-built = "Backend policy, driver blocklist, crash sentinel, restart-only Video override and a menu notice on fallback. Windows offers OpenGL explicitly, Linux requires Vulkan, and Android Auto tries Vulkan before GLES. `WGPU_BACKEND` stays strict."
+built = "Backend policy, driver blocklist, crash sentinel, restart-only Video override and a menu notice on fallback. Windows offers OpenGL explicitly, Linux requires Vulkan, and Android Auto tries Vulkan before GLES. Android and Windows Vulkan stay under crash recovery until the world pipelines compile. `WGPU_BACKEND` stays strict."
 open = [
     "OpenGL on Windows hardware",
     "hardware crash reproduction, Android lifecycle and rendered Video acceptance",
@@ -106,7 +106,7 @@ open = [
 
 [[area]]
 title = "Graphics adapter selection"
-built = "Adapters rank by power preference, device type, backend order and blocklist; failures advance through all candidates with one retry, and cancelled startups write no sentinel."
+built = "Adapters rank by power preference, device type, backend order and blocklist, then the winning GPU starts with its measured API if it has one (Vulkan on AMD Polaris under Windows); failures advance through all candidates with one retry, and cancelled startups write no sentinel."
 
 # Lighting, sky, fog and weather
 [[gap]]
@@ -172,6 +172,14 @@ gate = "P2.7-ATMOSPHERE"
 paths = ["crates/render-scene/src/lighting.rs", "crates/launcher/src/menu/settings_options/definitions.rs"]
 summary = "Vanilla dynamic light is a lightmap prototype: its 2-8 block curve is an approximation, colour is fixed, nothing occludes it, and the first-person hand and shader packs lack it."
 closes_when = "A version-matched reference sets the curve, and texture contrast, source blending and cost pass."
+
+[[gap]]
+id = "rendering-filtered-lightmap"
+kind = "unverified"
+gate = "P2.7-ATMOSPHERE"
+paths = ["crates/render/src/lighting.wesl", "crates/render/src/lightmap_texture.rs"]
+summary = "Hardware lightmap filtering lacks matched retail captures and target GPU timings on DX12, Vulkan and Metal."
+closes_when = "Paired day, night and torchlight views confirm the filtered colours and record opaque terrain and actor GPU times on each backend."
 
 [[gap]]
 id = "rendering-lighting-transfer"
@@ -731,6 +739,13 @@ kind = "unverified"
 paths = ["crates/launcher/src/graphics_backend.rs"]
 summary = "The Intel rule ranks a flagged driver above WARP and ignores unreadable versions, the NVIDIA Vulkan bound of 430 has no vanilla counterpart, and neither has run on affected hardware."
 closes_when = "Both run on affected drivers."
+
+[[gap]]
+id = "rendering-gpu-api-preference"
+kind = "unmeasured"
+paths = ["crates/launcher/src/graphics_backend/preference.rs"]
+summary = "Vulkan first on AMD Polaris rests on one Radeon RX 570, Vega, RDNA, Intel and Qualcomm GPUs keep DX12 without a comparison, and Auto's choice and warm-up recovery have not run on Polaris hardware."
+closes_when = "Each family has a matched DX12 and Vulkan run, and a Polaris machine starts with Vulkan and recovers to DX12."
 
 [[gap]]
 id = "rendering-warp-fallback"

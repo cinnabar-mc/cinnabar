@@ -220,6 +220,40 @@ record camera-pose {
 
 Types: [`vector3`](gameplay.md#type-vector3).
 
+<a id="type-projection"></a>
+
+### `projection`
+
+Columns of the camera-relative view-projection matrix, each in x, y, z, w order.
+Multiply by (world point minus read-camera position, 1). Points with
+positive w are in front; divide by it. In view, x (right) and y (up) are in
+[-1, 1] and reverse depth is in [0, 1] (near is 1). Outside it they exceed these.
+Vertical FOV in radians and width divided by height precede projection distortion.
+
+```wit
+record projection {
+    x: tuple<f32, f32, f32, f32>,
+    y: tuple<f32, f32, f32, f32>,
+    z: tuple<f32, f32, f32, f32>,
+    w: tuple<f32, f32, f32, f32>,
+    vertical-fov: f32,
+    aspect-ratio: f32,
+    hud-origin: tuple<f32, f32>,
+    hud-size: tuple<f32, f32>,
+}
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `x` | `tuple<f32, f32, f32, f32>` |  |
+| `y` | `tuple<f32, f32, f32, f32>` |  |
+| `z` | `tuple<f32, f32, f32, f32>` |  |
+| `w` | `tuple<f32, f32, f32, f32>` |  |
+| `vertical-fov` | `f32` |  |
+| `aspect-ratio` | `f32` |  |
+| `hud-origin` | `tuple<f32, f32>` | Camera viewport top left and extent in HUD root GUI units, including safe-area offsets. |
+| `hud-size` | `tuple<f32, f32>` |  |
+
 <a id="type-camera-rig"></a>
 
 ### `camera-rig`
@@ -450,9 +484,21 @@ Types: [`block-position`](gameplay.md#type-block-position).
 read-camera: func() -> result<option<camera-pose>, string>;
 ```
 
-Requires players or terrain, as read-frame. None means gameplay does not own input.
+Requires players or terrain, as read-frame. None outside gameplay input or without a rendered view in this world.
 
 Types: [`camera-pose`](gameplay.md#type-camera-pose).
+
+<a id="read-projection"></a>
+
+### `read-projection`
+
+```wit
+read-projection: func() -> result<option<projection>, string>;
+```
+
+Same rendered frame, players or terrain grant and availability as read-camera.
+
+Types: [`projection`](gameplay.md#type-projection).
 
 <a id="set-camera-rig"></a>
 

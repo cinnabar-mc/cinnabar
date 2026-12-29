@@ -1,10 +1,22 @@
 use super::super::{motion::Surface, transitions::Transitions};
 use crate::{review_tests::paint, test_support::solids};
-use launcher::menu::server_list::{ServerGroup, ServerListAction};
+use launcher::menu::server_list::{SectionStep, ServerGroup, ServerListAction, ServerRow};
 use {
     super::*,
     launcher::menu::{MenuAction, MenuServerCard, MenuView},
 };
+
+fn saved(index: usize) -> ServerRow {
+    ServerRow::new(ServerGroup::Saved, index)
+}
+
+fn featured(index: usize) -> ServerRow {
+    ServerRow::new(ServerGroup::Featured, index)
+}
+
+fn creator(index: usize) -> ServerRow {
+    ServerRow::new(ServerGroup::Creator, index)
+}
 
 fn view() -> MenuView {
     let mut view = MenuView::new(true, "Fixture".into());
@@ -53,10 +65,10 @@ fn render(view: &MenuView) -> Vec<(MenuAction, ui::UiRect)> {
 fn server_pins_follow_hover_visible_focus_and_touch_without_changing_hits() {
     use crate::icons::{Icon, draw_centred};
     use crate::theme::{OUTLINE, Rgba, SUCCESS_TINT, TEXT_DIMMEST};
-    use MenuAction::{SelectFeatured, SelectSaved, ToggleCatalogPin, ToggleFavorite};
+    use MenuAction::{SelectServer, ToggleServerPin};
 
     let mut view = view();
-    view.feeds.select_saved(0);
+    view.feeds.select(saved(0));
     let idle_hits = render(&view);
     let check = |view: &MenuView, expected: [Option<(Icon, Rgba)>; 3]| {
         let (_, hits, nodes) = paint(HashMap::new(), |canvas| {
@@ -71,7 +83,11 @@ fn server_pins_follow_hover_visible_focus_and_touch_without_changing_hits() {
         });
         assert_eq!(hits, idle_hits);
         let fills = solids(&nodes);
-        let pins = [ToggleFavorite(0), ToggleCatalogPin(0), ToggleCatalogPin(1)];
+        let pins = [
+            ToggleServerPin(saved(0)),
+            ToggleServerPin(featured(0)),
+            ToggleServerPin(creator(1)),
+        ];
         for (pin, icon) in pins.into_iter().zip(expected) {
             let slot = hits.iter().find(|(a, _)| *a == pin).unwrap().1;
             let (min, max) = (slot.min(), slot.max());
@@ -103,18 +119,18 @@ fn server_pins_follow_hover_visible_focus_and_touch_without_changing_hits() {
     };
 
     let pin = Some((Icon::Pin, TEXT_DIMMEST));
-    view.focused_action = Some(SelectSaved(0));
+    view.focused_action = Some(SelectServer(saved(0)));
     view.navigation_focus_visible = false;
     check(&view, [None; 3]);
-    view.hovered = Some(SelectSaved(0));
+    view.hovered = Some(SelectServer(saved(0)));
     check(&view, [pin, None, None]);
-    view.hovered = Some(ToggleFavorite(0));
+    view.hovered = Some(ToggleServerPin(saved(0)));
     check(&view, [Some((Icon::Pin, TEXT)), None, None]);
     view.hovered = None;
     view.navigation_focus_visible = true;
-    view.focused_action = Some(SelectFeatured(0));
+    view.focused_action = Some(SelectServer(featured(0)));
     check(&view, [None, pin, None]);
-    view.focused_action = Some(ToggleCatalogPin(1));
+    view.focused_action = Some(ToggleServerPin(creator(1)));
     check(&view, [None, None, pin]);
     view.focused_action = None;
     view.touch_input = true;
@@ -127,14 +143,14 @@ fn server_pins_follow_hover_visible_focus_and_touch_without_changing_hits() {
     }
     let pinned = Some((Icon::Pinned, SUCCESS_TINT));
     check(&view, [pinned; 3]);
-    view.hovered = Some(ToggleCatalogPin(0));
+    view.hovered = Some(ToggleServerPin(featured(0)));
     check(&view, [pinned, Some((Icon::Pinned, TEXT)), pinned]);
 }
 
 #[test]
 fn pins_move_rows_within_their_section_and_keep_separate_hit_targets() {
     let mut view = view();
-    view.feeds.select_saved(0);
+    view.feeds.select(saved(0));
     view.servers.push(launcher::menu::SavedServer {
         name: "Pinned".into(),
         address: "pinned.test".into(),
@@ -152,14 +168,17 @@ fn pins_move_rows_within_their_section_and_keep_separate_hit_targets() {
     let hits = render(&view);
     let bounds = |action| hits.iter().find(|(a, _)| *a == action).unwrap().1;
     for (row, pin) in [
-        (MenuAction::SelectSaved(1), MenuAction::ToggleFavorite(1)),
         (
-            MenuAction::SelectFeatured(2),
-            MenuAction::ToggleCatalogPin(2),
+            MenuAction::SelectServer(saved(1)),
+            MenuAction::ToggleServerPin(saved(1)),
         ),
         (
-            MenuAction::SelectFeatured(1),
-            MenuAction::ToggleCatalogPin(1),
+            MenuAction::SelectServer(featured(2)),
+            MenuAction::ToggleServerPin(featured(2)),
+        ),
+        (
+            MenuAction::SelectServer(creator(1)),
+            MenuAction::ToggleServerPin(creator(1)),
         ),
     ] {
         assert_eq!(bounds(row).min().y(), bounds(pin).min().y());
@@ -169,37 +188,33 @@ fn pins_move_rows_within_their_section_and_keep_separate_hit_targets() {
     let order = |view: &MenuView| {
         render(view)
             .into_iter()
-            .map(|(a, _)| a)
-            .filter(|a| {
-                matches!(
-                    a,
-                    MenuAction::SelectFeatured(_) | MenuAction::SelectSaved(_)
-                )
+            .filter_map(|(action, _)| match action {
+                MenuAction::SelectServer(row) => Some(row),
+                _ => None,
             })
             .collect::<Vec<_>>()
     };
-    use MenuAction::{SelectFeatured as Catalog, SelectSaved as Saved};
     assert_eq!(
         order(&view),
-        [Saved(1), Saved(0), Catalog(2), Catalog(0), Catalog(1)]
+        [saved(1), saved(0), featured(2), featured(0), creator(1)]
     );
     toggle(&mut view);
     view.servers[1].favorite = false;
     assert_eq!(
         order(&view),
-        [Saved(0), Saved(1), Catalog(0), Catalog(2), Catalog(1)]
+        [saved(0), saved(1), featured(0), featured(2), creator(1)]
     );
 }
 
 #[test]
 fn server_list_collapsing_hides_only_its_rows_and_keeps_the_selected_details() {
     let mut view = view();
-    view.feeds.select(0);
+    view.feeds.select(featured(0));
     let before = render(&view);
     assert!(
         before
             .iter()
-            .any(|(a, _)| *a == MenuAction::SelectFeatured(0))
+            .any(|(a, _)| *a == MenuAction::SelectServer(featured(0)))
     );
     std::sync::Arc::make_mut(&mut view.settings_options)
         .apply_server_list(ServerListAction::Toggle(ServerGroup::Featured));
@@ -207,16 +222,20 @@ fn server_list_collapsing_hides_only_its_rows_and_keeps_the_selected_details() {
     assert!(
         !after
             .iter()
-            .any(|(a, _)| *a == MenuAction::SelectFeatured(0))
+            .any(|(a, _)| *a == MenuAction::SelectServer(featured(0)))
     );
     assert!(
         after
             .iter()
-            .any(|(a, _)| *a == MenuAction::SelectFeatured(1))
+            .any(|(a, _)| *a == MenuAction::SelectServer(creator(1)))
     );
-    assert!(after.iter().any(|(a, _)| *a == MenuAction::SelectSaved(0)));
+    assert!(
+        after
+            .iter()
+            .any(|(a, _)| *a == MenuAction::SelectServer(saved(0)))
+    );
     assert!(after.iter().any(|(a, _)| *a == MenuAction::PlayFeatured(0)));
-    assert_eq!(view.feeds.selected_featured, Some(0));
+    assert_eq!(view.feeds.selected_server, Some(featured(0)));
 }
 
 #[test]
@@ -284,8 +303,8 @@ fn server_list_defaults_to_custom_rows_first_and_reorders_without_changing_actio
     let mut view = view();
     let hits = render(&view);
     let top = |action| hits.iter().find(|(a, _)| *a == action).unwrap().1.min().y();
-    assert!(top(MenuAction::SelectSaved(0)) < top(MenuAction::SelectFeatured(0)));
-    assert!(top(MenuAction::SelectSaved(0)) < top(MenuAction::SelectFeatured(1)));
+    assert!(top(MenuAction::SelectServer(saved(0))) < top(MenuAction::SelectServer(featured(0))));
+    assert!(top(MenuAction::SelectServer(saved(0))) < top(MenuAction::SelectServer(creator(1))));
     assert!(
         std::sync::Arc::make_mut(&mut view.settings_options).apply_server_list(
             ServerListAction::MoveBefore(ServerGroup::Featured, Some(ServerGroup::Saved)),
@@ -293,8 +312,8 @@ fn server_list_defaults_to_custom_rows_first_and_reorders_without_changing_actio
     );
     let hits = render(&view);
     let top = |action| hits.iter().find(|(a, _)| *a == action).unwrap().1.min().y();
-    assert!(top(MenuAction::SelectFeatured(0)) < top(MenuAction::SelectSaved(0)));
-    assert!(top(MenuAction::SelectSaved(0)) < top(MenuAction::SelectFeatured(1)));
+    assert!(top(MenuAction::SelectServer(featured(0))) < top(MenuAction::SelectServer(saved(0))));
+    assert!(top(MenuAction::SelectServer(saved(0))) < top(MenuAction::SelectServer(creator(1))));
     // Each header is one click/drag target, with no separate reorder buttons.
     assert_eq!(
         hits.iter()
@@ -373,7 +392,7 @@ fn server_list_highlights_fade_for_hover_selection_and_focus_and_can_be_disabled
     let mut transitions = Transitions::default();
     transitions.motion.end_frame(0.0);
     let b = [100.0, 100.0, 300.0, 150.0];
-    let action = MenuAction::SelectSaved(0);
+    let action = MenuAction::SelectServer(saved(0));
     let mut frame = |view: &MenuView, selected: bool, seconds: f64, animated: bool| {
         transitions.configure_motion(animated);
         let (mut nodes, mut next, mut layouts) =
@@ -560,10 +579,11 @@ fn saved_avatar_selection_plays_the_featured_thumbnail_highlight() {
             })
             .collect::<Vec<_>>()
     };
+    view.feeds.select(featured(0));
     let [(featured_bounds, featured_uv)] = render(&view, 0.0, true)[..] else {
         panic!("featured thumbnail should highlight");
     };
-    view.feeds.select_saved(0);
+    view.feeds.select(saved(0));
     let [(saved_bounds, saved_uv)] = render(&view, 1.0, true)[..] else {
         panic!("saved thumbnail should highlight");
     };
@@ -572,4 +592,82 @@ fn saved_avatar_selection_plays_the_featured_thumbnail_highlight() {
     assert_eq!(saved_bounds.height(), featured_bounds.height());
     assert_ne!(render(&view, 1.1, true)[0].1, saved_uv);
     assert!(render(&view, 1.2, false).is_empty());
+}
+
+/// The same server under two headings: only the row the player picked and focused lights up.
+#[test]
+fn a_server_listed_in_two_sections_highlights_one_row() {
+    let mut view = view();
+    let rows = [featured(0), creator(0)];
+    let b = [100.0, 100.0, 500.0, 160.0];
+    let fills = |view: &MenuView, row: ServerRow| {
+        let (_, _, nodes) = paint(HashMap::new(), |canvas| {
+            let selected = Some(rows[0]);
+            list::entry(canvas, view, row, b, selected, &HashMap::new()).unwrap();
+        });
+        solids(&nodes)
+    };
+    let idle = |view: &MenuView| {
+        let (_, _, nodes) = paint(HashMap::new(), |canvas| {
+            list::entry(canvas, view, rows[1], b, None, &HashMap::new()).unwrap();
+        });
+        solids(&nodes)
+    };
+    let quiet = idle(&view);
+    assert_ne!(fills(&view, rows[0]), quiet);
+    assert_eq!(fills(&view, rows[1]), quiet);
+    view.navigation_focus_visible = true;
+    for action in [
+        MenuAction::SelectServer(rows[0]),
+        MenuAction::ToggleServerPin(rows[0]),
+    ] {
+        view.focused_action = Some(action);
+        view.hovered = Some(action);
+        assert_eq!(fills(&view, rows[1]), quiet, "{action:?}");
+    }
+}
+
+#[test]
+fn section_moves_show_only_while_the_keys_focus_that_header() {
+    let mut view = view();
+    let toggle = |group| MenuAction::ServerList(ServerListAction::Toggle(group));
+    let up = MenuAction::StepServerGroup(ServerGroup::Featured, SectionStep::Up);
+    let grips = |view: &MenuView| {
+        let mut dot = 0.0;
+        let (_, hits, nodes) = paint(HashMap::new(), |canvas| {
+            dot = canvas.r(super::super::theme::EDGE);
+            draw(
+                canvas,
+                view,
+                &Grid::new(canvas.rem, 1280.0),
+                [20.0, 100.0, 1260.0, 700.0],
+                &HashMap::new(),
+            )
+            .unwrap();
+        });
+        assert!(
+            !hits
+                .iter()
+                .any(|(action, _)| matches!(action, MenuAction::StepServerGroup(..))),
+            "a pointer drags the header instead"
+        );
+        ServerGroup::ALL.map(|group| {
+            let header = hits.iter().find(|(a, _)| *a == toggle(group)).unwrap().1;
+            let dots = solids(&nodes).into_iter().filter(|(b, _)| {
+                b[1] >= header.min().y()
+                    && b[3] <= header.max().y()
+                    && (b[2] - b[0] - dot).abs() < 0.01
+                    && (b[3] - b[1] - dot).abs() < 0.01
+            });
+            dots.count() == 6
+        })
+    };
+    assert_eq!(grips(&view), [true; 3]);
+    for focused in [toggle(ServerGroup::Featured), up] {
+        view.focused_action = Some(focused);
+        view.navigation_focus_visible = true;
+        assert_eq!(grips(&view), [true, false, true], "{focused:?}");
+        view.navigation_focus_visible = false;
+        assert_eq!(grips(&view), [true; 3], "{focused:?}");
+    }
 }
