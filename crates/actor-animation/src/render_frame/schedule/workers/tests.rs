@@ -103,9 +103,10 @@ fn closed_callbacks_cannot_access_expired_frame_inputs() {
 
 #[test]
 fn a_panicked_chunk_settles_other_active_borrows_before_returning() {
-    let (store, actors) = super::super::tests::crowd(4, 0);
+    let count = 2 * CHUNK;
+    let (store, actors) = super::super::tests::crowd(count as u64, 0);
     let frame = ActorRenderFrame::new(&store, &actors, [0.0; 2], [0.0; 3], 0.37);
-    let mut slots = samples(4);
+    let mut slots = samples(count);
     let borrow = Borrow::new(&mut slots, &frame);
     let board = Arc::clone(&borrow.board);
     let (entered, arrival) = mpsc::channel();
@@ -122,7 +123,7 @@ fn a_panicked_chunk_settles_other_active_borrows_before_returning() {
                     released.recv().unwrap();
                 }
                 sample_one(sample, frame, allowance);
-                if sample.id == 1 {
+                if sample.id == CHUNK as u64 {
                     completed.store(true, Ordering::Release);
                 }
             });
@@ -142,7 +143,8 @@ fn a_panicked_chunk_settles_other_active_borrows_before_returning() {
     });
     assert_eq!(board.lock().busy, 0);
     assert!(!board.lock().open);
-    assert!(slots[0].layers.is_some());
+    assert!(slots[..CHUNK].iter().all(|sample| sample.layers.is_some()));
+    assert!(slots[CHUNK..].iter().all(|sample| sample.layers.is_none()));
     let panic = board.lock().panic.take().unwrap();
     assert!(
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -167,4 +169,35 @@ fn returned_allowances_keep_one_run_open_across_a_crowd() {
     let claims = borrow.board.lock();
     assert_eq!(claims.next, 64);
     assert_eq!(claims.available, 2 * allowance - 64);
+}
+
+/// Claiming one actor at a time took the lock twice, and woke every waiter, per actor.
+#[test]
+fn a_lobby_is_claimed_in_whole_chunks_by_a_few_helpers() {
+    const LOBBY: usize = 86;
+    let claims = |budget| Claims {
+        next: 0,
+        open: true,
+        busy: 0,
+        waiting: false,
+        available: budget,
+        panic: None,
+    };
+    let allowances = [10; LOBBY];
+    let mut ample = claims(10 * LOBBY);
+    let chunks: Vec<_> = std::iter::from_fn(|| ample.take(&allowances)).collect();
+    assert_eq!(chunks.len(), LOBBY.div_ceil(CHUNK));
+    assert_eq!(chunks.last(), Some(&(84..LOBBY)));
+    assert_eq!((ample.busy, ample.available), (chunks.len(), 0));
+
+    // A short budget still reserves in full, and never skips ahead to a cheaper actor.
+    let mut short = claims(25);
+    assert_eq!(short.take(&[10, 10, 10, 1]), Some(0..2));
+    assert_eq!(short.take(&[10, 10, 10, 1]), None);
+    assert_eq!((short.busy, short.available), (1, 5));
+
+    assert_eq!(helpers(LOBBY, 16), MAX_HELPERS);
+    assert_eq!(helpers(LOBBY, 2), 1);
+    assert_eq!(helpers(MIN_PARALLEL_SAMPLES, 16), 2);
+    assert_eq!(helpers(CHUNK, 16), 0);
 }

@@ -388,7 +388,7 @@ pub fn prepare_actor_render_frame(
         bodies.local_runtime_id,
         local_visible || coverage_local,
         local,
-        bodies.remotes,
+        bodies.remotes.drain(..),
     );
     if let Some(stream) = stream {
         state.paintings.append(
@@ -477,6 +477,7 @@ pub fn prepare_actor_render_frame(
         bodies.java_posed,
         bodies.remote_skin_layers,
         bodies.remote_equipment,
+        bodies.remotes,
     );
     // Flame playback only advances on burning actors, and resets with the stream.
     if (needs.burning || stream.is_none())

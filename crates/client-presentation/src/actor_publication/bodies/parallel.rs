@@ -1,4 +1,4 @@
-//! Samples ordinary remote bodies between ordered admission-budget barriers.
+//! Samples a frame's ordinary remote bodies together, once every actor has been admitted.
 use super::*;
 
 /// One admitted remote body, held so the queue publishes in admission order.
@@ -19,8 +19,9 @@ thread_local! {
         const { std::cell::Cell::new(0) };
 }
 
-/// Finishes every queued body before the next admission step can spend the shared budget. `ids`
-/// is storage reused between samples.
+/// Samples every queued body at once, then publishes all of them in admission order. Actors that
+/// had to sample while being admitted have already spent their share of the budget. `ids` is
+/// storage reused between frames.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn publish(
     pending: &mut Vec<RemoteBody<'_>>,

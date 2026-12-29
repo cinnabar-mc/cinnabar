@@ -860,8 +860,37 @@ fn measured_equipment_lasts_until_it_changes() {
             sampled.java_posed,
             sampled.remote_skin_layers,
             sampled.remote_equipment,
+            sampled.remotes,
         );
     }
+}
+
+/// A clear line of sight serves the rest of its tick, but a hidden player is proven every frame, so
+/// one uncovered by a mined block or a step within a block shows at once.
+#[test]
+fn only_visible_verdicts_outlive_the_frame_that_proved_them() {
+    let (mut stream, artwork) = world(skin(1, false));
+    let mut caches = Caches::default();
+    let mut sees = |stream: &WorldStream, wall: bool, eye: [f32; 3]| {
+        caches.wall = wall.then_some(wide_wall as fn([i32; 3]) -> bool);
+        let before = caches.proofs.get();
+        let view = render_model::ActorCullView {
+            camera_position: eye.into(),
+            ..view()
+        };
+        let (sampled, _) = caches.sample_with_view(stream, &artwork, 0.5, Some(view));
+        (!sampled.remotes.is_empty(), caches.proofs.get() - before)
+    };
+    let (eye, same_block, next_block) = ([0.1, 1.0, 0.0], [0.4, 1.2, 0.3], [-0.1, 1.0, 0.0]);
+    assert_eq!(sees(&stream, false, eye), (true, 1));
+    assert_eq!(sees(&stream, false, same_block), (true, 0));
+    assert_eq!(sees(&stream, true, eye), (true, 0), "drawn until the tick");
+    assert_eq!(sees(&stream, true, next_block), (false, 1));
+    assert_eq!(sees(&stream, true, next_block), (false, 1));
+    assert_eq!(sees(&stream, false, next_block), (true, 1), "no pop-in");
+    assert_eq!(sees(&stream, true, next_block), (true, 0));
+    stream.advance_actor_interpolation_ticks(1);
+    assert_eq!(sees(&stream, true, next_block), (false, 1));
 }
 
 /// A rig's bone envelope is measured once for its tick poses and matches a fresh measurement.
