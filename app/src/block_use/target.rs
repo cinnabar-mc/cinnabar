@@ -140,6 +140,20 @@ pub(super) fn observe_use_target(
     if !gameplay::block_use::uses_liquid_pick(&selection.item, identifier.as_deref()) {
         return ordinary;
     }
+    let seed = identifier
+        .as_deref()
+        .and_then(|identifier| context.ui.item_components(identifier))
+        .and_then(|components| components.seed.as_deref());
+    if gameplay::block_use::seed_for_stack(
+        seed,
+        &selection.item,
+        stream.authority(),
+        &context.collisions,
+    )
+    .is_some()
+    {
+        return ordinary;
+    }
     // Vanilla reaches the liquid only when the ordinary hit's own use fails.
     let caps = player_runtime.facts.game_mode_capabilities()?;
     ordinary

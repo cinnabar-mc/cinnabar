@@ -221,13 +221,16 @@ pub(crate) fn support_requirement(
 
 /// Accepts full attachment support and carpet's non-air support using compiled facts.
 pub(crate) fn accepts_support(fact: BlockFact, support: BlockFact, full_cube: bool) -> bool {
-    if !support.readable {
-        return false;
-    }
     if fact.survival == S::Carpet {
-        return support.support != SupportKind::Air;
+        return support.readable && support.support != SupportKind::Air;
     }
-    full_cube
+    accepts_full_support(support, full_cube)
+}
+
+/// Recognizes blocks with full support on every face for local attachment prediction.
+pub(crate) fn accepts_full_support(support: BlockFact, full_cube: bool) -> bool {
+    support.readable
+        && full_cube
         && !matches!(
             support.support,
             SupportKind::Unresolved | SupportKind::Leaves | SupportKind::PowderSnow

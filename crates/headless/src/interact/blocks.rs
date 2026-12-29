@@ -5,7 +5,7 @@ use anyhow::{Result, bail};
 use gameplay::{
     block_use::{
         LocalUse, PlacementTarget, RepeatClock, UseFacts, UsePlan, UsePose, UseScene,
-        held_block_store_id, use_packets, uses_liquid_pick,
+        held_block_store_id, seed_for_stack, use_packets, uses_liquid_pick,
     },
     interaction_authority::FrozenBlockObservation,
     melee::ActorHit,
@@ -323,11 +323,7 @@ impl Interactions {
             .item_use_profile(item.network_id())
             .cooldown
             .is_none_or(|cooldown| self.item_use.cooldown_ready(cooldown, press.tick()));
-        let seed = player
-            .inventory
-            .ledger()
-            .negotiated_item_entry(item.network_id())
-            .and_then(|entry| entry.components.as_ref()?.seed.as_deref());
+        let seed = item_seed(player, item);
         let facts = UseFacts::for_press(
             player,
             item,
@@ -357,8 +353,31 @@ impl Interactions {
 
 /// Whether the held item, such as a bucket or lily pad, can target a liquid.
 fn picks_liquid(scene: &Scene<'_>, selection: &FrozenMiningSelection) -> bool {
-    let identifier = scene.world.item_identifier(selection.item.network_id());
-    uses_liquid_pick(&selection.item, identifier.as_deref())
+    let item = &selection.item;
+    let identifier = scene.world.item_identifier(item.network_id());
+    uses_liquid_pick(item, identifier.as_deref())
+        && seed_for_stack(
+            item_seed(&scene.items.player, item),
+            item,
+            scene.world,
+            scene.collisions,
+        )
+        .is_none()
+}
+
+/// Looks up the seed component in the negotiated item definition.
+fn item_seed<'a>(
+    player: &'a player_state::PlayerState,
+    item: &protocol::VerifiedNetworkItemStack,
+) -> Option<&'a protocol::ItemSeed> {
+    player
+        .inventory
+        .ledger()
+        .negotiated_item_entry(item.network_id())?
+        .components
+        .as_ref()?
+        .seed
+        .as_deref()
 }
 
 /// Whether `clicked`'s own use succeeds before the held item's.
