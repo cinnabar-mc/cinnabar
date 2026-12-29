@@ -39,6 +39,9 @@ These are Cinnabar sandbox and API limits. Counts apply per mod unless stated ot
 
 | Constant | Value | Scope |
 | --- | ---: | --- |
+| `mod_api::MAX_HUD_ELEMENT_NAMES` | 32 | Names per named HUD read or replacement. |
+| `mod_api::MAX_HUD_ELEMENT_NAME_BYTES` | 32 | UTF-8 bytes per HUD element name. |
+| `mod_api::MAX_IMPORT_WRITES` | 8 | Shared callback allowance for import writes and named HUD reads. |
 | `mod_host::FRAME_FUEL` | 1000000 | Fuel for one personal-mod frame. |
 | `mod_api::TOTAL_MOD_FRAME_FUEL` | 2000000 | Frame fuel shared by all local mods, including actual world-entry use. |
 | `mod_host::WORLD_ENTRY_FRAME_FUEL` | 4000000 | One frame callback per observed world session, subject to shared admission. |

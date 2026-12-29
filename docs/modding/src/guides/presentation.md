@@ -12,6 +12,35 @@ use mod_api::bindings::cinnabar::extension::presentation::{
 
 Types below are the generated Rust names for the WIT records in the [presentation reference](../reference/presentation.md).
 
+## Vanilla HUD elements
+
+With the `hud` grant, call `hud.read-named-elements` with a list of names. Each row reports
+whether vanilla drew that element in the last frame and its bounds in GUI units from the
+HUD root's top left. Rows follow request order, including repeats. A row can have no bounds
+when there was no layout or artwork to measure.
+
+Use these exact names:
+
+- `crosshair`, `status-effects`, `sidebar`, `hunger`, `position`
+- `health`, `armor`, `air-bubbles`, `experience` (bar and level), `mount-health`
+- `hotbar` (including the offhand slot), `selected-item-name`, `paper-doll`
+- `item-tooltips` (inventory item hover text, including a pack's own), `boss-bars`, `title` (including subtitle), `actionbar`, `touch-controls`
+
+`hud.set-hidden-element-names` replaces your named set when the callback succeeds.
+Pass an empty list to clear it. It combines with `hud.set-hidden-elements` and with
+other granted requests. Both sets survive dimension changes and clear on a new connection,
+unload, quarantine or revocation.
+Both named calls reject the entire list for an unknown name or a [limit](../reference/limits.md)
+violation. Both consume the shared import write budget. Exceeding that budget traps the callback.
+
+Hiding leaves vanilla visibility readable. The first five names follow the enum elements'
+[layout rules](../reference/hud.md), except that `crosshair` covers everything its overlay
+painted, including a pack's image. For the additional names, bounds cover the clipped
+artwork before hiding. A pack that replaces a control with unrelated artwork can put that
+artwork outside the named element. Hidden gameplay touch controls lose their touch regions,
+including the look surface, and let go of fingers already on them. Mod buttons and the layout editor stay available. Hiding the
+hotbar alone leaves slot selection active.
+
 ## Nametag style
 
 `set_nametag_style` takes an optional `nametag-style`; none releases your mod's style so the next mod's style, or native nametags, can apply. The style covers how every tag looks: `opacity` from 0 to 1, `scale` from 0.5 to 3, `border_width` from 0 to 8, `shadow`, and optional `rgba` colours for text, your own text, border and background. Present text colours replace the native ones; annotation spans keep their own colours.

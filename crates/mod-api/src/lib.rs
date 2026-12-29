@@ -56,6 +56,13 @@ pub use handler_limits::{
     TOTAL_CHAT_SEND_HANDLER_FUEL, TOTAL_TELEPORT_HANDLER_FUEL,
 };
 
+/// Maximum names per named HUD read or replacement.
+pub const MAX_HUD_ELEMENT_NAMES: usize = 32;
+/// Maximum UTF-8 bytes per HUD element name.
+pub const MAX_HUD_ELEMENT_NAME_BYTES: usize = 32;
+/// Shared callback budget for writes and named HUD reads.
+pub const MAX_IMPORT_WRITES: u32 = 8;
+
 /// Guest fuel for one synchronous action-filter call, independent of frame callbacks.
 pub const ACTION_FILTER_FUEL: u64 = 200_000;
 /// Shared gameplay snapshot and camera reads per callback.
