@@ -203,6 +203,7 @@ fn tool_arguments_become_commands_with_resolved_paths() {
         json!({ "fps": 0 }),
         json!({ "size": [1081, 1920] }),
         json!({ "encoder": "quicksync" }),
+        json!({ "path": "../clip.mp4" }),
     ] {
         assert!(commands::command("record_start", &invalid, repo, &control).is_err());
     }
@@ -211,6 +212,26 @@ fn tool_arguments_become_commands_with_resolved_paths() {
     assert_eq!(command, Command::CameraRelease);
     assert!(commands::command("camera_path", &json!({ "keyframes": [] }), repo, &control).is_err());
     assert!(commands::command("input", &json!({ "jumpp": true }), repo, &control).is_err());
+}
+
+/// Killing the client at the usual deadline would truncate a recording it is still writing.
+#[test]
+fn quitting_waits_for_an_unfinished_recording() {
+    let finishing = json!({ "quitting": true, "finishing_recording": true });
+    assert_eq!(
+        crate::tools::exit_grace(&Ok(finishing)),
+        commands::RECORD_STOP_TIMEOUT
+    );
+    for reply in [
+        Ok(json!({ "quitting": true, "finishing_recording": false })),
+        Ok(json!({ "quitting": true })),
+        Err("the client has exited".to_owned()),
+    ] {
+        assert_eq!(
+            crate::tools::exit_grace(&reply),
+            crate::processes::EXIT_GRACE
+        );
+    }
 }
 
 #[test]

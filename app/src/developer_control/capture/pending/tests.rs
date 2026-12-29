@@ -6,10 +6,23 @@ use super::*;
 const WINDOW: UVec2 = UVec2::new(1280, 720);
 const PORTRAIT: UVec2 = UVec2::new(1080, 1920);
 
-type Outcome = Receiver<Result<Value, String>>;
+type Outcome = crossbeam_channel::Receiver<Result<Value, String>>;
+
+/// A probe whose encoder was already handed over, so it never chooses another.
+fn spent_probe() -> EncoderProbe {
+    let mut probe = EncoderProbe::start(
+        "no-such-ffmpeg".into(),
+        EncoderChoice::Libx264,
+        video_encode::Codec::H264,
+        60,
+        PORTRAIT.to_array(),
+    );
+    test_time::eventually("the probe ends", || probe.poll().is_some());
+    probe
+}
 
 /// A window and gameplay camera with a recording pending at [`PORTRAIT`].
-fn pending(encoder: Receiver<Encoder>, since: Instant) -> (World, Outcome) {
+fn pending(chosen: Option<Encoder>, since: Instant) -> (World, Outcome) {
     let mut world = World::new();
     world.spawn((
         PrimaryWindow,
@@ -24,8 +37,8 @@ fn pending(encoder: Receiver<Encoder>, since: Instant) -> (World, Outcome) {
         settings: serde_json::from_value(serde_json::json!({ "path": "never-written.mp4" }))
             .unwrap(),
         reply,
-        encoder,
-        chosen: None,
+        probe: spent_probe(),
+        chosen,
         size: PORTRAIT,
         settled: 0,
         restore_size: Some(WINDOW),
@@ -52,8 +65,7 @@ fn settled(world: &World) -> u32 {
 /// Capturing sooner would fix the encoder to the old size or record a half-laid-out frame.
 #[test]
 fn a_resize_counts_only_consecutive_updates_at_the_new_size() {
-    let (_probe, encoder) = crossbeam_channel::bounded(1);
-    let (mut world, outcome) = pending(encoder, Instant::now());
+    let (mut world, outcome) = pending(None, Instant::now());
     render_at(&mut world, WINDOW);
     advance(&mut world);
     assert_eq!(settled(&world), 0);
@@ -74,14 +86,30 @@ fn a_resize_counts_only_consecutive_updates_at_the_new_size() {
 
 #[test]
 fn a_window_that_never_resizes_fails_the_request_and_gets_its_size_back() {
-    let (probe, encoder) = crossbeam_channel::bounded(1);
-    probe.send(Encoder::Software).unwrap();
     let long_ago = Instant::now().checked_sub(TIMEOUT).unwrap();
-    let (mut world, outcome) = pending(encoder, long_ago);
+    let (mut world, outcome) = pending(Some(Encoder::Software), long_ago);
     render_at(&mut world, WINDOW);
     advance(&mut world);
     let error = outcome.try_recv().unwrap().unwrap_err();
     assert!(error.contains("1080x1920"), "{error}");
     assert!(!world.contains_resource::<PendingRecording>());
     assert_eq!(window_size(&mut world), Some(WINDOW));
+}
+
+/// Refusing a path must come before anything at it is cleared away.
+#[test]
+fn a_refused_destination_keeps_an_earlier_recordings_files() {
+    let directory = tempfile::tempdir().unwrap();
+    let folder = directory.path().join("clip.mp4");
+    let manifest = directory.path().join("clip.capture.json");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(&manifest, "earlier").unwrap();
+    let mut world = World::new();
+    world.spawn((PrimaryWindow, Window::default()));
+    let settings =
+        serde_json::from_value(serde_json::json!({ "path": folder, "audio": false })).unwrap();
+    let (reply, outcome) = Reply::channel();
+    request(&mut world, settings, reply);
+    assert!(outcome.try_recv().unwrap().is_err());
+    assert_eq!(std::fs::read_to_string(&manifest).unwrap(), "earlier");
 }

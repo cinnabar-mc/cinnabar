@@ -15,11 +15,11 @@ fn setup(fixed_clock: bool) -> Setup {
         fixed_clock,
         fps: 60,
         codec: Codec::H264,
-        encoder: Encoder::VideoToolbox,
     }
 }
 
 const CLEAN: Outcome = Outcome {
+    encoder: Encoder::VideoToolbox,
     size: [1080, 1920],
     frames: 120,
     dropped_frames: 0,
@@ -34,12 +34,7 @@ fn manifest(fixed_clock: bool, outcome: Outcome) -> Manifest {
         ServerType::of_address("play.example.net:19132"),
         Scene {
             shader_pack: Some("Dusk".into()),
-            resource_packs: vec![ResourcePack {
-                source: PackSource::Server,
-                id: "7b6f0a3e".into(),
-                version: Some("1.0.0".into()),
-                name: None,
-            }],
+            resource_packs: vec![ResourcePack::server(Uuid::nil(), "1.0.0")],
             render_distance: Some(16),
             horizon_lod_chunks: Some(108),
         },
@@ -68,7 +63,7 @@ fn the_manifest_reports_every_field_and_no_path_or_address() {
             "dropped_frames": 0,
             "filled_frames": 0,
             "shader_pack": "Dusk",
-            "resource_packs": [{ "source": "server", "id": "7b6f0a3e", "version": "1.0.0" }],
+            "resource_packs": [{ "source": "server", "id": Uuid::nil().to_string(), "version": "1.0.0" }],
             "render_distance": 16,
             "horizon_lod_chunks": 108,
             "complete": true,
@@ -90,6 +85,7 @@ fn only_a_complete_wall_clock_capture_is_verified_realtime() {
         with(|outcome| outcome.dropped_frames = 1),
         with(|outcome| outcome.filled_frames = 1),
         with(|outcome| outcome.complete = false),
+        with(|outcome| outcome.frames = 0),
     ] {
         assert!(!manifest(false, outcome).verified_realtime(), "{outcome:?}");
         assert!(!manifest(true, outcome).verified_realtime(), "{outcome:?}");
@@ -107,6 +103,53 @@ fn server_types_keep_locality_only_and_the_furthest_wins() {
         assert_eq!(ServerType::of_address(address), expected);
     }
     assert!(ServerType::None < ServerType::Local && ServerType::Local < ServerType::Remote);
+}
+
+/// A server writes its packs' versions, so anything but three small numbers could name it.
+#[test]
+fn a_server_pack_version_keeps_only_its_numbers() {
+    for (version, kept) in [
+        ("1.2.3", Some("1.2.3")),
+        ("1.2.3-play.example.net", Some("1.2.3")),
+        ("1.2.3+10.1.2.3", Some("1.2.3")),
+        ("10.1.2.3", None),
+        ("play.example.net", None),
+        ("1.2.example", None),
+        ("1.2", None),
+        ("", None),
+    ] {
+        let pack = serde_json::to_value(ResourcePack::server(Uuid::nil(), version)).unwrap();
+        assert_eq!(
+            pack.get("version").and_then(Value::as_str),
+            kept,
+            "{version}"
+        );
+    }
+}
+
+#[test]
+fn both_sidecars_name_the_video_without_its_folder() {
+    for path in [
+        "/Users/someone/clips/clip.mp4",
+        r"C:\Users\someone\clips\clip.mp4",
+        "clip.mp4",
+    ] {
+        let video = Path::new(path);
+        let manifest = Manifest::new(
+            video,
+            setup(false),
+            ServerType::None,
+            Scene::default(),
+            CLEAN,
+        );
+        let log = EventLog::new(video, 60, false);
+        for document in [
+            serde_json::to_value(manifest).unwrap(),
+            serde_json::to_value(log).unwrap(),
+        ] {
+            assert_eq!(document["video"], "clip.mp4", "{path}");
+        }
+    }
 }
 
 /// The size a player opens is the one FFmpeg wrote after cropping an odd side.
@@ -197,8 +240,9 @@ fn sidecars_replace_an_earlier_recordings_files_and_leave_nothing_else() {
     assert_eq!(paths.manifest, dir.join("clip.v2.capture.json"));
     assert_eq!(paths.events, dir.join("clip.v2.events.json"));
     fs::write(&paths.manifest, "stale").unwrap();
-    paths.clear().unwrap();
-    assert!(!paths.manifest.exists());
+    fs::write(&video, "stale").unwrap();
+    paths.clear(&video).unwrap();
+    assert!(!paths.manifest.exists() && !video.exists());
     for _ in 0..2 {
         paths
             .write(&manifest(false, CLEAN), &EventLog::new(&video, 60, false))

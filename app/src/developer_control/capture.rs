@@ -10,8 +10,9 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
+    thread::JoinHandle,
     time::{Duration, Instant},
 };
 
@@ -109,6 +110,52 @@ impl Recording {
             "stopping": self.stopping.is_some(),
         })
     }
+}
+
+/// A stopped recording whose files are still being written. Dropping it waits for them, so
+/// quitting never cuts one short.
+#[derive(Resource)]
+struct Finalizing {
+    /// Set before the reply, so a controller that has it can record again at once.
+    done: Arc<AtomicBool>,
+    worker: Option<JoinHandle<()>>,
+}
+
+impl session_scope::ProcessScoped for Finalizing {}
+
+impl Finalizing {
+    fn start(mut recording: Recording, reply: Reply) -> Self {
+        let done = Arc::new(AtomicBool::new(false));
+        let finished = Arc::clone(&done);
+        let worker = std::thread::spawn(move || {
+            let outcome = recording.finalize();
+            finished.store(true, Ordering::Release);
+            reply.send(outcome);
+        });
+        Self {
+            done,
+            worker: Some(worker),
+        }
+    }
+}
+
+impl Drop for Finalizing {
+    fn drop(&mut self) {
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+fn finalizing(world: &World) -> bool {
+    world
+        .get_resource::<Finalizing>()
+        .is_some_and(|finalizing| !finalizing.done.load(Ordering::Acquire))
+}
+
+/// Whether quitting now must first finish a recording.
+pub(super) fn unfinished(world: &World) -> bool {
+    world.contains_resource::<Recording>() || finalizing(world)
 }
 
 /// Present for a fixed-clock recording: each update sets the next frame's exact time step.
@@ -224,9 +271,6 @@ fn begin(
         codec: settings.codec,
         encoder,
     })?;
-    SidecarPaths::of(&settings.path)
-        .clear()
-        .map_err(|error| format!("remove an earlier recording's manifests: {error}"))?;
     let audio = if settings.audio {
         let wav_path = settings.path.with_extension("wav");
         let wav = WavWriter::create(
@@ -245,6 +289,9 @@ fn begin(
     } else {
         None
     };
+    SidecarPaths::of(&settings.path)
+        .clear(&settings.path)
+        .map_err(|error| format!("remove the earlier recording: {error}"))?;
     let fixed_clock = clock.is_some();
     let lifted_cadence = fixed_clock
         && world
@@ -272,7 +319,7 @@ fn begin(
     );
     recording.lifted_cadence = lifted_cadence;
     recording.restore_size = restore_size;
-    recording.evidence = Some(evidence::Evidence::new(world, settings, encoder, size));
+    recording.evidence = Some(evidence::Evidence::new(world, settings, size));
     world.insert_resource(recording);
     Ok(summary)
 }
@@ -488,10 +535,7 @@ fn finish(world: &mut World, mut recording: Recording) {
     let Some((reply, _)) = recording.stopping.take() else {
         return;
     };
-    std::thread::spawn(move || {
-        let mut recording = recording;
-        reply.send(recording.finalize());
-    });
+    world.insert_resource(Finalizing::start(recording, reply));
 }
 
 impl Recording {
@@ -511,9 +555,9 @@ impl Recording {
             })
             .transpose();
         let recorder = self.recorder.take();
-        let video = recorder
+        let settings = recorder
             .as_ref()
-            .map(|recorder| recorder.settings().path.clone());
+            .map(|recorder| recorder.settings().clone());
         let scheduled = self.next_index;
         let completed = complete_recording(failure, audio, |wav| {
             recorder
@@ -524,10 +568,11 @@ impl Recording {
         let manifests = self
             .evidence
             .take()
-            .zip(video.filter(|_| scheduled > 0))
-            .map(|(evidence, video)| {
+            .zip(settings.as_ref())
+            .map(|(evidence, settings)| {
                 let summary = completed.as_ref().ok().map(|(summary, _)| summary);
                 let outcome = Outcome {
+                    encoder: summary.map_or(settings.encoder, |summary| summary.encoder),
                     size: summary
                         .and_then(|summary| summary.size)
                         .unwrap_or(evidence.size()),
@@ -536,7 +581,7 @@ impl Recording {
                     filled_frames: summary.map_or(0, |summary| summary.filled),
                     complete: summary.is_some(),
                 };
-                evidence.write(&video, outcome)
+                evidence.write(&settings.path, outcome)
             });
         let (manifests, (summary, wav)) = match (manifests.transpose(), completed) {
             (Ok(manifests), Ok(completed)) => (manifests, completed),
@@ -549,6 +594,9 @@ impl Recording {
             (Ok(_), Err(error)) => return Err(error),
             (Err(manifest), Err(error)) => return Err(format!("{error}; {manifest}")),
         };
+        if settings.is_some_and(|settings| settings.encoder != summary.encoder) {
+            warn!("developer recording: the hardware encoder failed to start; used software");
+        }
         if dropped > 0 || summary.filled > 0 {
             warn!(
                 dropped,

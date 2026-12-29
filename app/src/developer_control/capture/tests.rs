@@ -161,6 +161,7 @@ fn screenshot_during_stalled_recording(
                 let _ = gate.recv();
                 Ok(developer_control::recorder::Summary {
                     path: settings.path.clone(),
+                    encoder: settings.encoder,
                     frames: frames.iter().map(|frame| frame.copies).sum(),
                     size: None,
                     filled: 0,
@@ -208,12 +209,15 @@ fn fixed_clock_captures_never_overtake_a_parked_frame() {
         },
         move |settings, frames, _| {
             let _ = gate.recv();
+            let mut count = 0;
             for frame in frames {
                 received.lock().unwrap().push(frame.index);
+                count += frame.copies;
             }
             Ok(developer_control::recorder::Summary {
                 path: settings.path.clone(),
-                frames: 0,
+                encoder: settings.encoder,
+                frames: count,
                 size: None,
                 filled: 0,
             })
@@ -324,10 +328,11 @@ fn fixed_clock_advances_game_time_one_interval_per_update() {
     );
 }
 
-/// A real-time recording of one captured frame whose encoder ends with `result`.
+/// A real-time recording of one captured frame. `encode` is given how many frames reached the
+/// encoder and returns how many the video holds.
 fn recorded_frame(
     video: &std::path::Path,
-    result: Result<(), String>,
+    encode: impl FnOnce(u64) -> Result<u64, String> + Send + 'static,
 ) -> (super::Recording, developer_control::sidecar::SidecarPaths) {
     let recorder = developer_control::recorder::Recorder::with_encoder(
         developer_control::recorder::VideoSettings {
@@ -337,12 +342,14 @@ fn recorded_frame(
             encoder: video_encode::Encoder::Software,
         },
         move |settings, frames, _| {
-            let frames = frames.iter().count() as u64;
-            result.map(|()| developer_control::recorder::Summary {
-                path: settings.path.clone(),
-                frames,
-                size: Some([1080, 1920]),
-                filled: 0,
+            encode(frames.iter().count() as u64).map(|frames| {
+                developer_control::recorder::Summary {
+                    path: settings.path.clone(),
+                    encoder: settings.encoder,
+                    frames,
+                    size: Some([1080, 1920]),
+                    filled: 0,
+                }
             })
         },
     )
@@ -353,11 +360,11 @@ fn recorded_frame(
         "path": video, "fixed_clock": false
     }))
     .unwrap();
-    let mut recording = super::Recording::new(recorder, 60, false, None, Duration::ZERO);
+    let mut recording =
+        super::Recording::new(recorder, 60, false, None, Duration::from_millis(250));
     recording.evidence = Some(super::evidence::Evidence::new(
         &mut world,
         &settings,
-        video_encode::Encoder::Software,
         UVec2::new(1080, 1920),
     ));
     recording.delivery.deliver(super::frame(&red_image(), 0, 1));
@@ -375,7 +382,7 @@ fn read_json(path: &std::path::Path) -> serde_json::Value {
 #[test]
 fn quitting_mid_recording_still_writes_both_sidecars() {
     let directory = tempfile::tempdir().unwrap();
-    let (recording, paths) = recorded_frame(&directory.path().join("clip.mp4"), Ok(()));
+    let (recording, paths) = recorded_frame(&directory.path().join("clip.mp4"), Ok);
     drop(recording);
     let manifest = read_json(&paths.manifest);
     assert_eq!(manifest["frames"], 1);
@@ -385,13 +392,84 @@ fn quitting_mid_recording_still_writes_both_sidecars() {
 }
 
 #[test]
-fn a_failed_encode_is_described_as_incomplete_and_never_verified() {
+fn a_recording_without_a_finished_video_fails_and_is_never_verified() {
+    type Encode = fn(u64) -> Result<u64, String>;
+    let cases: [(Encode, &str); 2] = [
+        (|_| Err("encoder failed".into()), "encoder failed"),
+        // Every readback was lost, though the encoder itself saw no error.
+        (|_| Ok(0), "no captured frame"),
+    ];
+    for (encode, expected) in cases {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut recording, paths) = recorded_frame(&directory.path().join("clip.mp4"), encode);
+        let error = recording.finalize().unwrap_err();
+        assert!(error.contains(expected), "{error}");
+        let manifest = read_json(&paths.manifest);
+        assert_eq!(manifest["complete"], false);
+        assert_eq!(manifest["verified_realtime"], false);
+        assert!(paths.events.is_file());
+    }
+}
+
+/// A world finishing a stopped recording whose encoder waits for `gate`.
+fn finalizing_world(
+    video: &std::path::Path,
+    gate: crossbeam_channel::Receiver<()>,
+) -> (
+    World,
+    crossbeam_channel::Receiver<Outcome>,
+    developer_control::sidecar::SidecarPaths,
+) {
+    let (mut recording, paths) = recorded_frame(video, move |frames| {
+        // Bounded, so a failed assertion cannot leave the recording's drop waiting forever.
+        let _ = gate.recv_timeout(test_time::DEFAULT_TIMEOUT);
+        Ok(frames)
+    });
+    let (reply, outcome) = developer_control::server::Reply::channel();
+    recording.stopping = Some((reply, std::time::Instant::now()));
+    let mut world = World::new();
+    world.init_resource::<Time<Virtual>>();
+    super::finish(&mut world, recording);
+    (world, outcome, paths)
+}
+
+/// A second controller could otherwise reuse the path while its video is still being muxed.
+#[test]
+fn a_recording_cannot_start_until_the_last_one_is_written() {
     let directory = tempfile::tempdir().unwrap();
-    let failed = Err("encoder failed".to_owned());
-    let (mut recording, paths) = recorded_frame(&directory.path().join("clip.mp4"), failed);
-    assert_eq!(recording.finalize().unwrap_err(), "encoder failed");
-    let manifest = read_json(&paths.manifest);
-    assert_eq!(manifest["complete"], false);
-    assert_eq!(manifest["verified_realtime"], false);
-    assert!(paths.events.is_file());
+    let video = directory.path().join("clip.mp4");
+    let (release, gate) = crossbeam_channel::bounded(1);
+    let (mut world, stopped, _) = finalizing_world(&video, gate);
+    assert!(super::unfinished(&world));
+    let settings = serde_json::from_value(serde_json::json!({ "path": video })).unwrap();
+    let (reply, refused) = developer_control::server::Reply::channel();
+    super::pending::request(&mut world, settings, reply);
+    let error = refused.try_recv().unwrap().unwrap_err();
+    assert!(error.contains("still being written"), "{error}");
+    release.send(()).unwrap();
+    stopped
+        .recv_timeout(test_time::DEFAULT_TIMEOUT)
+        .unwrap()
+        .unwrap();
+    assert!(
+        !super::unfinished(&world),
+        "the reply means the path is free"
+    );
+}
+
+/// Leaving the app drops the world, which must outlast the files being written.
+#[test]
+fn quitting_waits_for_a_stopped_recording_to_be_written() {
+    let directory = tempfile::tempdir().unwrap();
+    let (release, gate) = crossbeam_channel::bounded(1);
+    let (world, _stopped, paths) = finalizing_world(&directory.path().join("clip.mp4"), gate);
+    let (dropping, started) = crossbeam_channel::bounded(1);
+    let quit = std::thread::spawn(move || {
+        dropping.send(()).unwrap();
+        drop(world);
+        paths.manifest.is_file() && paths.events.is_file()
+    });
+    started.recv().unwrap();
+    release.send(()).unwrap();
+    assert!(quit.join().unwrap(), "the client left before the manifests");
 }

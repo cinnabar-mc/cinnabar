@@ -1,6 +1,6 @@
 //! The wire: one JSON request per line carrying the token, an id and a `cmd`.
 
-use std::path::PathBuf;
+use std::path::{Component, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -335,8 +335,8 @@ pub struct RecordSettings {
     pub fps: u32,
     #[serde(default)]
     pub codec: Codec,
-    /// Hardware that is missing or fails its probe falls back to software.
-    #[serde(default)]
+    /// Hardware that is missing or fails to start falls back to software.
+    #[serde(default, skip_serializing_if = "is_default")]
     pub encoder: EncoderChoice,
     /// Even physical pixels the window renders at while recording; omitted keeps its size.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -349,21 +349,52 @@ pub struct RecordSettings {
     pub audio: bool,
 }
 
+/// Fastest recording; above any display or upload rate.
+pub const MAX_FPS: u32 = 240;
+/// Largest requested recording, either way up: 8K, about the most H.264 allows.
+pub const MAX_SIZE: [u32; 2] = [7680, 4320];
+
 impl RecordSettings {
-    /// Rejects rates and sizes no encoder could honour exactly.
+    /// Rejects what no encoder could honour and paths that are not a video file, before
+    /// anything is changed or removed.
     pub fn validate(&self) -> Result<(), String> {
-        if self.fps == 0 {
-            return Err("`fps` must be positive".into());
+        if !(1..=MAX_FPS).contains(&self.fps) {
+            return Err(format!("`fps` must be from 1 to {MAX_FPS}"));
         }
-        match self.size {
-            Some(size)
-                if !crate::valid_size(size) || size.iter().any(|side| !side.is_multiple_of(2)) =>
+        if let Some(size) = self.size {
+            let [long, short] = MAX_SIZE;
+            let fits = size[0].max(size[1]) <= long && size[0].min(size[1]) <= short;
+            if !fits || !crate::valid_size(size) || size.iter().any(|side| !side.is_multiple_of(2))
             {
-                Err("`size` must be [width, height] with even sides from 16 to 16384".into())
+                return Err(format!(
+                    "`size` must be [width, height] with even sides from 16 up to {long}x{short}, either way up"
+                ));
             }
-            _ => Ok(()),
         }
+        if self
+            .path
+            .components()
+            .any(|part| part == Component::ParentDir)
+        {
+            return Err("`path` must not contain `..`".into());
+        }
+        if !self
+            .path
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("mp4"))
+        {
+            return Err("`path` must name an .mp4 file".into());
+        }
+        if self.path.is_dir() {
+            return Err("`path` is a directory".into());
+        }
+        Ok(())
     }
+}
+
+/// Lets a request that uses no newer field reach a client that does not know it.
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
 }
 
 pub const DEFAULT_FPS: u32 = 60;

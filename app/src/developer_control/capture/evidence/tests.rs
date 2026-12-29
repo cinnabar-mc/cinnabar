@@ -31,7 +31,7 @@ fn world() -> (World, client_session::CapturedPackets) {
 
 fn evidence(world: &mut World) -> Evidence {
     let settings = settings(Path::new("clip.mp4"));
-    Evidence::new(world, &settings, Encoder::Software, UVec2::new(1080, 1920))
+    Evidence::new(world, &settings, UVec2::new(1080, 1920))
 }
 
 fn kinds(evidence: &Evidence) -> Vec<Value> {
@@ -141,15 +141,11 @@ fn written_sidecars_never_hold_the_server_or_a_private_name() {
     world.insert_resource(ShaderPackStatus::Ready(
         "/Users/someone/packs/play.example.net 10.1.2.3 me@example.org.zip".into(),
     ));
-    let mut evidence = Evidence::new(
-        &mut world,
-        &settings(&video),
-        Encoder::Software,
-        UVec2::new(1080, 1920),
-    );
+    let mut evidence = Evidence::new(&mut world, &settings(&video), UVec2::new(1080, 1920));
     evidence.record_frame_time(&world);
     evidence.observe(&world, 0);
     let outcome = Outcome {
+        encoder: video_encode::Encoder::Software,
         size: evidence.size(),
         frames: 1,
         dropped_frames: 0,

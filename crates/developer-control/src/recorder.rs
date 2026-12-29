@@ -7,7 +7,7 @@ use std::{
     collections::BTreeMap,
     io::{self, Write},
     path::{Path, PathBuf},
-    process::{Child, ChildStdin, Command, Stdio},
+    process::{Command, Stdio},
     sync::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering},
@@ -92,6 +92,8 @@ pub fn mux_arguments(video: &Path, audio: &Path, output: &Path) -> Vec<String> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Summary {
     pub path: PathBuf,
+    /// The encoder that wrote the video: software when requested hardware failed to start.
+    pub encoder: Encoder,
     pub frames: u64,
     pub size: Option<[u32; 2]>,
     /// Slots whose capture never arrived, filled by repeating the previous frame.
@@ -194,6 +196,7 @@ impl Recorder {
     /// Closes every [`FrameSink`] clone and waits for ffmpeg; then muxes `audio` (a WAV) in.
     /// `scheduled` is every video slot the capture side assigned; slots whose capture was
     /// dropped or never arrived repeat the last frame, so the video spans the whole recording.
+    /// Fails without a single frame; a failed encode leaves no file.
     pub fn finish(mut self, scheduled: u64, audio: Option<&Path>) -> Result<Summary, String> {
         self.scheduled.store(scheduled, Ordering::Release);
         self.sink.close();
@@ -203,7 +206,10 @@ impl Recorder {
                 .map_err(|_| "encoder thread panicked".to_owned())??,
             None => return Err("recording already finished".into()),
         };
-        let Some(audio) = audio.filter(|_| summary.frames > 0) else {
+        if summary.frames == 0 {
+            return Err("no captured frame reached the encoder, so there is no video".into());
+        }
+        let Some(audio) = audio else {
             return Ok(summary);
         };
         mux::with_staged_video(&summary.path, find_ffmpeg, |ffmpeg, staged, output| {
@@ -231,7 +237,10 @@ impl Drop for Recorder {
     }
 }
 
+mod input;
 mod mux;
+
+use input::EncoderInput;
 
 fn encode(
     ffmpeg: &Path,
@@ -243,46 +252,38 @@ fn encode(
     let Some(first) = frames.peek() else {
         return Ok(Summary {
             path: settings.path.clone(),
+            encoder: settings.encoder,
             frames: 0,
             size: None,
             filled: 0,
         });
     };
     let (size, layout) = (first.size, first.layout);
-    let mut child = Command::new(ffmpeg)
-        .args(ffmpeg_arguments(settings, size, layout, &settings.path))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::inherit())
-        .spawn()
-        .map_err(|error| format!("start ffmpeg: {error}"))?;
-    let stdin = child.stdin.take().ok_or("ffmpeg stdin unavailable")?;
-    let written = finish_child(child, stdin, |stdin| {
-        write_ordered(stdin, frames, size, layout, || {
-            scheduled.load(Ordering::Acquire)
-        })
+    let frame_bytes = size[0] as usize * size[1] as usize * 4;
+    let mut input = EncoderInput::start(settings.encoder, frame_bytes, |encoder| {
+        let settings = VideoSettings {
+            encoder,
+            ..settings.clone()
+        };
+        let mut command = Command::new(ffmpeg);
+        command.args(ffmpeg_arguments(&settings, size, layout, &settings.path));
+        command
     })?;
+    let written = write_ordered(&mut input, frames, size, layout, || {
+        scheduled.load(Ordering::Acquire)
+    });
+    // A capture error still ends the stream cleanly, which leaves a playable video.
+    let encoder = input.finish().inspect_err(|_| {
+        let _ = std::fs::remove_file(&settings.path);
+    })?;
+    let written = written.map_err(|error| error.to_string())?;
     Ok(Summary {
         path: settings.path.clone(),
+        encoder,
         frames: written.frames,
         size: Some(size),
         filled: written.filled,
     })
-}
-
-fn finish_child<T>(
-    mut child: Child,
-    mut stdin: ChildStdin,
-    write: impl FnOnce(&mut ChildStdin) -> io::Result<T>,
-) -> Result<T, String> {
-    let written = write(&mut stdin).map_err(|error| error.to_string());
-    drop(stdin);
-    let status = child.wait().map_err(|error| error.to_string())?;
-    let written = written?;
-    if !status.success() {
-        return Err(format!("ffmpeg exited with {status}"));
-    }
-    Ok(written)
 }
 
 /// Video slots written to the encoder, and how many repeated the previous frame for a lost capture.
@@ -547,6 +548,7 @@ mod tests {
             frames.iter().for_each(drop);
             Ok(Summary {
                 path: settings.path.clone(),
+                encoder: settings.encoder,
                 frames: scheduled.load(Ordering::Acquire),
                 size: None,
                 filled: 0,
@@ -563,6 +565,7 @@ mod tests {
             let _ = gate.recv();
             Ok(Summary {
                 path: settings.path.clone(),
+                encoder: settings.encoder,
                 frames: frames.iter().count() as u64,
                 size: None,
                 filled: 0,
@@ -597,6 +600,7 @@ mod tests {
         let recorder = Recorder::with_encoder(settings(), |settings, frames, _| {
             Ok(Summary {
                 path: settings.path.clone(),
+                encoder: settings.encoder,
                 frames: frames.iter().count() as u64,
                 size: None,
                 filled: 0,
@@ -614,6 +618,17 @@ mod tests {
             finished.load(Ordering::Acquire)
         });
         assert!(sink.push(frame(0, 0)).is_err());
+    }
+
+    /// Losing every readback must not pass for a finished video.
+    #[test]
+    fn a_recording_without_a_frame_fails() {
+        let recorder = Recorder::with_encoder(settings(), |settings, frames, scheduled| {
+            encode(Path::new("no-such-ffmpeg"), settings, frames, scheduled)
+        })
+        .unwrap();
+        let error = recorder.finish(30, None).unwrap_err();
+        assert!(error.contains("no captured frame"), "{error}");
     }
 
     #[test]
@@ -646,4 +661,7 @@ mod tests {
         let mux = mux_arguments(Path::new("v.mp4"), Path::new("a.wav"), Path::new("o.mp4"));
         assert!(mux.join(" ").contains("-c:v copy -c:a aac"));
     }
+
+    #[cfg(unix)]
+    mod failing_hardware;
 }

@@ -8,6 +8,7 @@ use std::{
 };
 
 use serde::Serialize;
+use uuid::Uuid;
 use video_encode::{Codec, Encoder};
 
 mod trackers;
@@ -52,15 +53,51 @@ pub enum PackSource {
     Global,
 }
 
-/// An active resource pack. Server packs carry no name, which the server chooses.
+/// An active resource pack.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ResourcePack {
-    pub source: PackSource,
-    pub id: String,
+    source: PackSource,
+    id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub version: Option<String>,
+    version: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
+    name: Option<String>,
+}
+
+impl ResourcePack {
+    /// A pack the server chose, so its name is left out and only a numeric version is kept.
+    pub fn server(id: Uuid, version: &str) -> Self {
+        Self {
+            source: PackSource::Server,
+            id: id.to_string(),
+            version: numeric_version(version),
+            name: None,
+        }
+    }
+
+    /// A pack this player installed; `name` must already be safe to share.
+    pub fn global(id: Uuid, name: Option<String>) -> Self {
+        Self {
+            source: PackSource::Global,
+            id: id.to_string(),
+            version: None,
+            name,
+        }
+    }
+}
+
+/// The `major.minor.patch` of a semantic version. A label after it can say anything, and four
+/// numbers are an address, so those are dropped and refused.
+fn numeric_version(version: &str) -> Option<String> {
+    let core = version.split(['-', '+']).next()?;
+    let numbers = core
+        .split('.')
+        .map(|part| part.parse::<u32>().ok())
+        .collect::<Option<Vec<_>>>()?;
+    let [major, minor, patch] = numbers[..] else {
+        return None;
+    };
+    Some(format!("{major}.{minor}.{patch}"))
 }
 
 /// What was drawn when the recording began; events report later changes.
@@ -77,6 +114,8 @@ pub struct Scene {
 /// How the finished recording turned out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Outcome {
+    /// The encoder that wrote the video, which can differ from the one requested.
+    pub encoder: Encoder,
     /// Captured size, before the encoder crops odd sides.
     pub size: [u32; 2],
     pub frames: u64,
@@ -95,7 +134,6 @@ pub struct Setup {
     pub fixed_clock: bool,
     pub fps: u32,
     pub codec: Codec,
-    pub encoder: Encoder,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -147,7 +185,7 @@ impl Manifest {
             resolution: Resolution { width, height },
             fps: setup.fps,
             codec: setup.codec,
-            encoder: setup.encoder.ffmpeg_name(setup.codec),
+            encoder: outcome.encoder.ffmpeg_name(setup.codec),
             frames: outcome.frames,
             dropped_frames: outcome.dropped_frames,
             filled_frames: outcome.filled_frames,
@@ -164,7 +202,11 @@ impl Manifest {
 
 /// Whether the video is an unaltered wall-clock capture: no stepped clock and no frame missing.
 fn verified_realtime(fixed_clock: bool, outcome: Outcome) -> bool {
-    !fixed_clock && outcome.dropped_frames == 0 && outcome.filled_frames == 0 && outcome.complete
+    !fixed_clock
+        && outcome.complete
+        && outcome.frames > 0
+        && outcome.dropped_frames == 0
+        && outcome.filled_frames == 0
 }
 
 /// Something worth cutting to, flattened into its row beside `kind`.
@@ -254,11 +296,13 @@ impl EventLog {
     }
 }
 
-/// The name alone: a full path would hold the user's home folder.
+/// The name alone: a full path, in either platform's spelling, holds the user's home folder.
 fn file_name(video: &Path) -> String {
-    video
-        .file_name()
-        .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
+    let path = video.to_string_lossy();
+    path.rsplit(['/', '\\'])
+        .next()
+        .unwrap_or_default()
+        .to_owned()
 }
 
 /// Where `video`'s sidecars go.
@@ -276,9 +320,10 @@ impl SidecarPaths {
         }
     }
 
-    /// Removes an earlier recording's files, so a crash never leaves them describing this one.
-    pub fn clear(&self) -> io::Result<()> {
-        for path in [&self.manifest, &self.events] {
+    /// Removes an earlier `video` and its files, so a failure never leaves them to pass for
+    /// this recording.
+    pub fn clear(&self, video: &Path) -> io::Result<()> {
+        for path in [video, &self.manifest, &self.events] {
             match fs::remove_file(path) {
                 Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
                 _ => {}

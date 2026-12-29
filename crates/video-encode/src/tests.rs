@@ -1,4 +1,8 @@
-use std::{io::Write, path::Path, process::Output};
+use std::{
+    io::Write,
+    path::Path,
+    process::{Command, Output, Stdio},
+};
 
 use super::*;
 
@@ -11,7 +15,7 @@ const ENCODERS: [Encoder; 4] = [
 ];
 const FPS: u32 = 60;
 /// Small enough to encode instantly and large enough for hardware encoders' minimums.
-const SIZE: [u32; 2] = [270, 480];
+pub(crate) const SIZE: [u32; 2] = [270, 480];
 const FRAMES: usize = 6;
 
 fn value_after<'a>(args: &'a [String], flag: &str) -> &'a str {
@@ -78,30 +82,6 @@ fn a_probe_encodes_with_the_recording_arguments() {
 }
 
 #[test]
-fn unusable_hardware_falls_back_to_software() {
-    for choice in [
-        EncoderChoice::Auto,
-        EncoderChoice::Libx264,
-        EncoderChoice::VideoToolbox,
-        EncoderChoice::Amf,
-        EncoderChoice::Nvenc,
-    ] {
-        assert_eq!(first_working(choice, |_| false), Encoder::Software);
-    }
-    assert_eq!(
-        first_working(EncoderChoice::Nvenc, |_| true),
-        Encoder::Nvenc
-    );
-    assert_eq!(
-        first_working(EncoderChoice::Libx264, |_| panic!("software is not probed")),
-        Encoder::Software
-    );
-    let missing = Path::new("no-such-ffmpeg");
-    let selected = select_encoder(missing, EncoderChoice::Auto, Codec::H264, FPS, SIZE);
-    assert_eq!(selected, Encoder::Software);
-}
-
-#[test]
 fn encoder_names_match_the_control_protocol() {
     for (name, choice) in [
         ("auto", EncoderChoice::Auto),
@@ -164,7 +144,11 @@ fn encoded_files_carry_bt709_tags_and_pixels() {
     };
     let directory = tempfile::tempdir().unwrap();
     for codec in CODECS {
-        let hardware = select_encoder(&ffmpeg, EncoderChoice::Auto, codec, FPS, SIZE);
+        let mut probe = EncoderProbe::start(ffmpeg.clone(), EncoderChoice::Auto, codec, FPS, SIZE);
+        let mut hardware = Encoder::Software;
+        test_time::eventually("the hardware probe", || {
+            probe.poll().map(|encoder| hardware = encoder).is_some()
+        });
         for encoder in [Encoder::Software, hardware] {
             let path = encode_red(&ffmpeg, directory.path(), encoder, codec);
             let probe = output(

@@ -1,8 +1,8 @@
 use serde::{Deserialize, Serialize};
-use std::{
-    path::{Path, PathBuf},
-    process::{Command, Stdio},
-};
+use std::path::PathBuf;
+
+mod probe;
+pub use probe::EncoderProbe;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -121,35 +121,6 @@ fn find_tool(name: &str) -> Option<PathBuf> {
         .flat_map(std::env::split_paths)
         .map(|dir| dir.join(&name))
         .find(|candidate| candidate.is_file())
-}
-
-/// The first hardware encoder `choice` allows that encodes a test frame of `size`, else
-/// software. Runs FFmpeg once per candidate, so keep it off the frame loop.
-pub fn select_encoder(
-    ffmpeg: &Path,
-    choice: EncoderChoice,
-    codec: Codec,
-    fps: u32,
-    size: [u32; 2],
-) -> Encoder {
-    first_working(choice, |encoder| {
-        Command::new(ffmpeg)
-            .args(probe_arguments(encoder, codec, fps, size))
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|status| status.success())
-    })
-}
-
-fn first_working(choice: EncoderChoice, mut works: impl FnMut(Encoder) -> bool) -> Encoder {
-    choice
-        .hardware()
-        .iter()
-        .copied()
-        .find(|&encoder| works(encoder))
-        .unwrap_or_default()
 }
 
 /// Encodes one generated frame exactly as a recording would and discards it.

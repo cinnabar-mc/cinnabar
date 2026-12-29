@@ -250,8 +250,9 @@ fn dispatch_pending(world: &mut World, pending: Vec<Pending>) {
                 continue;
             }
             Command::Quit => {
+                let finishing = capture::unfinished(world);
                 world.write_message(AppExit::Success);
-                Ok(json!({ "quitting": true }))
+                Ok(json!({ "quitting": true, "finishing_recording": finishing }))
             }
         };
         reply.send(outcome);

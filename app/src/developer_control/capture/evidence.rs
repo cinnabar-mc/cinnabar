@@ -10,12 +10,11 @@ use developer_control::{
     protocol::RecordSettings,
     sidecar::{
         ActorTarget, Build, ChunkMilestones, CombatCredit, EventKind, EventLog, FrameTimes,
-        Manifest, Outcome, PackSource, ResourcePack, Scene, ServerType, Setup, SidecarPaths,
+        Manifest, Outcome, ResourcePack, Scene, ServerType, Setup, SidecarPaths,
     },
 };
 use render_scene::shaderpack::{ShaderPackRendering, ShaderPackStatus};
 use session_world::ClientWorld;
-use video_encode::Encoder;
 
 use crate::{developer_control::camera::ScriptedCamera, session::SessionController};
 
@@ -49,12 +48,7 @@ pub(super) struct Written {
 
 impl Evidence {
     /// Takes the current state as the baseline, so events report only later changes.
-    pub(super) fn new(
-        world: &mut World,
-        settings: &RecordSettings,
-        encoder: Encoder,
-        size: UVec2,
-    ) -> Self {
+    pub(super) fn new(world: &mut World, settings: &RecordSettings, size: UVec2) -> Self {
         let mut shader_cameras = world.query_filtered();
         let shader_pack = drawn_shader_pack(world, &mut shader_cameras);
         let resource_packs = resource_packs(world);
@@ -86,7 +80,6 @@ impl Evidence {
                 fixed_clock: settings.fixed_clock,
                 fps: settings.fps,
                 codec: settings.codec,
-                encoder,
             },
             size,
             server_type: server_type(world),
@@ -200,7 +193,7 @@ impl Evidence {
     /// Writes both sidecars beside `video`.
     pub(super) fn write(self, video: &Path, outcome: Outcome) -> Result<Written, String> {
         let paths = SidecarPaths::of(video);
-        let encoder = self.setup.encoder.ffmpeg_name(self.setup.codec);
+        let encoder = outcome.encoder.ffmpeg_name(self.setup.codec);
         let manifest = Manifest::new(video, self.setup, self.server_type, self.scene, outcome);
         paths
             .write(&manifest, &self.log)
@@ -275,32 +268,21 @@ fn resource_packs(world: &World) -> Vec<ResourcePack> {
         .and_then(|packs| packs.server_packs())
         .into_iter()
         .flat_map(|(server, _)| server.packs().iter())
-        .map(|pack| ResourcePack {
-            source: PackSource::Server,
-            id: pack.pack_id().to_string(),
-            version: Some(pack.version().to_string()),
-            name: None,
-        });
+        .map(|pack| ResourcePack::server(pack.pack_id(), pack.version()));
     let global = world
         .get_resource::<client_shell::menu::MenuRuntime>()
         .map(|menu| &menu.content.global_resources);
     let global = global.into_iter().flat_map(|packs| {
-        packs
-            .applied_selection
-            .iter()
-            .flatten()
-            .map(|applied| ResourcePack {
-                source: PackSource::Global,
-                id: applied.id.to_string(),
-                version: None,
-                // Deselecting a pack moves it between the lists before anything is applied.
-                name: packs
-                    .active
-                    .iter()
-                    .chain(&packs.available)
-                    .find(|pack| pack.id == applied.id)
-                    .map(|pack| public_name(&pack.name)),
-            })
+        packs.applied_selection.iter().flatten().map(|applied| {
+            // Deselecting a pack moves it between the lists before anything is applied.
+            let name = packs
+                .active
+                .iter()
+                .chain(&packs.available)
+                .find(|pack| pack.id == applied.id)
+                .map(|pack| public_name(&pack.name));
+            ResourcePack::global(applied.id, name)
+        })
     });
     server.chain(global).collect()
 }

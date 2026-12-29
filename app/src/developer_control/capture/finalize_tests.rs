@@ -5,6 +5,7 @@ use super::{Summary, complete_recording};
 fn summary() -> Summary {
     Summary {
         path: PathBuf::from("capture.mp4"),
+        encoder: video_encode::Encoder::Software,
         frames: 3,
         size: Some([2, 2]),
         filled: 0,

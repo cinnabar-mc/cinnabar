@@ -1,5 +1,6 @@
 //! Tool names, descriptions and input schemas.
 
+use developer_control::protocol::{MAX_FPS, MAX_SIZE};
 use serde_json::{Value, json};
 
 pub fn definitions() -> Value {
@@ -193,11 +194,11 @@ pub fn definitions() -> Value {
             "name": "record_start",
             "description": "Record the window to MP4 through ffmpeg on PATH. fixed_clock (default true) steps game time exactly 1/fps per rendered frame, so the video is smooth however slow rendering is; use it with the local showcase server, since a remote server keeps wall-clock time (set fixed_clock false there for real-time capture). Game audio is captured and muxed in unless audio is false. Video is BT.709 limited range. The reply comes once recording has begun and names the encoder in use. record_stop writes two JSON files beside the video: <stem>.capture.json (build, GPU, settings, dropped frames, verified_realtime) and <stem>.events.json (keyframes, pack and shader changes, hits, kills, chunk milestones, frame times).",
             "inputSchema": { "type": "object", "properties": {
-                "path": { "type": "string", "description": "Output .mp4 (default under .local/developer-control/recordings)" },
-                "fps": { "type": "integer", "description": "Default 60" },
-                "size": { "type": "array", "items": { "type": "integer" }, "minItems": 2, "maxItems": 2, "description": "[width, height] in even physical pixels, e.g. [1080, 1920] for vertical video. The window renders at this size while recording and returns to its own afterwards. Default: the window's size" },
+                "path": { "type": "string", "description": "Output .mp4, without `..` (default under .local/developer-control/recordings). Replaces an earlier recording there" },
+                "fps": { "type": "integer", "minimum": 1, "maximum": MAX_FPS, "description": "Default 60" },
+                "size": { "type": "array", "items": { "type": "integer", "minimum": 16, "maximum": MAX_SIZE[0] }, "minItems": 2, "maxItems": 2, "description": "[width, height] in even physical pixels, e.g. [1080, 1920] for vertical video. The window renders at this size while recording and returns to its own afterwards. Default: the window's size" },
                 "codec": { "enum": ["h264", "hevc"] },
-                "encoder": { "enum": ["auto", "libx264", "videotoolbox", "amf", "nvenc"], "description": "Default libx264 (software; libx265 for hevc). auto picks this platform's hardware encoder. Hardware that is missing or fails a test encode falls back to software" },
+                "encoder": { "enum": ["auto", "libx264", "videotoolbox", "amf", "nvenc"], "description": "Default libx264 (software; libx265 for hevc). auto picks this platform's hardware encoder. Hardware that is missing, fails a test encode or fails to start falls back to software; record_stop names the encoder that was used" },
                 "fixed_clock": { "type": "boolean" },
                 "audio": { "type": "boolean" }
             } }
@@ -209,7 +210,7 @@ pub fn definitions() -> Value {
         },
         {
             "name": "quit",
-            "description": "Ask the client to exit (killing it after a grace period) and stop any local server this session started.",
+            "description": "Ask the client to exit and stop any local server this session started. The client is killed after a grace period, which is as long as record_stop's when it still has a recording to finish.",
             "inputSchema": { "type": "object", "properties": {} }
         },
         look_at

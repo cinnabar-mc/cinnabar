@@ -4,11 +4,10 @@ use std::time::{Duration, Instant};
 
 use bevy::{prelude::*, window::PrimaryWindow};
 use client_presentation::camera::FlyCamera;
-use crossbeam_channel::{Receiver, TryRecvError};
 use developer_control::{protocol::RecordSettings, server::Reply};
-use video_encode::{Encoder, EncoderChoice};
+use video_encode::{Encoder, EncoderChoice, EncoderProbe};
 
-use super::{Recording, begin};
+use super::{Recording, begin, finalizing};
 
 /// How long the encoder probe and the resize may take together.
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -19,8 +18,8 @@ const SETTLED_UPDATES: u32 = 3;
 pub(super) struct PendingRecording {
     settings: RecordSettings,
     reply: Reply,
-    /// Delivers the encoder once its probe finishes.
-    encoder: Receiver<Encoder>,
+    /// Giving up or quitting drops it, which stops its test encode.
+    probe: EncoderProbe,
     chosen: Option<Encoder>,
     size: UVec2,
     /// Consecutive updates rendered at `size`.
@@ -37,6 +36,12 @@ pub(crate) fn request(world: &mut World, settings: RecordSettings, reply: Reply)
     if world.contains_resource::<Recording>() || world.contains_resource::<PendingRecording>() {
         reply.send(Err(
             "a recording is already running; stop it first".to_owned()
+        ));
+        return;
+    }
+    if finalizing(world) {
+        reply.send(Err(
+            "the last recording is still being written; wait for record_stop to reply".to_owned(),
         ));
         return;
     }
@@ -60,18 +65,17 @@ pub(crate) fn request(world: &mut World, settings: RecordSettings, reply: Reply)
     if resize {
         set_window_size(world, size);
     }
-    let (send, encoder) = crossbeam_channel::bounded(1);
-    let (choice, codec, fps) = (settings.encoder, settings.codec, settings.fps);
-    std::thread::spawn(move || {
-        let size = size.to_array();
-        let _ = send.send(video_encode::select_encoder(
-            &ffmpeg, choice, codec, fps, size,
-        ));
-    });
+    let probe = EncoderProbe::start(
+        ffmpeg,
+        settings.encoder,
+        settings.codec,
+        settings.fps,
+        size.to_array(),
+    );
     world.insert_resource(PendingRecording {
         settings,
         reply,
-        encoder,
+        probe,
         chosen: None,
         size,
         settled: if resize { 0 } else { SETTLED_UPDATES },
@@ -86,11 +90,7 @@ pub(super) fn advance(world: &mut World) {
         return;
     };
     if pending.chosen.is_none() {
-        pending.chosen = match pending.encoder.try_recv() {
-            Ok(encoder) => Some(encoder),
-            Err(TryRecvError::Disconnected) => Some(Encoder::Software),
-            Err(TryRecvError::Empty) => None,
-        };
+        pending.chosen = pending.probe.poll();
     }
     if pending.settled < SETTLED_UPDATES {
         let rendered =
