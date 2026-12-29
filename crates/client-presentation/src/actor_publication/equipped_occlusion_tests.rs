@@ -889,6 +889,7 @@ fn only_visible_verdicts_outlive_the_frame_that_proved_them() {
     assert_eq!(sees(&stream, true, eye), (true, 0), "drawn until the tick");
     assert_eq!(sees(&stream, true, next_block), (false, 1));
     assert_eq!(sees(&stream, true, next_block), (false, 1));
+    assert_eq!(sees(&stream, true, eye), (false, 1), "back in a block");
     assert_eq!(sees(&stream, false, next_block), (true, 1), "no pop-in");
     assert_eq!(sees(&stream, true, next_block), (true, 0));
     stream.advance_actor_interpolation_ticks(1);

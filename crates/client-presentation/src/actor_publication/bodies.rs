@@ -190,7 +190,7 @@ pub(super) fn sample<'a>(
         ..
     } = scratch;
     envelopes.begin_frame();
-    sights.begin_frame();
+    sights.begin_frame(cull_view);
     emotes.clear();
     for emote in &input.remote_emotes {
         emotes
@@ -329,8 +329,7 @@ pub(super) fn sample<'a>(
                                     if actor.is_on_fire() {
                                         return false;
                                     }
-                                    let key =
-                                        occlusion::SightKey::new(&rig, actor, partial_tick, view);
+                                    let key = occlusion::SightKey::new(&rig, actor, partial_tick);
                                     let hidden = sights.hides(actor.runtime_id, key, || {
                                         let reach = measured.unwrap_or_else(&mut reach);
                                         if !reach.is_finite() {

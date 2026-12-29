@@ -291,9 +291,12 @@ fn synthetic_player_lobby_bench() {
     let mobs = env_count("CINNABAR_LOBBY_MOBS", 0);
     let moving = std::env::var_os("CINNABAR_LOBBY_MOVING").is_some();
     let fps = env_count("CINNABAR_LOBBY_FPS", 60);
+    assert!(fps > 0, "CINNABAR_LOBBY_FPS must be at least 1");
     let frame_time = Duration::from_secs_f64(1.0 / fps as f64);
     let frames = env_count("CINNABAR_LOBBY_FRAMES", 600);
-    let tick_frames = fps / u64::from(simulation_clock::TICKS_PER_SECOND);
+    // Whole ticks that have come due before a frame, whatever the frame rate.
+    let ticks_before =
+        |frame: u64| (frame * u64::from(simulation_clock::TICKS_PER_SECOND)).div_ceil(fps);
     let capture = Capture {
         bootstrap: WorldBootstrap {
             dimension: 0,
@@ -330,10 +333,11 @@ fn synthetic_player_lobby_bench() {
     let mut cpu: [Series; 2] = Default::default();
     let mut stages: [[Series; 4]; 2] = Default::default();
     for index in 0..WARM_UP_FRAMES + frames {
-        if moving && index.is_multiple_of(tick_frames) {
-            let tick = index / tick_frames + 1;
-            sequence = move_players(&mut world, sequence, players, tick);
-            sequence = move_mobs(&mut world, sequence, mobs, tick);
+        if moving {
+            for tick in ticks_before(index) + 1..=ticks_before(index + 1) {
+                sequence = move_players(&mut world, sequence, players, tick);
+                sequence = move_mobs(&mut world, sequence, mobs, tick);
+            }
         }
         clock += frame_time;
         world

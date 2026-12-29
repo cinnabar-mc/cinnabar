@@ -186,14 +186,20 @@ const RETENTION_FRAMES: u64 = 4;
 #[derive(Default)]
 pub(super) struct ClearSights {
     entries: bevy::platform::collections::HashMap<u64, ClearSight>,
+    /// The block holding the eye every entry was proven from.
+    eye: Option<[i32; 3]>,
     frame: u64,
 }
 
-/// When an actor was proven visible: its rig's tick, and the blocks holding the eye and the feet.
+/// The block holding `position`.
+fn block(position: [f32; 3]) -> [i32; 3] {
+    position.map(|axis| axis.floor() as i32)
+}
+
+/// When an actor was proven visible: its rig's tick, and the block holding its feet.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct SightKey {
     poses: actor_animation::PresentationRevision,
-    eye: [i32; 3],
     feet: [i32; 3],
 }
 
@@ -208,22 +214,24 @@ impl SightKey {
         rig: &actor_animation::ActorRigSnapshot<'_>,
         actor: &client_world::ActorSnapshot,
         partial_tick: f32,
-        view: render_model::ActorCullView,
     ) -> Option<Self> {
-        let block = |position: [f32; 3]| position.map(|axis| axis.floor() as i32);
         let feet = actor.interpolated_position(partial_tick.clamp(0.0, 1.0))?;
         (rig.presentation_revision != Default::default()).then(|| Self {
             poses: rig.presentation_revision,
-            eye: block(view.camera_position.to_array()),
             feet: block(feet.into_inner()),
         })
     }
 }
 
 impl ClearSights {
-    /// Starts a frame, releasing actors no recent frame tested.
-    pub(super) fn begin_frame(&mut self) {
+    /// Starts a frame, releasing actors no recent frame tested, or all of them once the eye
+    /// enters another block, so returning to a block proves each actor again.
+    pub(super) fn begin_frame(&mut self, view: Option<render_model::ActorCullView>) {
         self.frame += 1;
+        let eye = view.map(|view| block(view.camera_position.to_array()));
+        if std::mem::replace(&mut self.eye, eye) != eye {
+            self.entries.clear();
+        }
         let oldest = self.frame.saturating_sub(RETENTION_FRAMES);
         self.entries.retain(|_, entry| entry.frame >= oldest);
     }
