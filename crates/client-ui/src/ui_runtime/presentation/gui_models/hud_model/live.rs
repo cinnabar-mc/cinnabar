@@ -55,14 +55,7 @@ impl UiPresentationRuntime {
         let hide_hands = live_hands && controllers.visibility.hides_held_items();
         let body_visible = !ui_context || !controllers.visibility.hides_body();
         let held = if hide_hands { [None, None] } else { held };
-        let skin = self.gui_models.skin.as_ref()?;
-        let [width, height] = skin.dimensions();
-        let icon = IconRef {
-            color_mask: None,
-            page: (self.images.textures.dynamic_start() + super::super::SKIN_PAGE) as u16,
-            uv: [0, 0, width.try_into().ok()?, height.try_into().ok()?],
-            glint: false,
-        };
+        let icon = self.skin_icon()?;
         let mut cache = self
             .gui_models
             .doll_model(in_hud)

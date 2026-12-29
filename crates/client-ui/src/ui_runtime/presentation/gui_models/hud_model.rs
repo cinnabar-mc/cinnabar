@@ -607,9 +607,14 @@ impl HudModel {
 #[cfg(test)]
 mod tests;
 
+/// The HUD's doll, an open screen's, a dialogue's portrait and the emote wheel's performers.
+const SKINNED_MODELS: usize = 3 + launcher::menu::settings_options::EMOTE_SLOT_COUNT;
+pub(in crate::ui_runtime::presentation) type SkinnedModels<'a> =
+    [&'a std::sync::Mutex<HudModel>; SKINNED_MODELS];
+
 /// Places each skinned control with the palette of the model that drew it, the first by default.
 pub(in crate::ui_runtime::presentation) fn model_poses(
-    models: [&std::sync::Mutex<HudModel>; 3],
+    models: SkinnedModels<'_>,
     draw: &ui::RetainedDraw,
     nodes: &[UiNode],
     dpi: f32,
@@ -618,7 +623,7 @@ pub(in crate::ui_runtime::presentation) fn model_poses(
     let mut models = models.map(|model| model.lock().unwrap_or_else(|error| error.into_inner()));
     let mut poses = std::mem::take(&mut models[0].pose_scratch);
     poses.clear();
-    let mut placed = [0; 3];
+    let mut placed = [0; SKINNED_MODELS];
     for (index, node) in nodes.iter().enumerate() {
         let (mesh, color) = match node.visual() {
             ui::UiVisual::Mesh(mesh) => (mesh, [255; 4]),
@@ -755,5 +760,6 @@ fn armor_source(slot: usize) -> Arc<[ActorRigVertex]> {
     Arc::clone(&SOURCES[slot])
 }
 
+mod emotes;
 mod live;
 mod portrait;
