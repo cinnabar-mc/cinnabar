@@ -137,11 +137,22 @@ fn panel_pointer(
     update(presentation, |presentation| {
         let ui = presentation.mod_ui_mut();
         let mut changed = false;
-        let moved = (press != Some(position)).then_some((position, false));
-        for (at, pressed) in press.map(|at| (at, true)).into_iter().chain(moved) {
-            let routed = ui.update_mod_panel_pointer(at.to_array(), pressed, held);
+        let mut route = |at: Vec2, pressed, down| {
+            let routed = ui.update_mod_panel_pointer(at.to_array(), pressed, down);
             changed |= routed.is_some();
             events.extend(routed.into_iter().flatten());
+        };
+        if let Some(start) = press {
+            route(start, true, true);
+            // A complete drag can arrive in one frame. Move while the control owns capture.
+            if start != position {
+                route(position, false, true);
+            }
+            if !held {
+                route(position, false, false);
+            }
+        } else {
+            route(position, false, held);
         }
         changed
             | scroll.is_some_and(|scroll| {

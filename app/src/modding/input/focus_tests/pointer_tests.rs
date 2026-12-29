@@ -7,30 +7,7 @@ use bevy::window::RawCursorMoved;
 /// the owner of the fresh press and the ids of the control events the panel's mod receives.
 fn press_then_move(from: Vec2, to: Vec2) -> (Option<PanelUiOwner>, Vec<String>) {
     let (mut app, window) = button_app();
-    let place = |app: &mut App, at| {
-        let mut state = app.world_mut().get_mut::<Window>(window).unwrap();
-        state.set_cursor_position(Some(at));
-    };
-    place(&mut app, from);
-    app.update();
-    let click = MouseButtonInput {
-        button: MouseButton::Left,
-        state: ButtonState::Pressed,
-        window,
-    };
-    app.world_mut()
-        .resource_mut::<ButtonInput<MouseButton>>()
-        .press(MouseButton::Left);
-    app.world_mut().write_message(click);
-    app.world_mut()
-        .write_message(WindowEvent::MouseButtonInput(click));
-    app.world_mut()
-        .write_message(WindowEvent::CursorMoved(RawCursorMoved {
-            window,
-            physical_position: to.as_dvec2(),
-        }));
-    place(&mut app, to);
-    app.update();
+    drag(&mut app, window, from, to, false);
     let runtime = app.world().resource::<ModRuntime>();
     let events = &runtime.controls.events;
     (
@@ -75,4 +52,82 @@ fn a_press_counts_where_it_landed_when_the_cursor_moves_in_the_same_frame() {
     let pressed = (Some(PanelUiOwner::Environment(0)), vec!["copy".to_owned()]);
     assert_eq!(press_then_move(button, beside), pressed);
     assert_eq!(press_then_move(button, button), pressed);
+}
+
+/// Delivers all pointer events in one update, optionally including the release.
+fn drag(app: &mut App, window: Entity, from: Vec2, to: Vec2, release: bool) {
+    let place = |app: &mut App, at| {
+        let mut state = app.world_mut().get_mut::<Window>(window).unwrap();
+        state.set_cursor_position(Some(at));
+    };
+    place(app, from);
+    app.update();
+    let click = MouseButtonInput {
+        button: MouseButton::Left,
+        state: ButtonState::Pressed,
+        window,
+    };
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .press(MouseButton::Left);
+    app.world_mut().write_message(click);
+    app.world_mut()
+        .write_message(WindowEvent::MouseButtonInput(click));
+    app.world_mut()
+        .write_message(WindowEvent::CursorMoved(RawCursorMoved {
+            window,
+            physical_position: to.as_dvec2(),
+        }));
+    if release {
+        let up = MouseButtonInput {
+            state: ButtonState::Released,
+            ..click
+        };
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .release(MouseButton::Left);
+        app.world_mut().write_message(up);
+        app.world_mut()
+            .write_message(WindowEvent::MouseButtonInput(up));
+    }
+    place(app, to);
+    app.update();
+}
+
+#[test]
+fn a_slider_receives_the_final_drag_position_before_a_same_frame_release() {
+    let (mut app, window) = personal_panel_app(false);
+    app.add_message::<WindowEvent>()
+        .init_resource::<FreshPress>();
+    let frame = app
+        .world()
+        .resource::<UiPresentationResource>()
+        .mod_ui()
+        .mod_panel_state()
+        .unwrap()
+        .frame
+        .unwrap();
+    let hit = frame
+        .hits
+        .iter()
+        .find(|hit| hit.pressed.as_deref() == Some("mod.control:0"))
+        .unwrap();
+    let at = |fraction: f64| {
+        Vec2::new(
+            (hit.rect.x + hit.rect.w * fraction) as f32 * frame.scale + frame.origin[0],
+            (hit.rect.y + hit.rect.h * 0.5) as f32 * frame.scale + frame.origin[1],
+        )
+    };
+    let (from, to) = (at(0.25), at(0.75));
+    drag(&mut app, window, from, to, true);
+    let events = &app.world().resource::<ModRuntime>().controls.events;
+    assert_eq!(
+        events.last().map(|event| (event.id.as_str(), event.value)),
+        Some(("strength", 75.0))
+    );
+    let mut presentation = app.world_mut().resource_mut::<UiPresentationResource>();
+    let events = presentation
+        .mod_ui_mut()
+        .update_mod_panel_pointer(from.to_array(), false, false);
+    assert!(events.unwrap_or_default().is_empty());
 }
