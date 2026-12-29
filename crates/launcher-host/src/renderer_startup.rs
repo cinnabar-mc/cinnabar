@@ -259,7 +259,7 @@ fn lease(root: &Path) -> Result<Arc<termination::Lease>> {
     lock.try_lock().map_err(|error| match error {
         fs::TryLockError::WouldBlock => std::io::Error::new(
             std::io::ErrorKind::WouldBlock,
-            "another client is starting its renderer; retry after its first frame",
+            "another client is starting its renderer; retry once it has started",
         ),
         fs::TryLockError::Error(error) => error,
     })?;

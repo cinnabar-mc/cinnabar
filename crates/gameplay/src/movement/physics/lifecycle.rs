@@ -11,6 +11,7 @@ impl LocalPhysicsController {
         self.posture.sync_state.reset();
         self.posture.sync_pending.clear();
         self.state = None;
+        self.view.previous_aim = None;
         self.view.eye_offset = eye::LocalEyeOffset::default();
         self.view.visual_correction = visual_correction::VisualCorrection::default();
         self.clock.accumulated_seconds = 0.0;
@@ -83,6 +84,7 @@ impl LocalPhysicsController {
         state.on_ground = on_ground;
         self.state = Some(state);
         self.view.previous_position = feet;
+        self.view.previous_aim = None;
         self.view.eye_offset = eye::LocalEyeOffset::default();
         self.view.visual_correction = visual_correction::VisualCorrection::default();
         self.clock.accumulated_seconds = 0.0;

@@ -53,7 +53,7 @@ pub enum State {
 /// Where a session plays. Realm, friend and experience identifiers are never shown.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Destination {
-    /// A server endpoint with an explicit port, IPv6 bracketed.
+    /// A server endpoint with an explicit port, IPv6 bracketed. Never shown on the card.
     Server(String),
     Realm,
     FriendWorld,
@@ -66,7 +66,8 @@ pub enum Destination {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Target {
     pub destination: Destination,
-    /// Sent only inside Discord's join secret, never in the visible card.
+    /// Sent only inside Discord's join secret, never in the visible card. The party ID is derived
+    /// from it, so it must never be a private server's address.
     pub join: Option<String>,
     /// A featured server's own art, shown in the card's corner.
     pub badge: Option<Badge>,
@@ -93,7 +94,7 @@ pub const GRASS_BLOCK_ICON_URL: &str = "https://minecraft.wiki/images/Invicon_Gr
 /// Optional information and interaction exposed by the Discord activity card.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PresenceSettings {
-    /// Show a server address or local world name in the activity state.
+    /// Show a public server's name or the local world's name in the activity state.
     pub show_server_details: bool,
     /// Show the current and maximum player count when the destination supplies a limit.
     pub show_party_size: bool,

@@ -61,9 +61,9 @@ fn teleport_rotation_keeps_production_position_reconciliation_and_ack() {
 }
 
 /// As in Bedrock, only a spatial move retires the published pick, so a server turning the player
-/// every tick cannot swallow presses.
+/// every tick cannot swallow presses. The pick turns with the view, so no older aim is reported.
 #[test]
-fn a_rotation_only_move_keeps_the_published_interaction_ray() {
+fn a_rotation_only_move_turns_the_published_interaction_ray() {
     for (mode, keeps_pick) in [
         (protocol::MovePlayerMode::Rotation, true),
         (protocol::MovePlayerMode::Teleport, false),
@@ -116,7 +116,9 @@ fn a_rotation_only_move_keeps_the_published_interaction_ray() {
         let current = app.world().resource::<InteractionOriginSnapshot>();
         if keeps_pick {
             assert!(published.outbound_ray().is_some());
-            assert_eq!(*current, published, "{mode:?}");
+            let turned = session_world::bedrock_camera_rotation(90.0, 15.0) * Vec3::NEG_Z;
+            let ray = current.outbound_ray().unwrap();
+            assert!(ray.direction().abs_diff_eq(turned, 1.0e-3), "{mode:?}");
             let client_world = app.world().resource::<ClientWorld>();
             assert!(session_world::interaction_authority::ray_is_current(
                 current.outbound_ray().unwrap(),

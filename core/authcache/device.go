@@ -65,8 +65,8 @@ func loadDevice(path string, profile device.Profile) (device.Profile, error) {
 	return profile, savePrivate(path, serialized)
 }
 
-// LoginDeviceID returns the device ID a login claims for profile when NativeLoginDeviceID has none. Vanilla's
-// Win32 ID is a hash rather than a UUID, so the saved one is hashed, unsaved, as OfflineIdentity derives from it.
+// LoginDeviceID returns the device ID a signed-in login claims for profile when NativeLoginDeviceID has none.
+// Vanilla's Win32 ID is a hash rather than a UUID, so the saved one is hashed; offline logins claim it as saved.
 func LoginDeviceID(profile device.Profile) login.DeviceID {
 	if profile.OS != protocol.DeviceWin32 {
 		return profile.ID

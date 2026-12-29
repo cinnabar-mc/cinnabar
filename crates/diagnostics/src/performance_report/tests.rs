@@ -453,6 +453,28 @@ fn private_text_never_reaches_the_report() {
     assert!(text.contains("driver 32.0.15.6094"), "{text}");
 }
 
+/// An all-digit device ID after a colon would be redacted as a host's port.
+#[test]
+fn pci_ids_survive_redaction_and_are_left_out_when_unreported() {
+    let mut report = report([20.0, 18.0, 5.0, 6.0]);
+    for (pci, expected) in [
+        (
+            [0x1002, 0x7340],
+            "| DiscreteGpu | PCI 0x1002/0x7340 | driver",
+        ),
+        (
+            [0x1002, 0x67df],
+            "| DiscreteGpu | PCI 0x1002/0x67df | driver",
+        ),
+        ([0, 0], "| DiscreteGpu | driver"),
+    ] {
+        report.hardware.chosen.as_mut().unwrap().pci = pci;
+        let text = report.text(None);
+        let used = text.lines().find(|line| line.starts_with("GPU used: "));
+        assert!(used.is_some_and(|line| line.contains(expected)), "{text}");
+    }
+}
+
 /// Text escaped past the redaction limit is withheld instead of copied raw.
 #[test]
 fn unredactable_lines_are_withheld() {

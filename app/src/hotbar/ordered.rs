@@ -13,14 +13,24 @@ pub(crate) fn select(
     let Some(target) = client_interaction::hotbar::slot_for_action(action, current) else {
         return;
     };
-    if current == target {
-        return;
-    }
+    select_slot(&mut player, &mut item_use, target);
+}
+
+/// Predicts a slot change and stops use of the prior hand before any later hand action.
+pub(crate) fn select_slot(
+    player: &mut player_state::PlayerState,
+    item_use: &mut client_interaction::item_use::ItemUseRuntime,
+    target: u8,
+) {
+    // An explicit reselection supersedes a deferred choice without interrupting use.
+    let changed = player.selected_hotbar_slot().unwrap_or(0) != target;
     let game_mode = player.facts.player_game_mode();
     player
         .inventory
         .queue_local_hotbar_selection(target, game_mode);
-    item_use.retire_reselected_use(target);
+    if changed {
+        item_use.retire_reselected_use(target);
+    }
 }
 
 /// Finishes a pre-existing selection before an ordered press attempts to capture its item.

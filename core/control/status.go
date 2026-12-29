@@ -96,6 +96,7 @@ type Store struct {
 	trustAnswer func(id uint64, trusted bool) bool // resolves a trust question
 
 	cinnabarRelease *CinnabarReleaseV1 // newest release the Cinnabar API announced
+	cinnabarServers uint64             // newest server directory revision the Cinnabar API announced
 }
 
 func NewStore() *Store {

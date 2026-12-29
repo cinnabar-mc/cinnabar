@@ -235,6 +235,14 @@ summary = "A correction after a teleport that turned the player from 90 degrees 
 closes_when = "Recordings of turning teleports match exactly."
 
 [[gap]]
+id = "movement-interact-rotation-lag"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/gameplay/src/movement/physics/aim_pose.rs", "crates/gameplay/src/movement/interaction_rotation.rs", "app/src/camera/aim_assist.rs"]
+summary = "Clicks and the interaction rotation blend from the last tick's aim to the live one while the drawn camera stays live; that blend, its snaps on server moves and corrections, assisted aim and a click's aim on its own tick are not compared with retail 1.26.70 packets."
+closes_when = "Retail and client inputs and clicks recorded over the same turns, server moves and assisted targets match."
+
+[[gap]]
 id = "movement-sprint-stop-acceptance"
 kind = "unverified"
 gate = "P3-MOVEMENT"
@@ -855,6 +863,14 @@ summary = "A dimension change keeps the local player's server-owned flags and he
 closes_when = "A retail recording through a dimension change matches the flags, attributes and size this revision keeps."
 
 [[gap]]
+id = "movement-end-gateway-mounts"
+kind = "defect"
+gate = "P3-MOVEMENT"
+paths = ["crates/sim/src/world/end_gateway.rs"]
+summary = "End gateways stop boats in the End but let the horses the client moves through, where vanilla stops every mount, and no server run or retail recording rides into one there."
+closes_when = "A retail recording rides a boat and a horse into a gateway in the End and matches this revision."
+
+[[gap]]
 id = "movement-falling-block-motion"
 kind = "provisional"
 gate = "P3-MOVEMENT"
@@ -869,3 +885,11 @@ gate = "P3-MOVEMENT"
 paths = ["crates/sim/src/world/actor_collider.rs", "crates/sim/src/simulator/scaffolding.rs"]
 summary = "Standing on, stepping into and jumping through falling blocks, with and without the collidable flag, has no paired retail packet and timing comparison."
 closes_when = "Matched recordings of each agree byte for byte, with order and timing compared separately."
+
+[[gap]]
+id = "movement-moving-slime-landing"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/sim/src/world/moving_block.rs"]
+summary = "Landing on slime while a piston pushes it sideways follows the native code without a matched retail recording."
+closes_when = "A retail recording of such landings in every direction matches this revision."

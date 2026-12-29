@@ -276,6 +276,8 @@ struct RetainedTicks {
 #[derive(Debug, Clone)]
 struct ViewOffsets {
     previous_position: Vec3,
+    /// Upright `[yaw, pitch]` the last tick started from, or the aim a server snap turned to.
+    previous_aim: Option<[f32; 2]>,
     eye_offset: eye::LocalEyeOffset,
     visual_correction: visual_correction::VisualCorrection,
 }
@@ -398,6 +400,7 @@ impl Default for LocalPhysicsController {
             state: None,
             view: ViewOffsets {
                 previous_position: Vec3::ZERO,
+                previous_aim: None,
                 eye_offset: eye::LocalEyeOffset::default(),
                 visual_correction: visual_correction::VisualCorrection::default(),
             },

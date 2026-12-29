@@ -407,6 +407,13 @@ pub(in crate::modding) fn forget(
         registration
             .mods
             .retain(|entry| !same_path(&entry.component, component));
+        if registration
+            .suspended
+            .as_deref()
+            .is_some_and(|paused| same_path(paused, component))
+        {
+            registration.suspended = None;
+        }
         Ok(())
     })
 }

@@ -5,7 +5,8 @@ use json_ui::{HitKind, HitRegion, hit_test};
 use ui_engine::frame::EngineFrame;
 
 use super::ScreenLayout;
-use crate::container_actions::InventoryCellHit;
+use crate::container_actions::{InventoryCellHit, Widget};
+use crate::container_kinds::Cell;
 
 impl ScreenLayout {
     /// Every inventory cell this layout drew in `frame`, once each, with a point where a
@@ -17,42 +18,137 @@ impl ScreenLayout {
     /// shown through even a thin strip is found, in time bounded by the controls that overlap
     /// it rather than by the whole screen.
     pub fn cells(self, frame: &EngineFrame) -> Vec<(InventoryCellHit, [f32; 2])> {
+        let mut cells = Vec::new();
         let regions = &frame.hits;
-        let boxes: Vec<Option<[f64; 4]>> = regions.iter().map(drawn_box).collect();
-        let mut cells: Vec<(InventoryCellHit, [f32; 2])> = Vec::new();
+        let boxes: Vec<_> = regions.iter().map(drawn_box).collect();
         for (index, region) in regions.iter().enumerate() {
             if !region.enabled || region.collection.is_none() || region.collection_index.is_none() {
                 continue;
             }
-            let Some(bounds) = boxes[index] else {
+            let Some(hit) = self.region_hit(region) else {
                 continue;
             };
-            // `press_region` takes the last region in draw order that is not a bare panel.
-            let covers: Vec<[f64; 4]> = regions
-                .iter()
-                .zip(&boxes)
-                .skip(index + 1)
-                .filter(|(other, _)| other.kind != HitKind::Panel || other.pressed.is_some())
-                .filter_map(|(_, other)| *other)
-                .filter(|other| overlaps(*other, bounds))
-                .collect();
-            let reached = exposed_points(bounds, &covers)
-                .into_iter()
-                .find_map(|point| {
-                    #[allow(clippy::cast_possible_truncation, reason = "GUI coordinates are small")]
-                    let gui = [point[0] as f32, point[1] as f32];
-                    let top = hit_test(regions, [f64::from(gui[0]), f64::from(gui[1])])?;
-                    std::ptr::eq(top, region).then_some(gui)
-                });
-            if let Some(point) = reached
-                && let Some(hit) = self.hit(frame, point)
-                && !cells.iter().any(|(known, _)| *known == hit)
+            if !cells.iter().any(|(known, _)| *known == hit)
+                && let Some(bounds) = boxes[index]
+                && let Some(point) = press_point(regions, &boxes, index, bounds)
             {
                 cells.push((hit, point));
             }
         }
         cells
     }
+
+    /// Reachable item slots in draw order, once each, with their collection row, clipped GUI
+    /// edges and a point a press reaches them at. A slot with controls inside it has its outer
+    /// box. A disabled crafter slot is the button drawn in its place, not the edge of the cell
+    /// that shows from under it.
+    pub fn cell_boxes(
+        self,
+        frame: &EngineFrame,
+    ) -> impl Iterator<Item = (&str, usize, [f64; 4], [f64; 2])> {
+        let disabled: Vec<_> = frame
+            .hits
+            .iter()
+            .filter_map(|region| self.disabled_slot(region))
+            .collect();
+        let regions = &frame.hits;
+        let boxes: Vec<_> = regions.iter().map(drawn_box).collect();
+        let slots: Vec<_> = regions
+            .iter()
+            .enumerate()
+            .filter_map(|(index, region)| {
+                let bounds = boxes[index].filter(|_| region.enabled)?;
+                let hit = self.region_hit(region)?;
+                let row = self.disabled_slot(region).or_else(|| {
+                    let row = (region.collection.as_deref()?, region.collection_index?);
+                    (hit.is_item_cell() && !disabled.contains(&row)).then_some(row)
+                })?;
+                // Every trade offer has the same collection rows, so the hit tells its slots apart.
+                Some((index, (hit, row), bounds))
+            })
+            .collect();
+        let mut listed = Vec::new();
+        let mut tried = vec![false; regions.len()];
+        (0..slots.len()).filter_map(move |position| {
+            let (_, slot, area) = slots[position];
+            if listed.contains(&slot) {
+                return None;
+            }
+            // Document order visits the slot before its children. A lower-layer child can
+            // extend beyond the button, so choose the box before looking for an exposed point.
+            let &(index, _, bounds) = slots
+                .iter()
+                .filter(|&&(_, key, other)| key == slot && overlaps(area, other))
+                .min_by_key(|&&(other, _, _)| regions[other].order)?;
+            if std::mem::replace(&mut tried[index], true) {
+                return None;
+            }
+            let press = press_point(regions, &boxes, index, bounds)
+                .or_else(|| {
+                    // A later region for this slot can take the press inside the outer box.
+                    slots.iter().find_map(|&(other, key, child)| {
+                        if other <= index || key != slot || !overlaps(child, bounds) {
+                            return None;
+                        }
+                        let shared = [
+                            child[0].max(bounds[0]),
+                            child[1].max(bounds[1]),
+                            child[2].min(bounds[2]),
+                            child[3].min(bounds[3]),
+                        ];
+                        press_point(regions, &boxes, other, shared)
+                    })
+                })?
+                .map(f64::from);
+            listed.push(slot);
+            let (_, (collection, row)) = slot;
+            Some((collection, row, bounds, press))
+        })
+    }
+
+    /// The collection row of the crafter slot that `region`, its disabled button, stands in for.
+    fn disabled_slot(self, region: &HitRegion) -> Option<(&'static str, usize)> {
+        let Self::Station(kind) = self else {
+            return None;
+        };
+        let InventoryCellHit::Widget(Widget::CrafterSlot(slot)) = self.region_hit(region)? else {
+            return None;
+        };
+        let slot = Cell::Storage(slot.into());
+        kind.collections.iter().find_map(|(collection, cells)| {
+            Some((*collection, cells.iter().position(|cell| *cell == slot)?))
+        })
+    }
+}
+
+/// An exposed point in `bounds` where the frame routes a press to `regions[index]`.
+fn press_point(
+    regions: &[HitRegion],
+    boxes: &[Option<[f64; 4]>],
+    index: usize,
+    bounds: [f64; 4],
+) -> Option<[f32; 2]> {
+    // `press_region` takes the last region in draw order that is not a bare panel.
+    let covers: Vec<_> = regions
+        .iter()
+        .zip(boxes)
+        .skip(index + 1)
+        .filter(|(other, _)| other.kind != HitKind::Panel || other.pressed.is_some())
+        .filter_map(|(_, other)| *other)
+        .filter(|other| overlaps(*other, bounds))
+        .collect();
+    exposed_points(bounds, &covers)
+        .into_iter()
+        .find_map(|point| {
+            #[allow(clippy::cast_possible_truncation, reason = "GUI coordinates are small")]
+            let gui = [point[0] as f32, point[1] as f32];
+            let [x, y] = gui.map(f64::from);
+            if !(bounds[0]..bounds[2]).contains(&x) || !(bounds[1]..bounds[3]).contains(&y) {
+                return None;
+            }
+            let top = hit_test(regions, [x, y])?;
+            std::ptr::eq(top, &regions[index]).then_some(gui)
+        })
 }
 
 /// Points of `bounds` that none of `covers` contains, nearest the centre first: for each

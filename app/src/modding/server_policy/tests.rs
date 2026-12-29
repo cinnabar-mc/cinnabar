@@ -315,7 +315,9 @@ fn a_denied_mod_claims_no_wheel_input_in_the_frame_that_stops_it() {
 fn the_production_frame_accepts_the_mod_frame_order() {
     let mut app = App::new();
     crate::game_frame::configure_client_frame_schedule(&mut app);
+    app.add_plugins(crate::camera::FlyCameraPlugin::default());
     crate::app::configure_client_production_frame_systems(&mut app);
+    crate::app::configure_client_runtime_frame_systems(&mut app);
     crate::modding::configure_systems(&mut app, true);
     app.world_mut().schedule_scope(Update, |world, schedule| {
         schedule.initialize(world).expect("the frame has no cycle");
