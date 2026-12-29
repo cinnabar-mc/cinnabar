@@ -190,10 +190,10 @@ class PrepKitTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return root, resources / "prep-kit"
 
-    def check_payload(self, platform, root):
+    def check_payload(self, platform, root, *, env=None):
         return subprocess.run(
             ["bash", str(ROOT / "packaging/check-payload.sh"), platform, str(root)],
-            env={**os.environ, "CINNABAR_SOURCE_ROOT": str(ROOT)},
+            env={**os.environ, "CINNABAR_SOURCE_ROOT": str(ROOT), **(env or {})},
             capture_output=True,
             text=True,
         )
@@ -212,6 +212,17 @@ class PrepKitTests(unittest.TestCase):
         result = self.check_payload(HOST, root)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("prep kit satisfies its compiler", result.stdout)
+        with self.subTest("failed allowlist write"):
+            # Fail even after writing the full list, so missing entries cannot mask the error.
+            failure = self.temp / "fail-allowlist.sh"
+            failure.write_text("""printf() {
+    builtin printf "$@" || return
+    case "${2-}" in AppRun|Applications) return 46 ;; esac
+}
+""")
+            result = self.check_payload(HOST, root, env={"BASH_ENV": str(failure)})
+            self.assertEqual(result.returncode, 46, result.stderr)
+            self.assertEqual(result.stdout, "")
         verifier = root / ("usr/bin/cinnabar-cxb" if HOST == "linux" else "Cinnabar.app/Contents/MacOS/cinnabar-cxb")
         verifier.unlink()
         result = self.check_payload(HOST, root)
