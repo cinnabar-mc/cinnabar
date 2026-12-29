@@ -333,9 +333,8 @@ fn a_tap_uses_the_pending_hotbar_selection() {
     assert_eq!(uses[0].slot, 1);
 }
 
-/// The active filter can reject the mod's tap in a core-socket session.
-#[test]
-fn a_socket_only_tap_respects_the_action_filter() {
+/// A socket-only session whose filter rejects every transition it sees.
+fn rejecting_socket_session() -> Play {
     let mut play = Play::start(None, at_floor(), true, true);
     let connection = play
         .world
@@ -359,7 +358,13 @@ fn a_socket_only_tap_respects_the_action_filter() {
         ),
         HostMetadata::environment(1),
     );
+    play
+}
 
+/// The active filter can reject the mod's tap in a core-socket session.
+#[test]
+fn a_socket_only_tap_respects_the_action_filter() {
+    let mut play = rejecting_socket_session();
     assert!(play.frame(1, &[], &[]).is_empty());
     assert!(
         play.world
@@ -371,4 +376,22 @@ fn a_socket_only_tap_respects_the_action_filter() {
     let physical = play.frame(1, &[], &[USE]);
     assert_eq!(physical.len(), 1);
     assert_eq!(physical[0].action, ItemUseAction::ClickBlock);
+}
+
+/// A tap veto has no authority over a physical attack pressed in the same frame.
+#[test]
+fn a_socket_only_tap_veto_preserves_a_simultaneous_attack() {
+    const ATTACK: u8 = 1;
+    let mut play = rejecting_socket_session();
+    assert!(play.frame(1, &[], &[ATTACK]).is_empty());
+    let input = play.world.resource::<SemanticInputSnapshot>();
+    assert!(input.phase(semantic_input::Action::Attack).pressed);
+    assert!(!input.phase(semantic_input::Action::Use).pressed);
+    assert!(
+        play.world
+            .resource::<ModRuntime>()
+            .hosts
+            .host(1)
+            .is_active()
+    );
 }
