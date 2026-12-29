@@ -39,4 +39,5 @@ else
     printf -- '- Windows: run `Cinnabar-x64-setup.exe`.\n'
 fi
 printf -- '- Android (experimental): download the arm64-v8a APK and open it on an Android 8+ device with Vulkan or compatible OpenGL ES 3.2 drivers. Allow installation from that download source when prompted. Uninstall earlier CI test builds first (this clears app data); release APKs can update earlier release APKs.\n'
+printf -- '- iOS (experimental): download `Cinnabar-arm64-unsigned.ipa` on an iPhone or iPad with iOS 17+, or on a computer, and sideload it with iloader, Sideloadly, AltStore or SideStore. The first launch asks you to accept the Minecraft EULA, then prepares the assets on the device.\n'
 printf '\nVerify downloads against `SHA256SUMS.txt`.\n'

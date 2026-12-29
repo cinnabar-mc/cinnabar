@@ -652,6 +652,7 @@ impl Instance {
         state.gameplay_facts = Default::default();
         state.pending_screens = None;
         state.screens = Arc::default();
+        state.events.cells = None;
         state.inventory.revoke();
         state.touch.revoke();
     }

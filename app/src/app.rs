@@ -320,9 +320,8 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
         && selected_assets.source == AssetPathSource::Default
     {
         concat!(
-            "load required menu assets (run `make assets` and packaging/ios/add-assets.py at this ",
-            "build's commit, then install the -assets.ipa or copy its assets to Documents/data ",
-            "as described in docs/ios.md)"
+            "load required menu assets (in the Files app, delete data/assets from Cinnabar's folder, ",
+            "then reopen the app to prepare them again)"
         )
     } else {
         "load required menu assets"

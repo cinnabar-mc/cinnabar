@@ -79,6 +79,11 @@ impl ScreenLayout {
     /// equal GUI px).
     pub fn hit(self, frame: &EngineFrame, gui: [f32; 2]) -> Option<InventoryCellHit> {
         let region = hit_test(&frame.hits, [f64::from(gui[0]), f64::from(gui[1])])?;
+        self.region_hit(region)
+    }
+
+    /// Resolves a region already verified by the frame's hit test.
+    fn region_hit(self, region: &json_ui::HitRegion) -> Option<InventoryCellHit> {
         if !matches!(self, ScreenLayout::Book) && region.pressed.as_deref() == Some(CLOSE_BUTTON) {
             return Some(InventoryCellHit::Widget(Widget::Close));
         }

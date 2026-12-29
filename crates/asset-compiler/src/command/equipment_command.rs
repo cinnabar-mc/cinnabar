@@ -51,7 +51,7 @@ pub(super) fn compile_equipment_assets_command(
     out: &Path,
     report: &Path,
     behavior_pack: Option<&Path>,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<String, Box<dyn std::error::Error>> {
     let manifest_bytes = read_bounded_with_limit(
         source_manifest,
         MAX_SOURCE_MANIFEST_BYTES,
@@ -172,7 +172,7 @@ pub(super) fn compile_equipment_assets_command(
     report_bytes.push(b'\n');
     validate_output_bundle(out, report)?;
     write_output_bundle(&[(out, &carrier), (report, &report_bytes)])?;
-    println!(
+    Ok(format!(
         "compiled {} equipment bindings ({} armor, {} held, {} literal FP, {} literal TP) to {} and {}",
         report_data.counts.bindings,
         report_data.counts.armor,
@@ -181,8 +181,7 @@ pub(super) fn compile_equipment_assets_command(
         report_data.counts.literal_third_person,
         out.display(),
         report.display()
-    );
-    Ok(())
+    ))
 }
 
 #[cfg(test)]
