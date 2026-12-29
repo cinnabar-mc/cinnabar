@@ -209,6 +209,89 @@ fn crosshair_bounds_follow_the_safe_hud_root_even_when_hidden() {
     }
 }
 
+/// A pack may draw its reticle as an image, which only reads by name measure.
+#[test]
+fn a_pack_image_crosshair_reports_its_artwork_across_hiding_and_replays() {
+    use ui_engine::text_metrics::TextMetrics;
+    let mut p = UiPresentationRuntime::with_hud(
+        ui_engine::test_support::fixture_font(),
+        crate::test_support::fixture_hud(),
+    )
+    .unwrap();
+    p.enable_json_ui_inline(crate::test_support::mini_carrier())
+        .unwrap();
+    p.hud.hud_frame.first_person = true;
+    let mut png = Vec::new();
+    image::RgbaImage::from_pixel(8, 8, image::Rgba([233, 241, 249, 255]))
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    let screen = |reference: json_ui::vanilla::Reference, control: serde_json::Value| {
+        let (namespace, name) = reference.as_str().split_once('.').unwrap();
+        serde_json::json!({"namespace":namespace,
+            (name):{"type":"screen","controls":[{"draw":control}]}})
+        .to_string()
+        .into_bytes()
+    };
+    p.set_server_ui_pack(&ServerUiPack {
+        ui_layers: vec![vec![
+            (
+                "ui/_ui_defs.json".into(),
+                br#"{"ui_defs":["ui/hud_test.json","ui/crosshair_test.json"]}"#.to_vec(),
+            ),
+            (
+                "ui/hud_test.json".into(),
+                screen(
+                    json_ui::vanilla::Reference::HudHudScreen,
+                    serde_json::json!({"type":"label","text":"HUD","size":[40,12]}),
+                ),
+            ),
+            (
+                "ui/crosshair_test.json".into(),
+                screen(
+                    json_ui::vanilla::Reference::HudCrosshairHudCrosshairScreen,
+                    serde_json::json!({"type":"image","texture":"textures/ui/pack_cursor",
+                        "size":[16,16],"anchor_from":"center","anchor_to":"center"}),
+                ),
+            ),
+        ]],
+        textures: vec![("textures/ui/pack_cursor.png".into(), png)],
+        ..Default::default()
+    });
+    p.set_safe_area(ui::SafeArea::new(96., 48., 0., 0.).unwrap());
+    let runtime = UiRuntime::new(1);
+    let player = player_state::PlayerState::new(1);
+    let metrics = TextMetrics::for_viewport([1280, 720], DpiScale::new(1.).unwrap(), None);
+    for hidden in [false, false, true, true, false] {
+        p.mod_ui_mut()
+            .set_hidden_hud_elements(HiddenElements::from_elements(
+                hidden.then_some(VanillaElement::Crosshair),
+            ));
+        // The HUD's own paint between two crosshair paints must not lose the retained artwork.
+        for crosshair in [true, false] {
+            let mut nodes = Vec::new();
+            p.append_engine_hud(
+                &player,
+                &runtime,
+                &mut nodes,
+                &mut 0,
+                metrics,
+                [1280., 720.],
+                crosshair,
+            )
+            .unwrap();
+            assert_eq!(nodes.is_empty(), crosshair && hidden);
+        }
+        let state = p.hud_elements().1[VanillaElement::Crosshair.index()];
+        assert!(state.visible);
+        assert_eq!(state.bounds, None, "the enum interface is unchanged");
+        let [x, y, width, height] = state.artwork.expect("the painted reticle is measured");
+        assert_eq!([width, height], [16.; 2]);
+        for (centre, inset, extent) in [(x + 8., 96., 1280.), (y + 8., 48., 720.)] {
+            assert!((centre * metrics.gui_scale + inset - extent * 0.5).abs() < 0.001);
+        }
+    }
+}
+
 /// A panel that retains gameplay HUD must still clear the skipped crosshair observation.
 #[test]
 fn skipped_crosshair_scene_clears_visibility_and_recovers_after_panel_close() {
