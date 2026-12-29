@@ -444,9 +444,13 @@ impl ModeTracker {
             }
         };
         if intent.ride.is_some() {
-            let sprint =
-                self.sprint_trigger
-                    .select(self.sprinting, self.previous_feet, intent, observed);
+            let sprint = self.sprint_trigger.select(
+                self.sprinting,
+                self.previous_feet,
+                intent,
+                held_flight,
+                observed,
+            );
             self.last_flight = intent.flight;
             self.last_ability_sequence = intent.ability_sequence;
             self.mode = MovementMode::Riding;
