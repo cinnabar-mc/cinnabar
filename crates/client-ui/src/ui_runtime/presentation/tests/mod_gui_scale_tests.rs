@@ -85,3 +85,59 @@ fn a_mod_scale_repaints_a_retained_menu() {
     presentation.mod_ui_mut().set_gui_scale(None);
     assert_ne!(settled(&mut presentation), scaled);
 }
+
+/// A mod override matching the player's effective scale still repaints when native sprite scale changes.
+#[test]
+fn a_mod_scale_matching_effective_scale_invalidates_retained_menu_when_native_scale_changes() {
+    let mut presentation = UiPresentationRuntime::new(fixture_font()).unwrap();
+    let runtime = UiRuntime::new(0);
+    let player = player_state::PlayerState::new(0);
+    let window = [1920, 1080];
+    let dpi = DpiScale::new(1.0).unwrap();
+    let mut view = MenuView::new(true, "Fixture".into());
+    view.screen = MenuScreen::Settings;
+    presentation.set_menu_view(Some(view));
+    presentation.set_gui_scale_modifier(ui::GuiScaleModifier::Percent(
+        ui::GuiScalePercent::new(75).unwrap(),
+    ));
+    let mut millis = 0;
+    for _ in 0..4 {
+        millis += 500;
+        presentation
+            .build(&player, &runtime, millis, window, dpi)
+            .unwrap();
+    }
+    let frame = (window, 1.0, presentation.safe_area);
+    let retained = presentation
+        .retained_menu_input(&runtime, frame)
+        .expect("a settled menu is retained")
+        .revision;
+    assert_eq!(presentation.effective_gui_scale(window), 3.0);
+    assert_eq!(presentation.menu_gui_scales(window), [3.0, 4.0]);
+
+    assert!(presentation.mod_ui_mut().set_gui_scale(Some(3.0)));
+    assert_eq!(presentation.effective_gui_scale(window), 3.0);
+    assert_eq!(presentation.menu_gui_scales(window), [3.0, 3.0]);
+    assert!(
+        presentation.retained_menu_input(&runtime, frame).is_none(),
+        "changing native sprite scale must invalidate retained menu reuse"
+    );
+
+    for _ in 0..4 {
+        millis += 500;
+        presentation
+            .build(&player, &runtime, millis, window, dpi)
+            .unwrap();
+    }
+    let mod_retained = presentation
+        .retained_menu_input(&runtime, frame)
+        .expect("the mod-scaled menu settles")
+        .revision;
+    assert_ne!(mod_retained, retained);
+
+    assert!(presentation.mod_ui_mut().set_gui_scale(None));
+    assert!(
+        presentation.retained_menu_input(&runtime, frame).is_none(),
+        "clearing the mod override must invalidate retained menu reuse"
+    );
+}

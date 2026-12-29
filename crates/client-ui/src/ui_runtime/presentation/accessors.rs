@@ -246,6 +246,20 @@ impl UiPresentationRuntime {
         }
     }
 
+    /// Effective and native GUI scales painted into a menu frame.
+    pub(super) fn menu_gui_scales(&self, physical_size: [u32; 2]) -> [f32; 2] {
+        match self.overriding_gui_scale(physical_size) {
+            Some(scale) => [scale, scale],
+            None => {
+                let desktop = ui::DesktopGuiScale::for_window(physical_size);
+                [
+                    desktop.scale(self.gui_scale_modifier),
+                    desktop.native_scale(self.gui_scale_modifier),
+                ]
+            }
+        }
+    }
+
     /// Text and sprite metrics at the effective GUI scale.
     pub(super) fn text_metrics(
         &self,
