@@ -192,10 +192,11 @@ impl Interactions {
                     .predicted_selection(&server, inventory_revision.unwrap_or(0))
                     .unwrap_or(server)
             });
-        let (hand, selection, inventory_revision, air_use) =
-            self.item_use
-                .air_selection(player, world, selection, inventory_revision, air_use);
+        let (hand, selection, inventory_revision, air_use, main_miss) = self
+            .item_use
+            .air_selection(player, world, selection, inventory_revision, air_use);
         UseFrame {
+            main_miss,
             hand,
             // Rain needs biome weather this client does not track, so only water counts as wet.
             riptide: gameplay::item_use::selection::riptide_use(

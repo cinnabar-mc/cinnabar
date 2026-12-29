@@ -725,7 +725,7 @@ fn offhand_selection_respects_world_priority_ammunition_and_pending_use() {
             .0,
         ItemUseHand::Mainhand
     );
-    let (hand, selected, revision, action) =
+    let (hand, selected, revision, action, main_miss) =
         runtime.air_selection(&player, &world, main(), Some(1), None);
     assert_eq!(hand, ItemUseHand::Offhand);
     let Some(AirUse::Hold { needs, .. }) = action else {
@@ -735,6 +735,7 @@ fn offhand_selection_respects_world_priority_ammunition_and_pending_use() {
     assert!(hand_projectile(&player, &world, false, hand).is_some());
     assert!(hand_projectile(&player, &world, false, ItemUseHand::Mainhand).is_none());
     let mut input = UseFrame {
+        main_miss,
         hand,
         selection: selected,
         inventory_revision: revision,
@@ -742,7 +743,15 @@ fn offhand_selection_respects_world_priority_ammunition_and_pending_use() {
         ..frame(10, true)
     };
     runtime.observe_press(true);
-    assert!(runtime.step(&input).started);
+    let started = runtime.step(&input);
+    assert!(started.started);
+    assert_eq!(kinds(&started), ["use", "use"]);
+    let ids = started
+        .packets
+        .iter()
+        .map(|packet| transaction(packet).item_use().unwrap().item.network_id)
+        .collect::<Vec<_>>();
+    assert_eq!(ids, [15001, 15000]);
     assert!(runtime.vetoes_build_action(&player, Some(&world)));
     assert_eq!(
         runtime
@@ -774,6 +783,7 @@ fn offhand_selection_respects_world_priority_ammunition_and_pending_use() {
         input.selection,
         input.inventory_revision,
         input.air_use,
+        input.main_miss,
     ) = runtime.air_selection(&player, &world, None, None, None);
     assert!(runtime.step(&input).packets.is_empty());
     assert!(!runtime.is_using());

@@ -47,7 +47,7 @@ fn offhand_draw_and_charge_follow_the_same_predictions_as_attacks() {
     let mut runtime = ItemUseRuntime::default();
     let input = |runtime: &ItemUseRuntime, tick| {
         let main = use_frame(&player, &stream, &ui, tick);
-        let (hand, selection, inventory_revision, air_use) = runtime.air_selection(
+        let (hand, selection, inventory_revision, air_use, main_miss) = runtime.air_selection(
             &player,
             stream.authority(),
             main.selection,
@@ -56,6 +56,7 @@ fn offhand_draw_and_charge_follow_the_same_predictions_as_attacks() {
         );
         assert_eq!(hand, protocol::ItemUseHand::Offhand);
         UseFrame {
+            main_miss,
             hand,
             selection,
             inventory_revision,
@@ -66,7 +67,7 @@ fn offhand_draw_and_charge_follow_the_same_predictions_as_attacks() {
     };
     runtime.observe_press(true);
     let shot = runtime.step(&input(&runtime, 10));
-    assert_eq!(kinds(&shot), ["use"]);
+    assert_eq!(kinds(&shot), ["use", "use"]);
     assert!(!shot.started);
     runtime.observe_press(true);
     assert!(runtime.step(&input(&runtime, 40)).started);

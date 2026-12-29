@@ -13,7 +13,7 @@ mod progress;
 pub mod selection;
 mod server_flag;
 mod use_on;
-pub use admission::step_and_send;
+pub use admission::{admit_on_tick, step_and_send};
 use assets::item_use::ItemUseRequirement as Needs;
 use classify::Draw;
 pub use classify::{AirUse, classify};
@@ -101,6 +101,8 @@ pub struct ArmorEquip {
 /// One unsent tick's view of the use input and the selected stack.
 #[derive(Debug, Clone, PartialEq)]
 pub struct UseFrame {
+    /// Nonempty primary selection to try once before a secondary air action.
+    pub main_miss: Option<FrozenMiningSelection>,
     pub hand: protocol::ItemUseHand,
     pub riptide: Option<RiptideUse>,
     /// Effective action facing at this frame; non-Riptide item use ignores it.
@@ -142,7 +144,11 @@ pub struct PendingUseInput {
     /// The latched press is a mod's use pulse rather than a physical press.
     pulse: bool,
     /// A rejected click retries only while its verified selection remains current.
-    deferred_selection: Option<(protocol::ItemUseHand, FrozenMiningSelection)>,
+    deferred_selection: Option<(
+        protocol::ItemUseHand,
+        FrozenMiningSelection,
+        Option<FrozenMiningSelection>,
+    )>,
     /// Only this owner's rejected batch may retry a published tick.
     rejected_swing_tick: Option<(
         u64,
@@ -804,6 +810,19 @@ impl ItemUseRuntime {
             None => protocol::click_air_packet(held_request(&selection, frame), change),
         };
         if let Ok(packet) = packet {
+            if pressed
+                && !main_hand
+                && let Some(main) = &frame.main_miss
+            {
+                let request = HeldItemRequest {
+                    hand: protocol::ItemUseHand::Mainhand,
+                    ..held_request(main, frame)
+                };
+                let Ok(primary) = protocol::click_air_packet(request, None) else {
+                    return;
+                };
+                outcome.packets.push(primary);
+            }
             outcome.packets.push(packet);
             outcome.used = true;
             outcome.started = active_use.is_some();
@@ -960,29 +979,6 @@ fn held_request(selection: &FrozenMiningSelection, frame: &UseFrame) -> HeldItem
         selected_slot: selection.slot,
         selected_item: selection.item.clone(),
         player_position: frame.position,
-    }
-}
-
-/// Commits accepted item use and its exact unsent movement tick in one gameplay phase.
-/// Packet admission precedes the tick flag; rejected admission preserves the existing retry rules.
-pub fn admit_on_tick(
-    runtime: &mut ItemUseRuntime,
-    swings: &mut SwingTracker,
-    movement: &mut crate::movement::MovementTicker,
-    frame: &UseFrame,
-    local_runtime_id: u64,
-    swing_duration: i32,
-    send: impl FnOnce(Vec<protocol::Packet>) -> Result<(), BatchSendError>,
-) {
-    if step_and_send(
-        runtime,
-        swings,
-        frame,
-        local_runtime_id,
-        swing_duration,
-        send,
-    ) {
-        movement.mark_started_using_item(frame.tick);
     }
 }
 

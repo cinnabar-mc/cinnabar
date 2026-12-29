@@ -373,8 +373,19 @@ pub(crate) fn advance_actor_frame(
             }
         },
         |stream, _partial_tick| {
-            let consume = ui.as_deref().and_then(|_| {
-                gameplay::item_use::selection::consume_ticks(&player, stream.authority())
+            let consume = ui.as_deref().and_then(|ui| {
+                use gameplay::item_use::selection;
+                if item_use
+                    .as_deref()
+                    .is_some_and(|runtime| runtime.using_offhand())
+                {
+                    selection::consume_ticks_for_stack(
+                        ui.local_offhand_stack(&player)?,
+                        stream.authority(),
+                    )
+                } else {
+                    selection::consume_ticks(&player, stream.authority())
+                }
             });
             // The use is timed in local physics ticks, so its frame fraction is that clock's too.
             let animation = ui

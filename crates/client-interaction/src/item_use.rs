@@ -117,6 +117,7 @@ impl ItemUseRuntime {
         actor_animation::AttachableAnimationInput {
             first_person: true,
             is_local_player: true,
+            off_hand: self.using_offhand(),
             frame_alpha,
             use_elapsed_ticks,
             max_use_ticks,

@@ -19,6 +19,7 @@ pub struct AttachableAnimationInput<'a> {
     pub first_person: bool,
     /// Whether the owner belongs to the current game window.
     pub is_local_player: bool,
+    /// The acting hand on a local owner sample, then the rendered hand after `for_hand`.
     pub off_hand: bool,
     /// Sampled owner main-hand scale, applied by equipment placement outside the item VM.
     pub held_item_scale: Option<f32>,
@@ -79,7 +80,11 @@ impl AttachableAnimationInput<'_> {
                 ..self
             }
         } else {
-            self
+            Self {
+                off_hand,
+                use_elapsed_ticks: self.use_elapsed_ticks.filter(|_| !self.off_hand),
+                ..self
+            }
         }
     }
 }

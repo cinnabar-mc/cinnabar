@@ -83,6 +83,11 @@ bucket keeps its separate liquid hit while the primary item targets the solid bl
 For actor interactions, only an empty main hand without an offer can yield to an
 explicit off-hand interaction.
 
+On a fresh air press with a nonempty main hand and no local action, the client
+sends its plain click before a usable off-hand item. This preserves menu items
+whose behavior only the server knows. Holding Use does not repeat that first
+click. If the send queue is full, a retry checks both original stacks.
+
 The off-hand transaction names slot zero in its own container. The selected hotbar
 index stays unchanged. Prediction commits only after transport admission and yields
 to a new inventory write. Pending moves cannot start a use from a speculative stack.

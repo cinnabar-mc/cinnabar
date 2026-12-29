@@ -201,7 +201,14 @@ pub fn air_use_for_stack(
 
 /// The presented stack's duration for the eating or drinking animation, independent of transport.
 pub fn consume_ticks(player: &PlayerState, world: &WorldAuthority) -> Option<u32> {
-    let stack = player.selected_stack()?;
+    consume_ticks_for_stack(player.selected_stack()?, world)
+}
+
+/// The duration of an eat or drink animation for the presented hand's stack.
+pub fn consume_ticks_for_stack(
+    stack: &protocol::NetworkItemStack,
+    world: &WorldAuthority,
+) -> Option<u32> {
     let profile = world.item_use_profile(stack.network_id);
     match air_use_for_stack(stack, world, None)? {
         AirUse::Hold { max_ticks, .. }
@@ -444,15 +451,25 @@ impl ItemUseRuntime {
         Option<FrozenMiningSelection>,
         Option<u64>,
         Option<AirUse>,
+        Option<FrozenMiningSelection>,
     ) {
         if self.using_offhand() && player.inventory.ledger().offhand_pending() {
-            return (ItemUseHand::Offhand, None, None, None);
+            return (ItemUseHand::Offhand, None, None, None, None);
         }
         match self.secondary_air_use(player, world, selection.as_ref(), primary) {
             Some((stack, epoch, action)) => {
-                (ItemUseHand::Offhand, Some(stack), Some(epoch), action)
+                // Server-owned menu items can consume a click even without a local action.
+                let main_miss =
+                    selection.filter(|main| !self.using_offhand() && !main.item.is_empty());
+                (
+                    ItemUseHand::Offhand,
+                    Some(stack),
+                    Some(epoch),
+                    action,
+                    main_miss,
+                )
             }
-            None => (ItemUseHand::Mainhand, selection, revision, primary),
+            None => (ItemUseHand::Mainhand, selection, revision, primary, None),
         }
     }
 

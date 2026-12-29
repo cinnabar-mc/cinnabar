@@ -12,14 +12,15 @@ impl ItemUseRuntime {
             .deferred_selection
             .as_ref()
             .zip(current)
-            .is_some_and(|((hand, made_with), current)| {
-                *hand != frame.hand || made_with != current
+            .is_some_and(|((hand, made_with, main), current)| {
+                *hand != frame.hand || made_with != current || *main != frame.main_miss
             });
         if frame.press_consumed || reselected {
             self.cancel_pending_input();
         } else if self.pending.deferred_selection.is_none() {
-            self.pending.deferred_selection =
-                current.cloned().map(|selection| (frame.hand, selection));
+            self.pending.deferred_selection = current
+                .cloned()
+                .map(|selection| (frame.hand, selection, frame.main_miss.clone()));
             if current.is_none() {
                 // As in `step`, an unverified item spends the press but arms the held button.
                 self.pending.latched_press = false;
@@ -63,9 +64,11 @@ pub fn step_and_send(
         frame.selection.as_ref(),
         frame.riptide_facing,
     );
-    if let Some((hand, expected)) = &runtime.pending.deferred_selection {
+    if let Some((hand, expected, main)) = &runtime.pending.deferred_selection {
         match &frame.selection {
-            Some(current) if *hand != frame.hand || current != expected => {
+            Some(current)
+                if *hand != frame.hand || current != expected || *main != frame.main_miss =>
+            {
                 runtime.cancel_pending_input()
             }
             None if !runtime.release.is_captured() => return false,
@@ -123,7 +126,7 @@ pub fn step_and_send(
                 runtime.pending.deferred_selection = frame
                     .selection
                     .clone()
-                    .map(|selection| (frame.hand, selection));
+                    .map(|selection| (frame.hand, selection, frame.main_miss.clone()));
             }
             if outcome.released {
                 runtime.release = ReleaseState::Captured(runtime.release.tick(frame.tick));
@@ -134,5 +137,28 @@ pub fn step_and_send(
             runtime.cancel();
             false
         }
+    }
+}
+
+/// Commits accepted item use and its exact unsent movement tick in one gameplay phase.
+/// Packet admission precedes the tick flag; rejected admission preserves the existing retry rules.
+pub fn admit_on_tick(
+    runtime: &mut ItemUseRuntime,
+    swings: &mut SwingTracker,
+    movement: &mut crate::movement::MovementTicker,
+    frame: &UseFrame,
+    local_runtime_id: u64,
+    swing_duration: i32,
+    send: impl FnOnce(Vec<protocol::Packet>) -> Result<(), BatchSendError>,
+) {
+    if step_and_send(
+        runtime,
+        swings,
+        frame,
+        local_runtime_id,
+        swing_duration,
+        send,
+    ) {
+        movement.mark_started_using_item(frame.tick);
     }
 }

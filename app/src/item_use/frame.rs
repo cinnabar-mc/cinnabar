@@ -96,7 +96,7 @@ pub(super) fn observe(
         None
     };
     runtime.observe_armor_equip(armor_equip, armor_slot.is_some());
-    let (hand, selection, inventory_revision, air_use) = runtime.air_selection(
+    let (hand, selection, inventory_revision, air_use, main_miss) = runtime.air_selection(
         player_runtime,
         stream.authority(),
         selection,
@@ -152,6 +152,7 @@ pub(super) fn observe(
         || (context.ordered.is_some() && context.melee.has_queued_work(movement))
         || crate::ordered_interactions::is_blocked(context.ordered.as_deref());
     let frame = UseFrame {
+        main_miss,
         hand,
         riptide: riptide_at(sample.position),
         riptide_facing: release_facing,

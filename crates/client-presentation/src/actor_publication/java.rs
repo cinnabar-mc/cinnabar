@@ -638,7 +638,7 @@ pub(super) fn hand_source(
     let stream = inputs.stream;
     let equipment_input = inputs.equipment_input;
     let owner_equipment = inputs.owner_equipment;
-    let consume_ticks = inputs.consume_ticks;
+    let consume_ticks = inputs.consumption_for(false);
     let item_animation = inputs.item_animation;
     let alpha = inputs.alpha;
     let artwork = inputs.artwork;
@@ -815,11 +815,13 @@ pub(super) fn hand_source(
             return None;
         }
         let mut layer = attachable.or_else(|| {
-            if icon_fallback {
-                equipment.first_person_offhand_icon(&inputs.presentation.submission, item)
-            } else {
-                equipment.first_person_offhand(&inputs.presentation.submission, item)
-            }
+            equipment.first_person_offhand_with_use(
+                &inputs.presentation.submission,
+                item,
+                icon_fallback,
+                item_animation.unwrap_or_default().for_hand(true),
+                inputs.offhand_consume(),
+            )
         })?;
         let atlas = decorated_item_atlas(equipment, item, &mut layer, artwork)?;
         Some((layer, atlas))

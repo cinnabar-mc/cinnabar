@@ -19,6 +19,7 @@ pub(super) fn food_use() -> (ItemUseRuntime, UseFrame) {
         extra_data,
     };
     let frame = UseFrame {
+        main_miss: None,
         hand: protocol::ItemUseHand::Mainhand,
         tick: 100,
         now_millis: 5000,

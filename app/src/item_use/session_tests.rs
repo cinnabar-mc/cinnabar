@@ -27,6 +27,7 @@ fn held_stack() -> NetworkItemStack {
 fn use_frame(tick: u64) -> UseFrame {
     let stack = held_stack();
     UseFrame {
+        main_miss: None,
         hand: protocol::ItemUseHand::Mainhand,
         riptide_facing: Default::default(),
         riptide: None,

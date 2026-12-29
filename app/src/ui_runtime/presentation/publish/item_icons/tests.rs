@@ -114,6 +114,7 @@ fn charge_frame(
     tick: u64,
 ) -> UseFrame {
     UseFrame {
+        main_miss: None,
         hand: protocol::ItemUseHand::Mainhand,
         riptide_facing: Default::default(),
         riptide: None,

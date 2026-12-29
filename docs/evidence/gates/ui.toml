@@ -276,6 +276,14 @@ summary = "Home clicks during a touch drag on the character or a simultaneous mo
 closes_when = "Matched runs confirm button activation, head tracking and drag release."
 
 [[gap]]
+id = "ui-offhand-first-person-use"
+kind = "unverified"
+gate = "P5.1-UI"
+paths = ["crates/client-interaction/src/item_use.rs", "crates/client-presentation/src/presentation/equipment/display.rs"]
+summary = "First-person off-hand eating and drinking mirror the main-hand motion, and ranged items use the off-hand draw and charge frames, pending a matched retail comparison."
+closes_when = "Matched first-person captures confirm hand placement and timing through use, release and correction."
+
+[[gap]]
 id = "ui-offhand-swap"
 kind = "unverified"
 gate = "P5.1-UI"
