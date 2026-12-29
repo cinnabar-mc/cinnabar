@@ -588,7 +588,7 @@ fn the_server_list_builds_only_visible_rows() {
             .menu
             .menu_hit_targets
             .iter()
-            .filter(|(action, _)| matches!(action, launcher::menu::MenuAction::SelectSaved(_)))
+            .filter(|(action, _)| matches!(action, launcher::menu::MenuAction::SelectServer(_)))
             .count();
         (input.vertices.len(), saved)
     };

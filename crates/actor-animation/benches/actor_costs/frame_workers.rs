@@ -132,9 +132,9 @@ pub(super) fn costs(c: &mut Criterion) {
         .warm_up_time(Duration::from_millis(300))
         .measurement_time(Duration::from_secs(1));
     for mode in ["player", "custom", "pig"] {
-        for count in [1, 4, 8, 16, 32, 128, 512] {
+        for count in [1, 4, 8, 16, 32, 86, 128, 512] {
             let (store, actors, ids) = crowd(Arc::clone(&assets), count, mode);
-            for workers in [1, 2, 4] {
+            for workers in [1, 2, 4, 16] {
                 let pool = rayon::ThreadPoolBuilder::new()
                     .num_threads(workers)
                     .build()

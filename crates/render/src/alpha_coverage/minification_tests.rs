@@ -110,7 +110,7 @@ fn minified_item_raster(gpu: &Gpu, samples: u32, tint_alpha: f32) -> Vec<u8> {
         },
         wgpu::BindGroupEntry {
             binding: 20,
-            resource: light.as_entire_binding(),
+            resource: wgpu::BindingResource::TextureView(&light),
         },
         wgpu::BindGroupEntry {
             binding: 21,

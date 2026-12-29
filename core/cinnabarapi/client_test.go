@@ -252,11 +252,12 @@ func TestLookupRoundTripsUUIDs(t *testing.T) {
 	if len(lookup.XUIDs) != 1 || len(lookup.UUIDs) != 1 || lookup.UUIDs[0] != uuid {
 		t.Fatalf("lookup = %+v", lookup)
 	}
-	session.send(t, map[string]any{"type": typeLookupResult, "id": lookup.ID, "cinnabar": []string{}, "cinnabar_uuids": []string{uuid}})
+	session.send(t, map[string]any{"type": typeLookupResult, "id": lookup.ID, "cinnabar": []string{}, "cinnabar_uuids": []string{uuid}, "contributors": []string{uuid}})
 	if err := receive(t, errs); err != nil {
 		t.Fatal(err)
 	}
-	if found := receive(t, results); len(found.Cinnabar) != 0 || len(found.CinnabarUUIDs) != 1 || found.CinnabarUUIDs[0] != uuid {
+	if found := receive(t, results); len(found.Cinnabar) != 0 || len(found.CinnabarUUIDs) != 1 || found.CinnabarUUIDs[0] != uuid ||
+		len(found.Contributors) != 1 || found.Contributors[0] != uuid {
 		t.Fatalf("found = %+v", found)
 	}
 }
