@@ -120,6 +120,8 @@ pub(super) struct PendingWrites {
     /// A speed attribute joined a retained frame since the last rewind. Until the next one,
     /// vanilla takes every attribute as received instead of comparing it with its frame.
     attributes_unsettled: bool,
+    /// The last tick that ran without a history of the player's own, which no write can name.
+    vehicle_tick: Option<u64>,
     /// Live `[yaw, pitch]` of the last tick, or where the server has turned the player since.
     view: Option<[f32; 2]>,
 }
@@ -176,6 +178,17 @@ impl PendingWrites {
             ..Self::default()
         };
     }
+
+    /// Ends the player's history with `tick`, which stepped a vehicle the client predicts.
+    ///
+    /// Vanilla empties the history when the player gets on and lends it to the vehicle. Getting
+    /// off starts a new one, so writes stamped before either only change the live player.
+    pub(super) fn lend_history(&mut self, tick: u64) {
+        let view = self.view;
+        self.forget_frames();
+        self.vehicle_tick = Some(tick);
+        self.view = view;
+    }
 }
 
 /// Adds a write to those of its frame. A motion replaces the one right before it.
@@ -198,9 +211,12 @@ impl LocalPhysicsController {
     /// start of a rewind.
     pub(super) fn oldest_frame(&self) -> Option<u64> {
         let frames = &self.retained.controller_history;
+        let lent = self.corrections.writes.vehicle_tick;
         frames
-            .get(frames.len().saturating_sub(self.addressable_ticks()))
+            .iter()
+            .skip(frames.len().saturating_sub(self.addressable_ticks()))
             .map(|frame| frame.tick)
+            .find(|tick| lent.is_none_or(|lent| *tick > lent))
     }
 
     /// Whether `tick` names a retained frame or one still to come.

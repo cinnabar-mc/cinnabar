@@ -271,6 +271,64 @@ mod tests {
         assert_eq!(physics.network_position().unwrap()[0], 99.95);
     }
 
+    /// Getting on empties the player's history and getting off starts a new one, so a write
+    /// stamped before either changes the live player alone.
+    #[test]
+    fn a_predicted_ride_takes_the_history_of_the_ticks_before_it() {
+        let mut physics = super::super::LocalPhysicsController::default();
+        physics.reanchor_network_position([0.5, protocol::PLAYER_NETWORK_OFFSET, 0.5], 100, true);
+        let on_boat = crate::movement::PhysicsSampleContext {
+            mode_intent: ModeIntent {
+                ride: Some(crate::movement::RideKind::Boat),
+                vehicle: Some(SteeredVehicle {
+                    runtime_id: 7,
+                    unique_id: -7,
+                    body: sim::BoatBody {
+                        width: 1.4,
+                        height: 0.455,
+                        height_offset: 0.375,
+                    }
+                    .into(),
+                    position: [0.5, 0.375, 0.5],
+                    yaw: 0.0,
+                    velocity: [0.0; 3],
+                    seat: [0.0; 3],
+                    revision: client_world::VehicleRevision { pose: 0, motion: 0 },
+                    placed_at: 0,
+                }),
+                ..ModeIntent::default()
+            },
+            ..Default::default()
+        };
+        let run = |physics: &mut super::super::LocalPhysicsController, riding, ticks| {
+            for _ in 0..ticks {
+                let context = if riding { on_boat } else { Default::default() };
+                let frame = physics.advance_with_context(
+                    std::time::Duration::from_millis(50),
+                    MovementInput::default(),
+                    context,
+                    &Ground,
+                );
+                assert_eq!(frame.completed_ticks, 1, "{:?}", frame.blocked);
+            }
+        };
+        run(&mut physics, false, 3);
+        assert!(physics.names_a_frame(102));
+        run(&mut physics, true, 2);
+        for tick in 101..=105 {
+            assert!(!physics.names_a_frame(tick), "riding, tick {tick}");
+        }
+        assert_eq!(physics.queue_server_motion([0.0, 0.25, 0.0], 102), None);
+        assert_eq!(physics.due_rewind(), None);
+        run(&mut physics, false, 3);
+        assert_eq!(physics.oldest_frame(), Some(106));
+        assert_eq!(
+            physics.queue_server_motion([0.0, 0.25, 0.0], 107),
+            Some(107)
+        );
+        assert_eq!(physics.due_rewind(), Some(107));
+    }
+
     /// [`Ground`] whose terrain past x = 10,000,000.5 is unloaded.
     struct FarEdgeGround;
 

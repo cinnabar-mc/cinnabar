@@ -492,6 +492,9 @@ impl LocalPhysicsController {
                     processed.vehicle = self
                         .vehicle
                         .commit(state.tick, self.retained.history_capacity);
+                    if processed.vehicle.is_some() {
+                        self.corrections.writes.lend_history(state.tick);
+                    }
                     processed.forced_sneak = forced_sneak;
                     processed.flight_request = flight_request;
                     processed.refused_sprint = refused_sprint;
