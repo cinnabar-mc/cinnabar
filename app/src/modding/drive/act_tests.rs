@@ -333,8 +333,8 @@ fn a_tap_uses_the_pending_hotbar_selection() {
     assert_eq!(uses[0].slot, 1);
 }
 
-/// A socket-only session whose filter rejects every transition it sees.
-fn rejecting_socket_session() -> Play {
+/// A socket-only session with a guest filter controlling the tap verdict.
+fn filtered_socket_session(body: &str) -> Play {
     let mut play = Play::start(None, at_floor(), true, true);
     let connection = play
         .world
@@ -344,12 +344,12 @@ fn rejecting_socket_session() -> Play {
         .authority()
         .actor_session_id();
     let filter = include_str!("../../../../crates/mod-host/src/tests/action_filter.wat")
-        .replace("$BODY", "i32.const 64 i64.const 0 i64.store")
+        .replace("$BODY", body)
         .replace("$COUNT", "local.get $count");
     play.world.resource_mut::<ModRuntime>().push_host(
         live_host(
             connection,
-            "reject-use.wasm",
+            "filter-use.wasm",
             &filter,
             ModGrants {
                 controls: true,
@@ -359,6 +359,33 @@ fn rejecting_socket_session() -> Play {
         HostMetadata::environment(1),
     );
     play
+}
+
+/// Reject every transition the guest sees, including a simultaneous physical attack.
+fn rejecting_socket_session() -> Play {
+    filtered_socket_session("i32.const 64 i64.const 0 i64.store")
+}
+
+/// An idle render frame between ticks must not clear the same filter's policy history.
+#[test]
+fn socket_taps_share_the_filter_epoch_across_an_idle_frame() {
+    // Accept only a second tap in the same epoch. The first tap records the epoch at byte 32.
+    let mut play = filtered_socket_session(
+        "i32.const 64 i32.const 32 i64.load local.get 0 i64.eq i32.store8
+         i32.const 32 local.get 0 i64.store",
+    );
+    assert!(play.frame(1, &[], &[]).is_empty());
+    assert!(play.frame(49, &[], &[]).is_empty());
+    let second = play.frame(1, &[], &[]);
+    assert_eq!(second.len(), 1);
+    assert_eq!(second[0].action, ItemUseAction::ClickBlock);
+    assert!(
+        play.world
+            .resource::<ModRuntime>()
+            .hosts
+            .host(1)
+            .is_active()
+    );
 }
 
 /// The active filter can reject the mod's tap in a core-socket session.

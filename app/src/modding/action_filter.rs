@@ -32,9 +32,9 @@ pub(super) fn apply(
         state.reset();
         return ([false; 2], None);
     };
-    let owner = (enabled || use_tap)
-        .then(|| hosts.action_filter_owner())
-        .flatten();
+    // Ownership follows the active instance across idle frames. The drive resets continuity
+    // on scope or input changes, and the current sample decides which edges the guest may veto.
+    let owner = hosts.action_filter_owner();
     let identity = owner.and_then(|i| hosts.host(i).action_filter_identity());
     let mut error = None;
     let pulse = input.filter_actions(
@@ -45,6 +45,9 @@ pub(super) fn apply(
         use_tap,
         |frame| {
             let index = owner?;
+            if !enabled && !frame.transitions.iter().any(is_use_tap) {
+                return Some(input::ActionVerdict::passthrough(frame));
+            }
             match hosts.host_mut(index).filter_actions(to_guest(frame)) {
                 Ok(verdict) => {
                     let mut accepted = verdict.accepted;
@@ -53,9 +56,7 @@ pub(super) fn apply(
                     } else {
                         // This owner may veto the admitted tap. Other edges pass through.
                         for (keep, transition) in accepted.iter_mut().zip(&frame.transitions) {
-                            *keep |= transition.action != input::FilterAction::ItemUse
-                                || transition.kind != input::TransitionKind::Repeat
-                                || transition.held_after;
+                            *keep |= !is_use_tap(transition);
                         }
                         [true; 2]
                     };
@@ -69,6 +70,13 @@ pub(super) fn apply(
         },
     );
     (pulse, error)
+}
+
+/// Only a tap repeats use without a held source.
+fn is_use_tap(transition: &input::ActionTransition) -> bool {
+    transition.action == input::FilterAction::ItemUse
+        && transition.kind == input::TransitionKind::Repeat
+        && !transition.held_after
 }
 
 /// Keeps the contract clock monotonic even beyond the u64 microsecond range.
