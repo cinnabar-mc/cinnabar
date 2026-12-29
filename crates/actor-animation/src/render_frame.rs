@@ -18,6 +18,7 @@ mod visibility;
 pub(crate) use visibility::{take_memo_hits, without_memo};
 
 use motion_endpoint::{MotionEndpoint, MotionEndpointState};
+pub use schedule::PacedSample;
 pub use schedule::lod::{AnimationLod, AnimationWork};
 
 /// Completed slices stay borrowed; sampled layers own only their frame's changed pose data.

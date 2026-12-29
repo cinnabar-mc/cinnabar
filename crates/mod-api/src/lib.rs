@@ -4,6 +4,9 @@
 /// Shared per-callback write limit for each import group, including environment setters.
 pub const MAX_IMPORT_WRITES: u32 = 8;
 
+/// Maximum use-item attempts per callback, including refused calls.
+pub const MAX_USE_ITEM_CALLS: u32 = 1;
+
 /// Maximum explicit block destruction requests committed by one mod per frame.
 pub const MAX_BLOCK_BREAKS: usize = 1024;
 /// Maximum distance of an explicit destruction request from the observed eye, in blocks.

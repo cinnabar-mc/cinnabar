@@ -20,6 +20,9 @@ pub(super) fn render() -> String {
         mod_api::presentation::MAX_HIDDEN_VISUALS => "Names per hidden visual list, including duplicates.",
         mod_api::presentation::MAX_VISUAL_NAME_BYTES => "UTF-8 bytes per visual name.",
     );
+    section!("Gameplay requests",
+        mod_api::MAX_USE_ITEM_CALLS => "Attempts to call act.use-item per callback, including refusals."
+    );
     section!("Event handlers",
         mod_api::ACTION_FILTER_FUEL => "Independent fuel for one synchronous action-filter call.",
         mod_api::HANDLER_CALL_FUEL => "Fuel for one handler call; a handler is skipped when its event family's remaining allowance is smaller.",

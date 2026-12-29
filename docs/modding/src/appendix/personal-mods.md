@@ -244,7 +244,8 @@ gesture until physical release. Traps, invalid verdicts, owner changes, absorbin
 UI, suspension and session changes clear continuity and change the epoch. The host
 owns projection and lifecycle only; the module owns every filtering rule.
 Pulses from `gameplay.pulse-attack` and `item-use.pulse-use` reach the filter as
-repeats on a physically held control.
+repeats on a physically held control. An `act.use-item` tap reaches it as a
+single repeat with `held-after` false. Its press and release stay together.
 
 ## Touch buttons
 

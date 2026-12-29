@@ -19,3 +19,9 @@ pub const BUTTON_DEPTH: f32 = 0.4;
 pub const LOADING_PROGRESS_AREA: f32 = super::SPACE[3] * 2.0 + PROGRESS_HEIGHT;
 /// Loading controls sit below the body with the standard two-rem gap.
 pub const LOADING_FOOTER_AREA: f32 = super::SPACE[4] + BUTTON_HEIGHT;
+
+/// Keep body text at 16 physical pixels or half native size, up to the window's normal scale.
+/// Dense displays also keep at least one logical pixel per GUI pixel where it fits.
+pub fn minimum_gui_scale(native: f32, dpi: f32) -> f32 {
+    (native * 0.5).max(2.0).max(dpi).min(native.max(1.0))
+}

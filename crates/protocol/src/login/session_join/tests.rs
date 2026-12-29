@@ -195,6 +195,7 @@ async fn check_handed_off_packs(cached: bool) {
     let settings = LoginSettings {
         resource_pack_cache_dir: Some(cache_root),
         view_distance_chunks: if cached { 35 } else { 8 },
+        signed_in_client_random_id: cached.then(|| crate::ClientRandomId::new(i64::MIN).unwrap()),
         ..Default::default()
     };
     let listener = listen(dir.path());
@@ -210,6 +211,12 @@ async fn check_handed_off_packs(cached: bool) {
         assert_eq!(request["protocol"], crate::PROTOCOL_VERSION);
         assert_eq!(request["client_data"]["ThirdPartyName"], "Fixture");
         assert_eq!(request["client_data"]["ClientRandomId"].as_i64(), Some(-7));
+        let signed_in = request.get("signed_in_client_random_id");
+        assert_eq!(
+            signed_in.map(|id| id.as_i64().unwrap()),
+            cached.then_some(i64::MIN),
+            "the core gets the signed-in ID beside the saved one, only when there is one"
+        );
         let mut start = StartGame {
             runtime_id: ActorRuntimeID(RUNTIME_ID),
             ..Default::default()

@@ -230,7 +230,7 @@ struct Fixture {
     tints: wgpu::Buffer,
     query_tables: wgpu::Buffer,
     atmosphere: wgpu::Buffer,
-    lightmap: wgpu::Buffer,
+    lightmap: wgpu::TextureView,
     atlas: wgpu::TextureView,
     sampler: wgpu::Sampler,
     source: String,
@@ -312,7 +312,7 @@ impl Fixture {
             (11, self.clock.as_entire_binding()),
             (13, streams.geometry.as_entire_binding()),
             (15, self.atmosphere.as_entire_binding()),
-            (27, self.lightmap.as_entire_binding()),
+            (27, wgpu::BindingResource::TextureView(&self.lightmap)),
             (
                 material_shader::NATIVE_LEAF_TEXTURE_BINDINGS[0],
                 wgpu::BindingResource::TextureView(&self.atlas),
