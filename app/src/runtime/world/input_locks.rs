@@ -50,6 +50,8 @@ mod tests {
             yaw: 180.0,
             pitch: 0.0,
             camera_orientation: [0.0, 0.0, -1.0],
+            interaction_aim: None,
+            assisted_aim: None,
             input_mode: protocol::PlayerInputMode::Mouse,
             jump: Default::default(),
             sprint: Default::default(),
