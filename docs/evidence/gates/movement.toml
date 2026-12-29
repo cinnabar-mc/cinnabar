@@ -235,6 +235,14 @@ summary = "Whether a survival player allowed to fly may sprint and swim without 
 closes_when = "A retail recording settles it."
 
 [[gap]]
+id = "movement-rewind-inside-ease"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/gameplay/src/movement/physics/correction.rs", "crates/gameplay/src/movement/physics/movement_lerp.rs"]
+summary = "A correction that rewinds to a tick inside an eased server move, and the ground flag such a move carries, have no matched retail recording."
+closes_when = "A retail recording of a corrected jump off a surface the server moves matches this revision."
+
+[[gap]]
 id = "movement-turned-teleport-rounding"
 kind = "defect"
 gate = "P3-MOVEMENT"

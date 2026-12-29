@@ -160,7 +160,7 @@ impl LocalPhysicsController {
             input.jumping = physical_jump_held || self.jump.jump_pulse_pending;
             // A Normal-mode MovePlayer ease steps before travel; rendering eases from the
             // position this tick started at.
-            let mut movement_lerp = self.easing.movement_lerp;
+            let movement_lerp = self.easing.movement_lerp;
             let entry_aim = sim::upright_aim(rotation);
             let mut eased_rotation = movement_lerp.and_then(|lerp| lerp.step_rotation(rotation));
             if rotation_changed {
@@ -176,7 +176,10 @@ impl LocalPhysicsController {
                 self.easing.movement_lerp = lerp.step(state, &mut self.easing.network_height);
                 entry
             });
-            input.eased = movement_lerp.is_some_and(|lerp| lerp.moves());
+            input.eased = self.easing.movement_lerp.is_some();
+            input.eased_from = movement_lerp
+                .filter(movement_lerp::MovementLerp::moves)
+                .and(lerp_entry.map(|(position, _)| position));
             let grounded_before_tick = state.on_ground;
             let mut jump_repeated = !input.immobile
                 && input.jumping
@@ -344,7 +347,7 @@ impl LocalPhysicsController {
                     state.velocity = velocity;
                     before = position;
                     entry_velocity = [velocity.x as f32, velocity.y as f32, velocity.z as f32];
-                    self.easing.movement_lerp = movement_lerp.take();
+                    self.easing.movement_lerp = movement_lerp;
                     self.easing.network_height = previous_height;
                 }
                 eased_rotation = None;
@@ -453,9 +456,7 @@ impl LocalPhysicsController {
                         jump_repeated,
                         ride_delta: seated.map(|seated| seated.delta),
                         actor_position: self.corrections.actor_position_pending.take(),
-                        server_ground: self.corrections.server_ground_pending.take(),
-                        movement_lerp: movement_lerp
-                            .filter(movement_lerp::MovementLerp::is_retained),
+                        movement_lerp,
                         network_height: self.easing.network_height,
                         entered_by_teleport: input.skip_travel,
                         input,
@@ -687,6 +688,7 @@ pub(super) fn starts_in_water(
     previous: bool,
 ) -> bool {
     let height = input.liquid_contact_height.unwrap_or(sim::PLAYER_HEIGHT);
-    let body = sim::Aabb::player_with_height_at(state.position, height);
+    let position = input.eased_from.unwrap_or(state.position);
+    let body = sim::Aabb::player_with_height_at(position, height);
     sim::sample_actor_liquids(world, body).map_or(previous, |(water, _)| water)
 }
