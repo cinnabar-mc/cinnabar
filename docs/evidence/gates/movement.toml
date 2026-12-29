@@ -747,8 +747,8 @@ id = "movement-dimension-change-lifetime"
 kind = "unverified"
 gate = "P3-MOVEMENT"
 paths = ["crates/client-world/src/actor_store/unspawned_local.rs", "crates/client-world/src/authority/local_actor_lifetime.rs"]
-summary = "A dimension change keeps the local player's flags, poses, body size, health and attributes, as a strict vanilla server does, without a retail recording that shows what survives."
-closes_when = "A retail recording through a dimension change matches what this revision keeps."
+summary = "A recording of vanilla shows that sprint, glide, position and input flags cross a dimension change as here, but not what becomes of a sneak, a swim, health and server-set sizes."
+closes_when = "A retail recording sneaks, swims and is resized through a dimension change and matches this revision."
 
 [[gap]]
 id = "movement-falling-block-motion"
