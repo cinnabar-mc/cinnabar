@@ -365,7 +365,12 @@ fn screen_cells_list_a_slot_with_a_nested_control_once() {
         "\"size\": [8, 8], \"offset\": [6, 6]",
         "\"size\": [52, 20], \"offset\": [0, 0]",
     );
-    for source in [COVERED, full_cover.as_str()] {
+    let behind = r#"{"namespace":"slots","screen":{"type":"screen","controls":[
+        {"slot":{"type":"button","size":[20,20],"anchor_from":"top_left","anchor_to":"top_left",
+        "controls":[{"icon":{"type":"button","layer":-1,"size":[8,8]}}]}}
+    ]}}"#;
+    assert_eq!(frame_of(behind).hits[0].name, "icon");
+    for source in [COVERED, full_cover.as_str(), behind] {
         let mut frame = frame_of(source);
         for region in std::sync::Arc::make_mut(&mut frame.hits) {
             region.collection = Some("hotbar_items".into());
