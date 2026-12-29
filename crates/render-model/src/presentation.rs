@@ -265,6 +265,36 @@ pub fn configured_present_mode(
         .unwrap_or(PresentModeKind::Fifo)
 }
 
+/// How a Metal layer presents.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MetalPresentation {
+    pub mode: PresentModeKind,
+    /// Whether rendering continues without waiting for a drawable.
+    pub asynchronous: bool,
+}
+
+impl MetalPresentation {
+    /// Mailbox and FIFO both set `display_sync`, so the configured mode tells them apart. wgpu
+    /// advertises Mailbox only while it presents asynchronously, which then covers Immediate too.
+    #[must_use]
+    pub fn observe(
+        requested: PresentModeKind,
+        supported: SurfacePresentModes,
+        display_sync: bool,
+    ) -> Self {
+        let mode = match configured_present_mode(requested, supported) {
+            _ if !display_sync => PresentModeKind::Immediate,
+            PresentModeKind::Mailbox => PresentModeKind::Mailbox,
+            _ => PresentModeKind::Fifo,
+        };
+        Self {
+            mode,
+            asynchronous: mode != PresentModeKind::Fifo
+                && supported.contains(PresentModeKind::Mailbox),
+        }
+    }
+}
+
 #[cfg(test)]
 #[path = "presentation/tests.rs"]
 mod tests;
