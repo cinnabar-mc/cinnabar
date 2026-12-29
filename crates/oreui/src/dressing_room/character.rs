@@ -19,7 +19,19 @@ pub(super) fn draw(
     let pad = space(canvas, 4);
     let [left, right] = [b[0] + pad, b[2] - pad];
     let width = right - left;
-    canvas.text_line("YOUR LOOK", [left, b[1] + pad], width, HEADER5, TEXT)?;
+    let room = &view.dressing_room;
+    let is_inspector = room.section == DressingRoomSection::Inspector;
+    let fitting = is_inspector && room.inspected_look().is_some()
+        || room.section == DressingRoomSection::Cosmetics
+            && room
+                .described_cosmetic()
+                .is_some_and(|item| !room.is_wearing(item));
+    let heading = if fitting {
+        "Try-on preview"
+    } else {
+        "Your look"
+    };
+    canvas.text_line(heading, [left, b[1] + pad], width, HEADER5, TEXT)?;
     let cape_tab = view.dressing_room.section == DressingRoomSection::Capes;
     let hat_tab = view.dressing_room.section == DressingRoomSection::Cosmetics;
     if hat_tab {
@@ -38,7 +50,7 @@ pub(super) fn draw(
             (enabled(view) && view.dressing_room.has_saved_cosmetics())
                 .then_some(command(Action::SelectCosmetic(None))),
         )?;
-    } else {
+    } else if !is_inspector {
         let badge_width = canvas.r(9.2).min(width * 0.38);
         let badge = [
             right - badge_width,
@@ -108,6 +120,19 @@ pub(super) fn draw(
     };
     if hat_tab {
         outfit::draw(canvas, view, [left, details_top + canvas.r(0.8), right])?;
+        return Ok(area);
+    }
+    if is_inspector {
+        if let Some(look) = room.inspected_look() {
+            canvas.text_line(&look.name, [left, details_top], width, HEADER5, TEXT)?;
+            canvas.text_line(
+                "Previewed on your skin",
+                [left, details_top + canvas.r(3.1)],
+                width,
+                CAPTION,
+                TEXT_DIMMER,
+            )?;
+        }
         return Ok(area);
     }
     let (name, caption) = if cape_tab {

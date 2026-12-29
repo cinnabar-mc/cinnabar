@@ -145,6 +145,9 @@ impl MenuRuntime {
         if field == MenuField::SkinName {
             self.sync_skin_name_draft();
         }
+        if field == MenuField::CosmeticQuery {
+            self.sync_cosmetic_query();
+        }
         if field == MenuField::SettingsQuery && self.settings_search_active() {
             self.clear_website_link();
         }

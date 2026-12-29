@@ -55,6 +55,7 @@ enum Job {
     ImportCape(Option<PathBuf>),
     RenameCape(usize, String),
     DeleteCape(usize),
+    Outfit(crate::player_skin::catalog::outfits::Edit),
     #[cfg(target_arch = "wasm32")]
     Pick(
         bool,
@@ -257,6 +258,7 @@ fn apply_job(layout: &InstallLayout, view: &mut DressingRoomView, job: Job) -> R
         Job::ImportCape(Some(path)) => catalog::import_cape(layout, view, &path),
         Job::RenameCape(index, name) => catalog::rename_cape(layout, view, index, &name),
         Job::DeleteCape(index) => catalog::delete_cape(layout, view, index),
+        Job::Outfit(edit) => catalog::outfits::edit(Some(layout), view, edit),
     }
 }
 
@@ -331,6 +333,8 @@ impl MenuRuntime {
             Action::SetSection(section) => {
                 let view = Arc::make_mut(&mut self.skins.dressing_room);
                 view.section = section;
+                view.inspected_cosmetic = None;
+                view.inspected_player = None;
                 self.text.field = None;
                 self.nav.hovered = None;
                 self.nav.pressed = None;
@@ -347,6 +351,33 @@ impl MenuRuntime {
             Action::InspectCosmetic(item) => {
                 Arc::make_mut(&mut self.skins.dressing_room).inspected_cosmetic = Some(item);
             }
+            Action::InspectPlayer(key) => {
+                let room = Arc::make_mut(&mut self.skins.dressing_room);
+                room.inspected_player = room
+                    .nearby_looks
+                    .iter()
+                    .any(|look| look.key == key)
+                    .then_some(key);
+            }
+            Action::SearchCosmetics => {}
+            Action::SaveOutfit => self.begin_skin_editor(
+                self.skins.dressing_room.outfits.len(),
+                launcher::dressing_room::SkinEditorMode::Rename,
+                launcher::dressing_room::SkinEditorTarget::Outfit,
+            ),
+            Action::ApplyOutfit(index) => self.queue_skin_job(Job::Outfit(
+                crate::player_skin::catalog::outfits::Edit::Apply(index),
+            )),
+            Action::RenameOutfit(index) => self.begin_skin_editor(
+                index,
+                launcher::dressing_room::SkinEditorMode::Rename,
+                launcher::dressing_room::SkinEditorTarget::Outfit,
+            ),
+            Action::DeleteOutfit(index) => self.begin_skin_editor(
+                index,
+                launcher::dressing_room::SkinEditorMode::Delete,
+                launcher::dressing_room::SkinEditorTarget::Outfit,
+            ),
             Action::ClearCosmeticSlot(category) => {
                 if let Some(item) = self.skins.dressing_room.worn_cosmetic(category) {
                     self.queue_skin_job(Job::SelectCosmetic(Some(item)));
@@ -385,6 +416,12 @@ impl MenuRuntime {
             Action::ConfirmDelete => self.confirm_skin_delete(),
             Action::Cancel => self.cancel_skin_editor(),
         }
+    }
+
+    /// Keeps filtering tied to the bounded text editor, including IME commits and paste.
+    pub(super) fn sync_cosmetic_query(&mut self) {
+        Arc::make_mut(&mut self.skins.dressing_room).cosmetic_query =
+            self.text.cosmetic_query.as_str().to_owned();
     }
 
     /// The Cosmetics control that keyboard focus was last moved to.
@@ -497,7 +534,10 @@ impl MenuRuntime {
                 result.view.section = self.skins.dressing_room.section;
                 result.view.cosmetic_category = self.skins.dressing_room.cosmetic_category;
                 result.view.owned_cosmetics_only = self.skins.dressing_room.owned_cosmetics_only;
+                result.view.cosmetic_query = self.skins.dressing_room.cosmetic_query.clone();
                 result.view.inspected_cosmetic = self.skins.dressing_room.inspected_cosmetic;
+                result.view.nearby_looks = self.skins.dressing_room.nearby_looks.clone();
+                result.view.inspected_player = self.skins.dressing_room.inspected_player;
                 if !result.completed_command {
                     result.view.editor = self.skins.dressing_room.editor.clone();
                     result.view.message = self.skins.dressing_room.message.clone();
@@ -620,6 +660,46 @@ impl MenuRuntime {
         }
     }
 
+    /// Whether the open inspector needs the world's authenticated cosmetic observations.
+    pub fn inspecting_cosmetics(&self) -> bool {
+        self.is_visible()
+            && self.screen() == MenuScreen::DressingRoom
+            && self.skins.dressing_room.section
+                == launcher::dressing_room::DressingRoomSection::Inspector
+    }
+
+    /// The latest visible looks, used to leave the menu clean on idle frames.
+    pub fn inspected_players(&self) -> &[launcher::dressing_room::PlayerLook] {
+        &self.skins.dressing_room.nearby_looks
+    }
+
+    /// Installs visible looks and discards a selection on departure or withdrawal.
+    pub fn set_inspected_players(&mut self, looks: Vec<launcher::dressing_room::PlayerLook>) {
+        let focused = self.wardrobe_focus().get(self.nav.focused).copied();
+        let room = Arc::make_mut(&mut self.skins.dressing_room);
+        room.nearby_looks = looks.into();
+        if room.inspected_look().is_none() {
+            room.inspected_player = None;
+        }
+        if let Some(action @ MenuAction::DressingRoom(Action::InspectPlayer(_))) = focused {
+            self.nav.focused = self
+                .wardrobe_focus()
+                .iter()
+                .position(|candidate| *candidate == action)
+                .unwrap_or_default();
+        }
+    }
+
+    /// The model for this open wardrobe, or the worn cosmetics elsewhere.
+    pub fn wardrobe_preview_cosmetics(&self) -> std::borrow::Cow<'_, [cosmetics::Item]> {
+        let worn = &self.skins.player_skin.cosmetics;
+        if self.is_visible() && self.screen() == MenuScreen::DressingRoom {
+            self.skins.dressing_room.preview_cosmetics(worn)
+        } else {
+            std::borrow::Cow::Borrowed(worn)
+        }
+    }
+
     pub(super) fn dressing_room_focus(&self) -> Vec<MenuAction> {
         if let Some(editor) = &self.skins.dressing_room.editor {
             if self.skins.dressing_room.busy {
@@ -687,6 +767,28 @@ impl MenuRuntime {
                     .cosmetic_focus()
                     .into_iter()
                     .map(MenuAction::DressingRoom),
+            );
+            return actions;
+        }
+        if self.skins.dressing_room.section == launcher::dressing_room::DressingRoomSection::Outfits
+        {
+            actions.extend(
+                self.skins
+                    .dressing_room
+                    .outfit_focus()
+                    .map(MenuAction::DressingRoom),
+            );
+            return actions;
+        }
+        if self.skins.dressing_room.section
+            == launcher::dressing_room::DressingRoomSection::Inspector
+        {
+            actions.extend(
+                self.skins
+                    .dressing_room
+                    .nearby_looks
+                    .iter()
+                    .map(|look| MenuAction::DressingRoom(Action::InspectPlayer(look.key))),
             );
             return actions;
         }

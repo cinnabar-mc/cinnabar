@@ -4,9 +4,10 @@ use super::{Arc, Fixture, MenuScreen, MenuView};
 
 /// Wears an item as if the player had just chosen it.
 fn equip(wardrobe: &mut launcher::dressing_room::DressingRoomView, item: cosmetics::Item) {
-    wardrobe
-        .selected_cosmetics
-        .insert(item.descriptor().slot.clone(), Some(item.id().into()));
+    wardrobe.selected_cosmetics.insert(
+        item.descriptor().equipment_slot().to_owned(),
+        Some(item.id().into()),
+    );
     wardrobe.inspected_cosmetic = Some(item);
 }
 
@@ -76,6 +77,53 @@ pub(super) fn parrot() -> Fixture {
         wardrobe.section = launcher::dressing_room::DressingRoomSection::Cosmetics;
         wardrobe.cosmetic_category = launcher::dressing_room::CosmeticCategory::Pet;
         equip(wardrobe, render_model::hats::fixture::shoulder_parrot());
+    }
+    fixture
+}
+
+/// Shows the saved looks view using an original wing and cloth fixture.
+pub(super) fn outfits() -> Fixture {
+    use launcher::dressing_room::{DressingRoomSection, Outfit};
+    let mut fixture = dragon_wings();
+    if let Fixture::Menu(view) = &mut fixture {
+        let room = Arc::make_mut(&mut view.dressing_room);
+        room.section = DressingRoomSection::Outfits;
+        equip(room, render_model::hats::fixture::cloth());
+        room.outfits = [Outfit {
+            name: "Night flight".into(),
+            skin: "fixture:skin".into(),
+            cape: None,
+            cosmetics: room.selected_cosmetics.clone(),
+        }]
+        .into();
+        room.selected = Some(0);
+    }
+    fixture
+}
+
+/// Shows the shared look of a nearby fixture player.
+pub(super) fn inspector() -> Fixture {
+    use launcher::dressing_room::{DressingRoomSection, PlayerLook, PlayerLookKey};
+    let mut fixture = wardrobe();
+    if let Fixture::Menu(view) = &mut fixture {
+        let room = Arc::make_mut(&mut view.dressing_room);
+        room.section = DressingRoomSection::Inspector;
+        let key = PlayerLookKey {
+            session: 1,
+            actor: 2,
+            spawn: 3,
+        };
+        room.nearby_looks = [PlayerLook {
+            key,
+            name: "RiverBuilder".into(),
+            cosmetics: [
+                render_model::hats::fixture::cloth(),
+                render_model::hats::fixture::dragon_wings(),
+            ]
+            .into(),
+        }]
+        .into();
+        room.inspected_player = Some(key);
     }
     fixture
 }

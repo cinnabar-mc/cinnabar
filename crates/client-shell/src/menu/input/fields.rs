@@ -19,6 +19,7 @@ pub(in crate::menu) struct MenuTextFields {
     pub(in crate::menu) address: ChatEditor,
     pub(in crate::menu) port: ChatEditor,
     pub(in crate::menu) skin_name: ChatEditor,
+    pub(in crate::menu) cosmetic_query: ChatEditor,
     pub(in crate::menu) friend_query: ChatEditor,
     pub(in crate::menu) settings_query: ChatEditor,
     pub(in crate::menu) storage_query: ChatEditor,
@@ -37,6 +38,7 @@ pub(in crate::menu) fn field_editor(field: MenuField) -> ChatEditor {
 fn max_bytes(field: MenuField) -> usize {
     match field {
         MenuField::FriendQuery
+        | MenuField::CosmeticQuery
         | MenuField::SettingsQuery
         | MenuField::StorageQuery
         | MenuField::WebsiteCode => ui::MAX_CHAT_INPUT_BYTES,
@@ -72,6 +74,7 @@ impl super::MenuRuntime {
             MenuField::WorldSeed => &self.worlds.local_ui.seed,
             MenuField::WorldOption(id) => &self.worlds.local_ui.options[&id],
             MenuField::SkinName => &self.text.skin_name,
+            MenuField::CosmeticQuery => &self.text.cosmetic_query,
             MenuField::MacroCommand(slot) => &self.text.macro_commands[slot],
         }
     }
@@ -100,6 +103,7 @@ impl super::MenuRuntime {
                 .get_mut(&id)
                 .expect("numeric world option"),
             MenuField::SkinName => &mut self.text.skin_name,
+            MenuField::CosmeticQuery => &mut self.text.cosmetic_query,
             MenuField::MacroCommand(slot) => &mut self.text.macro_commands[slot],
         }
     }

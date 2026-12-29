@@ -45,6 +45,41 @@ pub(super) struct Updates {
 }
 
 impl State {
+    /// Lists live subscribed players whose visibility permits their cosmetics to be drawn.
+    pub(super) fn inspectable_looks(
+        &self,
+        stream: &WorldStream,
+        hats: &RemoteHats,
+    ) -> Vec<launcher::dressing_room::PlayerLook> {
+        use launcher::dressing_room::{PlayerLook, PlayerLookKey};
+        let world = stream.authority();
+        self.peers
+            .iter()
+            .filter_map(|peer| {
+                let actor = world.actor(peer.runtime_id)?;
+                if actor.spawn_revision != peer.spawn_revision || actor.is_invisible() {
+                    return None;
+                }
+                let items = hats.for_actor(peer.runtime_id, peer.spawn_revision);
+                if items.is_empty() {
+                    return None;
+                }
+                Some(PlayerLook {
+                    key: PlayerLookKey {
+                        session: world.actor_session_id(),
+                        actor: peer.runtime_id,
+                        spawn: peer.spawn_revision,
+                    },
+                    name: world
+                        .actor_player_profile(peer.runtime_id)?
+                        .username
+                        .clone(),
+                    cosmetics: items.into(),
+                })
+            })
+            .collect()
+    }
+
     /// Changing nearby identities or spawn lifetimes invalidates their slot bindings.
     fn set_peers(&mut self, peers: Vec<Peer>) {
         if self.peers != peers {
@@ -208,7 +243,7 @@ pub(super) fn exchange(
                 slots: cosmetics
                     .iter()
                     .map(|item| bridge::contract::CinnabarCosmeticSlot {
-                        slot: item.descriptor().slot.clone(),
+                        slot: cosmetics::wire_slot(*item, cosmetics).to_owned(),
                         item_id: item.id().to_owned(),
                     })
                     .collect(),
@@ -264,6 +299,101 @@ pub(super) fn exchange(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_inspector_withdraws_looks_when_the_world_hides_an_actor() {
+        use protocol::{
+            ActorEvent, ActorKind, ActorMetadata, ActorMetadataUpdateEvent, ActorMetadataValue,
+            ActorSpawnEvent, PlayerListEntry, PlayerListUpdateEvent, WorldBootstrap, WorldEvent,
+        };
+        use std::sync::Arc;
+
+        let mut stream = WorldStream::new(WorldBootstrap {
+            dimension: 0,
+            local_player_runtime_id: 1,
+            local_player_unique_id: 1,
+            player_position: [0.0; 3],
+            world_spawn_position: [0; 3],
+            air_network_id: 0,
+            block_network_ids_are_hashes: false,
+        });
+        let uuid = [2; 16];
+        let skin = client_shell::player_skin::LocalPlayerSkin::generated_default("River");
+        for (sequence, event) in [
+            ActorEvent::Spawn(ActorSpawnEvent {
+                dimension: 0,
+                unique_id: 2,
+                runtime_id: 2,
+                kind: ActorKind::Player {
+                    uuid,
+                    username: "River".into(),
+                },
+                position: [0.0; 3],
+                velocity: [0.0; 3],
+                pitch: 0.0,
+                yaw: 0.0,
+                head_yaw: 0.0,
+                body_yaw: 0.0,
+                held_item: Default::default(),
+                metadata: Arc::from([]),
+                attributes: Arc::from([]),
+                properties: Arc::from([]),
+                links: Arc::from([]),
+            }),
+            ActorEvent::PlayerList(PlayerListUpdateEvent {
+                entries: [PlayerListEntry::Add {
+                    uuid,
+                    unique_id: 2,
+                    username: "River".into(),
+                    verified: true,
+                    xuid: "42".into(),
+                    skin: skin.player_skin(),
+                }]
+                .into(),
+            }),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            stream
+                .submit(sequence as u64 + 1, WorldEvent::Actor(event))
+                .unwrap();
+        }
+        let spawn_revision = stream.authority().actor(2).unwrap().spawn_revision;
+        let mut state = State::default();
+        state.set_peers(vec![Peer {
+            identity: "42".into(),
+            runtime_id: 2,
+            spawn_revision,
+        }]);
+        let hats = [RemoteHat {
+            runtime_id: 2,
+            spawn_revision,
+            hat: render_model::hats::fixture::bunny(),
+        }]
+        .into_iter()
+        .collect();
+        assert_eq!(state.inspectable_looks(&stream, &hats).len(), 1);
+        stream
+            .submit(
+                3,
+                WorldEvent::Actor(ActorEvent::Metadata(ActorMetadataUpdateEvent {
+                    dimension: 0,
+                    runtime_id: 2,
+                    metadata: [ActorMetadata {
+                        key: 0,
+                        value: ActorMetadataValue::Flags(
+                            1 << protocol_ids::ActorFlag::Invisible.wire_value(),
+                        ),
+                    }]
+                    .into(),
+                    properties: Arc::from([]),
+                    tick: 0,
+                })),
+            )
+            .unwrap();
+        assert!(state.inspectable_looks(&stream, &hats).is_empty());
+    }
 
     #[test]
     fn peer_aliases_and_duplicates_preserve_distance_order() {

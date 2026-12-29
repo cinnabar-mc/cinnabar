@@ -515,11 +515,7 @@ fn cosmetic_keyboard_focus_never_equips_unowned_items() {
     Arc::make_mut(&mut menu.skins.dressing_room).section =
         launcher::dressing_room::DressingRoomSection::Cosmetics;
     let actions = menu.dressing_room_focus();
-    assert!(
-        actions.contains(&MenuAction::DressingRoom(Action::SelectCosmetic(Some(
-            free
-        ))))
-    );
+    assert!(actions.contains(&MenuAction::DressingRoom(Action::InspectCosmetic(free))));
     assert!(
         !actions.contains(&MenuAction::DressingRoom(Action::SelectCosmetic(Some(
             locked
@@ -579,15 +575,11 @@ fn cosmetic_selection_updates_local_presentation_without_sending_a_skin_change()
             )))
         );
     }
+    assert!(actions.contains(&MenuAction::DressingRoom(Action::InspectCosmetic(back))));
     assert!(
-        actions.contains(&MenuAction::DressingRoom(Action::SelectCosmetic(Some(
-            back
-        ))))
-    );
-    assert!(
-        !actions.contains(&MenuAction::DressingRoom(Action::SelectCosmetic(Some(
+        !actions.contains(&MenuAction::DressingRoom(Action::InspectCosmetic(
             render_model::hats::fixture::bunny(),
-        ))))
+        )))
     );
     assert_eq!(local.cosmetics, vec![render_model::hats::fixture::bunny()]);
     menu.activate(MenuAction::DressingRoom(Action::SelectCosmetic(None)));
@@ -620,10 +612,10 @@ fn slot_tabs_keep_equipped_items_when_confirmed_twice() {
 }
 
 #[test]
-fn equipping_and_removing_a_cosmetic_keeps_focus_on_its_tile() {
-    let tile = MenuAction::DressingRoom(Action::SelectCosmetic(Some(
-        render_model::hats::fixture::dragon_wings(),
-    )));
+fn inspecting_a_tile_only_previews_and_equip_keeps_focus_on_its_button() {
+    let item = render_model::hats::fixture::dragon_wings();
+    let tile = MenuAction::DressingRoom(Action::InspectCosmetic(item));
+    let equip = MenuAction::DressingRoom(Action::ToggleDescribedCosmetic(item));
     let mut menu = MenuRuntime::new(false, 2, "fixture".to_owned());
     let mut local = menu.skins.player_skin.clone();
     let mut world = None;
@@ -634,20 +626,14 @@ fn equipping_and_removing_a_cosmetic_keeps_focus_on_its_tile() {
     )));
     menu.activate(MenuAction::DressingRoom(Action::SelectCosmetic(None)));
     wait(&mut menu, &mut local, &mut world);
-    let index = |menu: &MenuRuntime| {
-        menu.dressing_room_focus()
-            .iter()
-            .position(|action| *action == tile)
-            .unwrap()
-    };
-    menu.nav.focused = index(&menu);
-    let bare = menu.nav.focused;
+    menu.activate(tile);
+    assert!(local.cosmetics.is_empty());
+    assert_eq!(menu.wardrobe_preview_cosmetics().as_ref(), &[item]);
     for worn in [1, 0] {
-        menu.activate(tile);
+        menu.activate(equip);
         wait(&mut menu, &mut local, &mut world);
         assert_eq!(local.cosmetics.len(), worn);
-        assert_eq!(menu.nav.focused, index(&menu));
-        assert_eq!(menu.nav.focused == bare, worn == 0);
+        assert_eq!(menu.dressing_room_focus()[menu.nav.focused], equip);
     }
 }
 
@@ -719,7 +705,7 @@ fn an_ownership_grant_keeps_focus_on_the_same_tile() {
     assert_ne!(menu.nav.focused, before, "owned items move to the front");
     assert_eq!(
         menu.dressing_room_focus()[menu.nav.focused],
-        MenuAction::DressingRoom(Action::SelectCosmetic(Some(granted)))
+        MenuAction::DressingRoom(Action::InspectCosmetic(granted))
     );
     cosmetics::set_ownership("", &[]);
     let chosen = MenuAction::DressingRoom(Action::InspectCosmetic(other));
@@ -792,8 +778,8 @@ fn pet_filter_lists_the_parrot_without_changing_equipped_cosmetics() {
         CosmeticCategory::Pet,
     )));
     let focus = menu.dressing_room_focus();
-    assert!(focus.contains(&MenuAction::DressingRoom(Action::SelectCosmetic(Some(pet)))));
-    assert!(!focus.contains(&MenuAction::DressingRoom(Action::SelectCosmetic(Some(hat)))));
+    assert!(focus.contains(&MenuAction::DressingRoom(Action::InspectCosmetic(pet))));
+    assert!(!focus.contains(&MenuAction::DressingRoom(Action::InspectCosmetic(hat))));
     assert_eq!(menu.skins.dressing_room.selected_cosmetics, equipped);
 }
 

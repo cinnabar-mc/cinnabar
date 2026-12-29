@@ -28,6 +28,7 @@ pub(crate) use custom::import_picked;
 mod default_capes;
 mod default_capes_loader;
 mod edits;
+pub(crate) mod outfits;
 pub use capes::{delete_cape, import_cape, rename_cape, select_cape};
 pub use default_capes_loader::merge as merge_default_capes;
 #[cfg(not(test))]
@@ -226,18 +227,26 @@ fn read_library(
                     })
                 })
         });
-    let selected = selected.or_else(|| {
-        skins.push(DressingRoomSkin {
-            id: "current".to_owned(),
-            name: "Current skin".to_owned(),
-            path: layout.player_skin_asset().to_string_lossy().into_owned(),
-            imported: false,
-            model: fallback.model(),
-            engine_version: fallback.engine_version.clone(),
-            skin: fallback.standard_skin(),
-        });
-        Some(skins.len() - 1)
-    });
+    let outfits = if equipped_only {
+        Arc::default()
+    } else {
+        outfits::load(layout)
+    };
+    let retains_current = outfits.iter().any(|outfit| outfit.skin == "current");
+    let restored_current = (retains_current
+        || (!equipped_only && preferences.selected.as_deref() == Some("current")))
+    .then(|| LocalPlayerSkin::load_base(layout, "").0);
+    let selected = if selected.is_none() || restored_current.is_some() {
+        let current = restored_current.as_ref().unwrap_or(fallback);
+        skins.push(current_skin(layout, current));
+        if preferences.selected.as_deref() == Some("current") && restored_current.is_some() {
+            Some(skins.len() - 1)
+        } else {
+            selected.or(Some(skins.len() - 1))
+        }
+    } else {
+        selected
+    };
     let mut capes = default_capes_loader::cached(layout);
     capes.extend(capes::load(layout, preferences.capes));
     let selected_cape = preferences
@@ -250,7 +259,21 @@ fn read_library(
         capes: capes.into(),
         selected_cape,
         selected_cosmetics: preferences.selected_cosmetics,
+        outfits,
         ..Default::default()
+    }
+}
+
+/// Builds the wardrobe entry for the install's fallback skin.
+fn current_skin(layout: &InstallLayout, skin: &LocalPlayerSkin) -> DressingRoomSkin {
+    DressingRoomSkin {
+        id: "current".to_owned(),
+        name: "Current skin".to_owned(),
+        path: layout.player_skin_asset().to_string_lossy().into_owned(),
+        imported: false,
+        model: skin.model(),
+        engine_version: skin.engine_version.clone(),
+        skin: skin.standard_skin(),
     }
 }
 
@@ -352,17 +375,21 @@ fn save(layout: &InstallLayout, view: &DressingRoomView) -> Result<(), String> {
             })
             .collect(),
     };
-    fs::create_dir_all(&layout.user_config_root).map_err(|error| error.to_string())?;
-    let path = layout.skin_selection_file();
-    let temp = path.with_extension(format!("{}.tmp", std::process::id()));
     let bytes = serde_json::to_vec_pretty(&preferences).map_err(|error| error.to_string())?;
     if bytes.len() as u64 > MAX_PREFERENCES_BYTES {
         return Err("The skin library could not be saved because it is too large.".to_owned());
     }
+    write_selection(layout, &layout.skin_selection_file(), &bytes)
+}
+
+/// Publishes a complete wardrobe document or leaves the previous one in place.
+fn write_selection(layout: &InstallLayout, path: &Path, bytes: &[u8]) -> Result<(), String> {
+    fs::create_dir_all(&layout.user_config_root).map_err(|error| error.to_string())?;
+    let temp = path.with_extension(format!("{}.tmp", std::process::id()));
     fs::write(&temp, bytes).map_err(|error| error.to_string())?;
     fs::rename(&temp, path).map_err(|error| {
         let _ = fs::remove_file(temp);
-        format!("The skin selection could not be saved: {error}")
+        format!("The wardrobe could not be saved: {error}")
     })
 }
 
@@ -562,10 +589,12 @@ pub(crate) fn toggle_cosmetic(
     hat: Option<cosmetics::Item>,
 ) -> Result<(), String> {
     if let Some(item) = hat {
+        let item = cosmetics::Item::from_id(item.id()).ok_or("This cosmetic is unavailable.")?;
         if !item.is_owned() {
             return Err("This item is not owned.".to_owned());
         }
-        let slot = item.descriptor().slot.clone();
+        cosmetics::normalize_slots(&mut view.selected_cosmetics);
+        let slot = item.descriptor().equipment_slot().to_owned();
         let selected = view
             .selected_cosmetics
             .get(&slot)

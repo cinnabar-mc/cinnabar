@@ -17,7 +17,7 @@ pub use ownership::{owns, set_ownership};
 pub mod test_support;
 
 /// Number of supported slots, checked against the pinned wire schema.
-pub const SLOT_COUNT: usize = 6;
+pub const SLOT_COUNT: usize = 7;
 pub const MAX_ITEMS: usize = 256;
 pub const MAX_ASSET_BYTES: usize = 1024 * 1024;
 pub type Slots = BTreeMap<String, Option<String>>;
@@ -69,6 +69,24 @@ pub struct Descriptor {
     pub attachment_bone: String,
     pub offset: [f32; 3],
     pub render_flags: RenderFlags,
+}
+
+impl Descriptor {
+    /// Returns the wardrobe and render lane while retaining the published catalog slot.
+    pub fn equipment_slot(&self) -> &str {
+        let cape = cloth_cape_slot();
+        if self.slot == cape.legacy_slot && self.tags.iter().any(|tag| *tag == cape.tag) {
+            &cape.equipment_slot
+        } else {
+            &self.slot
+        }
+    }
+
+    /// Reports whether a verified cloth controller can classify a legacy catalog entry.
+    pub fn needs_cloth_classification(&self) -> bool {
+        let cape = cloth_cape_slot();
+        self.slot == cape.legacy_slot && self.equipment_slot() == self.slot
+    }
 }
 
 /// An immutable admitted item; handles remain valid when a catalog refreshes.
@@ -241,6 +259,75 @@ pub fn known_slots() -> &'static [String] {
     })
 }
 
+#[derive(Deserialize)]
+struct ClothCapeSlot {
+    tag: String,
+    legacy_slot: String,
+    equipment_slot: String,
+}
+
+/// Reads the alias and the new lane from the server schema.
+fn cloth_cape_slot() -> &'static ClothCapeSlot {
+    static SLOT: OnceLock<ClothCapeSlot> = OnceLock::new();
+    SLOT.get_or_init(|| {
+        let schema: serde_json::Value =
+            serde_json::from_str(include_str!("../../../core/cinnabarapi/schema/v1.json"))
+                .expect("pinned API schema");
+        serde_json::from_value(schema["$defs"]["CosmeticSlot"]["x-cloth-cape"].clone())
+            .expect("cloth cape equipment slot")
+    })
+}
+
+/// The reserved catalog tag for items assigned to the independent cloth cape slot.
+pub fn cloth_cape_tag() -> &'static str {
+    &cloth_cape_slot().tag
+}
+
+/// Uses the legacy wire slot for a solo cape so an older peer can still draw it.
+pub fn wire_slot(item: Item, items: &[Item]) -> &'static str {
+    let descriptor = item.descriptor();
+    let slot = descriptor.equipment_slot();
+    if slot == cloth_cape_slot().equipment_slot
+        && !items
+            .iter()
+            .any(|other| other.descriptor().equipment_slot() == descriptor.slot)
+    {
+        &descriptor.slot
+    } else {
+        slot
+    }
+}
+
+/// Moves an old cloth cape selection once the catalog can identify it.
+pub fn normalize_slots(slots: &mut Slots) {
+    let cape = cloth_cape_slot();
+    if slots
+        .get(&cape.legacy_slot)
+        .and_then(Option::as_deref)
+        .and_then(Item::from_id)
+        .is_some_and(|item| item.descriptor().equipment_slot() == cape.equipment_slot)
+    {
+        let selection = slots
+            .remove(&cape.legacy_slot)
+            .expect("recognized legacy selection");
+        slots
+            .entry(cape.equipment_slot.clone())
+            .or_insert(selection);
+    }
+}
+
+/// Returns one currently owned selection, accepting an old cape saved in the back slot.
+pub fn worn_in(slots: &Slots, slot: &str) -> Option<Item> {
+    let cape = cloth_cape_slot();
+    let saved = slots.get(slot).or_else(|| {
+        (slot == cape.equipment_slot)
+            .then(|| slots.get(&cape.legacy_slot))
+            .flatten()
+    })?;
+    let item = Item::from_id(saved.as_deref()?)?;
+    (item.descriptor().equipment_slot() == slot && item.is_owned()).then_some(item)
+}
+
 /// Rejects unsafe metadata while ignoring item kinds this client cannot render.
 pub fn supported(item: &Descriptor) -> bool {
     known_slot(&item.slot)
@@ -274,7 +361,7 @@ pub fn valid_asset(asset: &Asset) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-/// Resolves only supported, free or explicitly entitled selections in their declared slot.
+/// Resolves compatible selections, giving an explicit cape choice precedence over the alias.
 pub fn resolve(slots: &Slots, owns: impl Fn(&str) -> bool) -> Vec<Item> {
     slots
         .iter()
@@ -284,7 +371,10 @@ pub fn resolve(slots: &Slots, owns: impl Fn(&str) -> bool) -> Vec<Item> {
             }
             let item = Item::from_id(id.as_deref()?)?;
             let descriptor = item.descriptor();
-            (descriptor.slot == *slot && (descriptor.free || owns(&descriptor.id))).then_some(item)
+            let equipment_slot = descriptor.equipment_slot();
+            let matches_slot = equipment_slot == slot
+                || (descriptor.slot == *slot && !slots.contains_key(equipment_slot));
+            (matches_slot && (descriptor.free || owns(&descriptor.id))).then_some(item)
         })
         .collect()
 }

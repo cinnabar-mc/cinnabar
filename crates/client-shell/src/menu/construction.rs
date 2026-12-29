@@ -132,6 +132,7 @@ impl MenuRuntime {
                 address: field_editor(MenuField::Address),
                 port: field_editor(MenuField::Port),
                 skin_name: field_editor(MenuField::SkinName),
+                cosmetic_query: field_editor(MenuField::CosmeticQuery),
                 friend_query: field_editor(MenuField::FriendQuery),
                 settings_query: field_editor(MenuField::SettingsQuery),
                 storage_query: field_editor(MenuField::StorageQuery),

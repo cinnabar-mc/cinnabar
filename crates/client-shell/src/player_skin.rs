@@ -41,23 +41,7 @@ impl LocalPlayerSkin {
     #[must_use]
     #[cfg(not(target_arch = "wasm32"))]
     pub fn load(layout: &InstallLayout, display_name: &str) -> Self {
-        let path = layout.player_skin_asset();
-        let (rgba8, side, has_asset) = match load_normalized_skin(&path) {
-            Ok((rgba8, side)) => (rgba8, side, true),
-            Err(reason) => {
-                bevy::log::warn!(
-                    path = %path.display(),
-                    reason = %reason,
-                    "local player skin unavailable; using the default skin"
-                );
-                (
-                    render_model::default_actor_skin_rgba8(),
-                    render_api::CLASSIC_SKIN_SIDE,
-                    false,
-                )
-            }
-        };
-        let mut skin = Self::from_rgba8(rgba8, side, display_name);
+        let (mut skin, has_asset) = Self::load_base(layout, display_name);
         let catalog = catalog::load_equipped(layout, &skin);
         let selected = catalog.selected_skin().and_then(|selected| {
             if !has_asset && selected.id == "current" {
@@ -80,6 +64,28 @@ impl LocalPlayerSkin {
         skin.default_fallback = !has_asset && selected.is_some_and(|entry| entry.id == "current");
         skin.cosmetics = cosmetics::resolve(&catalog.selected_cosmetics, cosmetics::owns);
         skin
+    }
+
+    /// Loads the install's original skin independently of any saved wardrobe selection.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn load_base(layout: &InstallLayout, display_name: &str) -> (Self, bool) {
+        let path = layout.player_skin_asset();
+        let (rgba8, side, has_asset) = match load_normalized_skin(&path) {
+            Ok((rgba8, side)) => (rgba8, side, true),
+            Err(reason) => {
+                bevy::log::warn!(
+                    path = %path.display(),
+                    reason = %reason,
+                    "local player skin unavailable; using the default skin"
+                );
+                (
+                    render_model::default_actor_skin_rgba8(),
+                    render_api::CLASSIC_SKIN_SIDE,
+                    false,
+                )
+            }
+        };
+        (Self::from_rgba8(rgba8, side, display_name), has_asset)
     }
 
     /// A default-skinned identity, for construction sites without a loaded PNG (e.g. tests).

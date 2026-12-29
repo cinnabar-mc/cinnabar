@@ -52,6 +52,12 @@
     },
     {
       "$ref": "#/$defs/XboxLinkCodeResponse"
+    },
+    {
+      "$ref": "#/$defs/NewsResponse"
+    },
+    {
+      "$ref": "#/$defs/ServersResponse"
     }
   ],
   "$defs": {
@@ -189,6 +195,9 @@
         },
         {
           "$ref": "#/$defs/AccountLink"
+        },
+        {
+          "$ref": "#/$defs/ServerPlay"
         }
       ]
     },
@@ -326,6 +335,9 @@
         },
         {
           "$ref": "#/$defs/AccountLinkResult"
+        },
+        {
+          "$ref": "#/$defs/ServersChanged"
         }
       ]
     },
@@ -429,7 +441,7 @@
       }
     },
     "LookupResult": {
-      "description": "Each array contains only matches from the corresponding request array. cinnabar_uuids may be omitted when no UUID array was requested.",
+      "description": "Each array contains only matches from the corresponding request array. cinnabar_uuids may be omitted when no UUID array was requested. contributors repeats the matches that belong to contributors and is omitted when there are none.",
       "type": "object",
       "required": [
         "type",
@@ -455,6 +467,20 @@
           "maxItems": 128,
           "items": {
             "$ref": "#/$defs/Uuid"
+          }
+        },
+        "contributors": {
+          "type": "array",
+          "maxItems": 256,
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Xuid"
+              },
+              {
+                "$ref": "#/$defs/Uuid"
+              }
+            ]
           }
         }
       }
@@ -566,14 +592,20 @@
       "type": "string",
       "maxLength": 48,
       "pattern": "^([a-z0-9_.-]+:)?[a-z0-9_.-]+$",
-      "description": "Known slots are head, back, face, body, pet and aura. Receivers ignore unknown slots.",
+      "description": "Receivers ignore unknown slots. Cloth capes can use their own equipment slot.",
+      "x-cloth-cape": {
+        "tag": "cloth_cape",
+        "legacy_slot": "back",
+        "equipment_slot": "cape"
+      },
       "x-known-slots": [
         "head",
         "back",
         "face",
         "body",
         "pet",
-        "aura"
+        "aura",
+        "cape"
       ]
     },
     "CosmeticItemId": {
@@ -1113,6 +1145,16 @@
               "$ref": "#/$defs/EmoteId"
             }
           ]
+        },
+        "tags": {
+          "type": "array",
+          "maxItems": 16,
+          "description": "Collections that grant a restricted emote, such as contributor. Absent means none.",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
         },
         "display_name": {
           "type": "string",
@@ -1674,6 +1716,316 @@
         },
         "expires_in": {
           "const": 600
+        }
+      }
+    },
+    "EditorialId": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[a-z0-9][a-z0-9-]*$"
+    },
+    "HttpsUrl": {
+      "type": "string",
+      "maxLength": 2048,
+      "pattern": "^https://[^\\s]+$"
+    },
+    "NewsItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "summary",
+        "url",
+        "publishedAt"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/EditorialId"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "pattern": "\\S"
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "pattern": "\\S"
+        },
+        "url": {
+          "$ref": "#/$defs/HttpsUrl"
+        },
+        "imageUrl": {
+          "$ref": "#/$defs/HttpsUrl"
+        },
+        "publishedAt": {
+          "description": "Earliest public release time, in RFC 3339 UTC with second precision.",
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+        },
+        "tag": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "\\S"
+        }
+      }
+    },
+    "NewsResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "items"
+      ],
+      "properties": {
+        "items": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "$ref": "#/$defs/NewsItem"
+          }
+        }
+      }
+    },
+    "ServerHost": {
+      "type": "string",
+      "maxLength": 253,
+      "pattern": "^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$"
+    },
+    "ServerArt": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "ServerEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "summary",
+        "join_host",
+        "join_port",
+        "match_hosts",
+        "match_suffixes",
+        "experience_ids"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/EditorialId"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "\\S"
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "pattern": "\\S"
+        },
+        "join_host": {
+          "$ref": "#/$defs/ServerHost"
+        },
+        "join_port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "match_hosts": {
+          "type": "array",
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/ServerHost"
+          }
+        },
+        "match_suffixes": {
+          "type": "array",
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/ServerHost"
+          }
+        },
+        "experience_ids": {
+          "type": "array",
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9-]{1,64}$"
+          }
+        },
+        "website_url": {
+          "$ref": "#/$defs/HttpsUrl"
+        },
+        "icon": {
+          "$ref": "#/$defs/ServerArt"
+        },
+        "banner": {
+          "$ref": "#/$defs/ServerArt"
+        }
+      }
+    },
+    "ServerRelationship": {
+      "enum": [
+        "paid",
+        "partner",
+        "pick"
+      ]
+    },
+    "ServerPlacement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "server_id",
+        "relationship"
+      ],
+      "properties": {
+        "server_id": {
+          "$ref": "#/$defs/EditorialId"
+        },
+        "relationship": {
+          "$ref": "#/$defs/ServerRelationship"
+        }
+      }
+    },
+    "PlacementEdit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "server_id",
+        "relationship",
+        "position",
+        "starts_at",
+        "ends_at",
+        "enabled"
+      ],
+      "properties": {
+        "server_id": {
+          "$ref": "#/$defs/EditorialId"
+        },
+        "relationship": {
+          "$ref": "#/$defs/ServerRelationship"
+        },
+        "position": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "starts_at": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "ends_at": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "enabled": {
+          "type": "boolean"
+        }
+      }
+    },
+    "PopularSettings": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "popular_public_enabled"
+      ],
+      "properties": {
+        "popular_public_enabled": {
+          "type": "boolean"
+        }
+      }
+    },
+    "ServersResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "revision",
+        "servers",
+        "placements",
+        "popular"
+      ],
+      "properties": {
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "servers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ServerEntry"
+          }
+        },
+        "placements": {
+          "type": "array",
+          "maxItems": 3,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/ServerPlacement"
+          }
+        },
+        "popular": {
+          "type": "array",
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/EditorialId"
+          }
+        }
+      }
+    },
+    "ServerPlay": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "server",
+        "placed"
+      ],
+      "properties": {
+        "type": {
+          "const": "server_play"
+        },
+        "server": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EditorialId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "placed": {
+          "type": "boolean"
+        }
+      }
+    },
+    "ServersChanged": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "revision"
+      ],
+      "properties": {
+        "type": {
+          "const": "servers_changed"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
         }
       }
     }

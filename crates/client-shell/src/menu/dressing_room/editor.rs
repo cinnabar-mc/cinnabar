@@ -1,5 +1,6 @@
 //! Modal editing shares the launcher's bounded text editor and focus ownership.
 
+use crate::player_skin::catalog::outfits::Edit;
 use launcher::dressing_room::{SkinEditor, SkinEditorMode, SkinEditorTarget};
 use {
     super::*,
@@ -53,6 +54,19 @@ impl MenuRuntime {
                 .get(index)
                 .filter(|entry| entry.imported)
                 .map(|entry| entry.name.clone()),
+            SkinEditorTarget::Outfit => {
+                let room = &self.skins.dressing_room;
+                room.outfits
+                    .get(index)
+                    .map(|outfit| outfit.name.clone())
+                    .or_else(|| {
+                        (mode == SkinEditorMode::Rename
+                            && index == room.outfits.len()
+                            && index < launcher::dressing_room::MAX_OUTFITS
+                            && room.selected.is_some())
+                        .then(String::new)
+                    })
+            }
         };
         let Some(name) = name else {
             return;
@@ -99,6 +113,7 @@ impl MenuRuntime {
         let job = match editor.target {
             SkinEditorTarget::Skin => Job::Rename(editor.index, name),
             SkinEditorTarget::Cape => Job::RenameCape(editor.index, name),
+            SkinEditorTarget::Outfit => Job::Outfit(Edit::Name(editor.index, name)),
         };
         self.queue_skin_job(job);
     }
@@ -116,6 +131,7 @@ impl MenuRuntime {
         self.queue_skin_job(match editor.target {
             SkinEditorTarget::Skin => Job::Delete(editor.index),
             SkinEditorTarget::Cape => Job::DeleteCape(editor.index),
+            SkinEditorTarget::Outfit => Job::Outfit(Edit::Delete(editor.index)),
         });
     }
 
@@ -134,6 +150,16 @@ impl MenuRuntime {
             }
             (SkinEditorTarget::Cape, SkinEditorMode::Delete) => {
                 Action::BeginDeleteCape(editor.index)
+            }
+            (SkinEditorTarget::Outfit, SkinEditorMode::Rename) => {
+                if editor.index == self.skins.dressing_room.outfits.len() {
+                    Action::SaveOutfit
+                } else {
+                    Action::RenameOutfit(editor.index)
+                }
+            }
+            (SkinEditorTarget::Outfit, SkinEditorMode::Delete) => {
+                Action::DeleteOutfit(editor.index)
             }
         });
         self.nav.focused = self

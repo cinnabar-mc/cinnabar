@@ -18,6 +18,9 @@ impl MenuAction {
             Self::AddAddress => Some(MenuField::Address),
             Self::AddPort => Some(MenuField::Port),
             Self::EditSkinName => Some(MenuField::SkinName),
+            Self::DressingRoom(crate::dressing_room::Action::SearchCosmetics) => {
+                Some(MenuField::CosmeticQuery)
+            }
             Self::SearchFriends => Some(MenuField::FriendQuery),
             Self::SearchSettings => Some(MenuField::SettingsQuery),
             Self::SettingsStorage(super::settings_storage::StorageAction::Search) => {

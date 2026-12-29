@@ -53,7 +53,7 @@ pub(crate) struct ActorObservations<'w> {
     effects: Option<Res<'w, client_interaction::movement::LocalMovementEffectTimeline>>,
     ui: Option<Res<'w, UiRuntimeResource>>,
     #[cfg(not(target_arch = "wasm32"))]
-    menu: Option<Res<'w, client_shell::menu::MenuRuntime>>,
+    menu: Option<ResMut<'w, client_shell::menu::MenuRuntime>>,
     #[cfg(target_arch = "wasm32")]
     options: Res<'w, crate::browser_input::BrowserOptions>,
     ui_presentation: Option<Res<'w, UiPresentationResource>>,
@@ -197,7 +197,7 @@ pub(crate) fn advance_actor_frame(
         effects,
         ui,
         #[cfg(not(target_arch = "wasm32"))]
-        menu,
+        mut menu,
         #[cfg(target_arch = "wasm32")]
         options,
         ui_presentation,
@@ -294,6 +294,15 @@ pub(crate) fn advance_actor_frame(
         &time,
         &mut shared_state,
     );
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(menu) = menu.as_mut().filter(|menu| menu.inspecting_cosmetics()) {
+        let looks = stream.map_or_else(Vec::new, |stream| {
+            shared_state.inspectable_looks(stream, &shared.hats)
+        });
+        if menu.inspected_players() != looks {
+            menu.set_inspected_players(looks);
+        }
+    }
     let hide_hand = {
         #[cfg(not(target_arch = "wasm32"))]
         let options = menu.as_ref().map(|menu| menu.settings_snapshot().0);

@@ -19,6 +19,7 @@ pub(super) fn apply(view: &mut DressingRoomView, job: Job) -> Result<(), String>
             view.selected_cape = index;
         }
         Job::SelectCosmetic(item) => crate::player_skin::catalog::toggle_cosmetic(view, item)?,
+        Job::Outfit(edit) => crate::player_skin::catalog::outfits::edit(None, view, edit)?,
         Job::Model(model) => {
             let index = view.selected.ok_or("Select an imported skin first.")?;
             let geometry = catalog::geometry(view, model)?;

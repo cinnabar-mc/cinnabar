@@ -4,6 +4,11 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+mod outfits;
+pub use outfits::{MAX_OUTFITS, Outfit};
+mod inspection;
+pub use inspection::{PlayerLook, PlayerLookKey};
+
 pub const STARTER_SKIN_NAMES: [&str; 2] = [
     assets::starter_skins::STARTER_SKIN_SOURCES[0].name,
     assets::starter_skins::STARTER_SKIN_SOURCES[1].name,
@@ -56,6 +61,7 @@ pub enum Action {
     SetSection(DressingRoomSection),
     SetCosmeticCategory(CosmeticCategory),
     ToggleOwnedCosmetics,
+    SearchCosmetics,
     Select(usize),
     Import,
     ImportCape,
@@ -63,9 +69,14 @@ pub enum Action {
     SelectCosmetic(Option<cosmetics::Item>),
     /// Describes an item without wearing it.
     InspectCosmetic(cosmetics::Item),
+    InspectPlayer(PlayerLookKey),
     /// Equips or removes the described item.
     ToggleDescribedCosmetic(cosmetics::Item),
     ClearCosmeticSlot(CosmeticCategory),
+    SaveOutfit,
+    ApplyOutfit(usize),
+    RenameOutfit(usize),
+    DeleteOutfit(usize),
     SetModel(SkinModel),
     BeginRename(usize),
     BeginDelete(usize),
@@ -97,7 +108,7 @@ macro_rules! wardrobe_tabs {
     };
 }
 
-wardrobe_tabs! { DressingRoomSection { Skins => "Skins", Capes => "Capes", Cosmetics => "Cosmetics" } }
+wardrobe_tabs! { DressingRoomSection { Skins => "Skins", Capes => "Capes", Cosmetics => "Cosmetics", Outfits => "Outfits", Inspector => "Inspect" } }
 wardrobe_tabs! {
     CosmeticCategory {
         All => "All",
@@ -107,6 +118,7 @@ wardrobe_tabs! {
         Body => "Body",
         Pet => "Pet",
         Aura => "Aura",
+        Cape => "Cape",
     }
 }
 
@@ -145,7 +157,7 @@ pub fn collection_name(item: cosmetics::Item) -> String {
         .descriptor()
         .tags
         .iter()
-        .find(|tag| ![FREE_TAG, EXCLUSIVE_TAG].contains(&tag.as_str()))
+        .find(|tag| ![FREE_TAG, EXCLUSIVE_TAG, cosmetics::cloth_cape_tag()].contains(&tag.as_str()))
         .map_or_else(|| "other".to_owned(), |tag| tag.replace(['_', '-'], " "));
     if let Some(first) = name.get_mut(..1) {
         first.make_ascii_uppercase();
@@ -156,17 +168,8 @@ pub fn collection_name(item: cosmetics::Item) -> String {
 /// The player-facing name of an item's equipment slot.
 pub fn slot_label(item: cosmetics::Item) -> &'static str {
     CosmeticCategory::slots()
-        .find(|category| category.includes_slot(&item.descriptor().slot))
+        .find(|category| category.includes_slot(item.descriptor().equipment_slot()))
         .map_or("", CosmeticCategory::label)
-}
-
-/// What choosing a gallery tile does: owned items toggle, unowned ones only describe themselves.
-pub fn gallery_action(item: cosmetics::Item) -> Action {
-    if item.is_owned() {
-        Action::SelectCosmetic(Some(item))
-    } else {
-        Action::InspectCosmetic(item)
-    }
 }
 
 fn listed(item: cosmetics::Item) -> bool {
@@ -188,6 +191,7 @@ pub enum SkinEditorMode {
 pub enum SkinEditorTarget {
     Skin,
     Cape,
+    Outfit,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -225,6 +229,7 @@ pub struct DressingRoomView {
     pub section: DressingRoomSection,
     pub cosmetic_category: CosmeticCategory,
     pub owned_cosmetics_only: bool,
+    pub cosmetic_query: String,
     /// The item last chosen in the gallery, worn or not.
     pub inspected_cosmetic: Option<cosmetics::Item>,
     pub skins: Arc<[DressingRoomSkin]>,
@@ -235,6 +240,9 @@ pub struct DressingRoomView {
     pub capes: Arc<[DressingRoomCape]>,
     pub selected_cape: Option<usize>,
     pub selected_cosmetics: cosmetics::Slots,
+    pub outfits: Arc<[Outfit]>,
+    pub nearby_looks: Arc<[PlayerLook]>,
+    pub inspected_player: Option<PlayerLookKey>,
 }
 
 impl DressingRoomView {
@@ -248,13 +256,18 @@ impl DressingRoomView {
 
     /// The owned item worn in a slot; `All` is no slot.
     pub fn worn_cosmetic(&self, category: CosmeticCategory) -> Option<cosmetics::Item> {
-        let slot = category.label().to_ascii_lowercase();
-        let item = cosmetics::Item::from_id(self.selected_cosmetics.get(&slot)?.as_deref()?)?;
-        (item.is_owned() && item.descriptor().slot == slot).then_some(item)
+        if category == CosmeticCategory::All {
+            return None;
+        }
+        cosmetics::worn_in(
+            &self.selected_cosmetics,
+            &category.label().to_ascii_lowercase(),
+        )
     }
 
     pub fn is_wearing(&self, item: cosmetics::Item) -> bool {
-        CosmeticCategory::slots().any(|category| self.worn_cosmetic(category) == Some(item))
+        cosmetics::worn_in(&self.selected_cosmetics, item.descriptor().equipment_slot())
+            == Some(item)
     }
 
     /// Whether any slot has a saved choice, including one that currently cannot be worn.
@@ -272,19 +285,22 @@ impl DressingRoomView {
                     && (item.is_owned() || !self.owned_cosmetics_only)
                     && self
                         .cosmetic_category
-                        .includes_slot(&item.descriptor().slot)
+                        .includes_slot(item.descriptor().equipment_slot())
+                    && matches_query(*item, &self.cosmetic_query.trim().to_lowercase())
             })
     }
 
     /// Groups the filtered gallery by collection, those with owned items first. Counts cover
     /// every listed item of the category, including those the ownership filter hides.
     pub fn cosmetic_collections(&self) -> Vec<CosmeticCollection> {
+        let query = self.cosmetic_query.trim().to_lowercase();
         let mut collections: Vec<CosmeticCollection> = Vec::new();
         for (index, item) in cosmetics::Item::all().into_iter().enumerate() {
             if !listed(item)
                 || !self
                     .cosmetic_category
-                    .includes_slot(&item.descriptor().slot)
+                    .includes_slot(item.descriptor().equipment_slot())
+                || !matches_query(item, &query)
             {
                 continue;
             }
@@ -327,6 +343,7 @@ impl DressingRoomView {
             actions.push(Action::SelectCosmetic(None));
         }
         actions.extend(worn.into_iter().map(Action::ClearCosmeticSlot));
+        actions.push(Action::SearchCosmetics);
         actions.push(Action::ToggleOwnedCosmetics);
         actions.extend(
             CosmeticCategory::ALL
@@ -337,7 +354,7 @@ impl DressingRoomView {
             self.cosmetic_collections()
                 .into_iter()
                 .flat_map(|collection| collection.items)
-                .map(|(_, item)| gallery_action(item)),
+                .map(|(_, item)| Action::InspectCosmetic(item)),
         );
         actions.extend(
             self.described_cosmetic()
@@ -352,6 +369,14 @@ impl DressingRoomView {
         skin.cape = self.selected_cape().map(|entry| entry.cape.clone());
         Some(skin)
     }
+}
+
+/// Matches names, collections and slots using the same terms shown by the gallery.
+fn matches_query(item: cosmetics::Item, query: &str) -> bool {
+    query.is_empty()
+        || item.name().to_lowercase().contains(query)
+        || collection_name(item).to_lowercase().contains(query)
+        || slot_label(item).to_lowercase().contains(query)
 }
 
 #[cfg(test)]
@@ -502,6 +527,35 @@ mod tests {
                 .contains(&Action::SelectCosmetic(None)),
             "a saved choice stays removable while it cannot be worn"
         );
+    }
+
+    #[test]
+    fn search_previews_without_changing_equipment_and_inspector_follows_actor_lifetime() {
+        let worn = item("flight equipped", &["wardrobe"], true);
+        let candidate = item("flight preview", &["try on"], false);
+        let mut view = wearing(&[worn]);
+        view.cosmetic_query = " TRY ON ".to_owned();
+        view.inspected_cosmetic = Some(candidate);
+        assert_eq!(view.cosmetic_collections()[0].items[0].1, candidate);
+        assert_eq!(view.preview_cosmetics(&[worn]).as_ref(), &[candidate]);
+        assert!(view.is_wearing(worn));
+        assert!(!view.is_wearing(candidate));
+        view.section = DressingRoomSection::Inspector;
+        let key = PlayerLookKey {
+            session: 1,
+            actor: 2,
+            spawn: 3,
+        };
+        view.inspected_player = Some(key);
+        view.nearby_looks = [PlayerLook {
+            key,
+            name: "RiverBuilder".into(),
+            cosmetics: [candidate].into(),
+        }]
+        .into();
+        assert_eq!(view.preview_cosmetics(&[worn]).as_ref(), &[candidate]);
+        Arc::make_mut(&mut view.nearby_looks)[0].key.spawn += 1;
+        assert_eq!(view.preview_cosmetics(&[worn]).as_ref(), &[worn]);
     }
 
     #[test]

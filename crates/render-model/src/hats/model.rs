@@ -260,8 +260,12 @@ pub(super) fn build(
     flex.resize(parents.len(), 0.0);
     rest_rotations.resize(parents.len(), Quat::IDENTITY);
     original.revalidate().ok()?;
+    let equipment_slot = item.equipment_slot();
+    if equipment_slot != item.slot && cloth.is_none() {
+        return None;
+    }
     let mut rig = HatRig {
-        slot_layer: super::ACTOR_LAYER_HAT + cosmetics::slot_index(&item.slot)? as u8,
+        slot_layer: super::ACTOR_LAYER_HAT + cosmetics::slot_index(equipment_slot)? as u8,
         is_pet,
         playback,
         companion,

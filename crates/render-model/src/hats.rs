@@ -65,7 +65,7 @@ pub struct PreparedHat {
 
 /// Verifies assets and builds the rig without holding the registry; safe to run in parallel.
 pub fn prepare(
-    descriptor: cosmetics::Descriptor,
+    mut descriptor: cosmetics::Descriptor,
     geometry: &[u8],
     texture: &[u8],
     animation: &[u8],
@@ -80,6 +80,13 @@ pub fn prepare(
             .is_some_and(|asset| !asset.verifies(animation))
     {
         return None;
+    }
+    if descriptor.needs_cloth_classification()
+        && descriptor.assets.animation.is_some()
+        && serde_json::from_slice::<cosmetics_animation::Animation>(animation)
+            .is_ok_and(|definition| definition.cloth.is_some())
+    {
+        descriptor.tags.push(cosmetics::cloth_cape_tag().to_owned());
     }
     let installed = Item::admitted(&descriptor).is_some_and(|item| {
         RIGS.read()

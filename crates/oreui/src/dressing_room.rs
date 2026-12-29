@@ -4,8 +4,10 @@ mod character;
 mod details;
 mod editor;
 mod hats;
+mod inspector;
 mod library;
 mod outfit;
+mod presets;
 #[cfg(test)]
 mod tests;
 
@@ -175,11 +177,20 @@ fn scroll_key(view: &MenuView, stacked: bool) -> std::borrow::Cow<'static, str> 
         (DressingRoomSection::Skins, true) => "dressing_room",
         (DressingRoomSection::Capes, true) => "dressing_room_capes",
         (DressingRoomSection::Cosmetics, true) => "dressing_room_hats",
+        (DressingRoomSection::Outfits, true) => "dressing_room_outfits",
+        (DressingRoomSection::Inspector, true) => "dressing_room_inspector",
         (DressingRoomSection::Skins, false) => "skin_library",
         (DressingRoomSection::Capes, false) => "cape_library",
         (DressingRoomSection::Cosmetics, false) => "hat_library",
+        (DressingRoomSection::Outfits, false) => "outfit_library",
+        (DressingRoomSection::Inspector, false) => "cosmetic_inspector",
     };
     let category = view.dressing_room.cosmetic_category;
+    if view.dressing_room.section == DressingRoomSection::Cosmetics
+        && !view.dressing_room.cosmetic_query.trim().is_empty()
+    {
+        return format!("{base}:search").into();
+    }
     if !stacked
         && view.dressing_room.section == DressingRoomSection::Cosmetics
         && category != CosmeticCategory::All

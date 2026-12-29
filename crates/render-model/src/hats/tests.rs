@@ -11,7 +11,8 @@ fn admitted_cosmetic_geometry_keeps_its_prepared_bone_bounds() {
         );
         assert_eq!(
             model.slot_layer,
-            ACTOR_LAYER_HAT + cosmetics::slot_index(&item.descriptor().slot).unwrap() as u8
+            ACTOR_LAYER_HAT
+                + cosmetics::slot_index(item.descriptor().equipment_slot()).unwrap() as u8
         );
         assert_eq!(Item::admitted(item.descriptor()), Some(item));
         let geometry = &model.geometry;
@@ -472,4 +473,30 @@ fn rigid_reach_holds_every_wind_bend_and_free_items_have_none() {
     ] {
         assert_eq!(rig(item).reach(), f32::INFINITY);
     }
+}
+#[test]
+fn legacy_cloth_cape_and_wings_have_independent_render_layers() {
+    let cape = fixture::cloth();
+    let wings = fixture::dragon_wings();
+    let back = cape.descriptor().slot.clone();
+    assert_ne!(cape.descriptor().equipment_slot(), back);
+    assert!(
+        cape.descriptor()
+            .tags
+            .iter()
+            .any(|tag| tag == cosmetics::cloth_cape_tag())
+    );
+    let mut slots = cosmetics::Slots::from([(back.clone(), Some(cape.id().into()))]);
+    assert_eq!(cosmetics::resolve(&slots, |_| true), [cape]);
+    assert_eq!(cosmetics::wire_slot(cape, &[cape]), back);
+    cosmetics::normalize_slots(&mut slots);
+    slots.insert(back.clone(), Some(wings.id().into()));
+    let resolved = cosmetics::resolve(&slots, |_| true);
+    assert_eq!(resolved, [wings, cape]);
+    assert_ne!(rig(wings).slot_layer, rig(cape).slot_layer);
+    assert_eq!(cosmetics::wire_slot(wings, &resolved), back);
+    assert_eq!(
+        cosmetics::wire_slot(cape, &resolved),
+        cape.descriptor().equipment_slot()
+    );
 }

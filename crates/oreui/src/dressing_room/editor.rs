@@ -33,6 +33,7 @@ fn description(editor: &SkinEditor) -> &'static str {
         SkinEditorTarget::Skin => {
             "This removes the imported skin from your collection. You can import it again later."
         }
+        SkinEditorTarget::Outfit => "The items in this outfit will stay in your wardrobe.",
     }
 }
 
@@ -118,17 +119,21 @@ fn draw_layout(
         error_top,
         height,
     } = layout;
-    let cape = editor.target == SkinEditorTarget::Cape;
     let rename = editor.mode == SkinEditorMode::Rename;
+    let save_outfit = editor.target == SkinEditorTarget::Outfit
+        && editor.index == view.dressing_room.outfits.len();
     let x = (size[0] - width) * 0.5;
     let y = ((size[1] - height) * 0.5).max(canvas.r(MARGIN));
     let b = [x, y, x + width, y + height];
     let span = [x + pad, x + width - pad];
-    let title = match (cape, rename) {
-        (false, true) => "RENAME SKIN",
-        (true, true) => "RENAME CAPE",
-        (false, false) => "REMOVE SKIN?",
-        (true, false) => "REMOVE CAPE?",
+    let title = match (editor.target, rename) {
+        (SkinEditorTarget::Skin, true) => "Rename skin",
+        (SkinEditorTarget::Cape, true) => "Rename cape",
+        (SkinEditorTarget::Outfit, true) if save_outfit => "Save outfit",
+        (SkinEditorTarget::Outfit, true) => "Rename outfit",
+        (SkinEditorTarget::Skin, false) => "Remove skin?",
+        (SkinEditorTarget::Cape, false) => "Remove cape?",
+        (SkinEditorTarget::Outfit, false) => "Remove outfit?",
     };
     let entrance = canvas.begin_entrance(super::super::motion::Surface::Dialog(
         super::super::modal::dialog_id(title),
@@ -213,7 +218,13 @@ fn draw_layout(
         } else {
             Variant::Destructive
         },
-        if rename { "Save name" } else { "Remove" },
+        if save_outfit {
+            "Save outfit"
+        } else if rename {
+            "Save name"
+        } else {
+            "Remove"
+        },
         (!view.dressing_room.busy && (!rename || !editor.draft.trim().is_empty())).then_some(
             command(if rename {
                 Action::SaveRename

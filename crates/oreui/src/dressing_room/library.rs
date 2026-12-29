@@ -10,7 +10,7 @@ use super::super::{
 use super::{PreviewArea, command, enabled};
 use launcher::dressing_room::{Action, CosmeticCategory, DressingRoomSection};
 use launcher::dressing_room::{cape_thumbnail_key, thumbnail_key};
-use launcher::menu::MenuView;
+use launcher::menu::{MenuField, MenuView};
 use ui::IconRef;
 use ui_engine::engine::screen::PaintError;
 
@@ -38,25 +38,19 @@ pub(super) fn toolbar(
 ) -> Result<f32, PaintError> {
     let [left, mut y, right, _] = b;
     let width = right - left;
-    let cape_tab = view.dressing_room.section == DressingRoomSection::Capes;
-    canvas.text_line(
-        "WARDROBE",
-        [left, y + canvas.r(0.2)],
-        width - canvas.r(16.0),
-        HEADER5,
-        TEXT,
-    )?;
-    let description_height = canvas.text(
-        "Choose your skin, cape and cosmetics.",
-        [left, y + canvas.r(3.0)],
-        width - canvas.r(16.0),
-        CAPTION,
-        TEXT_DIMMER,
-        false,
-    )?;
-    if view.dressing_room.section == DressingRoomSection::Cosmetics {
-        owned_switch(canvas, view, [right - canvas.r(16.0), y, right])?;
-    } else {
+    let section = view.dressing_room.section;
+    if matches!(
+        section,
+        DressingRoomSection::Skins | DressingRoomSection::Capes
+    ) {
+        let cape_tab = section == DressingRoomSection::Capes;
+        canvas.text_line(
+            section.label(),
+            [left, y + canvas.r(0.8)],
+            width - canvas.r(16.0),
+            HEADER5,
+            TEXT,
+        )?;
         let import_bounds = [right - canvas.r(14.8), y, right, y + canvas.r(4.4)];
         let import_action = command(if cape_tab {
             Action::ImportCape
@@ -79,8 +73,8 @@ pub(super) fn toolbar(
         if enabled(view) {
             canvas.hit(import_action, import_bounds)?;
         }
+        y += canvas.r(6.0);
     }
-    y += canvas.r(6.0).max(canvas.r(4.4) + description_height);
     widgets::tabs(
         canvas,
         view,
@@ -97,7 +91,19 @@ pub(super) fn toolbar(
             .unwrap_or_default(),
     )?;
     y += canvas.r(6.2);
-    if view.dressing_room.section == DressingRoomSection::Cosmetics {
+    if section == DressingRoomSection::Cosmetics {
+        let switch_left = right - canvas.r(16.0);
+        widgets::search_field(
+            canvas,
+            view,
+            [left, y, switch_left - canvas.r(1.2), y + canvas.r(4.4)],
+            &view.dressing_room.cosmetic_query,
+            "Find a cosmetic",
+            enabled(view) && view.field == Some(MenuField::CosmeticQuery),
+            enabled(view).then_some(command(Action::SearchCosmetics)),
+        )?;
+        owned_switch(canvas, view, [switch_left, y + canvas.r(0.6), right])?;
+        y += canvas.r(5.4);
         y = category_tabs(canvas, view, [left, y, right])?;
     }
     Ok(y)
@@ -204,6 +210,16 @@ pub(super) fn collection(
     let entrance = canvas.begin_entrance(Surface::Wardrobe(view.dressing_room.section));
     let [left, mut y, right, _] = b;
     let width = right - left;
+    if view.dressing_room.section == DressingRoomSection::Outfits {
+        let end = super::presets::draw(canvas, view, b, viewport)?;
+        canvas.end_entrance(entrance, [viewport[2], viewport[3]])?;
+        return Ok(end);
+    }
+    if view.dressing_room.section == DressingRoomSection::Inspector {
+        let end = super::inspector::draw(canvas, view, b, viewport)?;
+        canvas.end_entrance(entrance, [viewport[2], viewport[3]])?;
+        return Ok(end);
+    }
     let cape_tab = view.dressing_room.section == DressingRoomSection::Capes;
     if view.dressing_room.section == DressingRoomSection::Cosmetics {
         let end = super::hats::collection(canvas, view, [left, y, right, b[3]], viewport, preview)?;

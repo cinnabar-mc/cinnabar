@@ -28,7 +28,7 @@ fn unowned_cosmetics_stay_visible_and_only_describe_themselves() {
             assert!(
                 targets
                     .iter()
-                    .any(|(action, _)| { *action == command(Action::SelectCosmetic(Some(free))) })
+                    .any(|(action, _)| { *action == command(Action::InspectCosmetic(free)) })
             );
             assert!(
                 !targets.iter().any(|(action, _)| {
@@ -76,7 +76,7 @@ fn cosmetic_categories_filter_tiles_and_keep_original_thumbnail_indices() {
         ] {
             assert_eq!(
                 hits.iter()
-                    .any(|(action, _)| { *action == command(Action::SelectCosmetic(Some(item))) }),
+                    .any(|(action, _)| { *action == command(Action::InspectCosmetic(item)) }),
                 included,
                 "{category:?} gallery: {}",
                 item.name(),
@@ -231,7 +231,7 @@ fn short_windows_keep_the_equip_button_in_view_and_every_control_reachable() {
             let focus = view.dressing_room.cosmetic_focus();
             let tile = focus
                 .iter()
-                .find(|action| matches!(action, Action::SelectCosmetic(Some(_))))
+                .find(|action| matches!(action, Action::InspectCosmetic(_)))
                 .unwrap();
             for action in [
                 Action::SelectCosmetic(None),
@@ -316,9 +316,9 @@ fn busy_cosmetics_block_category_changes() {
 #[test]
 fn switching_cosmetic_categories_keeps_the_filtered_collection_visible() {
     render_model::hats::fixture::gallery();
-    let back = command(Action::SelectCosmetic(Some(
+    let back = command(Action::InspectCosmetic(
         render_model::hats::fixture::dragon_wings(),
-    )));
+    ));
     let tab = command(Action::SetCosmeticCategory(CosmeticCategory::Back));
     let mut view = view(STARTER_SKIN_NAMES.len());
     Arc::make_mut(&mut view.dressing_room).section = DressingRoomSection::Cosmetics;
@@ -426,7 +426,7 @@ fn character_stage_uses_one_baseline_above_the_rotation_hint() {
 }
 
 #[test]
-fn wardrobe_description_fits_between_the_heading_and_tabs() {
+fn wardrobe_heading_fits_beside_import_and_above_the_tabs() {
     let view = view(STARTER_SKIN_NAMES.len());
     for width in [320.0, 600.0] {
         let (_, hits, nodes) = paint(HashMap::new(), |canvas| {
@@ -442,22 +442,14 @@ fn wardrobe_description_fits_between_the_heading_and_tabs() {
             .find(|(action, _)| *action == command(Action::SetSection(DressingRoomSection::Capes)))
             .unwrap()
             .1;
-        let mut intro = text_bounds(nodes, [1280.0, 720.0])
+        let heading = text_bounds(nodes, [1280.0, 720.0])
             .into_iter()
-            .filter(|(_, bounds)| {
+            .any(|(_, bounds)| {
                 bounds.max().x() < import.min().x()
                     && bounds.min().y() >= import.min().y()
                     && bounds.max().y() < tabs.min().y()
-            })
-            .map(|(_, bounds)| bounds)
-            .collect::<Vec<_>>();
-        intro.sort_by(|left, right| left.min().y().total_cmp(&right.min().y()));
-        assert_eq!(
-            intro.len(),
-            2,
-            "the wardrobe needs a heading and description"
-        );
-        assert!(intro[0].max().y() < intro[1].min().y());
+            });
+        assert!(heading, "the section heading must remain visible");
     }
 }
 
@@ -1000,9 +992,7 @@ fn cosmetics_offer_equip_remove_and_tabs_without_skin_management_actions() {
             super::draw(canvas, &view, [width, 720.0]).unwrap();
         });
         assert!(hits.iter().any(|(action, _)| *action
-            == command(Action::SelectCosmetic(Some(
-                render_model::hats::fixture::bunny()
-            )))));
+            == command(Action::InspectCosmetic(render_model::hats::fixture::bunny()))));
         assert!(
             hits.iter()
                 .any(|(action, _)| *action

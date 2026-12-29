@@ -51,7 +51,7 @@ impl RemoteHats {
     }
 
     /// Never carries an attachment across runtime ID reuse.
-    pub(super) fn for_actor(&self, id: u64, revision: u64) -> &[Item] {
+    pub fn for_actor(&self, id: u64, revision: u64) -> &[Item] {
         self.0
             .as_ref()
             .and_then(|items| items.by_actor.get(&(id, revision)))

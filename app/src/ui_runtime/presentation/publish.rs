@@ -284,8 +284,12 @@ pub(crate) fn prepare_ui_runtime(
         });
     }
     let stream = client_world.stream();
+    #[cfg(not(target_arch = "wasm32"))]
+    let preview_cosmetics = menu_runtime.wardrobe_preview_cosmetics();
+    #[cfg(target_arch = "wasm32")]
+    let preview_cosmetics = menu_skin.cosmetics.as_slice();
     client_shell::ui_resources::update(&mut presentation, |presentation| {
-        presentation.set_preview_cosmetics(&menu_skin.cosmetics)
+        presentation.set_preview_cosmetics(preview_cosmetics.as_ref())
     });
     let menu_preview_skin = menu_skin.standard_skin();
     let preview_ready = presentation.menu_preview_skin_shown(&menu_preview_skin)

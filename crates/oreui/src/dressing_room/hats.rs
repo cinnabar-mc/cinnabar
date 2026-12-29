@@ -9,7 +9,7 @@ use crate::{
     widgets,
 };
 use launcher::{
-    dressing_room::{CosmeticCategory, CosmeticCollection, DressingRoomSection, gallery_action},
+    dressing_room::{Action, CosmeticCategory, CosmeticCollection, DressingRoomSection},
     menu::MenuView,
 };
 use ui_engine::engine::screen::PaintError;
@@ -33,7 +33,9 @@ pub(super) fn collection(
     let height = canvas.r(TILE_HEIGHT);
     let collections = view.dressing_room.cosmetic_collections();
     if collections.is_empty() {
-        let message = if view.dressing_room.owned_cosmetics_only {
+        let message = if !view.dressing_room.cosmetic_query.trim().is_empty() {
+            "No matching cosmetics. Try a different search or category."
+        } else if view.dressing_room.owned_cosmetics_only {
             "You don't own any cosmetics here yet."
         } else {
             "No cosmetics in this category."
@@ -53,7 +55,7 @@ pub(super) fn collection(
         y += canvas.r(3.0);
         for (slot, (index, item)) in collection.items.iter().enumerate() {
             let bounds = library::cell(left, y, width, height, gap, columns, slot);
-            let action = gallery_action(*item);
+            let action = Action::InspectCosmetic(*item);
             if library::scrolled_off(canvas, view, bounds, viewport, action)? {
                 continue;
             }
@@ -102,7 +104,7 @@ fn heading(
     Ok(())
 }
 
-/// Owned tiles equip on activation; unowned ones stay dimmed and only show their details.
+/// Selects an item for preview while keeping the current outfit equipped.
 pub(super) fn tile(
     canvas: &mut Canvas<'_>,
     view: &MenuView,
@@ -110,7 +112,7 @@ pub(super) fn tile(
     item: cosmetics::Item,
 ) -> Result<(), PaintError> {
     let room = &view.dressing_room;
-    let action = command(gallery_action(item));
+    let action = command(Action::InspectCosmetic(item));
     let owned = item.is_owned();
     let worn = room.is_wearing(item);
     let state = canvas.interaction(view, Some(action));

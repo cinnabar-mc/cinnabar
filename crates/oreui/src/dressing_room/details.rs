@@ -19,7 +19,7 @@ pub(super) fn draw(canvas: &mut Canvas<'_>, view: &MenuView, b: Bounds) -> Resul
     let room = &view.dressing_room;
     let Some(item) = room.described_cosmetic() else {
         return canvas.text_centred(
-            "Select a cosmetic to equip it.",
+            "Select a cosmetic to try it on.",
             b,
             CAPTION,
             TEXT_DIMMER,

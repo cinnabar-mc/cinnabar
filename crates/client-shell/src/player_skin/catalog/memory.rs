@@ -34,7 +34,12 @@ pub(crate) fn load(fallback: &LocalPlayerSkin) -> DressingRoomView {
         selected_cosmetics: fallback
             .cosmetics
             .iter()
-            .map(|item| (item.descriptor().slot.clone(), Some(item.id().to_owned())))
+            .map(|item| {
+                (
+                    item.descriptor().equipment_slot().to_owned(),
+                    Some(item.id().to_owned()),
+                )
+            })
             .collect(),
         ..Default::default()
     }
