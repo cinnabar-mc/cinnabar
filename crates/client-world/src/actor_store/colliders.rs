@@ -24,6 +24,8 @@ pub struct ActorCollider {
     pub collidable: bool,
     /// Blocks boats.
     pub stackable: bool,
+    /// Holds up players whose feet are at or above its top, even when not collidable.
+    pub falling_block: bool,
     /// Deepest overlap, per axis in blocks, that movers around the actor are ejected from.
     pub ejection_limit: [f32; 3],
 }
@@ -34,6 +36,7 @@ impl ActorCollider {
             bounds: actor.movement_collision_bounds()?,
             collidable: actor.is_collidable(),
             stackable: actor.is_stackable(),
+            falling_block: actor.entity_fact.native_class == NativeEntityClass::FallingBlock,
             ejection_limit: match actor.entity_fact.native_class {
                 NativeEntityClass::HappyGhast => HAPPY_GHAST_EJECTION_LIMIT,
                 NativeEntityClass::Shulker => actor.shulker_ejection_limit(),
@@ -43,11 +46,11 @@ impl ActorCollider {
     }
 
     /// Exact coordinates, including retained non-finite values and signed zeroes.
-    fn bits(self) -> ([[u32; 3]; 3], [bool; 2]) {
+    fn bits(self) -> ([[u32; 3]; 3], [bool; 3]) {
         let (min, max) = self.bounds;
         (
             [min, max, self.ejection_limit].map(|corner| corner.map(f32::to_bits)),
-            [self.collidable, self.stackable],
+            [self.collidable, self.stackable, self.falling_block],
         )
     }
 }
@@ -85,7 +88,9 @@ pub(super) struct ActorColliders {
 impl ActorColliders {
     /// Refreshes one actor after its pose, collision metadata or constructor changes.
     pub(super) fn update(&mut self, actor: &ActorSnapshot) {
-        let member = (actor.is_collidable() || actor.is_stackable()).then(|| Member {
+        // A falling block holds up players whatever its flags say.
+        let falling = actor.entity_fact.native_class == NativeEntityClass::FallingBlock;
+        let member = (actor.is_collidable() || actor.is_stackable() || falling).then(|| Member {
             unique_id: actor.unique_id,
             collider: ActorCollider::of(actor),
         });

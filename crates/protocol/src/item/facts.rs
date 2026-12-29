@@ -100,12 +100,7 @@ impl ItemStackFactsCache {
         // Reserve source-sized credit for the projectile or contents a later lookup may decode.
         let bytes = source.len() * 2
             + facts.display.name.as_ref().map_or(0, |name| name.len())
-            + facts
-                .display
-                .lore
-                .iter()
-                .map(|line| line.len())
-                .sum::<usize>()
+            + facts.display.lore.retained_bytes()
             + facts.display.enchantments.len() * std::mem::size_of::<(i16, u8)>();
         if bytes > MAX_FACT_BYTES {
             return facts;

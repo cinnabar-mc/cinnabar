@@ -49,7 +49,7 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
         "Crosshair & names" => "Viseur et noms",
         "Motion" => "Mouvement",
         "Quality" => "Qualité",
-        "Window & refresh rate" => "Fenêtre et fréquence de rafraîchissement",
+        "Window mode" => "Mode d’affichage",
         "Frame rate & rendering" => "Fréquence d’images et rendu",
         "Perspective" => "Perspective",
         "Interface" => "Interface",
@@ -66,7 +66,7 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
             "Désactivez le réglage VSync dans les options de lancement pour le modifier ici."
         }
         super::labels::REFRESH_CAP_HINT => {
-            "La fréquence d’images semble limitée à celle de votre écran même sans V-Sync. Vérifiez les réglages de synchronisation verticale ou G-SYNC du pilote graphique."
+            "Votre écran ou votre pilote graphique semble limiter les IPS à la fréquence de rafraîchissement même sans VSync."
         }
         "options.renderDistanceFormat" => "%s tronçons",
         "options.cloudDistance" | "options.cloudDistance.name" => "Distance des nuages",
@@ -216,8 +216,15 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
         "options.oreuiDarkMode.description" => {
             "Utiliser des surfaces sombres pour les menus, paramètres et boîtes de dialogue."
         }
+        "options.framerateLimit" => "IPS max.",
         "options.framerateLimit.description" => {
-            "Choisissez une limite d'IPS ou Illimité. La VSync ou le taux de rafraîchissement variable peuvent toujours limiter la fréquence."
+            "Même en mode Illimité, la VSync limite les IPS à la fréquence de l’écran. Cette limite s’applique aussi aux menus. Le VRR peut la réduire."
+        }
+        "options.vsync" => "VSync",
+        "Off (no tearing)" => "Non (sans déchirure)",
+        "Variable Refresh Rate" => "Fréquence de rafraîchissement variable",
+        "Variable Refresh Rate.description" => {
+            "Automatique détecte le VRR. Choisissez Oui si le VRR est activé sur votre écran et dans le système, ou Non pour désactiver la limite liée au VRR."
         }
         "options.framerateLimit.max" => "Illimité",
         "options.fullscreen" => "Plein écran",
@@ -232,9 +239,6 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
         "options.guiScale.optionName.name" => "Taille de l'interface",
         "options.guiScale.optionName.description" => {
             "Ajustez la taille du HUD et des éléments de l'interface pour faciliter leur utilisation."
-        }
-        "options.guiScale.disabled" => {
-            "La mise à l'échelle de l'interface n'est pas prise en charge sur cet écran."
         }
         "options.guiAccessibilityScaling.name" => "Nouvelle interface très grande",
         "options.guiAccessibilityScaling.description" => {
@@ -477,8 +481,13 @@ pub(super) fn fallback(key: &str) -> &str {
             "Cycle hotbar slots with the mouse wheel. Turn off to ignore wheel input in gameplay."
         }
         "options.cinnabar.advanced" => "Advanced",
+        "options.framerateLimit" => "Max FPS",
         "options.framerateLimit.description" => {
-            "Menus stay within display refresh. VSync and Variable Refresh Rate may lower the rate."
+            "VSync caps FPS at your display’s refresh rate, even on Unlimited. Menus also use this cap. VRR can lower it further."
+        }
+        "options.vsync" => "VSync",
+        "Variable Refresh Rate.description" => {
+            "Automatic uses display detection. Choose On if variable refresh is enabled in your display and system settings, or Off to disable the VRR frame cap."
         }
         "options.showExactServerPing" => "Show exact server ping",
         "options.oreuiDarkMode" => "Dark Mode",
@@ -758,9 +767,6 @@ pub(super) fn fallback(key: &str) -> &str {
         | "options.licensed_content.buttonLabel" => "Open",
         "options.font_license.buttonLabel" => "View",
         "options.guiScale.optionName.name" => "UI scale modifier",
-        "options.guiScale.disabled" => {
-            "UI scaling is unsupported on this monitor, most likely because of a low resolution."
-        }
         "options.renderDistanceFormat" => "%s chunks",
         "options.framerateLimit.max" => "Unlimited",
         "options.guiScale.optionName.description" => {

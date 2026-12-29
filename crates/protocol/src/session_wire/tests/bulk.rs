@@ -251,6 +251,7 @@ fn bulk_handoff_full_queue_preserves_terminal_messages() {
                 address: "next.example.test".into(),
                 port: 19133,
                 reload_world: true,
+                loopback: true,
             }),
         ] {
             let (send, receiving, mut archive) = full_bulk_queue(pending_open);
@@ -453,12 +454,13 @@ fn bulk_failure_preserves_later_transfer() {
                     address: "next.example.test".into(),
                     port: 19133,
                     reload_world: true,
+                    loopback: true,
                 });
                 let error = terminal_after_bulk_failure(terminal, full_queue, fail_open).await;
                 let transfer = error.server_transfer().expect("retain the transfer target");
                 assert_eq!(transfer.host, "next.example.test");
                 assert_eq!(transfer.port, 19133);
-                assert!(transfer.reload_world);
+                assert!(transfer.reload_world && transfer.loopback);
             }
         }
     });

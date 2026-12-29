@@ -28,6 +28,7 @@ mod placement_turned;
 mod placement_vines;
 pub mod respawn;
 pub mod survival_mining;
+pub mod transaction_reply;
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;

@@ -266,6 +266,98 @@ fn horizon_is_independent_of_the_requested_chunk_radius() {
     }
 }
 
+/// A completed child can extend the fog while its parent is still the only draw.
+#[test]
+fn a_finished_tile_behind_a_fallback_updates_fog_without_republishing() {
+    const GRANTED: i32 = 3;
+    const REQUESTED: u8 = 18;
+    let mut app = far_terrain_app(REQUESTED);
+    app.insert_resource(DeviceTier(HardwareTier::Low));
+    let move_player = |stream: &mut WorldStream, x| {
+        let ((session, epoch), _, _) = stream.terrain_publication_source();
+        stream.retain_for_local_player(session, stream.current_dimension(), epoch, [x, 0.0, 0.0]);
+    };
+    {
+        let mut world = app.world_mut().resource_mut::<ClientWorld>();
+        let stream = world.stream_mut().unwrap();
+        stream.set_requested_radius(i32::from(REQUESTED));
+        stream
+            .submit(1, protocol::WorldEvent::ChunkRadiusUpdated(GRANTED))
+            .unwrap();
+        move_player(stream, -8.0);
+        assert_eq!(stream.far_terrain_centre().x, -1);
+    }
+    app.update();
+    let (enqueue, builds) = std::sync::mpsc::channel();
+    {
+        let mut far = app.world_mut().resource_mut::<FarTerrain>();
+        far.tiles = FarTiles::new(2, move |build| enqueue.send(build).unwrap());
+        far.published = None;
+        far.fixture_palette = Some(far_terrain::SurfacePalette::default());
+        let store = far.cache.store();
+        store.admit(ColumnPos::new(17, 1), &ColumnSummary::default());
+        store.admit(
+            ColumnPos::new(21, 1),
+            &ColumnSummary::decode(&flat(64).bytes).unwrap(),
+        );
+    }
+    let wait_for_build = |app: &mut App| {
+        let mut build = None;
+        test_time::eventually("tile build dispatched", || {
+            app.update();
+            build = builds.try_recv().ok();
+            build.is_some()
+        });
+        build.take().unwrap()
+    };
+    let (results, parent) = wait_for_build(&mut app).run();
+    results.send(parent).unwrap();
+    app.update();
+    let scene = app.world().resource::<FarTerrainScene>();
+    let [parent] = scene.tiles.as_ref() else {
+        panic!("expected the only solid tile to be drawn");
+    };
+    assert_eq!(
+        parent.key,
+        far_terrain::TileKey {
+            level: 1,
+            x: 2,
+            z: 0
+        }
+    );
+    let parent = Arc::clone(parent);
+    {
+        let mut world = app.world_mut().resource_mut::<ClientWorld>();
+        let stream = world.stream_mut().unwrap();
+        move_player(stream, 0.0);
+        assert_eq!(stream.far_terrain_centre().x, 0);
+    }
+    let left = wait_for_build(&mut app);
+    let right = wait_for_build(&mut app);
+    let tiles = Arc::clone(&app.world().resource::<FarTerrainScene>().tiles);
+    assert_eq!(tiles.as_ref(), std::slice::from_ref(&parent));
+    assert_eq!(app.world().resource::<FarTerrain>().horizon_blocks(), None);
+
+    let (results, child) = right.run();
+    results.send(child).unwrap();
+    app.update();
+    let far = app.world().resource::<FarTerrain>();
+    assert!(far.tiles.draws_past(f32::from(REQUESTED) * 16.0));
+    let horizon = far_horizon_chunks(GRANTED as u32, HardwareTier::Low);
+    assert_eq!(far.horizon_blocks(), Some((horizon * 16) as f32));
+    assert!(Arc::ptr_eq(
+        &app.world().resource::<FarTerrainScene>().tiles,
+        &tiles
+    ));
+    let (results, child) = left.run();
+    results.send(child).unwrap();
+    app.update();
+    assert!(!Arc::ptr_eq(
+        &app.world().resource::<FarTerrainScene>().tiles,
+        &tiles
+    ));
+}
+
 /// One server's disk cap holds every column out to the farthest horizon.
 #[test]
 fn server_disk_cap_holds_the_farthest_horizon() {
@@ -288,12 +380,9 @@ fn distant_air_masks_follow_horizon_without_refining_far_ring() {
         .submit(1, protocol::WorldEvent::ChunkRadiusUpdated(horizon))
         .unwrap();
     app.update();
-    let before = TileView::around(
-        [0, 0],
-        &app.world().resource::<FarTerrainScene>().near,
-        near_radius,
-        horizon,
-    );
+    let scene = app.world().resource::<FarTerrainScene>();
+    let before = TileView::around([0, 0], &scene.near, near_radius, horizon);
+    let (near, tiles) = (Arc::clone(&scene.near), Arc::clone(&scene.tiles));
     let empty = ColumnPos::new(128, 0);
     let mut payload = vec![1, 0];
     let sections = protocol::vanilla_dimension_range(0)
@@ -328,6 +417,11 @@ fn distant_air_masks_follow_horizon_without_refining_far_ring() {
     app.update();
     let scene = app.world().resource::<FarTerrainScene>();
     assert!(scene.near.contains(empty));
+    assert!(!Arc::ptr_eq(&scene.near, &near));
+    assert!(
+        Arc::ptr_eq(&scene.tiles, &tiles),
+        "a mask that moves no tile must not republish the tile list"
+    );
     let after = TileView::around([0, 0], &scene.near, near_radius, horizon);
     assert_eq!(
         far_terrain::select_tiles(after).len(),

@@ -42,7 +42,7 @@ func (c *Client) RemoveMarketplace(entry bridgecontract.CinnabarModEntry) bool {
 		SentAt string `json:"sent_at"`
 	}{"mod_library_remove", entry.Slug, entry.SHA256, entry.SentAt})
 	select {
-	case c.live.out <- body:
+	case c.live.out <- outgoingFrame{payload: body}:
 		return true
 	default:
 		return false

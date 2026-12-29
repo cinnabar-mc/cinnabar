@@ -77,6 +77,7 @@ fn replacing_handle_drops_old_terminal_receiver_before_new_session_publication()
             target: SessionTransferTarget {
                 host: "localhost".into(),
                 port: 19132,
+                loopback: false,
             },
             decode_error_count: 0,
         },

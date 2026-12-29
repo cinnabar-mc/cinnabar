@@ -6,6 +6,6 @@ use super::{ActorEvent, normalize_player_skin};
 pub(crate) fn normalize_skin_update(packet: PlayerSkinPacket) -> ActorEvent {
     ActorEvent::Skin {
         uuid: *packet.uuid.as_bytes(),
-        skin: normalize_player_skin(packet.serialized_skin, &mut 0),
+        skin: normalize_player_skin(packet.serialized_skin).packed(),
     }
 }

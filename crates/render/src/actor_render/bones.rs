@@ -94,6 +94,37 @@ struct Slot {
     route: ActorRigRoute,
 }
 
+/// The immutable source of the resident bytes and its remapped draw receipt.
+struct ResidentPose {
+    previous: Arc<[Matrix]>,
+    current: Arc<[Matrix]>,
+    source: Arc<[ActorDrawManifestEntry]>,
+    projected: Arc<[ActorDrawManifestEntry]>,
+}
+
+impl ResidentPose {
+    /// Shared allocations prove exact matrix bytes even when publication numbers repeat.
+    fn matches(&self, frame: &ActorRigRenderFrame) -> bool {
+        Arc::ptr_eq(&self.previous, &frame.previous_bones)
+            && Arc::ptr_eq(&self.current, &frame.current_bones)
+            && (Arc::ptr_eq(&self.source, &frame.manifest)
+                || (self.source.len() == frame.manifest.len()
+                    && self
+                        .source
+                        .iter()
+                        .zip(frame.manifest.iter())
+                        .all(|(old, new)| {
+                            key(old) == key(new)
+                                && old.route == new.route
+                                && old.reset_generation == new.reset_generation
+                                && old.bone_count == new.bone_count
+                                && old.instance_index == new.instance_index
+                                && old.previous_bone_base == new.previous_bone_base
+                                && old.current_bone_base == new.current_bone_base
+                        })))
+    }
+}
+
 /// A single bounded mirror of the two GPU endpoint buffers, with no frame history.
 #[derive(Default)]
 pub(super) struct BoneResidency {
@@ -104,6 +135,7 @@ pub(super) struct BoneResidency {
     previous: Box<[Matrix]>,
     current: Box<[Matrix]>,
     scratch: Scratch,
+    resident: Option<ResidentPose>,
     prepared: bool,
 }
 
@@ -141,6 +173,7 @@ impl BoneResidency {
     pub fn clear(&mut self) {
         self.slots.clear();
         self.positions.clear();
+        self.resident = None;
     }
 
     /// Validates and prepares one complete publication; skipped frames need no delta replay.
@@ -151,6 +184,107 @@ impl BoneResidency {
         edit: impl FnOnce(&mut [ActorGpuInstance]),
     ) -> Option<BoneFrame> {
         self.prepared = true;
+        let reused = self
+            .resident
+            .as_ref()
+            .is_some_and(|pose| pose.matches(frame));
+        let _compact = if reused {
+            if frame.instances.len() != frame.manifest.len()
+                || !frame
+                    .instances
+                    .iter()
+                    .zip(frame.manifest.iter())
+                    .all(|(instance, entry)| valid_instance(frame, instance, entry))
+            {
+                self.clear();
+                self.scratch.discard_frame();
+                return None;
+            }
+            false
+        } else {
+            self.place(frame)?
+        };
+        let mut previous = std::mem::take(&mut self.scratch.previous);
+        let mut current = std::mem::take(&mut self.scratch.current);
+        previous.clear();
+        current.clear();
+        let instances = self
+            .scratch
+            .instances
+            .publish_with(&frame.instances, |projected| {
+                edit(projected);
+                for (instance, slot) in projected.iter_mut().zip(&self.slots) {
+                    instance.previous_bone_base = slot.range.start as u32;
+                    instance.current_bone_base = slot.range.start as u32;
+                }
+            });
+        if !reused {
+            for ((slot, entry), (_, force)) in self
+                .slots
+                .iter()
+                .zip(frame.manifest.iter())
+                .zip(self.scratch.assignments.iter())
+            {
+                update(
+                    &mut self.previous,
+                    &frame.previous_bones,
+                    entry.previous_bone_base as usize,
+                    slot.range.clone(),
+                    *force,
+                    &mut previous,
+                );
+                update(
+                    &mut self.current,
+                    &frame.current_bones,
+                    entry.current_bone_base as usize,
+                    slot.range.clone(),
+                    *force,
+                    &mut current,
+                );
+            }
+        }
+        // A movement or tick stamp can change the receipt without moving any matrices.
+        let manifest = if reused
+            && let Some(resident) = &self.resident
+            && Arc::ptr_eq(&resident.source, &frame.manifest)
+        {
+            self.scratch.manifest.trim_for_len(frame.manifest.len());
+            Arc::clone(&resident.projected)
+        } else {
+            let projected = self
+                .scratch
+                .manifest
+                .publish_with(&frame.manifest, |manifest| {
+                    for (entry, slot) in manifest.iter_mut().zip(&self.slots) {
+                        entry.previous_bone_base = slot.range.start as u32;
+                        entry.current_bone_base = slot.range.start as u32;
+                    }
+                });
+            self.resident = Some(ResidentPose {
+                previous: Arc::clone(&frame.previous_bones),
+                current: Arc::clone(&frame.current_bones),
+                source: Arc::clone(&frame.manifest),
+                projected: Arc::clone(&projected),
+            });
+            projected
+        };
+        previous.finish_frame();
+        current.finish_frame();
+        coalesce(&mut previous);
+        coalesce(&mut current);
+        self.scratch.finish_frame();
+        Some(BoneFrame {
+            instances,
+            manifest,
+            previous,
+            current,
+            #[cfg(any(test, feature = "tracy"))]
+            compacted: _compact,
+        })
+    }
+
+    /// Returns whether fitting the validated manifest required relocating all live slots.
+    fn place(&mut self, frame: &ActorRigRenderFrame) -> Option<bool> {
         if !validated_keys(frame, &mut self.scratch.keys) {
             self.clear();
             self.scratch.discard_frame();
@@ -246,68 +380,7 @@ impl BoneResidency {
             .unwrap_or(0);
         grow(&mut self.previous, high);
         grow(&mut self.current, high);
-        let mut previous = std::mem::take(&mut self.scratch.previous);
-        previous.clear();
-        let mut current = std::mem::take(&mut self.scratch.current);
-        current.clear();
-        let instances = self
-            .scratch
-            .instances
-            .publish_with(&frame.instances, |projected| {
-                edit(projected);
-                for (index, (range, _)) in assignments.iter().enumerate() {
-                    let base = range
-                        .as_ref()
-                        .expect("validated live set fits after compaction")
-                        .start as u32;
-                    projected[index].previous_bone_base = base;
-                    projected[index].current_bone_base = base;
-                }
-            });
-        let manifest = self
-            .scratch
-            .manifest
-            .publish_with(&frame.manifest, |manifest| {
-                for (index, (range, force)) in assignments.iter().enumerate() {
-                    let range = range
-                        .clone()
-                        .expect("validated live set fits after compaction");
-                    let entry = &mut manifest[index];
-                    debug_assert_eq!(range.len(), entry.bone_count as usize);
-                    update(
-                        &mut self.previous,
-                        &frame.previous_bones,
-                        entry.previous_bone_base as usize,
-                        range.clone(),
-                        *force,
-                        &mut previous,
-                    );
-                    update(
-                        &mut self.current,
-                        &frame.current_bones,
-                        entry.current_bone_base as usize,
-                        range.clone(),
-                        *force,
-                        &mut current,
-                    );
-                    let base = range.start as u32;
-                    entry.previous_bone_base = base;
-                    entry.current_bone_base = base;
-                }
-            });
-        previous.finish_frame();
-        current.finish_frame();
-        coalesce(&mut previous);
-        coalesce(&mut current);
-        self.scratch.finish_frame();
-        Some(BoneFrame {
-            instances,
-            manifest,
-            previous,
-            current,
-            #[cfg(any(test, feature = "tracy"))]
-            compacted: compact,
-        })
+        Some(compact)
     }
 
     /// Returns upload-range storage after the caller has consumed this frame's writes.
@@ -366,6 +439,20 @@ fn key(entry: &ActorDrawManifestEntry) -> Key {
     )
 }
 
+/// Instance storage can change independently of the validated manifest.
+fn valid_instance(
+    frame: &ActorRigRenderFrame,
+    instance: &ActorGpuInstance,
+    entry: &ActorDrawManifestEntry,
+) -> bool {
+    entry.previous_bone_base == instance.previous_bone_base
+        && entry.current_bone_base == instance.current_bone_base
+        && frame
+            .geometry_spans
+            .get(instance.geometry_id as usize)
+            .is_some_and(|span| span.vertex_count != 0)
+}
+
 /// Rejects malformed ranges and lists each entry's owner in draw order.
 fn validated_keys(frame: &ActorRigRenderFrame, keys: &mut render_model::FrameScratch<Key>) -> bool {
     keys.clear();
@@ -399,14 +486,9 @@ fn validated_keys(frame: &ActorRigRenderFrame, keys: &mut render_model::FrameScr
             || count > MAX_RENDER_BONES_PER_ACTOR
             || total > MAX_ACTOR_POSE_BONES
             || entry.instance_index as usize != index
-            || entry.previous_bone_base != instance.previous_bone_base
-            || entry.current_bone_base != instance.current_bone_base
+            || !valid_instance(frame, instance, entry)
             || previous_end > frame.previous_bones.len()
             || current_end > frame.current_bones.len()
-            || !frame
-                .geometry_spans
-                .get(instance.geometry_id as usize)
-                .is_some_and(|span| span.vertex_count != 0)
             || entry.route == ActorRigRoute::NoDraw
         {
             return false;

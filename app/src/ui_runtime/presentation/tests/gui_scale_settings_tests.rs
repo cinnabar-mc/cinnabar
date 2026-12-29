@@ -15,7 +15,7 @@ use {
 
 fn settings_app(visible: bool, preference: Option<u8>) -> App {
     let mut menu = MenuRuntime::new(visible, 2, "Player".to_owned());
-    menu.activate(MenuAction::SettingsScale(0));
+    menu.activate(MenuAction::SettingsScale(ui::GuiScalePercent::DEFAULT));
     menu.set_gui_scale_preference(preference);
     let presentation = UiPresentationRuntime::with_hud(fixture_font(), fixture_hud()).unwrap();
     let mut app = App::new();
@@ -152,7 +152,9 @@ fn gui_scale_minimum_on_high_dpi_resizes_native_menu_text_controls_and_pointer()
         .unwrap();
     app.world_mut()
         .resource_mut::<MenuRuntime>()
-        .activate(MenuAction::SettingsScale(-1));
+        .activate(MenuAction::SettingsScale(
+            ui::GuiScalePercent::new(50).unwrap(),
+        ));
     let after = build_menu(&mut app, physical, dpi.get());
     assert!(largest_font_quad_height(&before) > 0.0);
     assert_eq!(
@@ -207,7 +209,9 @@ fn gui_scale_video_action_resizes_rendered_menu_text_and_keeps_hits_aligned() {
 
     app.world_mut()
         .resource_mut::<MenuRuntime>()
-        .activate(MenuAction::SettingsScale(-1));
+        .activate(MenuAction::SettingsScale(
+            ui::GuiScalePercent::new(75).unwrap(),
+        ));
     app.update();
     let after = build_menu(&mut app, [1920, 1080], 1.0);
     assert_eq!(largest_font_quad_height(&after), before_height / 4.0 * 3.0);
@@ -239,7 +243,9 @@ fn gui_scale_video_action_updates_inventory_pointer_coordinates_while_menu_is_hi
 
     app.world_mut()
         .resource_mut::<MenuRuntime>()
-        .activate(MenuAction::SettingsScale(-1));
+        .activate(MenuAction::SettingsScale(
+            ui::GuiScalePercent::new(75).unwrap(),
+        ));
     app.update();
     let after = app
         .world()
@@ -251,7 +257,7 @@ fn gui_scale_video_action_updates_inventory_pointer_coordinates_while_menu_is_hi
 }
 
 #[test]
-fn gui_scale_keeps_auto_responsive_and_clamps_saved_native_offset_after_resize() {
+fn gui_scale_keeps_the_saved_percentage_after_resize() {
     let mut app = settings_app(true, None);
     let automatic = build_menu(&mut app, [1920, 1080], 1.0);
     let smaller = build_menu(&mut app, [1280, 720], 1.0);
@@ -264,21 +270,15 @@ fn gui_scale_keeps_auto_responsive_and_clamps_saved_native_offset_after_resize()
     build_menu(&mut app, [1920, 1080], 1.0);
     app.world_mut()
         .resource_mut::<MenuRuntime>()
-        .activate(MenuAction::SettingsScale(-2));
+        .activate(MenuAction::SettingsScale(
+            ui::GuiScalePercent::new(50).unwrap(),
+        ));
     app.update();
     let capped = build_menu(&mut app, [1280, 720], 1.0);
     assert!(body_glyph_height(&capped) < body_glyph_height(&smaller));
     let menu = app.world().resource::<MenuRuntime>();
-    assert_eq!(
-        menu.gui_scale_offset(),
-        -2,
-        "the saved option survives resize"
-    );
-    assert_eq!(
-        menu.view().gui_scale_offset,
-        -1,
-        "the native option shows the clamped modifier"
-    );
+    assert_eq!(menu.view().gui_scale_percent.get(), 50);
+    assert!(menu.view().gui_scale_modified);
     let restored = build_menu(&mut app, [1920, 1080], 1.0);
     assert!(body_glyph_height(&restored) < body_glyph_height(&automatic));
 }
@@ -307,10 +307,12 @@ fn gui_scale_video_action_relayouts_cached_engine_hud_at_the_new_scale() {
         .publish_player_game_mode(protocol::PlayerGameMode::Survival);
     app.insert_resource(player_runtime);
     let physical = [1920, 1080];
-    for (offset, physical_scale) in [(-2, 2), (0, 4)] {
+    for (percent, physical_scale) in [(50, 2), (100, 4)] {
         app.world_mut()
             .resource_mut::<MenuRuntime>()
-            .activate(MenuAction::SettingsScale(offset));
+            .activate(MenuAction::SettingsScale(
+                ui::GuiScalePercent::new(percent).unwrap(),
+            ));
         app.update();
         app.world_mut().resource_scope(
             |world, mut presentation: bevy::prelude::Mut<UiPresentationResource>| {
@@ -403,10 +405,12 @@ fn gui_scale_minimum_on_high_dpi_relayouts_cached_native_hud() {
         .facts
         .publish_player_game_mode(protocol::PlayerGameMode::Survival);
     app.insert_resource(player_runtime);
-    for (offset, scale) in [(0, 2), (-1, 1), (0, 2)] {
+    for (percent, scale) in [(100, 2), (50, 1), (100, 2)] {
         app.world_mut()
             .resource_mut::<MenuRuntime>()
-            .activate(MenuAction::SettingsScale(offset));
+            .activate(MenuAction::SettingsScale(
+                ui::GuiScalePercent::new(percent).unwrap(),
+            ));
         app.update();
         app.world_mut().resource_scope(
             |world, mut presentation: bevy::prelude::Mut<UiPresentationResource>| {

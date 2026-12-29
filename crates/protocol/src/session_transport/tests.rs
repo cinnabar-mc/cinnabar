@@ -319,6 +319,68 @@ pub(crate) mod unix {
         assert_eq!(positions, [(1, 0), (1, 1)]);
     }
 
+    /// Packets put back at spawn leave read-ahead a quarter of its bound until play reads them.
+    #[tokio::test]
+    async fn read_ahead_waits_for_a_restored_join_burst() {
+        let packet = Packet::new(SetTime {
+            time: wire::ZigZag32(1),
+        });
+        let Pair {
+            transport, peer, ..
+        } = &mut pair("restored-read-ahead", &[]).await;
+        let batch = batch_frame(&[packet]).unwrap();
+        write_frame(peer, &batch).await;
+        let Inbound::Packet(raw) = transport.recv().await.unwrap() else {
+            panic!("only packets were written")
+        };
+        let bound = 4 * batch.len();
+        let burst = bound / raw.held_bytes() + 1;
+        transport.prepend(vec![raw; burst]);
+        for _ in 0..3 {
+            write_frame(peer, &batch).await;
+        }
+        for _ in 0..2 {
+            let more = poll_fn(|cx| transport.poll_read_ahead_one(bound, cx)).await;
+            assert!(!more, "the burst leaves room for one frame");
+            assert_eq!(transport.ahead.len(), 1);
+        }
+        for _ in 0..burst {
+            transport.recv().await.unwrap();
+        }
+        assert_eq!(transport.held_ahead(bound), batch.len());
+        assert!(poll_fn(|cx| transport.poll_read_ahead_one(bound, cx)).await);
+        assert_eq!(transport.ahead.len(), 2);
+        for _ in 0..2 {
+            transport.recv().await.unwrap();
+        }
+        assert_eq!(transport.held_ahead(bound), 0);
+    }
+
+    /// A join burst's queue shrinks back to one packet window once play drains it.
+    #[tokio::test]
+    async fn a_drained_join_burst_releases_its_queue() {
+        let time = Packet::new(SetTime {
+            time: wire::ZigZag32(1),
+        });
+        let Pair {
+            transport, peer, ..
+        } = &mut pair("drained-burst", &[]).await;
+        let batch = batch_frame(&[time]).unwrap();
+        write_frame(peer, &batch).await;
+        let Inbound::Packet(raw) = transport.recv().await.unwrap() else {
+            panic!("only packets were written")
+        };
+        const DEFERRED: usize = 100 * RAW_PACKET_WINDOW;
+        transport.prepend(vec![raw; DEFERRED]);
+        assert!(transport.received.capacity() >= DEFERRED);
+        for _ in 0..DEFERRED {
+            transport.recv().await.unwrap();
+        }
+        write_frame(peer, &batch).await;
+        transport.recv().await.unwrap();
+        assert!(transport.received.capacity() <= 2 * RAW_PACKET_WINDOW);
+    }
+
     /// A single step cannot consume siblings, and another wait shares the current byte charge.
     #[tokio::test]
     async fn read_ahead_steps_stage_one_frame_and_share_the_existing_cap() {
@@ -667,7 +729,7 @@ async fn large_batches_expand_in_bounded_windows_without_losing_order() {
     let (reader, frames, _writer) = bridge::tasks::prepare_connection(
         tokio::io::empty(),
         tokio::io::sink(),
-        bridge::MAX_FRAME_LEN,
+        bridge::FrameLimits::CLIENT,
     );
     let tap = Arc::new(RecordingTap::default());
     let mut transport = SessionTransport::new(reader, frames, &[]).with_tap(Some(tap.clone()));

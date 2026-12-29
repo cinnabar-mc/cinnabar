@@ -206,9 +206,11 @@ impl UiPresentationRuntime {
             .engine
             .as_deref()
             .is_some_and(ui_engine::engine::FormEngine::texture_completions_waiting);
+        let portraits = self.player_list_portraits_waiting();
         artwork
             | images
             | decodes
+            | portraits
             | self.projections.preparing_inventory
             | self.images.session_icons.packing()
     }

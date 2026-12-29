@@ -405,7 +405,7 @@ impl PackReload {
     /// Retires the previous application's metadata off the frame.
     fn replace_previous(&mut self, application: Option<PackApplication>) {
         if let Some(retired) = std::mem::replace(&mut self.previous, application) {
-            client_runtime::session::release_off_frame(retired);
+            client_packs::host_memory::release_off_frame_trimmed(retired, "packs_replaced");
         }
     }
 

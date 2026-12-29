@@ -401,7 +401,7 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
     };
 
     let client_random_id = connection_requested
-        .then(|| launcher_host::client_random_id::load(&layout.user_data_root))
+        .then(|| launcher_host::client_random_id::load_for(&layout))
         .transpose()
         .context("load persistent login client ID")?;
 

@@ -98,7 +98,8 @@ fn zeqa_logged_vertical_motion_and_correction_replay() {
             replayed_ticks: fixture.corrected.len() - 1,
         })
     );
-    for expected in &fixture.corrected {
+    // The corrected tick already sent its input, so its record stays and the ticks after it move.
+    for expected in &fixture.corrected[1..] {
         let sample = physics.sample_at(expected.tick).unwrap();
         assert!((sample.position[1] - expected.position_y).abs() < 3.0e-5);
         assert!(!sample.grounded_after_tick);

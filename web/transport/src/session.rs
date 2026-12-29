@@ -7,10 +7,8 @@
 use crate::control::{Capability, Event, Hello, Request, parse};
 use crate::{Channel, CloseReason, RelayTransport};
 use bridge::{
-    BridgeCodec,
-    contract::{
-        MAX_FRAME_LEN, RELAY_CONTROL_BYTES, RELAY_QUEUED_FRAME_BYTES, RELAY_VERSION, RefusalCode,
-    },
+    BridgeCodec, FrameLimits,
+    contract::{RELAY_CONTROL_BYTES, RELAY_QUEUED_FRAME_BYTES, RELAY_VERSION, RefusalCode},
 };
 use bytes::Bytes;
 use futures::{SinkExt, StreamExt};
@@ -348,7 +346,7 @@ impl<T: RelayTransport> Session<T> {
                 let (reader, frames, writer) = bridge::tasks::prepare_bounded_connection(
                     read,
                     write,
-                    MAX_FRAME_LEN,
+                    FrameLimits::CLIENT,
                     RELAY_QUEUED_FRAME_BYTES,
                 );
                 Ok((

@@ -28,12 +28,19 @@ fn hits(editor: &Editor, size: [f32; 2]) -> Vec<(MenuAction, UiRect)> {
 }
 
 fn hits_at(editor: &Editor, size: [f32; 2], extra_large: bool) -> Vec<(MenuAction, UiRect)> {
+    let physical = size.map(|side| side as u32);
+    let gui = ui::DesktopGuiScale::for_window(physical).scale(ui::GuiScaleModifier::default());
+    hits_at_scale(editor, size, extra_large, [gui, 1.0])
+}
+
+fn hits_at_scale(
+    editor: &Editor,
+    size: [f32; 2],
+    extra_large: bool,
+    [gui, dpi]: [f32; 2],
+) -> Vec<(MenuAction, UiRect)> {
     let view = MenuView::new(true, "Test".into());
-    let metrics = TextMetrics::for_viewport(
-        size.map(|side| side as u32),
-        ui::DpiScale::new(1.0).unwrap(),
-        None,
-    );
+    let metrics = TextMetrics::for_gui_scale(ui::DpiScale::new(dpi).unwrap(), gui);
     let mut settings = SettingsOptions::default();
     settings.set(
         SettingId::GuiAccessibilityScaling.index(),
@@ -57,22 +64,27 @@ fn inside(rect: &UiRect, [width, height]: [f32; 2]) -> bool {
         && rect.max().y() <= height
 }
 
-fn overlaps(a: &UiRect, b: &UiRect) -> bool {
-    a.min().x() < b.max().x()
-        && b.min().x() < a.max().x()
-        && a.min().y() < b.max().y()
-        && b.min().y() < a.max().y()
+/// Whether the rectangles share more than `slack` logical pixels on both axes.
+fn overlaps(a: &UiRect, b: &UiRect, slack: f32) -> bool {
+    a.max().x().min(b.max().x()) - a.min().x().max(b.min().x()) > slack
+        && a.max().y().min(b.max().y()) - a.min().y().max(b.min().y()) > slack
 }
 
 fn assert_layout(size: [f32; 2], extra_large: bool) {
+    let physical = size.map(|side| side as u32);
+    let gui = ui::DesktopGuiScale::for_window(physical).scale(ui::GuiScaleModifier::default());
+    assert_layout_at_scale(size, extra_large, [gui, 1.0], 0.0);
+}
+
+fn assert_layout_at_scale(size: [f32; 2], extra_large: bool, scale: [f32; 2], slack: f32) {
     for panel in [None, Some(Panel::Scene), Some(Panel::Export)] {
-        let hits = hits_at(&Editor { panel, ..editor() }, size, extra_large);
+        let hits = hits_at_scale(&Editor { panel, ..editor() }, size, extra_large, scale);
         for (index, (action, rect)) in hits.iter().enumerate() {
             assert!(inside(rect, size), "{action:?} leaves {size:?}");
             for (other, against) in &hits[index + 1..] {
                 assert!(
-                    !overlaps(rect, against),
-                    "{action:?} overlaps {other:?} at {size:?}"
+                    !overlaps(rect, against, slack),
+                    "{action:?} overlaps {other:?} at {size:?}, scale {scale:?}"
                 );
             }
         }
@@ -92,6 +104,34 @@ fn every_control_stays_on_screen_without_overlapping() {
     for size in sizes {
         assert_layout(size, false);
         assert_layout(size, true);
+    }
+}
+
+#[test]
+fn every_gui_scale_percentage_keeps_the_editor_usable() {
+    use ui::{DesktopGuiScale, GuiScaleModifier, GuiScalePercent};
+    for size in [
+        ui::MIN_WINDOW_LOGICAL_SIZE,
+        [376.0, 250.0],
+        [1280.0, 720.0],
+        [1536.0, 1024.0],
+    ] {
+        for dpi in [1.0, 2.0] {
+            let desktop = DesktopGuiScale::for_window(size.map(|side| (side * dpi) as u32));
+            for percent in [1, 10, 50, 99, 100, 150, 175, 200] {
+                let modifier = GuiScaleModifier::Percent(GuiScalePercent::new(percent).unwrap());
+                for extra_large in [false, true] {
+                    let scale = [desktop.scale(modifier), dpi];
+                    // Neighbours round their shared edge separately at fractional scales.
+                    assert_layout_at_scale(size, extra_large, scale, 1e-3);
+                    let exporting = Editor {
+                        exporting: true,
+                        ..editor()
+                    };
+                    assert!(hits_at_scale(&exporting, size, extra_large, scale).is_empty());
+                }
+            }
+        }
     }
 }
 

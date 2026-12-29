@@ -81,6 +81,7 @@ impl UiPresentationRuntime {
                 debug_overlay: debug_overlay::OverlayCache::default(),
             },
             gui_scale_preference: None,
+            gui_scale_modifier: ui::GuiScaleModifier::default(),
             safe_area: SafeArea::ZERO,
             hud: HudPresentation {
                 hud_textures,

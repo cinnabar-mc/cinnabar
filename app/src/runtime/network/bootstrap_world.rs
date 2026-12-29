@@ -171,7 +171,9 @@ pub(super) fn build(
         pending_digger_registry: None,
         pending_surface_spawn: stream.resolved_server_position().surface_anchor,
         dimension_transfer: Default::default(),
+        joining: true,
         respawn: Default::default(),
+        requested_items: Default::default(),
         level_identity,
         stream,
     }

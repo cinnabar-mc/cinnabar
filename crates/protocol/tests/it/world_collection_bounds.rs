@@ -17,7 +17,6 @@ const MAX_SUB_CHUNK_ENTRIES: usize = 256;
 const MAX_WORLD_BLOCK_UPDATES: usize = 4096;
 const MAX_PACKET_BYTE_ARRAY_BYTES: usize = 16 * 1024 * 1024;
 const MAX_WORLD_COLLECTION_ELEMENTS: usize = 4096;
-const MAX_DIMENSION_DEFINITIONS: usize = 64;
 
 /// Asserts a declared-but-absent collection fails without an allocation ceiling.
 #[track_caller]
@@ -175,13 +174,13 @@ fn chunk_publisher_rejects_oversized_saved_chunk_count() {
 }
 
 #[test]
-fn dimension_data_rejects_oversized_definition_count() {
+fn dimension_data_rejects_a_definition_count_past_its_bytes() {
     let empty = DimensionData::default();
     let mut one = empty.clone();
     one.definitions
         .push((Default::default(), DimensionDefinition::default()));
     let bytes = malicious_collection_prefix(&empty, &one, |bytes| {
-        oversized_varint(bytes, MAX_DIMENSION_DEFINITIONS)
+        oversized_varint(bytes, MAX_WORLD_COLLECTION_ELEMENTS)
     });
 
     assert_rejected_without_a_length_ceiling(DimensionData::decode_exact(&bytes).unwrap_err());

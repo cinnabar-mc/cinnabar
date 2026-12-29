@@ -105,6 +105,7 @@ pub(crate) fn press(
             );
         }
     });
+    runtime.keep_deferred_press(pending);
 }
 
 /// Delivers an already-admitted release carrier before the next mutating event.

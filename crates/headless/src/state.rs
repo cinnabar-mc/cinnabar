@@ -144,6 +144,10 @@ impl Session {
                 "ignored_events": self.terrain.as_ref().map(|t| &t.ignored),
             }),
         };
+        state["primitive_shapes"] = json!({
+            "shapes": self.terrain.as_ref().map_or(0, |t| t.shapes.len()),
+            "skipped_entries": self.terrain.as_ref().map_or(0, |t| t.skipped_shapes),
+        });
         self.messages.report(&mut state);
         state["form"] = json!(self.terrain.as_ref().map(|t| t.forms.report()));
         state

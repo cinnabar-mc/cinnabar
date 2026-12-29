@@ -530,8 +530,12 @@ mod tests {
             assert_eq!(section.runtime_id(1, 0, 0, 0), Some(3));
             assert_eq!(used, bytes.len() - 1);
         }
-        let malformed = [8, 1, 0, 10, 0, 3, 0, 0xff, 0xff, 0xff, 0xff, 0x10, 0, 99];
-        assert_eq!(SubChunk::decode_prefix(&malformed, &ids).1, malformed.len());
+        // An overflowing int spoils only its own root, while a short read uses up the payload.
+        let overflowing = [8, 1, 0, 10, 0, 3, 0, 0xff, 0xff, 0xff, 0xff, 0x10, 0, 99];
+        let (_, used) = SubChunk::decode_prefix(&overflowing, &ids);
+        assert_eq!(&overflowing[used..], &[99]);
+        let truncated = [8, 1, 0, 10, 0, 8, 0, 5, b'a', 99];
+        assert_eq!(SubChunk::decode_prefix(&truncated, &ids).1, truncated.len());
     }
 
     #[test]

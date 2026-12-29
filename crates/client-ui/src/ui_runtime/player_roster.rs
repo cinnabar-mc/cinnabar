@@ -5,6 +5,7 @@ use std::{
     sync::Arc,
 };
 
+use render_model::actor::skin_portrait::PendingPortrait;
 use ui::mod_presentation::Spans;
 use ui_screens::player_list::RosterRow;
 
@@ -117,17 +118,19 @@ impl PlayerRoster {
         &self.rows
     }
 
-    /// Refreshes skins by UUID, including listed players outside actor render distance.
+    /// Refreshes heads by UUID, including listed players outside actor render distance.
     /// Whether any changed.
-    pub fn set_skins(
+    pub fn set_portraits<'a>(
         &mut self,
-        skin: impl Fn(&[u8; 16]) -> Option<render_api::StandardSkin>,
+        portrait: impl Fn(&[u8; 16]) -> Option<&'a PendingPortrait>,
     ) -> bool {
         let mut changed = false;
         for ((_, _, uuid), row) in self.entries.iter().zip(&mut self.rows) {
-            let next = skin(uuid);
-            changed |= row.skin != next;
-            row.skin = next;
+            let next = portrait(uuid);
+            if row.portrait.as_ref() != next {
+                row.portrait = next.cloned();
+                changed = true;
+            }
         }
         changed
     }
@@ -167,7 +170,7 @@ impl PlayerRoster {
                     name: Arc::clone(row.and_then(|r| r.name.as_ref()).unwrap_or(name)),
                     badged: self.has_badge(xuid, uuid),
                     annotation: row.and_then(|r| r.annotation.clone()),
-                    skin: self.rows.get(index).and_then(|row| row.skin.clone()),
+                    portrait: self.rows.get(index).and_then(|row| row.portrait.clone()),
                 }
             })
             .collect();
@@ -309,28 +312,27 @@ mod tests {
     }
 
     #[test]
-    fn skins_follow_uuids_and_survive_badge_changes() {
+    fn portraits_follow_uuids_and_survive_badge_changes() {
         let mut roster = PlayerRoster::default();
         roster.set_entries(vec![
             ("Alex".into(), "11".into(), [1; 16]),
             ("Alex".into(), "22".into(), [2; 16]),
         ]);
-        let skin = render_api::StandardSkin {
-            width: 64,
-            height: 64,
-            rgba8: vec![255; 64 * 64 * 4].into(),
-            cape: None,
-            geometry: None,
-        };
+        let portrait = PendingPortrait::default();
         let revision = roster.revision();
-        roster.set_skins(|uuid| (*uuid == [1; 16]).then(|| skin.clone()));
-        assert_eq!(roster.rows()[0].skin, Some(skin.clone()));
-        assert!(roster.rows()[1].skin.is_none());
+        let refresh = |roster: &mut PlayerRoster| {
+            roster.set_portraits(|uuid| (*uuid == [1; 16]).then_some(&portrait))
+        };
+        assert!(refresh(&mut roster));
+        assert!(!refresh(&mut roster));
+        assert_eq!(roster.rows()[0].portrait.as_ref(), Some(&portrait));
+        assert!(roster.rows()[1].portrait.is_none());
         roster.set_cinnabar(Arc::new(HashSet::from(["11".into()])));
         roster.set_show_badges(false);
-        assert_eq!(roster.rows()[0].skin, Some(skin));
+        assert_eq!(roster.rows()[0].portrait.as_ref(), Some(&portrait));
         assert_eq!(roster.revision(), revision);
         roster.set_entries(vec![("Alex".into(), "22".into(), [2; 16])]);
-        assert!(roster.rows()[0].skin.is_none());
+        assert!(roster.rows()[0].portrait.is_none());
+        assert!(!refresh(&mut roster));
     }
 }

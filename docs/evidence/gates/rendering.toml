@@ -425,6 +425,14 @@ closes_when = "A low-memory desktop GPU recovers its tiles."
 
 # Presentation, pacing and memory
 [[gap]]
+id = "rendering-video-defaults"
+kind = "unverified"
+gate = "P5.7-PARITY-PERF"
+paths = ["crates/ui/src/settings.rs", "crates/render-api/src/vsync.rs", "docs/reference/rendering.md"]
+summary = "The 1× MSAA default and platform VSync defaults lack version-matched comparisons with retail Bedrock on Windows, Android and iOS."
+closes_when = "A comparison of first-run captures from Cinnabar and version-matched retail Bedrock records both clients’ MSAA and VSync defaults on all three platforms."
+
+[[gap]]
 id = "rendering-render-resolution"
 kind = "unmeasured"
 gate = "P5.7-PARITY-PERF"
@@ -487,6 +495,14 @@ gate = "P5.7-PARITY-PERF"
 paths = ["crates/render/src/present_mode.rs"]
 summary = "Windowed DX12 with VSync off still hitches while DXGI holds the swap chain's latency handle, for an unconfirmed reason."
 closes_when = "PresentMon shows whether Windows or the GPU retired the two preceding presents late, and the hitch is gone."
+
+[[gap]]
+id = "rendering-uncapped-input-pacing"
+kind = "unmeasured"
+gate = "P5.7-PARITY-PERF"
+paths = ["crates/render/src/input_pacing.rs", "crates/render/src/input_pacing/wait.rs", "crates/render/src/device_poll.rs"]
+summary = "Input pacing's stall handling, early wakes and device poll have no before and after capture on an uncapped, CPU-bound DX12 client."
+closes_when = "A Windows capture records input_pacing_wait, render_tail and their p99."
 
 [[gap]]
 id = "rendering-late-swapchain-acquire"
@@ -684,7 +700,7 @@ closes_when = "Terrain shading and fixed passes reach parity on that device."
 id = "rendering-terrain-table-paging"
 kind = "defect"
 paths = ["crates/render/src/chunk/gpu"]
-summary = "The compact four-buffer terrain table cannot page when its sources exceed one storage binding."
+summary = "The compact four-buffer terrain table cannot page when its sources exceed one storage binding, so a section larger than the binding stays undrawn."
 closes_when = "Larger tables page."
 
 [[gap]]
@@ -792,6 +808,14 @@ kind = "provisional"
 paths = ["crates/shaderpack/src/java_sky.rs"]
 summary = "Java sky and fog curves and sunrise colours are provisional, rain uses scattered Bedrock sprites, and weather vertices carry open-sky light."
 closes_when = "Java sources set the curves, texture and light."
+
+[[gap]]
+id = "rendering-shader-pack-streaming"
+kind = "unmeasured"
+gate = "P5.7-PARITY-PERF"
+paths = ["crates/render/src/shaderpack/geometry/residency.rs", "crates/render/src/chunk/gpu/upload.rs"]
+summary = "Shader-pack fill time, cave visibility changes and frame pacing under memory pressure lack matched shared and discrete GPU captures."
+closes_when = "Hardware runs measure fill time, page use and frame deadlines during streaming, cave reveals and compaction, including mobile memory pressure."
 
 [[gap]]
 id = "rendering-shader-pack-acceptance"

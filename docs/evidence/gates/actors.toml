@@ -501,6 +501,22 @@ summary = "Server-modified skins, including standard 64-pixel ones and those a s
 closes_when = "Matched in-game captures pass."
 
 [[gap]]
+id = "actors-skin-low-memory"
+kind = "provisional"
+gate = "P4.3-RIGS"
+paths = ["crates/client-world/src/actor_store/profiles.rs", "crates/client-world/src/actor_store/skin_unpacking.rs"]
+summary = "Skins past our fixed roster and spawned-player memory budgets show the default, where native leaves out other players' skins while the device is short of memory."
+closes_when = "Low-memory devices leave out the same skins as native."
+
+[[gap]]
+id = "actors-skin-texture-pressure"
+kind = "provisional"
+gate = "P4.3-RIGS"
+paths = ["crates/client-presentation/src/presentation/actors/residency.rs"]
+summary = "When one frame's player textures exceed the GPU budget, the farthest players wear the default skin on their own model; what retail draws there is unverified."
+closes_when = "A matched crowd draws as retail."
+
+[[gap]]
 id = "actors-skin-fallback"
 kind = "unverified"
 gate = "P4.3-RIGS"
@@ -531,6 +547,14 @@ gate = "P4.3-RIGS"
 paths = ["crates/actor-animation/src/skin/clips.rs", "crates/assets/src/skin_geometry.rs"]
 summary = "A skin's resource patch cannot replace animation controllers, hide armor, disable attachables or unlight the held item, and it cannot name an animation that only another entity plays."
 closes_when = "Each field acts as in retail and any pack animation resolves."
+
+[[gap]]
+id = "actors-server-animation-history"
+kind = "unverified"
+gate = "P4.3-RIGS"
+paths = ["crates/actor-animation/src/server_animation.rs"]
+summary = "An actor refuses new server animations when all 32 definitions are live or reachable, and this limit lacks a retail comparison."
+closes_when = "Matched runs confirm admission, later transitions and blend timing across the limit."
 
 [[gap]]
 id = "actors-controller-blend-frames"
@@ -765,6 +789,14 @@ gate = "P4.5-ITEM-ACTIONS"
 paths = ["crates/client-world/src/actor_store/dropped.rs"]
 summary = "Invisible item actors carrying a visible rider lack a matched ground and pickup capture."
 closes_when = "Both clients draw only the rider while the item is hidden."
+
+[[gap]]
+id = "actors-dropped-item-growth"
+kind = "unverified"
+gate = "P4.5-ITEM-ACTIONS"
+paths = ["crates/client-world/src/actor_store/dropped.rs", "crates/render/src/dropped_item_render/batching.rs"]
+summary = "Scenes with more than 1,024 dropped copies lack matched retail frames and hardware timings during instance buffer growth."
+closes_when = "Matched captures show the same visible drops and hardware frame times stay within budget."
 
 [[gap]]
 id = "actors-dropped-items"

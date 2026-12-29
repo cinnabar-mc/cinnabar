@@ -36,38 +36,28 @@ fn inherited_skeleton_metadata_preserves_defaults_without_copying_cubes() {
     assert!(bones[0].has_binding_expression);
 }
 
-#[test]
-fn merged_bone_indices_follow_the_inherited_skeleton_order() {
-    let mut compiled = crate::test_support::compiled_fixture();
+/// An alternate model overrides its parent's bone and repeats a name in different case.
+fn inherited_layer_catalog(tail: &str) -> Arc<RuntimeEntityAssets> {
+    let mut compiled = crate::render_frame::tests::add_layer_geometry(
+        crate::test_support::counting_random_compiled("minecraft:test"),
+    );
     let parent = compiled.geometries[0].clone();
+    let child = &mut compiled.geometries[1];
     let bone = |name: &str| assets::EntityGeometryBone {
         name: name.into(),
         ..parent.bones[0].clone()
     };
-    let mut child = parent.clone();
-    child.identifier = "geometry.layer".into();
     child.inherits = Some(assets::EntityGeometryInheritance {
         identifier: parent.identifier.clone(),
         resolution: assets::EntityDependencyResolution::Catalog,
     });
-    child.bones = vec![bone("wing"), bone("RightItem"), bone("tail"), bone("WING")].into();
-    let mut symbols = compiled.symbols.into_vec();
-    symbols.insert(
-        1,
-        assets::EntityAssetSymbol {
-            identifier: child.identifier.clone(),
-            ..symbols[0].clone()
-        },
-    );
-    compiled.symbols = symbols.into();
-    // Symbols after the inserted geometry move up by one.
-    compiled.animation_clips[0].symbol += 1;
-    compiled.rig_bindings[0].entity_symbol += 1;
-    compiled.rig_bindings[0].render_controller = compiled.rig_bindings[0]
-        .render_controller
-        .map(|index| index + 1);
-    compiled.geometries = vec![parent, child].into();
-    let assets = RuntimeEntityAssets::from_compiled(compiled.with_unresolved_admissions()).unwrap();
+    child.bones = vec![bone("wing"), bone("RightItem"), bone(tail), bone("WING")].into();
+    Arc::new(RuntimeEntityAssets::from_compiled(compiled.with_unresolved_admissions()).unwrap())
+}
+
+#[test]
+fn merged_bone_indices_follow_the_inherited_skeleton_order() {
+    let assets = inherited_layer_catalog("tail");
     let (_, names) = resolve_bones(&assets, 1).unwrap();
     assert_eq!(names.len(), 3);
     for (index, name) in names.iter().enumerate() {
@@ -75,4 +65,57 @@ fn merged_bone_indices_follow_the_inherited_skeleton_order() {
     }
     assert_eq!(merged_bone_index(&assets, 1, "RIGHTITEM"), Some(0));
     assert_eq!(merged_bone_index(&assets, 1, "absent"), None);
+}
+
+#[test]
+fn attachables_use_the_prepared_layer_for_hits_and_misses_until_pack_replacement() {
+    use crate::attachment::OwnerSkeleton;
+
+    let actor = TestActor::default();
+    let mut store = ActorAnimationStore::with_assets(crate::test_support::counting_random_assets());
+    store.set_pack(Some((inherited_layer_catalog("tail"), vec![0])));
+    store.insert(1, 0, &actor);
+    store.advance_tick(
+        &HashMap::from([(actor.runtime_id, actor.clone())]),
+        None,
+        None,
+        true,
+        false,
+        |_| ActorTickContext::default(),
+    );
+    let rig = store.get(actor.runtime_id).unwrap();
+    let body = OwnerSkeleton::body(&[], &[], rig.bone_names);
+    let owner = body.with_layers(&rig);
+    let before = MERGED_BONE_LOOKUPS.get();
+    assert!(owner.on_model("RIGHTITEM"));
+    assert!(owner.on_model("Wing"));
+    assert!(owner.on_model("TAIL"));
+    assert!(!owner.has("absent"));
+
+    let on_model = |render: &[RenderTextureLayer], name| {
+        body.with_layers(&ActorRigSnapshot { render, ..rig })
+            .on_model(name)
+    };
+    let layer = &rig.render[0];
+    let mut body_first = [layer.clone(), layer.clone()];
+    body_first[0].geometry = None;
+    assert!(!on_model(&body_first, "rightItem"));
+    assert!(on_model(&body_first, "wing"));
+    let mut short = [layer.clone()];
+    short[0].previous_pose = layer.previous_pose[..2].into();
+    assert!(on_model(&short, "wing"));
+    assert!(!on_model(&short, "tail"));
+    short[0].pose = layer.pose[..1].into();
+    assert!(on_model(&short, "RIGHTITEM"));
+    assert!(!on_model(&short, "wing"));
+    short[0].texture_slot = 1;
+    assert!(!on_model(&short, "rightItem"));
+    assert_eq!(MERGED_BONE_LOOKUPS.get(), before);
+
+    // A living actor can still have its old pose when the same model index changes catalogs.
+    store.set_pack(Some((inherited_layer_catalog("fin"), vec![0])));
+    let rig = store.get(actor.runtime_id).unwrap();
+    let owner = OwnerSkeleton::body(&[], &[], rig.bone_names).with_layers(&rig);
+    assert!(owner.on_model("fin"));
+    assert!(!owner.has("tail"));
 }
