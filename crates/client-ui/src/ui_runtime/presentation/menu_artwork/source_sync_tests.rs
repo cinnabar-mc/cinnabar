@@ -313,7 +313,7 @@ impl ui_engine::sources::LocalPack for LocalImage {
 fn a_file_read_in_the_background_publishes_its_slot_page() {
     let mut runtime = presentation();
     let mut bytes = png(19);
-    bytes.resize(resource_pack::MAX_PACK_TEXTURE_BYTES as usize + 1, 0);
+    bytes.resize(resource_pack::MAX_INLINE_TEXTURE_BYTES as usize + 1, 0);
     let textures = &mut runtime.engine.as_mut().unwrap().textures;
     let (first, server) = (textures.first_page, textures.server_page);
     *textures = TextureSet::new(

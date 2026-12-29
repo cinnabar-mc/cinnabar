@@ -8,7 +8,7 @@ use std::io::{Cursor, Read};
 use std::path::{Component, PathBuf};
 use {super::*, launcher::install_layout::InstallLayout};
 
-pub(crate) const MAX_PNG_BYTES: u64 = resource_pack::MAX_PACK_TEXTURE_BYTES;
+pub(crate) const MAX_PNG_BYTES: u64 = resource_pack::MAX_INLINE_TEXTURE_BYTES;
 const MAX_IMPORTED_CAPES: usize = 256;
 /// Lets a full library save, at 2 KiB per item.
 const MAX_PREFERENCES_BYTES: u64 = (MAX_IMPORTED_SKINS + MAX_IMPORTED_CAPES) as u64 * 2048;

@@ -4,11 +4,6 @@ use std::sync::Arc;
 
 use super::{decode_extra_nbt, read_i32_le, read_u8, read_u16_le, root_tag, skip_le_payload};
 
-/// Bounds keep a hostile stack from growing tooltip work without limit.
-const MAX_LORE_LINES: usize = 32;
-const MAX_ENCHANTMENTS: usize = 32;
-const MAX_TEXT_BYTES: usize = 1024;
-
 const TAG_SHORT: u8 = 2;
 const TAG_STRING: u8 = 8;
 const TAG_LIST: u8 = 9;
@@ -19,9 +14,49 @@ const TAG_COMPOUND: u8 = 10;
 pub struct ItemDisplay {
     /// The `display.Name` an anvil or command set.
     pub name: Option<Arc<str>>,
-    pub lore: Vec<Arc<str>>,
+    pub lore: ItemLore,
     /// `(enchantment id, level)` from the root `ench` list.
     pub enchantments: Vec<(i16, u8)>,
+}
+
+/// An item's lore lines in one buffer: a line may be two bytes on the wire, too little to pay
+/// for an allocation of its own.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ItemLore {
+    text: String,
+    /// Where each line ends in `text`.
+    ends: Vec<u32>,
+}
+
+impl ItemLore {
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.ends.len()
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.ends.is_empty()
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &str> {
+        let starts = std::iter::once(0).chain(self.ends.iter().copied());
+        starts
+            .zip(&self.ends)
+            .map(|(start, end)| &self.text[start as usize..*end as usize])
+    }
+
+    /// The heap bytes the lines keep.
+    pub(super) fn retained_bytes(&self) -> usize {
+        self.text.capacity() + self.ends.capacity() * size_of::<u32>()
+    }
+
+    /// Adds one line, replacing invalid UTF-8.
+    fn push(&mut self, line: &[u8]) -> Option<()> {
+        self.text.push_str(&String::from_utf8_lossy(line));
+        self.ends.push(u32::try_from(self.text.len()).ok()?);
+        Some(())
+    }
 }
 
 /// Reads a stack's custom name, lore and enchantments; malformed data reads as absent.
@@ -153,11 +188,16 @@ pub fn item_bundle_id(extra_data: &[u8]) -> Option<u32> {
 }
 
 pub(super) fn read_text(cursor: &mut &[u8]) -> Option<Arc<str>> {
+    let bytes = read_string(cursor)?;
+    Some(Arc::from(String::from_utf8_lossy(bytes).as_ref()))
+}
+
+/// Borrows one string payload.
+fn read_string<'a>(cursor: &mut &'a [u8]) -> Option<&'a [u8]> {
     let length = usize::from(read_u16_le(cursor)?);
     let bytes = cursor.get(..length)?;
     *cursor = cursor.get(length..)?;
-    let bytes = &bytes[..bytes.len().min(MAX_TEXT_BYTES)];
-    Some(Arc::from(String::from_utf8_lossy(bytes).as_ref()))
+    Some(bytes)
 }
 
 fn read_display(mut payload: &[u8], display: &mut ItemDisplay) {
@@ -178,10 +218,7 @@ fn read_display(mut payload: &[u8], display: &mut ItemDisplay) {
                     }
                     let count = usize::try_from(read_i32_le(&mut payload)?).ok()?;
                     for _ in 0..count {
-                        let line = read_text(&mut payload)?;
-                        if display.lore.len() < MAX_LORE_LINES {
-                            display.lore.push(line);
-                        }
+                        display.lore.push(read_string(&mut payload)?)?;
                     }
                 }
                 _ => skip_le_payload(&mut payload, tag, 1)?,
@@ -212,9 +249,7 @@ fn read_enchantments(mut list: &[u8], display: &mut ItemDisplay) {
                 }
                 skip_le_payload(&mut list, tag, 1)?;
             }
-            if let (Some(id), Some(level)) = (id, level)
-                && display.enchantments.len() < MAX_ENCHANTMENTS
-            {
+            if let (Some(id), Some(level)) = (id, level) {
                 display
                     .enchantments
                     .push((id, u8::try_from(level).unwrap_or(u8::MAX)));
@@ -347,6 +382,63 @@ mod tests {
         assert_eq!(display.name.as_deref(), Some("Blade"));
         assert_eq!(display.lore.len(), 2);
         assert_eq!(display.enchantments, vec![(9, 3)]);
+    }
+
+    /// Writes one `display.Lore` list.
+    fn lore_tag(nbt: &mut Vec<u8>, lines: &[String]) {
+        nbt.push(TAG_COMPOUND);
+        nbt.extend(7_u16.to_le_bytes());
+        nbt.extend(b"display");
+        nbt.push(TAG_LIST);
+        nbt.extend(4_u16.to_le_bytes());
+        nbt.extend(b"Lore");
+        nbt.push(TAG_STRING);
+        nbt.extend((lines.len() as i32).to_le_bytes());
+        for line in lines {
+            nbt.extend((line.len() as u16).to_le_bytes());
+            nbt.extend(line.as_bytes());
+        }
+        nbt.push(0);
+    }
+
+    /// A cut inside a line would drop its end and could split a character.
+    #[test]
+    fn long_lore_keeps_every_line_and_character() {
+        let mut lines: Vec<String> = (0..200).map(|line| format!("line {line}")).collect();
+        lines[3] = "§".repeat(1_000) + "x" + &"界".repeat(2_000);
+        let display = item_display(&extra(|nbt| lore_tag(nbt, &lines)));
+        assert!(display.lore.iter().eq(&lines));
+    }
+
+    /// The `ench` list follows the lore, so neither may stop the other from being read whole.
+    #[test]
+    fn every_enchantment_after_long_lore_is_read() {
+        let lines = vec!["x".repeat(5_000); 50];
+        let display = item_display(&extra(|nbt| {
+            lore_tag(nbt, &lines);
+            nbt.push(TAG_LIST);
+            nbt.extend(4_u16.to_le_bytes());
+            nbt.extend(b"ench");
+            nbt.push(TAG_COMPOUND);
+            nbt.extend(42_i32.to_le_bytes());
+            for id in 0..42_i16 {
+                for (key, value) in [("id", id), ("lvl", 1)] {
+                    nbt.push(TAG_SHORT);
+                    nbt.extend((key.len() as u16).to_le_bytes());
+                    nbt.extend(key.as_bytes());
+                    nbt.extend(value.to_le_bytes());
+                }
+                nbt.push(0);
+            }
+        }));
+        assert_eq!(display.lore.len(), 50);
+        assert!(
+            display
+                .enchantments
+                .iter()
+                .copied()
+                .eq((0..42).map(|id| (id, 1)))
+        );
     }
 
     #[test]

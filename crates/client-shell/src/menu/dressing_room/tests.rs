@@ -508,7 +508,7 @@ fn custom_skin_focus_keeps_item_edits_without_classic_arm_choices() {
 }
 
 #[test]
-fn cosmetic_keyboard_focus_skips_unowned_items() {
+fn cosmetic_keyboard_focus_never_equips_unowned_items() {
     let free = render_model::hats::fixture::bunny();
     let locked = render_model::hats::fixture::locked_bunny();
     let mut menu = MenuRuntime::new(false, 2, "fixture".into());
@@ -525,7 +525,10 @@ fn cosmetic_keyboard_focus_skips_unowned_items() {
             locked
         ))))
     );
-    assert!(actions.contains(&MenuAction::DressingRoom(Action::SelectCosmetic(None))));
+    assert!(
+        actions.contains(&MenuAction::DressingRoom(Action::InspectCosmetic(locked))),
+        "keys can still describe a locked item"
+    );
 }
 
 #[test]
@@ -539,10 +542,6 @@ fn cosmetic_selection_updates_local_presentation_without_sending_a_skin_change()
     menu.activate(MenuAction::DressingRoom(Action::SetSection(
         DressingRoomSection::Cosmetics,
     )));
-    assert!(
-        menu.dressing_room_focus()
-            .contains(&MenuAction::DressingRoom(Action::SelectCosmetic(None)))
-    );
     assert!(
         !menu
             .dressing_room_focus()
@@ -558,6 +557,10 @@ fn cosmetic_selection_updates_local_presentation_without_sending_a_skin_change()
     wait(&mut menu, &mut local, &mut world);
     assert_eq!(local.cosmetics, vec![render_model::hats::fixture::bunny()]);
     assert_eq!(menu.skins.player_skin.cosmetics, local.cosmetics);
+    assert!(
+        menu.dressing_room_focus()
+            .contains(&MenuAction::DressingRoom(Action::SelectCosmetic(None)))
+    );
     assert_eq!(local.standard_skin(), before);
     assert!(menu.skins.skin_packet_pending.is_none());
     assert_eq!(
@@ -569,12 +572,13 @@ fn cosmetic_selection_updates_local_presentation_without_sending_a_skin_change()
         CosmeticCategory::Back,
     )));
     let actions = menu.dressing_room_focus();
-    assert!(actions.contains(&MenuAction::DressingRoom(Action::ToggleCosmeticFilter)));
-    assert!(
-        !actions.contains(&MenuAction::DressingRoom(Action::SetCosmeticCategory(
-            CosmeticCategory::All,
-        )))
-    );
+    for category in CosmeticCategory::ALL {
+        assert!(
+            actions.contains(&MenuAction::DressingRoom(Action::SetCosmeticCategory(
+                category,
+            )))
+        );
+    }
     assert!(
         actions.contains(&MenuAction::DressingRoom(Action::SelectCosmetic(Some(
             back
@@ -596,39 +600,179 @@ fn cosmetic_selection_updates_local_presentation_without_sending_a_skin_change()
 }
 
 #[test]
-fn cosmetic_filter_closes_on_selection_and_back_and_restores_button_focus() {
+fn slot_tabs_keep_equipped_items_when_confirmed_twice() {
     use launcher::dressing_room::{CosmeticCategory, DressingRoomSection};
+    render_model::hats::fixture::dragon_wings();
+    let tab = MenuAction::DressingRoom(Action::SetCosmeticCategory(CosmeticCategory::Back));
     let mut menu = MenuRuntime::new(false, 2, "fixture".to_owned());
     menu.nav.screen = MenuScreen::DressingRoom;
     Arc::make_mut(&mut menu.skins.dressing_room).section = DressingRoomSection::Cosmetics;
     let equipped = menu.skins.dressing_room.selected_cosmetics.clone();
-    let toggle = MenuAction::DressingRoom(Action::ToggleCosmeticFilter);
-    menu.activate_from_navigation(toggle);
-    assert!(menu.skins.dressing_room.cosmetic_filter_open);
+    menu.activate_from_navigation(tab);
+    for _ in 0..2 {
+        let room = &menu.skins.dressing_room;
+        assert_eq!(room.cosmetic_category, CosmeticCategory::Back);
+        assert_eq!(room.selected_cosmetics, equipped);
+        assert!(!room.busy, "a filter never queues an outfit change");
+        assert_eq!(menu.dressing_room_focus()[menu.nav.focused], tab);
+        menu.activate_focused();
+    }
+}
+
+#[test]
+fn equipping_and_removing_a_cosmetic_keeps_focus_on_its_tile() {
+    let tile = MenuAction::DressingRoom(Action::SelectCosmetic(Some(
+        render_model::hats::fixture::dragon_wings(),
+    )));
+    let mut menu = MenuRuntime::new(false, 2, "fixture".to_owned());
+    let mut local = menu.skins.player_skin.clone();
+    let mut world = None;
+    menu.activate(MenuAction::Navigate(MenuScreen::DressingRoom));
+    wait(&mut menu, &mut local, &mut world);
+    menu.activate(MenuAction::DressingRoom(Action::SetSection(
+        launcher::dressing_room::DressingRoomSection::Cosmetics,
+    )));
+    menu.activate(MenuAction::DressingRoom(Action::SelectCosmetic(None)));
+    wait(&mut menu, &mut local, &mut world);
+    let index = |menu: &MenuRuntime| {
+        menu.dressing_room_focus()
+            .iter()
+            .position(|action| *action == tile)
+            .unwrap()
+    };
+    menu.nav.focused = index(&menu);
+    let bare = menu.nav.focused;
+    for worn in [1, 0] {
+        menu.activate(tile);
+        wait(&mut menu, &mut local, &mut world);
+        assert_eq!(local.cosmetics.len(), worn);
+        assert_eq!(menu.nav.focused, index(&menu));
+        assert_eq!(menu.nav.focused == bare, worn == 0);
+    }
+}
+
+#[test]
+fn removing_the_focused_slot_moves_focus_to_a_harmless_control() {
+    use launcher::dressing_room::{CosmeticCategory, DressingRoomSection};
+    let mut menu = MenuRuntime::new(false, 2, "fixture".to_owned());
+    let mut local = menu.skins.player_skin.clone();
+    let mut world = None;
+    menu.activate(MenuAction::Navigate(MenuScreen::DressingRoom));
+    wait(&mut menu, &mut local, &mut world);
+    menu.activate(MenuAction::DressingRoom(Action::SetSection(
+        DressingRoomSection::Cosmetics,
+    )));
+    for item in [
+        render_model::hats::fixture::bunny(),
+        render_model::hats::fixture::dragon_wings(),
+    ] {
+        menu.activate(MenuAction::DressingRoom(Action::SelectCosmetic(Some(item))));
+        wait(&mut menu, &mut local, &mut world);
+    }
+    for (category, left) in [(CosmeticCategory::Head, 1), (CosmeticCategory::Back, 0)] {
+        let remove = MenuAction::DressingRoom(Action::ClearCosmeticSlot(category));
+        menu.nav.focused = menu
+            .dressing_room_focus()
+            .iter()
+            .position(|action| *action == remove)
+            .unwrap();
+        menu.activate(remove);
+        menu.activate_focused();
+        assert_eq!(
+            menu.screen(),
+            MenuScreen::DressingRoom,
+            "confirming again while the removal is saved must not press Back"
+        );
+        wait(&mut menu, &mut local, &mut world);
+        assert_eq!(local.cosmetics.len(), left);
+        assert_eq!(
+            menu.dressing_room_focus()[menu.nav.focused],
+            MenuAction::DressingRoom(Action::ToggleOwnedCosmetics)
+        );
+    }
+}
+
+#[test]
+fn an_ownership_grant_keeps_focus_on_the_same_tile() {
+    use launcher::dressing_room::DressingRoomSection;
+    let [other, granted] = ["first", "second"].map(|name| {
+        let mut item = render_model::hats::fixture::bunny().descriptor().clone();
+        item.id = format!("fixture:focus-grant-{name}");
+        item.slot = "aura".into();
+        item.tags = vec!["focus-grant".into()];
+        item.free = false;
+        cosmetics::Item::admit(item).unwrap()
+    });
+    let mut menu = MenuRuntime::new(false, 2, "fixture".to_owned());
+    menu.nav.screen = MenuScreen::DressingRoom;
+    Arc::make_mut(&mut menu.skins.dressing_room).section = DressingRoomSection::Cosmetics;
+    let locked = MenuAction::DressingRoom(Action::InspectCosmetic(granted));
+    let before = menu
+        .dressing_room_focus()
+        .iter()
+        .position(|action| *action == locked)
+        .unwrap();
+    menu.nav.focused = before;
+    menu.poll_dressing_room(None, None, None, 0);
+    cosmetics::set_ownership("1", &[granted.id().into()]);
+    menu.poll_dressing_room(None, None, None, 0);
+    assert_ne!(menu.nav.focused, before, "owned items move to the front");
     assert_eq!(
         menu.dressing_room_focus()[menu.nav.focused],
-        MenuAction::DressingRoom(Action::SetCosmeticCategory(CosmeticCategory::All))
+        MenuAction::DressingRoom(Action::SelectCosmetic(Some(granted)))
     );
-    menu.activate(MenuAction::DressingRoom(Action::SetCosmeticCategory(
-        CosmeticCategory::Back,
-    )));
-    assert!(!menu.skins.dressing_room.cosmetic_filter_open);
+    cosmetics::set_ownership("", &[]);
+    let chosen = MenuAction::DressingRoom(Action::InspectCosmetic(other));
+    menu.focus_pointer(chosen);
+    menu.poll_dressing_room(None, None, None, 0);
     assert_eq!(
-        menu.skins.dressing_room.cosmetic_category,
-        CosmeticCategory::Back
+        menu.dressing_room_focus()[menu.nav.focused],
+        chosen,
+        "input after the change wins over the remembered tile"
     );
-    assert_eq!(menu.dressing_room_focus()[menu.nav.focused], toggle);
-    assert_eq!(menu.skins.dressing_room.selected_cosmetics, equipped);
-    menu.activate(toggle);
-    menu.go_back();
-    assert_eq!(menu.screen(), MenuScreen::DressingRoom);
-    assert!(!menu.skins.dressing_room.cosmetic_filter_open);
-    assert_eq!(menu.dressing_room_focus()[menu.nav.focused], toggle);
-    menu.activate(toggle);
+}
+
+#[test]
+fn worn_cosmetics_are_removed_one_slot_at_a_time() {
+    use launcher::dressing_room::{CosmeticCategory, DressingRoomSection};
+    let head = render_model::hats::fixture::bunny();
+    let back = render_model::hats::fixture::dragon_wings();
+    let locked = render_model::hats::fixture::locked_bunny();
+    let mut menu = MenuRuntime::new(false, 2, "fixture".to_owned());
+    let mut local = menu.skins.player_skin.clone();
+    let mut world = None;
+    menu.activate(MenuAction::Navigate(MenuScreen::DressingRoom));
+    wait(&mut menu, &mut local, &mut world);
     menu.activate(MenuAction::DressingRoom(Action::SetSection(
-        DressingRoomSection::Skins,
+        DressingRoomSection::Cosmetics,
     )));
-    assert!(!menu.skins.dressing_room.cosmetic_filter_open);
+    menu.activate(MenuAction::DressingRoom(Action::ToggleOwnedCosmetics));
+    let mut act = |action| {
+        menu.activate(MenuAction::DressingRoom(action));
+        wait(&mut menu, &mut local, &mut world);
+        let room = &menu.skins.dressing_room;
+        assert!(room.owned_cosmetics_only, "the filter outlives a selection");
+        (local.cosmetics.clone(), room.described_cosmetic())
+    };
+    act(Action::SelectCosmetic(Some(head)));
+    let (worn, described) = act(Action::SelectCosmetic(Some(back)));
+    assert_eq!((worn.len(), described), (2, Some(back)));
+    let (worn, described) = act(Action::ClearCosmeticSlot(CosmeticCategory::Back));
+    assert_eq!((worn, described), (vec![head], Some(back)));
+    let (worn, _) = act(Action::ToggleDescribedCosmetic(back));
+    assert_eq!(
+        worn.len(),
+        2,
+        "the details button equips the described item"
+    );
+    let (worn, described) = act(Action::InspectCosmetic(locked));
+    assert_eq!(
+        (worn.len(), described),
+        (2, None),
+        "Owned only hides locked items from the details too"
+    );
+    menu.activate(MenuAction::DressingRoom(Action::ToggleOwnedCosmetics));
+    assert_eq!(menu.skins.dressing_room.described_cosmetic(), Some(locked));
 }
 
 #[test]

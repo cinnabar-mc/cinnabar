@@ -82,6 +82,7 @@ pub enum NativeEntityClass {
     Shulker,
     ThrownTrident,
     HappyGhast,
+    Camel,
     Wither,
 }
 

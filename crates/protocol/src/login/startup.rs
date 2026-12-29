@@ -21,8 +21,9 @@ use crate::{
     SessionError,
 };
 
-/// Bounds the bytes deferred to play while the spawn prerequisites arrive.
-pub(super) const MAX_DEFERRED_PACKET_BYTES: usize = 16 * 1024 * 1024;
+/// Memory the packets deferred to play may hold. Only PlayerSpawn releases them, so passing this
+/// ends the join: it bounds a hostile server and must stay far above a full roster and its chunks.
+const MAX_DEFERRED_PACKET_BYTES: usize = crate::session_transport::MAX_SESSION_BATCH_BYTES;
 /// The fallback view radius when the caller supplies no saved preference.
 pub(super) const DEFAULT_CHUNK_RADIUS: u8 = 16;
 /// The stage a join-time Disconnect names once the session has been handed over.
@@ -35,21 +36,30 @@ pub(super) struct Spawned {
 }
 
 /// Packets held back for play while the client spawns, each detached from its batch.
-#[derive(Default)]
 pub(super) struct DeferredPackets {
     packets: Vec<RawPacket>,
     bytes: usize,
+    max_bytes: usize,
 }
 
 impl DeferredPackets {
+    /// An empty queue that holds at most `max_bytes`.
+    pub(super) const fn new(max_bytes: usize) -> Self {
+        Self {
+            packets: Vec::new(),
+            bytes: 0,
+            max_bytes,
+        }
+    }
+
     /// Holds `packet` for play; the prerequisites can follow many batches, so the queue is
-    /// bounded by bytes rather than by any one batch's packet count.
+    /// bounded by the memory it keeps, metadata included, rather than by any one batch.
     pub(super) fn push(&mut self, packet: RawPacket) -> Result<(), SessionError> {
-        let bytes = self.bytes.saturating_add(packet.inner_frame().len());
-        if bytes > MAX_DEFERRED_PACKET_BYTES {
+        let bytes = self.bytes.saturating_add(packet.held_bytes());
+        if bytes > self.max_bytes {
             return Err(SessionFailure::BatchTooLarge {
                 actual: bytes,
-                max: MAX_DEFERRED_PACKET_BYTES,
+                max: self.max_bytes,
             }
             .into());
         }
@@ -81,7 +91,7 @@ pub(super) async fn await_spawn<R: bridge::FrameRead>(
     let mut sent_chunk_radius = false;
     let mut received_player_spawn = false;
     let mut terrain_before_spawn = false;
-    let mut deferred = DeferredPackets::default();
+    let mut deferred = DeferredPackets::new(MAX_DEFERRED_PACKET_BYTES);
     loop {
         let raw = recv_startup(transport).await?;
         match raw.id {
@@ -244,12 +254,8 @@ async fn recv_startup<R: bridge::FrameRead>(
 /// Unusable transfer targets remain semantic skips rather than early startup failures.
 pub(super) fn terminal_error(terminal: Terminal) -> Result<ProtocolError, ServerTransferRejection> {
     match terminal {
-        Terminal::Transfer(transfer) => ServerTransferEvent::from_target(
-            &transfer.address,
-            transfer.port,
-            transfer.reload_world,
-        )
-        .map(|target| SessionFailure::ServerTransfer(target).into()),
+        Terminal::Transfer(transfer) => ServerTransferEvent::from_session(&transfer)
+            .map(|target| SessionFailure::ServerTransfer(target).into()),
         Terminal::Disconnect(disconnect) => {
             let (message, filtered_message) = delivered_texts(&disconnect);
             Ok(join_disconnect(

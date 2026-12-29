@@ -18,16 +18,8 @@ pub const DEFAULT_FOV_DEGREES: i32 = 60;
 pub const MIN_FOV_DEGREES: i32 = 30;
 pub const MAX_FOV_DEGREES: i32 = 130;
 
-/// Whether this build runs on a platform Bedrock classifies as Mobile.
-const MOBILE_PLATFORM: bool = cfg!(any(target_os = "android", target_os = "ios"));
-/// Coverage samples per pixel this platform starts with.
-pub const DEFAULT_ANTI_ALIASING_SAMPLES: u32 = default_anti_aliasing_samples(MOBILE_PLATFORM);
-
-/// Bedrock's starting coverage samples: one (off) on Mobile platforms, two on desktop and
-/// console platforms.
-const fn default_anti_aliasing_samples(mobile: bool) -> u32 {
-    if mobile { 1 } else { 2 }
-}
+/// Single sampling keeps multisampling opt-in on every platform.
+pub const DEFAULT_ANTI_ALIASING_SAMPLES: u32 = 1;
 
 /// Lowest supported world-rendering resolution relative to the output.
 pub const MIN_RENDER_SCALE_PERCENT: u8 = 10;
@@ -353,6 +345,8 @@ pub struct GameplaySettings {
     pub touch_toggle_sprint: bool,
     /// Tap the on-screen crouch button again to stand up.
     pub touch_toggle_sneak: bool,
+    /// Jump onto a reachable ledge while walking with touch controls.
+    pub touch_auto_jump: bool,
     /// How touch controls move and interact.
     pub touch_control_mode: semantic_input::TouchControlMode,
     /// Opacity of on-screen touch controls as a percentage.
@@ -369,6 +363,7 @@ impl Default for GameplaySettings {
             mouse_wheel_hotbar_scrolling: DEFAULT_MOUSE_WHEEL_HOTBAR_SCROLLING,
             touch_toggle_sprint: false,
             touch_toggle_sneak: false,
+            touch_auto_jump: false,
             touch_control_mode: semantic_input::TouchControlMode::default(),
             touch_controls_opacity: DEFAULT_TOUCH_CONTROLS_OPACITY_PERCENT,
         }
@@ -538,15 +533,9 @@ mod render_scale_tests {
 mod antialiasing_tests {
     use super::*;
 
-    /// Mobile platforms start without multisampling, while desktop keeps two samples.
     #[test]
-    fn anti_aliasing_default_follows_the_platform_type() {
-        assert_eq!(default_anti_aliasing_samples(true), 1);
-        assert_eq!(default_anti_aliasing_samples(false), 2);
-        assert_eq!(
-            UserSettings::default().video.anti_aliasing_samples,
-            default_anti_aliasing_samples(MOBILE_PLATFORM)
-        );
+    fn anti_aliasing_defaults_to_single_sampling() {
+        assert_eq!(UserSettings::default().video.anti_aliasing_samples, 1);
     }
 
     #[test]

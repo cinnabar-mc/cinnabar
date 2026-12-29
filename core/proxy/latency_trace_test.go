@@ -38,12 +38,12 @@ func (latencyUpstream) Latency() time.Duration { return 7 * time.Millisecond }
 
 // The relay samples RTT through the transfer and disconnect observers that wrap a session upstream.
 func TestUpstreamLatencySeesThroughObservers(t *testing.T) {
-	wrapped := observeDisconnects(observeTransfers(latencyUpstream{}, new(TransferState), nil), func(DisconnectInfo) {})
+	wrapped := observeDisconnects(observeTransfers(latencyUpstream{}, "", new(TransferState), nil), func(DisconnectInfo) {})
 	latency := upstreamLatency(wrapped)
 	if latency == nil || latency() != 7*time.Millisecond {
 		t.Fatal("the wrapped upstream's estimator must be found")
 	}
-	if upstreamLatency(observeTransfers(struct{ upstreamSession }{}, new(TransferState), nil)) != nil {
+	if upstreamLatency(observeTransfers(struct{ upstreamSession }{}, "", new(TransferState), nil)) != nil {
 		t.Fatal("an upstream without an estimator has none")
 	}
 }

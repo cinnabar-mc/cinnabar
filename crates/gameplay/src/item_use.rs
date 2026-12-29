@@ -18,7 +18,7 @@ use assets::item_use::ItemUseRequirement as Needs;
 use classify::Draw;
 pub use classify::{AirUse, classify};
 use client_world::ResolvedUseCooldown as Cooldown;
-use server_flag::{ReleaseState, ServerUseState};
+use server_flag::{ReleaseState, ServerUseState, WaitingReleases};
 
 /// Vanilla re-arms the next build action this long after an air use.
 const USE_REARM_MILLIS: u64 = 200;
@@ -207,8 +207,7 @@ pub struct ItemUseRuntime {
     riptide_release: Option<RiptideRelease>,
     /// Server item-use authority, including stops awaiting earlier input.
     server_using: ServerUseState,
-    /// A queued, unresolved button sequence could release the current use.
-    deferred_button_release: bool,
+    waiting: WaitingReleases,
     /// Session and dimension last observed, which a pending server value
     /// belongs to.
     world: Option<(SessionGeneration, i32)>,
@@ -278,7 +277,7 @@ impl ItemUseRuntime {
         self.riptide_release = None;
         self.release = ReleaseState::Idle;
         self.server_using = ServerUseState::Idle;
-        self.deferred_button_release = false;
+        self.waiting.button = false;
         self.local_using = Some(false);
     }
 
@@ -431,7 +430,7 @@ impl ItemUseRuntime {
         self.riptide_launch = None;
         self.riptide_release = None;
         self.server_using = ServerUseState::Idle;
-        self.deferred_button_release = false;
+        self.waiting.button = false;
         self.local_using = None;
         self.button_held = false;
         self.unordered_button_frame = None;
@@ -442,6 +441,7 @@ impl ItemUseRuntime {
     /// Clears session-owned use state after disconnect or session replacement.
     fn cancel(&mut self) {
         self.last_air_use = None;
+        self.waiting.server.clear();
         self.cancel_for_respawn();
         self.reported_using_item = None;
         self.rearm_millis = None;
@@ -544,7 +544,7 @@ impl ItemUseRuntime {
         if ended || outcome.started {
             // A local start or end writes the item-use flag after any server write.
             self.server_using = ServerUseState::Idle;
-            self.deferred_button_release = false;
+            self.waiting.button = false;
             self.local_using = Some(self.active.is_some());
         }
         outcome

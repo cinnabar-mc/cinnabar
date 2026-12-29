@@ -3,6 +3,7 @@
 use resource_pack::PackSummary;
 use std::{collections::HashSet, path::PathBuf};
 
+use super::form::EditForm;
 use super::model::{Effect, Event, Input};
 
 /// Which of a world's two pack lists.
@@ -210,6 +211,18 @@ impl PackState {
         self.clear();
         self.world = Some(id.to_owned());
         Effect::LoadPacks(id.to_owned())
+    }
+
+    /// A save can block the initial read until the world list refreshes.
+    pub(super) fn retry_load(&mut self, edit: Option<&EditForm>) -> Vec<Effect> {
+        if let Some(edit) = edit
+            && self.world.as_ref() == Some(&edit.id)
+            && self.packs.is_none()
+            && self.error.take().is_some()
+        {
+            return vec![Effect::LoadPacks(edit.id.clone())];
+        }
+        Vec::new()
     }
 
     /// Starts an empty list of packs for a world to create.

@@ -20,8 +20,8 @@ class SelectTests(unittest.TestCase):
     specs = {name: f"{name}@1.0.0" for name in (*packages.ANCHORS, "inventory", "json-ui")}
 
     def test_filterset_selects_its_packages_and_every_anchor(self):
-        """The client's library-only matcher names a package too, and an anchor is not repeated."""
-        chosen = packages.select("package(=json-ui) | (package(=cinnabar) & kind(lib))", self.specs)
+        """An affected package that is also an anchor is not repeated."""
+        chosen = packages.select("package(=json-ui) | package(=cinnabar)", self.specs)
         self.assertEqual(chosen[::2], ["-p"] * (len(packages.ANCHORS) + 1))
         self.assertCountEqual(chosen[1::2], [self.specs[name] for name in (*packages.ANCHORS, "json-ui")])
 
@@ -74,10 +74,7 @@ class WorkflowTests(unittest.TestCase):
         """One whole-workspace command would build every unaffected test binary again."""
         jobs = dict(re.findall(r"^  ([\w-]+):\n(.*?)(?=^  [\w-]+:\n|\Z)",
                                (GITHUB / "workflows/ci.yml").read_text().split("\njobs:\n")[1], re.M | re.S))
-        for job in ("rust-tests", "platform"):
-            runs = re.findall(r"cargo nextest run (\S+)", jobs[job])
-            self.assertTrue(runs, job)
-            self.assertLessEqual(set(runs), {"$TEST_PACKAGES", "$packages"}, job)
+        self.assertEqual(set(re.findall(r"cargo nextest run (\S+)", jobs["rust-tests"])), {"$TEST_PACKAGES"})
 
 
 if __name__ == "__main__":

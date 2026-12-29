@@ -26,6 +26,13 @@ struct Tile {
     last_build: Option<Instant>,
 }
 
+impl Tile {
+    /// Whether the last build found nothing to draw.
+    fn is_empty(&self) -> bool {
+        self.mesh.as_ref().is_some_and(|mesh| mesh.quads.is_empty())
+    }
+}
+
 /// A finished tile mesh on its way back to its [`FarTiles`].
 pub struct BuiltTile {
     key: TileKey,
@@ -120,7 +127,10 @@ pub struct FarTiles {
     executor: Executor,
     tx: Sender<BuiltTile>,
     rx: Receiver<BuiltTile>,
+    /// Counts changes to the list [`FarTiles::drawn`] returns, order included.
     revision: u64,
+    /// Counts changes to the columns [`FarTiles::empty_columns`] returns.
+    empty_revision: u64,
     /// Reused each update so an idle frame allocates nothing.
     due: Vec<TileKey>,
     gathering: Option<Gathering>,
@@ -149,6 +159,7 @@ impl FarTiles {
             tx,
             rx,
             revision: 0,
+            empty_revision: 0,
             due: Vec::new(),
             gathering: None,
         }
@@ -178,7 +189,7 @@ impl FarTiles {
         for tile in self.selected.values_mut() {
             tile.dirty = true;
         }
-        self.revision += 1;
+        self.empty_revision += 1;
     }
 
     /// Reselects tiles when the view differs from the last one.
@@ -296,41 +307,44 @@ impl FarTiles {
         }
         self.retire_covered();
         self.revision += 1;
+        self.empty_revision += 1;
     }
 
     /// Marks the selected tiles holding `columns`, or holding them in the ring of neighbours
-    /// their edge faces depend on, for a rebuild.
+    /// their edge faces depend on, for a rebuild. Their old meshes stay drawn until then.
     pub fn mark_changed(&mut self, columns: &[ColumnPos]) {
-        let mut changed = false;
+        let mut unproven = false;
         for column in columns {
             for (dx, dz) in [(0, 0), (-1, 0), (1, 0), (0, -1), (0, 1)] {
                 let x = (column.x + dx) * COLUMN_SIDE as i32;
                 let z = (column.z + dz) * COLUMN_SIDE as i32;
                 for level in 0..LEVEL_COUNT {
                     if let Some(tile) = self.selected.get_mut(&TileKey::containing(level, x, z)) {
-                        changed |= !tile.dirty;
+                        unproven |= !tile.dirty && tile.is_empty();
                         tile.dirty = true;
                         break;
                     }
                 }
             }
         }
-        if changed {
-            self.revision += 1;
+        if unproven {
+            self.empty_revision += 1;
         }
     }
 
-    /// Collects finished meshes and starts due builds; returns true when the drawn set changed.
+    /// Collects finished meshes and starts due builds; returns true when one finished, even if a
+    /// fallback still hides it.
     pub fn update(&mut self, store: &mut SummaryStore, now: Instant) -> bool {
-        let before = self.revision;
+        let mut finished = false;
         while let Ok(built) = self.rx.try_recv() {
             self.in_flight -= 1;
-            self.accept_mesh(built);
+            finished |= self.accept_mesh(built);
         }
-        if self.revision != before {
+        if finished {
             self.retire_covered();
         }
         self.relieve_quads();
+        let proven = self.empty_revision;
         let mut budget =
             SummaryBudget::new(TILE_BUILD_COLUMNS_PER_UPDATE, TILE_BUILD_BYTES_PER_UPDATE);
         let limit = if (self.near_work)() {
@@ -339,7 +353,7 @@ impl FarTiles {
             self.max_builds
         };
         if self.in_flight >= limit || !self.gather(store, &mut budget) {
-            return self.revision != before;
+            return finished;
         }
         if self.in_flight < limit {
             let mut due = std::mem::take(&mut self.due);
@@ -368,10 +382,11 @@ impl FarTiles {
             self.due = due;
         }
         // Builds of empty tiles finish here, and may be the last a retired tile waited for.
-        if self.revision != before {
+        if self.empty_revision != proven {
             self.retire_covered();
+            finished = true;
         }
-        self.revision != before
+        finished
     }
 
     /// Steps the selection down once its built geometry outgrows the quad budget.
@@ -441,6 +456,12 @@ impl FarTiles {
         self.revision
     }
 
+    /// Changes whenever [`FarTiles::empty_columns`] may differ.
+    #[must_use]
+    pub const fn empty_revision(&self) -> u64 {
+        self.empty_revision
+    }
+
     /// Forgets every tile, as when the namespace changes.
     pub fn clear(&mut self) {
         self.gathering = None;
@@ -450,6 +471,7 @@ impl FarTiles {
         self.pressure = 0;
         self.step = 0;
         self.revision += 1;
+        self.empty_revision += 1;
     }
 
     /// Reserves a build token before gathering so changes keep it dirty until a later build.
@@ -502,30 +524,38 @@ impl FarTiles {
         true
     }
 
-    /// Installs a current build while retaining any visible coverage its evidence would lose.
-    fn accept_mesh(&mut self, built: BuiltTile) {
+    /// Installs a current build while retaining any visible coverage its evidence would lose;
+    /// false for a stale one.
+    fn accept_mesh(&mut self, built: BuiltTile) -> bool {
         let Some(tile) = self.selected.get_mut(&built.key) else {
-            return;
+            return false;
         };
         if tile.building != Some(built.token) {
-            return;
+            return false;
         }
         tile.building = None;
+        // A fallback stays drawn in this tile's place until it retires.
+        let hidden = self.retired.iter().any(|old| old.key.overlaps(built.key));
+        let was_drawn = tile.mesh.is_some() && !tile.is_empty();
         let old = tile.mesh.replace(Arc::new(built.mesh));
+        let empty = tile.is_empty();
         let mesh = tile.mesh.as_ref().expect("installed mesh");
         let fallback = old.filter(|old| {
             !old.quads.is_empty()
                 && !matches!(&mesh.coverage, TileCoverage::Complete)
-                && !self
-                    .retired
-                    .iter()
-                    .any(|fallback| fallback.key.overlaps(old.key))
+                && !hidden
                 && old.covered_columns().any(|column| !mesh.covers(column))
         });
         if let Some(old) = fallback {
             self.retire(old);
         }
-        self.revision += 1;
+        if !hidden && (was_drawn || !empty) {
+            self.revision += 1;
+        }
+        if empty {
+            self.empty_revision += 1;
+        }
+        true
     }
 
     /// Keeps a replaced mesh drawn until its area is covered, never alongside another retired
@@ -574,6 +604,7 @@ impl FarTiles {
             .retain(|old| blocked.iter().any(|key| old.key.overlaps(*key)));
         if self.retired.len() != before {
             self.revision += 1;
+            self.empty_revision += 1;
         }
     }
 }

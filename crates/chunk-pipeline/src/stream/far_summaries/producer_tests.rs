@@ -396,27 +396,16 @@ fn retiring_columns_are_admitted_a_bounded_batch_per_poll() {
     let manual = Manual::default();
     let mut live = manual_stream(&owner, &manual);
     let columns: HashSet<_> = (0..100).map(|x| ChunkKey::new(0, x, 0)).collect();
-    live.far_terrain.retiring.extend(
-        columns
-            .iter()
-            .map(|&column| (column, ColumnSnapshot::new(Arc::default(), Vec::new()))),
-    );
+    live.residency.loaded_columns.extend(&columns);
+    live.evict_columns(columns.iter().copied().collect());
     live.dispatch_far_summaries();
-    let left = live.far_terrain.retiring.len();
-    assert!(left < columns.len());
-    assert!(columns.len() - left <= JOBS_PER_POLL);
-    live.dispatch_far_summaries();
-    assert_eq!(
-        live.far_terrain.retiring.len(),
-        left,
-        "unfinished work defers further source capture"
-    );
+    assert_eq!(owner.usage().retired_columns, columns.len());
+    assert_eq!(manual.len(), 1);
     let mut summaries = Vec::new();
     assert!(manual.run(), "prepare the shared surface colours");
     for expected in 1..=columns.len() {
-        let before = live.far_terrain.retiring.len();
         live.dispatch_far_summaries();
-        assert!(before - live.far_terrain.retiring.len() <= JOBS_PER_POLL);
+        assert_eq!(manual.len(), 1);
         assert!(manual.run(), "available capacity must advance a source");
         live.drain_far_summaries(&mut summaries);
         assert_eq!(summaries.len(), expected, "completed sources are delivered");
@@ -644,4 +633,130 @@ fn physical_palette_retention_limits_slice_and_global_job_admission() {
     manual.0.lock().unwrap().clear();
     assert_eq!(owner.usage().bytes, 0);
     assert_eq!(owner.usage().jobs, 0);
+}
+
+/// A flight past the view edge leaves work for both new terrain and retiring columns.
+#[test]
+fn lod_admission_pipelines_live_columns_during_eviction() {
+    let owner = Arc::new(Admission::new(admission::POLICY));
+    let manual = Manual::default();
+    let mut live = manual_stream(&owner, &manual);
+    let retired: BTreeSet<_> = (0..100).map(|x| ChunkKey::new(0, x, 1)).collect();
+    live.residency.loaded_columns.extend(&retired);
+    live.evict_columns(retired);
+    for x in 0..64 {
+        let key = ChunkKey::new(0, x, 0);
+        live.residency.loaded_columns.insert(key);
+        live.note_far_column_complete(key);
+    }
+    live.dispatch_far_summaries();
+    assert!(manual.run(), "prepare colours");
+    live.dispatch_far_summaries();
+    let jobs = manual.len();
+    while manual.run() {}
+    let mut out = Vec::new();
+    live.drain_far_summaries(&mut out);
+    let current = out.iter().filter(|summary| summary.resident).count();
+    assert!(current >= 8 && current < out.len());
+    assert_eq!(jobs, owner.policy().jobs);
+    live.dispatch_far_summaries();
+    assert!(
+        live.far_terrain.pending.len() < 64 - current,
+        "pipeline refills"
+    );
+    while !live.far_summaries_idle() {
+        assert!(manual.run());
+        live.drain_far_summaries(&mut out);
+        live.dispatch_far_summaries();
+    }
+    assert_eq!(out.iter().filter(|summary| summary.resident).count(), 64);
+    assert_eq!(out.len(), 164);
+    assert_eq!(owner.usage().retired_columns, 0);
+}
+
+/// A stopped executor cannot pin every column flown past.
+#[test]
+fn lod_eviction_backlog_is_bounded() {
+    let owner = owner(1);
+    let manual = Manual::default();
+    let mut live = manual_stream(&owner, &manual);
+    for z in 0..32 {
+        let retired: BTreeSet<_> = (0..128).map(|x| ChunkKey::new(0, x, z)).collect();
+        live.residency.loaded_columns.extend(&retired);
+        live.evict_columns(retired);
+        live.dispatch_far_summaries();
+    }
+    let held = live.far_terrain.inbox.producer.sources.len();
+    assert_eq!(held, admission::RETIRED_COLUMNS);
+    assert_eq!(owner.usage().retired_columns, held);
+    live.set_far_terrain_enabled(false);
+    assert_eq!(owner.usage().retired_columns, 0);
+    assert_eq!(owner.usage().retired_bytes, 0);
+}
+
+/// Disconnects bypass a full eviction budget while leaving half the worker slots for live terrain.
+#[test]
+fn disconnect_keeps_final_snapshots_but_shares_retirement_slots() {
+    let owner = owner(4);
+    let manual = Manual::default();
+    let _held = owner.retain(admission::RETIRED_BYTES).unwrap();
+    let mut stream = manual_stream(&owner, &manual);
+    stream
+        .residency
+        .loaded_columns
+        .extend((0..8).map(|x| ChunkKey::new(0, x, 0)));
+    let mut inbox = stream.retire_far_terrain();
+    drop(stream);
+    assert!(manual.run(), "prepare colours");
+    inbox.pump();
+    assert_eq!(manual.len(), 2);
+    assert_eq!(settle(&mut [inbox], &manual, &owner).len(), 8);
+    assert_eq!(owner.usage().retired_bytes, admission::RETIRED_BYTES);
+}
+
+/// A saturated retirement budget still permits same-column replacement and releases on delivery.
+#[test]
+fn retirement_bytes_are_shared_and_live_reloads_supersede_evictions() {
+    let owner = owner(4);
+    let manual = Manual::default();
+    let assets = Arc::new(RuntimeAssets::diagnostic());
+    let mut feeds = [inbox(&owner, &manual), inbox(&owner, &manual)];
+    let key = ChunkKey::new(0, 4, 0);
+    let source = shrunk_physical_snapshot();
+    let bytes = source.retained_payload_bytes();
+    let held = owner.retain(admission::RETIRED_BYTES - bytes).unwrap();
+    feeds[0].capture(key, source.clone(), context(&assets), Capture::Eviction);
+    assert_eq!(owner.usage().retired_bytes, admission::RETIRED_BYTES);
+    feeds[1].capture(key, snapshot(0, 1), context(&assets), Capture::Eviction);
+    assert!(feeds[1].is_idle());
+    feeds[0].capture(key, source, context(&assets), Capture::Eviction);
+    assert_eq!(owner.usage().retired_bytes, admission::RETIRED_BYTES);
+    feeds[0].enqueue(key, snapshot(0, 1), context(&assets));
+    drop(held);
+    assert_eq!(owner.usage().retired_bytes, 0);
+    let latest = feeds[0].issued_generation();
+    let out = settle(&mut feeds, &manual, &owner);
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].generation, latest);
+}
+
+/// A late live worker cannot republish stale blocks after a refused final edit.
+#[test]
+fn saturated_retirement_invalidates_an_older_in_flight_result() {
+    let owner = owner(2);
+    let manual = Manual::default();
+    let assets = Arc::new(RuntimeAssets::diagnostic());
+    let mut feed = inbox(&owner, &manual);
+    let column = ChunkKey::new(0, 1, 0);
+    feed.enqueue(column, snapshot(1, 1), context(&assets));
+    feed.pump();
+    assert!(manual.run());
+    feed.pump();
+    let _held = owner.retain(admission::RETIRED_BYTES).unwrap();
+    feed.capture(column, snapshot(0, 1), context(&assets), Capture::Eviction);
+    assert!(manual.run());
+    let mut out = Vec::new();
+    feed.drain(&mut out);
+    assert!(out.is_empty());
+    assert!(feed.is_idle());
 }

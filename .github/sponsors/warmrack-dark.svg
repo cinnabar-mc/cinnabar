@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 182 36" role="img" aria-label="warmrack">
+  <g transform="translate(2 2)" fill="#ff7a33">
+    <polygon points="4,5 28,5 28,11 15,11 10,16 4,16"/>
+    <polygon points="17,14 28,14 28,20 19.5,20 14.5,25 4,25 4,19 12,19"/>
+  </g>
+  <text x="42" y="25.5" fill="#efebe3" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="24" font-weight="700" letter-spacing="-0.6">warmrack</text>
+</svg>

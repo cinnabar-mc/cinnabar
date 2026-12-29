@@ -4,7 +4,6 @@
 
 use std::{
     fs::File,
-    io::Read,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -48,13 +47,9 @@ pub fn require_ui_assets(world_asset_path: &Path) -> anyhow::Result<LoadedUiAsse
 /// Verifies the carrier envelope, pinned source and required item glint before startup accepts it.
 fn read_carrier(path: &Path) -> Result<LoadedUiAssets, String> {
     let file = File::open(path).map_err(|error| error.to_string())?;
-    let mut bytes = Vec::new();
-    file.take(MAX_UI_CARRIER_BYTES as u64 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|error| error.to_string())?;
-    if bytes.len() > MAX_UI_CARRIER_BYTES {
-        return Err(format!("exceeds {MAX_UI_CARRIER_BYTES} bytes"));
-    }
+    let bytes = assets::carriers::startup::read_carrier_bytes(file, MAX_UI_CARRIER_BYTES as u64)
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| format!("exceeds {MAX_UI_CARRIER_BYTES} bytes"))?;
     let assets = RuntimeUiAssets::decode(&bytes).map_err(|error| error.to_string())?;
     let expected =
         assets::canonical_source_manifest_sha256(assets::VANILLA_SOURCE_MANIFEST.as_bytes());

@@ -17,6 +17,14 @@ pub trait GameplayWorld {
     fn local_player_unique_id(&self) -> i64;
     /// Reads the local player's resolved mount seat.
     fn local_rider_seat_pose(&self) -> Option<([f32; 3], f32)>;
+    /// The local player's seat feet for each physics tick of the coming frame.
+    fn local_rider_seats(&self) -> Option<client_world::RiderSeats> {
+        None
+    }
+    /// The seat feet the local player gets off its mount from.
+    fn local_rider_exit_seat(&self) -> Option<[f32; 3]> {
+        None
+    }
     /// The vehicle the local player steers from its controlling seat; worlds without
     /// riding links steer none.
     fn local_controlled_vehicle(&self) -> Option<&client_world::ActorSnapshot> {
@@ -42,6 +50,14 @@ pub trait GameplayWorld {
     }
     /// Whether the current vehicle selects the local player as its controller.
     fn local_vehicle_controlled(&self) -> bool {
+        false
+    }
+    /// Whether the local player may sprint on its mount.
+    fn local_rider_can_sprint(&self) -> bool {
+        false
+    }
+    /// Whether the local player gets off its mount by jumping.
+    fn local_jump_leaves_mount(&self) -> bool {
         false
     }
     /// Reads the network palette's ID encoding mode.
@@ -74,6 +90,12 @@ impl GameplayWorld for client_world::WorldAuthority {
     fn local_rider_seat_pose(&self) -> Option<([f32; 3], f32)> {
         self.local_rider_seat_pose()
     }
+    fn local_rider_seats(&self) -> Option<client_world::RiderSeats> {
+        self.local_rider_seats()
+    }
+    fn local_rider_exit_seat(&self) -> Option<[f32; 3]> {
+        self.local_rider_exit_seat()
+    }
     fn local_controlled_vehicle(&self) -> Option<&client_world::ActorSnapshot> {
         self.local_controlled_vehicle()
     }
@@ -92,6 +114,12 @@ impl GameplayWorld for client_world::WorldAuthority {
     }
     fn local_vehicle_controlled(&self) -> bool {
         self.local_vehicle_controlled()
+    }
+    fn local_rider_can_sprint(&self) -> bool {
+        self.local_rider_can_sprint()
+    }
+    fn local_jump_leaves_mount(&self) -> bool {
+        self.local_jump_leaves_mount()
     }
     fn network_id_mode(&self) -> assets::NetworkIdMode {
         self.network_id_mode()

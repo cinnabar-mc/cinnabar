@@ -185,12 +185,16 @@ impl GpuUploadReservation {
         )
     }
 
+    /// Charges a payload larger than a whole frame as exactly one, so it uploads in a frame of its
+    /// own instead of never fitting.
     fn try_reserve_within(
         &mut self,
         max_items: usize,
         max_bytes: u64,
         incremental_bytes: u64,
     ) -> bool {
+        let charge = incremental_bytes.min(PublicationServiceConfig::DEFAULT.maximum_frame_bytes);
+        let charged_bytes = self.total_bytes().saturating_add(charge);
         let (Some(items), Some(incremental_bytes)) = (
             self.items.checked_add(1),
             self.incremental_bytes.checked_add(incremental_bytes),
@@ -202,7 +206,7 @@ impl GpuUploadReservation {
             incremental_bytes,
             ..*self
         };
-        if next.items > max_items || next.total_bytes() > max_bytes {
+        if next.items > max_items || charged_bytes > max_bytes {
             return false;
         }
         *self = next;

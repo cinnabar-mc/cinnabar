@@ -29,11 +29,13 @@ pub struct Dismount {
     /// The vehicle's origin, whose block the search starts from. A boat keeps it above the
     /// bottom of its hull, which can reach into the block below.
     pub vehicle: Vec3,
-    /// How far the vehicle moved over its last tick. Its larger horizontal axis decides
-    /// which sides the rider tries first.
+    /// The vehicle's way to `vehicle` from where it last stood. Its larger horizontal axis
+    /// decides which sides the rider tries first.
     pub vehicle_motion: Vec3,
-    /// The rider's feet on its seat.
+    /// The rider's feet on its seat with the vehicle at `vehicle`.
     pub seat: Vec3,
+    /// The rider's feet where it still sits, which it rises from when no position is free.
+    pub seated: Vec3,
     /// The rider's box as the server scales it.
     pub rider_width: f64,
     pub rider_height: f64,
@@ -93,13 +95,15 @@ impl Dismount {
                 }
             }
         }
+        let [x, y, z] = [self.seated.x, self.seated.y, self.seated.z].map(|axis| axis as f32);
+        let bottom = y + PLAYER_NETWORK_OFFSET - PLAYER_NETWORK_OFFSET;
         let half_width = self.rider_width as f32 * 0.5;
         let middle = |min: f32, max: f32| min + (max - min) * 0.5;
         let middle_y = middle(bottom, bottom + self.rider_height as f32);
         Some([
-            middle(rider[0] - half_width, rider[0] + half_width),
+            middle(x - half_width, x + half_width),
             middle_y + PLAYER_NETWORK_OFFSET + FLOOR_CLEARANCE,
-            middle(rider[2] - half_width, rider[2] + half_width),
+            middle(z - half_width, z + half_width),
         ])
     }
 

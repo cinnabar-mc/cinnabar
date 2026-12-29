@@ -1,7 +1,7 @@
 use bedrock_protocol_1_26_70::packets::PlayerSkin as PlayerSkinPacket;
 use bedrock_protocol_1_26_70::types::{SerializedSkin, SerializedSkinImage};
 use bedrock_protocol_1_26_70::wire;
-use protocol::{ActorEvent, PlayerSkin, WorldEvent, into_world_event};
+use protocol::{ActorEvent, WorldEvent, into_world_event};
 use render_api::CLASSIC_SKIN_SIDE;
 
 #[test]
@@ -24,9 +24,8 @@ fn player_skin_packet_reaches_the_actor_pipeline() {
         panic!("a skin update must reach the actor pipeline");
     };
     assert_eq!(uuid, [7; 16]);
-    assert!(
-        matches!(skin, PlayerSkin::Standard(skin) if skin.rgba8.iter().all(|pixel| *pixel == 255))
-    );
+    let skin = skin.unpacked().expect("a supported skin");
+    assert!(skin.rgba8.iter().all(|pixel| *pixel == 255));
 }
 
 #[test]
@@ -53,13 +52,12 @@ fn player_skin_updates_keep_a_visible_head_and_transparent_body() {
         },
         ..Default::default()
     };
-    let Some(WorldEvent::Actor(ActorEvent::Skin {
-        skin: PlayerSkin::Standard(skin),
-        ..
-    })) = into_world_event(protocol::Packet::new(packet), 0).unwrap()
+    let Some(WorldEvent::Actor(ActorEvent::Skin { skin, .. })) =
+        into_world_event(protocol::Packet::new(packet), 0).unwrap()
     else {
-        panic!("skin update retains a supported skin");
+        panic!("a skin update must reach the actor pipeline");
     };
+    let skin = skin.unpacked().expect("a supported skin");
     let changed = skin.rgba8.iter().zip(&pixels).position(|(a, b)| a != b);
     assert_eq!(
         changed, None,

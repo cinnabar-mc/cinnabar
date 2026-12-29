@@ -263,10 +263,7 @@ async fn send_startup_transfer<P>(
     shutdown: &mut watch::Receiver<bool>,
     transfer: protocol::ServerTransferEvent,
 ) {
-    let target = SessionTransferTarget {
-        host: transfer.host,
-        port: transfer.port,
-    };
+    let target = SessionTransferTarget::from(&transfer);
     emit_network_pump_transfer_marker(&target, transfer.reload_world, 0);
     let _ = send_control_event_or_cancel(
         controls,
@@ -448,6 +445,7 @@ mod tests {
                 host: "next.example.test".into(),
                 port: 19133,
                 reload_world: false,
+                loopback: true,
             };
             send_startup_transfer::<()>(&controls, &mut receiver, transfer.clone()).await;
             drop(controls);
@@ -457,7 +455,7 @@ mod tests {
             } else {
                 assert!(
                     matches!(event, Some(NetworkControlEvent::Transferred { target, .. })
-                    if target.host == transfer.host && target.port == transfer.port)
+                    if target == SessionTransferTarget::from(&transfer) && target.loopback)
                 );
                 assert!(
                     events.recv().await.is_none(),

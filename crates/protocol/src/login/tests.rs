@@ -417,20 +417,14 @@ fn live_stack_response_checks_nested_counts_before_owned_decoder() {
         (
             raw_packet(
                 PacketId::ItemStackResponse,
-                &accepted_response_with_name_lengths(
-                    (crate::MAX_RESPONSE_NAME_BYTES + 1) as u32,
-                    0,
-                ),
+                &accepted_response_with_name_lengths(1_025, 0),
             ),
             "unredacted name",
         ),
         (
             raw_packet(
                 PacketId::ItemStackResponse,
-                &accepted_response_with_name_lengths(
-                    0,
-                    (crate::MAX_RESPONSE_NAME_BYTES + 1) as u32,
-                ),
+                &accepted_response_with_name_lengths(0, 1_025),
             ),
             "redacted name",
         ),
@@ -461,14 +455,14 @@ fn live_inventory_items_check_extra_length_before_owned_decoder() {
     let mut content = Vec::new();
     wire::Writer::new(&mut content).write_var_u32(0).unwrap();
     wire::Writer::new(&mut content).write_var_u32(1).unwrap();
-    append_item_v4_prefix(&mut content, (crate::MAX_ITEM_EXTRA_BYTES + 1) as u32);
+    append_item_v4_prefix(&mut content, 65_537);
 
     let mut slot = Vec::new();
     wire::Writer::new(&mut slot).write_var_u32(0).unwrap();
     wire::Writer::new(&mut slot).write_var_u32(0).unwrap();
     slot.put_u8(0);
     slot.put_u8(0);
-    append_item_new_prefix(&mut slot, (crate::MAX_ITEM_EXTRA_BYTES + 1) as u32);
+    append_item_new_prefix(&mut slot, 65_537);
 
     for (id, body) in [
         (PacketId::InventoryContent, content),
@@ -478,9 +472,9 @@ fn live_inventory_items_check_extra_length_before_owned_decoder() {
         let decoder_called = Cell::new(false);
         let error = decode_world_raw_with(raw, 0, |_| {
             decoder_called.set(true);
-            panic!("oversized item extra must fail before owned decoding")
+            panic!("item extra past the packet must fail before owned decoding")
         })
-        .expect_err("oversized item extra");
+        .expect_err("item extra past the packet");
         assert!(!decoder_called.get());
         assert!(matches!(
             error,
@@ -556,7 +550,7 @@ fn accepted_response_with_name_lengths(unredacted: u32, redacted: u32) -> Vec<u8
     wire::Writer::new(&mut body)
         .write_var_u32(unredacted)
         .unwrap();
-    if unredacted <= crate::MAX_RESPONSE_NAME_BYTES as u32 {
+    if unredacted == 0 {
         body.put_u8(1);
         wire::Writer::new(&mut body)
             .write_var_u32(redacted)
@@ -941,19 +935,11 @@ fn valid_equipment_is_retained_and_invalid_items_are_rejected() {
     .expect("valid equipment wire");
     assert!(matches!(valid, Some(WorldEvent::Equipment(_))));
 
-    let error = decode_world_raw_with(raw_mob_equipment(0, &valid_extra, 0), 0, |raw| {
+    let empty = decode_world_raw_with(raw_mob_equipment(0, &valid_extra, 0), 0, |raw| {
         super::decode_test_raw(raw)
     })
-    .expect_err("zero-count item is semantically invalid");
-    assert!(
-        matches!(
-            &error,
-            ProtocolError::World(crate::WorldPacketError::Item(
-                crate::ItemPacketError::InvalidItemCount
-            ))
-        ),
-        "unexpected error: {error:?}"
-    );
+    .expect("an item without a count is an empty hand");
+    assert!(matches!(empty, Some(WorldEvent::Equipment(event)) if event.stack.is_empty()));
 
     let error = decode_world_raw_with(raw_mob_equipment(1, &valid_extra, -1), 0, |raw| {
         super::decode_test_raw(raw)

@@ -67,7 +67,7 @@ pub(super) const fn panel_heading(panel: SettingPanel) -> &'static str {
         SettingPanel::VideoCrosshair => "Crosshair & names",
         SettingPanel::VideoAccessibility => "Motion",
         SettingPanel::VideoGraphics => "Quality",
-        SettingPanel::VideoDisplay => "Window & refresh rate",
+        SettingPanel::VideoDisplay => "Window mode",
         SettingPanel::VideoPerformance => "Frame rate & rendering",
         SettingPanel::VideoCamera => "Perspective",
         SettingPanel::VideoHud => "Interface",

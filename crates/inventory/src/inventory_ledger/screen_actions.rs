@@ -186,7 +186,6 @@ impl PlayerInventoryLedger {
         }
         let input = Cell::Craft(ENCHANT_INPUT_SLOT);
         let lapis = Cell::Craft(ENCHANT_LAPIS_SLOT);
-        self.check_surfaces([input, lapis, Cell::CreatedOutput])?;
         let (rank, option) = self
             .enchant_options()
             .and_then(|options| {
@@ -295,7 +294,6 @@ impl PlayerInventoryLedger {
             actions,
             groups,
             personal_generation,
-            requires_distinct_stack_ids: true,
             registry_bound_merge: false,
         })
     }
@@ -350,7 +348,6 @@ impl PlayerInventoryLedger {
             return Err(InventoryGestureError::InvalidRequest);
         }
         let cell = Cell::Craft(BEACON_PAYMENT_SLOT);
-        self.check_surfaces([cell])?;
         let held = self
             .named(self.view().get(cell).cloned())?
             .ok_or(InventoryGestureError::EmptyGesture)?;
@@ -373,7 +370,6 @@ impl PlayerInventoryLedger {
                 source_id: id,
             }],
             personal_generation,
-            requires_distinct_stack_ids: false,
             registry_bound_merge: false,
         })
     }
@@ -400,31 +396,14 @@ impl PlayerInventoryLedger {
             .ok_or(InventoryGestureError::InvalidRequest)?;
         match sink {
             CraftSink::Cursor => {
-                self.check_surfaces([Cell::Cursor, Cell::CreatedOutput])?;
                 if self.view().get(Cell::Cursor).is_some() {
                     return Err(InventoryGestureError::InvalidRequest);
                 }
             }
-            CraftSink::Inventory => self.check_surfaces([Cell::CreatedOutput])?,
+            CraftSink::Inventory => {}
             CraftSink::Player(_) => return Err(InventoryGestureError::InvalidRequest),
         }
         let request_id = self.peek_request_id()?;
-        let predicted_distinct = matches!(
-            craft,
-            ScreenCraft::Trade { .. }
-                | ScreenCraft::SmithingTrim { .. }
-                | ScreenCraft::Predicted { .. }
-                | ScreenCraft::Cartography { .. }
-                | ScreenCraft::Loom { .. }
-                | ScreenCraft::Anvil {
-                    output: Some(_),
-                    ..
-                }
-                | ScreenCraft::Grindstone {
-                    output: Some(_),
-                    ..
-                }
-        );
         // `materialized`: the predicted stack carries the result's real item data, so it may merge.
         let (preview, predicted_set, materialized) = match craft {
             ScreenCraft::Predicted { output, .. } | ScreenCraft::Cartography { output, .. } => {
@@ -679,7 +658,6 @@ impl PlayerInventoryLedger {
                 actions,
                 groups,
                 personal_generation,
-                requires_distinct_stack_ids: predicted_distinct,
                 registry_bound_merge,
             },
             filter_strings,

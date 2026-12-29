@@ -146,6 +146,7 @@ pub const MAX_PENDING_MESH_CHANGES: usize = 512;
 const UNSENT_COLUMN_GRACE: Duration = Duration::from_secs(1);
 /// Completed meshes held for a publication permit rather than remeshed.
 const MAX_STAGED_MESH_COMPLETIONS: usize = 256;
+/// Staged bytes past which only urgent sections start meshing. A finished mesh is still staged.
 const MAX_STAGED_MESH_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_PENDING_SCHEDULER_SCANS_PER_POLL: usize = 128;
 /// Block batches within both bounds prepare on the commit thread.
@@ -389,7 +390,7 @@ struct MeshWork {
     mesh_memory: meshing::memory::MeshMemoryBudget,
     air_removals: AirRemovals,
     staged_mesh_completions: VecDeque<MeshCompletion>,
-    staged_mesh_bytes: u64,
+    urgent_overtakes: usize, // urgent meshes let past the staged ones since the last turn
     publication_allowance: Option<PublicationAllowance>,
     mesh_changes: MeshChangeQueue,
 }
@@ -458,6 +459,8 @@ struct PollBudget {
 
 /// View radii and the bounded pass that retires columns outside them.
 struct Retention {
+    /// Landing columns to commit under the same budget as old-view retirement.
+    landing_columns: VecDeque<cohort::EarlyColumn>,
     unsent_column_deadlines: BTreeMap<ChunkKey, Instant>,
     /// A deferred retention re-evaluation awaits the next poll.
     retention_due: bool,
