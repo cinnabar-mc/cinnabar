@@ -210,6 +210,23 @@ fn an_attack_press_hits_the_actor_in_view_once() -> Result<()> {
     Ok(())
 }
 
+/// The open inventory owns a click even when the inventory key closes it before the next tick.
+#[test]
+fn a_click_in_the_inventory_does_not_reach_the_actor_behind_it() -> Result<()> {
+    let mut rig = Rig::new(holding(1))?;
+    rig.spawn("minecraft:cow")?;
+    rig.face(20., 0.)?;
+    rig.press("key.inventory")?;
+    rig.step(1)?;
+    assert_eq!(rig.terrain.screen(), "Container");
+    rig.press("key.attack")?;
+    rig.press("key.inventory")?;
+    let packets = rig.step(3)?;
+    assert_eq!(rig.terrain.screen(), "Gameplay");
+    assert!(packets.iter().all(|p| observe_transaction(p).is_none()));
+    Ok(())
+}
+
 /// A break is reported to the server and removed locally without waiting for its update.
 #[test]
 fn a_creative_attack_breaks_the_block_in_view() -> Result<()> {

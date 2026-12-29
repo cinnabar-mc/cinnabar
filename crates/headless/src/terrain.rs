@@ -726,10 +726,6 @@ impl Terrain {
             interactions.suspend();
             self.motion.controls.take_drops();
         }
-        let presses = self.motion.controls.take_inventory_presses();
-        if !frozen && !self.forms.is_open() {
-            (0..presses).for_each(|_| self.items.toggle());
-        }
         let mut scene = Scene {
             world: &mut self.authority,
             collisions: physics,
@@ -764,6 +760,11 @@ impl Terrain {
         scene
             .motion
             .sync_prediction(scene.world, &scene.items.player, net);
+        // Last, so a click made with the inventory open never reaches the world behind it.
+        let presses = self.motion.controls.take_inventory_presses();
+        if !frozen && !self.forms.is_open() {
+            (0..presses).for_each(|_| self.items.toggle());
+        }
         Ok(())
     }
 }
