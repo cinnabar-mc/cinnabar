@@ -52,7 +52,7 @@ while IFS= read -r file; do required+=("$resources$file"); done < <(resource_man
 actual="$(cd "$root" && find . ! -type d | sed 's|^\./||' | sort)"
 status=0
 # Compare literal paths in one pass, reporting extras in sorted order and omissions in manifest order.
-awk -v platform="$platform" -v count="${#required[@]}" '
+LC_ALL=C awk -v platform="$platform" -v count="${#required[@]}" '
     NR == FNR {
         allowed[$0] = 1
         if (FNR <= count) required[FNR] = $0
