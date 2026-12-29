@@ -840,7 +840,7 @@ read-player-heads: func(runtime-ids: list<u64>) -> result<list<bool>, string>;
 
 Whether each runtime ID has a usable player-head surface image, in request order.
 Requires players and either hud or controls. At most MAX_PLAYER_HEADS IDs per call.
-Shares the actor reads' MAX_IMPORT_WRITES allowance. Missing and unsupported skins return false.
+Shares the actor reads' MAX_PLAYER_STATE_READS allowance. Missing and unsupported skins return false.
 
 <a id="read-combat"></a>
 
