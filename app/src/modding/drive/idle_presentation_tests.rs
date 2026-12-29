@@ -502,6 +502,7 @@ fn local_facts_reach_a_granted_mod_without_a_destination_identity() {
                 &player,
                 None,
                 &readers,
+                mod_host::module_observations::ModuleObservations::default(),
             );
             let snapshot = gameplay.player_state(granted, &player, &ui);
             let live = snapshot.map(|snapshot| (snapshot.session, snapshot.dimension));
