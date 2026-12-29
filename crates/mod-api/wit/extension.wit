@@ -45,6 +45,13 @@ interface hud {
     set-hidden-elements: func(elements: list<vanilla-element>) -> result<_, string>;
     /// The current state of every vanilla element, in enum order.
     read-elements: func() -> result<list<element-state>, string>;
+    /// Replaces this mod's named hiding requests. The enum set remains independent.
+    /// Unknown names reject the whole call. An empty list clears only the named set.
+    set-hidden-element-names: func(names: list<string>) -> result<_, string>;
+    /// Vanilla visibility and drawn bounds before mod hiding, in HUD GUI units.
+    record named-element-state { name: string, visible: bool, bounds: option<rect> }
+    /// Returns one state per requested name in order. Unknown names reject the whole call.
+    read-named-elements: func(names: list<string>) -> result<list<named-element-state>, string>;
 }
 
 /// Native item and effect facts from the pinned tables and the installation's food definitions.

@@ -238,3 +238,34 @@ fn dimension_loading_preserves_the_published_surface_and_connection_change_remov
     assert!(host.is_revoked());
     assert!(host.hud_surface().is_none());
 }
+
+#[test]
+fn named_elements_publish_only_on_guest_success_and_survive_dimension_changes() {
+    use mod_api::drawing::{DrawingPermissions, DrawingSession};
+    let (_dir, mut denied) = load("", "call $hide-health", false);
+    denied.frame(false).unwrap();
+    assert!(denied.hidden_hud_elements().is_empty());
+    let (_dir, mut failed) = load("", "call $hide-health unreachable", true);
+    assert!(failed.frame(false).is_err());
+    assert!(failed.hidden_hud_elements().is_empty());
+    let (_dir, mut host) = load("call $hide-two", "call $hide-health call $show-all", true);
+    let session = DrawingSession {
+        connection: 1,
+        permissions: DrawingPermissions::ALL,
+        ..Default::default()
+    };
+    host.bind_drawing_session(session);
+    assert!(host.reload_if_changed().unwrap());
+    host.frame(false).unwrap();
+    assert_eq!(
+        host.hidden_hud_elements().iter().collect::<Vec<_>>(),
+        [VanillaElement::Health]
+    );
+    host.bind_drawing_session(DrawingSession {
+        dimension: 1,
+        ..session
+    });
+    assert!(host.hidden_hud_elements().contains(VanillaElement::Health));
+    host.revoke();
+    assert!(host.hidden_hud_elements().is_empty());
+}
