@@ -104,7 +104,7 @@ impl<'a> PaletteWorld<'a> {
         query: Aabb,
         emit: &mut impl FnMut(CollisionInstance),
     ) -> Result<WorldCollisionIdentity, WorldQueryError> {
-        let identity = self.visit_terrain_instances(query, emit)?;
+        let identity = self.visit_terrain_instances(ActorMover::Player, query, emit)?;
         self.emit_actor_instances(ActorMover::Player, query, emit);
         Ok(identity)
     }
@@ -124,6 +124,7 @@ impl<'a> PaletteWorld<'a> {
                 self.column_revision(column)?;
             }
             flow = self.scan_terrain(
+                ActorMover::Player,
                 query,
                 bounds,
                 &mut |owner| self.column_revision(owner).map(|_| ()),
@@ -144,10 +145,11 @@ impl<'a> PaletteWorld<'a> {
         Ok(())
     }
 
-    /// Emits the terrain colliders of `query` and returns the scanned columns' identity;
+    /// Emits the terrain colliders `mover` meets in `query` and returns the scanned columns' identity;
     /// on error the instances already emitted must be discarded.
     pub(super) fn visit_terrain_instances(
         &self,
+        mover: ActorMover,
         query: Aabb,
         emit: &mut impl FnMut(CollisionInstance),
     ) -> Result<WorldCollisionIdentity, WorldQueryError> {
@@ -161,6 +163,7 @@ impl<'a> PaletteWorld<'a> {
         // Piston arm collision follows its owner's actor, which may sit outside the scan.
         let mut owner_columns = Vec::new();
         let _ = self.scan_terrain(
+            mover,
             query,
             bounds,
             &mut |column| {
@@ -188,6 +191,7 @@ impl<'a> PaletteWorld<'a> {
     /// A break from `emit` ends the scan and is returned.
     pub(super) fn scan_terrain(
         &self,
+        mover: ActorMover,
         query: Aabb,
         [min, max]: [[i32; 3]; 2],
         visit_owner: &mut impl FnMut(ChunkKey) -> Result<(), WorldQueryError>,
@@ -278,15 +282,18 @@ impl<'a> PaletteWorld<'a> {
                         if shapes.is_empty() {
                             // Powder snow has no shape of its own; a mover-aware
                             // query decides whether its block box collides.
+                            // An End gateway is solid for some movers only.
                             let cell = unit_block_box(block);
-                            if physics.flags.contains(BlockPhysicsFlags::POWDER_SNOW)
+                            let powder_snow =
+                                physics.flags.contains(BlockPhysicsFlags::POWDER_SNOW);
+                            if (powder_snow || self.end_gateway_blocks(physics, mover))
                                 && cell.intersects(query)
                                 && emit(CollisionInstance {
                                     shape: cell,
                                     block: Some(block),
                                     runtime_id: Some(runtime_id),
                                     cell_has_scaffolding: Some(cell_has_scaffolding),
-                                    powder_snow: true,
+                                    powder_snow,
                                 })
                                 .is_break()
                             {
@@ -480,6 +487,7 @@ mod tests {
         let mut hits = Vec::new();
         let result = world
             .scan_terrain(
+                ActorMover::Player,
                 unit_block_box([8; 3]),
                 [[8; 3]; 2],
                 &mut |_| Ok(()),

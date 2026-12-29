@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn gateway_faces_are_interaction_targets_without_movement_collision_or_outline() {
+fn gateway_faces_are_interaction_targets_without_outline_and_solid_outside_the_end() {
     let fixture = fixture();
     let gateway = record("minecraft:end_gateway");
     for mode in [NetworkIdMode::Sequential, NetworkIdMode::Hashed] {
@@ -16,6 +16,8 @@ fn gateway_faces_are_interaction_targets_without_movement_collision_or_outline()
             mode,
         );
         let world = PaletteWorld::new(&store, registry, 0, Default::default());
+        let cell = Aabb::new(Vec3::new(8.0, 8.0, 8.0), Vec3::new(9.0, 9.0, 9.0));
+        assert_eq!(world.collision_boxes(cell).unwrap().value, [cell]);
         for (origin, direction, face) in [
             ([8.5, 10.0, 8.5], [0.0, -1.0, 0.0], 1),
             ([8.5, 6.0, 8.5], [0.0, 1.0, 0.0], 0),
