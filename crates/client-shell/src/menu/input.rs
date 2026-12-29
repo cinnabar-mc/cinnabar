@@ -410,6 +410,9 @@ pub fn drive_menu_input(
             gui_scale_drag.editor_mode = true;
         }
         modifiers.capture_pressed(&keys);
+        if menu_cancel_mouse(Some(&menu), &mouse_buttons).is_some() {
+            presentation.touch_editor_key("Escape", modifiers.field());
+        }
         for input in keyboard_messages.read() {
             modifiers.observe(input);
             if input.state == ButtonState::Pressed {
@@ -695,6 +698,7 @@ pub fn drive_menu_input(
     );
     if pointer_just_pressed
         && !on_scrollbar
+        && !gui_scale_drag.touch_holds_gui_scale()
         && matches!(
             menu.nav.hovered,
             Some(launcher::menu::MenuAction::SettingsScale(_))
@@ -726,6 +730,7 @@ pub fn drive_menu_input(
     if pointer_just_pressed
         && !on_scrollbar
         && !gui_scale_drag.captured
+        && !gui_scale_drag.touch_holds_gui_scale()
         && let Some(action) = menu.nav.hovered
     {
         if native_settings {

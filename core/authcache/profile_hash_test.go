@@ -3,6 +3,7 @@ package authcache
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -12,6 +13,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/sandertv/gophertunnel/minecraft/auth"
 	"github.com/sandertv/gophertunnel/minecraft/service"
 	"golang.org/x/oauth2"
 )
@@ -22,21 +24,33 @@ func (personaTokens) ServiceToken(context.Context) (*service.Token, error) {
 	return &service.Token{AuthorizationHeader: "MCToken synthetic"}, nil
 }
 
-// A classic skin leaves lastUsedPersonaSlot naming the persona whose hash retail still claims.
+// A classic skin leaves lastUsedPersonaSlot naming the persona whose hash retail still claims, in either
+// of its spellings. Retail claims the third persona when the slot names none of the five.
 func TestFetchProfileHashReadsTheLastUsedPersona(t *testing.T) {
 	const personas = `{"slotname":"personaProfile2","profileHash":"second","personaCollection":{"universalApp":[{"arm":"wide","skin":true},{"id":"piece"}]}},
 		{"slotname":"personaProfile3","profileHash":"third","personaCollection":{"universalApp":[]}}`
+	lastUsed := func(entries string) string {
+		return `{"profileVersion":5,"result":[` + personas + `,{"slotname":"personaProfile","profileHash":"selection","personaCollection":{"universalApp":[` + entries + `]}}]}`
+	}
 	for name, test := range map[string]struct {
 		status  int
 		body    string
 		want    string
 		wantErr bool
 	}{
-		"last used": {200, `{"profileVersion":5,"result":[` + personas + `,{"slotname":"personaProfile","profileHash":"selection","personaCollection":{"universalApp":[{"typeId":"skin","lastUsedPersonaSlot":"persona_profile_persona3"}]}}]}`, "third", false},
-		"no choice": {200, `{"result":[` + personas + `]}`, "", false},
-		"empty":     {200, `{"result":[]}`, "", false},
-		"malformed": {200, `{"result":`, "", true},
-		"refused":   {401, "account-detail", "", true},
+		"last used":         {200, lastUsed(`{"typeId":"skin","lastUsedPersonaSlot":"persona_profile_persona2"}`), "second", false},
+		"short spelling":    {200, lastUsed(`{"lastUsedPersonaSlot":"personaProfile2"}`), "second", false},
+		"last entry wins":   {200, lastUsed(`{"lastUsedPersonaSlot":"personaProfile3"},{"lastUsedPersonaSlot":"personaProfile2"},{"id":"piece"}`), "second", false},
+		"unsaved persona":   {200, lastUsed(`{"lastUsedPersonaSlot":"persona_profile_persona4"}`), "", false},
+		"legacy":            {200, lastUsed(`{"lastUsedPersonaSlot":"persona_profile_legacy"}`), "third", false},
+		"legacy, short":     {200, lastUsed(`{"lastUsedPersonaSlot":"personaProfile"}`), "third", false},
+		"unknown":           {200, lastUsed(`{"lastUsedPersonaSlot":"personaProfile2"},{"lastUsedPersonaSlot":"personaProfile6"}`), "third", false},
+		"blank":             {200, lastUsed(`{"lastUsedPersonaSlot":""}`), "third", false},
+		"missing":           {200, lastUsed(`{"typeId":"skin"}`), "third", false},
+		"no selection slot": {200, `{"result":[` + personas + `]}`, "third", false},
+		"empty":             {200, `{"result":[]}`, "", false},
+		"malformed":         {200, `{"result":`, "", true},
+		"refused":           {401, "account-detail", "", true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -58,6 +72,40 @@ func TestFetchProfileHashReadsTheLastUsedPersona(t *testing.T) {
 			if err != nil && strings.Contains(err.Error(), "account-detail") {
 				t.Fatalf("the error repeats the service's response: %v", err)
 			}
+		})
+	}
+}
+
+type transportFunc func(*http.Request) (*http.Response, error)
+
+func (f transportFunc) RoundTrip(request *http.Request) (*http.Response, error) { return f(request) }
+
+// A failed discovery reaches the join's warning, so it carries the failure's class and none of its text.
+func TestDiscoverProfileHashErrorsOmitTheResponse(t *testing.T) {
+	for name, test := range map[string]struct {
+		status int
+		body   string
+		err    error
+		want   string
+	}{
+		"plain text": {403, "account-detail", nil, "http_403"},
+		"structured": {403, `{"code":"Denied","message":"account-detail"}`, nil, "http_403"},
+		"malformed":  {200, `{"result":"account-detail"`, nil, "invalid_response"},
+		"transport":  {0, "", errors.New("malformed HTTP response account-detail"), "transport"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			client := &http.Client{Transport: transportFunc(func(request *http.Request) (*http.Response, error) {
+				if test.err != nil {
+					return nil, test.err
+				}
+				return &http.Response{StatusCode: test.status, Body: io.NopCloser(strings.NewReader(test.body)), Request: request}, nil
+			})}
+			synctest.Test(t, func(t *testing.T) {
+				_, err := discoverProfileHash(auth.WithContextClient(t.Context(), client), personaTokens{})
+				if err == nil || strings.Contains(err.Error(), "account-detail") || !strings.Contains(err.Error(), test.want) {
+					t.Fatalf("error = %v, want only its class %q", err, test.want)
+				}
+			})
 		})
 	}
 }

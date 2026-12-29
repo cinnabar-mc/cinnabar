@@ -87,9 +87,10 @@ pub(super) fn drive(
         menu.nav.touch_available = true;
         menu.nav.input_mode = MenuInputMode::Touch;
     }
+    let owner = capture.menu_touch;
     for touch in touches
         .iter_just_pressed()
-        .filter(|touch| capture.menu_touch == Some(touch.id()))
+        .filter(|touch| owner == Some(touch.id()))
     {
         if server_list_owns_pointer
             || capture.preview_touch == Some(touch.id())
@@ -98,20 +99,27 @@ pub(super) fn drive(
             continue;
         }
         let position = touch.position();
-        if let Ok(position) = UiPoint::new(position.x, position.y)
-            && let Some(action) = native_settings
-                .then(|| presentation.settings_slider_thumb_hit_test(position))
-                .flatten()
-                .map(|row| settings_pointer::slider_thumb_action(menu, row))
-                .or_else(|| presentation.hit_test_menu(position))
+        let Ok(position) = UiPoint::new(position.x, position.y) else {
+            continue;
+        };
+        let thumb = native_settings
+            .then(|| presentation.settings_slider_thumb_hit_test(position))
+            .flatten();
+        if let Some(action) = thumb
+            .map(|row| settings_pointer::slider_thumb_action(menu, row))
+            .or_else(|| presentation.hit_test_menu(position))
         {
             menu.nav.input_mode = MenuInputMode::Touch;
             {
-                if is_captured_slider(presentation, action, position, None) {
-                    focus_touch(menu, presentation, action, position, native_settings);
-                    if matches!(action, launcher::menu::MenuAction::SettingsScale(_)) {
+                if matches!(action, launcher::menu::MenuAction::SettingsScale(_)) {
+                    // A finger takes over from the mouse. Off-thumb presses stay pending taps.
+                    capture.finish_gui_scale_drag(menu);
+                    if !native_settings || thumb.is_some() {
                         capture.gui_scale_track = presentation.gui_scale_slider_track();
                     }
+                }
+                if is_captured_slider(presentation, action, position, capture.gui_scale_track) {
+                    focus_touch(menu, presentation, action, position, native_settings);
                 }
                 menu.nav.pressed = Some(action);
                 if let launcher::menu::MenuAction::SettingsOption(index, _) = action
@@ -123,8 +131,7 @@ pub(super) fn drive(
                                 launcher::menu::settings_options::SettingKind::Slider
                             )
                         })
-                    && (!native_settings
-                        || presentation.settings_slider_thumb_contains(index, position))
+                    && (!native_settings || thumb == Some(index))
                 {
                     menu.capture_settings_slider(index);
                     capture.touch_slider = Some((touch.id(), index));
@@ -288,8 +295,11 @@ fn slider_drag(
     released: bool,
 ) -> bool {
     if matches!(captured, launcher::menu::MenuAction::SettingsScale(_)) {
+        let Some(track) = gui_scale_track else {
+            return false;
+        };
         let Some(action) =
-            settings_pointer::gui_scale_drag(menu, presentation, point, gui_scale_track, false)
+            settings_pointer::gui_scale_drag(menu, presentation, point, Some(track), false)
         else {
             return false;
         };
@@ -312,9 +322,7 @@ fn is_captured_slider(
         shader_options::{Action, Input},
     };
     match action {
-        MenuAction::SettingsScale(_) => presentation
-            .gui_scale_drag_fraction(point, gui_scale_track)
-            .is_some(),
+        MenuAction::SettingsScale(_) => gui_scale_track.is_some(),
         MenuAction::ShaderOptions(Action::Element {
             screen,
             index,

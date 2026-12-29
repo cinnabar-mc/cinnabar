@@ -128,7 +128,7 @@ fn dropped_item(gpu: &Gpu, scene: Scene) -> Vec<u8> {
         (4, texture(&glint)),
         (5, wgpu::BindingResource::Sampler(&sampler)),
         (19, placed.as_entire_binding()),
-        (20, lightmap.as_entire_binding()),
+        (20, wgpu::BindingResource::TextureView(&lightmap)),
         (21, atmosphere.as_entire_binding()),
     ];
     draw(
@@ -194,7 +194,7 @@ fn particle(gpu: &Gpu, scene: Scene) -> Vec<u8> {
         (1, records.as_entire_binding()),
         (2, wgpu::BindingResource::TextureView(&atlas)),
         (3, wgpu::BindingResource::Sampler(&sampler)),
-        (20, lightmap.as_entire_binding()),
+        (20, wgpu::BindingResource::TextureView(&lightmap)),
     ];
     draw(
         gpu,
