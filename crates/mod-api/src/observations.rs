@@ -14,8 +14,6 @@ pub const OBSERVED_ACTOR_RANGE_BLOCKS: f32 = 128.0;
 pub const MAX_OBSERVED_ACTOR_BOXES: usize = 8;
 pub const MAX_OBSERVED_ACTOR_NAME_BYTES: usize = 128;
 pub const MAX_OBSERVED_COMBAT_EVENTS: usize = 64;
-/// Shared player-state reads per callback.
-pub const MAX_PLAYER_STATE_READS: u32 = 8;
 /// Runtime IDs per body pose read.
 pub const MAX_ACTOR_BONE_IDS: usize = 64;
 /// Exact name filters per body pose read.
