@@ -165,6 +165,16 @@ interface presentation {
     }
     /// Retained; replaces every annotation from this mod, at most `MAX_ANNOTATIONS`.
     set-annotations: func(annotations: list<annotation>) -> result<_, string>;
+    /// A distinct nonzero actor runtime ID and nonblank plain text up to
+    /// `MAX_DISPLAY_NAME_BYTES` UTF-8 bytes, without control characters or §.
+    record display-name {
+        runtime-id: u64,
+        text: string,
+    }
+    /// Replaces this mod's retained names (up to `MAX_DISPLAY_NAMES`). The earliest
+    /// mod admitted for each actor's kind supplies the name on eligible nametags
+    /// and known player-list rows only. Annotations surround the displayed name.
+    set-display-names: func(names: list<display-name>) -> result<_, string>;
     /// The actor state a tint applies in. `hurt` lasts as long as the native damage flash.
     enum tint-state { hurt, not-hurt }
     /// Overlay colours for the bodies of the covered actors and their armour; none keeps that
