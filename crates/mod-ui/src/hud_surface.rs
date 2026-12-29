@@ -243,19 +243,16 @@ impl ModUi {
             layer.advance(now, animate, size);
             for (part, _) in layer.parts.iter_mut().zip(&layer.moves).filter(shown) {
                 part.write_heads(&surfaces.heads, &layer.surface, layer.authority.players);
+                part.write_identity(&self.local_player_identity);
+                part.layout(engine, frame, size, icon, false);
             }
         }
-        heads::Heads::reserve(
-            engine,
-            surfaces.layers.iter().flat_map(|layer| {
-                let parts = layer.parts.iter().zip(&layer.moves).filter(shown);
-                parts.map(|(part, _)| &part.heads)
-            }),
-        );
+        surfaces
+            .heads
+            .reserve(engine, drawn_paths(&surfaces.layers));
         for layer in &mut surfaces.layers {
             for (part, _) in layer.parts.iter_mut().zip(&layer.moves).filter(shown) {
-                part.write_identity(&self.local_player_identity);
-                if let Err(error) = part.prepare(engine, frame, size, icon, false) {
+                if let Err(error) = part.paint(engine, frame) {
                     tracing::warn!(%error, "HUD surface control preparation failed");
                 }
             }
@@ -302,6 +299,18 @@ impl ModUi {
 /// Whether a part draws this frame: its own place, or the one its projection found.
 fn shown<P: std::borrow::Borrow<part::Part>>((part, at): &(P, &Option<[f64; 2]>)) -> bool {
     part.borrow().spec.floating.is_none() || at.is_some()
+}
+
+/// The same visible fragments supply both the portrait batch and the replay dependencies.
+fn drawn_paths(layers: &[Layer]) -> impl Iterator<Item = &str> {
+    layers.iter().flat_map(|layer| {
+        layer
+            .parts
+            .iter()
+            .zip(&layer.moves)
+            .filter(shown)
+            .flat_map(|(part, _)| part.textures.paths())
+    })
 }
 
 /// The static screen whose one custom control replays every layer.
@@ -359,12 +368,8 @@ impl CustomRenderer for Replay<'_> {
 
     /// Keeps every drawn part's textures resident before its artwork replays.
     fn textures<'s>(&'s self, _: &dyn Fn(&str) -> bool, texture: &mut dyn FnMut(&'s str)) {
-        for layer in self.layers.iter() {
-            for part in &layer.parts {
-                for path in part.textures.paths() {
-                    texture(path);
-                }
-            }
+        for path in drawn_paths(self.layers) {
+            texture(path);
         }
     }
 }

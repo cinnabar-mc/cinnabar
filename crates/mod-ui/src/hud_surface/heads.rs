@@ -55,13 +55,14 @@ impl Heads {
         Some(key)
     }
 
-    /// Makes the pictures painted controls name resident in one upload.
-    pub(super) fn reserve<'a>(engine: &FormEngine, bound: impl Iterator<Item = &'a BoundHeads>) {
+    /// Batch missing portraits from visible draw nodes into one atlas upload.
+    pub(super) fn reserve<'a>(&self, engine: &FormEngine, paths: impl Iterator<Item = &'a str>) {
+        if self.images.is_empty() {
+            return;
+        }
         let mut atlas = engine.textures.lock();
-        let absent: Vec<&str> = bound
-            .flat_map(|bound| bound.0.values())
-            .map(String::as_str)
-            .filter(|key| atlas.placement(key).is_none())
+        let absent: Vec<_> = paths
+            .filter(|key| key.starts_with(SURFACE_HEADS) && atlas.placement(key).is_none())
             .collect();
         if !absent.is_empty() {
             atlas.require(absent);

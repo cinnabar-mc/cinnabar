@@ -160,3 +160,30 @@ fn a_closed_panel_and_undrawn_controls_take_no_atlas_page() {
     ui.set_mod_panel_open(false);
     assert!(ui.set_player_heads(|_| Some(&first)));
 }
+
+#[test]
+fn hidden_pages_reserve_no_portraits_until_they_draw() {
+    let (mut harness, mut ui) = (Harness::new(), ModUi::default());
+    let pages = |show| {
+        hud(
+            json!([
+                {"page":{"type":"panel","size":[32,32],"visible":false,
+                    "bindings":[{"binding_name":"#show","binding_name_override":"#visible"}],
+                    "controls":[{"portrait":picture("#a", false)}]}},
+                {"other":picture("#b", false)}
+            ]),
+            json!({"#a":{"player_head":7},"#b":{"player_head":8},"#show":show}),
+        )
+    };
+    // Each portrait needs a whole page, so a hidden reservation is observable even on a cache hit.
+    let (a, b) = (face(256, 200), face(256, 50));
+    let faces = [(7, &a), (8, &b)];
+    publish(&mut ui, &[(OWNER, 1, &pages(false))]);
+    for _ in 0..2 {
+        assert_eq!(paint(&mut harness, &mut ui, &faces), 1);
+        assert_eq!(harness.engine.textures.lock().images().len(), 1);
+    }
+    publish(&mut ui, &[(OWNER, 2, &pages(true))]);
+    assert_eq!(paint(&mut harness, &mut ui, &faces), 2);
+    assert_eq!(harness.engine.textures.lock().images().len(), 2);
+}

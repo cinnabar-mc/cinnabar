@@ -49,7 +49,7 @@ pub(crate) struct Part {
     prepared: Option<u64>,
     /// Whether the part reads host identity bindings.
     identity: bool,
-    pub heads: BoundHeads,
+    heads: BoundHeads,
     /// Paints run, for cache tests and measurements.
     pub paints: usize,
 }
@@ -184,11 +184,20 @@ impl Part {
         icon: &dyn Fn(&str, u32) -> Option<IconRef>,
         measure: bool,
     ) -> Result<(), PaintError> {
+        self.layout(engine, frame, canvas, icon, measure);
+        self.paint(engine, frame)
+    }
+
+    /// Resolve visibility and collect the current draw paths before any part takes atlas space.
+    pub fn layout(
+        &mut self,
+        engine: &FormEngine,
+        frame: &mut PaintFrame<'_>,
+        canvas: [f64; 2],
+        icon: &dyn Fn(&str, u32) -> Option<IconRef>,
+        measure: bool,
+    ) {
         let mut changed = self.resolve_icons(icon);
-        let mut changed_textures = self.laid.as_ref().is_some_and(|laid| {
-            laid.upgrade()
-                .is_none_or(|laid| engine.refresh_fragment_textures(&mut self.textures, &laid))
-        });
         let px = frame.metrics.scale.get() * ui::FONT_DESIGN_PIXEL_TEXELS as f32;
         let key = [
             frame.font as *const _ as usize as u64,
@@ -203,24 +212,21 @@ impl Part {
         ];
         changed |= self.canvas != canvas || (measure && self.rect.is_none());
         if !changed
-            && !changed_textures
+            && self
+                .laid
+                .as_ref()
+                .is_some_and(|laid| laid.strong_count() != 0)
             && self.key == Some(key)
             && self.language == frame.language
             && self.prepared == Some(self.revision)
         {
-            return Ok(());
+            return;
         }
         if self.key != Some(key) {
             self.screen.invalidate_textures();
         }
-        let mut items = ItemRenderer {
-            icons: &self.icons,
-            id_aux: &[],
-        };
-        let mut renderers: [&mut dyn CustomRenderer; 1] = [&mut items];
-        let mut target = frame.with_renderers(&mut renderers);
-        let language = target.language;
-        let Some(render) = engine.prepare(ScreenArt::default(), &mut target, |env, _| {
+        let language = frame.language;
+        let Some(render) = engine.layout_only(frame, |env, _| {
             self.screen.render_shared_with(
                 &self.spec.reference,
                 &self.catalog,
@@ -233,41 +239,72 @@ impl Part {
         }) else {
             self.nodes = Arc::from([]);
             self.bounds = None;
-            return Ok(());
+            self.rect = None;
+            self.laid = None;
+            self.prepared = None;
+            self.textures = CachedFragmentTextures::default();
+            return;
         };
         if measure {
             self.rect = Some(render.report.root_rect);
         }
         let laid = Arc::downgrade(&render.nodes);
-        changed_textures |= engine.refresh_fragment_textures(&mut self.textures, &render.nodes);
-        if !changed
-            && !changed_textures
-            && self.key == Some(key)
-            && self
+        self.textures.set_nodes(&render.nodes);
+        if changed
+            || self.key != Some(key)
+            || self
                 .laid
                 .as_ref()
-                .is_some_and(|old| Weak::ptr_eq(old, &laid))
+                .is_none_or(|old| !Weak::ptr_eq(old, &laid))
         {
+            self.prepared = None;
+        } else if self.prepared.is_some() {
             self.prepared = Some(self.revision);
-            self.language = language;
+        }
+        self.laid = Some(laid);
+        self.key = Some(key);
+        self.canvas = canvas;
+        self.language = language;
+        self.px = px;
+    }
+
+    /// Sample placements after batching and repaint only when the artwork or its samples changed.
+    pub fn paint(
+        &mut self,
+        engine: &FormEngine,
+        frame: &mut PaintFrame<'_>,
+    ) -> Result<(), PaintError> {
+        let Some(laid) = self.laid.as_ref().and_then(Weak::upgrade) else {
+            return Ok(());
+        };
+        let moved = engine.refresh_fragment_textures(&mut self.textures, &laid);
+        drop(laid);
+        if !moved && self.prepared == Some(self.revision) {
             return Ok(());
         }
+        self.prepared = None;
+        let (canvas, px, language) = (self.canvas, self.px, self.language);
+        let mut items = ItemRenderer {
+            icons: &self.icons,
+            id_aux: &[],
+        };
+        let mut renderers: [&mut dyn CustomRenderer; 1] = [&mut items];
         let mut nodes = Vec::new();
         let mut next = 0;
         let content = canvas.map(|axis| axis as f32 * px);
         let mut output = PaintFrame {
             nodes: &mut nodes,
             next: &mut next,
-            layouts: &mut *target.layouts,
-            font: target.font,
-            metrics: target.metrics,
-            solid_page: target.solid_page,
+            layouts: &mut *frame.layouts,
+            font: frame.font,
+            metrics: frame.metrics,
+            solid_page: frame.solid_page,
             safe_area: ui::SafeArea::ZERO,
             content,
-            translate: target.translate,
+            translate: frame.translate,
             language,
-            now: target.now,
-            renderers: target.renderers,
+            now: frame.now,
+            renderers: &mut renderers,
         };
         engine.draw(ScreenArt::default(), &mut output, |env, _| {
             self.screen.render_shared_with(
@@ -283,12 +320,7 @@ impl Part {
         self.bounds =
             ui_engine::engine::normalize_fragment(&mut nodes, [0., 0., content[0], content[1]])?;
         self.nodes = nodes.into();
-        self.px = px;
-        self.laid = Some(laid);
-        self.key = Some(key);
-        self.canvas = canvas;
         self.prepared = Some(self.revision);
-        self.language = language;
         self.paints += 1;
         Ok(())
     }
