@@ -42,26 +42,14 @@ pub(crate) fn last_played_profile(config_root: &Path) -> Option<PathBuf> {
     last_played(config_root, locations::release)
 }
 
-/// Minecraft rewrites a profile's `telemetry_info.json` at every start, which dates its last use.
 /// `locations` lists folders, so it runs only while the player shares the ID.
 fn last_played(
     config_root: &Path,
     locations: impl FnOnce() -> Vec<locations::Location>,
 ) -> Option<PathBuf> {
-    if !storage::shares_client_id(config_root) {
-        return None;
-    }
-    locations()
-        .iter()
-        .filter_map(|location| locations::discover(std::slice::from_ref(location)).ok())
-        .flatten()
-        .map(|source| source.root.join("minecraftpe"))
-        .filter_map(|profile| {
-            let started = std::fs::metadata(profile.join("telemetry_info.json")).ok()?;
-            Some((started.modified().ok()?, profile))
-        })
-        .max()
-        .map(|(_, profile)| profile)
+    storage::shares_client_id(config_root)
+        .then(locations)
+        .and_then(|locations| locations::last_played(&locations))
 }
 
 /// All player preferences replaced by import, also used as the durable restore snapshot.

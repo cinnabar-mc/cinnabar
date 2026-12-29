@@ -304,7 +304,7 @@ closes_when = "Logins on every platform claim retail's DeviceId without changing
 [[gap]]
 id = "networking-login-client-id-profile"
 kind = "defect"
-paths = ["crates/launcher-host/src/minecraft_import/mod.rs"]
+paths = ["crates/launcher-host/src/minecraft_import/locations.rs"]
 summary = "When the files of the Minecraft profile played last cannot be read, a join claims an older profile's client ID."
 closes_when = "An unreadable profile is reported and never replaced by an older one."
 
