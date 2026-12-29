@@ -214,6 +214,7 @@ fn a_rewind_overtakes_a_speed_attribute_that_no_tick_has_run_with() {
             dimension: 0,
             movement: Some(attribute(f64::from(0.2_f32), 0.2, None)),
             movement_received: true,
+            replacement: false,
             underwater: None,
             lava: None,
             modifiers: Default::default(),
