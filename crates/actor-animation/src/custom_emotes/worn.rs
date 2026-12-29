@@ -137,7 +137,7 @@ pub fn fold(source: &[EntityGeometryBone]) -> Option<FoldedModel> {
                     pieces.extend(piece);
                 }
             } else {
-                let centre = cube.origin[1].get() + cube.size[1].get() * 0.5 - height;
+                let centre = centre_height(cube, bone)? - height;
                 match limb.joints.iter().rposition(|joint| centre < joint.pivot) {
                     Some(joint) => pieces[joint].push(cube.clone()),
                     None => upper.push(cube.clone()),
@@ -202,6 +202,20 @@ fn limb_of(
     None
 }
 
+/// The height of a cube's centre as drawn, with its own and its bone's bind rotation applied.
+fn centre_height(cube: &EntityGeometryCube, bone: &EntityGeometryBone) -> Option<f32> {
+    let mut alone = bone.clone();
+    alone.parent = None;
+    alone.cubes = Box::new([cube.clone()]);
+    alone.texture_meshes = Box::default();
+    alone.poly_mesh = None;
+    let drawn =
+        render_model::geometry_from_bones(&[alone], (64, 64), render_model::DIAGNOSTIC_RIG_ID)
+            .ok()?;
+    let heights = drawn.vertices.iter().map(|vertex| vertex.position[1]);
+    Some(heights.sum::<f32>() / drawn.vertices.len() as f32 * 16.0)
+}
+
 type Pieces = (Option<EntityGeometryCube>, Vec<Option<EntityGeometryCube>>);
 
 /// The parts of an unrotated cube above and beyond each joint, or `None` if it must stay whole.
@@ -255,8 +269,9 @@ fn cut(cube: &EntityGeometryCube, height: f32, limb: &Limb) -> Option<Pieces> {
         piece.origin[1] = Scalar::new(start)?;
         piece.size[1] = Scalar::new(end - start)?;
         // Neighbours turn in the plane of their sides, so the higher one is a hair wider and
-        // hides the other where they overlap.
-        let wider = 0.02 * below as f32;
+        // hides the other where they overlap. Vanilla layers sleeves under the torso and legs
+        // under the waist by 0.01, so the whole limb stays within that.
+        let wider = 0.003 * below as f32;
         for axis in [0, 2] {
             piece.origin[axis] = Scalar::new(piece.origin[axis].get() - wider)?;
             piece.size[axis] = Scalar::new(piece.size[axis].get() + 2.0 * wider)?;

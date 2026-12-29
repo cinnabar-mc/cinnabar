@@ -137,6 +137,48 @@ fn rotated_pieces_move_whole_and_unbent_parts_stay_put() {
 }
 
 #[test]
+fn an_angled_spike_bends_with_the_joint_it_ends_up_beside() {
+    let source = bones(
+        r#"[{"name":"rightArm","pivot":[-5,22,0],"cubes":[
+            {"origin":[-9,14,-1],"size":[2,8,2],"uv":[0,0],"pivot":[-8,14,0],"rotation":[0,0,90]}]}]"#,
+    );
+    let model = fold(&source).unwrap();
+    assert!(
+        model.bones[0].cubes.is_empty(),
+        "upright, it reaches past the elbow"
+    );
+    assert_eq!(&*model.folded[0].joint, "rightarm.cinnabar_elbow");
+}
+
+#[test]
+fn cut_pieces_keep_the_order_of_vanilla_armor_layers() {
+    let source = bones(
+        r#"[{"name":"body","pivot":[0,24,0],"cubes":[
+                {"origin":[-4,12,-2],"size":[8,12,4],"uv":[16,16],"inflate":1.01}]},
+            {"name":"leftArm","parent":"body","pivot":[5,22,0],"cubes":[
+                {"origin":[4,12,-2],"size":[4,12,4],"uv":[40,16],"inflate":1}]}]"#,
+    );
+    let model = fold(&source).unwrap();
+    let front = |limb: &str| {
+        let bones = model
+            .bones
+            .iter()
+            .filter(|bone| bone.name.starts_with(limb));
+        bones
+            .map(|bone| bone.cubes[0].origin[2].get())
+            .collect::<Vec<_>>()
+    };
+    let (torso, sleeve) = (front("body"), front("leftArm"));
+    assert_eq!((torso.len(), sleeve.len()), (2, 3));
+    for torso in torso {
+        assert!(
+            sleeve.iter().all(|sleeve| torso < *sleeve),
+            "{torso} {sleeve:?}"
+        );
+    }
+}
+
+#[test]
 fn polygon_and_texture_meshes_stay_on_their_own_bone() {
     let mut source = bones(
         r#"[{"name":"leftLeg","pivot":[1.9,12,0],
