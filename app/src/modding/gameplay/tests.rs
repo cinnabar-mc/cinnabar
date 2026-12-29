@@ -633,3 +633,27 @@ fn camera_projection_maps_world_to_scaled_hud() {
         + Vec2::from(p.hud_size) * Vec2::new(1. + clip.x / clip.w, 1. - clip.y / clip.w) * 0.5;
     assert!(hud.abs_diff_eq(Vec2::new(580., 90.), 0.001));
 }
+
+#[test]
+fn act_use_matches_one_opportunity_per_tick_and_respects_spectator_mode() {
+    use bevy::ecs::system::RunSystemOnce;
+    let (mut world, _packets) = crate::block_use::published_tests::fixture();
+    world.insert_resource(finalized_input(false));
+    world
+        .run_system_once(|context: GameplayContext| {
+            let mut last = None;
+            assert!(!context.admit_use_tap(&mut last, false));
+            assert!(context.admit_use_tap(&mut last, true));
+            assert!(!context.admit_use_tap(&mut last, true));
+        })
+        .unwrap();
+    world
+        .resource_mut::<client_state::PlayerRuntime>()
+        .facts
+        .publish_player_game_mode(protocol::PlayerGameMode::Spectator);
+    world
+        .run_system_once(|context: GameplayContext| {
+            assert!(!context.admit_use_tap(&mut None, true));
+        })
+        .unwrap();
+}

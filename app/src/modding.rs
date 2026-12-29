@@ -512,16 +512,7 @@ fn configure_systems(app: &mut App, watching: bool) {
     session_scope::SessionScopeExt::init_session_resource::<gameplay::PresentedCamera>(app)
         .add_systems(Last, gameplay::capture_camera)
         .add_systems(Update, mod_frame_start());
-    app.add_systems(
-        Update,
-        drive_mod
-            .in_set(client_state::ModCameraInputSet)
-            .after(ClientFrameSet::SemanticFinalize)
-            // An unordered hotbar selection is visible to this frame's read-selected-slot.
-            .after(client_interaction::hotbar::queue_hotbar_selection)
-            .before(ClientFrameSet::UiPublication)
-            .before(crate::environment::update_atmosphere_frame),
-    );
+    app.add_systems(Update, mod_frame_drive());
     app.add_systems(Update, inventory::apply_inventory_requests.after(drive_mod))
         .add_systems(Update, bindings::apply_binding_writes.after(drive_mod));
 }
@@ -541,6 +532,22 @@ fn mod_frame_start() -> bevy::ecs::schedule::ScheduleConfigs<bevy::ecs::system::
             .before(ClientFrameSet::RawInput),
     )
         .chain()
+}
+
+/// Mod callbacks see this frame's finalized input and answer before gameplay reads it.
+fn mod_frame_drive() -> bevy::ecs::schedule::ScheduleConfigs<bevy::ecs::system::ScheduleSystem> {
+    drive_mod
+        .in_set(client_state::ModCameraInputSet)
+        .after(ClientFrameSet::SemanticFinalize)
+        // An unordered hotbar selection is visible to this frame's read-selected-slot.
+        .after(client_interaction::hotbar::queue_hotbar_selection)
+        // The flush must see the filtered input, including a new tap that needs the selection.
+        .before_ignore_deferred(crate::hotbar::flush_hotbar_selection)
+        // Filtered and requested presses dispatch with this frame's physical presses, before the
+        // tick moves the player.
+        .before_ignore_deferred(crate::block_use::produce_block_use)
+        .before(ClientFrameSet::UiPublication)
+        .before(crate::environment::update_atmosphere_frame)
 }
 
 /// Applies the server's policy and starts the shared callback allowance before any input or

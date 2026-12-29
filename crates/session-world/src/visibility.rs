@@ -86,17 +86,7 @@ impl CaveVisibilityCache {
         if previous == current {
             return;
         }
-        for (key, visible) in previous
-            .iter()
-            .filter(|key| !current.contains(key))
-            .map(|key| (key, false))
-            .chain(
-                current
-                    .iter()
-                    .filter(|key| !previous.contains(key))
-                    .map(|key| (key, true)),
-            )
-        {
+        for (key, visible) in current.changes_from(previous) {
             if let Some(&entity) = self.rendered.get(&key) {
                 set(entity, visible);
                 if visible {

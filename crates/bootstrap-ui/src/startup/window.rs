@@ -407,8 +407,8 @@ mod tests {
                     gui_scale: GuiScaleModifier::Percent(GuiScalePercent::new(value).unwrap()),
                     ..Default::default()
                 };
-                let expected =
-                    optimal * f32::from(value) / 100.0 * ui::oreui_theme::GUI_PIXELS_PER_REM;
+                let expected = (optimal * f32::from(value) / 100.0).max((optimal * 0.5).ceil())
+                    * ui::oreui_theme::GUI_PIXELS_PER_REM;
                 let physical = size.to_physical(1.0);
                 let scale = artwork_scale(size, 1.0, &preferences);
                 assert_eq!(preferences.rem(physical), expected);

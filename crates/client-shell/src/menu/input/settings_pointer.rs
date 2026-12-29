@@ -206,6 +206,7 @@ pub(super) fn native_release_action(
         return Some(hovered);
     }
     match (pressed, hovered) {
+        (MenuAction::SettingsScale(_), MenuAction::SettingsScale(_)) => Some(hovered),
         (
             MenuAction::ShaderOptions(Action::Element {
                 screen,

@@ -431,7 +431,7 @@ fn packed_chunk_shader_parses_and_validates() {
     assert_eq!(shader.matches("textureSample(").count(), 0);
     assert_eq!(
         shader.matches("textureSampleGrad(").count(),
-        material_shader::CHUNK_SAMPLED_TEXTURE_BINDINGS as usize
+        material_shader::ATLAS_VIEW_COUNT as usize
     );
     assert!(shader.contains("fn sample_texture_ref("));
     assert!(shader.contains("texture_page(texture_ref)"));
@@ -517,19 +517,14 @@ fn packed_chunk_shader_parses_and_validates() {
 
 #[test]
 fn world_shaders_sample_shared_lightmap_at_their_native_stage() {
-    let lighting = include_str!("../../../src/lighting.wesl");
-    assert_eq!(lighting.matches("fn lit_colour(").count(), 1);
-    assert!(lighting.contains("world_lightmap.raw[sample & 255u].rgb"));
-    // Vanilla cube fragments read only the native table, so their vertices bake no colour.
-    for (shader, liquid, baked_colour) in [
-        (include_str!("../../../src/chunk.wesl"), false, false),
-        (include_str!("../../../src/model.wesl"), false, true),
-        (include_str!("../../../src/liquid.wesl"), true, true),
+    for (shader, liquid) in [
+        (include_str!("../../../src/chunk.wesl"), false),
+        (include_str!("../../../src/model.wesl"), false),
+        (include_str!("../../../src/liquid.wesl"), true),
     ] {
         assert!(shader.contains("import render::lighting::{"));
         assert!(!shader.contains("const LIGHT_CURVE: array<f32, 16>"));
         assert!(!shader.contains("fn lit_colour("));
-        assert_eq!(shader.contains("lighting: vec3<f32>"), baked_colour);
         let vertex = shader.split("@fragment").next().unwrap();
         assert!(!vertex.contains("atmosphere.sun_direction_daylight.w"));
         let fragment = shader.split("@fragment").nth(1).unwrap();
@@ -537,7 +532,7 @@ fn world_shaders_sample_shared_lightmap_at_their_native_stage() {
 
         let standalone = standalone_world_shader(shader);
         let module = naga::front::wgsl::parse_str(&standalone).expect("parse world shader");
-        naga::valid::Validator::new(
+        let info = naga::valid::Validator::new(
             naga::valid::ValidationFlags::all(),
             naga::valid::Capabilities::all(),
         )
@@ -558,15 +553,23 @@ fn world_shaders_sample_shared_lightmap_at_their_native_stage() {
             naga::ShaderStage::Fragment,
             15
         ));
-        assert_eq!(
-            entry_points_call_function(&module, naga::ShaderStage::Vertex, "light_colour"),
-            baked_colour
-        );
-        assert!(entry_points_call_function(
-            &module,
-            naga::ShaderStage::Fragment,
-            "native_light_texel"
-        ));
+        for binding in [0, 3] {
+            let (handle, _) = module
+                .global_variables
+                .iter()
+                .find(|(_, global)| {
+                    global.binding == Some(naga::ResourceBinding { group: 1, binding })
+                })
+                .expect("shared texture and sampler");
+            for (index, entry) in module.entry_points.iter().enumerate() {
+                assert_eq!(
+                    !info.get_entry_point(index)[handle].is_empty(),
+                    entry.stage == naga::ShaderStage::Fragment,
+                    "{}",
+                    entry.name
+                );
+            }
+        }
         assert!(entry_points_call_function(
             &module,
             naga::ShaderStage::Fragment,

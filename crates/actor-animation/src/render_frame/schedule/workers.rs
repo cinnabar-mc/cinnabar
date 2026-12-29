@@ -6,8 +6,26 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
+/// Samples one claim takes, so a crowd costs a few locks rather than two per actor.
+const CHUNK: usize = 4;
+/// Helpers one batch may wake. A paced crowd has a few chunks due, which more do not finish sooner.
+const MAX_HELPERS: usize = 3;
+// A fresh frame's budget reserves a full chunk of ordinary rigs for every participant.
+const _: () = assert!(
+    (MAX_HELPERS + 1) * CHUNK * MAX_MOLANG_OPS_PER_ACTOR_FRAME <= MAX_MOLANG_OPS_PER_RENDER_FRAME
+);
+
 /// Includes queued callbacks, so a busy pool cannot accumulate helpers across frames.
 static HELPERS: AtomicUsize = AtomicUsize::new(0);
+
+/// Helpers worth waking beside the caller: one per further chunk, up to the pool and the cap.
+fn helpers(samples: usize, threads: usize) -> usize {
+    samples
+        .div_ceil(CHUNK)
+        .min(threads)
+        .saturating_sub(1)
+        .min(MAX_HELPERS)
+}
 
 struct Permit;
 
@@ -33,9 +51,33 @@ impl Drop for Permit {
 struct Claims {
     next: usize,
     open: bool,
+    /// Chunks claimed and not yet settled.
     busy: usize,
+    /// Whether the caller sleeps until `busy` reaches zero.
+    waiting: bool,
     available: usize,
     panic: Option<Box<dyn std::any::Any + Send>>,
+}
+
+impl Claims {
+    /// Reserves the next samples in order, up to a chunk, while the budget covers them in full.
+    fn take(&mut self, allowances: &[usize]) -> Option<std::ops::Range<usize>> {
+        if !self.open {
+            return None;
+        }
+        let first = self.next;
+        for &allowance in allowances[first..].iter().take(CHUNK) {
+            let Some(available) = self.available.checked_sub(allowance) else {
+                break;
+            };
+            self.available = available;
+            self.next += 1;
+        }
+        (self.next > first).then(|| {
+            self.busy += 1;
+            first..self.next
+        })
+    }
 }
 
 struct Inputs {
@@ -85,6 +127,7 @@ impl<'s, 'a> Borrow<'s, 'a> {
                     next: 0,
                     open: true,
                     busy: 0,
+                    waiting: false,
                     available: frame.remaining_ops,
                     panic: None,
                 }),
@@ -111,36 +154,28 @@ impl Board {
         self.help_with(sample_one);
     }
 
-    /// Settles each claim after evaluation and panic cleanup, before releasing its borrow.
+    /// Settles each chunk after evaluation and panic cleanup, before releasing its borrow.
     fn help_with(
         &self,
         evaluate: impl Fn(&mut Sample<'static>, &ActorRenderFrame<'static>, usize),
     ) {
-        loop {
-            let index = {
-                let mut claims = self.lock();
-                let Some(&allowance) = self.allowances.get(claims.next) else {
-                    return;
-                };
-                if !claims.open || allowance > claims.available {
-                    return;
-                }
-                let index = claims.next;
-                claims.available -= allowance;
-                claims.next += 1;
-                claims.busy += 1;
-                index
-            };
+        let mut claims = self.lock();
+        while let Some(chunk) = claims.take(&self.allowances) {
+            drop(claims);
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 // SAFETY: the claim was acquired while open. Borrow keeps the frame and every
                 // sample alive until this chunk finishes, and no other chunk aliases its samples.
                 let frame = unsafe { &*self.inputs.frame };
-                // SAFETY: this sample belongs exclusively to the current claim.
-                let sample = unsafe { &mut *self.inputs.samples.add(index) };
-                evaluate(sample, frame, self.allowances[index]);
-                self.allowances[index] - sample.used
+                let mut unspent = 0;
+                for index in chunk {
+                    // SAFETY: this sample belongs exclusively to the current claim.
+                    let sample = unsafe { &mut *self.inputs.samples.add(index) };
+                    evaluate(sample, frame, self.allowances[index]);
+                    unspent += self.allowances[index] - sample.used;
+                }
+                unspent
             }));
-            let mut claims = self.lock();
+            claims = self.lock();
             claims.busy -= 1;
             match result {
                 Ok(unspent) => claims.available += unspent,
@@ -149,20 +184,31 @@ impl Board {
                     claims.open = false;
                 }
             }
-            self.settled.notify_all();
         }
+        // Whoever settles the last chunk finds nothing left to claim and ends the batch.
+        if claims.busy == 0 && claims.waiting {
+            self.settled.notify_one();
+        }
+    }
+
+    /// Sleeps until no chunk is in progress. Only the caller waits, so one wake is enough.
+    fn wait<'c>(&'c self, mut claims: MutexGuard<'c, Claims>) -> MutexGuard<'c, Claims> {
+        while claims.busy != 0 {
+            claims.waiting = true;
+            claims = self
+                .settled
+                .wait(claims)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        claims.waiting = false;
+        claims
     }
 
     /// Prevents late helpers from touching inputs and joins only chunks already in progress.
     fn close(&self) {
         let mut claims = self.lock();
         claims.open = false;
-        while claims.busy != 0 {
-            claims = self
-                .settled
-                .wait(claims)
-                .unwrap_or_else(PoisonError::into_inner);
-        }
+        drop(self.wait(claims));
     }
 }
 
@@ -182,9 +228,7 @@ fn sample_one<'a>(sample: &mut Sample<'a>, frame: &ActorRenderFrame<'a>, allowan
 
 /// Returns the prefix sampled with full allowances. The caller spends the exact serial tail.
 pub(super) fn sample<'a>(samples: &mut [Sample<'a>], frame: &ActorRenderFrame<'a>) -> usize {
-    let helpers = rayon::current_num_threads()
-        .saturating_sub(1)
-        .min(samples.len().saturating_sub(1));
+    let helpers = helpers(samples.len(), rayon::current_num_threads());
     let permits: Vec<_> = (0..helpers).map_while(|_| Permit::take(helpers)).collect();
     if permits.is_empty() {
         return 0;
@@ -198,31 +242,10 @@ pub(super) fn sample<'a>(samples: &mut [Sample<'a>], frame: &ActorRenderFrame<'a
             board.help();
         });
     }
-    // Only outstanding claims can return more budget. A queued helper never delays the frame.
-    loop {
-        board.help();
-        let mut claims = board.lock();
-        while claims.open
-            && claims.busy != 0
-            && board
-                .allowances
-                .get(claims.next)
-                .is_some_and(|&cost| cost > claims.available)
-        {
-            claims = board
-                .settled
-                .wait(claims)
-                .unwrap_or_else(PoisonError::into_inner);
-        }
-        if !claims.open
-            || board
-                .allowances
-                .get(claims.next)
-                .is_none_or(|&cost| cost > claims.available)
-        {
-            break;
-        }
-    }
+    board.help();
+    // Active helpers may still claim with the budget they return. A queued one never delays the
+    // frame: once nothing is in progress, nothing more can be claimed.
+    drop(board.wait(board.lock()));
     drop(borrow);
     let mut claims = board.lock();
     if let Some(panic) = claims.panic.take() {

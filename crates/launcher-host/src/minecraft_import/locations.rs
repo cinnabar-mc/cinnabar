@@ -67,6 +67,22 @@ pub(super) fn release() -> Vec<Location> {
     locations
 }
 
+/// The `minecraftpe` folder of the profile Minecraft started last, which rewrites its
+/// `telemetry_info.json` at every start.
+pub(super) fn last_played(locations: &[Location]) -> Option<PathBuf> {
+    locations
+        .iter()
+        .filter_map(|location| discover(std::slice::from_ref(location)).ok())
+        .flatten()
+        .map(|source| source.root.join("minecraftpe"))
+        .filter_map(|profile| {
+            let started = std::fs::metadata(profile.join("telemetry_info.json")).ok()?;
+            Some((started.modified().ok()?, profile))
+        })
+        .max()
+        .map(|(_, profile)| profile)
+}
+
 /// Builds a fixed directory inventory from the platform's user environment.
 fn known(
     platform: Platform,
