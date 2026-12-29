@@ -2,13 +2,13 @@
 
 use std::collections::BTreeMap;
 
-use render_model::UiTexturePage;
+use render_model::{UiPageCanvas, UiTexturePage};
 
 use super::{GUTTER, PAGE_SIDE, ServerTexture};
 
-/// One reserved page: its pixels, shelf cursor, residents, and last use.
+/// One reserved page: its canvas, shelf cursor, residents, and last use.
 pub(super) struct Page {
-    pub(super) pixels: Vec<u8>,
+    pub(super) canvas: UiPageCanvas,
     pub(super) cursor: [u32; 3],
     pub(super) keys: Vec<String>,
     pub(super) used: u64,
@@ -22,10 +22,10 @@ pub(super) struct Page {
 
 impl Page {
     pub(super) fn blank() -> Option<Self> {
-        let pixels = vec![0; (PAGE_SIDE * PAGE_SIDE * 4) as usize];
-        let image = UiTexturePage::owned([PAGE_SIDE; 2], pixels.clone().into()).ok()?;
+        let mut canvas = UiPageCanvas::new([PAGE_SIDE; 2]).ok()?;
+        let image = canvas.publish();
         Some(Self {
-            pixels,
+            canvas,
             cursor: [0; 3],
             keys: Vec::new(),
             used: 0,
@@ -38,7 +38,7 @@ impl Page {
     /// Empties the page for `heads` or for other images.
     pub(super) fn clear(&mut self, heads: bool) {
         self.keys.clear();
-        self.pixels.fill(0);
+        self.canvas.clear();
         self.cursor = [0; 3];
         self.used = 0;
         self.heads = heads;
@@ -47,11 +47,8 @@ impl Page {
 
     /// Erases a departed portrait and offers its place to the next one.
     pub(super) fn release(&mut self, key: &str, rect: [u16; 4]) {
-        let [x, y, width, height] = rect.map(usize::from);
-        for row in y..y + height {
-            let start = (row * PAGE_SIDE as usize + x) * 4;
-            self.pixels[start..start + width * 4].fill(0);
-        }
+        let [x, y, width, height] = rect.map(u32::from);
+        self.canvas.erase([x, y], [width, height]);
         self.keys.retain(|held| held != key);
         self.free.push(rect);
     }

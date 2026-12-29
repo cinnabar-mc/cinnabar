@@ -79,6 +79,7 @@ title = "Scoreboard"
 status = "open"
 paths = [
     "crates/ui/src/scoreboard.rs",
+    "crates/ui/src/boss_bars.rs",
     "crates/client-ui/src/ui_runtime/scoreboard_adapter.rs",
     "crates/client-ui/src/ui_runtime/presentation/forms/engine_tests/scoreboard_pack.rs",
 ]
@@ -665,7 +666,7 @@ closes_when = "A live server passes each."
 id = "ui-scoreboard-acceptance"
 kind = "unverified"
 gate = "P5.4-SCOREBOARD"
-paths = ["crates/client-ui/src/ui_runtime/presentation/retained_hud.rs", "crates/ui/src/scoreboard.rs"]
+paths = ["crates/client-ui/src/ui_runtime/presentation/retained_hud.rs", "crates/ui/src/scoreboard.rs", "crates/ui/src/boss_bars.rs"]
 summary = "Objective, score and boss-bar lifecycles, order, display slots and stacking lack full acceptance; packs that reuse only row templates get Java rows, and pack-restyled sidebars have no retail comparison."
 closes_when = "Both match."
 

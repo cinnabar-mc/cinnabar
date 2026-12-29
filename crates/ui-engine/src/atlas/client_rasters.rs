@@ -137,12 +137,8 @@ impl ServerAtlas {
                 .filter(|image| image.dimensions() == old.dimensions())
             {
                 let page = &mut self.residency.pages[usize::from(slot.page)];
-                let [x, y, width, height] = slot.rect.map(usize::from);
-                for row in 0..height {
-                    let offset = ((y + row) * PAGE_SIDE as usize + x) * 4;
-                    page.pixels[offset..offset + width * 4]
-                        .copy_from_slice(&image.pixels()[row * width * 4..(row + 1) * width * 4]);
-                }
+                let [x, y, width, height] = slot.rect.map(u32::from);
+                page.canvas.blit([x, y], [width, height], image.pixels());
                 changed.push(usize::from(slot.page));
             } else {
                 self.residency.resident.remove(key);
@@ -158,8 +154,7 @@ impl ServerAtlas {
         changed.dedup();
         for index in changed {
             let page = &mut self.residency.pages[index];
-            page.image = UiTexturePage::owned([PAGE_SIDE; 2], page.pixels.clone().into())
-                .expect("validated atlas page");
+            page.image = page.canvas.publish();
             self.residency.images[index] = page.image.clone();
             self.dirty = true;
         }

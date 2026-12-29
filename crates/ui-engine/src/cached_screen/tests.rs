@@ -4,6 +4,7 @@ use json_ui::{Draw, LayoutEnv, Rect, Scalar, TextMeasure, TextureMeta, TextureSo
 use ui::{DpiScale, FONT_DESIGN_PIXEL_TEXELS};
 
 mod animation;
+mod texture_metadata;
 
 struct DisplayMeasure {
     metrics: TextMetrics,
