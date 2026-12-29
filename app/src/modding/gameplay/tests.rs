@@ -511,3 +511,27 @@ fn nearest_player_selection_matches_full_order_for_a_large_scrambled_population(
         expected
     );
 }
+
+#[test]
+fn act_use_matches_one_opportunity_per_tick_and_respects_spectator_mode() {
+    use bevy::ecs::system::RunSystemOnce;
+    let (mut world, _packets) = crate::block_use::published_tests::fixture();
+    world.insert_resource(finalized_input(false));
+    world
+        .run_system_once(|context: GameplayContext| {
+            let mut last = None;
+            assert!(!context.admit_use_tap(&mut last, false));
+            assert!(context.admit_use_tap(&mut last, true));
+            assert!(!context.admit_use_tap(&mut last, true));
+        })
+        .unwrap();
+    world
+        .resource_mut::<client_state::PlayerRuntime>()
+        .facts
+        .publish_player_game_mode(protocol::PlayerGameMode::Spectator);
+    world
+        .run_system_once(|context: GameplayContext| {
+            assert!(!context.admit_use_tap(&mut None, true));
+        })
+        .unwrap();
+}

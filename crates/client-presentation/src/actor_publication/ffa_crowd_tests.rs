@@ -334,6 +334,7 @@ impl Arena {
             sampled.java_posed,
             sampled.remote_skin_layers,
             sampled.remote_equipment,
+            sampled.remotes,
         );
         Frame {
             observed,

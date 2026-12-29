@@ -10,7 +10,7 @@ The flow is the player's, not the mod's:
 2. A component may declare what it wants in a top-level `cinnabar:grants` custom section containing a `ModGrants` JSON object. The declaration requests; it grants nothing by itself. A personal component with no declaration has no declared requests.
 3. The player can revoke individual grants, or all of them, at any time in Settings. Permission changes reload that mod, so it restarts under the new grants.
 
-Some capabilities are marked sensitive in the permission list because they can change combat, movement, gameplay input or the world, read what the player sends, or write files outside the client: `camera`, `item_use`, `interaction`, `packets`, `controls`, `movement`, `commands`, `chat`, `files`, `keys`, `inventory` and `local_terrain_load`. Expect players to read those twice.
+Some capabilities are marked sensitive in the permission list because they can change combat, movement, gameplay input or the world, read what the player sends, or write files outside the client: `camera`, `act`, `item_use`, `interaction`, `packets`, `controls`, `movement`, `commands`, `chat`, `files`, `keys`, `inventory` and `local_terrain_load`. Expect players to read those twice.
 
 Server consent does not control personal-mod grants. A personal mod runs under its player's grants in local and remote worlds alike. A server can stop a mod on its connection through its [policy](how-mods-run.md#server-policy), but it can never add, remove or change a grant. Paired mods are different: the server offers the client part, and its permissions are declared in the project — see [Paired mods](paired-mods.md).
 
@@ -37,7 +37,8 @@ Grant names below are the `ModGrants` field names; the label is what the permiss
 | `controls` | Controls | Key edges, reserved keys, text input, touch buttons, the panel, chat-action clicks |
 | `camera` | Camera rotation | Camera rotation, rigs, view tilt and scale, local hand motion, teleport handlers |
 | `interaction` | Attack reach | Bounded attack reach, held-attack press pulses and ordinary crosshair mining holds |
-| `item_use` | Item use | Item-use press pulses |
+| `item_use` | Item use | Press pulses while the player holds use |
+| `act` | Act without input | Authority to use items, attack, place blocks and send chat while the player presses nothing. Currently exposes only [one use tap](input.md#use-without-physical-input). |
 | `movement` | Movement | Movement snapshots, jump pulses, movement intents and control modes |
 | `commands` | Commands | Requesting the named commands only; the list is part of the grant |
 | `chat` | Chat | [Chat handlers](presentation.md#outgoing-chat): read and stop the messages and commands the player sends, and read, rewrite and hide [received chat](presentation.md#incoming-chat), including whispers and command output |

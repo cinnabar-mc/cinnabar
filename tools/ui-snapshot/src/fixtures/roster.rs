@@ -18,6 +18,7 @@ pub(super) fn badges(visible: bool) -> Fixture {
         .map(|(name, badged)| RosterRow {
             name: Arc::from(name),
             badged,
+            contributor_badge: badged && name == "Steve",
             annotation: None,
             portrait: None,
         })
