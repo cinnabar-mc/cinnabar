@@ -114,10 +114,9 @@ impl Sources {
 }
 
 impl Painted<'_> {
-    /// Until the new layout identifies individual draws, respect the visibility
-    /// of the element that receives this request. Popups have their own controls
-    /// independent of the selected item name.
-    fn can_show_pending(&self, kind: HudText) -> bool {
+    /// Before the first layout of a session, respect the receiving element's
+    /// visibility. Popups have separate controls from the selected item name.
+    fn can_show_initial(&self, kind: HudText) -> bool {
         match kind {
             HudText::Title | HudText::Subtitle => !self.hidden.contains(VanillaElement::Title),
             HudText::ActionBar => !self.hidden.contains(VanillaElement::Actionbar),
@@ -251,9 +250,9 @@ impl UiPresentationRuntime {
         Some(&cache.bars)
     }
 
-    /// The server texts on the HUD at the last UI tick. A text lasts until the pack's control for
-    /// it fades out or is removed, which may be before or after its default timer; before the first draw,
-    /// the timer and element visibility decide.
+    /// Before this session's first HUD layout, use the timers and element visibility.
+    /// After that, report a request only once the pack draws it. A pack may omit a
+    /// channel, or keep its label for longer or shorter than the default timer.
     pub fn shown_texts(
         &mut self,
         player: &player_state::PlayerState,
@@ -263,6 +262,7 @@ impl UiPresentationRuntime {
             return ShownTexts::default();
         }
         let hud = runtime.hud();
+        let initialized = self.hud.hud_cache.has_model_for(runtime);
         let model = &self.hud.hud_cache.model;
         let animator = self.engine.as_ref().map(|engine| engine.animator());
         let painted = Painted {
@@ -282,10 +282,10 @@ impl UiPresentationRuntime {
             // independent bound label may still show the same controller text.
             let retained_popup =
                 !timed && model.is_none() && matches!(kind, HudText::Popup | HudText::JukeboxPopup);
-            let visible = if current || retained_popup {
-                cache.shows(&painted, kind, &request.text)
+            let visible = if initialized {
+                (current || retained_popup) && cache.shows(&painted, kind, &request.text)
             } else {
-                timed && painted.can_show_pending(kind)
+                timed && painted.can_show_initial(kind)
             };
             visible.then(|| Arc::clone(&request.text))
         };
@@ -320,10 +320,10 @@ impl UiPresentationRuntime {
                         .as_ref()
                         .is_some_and(|painted| painted.creation_id == title.fifo_sequence)
                 });
-            let visible = if current {
-                cache.shows(&painted, kind, text)
+            let visible = if initialized {
+                current && cache.shows(&painted, kind, text)
             } else {
-                timed && painted.can_show_pending(kind)
+                timed && painted.can_show_initial(kind)
             };
             visible.then(|| Arc::clone(text))
         };

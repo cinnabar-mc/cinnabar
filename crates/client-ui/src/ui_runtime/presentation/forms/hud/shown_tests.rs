@@ -151,7 +151,8 @@ fn texts_a_pack_keeps_stay_shown_past_their_timers_until_cleared() {
     assert!(fixture.runtime.hud().actionbar().is_none());
 
     fixture.hud().set_actionbar("Next".into(), 4, 60_000);
-    assert_eq!(fixture.tick(60_000).actionbar.as_deref(), Some("Next"));
+    assert_eq!(fixture.tick(60_000).actionbar, None);
+    assert_eq!(fixture.draw(60_000).actionbar.as_deref(), Some("Next"));
     fixture.hud().clear_titles();
     let cleared = fixture.draw(60_016);
     assert!(cleared.actionbar.is_none() && cleared.tip.is_none());
@@ -290,6 +291,18 @@ fn a_label_that_gets_the_title_through_other_controls_keeps_it() {
             assert_eq!(shown.title.as_deref(), Some("Arena"), "{now} {controls}");
         }
     }
+}
+
+#[test]
+fn a_pack_without_message_labels_never_reports_replacements_between_paints() {
+    let mut fixture = Fixture::with_message(json!({"type":"panel","size":[1,1]}), json!([]));
+    fixture.hud().set_actionbar("First".into(), 1, 100);
+    fixture.hud().set_title("Arena".into(), 2, 100);
+    assert_eq!(fixture.draw(100), ShownTexts::default());
+    fixture.hud().set_actionbar("Second".into(), 3, 110);
+    fixture.hud().set_title("Round".into(), 4, 110);
+    assert_eq!(fixture.tick(110), ShownTexts::default());
+    assert_eq!(fixture.draw(120), ShownTexts::default());
 }
 
 #[test]
@@ -798,8 +811,9 @@ fn hidden_elements_invalidate_cached_text_without_a_new_layout() {
         .presentation
         .mod_ui_mut()
         .set_hidden_hud_elements(HiddenElements::default());
+    assert_eq!(fixture.tick(120), ShownTexts::default());
     assert_eq!(
-        fixture.tick(120),
+        fixture.draw(120),
         ShownTexts {
             title: Some("Next".into()),
             ..shown

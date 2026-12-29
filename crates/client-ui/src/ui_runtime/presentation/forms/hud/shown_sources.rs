@@ -37,24 +37,19 @@ fn only_the_last_binding_to_write_the_label_supplies_its_text() {
 }
 
 #[test]
-fn nested_factories_keep_the_source_of_an_alias_but_not_a_literal() {
-    for (length, factory) in [
-        (
-            json!(1),
-            json!({"name":"nested","control_name":"@hud.nested_caption"}),
-        ),
-        (
-            json!(["message"]),
-            json!({"name":"nested",
-            "control_ids":{"message":"@hud.nested_caption"},"factory_variables":["$caption"]}),
-        ),
+fn nested_factories_and_grids_keep_the_source_of_an_alias_but_not_a_literal() {
+    for mut message in [
+        json!({"type":"panel","property_bag":{"#collection_length":1},
+            "factory":{"name":"nested","control_name":"@hud.nested_caption"}}),
+        json!({"type":"panel","property_bag":{"#collection_length":["message"]},
+            "factory":{"name":"nested","control_ids":{"message":"@hud.nested_caption"},
+                "factory_variables":["$caption"]}}),
+        json!({"type":"grid","size":[120,20],"grid_dimensions":[1,1],
+            "grid_item_template":"hud.nested_caption"}),
     ] {
         for (caption, expected) in [("$actionbar_text", Some("Ready")), ("Ready", None)] {
-            let mut fixture = Fixture::with_message(
-                json!({"type":"panel","$caption":caption,
-                    "property_bag":{"#collection_length":length},"factory":factory}),
-                json!([]),
-            );
+            message["$caption"] = json!(caption);
+            let mut fixture = Fixture::with_message(message.clone(), json!([]));
             fixture.hud().set_actionbar("Ready".into(), 1, 100);
             let shown = fixture.draw(100);
             assert!(fixture.presentation.screens.hud.hud.nodes().iter().any(

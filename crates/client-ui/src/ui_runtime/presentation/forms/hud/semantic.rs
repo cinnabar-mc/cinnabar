@@ -44,6 +44,11 @@ pub(in crate::ui_runtime::presentation) struct SemanticHud {
 }
 
 impl SemanticHud {
+    /// Whether this session has supplied a HUD model for the pack to lay out.
+    pub(super) fn has_model_for(&self, runtime: &UiRuntime) -> bool {
+        self.session == Some(runtime.session_id())
+    }
+
     /// Whether vanilla showed the position line at the last refresh, ignoring a mod hiding it.
     pub(super) fn position_shown(&self) -> bool {
         self.position_shown
@@ -64,7 +69,7 @@ impl SemanticHud {
         hide_position: bool,
         catalog: &Arc<Catalog>,
     ) -> HudChanges {
-        let reset = self.session != Some(runtime.session_id())
+        let reset = !self.has_model_for(runtime)
             || self
                 .catalog
                 .as_ref()
