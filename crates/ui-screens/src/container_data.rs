@@ -10,6 +10,7 @@ use protocol::WindowKind;
 use crate::container_actions::{BEACON_LEVEL_FOR, LOOM_PATTERNS, STONECUTTER_CELLS, Widget};
 use crate::container_source::{ContainerFrame, ContainerSource};
 use assets::entity::mount::{MountBody, MountSlots};
+use inventory::CartographyMode;
 use inventory::inventory_ledger::{ANVIL_TARGET_SLOT, InventoryTarget};
 use ui::IconRef;
 
@@ -145,7 +146,7 @@ pub(crate) fn station_controls(
         WindowKind::Stonecutter => data.set_collection("stones", stones(source, frame)),
         WindowKind::Beacon => beacon_buttons(data, source),
         WindowKind::Loom => loom_controls(source, data),
-        WindowKind::Cartography => data.set_global("#is_none_mode", Scalar::Bool(true)),
+        WindowKind::Cartography => cartography_controls(source, data),
         WindowKind::Crafter => crafter_controls(data, source, frame),
         WindowKind::Trade { .. } => crate::trading::data(source, data),
         _ => {}
@@ -186,6 +187,55 @@ fn beacon_payment_icons(icon: impl Fn(&str) -> Option<IconRef>) -> Vec<(i64, Ico
         .beacon_payments()
         .filter_map(|(key, identifier)| Some((key, icon(identifier)?)))
         .collect()
+}
+
+/// The cartography table's mode picture, description and editable map name.
+fn cartography_controls(source: &dyn ContainerSource, data: &mut DataSource) {
+    let mode = source.player().inventory.cartography_mode();
+    for (name, active) in cartography_mode_bindings(mode) {
+        data.set_global(name, Scalar::Bool(active));
+    }
+    let description = match mode {
+        CartographyMode::None => String::new(),
+        CartographyMode::Rename => cartography_text(source, "map.rename", "Rename Map"),
+        CartographyMode::BasicMap => cartography_text(source, "map.basicMap", "Basic Map"),
+        CartographyMode::LocatorMap => {
+            cartography_text(source, "map.locatorMap", "Map that Shows Players")
+        }
+        CartographyMode::Extend => {
+            cartography_text(source, "map.extendAndClear", "Zoom Out & Clear")
+        }
+        CartographyMode::Clone => cartography_text(source, "map.clone", "Copy Map"),
+        CartographyMode::Lock => cartography_text(source, "map.lock", "Lock Map"),
+    };
+    data.set_global("#output_description", Scalar::Text(description));
+    data.set_global(
+        "#text_box_item_name",
+        Scalar::Text(source.screen().cartography_name.to_owned()),
+    );
+    data.set_global(
+        "#text_box_placeholder_name",
+        Scalar::Text(cartography_text(source, "map.name", "Map Name")),
+    );
+}
+
+/// The seven mode bindings the vanilla cartography screen selects its map picture with.
+fn cartography_mode_bindings(mode: CartographyMode) -> [(&'static str, bool); 7] {
+    [
+        ("#is_none_mode", mode == CartographyMode::None),
+        ("#is_rename_mode", mode == CartographyMode::Rename),
+        ("#is_basic_map_mode", mode == CartographyMode::BasicMap),
+        ("#is_locator_map_mode", mode == CartographyMode::LocatorMap),
+        ("#is_extend_mode", mode == CartographyMode::Extend),
+        ("#is_clone_mode", mode == CartographyMode::Clone),
+        ("#is_locked_mode", mode == CartographyMode::Lock),
+    ]
+}
+
+fn cartography_text(source: &dyn ContainerSource, key: &str, fallback: &str) -> String {
+    source
+        .translation(key)
+        .map_or_else(|| fallback.to_owned(), |text| text.to_string())
 }
 
 /// Shows predicted costs and invalid-result indicators only when no server output exists.
@@ -287,6 +337,9 @@ pub(crate) fn widget_hit(screen: &str, region: &HitRegion) -> Option<Widget> {
             Widget::EnchantOption(u8::try_from(index).ok()?)
         }
         ("anvil.anvil_screen", _) if region.kind == HitKind::EditBox => Widget::AnvilName,
+        ("cartography.cartography_screen", _) if region.kind == HitKind::EditBox => {
+            Widget::CartographyName
+        }
         ("loom.loom_screen", Some("patterns")) => Widget::LoomPatternAt(u8::try_from(index).ok()?),
         ("stonecutter.stonecutter_screen", Some("stones")) if index < STONECUTTER_CELLS => {
             Widget::StonecutterRecipe(u8::try_from(index).ok()?)
@@ -725,6 +778,8 @@ pub(crate) mod banner_tests {
                 mount_equipment: Default::default(),
                 anvil_name: "",
                 anvil_caret: None,
+                cartography_name: "",
+                cartography_caret: None,
                 anvil_cost: None,
                 recipe_choice: None,
                 beacon: (0, 0),
@@ -899,5 +954,45 @@ pub(crate) mod banner_tests {
             banner_bindings(15, &current, Some(("custom:unknown", 4))),
             ("0_28".into(), "15_1".into())
         );
+    }
+
+    #[test]
+    fn each_cartography_mode_selects_exactly_one_picture() {
+        for (mode, active) in [
+            (CartographyMode::None, "#is_none_mode"),
+            (CartographyMode::Rename, "#is_rename_mode"),
+            (CartographyMode::BasicMap, "#is_basic_map_mode"),
+            (CartographyMode::LocatorMap, "#is_locator_map_mode"),
+            (CartographyMode::Extend, "#is_extend_mode"),
+            (CartographyMode::Clone, "#is_clone_mode"),
+            (CartographyMode::Lock, "#is_locked_mode"),
+        ] {
+            let bindings = cartography_mode_bindings(mode);
+            let shown: Vec<_> = bindings
+                .iter()
+                .filter_map(|(name, shown)| shown.then_some(*name))
+                .collect();
+            assert_eq!(shown, [active], "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn cartography_controls_bind_the_name_box_and_placeholder() {
+        let mut source = loom_fixture();
+        source.screen.cartography_name = "Island";
+        source.screen.cartography_caret = None;
+        let mut data = DataSource::new();
+        cartography_controls(&source, &mut data);
+        let mut expected = DataSource::new();
+        for (name, active) in cartography_mode_bindings(CartographyMode::None) {
+            expected.set_global(name, Scalar::Bool(active));
+        }
+        expected.set_global("#output_description", Scalar::Text(String::new()));
+        expected.set_global("#text_box_item_name", Scalar::Text("Island".into()));
+        expected.set_global(
+            "#text_box_placeholder_name",
+            Scalar::Text("Map Name".into()),
+        );
+        assert_eq!(data, expected);
     }
 }

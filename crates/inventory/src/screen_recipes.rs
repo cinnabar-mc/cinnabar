@@ -7,7 +7,11 @@ mod tests;
 
 use std::sync::Arc;
 
-use protocol::{RecipeCatalog, RecipeHandle, ScreenRecipe, ScreenRecipeKind, WindowKind};
+use protocol::{
+    CartographyMultiRecipe, NetworkItemStack, RecipeCatalog, RecipeHandle, ScreenRecipe,
+    ScreenRecipeKind, WindowKind,
+};
+use sha2::{Digest, Sha256};
 
 pub(crate) use book_cache::Cache as BookCache;
 
@@ -61,6 +65,67 @@ struct Item {
     identifier: Arc<str>,
     metadata: u32,
     tags: Arc<[Arc<str>]>,
+}
+
+/// The cartography table's input combination, as the native client classifies it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CartographyMode {
+    None,
+    Rename,
+    BasicMap,
+    LocatorMap,
+    Extend,
+    Clone,
+    Lock,
+}
+
+/// The selected cartography operation and its predicted result before name text.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CartographyPlan {
+    pub mode: CartographyMode,
+    pub recipe_network_id: u32,
+    pub output: NetworkItemStack,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CartographyItem {
+    FilledMap,
+    EmptyMap,
+    Paper,
+    Compass,
+    GlassPane,
+    Other,
+}
+
+fn bare_identifier(identifier: &str) -> &str {
+    identifier.strip_prefix("minecraft:").unwrap_or(identifier)
+}
+
+fn cartography_item(identifier: &str) -> CartographyItem {
+    match bare_identifier(identifier) {
+        "filled_map" | "map" => CartographyItem::FilledMap,
+        "empty_map" => CartographyItem::EmptyMap,
+        "paper" => CartographyItem::Paper,
+        "compass" => CartographyItem::Compass,
+        "glass_pane" => CartographyItem::GlassPane,
+        _ => CartographyItem::Other,
+    }
+}
+
+fn cartography_multi(a: CartographyItem, b: CartographyItem) -> Option<CartographyMultiRecipe> {
+    use CartographyItem::{Compass, EmptyMap, FilledMap, GlassPane, Paper};
+    let pair = |left, right| (a == left && b == right) || (a == right && b == left);
+    if pair(FilledMap, EmptyMap) {
+        Some(CartographyMultiRecipe::Clone)
+    } else if pair(FilledMap, Paper) {
+        Some(CartographyMultiRecipe::Extend)
+    } else if pair(FilledMap, GlassPane) {
+        Some(CartographyMultiRecipe::Lock)
+    } else if pair(FilledMap, Compass) || pair(EmptyMap, Compass) {
+        Some(CartographyMultiRecipe::Upgrade)
+    } else {
+        None
+    }
 }
 
 /// Resolve one screen cell through the current session registry.
@@ -126,6 +191,157 @@ impl InventorySession {
             .collect()
     }
 
+    /// The slot holding the cartography table's map input, preferring a filled map.
+    pub fn cartography_map_slot(&self) -> Option<u8> {
+        let ledger = self.ledger();
+        let mut empty = None;
+        for slot in [12u8, 13u8] {
+            let Some(item) = item_in(ledger, slot) else {
+                continue;
+            };
+            match cartography_item(&item.identifier) {
+                CartographyItem::FilledMap => return Some(slot),
+                CartographyItem::EmptyMap if empty.is_none() => empty = Some(slot),
+                _ => {}
+            }
+        }
+        empty
+    }
+
+    fn cartography_shapeless_recipe(&self) -> Option<&ScreenRecipe> {
+        let ledger = self.ledger();
+        let catalog = self.screen_catalog()?;
+        // Count occupied slots before resolving names so an unknown stack cannot masquerade
+        // as an empty cell.
+        let mut occupied = [12u8, 13u8]
+            .into_iter()
+            .filter(|&slot| ledger.target_stack(InventoryTarget::Craft(slot)).is_some());
+        let first = item_in(ledger, occupied.next()?)?;
+        let second = match occupied.next() {
+            Some(slot) => Some(item_in(ledger, slot)?),
+            None => None,
+        };
+        catalog
+            .screen_recipes(ScreenRecipeKind::Cartography)
+            .find(|recipe| match &second {
+                None => recipe.ingredients.len() == 1 && accepts(recipe, 0, &first),
+                Some(second) => {
+                    recipe.ingredients.len() == 2
+                        && ((accepts(recipe, 0, &first) && accepts(recipe, 1, second))
+                            || (accepts(recipe, 0, second) && accepts(recipe, 1, &first)))
+                }
+            })
+    }
+
+    /// The cartography table operation the current inputs select.
+    pub fn cartography_plan(&self) -> Option<CartographyPlan> {
+        let ledger = self.ledger();
+        if ledger.window_kind() != Some(WindowKind::Cartography) {
+            return None;
+        }
+        let slots: Vec<Item> = [12u8, 13u8]
+            .into_iter()
+            .filter(|&slot| ledger.target_stack(InventoryTarget::Craft(slot)).is_some())
+            .map(|slot| item_in(ledger, slot))
+            .collect::<Option<Vec<_>>>()?;
+        let map_slot = self.cartography_map_slot();
+        let map_stack = map_slot.and_then(|slot| {
+            ledger
+                .target_stack(InventoryTarget::Craft(slot))
+                .filter(|stack| stack.count > 0)
+        });
+        if slots.len() == 1
+            && map_stack.is_some()
+            && matches!(
+                cartography_item(&slots[0].identifier),
+                CartographyItem::FilledMap | CartographyItem::EmptyMap
+            )
+        {
+            let mut output = map_stack?.clone();
+            output.stack_network_id = 0;
+            output.count = 1;
+            return Some(CartographyPlan {
+                mode: CartographyMode::Rename,
+                recipe_network_id: 0,
+                output,
+            });
+        }
+        if let [left, right] = slots.as_slice() {
+            let (left_kind, right_kind) = (
+                cartography_item(&left.identifier),
+                cartography_item(&right.identifier),
+            );
+            if let Some(multi) = cartography_multi(left_kind, right_kind) {
+                let recipe_network_id =
+                    self.screen_catalog()?.cartography_multi_recipe_id(multi)?;
+                let mut output = map_stack?.clone();
+                output.stack_network_id = 0;
+                output.count = 1;
+                let mode = match multi {
+                    CartographyMultiRecipe::Clone => {
+                        output.count = 2;
+                        CartographyMode::Clone
+                    }
+                    CartographyMultiRecipe::Extend => CartographyMode::Extend,
+                    CartographyMultiRecipe::Lock => {
+                        output.metadata = 6;
+                        CartographyMode::Lock
+                    }
+                    CartographyMultiRecipe::Upgrade => {
+                        if left_kind == CartographyItem::EmptyMap
+                            || right_kind == CartographyItem::EmptyMap
+                        {
+                            output.metadata = 2;
+                        }
+                        CartographyMode::LocatorMap
+                    }
+                };
+                return Some(CartographyPlan {
+                    mode,
+                    recipe_network_id,
+                    output,
+                });
+            }
+        }
+        let recipe = self.cartography_shapeless_recipe()?;
+        let declared = recipe.output.as_ref()?;
+        let output = declared.stack();
+        let mode = if declared.aux == 2 {
+            CartographyMode::LocatorMap
+        } else {
+            CartographyMode::BasicMap
+        };
+        Some(CartographyPlan {
+            mode,
+            recipe_network_id: recipe.id,
+            output,
+        })
+    }
+
+    /// The cartography table mode the current inputs select.
+    pub fn cartography_mode(&self) -> CartographyMode {
+        self.cartography_plan()
+            .map_or(CartographyMode::None, |plan| plan.mode)
+    }
+
+    /// The predicted cartography result with the text box name applied.
+    pub fn predicted_cartography_output(&self, name: &str) -> Option<NetworkItemStack> {
+        let mut plan = self.cartography_plan()?;
+        let desired = (!name.is_empty()).then_some(name);
+        if protocol::item_custom_name(&plan.output.extra_data).as_deref() != desired {
+            let extra = protocol::edit_item_extra(
+                &plan.output.extra_data,
+                &protocol::ItemNbtEdit {
+                    custom_name: Some(desired.map(str::to_owned)),
+                    ..Default::default()
+                },
+            )?;
+            plan.output.extra_data = extra;
+            plan.output.nbt_digest = Sha256::digest(&plan.output.extra_data).into();
+        }
+        Some(plan.output)
+    }
+
     /// The recipe the open stonecutter, smithing or cartography screen applies now.
     pub fn active_screen_recipe(&self, choice: Option<u32>) -> Option<&ScreenRecipe> {
         let ledger = self.ledger();
@@ -154,27 +370,7 @@ impl InventorySession {
                                 || self.smithing_trim_output().is_some())
                     })
             }
-            WindowKind::Cartography => {
-                // A lone ingredient can occupy either slot. Count occupied slots before
-                // resolving item names so an unknown stack cannot masquerade as an empty cell.
-                let mut slots = [12, 13]
-                    .into_iter()
-                    .filter(|&slot| ledger.target_stack(InventoryTarget::Craft(slot)).is_some());
-                let first = item_in(ledger, slots.next()?)?;
-                let second = match slots.next() {
-                    Some(slot) => Some(item_in(ledger, slot)?),
-                    None => None,
-                };
-                catalog
-                    .screen_recipes(ScreenRecipeKind::Cartography)
-                    .find(|recipe| match &second {
-                        None => recipe.ingredients.len() == 1 && accepts(recipe, 0, &first),
-                        Some(second) => {
-                            (accepts(recipe, 0, &first) && accepts(recipe, 1, second))
-                                || (accepts(recipe, 0, second) && accepts(recipe, 1, &first))
-                        }
-                    })
-            }
+            WindowKind::Cartography => self.cartography_shapeless_recipe(),
             _ => None,
         }
     }

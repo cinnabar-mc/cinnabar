@@ -26,8 +26,10 @@ mod retirement;
 pub(super) struct PendingRequest {
     pub(super) request_id: i32,
     pub(super) actions: Vec<StackRequestAction>,
-    /// Anvil text a craft-optional action's filter index points into.
+    /// Text a craft-optional action's filter index points into.
     pub(super) filter_strings: Vec<String>,
+    /// Which screen's text processing the filter strings belong to.
+    pub(super) filter_origin: protocol::FilterTextOrigin,
     pub(super) groups: Vec<DeltaGroup>,
     pub(super) state: InventoryPendingState,
     /// The rest of a started craft's transactions. They leave before anything else, or are

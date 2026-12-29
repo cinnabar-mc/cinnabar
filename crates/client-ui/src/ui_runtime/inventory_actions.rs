@@ -18,9 +18,6 @@ use ui_screens::recipe_book::BookEntry;
 
 type Outcome = Result<i32, InventoryGestureError>;
 
-/// The cartography table's map input slot.
-const CARTOGRAPHY_INPUT_SLOT: u8 = 12;
-
 /// The held stack and target stack a click starts from.
 struct PlaceSnapshot {
     target: InventoryTarget,
@@ -659,9 +656,25 @@ impl UiRuntime {
                 self.inventory_ledger_mut(player_runtime)
                     .begin_screen_output_into(&ScreenCraft::Loom { pattern }, sink)
             }
-            Some(
-                kind @ (WindowKind::Stonecutter | WindowKind::Smithing | WindowKind::Cartography),
-            ) => {
+            Some(WindowKind::Cartography) => {
+                let name = self.screen_state().cartography_name.clone();
+                let plan = player_runtime
+                    .inventory
+                    .cartography_plan()
+                    .ok_or(InventoryGestureError::InvalidRequest)?;
+                let output = player_runtime
+                    .inventory
+                    .predicted_cartography_output(&name)
+                    .ok_or(InventoryGestureError::InvalidRequest)?;
+                let craft = ScreenCraft::Cartography {
+                    recipe_network_id: plan.recipe_network_id,
+                    output,
+                    name: std::sync::Arc::from(name),
+                };
+                self.inventory_ledger_mut(player_runtime)
+                    .begin_screen_output_into(&craft, sink)
+            }
+            Some(WindowKind::Stonecutter | WindowKind::Smithing) => {
                 if let Some(output) = player_runtime.inventory.predicted_smithing_trim() {
                     let recipe_network_id = self
                         .active_screen_recipe(player_runtime)
@@ -681,23 +694,9 @@ impl UiRuntime {
                     .active_screen_recipe(player_runtime)
                     .and_then(|recipe| Some((recipe.id, recipe.output.clone()?)))
                     .ok_or(InventoryGestureError::InvalidRequest)?;
-                let craft = if kind == WindowKind::Cartography {
-                    // Without a name box, restating the map's custom name keeps it.
-                    let name = self
-                        .inventory_ledger(player_runtime)
-                        .target_stack(InventoryTarget::Craft(CARTOGRAPHY_INPUT_SLOT))
-                        .and_then(|stack| protocol::item_custom_name(&stack.extra_data))
-                        .unwrap_or_else(|| std::sync::Arc::from(""));
-                    ScreenCraft::Cartography {
-                        recipe_network_id,
-                        output,
-                        name,
-                    }
-                } else {
-                    ScreenCraft::Predicted {
-                        recipe_network_id,
-                        output,
-                    }
+                let craft = ScreenCraft::Predicted {
+                    recipe_network_id,
+                    output,
                 };
                 self.inventory_ledger_mut(player_runtime)
                     .begin_screen_output_into(&craft, sink)
@@ -797,6 +796,10 @@ impl UiRuntime {
             }
             Widget::AnvilName => {
                 self.screen_state_mut().anvil_focused = true;
+                Ok(0)
+            }
+            Widget::CartographyName => {
+                self.screen_state_mut().cartography_focused = true;
                 Ok(0)
             }
             Widget::Reader(button) => {

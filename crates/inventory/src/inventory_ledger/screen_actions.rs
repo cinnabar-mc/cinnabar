@@ -67,11 +67,11 @@ pub enum ScreenCraft {
         recipe_network_id: u32,
         output: RecipeOutput,
     },
-    /// A cartography table result predicted from its recipe. `name` is sent as the filter
-    /// string; the server clears the map's custom name when it is empty.
+    /// A cartography table result predicted from the inputs and text box. `name` is sent as
+    /// the filter string; the server clears the map's custom name when it is empty.
     Cartography {
         recipe_network_id: u32,
-        output: RecipeOutput,
+        output: protocol::NetworkItemStack,
         name: Arc<str>,
     },
 }
@@ -406,7 +406,7 @@ impl PlayerInventoryLedger {
         let request_id = self.peek_request_id()?;
         // `materialized`: the predicted stack carries the result's real item data, so it may merge.
         let (preview, predicted_set, materialized) = match craft {
-            ScreenCraft::Predicted { output, .. } | ScreenCraft::Cartography { output, .. } => {
+            ScreenCraft::Predicted { output, .. } => {
                 if self.negotiated_item_entry(output.network_id).is_none() {
                     return Err(InventoryGestureError::InvalidRequest);
                 }
@@ -422,6 +422,24 @@ impl PlayerInventoryLedger {
                 // their inputs' data.
                 let materialized = kind == WindowKind::Stonecutter;
                 (held.clone(), Some(held), materialized)
+            }
+            ScreenCraft::Cartography { output, .. } => {
+                if self.negotiated_item_entry(output.network_id).is_none() {
+                    return Err(InventoryGestureError::InvalidRequest);
+                }
+                let mut stack = output.clone();
+                stack.stack_network_id = request_id;
+                stack.nbt_digest = Sha256::digest(&stack.extra_data).into();
+                let held = Held {
+                    source_stack_id: Some(stack.stack_network_id),
+                    source_origin: None,
+                    stack,
+                    overlay: None,
+                    acknowledged_request_id: None,
+                };
+                // Cartography map data (map id, name, scale) may be replaced by the server
+                // after the craft; keep the predicted result out of existing partial stacks.
+                (held.clone(), Some(held), false)
             }
             ScreenCraft::Anvil {
                 output: Some(output),
@@ -653,6 +671,11 @@ impl PlayerInventoryLedger {
                 });
             }
         }
+        let filter_origin = if matches!(craft, ScreenCraft::Cartography { .. }) {
+            protocol::FilterTextOrigin::CartographyText
+        } else {
+            protocol::FilterTextOrigin::AnvilText
+        };
         self.submit_filtered(
             Submission {
                 actions,
@@ -661,6 +684,7 @@ impl PlayerInventoryLedger {
                 registry_bound_merge,
             },
             filter_strings,
+            filter_origin,
         )
     }
 }

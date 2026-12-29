@@ -308,6 +308,7 @@ impl ContainerScreen {
         let edit = screen
             .search_caret
             .or(screen.anvil_caret)
+            .or(screen.cartography_caret)
             .or(screen.book.as_ref().and_then(|book| book.caret))
             .as_ref()
             .map(crate::menu_caret::feedback);
@@ -845,6 +846,7 @@ fn station_cell<'a>(
                             protocol::WindowKind::Anvil
                                 | protocol::WindowKind::Grindstone
                                 | protocol::WindowKind::Smithing
+                                | protocol::WindowKind::Cartography
                         )
                     ) =>
                 {

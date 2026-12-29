@@ -513,7 +513,9 @@ pub(super) fn apply_inventory_pointer(
             || matches!(
                 hit,
                 Some(
-                    InventoryCellHit::CreativeSearch | InventoryCellHit::Widget(Widget::AnvilName)
+                    InventoryCellHit::CreativeSearch
+                        | InventoryCellHit::Widget(Widget::AnvilName)
+                        | InventoryCellHit::Widget(Widget::CartographyName)
                 )
             );
         let at = [point.x(), point.y()];

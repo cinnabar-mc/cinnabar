@@ -103,6 +103,15 @@ impl RecipeCatalog {
         self.unique_multi_recipe_id(super::screen::MultiRecipe::is_shield)
     }
 
+    /// The advertised network id of one cartography-table multi recipe, absent when ambiguous.
+    #[must_use]
+    pub fn cartography_multi_recipe_id(
+        &self,
+        recipe: super::screen::CartographyMultiRecipe,
+    ) -> Option<u32> {
+        self.unique_multi_recipe_id(|multi| multi.cartography_recipe() == Some(recipe))
+    }
+
     /// Resolves exactly one advertised special recipe without retaining a second ID index.
     fn unique_multi_recipe_id(
         &self,

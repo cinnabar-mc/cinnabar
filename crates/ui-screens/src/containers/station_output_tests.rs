@@ -89,6 +89,17 @@ fn anvil_and_grindstone_output_cells_show_the_predicted_result() {
 }
 
 #[test]
+fn cartography_result_cell_shows_prediction_until_the_server_states_an_output() {
+    with_output_frame(|frame| {
+        let station = player(protocol::WINDOW_TYPE_CARTOGRAPHY);
+        let (stack, icon, durability) = station_cell(&station, &frame, Cell::Output);
+        assert_eq!(stack.map(|stack| stack.network_id), Some(7));
+        assert_eq!(icon, frame.recipe_output.and_then(|output| output.icon));
+        assert_eq!(durability, Some(0.5));
+    });
+}
+
+#[test]
 fn smithing_result_cell_shows_prediction_until_the_server_states_an_output() {
     with_output_frame(|frame| {
         let mut station = player(protocol::WINDOW_TYPE_SMITHING_TABLE);

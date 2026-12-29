@@ -269,7 +269,7 @@ impl UiRuntime {
     ) -> bool {
         let mut changed = self.drain_inventory_prefix(player_runtime, None);
         changed |= player_runtime.inventory.finish_drain();
-        changed | self.sync_anvil_name(player_runtime)
+        changed | self.sync_anvil_name(player_runtime) | self.sync_cartography_name(player_runtime)
     }
 
     /// Updates inventory presentation only through the transport prefix before an item event;
