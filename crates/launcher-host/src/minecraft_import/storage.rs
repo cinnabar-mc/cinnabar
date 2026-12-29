@@ -2,6 +2,7 @@
 
 use super::UserState;
 use anyhow::{Context, Result};
+use launcher::minecraft_import::Phase;
 use std::{fs, io::Write, path::Path};
 
 const ANSWER_FILE: &str = "minecraft-import-answer.json";
@@ -67,6 +68,40 @@ pub(super) fn restore(root: &Path) -> Result<UserState> {
     )
     .context("Import backup settings are invalid")?;
     Ok(state)
+}
+
+/// The step and text a revert opens with. Without a usable backup it offers only to stop sharing the
+/// client ID, so withdrawing consent never needs one.
+pub(super) fn revert_prompt(root: &Path) -> Result<(Phase, &'static str)> {
+    let shares = shares_client_id(root);
+    match restore(root) {
+        Ok(_) if shares => Ok((
+            Phase::Revert,
+            "Restore the settings, server list and active pack order saved before the last import, and stop sending Minecraft's client ID? This also replaces changes you made since that import. Copied packs stay installed.",
+        )),
+        Ok(_) => Ok((
+            Phase::Revert,
+            "Restore the settings, server list and active pack order saved before the last import? This also replaces changes you made since that import. Copied packs stay installed.",
+        )),
+        Err(_) if shares => Ok((
+            Phase::StopSharing,
+            "The backup from before the last import cannot be read, so your previous preferences cannot be restored. You can still stop sending Minecraft's client ID.",
+        )),
+        Err(error) => Err(error),
+    }
+}
+
+/// Ends client ID sharing before reading the backup, so a backup that broke since the prompt cannot keep it on.
+pub(super) fn stop_sharing_and_restore(root: &Path) -> Result<UserState> {
+    let shared = shares_client_id(root);
+    share_client_id(root, false)?;
+    let restored = restore(root);
+    if shared {
+        return restored.context(
+            "Minecraft's client ID is no longer sent, but the backup could not be restored",
+        );
+    }
+    restored
 }
 
 /// Atomically publishes a private, flushed document without touching a Minecraft path.

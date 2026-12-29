@@ -51,7 +51,7 @@ impl MenuRuntime {
         let snapshot = Arc::make_mut(&mut self.content.minecraft_import);
         snapshot.phase = Phase::Busy;
         snapshot.body = match action {
-            Action::NotNow => "Saving your choice…",
+            Action::NotNow | Action::StopSharing => "Saving your choice…",
             Action::Close => "Closing preview…",
             Action::Apply => "Reviewing your import…",
             Action::ConfirmApply => "Importing the previewed data…",

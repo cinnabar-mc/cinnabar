@@ -986,10 +986,11 @@ fn a_reverted_import_stops_sharing_minecrafts_client_id() {
     }
 }
 
-/// A corrupt or deleted backup cannot be restored, but the player can still stop sharing the ID.
+/// Without a usable backup the prompt offers only to stop sharing the ID. Confirming it restores nothing,
+/// even when the backup is readable again by then.
 #[test]
 fn an_unusable_backup_still_lets_the_player_stop_sharing_minecrafts_client_id() {
-    for corrupt in [true, false] {
+    for damaged in [Some("{"), None] {
         let root = tempfile::tempdir().unwrap();
         let mut service = service(root.path());
         let mut library = library(root.path());
@@ -1005,20 +1006,46 @@ fn an_unusable_backup_still_lets_the_player_stop_sharing_minecrafts_client_id() 
             act(&mut service, action);
         }
         let backup = service.config_root.join("minecraft-import-backup.json");
-        if corrupt {
-            std::fs::write(&backup, "{").unwrap();
-        } else {
-            std::fs::remove_file(&backup).unwrap();
+        let usable = std::fs::read(&backup).unwrap();
+        match damaged {
+            Some(text) => std::fs::write(&backup, text).unwrap(),
+            None => std::fs::remove_file(&backup).unwrap(),
         }
         assert!(startup_at(&service.config_root, &service.locations).can_revert);
-        assert_eq!(
-            act(&mut service, Action::Revert).snapshot.phase,
-            Phase::Revert
-        );
+        let prompt = act(&mut service, Action::Revert).snapshot;
         assert_eq!(shared_client_id(&service).as_deref(), Some("42"));
-        let reverted = act(&mut service, Action::ConfirmRevert);
+        std::fs::write(&backup, usable).unwrap();
+        let confirmed = act(&mut service, prompt.actions()[0]);
         assert_eq!(shared_client_id(&service), None);
-        assert!(reverted.state.is_none());
-        assert_eq!(reverted.snapshot.can_revert, corrupt);
+        assert!(
+            confirmed.state.is_none() && confirmed.stack.is_none(),
+            "a prompt that offered only to stop sharing restored preferences"
+        );
+        assert!(confirmed.snapshot.can_revert);
+    }
+}
+
+/// A backup outlives its revert, so a later prompt must not promise to stop what already stopped.
+#[test]
+fn a_revert_prompt_names_minecrafts_client_id_only_while_it_is_shared() {
+    let root = tempfile::tempdir().unwrap();
+    let mut service = service(root.path());
+    let mut library = library(root.path());
+    for (action, names_id) in [
+        (Action::Begin, None),
+        (Action::Apply, None),
+        (Action::ConfirmApply, None),
+        (Action::Revert, Some(true)),
+        (Action::ConfirmRevert, None),
+        (Action::Revert, Some(false)),
+    ] {
+        let request = Request {
+            action,
+            state: state(),
+        };
+        let snapshot = service.act(request, &mut library).snapshot;
+        if let Some(names_id) = names_id {
+            assert_eq!(snapshot.body().contains("client ID"), names_id);
+        }
     }
 }
