@@ -216,6 +216,7 @@ The guest's `budget.remaining-fuel` reports its cumulative invocation allowance 
 | --- | ---: | --- |
 | `mod_api::MAX_CAMERA_DELTA_RADIANS` | 0.25 | Accumulated rotation per axis per callback, in radians. |
 | `mod_api::MAX_ENTITY_REACH_BLOCKS` | 6 | Local actor attack reach in blocks. |
+| `mod_api::HOTBAR_SLOT_COUNT` | 9 | Selectable hotbar slots, numbered from zero. |
 | `mod_api::MAX_INVENTORY_REQUESTS` | 4 | Inventory requests per callback. |
 | `mod_api::MAX_RIG_SIDE_BLOCKS` | 2 | Absolute rig side offset in blocks. |
 | `mod_api::MAX_RIG_VERTICAL_BLOCKS` | 2 | Absolute rig vertical offset in blocks. |

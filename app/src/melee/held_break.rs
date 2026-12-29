@@ -128,6 +128,9 @@ pub(super) fn allows_start(
     item_use: &ItemUseRuntime,
     movement: &MovementTicker,
 ) -> bool {
+    if context.selection_pending() {
+        return false;
+    }
     context.ordered.as_deref().is_none_or(|ordered| {
         !ordered.maintenance_pending(&context.input)
             && !crate::ordered_interactions::release_pending(item_use, movement)
