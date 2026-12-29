@@ -566,11 +566,12 @@ fn remote_pose_rates_follow_elapsed_time_even_inside_the_alpha_reuse_window() {
         (60, 60, 8.0, 60),
         (120, 120, 8.0, 120),
         (144, 144, 8.0, 144),
-        (240, 240, 8.0, 240),
-        (360, 360, 8.0, 360),
-        (900, 0, 8.0, 240),
-        (900, 144, 8.0, 240),
-        (900, 360, 8.0, 360),
+        (1_200, 0, 8.0, 120),
+        (1_200, 30, 8.0, 60),
+        (1_200, 75, 8.0, 75),
+        (1_200, 120, 8.0, 120),
+        (1_200, 240, 8.0, 144),
+        (1_200, 360, 8.0, 144),
         (900, 360, 20.0, 30),
         (900, 360, 60.0, 12),
     ] {
@@ -814,11 +815,13 @@ fn remote_batch_reuses_an_idle_players_spear_and_shield_pose() {
 }
 
 #[test]
-fn urgent_remote_batches_sample_every_frame_at_900_fps() {
+fn urgent_remote_batches_follow_high_slots_while_local_poses_stay_exact() {
     use protocol_ids::{ActorDataKey, ActorFlag};
+    use simulation_clock::TICKS_PER_SECOND;
 
     for action in [
         "local",
+        "local player",
         "first person",
         "targeted",
         "swing",
@@ -842,6 +845,7 @@ fn urgent_remote_batches_sample_every_frame_at_900_fps() {
         for _ in 0..3 {
             store.advance_tick(&actors, None, None, true, false, |_| ActorTickContext {
                 is_local: action == "local",
+                is_local_player: action == "local player",
                 is_local_first_person: action == "first person",
                 is_riding: action == "riding",
                 ..Default::default()
@@ -849,24 +853,38 @@ fn urgent_remote_batches_sample_every_frame_at_900_fps() {
         }
         let tracked = Snapshots(&actors, 1);
         let camera = [0.0, 0.0, if action == "targeted" { -60.0 } else { 60.0 }];
-        let frames = 900 / simulation_clock::TICKS_PER_SECOND;
-        for index in 0..frames {
-            let alpha = (index + 1) as f32 / (frames + 1) as f32;
+        let local = matches!(action, "local" | "local player" | "first person");
+        let fps = 1_200;
+        let frames = fps / TICKS_PER_SECOND;
+        let mut samples = 0;
+        let mut last_alpha = 0.0;
+        for index in 0..=frames {
+            let alpha = (index + 1) as f32 / (frames + 2) as f32;
             let mut frame = ActorRenderFrame::new(&store, &tracked, [0.0; 2], camera, alpha);
-            frame.set_animation_lod(AnimationLod::at_fps(u64::from(index), 1, 900));
+            frame.set_animation_lod(AnimationLod::at_fps(u64::from(index), 1, fps));
             frame.sample_remote_players(&[1]);
-            assert_eq!(frame.animation_work().held, 0, "{action}, frame {index}");
+            let work = frame.animation_work();
+            assert_eq!(work.high, usize::from(!local), "{action}");
+            if work.held == 0 {
+                samples += 1;
+                last_alpha = alpha;
+            } else {
+                assert_eq!(frame.remaining_ops(), MAX_MOLANG_OPS_PER_RENDER_FRAME);
+            }
             assert_eq!(
                 frame.layers_with_skin(1).unwrap().render[0].color[0],
-                alpha,
+                last_alpha,
                 "{action}, frame {index}"
             );
         }
+        let rate = if local { fps } else { 120 };
+        assert_eq!(samples, 1 + rate / TICKS_PER_SECOND, "{action}");
+        assert_eq!(store.frame_fallbacks(), 0);
     }
 }
 
 #[test]
-fn remote_batch_keeps_local_riding_and_swinging_players_at_frame_rate() {
+fn unpaced_remote_batch_keeps_local_riding_and_swinging_players_at_frame_rate() {
     for (local, riding, swinging) in [
         (true, false, false),
         (false, true, false),
