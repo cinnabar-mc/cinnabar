@@ -175,13 +175,12 @@ fn install_actor_render(app: &mut App) {
                 prepare_actor_resources
                     .in_set(RenderSystems::Queue)
                     .before(queue_actors),
-                (
-                    prepare_actor_bind_group,
-                    bindings::publish_draw_outcome,
-                    hand_layers::prepare,
-                )
+                (prepare_actor_bind_group, hand_layers::prepare)
                     .chain()
                     .in_set(RenderSystems::PrepareBindGroups),
+                bindings::publish_draw_outcome
+                    .after(RenderSystems::Render)
+                    .before(RenderSystems::Cleanup),
                 queue_actors
                     .in_set(crate::world_passes::WorldPassSystems)
                     .in_set(RenderSystems::Queue),
@@ -206,6 +205,8 @@ pub(crate) struct ActorGpu {
     neutral_material: Buffer,
     multitexture_material: Buffer,
     spans: Vec<crate::actor::gpu::ActorDrawSpan>,
+    /// One bit per world span. Views may execute the same span concurrently.
+    submitted: Vec<std::sync::atomic::AtomicBool>,
     mask_spans: Vec<crate::actor::gpu::ActorDrawSpan>,
     /// The local player's model layers, drawn with the first-person hand only.
     hand_spans: Vec<crate::actor::gpu::ActorDrawSpan>,
@@ -309,6 +310,7 @@ fn create_actor_gpu(render_device: &RenderDevice, render_queue: &RenderQueue) ->
             BufferUsages::UNIFORM,
         )?,
         spans: Vec::new(),
+        submitted: Vec::new(),
         mask_spans: Vec::new(),
         hand_spans: Vec::new(),
         main_manifest: std::sync::Arc::from([]),

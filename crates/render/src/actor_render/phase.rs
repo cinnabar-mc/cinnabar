@@ -330,6 +330,7 @@ impl<P: PhaseItem, const SORTED: bool> RenderCommand<P> for DrawActors<SORTED> {
                 pass.set_render_pipeline(variant);
                 gpu.draw_model(pass, span);
             }
+            gpu.submitted[index].store(true, std::sync::atomic::Ordering::Relaxed);
             #[cfg(any(test, feature = "publication-test-support"))]
             gpu.executed_instances
                 .fetch_add(span.count, std::sync::atomic::Ordering::Relaxed);

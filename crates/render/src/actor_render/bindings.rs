@@ -169,6 +169,9 @@ pub(crate) fn prepare_actor_bind_group(
         return;
     }
     let gpu = &mut *gpu;
+    // Clear even on a reused frame. A pipeline or a whole phase may be unavailable this time.
+    gpu.submitted.clear();
+    gpu.submitted.resize_with(gpu.spans.len(), Default::default);
     let (Some(view_binding), Some(view_buffer), Some(vertices), Some(spans), Some(artwork)) = (
         view_uniforms.uniforms.binding(),
         view_uniforms.uniforms.buffer(),
@@ -285,6 +288,8 @@ pub(super) fn publish_draw_outcome(
     gpu: Res<ActorGpu>,
     frame: Res<ActorRenderFrame>,
     outcome: Res<render_scene::ActorDrawOutcome>,
+    coverage: crate::shaderpack::native_actors::NativeActorCoverage,
+    views: Query<Entity, bevy::prelude::With<ExtractedView>>,
     panorama: Option<Res<render_scene::panorama::PanoramaScene>>,
 ) {
     if !render_scene::panorama::world_passes_enabled(panorama) {
@@ -294,11 +299,25 @@ pub(super) fn publish_draw_outcome(
     if frame.rig.instances.is_empty() {
         return;
     }
+    if gpu.instance_count == 0 || gpu.spans.is_empty() {
+        outcome.publish(false, []);
+        return;
+    }
+    // The pack can replace a native draw. Otherwise require the command to have
+    // reached its draw with the actual view's target format, MSAA and material.
+    let pack = views.iter().any(|view| coverage.actors(view));
     outcome.publish(
-        gpu.instance_count != 0,
+        true,
         gpu.spans
             .iter()
-            .map(|span| span.page)
-            .filter(|&page| (page != 0 && !gpu.artwork_current) || gpu.bind_groups(page).is_none()),
+            .zip(&gpu.submitted)
+            .filter_map(|(span, submitted)| {
+                let native = submitted.load(std::sync::atomic::Ordering::Relaxed);
+                let drawn = native
+                    || (pack
+                        && (span.page == 0 || gpu.artwork_current)
+                        && gpu.pack_supports_span(span));
+                (!drawn).then_some(span.page)
+            }),
     );
 }
