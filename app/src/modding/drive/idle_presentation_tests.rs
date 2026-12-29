@@ -468,6 +468,55 @@ fn an_idle_mod_in_a_live_world_leaves_the_presentation_unchanged() {
     assert_eq!(label(&mut app).as_deref(), Some("Hello"));
 }
 
+/// A session opened from a running core without an address has no world identity, but its local
+/// player facts still reach a granted mod under the scope of the player-state snapshot.
+#[test]
+fn local_facts_reach_a_granted_mod_without_a_destination_identity() {
+    use super::super::{module_observations::ModuleObserver, presentation_facts::Readers};
+
+    let stream = WorldStream::new(protocol::WorldBootstrap {
+        dimension: 0,
+        local_player_runtime_id: 1,
+        local_player_unique_id: 1,
+        player_position: [0.0; 3],
+        world_spawn_position: [0; 3],
+        air_network_id: 0,
+        block_network_ids_are_hashes: false,
+    });
+    let mut app = view(Some(stream));
+    app.insert_resource(crate::session::SessionController::default());
+    for granted in [true, false] {
+        let observe = move |gameplay: GameplayContext,
+                            ui: Res<UiRuntimeResource>,
+                            player: Res<client_state::PlayerRuntime>| {
+            let world = gameplay.world_observation(&ui);
+            assert_eq!(world, None);
+            let readers = Readers {
+                player: granted,
+                ..Default::default()
+            };
+            let (modules, _) = ModuleObserver::default().capture(
+                &gameplay,
+                &ui,
+                world.as_ref(),
+                &player,
+                None,
+                &readers,
+            );
+            let snapshot = gameplay.player_state(granted, &player, &ui);
+            let live = snapshot.map(|snapshot| (snapshot.session, snapshot.dimension));
+            assert_eq!(live.is_some(), granted);
+            assert_eq!(modules.attributes.map(|r| (r.session, r.dimension)), live);
+            assert_eq!(modules.abilities.map(|r| (r.session, r.dimension)), live);
+            assert_eq!(
+                modules.movement_states.map(|r| (r.session, r.dimension)),
+                live
+            );
+        };
+        app.world_mut().run_system_once(observe).unwrap();
+    }
+}
+
 /// A new label marks the presentation on the frame the mod sets it, and only then.
 #[test]
 fn a_changed_mod_label_marks_the_presentation_that_frame() {

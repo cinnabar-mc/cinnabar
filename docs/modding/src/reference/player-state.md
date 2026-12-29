@@ -360,6 +360,94 @@ record combat-event {
 
 Types: [`combat-kind`](player-state.md#type-combat-kind).
 
+<a id="type-attribute"></a>
+
+### `attribute`
+
+Current actor values in server units, without HUD rounding.
+
+```wit
+record attribute {
+    name: string,
+    current: f32,
+    minimum: f32,
+    maximum: f32,
+    default-value: option<f32>,
+}
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `name` | `string` |  |
+| `current` | `f32` |  |
+| `minimum` | `f32` |  |
+| `maximum` | `f32` |  |
+| `default-value` | `option<f32>` |  |
+
+<a id="type-attributes"></a>
+
+### `attributes`
+
+Local attributes in server name order for the current world.
+
+```wit
+record attributes {
+    session: u64,
+    dimension: s32,
+    rows: list<attribute>,
+}
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `session` | `u64` |  |
+| `dimension` | `s32` |  |
+| `rows` | `list<attribute>` |  |
+
+Types: [`attribute`](player-state.md#type-attribute).
+
+<a id="type-abilities"></a>
+
+### `abilities`
+
+Effective ability names and the game mode when known.
+
+```wit
+record abilities {
+    session: u64,
+    dimension: s32,
+    game-mode: option<string>,
+    names: list<string>,
+}
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `session` | `u64` |  |
+| `dimension` | `s32` |  |
+| `game-mode` | `option<string>` |  |
+| `names` | `list<string>` |  |
+
+<a id="type-movement-states"></a>
+
+### `movement-states`
+
+Active simulation and actor state names in the current world.
+
+```wit
+record movement-states {
+    session: u64,
+    dimension: s32,
+    names: list<string>,
+}
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `session` | `u64` |  |
+| `dimension` | `s32` |  |
+| `names` | `list<string>` |  |
+
 <a id="type-actor-life"></a>
 
 ### `actor-life`
@@ -622,6 +710,44 @@ read-vitals: func() -> result<option<vitals>, string>;
 Authoritative current food attributes; unknown fields remain absent, never estimated.
 
 Types: [`vitals`](player-state.md#type-vitals).
+
+<a id="read-attributes"></a>
+
+### `read-attributes`
+
+```wit
+read-attributes: func() -> result<option<attributes>, string>;
+```
+
+Current local attributes by server name, including while menus own input.
+SetHealth updates health using the actor's range. Without a supplied range the
+client initializes it to 0 through 20, with no default value.
+
+Types: [`attributes`](player-state.md#type-attributes).
+
+<a id="read-abilities"></a>
+
+### `read-abilities`
+
+```wit
+read-abilities: func() -> result<option<abilities>, string>;
+```
+
+Known game mode and active local abilities.
+
+Types: [`abilities`](player-state.md#type-abilities).
+
+<a id="read-movement-states"></a>
+
+### `read-movement-states`
+
+```wit
+read-movement-states: func() -> result<option<movement-states>, string>;
+```
+
+Active local movement and actor states.
+
+Types: [`movement-states`](player-state.md#type-movement-states).
 
 <a id="read-ping"></a>
 
