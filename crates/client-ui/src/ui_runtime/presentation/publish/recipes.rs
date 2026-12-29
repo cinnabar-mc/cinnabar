@@ -128,9 +128,10 @@ pub(super) fn screen_previews<'a>(
         choices.resize(ui_screens::container_actions::STONECUTTER_CELLS, None);
         choices
     });
+    // The cartography result carries the box's name even when the server states it.
     let output = ledger
         .created_output_stack()
-        .is_none()
+        .is_none_or(|_| kind == protocol::WindowKind::Cartography)
         .then(|| {
             match kind {
                 protocol::WindowKind::Anvil => runtime.anvil_output(player),

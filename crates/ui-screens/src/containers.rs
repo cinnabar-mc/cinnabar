@@ -830,7 +830,7 @@ fn station_cell<'a>(
         Cell::Output => {
             if matches!(
                 ledger.window_kind(),
-                Some(protocol::WindowKind::Trade { .. })
+                Some(protocol::WindowKind::Trade { .. } | protocol::WindowKind::Cartography)
             ) {
                 return frame.recipe_output.map_or((None, None, None), |output| {
                     (Some(&output.stack), output.icon, output.durability)
@@ -846,7 +846,6 @@ fn station_cell<'a>(
                             protocol::WindowKind::Anvil
                                 | protocol::WindowKind::Grindstone
                                 | protocol::WindowKind::Smithing
-                                | protocol::WindowKind::Cartography
                         )
                     ) =>
                 {

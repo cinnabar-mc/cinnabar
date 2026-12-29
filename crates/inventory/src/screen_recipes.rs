@@ -85,7 +85,7 @@ pub enum CartographyMode {
 }
 
 /// The selected cartography operation and its predicted result before name text.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct CartographyPlan {
     pub mode: CartographyMode,
     pub recipe_network_id: u32,
@@ -399,16 +399,30 @@ impl InventorySession {
             .map_or(CartographyMode::None, |plan| plan.mode)
     }
 
-    /// The predicted cartography result with the text box name applied.
+    /// The cartography result the table shows and a take moves.
     pub fn predicted_cartography_output(&self, name: &str) -> Option<NetworkItemStack> {
         self.named_cartography_plan(name).map(|plan| plan.output)
     }
 
-    /// The current operation with the text box name applied to its predicted result.
+    /// The current operation with the text box name applied to its result: the stack the server
+    /// states, which needs no local operation, else the prediction.
     pub fn named_cartography_plan(&self, name: &str) -> Option<CartographyPlan> {
-        let mut plan = self.cartography_plan()?;
+        let ledger = self.ledger();
+        let local = self.cartography_plan();
+        // Without a local operation the box is empty, which must not clear the stated name.
+        let keeps_name = local.is_none() && name.is_empty();
+        let mut plan = match ledger.created_output_stack() {
+            Some(stated) if ledger.window_kind() == Some(WindowKind::Cartography) => {
+                CartographyPlan {
+                    output: stated.clone(),
+                    ..local.unwrap_or_default()
+                }
+            }
+            _ => local?,
+        };
         let desired = (!name.is_empty()).then_some(name);
-        if protocol::item_custom_name(&plan.output.extra_data).as_deref() != desired {
+        if !keeps_name && protocol::item_custom_name(&plan.output.extra_data).as_deref() != desired
+        {
             let edit = protocol::ItemNbtEdit {
                 custom_name: Some(desired.map(str::to_owned)),
                 ..Default::default()

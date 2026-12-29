@@ -29,19 +29,14 @@ struct CartographyTargetIdentity {
 }
 
 impl UiRuntime {
-    /// The result the table shows: the server's stated stack, else the prediction.
+    /// The result the table shows and a take moves, under the name in the box.
     pub(super) fn cartography_output(
         &self,
         player_runtime: &player_state::PlayerState,
     ) -> Option<NetworkItemStack> {
-        self.inventory_ledger(player_runtime)
-            .created_output_stack()
-            .cloned()
-            .or_else(|| {
-                player_runtime
-                    .inventory
-                    .predicted_cartography_output(&self.screen_state().cartography_name)
-            })
+        player_runtime
+            .inventory
+            .predicted_cartography_output(&self.screen_state().cartography_name)
     }
 
     /// The map the name box starts from and its custom name: the first input map with one,
@@ -358,12 +353,77 @@ mod tests {
         assert_eq!(runtime.screen_state().cartography_name, "Old New");
     }
 
-    /// A result the server states is what the cell shows, hovers and hands over.
+    /// A stated result takes the box's name, so a cleared name stays cleared when the server
+    /// accepts the take without resending the item.
     #[test]
-    fn a_server_stated_result_wins_over_the_prediction() {
+    fn clearing_a_server_stated_name_survives_the_accept() {
+        use protocol::{
+            ItemStackResponseEvent, StackResponse, StackResponseContainer, StackResponseSlot,
+            StackResponseStatus,
+        };
+
         let (mut runtime, mut player) = cartography_runtime();
         place(&mut runtime, &mut player, 12, named_map(30, "Old"));
         assert!(runtime.sync_cartography_name(&player));
+        let stated = NetworkItemStack {
+            metadata: 1,
+            ..named_map(70, "Old")
+        };
+        place(
+            &mut runtime,
+            &mut player,
+            protocol::CREATED_OUTPUT_SLOT,
+            stated,
+        );
+        runtime.screen_state_mut().cartography_name.clear();
+        let taken = take_hovered_output(&mut runtime, &mut player);
+        assert_eq!(taken.metadata, 1, "the server's stack, not the prediction");
+
+        let ledger = runtime.inventory_ledger_mut(&mut player);
+        let request_id = ledger.pending_request_id().unwrap();
+        let input = protocol::ui_slot_container_name(12).unwrap();
+        let containers = [
+            (input, 12, 0, 0),
+            (protocol::CONTAINER_NAME_CURSOR, 0, 1, 90),
+        ]
+        .map(
+            |(slot_type, slot, count, item_stack_id)| StackResponseContainer {
+                container: ContainerIdentity {
+                    window_id: None,
+                    slot_type: Some(slot_type),
+                    dynamic_id: None,
+                },
+                slots: Arc::from([StackResponseSlot {
+                    slot,
+                    hotbar_slot: slot,
+                    count,
+                    item_stack_id,
+                    custom_name: Arc::from(""),
+                    filtered_custom_name: Arc::from(""),
+                    durability_correction: 0,
+                }]),
+            },
+        );
+        ledger.apply(&InventoryEvent::Response(ItemStackResponseEvent {
+            responses: Arc::from([StackResponse {
+                status: StackResponseStatus::Accepted,
+                request_id,
+                containers: Arc::from(containers),
+            }]),
+        }));
+        let cursor = ledger.cursor_stack().unwrap();
+        assert_eq!(cursor.stack_network_id, 90);
+        assert_eq!(protocol::item_custom_name(&cursor.extra_data), None);
+    }
+
+    /// A stated result needs no local operation, and the empty box keeps its name.
+    #[test]
+    fn a_server_stated_result_is_takeable_without_a_local_operation() {
+        let (mut runtime, mut player) = cartography_runtime();
+        place(&mut runtime, &mut player, 12, named_map(30, "Old"));
+        place(&mut runtime, &mut player, 13, named_map(31, "Second"));
+        runtime.sync_cartography_name(&player);
+        assert!(player.inventory.cartography_plan().is_none());
         let stated = named_map(70, "Stated");
         place(
             &mut runtime,
