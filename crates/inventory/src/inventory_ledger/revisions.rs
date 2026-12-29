@@ -23,7 +23,7 @@ impl PlayerInventoryLedger {
     pub fn ammunition_source(&self, target: InventoryTarget) -> Option<AmmunitionSource> {
         let revision = match target {
             InventoryTarget::Player(slot) => self.authoritative_slot_revision(slot)?,
-            InventoryTarget::Offhand => self.offhand_revision?,
+            InventoryTarget::Offhand => self.offhand.revision()?,
             _ => return None,
         };
         let stack = self.confirmed.get(target.cell())?.stack.clone();
@@ -64,8 +64,7 @@ impl PlayerInventoryLedger {
                 }
             }
             Cell::Offhand => {
-                self.offhand_revision =
-                    Some(self.offhand_revision.unwrap_or_default().wrapping_add(1));
+                self.offhand.note_write();
             }
             _ => {}
         }

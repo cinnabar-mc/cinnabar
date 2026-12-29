@@ -327,6 +327,7 @@ fn release_direct_shot(runtime: &mut ItemUseRuntime, mut release: UseFrame) {
         runtime
             .crossbows
             .verified_projectile(
+                release.hand,
                 release.selection.as_ref().unwrap(),
                 release.inventory_revision
             )
@@ -454,6 +455,7 @@ fn check_unenchanted_charge(duration: u32, releases: &[u64]) {
             runtime
                 .crossbows
                 .verified_projectile(
+                    release.hand,
                     release.selection.as_ref().unwrap(),
                     release.inventory_revision
                 )
@@ -651,7 +653,11 @@ fn custom_use_rejected_release_keeps_the_original_draw_progress() {
         assert!(
             runtime
                 .crossbows
-                .verified_projectile(input.selection.as_ref().unwrap(), input.inventory_revision)
+                .verified_projectile(
+                    input.hand,
+                    input.selection.as_ref().unwrap(),
+                    input.inventory_revision
+                )
                 .is_none()
         );
         input.tick += 100;
@@ -662,7 +668,11 @@ fn custom_use_rejected_release_keeps_the_original_draw_progress() {
         assert_eq!(
             runtime
                 .crossbows
-                .verified_projectile(input.selection.as_ref().unwrap(), input.inventory_revision)
+                .verified_projectile(
+                    input.hand,
+                    input.selection.as_ref().unwrap(),
+                    input.inventory_revision
+                )
                 .flatten()
                 .is_some(),
             elapsed == 20

@@ -466,7 +466,7 @@ impl ItemUseRuntime {
         primary: Option<AirUse>,
     ) -> Option<(FrozenMiningSelection, u64, Option<AirUse>)> {
         let ledger = player.inventory.ledger();
-        let (stack, _) = ledger.offhand_for_use()?;
+        let (stack, revision) = ledger.offhand_for_use()?;
         let slot = if self.using_offhand() {
             player.selected_hotbar_slot()?
         } else {
@@ -477,8 +477,12 @@ impl ItemUseRuntime {
             }
             main.slot
         };
-        let action =
-            air_use_for_stack(stack, world, None).or_else(|| parity_shield(player, world, stack));
+        // A charge or shot the server has not restated yet decides whether this press fires.
+        let projectile =
+            self.crossbows
+                .projectile_for_stack(ItemUseHand::Offhand, slot, revision, stack);
+        let action = air_use_for_stack(stack, world, projectile)
+            .or_else(|| parity_shield(player, world, stack));
         if action.is_none()
             && !self.using_offhand()
             && (!main?.item.is_empty() || stack.block_runtime_id != 0)

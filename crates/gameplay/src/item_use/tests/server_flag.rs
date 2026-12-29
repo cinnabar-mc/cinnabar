@@ -45,6 +45,7 @@ fn a_server_start_preserves_loaded_crossbow_use_facts() {
             let start = loaded(10);
             if predicted {
                 runtime.crossbows.predict(
+                    start.hand,
                     start.selection.as_ref().unwrap(),
                     start.inventory_revision,
                     Some(assets::item_use::ItemProjectileRole::Arrow),

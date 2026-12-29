@@ -49,6 +49,7 @@ mod mining;
 mod moves;
 #[cfg(test)]
 mod moves_tests;
+mod offhand;
 #[cfg(test)]
 mod offhand_quick_move_tests;
 mod overlay;
@@ -220,8 +221,7 @@ pub struct PlayerInventoryLedger {
     /// Personal cells written by the latest event, consumed by the FIFO observer.
     personal_writes: u8,
     armor_known: [bool; cells::ARMOR_CELLS],
-    offhand_revision: Option<u64>,
-    offhand_parity: bool,
+    offhand: offhand::OffhandState,
     slot_revisions: [u64; PLAYER_INVENTORY_SLOT_COUNT],
     item_registry: Option<std::sync::Arc<BTreeMap<i32, ItemRegistryEntry>>>,
     item_facts: std::sync::Arc<crate::SessionItemFacts>,
@@ -270,8 +270,7 @@ impl Default for PlayerInventoryLedger {
             known: [false; PLAYER_INVENTORY_SLOT_COUNT],
             personal_writes: 0,
             armor_known: [false; cells::ARMOR_CELLS],
-            offhand_revision: None,
-            offhand_parity: false,
+            offhand: offhand::OffhandState::default(),
             slot_revisions: [0; PLAYER_INVENTORY_SLOT_COUNT],
             item_registry: None,
             item_facts: Default::default(),
@@ -325,12 +324,12 @@ impl PlayerInventoryLedger {
 
     /// Installs the level toggle at bootstrap. A new session starts with ordinary slot rules.
     pub fn set_offhand_parity(&mut self, enabled: bool) {
-        self.offhand_parity = enabled;
+        self.offhand.set_parity(enabled);
     }
 
     /// Whether this level permits use of items in the secondary hand.
     pub fn offhand_parity(&self) -> bool {
-        self.offhand_parity
+        self.offhand.parity()
     }
 
     /// A pending screen move hides the off-hand stack until the server answers.
@@ -340,11 +339,11 @@ impl PlayerInventoryLedger {
 
     /// The stack and write epoch eligible for an experimental off-hand action.
     pub fn offhand_for_use(&self) -> Option<(&NetworkItemStack, u64)> {
-        if !self.offhand_parity || self.offhand_pending() {
+        if !self.offhand.parity() || self.offhand_pending() {
             return None;
         }
         let held = self.confirmed.get(Cell::Offhand)?;
-        Some((&held.stack, self.offhand_revision?))
+        Some((&held.stack, self.offhand.revision()?))
     }
 
     pub fn begin_session(&mut self, session_generation: u64) {
@@ -431,7 +430,7 @@ impl PlayerInventoryLedger {
     ) -> Option<PlayerInventorySlot<'a>> {
         let known = match target {
             InventoryTarget::Armor(slot) => *self.armor_known.get(usize::from(slot))?,
-            InventoryTarget::Offhand => self.offhand_revision.is_some(),
+            InventoryTarget::Offhand => self.offhand.revision().is_some(),
             _ => return None,
         };
         Some(match cells.get(target.cell()) {

@@ -546,9 +546,10 @@ fn windowless_offhand_swap_preserves_items_and_rejection_restores_them() {
 fn windowless_offhand_swap_refuses_unknown_and_ineligible_cells() {
     let mut ledger = ledger(20, NetworkItemStack::default());
     assert!(ledger.begin_windowless_offhand_swap(36).is_err());
-    let revision = ledger.offhand_revision.take();
+    let offhand = ledger.offhand;
+    ledger.offhand.forget_revision();
     assert!(ledger.begin_windowless_offhand_swap(20).is_err());
-    ledger.offhand_revision = revision;
+    ledger.offhand = offhand;
     ledger.apply_registry(&protocol::test_support::items::component_item_registry(
         "minecraft:apple",
         6,
@@ -578,5 +579,5 @@ fn offhand_parity_admits_ordinary_items_only_for_the_current_world() {
     );
     assert!(ledger.offhand_for_use().is_none());
     ledger.begin_session(2);
-    assert!(!ledger.offhand_parity);
+    assert!(!ledger.offhand_parity());
 }

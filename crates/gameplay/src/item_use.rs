@@ -310,7 +310,8 @@ impl ItemUseRuntime {
         revision: u64,
         stack: &protocol::NetworkItemStack,
     ) -> Option<Option<assets::item_use::ItemProjectileRole>> {
-        self.crossbows.projectile_for_stack(slot, revision, stack)
+        self.crossbows
+            .projectile_for_stack(protocol::ItemUseHand::Mainhand, slot, revision, stack)
     }
 
     /// The slot and item a running use started with.
@@ -838,9 +839,9 @@ impl ItemUseRuntime {
             if let Some(change) = armor_change {
                 self.armor_change = Some(change);
             }
-            if fired && frame.hand == protocol::ItemUseHand::Mainhand {
+            if fired {
                 self.crossbows
-                    .predict(&selection, frame.inventory_revision, None);
+                    .predict(frame.hand, &selection, frame.inventory_revision, None);
             }
         }
     }
