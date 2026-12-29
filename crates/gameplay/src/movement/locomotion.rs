@@ -552,8 +552,8 @@ impl ModeTracker {
         let pose = self.select_pose(
             PoseRequest {
                 swimming,
-                // Unlike the travel, the sneak reads the flight this tick ends with.
-                sneak: observed.sneaking && !flying,
+                // Unlike the travel, the sneak reads the flight the tick asks for.
+                sneak: observed.sneaking && held_flight == fly_toggle,
                 unconfined: observed.spinning || intent.no_clip || (self.poses.gliding && gliding),
             },
             observed,
