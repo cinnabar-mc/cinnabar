@@ -43,7 +43,7 @@ wasmtime::component::bindgen!({
     with: { "cinnabar:extension/budget@0.1.0": crate::runtime::budget_host },
 });
 
-pub(crate) const MAX_IMPORT_WRITES: u32 = 8;
+pub(crate) const MAX_IMPORT_WRITES: u32 = mod_api::MAX_IMPORT_WRITES;
 /// Consecutive frame fuel overruns before a local guest loses its session authority.
 pub(crate) const MAX_CONSECUTIVE_FRAME_OVERRUNS: u32 = 3;
 #[path = "budget_host.rs"]
@@ -233,6 +233,17 @@ impl cinnabar::extension::hud::Host for State {
         elements: Vec<cinnabar::extension::hud::VanillaElement>,
     ) -> Result<Result<(), String>> {
         hud::surface::set_hidden(self, elements)
+    }
+
+    fn set_hidden_element_names(&mut self, names: Vec<String>) -> Result<Result<(), String>> {
+        hud::surface::set_named(self, names)
+    }
+
+    fn read_named_elements(
+        &mut self,
+        names: Vec<String>,
+    ) -> Result<Result<Vec<cinnabar::extension::hud::NamedElementState>, String>> {
+        hud::surface::read_named(self, names)
     }
 
     fn read_elements(
@@ -801,7 +812,7 @@ impl Instance {
 
     /// Vanilla elements the committed output hides.
     pub(super) fn hidden_hud_elements(&self) -> ui::mod_hud::HiddenElements {
-        self.store.data().hud.hidden
+        self.store.data().hud.hidden_elements()
     }
 
     /// Installs the label metrics `measure-text` reads.

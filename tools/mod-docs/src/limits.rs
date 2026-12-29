@@ -33,6 +33,9 @@ pub(super) fn render() -> String {
         mod_api::TOTAL_CHAT_MESSAGE_HANDLER_FUEL => "Guest fuel shared by all chat-message handlers per frame."
     );
     section!("Execution and packages",
+        mod_api::MAX_HUD_ELEMENT_NAMES => "Names per named HUD read or replacement.",
+        mod_api::MAX_HUD_ELEMENT_NAME_BYTES => "UTF-8 bytes per HUD element name.",
+        mod_api::MAX_IMPORT_WRITES => "Shared callback allowance for import writes and named HUD reads.",
         mod_host::FRAME_FUEL => "Fuel for one personal-mod frame.",
         mod_api::TOTAL_MOD_FRAME_FUEL => "Frame fuel shared by all local mods, including actual world-entry use.",
         mod_host::WORLD_ENTRY_FRAME_FUEL => "One frame callback per observed world session, subject to shared admission.",

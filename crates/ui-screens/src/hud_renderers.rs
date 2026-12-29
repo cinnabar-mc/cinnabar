@@ -239,6 +239,7 @@ impl CustomRenderer for HudRenderer<'_> {
             bounds.include(painted);
         }
         if node.renderer == CURSOR_RENDERER
+            && !node.suppressed
             && let Some(cursors) = self.cursors
         {
             let [left, top, right, bottom] = node.dest;
