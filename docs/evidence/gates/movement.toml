@@ -861,3 +861,11 @@ gate = "P3-MOVEMENT"
 paths = ["crates/sim/src/world/actor_collider.rs", "crates/sim/src/simulator/scaffolding.rs"]
 summary = "Standing on, stepping into and jumping through falling blocks, with and without the collidable flag, has no paired retail packet and timing comparison."
 closes_when = "Matched recordings of each agree byte for byte, with order and timing compared separately."
+
+[[gap]]
+id = "movement-missing-column-collisions"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/sim/src/simulator/impact.rs"]
+summary = "Near a missing column walls leave the horizontal speed and nothing bounces, which rests on the client code alone; boats and mounts do not follow the rule."
+closes_when = "A vanilla recording hits a wall and a slime block beside a missing column and replays exactly."

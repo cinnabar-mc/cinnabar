@@ -6,6 +6,8 @@ use super::{section::SectionCache, *};
 const UNLOADED_BOUNDARY_REVISION: u64 = 0;
 // Extend beyond valid i32 coordinates so f32-rounded queries overlap at both limits.
 pub(super) const COLUMN_VERTICAL_LIMIT: f64 = -(i32::MIN as f64) * 2.0;
+/// Blocks around a move in which a missing column changes how its collisions end.
+const ABSENT_COLUMN_REACH: i32 = 8;
 /// Blocks between a dimension's lowest block row and the top of the floor beneath it.
 const DIMENSION_FLOOR_DEPTH: i32 = 40;
 
@@ -56,6 +58,19 @@ impl<'a> PaletteWorld<'a> {
                 chunk,
                 revision: UNLOADED_BOUNDARY_REVISION,
             })
+    }
+
+    /// Whether a column within [`ABSENT_COLUMN_REACH`] of `volume` stands as a barrier. A volume
+    /// outside the world reaches none.
+    pub(super) fn reaches_absent_column(&self, volume: Aabb) -> bool {
+        let (Ok(min), Ok(max)) = (block_floor(volume.min), block_floor(volume.max)) else {
+            return false;
+        };
+        self.columns_in([
+            min.map(|axis| axis.saturating_sub(ABSENT_COLUMN_REACH)),
+            max.map(|axis| axis.saturating_add(ABSENT_COLUMN_REACH)),
+        ])
+        .any(|chunk| self.unloaded_boundary_revision(chunk).is_some())
     }
 
     /// The solid column standing in for an absent `chunk`, when it meets `query`.
@@ -678,6 +693,28 @@ mod tests {
             assert!(boxes.value[0].intersects(query));
             assert!(world.block_physics([16, y as i32, 8]).is_ok());
         }
+    }
+
+    /// Column 0 is present and column 1, from X=16, is not.
+    #[test]
+    fn a_missing_column_is_near_within_eight_blocks_of_a_move() {
+        let (mut store, registry) = terrain();
+        for x in -1..=0 {
+            for z in -1..=1 {
+                store.mark_chunk_loaded(ChunkKey::new(0, x, z)).unwrap();
+            }
+        }
+        let near = |world: &PaletteWorld<'_>, x: f64| {
+            world.is_near_absent_column(Aabb::new(
+                Vec3::new(x - 0.3, 80.0, 7.5),
+                Vec3::new(x, 82.0, 8.1),
+            ))
+        };
+        let movement = PaletteWorld::for_movement(&store, &registry, 0);
+        assert!(!near(&movement, 7.9));
+        assert!(near(&movement, 8.0));
+        let other = PaletteWorld::new(&store, &registry, 0, Default::default());
+        assert!(!near(&other, 8.0));
     }
 
     #[test]

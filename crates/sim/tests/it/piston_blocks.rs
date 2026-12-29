@@ -314,6 +314,10 @@ fn landing_on_a_moved_slime_block_bounces() {
     let registry = registry();
     let rebound = |name| {
         let mut store = store(UP);
+        // Nothing bounces beside a column that has not arrived.
+        for (x, z) in [(-1, -1), (-1, 0), (0, -1)] {
+            store.mark_chunk_loaded(ChunkKey::new(0, x, z)).unwrap();
+        }
         report(&mut store, EXPANDING, &[[4, 5, 4]], [0, 1, 0], name);
         let world = PaletteWorld::for_movement(&store, &registry, 0);
         let mut player = PlayerState::new(Vec3::new(4.5, 7.024_459_838_867_188, 4.5));
