@@ -1122,70 +1122,78 @@ fn invocation_revision_allocation_does_not_fork_native_comparison_tokens() {
     assert!(current.effects > frozen.effects);
 }
 
+/// Actor details share life admission, grants and allowance, even for denied requests.
 #[test]
-fn local_player_facts_share_denied_reads_and_stay_in_their_callback() {
-    let mut state = State::new(ModGrants::default(), String::new(), Default::default());
-    state.player_state.world = Some(crate::WorldObservation {
-        session: 7,
-        world: "remote:example:19132".into(),
-        dimension: 2,
-        position: (0., 0., 0.),
-        alive: true,
-        runtime_id: 1,
+fn actor_details_follow_lives_and_expire_with_callback_reads() {
+    let mut native = State::new(ModGrants::default(), String::new(), Default::default());
+    let facts = &mut native.player_state.observations;
+    facts.actor_lives = published_lives(3);
+    use crate::module_observations::ActorDetails;
+    let empty = PlayerStateSlot {
+        known: true,
+        item: None,
+    };
+    let gear = crate::ActorEquipment {
+        main_hand: empty.clone(),
+        offhand: empty.clone(),
+        helmet: empty.clone(),
+        chestplate: empty.clone(),
+        leggings: empty.clone(),
+        boots: empty.clone(),
+        body: empty,
+    };
+    let row = Arc::new(ActorDetails {
+        equipment: Some(gear),
+        effects: Some(vec![crate::ActorEffect {
+            effect_id: 19,
+            ambient: true,
+        }]),
     });
-    let facts = &mut state.player_state.observations;
-    facts.attributes = Some(Arc::new(crate::Attributes {
-        session: 7,
-        dimension: 2,
-        rows: vec![crate::Attribute {
-            name: "custom:stat".into(),
-            current: 1.25,
-            minimum: -1.,
-            maximum: 2.,
-            default_value: None,
-        }],
-    }));
-    facts.abilities = Some(Arc::new(crate::Abilities {
-        session: 7,
-        dimension: 2,
-        game_mode: None,
-        names: vec!["build".into()],
-    }));
-    facts.movement_states = Some(Arc::new(crate::MovementStates {
-        session: 7,
-        dimension: 2,
-        names: vec!["gliding".into()],
-    }));
-    crate::module_observations::validate(facts).unwrap();
-    assert!(state.read_attributes().unwrap().is_err());
-    assert!(state.read_abilities().unwrap().is_err());
-    assert!(state.read_movement_states().unwrap().is_err());
-    state.grants.player_state = true;
-    for _ in 3..mod_api::MAX_PLAYER_STATE_READS {
-        state.read_vitals().unwrap().unwrap();
+    facts.actor_details = Some(Arc::new([(1, row.clone()), (2, row)].into()));
+    let mut state = native.frame_transaction();
+    assert!(state.read_actor_equipment(vec![1]).unwrap().is_err());
+    assert!(state.read_actor_effects(vec![2]).unwrap().is_err());
+    state.grants.players = true;
+    let too_many = vec![1; mod_api::MAX_ACTOR_LIFE_READS + 1];
+    assert!(
+        state
+            .read_actor_equipment(too_many.clone())
+            .unwrap()
+            .is_err()
+    );
+    assert!(state.read_actor_effects(too_many).unwrap().is_err());
+    let ids = vec![2, 1, 9, 1];
+    let gear = state.read_actor_equipment(ids.clone()).unwrap().unwrap();
+    assert_eq!(
+        gear.iter().map(Option::is_some).collect::<Vec<_>>(),
+        [false, true, false, true]
+    );
+    state.grants.players = false;
+    state.grants.entities = true;
+    let effects = state.read_actor_effects(ids).unwrap().unwrap();
+    assert_eq!(effects[0].as_ref().unwrap()[0].effect_id, 19);
+    assert!(effects[1..].iter().all(Option::is_none));
+    for _ in 6..mod_api::MAX_PLAYER_STATE_READS {
+        state.read_actor_lives(vec![]).unwrap().unwrap();
     }
-    assert!(state.read_attributes().is_err());
-    let mut frozen = state.frame_transaction();
-    state.player_state.revoke();
-    assert_eq!(
-        frozen.read_attributes().unwrap().unwrap().unwrap().rows[0].current,
-        1.25
-    );
-    assert_eq!(
-        frozen.read_abilities().unwrap().unwrap().unwrap().names,
-        ["build"]
-    );
-    assert_eq!(
-        frozen
-            .read_movement_states()
-            .unwrap()
-            .unwrap()
-            .unwrap()
-            .names,
-        ["gliding"]
-    );
-    state.player_state.accept_reads(frozen.player_state);
-    assert!(state.read_attributes().unwrap().unwrap().is_none());
-    assert!(state.read_abilities().unwrap().unwrap().is_none());
-    assert!(state.read_movement_states().unwrap().unwrap().is_none());
+    use cinnabar::extension::hud::Host as _;
+    state.set_label("discard".into()).unwrap().unwrap();
+    assert!(state.read_actor_effects(vec![]).is_err());
+    drop(state);
+    assert!(native.pending.is_none());
+    native.grants.entities = true;
+    let mut success = native.frame_transaction();
+    let rows = success.read_actor_effects(vec![2]).unwrap().unwrap();
+    success.set_label(rows.len().to_string()).unwrap().unwrap();
+    native.player_state.clear_presentation();
+    native.accept_frame(success, true, true, 0);
+    assert_eq!(native.pending.as_deref(), Some("1"));
+    native.grants.players = true;
+    assert!(native.read_actor_equipment(vec![1]).unwrap().unwrap()[0].is_none());
+    assert!(native.read_actor_effects(vec![1]).unwrap().unwrap()[0].is_none());
+    native.player_state.revoke();
+    assert!(native.player_state.observations.actor_details.is_none());
 }
+
+#[path = "player_state/local_facts_tests.rs"]
+mod local_facts_tests;
