@@ -333,6 +333,79 @@ fn lifting_the_stick_finger_ends_the_sprint_toggle() {
     assert_movement_tick(&mut world, input, crouching);
 }
 
+/// Hiding the touch controls lets go of the finger already on one. It takes effect before the next
+/// paint, spares HUD and mod buttons, and needs a fresh press once the controls show again.
+#[test]
+fn hiding_touch_controls_releases_their_held_fingers() {
+    use semantic_input::touch;
+    use ui::mod_hud::{HiddenElements, VanillaElement};
+
+    let hide = |app: &mut App, hidden: bool| {
+        app.world_mut()
+            .resource_mut::<UiPresentationResource>()
+            .mod_ui_mut()
+            .set_hidden_hud_elements(HiddenElements::from_elements(
+                hidden.then_some(VanillaElement::TouchControls),
+            ));
+    };
+    let motion = |app: &App| {
+        let input = app.world().resource::<SemanticInputSnapshot>();
+        (input.movement(), input.look_delta())
+    };
+    let still = ([0.; 2], [0.; 2]);
+    for control in [touch::JOYSTICK, touch::LOOK_SURFACE] {
+        let (mut app, window) = touch_app(client_ui::test_support::mini_hud_presentation());
+        let start = if control == touch::JOYSTICK {
+            let (_, stick) = painted_control(&app, control);
+            (Vec2::from_array(stick.min) + Vec2::from_array(stick.max)) / 2.
+                * Vec2::new(1280., 720.)
+        } else {
+            Vec2::new(640., 360.)
+        };
+        let step = |count: f32| start - Vec2::new(0., 60. * count);
+        touch(&mut app, window, TouchPhase::Started, start);
+        for count in [1., 2.] {
+            touch(&mut app, window, TouchPhase::Moved, step(count));
+        }
+        assert_ne!(motion(&app), still, "{control}");
+
+        hide(&mut app, true);
+        let view = app.world().resource::<UiPresentationResource>();
+        for (id, hidden) in [
+            (control, true),
+            (touch::JUMP, true),
+            (touch::HOTBAR_1, false),
+            (touch::HUD_AREA, false),
+            (touch::MOD_BUTTONS.start, false),
+        ] {
+            assert_eq!(view.touch_control_hidden(id), hidden, "{id}");
+        }
+        for count in [3., 4.] {
+            touch(&mut app, window, TouchPhase::Moved, step(count));
+            assert_eq!(motion(&app), still, "{control}");
+        }
+        hide(&mut app, false);
+        touch(&mut app, window, TouchPhase::Moved, step(2.));
+        touch(&mut app, window, TouchPhase::Ended, step(1.));
+        assert_eq!(motion(&app), still, "{control}");
+
+        hide(&mut app, true);
+        touch(&mut app, window, TouchPhase::Started, start);
+        for count in [1., 2.] {
+            touch(&mut app, window, TouchPhase::Moved, step(count));
+            assert_eq!(motion(&app), still, "{control}");
+        }
+        touch(&mut app, window, TouchPhase::Ended, step(2.));
+
+        hide(&mut app, false);
+        touch(&mut app, window, TouchPhase::Started, start);
+        for count in [1., 2.] {
+            touch(&mut app, window, TouchPhase::Moved, step(count));
+        }
+        assert_ne!(motion(&app), still, "{control}");
+    }
+}
+
 #[test]
 fn touch_toggles_leave_physical_buttons_hold_only() {
     use semantic_input::{ControllerFrame, DeviceFrame, KeyboardMouseFrame};

@@ -159,7 +159,8 @@ fn mods_read_the_bounds_of_the_drawn_effect_icons() {
                 presentation.hud_elements().1[element.index()],
                 ui::mod_hud::ElementState {
                     visible: true,
-                    bounds
+                    bounds,
+                    ..Default::default()
                 }
             );
         }
