@@ -49,8 +49,8 @@ impl PlatformClipboard {
         PLATFORM_CLIPBOARD.foreground.write_text(text)
     }
 
-    /// Like [`Self::write_text`], for worker threads: however long the platform takes,
-    /// the player's own copy and paste never wait for this write.
+    /// Writes on a worker without taking the foreground owner's mutex. The platform may
+    /// still serialize clipboard access, including through arboard's shared X11 selection.
     pub fn write_text_in_background(&mut self, text: String) -> Result<(), PlatformClipboardError> {
         PLATFORM_CLIPBOARD.background.write_text(text)
     }
@@ -93,8 +93,7 @@ impl ClipboardBackend for SystemClipboard {
     }
 }
 
-/// Separate connections for the game thread and for workers, so a worker's slow platform
-/// call never holds the lock the game thread takes.
+/// Separate application locks for player and worker handles. The backend can share a connection.
 struct SharedClipboard<B> {
     foreground: ClipboardOwner<B>,
     background: ClipboardOwner<B>,
@@ -383,7 +382,7 @@ mod tests {
     }
 
     #[test]
-    fn copy_and_paste_do_not_wait_for_a_stalled_background_write() {
+    fn player_copy_and_paste_do_not_take_the_background_owner_lock() {
         let _platform = reset_platform();
         let clipboard = Arc::new(SharedClipboard::<SelectionServingBackend>::new());
         // A background write waiting on the platform holds its owner's lock throughout.
