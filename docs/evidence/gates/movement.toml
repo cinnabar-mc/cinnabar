@@ -670,6 +670,14 @@ summary = "A server move takes a steered boat or horse a third of the way at onc
 closes_when = "Recordings of near and far server moves without a correction match."
 
 [[gap]]
+id = "movement-vehicle-history-lending"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/gameplay/src/movement/physics/rewind.rs", "crates/gameplay/src/movement/physics/advance.rs"]
+summary = "Late server corrections around boarding, dismounting and steering a horse, and whether a due rewind runs before the boarding tick lends the history, lack a matched retail recording."
+closes_when = "Retail recordings with a late correction in each case, one of them due on the boarding tick, match this revision."
+
+[[gap]]
 id = "movement-vehicle-correction-easing"
 kind = "unverified"
 gate = "P3-MOVEMENT"
