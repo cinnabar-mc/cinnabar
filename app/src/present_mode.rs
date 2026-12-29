@@ -39,13 +39,11 @@ impl PresentModeRuntime {
         attributable_evidence: bool,
         hidden_surface: bool,
     ) -> Self {
-        let preference = if no_vsync {
-            PresentModePreference::NoVsync
-        } else if force_vsync || attributable_evidence {
-            PresentModePreference::Vsync
-        } else {
-            vsync_preference(render_api::VsyncMode::DEFAULT)
-        };
+        let preference = startup_preference(
+            force_vsync || attributable_evidence,
+            no_vsync,
+            render_api::VsyncMode::DEFAULT,
+        );
         Self {
             policy: PresentModePolicy::new(preference),
             locked: force_vsync || no_vsync || attributable_evidence,
@@ -191,6 +189,31 @@ pub(crate) fn apply_present_mode(
     ));
     if window.desired_maximum_frame_latency != latency {
         window.desired_maximum_frame_latency = latency;
+    }
+}
+
+/// The session's preference at launch: `--no-vsync`, then forced VSync, then the saved choice.
+pub(crate) const fn startup_preference(
+    force_vsync: bool,
+    no_vsync: bool,
+    saved: render_api::VsyncMode,
+) -> PresentModePreference {
+    if no_vsync {
+        PresentModePreference::NoVsync
+    } else if force_vsync {
+        PresentModePreference::Vsync
+    } else {
+        vsync_preference(saved)
+    }
+}
+
+/// The request for a window whose surface is never probed. Bevy falls back from each in the
+/// order [`select_present_mode`] prefers.
+pub(crate) const fn unprobed_present_mode(intent: PresentationIntent) -> PresentMode {
+    match intent {
+        PresentationIntent::Synchronized => PresentMode::Fifo,
+        PresentationIntent::TearFree => PresentMode::Mailbox,
+        PresentationIntent::LowLatency | PresentationIntent::Unpaced => PresentMode::AutoNoVsync,
     }
 }
 
