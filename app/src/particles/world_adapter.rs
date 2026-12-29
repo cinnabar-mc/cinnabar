@@ -121,6 +121,27 @@ impl ParticleWorld for StreamParticleWorld<'_> {
         self.stream.light_level_at(block.map(|c| c as f32 + 0.5))
     }
 
+    fn light_revision(&self, block: [i32; 3]) -> Option<[u64; 3]> {
+        // Match the cell sampled by light(), including rounding at distant coordinates.
+        let [x, y, z] = block.map(|c| (c as f32 + 0.5).floor() as i32);
+        let dimension = self.stream.current_dimension();
+        if self
+            .stream
+            .authority()
+            .dimension_range(dimension)
+            .is_some_and(|range| !range.contains_block_y(y))
+        {
+            return None;
+        }
+        let key = world::ChunkKey::new(dimension, x >> 4, z >> 4);
+        let (session, epoch) = self.stream.terrain_generation();
+        Some([
+            session,
+            epoch,
+            self.stream.column_light_revision(key).unwrap_or(0),
+        ])
+    }
+
     fn fluid(&self, block: [i32; 3]) -> Fluid {
         fluid_at(self.scan.borrow().world(), block)
     }

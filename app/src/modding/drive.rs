@@ -98,17 +98,26 @@ pub(super) fn drive_mod(
         .and_then(|input| input.snapshot())
         .is_some_and(|input| input.phases[semantic_input::Action::Freelook as usize].held);
     let focused = windows.single().is_ok_and(|(window, _)| window.focused);
-    let absorbed = client_shell::screen_policy::absorbs_input(
-        &player_runtime,
-        Some(&ui),
-        menu.as_deref(),
-        Some(&presentation),
-    );
-    let captured = windows.single().is_ok_and(|(window, cursor)| {
-        cursor.is_some_and(|cursor| {
-            crate::camera::mouse_input_active(window, cursor, focus.as_deref(), driven.is_some())
-        })
-    });
+    // The inactive path still releases controls and supports native camera packets.
+    let needs_pointer = extension.is_some() || packets.is_some();
+    let absorbed = needs_pointer
+        && client_shell::screen_policy::absorbs_input(
+            &player_runtime,
+            Some(&ui),
+            menu.as_deref(),
+            Some(&presentation),
+        );
+    let captured = needs_pointer
+        && windows.single().is_ok_and(|(window, cursor)| {
+            cursor.is_some_and(|cursor| {
+                crate::camera::mouse_input_active(
+                    window,
+                    cursor,
+                    focus.as_deref(),
+                    driven.is_some(),
+                )
+            })
+        });
     if (!focused || !captured || absorbed || extension.is_none())
         && let Some(interaction) = interaction.as_deref_mut()
     {

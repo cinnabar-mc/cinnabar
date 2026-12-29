@@ -223,6 +223,44 @@ fn retry_without_tick(app: &mut App) {
     app.world_mut().run_schedule(Update);
 }
 
+#[test]
+fn drained_frames_keep_mid_tick_equipment_changes_behind_the_next_input_boundary() {
+    let (mut app, mut captured) = retry_app();
+    {
+        let mut movement = app.world_mut().resource_mut::<MovementTicker>();
+        let (session_generation, reanchor_epoch) = movement.position_authority_identity();
+        for (admission_id, tick) in [(0, 101), (1, 102)] {
+            assert!(
+                movement.acknowledge_physics_send(protocol::PhysicsSendIdentity {
+                    session_generation,
+                    reanchor_epoch,
+                    admission_id,
+                    tick: PhysicsTick::new(tick),
+                })
+            );
+        }
+        assert_eq!(movement.pending_count(), 0);
+    }
+    for _ in 0..3 {
+        retry_without_tick(&mut app);
+    }
+    retry_counts(app.world_mut(), 8, 2);
+    for _ in 0..3 {
+        retry_without_tick(&mut app);
+    }
+    assert!(retry_events(&captured.drain()).is_empty());
+    ticks(app.world_mut(), 103, 104);
+    app.world_mut().run_schedule(Update);
+    assert_eq!(
+        retry_events(&captured.drain()),
+        [
+            RetryEvent::Main(8),
+            RetryEvent::Off(2),
+            RetryEvent::Input(103)
+        ]
+    );
+}
+
 /// Exercises partial admission at the real sender and transport boundaries.
 fn retry_boundary(available: usize, first: &[RetryEvent], retry: &[RetryEvent]) {
     let (mut app, mut captured) = retry_app();

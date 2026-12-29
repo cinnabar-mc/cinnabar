@@ -276,3 +276,34 @@ fn hotbar_inventory_and_held_icons_share_charge_fire_and_authoritative_correctio
     assert_eq!(rocket.0, rocket.1);
     assert_ne!(rocket.0, loaded.0);
 }
+
+#[test]
+fn idle_icons_survive_skips_but_use_inventory_and_registry_changes_refresh_them() {
+    let mut icons = IconFrames::default();
+    let registry = Arc::new(());
+    let read = |cache: &mut IconFrames, registry: &Arc<()>, tick, inventory, item_use, value| {
+        cache.read(
+            Some(registry),
+            tick,
+            [Tick::new(inventory), Tick::new(item_use)],
+            Tick::new(10),
+            |_| Some(value),
+        )
+    };
+    assert_eq!(read(&mut icons, &registry, 1, 1, 1, 1).0[0], Some(1));
+    assert_eq!(read(&mut icons, &registry, 1, 1, 1, 2).0[0], Some(1));
+    assert_eq!(read(&mut icons, &registry, 1, 1, 2, 2).0[0], Some(2));
+    assert_eq!(read(&mut icons, &registry, 1, 2, 2, 3).0[0], Some(3));
+    assert_eq!(read(&mut icons, &registry, 2, 2, 2, 4).0[0], Some(4));
+    assert_eq!(read(&mut icons, &Arc::new(()), 2, 2, 2, 5).0[0], Some(5));
+    assert_eq!(
+        icons.read(
+            None,
+            2,
+            [Tick::new(2); 2],
+            Tick::new(10),
+            |_| unreachable!()
+        ),
+        ItemIconFrames::default()
+    );
+}

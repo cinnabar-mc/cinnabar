@@ -9,6 +9,7 @@ use std::cell::{Cell, RefCell};
 struct CountingWorld {
     cells: RefCell<Vec<[i32; 3]>>,
     channels: Cell<(u8, u8)>,
+    revision: Cell<Option<[u64; 3]>>,
 }
 
 impl ParticleWorld for CountingWorld {
@@ -17,6 +18,11 @@ impl ParticleWorld for CountingWorld {
     fn light(&self, cell: [i32; 3]) -> (u8, u8) {
         self.cells.borrow_mut().push(cell);
         self.channels.get()
+    }
+
+    fn light_revision(&self, block: [i32; 3]) -> Option<[u64; 3]> {
+        let [session, epoch, revision] = self.revision.get()?;
+        Some([session, epoch, if block[0] < 0 { revision } else { 1 }])
     }
 
     fn fluid(&self, _: [i32; 3]) -> Fluid {
@@ -152,5 +158,80 @@ fn particles_take_the_light_of_the_cell_they_are_drawn_in() {
         let lists = system_at(true, position, remainder).build_draw(&view, &world);
         assert_eq!(lists.opaque.len(), 256, "{position:?} {remainder:?}");
         assert_eq!(*world.cells.borrow(), [cell], "{position:?} {remainder:?}");
+    }
+}
+
+#[test]
+fn cell_motion_and_column_publication_only_resample_affected_light() {
+    let view = super::tests::view();
+    let world = CountingWorld::default();
+    let mut system = system(true);
+    world.revision.set(Some([1, 1, 1]));
+    world.channels.set((3, 4));
+    let first = system.build_draw(&view, &world);
+    assert_eq!(first.light_lookups, 1);
+    system.emitters_mut()[0].particles[0].pos[0] = -0.75;
+    let idle = system.build_draw(&view, &world);
+    assert_eq!((idle.light_lookups, idle.light_cache_hits), (0, 256));
+    system.emitters_mut()[0].particles[0].pos[0] = 0.25;
+    assert_eq!(system.build_draw(&view, &world).light_lookups, 1);
+    world.cells.borrow_mut().clear();
+    world.revision.set(Some([1, 1, 2]));
+    world.channels.set((9, 14));
+    let changed = system.build_draw(&view, &world);
+    assert_eq!(*world.cells.borrow(), [[-1, 0, -6]]);
+    assert_eq!(changed.opaque[0].light(), 3 | (4 << 4));
+    assert_eq!(changed.opaque[1].light(), 9 | (14 << 4));
+    for stamp in [[1, 2, 2], [2, 2, 2]] {
+        world.revision.set(Some(stamp));
+        assert_eq!(system.build_draw(&view, &world).light_lookups, 2);
+    }
+    system.build_draw_with_visibility(&view, &world, |_, _| true);
+    assert!(system.draw_scratch.cells.is_empty());
+}
+
+#[test]
+fn a_warm_snow_field_reuses_light_without_allocating_or_reordering() {
+    let world = CountingWorld::default();
+    let mut scratch = DrawScratch::default();
+    let mut lists = DrawLists::default();
+    for x in -32..32 {
+        for z in -64..0 {
+            lists.blend.push(ParticleInstance {
+                center_light: [
+                    x as f32,
+                    64.5,
+                    z as f32,
+                    ParticleInstance::packed_light(0, true, false),
+                ],
+                ..Default::default()
+            });
+        }
+    }
+    let count = lists.blend.len();
+    for revision in 1..=4 {
+        world.revision.set(Some([1, 1, revision]));
+        world.channels.set((revision as u8, 13));
+        let (misses, _) = sample_particle_light(&world, &mut lists, &mut scratch.cells);
+        assert_eq!(misses, if revision == 1 { count } else { count / 2 });
+        world.cells.borrow_mut().clear();
+        lists.blend.reverse();
+        let (work, allocations) =
+            test_alloc::count(|| sample_particle_light(&world, &mut lists, &mut scratch.cells));
+        assert_eq!(work, (0, count));
+        assert_eq!(allocations, 0);
+        assert!(world.cells.borrow().is_empty());
+        for (index, particle) in lists.blend.iter().enumerate() {
+            let original = if revision % 2 == 1 {
+                count - 1 - index
+            } else {
+                index
+            };
+            let x = (original / 64) as i32 - 32;
+            let z = (original % 64) as i32 - 64;
+            assert_eq!(particle.center_light[..3], [x as f32, 64.5, z as f32]);
+            let block = if x < 0 { revision as u8 } else { 1 };
+            assert_eq!(particle.light(), block | (13 << 4));
+        }
     }
 }
