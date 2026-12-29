@@ -32,6 +32,19 @@ impl LocalHands {
 }
 
 impl ActorStore {
+    /// Whether the current server pack reads primary block tags from actor scripts.
+    pub(crate) fn needs_actor_block_tags(&self) -> bool {
+        self.animation.needs_block_tags()
+    }
+
+    /// Supplies an immutable primary block view for the next actor evaluation.
+    pub(crate) fn set_actor_block_tags(
+        &mut self,
+        tags: Option<std::sync::Arc<dyn actor_animation::ActorBlockTags>>,
+    ) {
+        self.animation.set_block_tags(tags);
+    }
+
     /// Local torso and leg ticks follow this simulation identity rather than the remote actor clock.
     pub(crate) fn set_local_motion_authority(
         &mut self,
@@ -156,6 +169,11 @@ impl ActorStore {
             let mut state = actor.motion_state();
             state.tick();
             actor.apply_motion_state(state);
+            if actor.is_horse() {
+                let standing = actor.flag(protocol_ids::ActorFlag::Standing.wire_value());
+                actor.status.rearing =
+                    actor_animation::step_rearing(actor.status.rearing, standing);
+            }
             let reshaped = actor.advance_shulker();
             if reshaped
                 || actor.position.map(f32::to_bits)
@@ -186,17 +204,32 @@ impl ActorStore {
         }
         // The live actors now reach the positions picks were reading.
         self.picks_ahead = false;
-        let prepare_frame = frame
-            && ticks == 0
-            && (refresh_view
-                || self.animation.needs_initial_presentation(
-                    &self.actors,
-                    self.view.animation_view.as_ref(),
-                    self.remote_state_excluded_runtime_id,
-                    |actor| self.appearance_ready(actor),
-                ));
+        let prepare_frame = ticks == 0;
+        let mut local_only = None;
+        if prepare_frame {
+            if !frame {
+                return;
+            }
+            let local = self.remote_state_excluded_runtime_id;
+            if !self.animation.needs_initial_presentation(
+                &self.actors,
+                self.view.animation_view.as_ref(),
+                local,
+                |actor| refresh_view || self.appearance_ready(actor),
+            ) {
+                let Some(runtime) = local.filter(|id| {
+                    refresh_view && self.animation.presentation_revision(*id).is_some()
+                }) else {
+                    return;
+                };
+                let Some(actor) = self.actors.get(&runtime) else {
+                    return;
+                };
+                local_only = Some((runtime, actor.unique_id));
+            }
+        }
         let mut riding = std::mem::take(&mut self.riding.scratch);
-        for tick in 0..ticks.max(u32::from(prepare_frame)) {
+        for tick in 0..ticks.max(1) {
             if !prepare_frame {
                 if let Some(pending) = &mut self.vitals.pending_local_damage {
                     pending.tick();
@@ -218,22 +251,41 @@ impl ActorStore {
             let (rider_to_ridden, items) = (&self.riding.rider_to_ridden, &self.items);
             // A local player that got off on the client no longer shows riding.
             let left_rider = self.riding.local_vehicle.left_rider;
-            rider_contexts(
-                &mut riding.riders,
-                rider_to_ridden
-                    .iter()
-                    .filter(|(rider, _)| Some(**rider) != left_rider)
-                    .map(|(&rider, &ridden)| (rider, ridden)),
-                |rider| {
-                    unique_to_runtime
-                        .get(&rider)
-                        .and_then(|runtime| actors.get(runtime))
-                        .is_some_and(|actor| matches!(actor.kind, ActorKind::Player { .. }))
-                },
-            );
+            let is_player = |rider| {
+                unique_to_runtime
+                    .get(&rider)
+                    .and_then(|runtime| actors.get(runtime))
+                    .is_some_and(|actor| matches!(actor.kind, ActorKind::Player { .. }))
+            };
+            riding.facings.clear();
+            if let Some((_, local)) = local_only {
+                rider_contexts(
+                    &mut riding.riders,
+                    self.riders_of(local).map(|id| (id, local)),
+                    is_player,
+                );
+                if let Some(lock) = self.rider_view_lock(local, 1.0) {
+                    riding.facings.insert(local, lock.facing());
+                }
+            } else {
+                rider_contexts(
+                    &mut riding.riders,
+                    rider_to_ridden
+                        .iter()
+                        .filter(|(rider, _)| Some(**rider) != left_rider)
+                        .map(|(&rider, &ridden)| (rider, ridden)),
+                    is_player,
+                );
+                riding
+                    .facings
+                    .extend(rider_to_ridden.keys().filter_map(|rider| {
+                        Some((*rider, self.rider_view_lock(*rider, 1.0)?.facing()))
+                    }));
+            }
             let camera_rotation = self.view.camera_rotation;
             let camera_position = self.view.camera_position;
             let world_time = self.view.world_time;
+            let block_tags = self.animation.block_tags();
             let combat_visuals = self.view.combat_visuals;
             let property_registry = &self.facts.property_registry;
             let prepared = self.animation.has_skin_preparation();
@@ -255,9 +307,9 @@ impl ActorStore {
             let local_flying = self.local_feed.local_flying;
             let world_game_mode = self.facts.world_default_game_mode;
             let air_block_network_id = self.facts.air_block_network_id;
-            let local_hands = self.hands.local_hands.clone();
             let local_equipment_count = self.hands.local_equipment_count;
             let local_slot_items = self.hands.slot_items(&self.items);
+            let local_hands = &self.hands.local_hands;
             let local_held_network_ids = self.hands.local_held_network_ids;
             let local_item_use = self.hands.local_item_use;
             let local_main_metadata = self.hands.local_main_metadata;
@@ -267,13 +319,6 @@ impl ActorStore {
             let local_bedrock_swing_ticks = self.hands.local_bedrock_swing_ticks;
             let local_java_swing_ticks = self.hands.local_java_swing_ticks;
             let view = self.view.animation_view.as_ref();
-            // A locked seat turns its rider's body along the seat's facing.
-            riding.facings.clear();
-            riding.facings.extend(
-                rider_to_ridden.keys().filter_map(|rider| {
-                    Some((*rider, self.rider_view_lock(*rider, 1.0)?.facing()))
-                }),
-            );
             let RidingScratch { riders, facings } = &riding;
             // Every actor's motion reads these; the rest waits until the view admits its rig.
             let motion = |actor: &ActorSnapshot| {
@@ -309,7 +354,8 @@ impl ActorStore {
                         .or_else(|| unlisted.get(uuid))
                         .and_then(|profile| match &profile.skin {
                             protocol::PlayerSkin::Standard(skin) => skin.geometry.as_ref(),
-                            protocol::PlayerSkin::Unavailable(_) => None,
+                            protocol::PlayerSkin::Packed(_)
+                            | protocol::PlayerSkin::Unavailable(_) => None,
                         }),
                     ActorKind::Entity { .. } => None,
                 };
@@ -443,7 +489,7 @@ impl ActorStore {
                 };
                 let skin = profile.and_then(|profile| match &profile.skin {
                     protocol::PlayerSkin::Standard(skin) => Some(skin),
-                    protocol::PlayerSkin::Unavailable(_) => None,
+                    protocol::PlayerSkin::Packed(_) | protocol::PlayerSkin::Unavailable(_) => None,
                 });
                 actor_animation::ActorTickContext {
                     // The last two evaluations split the interval, so script time advances once.
@@ -483,6 +529,7 @@ impl ActorStore {
                     air_block_network_id,
                     world_game_mode,
                     world_time,
+                    block_tags: block_tags.clone(),
                     slot_items: is_local.then(|| std::sync::Arc::clone(&local_slot_items)),
                     armor: worn_armor(items, armor),
                     equipment_count: if is_local {
@@ -497,11 +544,21 @@ impl ActorStore {
                 }
             };
             if prepare_frame {
-                self.animation
-                    .prepare_frame(actors, view, local_runtime, refresh_view, |actor| {
-                        let (context, _, held) = motion(actor);
-                        complete(actor, context, held)
-                    });
+                let context = |actor: &ActorSnapshot| {
+                    let (context, _, held) = motion(actor);
+                    complete(actor, context, held)
+                };
+                if let Some((runtime, _)) = local_only {
+                    self.animation.refresh_local_view(actors, runtime, context);
+                } else {
+                    self.animation.prepare_frame(
+                        actors,
+                        view,
+                        local_runtime,
+                        refresh_view,
+                        context,
+                    );
+                }
             } else {
                 // The last two ticks evaluate, so the drawn blend spans exactly one tick.
                 self.animation.advance_tick_in_parts(

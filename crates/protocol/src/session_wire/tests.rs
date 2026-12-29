@@ -17,6 +17,7 @@ fn connect_encoding_matches_the_core_fixture() {
         target: Some(ConnectTarget::Server("play.example.net:19132".into())),
         client_cache: true,
         client_data: serde_json::json!({"DeviceOS": 7, "GameVersion": bridge::contract::GAME_VERSION}),
+        signed_in_client_random_id: None,
     };
     assert_eq!(&encode_connect(&request).unwrap()[..], CONNECT_FIXTURE);
 
@@ -56,6 +57,7 @@ fn core_stream_fixture_decodes_in_order() {
         }
     );
     assert!(handoff.client_cache && handoff.packs_required);
+    assert!(handoff.pack_metadata.is_none(), "legacy core handoff");
     let [selected] = &handoff.packs[..] else {
         panic!("one pack expected")
     };
@@ -99,7 +101,8 @@ fn core_stream_fixture_decodes_in_order() {
         SessionTransfer {
             address: "play.example.net".into(),
             port: 19132,
-            reload_world: false
+            reload_world: false,
+            loopback: false,
         }
     );
 }
@@ -327,6 +330,30 @@ fn bedrock_batches_map_to_batch_frames_both_ways() {
     assert!(batch_frame_body(&Bytes::from_static(&[KIND_TRANSFER, b'{'])).is_none());
 }
 
+/// Offline replay plays the core's end, so a crowded join's handoff reaches the client whole.
+#[cfg(unix)]
+#[tokio::test]
+async fn replay_sends_a_handoff_larger_than_any_client_frame() {
+    use futures::{SinkExt, StreamExt};
+    let directory = tempfile::tempdir().unwrap();
+    let listener = bridge::SessionListener::bind(directory.path())
+        .await
+        .unwrap();
+    for roster in [bridge::MAX_FRAME_LEN / 2, bridge::MAX_FRAME_LEN + 1] {
+        let mut handoff = handoff_with_sizes(&[]);
+        let mut listed = vec![7; roster];
+        listed[0] = 0x3f;
+        handoff.startup = vec![listed.into(), Bytes::from_static(&[0x0b])];
+        let frame = encode_core_message(&CoreMessage::Handoff(handoff)).unwrap();
+        let (client, core) =
+            tokio::join!(bridge::connect_session(directory.path()), listener.accept());
+        let ((mut reader, _frames), mut core) = (client.unwrap(), core.unwrap());
+        let (sent, received) = tokio::join!(core.send(frame.clone()), reader.next());
+        sent.unwrap();
+        assert!(received.unwrap().unwrap() == frame, "{roster} bytes");
+    }
+}
+
 /// Server encoders produce the exact handoff, archive and batch bytes already emitted by Go.
 #[test]
 fn server_encoding_matches_the_core_stream_fixture() {
@@ -376,6 +403,7 @@ fn connect_keeps_diagnostic_identity_separate_from_login_claims() {
         client_cache: false,
         client_data: serde_json::json!({}),
         join_profile_id: Some(42),
+        signed_in_client_random_id: None,
     };
     let decoded = decode_connect(&encode_connect(&request).unwrap()).unwrap();
     assert_eq!(decoded.join_profile_id, Some(42));

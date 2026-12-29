@@ -277,6 +277,28 @@ fn local_use_decides_interaction_placement_or_nothing() {
     assert_eq!(place(&empty, [2, 63, 0], 1, &iron), LocalUse::Nothing);
 }
 
+/// Four candles take no fifth from above, though the cell above them is free.
+#[test]
+fn a_full_set_of_candles_refuses_another_from_above() {
+    let candle = verified(network_item(2, 77));
+    let survival = GameModeCapabilities::for_mode(PlayerGameMode::Survival);
+    for (count, name, expected) in [
+        (3, "minecraft:candle", LocalUse::Nothing),
+        (2, "minecraft:candle", LocalUse::Place),
+        (3, "minecraft:red_candle", LocalUse::Place),
+    ] {
+        let around = UseSurroundings {
+            held: block_fact(name),
+            clicked_canonical_state: Some(format!(
+                r#"{{"candles":{{"type":"int","value":{count}}},"lit":{{"type":"byte","value":0}}}}"#
+            )),
+            ..surroundings("minecraft:candle", "minecraft:air")
+        };
+        let outcome = LocalUse::resolve(&candle, [2, 63, 0], 1, &around, &survival);
+        assert_eq!(outcome, expected, "{count} {name}");
+    }
+}
+
 /// A lectern is interactive and needs the open-containers ability, so a use press aimed at
 /// it places a held book instead of opening the book's own screen.
 #[test]

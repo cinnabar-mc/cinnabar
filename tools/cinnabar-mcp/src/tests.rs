@@ -46,6 +46,7 @@ fn tools_list_names_every_tool() {
             "sign_in_fixture",
             "test_accounts",
             "global_packs",
+            "local_worlds",
             "log_filter_set",
             "log_filter_get",
             "crash",
@@ -192,12 +193,45 @@ fn tool_arguments_become_commands_with_resolved_paths() {
     };
     assert_eq!(settings.fps, 30);
     assert!(settings.path.starts_with(control.join("recordings")));
-    assert!(commands::command("record_start", &json!({ "fps": 0 }), repo, &control).is_err());
+    let portrait = json!({ "size": [1080, 1920], "fps": 60, "encoder": "auto" });
+    let (command, _) = commands::command("record_start", &portrait, repo, &control).unwrap();
+    let Command::RecordStart(settings) = command else {
+        panic!("not record_start")
+    };
+    assert_eq!((settings.size, settings.fps), (Some([1080, 1920]), 60));
+    for invalid in [
+        json!({ "fps": 0 }),
+        json!({ "size": [1081, 1920] }),
+        json!({ "encoder": "quicksync" }),
+        json!({ "path": "../clip.mp4" }),
+    ] {
+        assert!(commands::command("record_start", &invalid, repo, &control).is_err());
+    }
     let (command, _) =
         commands::command("camera_path", &json!({ "release": true }), repo, &control).unwrap();
     assert_eq!(command, Command::CameraRelease);
     assert!(commands::command("camera_path", &json!({ "keyframes": [] }), repo, &control).is_err());
     assert!(commands::command("input", &json!({ "jumpp": true }), repo, &control).is_err());
+}
+
+/// Killing the client at the usual deadline would truncate a recording it is still writing.
+#[test]
+fn quitting_waits_for_an_unfinished_recording() {
+    let finishing = json!({ "quitting": true, "finishing_recording": true });
+    assert_eq!(
+        crate::tools::exit_grace(&Ok(finishing)),
+        commands::RECORD_STOP_TIMEOUT
+    );
+    for reply in [
+        Ok(json!({ "quitting": true, "finishing_recording": false })),
+        Ok(json!({ "quitting": true })),
+        Err("the client has exited".to_owned()),
+    ] {
+        assert_eq!(
+            crate::tools::exit_grace(&reply),
+            crate::processes::EXIT_GRACE
+        );
+    }
 }
 
 #[test]
@@ -554,4 +588,57 @@ fn look_at_relays_target_and_returns_resolved_angles() {
     assert_eq!(result["pitch"], -30.0);
     assert_eq!(result["target"], json!([1.0, 2.0, 3.0]));
     game_loop.join().unwrap();
+}
+
+#[test]
+fn local_world_schema_and_commands_use_one_action_and_resolve_pack_paths() {
+    use developer_control::protocol::{LocalWorldAction, LocalWorlds, WorldPackKind};
+    let definitions = crate::definitions::definitions();
+    let schema = &definitions
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["name"] == "local_worlds")
+        .unwrap()["inputSchema"];
+    let actions = schema["properties"]["action"]["oneOf"].as_array().unwrap();
+    let repo = Path::new("/checkout");
+    let call =
+        |args| commands::command("local_worlds", &args, repo, repo).map(|(command, _)| command);
+    assert_eq!(
+        call(json!({})).unwrap(),
+        Command::LocalWorlds(LocalWorlds::default())
+    );
+    for action in &actions[0]["enum"].as_array().unwrap()[..] {
+        call(json!({"action": action})).unwrap();
+    }
+    for (name, fields) in [
+        ("create", json!({"name": "Test", "flat": true})),
+        ("inspect", json!({"id":"a"})),
+        ("open", json!({"id":"a"})),
+        ("delete", json!({"id":"a"})),
+    ] {
+        assert!(actions.iter().any(|schema| schema["required"][0] == name));
+        call(json!({"action": {(name): fields}})).unwrap();
+    }
+    let import = actions
+        .iter()
+        .find(|schema| schema["required"][0] == "import")
+        .unwrap();
+    assert_eq!(
+        import["properties"]["import"]["required"],
+        json!(["id", "kind", "path"])
+    );
+    for path in ["fixtures/test.mcaddon", "/absolute/test.mcpack", "test.zip"] {
+        assert_eq!(
+            call(json!({"action":{"import":{"id":"a","kind":"resource","path":path}}})).unwrap(),
+            Command::LocalWorlds(LocalWorlds {
+                action: LocalWorldAction::Import {
+                    id: "a".into(),
+                    kind: WorldPackKind::Resource,
+                    path: repo.join(path)
+                }
+            })
+        );
+    }
+    assert!(call(json!({"action":"delete","id":"a"})).is_err());
 }

@@ -15,7 +15,9 @@ mod collision;
 mod contracts;
 mod current;
 mod door;
+mod end_gateway;
 mod flow;
+mod full_height;
 mod moving_block;
 mod one_way;
 mod particle_collision;
@@ -30,7 +32,6 @@ pub use collider_cache::ColliderCache;
 pub use contracts::{CameraSegmentEntry, CollisionWorld};
 pub use flow::FlowBlockFacts;
 pub use particle_collision::{ParticleCollisionScan, ParticleCollisionScratch};
-pub use pistons::PistonPush;
 pub use terrain::{
     TERRAIN_EMPTY_SHAPE, TERRAIN_NO_LAYER, TerrainColumn, TerrainGeometry, TerrainSample,
     TerrainSampleError, TerrainSampler, TerrainShape, TerrainShapeBinding, TerrainShapeOverride,
@@ -122,6 +123,7 @@ pub struct CollisionRegistry {
     collision_halo: [(i32, i32); 3],
     offset_halo: [(i32, i32); 3],
     selection_halo: selection::halo::SelectionHalo,
+    full_height: full_height::FullHeightBlocks,
 }
 
 #[derive(Debug, Clone)]
@@ -134,6 +136,10 @@ struct BlockPhysics {
     )>,
     door: Option<DoorState>,
     one_way: bool,
+    raises_occupant: bool,
+    end_gateway: bool,
+    /// An open lid stretches the block's collision box.
+    shulker_box: bool,
     flow: Option<FlowBlockFacts>,
     /// Shared among every state registered with bit-identical shapes.
     shapes: Arc<[Aabb]>,
@@ -201,6 +207,7 @@ impl CollisionRegistry {
             collision_halo: [(0, 0); 3],
             offset_halo: [(0, 0); 3],
             selection_halo: selection::halo::SelectionHalo::default(),
+            full_height: Default::default(),
         }
     }
 
@@ -299,6 +306,9 @@ impl CollisionRegistry {
                 random_offset: None,
                 door: None,
                 one_way: false,
+                raises_occupant: false,
+                end_gateway: false,
+                shulker_box: false,
                 flow: None,
                 shapes,
                 pick_shapes: None,
@@ -504,7 +514,6 @@ pub struct PaletteWorld<'a> {
     unsupported_actor_selections: std::sync::atomic::AtomicU32,
     /// The client simulation tick whose piston arm progress the geometry shows.
     tick: std::sync::atomic::AtomicU64,
-    pistons_settled: std::sync::atomic::AtomicBool,
     pick_context: assets::block_shapes::PickContext,
     store: &'a ChunkStore,
     registry: &'a CollisionRegistry,
@@ -530,13 +539,16 @@ struct CollisionInstance {
 }
 
 /// Colliders for a mover's own move: those every mover meets, and the powder
-/// snow cells whose collision depends on the mover.
+/// snow cells and falling blocks whose collision depends on the mover.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MoverColliders {
     /// The colliders of [`CollisionWorld::collision_boxes_with_provenance`].
     pub colliders: Vec<ProvenancedCollider>,
     /// Powder snow cells whose block box intersects the query.
     pub powder_snow: Vec<[i32; 3]>,
+    /// Falling blocks that meet the query and are not among `colliders`, solid only to a mover
+    /// whose feet are at or above their top.
+    pub falling_blocks: Vec<Aabb>,
 }
 
 impl CollisionInstance {
@@ -584,7 +596,6 @@ impl<'a> PaletteWorld<'a> {
             liquid_sensitive: std::sync::atomic::AtomicBool::new(false),
             unsupported_actor_selections: std::sync::atomic::AtomicU32::new(0),
             tick: std::sync::atomic::AtomicU64::new(store.simulation_tick()),
-            pistons_settled: std::sync::atomic::AtomicBool::new(false),
             pick_context,
             store,
             registry,
@@ -695,8 +706,16 @@ impl CollisionWorld for PaletteWorld<'_> {
         actor_collider::ejection_limit(colliders, mover, body)
     }
 
+    fn actor_boxes(&self, mover: ActorMover, query: Aabb) -> Vec<Aabb> {
+        self.actor_bounds(mover, query).collect()
+    }
+
     fn is_one_way(&self, runtime_id: u64) -> bool {
         self.registry.is_one_way(runtime_id)
+    }
+
+    fn raises_occupant(&self, runtime_id: u64) -> bool {
+        self.registry.raises_occupant(runtime_id)
     }
 
     fn mobs_within(&self, region: Aabb) -> u32 {
@@ -714,7 +733,7 @@ impl CollisionWorld for PaletteWorld<'_> {
                 value.push(instance.provenanced());
             }
         };
-        let identity = self.visit_terrain_instances(query, &mut emit)?;
+        let identity = self.visit_terrain_instances(ActorMover::Boat, query, &mut emit)?;
         self.emit_actor_instances(ActorMover::Boat, query, &mut emit);
         Ok(CollisionQuery { value, identity })
     }
@@ -742,21 +761,13 @@ impl CollisionWorld for PaletteWorld<'_> {
 
     fn begin_tick(&self, tick: u64) {
         self.tick.store(tick, std::sync::atomic::Ordering::Relaxed);
-        self.pistons_settled
-            .store(false, std::sync::atomic::Ordering::Relaxed);
     }
 
-    fn settle_pistons(&self) {
-        self.pistons_settled
-            .store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-
-    fn piston_pushes(
+    fn moved_slime(
         &self,
         query: Aabb,
-        tick: u64,
-    ) -> Result<Option<CollisionQuery<Vec<PistonPush>>>, WorldQueryError> {
-        self.moved_pistons(query, tick).map(Some)
+    ) -> Result<Option<CollisionQuery<Vec<Aabb>>>, WorldQueryError> {
+        self.slime_moved_near(query).map(Some)
     }
 
     fn collision_boxes(&self, query: Aabb) -> Result<CollisionQuery<Vec<Aabb>>, WorldQueryError> {
@@ -805,6 +816,7 @@ impl CollisionWorld for PaletteWorld<'_> {
                 _ => value.colliders.push(instance.provenanced()),
             },
         )?;
+        value.falling_blocks.extend(self.falling_blocks(query));
         Ok(CollisionQuery { value, identity })
     }
 
@@ -877,11 +889,7 @@ impl CollisionWorld for PaletteWorld<'_> {
         let layers = self
             .layers_at(block, &mut section::SectionCache::default())?
             .iter()
-            .map(|runtime_id| {
-                self.registry
-                    .movement_facts(runtime_id)
-                    .ok_or(WorldQueryError::UnknownRuntimeId { runtime_id, block })
-            })
+            .map(|runtime_id| self.facts_at(runtime_id, block))
             .collect::<Result<Box<[_]>, WorldQueryError>>()?;
         Ok(BlockPhysicsSample { layers, identity })
     }

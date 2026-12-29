@@ -38,6 +38,15 @@ pub trait AccountControl {
     fn account_generation(&mut self) -> Option<u64> {
         None
     }
+    /// Starts one non-replayed link attempt. Dropping the receiver discards late answers.
+    fn link_website(
+        &mut self,
+        _generation: u64,
+        _xuid: String,
+        _code: String,
+    ) -> Option<crossbeam_channel::Receiver<bridge::WebsiteLinkStatus>> {
+        None
+    }
     /// `realms_list.v1`: joinable realms, or `None` while unavailable.
     fn realms(&mut self) -> Option<Vec<MenuRealmCard>>;
     /// `friends_list.v1`: friend worlds, or `None` while unavailable.
@@ -56,6 +65,12 @@ pub trait AccountControl {
     fn poll_event(&mut self) -> Option<AccountEvent>;
     /// `featured_servers.v1`: cards plus their info-panel details, when fetched.
     fn featured(&mut self) -> Option<Vec<(MenuServerCard, ServerDetails)>> {
+        None
+    }
+    /// Cinnabar's public server directory, delivered once per change.
+    fn server_directory(
+        &mut self,
+    ) -> Option<Arc<launcher::menu::server_directory::ServerDirectory>> {
         None
     }
     /// Requests live experience counts only while selected experience details are visible.

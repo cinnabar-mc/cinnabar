@@ -271,6 +271,11 @@ pub(super) fn output_pair(
         && !usage.contains(TextureUsages::TRANSIENT_ATTACHMENT)
 }
 
+/// Vulkan can resolve to the image's native transfer function even through an sRGB view.
+fn direct_resolve_supported(backend: wgpu::Backend, samples: u32, storage: TextureFormat) -> bool {
+    samples != 2 || backend != wgpu::Backend::Vulkan || storage.has_srgb_suffix()
+}
+
 /// A mask can read depth and a styled mask can also read the scene.
 fn mod_consumers(world: &World) -> bool {
     world.get_resource::<ModRenderScene>().is_some_and(|mods| {
@@ -332,15 +337,19 @@ fn direct_output(
     let target = world.get::<ViewTarget>(view)?;
     let output = target.out_texture()?;
     let texture = output.texture();
-    if !output_pair(
-        scene.format(),
-        encoded_format(texture)?,
-        target.out_texture_view_format(),
-        texture.usage(),
-    ) || texture.sample_count() != 1
+    let backend = world.get_resource::<RenderAdapterInfo>()?.backend;
+    let samples = scene.texture.sample_count();
+    if !direct_resolve_supported(backend, samples, texture.format())
+        || !output_pair(
+            scene.format(),
+            encoded_format(texture)?,
+            target.out_texture_view_format(),
+            texture.usage(),
+        )
+        || texture.sample_count() != 1
         || texture.mip_level_count() != 1
         || surface_format(
-            world.get_resource::<RenderAdapterInfo>()?.backend,
+            backend,
             world
                 .get_resource::<RenderAdapter>()?
                 .get_downlevel_capabilities()
@@ -350,7 +359,6 @@ fn direct_output(
     {
         return None;
     }
-    let samples = scene.texture.sample_count();
     if direct_upscale(world, view, samples, crate::render_bounds::extent(output)) {
         DirectOutput::prepare(world, view, output, ui).map(Output::Upscale)
     } else if texture.size() == scene.texture.size()

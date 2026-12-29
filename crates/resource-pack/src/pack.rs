@@ -57,12 +57,21 @@ pub(crate) struct EntryIndex {
     pub(crate) cached: Arc<CachedEntry>,
 }
 
-/// One admitted archive, sharing bounded inflated/decrypted reads and their hashes
-/// across subscribers, pack clones and composed stacks.
+/// The lookup tables and ordered paths are built together and shared after admission.
+pub(crate) struct PackIndex {
+    pub(crate) files: HashMap<Box<str>, EntryIndex>,
+    pub(crate) folded: HashMap<Box<str>, Box<str>>,
+    pub(crate) file_order: Box<[Box<str>]>,
+}
+
+/// One admitted archive, sharing its index, bounded inflated/decrypted reads and
+/// their hashes across subscribers, pack clones and composed stacks.
 #[derive(Clone)]
 pub struct ValidatedPack {
     pub(crate) pack_id: Uuid,
     pub(crate) version: Box<str>,
+    /// Normalized version for comparisons, separate from the advertised text.
+    pub(crate) cache_version: Box<str>,
     pub(crate) sub_pack_name: Box<str>,
     pub(crate) archive_bytes: usize,
     pub(crate) declared_bytes: u64,
@@ -72,9 +81,7 @@ pub struct ValidatedPack {
     pub(crate) reads: Arc<ReadCache>,
     /// Bounded inflated container blocks shared by their member entries.
     pub(crate) containers: Arc<ReadCache>,
-    pub(crate) files: HashMap<Box<str>, EntryIndex>,
-    pub(crate) folded: HashMap<Box<str>, Box<str>>,
-    pub(crate) file_order: Box<[Box<str>]>,
+    pub(crate) index: Arc<PackIndex>,
     pub(crate) keys: Arc<Vec<ContentKey>>,
     /// ZIP entries plus logical files added by `__brarchive` containers.
     pub(crate) admitted_entry_count: usize,
@@ -159,22 +166,30 @@ impl ValidatedPack {
     /// Compares pack identity, logical index and file keys without reading archive bytes.
     /// Together with the archive digest, this preserves reads, inflation and decryption.
     fn same_index(&self, other: &Self) -> bool {
-        /// Resolves an indexed entry's optional content key for semantic pack comparisons.
-        fn key<'a>(pack: &'a ValidatedPack, entry: &EntryIndex) -> Option<&'a ContentKey> {
-            entry.key.map(|index| &pack.keys[index])
-        }
         self.pack_id == other.pack_id
-            && self.version == other.version
+            && self.cache_version == other.cache_version
             && self.sub_pack_name == other.sub_pack_name
             && self.archive_bytes == other.archive_bytes
             && self.declared_bytes == other.declared_bytes
             && self.admitted_entry_count == other.admitted_entry_count
             && self.skipped_entries == other.skipped_entries
-            && self.file_order == other.file_order
-            && self.folded == other.folded
-            && self.files.len() == other.files.len()
-            && self.files.iter().all(|(path, entry)| {
-                other.files.get(path).is_some_and(|theirs| {
+            && self.same_files(other)
+    }
+
+    /// Clones share both the index and the keys its entries refer to by position.
+    fn same_files(&self, other: &Self) -> bool {
+        /// Resolves an indexed entry's optional content key for semantic pack comparisons.
+        fn key<'a>(pack: &'a ValidatedPack, entry: &EntryIndex) -> Option<&'a ContentKey> {
+            entry.key.map(|index| &pack.keys[index])
+        }
+        if Arc::ptr_eq(&self.index, &other.index) && Arc::ptr_eq(&self.keys, &other.keys) {
+            return true;
+        }
+        self.index.file_order == other.index.file_order
+            && self.index.folded == other.index.folded
+            && self.index.files.len() == other.index.files.len()
+            && self.index.files.iter().all(|(path, entry)| {
+                other.index.files.get(path).is_some_and(|theirs| {
                     entry.archive_index == theirs.archive_index
                         && entry.member == theirs.member
                         && entry.uncompressed_size == theirs.uncompressed_size
@@ -187,13 +202,12 @@ impl ValidatedPack {
             })
     }
 
-    /// Whether `installed` is a copy of this offered pack: the same UUID and numeric version.
+    /// Whether `installed` is a copy of this offered pack: the same UUID, version triple and prerelease.
     /// An encrypted offer has none, since how vanilla treats a plain copy of one is unverified.
     fn is_installed_as(&self, installed: &Self) -> bool {
         self.keys.is_empty()
             && self.pack_id == installed.pack_id
-            && Version::parse(&self.version)
-                .is_some_and(|offered| Version::parse(&installed.version) == Some(offered))
+            && self.cache_version == installed.cache_version
     }
 
     /// This pack read through `sub_pack_name`; `None` when it cannot be admitted that way.
@@ -209,9 +223,9 @@ impl ValidatedPack {
     }
 
     pub(crate) fn entry(&self, path: &str) -> Option<&EntryIndex> {
-        self.files.get(path).or_else(|| {
-            let exact = self.folded.get(path.to_ascii_lowercase().as_str())?;
-            self.files.get(exact)
+        self.index.files.get(path).or_else(|| {
+            let exact = self.index.folded.get(path.to_ascii_lowercase().as_str())?;
+            self.index.files.get(exact)
         })
     }
 
@@ -288,7 +302,7 @@ impl ValidatedPack {
 
     /// Borrows logical paths in deterministic lexical order, including their original case.
     pub fn file_paths(&self) -> impl Iterator<Item = &str> {
-        self.file_order.iter().map(Box::as_ref)
+        self.index.file_order.iter().map(Box::as_ref)
     }
 
     /// Lists logical files under `prefix` in deterministic lexical order.
@@ -297,6 +311,24 @@ impl ValidatedPack {
         self.file_paths()
             .filter(|path| path.starts_with(prefix))
             .collect()
+    }
+
+    /// Lists matching loose files in ZIP order. Mounted subpacks and container members
+    /// combine multiple namespaces, so those listings keep their logical path order.
+    #[must_use]
+    pub fn archive_files<'a>(&'a self, prefix: &str, suffix: &str) -> Vec<&'a str> {
+        let mut paths: Vec<_> = self
+            .file_paths()
+            .filter(|path| path.starts_with(prefix) && path.ends_with(suffix))
+            .collect();
+        if self.sub_pack_name.is_empty()
+            && paths
+                .iter()
+                .all(|path| self.index.files[*path].member.is_none())
+        {
+            paths.sort_by_cached_key(|path| self.index.files[*path].archive_index);
+        }
+        paths
     }
 
     /// [`Self::files_under`] with the prefix matched as reads match paths, ignoring ASCII case.
@@ -439,7 +471,7 @@ impl ValidatedPackStack {
         let packs = server.packs.iter().map(|offered| {
             let copy = copy_of(offered).and_then(|copy| {
                 let selected = copy.with_sub_pack(&offered.sub_pack_name)?;
-                placed.push(copy.pack_id);
+                placed.push((copy.pack_id, &copy.cache_version));
                 Some(selected)
             });
             copy.unwrap_or_else(|| offered.clone())
@@ -452,7 +484,7 @@ impl ValidatedPackStack {
         let below = player.packs.iter();
         let player = Self {
             packs: below
-                .filter(|pack| !placed.contains(&pack.pack_id))
+                .filter(|pack| !placed.contains(&(pack.pack_id, &pack.cache_version)))
                 .cloned()
                 .collect(),
             rejections: player.rejections.clone(),
@@ -507,7 +539,7 @@ impl ValidatedPackStack {
                 .map(|pack| {
                     (
                         pack.pack_id.to_string(),
-                        pack.version.to_string(),
+                        pack.cache_version.to_string(),
                         pack.sub_pack_name.to_string(),
                         pack.content_hash.get(&pack.archive_bytes()),
                     )

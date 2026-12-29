@@ -6,9 +6,7 @@ use std::{
 };
 
 use super::{ChunkStore, column_map::ColumnMap};
-use crate::{
-    BlockEntityKey, BlockEntityNbt, Chunk, ChunkKey, CollisionRevisionError, PistonMotion,
-};
+use crate::{BlockEntityKey, BlockEntityNbt, Chunk, ChunkKey, CollisionRevisionError};
 
 #[cfg(test)]
 mod tests;
@@ -23,9 +21,9 @@ impl ChunkStore {
     /// Records that the client has simulated `tick`. Piston arm actors that arrive later
     /// continue from the progress their arm reached by then.
     ///
-    /// Every loaded column whose arm progress differs between the previous tick and `tick`
-    /// takes a new collision revision. A clock that restarts lower re-anchors every arm at
-    /// the progress it had reached.
+    /// Every loaded column whose arm progress or shulker box lids differ between the previous
+    /// tick and `tick` takes a new collision revision. A clock that restarts lower re-anchors
+    /// every arm and lid at the progress it had reached.
     pub fn set_simulation_tick(&mut self, tick: u64) -> Result<(), CollisionRevisionError> {
         let previous = self.simulation_tick;
         if tick < previous {
@@ -47,33 +45,13 @@ impl ChunkStore {
             if before.progress != after.progress || (moves_blocks && before != after) {
                 changed.insert(key.chunk());
             }
-            motion.settled_after() + u64::from(moves_blocks) > tick
+            // The server's own updates replace the blocks, however long they take.
+            (moves_blocks && !motion.reports_rest())
+                || motion.settled_after() + u64::from(moves_blocks) > tick
         });
+        changed.append(&mut self.move_lids(previous, tick));
         self.simulation_tick = tick;
         self.revise_columns(changed)
-    }
-
-    /// The piston arm actors stored at positions from `min` to `max` inclusive.
-    pub fn piston_actors_in(
-        &self,
-        dimension: i32,
-        min: [i32; 3],
-        max: [i32; 3],
-    ) -> impl Iterator<Item = (BlockEntityKey, PistonMotion)> + '_ {
-        let columns = (min[0] >> 4..=max[0] >> 4)
-            .flat_map(move |x| (min[2] >> 4..=max[2] >> 4).map(move |z| (x, z)));
-        columns
-            .filter_map(move |(x, z)| self.chunks.get(&ChunkKey::new(dimension, x, z)))
-            .flat_map(move |chunk| {
-                (min[0]..=max[0]).flat_map(move |x| {
-                    chunk.block_entities.range(
-                        BlockEntityKey::new(dimension, x, min[1], i32::MIN)
-                            ..=BlockEntityKey::new(dimension, x, max[1], i32::MAX),
-                    )
-                })
-            })
-            .filter(move |(key, _)| (min[2]..=max[2]).contains(&key.z))
-            .filter_map(|(&key, nbt)| Some((key, *nbt.piston_motion()?)))
     }
 
     /// The piston arm actors in `dimension` whose motion may still move them or their attached
@@ -124,30 +102,32 @@ impl ChunkStore {
                 }
             }
         }
+        let mut columns = BTreeSet::from_iter(columns);
+        columns.append(&mut self.rebase_lids(from, tick));
         self.simulation_tick = tick;
         self.revise_columns(columns)
     }
 
-    /// Gives each loaded column a new collision revision, allocating every one first.
+    /// Gives each loaded column a new collision revision, allocating every one first. A column
+    /// without authority retires the collision snapshot instead.
     fn revise_columns(
         &mut self,
         columns: impl IntoIterator<Item = ChunkKey>,
     ) -> Result<(), CollisionRevisionError> {
         let revisions = columns
             .into_iter()
-            .filter(|column| self.collision_revisions.contains_key(column))
-            .map(|column| Ok((column, self.collision_revision_allocator.allocate()?)))
+            .map(|column| Ok((column, self.reserve_actor_change(column, true)?)))
             .collect::<Result<Vec<_>, CollisionRevisionError>>()?;
         for (column, revision) in revisions {
-            self.apply_reserved_revision(column, Some(revision));
+            self.apply_reserved_revision(column, revision);
         }
         Ok(())
     }
 }
 
 /// Anchors each piston arm actor in `entities` at `tick`, continuing the motion of the actor
-/// it replaces in `previous`, and returns their keys. Motions that do not change keep their
-/// shared snapshot.
+/// it replaces in `previous`, and returns their keys. Shulker boxes keep their lid motion too.
+/// Motions that do not change keep their shared snapshot.
 pub(super) fn report(
     previous: Option<&Chunk>,
     tick: u64,
@@ -155,12 +135,18 @@ pub(super) fn report(
 ) -> Vec<BlockEntityKey> {
     let mut reported = Vec::new();
     for (&key, nbt) in entities.iter_mut() {
-        if nbt.piston_motion().is_none() {
+        if nbt.piston_motion().is_none() && nbt.shulker_lid().is_none() {
             continue;
         }
         let replaced = previous
             .and_then(|chunk| chunk.block_entities.get(&key))
             .map(AsRef::as_ref);
+        if nbt.shulker_lid().is_some() {
+            if replaced.is_some_and(|replaced| replaced.shulker_lid() != nbt.shulker_lid()) {
+                Arc::make_mut(nbt).keep_lid(replaced);
+            }
+            continue;
+        }
         if replaced.map(BlockEntityNbt::shape_actor) != Some(nbt.shape_actor()) {
             Arc::make_mut(nbt).report_piston(replaced, tick);
         }

@@ -1,6 +1,9 @@
 use {
     super::MenuRuntime,
-    launcher::menu::{MenuAction, MenuScreen},
+    launcher::menu::{
+        MenuAction, MenuScreen,
+        server_list::{ServerGroup, ServerRow},
+    },
 };
 
 #[cfg(feature = "developer-control")]
@@ -225,7 +228,18 @@ fn dismiss_and_escape_return_to_the_origin_without_a_stale_retry() {
 #[test]
 fn featured_presence_survives_join_adoption_and_clears_on_transfer() {
     let mut menu = MenuRuntime::new(true, 2, "Player".into());
-    menu.request_featured_connect("example.invalid".into());
+    menu.catalog.featured = vec![launcher::menu::MenuServerCard {
+        name: "Featured".into(),
+        address: "example.invalid".into(),
+        caption: String::new(),
+        image_path: String::new(),
+        icon: None,
+    }]
+    .into();
+    menu.activate(MenuAction::PlayCatalog(ServerRow::new(
+        ServerGroup::Featured,
+        0,
+    )));
     let mut intent = menu.take_join_intent().unwrap();
     menu.remember_retry_target(&intent);
     assert!(menu.presence_is_featured());

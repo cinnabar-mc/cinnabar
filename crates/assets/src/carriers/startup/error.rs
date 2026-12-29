@@ -124,6 +124,15 @@ pub enum AssetStartupError {
     },
 
     #[error(
+        "compiled world carrier at {path} has {detail} for {block}\nrebuild local assets with: make assets"
+    )]
+    WorldBlockTexture {
+        path: PathBuf,
+        block: &'static str,
+        detail: &'static str,
+    },
+
+    #[error(
         "checkout conflict: the pinned block registry stamps wire protocol {actual} but the active content authority binds protocol {expected}; regenerate the world and physics registry inputs together"
     )]
     PinnedRegistryProtocolMismatch { expected: u32, actual: u32 },

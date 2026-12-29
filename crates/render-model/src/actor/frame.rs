@@ -18,6 +18,8 @@ mod catalog;
 mod instance;
 #[path = "frame/pack.rs"]
 mod pack;
+#[path = "frame/publication.rs"]
+mod publication;
 use crate::{
     ActorRigGeometry, ActorRigGeometryError, ActorRigVertex, DIAGNOSTIC_RIG_ID, EntityRigId,
     MAX_PLAYER_SKIN_SLOTS, MAX_RENDER_BONES_PER_ACTOR, RenderBoneTransform, diagnostic_geometry,
@@ -27,7 +29,6 @@ use crate::{
 use catalog::GeometryCatalog;
 pub use catalog::{ActorRigVertexSegments, share_identical_vertices};
 pub use instance::{ACTOR_GPU_INSTANCE_WORDS, ActorGpuInstance, IDENTITY_UV_ANIM};
-use instance::{finite_or_zero, sanitized_uv_anim};
 
 use super::{ActorArtworkLocation, ActorArtworkPageId, ActorCullView};
 
@@ -252,6 +253,7 @@ pub struct ActorDrawManifestEntry {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ActorRigRenderFrame {
+    /// Advances for every publication. Shared endpoint and manifest allocations identify unchanged poses.
     pub frame_generation: u64,
     pub geometry_revision: u64,
     pub instances: Arc<[ActorGpuInstance]>,
@@ -291,6 +293,7 @@ pub struct ActorRigFrameBuilder {
     frame_generation: u64,
     matrices: PoseMatrixCache,
     scratch: BuildScratch,
+    published: ActorRigRenderFrame,
 }
 
 /// An actor layer: session, dimension, runtime id and layer.
@@ -306,11 +309,13 @@ struct BuildScratch {
     layer_keys: Vec<(LayerKey, u32)>,
     /// Submission indices in identity order, then without superseded identities.
     order: Vec<u32>,
-    /// Whether each submission in `order` is valid and in view.
-    drawable: Vec<bool>,
+    /// One entry per admitted layer, including culled or rejected submissions.
+    candidates: Vec<Option<DrawKey>>,
     draw_order: Vec<DrawKey>,
     /// Artwork location of each instance the last build drew.
     instance_locations: Vec<Option<ActorArtworkLocation>>,
+    poses: Vec<[Arc<[RenderBoneTransform]>; 2]>,
+    buffers: crate::FrameBuffers<ActorGpuInstance>,
     instances: Vec<ActorGpuInstance>,
     previous_bones: Vec<[[f32; 4]; 3]>,
     current_bones: Vec<[[f32; 4]; 3]>,
@@ -391,6 +396,7 @@ impl ActorRigFrameBuilder {
             frame_generation: 0,
             matrices: PoseMatrixCache::default(),
             scratch: BuildScratch::default(),
+            published: ActorRigRenderFrame::default(),
         })
     }
 
@@ -553,81 +559,63 @@ impl ActorRigFrameBuilder {
         } else {
             0.0
         };
-        self.matrices.begin_frame();
         let mut scratch = std::mem::take(&mut self.scratch);
-        let mut ordered = std::mem::take(&mut scratch.submissions);
-        let mut locations = std::mem::take(&mut scratch.locations);
-        let mut layer_keys = std::mem::take(&mut scratch.layer_keys);
-        layer_keys.clear();
-        for (index, (submission, location)) in submissions.into_iter().enumerate() {
-            let id = submission.input.identity;
-            let layer = (id.session_id, id.dimension, id.runtime_id, id.layer);
-            layer_keys.push((layer, index as u32));
-            ordered.push(submission);
-            locations.push(location);
-        }
-        // The newest identity of each actor layer wins; equal identities keep the first. Position
-        // as the last tie-break gives exactly the order a stable sort of the submissions would.
-        let identity = |index: u32| ordered[index as usize].input.identity;
-        layer_keys.sort_unstable_by(|a, b| {
-            a.0.cmp(&b.0)
-                .then_with(|| identity(b.1).cmp(&identity(a.1)))
-                .then(a.1.cmp(&b.1))
-        });
-        layer_keys.dedup_by_key(|key| key.0);
-        let mut order = std::mem::take(&mut scratch.order);
-        order.clear();
-        order.extend(layer_keys.iter().map(|key| key.1));
         let mut rejects = ActorRigRejects::default();
-        admission::admit_whole_actors(&mut order, &ordered, view, &mut rejects);
-        // Each survivor is validated and culled once, for staged admission and drawing alike.
-        let mut drawable = std::mem::take(&mut scratch.drawable);
-        drawable.clear();
-        drawable.extend(order.iter().map(|&index| {
-            let submission = &ordered[index as usize];
-            eligibility::validate_input(submission)
-                .map_err(|error| error.count(&mut rejects))
-                .is_ok_and(|()| actor_rig_submission_is_visible(submission, view))
-        }));
+        scratch.order_submissions(submissions, view, page_of, &mut rejects);
         self.admit_staged(
-            order
+            scratch
+                .candidates
                 .iter()
-                .zip(&drawable)
-                .filter(|(_, drawable)| **drawable)
-                .map(|(&index, _)| &ordered[index as usize]),
+                .flatten()
+                .map(|draw| &scratch.submissions[draw.index as usize]),
             frame_generation,
         );
-        let mut instances = std::mem::take(&mut scratch.instances);
-        let mut previous_bones = std::mem::take(&mut scratch.previous_bones);
-        let mut current_bones = std::mem::take(&mut scratch.current_bones);
-        let mut manifest = std::mem::take(&mut scratch.manifest);
-        let mut rasters = std::mem::take(&mut scratch.rasters);
-        let mut instance_locations = std::mem::take(&mut scratch.instance_locations);
+        // A rejected reset can still contribute to the preceding frame's vertex maximum.
+        if self.published.rejects.invalid_identity == 0
+            && scratch.reuses_pose(&self.catalog, &self.published)
+        {
+            scratch.refresh_instances(&mut self.published, partial_tick);
+        } else {
+            self.rebuild_poses(&mut scratch, partial_tick, &mut rejects);
+        }
+        scratch.submissions.clear();
+        scratch.locations.clear();
+        scratch.publish_instances(&mut self.published);
+        self.published.frame_generation = frame_generation;
+        self.published.rejects = rejects;
+        self.scratch = scratch;
+        self.published.clone()
+    }
+
+    /// Validates a new draw layout and packs both endpoints into dense arenas.
+    fn rebuild_poses(
+        &mut self,
+        scratch: &mut BuildScratch,
+        partial_tick: f32,
+        rejects: &mut ActorRigRejects,
+    ) {
+        self.matrices.begin_frame();
+        let BuildScratch {
+            submissions: ordered,
+            locations,
+            draw_order,
+            instances,
+            instance_locations,
+            poses,
+            previous_bones,
+            current_bones,
+            manifest,
+            rasters,
+            ..
+        } = scratch;
         instances.clear();
+        poses.clear();
         previous_bones.clear();
         current_bones.clear();
         manifest.clear();
         rasters.clear();
         let mut maximum_vertex_count = 0;
-        // Layers in ascending order: of two coplanar ones, the depth test decides which stays.
-        let mut draw_order = std::mem::take(&mut scratch.draw_order);
-        draw_order.clear();
-        draw_order.extend(order.iter().zip(&drawable).enumerate().filter_map(
-            |(rank, (&index, &drawable))| {
-                let submission = &ordered[index as usize];
-                let identity = submission.input.identity;
-                drawable.then_some(DrawKey {
-                    after_untested: !submission.material.draws_untested(),
-                    layer: identity.layer,
-                    page: page_of(&identity, locations[index as usize]),
-                    rig: submission.input.rig,
-                    rank: rank as u32,
-                    index,
-                })
-            },
-        ));
-        draw_order.sort_unstable();
-        for draw in &draw_order {
+        for draw in draw_order.iter() {
             let submission = &ordered[draw.index as usize];
             let location = locations[draw.index as usize];
             let previous = &submission.input.previous_bones;
@@ -636,29 +624,22 @@ impl ActorRigFrameBuilder {
                 match eligibility::geometry(&self.catalog.geometries, &self.matrices, submission) {
                     Ok(geometry) => geometry,
                     Err(error) => {
-                        error.count(&mut rejects);
+                        error.count(rejects);
                         continue;
                     }
                 };
             let previous_bone_base = previous_bones.len() as u32;
             let current_bone_base = current_bones.len() as u32;
-            let previous_valid = self.matrices.append(
-                &mut previous_bones,
-                previous,
-                geometry_id,
-                &geometry.bone_pivots,
-            );
+            let previous_valid =
+                self.matrices
+                    .append(previous_bones, previous, geometry_id, &geometry.bone_pivots);
             // One allocation posing both endpoints has the matrices just appended.
             let current_valid = if previous_valid && Arc::ptr_eq(previous, current) {
                 current_bones.extend_from_slice(&previous_bones[previous_bone_base as usize..]);
                 true
             } else {
-                self.matrices.append(
-                    &mut current_bones,
-                    current,
-                    geometry_id,
-                    &geometry.bone_pivots,
-                )
+                self.matrices
+                    .append(current_bones, current, geometry_id, &geometry.bone_pivots)
             };
             if !previous_valid || !current_valid {
                 previous_bones.truncate(previous_bone_base as usize);
@@ -690,45 +671,17 @@ impl ActorRigFrameBuilder {
                     rasters.len() as u32 - 1
                 }
             };
-            instances.push(ActorGpuInstance {
-                world_from_actor: submission.world_from_actor,
+            let mut instance = ActorGpuInstance {
                 previous_bone_base,
                 current_bone_base,
                 geometry_id: geometry_index,
-                texture_layer: submission.texture_layer,
-                partial_tick,
                 reset_generation,
-                tint: submission.tint,
-                uv_anim: sanitized_uv_anim(submission.uv_anim),
-                light: submission.light,
-                overlay_rgba8: submission.overlay_rgba8,
-                multitexture_layers: location
-                    .and_then(|location| location.multitexture)
-                    .unwrap_or([u32::MAX; 2]),
-                material: submission.material.gpu_word(),
-                glint: submission.material.glint.parameters(),
-                dissolve_multiplier: if submission.material.dissolve_multiplier.is_finite() {
-                    submission.material.dissolve_multiplier.max(0.0)
-                } else {
-                    1.0
-                },
-                light_color_multiplier: if submission.material.light_color_multiplier.is_finite() {
-                    submission.material.light_color_multiplier
-                } else {
-                    1.0
-                },
                 raster,
-                mask_layers: [
-                    submission.material.masks.glow_layer,
-                    submission.material.masks.emissive_layer,
-                ],
-                mask_strength: if submission.material.masks.strength.is_finite() {
-                    submission.material.masks.strength
-                } else {
-                    0.0
-                },
-                position_remainder: finite_or_zero(submission.position_remainder),
-            });
+                ..Default::default()
+            };
+            instance.refresh(submission, location, partial_tick);
+            instances.push(instance);
+            poses.push([Arc::clone(previous), Arc::clone(current)]);
             manifest.push(ActorDrawManifestEntry {
                 identity: submission.input.identity,
                 rig: submission.input.rig,
@@ -742,40 +695,23 @@ impl ActorRigFrameBuilder {
             });
             instance_locations.push(location);
         }
-        ordered.clear();
-        locations.clear();
         debug_assert!(instances.len() <= MAX_ACTOR_RENDER_INSTANCES);
         debug_assert!(
             previous_bones.len() * ACTOR_BONE_MATRIX_BYTES * 2 <= MAX_ACTOR_BONE_ARENA_BYTES
         );
-        let frame = ActorRigRenderFrame {
-            frame_generation,
-            geometry_revision: self.catalog.revision,
-            instances: Arc::from(instances.as_slice()),
-            previous_bones: Arc::from(previous_bones.as_slice()),
-            current_bones: Arc::from(current_bones.as_slice()),
-            geometry_vertices: self.catalog.vertices.clone(),
-            geometry_spans: Arc::clone(&self.catalog.published_spans),
-            manifest: Arc::from(manifest.as_slice()),
-            rasters: Arc::from(rasters.as_slice()),
-            maximum_vertex_count,
-            rejects,
-        };
-        self.scratch = BuildScratch {
-            submissions: ordered,
-            locations,
-            layer_keys,
-            order,
-            drawable,
-            draw_order,
-            instance_locations,
-            instances,
-            previous_bones,
-            current_bones,
-            manifest,
-            rasters,
-        };
-        frame
+        let published = &mut self.published;
+        published.geometry_revision = self.catalog.revision;
+        published.geometry_vertices = self.catalog.vertices.clone();
+        published.geometry_spans = Arc::clone(&self.catalog.published_spans);
+        published.previous_bones = Arc::from(previous_bones.as_slice());
+        published.current_bones = Arc::from(current_bones.as_slice());
+        if published.manifest.as_ref() != manifest.as_slice() {
+            published.manifest = Arc::from(manifest.as_slice());
+        }
+        if published.rasters.as_ref() != rasters.as_slice() {
+            published.rasters = Arc::from(rasters.as_slice());
+        }
+        published.maximum_vertex_count = maximum_vertex_count;
     }
 
     /// The artwork location of each instance the last build drew, in instance order.

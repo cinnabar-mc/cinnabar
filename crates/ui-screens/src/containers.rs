@@ -79,6 +79,11 @@ impl ScreenLayout {
     /// equal GUI px).
     pub fn hit(self, frame: &EngineFrame, gui: [f32; 2]) -> Option<InventoryCellHit> {
         let region = hit_test(&frame.hits, [f64::from(gui[0]), f64::from(gui[1])])?;
+        self.region_hit(region)
+    }
+
+    /// Resolves a region already verified by the frame's hit test.
+    fn region_hit(self, region: &json_ui::HitRegion) -> Option<InventoryCellHit> {
         if !matches!(self, ScreenLayout::Book) && region.pressed.as_deref() == Some(CLOSE_BUTTON) {
             return Some(InventoryCellHit::Widget(Widget::Close));
         }
@@ -143,6 +148,13 @@ pub fn player_cell(collection: &str, index: usize) -> Option<InventoryCellHit> {
 /// The container screens' retained layout and recipe rows, carried across builds.
 #[derive(Default)]
 pub struct ContainerScreen {
+    /// Whether to suppress the hover text, a pack's bound text included, leaving the pointer and
+    /// held stack intact. None while it names a control rather than an item.
+    pub hide_item_tooltip: Option<bool>,
+    /// The last successful paint's item tooltip before suppression.
+    pub item_tooltip: ui::mod_hud::ElementState,
+    /// What `hide_item_tooltip` was when the retained paint, which may hold bound text, ran.
+    painted_hide: Option<bool>,
     /// The last container screen's layout, other than the personal inventory.
     cache: Option<ScreenCache>,
     /// The personal inventory's layout, kept apart so other containers never evict it and opening
@@ -311,7 +323,17 @@ impl ContainerScreen {
             .or(screen.book.as_ref().and_then(|book| book.caret))
             .as_ref()
             .map(crate::menu_caret::feedback);
+        let bounds = ui_engine::engine::PaintBounds::default();
+        let hide = self.hide_item_tooltip;
+        let select = |_, node: &json_ui::DrawNode| {
+            matches!(&node.draw, json_ui::Draw::Custom { renderer, .. } if renderer == ui_engine::engine::tooltip::RENDERER)
+                .then_some((0, hide?))
+        };
         let art = ScreenArt {
+            select_paint: Some(ui_engine::engine::PaintSelection {
+                bounds: std::slice::from_ref(&bounds),
+                select: &select,
+            }),
             view: Some(&view),
             tooltip,
             pointer,
@@ -349,9 +371,10 @@ impl ContainerScreen {
                     cache, catalog, baseline, reference, &context, &data, &view, root, env, text,
                 )
             };
-            let reusable = self
-                .paint
-                .matches(&icons[..base_icons], id_aux, dynamic_renderer);
+            let reusable = self.painted_hide == hide
+                && self
+                    .paint
+                    .matches(&icons[..base_icons], id_aux, dynamic_renderer);
             engine.draw_retained(
                 &mut self.paint.retained,
                 reusable,
@@ -362,7 +385,14 @@ impl ContainerScreen {
         };
         frame.renderers = caller;
         icons.truncate(base_icons);
-        if self.paint.retained.paints != paints {
+        let repainted = self.paint.retained.paints != paints;
+        // A replayed paint draws hover text again only under the host's text or an overlay.
+        if repainted || tooltip.is_some() || !overlay.is_empty() {
+            let px = frame.metrics.scale.get() * ui::FONT_DESIGN_PIXEL_TEXELS as f32;
+            self.item_tooltip = ui::mod_hud::ElementState::from_paint(bounds.get(), px);
+            self.painted_hide = hide;
+        }
+        if repainted {
             self.paint
                 .remember(cache.as_ref(), icons, id_aux, dynamic_renderer);
         }
@@ -440,8 +470,10 @@ struct ScreenCache {
     data: Option<Arc<DataSource>>,
     /// The bound tree while no layout holds it, so a relayout never clones it.
     tree: Option<json_ui::ResolvedControl>,
-    /// The tree's measurements at the laid root size, reused while scrolling.
+    /// The tree's measurements under `measured`, reused while scrolling.
     measures: json_ui::MeasureCache,
+    /// Outlives `laid`, which data and texture changes drop.
+    measured: Option<json_ui::LayoutCacheKey>,
     laid: Option<(ViewState, json_ui::LayoutCacheKey, Arc<json_ui::FormRender>)>,
     /// The open screen's live bindings across data refreshes.
     binding: json_ui::BindState,
@@ -475,17 +507,13 @@ impl ScreenCache {
         ))
     }
 
-    /// Releases texture-dependent measurements and layout while retaining the live bound tree.
+    /// Releases texture-dependent measurements and layout while retaining the live bound tree
+    /// and its text measurements.
     fn invalidate_textures(&mut self) {
-        if let Some((_, _, render)) = self.laid.take()
-            && self.tree.is_none()
-        {
-            self.tree = Some(
-                Arc::try_unwrap(render)
-                    .map_or_else(|shared| shared.bound.clone(), |render| render.bound),
-            );
+        self.tree = self.bound_tree();
+        if let Some(tree) = &self.tree {
+            self.measures.forget_textures(tree);
         }
-        self.measures = json_ui::MeasureCache::default();
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -521,6 +549,7 @@ impl ScreenCache {
                 data: None,
                 tree: None,
                 measures: json_ui::MeasureCache::default(),
+                measured: None,
                 laid: None,
                 binding: recipe_book::screen_binding(virtualize_recipe_book),
                 live: false,
@@ -534,10 +563,7 @@ impl ScreenCache {
         let cached = cache.as_mut()?;
         let layout = json_ui::LayoutCacheKey::new(root, text.0, env);
         let text_changed = cached.language != text.1;
-        let layout_changed = cached
-            .laid
-            .as_ref()
-            .is_some_and(|(_, previous, _)| *previous != layout);
+        let layout_changed = cached.measured.replace(layout) != Some(layout);
         if text_changed {
             cached.language = text.1;
         }
@@ -649,9 +675,13 @@ pub(crate) fn hover_text(
         "§f"
     };
     let mut text = format!("{italic}{color}{}§r", name.as_deref().unwrap_or_default());
-    for line in display.lore {
+    for line in display.lore.iter() {
+        // A label lays out no more than this, so later lines could never show.
+        if text.len() >= ui::UiLimits::MAX_LAYOUT_TEXT_BYTES {
+            break;
+        }
         text.push_str("\n§5§o");
-        text.push_str(&line);
+        text.push_str(line);
     }
     text.push_str("§r§r");
     text

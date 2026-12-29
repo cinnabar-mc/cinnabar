@@ -4,6 +4,11 @@ use crate::render_frame::tests::add_layer_geometry;
 use assets::{CompiledMolangExpression, MolangOp, MolangQuery, MolangSymbol, MolangSymbolKind};
 use protocol_ids::{ActorDataKey, ActorFlag};
 
+thread_local! {
+    /// Paced actors on this test thread whose discrete state was not digested again.
+    pub(super) static REUSED_DIGESTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Beside the view ray, so distance alone picks the tier. Views look along +Z from the origin.
 const ASIDE: f32 = 2.5;
 
@@ -538,6 +543,38 @@ fn a_held_actor_samples_at_once_when_its_state_changes_or_it_comes_near() {
     lobby.paced(3, 0.1);
     let returning = lobby.paced(5, 0.3).animation_work();
     assert_eq!(returning.held, 0, "an actor back in view samples at once");
+}
+
+/// Frames between ticks must not hash every paced actor's metadata and gear again.
+#[test]
+fn pose_digests_last_until_the_snapshot_or_rig_changes() {
+    use crate::render_frame::tests::Snapshots;
+    let mut lobby = Lobby::new(3, |id| 50.0 + id as f32);
+    let ids = lobby.ids();
+    let reused = |lobby: &Lobby, index, revision| {
+        let before = REUSED_DIGESTS.get();
+        let actors = Snapshots(&lobby.actors, revision);
+        let mut frame = ActorRenderFrame::new(&lobby.store, &actors, [0.0; 2], [0.0; 3], 0.5);
+        frame.set_animation_lod(AnimationLod::at_fps(index, ids.len(), 900));
+        frame.sample_remote_players(&ids);
+        assert_eq!(frame.animation_work().low_frequency, ids.len());
+        (REUSED_DIGESTS.get() - before, frame.animation_work().held)
+    };
+    assert_eq!(reused(&lobby, 3, 1), (0, 0));
+    assert_eq!(reused(&lobby, 4, 1), (3, 3));
+    lobby.actors.get_mut(&2).unwrap().metadata.insert(
+        ActorDataKey::Flags.wire_value(),
+        ActorMetadataValue::Flags(1 << ActorFlag::Sneaking.wire_value()),
+    );
+    assert_eq!(
+        reused(&lobby, 5, 2),
+        (0, 2),
+        "only the sneaking actor wakes"
+    );
+    assert_eq!(reused(&lobby, 6, 2), (3, 3));
+    lobby.main_hand = Some("minecraft:diamond_sword".into());
+    lobby.tick();
+    assert_eq!(reused(&lobby, 7, 2), (0, 0), "a tick can change gear");
 }
 
 #[test]

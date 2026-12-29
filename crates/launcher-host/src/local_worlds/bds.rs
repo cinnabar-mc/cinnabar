@@ -97,6 +97,8 @@ impl BdsRunner {
         install: &Path,
         level: &Path,
         properties: &str,
+        port: u16,
+        max_players: u32,
     ) -> Result<Option<Arc<Bridge>>, WorldError> {
         if self.translation.is_some() {
             return Ok(None);
@@ -109,10 +111,10 @@ impl BdsRunner {
                 tracing::warn!("local world {id}: terrain companion unavailable: {error}");
                 None
             });
-        if terrain.is_some() {
-            // The companion answers through the content log.
-            let logged = format!("{properties}content-log-console-output-enabled=true\n");
-            write_properties(install, &logged)?;
+        // Adding or removing the companion changes which logs the final run needs.
+        let updated = server_properties(spec, port, max_players, self.lan_visible);
+        if properties != updated {
+            write_properties(install, &updated)?;
         }
         Ok(terrain)
     }
@@ -191,9 +193,9 @@ impl Runner for BdsRunner {
                 super::level_dat::configure(&spec.world, &world_dir, fresh)
             })
         });
-        let terrain = match configured
-            .and_then(|()| self.prepare_terrain(spec, install, &world_dir, &properties))
-        {
+        let terrain = match configured.and_then(|()| {
+            self.prepare_terrain(spec, install, &world_dir, &properties, port, max_players)
+        }) {
             Ok(terrain) => terrain,
             Err(error) => {
                 unlink_world(&link);
@@ -432,8 +434,6 @@ pub(super) fn local_properties(
         ("player-idle-timeout", "0".to_owned()),
         ("transport", BDS_TRANSPORT.to_owned()),
         ("enable-lan-visibility", lan_visible.to_string()),
-        ("texturepack-required", "false".to_owned()),
-        ("content-log-file-enabled", "false".to_owned()),
     ] {
         let _ = writeln!(properties, "{key}={value}");
     }
@@ -483,7 +483,7 @@ pub(crate) fn world_player_limit(spec: &StartSpec, configured: u32) -> u32 {
 
 /// Generates the shared option properties used by native and container BDS.
 pub(crate) fn option_properties(spec: &StartSpec) -> Vec<(&'static str, String)> {
-    O::ALL
+    let mut properties: Vec<_> = O::ALL
         .iter()
         .filter_map(|&id| {
             let definition = id.definition();
@@ -505,7 +505,18 @@ pub(crate) fn option_properties(spec: &StartSpec) -> Vec<(&'static str, String)>
             };
             Some((key, value))
         })
-        .collect()
+        .collect();
+    if spec.world.backend == bridge::Backend::Bds {
+        let level = spec.dir.join(LEVEL_DIR);
+        let (resources, behaviour) = super::packs::active_lists(&level);
+        let logs = resources || behaviour;
+        properties.extend([
+            ("texturepack-required", resources.to_string()),
+            ("content-log-file-enabled", logs.to_string()),
+            ("content-log-console-output-enabled", logs.to_string()),
+        ]);
+    }
+    properties
 }
 
 /// Console commands that make the running server match `world` after `update` changed it; both
@@ -565,7 +576,11 @@ pub(crate) fn live_commands(world: &World, update: &WorldUpdate) -> Vec<String> 
             )),
             (
                 _,
-                Storage::Level(_) | Storage::Property(..) | Storage::Combined | Storage::Config,
+                Storage::Level(_)
+                | Storage::Property(..)
+                | Storage::Combined
+                | Storage::Config
+                | Storage::Experiment(_),
             ) => {}
         }
     }

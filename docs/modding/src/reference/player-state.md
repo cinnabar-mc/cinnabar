@@ -360,6 +360,94 @@ record combat-event {
 
 Types: [`combat-kind`](player-state.md#type-combat-kind).
 
+<a id="type-attribute"></a>
+
+### `attribute`
+
+Current actor values in server units, without HUD rounding.
+
+```wit
+record attribute {
+    name: string,
+    current: f32,
+    minimum: f32,
+    maximum: f32,
+    default-value: option<f32>,
+}
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `name` | `string` |  |
+| `current` | `f32` |  |
+| `minimum` | `f32` |  |
+| `maximum` | `f32` |  |
+| `default-value` | `option<f32>` |  |
+
+<a id="type-attributes"></a>
+
+### `attributes`
+
+Local attributes in server name order for the current world.
+
+```wit
+record attributes {
+    session: u64,
+    dimension: s32,
+    rows: list<attribute>,
+}
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `session` | `u64` |  |
+| `dimension` | `s32` |  |
+| `rows` | `list<attribute>` |  |
+
+Types: [`attribute`](player-state.md#type-attribute).
+
+<a id="type-abilities"></a>
+
+### `abilities`
+
+Effective ability names and the game mode when known.
+
+```wit
+record abilities {
+    session: u64,
+    dimension: s32,
+    game-mode: option<string>,
+    names: list<string>,
+}
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `session` | `u64` |  |
+| `dimension` | `s32` |  |
+| `game-mode` | `option<string>` |  |
+| `names` | `list<string>` |  |
+
+<a id="type-movement-states"></a>
+
+### `movement-states`
+
+Active simulation and actor state names in the current world.
+
+```wit
+record movement-states {
+    session: u64,
+    dimension: s32,
+    names: list<string>,
+}
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `session` | `u64` |  |
+| `dimension` | `s32` |  |
+| `names` | `list<string>` |  |
+
 <a id="type-actor-life"></a>
 
 ### `actor-life`
@@ -378,6 +466,80 @@ record actor-life {
 | --- | --- | --- |
 | `life` | `u64` |  |
 | `dead` | `bool` |  |
+
+<a id="type-actor-equipment"></a>
+
+### `actor-equipment`
+
+Each slot distinguishes unknown from known empty. Body is separate from chestplate.
+
+```wit
+record actor-equipment {
+    main-hand: slot,
+    offhand: slot,
+    helmet: slot,
+    chestplate: slot,
+    leggings: slot,
+    boots: slot,
+    body: slot,
+}
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `main-hand` | `slot` |  |
+| `offhand` | `slot` |  |
+| `helmet` | `slot` |  |
+| `chestplate` | `slot` |  |
+| `leggings` | `slot` |  |
+| `boots` | `slot` |  |
+| `body` | `slot` |  |
+
+Types: [`slot`](player-state.md#type-slot).
+
+<a id="type-actor-effect"></a>
+
+### `actor-effect`
+
+One entry in the actor's visible effect metadata.
+
+```wit
+record actor-effect {
+    effect-id: u8,
+    ambient: bool,
+}
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `effect-id` | `u8` |  |
+| `ambient` | `bool` |  |
+
+<a id="type-actor-bone"></a>
+
+### `actor-bone`
+
+The model's own names, world pivot in blocks and world basis columns including scale.
+
+```wit
+record actor-bone {
+    name: string,
+    parent: option<string>,
+    pivot: tuple<f64, f64, f64>,
+    axis-x: tuple<f32, f32, f32>,
+    axis-y: tuple<f32, f32, f32>,
+    axis-z: tuple<f32, f32, f32>,
+}
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `name` | `string` |  |
+| `parent` | `option<string>` |  |
+| `pivot` | `tuple<f64, f64, f64>` |  |
+| `axis-x` | `tuple<f32, f32, f32>` |  |
+| `axis-y` | `tuple<f32, f32, f32>` |  |
+| `axis-z` | `tuple<f32, f32, f32>` |  |
 
 <a id="type-dropped-item"></a>
 
@@ -607,6 +769,44 @@ Authoritative current food attributes; unknown fields remain absent, never estim
 
 Types: [`vitals`](player-state.md#type-vitals).
 
+<a id="read-attributes"></a>
+
+### `read-attributes`
+
+```wit
+read-attributes: func() -> result<option<attributes>, string>;
+```
+
+Current local attributes by server name, including while menus own input.
+SetHealth updates health using the actor's range. Without a supplied range the
+client initializes it to 0 through 20, with no default value.
+
+Types: [`attributes`](player-state.md#type-attributes).
+
+<a id="read-abilities"></a>
+
+### `read-abilities`
+
+```wit
+read-abilities: func() -> result<option<abilities>, string>;
+```
+
+Known game mode and active local abilities.
+
+Types: [`abilities`](player-state.md#type-abilities).
+
+<a id="read-movement-states"></a>
+
+### `read-movement-states`
+
+```wit
+read-movement-states: func() -> result<option<movement-states>, string>;
+```
+
+Active local movement and actor states.
+
+Types: [`movement-states`](player-state.md#type-movement-states).
+
 <a id="read-ping"></a>
 
 ### `read-ping`
@@ -660,6 +860,47 @@ caller lacks the grant for its kind. Player rows require players, other rows ent
 At most MAX_ACTOR_LIFE_READS IDs; shares the actor reads' callback allowance.
 
 Types: [`actor-life`](player-state.md#type-actor-life).
+
+<a id="read-actor-equipment"></a>
+
+### `read-actor-equipment`
+
+```wit
+read-actor-equipment: func(runtime-ids: list<u64>) -> result<list<option<actor-equipment>>, string>;
+```
+
+One entry per ID, with the same admission, grants, order, MAX_ACTOR_LIFE_READS
+limit and shared allowance as read-actor-lives. The local player gives none.
+Rows are frozen when the callback starts.
+
+Types: [`actor-equipment`](player-state.md#type-actor-equipment).
+
+<a id="read-actor-effects"></a>
+
+### `read-actor-effects`
+
+```wit
+read-actor-effects: func(runtime-ids: list<u64>) -> result<list<option<list<actor-effect>>>, string>;
+```
+
+Same lookup rules as read-actor-equipment. Missing metadata also gives none.
+A present list has at most MAX_ACTOR_EFFECTS entries and can be empty.
+
+Types: [`actor-effect`](player-state.md#type-actor-effect).
+
+<a id="read-actor-bones"></a>
+
+### `read-actor-bones`
+
+```wit
+read-actor-bones: func(runtime-ids: list<u64>, names: list<string>) -> result<list<option<list<actor-bone>>>, string>;
+```
+
+Last presented body poses in request order. None for unavailable bodies or kinds
+without players or entities permission. An empty name list selects all bones.
+Exact names select in model order. Shares the actor read allowance. See MAX_ACTOR_BONE_* limits.
+
+Types: [`actor-bone`](player-state.md#type-actor-bone).
 
 <a id="read-combat"></a>
 

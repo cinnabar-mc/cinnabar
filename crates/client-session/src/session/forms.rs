@@ -4,6 +4,7 @@ impl<P> NetworkHandle<P> {
     #[cfg(any(test, feature = "test-support"))]
     pub fn send_packet(&self, packet: Packet) -> Result<(), PacketSendError> {
         self.send_packet_with_confirmation(packet, None, None, None, None, None)
+            .map(drop)
     }
 
     /// Sends a settings change through the same session fence as UI packets.
@@ -20,5 +21,6 @@ impl<P> NetworkHandle<P> {
             return Err(PacketSendError::Closed(packet));
         }
         self.send_packet_with_confirmation(packet, None, None, None, None, None)
+            .map(drop)
     }
 }

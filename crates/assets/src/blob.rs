@@ -2,6 +2,7 @@ use std::{
     fs::{self, OpenOptions},
     io::{self, Write},
     path::Path,
+    time::Duration,
 };
 
 use sha2::{Digest, Sha256};
@@ -10,6 +11,7 @@ use crate::model::{
     MODEL_QUAD_FLAG_TWO_SIDED, covered_grass_variant_is_valid, model_template_flags_are_valid,
     terrain_marker_variant_is_valid, unit_cube_quad_geometry_is_valid,
 };
+use crate::publication::rename_replace_with;
 use crate::{
     AssetError, BlockFlags, CompiledAssets, DIAGNOSTIC_MATERIAL, MATERIAL_FLAG_ALPHA_BLEND,
     MATERIAL_FLAG_ALPHA_CUTOUT, MAX_ANIMATION_FRAMES, MAX_ANIMATIONS, MAX_CARRIER_TEXTURE_PAGES,
@@ -864,8 +866,24 @@ fn bounded(section: &'static str, count: usize, max: usize) -> Result<(), AssetE
     Ok(())
 }
 
-/// Writes a blob through a unique sibling temporary file and an atomic rename.
+/// Writes a blob through a unique sibling temporary file and an atomic rename, which waits out
+/// brief Windows locks.
 pub fn write_blob_atomic(path: &Path, bytes: &[u8]) -> Result<(), AssetError> {
+    write_blob_with(
+        path,
+        bytes,
+        |from, to| fs::rename(from, to),
+        std::thread::sleep,
+    )
+}
+
+/// [`write_blob_atomic`] with its rename and the wait between attempts supplied by the caller.
+fn write_blob_with(
+    path: &Path,
+    bytes: &[u8],
+    rename: impl Fn(&Path, &Path) -> io::Result<()>,
+    sleep: impl FnMut(Duration),
+) -> Result<(), AssetError> {
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(parent).map_err(|source| AssetError::Io {
         path: parent.to_path_buf(),
@@ -913,7 +931,7 @@ pub fn write_blob_atomic(path: &Path, bytes: &[u8]) -> Result<(), AssetError> {
         file.flush()?;
         file.sync_all()?;
         drop(file);
-        fs::rename(&temporary_path, path)
+        rename_replace_with(&temporary_path, path, rename, sleep)
     })();
     if let Err(source) = result {
         let _ = fs::remove_file(&temporary_path);
@@ -955,3 +973,6 @@ fn invalid(detail: impl Into<Box<str>>) -> AssetError {
 }
 
 const _: () = assert!(DIAGNOSTIC_MATERIAL == 0);
+
+#[cfg(test)]
+mod tests;

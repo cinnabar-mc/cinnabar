@@ -65,12 +65,26 @@ pub fn compile(record: &RegistryRecord, input: &BlockPhysicsRecord) -> BlockPhys
     let mut output = input.clone();
     let collision = connected::shapes(record)
         .or_else(|| stairs::shapes(record))
-        .or_else(|| scaffolding::shapes(record));
+        .or_else(|| scaffolding::shapes(record))
+        .or_else(|| {
+            shapes
+                .contains(ShapeTraits::END_PORTAL_FRAME)
+                .then(|| vec![visual::END_PORTAL_FRAME])
+        });
     let bamboo = assets::bamboo::BambooState::from_record(record);
     if let Some(state) = bamboo {
         output.boxes = Box::new([collision_box(visual::bamboo_stalk(state))]);
+    } else if let Some(spike) = traits
+        .contains(BlockTraits::DRIPSTONE_OFFSET)
+        .then(|| visual::shape(record, shapes))
+        .flatten()
+    {
+        // Sampled at the origin column like the selection, since the runtime displaces both.
+        output.boxes = Box::new([collision_box(spike)]);
     } else if let Some(collision) = collision {
         output.boxes = collision.into_iter().map(collision_box).collect();
+    } else {
+        output.boxes.iter_mut().for_each(restore_inset_faces);
     }
     let mut flags = ShapeFlags::empty();
     flags.set(
@@ -100,10 +114,7 @@ pub fn compile(record: &RegistryRecord, input: &BlockPhysicsRecord) -> BlockPhys
         ShapeFlags::LIGHT_BLOCK,
         traits.contains(BlockTraits::LIGHT_BLOCK),
     );
-    flags.set(
-        ShapeFlags::DRIPSTONE_OFFSET,
-        traits.contains(BlockTraits::DRIPSTONE_OFFSET),
-    );
+    flags.set(ShapeFlags::DRIPSTONE_OFFSET, slides_in_column(record));
     flags.set(
         ShapeFlags::PORTAL,
         traits.contains(BlockTraits::PORTAL) && !traits.contains(BlockTraits::END_PORTAL),
@@ -197,6 +208,33 @@ fn pick_rule(record: &RegistryRecord, shapes: ShapeTraits) -> PickRule {
         PickRule::Creative
     } else {
         PickRule::Always
+    }
+}
+
+/// Whether a random offset moves the block within its column. Icicles share the shape of pointed
+/// dripstone but stand still.
+fn slides_in_column(record: &RegistryRecord) -> bool {
+    record.traits.contains(BlockTraits::DRIPSTONE_OFFSET)
+        && record.name.as_ref() != assets::facts::pack::PackBlock::Icicle.identifier()
+}
+
+/// Moves faces the seed insets by a millionth of a block back to where vanilla has them.
+fn restore_inset_faces(shape: &mut CollisionBox) {
+    /// A ten-thousandth of a block, which every other face this close to it sits on.
+    const GRID: i32 = (assets::block_shapes::COLLISION_UNITS_PER_BLOCK / 10_000) as i32;
+    const INSET: i32 = GRID / 50;
+    for face in [
+        &mut shape.min_x,
+        &mut shape.min_y,
+        &mut shape.min_z,
+        &mut shape.max_x,
+        &mut shape.max_y,
+        &mut shape.max_z,
+    ] {
+        let near = (*face + GRID / 2).div_euclid(GRID) * GRID;
+        if (*face - near).abs() <= INSET {
+            *face = near;
+        }
     }
 }
 

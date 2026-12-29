@@ -218,6 +218,33 @@ fn secondary_places_one_into_empty_player_and_storage_cells() {
     }
 }
 
+/// A take the server has not answered in time leaves its half stack placeable.
+#[test]
+fn secondary_places_one_from_an_unanswered_take() {
+    let mut player_runtime = PlayerRuntime(player_state::PlayerState::new(1));
+    let mut runtime = personal_runtime(&mut player_runtime, Some(stack(9, 75)), None);
+    let ledger = runtime.inventory_ledger_mut(&mut player_runtime);
+    ledger.begin_take_count(0, 5).unwrap();
+    assert!(ledger.mark_transport_enqueued(0));
+    runtime.poll_inventory_timeout(&mut player_runtime, INVENTORY_REQUEST_TIMEOUT_MILLIS + 1);
+    let mut app = pointer_app(
+        runtime,
+        InventoryCellHit::Player(1),
+        false,
+        true,
+        &player_runtime,
+    );
+    press(&mut app, MouseButton::Right);
+    app.update();
+    release_and_update(&mut app, MouseButton::Right);
+
+    let ledger = app.world().resource::<PlayerRuntime>().inventory.ledger();
+    assert_eq!(ledger.pending_request_count(), 2);
+    assert_eq!(ledger.displayed_stack(0).map(|stack| stack.count), Some(4));
+    assert_eq!(ledger.displayed_stack(1).map(|stack| stack.count), Some(1));
+    assert_eq!(ledger.cursor_stack().map(|stack| stack.count), Some(4));
+}
+
 #[test]
 fn secondary_rejects_busy_empty_occupied_and_outside_targets() {
     let mut player_runtime = PlayerRuntime(player_state::PlayerState::new(1));
@@ -285,46 +312,6 @@ fn secondary_rejects_busy_empty_occupied_and_outside_targets() {
             .ledger()
             .pending_state(),
         None
-    );
-
-    let mut recovering = personal_runtime(&mut player_runtime, Some(stack(9, 75)), None);
-    assert!(
-        recovering
-            .inventory_ledger_mut(&mut player_runtime)
-            .begin_take_count(0, 5)
-            .is_ok()
-    );
-    assert!(
-        recovering
-            .inventory_ledger_mut(&mut player_runtime)
-            .mark_transport_enqueued(0)
-    );
-    recovering.poll_inventory_timeout(&mut player_runtime, INVENTORY_REQUEST_TIMEOUT_MILLIS + 1);
-    assert!(
-        recovering
-            .inventory_ledger(&player_runtime)
-            .resync_required()
-    );
-    let mut recovering = pointer_app(
-        recovering,
-        InventoryCellHit::Player(0),
-        false,
-        true,
-        &player_runtime,
-    );
-    press(&mut recovering, MouseButton::Right);
-    recovering.update();
-    let recovering_ledger = recovering
-        .world()
-        .resource::<PlayerRuntime>()
-        .inventory
-        .ledger();
-    // The timed-out prediction stays and blocks new gestures until refresh.
-    assert!(recovering_ledger.resync_required());
-    assert_eq!(recovering_ledger.pending_request_count(), 1);
-    assert_eq!(
-        recovering_ledger.cursor_stack().map(|stack| stack.count),
-        Some(5)
     );
 
     for (source, cursor) in [(None, None), (Some(stack(4, 72)), Some(stack(3, 73)))] {

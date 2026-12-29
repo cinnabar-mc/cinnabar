@@ -4,7 +4,7 @@ use std::{
     sync::{Arc, OnceLock},
 };
 pub use use_profile::{
-    EffectiveItemUse, ResolvedUseCooldown, UseCooldownCategory, resolve_item_use,
+    EffectiveItemUse, ResolvedUseCooldown, ShooterUse, UseCooldownCategory, resolve_item_use,
 };
 
 use assets::{ItemStackIdentity, ItemVisualRoute, RuntimeEntityAssets};
@@ -123,6 +123,20 @@ pub struct ActorEquipmentSnapshot {
     pub window_id: u8,
     pub hand: ActorHandedness,
     pub hand_defaulted: bool,
+}
+
+impl ActorEquipmentSnapshot {
+    /// Spawn snapshots have no equipment window.
+    const SPAWN_WINDOW: u8 = u8::MAX;
+
+    /// Players report even an empty hand. Dropped items supply a real stack, while other
+    /// non-player spawns carry an empty placeholder.
+    pub fn reported_item(&self, kind: &protocol::ActorKind) -> Option<&CanonicalItemStack> {
+        (self.window_id != Self::SPAWN_WINDOW
+            || !self.item.identity.is_empty()
+            || matches!(kind, protocol::ActorKind::Player { .. }))
+        .then_some(&self.item)
+    }
 }
 
 /// One worn armor stack with the dye colour its NBT carries.
@@ -359,13 +373,13 @@ impl ItemStateStore {
         }
     }
 
+    /// Seeds the main hand after the actor store has retired any conflicting lifetimes.
     pub(crate) fn insert_spawn(
         &mut self,
         lifetime: ActorLifetimeId,
         sequence: u64,
         stack: NetworkItemStack,
     ) {
-        self.remove_runtime(lifetime.runtime_id);
         let Some(item) = self.canonicalize(&stack) else {
             return;
         };
@@ -383,7 +397,7 @@ impl ItemStateStore {
                 item,
                 inventory_slot: -1,
                 selected_slot: 0,
-                window_id: u8::MAX,
+                window_id: ActorEquipmentSnapshot::SPAWN_WINDOW,
                 hand: ActorHandedness::Right,
                 hand_defaulted: true,
             },
@@ -752,19 +766,10 @@ impl ItemStateStore {
         }
     }
 
+    /// Queues a fresh key. Updates remove the old key first and registry refreshes rebuild the queue.
     fn retain_pending(&mut self, key: EquipmentKey) {
-        if self.pending.len() < MAX_PENDING_ITEM_RESOLUTIONS && !self.pending.contains(&key) {
+        if self.pending.len() < MAX_PENDING_ITEM_RESOLUTIONS {
             self.pending.push_back(key);
-        }
-    }
-
-    fn remove_runtime(&mut self, runtime_id: u64) {
-        self.equipment
-            .retain(|(lifetime, _), _| lifetime.runtime_id != runtime_id);
-        self.pending
-            .retain(|(lifetime, _)| lifetime.runtime_id != runtime_id);
-        if self.persistent_armor_runtime != Some(runtime_id) {
-            self.armor.remove(&runtime_id);
         }
     }
 }

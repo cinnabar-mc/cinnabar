@@ -220,7 +220,7 @@ impl HandLayers {
         self.pages.is_empty()
     }
 
-    /// Draws solid layers, then blended ones, each in the order the pack lists them. The hand's
+    /// Draws solid layers, then blended ones, each in submission order. The hand's
     /// depth is kept when `keep_depth` and cleared otherwise.
     pub(crate) fn draw(
         &self,
@@ -228,6 +228,7 @@ impl HandLayers {
         context: &mut RenderContext,
         view: &HandLayerView<'_>,
         keep_depth: bool,
+        mut capture: Option<&mut masks::hand::Frame>,
     ) {
         let (Some(gpu), Some(pipeline), Some(cache), Some(lightmap)) = (
             world.get_resource::<ActorGpu>(),
@@ -280,17 +281,20 @@ impl HandLayers {
                 else {
                     continue;
                 };
-                let Some(variant) = pipeline
-                    .draw_variant(
-                        view.msaa,
-                        view.scene_target.format(),
-                        span.material,
-                        span.raster,
-                    )
-                    .and_then(|id| cache.get_render_pipeline(id))
-                else {
+                let Some(id) = pipeline.draw_variant(
+                    view.msaa,
+                    view.scene_target.format(),
+                    span.material,
+                    span.raster,
+                ) else {
                     continue;
                 };
+                let Some(variant) = cache.get_render_pipeline(id) else {
+                    continue;
+                };
+                if let Some(frame) = capture.as_deref_mut() {
+                    frame.layer(world, gpu, id, span, group);
+                }
                 pass.set_render_pipeline(variant);
                 pass.set_bind_group(0, frame, &[view.offset]);
                 pass.set_bind_group(2, group, &[]);

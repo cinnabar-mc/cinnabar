@@ -60,6 +60,8 @@ impl TouchFoodHold<'_> {
 #[derive(SystemParam)]
 pub(crate) struct BlockUseContext<'w, 's> {
     food_hold: TouchFoodHold<'w>,
+    #[cfg(not(target_arch = "wasm32"))]
+    deferred: Option<Res<'w, crate::modding::inventory::DeferredSelection>>,
     input: Res<'w, SemanticInputSnapshot>,
     ordered: Option<Res<'w, crate::ordered_interactions::InteractionRuntime>>,
     frame: Res<'w, bevy::diagnostic::FrameCount>,
@@ -93,6 +95,7 @@ pub(crate) fn produce_block_use(
     if !world.contains_resource::<PhysicsCollisionRegistries>() {
         return;
     }
+    follow_reaimed_ray(world);
     crate::ordered_interactions::drain(
         world,
         crate::ordered_interactions::DispatchPhase::BeforeMovement,
@@ -104,6 +107,45 @@ pub(crate) fn produce_block_use(
     } else {
         crate::ordered_interactions::run_cached(world, held::discard_tick_picks, ())
             .expect("block pick retirement resources");
+    }
+}
+
+/// Resume a latched press, never a held repeat, even if the button has since been released.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn resume_unordered_press(world: &mut bevy::prelude::World) {
+    if world.contains_resource::<PhysicsCollisionRegistries>()
+        && world.resource::<BlockUseRuntime>().press_pending()
+    {
+        crate::ordered_interactions::run_cached(world, maintain_block_use, ())
+            .expect("deferred block press resources");
+    }
+}
+
+/// Repicks along the last drawn ray when the server re-aimed or dropped it since, so this frame's
+/// presses and held mining act along the aim its ticks report.
+fn follow_reaimed_ray(world: &mut bevy::prelude::World) {
+    let origin = world.resource::<InteractionOriginSnapshot>();
+    let reaimed = match origin.outbound_ray() {
+        Some(ray) => ray.reaimed(),
+        None => true,
+    };
+    if !reaimed {
+        return;
+    }
+    let origin = origin.clone();
+    let picks = origin.outbound_ray().is_some();
+    if let Some(mut target) = world.get_resource_mut::<crate::melee::MeleeTarget>() {
+        target.follow(&origin);
+    }
+    if picks {
+        world.resource_mut::<BlockUseRuntime>().clear_picks();
+        crate::ordered_interactions::run_cached(world, retain_block_use_pick, ())
+            .expect("block pick resources");
+    } else {
+        // Held use would still act on picks buffered before the server moved the player.
+        world
+            .resource_mut::<BlockUseRuntime>()
+            .discard_pending_picks();
     }
 }
 

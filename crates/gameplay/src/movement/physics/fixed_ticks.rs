@@ -21,6 +21,11 @@ impl LocalPhysicsController {
         }
     }
 
+    /// Keeps `elapsed` for a later frame without running the ticks it completes.
+    pub(in crate::movement) fn defer(&mut self, elapsed: Duration) {
+        self.clock.accumulated_seconds += elapsed.as_secs_f64();
+    }
+
     /// Time already accrued toward the next tick while prediction runs.
     pub(in crate::movement) fn tick_clock(&self) -> Option<TickClock> {
         self.state.is_some().then_some(TickClock {

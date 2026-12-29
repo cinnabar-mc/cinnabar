@@ -17,9 +17,25 @@ pub fn read(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
     open(path)?.read(limit)
 }
 
+/// Private companions cannot alias another component through a hard link.
+pub(crate) fn read_private(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
+    let mut opened = open(path)?;
+    if output::links(&opened.file)? != 1 {
+        return Err(io::Error::other("linked companion"));
+    }
+    opened.read(limit)
+}
+
 /// Resolves directory aliases and opens the leaf without following links.
 #[cfg(unix)]
 fn open(path: &Path) -> io::Result<Opened> {
+    use std::os::unix::ffi::OsStrExt;
+    let bytes = path.as_os_str().as_bytes();
+    // Trailing slashes and directory-navigation leaves never name a regular file, and macOS
+    // `openat(..., O_NOFOLLOW)` can intermittently follow a linked file when given a trailing `/`.
+    if bytes.ends_with(b"/") || bytes.ends_with(b"/.") || bytes.ends_with(b"/..") {
+        return Err(io::Error::other("source path must name a file"));
+    }
     // A macOS file picker grants only the chosen file, so opening its folder could be denied.
     let file = regular(open_unix(rustix::fs::CWD, path, false)?)?;
     Ok(Opened { file })

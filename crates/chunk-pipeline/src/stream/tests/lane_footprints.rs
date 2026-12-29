@@ -19,7 +19,7 @@ const REMOTE: u64 = 9;
 const ITEM: u64 = 10;
 
 /// Wire kinds; adding a `WorldEvent` variant fails to compile here until it gets a sample.
-const KINDS: usize = 51;
+const KINDS: usize = 52;
 
 /// Assigns every wire event a coverage index without accepting unknown variants.
 fn kind(event: &WorldEvent) -> usize {
@@ -77,6 +77,7 @@ fn kind(event: &WorldEvent) -> usize {
         WorldEvent::OpenCommandBlock(_) => 48,
         WorldEvent::ServerFog(_) => 49,
         WorldEvent::ServerPolicy(_) => 50,
+        WorldEvent::TransactionRequest(_) => 51,
         WorldEvent::Equipment(_)
         | WorldEvent::ArmorEquipment(_)
         | WorldEvent::Inventory(_)
@@ -133,7 +134,7 @@ fn item_spawn(runtime_id: u64) -> WorldEvent {
     }))
 }
 
-fn mob_spawn(runtime_id: u64) -> WorldEvent {
+pub(super) fn mob_spawn(runtime_id: u64) -> WorldEvent {
     WorldEvent::Actor(ActorEvent::Spawn(ActorSpawnEvent {
         dimension: 0,
         unique_id: runtime_id as i64,
@@ -316,6 +317,7 @@ fn samples() -> Vec<WorldEvent> {
             requested_sub_chunk_ys: None,
         }),
         WorldEvent::SubChunkReplyAdmission(SubChunkReplyAdmissionEvent {
+            cache_reply_id: 0,
             dimension: 0,
             positions: vec![[0, -4, 0]],
         }),
@@ -404,6 +406,11 @@ fn samples() -> Vec<WorldEvent> {
         movement_effect(LOCAL),
         movement_effect(REMOTE),
         WorldEvent::NetworkStackLatency(1),
+        WorldEvent::TransactionRequest(protocol::TransactionRequestEvent::Actor {
+            actor_runtime_id: REMOTE,
+            action: protocol::ActorUseAction::Interact,
+            hit_position: [0.0; 3],
+        }),
         WorldEvent::SetTime(SetTimeEvent { time: 1 }),
         WorldEvent::WorldSpawn(protocol::WorldSpawnEvent {
             position: [12, 64, -8],
@@ -492,9 +499,7 @@ fn samples() -> Vec<WorldEvent> {
             immediate: true,
             rider_initiated: false,
         }),
-        WorldEvent::ActorPropertySync(ActorPropertySyncEvent {
-            data: Arc::from([]),
-        }),
+        WorldEvent::ActorPropertySync(ActorPropertySyncEvent::SyncActorProperty(Arc::from([]))),
         WorldEvent::Ui(UiEvent::ShowCredits(ShowCreditsEvent { runtime_id: LOCAL })),
         WorldEvent::Ui(UiEvent::PlayerGameMode {
             actor_unique_id: LOCAL as i64,
@@ -659,7 +664,7 @@ fn drain(stream: &mut WorldStream) -> (Consumers, String) {
     while let Some(shape) = stream.pop_primitive_shapes() {
         shapes.push(shape);
     }
-    let cooldowns: Vec<_> = std::iter::from_fn(|| stream.pop_item_cooldown()).collect();
+    let cooldowns: Vec<_> = std::iter::from_fn(|| stream.pop_item_cooldown(u64::MAX)).collect();
     // Stream identities differ per fixture instance, not by actor state.
     let contents =
         format!("{controls:?}{ui:?}{audio:?}{camera:?}{particles:?}{shapes:?}{cooldowns:?}")
@@ -862,4 +867,32 @@ fn record_sound_waits_for_a_held_item_registry_update() {
     complete_pending_decode_jobs(&mut stream);
     assert!(stream.order.is_finished(sequence + 2));
     assert_eq!(stream.take_committed_audio().len(), 1);
+}
+
+/// A transaction's reply names the held item, so it waits for an inventory event behind a sign
+/// whose column is still decoding.
+#[test]
+fn transaction_waits_for_a_held_inventory_event() {
+    let (mut stream, sequence) = fixture();
+    stream.submit(sequence, inline_air_event(1)).unwrap();
+    stream
+        .submit(
+            sequence + 1,
+            WorldEvent::OpenSign(OpenSignEvent {
+                dimension: 0,
+                position: [16, -64, 0],
+                front: true,
+            }),
+        )
+        .unwrap();
+    stream.commit(sequence + 2).unwrap();
+    stream
+        .submit(
+            sequence + 3,
+            WorldEvent::TransactionRequest(protocol::TransactionRequestEvent::UseItem { slot: 0 }),
+        )
+        .unwrap();
+    assert!(stream.take_committed_controls().is_empty());
+    complete_pending_decode_jobs(&mut stream);
+    assert_eq!(stream.take_committed_controls().len(), 1);
 }

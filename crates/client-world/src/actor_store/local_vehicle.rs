@@ -1,7 +1,7 @@
-//! The boat the local player steers. The client predicts its pose, so server movement lands
-//! on it only when the server teleports or forces the move; which boat that is follows the
-//! current links. Server changes to the boat advance its [`VehicleRevision`], which
-//! prediction follows.
+//! The boat or horse the local player steers. The client predicts its pose, so server movement
+//! lands on it only when the server teleports or forces the move; which vehicle that is follows
+//! the current links. Server changes to it advance its [`VehicleRevision`], which prediction
+//! follows.
 
 use protocol::ActorMoveEvent;
 use protocol_ids::ActorFlag;
@@ -37,7 +37,7 @@ pub struct LocalVehicleFeed {
     pub yaw: f32,
     /// Displacement per tick.
     pub velocity: [f32; 3],
-    /// Where the boat renders this frame, on the rider's physics clock rather than the
+    /// Where the vehicle renders this frame, on the rider's physics clock rather than the
     /// remote actors' clock, so it stays under its rider.
     pub render_position: [f32; 3],
     pub render_yaw: f32,
@@ -50,10 +50,13 @@ pub(super) struct LocalVehicle {
     /// The vehicle the latest feed predicted. Its changes count even while the local player
     /// does not steer it, so a prediction resumed after regaining control restarts from them.
     predicted: Option<u64>,
-    /// The accepted feed's render pose, which holds the boat's displayed pose through actor
+    /// The pose the server's moves of the predicted vehicle add up to, refused ones included. A
+    /// move that names only some axes keeps the others from here.
+    streamed: Option<ActorPose>,
+    /// The accepted feed's render pose, which holds the vehicle's displayed pose through actor
     /// ticks.
     render: Option<(u64, ActorPose)>,
-    /// Passengers held on the boat's render pose, released with it.
+    /// Passengers held on the vehicle's render pose, released with it.
     held_passengers: Vec<u64>,
     /// The local player after it got off its vehicle on the client, until the server's links
     /// for it change: the client's one record of that leave, which
@@ -65,6 +68,19 @@ pub(super) struct LocalVehicle {
     /// inside the vehicle's box would otherwise be pushed out of it. The caller releases it
     /// once the player's box no longer overlaps the vehicle.
     pub(super) passed_through: Option<(i64, i64)>,
+}
+
+impl LocalVehicle {
+    /// The streamed pose of `runtime_id` while the client predicts it.
+    pub(super) fn streamed_pose(&self, runtime_id: u64) -> Option<ActorPose> {
+        self.streamed.filter(|_| self.predicted == Some(runtime_id))
+    }
+
+    pub(super) fn note_streamed_pose(&mut self, runtime_id: u64, pose: ActorPose) {
+        if self.predicted == Some(runtime_id) {
+            self.streamed = Some(pose);
+        }
+    }
 }
 
 impl ActorStore {
@@ -127,26 +143,24 @@ impl ActorStore {
             && self.riding.rider_to_ridden.contains_key(&local)
     }
 
-    /// The boat the local player currently steers, from the current links; the client
+    /// The vehicle the local player currently steers, from the current links; the client
     /// predicts it while this holds.
-    pub(crate) fn local_steered_boat(&self) -> Option<u64> {
+    pub(crate) fn local_steered_vehicle(&self) -> Option<u64> {
         let local = self
             .actors
             .get(&self.remote_state_excluded_runtime_id?)?
             .unique_id;
         let vehicle = self.ridden_unique_id(local)?;
-        if !self.rider_controls_vehicle(local) {
-            return None;
-        }
-        let boat = self.snapshot_by_unique(vehicle)?;
-        (boat.entity_fact.native_class == assets::facts::entity::NativeEntityClass::Boat)
-            .then_some(boat.runtime_id)
+        self.rider_controls_vehicle(local)
+            .then(|| self.snapshot_by_unique(vehicle))
+            .flatten()
+            .map(|vehicle| vehicle.runtime_id)
     }
 
-    /// Drives the predicted pose of the boat the local player steers. A feed for another
+    /// Drives the predicted pose of the vehicle the local player steers. A feed for another
     /// actor, or one predicted before the latest server move, is ignored. Actor ticks land on
-    /// the fed tick pose, which prediction restarts from, while the boat displays the fed
-    /// render pose.
+    /// the fed tick pose, which prediction restarts from, while the vehicle displays the
+    /// fed render pose.
     pub(crate) fn sync_local_vehicle(&mut self, feed: Option<LocalVehicleFeed>) {
         self.release_local_vehicle_render();
         let Some(feed) = feed.filter(|feed| {
@@ -158,10 +172,17 @@ impl ActorStore {
                 .all(|value| value.is_finite())
         }) else {
             self.riding.local_vehicle.predicted = None;
+            self.riding.local_vehicle.streamed = None;
             return;
         };
-        self.riding.local_vehicle.predicted = Some(feed.runtime_id);
-        if self.local_steered_boat() != Some(feed.runtime_id)
+        if self.riding.local_vehicle.predicted != Some(feed.runtime_id) {
+            self.riding.local_vehicle.predicted = Some(feed.runtime_id);
+            self.riding.local_vehicle.streamed = self
+                .actors
+                .get(&feed.runtime_id)
+                .map(ActorSnapshot::last_received_pose);
+        }
+        if self.local_steered_vehicle() != Some(feed.runtime_id)
             || feed.revision != self.riding.local_vehicle.revision
         {
             return;
@@ -188,7 +209,7 @@ impl ActorStore {
         self.show_local_vehicle_render();
     }
 
-    /// The yaw the predicted boat `runtime_id` renders at this frame, from its latest feed.
+    /// The yaw the predicted vehicle `runtime_id` renders at this frame, from its latest feed.
     pub(super) fn local_vehicle_render_yaw(&self, runtime_id: u64) -> Option<f32> {
         self.riding
             .local_vehicle
@@ -197,7 +218,7 @@ impl ActorStore {
             .map(|(_, pose)| pose.yaw)
     }
 
-    /// Whether `runtime_id` is the predicted boat held at its fed render pose.
+    /// Whether `runtime_id` is the predicted vehicle held at its fed render pose.
     pub(super) fn local_vehicle_renders_on_rider_clock(&self, runtime_id: u64) -> bool {
         self.riding
             .local_vehicle
@@ -205,7 +226,7 @@ impl ActorStore {
             .is_some_and(|(predicted, _)| predicted == runtime_id)
     }
 
-    /// Holds the predicted boat at its fed render pose, whatever the actor clock's point
+    /// Holds the predicted vehicle at its fed render pose, whatever the actor clock's point
     /// between ticks.
     pub(super) fn show_local_vehicle_render(&mut self) {
         let Some((runtime_id, pose)) = self.riding.local_vehicle.render else {
@@ -226,8 +247,8 @@ impl ActorStore {
         self.riding.local_vehicle.held_passengers = self.hold_passengers_on(runtime_id);
     }
 
-    /// Holds the predicted boat's pick state at its fed render pose, as each actor tick holds
-    /// the live boat, so picks seat its passengers where they are drawn.
+    /// Holds the predicted vehicle's pick state at its fed render pose, as each actor tick holds
+    /// the live one, so picks seat its passengers where they are drawn.
     pub(super) fn hold_local_vehicle_pick(&mut self) {
         let Some((runtime_id, pose)) = self.riding.local_vehicle.render else {
             return;
@@ -242,28 +263,28 @@ impl ActorStore {
         }
     }
 
-    /// Returns a boat no longer fed to its ticked pose and body yaw.
+    /// Returns a vehicle no longer fed to its ticked pose and body yaw.
     fn release_local_vehicle_render(&mut self) {
-        let boat = self
+        let vehicle = self
             .riding
             .local_vehicle
             .render
             .take()
             .map(|(runtime_id, _)| runtime_id);
         let passengers = std::mem::take(&mut self.riding.local_vehicle.held_passengers);
-        for runtime_id in boat.into_iter().chain(passengers) {
+        for runtime_id in vehicle.into_iter().chain(passengers) {
             if let Some(actor) = self.actors.get_mut(&runtime_id) {
                 actor.status.predicted_render_yaw = None;
             }
         }
     }
 
-    /// Whether a server move applies. Moves of the boat the local player steers and the
+    /// Whether a server move applies. Moves of the vehicle the local player steers and the
     /// client predicts apply only when they teleport or are forced; until prediction feeds
-    /// it, the boat keeps its streamed movement.
+    /// it, the vehicle keeps its streamed movement.
     pub(super) fn admit_local_vehicle_move(&mut self, movement: &ActorMoveEvent) -> bool {
         if self.riding.local_vehicle.predicted == Some(movement.runtime_id)
-            && self.local_steered_boat() == Some(movement.runtime_id)
+            && self.local_steered_vehicle() == Some(movement.runtime_id)
             && !movement.teleported
             && !movement.force_local_move
         {
@@ -274,7 +295,7 @@ impl ActorStore {
     }
 
     /// Advances the pose revision when the server moved or respawned the steered or last
-    /// predicted boat, so prediction restarts from the change.
+    /// predicted vehicle, so prediction restarts from the change.
     pub(super) fn note_local_vehicle_pose(&mut self, runtime_id: u64) {
         if self.tracks_local_vehicle(runtime_id) {
             self.riding.local_vehicle.revision.pose =
@@ -283,7 +304,8 @@ impl ActorStore {
         }
     }
 
-    /// Advances the motion revision when the server set the steered or last predicted boat's
+    /// Advances the motion revision when the server set the steered or last predicted
+    /// vehicle's
     /// motion, so prediction takes it without losing its pose.
     pub(super) fn note_local_vehicle_motion(&mut self, runtime_id: u64) {
         if self.tracks_local_vehicle(runtime_id) {
@@ -294,7 +316,7 @@ impl ActorStore {
 
     fn tracks_local_vehicle(&self, runtime_id: u64) -> bool {
         self.riding.local_vehicle.predicted == Some(runtime_id)
-            || self.local_steered_boat() == Some(runtime_id)
+            || self.local_steered_vehicle() == Some(runtime_id)
     }
 
     /// Counts server changes to the predicted vehicle.

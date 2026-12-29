@@ -584,12 +584,15 @@ jobs:
         with:
           name: linux-${{ matrix.arch }}
           path: ${{ runner.temp }}/${{ env.RELEASE_ASSET }}
+          # The AppImage and symbol ZIP are already compressed.
+          compression-level: 0
           if-no-files-found: error
       - if: steps.symbols.outputs.archived == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: symbols-linux-${{ matrix.arch }}
           path: ${{ runner.temp }}/${{ env.SYMBOLS_ASSET }}
+          compression-level: 0
           if-no-files-found: error
 
       - name: Upload Rust build timings

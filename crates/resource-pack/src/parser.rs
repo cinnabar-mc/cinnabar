@@ -22,7 +22,7 @@ use crate::{
     container::ContainerEntry,
     crypto::ContentKey,
     manifest::{IdentityPolicy, Version, read_manifest_with_policy},
-    pack::{ArchiveBytes, EntryIndex, MemberRange, PackZip, ValidatedPack},
+    pack::{ArchiveBytes, EntryIndex, MemberRange, PackIndex, PackZip, ValidatedPack},
     read_cache::{MAX_CACHED_CONTAINER_BYTES, ReadCache},
 };
 #[cfg(feature = "handoff")]
@@ -127,8 +127,8 @@ pub(super) fn validate_stack(
             .par_iter_mut()
             .map(|(_, archive)| {
                 let identity =
-                    Version::parse(&archive.version).map(|version| (archive.pack_id, version));
-                if identity.is_some_and(|id| seen.contains(&id)) {
+                    Version::canonical(&archive.version).map(|version| (archive.pack_id, version));
+                if identity.as_ref().is_some_and(|id| seen.contains(id)) {
                     return Err(AdmissionError::DuplicatePack);
                 }
                 let key = ArchiveKey::advertised(archive.content_key.expose())?;
@@ -140,9 +140,9 @@ pub(super) fn validate_stack(
             .collect::<Vec<_>>();
         for ((stack_index, archive), indexed) in batch.drain(..).zip(indexes) {
             let identity =
-                Version::parse(&archive.version).map(|version| (archive.pack_id, version));
+                Version::canonical(&archive.version).map(|version| (archive.pack_id, version));
             // An earlier member of this batch can win even if the later directory is malformed.
-            if identity.is_some_and(|id| seen.contains(&id)) {
+            if identity.as_ref().is_some_and(|id| seen.contains(id)) {
                 rejections.push(PackRejection {
                     stack_index,
                     reason: AdmissionError::DuplicatePack,
@@ -371,6 +371,11 @@ fn index_archive(
     })
 }
 
+/// Admission finishes the index before the pack can be cloned or published.
+fn admission_index(index: &mut Arc<PackIndex>) -> &mut PackIndex {
+    Arc::get_mut(index).expect("pack has not been shared")
+}
+
 /// Applies aggregate bounds before opening the manifest or inflating container entries.
 fn admit_index(
     pack_id: Uuid,
@@ -408,6 +413,7 @@ fn admit_index(
     let mut pack = ValidatedPack {
         pack_id,
         version: identity.version_text().into(),
+        cache_version: Box::default(),
         sub_pack_name: sub_pack_name.into(),
         archive_bytes,
         declared_bytes: declared,
@@ -416,9 +422,11 @@ fn admit_index(
         content_hash: Arc::default(),
         reads: caches.files,
         containers: caches.containers,
-        files: rooted,
-        folded: HashMap::new(),
-        file_order: Box::default(),
+        index: Arc::new(PackIndex {
+            files: rooted,
+            folded: HashMap::new(),
+            file_order: Box::default(),
+        }),
         keys: Arc::default(),
         admitted_entry_count: expected_entries,
         skipped_entries: skipped,
@@ -431,7 +439,8 @@ fn admit_index(
     )?;
     let file_keys = store_file_keys(&mut pack.keys, keys);
     if let Some(&key) = file_keys.get(manifest_path) {
-        pack.files
+        admission_index(&mut pack.index)
+            .files
             .get_mut(manifest_path)
             .expect("root manifest")
             .key = Some(key);
@@ -440,6 +449,10 @@ fn admit_index(
         .read_file(manifest_path)?
         .ok_or(AdmissionError::MissingManifest)?;
     let manifest = read_manifest_with_policy(&manifest_bytes, pack_id, &identity)?;
+    pack.cache_version = identity.cache_version(&manifest_bytes)?.into();
+    if matches!(identity, IdentityPolicy::Manifest(_)) {
+        pack.version = pack.cache_version.clone();
+    }
     let selected = if let Some(memory) = memory {
         crate::subpacks::supported(&manifest.subpacks, sub_pack_name, memory)
     } else {
@@ -457,15 +470,15 @@ fn admit_index(
                 .iter()
                 .any(|pack| pack.folder != selected && pack.folder.eq_ignore_ascii_case(selected)),
     };
-    if pack
-        .files
+    let files = &mut admission_index(&mut pack.index).files;
+    if files
         .keys()
         .any(|path| is_subpack_manifest(path) && mounted.logical_path(path).is_some())
     {
         return Err(AdmissionError::InvalidSubpack);
     }
     let mut has_loose_aliases = false;
-    pack.files.retain(|path, _| {
+    files.retain(|path, _| {
         let Some(folder) = subpack_folder(path) else {
             return true;
         };
@@ -474,7 +487,7 @@ fn admit_index(
         keep
     });
     if has_loose_aliases && key.is_some() {
-        pack.skipped_entries += mounted.dedup_loose_files(&mut pack.files);
+        pack.skipped_entries += mounted.dedup_loose_files(files);
     }
     containers.retain(|container| {
         // Only the selected subpack is mounted, so the others are never decoded.
@@ -497,21 +510,22 @@ fn admit_index(
         return Err(AdmissionError::InvalidContentKey);
     }
     let subpack_keys = store_file_keys(&mut pack.keys, keys);
+    let index = admission_index(&mut pack.index);
     if !file_keys.is_empty() || !subpack_keys.is_empty() {
-        attach_file_keys(&mut pack.files, &file_keys, mounted, &subpack_keys);
+        attach_file_keys(&mut index.files, &file_keys, mounted, &subpack_keys);
     }
-    pack.files = logical_files(&pack.files, mounted)?;
+    index.files = logical_files(&index.files, mounted)?;
     if memory.is_some() {
         pack.sub_pack_name = selected.into();
     }
-    pack.folded = pack
+    index.folded = index
         .files
         .keys()
         .map(|path| (path.to_ascii_lowercase().into_boxed_str(), path.clone()))
         .collect();
-    let mut file_order = pack.files.keys().cloned().collect::<Vec<_>>();
+    let mut file_order = index.files.keys().cloned().collect::<Vec<_>>();
     file_order.sort_unstable();
-    pack.file_order = file_order.into_boxed_slice();
+    index.file_order = file_order.into_boxed_slice();
     let declared = pack.declared_bytes;
     Ok((pack, declared))
 }
@@ -617,6 +631,7 @@ fn expand_brarchives(
         return Ok(false);
     }
     let mut folded = pack
+        .index
         .files
         .keys()
         .map(|path| (path.to_ascii_lowercase(), path.clone()))
@@ -692,6 +707,7 @@ fn index_brarchive(
     let mut member_bytes = 0u64;
     let mut unreadable_index = false;
     let mut table = Box::<[u8]>::default();
+    let files = &mut admission_index(&mut pack.index).files;
     for start in (table_start..content_start).step_by(BRARCHIVE_DESCRIPTOR_BYTES) {
         let position = (start - table_start) as usize % BRARCHIVE_TABLE_CHUNK_BYTES;
         if position == 0 {
@@ -739,7 +755,7 @@ fn index_brarchive(
             .entry(logical.to_ascii_lowercase())
             .or_insert_with(|| logical.clone())
             .clone();
-        let replaced = pack.files.get(&path);
+        let replaced = files.get(&path);
         if replaced.is_some_and(|entry| entry.member.is_some()) || is_subpack_manifest(&path) {
             pack.skipped_entries += 1;
             continue;
@@ -749,7 +765,7 @@ fn index_brarchive(
         room.check(pack.admitted_entry_count, pack.declared_bytes)?;
         member_bytes += len;
         let respelled_from = (path != logical).then_some(logical);
-        pack.files.insert(
+        files.insert(
             path,
             EntryIndex {
                 archive_index: archive.archive_index,

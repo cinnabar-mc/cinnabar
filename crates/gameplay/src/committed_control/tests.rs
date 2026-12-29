@@ -5,6 +5,7 @@ use client_world::ResolvedServerPosition;
 
 mod eased_move;
 mod local_actor_movement;
+mod turned_teleport;
 mod vehicle_correction;
 
 /// A world that rejects any unintended spatial query during non-replay controls.
@@ -416,7 +417,7 @@ impl CollisionWorld for CountingAir {
 
 /// A delayed update that changes movement and liquid speeds replays history once.
 #[test]
-fn a_combined_delayed_speed_update_replays_once() {
+fn a_delayed_speed_update_replays_nothing_by_itself() {
     let replay_queries = |underwater: Option<f64>| {
         let (mut movement, mut physics, mut effects, mut speed) = owners();
         for _ in 0..4 {
@@ -453,9 +454,84 @@ fn a_combined_delayed_speed_update_replays_once() {
         );
         world.0.get()
     };
-    let movement_only = replay_queries(None);
-    assert!(movement_only > 0, "the delayed movement speed replays");
-    assert_eq!(replay_queries(Some(0.05)), movement_only);
+    assert_eq!(replay_queries(None), 0);
+    assert_eq!(replay_queries(Some(0.05)), 0);
+}
+
+/// Only a newest-tick speed change survives a rewind before the next tick.
+#[test]
+fn a_repeated_speed_counts_after_one_for_the_newest_tick() {
+    let run = |state: &mut CommittedGameplayState<'_>| {
+        let tick = std::time::Duration::from_millis(50);
+        let frame = state
+            .physics
+            .advance(tick, sim::MovementInput::default(), &OpenAir);
+        assert_eq!(frame.completed_ticks, 1, "{:?}", frame.blocked);
+        for sample in frame.samples {
+            state.movement.enqueue_completed_physics(sample).unwrap();
+        }
+    };
+    let rewind = |state: &mut CommittedGameplayState<'_>| {
+        crate::movement::reconcile_timeline_rewind(state.movement, state.physics, 101, &OpenAir)
+            .unwrap();
+        state.physics.publish_replayed_movement_speed(state.speed);
+    };
+    let send = |state: &mut CommittedGameplayState<'_>, sequence, tick, attribute| {
+        state.apply(
+            CommittedControlEvent::LocalMovementSpeed {
+                sequence,
+                dimension: 0,
+                movement: Some(attribute),
+                movement_received: true,
+                underwater: None,
+                lava: None,
+                modifiers: Default::default(),
+                tick,
+            },
+            &OpenAir,
+            |_| {},
+        );
+    };
+    let slow = attribute(f64::from(0.1_f32), 0.1, None);
+    let steady = attribute(f64::from(0.15_f32), 0.15, None);
+    let fast = attribute(f64::from(0.2_f32), 0.2, None);
+    for (stamp, expected) in [(104, slow), (105, steady)] {
+        let (mut movement, mut physics, mut effects, mut speed) = owners();
+        let mut state = CommittedGameplayState {
+            movement: &mut movement,
+            physics: &mut physics,
+            effects: &mut effects,
+            speed: &mut speed,
+            session_generation: 7,
+            dimension: 0,
+            dimension_transfer_active: false,
+        };
+        for _ in 0..4 {
+            run(&mut state);
+        }
+        send(&mut state, 1, 101, slow);
+        send(&mut state, 2, 103, steady);
+        rewind(&mut state);
+        assert!(state.physics.recorded_speed_matches(102, &slow));
+        assert_eq!(state.speed.current(), Some(steady.current));
+
+        send(&mut state, 3, stamp, fast);
+        assert_eq!(state.speed.current(), Some(fast.current));
+        assert_eq!(
+            state.physics.recorded_speed_matches(102, &slow),
+            stamp == 104
+        );
+        rewind(&mut state);
+        assert!(state.physics.recorded_speed_matches(102, &slow));
+        run(&mut state);
+        assert_eq!(state.speed.current(), Some(steady.current));
+        send(&mut state, 4, 102, slow);
+        assert_eq!(
+            state.speed.current(),
+            Some(expected.current),
+            "stamp {stamp}"
+        );
+    }
 }
 
 /// A Speed amplifier update refreshes the effective attribute without a sprint edge.
@@ -550,12 +626,14 @@ fn an_applied_vehicle_correction_resets_presentation() {
                 width: 1.4,
                 height: 0.455,
                 height_offset: 0.375,
-            },
+            }
+            .into(),
             position: [0.5, 2.0, 0.5],
             yaw: 0.0,
             velocity: [0.0; 3],
             seat: [0.0, -0.2, 0.0],
             revision: client_world::VehicleRevision { pose: 0, motion: 0 },
+            placed_at: 0,
         },
         100,
     );
@@ -610,5 +688,71 @@ fn an_applied_vehicle_correction_resets_presentation() {
     ];
     for (axis, expected) in position.iter().zip(seat) {
         assert!((axis - expected).abs() < 1.0e-5, "{position:?}");
+    }
+}
+
+/// An effect id no client knows leaves history alone, so a later correction still rewinds from
+/// its own tick. A known one that starts rewinds from its stamp.
+#[test]
+fn an_unknown_effect_does_not_move_the_start_of_a_rewind() {
+    for (effect_id, rewinds_from) in [
+        (1_000, 103),
+        (protocol_ids::Effect::Levitation.wire_value(), 101),
+    ] {
+        let (mut movement, mut physics, mut effects, mut speed) = owners();
+        for _ in 0..4 {
+            let frame = physics.advance(
+                simulation_clock::TICK_DURATION,
+                Default::default(),
+                &eased_move::Floor,
+            );
+            for sample in frame.samples {
+                movement.enqueue_completed_physics(sample).unwrap();
+            }
+        }
+        let effect = protocol::ActorEffectEvent {
+            dimension: 0,
+            actor_runtime_id: 42,
+            action: protocol::ActorEffectAction::Add,
+            effect_id,
+            amplifier: 0,
+            particles: false,
+            ambient: false,
+            duration_ticks: 100,
+            tick: 101,
+        };
+        CommittedGameplayState {
+            movement: &mut movement,
+            physics: &mut physics,
+            effects: &mut effects,
+            speed: &mut speed,
+            session_generation: 7,
+            dimension: 0,
+            dimension_transfer_active: false,
+        }
+        .apply(
+            CommittedControlEvent::LocalMovementEffect {
+                sequence: 1,
+                event: effect,
+            },
+            &eased_move::Floor,
+            |_| {},
+        );
+        let [x, y, z] = physics.sample_at(103).unwrap().position;
+        let correction = crate::movement::PhysicsAnchor {
+            network_position: [x + 1.0, y, z],
+            tick: 103,
+            on_ground: true,
+            velocity: Some([0.0; 3]),
+        };
+        crate::movement::record_prediction_correction(&movement, &mut physics, correction).unwrap();
+        assert_eq!(
+            crate::movement::settle_server_writes(&mut movement, &mut physics, &eased_move::Floor),
+            Some(PhysicsCorrectionOutcome::Replayed {
+                corrected_tick: rewinds_from,
+                replayed_ticks: 104 - rewinds_from as usize,
+            }),
+            "effect {effect_id}"
+        );
     }
 }

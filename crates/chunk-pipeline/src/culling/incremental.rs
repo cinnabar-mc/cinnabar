@@ -4,6 +4,10 @@ use super::{grid::GraphChange, *};
 /// served this many updates, so exact visibility returns within a bounded number of frames.
 pub(super) const SUPERSET_UPDATE_LIMIT: u32 = 16;
 
+/// Exits one update may explore on the caller, as grid cells per exit: a small part of what
+/// copying the grid costs. Larger searches run on the worker and never truncate visibility.
+pub(super) const CELLS_PER_INLINE_EXIT: usize = 8;
+
 /// Extends `visible` for graph changes, or fills `replacement` and returns true for a full
 /// rebuild. Additions and gained connections extend the retained traversal exactly. Removals
 /// and lost connections can only shrink what is reachable, so `visible` stays a superset of the
@@ -48,6 +52,7 @@ pub(super) fn update_incrementally(
     allow_camera_superset: bool,
 ) -> RetainedUpdate {
     scratch.added_visible.clear();
+    scratch.removed_visible.clear();
     scratch.work = CaveVisibilityWork::default();
     let checkpoint = grid.checkpoint();
     let moved = scratch.camera != Some(camera);
@@ -92,7 +97,7 @@ pub(super) fn update_incrementally(
         }
     }
     let limit = if allow_camera_superset {
-        MAX_INCREMENTAL_EXITS
+        grid.cell_count() / CELLS_PER_INLINE_EXIT
     } else {
         usize::MAX
     };
@@ -100,10 +105,25 @@ pub(super) fn update_incrementally(
         return RetainedUpdate::Invalid;
     }
     let rebuild = if moved && scratch.camera_present && !outward_move {
-        let Some(seeds) = camera::covered_seeds(camera, grid, scratch) else {
-            return RetainedUpdate::Invalid;
-        };
-        scratch.superset_updates.is_some() || !camera::same_region(camera, seeds, grid, scratch)
+        match camera::covered_seeds(camera, grid, scratch) {
+            Some(seeds) => {
+                scratch.superset_updates.is_some()
+                    || !camera::same_region(camera, seeds, grid, scratch)
+            }
+            None if !allow_camera_superset => return RetainedUpdate::Invalid,
+            // Adding what the camera's own exits reach covers the new region without showing
+            // every loaded section until the worker replies.
+            None => {
+                if let Some((node, bits)) = scratch.node(grid, camera) {
+                    let cells = grid.cell_count() as u32;
+                    scratch.reach(cells, camera, node, touched_faces(bits));
+                }
+                if !propagate(grid, scratch, limit) {
+                    return RetainedUpdate::Invalid;
+                }
+                true
+            }
+        }
     } else {
         outward_move
     };
@@ -135,6 +155,9 @@ pub(super) fn update_incrementally(
             }
         }
     }
+    if scratch.built_outward_only && scratch.camera_present {
+        refresh_neighbours(camera, grid, scratch, visible);
+    }
     scratch.checkpoint = checkpoint;
     if scratch
         .superset_updates
@@ -146,8 +169,27 @@ pub(super) fn update_incrementally(
     }
 }
 
-/// Larger openings are searched on the worker. They must never truncate visibility.
-const MAX_INCREMENTAL_EXITS: usize = 4096;
+/// Follows a camera move or a changed graph with the sections shown for being next to the camera.
+/// Every section a search from here could reach is already marked reached, so hiding is safe.
+fn refresh_neighbours(
+    camera: SubChunkKey,
+    grid: &ConnectivityGrid,
+    scratch: &mut CaveVisibilityScratch,
+    visible: &mut CaveVisibleSet,
+) {
+    let mut removed = std::mem::take(&mut scratch.removed_visible);
+    visible.retire_neighbours(
+        |key| beside(camera, key),
+        |key| reached_state(key, grid, scratch) & REACHED != 0,
+        &mut removed,
+    );
+    scratch.removed_visible = removed;
+    for key in loaded_neighbours(camera, grid) {
+        if visible.insert_neighbour(key) {
+            scratch.added_visible.push(key);
+        }
+    }
+}
 
 /// While all loaded cells are visible, only new cells can need a visibility change.
 pub(super) fn extend_unproven(
@@ -161,6 +203,7 @@ pub(super) fn extend_unproven(
         return false;
     }
     scratch.added_visible.clear();
+    scratch.removed_visible.clear();
     for change in grid.changes_since(offset) {
         if let GraphChange::Opened(key) = *change {
             scratch.work.additions += 1;

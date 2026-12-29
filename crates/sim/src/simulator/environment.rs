@@ -187,12 +187,12 @@ pub(super) fn sample_primary(
 pub(super) fn sample(
     world: &(impl CollisionWorld + ?Sized),
     position: Vec3,
+    width: f64,
     height: f64,
     liquid_contact_height: Option<f64>,
 ) -> Result<SampledEnvironment, WorldQueryError> {
-    let player = Aabb::player_with_height_at(position, height);
-    let liquid_player =
-        Aabb::player_with_height_at(position, liquid_contact_height.unwrap_or(height));
+    let player = Aabb::standing_at(position, width, height);
+    let liquid_player = Aabb::standing_at(position, width, liquid_contact_height.unwrap_or(height));
     let contact = Aabb::new(
         player.min.component_min(liquid_player.min),
         player.max.component_max(liquid_player.max),
@@ -316,7 +316,7 @@ pub(super) fn sample(
 }
 
 /// Vanilla keeps the default friction over air, such as with the feet probe past a block edge.
-fn probes_air(
+pub(super) fn probes_air(
     world: &(impl CollisionWorld + ?Sized),
     block: [i32; 3],
     identity: &mut WorldCollisionIdentity,
@@ -401,33 +401,51 @@ fn is_slowdown_plant(facts: &crate::BlockPhysicsFacts) -> bool {
 #[serde(deny_unknown_fields)]
 pub(super) struct StuckContact {
     pub cobweb: bool,
-    /// Merged multiplier of every slowing block other than cobwebs.
-    pub other: Option<[f32; 3]>,
+    /// Merged multiplier of powder snow.
+    pub snow: Option<[f32; 3]>,
+    /// Merged multiplier of berry bushes, which replays repeat as the tick first met them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bush: Option<[f32; 3]>,
 }
 
 impl StuckContact {
-    fn of(layers: &[crate::BlockPhysicsFacts]) -> Self {
+    pub(super) fn of(layers: &[crate::BlockPhysicsFacts]) -> Self {
         let mut contact = Self::default();
         for facts in layers {
             if facts.flags.contains(BlockPhysicsFlags::COBWEB) {
                 contact.cobweb = true;
-            } else if facts.flags.contains(BlockPhysicsFlags::POWDER_SNOW)
-                || is_slowdown_plant(facts)
-            {
-                let horizontal = facts.horizontal_speed_factor as f32;
-                contact.other = Some(merge_stuck(
-                    contact.other,
-                    [horizontal, facts.vertical_speed_factor as f32, horizontal],
-                ));
+                continue;
             }
+            let slowed = if facts.flags.contains(BlockPhysicsFlags::POWDER_SNOW) {
+                &mut contact.snow
+            } else if is_slowdown_plant(facts) {
+                &mut contact.bush
+            } else {
+                continue;
+            };
+            let horizontal = facts.horizontal_speed_factor as f32;
+            *slowed = Some(merge_stuck(
+                *slowed,
+                [horizontal, facts.vertical_speed_factor as f32, horizontal],
+            ));
         }
         contact
     }
 
+    /// Merged multiplier of every slowing block other than cobwebs.
+    pub fn other(self) -> Option<[f32; 3]> {
+        match (self.snow, self.bush) {
+            (Some(snow), Some(bush)) => Some(merge_stuck(Some(snow), bush)),
+            (snow, bush) => snow.or(bush),
+        }
+    }
+
     pub fn merge(&mut self, next: Self) {
         self.cobweb |= next.cobweb;
-        if let Some(next) = next.other {
-            self.other = Some(merge_stuck(self.other, next));
+        for (slowed, next) in [(&mut self.snow, next.snow), (&mut self.bush, next.bush)] {
+            if let Some(next) = next {
+                *slowed = Some(merge_stuck(*slowed, next));
+            }
         }
     }
 }
@@ -474,8 +492,8 @@ fn active_surface_response(
         {
             SurfaceResponse::None
         }
-        // Carpets only redirect the jump probe.
-        SurfaceResponse::Carpet => SurfaceResponse::None,
+        // Carpets only redirect the jump probe, and lily pads only slow boats.
+        SurfaceResponse::Carpet | SurfaceResponse::LilyPad => SurfaceResponse::None,
         response => response,
     }
 }

@@ -11,6 +11,7 @@ mod depth_smaa;
 mod gpu_snapshot;
 pub use depth_smaa::DepthSmaaPlugin;
 mod lighting;
+mod lightmap_texture;
 
 #[cfg(test)]
 mod render_test_support;
@@ -48,6 +49,7 @@ pub use gpu_timing::{DetailedGpuTiming, GpuTimingPlugin};
 mod dropped_item_render;
 mod frame_boundary;
 mod hand_rig_render;
+mod held_flipbook;
 pub use device_poll::{FrameCompletion, FrameSubmissions, FrameWork};
 pub use frame_boundary::{FrameEnd, FrameStart};
 #[cfg(not(target_arch = "wasm32"))]

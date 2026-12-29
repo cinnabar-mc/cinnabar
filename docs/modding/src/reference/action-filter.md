@@ -32,7 +32,7 @@ enum filtered-action {
 
 ### `transition-kind`
 
-Repeat is an authorized pulse on physically held attack, not another device press.
+Repeat is an authorized pulse or a use tap with held-after false.
 
 ```wit
 enum transition-kind {

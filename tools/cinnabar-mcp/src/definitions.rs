@@ -1,5 +1,6 @@
 //! Tool names, descriptions and input schemas.
 
+use developer_control::protocol::{MAX_FPS, MAX_SIZE};
 use serde_json::{Value, json};
 
 pub fn definitions() -> Value {
@@ -26,6 +27,7 @@ pub fn definitions() -> Value {
         "description": "Exactly one of: {\"in_world\": null}, {\"chunks_loaded\": {\"radius\": 4}}, {\"screen\": {\"name\": \"Gameplay\"}}, {\"entity\": {\"matches\": \"cinnabar:hollow_warden\", \"radius\": 32}}, {\"camera_finished\": null}, {\"inventory_ready\": null} (an inventory screen is open and accepts clicks), {\"inventory_settled\": null} (no inventory request awaits the server). Unit conditions may also be given as the bare strings \"in_world\" / \"camera_finished\" / \"inventory_ready\" / \"inventory_settled\"."
     });
     // Built separately: one `json!` holding every tool exceeds the macro recursion limit.
+    let local_worlds = local_worlds_schema();
     let log_filter_set = json!({
         "name": "log_filter_set",
         "description": "Replace the client's runtime log filter and return the resulting {spec, effective}. spec is comma-separated directives: category=level for the categories net, world, render, ui, packs, audio, input, core and session (levels error, warn, info, debug, trace), and raw tracing EnvFilter directives such as wgpu=warn. Each call replaces the previous runtime spec; the defaults and RUST_LOG stay underneath. An unparsable spec returns its parse error.",
@@ -161,12 +163,13 @@ pub fn definitions() -> Value {
                 ], "description": "Indices follow the last reported available (activate) or active (deactivate) list." }
             }, "additionalProperties": false }
         },
+        local_worlds,
         log_filter_set,
         log_filter_get,
         crash,
         {
             "name": "state",
-            "description": "Position, rotation (Bedrock view angles in degrees: yaw 0 faces +Z/south, +90 faces -X/west; pitch positive looks down, negative up), health, dimension, loaded chunk columns, nearby actors (nearest first), screen stack, menu, sign-in status (signed_in, checking or signed_out), camera and recording status, and game time. aim_forward is the unit forward vector derived from rotation, not the quantized pick ray. view_tilt.pitch_degrees is an additive picture tilt in degrees with pitch positive up, not the camera aim; do not read it as a heading. See docs/reference/angle-conventions.md.",
+            "description": "Position, rotation (Bedrock view angles in degrees: yaw 0 faces +Z/south, +90 faces -X/west; pitch positive looks down, negative up), health, dimension, loaded chunk columns, nearby actors (nearest first), screen stack, menu, sign-in status (signed_in, checking or signed_out), camera and recording status, game time and active server packs, custom content counts and experiments. aim_forward is the unit forward vector derived from rotation, not the quantized pick ray. view_tilt.pitch_degrees is an additive picture tilt in degrees with pitch positive up, not the camera aim; do not read it as a heading. See docs/reference/angle-conventions.md.",
             "inputSchema": { "type": "object", "properties": {} }
         },
         benchmark_state,
@@ -189,25 +192,71 @@ pub fn definitions() -> Value {
         },
         {
             "name": "record_start",
-            "description": "Record the window to MP4 through ffmpeg on PATH. fixed_clock (default true) steps game time exactly 1/fps per rendered frame, so the video is smooth however slow rendering is; use it with the local showcase server, since a remote server keeps wall-clock time (set fixed_clock false there for real-time capture). Game audio is captured and muxed in unless audio is false.",
+            "description": "Record the window to MP4 through ffmpeg on PATH. fixed_clock (default true) steps game time exactly 1/fps per rendered frame, so the video is smooth however slow rendering is; use it with the local showcase server, since a remote server keeps wall-clock time (set fixed_clock false there for real-time capture). Game audio is captured and muxed in unless audio is false. Video is BT.709 limited range. The reply comes once recording has begun and names the encoder in use. record_stop writes two JSON files beside the video: <stem>.capture.json (build, GPU, settings, dropped frames, verified_realtime) and <stem>.events.json (keyframes, pack and shader changes, hits, kills, chunk milestones, frame times).",
             "inputSchema": { "type": "object", "properties": {
-                "path": { "type": "string", "description": "Output .mp4 (default under .local/developer-control/recordings)" },
-                "fps": { "type": "integer", "description": "Default 60" },
+                "path": { "type": "string", "description": "Output .mp4, without `..` (default under .local/developer-control/recordings). Replaces an earlier recording there" },
+                "fps": { "type": "integer", "minimum": 1, "maximum": MAX_FPS, "description": "Default 60" },
+                "size": { "type": "array", "items": { "type": "integer", "minimum": 16, "maximum": MAX_SIZE[0] }, "minItems": 2, "maxItems": 2, "description": "[width, height] in even physical pixels, e.g. [1080, 1920] for vertical video. The window renders at this size while recording and returns to its own afterwards. Default: the window's size" },
                 "codec": { "enum": ["h264", "hevc"] },
+                "encoder": { "enum": ["auto", "libx264", "videotoolbox", "amf", "nvenc"], "description": "Default libx264 (software; libx265 for hevc). auto picks this platform's hardware encoder. Hardware that is missing, fails a test encode or fails to start falls back to software; record_stop names the encoder that was used" },
                 "fixed_clock": { "type": "boolean" },
                 "audio": { "type": "boolean" }
             } }
         },
         {
             "name": "record_stop",
-            "description": "Stop recording and wait for the encode (and audio mux) to finish; returns the path, frame count, and dropped_frames/filled_frames: real-time slots the lagging encoder had no room for, which repeat the previous frame.",
+            "description": "Stop recording and wait for the encode (and audio mux) to finish; returns the path, frame count, encoder, the manifest and events paths, verified_realtime, and dropped_frames/filled_frames: real-time slots the lagging encoder had no room for, which repeat the previous frame.",
             "inputSchema": { "type": "object", "properties": {} }
         },
         {
             "name": "quit",
-            "description": "Ask the client to exit (killing it after a grace period) and stop any local server this session started.",
+            "description": "Ask the client to exit and stop any local server this session started. The client is killed after a grace period, which is as long as record_stop's when it still has a recording to finish.",
             "inputSchema": { "type": "object", "properties": {} }
         },
         look_at
     ])
+}
+
+/// One externally tagged action, as on the developer-control wire.
+fn local_worlds_schema() -> Value {
+    let action = |name: &str, properties: Value, required: &[&str]| {
+        json!({
+            "type": "object", "properties": { (name): {
+                "type": "object", "properties": properties,
+                "required": required, "additionalProperties": false
+            } }, "required": [name], "additionalProperties": false
+        })
+    };
+    let id = json!({"type": "string", "description": "Saved world id from list or create"});
+    let by_id = |name| action(name, json!({"id": id}), &["id"]);
+    let create = action(
+        "create",
+        json!({
+            "name": {"type": "string"},
+            "gamemode": {"enum": ["survival", "creative", "adventure"], "default": "survival"},
+            "seed": {"type": ["string", "integer"], "description": "Text or signed 64-bit seed. Omit for random."},
+            "flat": {"type": "boolean", "default": false},
+            "cheats": {"type": "boolean", "description": "Defaults on in creative, off otherwise."},
+            "experiments": {"type": "array", "items": {"type": "string"}, "description": "Experiment keys from list.available_experiments, e.g. gametest for Beta APIs."}
+        }),
+        &["name"],
+    );
+    let import = action(
+        "import",
+        json!({
+            "id": id, "kind": {"enum": ["behaviour", "behavior", "resource"]},
+            "path": {"type": "string", "description": "Absolute or checkout-relative .mcpack, .mcaddon or .zip"}
+        }),
+        &["id", "kind", "path"],
+    );
+    json!({
+        "name": "local_worlds",
+        "description": "List local saves and server status (default), create a single-player BDS world, import or inspect packs while closed, open and join, close, or permanently delete by id. Open starts asynchronously. Check list for errors or Eula and wait_for in_world. Only use accept_eula with authorization at the Minecraft EULA prompt.",
+        "inputSchema": {"type": "object", "properties": {
+            "action": {"oneOf": [
+                {"enum": ["list", "close", "accept_eula"]},
+                create, import, by_id("inspect"), by_id("open"), by_id("delete")
+            ]}
+        }, "additionalProperties": false}
+    })
 }

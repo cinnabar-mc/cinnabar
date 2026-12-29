@@ -115,7 +115,8 @@ struct ActorRenderInstalled;
 
 fn install_actor_render(app: &mut App) {
     app.init_resource::<ActorRenderFrame>()
-        .init_resource::<render_scene::ActorPipelineReadiness>();
+        .init_resource::<render_scene::ActorPipelineReadiness>()
+        .init_resource::<render_scene::ActorDrawOutcome>();
     crate::lighting::install(app);
     crate::upload_staging::install(app);
     let Some(render_app) = app.get_sub_app(RenderApp) else {
@@ -130,6 +131,10 @@ fn install_actor_render(app: &mut App) {
     let pipeline_readiness = app
         .world()
         .resource::<render_scene::ActorPipelineReadiness>()
+        .clone();
+    let draw_outcome = app
+        .world()
+        .resource::<render_scene::ActorDrawOutcome>()
         .clone();
     app.add_plugins(ExtractResourcePlugin::<ActorRenderFrame>::default());
     load_rig_shader(app);
@@ -158,6 +163,7 @@ fn install_actor_render(app: &mut App) {
     app.sub_app_mut(RenderApp)
         .insert_resource(ActorRenderInstalled)
         .insert_resource(pipeline_readiness)
+        .insert_resource(draw_outcome)
         .init_gpu_resource::<ActorPipeline>()
         .init_resource::<hand_layers::HandLayers>()
         .add_render_command::<Opaque3d, DrawActorCommands>()
@@ -172,6 +178,9 @@ fn install_actor_render(app: &mut App) {
                 (prepare_actor_bind_group, hand_layers::prepare)
                     .chain()
                     .in_set(RenderSystems::PrepareBindGroups),
+                bindings::publish_draw_outcome
+                    .after(RenderSystems::Render)
+                    .before(RenderSystems::Cleanup),
                 queue_actors
                     .in_set(crate::world_passes::WorldPassSystems)
                     .in_set(RenderSystems::Queue),
@@ -196,6 +205,8 @@ pub(crate) struct ActorGpu {
     neutral_material: Buffer,
     multitexture_material: Buffer,
     spans: Vec<crate::actor::gpu::ActorDrawSpan>,
+    /// One bit per world span. Views may execute the same span concurrently.
+    submitted: Vec<std::sync::atomic::AtomicBool>,
     mask_spans: Vec<crate::actor::gpu::ActorDrawSpan>,
     /// The local player's model layers, drawn with the first-person hand only.
     hand_spans: Vec<crate::actor::gpu::ActorDrawSpan>,
@@ -299,6 +310,7 @@ fn create_actor_gpu(render_device: &RenderDevice, render_queue: &RenderQueue) ->
             BufferUsages::UNIFORM,
         )?,
         spans: Vec::new(),
+        submitted: Vec::new(),
         mask_spans: Vec::new(),
         hand_spans: Vec::new(),
         main_manifest: std::sync::Arc::from([]),
@@ -352,6 +364,7 @@ fn create_actor_gpu(render_device: &RenderDevice, render_queue: &RenderQueue) ->
 }
 
 fn prepare_actor_resources(
+    clock: Option<Res<render_scene::ChunkAnimationClock>>,
     frame: Res<ActorRenderFrame>,
     uploads: crate::upload_staging::FrameUploads,
     mut gpu: ResMut<ActorGpu>,
@@ -378,6 +391,10 @@ fn prepare_actor_resources(
         &uploads.device,
         &uploads.queue,
     );
+    if artwork_valid && let Some(clock) = clock {
+        gpu.artwork
+            .animate_blocks(&frame, *clock, &uploads.device, &uploads.queue);
+    }
     gpu.artwork_current = artwork_valid;
     if gpu.artwork_identity != frame.artwork.identity() {
         gpu.artwork_identity = frame.artwork.identity();
@@ -424,6 +441,18 @@ fn prepare_actor_resources(
             })
             .flatten();
         if let Some(prepared) = prepared {
+            // Routing can edit material bits even when the source instances are shared.
+            let unchanged = gpu.frame_generation != u64::MAX
+                && gpu.instance_count != 0
+                && prepared.previous.is_empty()
+                && prepared.current.is_empty()
+                && bytemuck::cast_slice::<_, u8>(&gpu.instances)
+                    == bytemuck::cast_slice::<_, u8>(&prepared.instances);
+            let bytes = if unchanged {
+                0
+            } else {
+                std::mem::size_of_val(&*prepared.instances) + prepared.uploaded_bytes()
+            };
             #[cfg(feature = "tracy")]
             let _span = bevy::log::info_span!(
                 "actor.frame_upload",
@@ -433,42 +462,45 @@ fn prepare_actor_resources(
                 bone_bytes = prepared.uploaded_bytes(),
                 bone_writes = prepared.previous.len() + prepared.current.len(),
                 compacted = prepared.compacted,
-                bytes = std::mem::size_of_val(&*rig.instances) + prepared.uploaded_bytes(),
+                bytes,
             )
             .entered();
-            let uploaded = gpu_allocation::checked(
-                &uploads.device,
-                "actor instance and bone upload",
-                (std::mem::size_of_val(&*prepared.instances) + prepared.uploaded_bytes()) as u64,
-                || {
-                    uploads.write_generated(
-                        1 + prepared.previous.len() + prepared.current.len(),
-                        |index| {
-                            if index == 0 {
-                                return (
-                                    &*gpu.instance_buffer,
-                                    0,
-                                    bytemuck::cast_slice::<ActorGpuInstance, u8>(
-                                        &prepared.instances,
-                                    ),
-                                );
-                            }
-                            let (current, offset, bytes) = gpu.bones.write_at(&prepared, index - 1);
-                            let buffer = if current {
-                                &gpu.current_bone_buffer
-                            } else {
-                                &gpu.previous_bone_buffer
-                            };
-                            (
-                                &**buffer,
-                                offset + if current { gpu.current_bone_offset } else { 0 },
-                                bytes,
-                            )
-                        },
-                    );
-                },
-            );
-            if uploaded.is_none() {
+            let uploaded = unchanged
+                || gpu_allocation::checked(
+                    &uploads.device,
+                    "actor instance and bone upload",
+                    bytes as u64,
+                    || {
+                        uploads.write_generated(
+                            1 + prepared.previous.len() + prepared.current.len(),
+                            |index| {
+                                if index == 0 {
+                                    return (
+                                        &*gpu.instance_buffer,
+                                        0,
+                                        bytemuck::cast_slice::<ActorGpuInstance, u8>(
+                                            &prepared.instances,
+                                        ),
+                                    );
+                                }
+                                let (current, offset, bytes) =
+                                    gpu.bones.write_at(&prepared, index - 1);
+                                let buffer = if current {
+                                    &gpu.current_bone_buffer
+                                } else {
+                                    &gpu.previous_bone_buffer
+                                };
+                                (
+                                    &**buffer,
+                                    offset + if current { gpu.current_bone_offset } else { 0 },
+                                    bytes,
+                                )
+                            },
+                        );
+                    },
+                )
+                .is_some();
+            if !uploaded {
                 gpu.bones.recycle(prepared.previous, prepared.current);
                 gpu.bones.clear();
                 gpu.instance_count = 0;

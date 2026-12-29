@@ -52,7 +52,6 @@ fn correction_preserves_live_fall_distance_while_refreshing_history() {
                 velocity: Some([0.0, 0.5, 0.0]),
             },
             PhysicsCorrectionMode::ReplayIfRetained,
-            None,
             &Air,
         )
         .unwrap();
@@ -93,6 +92,7 @@ impl CollisionWorld for PowderSnow {
         Ok(sim::CollisionQuery::synthetic(sim::MoverColliders {
             colliders: Vec::new(),
             powder_snow: vec![self.0],
+            falling_blocks: Vec::new(),
         }))
     }
 }
@@ -116,7 +116,6 @@ fn a_preserved_live_fall_replays_the_same_powder_snow_landing() {
                 velocity: Some([0.0, 0.5, 0.0]),
             },
             PhysicsCorrectionMode::ReplayIfRetained,
-            None,
             &Air,
         )
         .unwrap();
@@ -170,7 +169,6 @@ fn spatial_snap_preserves_live_fall_distance() {
                 velocity: None,
             },
             PhysicsCorrectionMode::Snap,
-            None,
             &Air,
         )
         .unwrap();
@@ -204,6 +202,8 @@ fn flight_actions_clear_fall_distance_before_movement() {
                     sim::MovementEnvironment::default(),
                     &mut state,
                     &mut input,
+                    Default::default(),
+                    &mut Default::default(),
                     &mut None,
                     &Air,
                 )

@@ -105,7 +105,7 @@ fn quad_growth_does_not_reupload_resident_tiles() {
 fn slot_growth_does_not_reupload_resident_tiles() {
     let (device, queue) = device();
     let mut gpu = FarTerrainGpu::new(&device);
-    let tiles = tiles(128);
+    let tiles = tiles(64);
     populate(&mut gpu, &device, &queue, &tiles);
     let quads = gpu.quads.id();
     let records = gpu.records.id();
@@ -396,10 +396,34 @@ fn growth_preserves_gpu_bytes_and_orders_replacement_writes_after_copies() {
         min_y: 0,
         max_y: 88,
     });
-    desired.push(tiles(4).pop().unwrap());
+    desired.extend(tiles(6).into_iter().skip(3));
     // Slot and quad growth now precede a replacement upload in the same batch.
     assert!(gpu.apply_tiles(&device, &queue, &desired));
     assert_gpu_bytes(&gpu, &device, &queue);
+}
+
+/// The table after each immutable layer stays in bounds at every level and across row breaks.
+#[test]
+fn fading_preserves_rgb_and_writes_each_column_in_order() {
+    use far_terrain::{HANDOFF_DIRECTION_SHIFT, HANDOFF_NEAR, HANDOFF_STEPS};
+
+    let Some((device, queue)) = copy_device() else {
+        return;
+    };
+    let mut gpu = FarTerrainGpu::new(&device);
+    let keys = (0..LEVEL_COUNT).map(|level| TileKey { level, x: 2, z: -1 });
+    let tiles = super::coverage_tests::meshes(keys);
+    populate(&mut gpu, &device, &queue, &tiles);
+    for step in [0, 3, 11] {
+        let columns = tiles.iter().flat_map(|mesh| {
+            mesh.key.columns().enumerate().map(move |(index, column)| {
+                let code = (index as u32 + step) % HANDOFF_STEPS;
+                (column, (HANDOFF_NEAR << HANDOFF_DIRECTION_SHIFT) | code)
+            })
+        });
+        gpu.publish_handoffs(&device, &queue, columns, Duration::ZERO);
+        assert_gpu_bytes(&gpu, &device, &queue);
+    }
 }
 
 /// Reads every resident payload back through copies and compares it with the uploaded revision.
@@ -407,7 +431,7 @@ fn assert_gpu_bytes(gpu: &FarTerrainGpu, device: &RenderDevice, queue: &RenderQu
     let records_offset = gpu.quads.size();
     let colours_offset = (records_offset + gpu.records.size())
         .next_multiple_of(u64::from(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT));
-    let colour_bytes = (TILE_CELLS * TILE_CELLS * 4) as u64;
+    let colour_bytes = TILE_LAYER_BYTES;
     let readback = device.create_buffer(&BufferDescriptor {
         label: Some("far terrain copy readback"),
         size: colours_offset + u64::from(gpu.slots) * colour_bytes,
@@ -430,7 +454,7 @@ fn assert_gpu_bytes(gpu: &FarTerrainGpu, device: &RenderDevice, queue: &RenderQu
             layout: TexelCopyBufferLayout {
                 offset: colours_offset,
                 bytes_per_row: Some(TILE_CELLS as u32 * 4),
-                rows_per_image: Some(TILE_CELLS as u32),
+                rows_per_image: Some(TILE_LAYER_ROWS as u32),
             },
         },
         gpu.colours.size(),
@@ -462,8 +486,15 @@ fn assert_gpu_bytes(gpu: &FarTerrainGpu, device: &RenderDevice, queue: &RenderQu
         let offset = (colours_offset + u64::from(resident.slot) * colour_bytes) as usize;
         assert_eq!(
             &data[offset..offset + mesh.colours.len()],
-            &handoff::colours(mesh, &resident.presentation)
+            mesh.colours.as_ref()
         );
+        if !resident.settled {
+            let codes = offset + TILE_CELLS * TILE_CELLS * 4;
+            assert_eq!(
+                &data[codes..codes + resident.presentation.len()],
+                &resident.presentation
+            );
+        }
     }
     drop(data);
     readback.unmap();

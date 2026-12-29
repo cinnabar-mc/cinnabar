@@ -60,7 +60,6 @@ fn width_then_sneak(observe_width: bool, replay: Option<bool>) -> [f32; 3] {
                     velocity: Some(anchor.velocity),
                 },
                 crate::movement::PhysicsCorrectionMode::ReplayIfRetained,
-                None,
                 &OpenWorld,
             )
             .unwrap();

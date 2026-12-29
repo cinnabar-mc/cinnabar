@@ -8,6 +8,7 @@ require (
 	github.com/df-mc/go-nethernet v1.0.27-0.20261104184408-4c06b550759d
 	github.com/df-mc/go-playfab/v2 v2.0.3
 	github.com/df-mc/go-xsapi/v2 v2.0.4-0.20261012072832-90ce120e31cd
+	github.com/df-mc/jsonc v1.0.5
 	github.com/go-gl/mathgl v1.2.0
 	github.com/go-jose/go-jose/v4 v4.1.9
 	github.com/google/uuid v1.6.0
@@ -26,6 +27,7 @@ require (
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.2
 	golang.org/x/oauth2 v0.36.0
 	golang.org/x/sys v0.47.0
+	golang.org/x/text v0.40.0
 	golang.org/x/time v0.14.0
 )
 
@@ -35,7 +37,6 @@ require (
 	github.com/coreos/go-oidc/v3 v3.17.0 // indirect
 	github.com/creachadair/jrpc2 v1.3.5 // indirect
 	github.com/creachadair/mds v0.26.1 // indirect
-	github.com/df-mc/jsonc v1.0.5 // indirect
 	github.com/dunglas/httpsfv v1.1.1 // indirect
 	github.com/klauspost/compress v1.20.5 // indirect
 	github.com/pion/interceptor v1.0.0-rc.4 // indirect
@@ -51,17 +52,16 @@ require (
 	golang.org/x/exp v0.0.0-20260611194520-c48552f49976 // indirect
 	golang.org/x/net v0.56.0 // indirect
 	golang.org/x/sync v0.22.0 // indirect
-	golang.org/x/text v0.40.0 // indirect
 )
 
 replace github.com/sandertv/gophertunnel => github.com/hashimthearab/gophertunnel v1.25.3-0.20261222212546-c8bf836f11a7
 
-replace github.com/df-mc/go-nethernet => github.com/hashimthearab/go-nethernet v0.0.0-20261227030417-ff44f5937ee4
+replace github.com/df-mc/go-nethernet => github.com/hashimthearab/go-nethernet v0.0.0-20261228085802-c1abf8038c34
 
 // Repeat go-nethernet's transport pins because Go ignores dependency replacements.
 replace (
 	github.com/pion/dtls/v4 => github.com/lunar-bedrock/dtls/v4 v4.0.3-0.20261227004118-37775bf2245d
-	github.com/pion/ice/v5 => github.com/lunar-bedrock/ice/v5 v5.0.0-20261227025425-36d6594d8c19
+	github.com/pion/ice/v5 => github.com/lunar-bedrock/ice/v5 v5.0.0-20261228084008-fac14e548b1c
 	github.com/pion/sctp => github.com/lunar-bedrock/sctp v1.12.2-0.20261227004122-a5fba84d5898
 	github.com/pion/turn/v6 => github.com/lunar-bedrock/turn/v6 v6.0.0-20261213213509-5b27251cf78a
 	github.com/pion/webrtc/v5 => github.com/lunar-bedrock/webrtc/v5 v5.0.0-20261227005140-93466294744b

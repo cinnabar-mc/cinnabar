@@ -1,8 +1,8 @@
 {
   "repository": "https://github.com/cinnabar-mc/cinnabar-api",
-  "commit": "6c8eeec95a849d4240d0f7f3d4011f651265ac9c",
+  "commit": "8e169b7bc38c479962a0cf68e3afd7dee4fede5c",
   "path": "schema/v1.json",
-  "sha256": "8d1f8a8bb671dd3f4ea952f10ede58d33a2acfef8c22120a2c4e9c71f757fa84",
+  "sha256": "55ea2c9e12d350d491e73df5e5aeb2e6bd0052bdb0eba339cd1425ef07746954",
   "conformance": {
     "path": "schema/fixtures/emote-clips.json",
     "sha256": "bea4c1aeb485d66dab6c31b1037548f675e463495b761c30919571327358bafe"

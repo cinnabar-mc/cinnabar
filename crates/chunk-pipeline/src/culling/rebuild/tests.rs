@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use super::*;
-use crate::culling::{grid::Slot, tests::grid};
+use crate::culling::{REACHED, grid::Slot, incremental::reached_state, tests::grid};
 use meshing::FaceConnectivity;
 
 /// A section on the horizontal test corridor.
@@ -55,7 +55,7 @@ impl Controlled {
         }
     }
 
-    /// Publishes one nonblocking update the way the app does: additions only, or a diff of the
+    /// Publishes one nonblocking update the way the app does: its own changes, or a diff of the
     /// replacement against the previously published set.
     fn step(&mut self, camera: SubChunkKey, graph: &ConnectivityGrid) -> bool {
         let rebuilt = self.rebuild.update(
@@ -66,6 +66,9 @@ impl Controlled {
             &mut self.replacement,
         );
         if !rebuilt {
+            for key in self.scratch.removed_visible() {
+                self.shown.remove(key);
+            }
             self.shown
                 .extend(self.scratch.added_visible().iter().copied());
             return false;
@@ -143,18 +146,60 @@ fn a_due_superset_rebuild_runs_on_the_worker_while_the_superset_stays_drawn() {
     test.assert_exact(key(0), &graph);
 }
 
+/// A plane needing more exits than one update may explore, and two sections apart from it and
+/// each other.
+fn large_region_and_two_islands() -> (ConnectivityGrid, [SubChunkKey; 3]) {
+    let plane = (0..30).flat_map(|x| (0..30).map(move |z| SubChunkKey::new(0, x, 0, z)));
+    let [large, small, hidden] = [0, 10, 14].map(|y| SubChunkKey::new(0, 0, y, 0));
+    let sections = plane.chain([small, hidden]);
+    let graph = grid(sections.map(|key| (key, FaceConnectivity::all())));
+    (graph, [large, small, hidden])
+}
+
+/// The region left behind stays until the worker replies; nothing hidden from both cameras shows.
+#[test]
+fn a_direct_move_from_a_large_region_to_a_small_one_shows_nothing_else() {
+    let (graph, [large, small, hidden]) = large_region_and_two_islands();
+    let mut test = Controlled::new();
+    assert!(test.step(large, &graph));
+    assert!(!test.allows(small) && !test.allows(hidden));
+    assert!(!test.step(small, &graph));
+    assert!(test.allows(small) && test.allows(large));
+    assert!(!test.allows(hidden));
+    test.finish();
+    assert!(test.step(small, &graph));
+    test.assert_exact(small, &graph);
+    assert!(!test.allows(large));
+}
+
+/// A region too large to add in one update is not published in part: everything shows until the
+/// worker replies.
+#[test]
+fn a_direct_move_into_a_region_past_the_budget_hides_nothing() {
+    let (graph, [large, small, hidden]) = large_region_and_two_islands();
+    let mut test = Controlled::new();
+    assert!(test.step(small, &graph));
+    assert!(!test.allows(large));
+    assert!(test.step(large, &graph));
+    let budget = graph.cell_count() / CELLS_PER_INLINE_EXIT;
+    let explored = test.scratch.work().explored_exits;
+    assert!((budget - 6..=budget + CAMERA_PROOF_BUDGET).contains(&explored));
+    assert!(graph.keys().all(|key| test.allows(key)));
+    assert!(!test.scratch.is_exact());
+    test.finish();
+    assert!(test.step(large, &graph));
+    test.assert_exact(large, &graph);
+    assert!(!test.allows(small) && !test.allows(hidden));
+}
+
 #[test]
 fn an_invalidating_move_after_a_large_search_publishes_without_showing_everything() {
-    let mut sections: Vec<_> = (0..30)
-        .flat_map(|x| (0..30).map(move |z| (SubChunkKey::new(0, x, 0, z), FaceConnectivity::all())))
-        .collect();
-    let small = SubChunkKey::new(0, 0, 10, 0);
-    sections.push((small, FaceConnectivity::all()));
-    let graph = grid(sections);
+    let (graph, [large, small, _]) = large_region_and_two_islands();
     let mut test = Controlled::new();
-    let large = SubChunkKey::new(0, 0, 0, 0);
     assert!(test.step(large, &graph));
     assert!(test.scratch.work().explored_exits > graph.cell_count() / CELLS_PER_INLINE_EXIT);
+    // Outside the graph no proof survives, so the next search starts over.
+    assert!(test.step(key(-100), &graph));
     assert!(test.step(small, &graph), "published in the same update");
     assert!(!test.allows(large), "the move must not show every section");
     assert_eq!(test.rebuild.stats().started, 0);
@@ -408,44 +453,98 @@ fn distant_crossing_keeps_covered_exits_until_worker_publication() {
     test.assert_exact(key(100), &graph);
 }
 
-/// The new origin permits a return along X after climbing on the crossed plane.
+/// The new origin permits a return along X after climbing on the crossed plane, and shows the
+/// unreachable pocket next to it only while it stays there.
 #[test]
 fn outward_crossings_reveal_new_exits_and_reject_old_worker_origins() {
     let origin = key(0);
     let first = key(1);
-    let up = SubChunkKey::new(0, 1, 1, 0);
-    let back = SubChunkKey::new(0, 0, 1, 0);
+    let up = [1, 2].map(|y| SubChunkKey::new(0, 1, y, 0));
+    let back = SubChunkKey::new(0, 0, 2, 0);
+    let pocket = SubChunkKey::new(0, 2, -1, 1);
     let only_x = FaceConnectivity::from_bits(1 << (meshing::Face::PositiveX as u64 * 7));
     let mut graph = corridor(128);
     graph.insert(origin, only_x);
-    graph.insert(up, FaceConnectivity::all());
-    graph.insert(back, FaceConnectivity::all());
+    for key in up.into_iter().chain([back, pocket]) {
+        graph.insert(key, FaceConnectivity::all());
+    }
     let mut test = Controlled::new();
     test.scratch.set_outward_only(true);
     assert!(test.step(origin, &graph));
-    assert!(!test.allows(back));
+    assert!(!test.allows(back) && !test.allows(pocket));
     assert!(!test.step(first, &graph));
-    assert!(test.allows(back));
+    assert!(test.allows(back) && test.allows(pocket));
     assert!(!test.scratch.work().rebuilt);
     assert!(test.scratch.work().explored_exits <= CAMERA_PROOF_BUDGET);
     assert!(!test.step(origin, &graph));
+    assert!(!test.allows(pocket), "hidden before any search finishes");
     test.finish();
     assert!(!test.step(origin, &graph));
     assert_eq!(test.rebuild.stats().discarded, 1);
     test.finish();
     assert!(test.step(origin, &graph));
     test.assert_exact(origin, &graph);
-    assert!(!test.allows(back));
+    assert!(!test.allows(back) && !test.allows(pocket));
 }
 
-/// A disconnected move cannot reuse the previous proof or hide the end of a long tunnel.
+/// A section kept for its missing far drawer outlives having been shown as a camera neighbour.
+#[test]
+fn a_kept_neighbour_stays_visible_after_the_camera_leaves_it() {
+    let diagonal = SubChunkKey::new(0, 1, 1, 1);
+    let mut graph = corridor(5);
+    graph.insert(diagonal, FaceConnectivity::none());
+    for kept in [false, true] {
+        let mut test = Controlled::new();
+        test.scratch.set_outward_only(true);
+        assert!(test.step(key(0), &graph));
+        assert!(test.allows(diagonal));
+        if kept {
+            let mut columns = crate::culling::KeptColumns::default();
+            columns.insert(diagonal.chunk(), 0..2);
+            test.scratch.keep_columns(&mut test.visible, &columns);
+        }
+        assert!(!test.step(key(4), &graph));
+        assert_eq!(test.allows(diagonal), kept);
+        assert_eq!(test.visible.contains(&diagonal), kept);
+    }
+}
+
+/// Openings the last search never reached join it at once; sections hidden before stay hidden
+/// until the worker's exact result, instead of all flashing visible.
+#[test]
+fn entering_an_uncovered_pocket_adds_only_what_it_reaches() {
+    let below = |y: i32| SubChunkKey::new(0, 0, -y, 0);
+    let (ground, hidden) = (below(1), key(200));
+    let mut graph = corridor(128);
+    // The ground's surface and the pocket under it are separate.
+    let [down, up] =
+        [meshing::Face::NegativeY, meshing::Face::PositiveY].map(|face| 1_u64 << (face as u64 * 7));
+    graph.insert(ground, FaceConnectivity::from_bits(down | up));
+    for section in [below(2), below(3), hidden] {
+        graph.insert(section, FaceConnectivity::all());
+    }
+    let mut test = Controlled::new();
+    assert!(test.step(key(0), &graph));
+    assert!(!test.allows(below(3)) && !test.allows(hidden));
+
+    assert!(!test.step(ground, &graph));
+    assert!(!test.scratch.work().rebuilt);
+    assert!(test.allows(below(3)), "the pocket shows in the same update");
+    assert!(!test.allows(hidden));
+    assert_eq!(test.rebuild.stats().started, 1);
+    test.finish();
+    assert!(test.step(ground, &graph));
+    test.assert_exact(ground, &graph);
+}
+
+/// A move from outside the graph cannot reuse the previous proof or hide the end of a long tunnel.
 #[test]
 fn incomplete_local_search_never_publishes_a_partial_cave() {
     let mut graph = corridor(128);
     let outside = key(-100);
     graph.insert(outside, FaceConnectivity::all());
     let mut test = Controlled::new();
-    assert!(test.step(outside, &graph));
+    assert!(test.step(key(-200), &graph));
     assert!(test.step(key(0), &graph));
     assert!(test.scratch.work().explored_exits <= CAMERA_PROOF_BUDGET);
     assert!(test.allows(key(127)));
@@ -460,7 +559,8 @@ fn incomplete_local_search_never_publishes_a_partial_cave() {
     assert!(!test.allows(outside));
 }
 
-/// Directed portals and openings across all three axes must never hide an exact result.
+/// Directed portals and openings across all three axes must never hide an exact result, nor
+/// leave a trail of sections shown only for having been next to the camera.
 #[test]
 fn moving_supersets_cover_fresh_searches_while_the_worker_lags() {
     let mut rng = crate::culling::tests::Rng(0x332b_a413);
@@ -489,6 +589,18 @@ fn moving_supersets_cover_fresh_searches_while_the_worker_lags() {
                 expected.iter().all(|key| test.allows(key)),
                 "{outward} {step}"
             );
+            if outward && !test.scratch.unproven {
+                let beside = |key: &SubChunkKey| {
+                    [key.x - camera.x, key.y - camera.y, key.z - camera.z]
+                        .iter()
+                        .all(|step| step.abs() <= 1)
+                };
+                assert!(
+                    test.shown.iter().all(|key| beside(key)
+                        || reached_state(*key, &graph, &test.scratch) & REACHED != 0),
+                    "{step}"
+                );
+            }
         }
     }
 }

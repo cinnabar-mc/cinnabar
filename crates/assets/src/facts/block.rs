@@ -27,8 +27,15 @@ pub const POWDER_SNOW_IDENTIFIER: &str = "minecraft:powder_snow";
 pub const BUBBLE_COLUMN_IDENTIFIER: &str = "minecraft:bubble_column";
 /// The block a water bottle leaves on wetted dirt.
 pub const MUD_IDENTIFIER: &str = "minecraft:mud";
+/// The block that collides over the whole height of its column.
+pub const BORDER_IDENTIFIER: &str = "minecraft:border_block";
 /// The piston whose head wears the sticky art when its actor data does not say.
 pub const STICKY_PISTON_IDENTIFIER: &str = "minecraft:sticky_piston";
+
+/// Native block tags queried by actor animations even on palettes without explicit tags.
+pub const AIR_TAG: &str = "air";
+pub const LAVA_TAG: &str = "lava";
+pub const WATER_TAG: &str = "water";
 
 /// Placeholder identity for a block state the client has not admitted.
 pub const RESERVED_BLOCK_NAME: &str = "cinnabar:reserved";

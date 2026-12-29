@@ -21,6 +21,8 @@ use sim::{
 #[path = "transport_tests.rs"]
 mod transport_tests;
 
+mod auto_jump;
+mod batch_order;
 #[path = "integration_tests/crouch_camera.rs"]
 mod crouch_camera;
 mod far_from_origin;
@@ -28,12 +30,27 @@ mod frame_sprint_speed;
 mod geyser;
 mod held_correction;
 mod input_lock_sources;
+mod interact_rotation;
+mod kept_body;
 mod refused_sprint;
 mod replay_live_speed;
 mod riptide;
 mod server_flags;
 mod sneak_sync;
 mod swim_sprint_replay;
+
+/// Asserts a rewound controller holds the state on-time delivery reaches, apart from the movement
+/// request, which a rewind leaves at the live tick's value.
+#[track_caller]
+pub(super) fn assert_replayed_state(
+    replayed: &LocalPhysicsController,
+    on_time: &LocalPhysicsController,
+) {
+    let on_time = on_time.state().expect("on-time state");
+    let mut replayed = replayed.state().expect("replayed state").clone();
+    replayed.requested_movement = on_time.requested_movement;
+    assert_eq!(&replayed, on_time);
+}
 
 pub(super) fn evidence_context() -> PhysicsTickEvidenceContext {
     PhysicsTickEvidenceContext {
@@ -166,6 +183,7 @@ mod sprint_hold;
 mod touch_sprint_button;
 include!("integration_tests/dismount.rs");
 include!("integration_tests/dismount_placement.rs");
+include!("integration_tests/mounted_ticks.rs");
 include!("integration_tests/immobile.rs");
 include!("integration_tests/input_locks.rs");
 include!("integration_tests/connected_shapes.rs");

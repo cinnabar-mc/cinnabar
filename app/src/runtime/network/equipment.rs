@@ -7,7 +7,11 @@ use simulation_clock::identity::SessionGeneration;
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum EquipmentIngress {
     Buffered,
-    CommitOnly { fifo_sequence: u64 },
+    /// Local equipment, and whether it changed the player's inventory or selection.
+    CommitOnly {
+        fifo_sequence: u64,
+        changed: bool,
+    },
     ActorPresentation(Box<client_session::SequencedWorldEvent>),
 }
 
@@ -59,8 +63,13 @@ fn consume_equipment_route(
             fifo_sequence,
             event,
         } => {
-            runtime.retain_local_selected_equipment(player_runtime, fifo_sequence, event);
-            EquipmentIngress::CommitOnly { fifo_sequence }
+            // An older hotbar change still queued must not replace this selection.
+            let changed = runtime.drain_inventory_prefix(player_runtime, Some(fifo_sequence))
+                | runtime.retain_local_selected_equipment(player_runtime, fifo_sequence, event);
+            EquipmentIngress::CommitOnly {
+                fifo_sequence,
+                changed,
+            }
         }
         EquipmentRoute::ActorPresentation {
             fifo_sequence,
@@ -107,7 +116,7 @@ pub(super) fn publish_bootstrap_equipment(
                     .stream_mut()
                     .map(|stream| stream.submit(sequenced.sequence.get(), sequenced.event))
             }
-            EquipmentIngress::CommitOnly { fifo_sequence } => client_world
+            EquipmentIngress::CommitOnly { fifo_sequence, .. } => client_world
                 .stream_mut()
                 .map(|stream| stream.commit(fifo_sequence)),
             EquipmentIngress::Buffered => None,

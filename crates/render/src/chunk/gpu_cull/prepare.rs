@@ -41,6 +41,11 @@ impl ChunkHiddenEntities {
         self.hidden.contains(&entity)
     }
 
+    /// Visibility changes stay available to both native and shader-pack preparation.
+    pub(in crate::chunk) fn changes(&self) -> &[Entity] {
+        &self.changed
+    }
+
     /// Moves whenever the hidden set changes.
     pub(in crate::chunk) fn revision(&self) -> u64 {
         self.revision
@@ -186,10 +191,42 @@ impl GpuCull {
 /// Chunks whose inherited visibility changed since the last extract.
 type VisibilityChanged = (With<ChunkRenderInstance>, Changed<InheritedVisibility>);
 
-pub(super) fn extract_hidden_chunks(
+/// CPU terrain already uses inherited visibility. Only pack expansion needs a copy.
+pub(super) fn install_visibility(render_app: &mut SubApp, gpu_culling: bool) {
+    render_app
+        .init_resource::<ChunkHiddenEntities>()
+        .add_systems(Render, forget_removed_chunks.in_set(RenderSystems::Cleanup));
+    if gpu_culling {
+        render_app.add_systems(ExtractSchedule, extract_hidden_chunks);
+    } else {
+        render_app.add_systems(
+            ExtractSchedule,
+            extract_hidden_chunks.run_if(has_pack_camera),
+        );
+    }
+}
+
+fn has_pack_camera(
+    cameras: Extract<Query<(), With<render_scene::shaderpack::ShaderPackRendering>>>,
+) -> bool {
+    !cameras.is_empty()
+}
+
+/// Deleted render entities need no change notification to either draw path.
+fn forget_removed_chunks(
+    mut hidden: ResMut<ChunkHiddenEntities>,
+    mut removed: RemovedComponents<ChunkRenderInstance>,
+) {
+    for entity in removed.read() {
+        hidden.hidden.remove(&entity);
+    }
+}
+
+fn extract_hidden_chunks(
     mut hidden: ResMut<ChunkHiddenEntities>,
     chunks: Extract<Query<(RenderEntity, &InheritedVisibility), VisibilityChanged>>,
 ) {
+    hidden.changed.clear();
     for (entity, visibility) in &chunks {
         let changed = if visibility.get() {
             hidden.hidden.remove(&entity)
@@ -215,13 +252,12 @@ pub(super) type CullViewComponents = (
 #[allow(clippy::too_many_arguments)]
 pub(super) fn upload_gpu_cull(
     mut cull: ResMut<GpuCull>,
-    mut hidden: ResMut<ChunkHiddenEntities>,
+    hidden: Res<ChunkHiddenEntities>,
     changed: Query<
         (Entity, &GpuChunkAllocation, Option<&ChunkRenderInstance>),
         Changed<GpuChunkAllocation>,
     >,
     mut removed: RemovedComponents<GpuChunkAllocation>,
-    mut removed_instances: RemovedComponents<ChunkRenderInstance>,
     biome_tints: Res<ChunkBiomeTints>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
@@ -231,12 +267,8 @@ pub(super) fn upload_gpu_cull(
         .as_deref()
         .map(|profiler| profiler.time(RuntimeStage::IndirectPreparation));
     let cull = &mut *cull;
-    let hidden = &mut *hidden;
     for entity in removed.read() {
         cull.table.remove(entity);
-    }
-    for entity in removed_instances.read() {
-        hidden.hidden.remove(&entity);
     }
     cull.table
         .set_tint(biome_tints.table_identity(), &hidden.hidden);
@@ -251,7 +283,7 @@ pub(super) fn upload_gpu_cull(
             &hidden.hidden,
         );
     }
-    for entity in hidden.changed.drain(..) {
+    for &entity in hidden.changes() {
         cull.table.refresh_entity(entity, &hidden.hidden);
     }
     cull.table.trim();

@@ -32,8 +32,11 @@ use launcher::menu::{
 
 mod artwork;
 mod cinnabar_players;
+mod directory;
 mod feeds;
 mod shared_players;
+mod website_link;
+pub use directory::Played;
 use feeds::{CatalogSchedule, CoreFeeds, catalog_round};
 pub use shared_players::SharedPlayerUpdates;
 mod invites;
@@ -76,9 +79,11 @@ struct Snapshot {
     xbox_presence: bridge::XboxPresenceState,
     /// The Cinnabar API identity and visibility the events worker keeps the core configured with.
     cinnabar_api: Option<bridge::CinnabarApiConfig>,
+    directory: directory::DirectoryState,
     shared_players: shared_players::Exchange,
     /// Roster identifiers the API reports as Cinnabar players; replaced whole on change.
     cinnabar_players: Arc<std::collections::HashSet<String>>,
+    cinnabar_contributors: Arc<std::collections::HashSet<String>>,
     /// The `(session, revision)` roster last sent to the lookup worker.
     cinnabar_roster_key: Option<(u64, u64)>,
     account: Option<Account>,
@@ -140,11 +145,11 @@ impl Snapshot {
 
     /// Advances the identity boundary when the core changes account or sign-in state.
     fn set_account(&mut self, account: Account) {
-        if self
-            .account
-            .as_ref()
-            .is_none_or(|old| old.state != account.state || old.gamertag != account.gamertag)
-        {
+        if self.account.as_ref().is_none_or(|old| {
+            old.state != account.state
+                || old.gamertag != account.gamertag
+                || old.xuid != account.xuid
+        }) {
             self.retire_account_data();
         }
         self.account = Some(account);
@@ -169,14 +174,17 @@ pub struct LauncherAccount {
 impl LauncherAccount {
     /// Start polling the control endpoint under `socket_dir`, caching artwork under `artwork`;
     /// the workers stop when this is dropped. Events, the slow catalog and the screen feeds
-    /// each poll on their own worker, publishing every answer as it arrives.
-    pub fn new(socket_dir: PathBuf, artwork: PathBuf) -> Self {
+    /// each poll on their own worker, publishing every answer as it arrives. The public server
+    /// directory loads only with a file to cache it in, `servers`.
+    pub fn new(socket_dir: PathBuf, artwork: PathBuf, servers: Option<PathBuf>) -> Self {
         let (catalog_wake, catalog_changes) = bounded(1);
         let (feed_wake, feed_changes) = bounded(1);
         let (home_wake, home_changes) = bounded(1);
         let (profile_refresh, profile_requests) = bounded(1);
         let (lan_wake, lan_changes) = bounded(1);
+        let (report, reports) = bounded(1);
         let snapshot = Arc::new(Mutex::new(Snapshot {
+            directory: directory::DirectoryState::reporting(report),
             lan_wake: Some(lan_wake),
             catalogs: CatalogSchedule::new(catalog_wake),
             feed_wake: Some(feed_wake.clone()),
@@ -198,7 +206,7 @@ impl LauncherAccount {
         let cinnabar_rosters = cinnabar_players::start(socket_dir.clone(), Arc::clone(&snapshot));
         let shared = Arc::clone(&snapshot);
         let dir = socket_dir.clone();
-        thread::spawn(move || poll_events(&dir, &shared, &requests));
+        thread::spawn(move || poll_events(&dir, &shared, &requests, &reports));
         let (shared, dir, until) = (Arc::clone(&snapshot), socket_dir.clone(), stop.clone());
         thread::spawn(move || pings::poll(&dir, &shared, &until));
         let (shared, dir, until) = (Arc::clone(&snapshot), socket_dir.clone(), stop.clone());
@@ -214,6 +222,14 @@ impl LauncherAccount {
         let _ = shared_players::start(socket_dir.clone(), Arc::clone(&snapshot), stop.clone());
         let (shared, dir, until) = (Arc::clone(&snapshot), socket_dir.clone(), stop.clone());
         thread::spawn(move || lan_worlds::poll(&dir, &shared, &until, &lan_changes));
+        if let Some(cache) = servers {
+            let (wake, changes) = bounded(1);
+            publish(&snapshot, |snapshot| {
+                snapshot.directory.wake = Some(wake.clone())
+            });
+            let (shared, art, until) = (Arc::clone(&snapshot), artwork.clone(), stop.clone());
+            thread::spawn(move || directory::poll(&cache, &art, wake, &shared, &until, &changes));
+        }
         let (shared, dir) = (Arc::clone(&snapshot), socket_dir.clone());
         thread::spawn(move || {
             profile_worker::poll(&dir, &artwork, &shared, &stop, &profile_requests)
@@ -252,8 +268,15 @@ impl LauncherAccount {
                 client_build: update_manifest::build_number(),
                 channel: channel.name().to_owned(),
                 visible,
+                server: String::new(),
+                placed: false,
             });
         });
+    }
+
+    /// Reports play on `played` if the directory lists it; the address stays in this process.
+    pub fn set_played_server(&self, played: Option<Played<'_>>) {
+        self.with(|snapshot| snapshot.directory.set_played(played));
     }
 
     /// Asks which of the server roster's identities are Cinnabar players when `(session, revision)` is new;
@@ -269,6 +292,7 @@ impl LauncherAccount {
             let previous = std::mem::replace(&mut snapshot.cinnabar_roster_key, key);
             if previous.map(|key| key.0) != Some(session) {
                 snapshot.cinnabar_players = Arc::default();
+                snapshot.cinnabar_contributors = Arc::default();
             }
             previous != key
         });
@@ -291,6 +315,11 @@ impl LauncherAccount {
     /// Roster identifiers the API reports as Cinnabar players; the `Arc` changes only with the set.
     pub fn cinnabar_players(&self) -> Arc<std::collections::HashSet<String>> {
         self.with(|snapshot| Arc::clone(&snapshot.cinnabar_players))
+    }
+
+    /// The reported players' XUIDs and UUIDs that belong to contributors.
+    pub fn cinnabar_contributors(&self) -> Arc<std::collections::HashSet<String>> {
+        self.with(|snapshot| Arc::clone(&snapshot.cinnabar_contributors))
     }
 
     /// The control endpoint directory this link polls.
@@ -351,7 +380,13 @@ fn wait_catalog(stop: &Receiver<()>, changes: &Receiver<()>) -> bool {
     }
 }
 
-fn poll_events(socket_dir: &std::path::Path, shared: &Mutex<Snapshot>, requests: &Receiver<()>) {
+/// Polls until `requests`, which asks for a sign-out, closes. `reports` ends a wait early.
+fn poll_events(
+    socket_dir: &std::path::Path,
+    shared: &Mutex<Snapshot>,
+    requests: &Receiver<()>,
+    reports: &Receiver<()>,
+) {
     let Some(runtime) = runtime() else {
         return;
     };
@@ -369,12 +404,15 @@ fn poll_events(socket_dir: &std::path::Path, shared: &Mutex<Snapshot>, requests:
         } else {
             EVENT_INTERVAL
         };
-        match requests.recv_timeout(interval) {
-            Ok(()) => {
-                let _ = runtime.block_on(bridge::sign_out(socket_dir));
-            }
-            Err(crossbeam_channel::RecvTimeoutError::Disconnected) => return,
-            Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
+        crossbeam_channel::select! {
+            recv(requests) -> request => match request {
+                Ok(()) => {
+                    let _ = runtime.block_on(bridge::sign_out(socket_dir));
+                }
+                Err(_) => return,
+            },
+            recv(reports) -> _ => {}
+            default(interval) => {}
         }
         let presence = shared
             .lock()
@@ -397,11 +435,11 @@ fn poll_events(socket_dir: &std::path::Path, shared: &Mutex<Snapshot>, requests:
                 presence_failed = true;
             }
         }
-        let cinnabar = shared
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .cinnabar_api
-            .clone();
+        let cinnabar = {
+            let mut snapshot = shared.lock().unwrap_or_else(|poison| poison.into_inner());
+            let config = snapshot.cinnabar_api.clone();
+            config.map(|config| snapshot.directory.describe(config))
+        };
         if let Some(config) = &cinnabar
             && sent_cinnabar.as_ref() != Some(config)
         {
@@ -412,9 +450,8 @@ fn poll_events(socket_dir: &std::path::Path, shared: &Mutex<Snapshot>, requests:
                 )
                 .await
             });
-            if matches!(sent, Ok(Ok(()))) {
-                sent_cinnabar = Some(config.clone());
-            }
+            // A lost reply leaves unknown what the core holds, so the next state is always sent.
+            sent_cinnabar = matches!(sent, Ok(Ok(()))).then(|| config.clone());
         }
         let generation = auth_generation(shared);
         if let Ok(events) = runtime.block_on(bridge::poll_events(socket_dir)) {
@@ -423,6 +460,9 @@ fn poll_events(socket_dir: &std::path::Path, shared: &Mutex<Snapshot>, requests:
                 crate::lifecycle::update::release_published(release);
             }
             publish(shared, |snapshot| {
+                snapshot
+                    .directory
+                    .announce(events.cinnabar_servers_revision);
                 if let Some(disconnect) = events.disconnect
                     && snapshot.last_disconnect != Some(disconnect.sequence)
                 {
@@ -684,6 +724,40 @@ impl AccountControl for LauncherAccount {
         })
     }
 
+    fn link_website(
+        &mut self,
+        generation: u64,
+        xuid: String,
+        code: String,
+    ) -> Option<Receiver<bridge::WebsiteLinkStatus>> {
+        let shared = Arc::clone(&self.snapshot);
+        let dir = self.socket_dir.clone();
+        let (send, receive) = bounded(1);
+        // No permanent worker or retry queue. Only an explicit submit starts a control call.
+        thread::Builder::new()
+            .name("website-link".into())
+            .spawn(move || {
+                let Some(runtime) = runtime() else { return };
+                if auth_generation(&shared) != generation {
+                    return;
+                }
+                let result = runtime.block_on(async {
+                    tokio::time::timeout(
+                        Duration::from_secs(15),
+                        website_link::submit(&dir, &xuid, &code),
+                    )
+                    .await
+                });
+                if let Ok(Some(status)) = result
+                    && auth_generation(&shared) == generation
+                {
+                    let _ = send.send(status);
+                }
+            })
+            .ok()?;
+        Some(receive)
+    }
+
     fn join_stage(&mut self) -> Option<JoinStage> {
         self.with(|snapshot| snapshot.connect.as_ref().map(join_stage))
     }
@@ -773,6 +847,12 @@ impl AccountControl for LauncherAccount {
     fn featured(&mut self) -> Option<Vec<(MenuServerCard, ServerDetails)>> {
         let servers = self.with(|snapshot| snapshot.featured.take())?;
         Some(servers.iter().map(featured_card).collect())
+    }
+
+    fn server_directory(
+        &mut self,
+    ) -> Option<Arc<launcher::menu::server_directory::ServerDirectory>> {
+        self.with(|snapshot| snapshot.directory.take())
     }
 
     /// Queues an inbox action on the dedicated reporting worker.

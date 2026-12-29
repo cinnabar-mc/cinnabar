@@ -90,12 +90,13 @@ impl FinalizedInput {
         owner: Option<u64>,
         time_us: u64,
         repeat: [bool; 2],
+        use_tap: bool,
         decide: impl FnMut(
             &crate::action_filter::ActionFilterFrame,
         ) -> Option<crate::action_filter::ActionVerdict>,
     ) -> [bool; 2] {
         if let Some(snapshot) = self.0.as_mut() {
-            state.filter(snapshot, owner, time_us, repeat, decide)
+            state.filter_with_tap(snapshot, owner, time_us, repeat, use_tap, decide)
         } else {
             state.reset();
             [false; 2]

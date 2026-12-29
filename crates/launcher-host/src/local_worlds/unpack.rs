@@ -374,14 +374,11 @@ fn plan_extraction(
 /// The path of an archive entry under `root`, rejecting names that escape it.
 fn entry_target(root: &Path, name: &str, label: &str) -> Result<PathBuf, WorldError> {
     let unsafe_path = |why: &str| WorldError::Rejected(format!("the {label} entry {name:?} {why}"));
-    let separators: &[char] = if cfg!(windows) { &['/', '\\'] } else { &['/'] };
-    let absolute = name.starts_with('/')
-        || (cfg!(windows) && (name.starts_with('\\') || name.as_bytes().get(1) == Some(&b':')));
-    if absolute {
+    if name.starts_with(['/', '\\']) || name.as_bytes().get(1) == Some(&b':') {
         return Err(unsafe_path("is absolute"));
     }
     let mut parts: Vec<&str> = Vec::new();
-    for part in name.split(separators) {
+    for part in name.split(['/', '\\']) {
         match part {
             "" | "." => {}
             ".." => {

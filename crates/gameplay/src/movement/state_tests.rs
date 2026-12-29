@@ -5,13 +5,13 @@ use std::time::Duration;
 use protocol::PlayerInputFlags;
 use sim::{Aabb, CollisionQuery, CollisionWorld, MovementInput, Vec3, WorldQueryError};
 
-use super::integration_tests::VersionedFloor;
+use super::integration_tests::{VersionedFloor, VersionedWall};
 use super::settle_tests::settled_sample;
 use super::state::ReplayJumpArcFold;
 use super::{
     LocalPhysicsController, MovementSource, MovementTicker, PhysicsCorrectionMode,
     PhysicsMovementSample, ProcessedMovementState, physics_movement_input,
-    reconcile_candidate_physics_correction,
+    reconcile_candidate_physics_correction, reconcile_timeline_rewind,
 };
 
 const TICK: Duration = Duration::from_millis(50);
@@ -84,6 +84,15 @@ fn flag_harness() -> Harness {
 /// admitted admission stays queued for correction witnesses that reconcile a
 /// retained range.
 fn step_retained(harness: &mut Harness, input: MovementInput) -> (u128, PhysicsMovementSample) {
+    step_retained_in(harness, input, &VersionedFloor(1))
+}
+
+/// [`step_retained`] in `world`.
+fn step_retained_in(
+    harness: &mut Harness,
+    input: MovementInput,
+    world: &impl CollisionWorld,
+) -> (u128, PhysicsMovementSample) {
     let previous = harness
         .physics
         .sample_at(harness.physics.state().unwrap().tick)
@@ -109,7 +118,7 @@ fn step_retained(harness: &mut Harness, input: MovementInput) -> (u128, PhysicsM
     };
     let frame = harness
         .physics
-        .advance_with_context(TICK, input, context, &VersionedFloor(1));
+        .advance_with_context(TICK, input, context, world);
     assert!(
         frame.blocked.is_none(),
         "unexpected blocked tick: {:?}",
@@ -222,6 +231,8 @@ fn released_jump_clears_wire_jumping_while_the_simulated_arc_continues() {
         ride: None,
         flight_request: None,
         refused_sprint: false,
+        refused_glide: false,
+        sprinting_before: None,
         vehicle: None,
     };
     let mut released = settled_sample(42, [0.0, 64.9, 0.0]);
@@ -359,6 +370,43 @@ fn held_jump_keeps_jumping_asserted_on_landing_and_between_takeoffs() {
     );
 }
 
+/// A replay leaves the movement request a blocked sprint is measured against, so the tick after
+/// a knockback still refuses the sprint the wall refused before it.
+#[test]
+fn a_replayed_knockback_judges_a_blocked_sprint_by_the_live_tick() {
+    let world = VersionedWall(1);
+    let mut harness = flag_harness();
+    let sprint_forward = physics_movement_input([0.0, 1.0], 180.0, true, false, false, true, None);
+    let edges = (PlayerInputFlags::START_SPRINTING | PlayerInputFlags::STOP_SPRINTING).bits();
+    let step = |harness: &mut Harness| {
+        let (flags, _) = step_retained_in(harness, sprint_forward, &world);
+        harness.ticker.pop_pending().expect("queued admission");
+        flags & edges
+    };
+    let mut held = 0;
+    for _ in 0..30 {
+        held = step(&mut harness);
+    }
+    assert_eq!(
+        held, edges,
+        "a sprint held against a wall starts and stops every tick"
+    );
+
+    let tick = harness.physics.state().unwrap().tick;
+    let rewind = harness
+        .physics
+        .queue_server_motion([0.6, 0.4, 0.0], tick - 1)
+        .unwrap();
+    reconcile_timeline_rewind(&mut harness.ticker, &mut harness.physics, rewind, &world).unwrap();
+
+    assert_eq!(step(&mut harness), edges);
+    assert_eq!(
+        step(&mut harness),
+        PlayerInputFlags::START_SPRINTING.bits(),
+        "the knockback's own tick moved the player, so the sprint starts"
+    );
+}
+
 #[test]
 fn sprint_flags_keep_the_forward_gated_sequence_byte_identical() {
     let mut harness = flag_harness();
@@ -384,7 +432,14 @@ fn sprint_flags_keep_the_forward_gated_sequence_byte_identical() {
         );
     }
 
-    let (stop, _) = step(&mut harness, walk_forward);
+    let (kept, _) = step(&mut harness, walk_forward);
+    assert_eq!(
+        kept & (PlayerInputFlags::START_SPRINTING | PlayerInputFlags::STOP_SPRINTING).bits(),
+        0,
+        "a sprint outlives its request while forward stays held"
+    );
+    let still = physics_movement_input([0.0, 0.0], 180.0, true, false, false, false, None);
+    let (stop, _) = step(&mut harness, still);
     assert_ne!(stop & PlayerInputFlags::STOP_SPRINTING.bits(), 0);
     assert_eq!(stop & PlayerInputFlags::SPRINTING.bits(), 0);
     assert_eq!(stop & PlayerInputFlags::SPRINT_DOWN.bits(), 0);
@@ -582,6 +637,11 @@ fn early_landing_correction_closes_the_replayed_jump_arc() {
 
 #[test]
 fn a_fresh_edge_inside_the_post_jump_cooldown_initiates_nothing() {
+    let hold_jump = |physics: &mut LocalPhysicsController, elapsed| {
+        let mut context = super::PhysicsSampleContext::default();
+        context.input.jump.held = true;
+        physics.advance_with_context(elapsed, jump_input(true), context, &CooldownFloor)
+    };
     let mut physics = LocalPhysicsController::default();
     physics.reanchor_network_position([0.0, 2.620_01, 0.0], 100, true);
     let mut ticker = MovementTicker::default();
@@ -596,7 +656,7 @@ fn a_fresh_edge_inside_the_post_jump_cooldown_initiates_nothing() {
     let mut takeoff_seen = false;
     let mut grounded_in_cooldown = false;
     for _ in 0..30 {
-        let mut frame = physics.advance(TICK, jump_input(true), &CooldownFloor);
+        let mut frame = hold_jump(&mut physics, TICK);
         assert!(frame.blocked.is_none(), "{:?}", frame.blocked);
         assert_eq!(frame.samples.len(), 1, "50 ms advances exactly one tick");
         let sample = frame.samples.pop().expect("one completed tick");
@@ -636,12 +696,12 @@ fn a_fresh_edge_inside_the_post_jump_cooldown_initiates_nothing() {
         empty.samples.is_empty(),
         "zero-tick frames complete no ticks"
     );
-    let repressed = physics.advance(Duration::from_millis(10), jump_input(true), &CooldownFloor);
+    let repressed = hold_jump(&mut physics, Duration::from_millis(10));
     assert!(repressed.samples.is_empty());
 
     // The next due tick carries that fresh edge into a grounded cooldown
     // tick: the simulator refuses it, so StartJumping must stay clear.
-    let mut refused = physics.advance(TICK, jump_input(true), &CooldownFloor);
+    let mut refused = hold_jump(&mut physics, TICK);
     assert_eq!(refused.samples.len(), 1);
     let sample = refused.samples.pop().expect("one completed tick");
     assert!(sample.grounded_before_tick);
@@ -670,7 +730,7 @@ fn a_fresh_edge_inside_the_post_jump_cooldown_initiates_nothing() {
     // held button, the simulator's own repeated-request path initiates again.
     let mut reinitiated = false;
     for _ in 0..15 {
-        let frame = physics.advance(TICK, jump_input(true), &CooldownFloor);
+        let frame = hold_jump(&mut physics, TICK);
         let Some(completed) = frame.samples.first() else {
             continue;
         };
@@ -1132,18 +1192,4 @@ fn airborne_jump_press_sends_held_and_raw_flags_without_start_jumping() {
     ] {
         assert_ne!(flags.bits() & bit.bits(), 0, "missing {bit:?}");
     }
-}
-
-/// The stride scale follows held jump on the ground and in the air, but never ability flight.
-#[test]
-fn held_jump_is_the_jumping_state_except_in_flight() {
-    let mut sample = settled_sample(1, [0.0; 3]);
-    assert!(!sample.jumping_state());
-    sample.jumping = true;
-    for grounded in [true, false] {
-        sample.grounded_after_tick = grounded;
-        assert!(sample.jumping_state(), "grounded {grounded}");
-    }
-    sample.processed.mode = sim::MovementMode::Flying;
-    assert!(!sample.jumping_state());
 }

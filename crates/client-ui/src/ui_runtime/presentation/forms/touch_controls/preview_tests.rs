@@ -28,10 +28,20 @@ fn draw(
     view: MenuView,
     size: [u32; 2],
 ) -> (Vec<UiNode>, Vec<(MenuAction, UiRect)>) {
+    draw_at(p, view, size, 1.)
+}
+
+/// Draws the settings surface with the player's HUD scale and the device's logical viewport.
+fn draw_at(
+    p: &mut UiPresentationRuntime,
+    view: MenuView,
+    size: [u32; 2],
+    dpi: f32,
+) -> (Vec<UiNode>, Vec<(MenuAction, UiRect)>) {
     p.set_menu_view(Some(view));
-    let metrics = TextMetrics::for_viewport(size, ui::DpiScale::new(1.).unwrap(), None);
-    let width = size[0] as f32 - p.safe_area.left() - p.safe_area.right();
-    let height = size[1] as f32 - p.safe_area.top() - p.safe_area.bottom();
+    let metrics = p.text_metrics(size, ui::DpiScale::new(dpi).unwrap());
+    let width = size[0] as f32 / dpi - p.safe_area.left() - p.safe_area.right();
+    let height = size[1] as f32 / dpi - p.safe_area.top() - p.safe_area.bottom();
     let mut nodes = Vec::new();
     let hits = p
         .append_menu(
@@ -44,6 +54,78 @@ fn draw(
         )
         .unwrap();
     (nodes, hits)
+}
+
+/// Checks the painted label independently of its button's hit area.
+fn assert_readable(nodes: &[UiNode], label: &str, dpi: f32) {
+    assert!(
+        nodes.iter().any(|node| {
+            matches!(node.visual(), UiVisual::Text { layout, .. }
+            if layout.glyphs().iter().map(|glyph| glyph.codepoint).eq(label.chars()))
+                && node.bounds().height() * dpi >= 12.
+        }),
+        "{label} must be readable at {dpi}x"
+    );
+}
+
+#[test]
+fn one_percent_touch_editor_keeps_save_and_cancel_reachable() {
+    let mut p = crate::test_support::mini_engine_presentation();
+    p.set_gui_scale_modifier(ui::GuiScaleModifier::Percent(
+        ui::GuiScalePercent::new(1).unwrap(),
+    ));
+    let mut view = MenuView::new(true, "Player".into());
+    view.screen = MenuScreen::Settings;
+    view.touch_available = true;
+    view.touch_editor_open = true;
+    for (size, dpi) in [([2400, 1080], 3.), ([1080, 2400], 3.), ([1920, 1080], 1.)] {
+        let (nodes, _) = draw_at(&mut p, view.clone(), size, dpi);
+        // Chat has a fixed GUI width, while movement buttons size to the viewport.
+        let chat = p.touch_editor_card_index("chat").unwrap();
+        let bounds = p
+            .touch_editor_action_bounds(&format!("hud.card:{chat}"))
+            .unwrap();
+        assert!(
+            bounds[2] * dpi < 2.,
+            "Chat must follow HUD scale: {bounds:?}"
+        );
+        for (action, label) in [("hud.save", "Save"), ("hud.cancel", "Cancel")] {
+            let [x, y, w, h] = p.touch_editor_action_bounds(action).unwrap();
+            assert!(
+                w * dpi >= 64. && h * dpi >= 44.,
+                "{action}: {w} × {h} at {dpi}x"
+            );
+            assert!(
+                x >= 0.
+                    && y >= 0.
+                    && (x + w) * dpi <= size[0] as f32
+                    && (y + h) * dpi <= size[1] as f32
+            );
+            assert_eq!(
+                p.touch_editor_action_at([x + w / 2., y + h / 2.])
+                    .as_deref(),
+                Some(action)
+            );
+            assert_readable(&nodes, label, dpi);
+        }
+    }
+}
+
+#[test]
+fn one_percent_touch_previews_keep_footer_labels_readable() {
+    let mut p = crate::test_support::mini_engine_presentation();
+    p.set_gui_scale_modifier(ui::GuiScaleModifier::Percent(
+        ui::GuiScalePercent::new(1).unwrap(),
+    ));
+    let mut view = importing(&SettingsOptions::default());
+    for label in ["Apply", "Done"] {
+        let (nodes, hits) = draw_at(&mut p, view.clone(), [2400, 1080], 3.);
+        assert_readable(&nodes, label, 3.);
+        assert!(hits.iter().all(|(_, bounds)| bounds.height() >= 44.));
+        let stage = p.screens.touch_preview.frame.as_ref().unwrap();
+        assert!(stage.scale <= p.effective_gui_scale([2400, 1080]) / 3.);
+        view.touch_layout.preview = Some(TouchLayoutPreview::Share);
+    }
 }
 
 /// A Discord approval must stay visible and answerable over a preview and over the editor.

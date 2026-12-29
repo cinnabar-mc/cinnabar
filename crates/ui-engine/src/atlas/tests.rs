@@ -54,7 +54,7 @@ fn arbitrary_pack_texture_keeps_source_dimensions_sidecar_and_pixels() {
         let [x, y, _, _] = placement.rect;
         let offset = ((u32::from(y) * PAGE_SIDE + u32::from(x)) * 4) as usize;
         assert_eq!(
-            &atlas.residency.pages[usize::from(placement.page)].pixels[offset..offset + 4],
+            &atlas.images()[usize::from(placement.page)].pixels()[offset..offset + 4],
             &[24, 48, 72, 255]
         );
     }
@@ -91,6 +91,24 @@ fn server_ui_reservation_keeps_eight_full_page_images_resident_in_one_frame() {
         let image = &atlas.images()[usize::from(placement.page)];
         assert_eq!(&image.pixels()[..4], &[index as u8, 0, 0, 255]);
     }
+}
+
+#[test]
+fn named_pack_images_stay_resident_when_they_start_the_frame() {
+    let art = png(768, 768);
+    let files: Vec<_> = (0..5)
+        .map(|i| (format!("textures/ui/form{i}.png"), art.clone()))
+        .collect();
+    let pack = pack_view(&files);
+    let id = pack.stack().packs()[0].pack_id().to_string();
+    let mut atlas = ServerAtlas::new(&[], Some(pack), crate::pages::SERVER_UI_PAGES)
+        .with_native_sheets(true)
+        .with_image_work(ImageWork::inline());
+    atlas.begin_frame();
+    let placements =
+        atlas.require_pack_images(files.iter().map(|(path, _)| (id.as_str(), path.as_str())));
+    assert_eq!(placements.len(), files.len());
+    assert!(placements.iter().all(Option::is_some), "{placements:?}");
 }
 
 #[test]
@@ -311,7 +329,7 @@ fn large_local_images_publish_metadata_without_reading_on_the_requesting_thread(
     let root = Arc::new(MemoryPack::default());
     let key = "textures/ui/large_local";
     let mut encoded = png(2, 3);
-    encoded.resize(MAX_PACK_TEXTURE_BYTES as usize + 1, 0);
+    encoded.resize(MAX_INLINE_TEXTURE_BYTES as usize + 1, 0);
     root.write(&format!("{key}.png"), encoded);
     let mut atlas = ServerAtlas::new(&[], None, 1).with_fallbacks(Some(root), None);
     LOCAL_READS.with(|reads| reads.borrow_mut().clear());
@@ -360,7 +378,7 @@ fn large_noise() -> (image::RgbaImage, Vec<u8>) {
         .write_to(&mut encoded, image::ImageFormat::Png)
         .unwrap();
     let encoded = encoded.into_inner();
-    assert!(encoded.len() as u64 > resource_pack::MAX_PACK_TEXTURE_BYTES);
+    assert!(encoded.len() as u64 > resource_pack::MAX_INLINE_TEXTURE_BYTES);
     (pixels, encoded)
 }
 
@@ -420,7 +438,7 @@ fn ui_images_larger_than_the_small_texture_limit_remain_readable() {
 #[test]
 fn small_winning_source_remains_readable_above_large_lower_layers_at_the_budget_boundary() {
     let mut large = png(1, 1);
-    large.resize(MAX_PACK_TEXTURE_BYTES as usize + 1, 0);
+    large.resize(MAX_INLINE_TEXTURE_BYTES as usize + 1, 0);
     let source = source(Arc::from(large.clone())).unwrap();
     let key = "textures/ui/winning";
     let lower = [(format!("{key}.png"), large)];
@@ -525,7 +543,7 @@ fn a_host_without_workers_completes_large_images_inline() {
     let root = Arc::new(MemoryPack::default());
     let local = "textures/ui/large_local";
     let mut encoded = png(2, 3);
-    encoded.resize(MAX_PACK_TEXTURE_BYTES as usize + 1, 0);
+    encoded.resize(MAX_INLINE_TEXTURE_BYTES as usize + 1, 0);
     root.write(&format!("{local}.png"), encoded);
     let mut atlas = ServerAtlas::new(&[], None, 1)
         .with_fallbacks(Some(root), None)

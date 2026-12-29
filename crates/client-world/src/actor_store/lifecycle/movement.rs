@@ -16,9 +16,7 @@ impl ActorStore {
         if self.remote_state_excluded_runtime_id == Some(movement.runtime_id) {
             return ActorApplyResult::MissingActor;
         }
-        if !self.admit_local_vehicle_move(&movement) {
-            return ActorApplyResult::Updated;
-        }
+        let admitted = self.admit_local_vehicle_move(&movement);
         // A held hook keeps its poses, so its line does not swing out to the server's position.
         let snaps = movement.teleported && !self.holds_fishing_hook(movement.runtime_id);
         let Some(actor) = self.actors.get_mut(&movement.runtime_id) else {
@@ -39,7 +37,11 @@ impl ActorStore {
             }
             return ActorApplyResult::Updated;
         };
-        let previous_received = actor.last_received_pose();
+        let previous_received = self
+            .riding
+            .local_vehicle
+            .streamed_pose(movement.runtime_id)
+            .unwrap_or_else(|| actor.last_received_pose());
         let mut received = previous_received;
         let network_position_offset =
             if movement.position_origin == ActorPositionOrigin::NetworkOffset {
@@ -96,6 +98,12 @@ impl ActorStore {
                     self.skips.ignored_movement_components
                 );
             }
+        }
+        self.riding
+            .local_vehicle
+            .note_streamed_pose(movement.runtime_id, received);
+        if !admitted {
+            return ActorApplyResult::Updated;
         }
         if let Some(value) = movement.on_ground {
             actor.on_ground = Some(value);

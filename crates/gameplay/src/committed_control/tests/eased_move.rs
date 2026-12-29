@@ -6,7 +6,7 @@ use crate::movement::{PhysicsMovementSample, flush_player_auth_inputs};
 mod normal_targets;
 
 /// A floor under the whole fixture; the far half reports unloaded terrain.
-struct Floor;
+pub(super) struct Floor;
 
 impl CollisionWorld for Floor {
     fn ensure_movement_origin(&self, feet: sim::Vec3) -> Result<(), sim::WorldQueryError> {
@@ -270,10 +270,10 @@ fn a_correction_replay_reproduces_the_ease() {
 }
 
 #[test]
-fn a_replay_starting_inside_an_ease_continues_the_live_one() {
-    // An ease from x = 0.5 to 9.5 corrected at its first step: a finished ease leaves the
-    // player there, and one with a single step left lands in the first replayed tick.
-    for (ticks, expected) in [(3, 3.5), (2, 9.5)] {
+fn a_replay_starting_inside_an_ease_takes_up_its_remaining_steps() {
+    // An ease from x = 0.5 to 9.5 corrected at its first step: the two steps after it run again,
+    // whether the last one ran before the correction or not.
+    for (ticks, expected) in [(3, 9.5), (2, 6.5)] {
         let (mut movement, mut physics, _, _) = owners();
         let start = physics.network_position().unwrap();
         apply(
@@ -305,9 +305,47 @@ fn a_replay_starting_inside_an_ease_continues_the_live_one() {
         advance(&mut physics, 1);
         assert_near(
             physics.network_position().unwrap(),
-            [expected, start[1], start[2]],
+            [9.5, start[1], start[2]],
         );
     }
+}
+
+/// A jump off a surface that server moves carry upwards is lost when a correction rewinds to the
+/// last step of the ease: the step puts the player back on its target without speed.
+#[test]
+fn a_replayed_last_step_takes_back_a_jump() {
+    let (mut movement, mut physics, _, _) = owners();
+    let start = physics.network_position().unwrap();
+    let target = [start[0], start[1] + 0.3, start[2]];
+    apply(&mut movement, &mut physics, normal_move(target));
+    let mut samples = advance(&mut physics, 3);
+    let jump = physics.advance(
+        simulation_clock::TICK_DURATION,
+        sim::MovementInput {
+            jumping: true,
+            ..Default::default()
+        },
+        &Floor,
+    );
+    samples.extend(jump.samples);
+    let left = samples[3].position[1];
+    assert!(left > target[1] + 0.4, "{left}");
+    for sample in &samples {
+        movement.enqueue_completed_physics(sample.clone()).unwrap();
+    }
+    let second = &samples[1];
+    crate::movement::reconcile_prediction_correction(
+        &mut movement,
+        &mut physics,
+        [start[0], start[1] + 1.0, start[2]],
+        second.tick,
+        false,
+        [0.0, 0.3332, 0.0],
+        &Floor,
+    )
+    .unwrap();
+    let height = physics.network_position().unwrap()[1];
+    assert!(height < target[1], "{height}");
 }
 
 /// A teleport snap ends an ease in flight, as a Bedrock teleport clears the interpolator.
@@ -544,10 +582,10 @@ fn retained_teleport_cancels_active_and_recorded_easing() {
     }
 }
 
-/// A packet ground write applies at its boundary when a held jump is replayed, whether the
-/// correction arrives before or after the tick it precedes.
+/// A server move's ground flag counts for the live tick. A rewind through that tick takes the
+/// ground flag of the correction instead, and with it the decision to jump.
 #[test]
-fn replay_restores_packet_ground_write_before_held_jump() {
+fn a_rewind_replaces_a_server_moves_ground_flag() {
     for (mode, packet_ground) in [
         (protocol::MovePlayerMode::Normal, true),
         (protocol::MovePlayerMode::Normal, false),
@@ -559,58 +597,41 @@ fn replay_restores_packet_ground_write_before_held_jump() {
         physics.reanchor_network_position(start, 100, false);
         movement.reset(7, 100, start);
         movement.set_source(MovementSource::Physics);
-        let input = sim::MovementInput {
-            jumping: true,
-            ..Default::default()
+        let tick = |movement: &mut MovementTicker, physics: &mut LocalPhysicsController| {
+            let input = sim::MovementInput {
+                jumping: true,
+                ..Default::default()
+            };
+            let frame = physics.advance(simulation_clock::TICK_DURATION, input, &Floor);
+            assert!(frame.blocked.is_none());
+            let sample = frame.samples[0].clone();
+            movement.enqueue_completed_physics(sample.clone()).unwrap();
+            sample
         };
-        let first = physics.advance(simulation_clock::TICK_DURATION, input, &Floor);
-        assert!(first.blocked.is_none());
-        let anchor = first.samples[0].clone();
-        movement.enqueue_completed_physics(anchor.clone()).unwrap();
+        let anchor = tick(&mut movement, &mut physics);
         let mut packet = normal_move(anchor.position);
         if let CommittedControlEvent::MovePlayer { movement, .. } = &mut packet {
             movement.mode = mode;
             movement.on_ground = packet_ground;
         }
         apply(&mut movement, &mut physics, packet);
-        let correction = crate::movement::PhysicsAnchor {
-            network_position: anchor.position,
-            tick: anchor.tick,
-            on_ground: !packet_ground,
-            velocity: Some(anchor.velocity),
-        };
-        let rewind = |movement: &mut MovementTicker, physics: &mut LocalPhysicsController| {
-            crate::movement::reconcile_physics_anchor(
-                movement,
-                physics,
-                correction,
-                PhysicsCorrectionMode::ReplayIfRetained,
-                &Floor,
-            )
-            .unwrap();
-        };
-        rewind(&mut movement, &mut physics);
-        assert_eq!(physics.state().unwrap().on_ground, packet_ground);
-        let frame = physics.advance(simulation_clock::TICK_DURATION, input, &Floor);
-        assert!(frame.blocked.is_none());
-        let live = frame.samples[0].clone();
-        assert_eq!(live.velocity[1] > 0.0, packet_ground);
-        movement.enqueue_completed_physics(live.clone()).unwrap();
-        rewind(&mut movement, &mut physics);
-        assert_near(physics.network_position().unwrap(), live.position);
+        let live = tick(&mut movement, &mut physics);
+        assert_eq!(live.processed.jump_initiated, packet_ground);
+        crate::movement::reconcile_prediction_correction(
+            &mut movement,
+            &mut physics,
+            anchor.position,
+            anchor.tick,
+            !packet_ground,
+            anchor.velocity,
+            &Floor,
+        )
+        .unwrap();
+        assert_eq!(physics.state().unwrap().velocity.y > 0.0, !packet_ground);
         let sent = sent_inputs(&mut movement);
         assert_eq!(
             sent.last().unwrap().flag_names.contains(&"StartJumping"),
-            live.processed.jump_initiated
-        );
-        let replay_velocity = physics.state().unwrap().velocity;
-        assert_near(
-            [
-                replay_velocity.x as f32,
-                replay_velocity.y as f32,
-                replay_velocity.z as f32,
-            ],
-            live.velocity,
+            packet_ground
         );
     }
 }

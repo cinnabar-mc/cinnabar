@@ -853,3 +853,59 @@ fn repeated_square_frames_leave_capacity_for_another_texture() {
         );
     }
 }
+
+#[test]
+fn legacy_luminous_cube_keeps_its_animation_and_carried_sheet() {
+    let strip = png(16, 80, |_, y| [20 + (y / 16) as u8, 42, 90, 255]);
+    let view = pack(&[
+        ("blocks.json", br#"{"test:lamp":{"textures":"lamp"}}"#),
+        (
+            "textures/terrain_texture.json",
+            br#"{"texture_data":{"lamp":{"textures":"textures/lamp"}}}"#,
+        ),
+        (
+            "textures/flipbook_textures.json",
+            br#"[{"atlas_tile":"lamp","flipbook_texture":"textures/lamp","ticks_per_frame":5,"frames":[3,2,0,1,4]}]"#,
+        ),
+        ("textures/lamp.png", &strip),
+    ]);
+    let blocks = CustomBlocks {
+        blocks: [block(
+            "test:lamp",
+            1,
+            CustomBlockVisuals {
+                base: CustomVisualComponents {
+                    light_emission: Some(15),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        )]
+        .into(),
+        ..Default::default()
+    };
+    let compiled = compile_block_overlay(&view, &blocks, false, None).unwrap();
+    let overlay = &compiled.overlay;
+    let material = overlay.materials[overlay.visuals[0].faces[0] as usize];
+    let animation = overlay.animations[material.animation as usize];
+    assert_eq!((animation.frame_count, animation.ticks_per_frame), (5, 5));
+    assert_eq!(overlay.light_properties[0].emission(), 15);
+    assert!(pack_entity_compiler::overlay_block_icon(overlay, 0, None).is_some());
+    let (sheet, mesh) = render_model::equipment::blocks::overlay_item(overlay, 0, None, &|_| None)
+        .expect("a flipbook still supplies a carried cube");
+    assert!(mesh.is_none());
+    assert_eq!(&sheet.sprite.rgba8[..4], &[23, 42, 90, 255]);
+    let held = sheet.animation.unwrap();
+    assert_eq!(held.tracks.len(), 1);
+    let track = &held.tracks[0];
+    assert_eq!(track.faces, 0b11_1111);
+    assert_eq!(track.animation.ticks_per_frame, animation.ticks_per_frame);
+    assert_eq!(track.animation.flags, animation.flags);
+    assert_eq!(&*track.frames, &overlay.animation_frames[..]);
+    let colors: Vec<_> = track
+        .frames
+        .iter()
+        .map(|frame| track.tiles[frame][0])
+        .collect();
+    assert_eq!(colors, [23, 22, 20, 21, 24]);
+}

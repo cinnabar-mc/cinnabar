@@ -89,6 +89,11 @@ impl Fixture {
     }
 }
 
+/// Just one side of the combined world view.
+fn list(level: &Path, kind: PackKind) -> Result<Vec<WorldPack>, WorldError> {
+    Ok(read(level)?.list(kind).to_vec())
+}
+
 fn entries(level: &Path, file: &str) -> Vec<Value> {
     serde_json::from_slice(&fs::read(level.join(file)).unwrap()).unwrap()
 }
@@ -138,7 +143,7 @@ fn a_resource_pack_installs_into_the_world_and_leads_its_list() {
 }
 
 #[test]
-fn a_bundle_adds_only_the_requested_kind_and_names_the_other_tab() {
+fn a_bundle_adds_both_kinds_and_a_single_pack_names_the_other_tab() {
     let fixture = Fixture::new();
     let resources = manifest(A, [1, 0, 0], "resources", "Art");
     let behaviour = manifest(B, [1, 0, 0], "data", "Rules");
@@ -148,8 +153,7 @@ fn a_bundle_adds_only_the_requested_kind_and_names_the_other_tab() {
     ];
     fixture.add(PackKind::Behaviour, bundle).unwrap();
     assert_eq!(fixture.ids(PackKind::Behaviour), [B]);
-    assert!(fixture.ids(PackKind::Resource).is_empty());
-    assert!(!fixture.level().join("resource_packs").exists());
+    assert_eq!(fixture.ids(PackKind::Resource), [A]);
 
     let only_resources: &[(&str, &[u8])] = &[("manifest.json", resources.as_bytes())];
     let Err(WorldError::Rejected(message)) = fixture.add(PackKind::Behaviour, only_resources)
@@ -401,7 +405,7 @@ fn a_list_too_long_to_read_back_is_never_written() {
     fs::write(&path, &original).unwrap();
     let bloated = [json!({ "pack_id": "x".repeat(MAX_MANIFEST_BYTES) })];
     assert!(matches!(
-        write_entries(&level, PackKind::Resource, &bloated),
+        write_entries(&level, PackKind::Resource, bloated.into()),
         Err(WorldError::Rejected(_))
     ));
     assert_eq!(fs::read_to_string(&path).unwrap(), original);
@@ -474,13 +478,13 @@ fn a_replacement_that_cannot_land_keeps_the_old_copy() {
 }
 
 #[test]
-fn a_list_that_cannot_be_saved_puts_folders_and_the_other_list_back() {
+fn an_unreadable_list_leaves_folders_and_the_other_list_untouched() {
     let fixture = Fixture::new();
     let level = fixture.level();
     let old = manifest(B, [1, 0, 0], "resources", "Old");
     fixture.add_folders(PackKind::Resource, &[&old]).unwrap();
-    // The chosen kind's list is saved last, through this file.
-    fs::create_dir(level.join("world_behavior_packs.json.cinnabar")).unwrap();
+    let blocked = level.join("world_behavior_packs.json");
+    fs::create_dir(&blocked).unwrap();
 
     let rules = dependent(A, "data", &[B]);
     let newer = manifest(B, [2, 0, 0], "resources", "Newer");
@@ -489,6 +493,7 @@ fn a_list_that_cannot_be_saved_puts_folders_and_the_other_list_back() {
             .add_folders(PackKind::Behaviour, &[&rules, &newer])
             .is_err()
     );
+    fs::remove_dir(blocked).unwrap();
     let resources = list(&level, PackKind::Resource).unwrap();
     assert_eq!(resources.len(), 1);
     assert_eq!(
@@ -625,7 +630,7 @@ fn an_add_on_installs_its_linked_packs_from_nested_folders() {
     let from_behaviour = Fixture::new();
     from_behaviour.add(PackKind::Behaviour, add_on).unwrap();
     assert_eq!(from_behaviour.ids(PackKind::Behaviour), [A]);
-    assert_eq!(from_behaviour.ids(PackKind::Resource), [B]);
+    assert_eq!(from_behaviour.ids(PackKind::Resource), [EXTRA, B]);
 
     let from_resources = Fixture::new();
     from_resources.add(PackKind::Resource, add_on).unwrap();
@@ -776,4 +781,318 @@ fn packs_that_depend_on_each_other_list_in_a_fixed_order() {
         .add_folders(PackKind::Resource, &ring.each_ref().map(String::as_str))
         .unwrap();
     assert_eq!(fixture.ids(PackKind::Resource), [C, B, A]);
+}
+
+/// A three-pack add-on has two mutually dependent packs and an independent UI override.
+#[test]
+fn scripted_add_on_installs_all_headers_from_either_tab_and_updates_history() {
+    let mut bp: Value = serde_json::from_str(&manifest(A, [3, 6, 0], "data", "Rules")).unwrap();
+    bp["modules"][0]["uuid"] = json!("55555555-5555-4555-8555-555555555555");
+    bp["modules"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"type":"script","entry":"scripts/index.js","uuid":D,"version":[1,0,0]}));
+    bp["dependencies"] = json!([
+        {"uuid":B,"version":[3,6,0]},
+        {"module_name":"@minecraft/server","version":"1.7.0"},
+        {"module_name":"@minecraft/server-ui","version":"1.3.0"}
+    ]);
+    let mut rp: Value = serde_json::from_str(&manifest(B, [3, 6, 0], "resources", "Art")).unwrap();
+    rp["dependencies"] = json!([{"uuid":A, "version":[3,6,0]}]);
+    let module = "66666666-6666-4666-8666-666666666666";
+    rp["modules"][0]["uuid"] = json!(module);
+    let rp = format!("// resources\n{rp}");
+    let gui = manifest(C, [1, 5, 0], "resources", "Interface").replace(B, module);
+    let rules = bp.to_string();
+    let files: &[(&str, &[u8])] = &[
+        ("BP/v3.6/manifest.json", rules.as_bytes()),
+        ("BP/v3.6/scripts/index.js", b""),
+        ("GUI/v1.5/manifest.json", gui.as_bytes()),
+        ("RP/v3.6/manifest.json", rp.as_bytes()),
+    ];
+    for kind in PackKind::ALL {
+        let f = Fixture::new();
+        let preview = f.preview(kind, files).unwrap();
+        f.add(kind, files).unwrap();
+        let level = f.level();
+        assert_eq!(f.ids(PackKind::Resource), [C, B]);
+        assert_eq!(f.ids(PackKind::Behaviour), [A]);
+        assert!(
+            level
+                .join("behavior_packs")
+                .join(A)
+                .join("scripts/index.js")
+                .is_file()
+        );
+        let packs = read(&level).unwrap();
+        for pack in [&preview, &packs.behaviour[0]] {
+            assert!(pack.description.contains("@minecraft/server 1.7.0"));
+            assert!(pack.description.contains("@minecraft/server-ui 1.3.0"));
+            assert!(!pack.description.contains("Beta APIs"));
+            assert!(!pack.description.contains("Missing"));
+        }
+        let history = |kind: &str| -> Value {
+            serde_json::from_slice(
+                &fs::read(level.join(format!("world_{kind}_pack_history.json"))).unwrap(),
+            )
+            .unwrap()
+        };
+        let row = |id: &str, name: &str, version: [u32; 3]| {
+            json!({
+                "uuid":id,"name":name,"version":version,"can_be_redownloaded":false
+            })
+        };
+        assert_eq!(
+            history("behavior"),
+            json!({"packs":[row(A,"Rules",[3,6,0])]})
+        );
+        let resources = history("resource");
+        let resources = resources["packs"].as_array().unwrap();
+        assert_eq!(resources.len(), 2);
+        assert!(resources.contains(&row(B, "Art", [3, 6, 0])));
+        assert!(resources.contains(&row(C, "Interface", [1, 5, 0])));
+        f.add_folders(
+            PackKind::Behaviour,
+            &[&manifest(A, [3, 7, 0], "data", "Updated")],
+        )
+        .unwrap();
+        assert_eq!(
+            history("behavior"),
+            json!({"packs":[row(A,"Updated",[3,7,0])]})
+        );
+    }
+}
+
+#[test]
+fn scripted_add_on_reports_beta_and_missing_dependencies_until_resolved() {
+    let f = Fixture::new();
+    let mut bp: Value = serde_json::from_str(&dependent(A, "script", &[B])).unwrap();
+    bp["dependencies"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"module_name":"@minecraft/server","version":"2.0.0-beta"}));
+    let bp = bp.to_string();
+    let files = [("wrapper/pack_manifest.json", bp.as_bytes())];
+    let preview = f.preview(PackKind::Behaviour, &files).unwrap();
+    f.add(PackKind::Behaviour, &files).unwrap();
+    let level = f.level();
+    let packs = read(&level).unwrap();
+    assert!(packs.needs_beta_apis);
+    for pack in [&preview, &packs.behaviour[0]] {
+        assert!(pack.description.contains("Beta APIs"));
+        assert!(pack.description.contains("Missing") && pack.description.contains(B));
+    }
+    for kind in PackKind::ALL {
+        let list = level.join(super::files(kind).list);
+        let text = if list.exists() {
+            fs::read_to_string(&list).unwrap().replace(']', ",]")
+        } else {
+            "[]".into()
+        };
+        fs::write(list, format!("// comment\n{text}")).unwrap();
+    }
+    f.add_folders(
+        PackKind::Resource,
+        &[&manifest(B, [1, 0, 0], "resources", "Art")],
+    )
+    .unwrap();
+    let packs = read(&level).unwrap();
+    assert!(!packs.behaviour[0].description.contains("Missing"));
+    assert!(packs.behaviour[0].description.contains("Beta APIs"));
+}
+
+/// History participates in the same transaction as both priority lists and the folders.
+#[test]
+fn an_unreadable_history_leaves_both_lists_and_histories_untouched() {
+    let f = Fixture::new();
+    let level = f.level();
+    let old = manifest(A, [1, 0, 0], "resources", "Old");
+    f.add_folders(PackKind::Resource, &[&old]).unwrap();
+    let history = level.join("world_resource_pack_history.json");
+    let prior = fs::read(&history).unwrap();
+    let blocked = level.join("world_behavior_pack_history.json");
+    fs::create_dir(&blocked).unwrap();
+    let resources = manifest(A, [2, 0, 0], "resources", "New");
+    let rules = dependent(B, "data", &[A]);
+    assert!(
+        f.add_folders(PackKind::Behaviour, &[&resources, &rules])
+            .is_err()
+    );
+    assert_eq!(fs::read(history).unwrap(), prior);
+    assert_eq!(read(&level).unwrap().resource[0].name, "Old");
+    assert!(!level.join("world_behavior_packs.json").exists());
+    assert!(blocked.is_dir());
+    assert!(installed(&level, PackKind::Behaviour).unwrap().is_empty());
+}
+
+/// The transfer reader expects the standard manifest name at the pack root.
+#[test]
+fn installed_legacy_resources_use_the_transfer_manifest_name() {
+    let f = Fixture::new();
+    let art = manifest(A, [1, 0, 0], "resources", "Art");
+    f.add(
+        PackKind::Resource,
+        &[("pack_manifest.json", art.as_bytes())],
+    )
+    .unwrap();
+    let dir = held_dir(&f.level(), PackKind::Resource, A);
+    assert_eq!(fs::read_to_string(dir.join("manifest.json")).unwrap(), art);
+    let preferred = manifest(B, [2, 0, 0], "resources", "Preferred");
+    f.add(
+        PackKind::Resource,
+        &[
+            ("manifest.json", preferred.as_bytes()),
+            ("pack_manifest.json", art.as_bytes()),
+        ],
+    )
+    .unwrap();
+    assert_eq!(f.ids(PackKind::Resource), [B, A]);
+}
+
+#[test]
+fn history_preserves_localization_and_unrelated_rows_across_update_and_removal() {
+    let f = Fixture::new();
+    let level = f.level();
+    let file = level.join("world_resource_pack_history.json");
+    let entry = json!({"uuid":A,"version":[1,0,0],"name":{"en_US":"Art"},"can_be_redownloaded":true,"source_uuid":D});
+    let other = json!({"uuid":B,"version":[1,0,0],"name":"Other","can_be_redownloaded":false,"subpack":"low"});
+    let initial = json!({"packs":[entry,other],"extra":42});
+    fs::write(&file, format!("// history\n{initial}")).unwrap();
+    let mut art: Value =
+        serde_json::from_str(&manifest(A, [2, 0, 0], "resources", "pack.name")).unwrap();
+    art["subpacks"] = json!([{"folder_name":"low"},{"folder_name":"high"}]);
+    f.add_folders(PackKind::Resource, &[&art.to_string()])
+        .unwrap();
+    remove(&level, PackKind::Resource, A).unwrap();
+    let mut expected = initial;
+    expected["packs"][0]["version"] = json!([2, 0, 0]);
+    expected["packs"][0]["subpacks_count"] = json!(2);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fs::read(&file).unwrap()).unwrap(),
+        expected
+    );
+    fs::write(&file, b"{").unwrap();
+    assert!(
+        f.add_folders(PackKind::Resource, &[&art.to_string()])
+            .is_err()
+    );
+    assert_eq!(fs::read(&file).unwrap(), b"{");
+    assert!(f.ids(PackKind::Resource).is_empty());
+}
+
+#[test]
+fn windows_pack_paths_install_as_directories_and_cannot_escape() {
+    let f = Fixture::new();
+    let art = manifest(A, [1, 0, 0], "resources", "Art");
+    let kind = PackKind::Resource;
+    f.add(
+        kind,
+        &[
+            (r"Art\manifest.json", art.as_bytes()),
+            (r"Art\textures\item.txt", b"item"),
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        fs::read(held_dir(&f.level(), kind, A).join("textures/item.txt")).unwrap(),
+        b"item"
+    );
+    for invalid in [
+        r"..\outside",
+        r"\absolute",
+        r"C:\absolute",
+        r"Art\manifest.json",
+    ] {
+        assert!(
+            f.add(
+                kind,
+                &[("Art/manifest.json", art.as_bytes()), (invalid, b"x")]
+            )
+            .is_err(),
+            "{invalid}"
+        );
+    }
+}
+
+#[test]
+fn rewritten_pack_lists_omit_empty_subpacks() {
+    let f = Fixture::new();
+    let file = "world_resource_packs.json";
+    let level = f.level();
+    fs::write(
+        level.join(file),
+        json!([{"pack_id":A,"version":[1,0,0],"subpack":"","extra":42}]).to_string(),
+    )
+    .unwrap();
+    f.add_folders(
+        PackKind::Resource,
+        &[&manifest(A, [2, 0, 0], "resources", "Art")],
+    )
+    .unwrap();
+    assert_eq!(
+        entries(&level, file),
+        [json!({"pack_id":A,"version":[2,0,0],"extra":42})]
+    );
+}
+
+#[test]
+fn updated_pack_history_drops_the_selected_subpack() {
+    let f = Fixture::new();
+    let file = f.level().join("world_behavior_pack_history.json");
+    fs::write(
+        &file,
+        json!({"packs":[{"uuid":A, "subpack":"high","extra":42}]}).to_string(),
+    )
+    .unwrap();
+    f.add_folders(
+        PackKind::Behaviour,
+        &[&manifest(A, [2, 0, 0], "data", "Data")],
+    )
+    .unwrap();
+    let history: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+    assert_eq!(history["packs"][0]["extra"], 42);
+    assert!(history["packs"][0].get("subpack").is_none());
+}
+
+#[test]
+fn world_subpack_choices_round_trip_without_changing_priority_or_history() {
+    let f = Fixture::new();
+    let level = f.level();
+    let kind = PackKind::Resource;
+    let mut art: Value = serde_json::from_str(&manifest(A, [1, 0, 0], "resources", "Art")).unwrap();
+    art["subpacks"] = json!([{"folder_name":"low"},{"folder_name":"high","name":"Detailed"}]);
+    f.add_folders(kind, &[&art.to_string()]).unwrap();
+    f.add_folders(kind, &[&manifest(B, [1, 0, 0], "resources", "Other")])
+        .unwrap();
+    let history = level.join(files(kind).history);
+    let before = fs::read(&history).unwrap();
+    let packs = list(&level, kind).unwrap();
+    assert_eq!(packs[1].subpack, None);
+    assert_eq!(packs[1].subpacks[0].name, "low");
+    assert_eq!(packs[1].subpacks[1].name, "Detailed");
+    let select = |folder: Option<&str>| {
+        select_subpack(
+            &level,
+            kind,
+            &launcher::local_worlds::packs::SubpackSelection {
+                pack: A.into(),
+                folder: folder.map(str::to_owned),
+            },
+        )
+    };
+    select(Some("high")).unwrap();
+    assert!(select(Some("missing")).is_err());
+    assert_eq!(f.ids(kind), [B, A]);
+    assert_eq!(
+        list(&level, kind).unwrap()[1].subpack.as_deref(),
+        Some("high")
+    );
+    assert_eq!(entries(&level, files(kind).list)[1]["subpack"], "high");
+    select(None).unwrap();
+    assert!(
+        entries(&level, files(kind).list)[1]
+            .get("subpack")
+            .is_none()
+    );
+    assert_eq!(fs::read(history).unwrap(), before);
 }

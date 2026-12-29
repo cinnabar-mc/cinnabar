@@ -47,12 +47,14 @@ var (
 // TokenSource mints a Minecraft multiplayer token bound to key.
 type TokenSource func(ctx context.Context, key *ecdsa.PublicKey) (string, error)
 
-// Config is the client identity the hello carries; Visible may change live.
+// Config is the client identity the hello carries; Visible, Server and Placed may change live.
 type Config struct {
 	ClientVersion string `json:"client_version"`
 	ClientBuild   uint64 `json:"client_build"`
 	Channel       string `json:"channel"`
 	Visible       bool   `json:"visible"`
+	Server        string `json:"server"` // directory ID being played; empty for anything unlisted
+	Placed        bool   `json:"placed"` // the play began from a partner or sponsored row
 }
 
 // Release is a release recorded on the connection's channel.
@@ -64,7 +66,9 @@ type Options struct {
 	Base      string
 	Token     TokenSource
 	OnRelease func(Release)
-	Logger    *slog.Logger
+	// OnServersChanged receives each newly published server directory revision.
+	OnServersChanged func(revision uint64)
+	Logger           *slog.Logger
 	// delay overrides the reconnect backoff in tests.
 	delay  func(failures int) time.Duration
 	random func(int64) int64
@@ -78,6 +82,7 @@ type Client struct {
 	url        string
 	token      TokenSource
 	onRelease  func(Release)
+	onServers  func(uint64)
 	logger     *slog.Logger
 	delay      func(int) time.Duration
 	wake       chan struct{}
@@ -99,6 +104,7 @@ type Client struct {
 
 // session is one authenticated connection.
 type session struct {
+	linkReply       chan string                       // one website link at a time, guarded by Client.mu
 	modLibrary      []bridgecontract.CinnabarModEntry // guarded by Client.mu
 	ownershipXUID   string
 	ownedCosmetics  []string
@@ -116,19 +122,28 @@ type session struct {
 	loadouts        map[string]bridgecontract.CinnabarRemoteLoadout // guarded by Client.mu
 	emotes          map[string]receivedEmote                        // guarded by Client.mu
 	conn            *websocket.Conn
-	out             chan []byte
-	dirty           chan struct{} // visibility changed
+	out             chan outgoingFrame
+	dirty           chan struct{} // visibility or the played server changed
 	visible         bool          // what the server holds; written only by the writer
+	played          played        // what the server holds; written only by the writer
 	nextID          uint32
 	pending         map[uint32]chan lookupReply // guarded by Client.mu
 	closed          chan struct{}
 	parameters      parameters
 }
 
-// LookupResult contains matches in each requested identifier namespace.
+// outgoingFrame carries an optional sign-in that must still authorize the write.
+type outgoingFrame struct {
+	payload []byte
+	signIn  context.Context
+}
+
+// LookupResult contains matches in each requested identifier namespace. Contributors repeats the
+// XUIDs and UUIDs among them that belong to contributors.
 type LookupResult struct {
 	Cinnabar      []string
 	CinnabarUUIDs []string
+	Contributors  []string
 }
 
 type lookupReply struct {
@@ -155,13 +170,14 @@ func New(ctx context.Context, options Options) *Client {
 	c := &Client{
 		ctx: ctx, cancel: cancel, done: make(chan struct{}),
 		url: socketURL(base), token: options.Token, onRelease: options.OnRelease,
-		logger: logger, delay: delay, random: random, parameters: defaults(), wake: make(chan struct{}, 1),
+		onServers: options.OnServersChanged,
+		logger:    logger, delay: delay, random: random, parameters: defaults(), wake: make(chan struct{}, 1),
 	}
 	go c.run()
 	return c
 }
 
-// Configure sets the hello identity; a new version or channel reconnects, visibility is sent live.
+// Configure sets the hello identity; a new version or channel reconnects, the rest is sent live.
 func (c *Client) Configure(config Config) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -182,10 +198,7 @@ func (c *Client) Configure(config Config) {
 			c.reconnect()
 		}
 	case c.live != nil:
-		select {
-		case c.live.dirty <- struct{}{}:
-		default:
-		}
+		c.live.markDirty()
 	}
 }
 
@@ -209,7 +222,7 @@ func (c *Client) Lookup(ctx context.Context, xuids, uuids []string) (LookupResul
 		return LookupResult{}, ErrRateLimited
 	}
 	c.mu.Unlock()
-	found := LookupResult{Cinnabar: []string{}, CinnabarUUIDs: []string{}}
+	found := LookupResult{Cinnabar: []string{}, CinnabarUUIDs: []string{}, Contributors: []string{}}
 	for len(xuids)+len(uuids) > 0 {
 		limit := min(p.LookupBatchMax, p.LookupBucketCapacity)
 		nx := min(len(xuids), limit)
@@ -220,6 +233,7 @@ func (c *Client) Lookup(ctx context.Context, xuids, uuids []string) (LookupResul
 		}
 		found.Cinnabar = append(found.Cinnabar, part.Cinnabar...)
 		found.CinnabarUUIDs = append(found.CinnabarUUIDs, part.CinnabarUUIDs...)
+		found.Contributors = append(found.Contributors, part.Contributors...)
 		xuids, uuids = xuids[nx:], uuids[nu:]
 	}
 	return found, nil
@@ -259,7 +273,7 @@ func (c *Client) lookup(ctx context.Context, s *session, xuids, uuids []string) 
 	timer := time.NewTimer(lookupTimeout)
 	defer timer.Stop()
 	select {
-	case s.out <- payload:
+	case s.out <- outgoingFrame{payload: payload}:
 		c.logger.Debug("Cinnabar API lookup queued", "requested", len(xuids), "requested_uuids", len(uuids))
 	case <-s.closed:
 		return LookupResult{}, ErrUnavailable
@@ -357,7 +371,7 @@ func (c *Client) session(ctx context.Context, config Config) (bool, string, erro
 	}
 	defer conn.CloseNow()
 	s := &session{
-		conn: conn, out: make(chan []byte, 8), dirty: make(chan struct{}, 1),
+		conn: conn, out: make(chan outgoingFrame, 8), dirty: make(chan struct{}, 1),
 		loadoutDirty: make(chan struct{}, 1), loadouts: make(map[string]bridgecontract.CinnabarRemoteLoadout),
 		emoteDirty: make(chan struct{}, 1), emotes: make(map[string]receivedEmote),
 		parameters: c.parameters, visible: config.Visible, pending: make(map[uint32]chan lookupReply), closed: make(chan struct{}),
@@ -367,7 +381,7 @@ func (c *Client) session(ctx context.Context, config Config) (bool, string, erro
 	s.ownedCosmetics = append([]string(nil), c.ownedCosmetics...)
 	s.modLibrary = append([]bridgecontract.CinnabarModEntry(nil), c.modLibrary...)
 	c.live = s
-	if c.config.Visible != config.Visible {
+	if c.config.Visible != config.Visible || c.config.played() != s.played {
 		s.dirty <- struct{}{}
 	}
 	c.mu.Unlock()
@@ -482,12 +496,18 @@ func (c *Client) read(ctx context.Context, s *session) error {
 			continue
 		}
 		switch msg.Type {
+		case "account_link_result":
+			c.answerLink(s, msg)
 		case "mod_library":
 			c.mu.Lock()
 			s.modLibrary = admittedLibrary(msg.Mods)
 			c.mu.Unlock()
 		case typeRelease:
 			c.release(msg)
+		case typeServersChanged:
+			if c.onServers != nil {
+				c.onServers(msg.Revision)
+			}
 		case typeCosmeticOwnership:
 			c.mu.Lock()
 			s.ownedCosmetics = admittedOwnership(msg.OwnedCosmetics)
@@ -498,7 +518,7 @@ func (c *Client) read(ctx context.Context, s *session) error {
 			c.receiveEmote(s, msg)
 		case typeLookupResult:
 			c.logger.Debug("Cinnabar API lookup result received", "found", len(msg.Cinnabar), "found_uuids", len(msg.CinnabarUUIDs))
-			c.answer(s, msg.ID, lookupReply{result: LookupResult{Cinnabar: msg.Cinnabar, CinnabarUUIDs: msg.CinnabarUUIDs}})
+			c.answer(s, msg.ID, lookupReply{result: LookupResult{Cinnabar: msg.Cinnabar, CinnabarUUIDs: msg.CinnabarUUIDs, Contributors: msg.Contributors}})
 		case typeError:
 			err := ErrUnavailable
 			if msg.Code == codeRateLimited {
@@ -509,40 +529,45 @@ func (c *Client) read(ctx context.Context, s *session) error {
 	}
 }
 
-// write serializes lookups, coalesced visibility changes and keepalives on one goroutine.
+// write serializes lookups, coalesced visibility and play changes and keepalives on one goroutine.
 func (c *Client) write(ctx context.Context, stop context.CancelFunc, s *session) {
 	ticker := time.NewTicker(time.Duration(s.parameters.PingIntervalMS) * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		var payload []byte
+		var frame outgoingFrame
 		visibilityChanged := false
 		select {
 		case <-ctx.Done():
 			return
-		case payload = <-s.out:
+		case frame = <-s.out:
 		case <-s.loadoutDirty:
-			payload = c.loadoutPayload(s)
+			frame.payload = c.loadoutPayload(s)
 		case <-s.emoteDirty:
-			payload = c.emotePayload(s)
+			frame.payload = c.emotePayload(s)
 		case <-s.dirty:
 			c.mu.Lock()
-			visible := c.config.Visible
+			config := c.config
 			c.mu.Unlock()
+			visible := config.Visible
 			if visible == s.visible {
-				continue
+				if frame.payload = s.playPayload(config); frame.payload == nil {
+					continue
+				}
+				break
 			}
 			s.visible = visible
+			// The API forgets the play on every visibility change and refuses one while hidden.
+			s.played = played{}
+			s.markDirty()
 			c.mu.Lock()
 			s.loadoutSent = false
 			c.mu.Unlock()
 			visibilityChanged = true
-			payload, _ = json.Marshal(visibilityMessage{Type: typeVisibility, Visible: visible})
+			frame.payload, _ = json.Marshal(visibilityMessage{Type: typeVisibility, Visible: visible})
 		case <-ticker.C:
-			payload = []byte(keepalivePing)
+			frame.payload = []byte(keepalivePing)
 		}
-		writeCtx, cancel := context.WithTimeout(ctx, writeTimeout)
-		err := s.conn.Write(writeCtx, websocket.MessageText, payload)
-		cancel()
+		err := c.writeFrame(ctx, s, frame)
 		if err != nil {
 			stop()
 			return
@@ -551,6 +576,27 @@ func (c *Client) write(ctx context.Context, stop context.CancelFunc, s *session)
 			c.logger.Debug("Cinnabar API visibility sent", "visible", s.visible)
 		}
 	}
+}
+
+// writeFrame drops a revoked link before sending and cancels its write if either lifetime ends.
+func (c *Client) writeFrame(ctx context.Context, s *session, frame outgoingFrame) error {
+	if frame.signIn == nil {
+		writeCtx, cancel := context.WithTimeout(ctx, writeTimeout)
+		defer cancel()
+		return s.conn.Write(writeCtx, websocket.MessageText, frame.payload)
+	}
+	if frame.signIn.Err() != nil {
+		c.finishLink(s, "unavailable")
+		return nil
+	}
+	writeCtx, cancel := context.WithTimeout(frame.signIn, writeTimeout)
+	defer cancel()
+	stop := context.AfterFunc(ctx, cancel)
+	defer stop()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return s.conn.Write(writeCtx, websocket.MessageText, frame.payload)
 }
 
 // release reports a well-formed release for the configured channel.

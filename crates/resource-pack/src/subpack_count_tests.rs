@@ -113,6 +113,12 @@ fn malformed_folder_rows_do_not_hide_valid_subpacks() {
         Version::parse(VERSION).unwrap(),
     )
     .unwrap();
+    let summary = crate::summarize_manifest(&serde_json::to_vec(&manifest).unwrap()).unwrap();
+    assert_eq!(summary.subpacks, parsed.subpacks);
+    assert_eq!(
+        summary.subpacks_count,
+        Some(manifest["subpacks"].as_array().unwrap().len())
+    );
     assert_eq!(parsed.subpacks.len(), 65);
     assert_eq!(parsed.subpacks.last().unwrap().folder, "p64");
     assert!(

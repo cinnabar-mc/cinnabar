@@ -10,11 +10,11 @@ use super::engine_input::{FORM_BUTTON_CLICK, SELECT, is_form_dismissal};
 use super::values::FormEngineState;
 use ui_engine::frame::EngineFrame;
 
-/// Forms that give a button focus on open with mouse or controller input.
-pub(crate) fn is_action_menu(model: &ServerFormModel) -> bool {
+/// Forms whose content factory gives a control focus on open with mouse or controller input.
+pub(crate) fn uses_default_focus(model: &ServerFormModel) -> bool {
     matches!(
         model,
-        ServerFormModel::TextMenu(_) | ServerFormModel::ElementMenu(_)
+        ServerFormModel::TextMenu(_) | ServerFormModel::ElementMenu(_) | ServerFormModel::Custom(_)
     )
 }
 
@@ -79,12 +79,12 @@ pub(super) fn hovered_target<'a>(
     view: &ViewState,
     hits: &'a [HitRegion],
     viewport: Rect,
-    action_menu: bool,
+    default_focus: bool,
 ) -> Option<&'a HitRegion> {
     view.hovered
         .as_deref()
         .and_then(|key| hits.iter().find(|region| region.key == key))
-        .filter(|region| !action_menu || menu_focus_target(region, hits, viewport))
+        .filter(|region| !default_focus || menu_focus_target(region, hits, viewport))
 }
 
 /// Follows pointer focus and uses retained focus for the highlight off interactive controls.
@@ -93,15 +93,15 @@ pub(super) fn follow_hover(
     hits: &[HitRegion],
     viewport: Rect,
     follow_pointer: bool,
-    action_menu: bool,
+    default_focus: bool,
 ) -> bool {
-    let hovered_control = hovered_target(view, hits, viewport, action_menu);
+    let hovered_control = hovered_target(view, hits, viewport, default_focus);
     let use_focus = view.hovered.is_none()
-        || (action_menu
+        || (default_focus
             && !hovered_control
                 .is_some_and(|region| region.takes_focus() || region.widget.hover_without_focus));
     let focused = view.focused.as_deref();
-    let needs_default = action_menu
+    let needs_default = default_focus
         && focused.is_none_or(|key| {
             !hits.iter().any(|region| {
                 region.key == key

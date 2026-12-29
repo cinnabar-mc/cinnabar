@@ -30,7 +30,8 @@ impl ItemUseRuntime {
             started_tick: tick,
             max_ticks,
             slowdown,
-            crossbow: false,
+            draw: None,
+            release_cooldown: None,
             riptide: false,
             last_progress_tick: None,
             button_owned: true,
@@ -38,7 +39,7 @@ impl ItemUseRuntime {
         self.reported_using_item = Some(true);
         // A local start writes the item-use flag after any server write, as a step's does.
         self.server_using = ServerUseState::Idle;
-        self.deferred_button_release = false;
+        self.waiting.button = false;
         self.local_using = Some(true);
         true
     }

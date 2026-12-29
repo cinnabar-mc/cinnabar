@@ -399,3 +399,41 @@ fn replacing_the_world_in_place_drops_the_old_horizon() {
     expand(&mut geometry, &new, eye, usize::MAX);
     assert_eq!(geometry.budget_horizon(), None, "the new world fits");
 }
+
+#[test]
+fn expansion_budget_uses_headroom_but_defers_after_time_or_face_limits() {
+    use std::time::Duration;
+    assert!(admits_expansion(0, Duration::MAX));
+    let time = render_api::PublicationServiceConfig::DEFAULT.maximum_frame_preparation_time;
+    assert!(admits_expansion(32_768, time / 2));
+    assert!(!admits_expansion(1, time));
+    assert!(!admits_expansion(FRAME_EXPANSION_FACES, Duration::ZERO));
+}
+
+#[test]
+fn shadowless_caves_neither_consume_the_budget_nor_shorten_the_horizon() {
+    use super::super::shadow_cull::ShadowBounds;
+    let mut geometry = budgeted_geometry(2);
+    let sections = sections_at(1, &[0, 64, 80]);
+    let (cave, origin) = sections[1];
+    let eye = DVec3::splat(8.0);
+    let all = || sections.iter().map(|s| s.0);
+    geometry.residency.enqueue_all(all());
+    geometry
+        .residency
+        .update_caves(ShadowBounds::NONE, all(), std::iter::empty(), |id| {
+            (id == cave).then_some(origin)
+        });
+    expand(&mut geometry, &sections, eye, usize::MAX);
+    assert!(geometry.terrain_ready());
+    assert!(!geometry.residency.drawable(cave));
+    assert!(geometry.residency.drawable(sections[2].0));
+    assert_eq!(geometry.budget_horizon(), None);
+    geometry
+        .residency
+        .update_caves(ShadowBounds::NONE, all(), [cave].into_iter(), |_| None);
+    expand(&mut geometry, &sections, eye, 1);
+    assert!(geometry.residency.drawable(cave));
+    assert!(!geometry.residency.drawable(sections[2].0));
+    assert!(geometry.budget_horizon().is_some());
+}

@@ -23,7 +23,7 @@ func TestNetherNetAsksEachSTUNServerFromOneSocket(t *testing.T) {
 		"web relay":          peerFilteredAPI(allowAnyPeer),
 		"JSON-RPC signaling": scopedNetherNetNetwork{logger: logger}.transport().Dialer.API,
 		"friend host":        friendNetwork(nil, logger).ListenConfig.API,
-		"local server":       localNetherNetAPI(),
+		"local server":       (localNetherNetNetwork{}).forDial().Dialer.API,
 	}
 	for name, api := range apis {
 		t.Run(name, func(t *testing.T) {

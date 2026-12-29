@@ -1,6 +1,7 @@
 """Check artifact reuse, changed-input invalidation, and bounded cache retention."""
 
 import contextlib
+from datetime import datetime, timedelta, timezone
 import importlib.util
 import io
 import json
@@ -819,15 +820,77 @@ class ProvenanceTests(unittest.TestCase):
 
     def test_artifact_listing_accepts_attempt_names_and_legacy_names(self):
         """Unique uploads remain discoverable by compiler prefix without matching unrelated artifacts."""
-        entries = [{"id": index, "name": name, "expired": False, "created_at": f"2026-01-0{index}",
-                    "workflow_run": {"id": index}} for index, name in enumerate(
-                        ["compiler", "compiler-123-1", "different-compiler-123-1"], start=1)]
+        names = ["different-compiler-123-1", "compiler-123-1", "compiler"]
+        found, _ = self.list_artifacts([[self.listed(hours, name) for hours, name in enumerate(names)]])
+        self.assertEqual([entry["name"] for entry in found], names[1:])
+
+    @staticmethod
+    def listed(hours, name="compiler-1-1", trusted=True):
+        """Return an artifact uploaded `hours` ago, whose run ID says whether the run is trusted."""
+        created = datetime.now(timezone.utc) - timedelta(hours=hours)
+        return {"name": name, "expired": False, "created_at": created.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "workflow_run": {"id": int(trusted)}}
+
+    def list_artifacts(self, pages, **options):
+        """Return the artifacts found in a paged listing, and the API paths requested."""
+        requests = []
+
         def api(*arguments):
-            """Return artifact pages or the trusted workflow metadata for the requested resource."""
-            return json.dumps([{"artifacts": entries}] if "artifacts?" in arguments[-1] else self.run_())
+            """Serve one artifact page, or the metadata of a workflow run."""
+            requests.append(arguments[-1])
+            if page := re.search(r"/artifacts\?per_page=100&page=(\d+)$", arguments[-1]):
+                return json.dumps({"artifacts": pages[int(page[1]) - 1] if int(page[1]) <= len(pages) else []})
+            return json.dumps(self.run_(event="schedule" if arguments[-1].endswith("/1") else "pull_request"))
+
+        env = {**self.ENV, "GITHUB_REPOSITORY": self.REPOSITORY}
         with patch.object(cache, "command", side_effect=api):
-            self.assertEqual([entry["id"] for entry in cache.artifacts({**self.ENV, "GITHUB_REPOSITORY": self.REPOSITORY}, "compiler")],
-                             [2, 1])
+            return cache.artifacts(env, "compiler", **options), requests
+
+    def test_restores_stop_at_the_newest_trusted_artifact(self):
+        """Every job restores, so reading the whole listing each time would exhaust the API limit."""
+        newest, older = self.listed(2), self.listed(3)
+        pages = [[self.listed(1, "other"), newest, older], [self.listed(5)], [self.listed(6)]]
+        found, requests = self.list_artifacts(pages, newest=True)
+        self.assertEqual(found, [newest])
+        self.assertEqual(len(requests), 3, requests)
+
+    def test_restores_find_a_newer_artifact_on_a_later_page(self):
+        """GitHub orders pages by ID, which can disagree with the creation time, even past an older page."""
+        newest = self.listed(2)
+        pages = [[self.listed(1, "other"), self.listed(3)], [self.listed(4, "other")], [newest], [self.listed(6)],
+                 [self.listed(7)]]
+        found, requests = self.list_artifacts(pages, newest=True)
+        self.assertEqual(found[0], newest)
+        self.assertEqual(sum("artifacts?" in request for request in requests), 4, requests)
+
+    def test_restores_look_past_untrusted_artifacts(self):
+        trusted = self.listed(2)
+        found, _ = self.list_artifacts([[self.listed(1, trusted=False)], [trusted]], newest=True)
+        self.assertEqual(found, [trusted])
+
+    def test_artifacts_without_a_creation_time_are_passed_over(self):
+        """GitHub's schema lets `created_at` be null, on any artifact of the repository."""
+        unrelated, undated = ({**self.listed(1, name), "created_at": None} for name in ("other", "compiler-2-1"))
+        dated = self.listed(2)
+        for newest in (True, False):
+            with self.subTest(newest=newest):
+                found, _ = self.list_artifacts([[unrelated, undated], [unrelated, dated]], newest=newest)
+                self.assertEqual(found, [dated])
+
+    def test_listing_ends_once_a_page_predates_the_retention(self):
+        """The repository keeps other artifacts for months; no cache can be among them."""
+        week = 7 * 24
+        last = self.listed(week - 1)
+        pages = [[self.listed(1, "other")], [self.listed(week + 1, "other")], [last, self.listed(week + 3)],
+                 [self.listed(week + 4)], [self.listed(week + 5)]]
+        found, requests = self.list_artifacts(pages)
+        self.assertEqual(found, [last])
+        self.assertEqual(sum("artifacts?" in request for request in requests), 4, requests)
+
+    def test_listing_covers_the_longest_retention_the_action_sets(self):
+        action = MODULE.with_name("action.yml").read_text()
+        days = re.search(r"retention-days: (.*)", action)[1]
+        self.assertEqual(cache.ARTIFACT_RETENTION.days, max(map(int, re.findall(r"\d+", days))))
 
     def test_listing_failures_leave_a_cold_build(self):
         with tempfile.TemporaryDirectory() as temp:

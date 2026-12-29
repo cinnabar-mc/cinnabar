@@ -30,15 +30,16 @@ use {
             binding_gamepad, binding_key, gamepad_button, menu_cancel_key, menu_cancel_mouse,
         },
     },
-    client_state::{PlayerRuntime, SemanticInputSnapshot},
+    client_state::PlayerRuntime,
     session_world::ClientWorld,
 };
 
-use controls::{should_stop_emote, slot_key, wheel_key};
+use controls::{slot_key, wheel_key};
 type SlotPreferences = [Option<String>; EMOTE_SLOT_COUNT];
 
 /// What an open wheel or playing emote belongs to: the session, the local actor, its dimension
-/// and its rig's reset generation. A change retires both.
+/// and its rig's rest-pose reset generation. A change retires both. The rig's `reset_generation`
+/// also advances when the view enters or leaves first person, which an emote outlives.
 pub(crate) type EmoteIdentity = (u64, u64, i32, u64);
 
 /// The local player's [`EmoteIdentity`], or `None` before the actor is known.
@@ -54,7 +55,7 @@ pub(crate) fn local_emote_identity(
         runtime.session_id(),
         runtime_id,
         stream.map_or(0, |stream| stream.current_dimension()),
-        rig.map_or(0, |rig| rig.reset_generation),
+        rig.map_or(0, |rig| rig.rest_reset_generation),
     ))
 }
 
@@ -131,16 +132,20 @@ pub(crate) fn drive_emote_input(mut input: EmoteInput) {
         || runtime_id
             .and_then(|id| stream.and_then(|stream| stream.authority().actor(id)))
             .is_some_and(|actor| actor.status.dead);
-    let blocked = input.consent.as_ref().is_some_and(|consent| consent.0)
+    let screen_blocked = input.consent.as_ref().is_some_and(|consent| consent.0)
         || input.menu.as_ref().is_some_and(|menu| menu.is_visible())
         || input
             .runtime
-            .screen_open_besides(&input.player, Some(Scene::Emote))
-        || actor_unavailable;
-    if blocked {
+            .screen_open_besides(&input.player, Some(Scene::Emote));
+    if actor_unavailable || screen_blocked {
         input.observed.modifiers.reset_all();
+        input.observed.pointer = None;
         input.keyboard.clear();
-        retire(&mut input.runtime);
+        if actor_unavailable {
+            retire(&mut input.runtime);
+        } else if input.runtime.emotes().is_open() {
+            input.runtime.emotes_mut().close();
+        }
         if let Some(presentation) = input.presentation.as_mut() {
             client_shell::ui_resources::update(presentation, |presentation| {
                 presentation.set_emote_pointer(None)
@@ -403,14 +408,21 @@ pub(crate) fn drive_emote_input(mut input: EmoteInput) {
     }
 }
 
-/// The current gameplay snapshot is available after UI authority has finalized.
-pub(crate) fn cancel_emote_from_gameplay(
-    semantic: Res<SemanticInputSnapshot>,
+/// Stops playback when either local swing animation starts during this frame.
+pub(crate) fn cancel_emote_from_swing(
+    swings: Option<Res<client_interaction::melee::SwingTracker>>,
     mut runtime: ResMut<UiRuntimeResource>,
+    mut observed: Local<u64>,
 ) {
-    // Movement and attacks are held for most of a fight, usually with no emote to stop.
-    if runtime.emotes().playback().is_some() && should_stop_emote(&semantic) {
-        runtime.emotes_mut().stop();
+    let Some(swings) = swings else {
+        return;
+    };
+    let current = swings.started_revision();
+    if current != *observed {
+        *observed = current;
+        if runtime.emotes().playback().is_some() {
+            runtime.emotes_mut().stop();
+        }
     }
 }
 

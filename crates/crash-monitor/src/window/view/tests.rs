@@ -99,3 +99,51 @@ fn every_headline_fits_collapsed_and_expanded_at_every_size() {
         }
     }
 }
+
+#[test]
+fn one_percent_keeps_text_and_actions_readable() {
+    let mut text = font();
+    let preferences = bootstrap_ui::Preferences {
+        gui_scale: ui::GuiScaleModifier::Percent(ui::GuiScalePercent::new(1).unwrap()),
+        ..Default::default()
+    };
+    let mut discord = DiscordMark::new();
+    let [summary, ..] = summaries();
+    let details = summary.detail_lines();
+    for size in [[1920, 1080], [960, 640]] {
+        let style = Style {
+            rem: preferences.rem(size.into()),
+            appearance: Appearance::Default,
+            hovered: None,
+            focused: None,
+            pressed: None,
+            logo: None,
+            scroll: 0.0,
+            thumb_hovered: false,
+            thumb_dragged: false,
+        };
+        for expanded in [false, true] {
+            let screen = CrashScreen {
+                expanded,
+                copied: None,
+            };
+            let mut canvas = Canvas::new(size[0], size[1]);
+            let panel = layout(&canvas, &mut text, &summary, &screen, &style);
+            assert!(theme::CAPTION.size * panel.rem >= 12.0);
+            let frame = draw(
+                &mut canvas,
+                &mut text,
+                &summary,
+                &details,
+                &mut discord,
+                &screen,
+                &style,
+            );
+            assert_eq!(frame.log.is_some(), expanded);
+            assert_eq!(frame.hits.len(), super::super::ACTIONS.len());
+            for (action, rect) in frame.hits {
+                assert!(rect.w >= 32.0 && rect.h >= 32.0, "{action:?}");
+            }
+        }
+    }
+}

@@ -8,6 +8,18 @@ use crate::menu::settings_sections::{SECTION_DEFINITIONS, SETTINGS_TABS, Setting
 use std::collections::BTreeSet;
 
 #[test]
+fn fog_defaults_on_in_older_settings_and_resets_with_video() {
+    let id = SettingId::RenderFog;
+    let mut settings = SettingsOptions::decode(br#"{"values":{"render_clouds":0}}"#).unwrap();
+    assert_eq!(settings.value(id), 1);
+    settings.set(id.index(), 0);
+    let mut saved = SettingsOptions::decode(&serde_json::to_vec(&settings).unwrap()).unwrap();
+    assert_eq!(saved.value(id), 0);
+    saved.reset_group(SettingsGroup::Video);
+    assert_eq!(saved.value(id), 1);
+}
+
+#[test]
 fn nametag_background_percentage_persists_clamps_and_resets() {
     let id = SettingId::NametagBackgroundOpacity;
     let mut settings = SettingsOptions::default();
@@ -120,6 +132,22 @@ fn section_rows_keep_order_and_shared_controls_from_the_registry() {
             .map(|row| row.id)
             .collect::<Vec<_>>(),
         volume_settings().map(|row| row.id).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn video_groups_frame_pacing_controls_in_overview_and_performance() {
+    use SettingId::{FieldOfView, Gamma, MaxFramerate, RenderDistance, Vrr, Vsync};
+    let rows = |panel: SettingPanel| panel.options().map(|row| row.id).collect::<Vec<_>>();
+    assert_eq!(
+        rows(SettingPanel::VideoOverview),
+        [FieldOfView, RenderDistance, Gamma, MaxFramerate, Vsync]
+    );
+    assert!(rows(SettingPanel::VideoPerformance).starts_with(&[MaxFramerate, Vsync, Vrr]));
+    assert!(
+        rows(SettingPanel::VideoDisplay)
+            .iter()
+            .all(|id| !matches!(id, Vsync | Vrr))
     );
 }
 
@@ -714,4 +742,28 @@ fn plain_inventory_defaults_off_persists_and_resets_with_the_accessibility_group
     );
     settings.reset_group(SettingsGroup::Accessibility);
     assert_eq!(settings.value(id), 0);
+}
+
+/// Play on listed servers counts by default, and neither a shared file nor a backup undoes an opt-out.
+#[test]
+fn an_import_never_turns_play_counting_back_on() {
+    let index = SettingId::CountServerPlay.index();
+    let defaults = SettingsOptions::default();
+    assert_eq!(defaults.value(SettingId::CountServerPlay), 1);
+    let mut opted_out = defaults.clone();
+    opted_out.set(index, 0);
+    let restarted = SettingsOptions::decode(&serde_json::to_vec(&opted_out).unwrap()).unwrap();
+    assert_eq!(restarted.value(SettingId::CountServerPlay), 0);
+    let mut shared = defaults.encode_transfer().unwrap();
+    shared["values"][SettingId::CountServerPlay.name()] = 1.into();
+    let mut imported = SettingsOptions::decode_transfer(&shared).unwrap();
+    imported.prepare_import(&opted_out).unwrap();
+    assert_eq!(imported.value(SettingId::CountServerPlay), 0);
+    let mut backup = defaults.clone();
+    backup.adopt_runtime_state(&opted_out);
+    assert_eq!(
+        backup.value(SettingId::CountServerPlay),
+        0,
+        "restored backup"
+    );
 }

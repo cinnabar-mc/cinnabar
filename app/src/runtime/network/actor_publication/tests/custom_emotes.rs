@@ -273,6 +273,40 @@ fn catalog_emotes_use_matching_mesh_and_retire_with_playback() {
     assert_eq!(native_pose(&world), native);
 }
 
+/// A mod reads the joints of the skeleton an emote draws, then the skin's own again.
+#[test]
+fn catalog_emotes_expose_the_drawn_skeleton_to_mods() {
+    let _catalog = cosmetics::test_support::playback_catalog();
+    let mut world = fixture_with_skin(true);
+    world.init_resource::<render_scene::ActorRenderFrame>();
+    perspective(&mut world, PerspectiveMode::ThirdPersonBack, 1);
+    let names = |world: &mut World, millis| {
+        prepare(world, millis);
+        let drawn = body(world, 1).input.current_bones.len();
+        world
+            .run_system_cached(client_presentation::actor_publication::publish_actor_render_frame)
+            .unwrap();
+        let names = crate::modding::actor_bones::drawn_player_bones(world, 1).unwrap();
+        assert_eq!(names.len(), drawn);
+        names
+    };
+    let ordinary = names(&mut world, 100);
+    assert!(ordinary.iter().any(|name| &**name == "leftLeg"));
+    {
+        let mut ui = world.resource_mut::<UiRuntimeResource>();
+        ui.emotes_mut().open();
+        ui.emotes_mut().activate_slot(0, 100);
+    }
+    let emote = names(&mut world, 10);
+    assert_eq!(emote[..ordinary.len()], ordinary);
+    assert!(emote.len() > ordinary.len());
+    world
+        .resource_mut::<UiRuntimeResource>()
+        .emotes_mut()
+        .stop();
+    assert_eq!(names(&mut world, 0), ordinary);
+}
+
 #[test]
 fn custom_emote_publication_advances_between_ticks_without_changing_native_hand_or_remote_pose() {
     let _catalog = cosmetics::test_support::playback_catalog();
@@ -420,6 +454,119 @@ fn admit_frame_swing(
 
 #[derive(Resource, Default)]
 struct SwingAdmission(bool);
+
+/// Reads the local body from the batch published for rendering.
+fn published_body(world: &World) -> (render_model::EntityRigId, [f32; 3]) {
+    let rig = &world.resource::<render_scene::ActorRenderFrame>().rig;
+    let body = rig
+        .manifest
+        .iter()
+        .find(|entry| {
+            entry.identity.runtime_id == 1 && entry.identity.layer == render_model::ACTOR_LAYER_BODY
+        })
+        .expect("published local body");
+    let instance = rig.instances[body.instance_index as usize];
+    (body.rig, instance.world_from_actor.map(|row| row[3]))
+}
+
+#[test]
+fn production_frame_keeps_the_dance_on_the_moving_body_until_a_swing() {
+    use client_interaction::{
+        melee::SwingTracker,
+        movement::{LocalMovementEffectTimeline, LocalPhysicsController, MovementTicker},
+    };
+
+    let _catalog = cosmetics::test_support::playback_catalog();
+    let mut app = App::new();
+    crate::game_frame::configure_client_frame_schedule(&mut app);
+    crate::game_frame::configure_actor_render_systems(&mut app);
+    crate::app::authority::configure_emote_swing_cancellation(&mut app);
+    app.add_systems(
+        Update,
+        admit_frame_swing
+            .run_if(|movement: Res<MovementTicker>| movement.completed_tick() == 2)
+            .in_set(client_state::ClientFrameSet::NetworkSend),
+    );
+    let mut schedule = app
+        .world_mut()
+        .resource_mut::<bevy::ecs::schedule::Schedules>()
+        .remove(Update)
+        .unwrap();
+    let mut world = fixture_with_skin(true);
+    perspective(&mut world, PerspectiveMode::ThirdPersonBack, 1);
+    world.init_resource::<LocalMovementEffectTimeline>();
+    world.init_resource::<SwingTracker>();
+    world.init_resource::<SwingAdmission>();
+    world.init_resource::<render_scene::ActorRenderFrame>();
+    let anchor = world
+        .resource::<LocalPhysicsController>()
+        .network_position()
+        .unwrap();
+    let mut movement = MovementTicker::default();
+    movement.reset(1, 0, anchor);
+    movement.set_source(gameplay::movement::MovementSource::Physics);
+    world.insert_resource(movement);
+    schedule.run(&mut world);
+    let (native_rig, initial_position) = published_body(&world);
+    let mut ui = world.resource_mut::<UiRuntimeResource>();
+    ui.emotes_mut().open();
+    assert!(ui.emotes_mut().activate_slot(0, 0).is_some());
+
+    let terrain = sim::ScenarioWorld {
+        name: "dance movement".into(),
+        origin: [0; 3],
+        revision: 1,
+        boxes: Box::new([]),
+        physics: sim::BlockPhysicsFacts {
+            friction: 1.0,
+            horizontal_speed_factor: 1.0,
+            vertical_speed_factor: 1.0,
+            fluid_height_blocks: 0.0,
+            flags: Default::default(),
+            surface_response: sim::SurfaceResponse::None,
+        },
+        unloaded: false,
+    };
+    for (millis, should_swing) in [(75, false), (50, true)] {
+        let elapsed = Duration::from_millis(millis);
+        let frame = world.resource_mut::<LocalPhysicsController>().advance(
+            elapsed,
+            sim::MovementInput {
+                forward: 1.0,
+                ..Default::default()
+            },
+            &terrain,
+        );
+        assert!(frame.blocked.is_none());
+        assert_eq!(frame.samples.len(), 1);
+        for sample in frame.samples {
+            world
+                .resource_mut::<MovementTicker>()
+                .enqueue_completed_physics(sample)
+                .unwrap();
+        }
+        let moving_position = world
+            .resource::<LocalPhysicsController>()
+            .render_feet_position()
+            .unwrap();
+        assert_ne!(moving_position[2], initial_position[2]);
+        world.resource_mut::<Time<Real>>().advance_by(elapsed);
+        schedule.run(&mut world);
+
+        assert_eq!(world.resource::<SwingAdmission>().0, should_swing);
+        assert_eq!(
+            world
+                .resource::<UiRuntimeResource>()
+                .emotes()
+                .playback()
+                .is_none(),
+            should_swing
+        );
+        let (rig, position) = published_body(&world);
+        assert_eq!(position, moving_position);
+        assert_eq!(rig == native_rig, should_swing);
+    }
+}
 
 #[test]
 fn production_actor_preparation_preserves_same_frame_swing_admission() {

@@ -93,6 +93,7 @@ fn drain_server_cooldowns(
 ) {
     crate::item_use::server_cooldowns::apply(
         world.stream_mut().unwrap(),
+        None,
         movement.completed_tick(),
         Some(&mut item_use),
         Some(&mut melee),

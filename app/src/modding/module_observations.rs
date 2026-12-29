@@ -13,16 +13,18 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod local_player_facts;
+
 /// Captures one bounded history and one outstanding asynchronous core status request.
 #[derive(Default)]
 pub(super) struct ModuleObserver {
+    local: local_player_facts::Cache,
     scope: Option<(u64, i32)>,
     server_revision: u64,
     attack_revision: u64,
     sequence: u64,
     history: VecDeque<RecordedCombatObservation>,
     ping: PingPoll,
-    lives: super::actor_lives::Lives,
 }
 
 /// Converts a HUD stat's retained counters back to attribute points, as mods read them.
@@ -528,8 +530,8 @@ impl ModuleObserver {
         }
     }
 
-    /// Observes native owners without depending on gameplay input capture. Actor lives are
-    /// published only when a mod may read them.
+    /// Observes native owners without depending on gameplay input capture. Local player facts
+    /// need only a live session, so they also reach mods in worlds without a stable identity.
     pub(super) fn capture(
         &mut self,
         gameplay: &GameplayContext<'_>,
@@ -537,14 +539,44 @@ impl ModuleObserver {
         world: Option<&WorldObservation>,
         player: &player_state::PlayerState,
         interaction: Option<&super::interaction::ModInteraction>,
-        actor_reads: bool,
-        item_reads: bool,
+        readers: &super::presentation_facts::Readers,
+        actors: ModuleObservations,
+    ) -> (ModuleObservations, BlockPick) {
+        let (mut modules, block_pick) =
+            self.capture_world(gameplay, ui, world, player, interaction, readers, actors);
+        match gameplay.live_authority(ui) {
+            Some((session, authority))
+                if readers.player && player.facts.session_id() == session =>
+            {
+                self.local.capture(
+                    &mut modules,
+                    (session, authority.current_dimension()),
+                    authority,
+                    &player.facts,
+                    gameplay.physics.as_deref(),
+                );
+            }
+            _ => self.local = Default::default(),
+        }
+        (modules, block_pick)
+    }
+
+    /// Observes one identified world. Actor lives are published only when a mod may read them.
+    fn capture_world(
+        &mut self,
+        gameplay: &GameplayContext<'_>,
+        ui: &UiRuntime,
+        world: Option<&WorldObservation>,
+        player: &player_state::PlayerState,
+        interaction: Option<&super::interaction::ModInteraction>,
+        readers: &super::presentation_facts::Readers,
+        actors: ModuleObservations,
     ) -> (ModuleObservations, BlockPick) {
         let Some(world) = world else {
             self.scope = None;
             self.history.clear();
             self.ping.sample(0, 0, None, Instant::now());
-            return (ModuleObservations::default(), BlockPick::Fresh);
+            return (actors, BlockPick::Fresh);
         };
         let Some(authority) = gameplay
             .world
@@ -552,7 +584,7 @@ impl ModuleObserver {
             .and_then(|world| world.stream())
             .map(|stream| stream.authority())
         else {
-            return (ModuleObservations::default(), BlockPick::Fresh);
+            return (actors, BlockPick::Fresh);
         };
         let scope = (world.session, world.dimension);
         self.bind_scope(
@@ -606,7 +638,7 @@ impl ModuleObserver {
         });
         let partial = gameplay.actor_partial.as_ref().map_or(0., |tick| tick.0);
         let mut block_pick = BlockPick::Fresh;
-        let actors = capture_actors(actor_reads, authority, world, partial, || {
+        let nearby = capture_actors(readers.actors, authority, world, partial, || {
             current_target(gameplay, ui, interaction, &mut block_pick)
         });
         if let Some(attack) = gameplay
@@ -649,18 +681,14 @@ impl ModuleObserver {
             motion,
             vitals,
             ping_ms,
-            actors,
+            actors: nearby,
             combat: self.history.iter().cloned().collect(),
-            actor_lives: if actor_reads {
-                self.lives.publish(Some(authority))
-            } else {
-                Default::default()
-            },
-            dropped_items: if item_reads {
+            dropped_items: if readers.dropped_items {
                 dropped_item_observations(authority, world, partial).into()
             } else {
                 Default::default()
             },
+            ..actors
         };
         (modules, block_pick)
     }
@@ -978,3 +1006,18 @@ mod actor_tests;
 #[cfg(test)]
 #[path = "module_observations/combat_tests.rs"]
 mod combat_tests;
+#[cfg(test)]
+pub(super) use combat_tests::fixture as local_actor_fixture;
+
+/// Admits a player for presentation tests sharing the observation fixture.
+#[cfg(test)]
+pub(super) fn spawn_player_fixture(authority: &mut client_world::WorldAuthority, id: u64) {
+    actor_tests::spawn(
+        authority,
+        id,
+        (id, id as i64),
+        actor_tests::player(id),
+        [1., 0., 0.],
+        vec![],
+    );
+}

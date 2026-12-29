@@ -7,6 +7,7 @@ use {
 
 use super::*;
 use crate::actor::gpu::ArtworkRawViews;
+mod atlas;
 mod pose;
 use bevy::prelude::Entity;
 use pose::PoseStreams;
@@ -23,6 +24,7 @@ pub(super) struct HandRigDepth {
 }
 
 pub(super) struct HandRigAtlas {
+    playback: Option<crate::held_flipbook::Playback>,
     pub(super) _texture: Texture,
     pub(super) view: TextureView,
     pub(super) pixels: render_model::PagePixels,
@@ -34,79 +36,6 @@ pub(super) struct HandRigAtlas {
 pub(super) const MAX_IDLE_ATLASES: usize = 9;
 /// Bytes those textures may hold; oversized pack artwork is uploaded again instead.
 pub(super) const MAX_IDLE_ATLAS_BYTES: usize = 16 * 1024 * 1024;
-
-impl HandRigAtlas {
-    /// Uploads `atlas` to a texture of its own.
-    fn upload(
-        device: &RenderDevice,
-        queue: &RenderQueue,
-        atlas: &HandItemAtlas,
-        format: TextureFormat,
-        raw_views: ArtworkRawViews,
-    ) -> Option<Self> {
-        let size = atlas_size(atlas);
-        let (texture, view) = crate::gpu_allocation::texture_with_data(
-            device,
-            queue,
-            &TextureDescriptor {
-                label: Some("first-person item atlas"),
-                size: Extent3d {
-                    width: size[0],
-                    height: size[1],
-                    depth_or_array_layers: size[2],
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: TextureDimension::D2,
-                format,
-                usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
-                texture_binding_view_dimension: None,
-                view_formats: if format.has_srgb_suffix() {
-                    raw_views.view_formats()
-                } else {
-                    &[]
-                },
-            },
-            TextureDataOrder::LayerMajor,
-            &atlas.rgba8.joined(),
-            &TextureViewDescriptor {
-                label: Some("first-person item atlas layers"),
-                dimension: Some(TextureViewDimension::D2Array),
-                ..default()
-            },
-        )?;
-        Some(Self {
-            _texture: texture,
-            view,
-            pixels: atlas.rgba8.clone(),
-            size,
-            raw_views,
-        })
-    }
-
-    /// Whether this texture shows `atlas` as a new upload would. Shared pixels match by storage;
-    /// only different storage is compared, up to its first different byte.
-    fn holds(
-        &self,
-        atlas: &HandItemAtlas,
-        format: TextureFormat,
-        raw_views: ArtworkRawViews,
-    ) -> bool {
-        self.raw_views == raw_views
-            && self._texture.format() == format
-            && self.size == atlas_size(atlas)
-            && (self.pixels.ptr_eq(&atlas.rgba8) || self.pixels.parts() == atlas.rgba8.parts())
-    }
-}
-
-/// An atlas's width, height and layer count.
-fn atlas_size(atlas: &HandItemAtlas) -> [u32; 3] {
-    [
-        u32::from(atlas.width),
-        u32::from(atlas.height),
-        atlas.layers,
-    ]
-}
 
 /// The uploaded held-item glint, retained while its pixels are unchanged.
 pub(super) struct HandRigGlint {
@@ -126,7 +55,7 @@ pub(super) struct HandRigSkin {
 }
 
 #[derive(Resource)]
-pub(super) struct HandRigGpu {
+pub(crate) struct HandRigGpu {
     pub(super) layout: BindGroupLayoutDescriptor,
     pub(super) sampler: Sampler,
     pub(super) view_uniform: Buffer,
@@ -171,7 +100,7 @@ pub(super) struct HandRigGpu {
 }
 
 /// Allocates persistent rig buffers, layouts and nearest-sampled artwork bindings.
-pub(super) fn init_gpu(
+pub(crate) fn init_gpu(
     mut commands: Commands,
     device: Res<RenderDevice>,
     adapter: Option<Res<bevy::render::renderer::RenderAdapterInfo>>,
@@ -247,8 +176,10 @@ pub(super) fn init_gpu(
 }
 
 /// Retains the current rig resources and updates only changed frame inputs.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn prepare(
     scene: Res<HandRigScene>,
+    clock: Option<Res<render_scene::ChunkAnimationClock>>,
     background: Option<Res<render_scene::PanoramaScene>>,
     uploads: crate::upload_staging::FrameUploads,
     cache: Res<PipelineCache>,
@@ -261,9 +192,7 @@ pub(super) fn prepare(
     raw_views: Option<Res<ArtworkRawViews>>,
 ) {
     let raw_views = ArtworkRawViews::current(raw_views);
-    if gpu.raw_views != raw_views {
-        gpu.raw_views = raw_views;
-    }
+    gpu.raw_views = raw_views;
     if background.is_some_and(|background| !background.game_visible()) {
         deactivate(&mut gpu);
         return;
@@ -302,6 +231,21 @@ pub(super) fn prepare(
         gpu.idle_atlases.clear();
         deactivate(&mut gpu);
         return;
+    }
+    if let Some(clock) = clock {
+        for atlas in gpu.atlases.iter_mut().flatten() {
+            if let Some(playback) = &mut atlas.playback {
+                let [width, height, _] = atlas.size;
+                playback.update(
+                    &atlas._texture,
+                    0,
+                    (&atlas.pixels, [width as u16, height as u16]),
+                    *clock,
+                    &uploads.device,
+                    &uploads.queue,
+                );
+            }
+        }
     }
     let aspect = viewport.z as f32 / viewport.w as f32;
     let projection = glam::camera::rh::proj::directx::perspective_infinite_reverse(
@@ -764,6 +708,17 @@ impl HandRigGpu {
             return (None, None);
         };
         (self.pipeline_variants[slot], self.erase_variants[slot])
+    }
+
+    /// Every rig draw a view with this attachment can use as its light changes.
+    pub(crate) fn draws(
+        &self,
+        samples: u32,
+        format: TextureFormat,
+    ) -> impl Iterator<Item = CachedRenderPipelineId> {
+        [false, true]
+            .into_iter()
+            .filter_map(move |encoded| self.pair(samples, format, encoded).0)
     }
 }
 

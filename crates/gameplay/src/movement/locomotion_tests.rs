@@ -704,6 +704,7 @@ fn a_mounted_controller_streams_a_frozen_pose_with_steering_intact() {
     let mut physics = settled_controller();
     let rider = ModeIntent {
         ride: Some(RideKind::Horse),
+        sprint_blocked: true,
         ..ModeIntent::default()
     };
     let before = physics.network_position().unwrap();
@@ -1101,8 +1102,8 @@ fn crawl_holds_without_a_fitting_pose_and_ends_during_a_spin() {
     assert!(!spinning.sneaking);
 }
 
-/// A stamped crawl clear in a tunnel lets the crawl rules restart it, with
-/// their start action, instead of forcing a standing pose.
+/// A late crawl clear in a tunnel changes no completed tick, and the next one restarts the
+/// crawl with its start action.
 #[test]
 fn a_stamped_crawl_clear_lets_the_tunnel_restart_the_crawl() {
     let mut physics = settled_controller();
@@ -1129,27 +1130,19 @@ fn a_stamped_crawl_clear_lets_the_tunnel_restart_the_crawl() {
         ..Default::default()
     };
     let stamp = samples[0].tick;
-    assert_eq!(
-        physics.apply_server_movement_flags(stamp, clear),
-        Some(stamp)
-    );
-    super::reconcile_timeline_rewind(&mut ticker, &mut physics, stamp, &tunnel).unwrap();
-    let pending = ticker.pending_snapshots();
-    let after = pending
-        .iter()
-        .find(|snapshot| snapshot.tick == stamp + 1)
-        .expect("the tick after the stamp stays queued");
-    assert!(has(after.flags, PlayerInputFlags::START_CRAWLING));
-    assert!(!has(after.flags, PlayerInputFlags::STOP_CRAWLING));
-    // The replay ended the crawl and the tunnel restarted it, so the live
-    // state takes the replayed crawl, which the next tick continues.
-    assert_eq!(physics.mode(), MovementMode::Crawling);
+    physics.apply_server_movement_flags(stamp, clear);
+    assert!(!physics.pose_flags().crawling);
     let next = step(
         &mut physics,
         MovementInput::default(),
         ModeIntent::default(),
         &tunnel,
     );
+    ticker.enqueue_completed_physics(next.clone()).unwrap();
+    let pending = ticker.pending_snapshots();
+    let restarted = pending.last().expect("the next tick is queued");
+    assert!(has(restarted.flags, PlayerInputFlags::START_CRAWLING));
+    assert!(!has(restarted.flags, PlayerInputFlags::STOP_CRAWLING));
     assert_eq!(next.processed.mode, MovementMode::Crawling);
 }
 

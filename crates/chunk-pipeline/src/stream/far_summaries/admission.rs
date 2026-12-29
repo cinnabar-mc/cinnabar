@@ -10,6 +10,13 @@ use std::{
 
 use far_terrain::{SurfaceScan, SurfaceSlice};
 
+const JOBS: usize = 16;
+const SLICE_BYTES: usize = 256 * 1024;
+
+/// Flight can evict columns indefinitely. Even empty snapshots cost metadata.
+pub(super) const RETIRED_COLUMNS: usize = 1024;
+pub(super) const RETIRED_BYTES: usize = 32 << 20;
+
 /// One policy for all active and retiring sessions. Source snapshots and immutable asset
 /// registries stay with producers; workers receive bounded copies of relevant terrain only.
 /// Reservations include closure/context handles, scan/output storage, compressed-result
@@ -17,9 +24,9 @@ use far_terrain::{SurfaceScan, SurfaceSlice};
 /// Algorithm-local temporary scratch is not retained across jobs. Shared source registries
 /// (including prepared colours) are not claimed to fit this copied-work budget.
 pub(super) const POLICY: Policy = Policy {
-    jobs: 4,
-    bytes: 1024 * 1024,
-    slice_bytes: 256 * 1024,
+    jobs: JOBS,
+    bytes: JOBS * (SLICE_BYTES + JOB_OVERHEAD),
+    slice_bytes: SLICE_BYTES,
 };
 
 #[derive(Clone, Copy)]
@@ -40,6 +47,9 @@ const _: () = assert!(POLICY.bytes >= POLICY.slice_bytes + JOB_OVERHEAD);
 pub(super) struct Usage {
     pub(super) jobs: usize,
     pub(super) bytes: usize,
+    retired_jobs: usize,
+    pub(super) retired_columns: usize,
+    pub(super) retired_bytes: usize,
 }
 
 pub(super) struct Admission {
@@ -76,20 +86,47 @@ impl Admission {
         wake
     }
 
-    /// Atomically reserves count and bytes before any payload leaves a producer.
-    pub(super) fn acquire(self: &Arc<Self>, bytes: usize) -> Option<Permit> {
+    /// Charges an eviction until its result is delivered or cancelled.
+    pub(super) fn retain(self: &Arc<Self>, bytes: usize) -> Option<Retention> {
         let mut usage = self
             .usage
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        if usage.jobs >= self.policy.jobs || bytes > self.policy.bytes.saturating_sub(usage.bytes) {
+        if usage.retired_columns >= RETIRED_COLUMNS || bytes > RETIRED_BYTES - usage.retired_bytes {
+            return None;
+        }
+        usage.retired_columns += 1;
+        usage.retired_bytes += bytes;
+        Some(Retention::Eviction {
+            owner: Arc::clone(self),
+            bytes,
+        })
+    }
+
+    /// Reserves shared capacity for preparation or live work.
+    pub(super) fn acquire(self: &Arc<Self>, bytes: usize) -> Option<Permit> {
+        self.reserve(bytes, false)
+    }
+
+    /// Eviction and disconnected sessions together may occupy at most half the slots.
+    pub(super) fn reserve(self: &Arc<Self>, bytes: usize, retiring: bool) -> Option<Permit> {
+        let mut usage = self
+            .usage
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if usage.jobs >= self.policy.jobs
+            || bytes > self.policy.bytes.saturating_sub(usage.bytes)
+            || (retiring && usage.retired_jobs >= self.policy.jobs.div_ceil(2))
+        {
             return None;
         }
         usage.jobs += 1;
+        usage.retired_jobs += usize::from(retiring);
         usage.bytes += bytes;
         Some(Permit {
             owner: Arc::clone(self),
             bytes,
+            retiring,
         })
     }
 
@@ -98,8 +135,7 @@ impl Admission {
         self.policy.slice_bytes
     }
 
-    /// Exposes the fixture's actual limits without duplicating policy in assertions.
-    #[cfg(any(test, feature = "publication-test-support"))]
+    /// The capture window follows the same policy as copied work.
     pub(super) fn policy(&self) -> Policy {
         self.policy
     }
@@ -114,8 +150,29 @@ impl Admission {
     }
 }
 
+/// Both use retirement slots, but only evictions compete for snapshot space.
+pub(super) enum Retention {
+    Eviction { owner: Arc<Admission>, bytes: usize },
+    Disconnect,
+}
+
+impl Drop for Retention {
+    fn drop(&mut self) {
+        let Self::Eviction { owner, bytes } = self else {
+            return;
+        };
+        let mut usage = owner
+            .usage
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        usage.retired_columns -= 1;
+        usage.retired_bytes -= *bytes;
+    }
+}
+
 /// Ownership follows a job into its result, including a deferred or stale result.
 pub(super) struct Permit {
+    retiring: bool,
     owner: Arc<Admission>,
     bytes: usize,
 }
@@ -142,6 +199,7 @@ impl Drop for Permit {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
         usage.jobs -= 1;
+        usage.retired_jobs -= usize::from(self.retiring);
         usage.bytes -= self.bytes;
         drop(usage);
         let mut waiting = self

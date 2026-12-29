@@ -14,11 +14,11 @@ use client_shell::{
 };
 use diagnostics::performance_report::{
     Adapter, Build, Display, FrameMap, FrameTimes, HardHitchMeans, Hardware, LaneStages,
-    Percentiles, PerformanceReport, Recent, Settings, StageRow,
+    MenuFrames, Percentiles, PerformanceReport, Recent, Settings, StageRow,
 };
 use render_scene::{
     ChunkOcclusionCulling, FrameLane, GpuFrameTimes, RecentPerformance, RuntimeStage,
-    RuntimeStageProfiler, TerrainCulling, TerrainDrawPath, device_memory::DedicatedGraphicsMemory,
+    RuntimeStageProfiler, TerrainCulling, TerrainDrawPath, device_memory::GraphicsMemory,
     shaderpack::ShaderPackStatus,
 };
 use std::{sync::Arc, time::Duration};
@@ -108,8 +108,8 @@ fn hardware(world: &World) -> Hardware {
         chosen: selection.map(|selection| adapter(&selection.chosen)),
         selection: selection.map(|selection| selection.reason.clone()),
         video_memory_bytes: world
-            .get_resource::<DedicatedGraphicsMemory>()
-            .map(|memory| memory.0)
+            .get_resource::<GraphicsMemory>()
+            .map(|memory| memory.dedicated_bytes)
             .filter(|bytes| *bytes > 0),
     }
 }
@@ -119,6 +119,7 @@ fn adapter(info: &wgpu::AdapterInfo) -> Adapter {
         name: info.name.clone(),
         backend: format!("{:?}", info.backend),
         kind: format!("{:?}", info.device_type),
+        pci: [info.vendor, info.device],
         driver: info.driver.clone(),
         driver_info: info.driver_info.clone(),
         software: info.device_type == wgpu::DeviceType::Cpu,
@@ -330,6 +331,13 @@ fn recent(profiler: &RuntimeStageProfiler) -> Option<Recent> {
     let frame_map = frame_map(&recent);
     let named = |(stage, elapsed): (RuntimeStage, Duration)| (stage.name().to_owned(), elapsed);
     Some(Recent {
+        menus_only: recent.context == render_model::FrameRateContext::Menus,
+        menus: recent.menus.map(|menus| MenuFrames {
+            covered: menus.covered,
+            average_fps: menus.intervals.average_fps,
+            one_percent_low_fps: menus.intervals.one_percent_low_fps,
+            frame: times(menus.intervals.times),
+        }),
         covered: recent.covered,
         average_fps: frames.average_fps,
         one_percent_low_fps: frames.one_percent_low_fps,
@@ -349,6 +357,7 @@ fn recent(profiler: &RuntimeStageProfiler) -> Option<Recent> {
             between_updates: means.between_updates,
             surface_wait: means.surface_wait,
             slowest_stages: means.slowest_stages.into_iter().map(named).collect(),
+            stages_after_main: means.stages_after_main.into_iter().map(named).collect(),
         }),
         ui_publications: recent.ui_publications,
         frame_map,
@@ -527,6 +536,8 @@ mod tests {
         let info = wgpu::AdapterInfo {
             name: "WARP".into(),
             driver: "10.0.26100.1".into(),
+            vendor: 0x1414,
+            device: 0x8c,
             ..wgpu::AdapterInfo::new(wgpu::DeviceType::Cpu, wgpu::Backend::Dx12)
         };
         let profiler = RuntimeStageProfiler::for_gameplay(false, None);
@@ -556,7 +567,7 @@ mod tests {
         ));
         let text = sample(app.world_mut()).text(None);
         for expected in [
-            "- WARP | Dx12 | Cpu | driver 10.0.26100.1\n",
+            "- WARP | Dx12 | Cpu | PCI 0x1414/0x008c | driver 10.0.26100.1\n",
             "; used as a last resort despite its driver rule: Intel(R) UHD Graphics 620 (Dx12): \
              Intel drivers older than 31.0.101.3430 are avoided; \
              skipped Intel(R) UHD Graphics 620 (Vulkan)\n",
@@ -682,7 +693,9 @@ mod tests {
             (RuntimeStage::SurfacePreparation, 7),
             (RuntimeStage::RenderSubmission, 3),
             (RuntimeStage::RenderFrame, 5),
-            (RuntimeStage::RenderTail, 2),
+            (RuntimeStage::RenderTail, 4),
+            (RuntimeStage::RenderPresent, 2),
+            (RuntimeStage::RenderSubmit, 1),
         ] {
             profiler.record(
                 stage,
@@ -707,11 +720,15 @@ mod tests {
              \x20 - update_gameplay 1.00 ms\n\
              - unattributed 2.00 ms\n",
             "Render stages (mean per frame)\n\
+             - render_tail 4.00 ms\n\
+             \x20 - render_present 2.00 ms\n\
+             \x20 - render_submit 1.00 ms\n\
              - render_submission 3.00 ms\n\
-             - render_tail 2.00 ms\n\
              - unattributed 2.00 ms\n",
             "HUD publication: 1 built / 0 repeated / 0 pose-only (top rebuild causes: player_state 1)\n",
             " | surface wait 7.00 ms\n",
+            "Stages after main ended (mean per hard hitch): render_tail 4.00 ms, \
+             render_submission 3.00 ms, render_present 2.00 ms, render_submit 1.00 ms\n",
         ] {
             assert!(text.contains(expected), "missing {expected:?} in:\n{text}");
         }

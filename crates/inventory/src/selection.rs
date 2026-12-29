@@ -5,6 +5,8 @@ use crate::{
 use protocol::{EquipmentEvent, PlayerGameMode};
 use std::sync::Arc;
 
+const STARTUP_HOTBAR_SLOT: u8 = 0;
+
 /// Equipment received at one ordered point in the current connection.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SequencedLocalEquipment {
@@ -28,11 +30,21 @@ impl InventorySession {
     /// Predict a local physical hotbar selection immediately.
     pub fn set_local_selected_slot(&mut self, slot: u8) {
         self.local_selected_slot = Some(slot);
+        self.hotbar_choice_revision = self.hotbar_choice_revision.wrapping_add(1);
     }
 
     /// Applies a server-selected hotbar slot and retires any local prediction.
     pub(crate) fn apply_server_selected_slot(&mut self, slot: u8) {
         debug_assert!(slot < protocol::HOTBAR_SLOT_COUNT);
+        // Only the first confirmation of the startup fallback is implicit. A later
+        // PlayerHotbar explicitly chooses a slot even when it repeats the current one.
+        if slot != STARTUP_HOTBAR_SLOT || self.selected_hotbar_slot(None).is_some() {
+            self.hotbar_choice_revision = self.hotbar_choice_revision.wrapping_add(1);
+        }
+        self.confirm_slot(slot);
+    }
+
+    fn confirm_slot(&mut self, slot: u8) {
         self.server_selected_slot = Some(slot);
         self.local_selected_slot = None;
         self.pending_hotbar_selection = None;
@@ -60,18 +72,46 @@ impl InventorySession {
         Arc::make_mut(&mut self.equipment_router).route(session, sequence, event)
     }
     /// Retain a main-hand server selection without allowing offhand traffic to change selection.
-    pub fn retain_local_selected_equipment(&mut self, fifo_sequence: u64, event: EquipmentEvent) {
+    /// Returns whether it changed the selection or the retained equipment.
+    pub fn retain_local_selected_equipment(
+        &mut self,
+        fifo_sequence: u64,
+        event: EquipmentEvent,
+    ) -> bool {
         if event.handedness == Some(protocol::ActorHandedness::Left) {
-            return;
+            return false;
         }
+        let selection = |session: &Self| {
+            (
+                session.server_selected_slot,
+                session.local_selected_slot,
+                session.pending_hotbar_selection,
+            )
+        };
+        let previous = selection(self);
         if event.selected_slot < protocol::HOTBAR_SLOT_COUNT {
-            self.apply_server_selected_slot(event.selected_slot);
+            // A stack refresh on the current slot is not a new hotbar choice.
+            if self
+                .selected_hotbar_slot(None)
+                .unwrap_or(STARTUP_HOTBAR_SLOT)
+                == event.selected_slot
+            {
+                self.confirm_slot(event.selected_slot);
+            } else {
+                self.apply_server_selected_slot(event.selected_slot);
+            }
         }
+        let restated = selection(self) == previous
+            && self
+                .local_selected_equipment
+                .as_ref()
+                .is_some_and(|retained| retained.event == event);
         self.local_selected_equipment = Some(SequencedLocalEquipment {
             session_id: self.session_id,
             fifo_sequence,
             event,
         });
+        !restated
     }
     /// Predict a slot and retain the latest command until transport accepts it.
     pub fn queue_local_hotbar_selection(&mut self, slot: u8, game_mode: Option<PlayerGameMode>) {
@@ -83,6 +123,10 @@ impl InventorySession {
         }
         self.set_local_selected_slot(slot);
         self.pending_hotbar_selection = Some(slot);
+    }
+    /// Identifies the latest local or server hotbar choice in this session.
+    pub const fn hotbar_choice_revision(&self) -> u64 {
+        self.hotbar_choice_revision
     }
     /// The latest selected slot still awaiting transport.
     pub const fn pending_hotbar_selection(&self) -> Option<u8> {
@@ -180,6 +224,27 @@ impl InventorySession {
         }
     }
 
+    /// Takes over the bytes of announced stacks the server restated with their fields in another
+    /// order, so the comparison every frame makes finds them unchanged at once.
+    pub(crate) fn adopt_restated_equipment(&mut self) {
+        let adopt = |announced: &mut protocol::NetworkItemStack,
+                     current: &protocol::NetworkItemStack| {
+            if !std::sync::Arc::ptr_eq(&announced.extra_data, &current.extra_data)
+                && protocol::held_items_match(announced, current)
+            {
+                announced.extra_data = std::sync::Arc::clone(&current.extra_data);
+                announced.nbt_digest = current.nbt_digest;
+            }
+        };
+        let (slot, mainhand) = &mut self.announced_hotbar;
+        if let Some(current) = self.inventory_ledger.backing_stack(*slot) {
+            adopt(mainhand, current);
+        }
+        if let Some(current) = self.known_offhand_stack() {
+            adopt(&mut self.announced_offhand, &current);
+        }
+    }
+
     /// Resolves offhand authority, preserving unknown separately from known empty.
     fn known_offhand_stack(&self) -> Option<protocol::NetworkItemStack> {
         match self
@@ -231,7 +296,7 @@ impl InventorySession {
             .or_else(|| {
                 game_mode
                     .filter(|game_mode| game_mode.shows_hotbar())
-                    .map(|_| 0)
+                    .map(|_| STARTUP_HOTBAR_SLOT)
             })
     }
 

@@ -64,6 +64,18 @@ fn surface_requires_both_views_and_only_render_attachment_usage() {
     ));
 }
 
+#[test]
+fn vulkan_two_sample_resolves_need_native_srgb_storage() {
+    use wgpu::Backend;
+    for format in [SCENE_COLOR_FORMAT, SCENE_BGRA_FORMAT] {
+        let raw = format.remove_srgb_suffix();
+        assert!(!direct_resolve_supported(Backend::Vulkan, 2, raw));
+        assert!(direct_resolve_supported(Backend::Vulkan, 2, format));
+        assert!(direct_resolve_supported(Backend::Vulkan, 1, raw));
+        assert!(direct_resolve_supported(Backend::Dx12, 2, raw));
+    }
+}
+
 /// Bevy already provides the sRGB view of a raw RGBA canvas.
 #[test]
 fn browser_direct_output_uses_only_the_existing_rgba_pair() {

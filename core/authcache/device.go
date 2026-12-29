@@ -1,6 +1,8 @@
 package authcache
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -61,6 +63,16 @@ func loadDevice(path string, profile device.Profile) (device.Profile, error) {
 		return profile, err
 	}
 	return profile, savePrivate(path, serialized)
+}
+
+// LoginDeviceID returns the device ID a signed-in login claims for profile when NativeLoginDeviceID has none.
+// Vanilla's Win32 ID is a hash rather than a UUID, so the saved one is hashed; offline logins claim it as saved.
+func LoginDeviceID(profile device.Profile) login.DeviceID {
+	if profile.OS != protocol.DeviceWin32 {
+		return profile.ID
+	}
+	sum := sha256.Sum256([]byte("cinnabar:login-device:v1:" + profile.ID))
+	return login.DeviceID(hex.EncodeToString(sum[:16]))
 }
 
 // readDevice reads a saved profile without treating an old OS or fabricated model as authoritative.

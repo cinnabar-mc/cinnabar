@@ -33,6 +33,8 @@ pub struct ActorAnimationStore {
 
 #[derive(Debug)]
 pub(super) struct PackCatalog {
+    reads_block_tags: bool,
+    block_tags: Option<Arc<dyn ActorBlockTags>>,
     parent_setups: Option<Arc<evaluation::parent_setup::Setups>>,
     /// Rig geometry bindings with pack artwork; players may use session skin artwork instead.
     pub(super) artwork: std::collections::BTreeSet<u32>,
@@ -112,7 +114,13 @@ impl ActorAnimationStore {
                 layout.plans.bind_attachments(vanilla);
             }
             let layout = Arc::new(layout);
+            let reads_block_tags = (0..assets.molang_symbols().len()).any(|index| {
+                assets.molang_query_binding(index as u32)
+                    == Some(assets::MolangQuery::RelativeBlockHasAnyTag)
+            });
             PackCatalog {
+                reads_block_tags,
+                block_tags: None,
                 parent_setups: evaluation::parent_setup::Setups::bind(
                     &assets,
                     &layout,
@@ -132,7 +140,24 @@ impl ActorAnimationStore {
         self.server_compiler = Some(compiler);
     }
 
+    /// Only packs that read block tags need a snapshot of the current dimension.
+    pub fn needs_block_tags(&self) -> bool {
+        self.pack.as_ref().is_some_and(|pack| pack.reads_block_tags)
+    }
+
+    /// Replaces the world view shared by all actor evaluations in this tick.
+    pub fn set_block_tags(&mut self, tags: Option<Arc<dyn ActorBlockTags>>) {
+        if let Some(pack) = &mut self.pack {
+            pack.block_tags = tags;
+        }
+    }
+
+    pub fn block_tags(&self) -> Option<std::sync::Weak<dyn ActorBlockTags>> {
+        self.pack.as_ref()?.block_tags.as_ref().map(Arc::downgrade)
+    }
+
     pub fn clear(&mut self) {
+        self.set_block_tags(None);
         self.catalog_revision = super::rig_map::next_revision();
         self.layout.plans.clear();
         if let Some(pack) = &self.pack {
@@ -354,7 +379,6 @@ impl ActorAnimationStore {
     }
 
     /// Changes the local draw context without advancing motion or clip time.
-    #[cfg(test)]
     pub fn refresh_local_view<A: AnimatedActor>(
         &mut self,
         actors: &HashMap<u64, A>,

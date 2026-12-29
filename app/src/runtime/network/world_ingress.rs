@@ -50,6 +50,9 @@ pub(super) fn drain(
     #[cfg(feature = "acceptance")] acceptance: &mut ResMut<AcceptanceRun>,
 ) {
     let mut drain = WorldIngressDrain::new(Instant::now() + WORLD_INGRESS_DRAIN_BUDGET);
+    if let Some(stream) = client_world.stream_mut() {
+        stream.begin_ingress();
+    }
     loop {
         let (ingress, prepared_filters) = if let Some(WorldSession {
             stream,
@@ -190,6 +193,7 @@ pub(super) fn drain(
             stream,
             digger_filters,
             pending_digger_registry,
+            requested_items,
             ..
         }) = client_world.session.as_mut()
         else {
@@ -234,6 +238,17 @@ pub(super) fn drain(
                 sequenced.sequence.get(),
             );
         }
+        if let WorldEvent::TransactionRequest(request) = &sequenced.event {
+            let sequence = sequenced.sequence.get();
+            if ui_runtime
+                .bypass_change_detection()
+                .drain_inventory_prefix(player_runtime.bypass_change_detection(), Some(sequence))
+            {
+                ui_runtime.set_changed();
+                player_runtime.set_changed();
+            }
+            requested_items.capture(sequence, *request, player_runtime);
+        }
         #[cfg(feature = "acceptance")]
         acceptance.observe_mutation(&sequenced.event, Instant::now());
         let submitted = stream.submit(sequenced.sequence.get(), sequenced.event);
@@ -243,6 +258,7 @@ pub(super) fn drain(
         }
     }
     if let Some(stream) = client_world.stream_mut() {
+        stream.finish_ingress();
         client_runtime::item_diagnostics::equipment(stream.take_equipment_notices());
     }
 }
@@ -260,14 +276,19 @@ fn route_player_ingress(
             ui_runtime.bypass_change_detection(),
             sequenced,
         );
-        // Another actor's equipment only advances the router's sequence, which nothing draws.
-        if !matches!(routed, Ok(EquipmentIngress::ActorPresentation(_))) {
+        // Another actor's equipment and a restatement of the player's own only advance
+        // sequences, which nothing draws.
+        if !matches!(
+            routed,
+            Ok(EquipmentIngress::ActorPresentation(_)
+                | EquipmentIngress::CommitOnly { changed: false, .. })
+        ) {
             player_runtime.set_changed();
             ui_runtime.set_changed();
         }
         match routed {
             Ok(EquipmentIngress::ActorPresentation(sequenced)) => Ok(Some(*sequenced)),
-            Ok(EquipmentIngress::CommitOnly { fifo_sequence }) => {
+            Ok(EquipmentIngress::CommitOnly { fifo_sequence, .. }) => {
                 if let Err(error) = stream.commit(fifo_sequence) {
                     return Err(format!(
                         "world FIFO rejected local equipment commit: {error}"
@@ -279,7 +300,15 @@ fn route_player_ingress(
             Err(error) => Err(format!("equipment ingress rejected: {error:?}")),
         }
     } else if matches!(&sequenced.event, WorldEvent::Inventory(_)) {
-        let commit_sequence = match route_inventory_ingress(player_runtime, ui_runtime, sequenced) {
+        let authority = stream.authority();
+        let air = authority.block_network_id(authority.air_block_id());
+        // Queueing draws nothing: the drain that applies the event marks what it changes.
+        let commit_sequence = match route_inventory_ingress(
+            player_runtime.bypass_change_detection(),
+            ui_runtime.bypass_change_detection(),
+            sequenced,
+            air,
+        ) {
             Ok(sequence) => sequence,
             Err(error) => {
                 return Err(format!("inventory ingress rejected: {error:?}"));
@@ -291,15 +320,22 @@ fn route_player_ingress(
         Ok(None)
     } else {
         if matches!(&sequenced.event, WorldEvent::GameRules(_))
-            && let Err(error) = route_crafting_rules_ingress(player_runtime, ui_runtime, &sequenced)
+            && let Err(error) = route_crafting_rules_ingress(
+                player_runtime.bypass_change_detection(),
+                ui_runtime.bypass_change_detection(),
+                &sequenced,
+            )
         {
             return Err(format!("crafting rule ingress rejected: {error:?}"));
         }
         if matches!(
             &sequenced.event,
             WorldEvent::ItemActor(protocol::ItemActorEvent::Registry(_))
-        ) && let Err(error) = route_item_registry_ingress(player_runtime, ui_runtime, &sequenced)
-        {
+        ) && let Err(error) = route_item_registry_ingress(
+            player_runtime.bypass_change_detection(),
+            ui_runtime.bypass_change_detection(),
+            &sequenced,
+        ) {
             return Err(format!("item registry ingress rejected: {error:?}"));
         }
         Ok(Some(sequenced))
@@ -365,17 +401,23 @@ mod equipment_marks_tests {
         prelude::{DetectChanges, World},
     };
 
-    /// Fighters around the player swap items all the time; only the player's own equipment may
-    /// mark what the UI frame is built from.
+    /// Fighters around the player swap items all the time and servers echo the player's own; only
+    /// equipment that changes theirs may mark what the UI frame is built from.
     #[test]
-    fn only_local_equipment_marks_the_ui_and_player() {
+    fn only_changed_local_equipment_marks_the_ui_and_player() {
         let mut player = PlayerRuntime(player_state::PlayerState::new(1));
         let mut ui = client_ui::ui_runtime::UiRuntime::new(1);
         ui.publish_local_runtime_id(&mut player, 1, 42).unwrap();
         let mut world = World::new();
         world.insert_resource(player);
         world.insert_resource(UiRuntimeResource(ui));
-        for (sequence, actor_runtime_id, marks) in [(1, 99, false), (2, 42, true), (3, 99, false)] {
+        for (sequence, actor_runtime_id, selected_slot, marks) in [
+            (1, 99, 0, false),
+            (2, 42, 0, true),
+            (3, 99, 0, false),
+            (4, 42, 0, false),
+            (5, 42, 1, true),
+        ] {
             let ticks = |world: &World| {
                 [
                     world.resource_ref::<UiRuntimeResource>().last_changed(),
@@ -407,8 +449,8 @@ mod equipment_marks_tests {
                             event: WorldEvent::Equipment(protocol::EquipmentEvent {
                                 actor_runtime_id,
                                 stack: protocol::NetworkItemStack::empty(),
-                                inventory_slot: 0,
-                                selected_slot: 0,
+                                inventory_slot: i32::from(selected_slot),
+                                selected_slot,
                                 window_id: 0,
                                 handedness: None,
                             }),
@@ -419,13 +461,151 @@ mod equipment_marks_tests {
                     },
                 )
                 .unwrap();
-            assert_eq!(routed, !marks, "only remote equipment goes on to the world");
+            assert_eq!(
+                routed,
+                actor_runtime_id == 99,
+                "only remote equipment goes on to the world"
+            );
             let after = ticks(&world);
             assert_eq!(
                 [0, 1].map(|resource| before[resource] != after[resource]),
                 [marks; 2],
-                "actor {actor_runtime_id}"
+                "sequence {sequence}"
             );
+        }
+    }
+
+    /// Servers resend unchanged slots every tick. Queueing one marks nothing, and draining it
+    /// marks only what it changed.
+    #[test]
+    fn only_changed_slots_mark_the_ui_and_player() {
+        use protocol::{ContainerIdentity, InventoryEvent, InventorySlotEvent, NetworkItemStack};
+        let mut world = World::new();
+        world.insert_resource(PlayerRuntime(player_state::PlayerState::new(1)));
+        world.insert_resource(UiRuntimeResource(client_ui::ui_runtime::UiRuntime::new(1)));
+        let ticks = |world: &World| {
+            [
+                world.resource_ref::<UiRuntimeResource>().last_changed(),
+                world.resource_ref::<PlayerRuntime>().last_changed(),
+            ]
+        };
+        for (sequence, count, marks) in [(1, 4, true), (2, 4, false), (3, 3, true), (4, 3, false)] {
+            world.increment_change_tick();
+            let before = ticks(&world);
+            world
+                .run_system_once(
+                    move |mut player: ResMut<PlayerRuntime>, mut ui: ResMut<UiRuntimeResource>| {
+                        let event = InventoryEvent::Slot(InventorySlotEvent {
+                            identity: protocol::SlotIdentity {
+                                container: ContainerIdentity::window(0),
+                                slot: 0,
+                            },
+                            stack: NetworkItemStack {
+                                network_id: 5,
+                                count,
+                                ..NetworkItemStack::empty()
+                            },
+                            storage_item: None,
+                        });
+                        let mut stream = WorldStream::new(protocol::WorldBootstrap {
+                            dimension: 0,
+                            local_player_runtime_id: 42,
+                            local_player_unique_id: 1,
+                            player_position: [0.0; 3],
+                            world_spawn_position: [0; 3],
+                            air_network_id: 0,
+                            block_network_ids_are_hashes: false,
+                        });
+                        for earlier in 1..sequence {
+                            stream.commit(earlier).unwrap();
+                        }
+                        let sequenced = client_session::SequencedWorldEvent {
+                            session_generation: simulation_clock::identity::SessionGeneration::new(
+                                1,
+                            ),
+                            sequence: protocol::identity::FifoSequence::new(sequence),
+                            event: WorldEvent::Inventory(event),
+                        };
+                        route_player_ingress(&mut player, &mut ui, &mut stream, sequenced).unwrap();
+                    },
+                )
+                .unwrap();
+            assert_eq!(ticks(&world), before, "queueing draws nothing");
+            world
+                .run_system_once(crate::ui_runtime::drain_inventory_authority)
+                .unwrap();
+            let after = ticks(&world);
+            assert_eq!(
+                [0, 1].map(|resource| before[resource] != after[resource]),
+                [marks; 2],
+                "sequence {sequence}"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod air_block_tests {
+    use super::*;
+    use bevy::{ecs::system::RunSystemOnce, prelude::World};
+    use inventory::InventoryAuthorityEvent;
+    use protocol::{ContainerIdentity, InventoryEvent, InventorySlotEvent, NetworkItemStack};
+
+    /// Items reach the inventory without the air block their session names, and with any other.
+    #[test]
+    fn inventory_ingress_drops_the_sessions_air_block() {
+        for hashed in [false, true] {
+            let air = protocol::air_network_id(hashed);
+            let mut world = World::new();
+            world.insert_resource(PlayerRuntime(player_state::PlayerState::new(1)));
+            world.insert_resource(UiRuntimeResource(client_ui::ui_runtime::UiRuntime::new(1)));
+            let kept = world
+                .run_system_once(
+                    move |mut player: ResMut<PlayerRuntime>, mut ui: ResMut<UiRuntimeResource>| {
+                        let mut stream = WorldStream::new(protocol::WorldBootstrap {
+                            dimension: 0,
+                            local_player_runtime_id: 42,
+                            local_player_unique_id: 1,
+                            player_position: [0.0; 3],
+                            world_spawn_position: [0; 3],
+                            air_network_id: air,
+                            block_network_ids_are_hashes: hashed,
+                        });
+                        [(1, air), (2, air + 1)].map(|(sequence, block)| {
+                            let event = InventoryEvent::Slot(InventorySlotEvent {
+                                identity: protocol::SlotIdentity {
+                                    container: ContainerIdentity::window(0),
+                                    slot: 0,
+                                },
+                                stack: NetworkItemStack {
+                                    network_id: 5,
+                                    count: 1,
+                                    block_runtime_id: block.cast_signed(),
+                                    ..NetworkItemStack::empty()
+                                },
+                                storage_item: None,
+                            });
+                            let sequenced = client_session::SequencedWorldEvent {
+                                session_generation:
+                                    simulation_clock::identity::SessionGeneration::new(1),
+                                sequence: protocol::identity::FifoSequence::new(sequence),
+                                event: WorldEvent::Inventory(event),
+                            };
+                            let routed =
+                                route_player_ingress(&mut player, &mut ui, &mut stream, sequenced);
+                            assert!(routed.unwrap().is_none());
+                            let queued = ui.pop_inventory_event(&mut player).unwrap();
+                            let InventoryAuthorityEvent::Inventory(InventoryEvent::Slot(slot)) =
+                                queued.event
+                            else {
+                                panic!("the slot was queued as sent")
+                            };
+                            slot.stack.block_runtime_id.cast_unsigned()
+                        })
+                    },
+                )
+                .unwrap();
+            assert_eq!(kept, [0, air + 1], "hashed: {hashed}");
         }
     }
 }

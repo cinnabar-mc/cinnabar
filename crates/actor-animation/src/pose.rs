@@ -105,12 +105,10 @@ pub(super) fn sample_clips_reused<'a>(
     let assets = evaluator.assets;
     let mut local = PoseBuffer::lease(bones.len());
     // Shortest-path blends sample each state into its own fresh pose before composing.
-    let mut sides = clips.iter().any(|clip| clip.blend.is_some()).then(|| {
-        [
-            vec![LocalDelta::default(); bones.len()],
-            vec![LocalDelta::default(); bones.len()],
-        ]
-    });
+    let mut sides = clips
+        .iter()
+        .any(|clip| clip.blend.is_some())
+        .then(|| std::array::from_fn(|_| PoseBuffer::lease(bones.len())));
     let mut pending: Option<ControllerBlend> = None;
     let mut legacy_weight = 0.0_f32;
     let legacy_attack = !evaluator.pack
@@ -377,7 +375,7 @@ impl<'a> ChannelBones<'a> {
 
 /// Lerps the outgoing and incoming poses, rotating the short way round, then adds translation
 /// and rotation to `local` and multiplies its scale. Both sides reset for the next blend.
-fn compose_blend(local: &mut [LocalDelta], sides: &mut [Vec<LocalDelta>; 2], amount: f32) {
+fn compose_blend(local: &mut [LocalDelta], sides: &mut [PoseBuffer; 2], amount: f32) {
     let [from, to] = sides;
     for ((bone, from), to) in local.iter_mut().zip(from.iter_mut()).zip(to.iter_mut()) {
         for axis in 0..3 {

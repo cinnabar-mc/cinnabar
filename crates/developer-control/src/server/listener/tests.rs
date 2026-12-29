@@ -1,6 +1,15 @@
 use super::*;
 use std::collections::VecDeque;
 
+/// Accepts the connection a client just opened. The kernel may queue it a moment after
+/// `connect` returns, which a nonblocking accept would mistake for an empty queue.
+fn accept_queued(listener: &TcpListener) -> io::Result<(TcpStream, SocketAddr)> {
+    listener.set_nonblocking(false)?;
+    let accepted = listener.accept();
+    listener.set_nonblocking(true)?;
+    accepted
+}
+
 #[test]
 fn aborted_and_reset_accepts_do_not_discard_the_next_loopback_connection() {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
@@ -54,7 +63,7 @@ fn would_block_restores_deadline_free_polling() {
     assert!(stream.is_none());
     let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
     let stream = retry
-        .next(clock.now(), true, &stopped, || listener.accept())
+        .next(clock.now(), true, &stopped, || accept_queued(&listener))
         .unwrap();
     assert_eq!(stream.peer_addr().unwrap(), client.local_addr().unwrap());
 }
@@ -115,7 +124,7 @@ fn undrained_errors_retry_without_another_edge_and_never_before_the_deadline() {
     assert_eq!(attempts, 2, "persistent resource failure bypassed backoff");
     assert_eq!(retry.poll_timeout(clock.now()), Some(Duration::ZERO));
     let mut stream = retry
-        .next(clock.now(), false, &stopped, || listener.accept())
+        .next(clock.now(), false, &stopped, || accept_queued(&listener))
         .expect("queued connection depended on another readiness edge");
     stream.set_nonblocking(false).unwrap();
     stream

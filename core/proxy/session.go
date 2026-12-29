@@ -8,6 +8,9 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"reflect"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -34,16 +37,17 @@ var errSessionEnded = fmt.Errorf("proxy: session ended: %w", net.ErrClosed)
 // sessionServer serves the session endpoint, where the core makes the only Minecraft login.
 // Each connection carries one upstream session: Connect, the handoff, then raw batches both ways.
 type sessionServer struct {
-	listener     net.Listener
-	prepared     *preparedConnections
-	transfers    *TransferState
-	onDisconnect func(DisconnectInfo)
-	onNetwork    func(NetworkObservation)
-	selectTarget func(ctx context.Context, kind, value string) (string, error) // nil rejects targeted Connects
-	dialTarget   func(ctx context.Context, address string) (*resolvedUpstreamTarget, error)
-	device       *device.Profile // nil keeps the client's claimed device
-	delay        *PacketDelay
-	logger       *slog.Logger
+	listener      net.Listener
+	prepared      *preparedConnections
+	transfers     *TransferState
+	onDisconnect  func(DisconnectInfo)
+	onNetwork     func(NetworkObservation)
+	selectTarget  func(ctx context.Context, kind, value string) (string, error) // nil rejects targeted Connects
+	dialTarget    func(ctx context.Context, address string) (*resolvedUpstreamTarget, error)
+	device        *device.Profile // nil keeps the client's claimed device
+	loginDeviceID login.DeviceID  // claimed by signed-in logins; empty claims authcache.LoginDeviceID
+	delay         *PacketDelay
+	logger        *slog.Logger
 
 	acceptDone chan struct{}
 	closing    chan struct{} // closed by close, ending an accept retry wait
@@ -149,7 +153,7 @@ func (server *sessionServer) serveConnWithPacks(ctx context.Context, raw net.Con
 	request, err := decodeSessionConnect(frame)
 	var downstream *sessionDownstream
 	if err == nil {
-		downstream, err = newSessionDownstream(request, server.device)
+		downstream, err = server.newDownstream(request)
 	}
 	if err != nil {
 		return errors.Join(err, refuseSessionConnect(raw, framed, err))
@@ -179,6 +183,9 @@ func (server *sessionServer) serveConnWithPacks(ctx context.Context, raw net.Con
 		if err := delivery.prepare(sessionCtx, &plan); err != nil {
 			return errors.Join(err, prepared.close())
 		}
+	} else {
+		// Browser joins never ask about servers, and older browsers reject the transfer's field.
+		session.server = prepared.server
 	}
 	return handOffSession(sessionCtx, session, prepared, plan)
 }
@@ -234,7 +241,7 @@ func (server *sessionServer) prepare(
 	if game, ok := prepared.upstream.(interface{ GameData() minecraft.GameData }); ok {
 		session.runtimeID.Store(game.GameData().EntityRuntimeID)
 	}
-	prepared.upstream = observeTransfers(prepared.upstream, server.transfers, server.logger)
+	prepared.upstream = observeTransfers(prepared.upstream, prepared.server, server.transfers, server.logger)
 	defer func() {
 		if err != nil {
 			err = errors.Join(err, prepared.close())
@@ -266,6 +273,8 @@ func (server *sessionServer) prepare(
 		Identity:      sessionIdentity{DisplayName: identity.DisplayName, XUID: identity.XUID, UUID: identity.Identity},
 		ClientCache:   server.prepared.upstreamClientCache && downstream.clientCache,
 		PacksRequired: prepared.packStack.required,
+		StackRequired: new(prepared.packStack.snapshot.Required()),
+		PackMetadata:  prepared.packStack.sessionMetadata(),
 		Packs:         selected,
 		TraceConn:     session.traceConn,
 	}
@@ -326,7 +335,7 @@ func readSessionStartup(upstream packetSession) (startup, rest [][]byte, err err
 			return nil, nil, err
 		}
 		for index, raw := range batch {
-			if size += len(raw.Data); size > streamnet.MaxFrameLen {
+			if size += len(raw.Data); size > streamnet.MaxCoreFrameLen {
 				return nil, nil, errors.New("proxy: session startup packets exceed one frame")
 			}
 			startup = append(startup, raw.Data)
@@ -337,6 +346,28 @@ func readSessionStartup(upstream packetSession) (startup, rest [][]byte, err err
 				return startup, rest, nil
 			}
 		}
+	}
+}
+
+// sessionMetadata keeps offer and stack flags even when no archive was selected.
+func (stack *selectedResourcePackStack) sessionMetadata() *bridgecontract.PackMetadata {
+	offer, snapshot := stack.offer, stack.snapshot
+	toggles := snapshot.Experiments()
+	experiments := make([]bridgecontract.PackExperiment, len(toggles))
+	for i, toggle := range toggles {
+		experiments[i] = bridgecontract.PackExperiment{Name: toggle.Name, Enabled: toggle.Enabled}
+	}
+	return &bridgecontract.PackMetadata{
+		OfferRequired:                offer.TexturePackRequired(),
+		HasAddOnPacks:                offer.HasAddons(),
+		HasScripts:                   offer.HasScripts(),
+		ForceDisableVibrantVisuals:   offer.ForceDisableVibrantVisuals(),
+		WorldTemplateUUID:            offer.WorldTemplateUUID().String(),
+		WorldTemplateVersion:         offer.WorldTemplateVersion(),
+		BaseGameVersion:              snapshot.BaseGameVersion(),
+		Experiments:                  experiments,
+		ExperimentsPreviouslyToggled: snapshot.ExperimentsPreviouslyToggled(),
+		EditorPackTypes:              snapshot.EditorPackTypes(),
 	}
 }
 
@@ -420,15 +451,17 @@ func chooseSessionPacks(offers []sessionOffer, entries []sessionStackEntry, requ
 // sessionDownstream is the login a Connect asks the core to make upstream.
 type sessionDownstream struct {
 	identity    login.IdentityData
-	clientData  login.ClientData
+	clientData  login.ClientData // as an offline login claims it
+	signedIn    signedInClaims   // what a login with an account claims instead
 	clientCache bool
 	resolve     func(context.Context) (*resolvedUpstreamTarget, error) // nil uses the core's selection
 }
 
 // sessionJoinDownstream lets a session narrow the core's static upstream blob-cache opt-in to the
-// client's answer and replace the shared target selection with its own target.
+// client's answer, replace the shared target selection with its own target and claim other IDs once signed in.
 type sessionJoinDownstream interface {
 	sessionClientCache() bool
+	sessionSignedInClaims() signedInClaims
 	sessionResolveTarget() func(context.Context) (*resolvedUpstreamTarget, error)
 }
 
@@ -436,6 +469,9 @@ func (downstream *sessionDownstream) IdentityData() login.IdentityData { return 
 func (downstream *sessionDownstream) ClientData() login.ClientData     { return downstream.clientData }
 func (downstream *sessionDownstream) Proto() minecraft.Protocol        { return minecraft.DefaultProtocol }
 func (downstream *sessionDownstream) sessionClientCache() bool         { return downstream.clientCache }
+func (downstream *sessionDownstream) sessionSignedInClaims() signedInClaims {
+	return downstream.signedIn
+}
 func (downstream *sessionDownstream) sessionResolveTarget() func(context.Context) (*resolvedUpstreamTarget, error) {
 	return downstream.resolve
 }
@@ -467,15 +503,26 @@ func refuseSessionConnect(raw net.Conn, framed *streamnet.FramedConn, cause erro
 	return err
 }
 
+// newDownstream claims the server's device for request, and its login device ID once signed in.
+func (server *sessionServer) newDownstream(request sessionConnectRequest) (*sessionDownstream, error) {
+	downstream, err := newSessionDownstream(request, server.device)
+	if err == nil && server.device != nil && server.loginDeviceID != "" {
+		downstream.signedIn.deviceID = server.loginDeviceID
+	}
+	return downstream, err
+}
+
 // newSessionDownstream accepts only the pinned protocol and valid login client data; a device
 // replaces the client's claimed device and lets the upstream dialer derive SelfSignedId.
 // A core device also scopes offline identity to the install and persona. Without it,
-// client device claims remain intact and offline login gets a fresh identity.
+// client device claims remain intact and offline login gets a fresh identity. Claims are sorted either way.
 func newSessionDownstream(request sessionConnectRequest, claimed *device.Profile) (*sessionDownstream, error) {
 	var clientData login.ClientData
 	if err := json.Unmarshal(request.ClientData, &clientData); err != nil {
 		return nil, fmt.Errorf("%w: client data: %v", errMalformedSession, err)
 	}
+	canonicalizeClaims(&clientData)
+	signedIn := signedInClaims{clientRandomID: request.SignedInClientRandomID}
 	if claimed != nil {
 		switch claimed.OS {
 		case protocol.DeviceOSX, protocol.DeviceWin10, protocol.DeviceWin32, protocol.DeviceLinux:
@@ -504,8 +551,13 @@ func newSessionDownstream(request sessionConnectRequest, claimed *device.Profile
 		if clientData.DeviceID == "" {
 			return nil, fmt.Errorf("%w: core device ID is empty", errMalformedSession)
 		}
+		signedIn.deviceID = authcache.LoginDeviceID(*claimed)
 		clientData.SelfSignedID = ""
 		clientData.MarkClaims("SelfSignedId")
+	}
+	sortClaims(&clientData, "Nonce") // a joined session may set it later; an empty one is not written
+	if clientData.DeviceOS == protocol.DeviceAndroid && clientData.PlatformType == login.PlatformTypeDesktop {
+		sortClaims(&clientData, "PlatformType") // the dialer claims the mobile platform
 	}
 	profile := device.Profile{}
 	if claimed != nil {
@@ -514,8 +566,47 @@ func newSessionDownstream(request sessionConnectRequest, claimed *device.Profile
 	return &sessionDownstream{
 		identity:    authcache.OfflineIdentity(profile, clientData.ThirdPartyName),
 		clientData:  clientData,
+		signedIn:    signedIn,
 		clientCache: request.ClientCache,
 	}, nil
+}
+
+// sortClaims adds names to the claims data writes and sorts them all by name, as vanilla does and
+// MarkClaims does not. Data that was never decoded has no recorded claims and is left alone.
+func sortClaims(data *login.ClientData, names ...string) {
+	if data.ClaimOrder == nil {
+		return
+	}
+	order := append(slices.Clone(data.ClaimOrder), names...)
+	slices.Sort(order)
+	data.ClaimOrder = slices.Compact(order)
+}
+
+// modelledClaims names the claims login.ClientData has a field for.
+var modelledClaims = func() []string {
+	var names []string
+	for _, field := range reflect.VisibleFields(reflect.TypeFor[login.ClientData]()) {
+		switch name, _, _ := strings.Cut(field.Tag.Get("json"), ","); name {
+		case "-":
+		case "":
+			names = append(names, field.Name)
+		default:
+			names = append(names, name)
+		}
+	}
+	return names
+}()
+
+// canonicalizeClaims renames modelled claims a client spelled in another case. They decode into the same field
+// but would be written next to the claim the core sets, and a server may then read either.
+func canonicalizeClaims(data *login.ClientData) {
+	for at, name := range data.ClaimOrder {
+		known := slices.IndexFunc(modelledClaims, func(claim string) bool { return strings.EqualFold(claim, name) })
+		if known >= 0 && modelledClaims[known] != name {
+			delete(data.ExtraData, name)
+			data.ClaimOrder[at] = modelledClaims[known]
+		}
+	}
 }
 
 // clientDataRefusalKey names the screen for client data that failed validation: an invalid skin

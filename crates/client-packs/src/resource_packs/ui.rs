@@ -59,7 +59,7 @@ pub fn collect_server_ui(view: &LayeredPackView) -> Option<Arc<ServerUiPack>> {
                 if let Some((stem, _)) = path.rsplit_once('.') {
                     view.track_file(
                         &format!("{stem}.json"),
-                        resource_pack::MAX_PACK_TEXTURE_BYTES,
+                        resource_pack::MAX_INLINE_TEXTURE_BYTES,
                     );
                 }
             } else if path
@@ -67,7 +67,7 @@ pub fn collect_server_ui(view: &LayeredPackView) -> Option<Arc<ServerUiPack>> {
                 .is_some_and(|prefix| prefix.eq_ignore_ascii_case("textures/"))
                 && is_json(path)
             {
-                view.track_file(path, resource_pack::MAX_PACK_TEXTURE_BYTES);
+                view.track_file(path, resource_pack::MAX_INLINE_TEXTURE_BYTES);
             }
         }
         let mut paths = BTreeMap::new();

@@ -3,7 +3,7 @@ use super::*;
 use crate::execution::CompileWorkers;
 use wasmtime::{
     Engine,
-    component::{Component, HasSelf, Linker},
+    component::{Component, HasSelf, Linker, types::ComponentItem},
 };
 
 #[cfg(test)]
@@ -13,6 +13,7 @@ mod tests;
 fn linker(engine: &Engine) -> Result<Linker<State>> {
     let mut linker = Linker::new(engine);
     HandledPlayerMod::add_to_linker::<_, HasSelf<_>>(&mut linker, |state: &mut State| state)?;
+    super::player_state::local_facts::link(&mut linker)?;
     crate::packet_mod::link_imports(&mut linker)?;
     Ok(linker)
 }
@@ -149,7 +150,21 @@ impl Instance {
     ) -> Result<Self> {
         let mut store = Store::new(pre.engine(), state);
         let (exports, last_fuel) = Self::initialize(&pre, &mut store)?;
+        let engine = pre.engine();
+        let mut actor_imports = crate::module_observations::ActorImports::default();
+        for (name, item) in pre.component().component_type().imports(engine) {
+            if name.split('@').next() == Some("cinnabar:extension/player-state")
+                && let wasmtime::component::types::ComponentItem::ComponentInstance(instance) = item
+            {
+                actor_imports.equipment |= instance
+                    .get_export(engine, "read-actor-equipment")
+                    .is_some();
+                actor_imports.effects |=
+                    instance.get_export(engine, "read-actor-effects").is_some();
+            }
+        }
         Ok(Self {
+            actor_imports,
             store: suspension::InstanceStore::new(store),
             pre,
             exports,
@@ -173,6 +188,20 @@ impl Instance {
     ) -> Result<(exports::Exports, u64)> {
         // Fresh memory starts from admitted controls, without edits owned by the old guest.
         let state = store.data_mut();
+        state.events.imports_cells = pre.component().component_type().imports(pre.engine()).any(|(name, item)| {
+            name.starts_with("cinnabar:extension/screen@")
+                && matches!(item, wasmtime::component::types::ComponentItem::ComponentInstance(instance)
+                    if instance.get_export(pre.engine(), "cells").is_some())
+        });
+        state.player_state.imports_bones = pre
+            .component()
+            .component_type()
+            .imports(pre.engine())
+            .any(|(name, item)| {
+                name.split('@').next() == Some("cinnabar:extension/player-state")
+                    && matches!(item, ComponentItem::ComponentInstance(instance)
+                        if instance.get_export(pre.engine(), "read-actor-bones").is_some())
+            });
         state.imports_clock = pre
             .component()
             .component_type()
@@ -246,6 +275,9 @@ impl Instance {
         candidate.callback_budget = budget;
         candidate.world_entry = self.world_entry;
         candidate.store.data_mut().exclusive = self.store.data().exclusive.clone();
+        if candidate.reads_cells() {
+            candidate.set_cells(self.store.data().events.cells.clone());
+        }
         candidate.set_text_measure(self.store.data().hud.text.clone());
         candidate.set_server_policy(Arc::clone(self.server_policy()));
         candidate.set_file_lane(self.file_lane().clone());

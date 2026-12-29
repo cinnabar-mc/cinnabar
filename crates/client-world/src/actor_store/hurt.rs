@@ -138,6 +138,33 @@ pub struct ActorStatus {
     pub sleep_rotation: Option<f32>,
     /// Haste and Mining Fatigue the server last reported, which set the Java swing length.
     pub(crate) swing_effects: actor_animation::SwingEffects,
+    /// Effects the server last reported that change how the actor moves.
+    pub movement_effects: ActorMovementEffects,
+    /// How far a horse has reared after its latest tick, which moves its rider's seat.
+    pub(crate) rearing: f32,
+    /// The movement speed attribute with the effects that arrived since the server sent it.
+    pub movement_speed: Option<crate::MovementSpeedAttribute>,
+}
+
+/// Effects that change how a mob the client predicts moves; an effect holds its amplifier.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ActorMovementEffects {
+    pub jump_boost: Option<i32>,
+    pub levitation: Option<i32>,
+    pub slow_falling: bool,
+}
+
+impl ActorMovementEffects {
+    /// Applies one MobEffect change, ignoring effects that leave movement alone.
+    pub(crate) fn apply(&mut self, effect_id: i32, amplifier: Option<i32>) {
+        use protocol_ids::Effect;
+        match Effect::from_wire(effect_id) {
+            Some(Effect::JumpBoost) => self.jump_boost = amplifier,
+            Some(Effect::Levitation) => self.levitation = amplifier,
+            Some(Effect::SlowFalling) => self.slow_falling = amplifier.is_some(),
+            _ => {}
+        }
+    }
 }
 
 impl ActorStatus {
@@ -226,9 +253,10 @@ impl ActorSnapshot {
         // A derived velocity describes the last reported motion; once move updates stop
         // and no interpolation still owes a positional target, it decays to zero so a
         // settled actor does not keep reading as moving. Rotation-only updates restart
-        // the counters without moving the position, so the poses decide, not the ticks.
-        let positional_target_pending =
-            self.interpolation_ticks_remaining > 0 && self.position != self.received_pose.position;
+        // the counters without moving the position, so the poses decide, not the ticks;
+        // the target comparison uses the surface-lifted y a grounded actor converges to.
+        let positional_target_pending = self.interpolation_ticks_remaining > 0
+            && self.position != self.lifted_received_position();
         if self.status.motion_idle_ticks > VELOCITY_IDLE_TICKS
             && !positional_target_pending
             && !self.status.movement_interpolation.has_queued()
@@ -868,5 +896,29 @@ mod tests {
             40.0
         );
         assert!(!actor.status.dead);
+    }
+
+    #[test]
+    fn remote_player_health_tracks_death_and_respawn_without_attributes() {
+        use actor_animation::AnimatedActor;
+        let protocol::ActorEvent::Spawn(mut player) = spawn() else {
+            unreachable!()
+        };
+        player.kind = protocol::ActorKind::Player {
+            uuid: [7; 16],
+            username: "Fixture".into(),
+        };
+        let mut store = ActorStore::new(1, 0);
+        store.apply(1, 1, protocol::ActorEvent::Spawn(player));
+        let health = |store: &ActorStore| {
+            let health = store.get(7).unwrap().health().unwrap();
+            assert_eq!(health.max, crate::DEFAULT_PLAYER_HEALTH);
+            health.current
+        };
+        assert_eq!(health(&store), crate::DEFAULT_PLAYER_HEALTH);
+        store.apply(1, 2, status(ActorStatusKind::Death));
+        assert_eq!(health(&store), 0.0);
+        store.apply(1, 3, status(ActorStatusKind::SpawnAlive));
+        assert_eq!(health(&store), crate::DEFAULT_PLAYER_HEALTH);
     }
 }

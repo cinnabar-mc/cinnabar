@@ -119,6 +119,27 @@ fn prepare(
     Ok(socket_dir)
 }
 
+/// Each account core has its own launch directory. Derive a separate key for
+/// each one so a retired core cannot authorize requests to its replacement.
+pub(crate) fn website_link_key(dir: &Path) -> Option<ring::hmac::Tag> {
+    use ring::hmac;
+    static ROOT: std::sync::OnceLock<Option<hmac::Key>> = std::sync::OnceLock::new();
+    let key = ROOT
+        .get_or_init(|| {
+            hmac::Key::generate(hmac::HMAC_SHA256, &ring::rand::SystemRandom::new()).ok()
+        })
+        .as_ref()?;
+    Some(hmac::sign(key, dir.as_os_str().as_encoded_bytes()))
+}
+
+/// Encode only the per-core key for inheritance by the account child.
+fn website_link_env(dir: &Path) -> String {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    website_link_key(dir)
+        .map(|tag| STANDARD.encode(tag))
+        .unwrap_or_default()
+}
+
 /// Builds the account core command from its install and session settings.
 fn launcher_command(
     layout: &InstallLayout,
@@ -130,6 +151,9 @@ fn launcher_command(
     lease_game_cache: bool,
 ) -> Command {
     let mut command = Command::new(executable);
+    if cfg!(windows) {
+        command.env("CINNABAR_LAUNCHER_LINK_KEY", website_link_env(socket_dir));
+    }
     command
         .arg("-socket-dir")
         .arg(socket_dir)
@@ -264,6 +288,9 @@ mod tests {
         core.write_all(&response).await.unwrap();
         assert_eq!(selecting.await.unwrap(), Ok(()));
     }
+
+    #[cfg(windows)]
+    mod website_link;
 
     #[test]
     fn launcher_core_remembers_trusted_servers_in_user_data() {

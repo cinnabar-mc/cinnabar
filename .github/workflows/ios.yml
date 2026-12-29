@@ -1,24 +1,17 @@
 name: iOS
 
-# Builds the experimental arm64 iPhone/iPad IPA for iOS packaging changes, for `ios/*` branches
-# (so a fork branch yields an IPA without upstream access) and on demand. The artifact is
-# unsigned and carries no game assets: users inject their own compiled carriers with
-# packaging/ios/add-assets.py, and the sideloading tool signs the IPA with their Apple ID.
+# Builds the experimental arm64 iPhone/iPad IPA for `ios/*` branches (so a fork branch yields an IPA
+# without upstream access) and on demand. package.yml builds main's every night. The artifact is
+# unsigned and carries no game assets: the first launch prepares them on the device, and the
+# sideloading tool signs the IPA with the user's Apple ID.
 on:
-  pull_request:
-    paths:
-      - packaging/ios/**
-      - crates/client-shell/src/ios_scene.rs
-      - crates/launcher-host/Cargo.toml
-      - crates/launcher-host/src/desktop/ios.rs
-      - .github/workflows/ios.yml
   push:
     branches:
       - ios/**
   workflow_dispatch:
 
 concurrency:
-  group: ios-${{ github.event.pull_request.number || github.ref }}
+  group: ios-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:

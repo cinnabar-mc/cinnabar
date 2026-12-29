@@ -16,6 +16,7 @@ pub(crate) use grid::ConnectivityGrid;
 pub(crate) use incremental::update_visible;
 pub use rebuild::{CaveRebuildStats, CaveVisibilityRebuild};
 pub use visible_set::CaveVisibleSet;
+pub(crate) use visible_set::KeptColumns;
 
 use grid::Slot;
 
@@ -41,6 +42,30 @@ fn outward_exits(key: SubChunkKey, camera: SubChunkKey) -> u64 {
         }
     }
     mask
+}
+
+/// Loaded sections in the 3×3×3 cube around `camera`. Sodium's rule shows them without exploring
+/// them, so a wall or an unmeshed neighbour cannot leave a hole beside the camera.
+fn loaded_neighbours(
+    camera: SubChunkKey,
+    grid: &ConnectivityGrid,
+) -> impl Iterator<Item = SubChunkKey> + '_ {
+    let around = |at: i32| (-1..=1).filter_map(move |step| at.checked_add(step));
+    around(camera.x)
+        .flat_map(move |x| {
+            around(camera.y).flat_map(move |y| {
+                around(camera.z).map(move |z| SubChunkKey::new(camera.dimension, x, y, z))
+            })
+        })
+        .filter(move |key| grid.contains_key(key))
+}
+
+/// Whether `key` lies in the 3×3×3 cube around `camera`.
+fn beside(camera: SubChunkKey, key: SubChunkKey) -> bool {
+    key.dimension == camera.dimension
+        && key.x.abs_diff(camera.x) <= 1
+        && key.y.abs_diff(camera.y) <= 1
+        && key.z.abs_diff(camera.z) <= 1
 }
 
 /// Conservative face-connectivity BFS used before Bevy's per-entity frustum culling.
@@ -81,6 +106,7 @@ pub struct CaveVisibilityScratch {
     checkpoint: (u64, u64, usize),
     camera_present: bool,
     added_visible: Vec<SubChunkKey>,
+    removed_visible: Vec<SubChunkKey>,
     work: CaveVisibilityWork,
     /// The rule requested for the next update; see [`CaveVisibilityScratch::set_outward_only`].
     outward_only: bool,
@@ -136,9 +162,10 @@ impl CaveVisibilityScratch {
 
     /// Selects Sodium's rule, which shader-pack cameras use to draw what Java Iris draws:
     /// the traversal never steps back toward the camera's section on any axis, and only the
-    /// sections it reaches are visible. Otherwise every face-connected section is reached and
-    /// one loaded neighbour shell around them stays visible, so models never float over
-    /// hidden support. A change takes effect at the next update, which rebuilds.
+    /// sections it reaches and those next to the camera are visible. Otherwise every
+    /// face-connected section is reached and one loaded neighbour shell around them stays
+    /// visible, so models never float over hidden support. A change takes effect at the next
+    /// update, which rebuilds.
     pub fn set_outward_only(&mut self, outward_only: bool) {
         self.outward_only = outward_only;
     }
@@ -210,9 +237,24 @@ impl CaveVisibilityScratch {
         }
     }
 
+    /// Shows exactly `kept` whole, besides what searches find, from this update on.
+    pub(crate) fn keep_columns(&mut self, visible: &mut CaveVisibleSet, kept: &KeptColumns) {
+        visible.keep(
+            kept.clone(),
+            &mut self.added_visible,
+            &mut self.removed_visible,
+        );
+    }
+
     /// Newly visible keys from the latest incremental update, without scanning resident keys.
     pub fn added_visible(&self) -> &[SubChunkKey] {
         &self.added_visible
+    }
+
+    /// Keys the latest incremental update hid: sections the camera moved away from that were
+    /// shown only for being next to it.
+    pub fn removed_visible(&self) -> &[SubChunkKey] {
+        &self.removed_visible
     }
 }
 
@@ -242,6 +284,7 @@ fn fill_visible_with_limit(
     }
     scratch.touched.clear();
     scratch.added_visible.clear();
+    scratch.removed_visible.clear();
     scratch.camera = Some(camera);
     scratch.built_outward_only = scratch.outward_only;
     scratch.checkpoint = grid.checkpoint();
@@ -278,7 +321,7 @@ fn fill_visible_with_limit(
         return;
     }
     // Visibility is per entity: retain exactly one loaded neighbour shell around reached nodes,
-    // except under Sodium's rule, which shows only what it reaches.
+    // except under Sodium's rule, which adds only the camera's own neighbours.
     let shell = !scratch.built_outward_only;
     for index in 0..scratch.touched.len() {
         let node = scratch.touched[index];
@@ -304,6 +347,11 @@ fn fill_visible_with_limit(
             if unreached {
                 visible.insert(neighbour);
             }
+        }
+    }
+    if !shell {
+        for key in loaded_neighbours(camera, grid) {
+            visible.insert_neighbour(key);
         }
     }
 }

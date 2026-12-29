@@ -41,11 +41,25 @@ summary = "Batch intake has no packet-count cap; replay seeks, teleports and nat
 closes_when = "A version-matched run confirms the behaviour."
 
 [[gap]]
+id = "networking-spawn-deferral"
+kind = "provisional"
+paths = ["crates/protocol/src/login/startup.rs"]
+summary = "Packets that arrive before PlayerSpawn wait for it, and holding more than `MAX_DEFERRED_PACKET_BYTES` of them ends the join; how much retail accepts there is unverified."
+closes_when = "A version-matched run shows ours is no stricter."
+
+[[gap]]
 id = "networking-token-recovery"
 kind = "unverified"
 paths = ["core/authflow", "core/authcache"]
 summary = "Recovering an invalid saved token through device sign-in has no live Windows acceptance."
 closes_when = "A Windows run recovers."
+
+[[gap]]
+id = "networking-device-code-retry"
+kind = "unverified"
+paths = ["core/authflow/device.go"]
+summary = "Recovery from an interrupted Microsoft device-code request has only been tested with a simulated connection failure."
+closes_when = "A Windows sign-in reaches one browser prompt after the first request fails in transit."
 
 [[gap]]
 id = "networking-pack-offer-silence"
@@ -114,9 +128,9 @@ closes_when = "Each passes live with session identity kept."
 [[gap]]
 id = "networking-loopback-trust"
 kind = "unverified"
-paths = ["core/proxy/targets.go", "crates/client-session/src/connection.rs", "crates/client-shell/src/menu/reconnect.rs", "crates/client-shell/src/discord_presence.rs"]
+paths = ["core/proxy/targets.go", "core/proxy/session_conn.go", "crates/client-session/src/connection.rs", "crates/client-shell/src/menu/reconnect.rs", "crates/client-shell/src/discord_presence.rs"]
 summary = "Loopback joins, transfers, retries and Discord invites lack a live launcher check of trust prompts and saved keys."
-closes_when = "A direct join leaves the key file unchanged and transfers, invites and their retries prompt for the same unknown key and honor refusal."
+closes_when = "A direct join and a transfer between loopback servers leave the key file unchanged; other transfers, invites and their retries prompt for the same unknown key and honor refusal."
 
 [[gap]]
 id = "networking-transfer-matrix"
@@ -138,6 +152,13 @@ kind = "unverified"
 paths = ["core/proxy/addressed_relay.go", "core/proxy/nethernet_gathering.go"]
 summary = "Addressed-server joins and refusing gatherings assigned DEFAULT are unverified against retail."
 closes_when = "A retail comparison settles both."
+
+[[gap]]
+id = "networking-ice-offers"
+kind = "unverified"
+paths = ["core/go.mod", "core/proxy/nethernet_offers_test.go"]
+summary = "ICE offer fields and candidate ordering for LAN, local, addressed and web relay joins lack a version-matched retail comparison."
+closes_when = "Repeated joins agree on deterministic SDP fields, credential lengths, candidate order and signaling timing."
 
 [[gap]]
 id = "networking-ice-lite-nomination"
@@ -170,9 +191,9 @@ closes_when = "A relay-only network joins."
 [[gap]]
 id = "networking-sctp-window"
 kind = "unverified"
-paths = ["core/proxy/prepared_transport.go"]
-summary = "The 5 MiB SCTP receive window comes from libwebrtc and BDS; the client's own is unverified."
-closes_when = "The client's window is read."
+paths = ["core/proxy/nethernet_receive_window_test.go"]
+summary = "Windows Bedrock 26.70 configures a 5 MiB dcSCTP receive window, but its advertised initial credit has not been compared on the wire."
+closes_when = "A version-matched retail join and Cinnabar advertise the same initial receive credit."
 
 [[gap]]
 id = "networking-host-candidates"
@@ -225,11 +246,25 @@ closes_when = "A sustained Hive session lasts and the cause is recorded."
 
 # Server resource packs
 [[gap]]
+id = "networking-pack-experiments"
+kind = "unverified"
+paths = ["core/proxy/session.go", "crates/protocol/src/login/session_join.rs", "crates/pack-runtime/src/pack_preparation.rs"]
+summary = "Joins with conflicting pack stack and StartGame experiments or base game versions lack a live retail comparison."
+closes_when = "A matched join verifies pack loading and level settings with conflicting declarations."
+
+[[gap]]
 id = "networking-pack-admission-limits"
 kind = "unverified"
 paths = ["crates/resource-pack/src", "crates/pack-json"]
 summary = "Import, decompression, text expansion, language and other admission limits are ours; pack JSON that could need more than 1 GiB is refused before parsing."
 closes_when = "Native limits are confirmed or the bounds stop refusing valid packs."
+
+[[gap]]
+id = "networking-pack-texture-sources"
+kind = "unverified"
+paths = ["crates/resource-pack/src/lib.rs", "crates/pack-runtime/src/pack_textures.rs"]
+summary = "Encoded pack textures above 4 MiB through the 64 MiB file limit lack a retail comparison."
+closes_when = "Matched packs confirm which large textures load and which pixels appear."
 
 [[gap]]
 id = "networking-large-packs"
@@ -246,6 +281,34 @@ summary = "Featured servers lack complete menu, gameplay and pack acceptance; re
 closes_when = "Each featured server passes with matched packets."
 
 [[gap]]
+id = "networking-servers-tab-details"
+kind = "provisional"
+paths = ["core/catalog/servers.go"]
+summary = "Each Servers tab load requests at most four detail layouts, so further servers the discovery blob cannot describe lack a description or banner."
+closes_when = "Every listed server shows its details."
+
+[[gap]]
+id = "networking-servers-tab-sections"
+kind = "provisional"
+paths = ["core/catalog/servers.go"]
+summary = "The Servers tab folds the layout's titled sections into featured and creator groups, without tile sections or badges."
+closes_when = "Every section and badge the layout sends is shown."
+
+[[gap]]
+id = "networking-servers-tab-malformed"
+kind = "provisional"
+paths = ["core/catalog/servers.go"]
+summary = "One malformed experience in the Servers tab layout drops the whole layout to the discovery blob."
+closes_when = "A malformed experience is skipped alone."
+
+[[gap]]
+id = "networking-servers-tab-test-entries"
+kind = "provisional"
+paths = ["core/catalog/servers.go"]
+summary = "Development and test entries of the discovery blob are recognised by words in their name or description."
+closes_when = "A service field identifies them, or the blob no longer supplies servers."
+
+[[gap]]
 id = "networking-subpack-lists"
 kind = "unverified"
 paths = ["crates/resource-pack/src/subpacks.rs"]
@@ -254,7 +317,35 @@ closes_when = "Both match the client."
 
 [[gap]]
 id = "networking-installed-pack-substitution"
-kind = "provisional"
-paths = ["crates/client-packs/src/resource_packs.rs", "core/proxy/session_packs.go"]
-summary = "An active global pack with a server pack's UUID and version is read in its place."
-closes_when = "A retail comparison settles the rule."
+kind = "unverified"
+paths = ["crates/client-packs/src/resource_packs/join.rs", "crates/resource-pack/src/pack.rs", "core/packcache"]
+summary = "Global pack suppression on required stacks and installed pack matching by UUID, version triple and prerelease lack a retail comparison."
+closes_when = "Required and optional joins match retail for equivalent versions, differing prereleases and encrypted offers."
+
+[[gap]]
+id = "networking-packless-transfer"
+kind = "unverified"
+paths = ["app/src/runtime/network/pack_reload.rs", "crates/client-packs/src/resource_packs/join.rs", "crates/client-packs/src/reload_environment/publication.rs", "crates/gameplay/src/movement/session_blocks.rs"]
+summary = "Restoring particles, fog and collisions and applying the new custom block visuals on a packless transfer lack a retail comparison."
+closes_when = "A transfer from a packed hashed world to a packless sequential world matches retail."
+
+[[gap]]
+id = "networking-login-device-id"
+kind = "defect"
+paths = ["core/authcache/login_device_id_other.go", "core/proxy/session.go"]
+summary = "Only signed-in logins on Windows with a readable MachineGuid claim retail's DeviceId."
+closes_when = "Logins on every platform claim retail's DeviceId without changing an offline player's SelfSignedId."
+
+[[gap]]
+id = "networking-login-client-id-profile"
+kind = "defect"
+paths = ["crates/launcher-host/src/minecraft_import/locations.rs"]
+summary = "When the files of the Minecraft profile played last cannot be read, a join claims an older profile's client ID."
+closes_when = "An unreadable profile is reported and never replaced by an older one."
+
+[[gap]]
+id = "networking-login-identity-claims"
+kind = "unverified"
+paths = ["core/proxy/session.go", "core/proxy/local_auth.go"]
+summary = "The claim order and the empty signed-in SelfSignedId, seen on retail 1.26.71, lack a decoded 1.26.70 login to compare."
+closes_when = "Decoded retail and client logins of the supported version agree on these claims and their order."

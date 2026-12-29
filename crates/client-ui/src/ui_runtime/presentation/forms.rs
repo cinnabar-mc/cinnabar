@@ -179,6 +179,8 @@ pub(super) struct FrameProjections {
     chat_painted: bool,
     /// Only frames that service the closed inventory need another build to continue it.
     pub(super) preparing_inventory: bool,
+    /// A hidden player list needs no build for heads that finish.
+    player_list_painted: bool,
     /// The server form drawn this build.
     pub(super) form: FormProjection,
     /// The container screen the engine drew this build, with its cell layout.
@@ -715,6 +717,7 @@ impl UiPresentationRuntime {
         self.gui_models.npc_portrait.placed = None;
         self.screens.mod_ui.begin_mod_screens_frame();
         self.screens.touch.begin_frame();
+        self.hud.hud_elements.begin_frame();
     }
 
     /// Samples the window pointer for the first paint of a server action menu.
@@ -823,7 +826,7 @@ impl UiPresentationRuntime {
                         let needs_focus = mode != json_ui::InputMode::Touch
                             && state.view.focused.is_none()
                             && state.view.hovered.is_none()
-                            && engine_focus::is_action_menu(&entry.model);
+                            && engine_focus::uses_default_focus(&entry.model);
                         let drawn = renderer.render_retained_with_initial_view(
                             reuse,
                             form,

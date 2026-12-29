@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 
+use assets::{facts::LegacyBlockAlias, legacy_resource_pack_block_alias};
 use protocol::{CustomMaterialInstance, CustomVisualComponents};
 use resource_pack::LayeredPackView;
 use serde_json::Value;
@@ -10,9 +11,14 @@ use super::geometry::FACE_NAMES;
 use pack_runtime::pack_textures::{MAX_CATALOG_ENTRIES, parse_pack_json};
 
 pub(super) struct TextureBindings {
-    materials: HashMap<String, Box<[CustomMaterialInstance]>>,
-    carried: HashMap<String, Box<[CustomMaterialInstance]>>,
+    materials: HashMap<String, LayerBinding>,
+    carried: HashMap<String, LayerBinding>,
     pub(super) invalid: u32,
+}
+
+struct LayerBinding {
+    layer: usize,
+    materials: Box<[CustomMaterialInstance]>,
 }
 
 /// A resolved key and the binding shape that controls pillar UV rotation.
@@ -28,8 +34,8 @@ impl TextureBindings {
             carried: HashMap::new(),
             invalid: 0,
         };
-        for layer in view.read_layers("blocks.json") {
-            let Some(Value::Object(entries)) = parse_pack_json(&layer) else {
+        for (layer, bytes) in view.read_layers_capped("blocks.json", u64::MAX).enumerate() {
+            let Some(Value::Object(entries)) = parse_pack_json(&bytes) else {
                 bindings.invalid = bindings.invalid.saturating_add(1);
                 continue;
             };
@@ -46,7 +52,7 @@ impl TextureBindings {
                         continue;
                     };
                     if target.len() < MAX_CATALOG_ENTRIES || target.contains_key(&name) {
-                        target.insert(name.clone(), materials);
+                        target.insert(name.clone(), LayerBinding { layer, materials });
                     }
                 }
             }
@@ -79,10 +85,7 @@ impl TextureBindings {
         } else {
             &self.materials
         };
-        let materials = bindings
-            .get(name)
-            .or_else(|| bindings.get(name.strip_prefix("minecraft:").unwrap_or(name)))
-            .or_else(|| bindings.get(alias))?;
+        let materials = winning_materials(bindings, name, Some(alias))?;
         let face = FACE_NAMES[face];
         let horizontal = !matches!(face, "up" | "down");
         std::iter::once(face)
@@ -112,15 +115,33 @@ impl TextureBindings {
         if components.geometry.is_some() && !auto_cube {
             return false;
         }
-        let Some(materials) = self.materials.get(name).or_else(|| {
-            name.strip_prefix("minecraft:")
-                .and_then(|name| self.materials.get(name))
-        }) else {
+        let Some(materials) = winning_materials(&self.materials, name, None) else {
             return false;
         };
-        components.materials = Some(materials.clone());
+        components.materials = Some(materials.into());
         true
     }
+}
+
+/// Picks the highest layer, keeping qualified, bare, then alias order within it.
+fn winning_materials<'a>(
+    bindings: &'a HashMap<String, LayerBinding>,
+    name: &str,
+    binding_name: Option<&str>,
+) -> Option<&'a [CustomMaterialInstance]> {
+    let bare = name.strip_prefix("minecraft:");
+    // Bare and non-vanilla session identifiers can belong to custom blocks.
+    let alias = bare.and_then(|_| legacy_resource_pack_block_alias(name));
+    let sidecar_alias = binding_name.filter(|key| {
+        bare.is_some()
+            || !LegacyBlockAlias::is_pack_key(key.strip_prefix("minecraft:").unwrap_or(key))
+    });
+    [alias, sidecar_alias, bare, Some(name)]
+        .into_iter()
+        .flatten()
+        .filter_map(|key| bindings.get(key))
+        .max_by_key(|binding| binding.layer)
+        .map(|binding| &*binding.materials)
 }
 
 fn parse_textures(textures: &Value) -> Option<Box<[CustomMaterialInstance]>> {

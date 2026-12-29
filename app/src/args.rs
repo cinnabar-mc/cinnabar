@@ -1,6 +1,6 @@
 use std::{ffi::OsString, path::PathBuf};
 
-use launcher::replays::VideoFormat;
+use launcher::replays::VideoOutput;
 use thiserror::Error;
 use ui::RenderMode;
 
@@ -21,7 +21,9 @@ Options:
   --import-pack <PATH>        Import an optional global resource pack
   --assets <PATH>              Compiled vanilla asset blob
   --replay <PATH>              Open a saved replay in the offline viewer
-  --replay-export <landscape|portrait>  Export a replay to MP4 and exit (desktop)
+  --replay-export <landscape|portrait|WxH>[@FPS]
+                               Export a replay to MP4 and exit (desktop); default 720p at 30,
+                               up to 1920x1080 or 1080x1920 at 60
   --display-name <NAME>        Offline display name (default: ",
     launcher::product_name!(),
     ")
@@ -58,7 +60,7 @@ pub struct ClientArgs {
     /// Files opened by the user, imported after the window starts.
     pub import_packs: Vec<PathBuf>,
     pub replay: Option<PathBuf>,
-    pub replay_export: Option<VideoFormat>,
+    pub replay_export: Option<VideoOutput>,
     pub display_name: String,
     pub acceptance_seconds: Option<u64>,
     pub metrics_out: Option<PathBuf>,
@@ -138,8 +140,10 @@ pub enum ArgsError {
     #[error("--replay-export requires a replay file and a desktop client")]
     ReplayExportRequiresDesktopReplay,
 
-    #[error("--replay-export must be landscape or portrait, got {0:?}")]
-    InvalidReplayVideoFormat(String),
+    #[error(
+        "--replay-export must be landscape, portrait or an even WIDTHxHEIGHT up to 1920x1080 or 1080x1920, with an optional @FPS up to 60, got {0:?}"
+    )]
+    InvalidReplayVideoOutput(String),
 
     #[error(
         "acceptance and evidence options require the app's `acceptance` feature; rebuild without --no-default-features or enable --features acceptance"
@@ -275,15 +279,10 @@ impl ClientArgs {
                 }
                 Some("--replay-export") => {
                     let value = next_value(&mut arguments, "--replay-export")?;
-                    parsed.replay_export = Some(match value.to_str() {
-                        Some("landscape") => VideoFormat::Landscape,
-                        Some("portrait") => VideoFormat::Portrait,
-                        _ => {
-                            return Err(ArgsError::InvalidReplayVideoFormat(
-                                value.to_string_lossy().into_owned(),
-                            ));
-                        }
-                    });
+                    let output = value.to_str().and_then(|value| value.parse().ok());
+                    parsed.replay_export = Some(output.ok_or_else(|| {
+                        ArgsError::InvalidReplayVideoOutput(value.to_string_lossy().into_owned())
+                    })?);
                 }
                 Some("--auto-fly") => parsed.auto_fly = true,
                 Some("--freecam") => parsed.freecam = true,

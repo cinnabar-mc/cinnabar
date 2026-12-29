@@ -164,6 +164,11 @@ fn keep_prepared(
     (packs, game_data)
 }
 
+/// The same metadata a scripted pack negotiation produces in the core.
+fn pack_metadata() -> serde_json::Value {
+    serde_json::from_str(include_str!("../../../fixtures/session/pack_metadata.json")).unwrap()
+}
+
 fn identity(display_name: &str) -> serde_json::Value {
     serde_json::json!({"display_name": display_name, "xuid": "", "uuid": "00000000-0000-4000-8000-000000000001"})
 }
@@ -190,6 +195,7 @@ async fn check_handed_off_packs(cached: bool) {
     let settings = LoginSettings {
         resource_pack_cache_dir: Some(cache_root),
         view_distance_chunks: if cached { 35 } else { 8 },
+        signed_in_client_random_id: cached.then(|| crate::ClientRandomId::new(i64::MIN).unwrap()),
         ..Default::default()
     };
     let listener = listen(dir.path());
@@ -205,15 +211,33 @@ async fn check_handed_off_packs(cached: bool) {
         assert_eq!(request["protocol"], crate::PROTOCOL_VERSION);
         assert_eq!(request["client_data"]["ThirdPartyName"], "Fixture");
         assert_eq!(request["client_data"]["ClientRandomId"].as_i64(), Some(-7));
+        let signed_in = request.get("signed_in_client_random_id");
+        assert_eq!(
+            signed_in.map(|id| id.as_i64().unwrap()),
+            cached.then_some(i64::MIN),
+            "the core gets the signed-in ID beside the saved one, only when there is one"
+        );
+        let mut start = StartGame {
+            runtime_id: ActorRuntimeID(RUNTIME_ID),
+            ..Default::default()
+        };
+        start.settings.base_game_version = "1.21.0".into();
+        start.settings.experiments.toggles.push(
+            bedrock_protocol_1_26_70::types::LevelExperimentToggle {
+                name: "other".into(),
+                enabled: true,
+            },
+        );
         core.send(handoff_frame(
             serde_json::json!({
                 "identity": {"display_name": "Account Player", "xuid": "2535", "uuid": "00000000-0000-4000-8000-000000000001"}, "client_cache": false, "packs_required": true,
+                "stack_required": false, "pack_metadata": pack_metadata(),
                 "packs": [
                     {"uuid": "00112233-4455-6677-8899-aabbccddeeff", "version": "1.0.0", "sub_pack": "high", "content_key": "a2V5LWE=", "size": 5, "cache": reference},
                     {"uuid": "11223344-5566-7788-99aa-bbccddeeff00", "version": "2.0.0", "sub_pack": "", "content_key": "", "size": 3},
                 ],
             }),
-            &[start_game()],
+            &[Packet::new(start)],
         ))
         .await;
         if !cached {
@@ -251,6 +275,16 @@ async fn check_handed_off_packs(cached: bool) {
     );
     let (joined, mut core) = tokio::join!(join, core);
     let (mut session, (handoff, game_data)) = joined.expect("join");
+    assert_eq!(
+        serde_json::to_value(game_data.pack_metadata.as_deref()).unwrap(),
+        pack_metadata()
+    );
+    assert_eq!(game_data.settings.base_game_version, "1.21.0");
+    assert_eq!(
+        &*game_data.settings.experiments,
+        &[(Arc::from("other"), true)]
+    );
+    assert!(!game_data.settings.experiments_previously_used);
     assert_eq!(session.identity().display_name, "Account Player");
     assert_eq!(session.identity().xuid, "2535");
     assert_eq!(game_data.world.local_player_runtime_id, RUNTIME_ID);
@@ -260,6 +294,7 @@ async fn check_handed_off_packs(cached: bool) {
     );
 
     assert!(handoff.required());
+    assert!(!handoff.stack_required());
     let archives: Vec<_> = handoff
         .into_archives()
         .into_iter()
@@ -771,3 +806,17 @@ async fn a_relay_starts_with_the_session_and_adds_its_packs() {
 mod prepared;
 
 mod preparation_terminal;
+
+#[test]
+fn offer_and_stack_requirements_survive_the_session_handoff_separately() {
+    for (offer, stack) in [(false, true), (true, false), (false, false), (true, true)] {
+        let handoff = serde_json::from_value(serde_json::json!({
+            "identity": identity("Fixture"), "client_cache": false,
+            "packs_required": offer || stack, "stack_required": stack, "packs": []
+        }))
+        .unwrap();
+        let packs = resource_pack_handoff(&handoff, vec![]).unwrap();
+        assert_eq!(packs.required(), offer || stack);
+        assert_eq!(packs.stack_required(), stack);
+    }
+}

@@ -15,9 +15,11 @@ fn speed_frame(sprint: semantic_input::ActionPhase) -> super::PhysicsFrameInput 
             ..Default::default()
         },
         touch_steering: false,
-        yaw: 180.0,
+        yaw: -180.0,
         pitch: 0.0,
         camera_orientation: [0.0, 0.0, -1.0],
+        interaction_aim: None,
+        assisted_aim: None,
         input_mode: PlayerInputMode::Mouse,
         jump: Default::default(),
         sprint,
@@ -26,6 +28,7 @@ fn speed_frame(sprint: semantic_input::ActionPhase) -> super::PhysicsFrameInput 
         always_sprint: false,
         fly_up_slow: Default::default(),
         fly_down_slow: Default::default(),
+        touch_auto_jump: false,
         toggle_sneak: false,
         facts: Default::default(),
         item_use_modifier: None,
@@ -83,6 +86,38 @@ fn loading_and_spawn_search_share_stationary_ticks_but_differ_in_wire_admission(
     ));
     assert_eq!(ticker.completed_tick(), 103);
     assert_ne!(physics.network_position(), Some(position));
+}
+
+/// A queued loading input and the terrain wait after it both retain the view for late delivery.
+#[test]
+fn loading_keeps_the_view_until_terrain_arrives() {
+    let (mut physics, mut ticker) = walked_physics(0);
+    let mut locals = super::LocomotionState::default();
+    let mut speed = super::LocalMovementSpeedAuthority::default();
+    let mut effects = super::LocalMovementEffectTimeline::default();
+    let world = DeferredCollisionWorld::default();
+    for loading in [true, false] {
+        let mut frame = speed_frame(Default::default());
+        [frame.pitch, frame.yaw] = [15.0, 64.0];
+        frame.hold = loading.then(|| super::PhysicsFrameHold {
+            registry: sim::CollisionRegistry::new().identity(),
+            withhold_input: false,
+        });
+        assert!(locals.advance(
+            frame,
+            &mut physics,
+            &mut ticker,
+            &mut effects,
+            &mut speed,
+            &world,
+        ));
+    }
+    let views: Vec<_> = ticker
+        .pending_snapshots()
+        .iter()
+        .map(|input| [input.pitch, input.yaw, input.head_yaw])
+        .collect();
+    assert_eq!(views, [[15.0, 64.0, 64.0]; 2]);
 }
 
 /// A player that dies with its controls held respawns over missing terrain with them let go,
@@ -612,7 +647,7 @@ fn a_held_gamepad_sneak_is_the_toggle_sneak_control() {
     }
 }
 
-/// Yaw wraps to vanilla's [-180, 180) and head yaw keeps the unwrapped camera angle.
+/// Body and head yaw both wrap to vanilla's [-180, 180), unlike the camera's own angle.
 #[test]
 fn outbound_yaw_and_head_yaw_use_vanilla_ranges() {
     for (degrees, yaw) in [
@@ -624,8 +659,8 @@ fn outbound_yaw_and_head_yaw_use_vanilla_ranges() {
     ] {
         assert_eq!(sim::wrap_degrees(degrees), yaw, "{degrees}");
     }
-    for (yaw, head) in [(135.0, -225.0), (90.0, 90.0), (-170.0, -170.0)] {
-        assert_eq!(super::wire_head_yaw(yaw), head, "{yaw}");
+    for (yaw, camera) in [(135.0, -225.0), (90.0, 90.0), (-170.0, -170.0)] {
+        assert_eq!(super::camera_yaw(yaw), camera, "{yaw}");
     }
     let (mut physics, mut ticker) = walked_physics(0);
     let mut locals = super::LocomotionState::default();
@@ -642,7 +677,7 @@ fn outbound_yaw_and_head_yaw_use_vanilla_ranges() {
         &VersionedFloor(1),
     ));
     let snapshot = *ticker.pending_snapshots().last().unwrap();
-    assert_eq!((snapshot.yaw, snapshot.head_yaw), (135.0, -225.0));
+    assert_eq!((snapshot.yaw, snapshot.head_yaw), (135.0, 135.0));
 }
 
 /// A one-second render stall runs two ticks and loses the rest instead of catching up.

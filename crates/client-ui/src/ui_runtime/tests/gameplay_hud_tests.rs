@@ -562,6 +562,8 @@ fn window_120_is_the_local_armor() {
         )
         .unwrap();
     runtime.drain_pending_inventory(&mut player_runtime);
+    let diagnostics = runtime.gameplay_hud().diagnostics();
+    assert_eq!(diagnostics.dropped_inventory_events, 0);
     let worn = runtime.local_armor(&player_runtime);
     assert_eq!(
         [&worn.helmet, &worn.chestplate, &worn.leggings, &worn.boots].map(|stack| stack.network_id),
@@ -632,6 +634,8 @@ fn inventory_content_slot_and_forced_selection_reach_the_presented_hotbar() {
         Some(14)
     );
     assert_eq!(player_runtime.presented_hotbar_stack(1), None);
+    let diagnostics = runtime.gameplay_hud().diagnostics();
+    assert_eq!(diagnostics.dropped_inventory_events, 0);
     // The server-forced selection replaced the older local prediction.
     assert_eq!(player_runtime.selected_hotbar_slot(), Some(3));
     assert_eq!(
@@ -1083,6 +1087,84 @@ fn malformed_absorption_preserves_the_last_authoritative_stat() {
 }
 
 #[test]
+fn hud_inventory_accepts_catalog_publications() {
+    use protocol::test_support::recipes::CraftingDataFixture;
+
+    let mut player = player_state::PlayerState::new(1);
+    let mut runtime = UiRuntime::new(1);
+    let creative = InventoryEvent::Creative(protocol::CreativeContentEvent {
+        groups: Arc::from([]),
+        items: Arc::from([]),
+        skipped: 0,
+    });
+    let recipes = InventoryEvent::Recipes(CraftingDataFixture::clearing(vec![]).update());
+    runtime
+        .enqueue_inventory_event(&mut player, 1, 1, creative)
+        .unwrap();
+    runtime
+        .enqueue_inventory_event(&mut player, 1, 2, recipes)
+        .unwrap();
+    runtime.drain_pending_inventory(&mut player);
+    assert!(player.inventory.ledger().creative_catalog().is_some());
+    let diagnostics = runtime.gameplay_hud().diagnostics();
+    assert_eq!(diagnostics.dropped_inventory_events, 0);
+}
+
+#[test]
+fn hud_inventory_counts_only_unrouted_ui_updates_in_the_drained_prefix() {
+    let mut player = player_state::PlayerState::new(1);
+    let mut runtime = UiRuntime::new(1);
+    let content = |count| {
+        let mut slots = vec![NetworkItemStack::empty(); count];
+        slots[0] = stack(77);
+        InventoryEvent::Content(InventoryContentEvent {
+            container: ContainerIdentity::window(protocol::UI_INVENTORY_WINDOW_ID),
+            slots: slots.into(),
+            storage_item: NetworkItemStack::empty(),
+        })
+    };
+    runtime
+        .enqueue_inventory_event(&mut player, 1, 1, content(protocol::UI_SLOT_COUNT))
+        .unwrap();
+    runtime
+        .enqueue_inventory_event(&mut player, 1, 2, content(1))
+        .unwrap();
+    runtime.drain_inventory_prefix(&mut player, Some(2));
+    assert_eq!(player.inventory.ledger().cursor_stack(), Some(&stack(77)));
+    let diagnostics = runtime.gameplay_hud().diagnostics();
+    assert_eq!(diagnostics.unknown_container_events, 0);
+    runtime.drain_pending_inventory(&mut player);
+    runtime.drain_pending_inventory(&mut player);
+    let diagnostics = runtime.gameplay_hud().diagnostics();
+    assert_eq!(diagnostics.unknown_container_events, 1);
+}
+
+#[test]
+fn hud_inventory_counts_rejected_current_session_events_only() {
+    let mut player = player_state::PlayerState::new(1);
+    let mut runtime = UiRuntime::new(1);
+    let event = InventoryEvent::Authority(protocol::InventoryAuthority::Server);
+    runtime
+        .enqueue_inventory_event(&mut player, 1, 1, event.clone())
+        .unwrap();
+    assert!(matches!(
+        runtime.enqueue_inventory_event(&mut player, 2, 2, event.clone()),
+        Err(UiRuntimeError::WrongSession { .. })
+    ));
+    let diagnostics = runtime.gameplay_hud().diagnostics();
+    assert_eq!(diagnostics.dropped_inventory_events, 0);
+    assert!(matches!(
+        runtime.enqueue_inventory_event(&mut player, 1, 1, event),
+        Err(UiRuntimeError::StaleFifoSequence { .. })
+    ));
+    let diagnostics = runtime.gameplay_hud().diagnostics();
+    assert_eq!(diagnostics.dropped_inventory_events, 1);
+    runtime.drain_pending_inventory(&mut player);
+    let diagnostics = runtime.gameplay_hud().diagnostics();
+    assert_eq!(diagnostics.dropped_inventory_events, 1);
+}
+
+#[test]
 fn empty_offhand_content_preserves_known_equipment() {
     let mut player = player_state::PlayerState::new(1);
     let mut runtime = UiRuntime::new(1);
@@ -1103,6 +1185,9 @@ fn empty_offhand_content_preserves_known_equipment() {
         .unwrap();
     runtime.drain_pending_inventory(&mut player);
     assert_eq!(runtime.local_offhand_stack(&player).unwrap().network_id, 77);
+    let diagnostics = runtime.gameplay_hud().diagnostics();
+    assert_eq!(diagnostics.unknown_container_events, 1);
+    assert_eq!(diagnostics.dropped_inventory_events, 0);
 }
 
 #[path = "item_names_tests.rs"]

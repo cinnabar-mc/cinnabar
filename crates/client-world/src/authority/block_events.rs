@@ -11,6 +11,9 @@ use super::WorldAuthority;
 /// Retention bound on cues; the oldest cue is replaced once it is full.
 pub const MAX_RETAINED_BLOCK_EVENTS: usize = 4_096;
 
+/// The event whose value is how many players have a container open.
+const CONTAINER_OPENERS: i32 = 1;
+
 /// The most recent cue for one block position.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct BlockEventCue {
@@ -55,6 +58,13 @@ impl WorldAuthority {
     pub fn consume_block_event(&mut self, sequence: u64, event: BlockEventEvent) {
         if event.dimension != self.current_dimension {
             return;
+        }
+        if event.event_type == CONTAINER_OPENERS {
+            let [x, y, z] = event.position;
+            let key = world::BlockEntityKey::new(event.dimension, x, y, z);
+            if let Err(error) = self.terrain.turn_shulker_lid(key, event.event_value > 0) {
+                tracing::warn!(%error, "shulker lid kept its collision box");
+            }
         }
         self.block_events.record(
             event.position,

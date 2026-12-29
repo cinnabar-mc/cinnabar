@@ -2,7 +2,7 @@ use std::{
     fs::{self, File},
     io::Write,
     path::Path,
-    time::{Duration, SystemTime},
+    sync::Mutex,
 };
 
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
@@ -35,13 +35,14 @@ impl Fixture {
         unpack(&self.paths, limits, &|| false)
     }
 
-    /// Nothing may reach the cache's parent but the published cache itself.
+    /// Nothing may reach the cache's parent but the published cache itself and the lock.
     fn parent_entries(&self) -> Vec<String> {
         fs::read_dir(self.paths.cache.parent().unwrap())
             .map(|entries| {
                 entries
                     .flatten()
                     .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                    .filter(|name| name != "full.extracting.lock")
                     .collect()
             })
             .unwrap_or_default()
@@ -73,6 +74,7 @@ fn pack(zip: &mut ZipWriter<File>, root: &str) {
         .unwrap();
     file(zip, &format!("{root}resource_pack/blocks.json"), b"{}");
     file(zip, &format!("{root}behavior_pack/items/a.json"), b"[1]");
+    file(zip, &format!("{root}{BEHAVIOR_BLOCKS_DIR}/a.json"), b"{}");
 }
 
 #[test]
@@ -121,6 +123,42 @@ fn archive_without_the_marker_or_with_two_roots_is_rejected() {
 }
 
 #[test]
+fn behavior_blocks_must_be_a_directory_before_publication() {
+    for root in ["", "nested/"] {
+        let fixture = Fixture::new();
+        for wrong_type in [false, true] {
+            fixture.write_zip(|zip| {
+                file(zip, &format!("{root}{MARKER}"), b"{}");
+                if wrong_type {
+                    file(zip, &format!("{root}{BEHAVIOR_BLOCKS_DIR}"), b"{}");
+                }
+            });
+            fixture.assert_rejected(&UnpackLimits::PINNED, BEHAVIOR_BLOCKS_DIR);
+        }
+    }
+}
+
+#[test]
+fn removing_behavior_blocks_invalidates_the_published_cache() {
+    let fixture = Fixture::new();
+    fixture.write_zip(|zip| pack(zip, ""));
+    fixture.unpack(&UnpackLimits::PINNED).unwrap();
+    fs::remove_dir_all(fixture.paths.cache.join(BEHAVIOR_BLOCKS_DIR)).unwrap();
+
+    assert!(fixture.paths.cache.join(MARKER).is_file());
+    assert!(!fixture.paths.is_unpacked());
+    let error = fixture
+        .unpack(&UnpackLimits::PINNED)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains(BEHAVIOR_BLOCKS_DIR), "{error}");
+    assert!(
+        error.contains(&fixture.paths.cache.display().to_string()),
+        "{error}"
+    );
+}
+
+#[test]
 fn every_limit_rejects_an_archive_just_over_it() {
     let fixture = Fixture::new();
     fixture.write_zip(|zip| {
@@ -130,10 +168,10 @@ fn every_limit_rejects_an_archive_just_over_it() {
     let cases = [
         (
             UnpackLimits {
-                max_entries: 3,
+                max_entries: 4,
                 ..UnpackLimits::PINNED
             },
-            "archive entry count 4 exceeds the maximum 3",
+            "archive entry count 5 exceeds the maximum 4",
         ),
         (
             UnpackLimits {
@@ -306,21 +344,99 @@ fn cancellation_stops_before_publication() {
     assert!(fixture.parent_entries().is_empty());
 }
 
+/// Each leftover holds a whole unpacked pack, so even one recent one is too many on a phone.
 #[test]
-fn stale_staging_is_reclaimed_by_age_and_count() {
+fn every_abandoned_staging_directory_is_reclaimed() {
     let fixture = Fixture::new();
-    let cache = &fixture.paths.cache;
-    fs::create_dir_all(cache.parent().unwrap()).unwrap();
-    for index in 0..6 {
-        fs::create_dir(cache.with_file_name(format!("full.extracting-{index}"))).unwrap();
+    let versions = fixture.paths.cache.parent().unwrap().parent().unwrap();
+    for name in [
+        "pack/full.extracting-1-1",
+        "pack/full.extracting-2-2",
+        "pack/other.extracting-1-1",
+        "older/full.extracting-3-3",
+    ] {
+        fs::create_dir_all(versions.join(name).join("resource_pack")).unwrap();
     }
-    fs::create_dir(cache.with_file_name("other.extracting-0")).unwrap();
-    let now = SystemTime::now();
-    assert_eq!(publish::reclaim_stale_staging(cache, now), 2);
-    assert_eq!(fixture.parent_entries().len(), 5);
-    let later = now + Duration::from_secs(25 * 60 * 60);
-    assert_eq!(publish::reclaim_stale_staging(cache, later), 4);
-    assert_eq!(fixture.parent_entries(), ["other.extracting-0"]);
+    assert_eq!(fixture.paths.reclaim_stale_staging(), 3);
+    assert_eq!(fixture.parent_entries(), ["other.extracting-1-1"]);
+    assert!(!versions.join("older/full.extracting-3-3").exists());
+}
+
+/// Another launch or build beside the same cache must not delete files still being written, but a
+/// directory of the same name left by a killed run must go.
+#[test]
+fn a_running_extraction_keeps_its_staging() {
+    let fixture = Fixture::new();
+    fixture.write_zip(|zip| pack(zip, ""));
+    let staging = Mutex::new(Vec::new());
+    let unpacked = unpack(&fixture.paths, &UnpackLimits::PINNED, &|| {
+        assert_eq!(fixture.paths.reclaim_stale_staging(), 0);
+        *staging.lock().unwrap() = fixture.parent_entries();
+        false
+    });
+    assert_eq!(unpacked.unwrap(), Unpacked::Published);
+    assert_eq!(fixture.parent_entries(), ["full"]);
+
+    let [name] = <[String; 1]>::try_from(staging.into_inner().unwrap()).unwrap();
+    fs::create_dir(fixture.paths.cache.with_file_name(name)).unwrap();
+    assert_eq!(fixture.paths.reclaim_stale_staging(), 1);
+}
+
+/// Cleanup deletes whole trees, so a player's own copy beside the cache must not look like staging.
+#[test]
+fn directories_that_extraction_never_names_are_kept() {
+    let fixture = Fixture::new();
+    let mut names = [
+        "full.extracting",
+        "full.extracting-",
+        "full.extracting-1",
+        "full.extracting-1-",
+        "full.extracting-1-1-1",
+        "full.extracting-1-1.old",
+        "full.extracting-1-backup",
+        "full.extracting-backup",
+        "full.extracting-backup-1",
+        "full.extracting1-1",
+    ];
+    for name in names {
+        fs::create_dir_all(fixture.paths.cache.with_file_name(name).join("mine")).unwrap();
+    }
+    assert_eq!(fixture.paths.reclaim_stale_staging(), 0);
+    let mut kept = fixture.parent_entries();
+    kept.sort();
+    names.sort_unstable();
+    assert_eq!(kept, names);
+}
+
+/// A linked version, staging directory or pack folder can lead anywhere on the disk.
+#[cfg(unix)]
+#[test]
+fn cleanup_never_follows_links() {
+    use std::os::unix::fs::symlink;
+    let fixture = Fixture::new();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let target = elsewhere.path().join("pack/full.extracting-1-1");
+    fs::create_dir_all(target.join("mine")).unwrap();
+    let version = fixture.paths.cache.parent().unwrap();
+    fs::create_dir_all(version).unwrap();
+    symlink(
+        elsewhere.path().join("pack"),
+        version.with_file_name("linked"),
+    )
+    .unwrap();
+    symlink(&target, version.join("full.extracting-2-2")).unwrap();
+    assert_eq!(fixture.paths.reclaim_stale_staging(), 0);
+    assert!(target.join("mine").is_dir());
+    assert!(version.join("full.extracting-2-2").is_symlink());
+
+    let versions = elsewhere.path().join("linked-versions");
+    symlink(elsewhere.path(), &versions).unwrap();
+    let paths = PackPaths {
+        cache: versions.join("pack/full"),
+        ..fixture.paths.clone()
+    };
+    assert_eq!(paths.reclaim_stale_staging(), 0);
+    assert!(target.join("mine").is_dir());
 }
 
 #[test]

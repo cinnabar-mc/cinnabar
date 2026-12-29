@@ -93,10 +93,21 @@ impl Builder<'_> {
             .collect::<HashMap<_, _>>();
         for source in keys.block_sources() {
             let block = base.resolve(assets::NetworkIdMode::Sequential, source.visual);
+            if let Some(template) = block.model_template() {
+                if matches!(
+                    base.model_templates()[template as usize].flags,
+                    assets::MODEL_TEMPLATE_FLAG_FENCE_WOOD
+                        | assets::MODEL_TEMPLATE_FLAG_FENCE_NETHER
+                ) && assets::facts::block_render_fact(&source.name).kind
+                    != assets::facts::BlockRenderKind::BambooFence
+                {
+                    self.rebind_fence(keys, bindings, source);
+                }
+                continue;
+            }
             if !source.cube_binding_eligible
                 || !block.is_known()
                 || block.kind() != VisualKind::Cube
-                || block.model_template().is_some()
                 || block.variant() != 0
                 || block.flags().contains(assets::BlockFlags::LEAF_MODEL)
                 || assets::BlockFace::ALL.into_iter().any(|face| {

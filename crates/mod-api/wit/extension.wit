@@ -45,6 +45,13 @@ interface hud {
     set-hidden-elements: func(elements: list<vanilla-element>) -> result<_, string>;
     /// The current state of every vanilla element, in enum order.
     read-elements: func() -> result<list<element-state>, string>;
+    /// Replaces this mod's named hiding requests. The enum set remains independent.
+    /// Unknown names reject the whole call. An empty list clears only the named set.
+    set-hidden-element-names: func(names: list<string>) -> result<_, string>;
+    /// Vanilla visibility and drawn bounds before mod hiding, in HUD GUI units.
+    record named-element-state { name: string, visible: bool, bounds: option<rect> }
+    /// Returns one state per requested name in order. Unknown names reject the whole call.
+    read-named-elements: func(names: list<string>) -> result<list<named-element-state>, string>;
 }
 
 /// Native item and effect facts from the pinned tables and the installation's food definitions.
@@ -166,6 +173,16 @@ interface presentation {
     }
     /// Retained; replaces every annotation from this mod, at most `MAX_ANNOTATIONS`.
     set-annotations: func(annotations: list<annotation>) -> result<_, string>;
+    /// A distinct nonzero actor runtime ID and nonblank plain text up to
+    /// `MAX_DISPLAY_NAME_BYTES` UTF-8 bytes, without control characters or §.
+    record display-name {
+        runtime-id: u64,
+        text: string,
+    }
+    /// Replaces this mod's retained names (up to `MAX_DISPLAY_NAMES`). The earliest
+    /// mod admitted for each actor's kind supplies the name on eligible nametags
+    /// and known player-list rows only. Annotations surround the displayed name.
+    set-display-names: func(names: list<display-name>) -> result<_, string>;
     /// The actor state a tint applies in. `hurt` lasts as long as the native damage flash.
     enum tint-state { hurt, not-hurt }
     /// Overlay colours for the bodies of the covered actors and their armour; none keeps that
@@ -326,6 +343,24 @@ interface player-state {
     read-motion: func() -> result<option<motion>, string>;
     /// Authoritative current food attributes; unknown fields remain absent, never estimated.
     read-vitals: func() -> result<option<vitals>, string>;
+    /// Current actor values in server units, without HUD rounding.
+    record attribute {
+        name: string, current: f32, minimum: f32, maximum: f32, default-value: option<f32>,
+    }
+    /// Local attributes in server name order for the current world.
+    record attributes { session: u64, dimension: s32, rows: list<attribute> }
+    /// Effective ability names and the game mode when known.
+    record abilities { session: u64, dimension: s32, game-mode: option<string>, names: list<string> }
+    /// Active simulation and actor state names in the current world.
+    record movement-states { session: u64, dimension: s32, names: list<string> }
+    /// Current local attributes by server name, including while menus own input.
+    /// SetHealth updates health using the actor's range. Without a supplied range the
+    /// client initializes it to 0 through 20, with no default value.
+    read-attributes: func() -> result<option<attributes>, string>;
+    /// Known game mode and active local abilities.
+    read-abilities: func() -> result<option<abilities>, string>;
+    /// Active local movement and actor states.
+    read-movement-states: func() -> result<option<movement-states>, string>;
     /// Actual upstream round-trip milliseconds; absent before measurement or when unsupported.
     read-ping: func() -> result<option<u32>, string>;
     /// The nearest `MAX_READ_ACTORS` actors within `OBSERVED_ACTOR_RANGE_BLOCKS` (128) of the
@@ -345,6 +380,38 @@ interface player-state {
     /// caller lacks the grant for its kind. Player rows require players, other rows entities.
     /// At most MAX_ACTOR_LIFE_READS IDs; shares the actor reads' callback allowance.
     read-actor-lives: func(runtime-ids: list<u64>) -> result<list<option<actor-life>>, string>;
+    /// Each slot distinguishes unknown from known empty. Body is separate from chestplate.
+    record actor-equipment {
+        main-hand: slot,
+        offhand: slot,
+        helmet: slot,
+        chestplate: slot,
+        leggings: slot,
+        boots: slot,
+        body: slot,
+    }
+    /// One entry per ID, with the same admission, grants, order, MAX_ACTOR_LIFE_READS
+    /// limit and shared allowance as read-actor-lives. The local player gives none.
+    /// Rows are frozen when the callback starts.
+    read-actor-equipment: func(runtime-ids: list<u64>) -> result<list<option<actor-equipment>>, string>;
+    /// One entry in the actor's visible effect metadata.
+    record actor-effect { effect-id: u8, ambient: bool }
+    /// Same lookup rules as read-actor-equipment. Missing metadata also gives none.
+    /// A present list has at most MAX_ACTOR_EFFECTS entries and can be empty.
+    read-actor-effects: func(runtime-ids: list<u64>) -> result<list<option<list<actor-effect>>>, string>;
+    /// The model's own names, world pivot in blocks and world basis columns including scale.
+    record actor-bone {
+        name: string,
+        parent: option<string>,
+        pivot: tuple<f64, f64, f64>,
+        axis-x: tuple<f32, f32, f32>,
+        axis-y: tuple<f32, f32, f32>,
+        axis-z: tuple<f32, f32, f32>,
+    }
+    /// Last presented body poses in request order. None for unavailable bodies or kinds
+    /// without players or entities permission. An empty name list selects all bones.
+    /// Exact names select in model order. Shares the actor read allowance. See MAX_ACTOR_BONE_* limits.
+    read-actor-bones: func(runtime-ids: list<u64>, names: list<string>) -> result<list<option<list<actor-bone>>>, string>;
     /// Incremental retained evidence, at most 4 entries per read. Requires player-state authority.
     /// Attack admission is outbound intent, NOT server confirmation; hurt carries NO attacker attribution.
     read-combat: func(after: u64, limit: u32) -> result<list<combat-event>, string>;
@@ -514,7 +581,8 @@ interface budget {
 
 /// What the connected server asks this mod to turn off. A mod that has the listed modules or
 /// features turns them off while they are listed and restores its own settings afterwards.
-/// The host applies neither list to mods: it only stops a whole mod the server disables by ID.
+/// The host stops a whole mod disabled by ID and rejects `act.use-item` when the server
+/// disables `cinnabar:act`. Mods enforce the remaining module and feature restrictions.
 /// Grants: None; only entries for this mod's own ID and shared feature IDs are exposed.
 interface server-policy {
     /// The current complete snapshot. The default, revision 0, disables nothing.
@@ -543,6 +611,34 @@ interface settings {
     load: func() -> result<string, string>;
     /// Stages bounded JSON for persistence after a successful callback.
     save: func(json: string) -> result<_, string>;
+}
+
+/// Private byte documents. Requests return per-instance IDs and run in submission order.
+/// Grants: `settings`.
+interface storage {
+    /// Progress or successful result of a request.
+    variant completion {
+        /// Poll again in a later callback.
+        pending,
+        /// Sorted names returned by list.
+        names(list<string>),
+        /// The bytes returned by read, possibly empty.
+        data(list<u8>),
+        /// The document to read or remove did not exist.
+        missing,
+        /// The write or removal succeeded.
+        done,
+    }
+    /// Request the sorted, lowercase document names.
+    %list: func() -> result<u32, string>;
+    /// Request one document by case-insensitive ASCII name.
+    read: func(name: string) -> result<u32, string>;
+    /// Stage an atomic replacement after this callback succeeds.
+    write: func(name: string, data: list<u8>) -> result<u32, string>;
+    /// Request deletion of one document.
+    remove: func(name: string) -> result<u32, string>;
+    /// Consume a completed request or error. A new request stays pending through this callback.
+    poll: func(request: u32) -> result<completion, string>;
 }
 
 /// Output folders in the player's home folder. A mod only writes: it cannot read, list, rename
@@ -606,7 +702,8 @@ interface input {
         gameplay: bool,
         panel-open: bool,
         /// Physical non-repeat edges, including while this owner edits a native field;
-        /// pointer buttons use MouseLeft/MouseRight/MouseMiddle.
+        /// mouse buttons 1 through 8 use MouseLeft, MouseRight, MouseMiddle, MouseBack,
+        /// MouseForward, Mouse6, Mouse7 and Mouse8, in that order.
         keys-pressed: list<string>,
         /// Physical keys held this frame, including reserved ones, in physical-name order.
         /// Truncated to MAX_CONTROL_KEYS when more are held.
@@ -663,8 +760,8 @@ interface input {
     }
     /// A page of the player's current chords, in settings order. Total is at most
     /// MAX_INPUT_BINDINGS; entries has at most MAX_INPUT_BINDINGS_PER_READ rows.
-    /// Only keyboard keys and MouseLeft/MouseRight/MouseMiddle are observable here; mouse
-    /// axes, additional buttons, gamepads and built-in touch controls are not in keys-held.
+    /// Only keyboard keys and bindable mouse buttons are observable here.
+    /// Mouse axes, gamepads and built-in touch controls are absent from keys-held.
     record bindings { revision: u64, total: u32, entries: list<action-binding> }
     /// Requires controls authority and shares read-controls' callback read allowance.
     /// Offset is 0 through total, and limit is 1 through MAX_INPUT_BINDINGS_PER_READ.
@@ -677,7 +774,7 @@ interface input {
     /// A change to one action's keyboard and mouse assignment, as the player can make it in
     /// the Controls settings. Gamepad, touch and macro assignments are never changed.
     variant binding-change {
-        /// Assigns one physical key or MouseLeft/MouseRight/MouseMiddle, named exactly as in
+        /// Assigns one physical key or mouse button, named exactly as in
         /// controls.keys-held, replacing the action's keyboard and mouse assignment.
         assign(string),
         /// Leaves the action without a keyboard or mouse assignment.
@@ -814,7 +911,7 @@ interface chat-handling {
 }
 
 /// Local presentation only; no world mutation or outbound packets.
-/// Grants: `environment` for weather, time and fog; `fullbright` for lighting.
+/// Grants: `environment` for weather, time, fog and hidden visuals; `fullbright` for lighting.
 interface environment {
     /// Local visual weather target; none restores tracked server weather.
     enum weather { clear, rain, thunder }
@@ -829,9 +926,14 @@ interface environment {
     flags fog-mediums { air, water, lava, powder-snow }
     /// Retained local fog suppression: the view skips the distance fog of each listed medium, and
     /// the empty set restores native fog. Loaded mods' requests combine. Blindness and darkness
-    /// bring the native fog back while active, and server boss fog still applies. Requires the
+    /// bring the native fog back while visible, and server boss fog still applies. Requires the
     /// environment grant.
     set-fog-suppression: func(mediums: fog-mediums) -> result<_, string>;
+
+    /// Replace this mod's retained set of hidden local visuals. Names are nausea, blindness,
+    /// darkness, night-vision and movement-speed-fov. Unknown names reject the whole request.
+    /// Sets combine across mods. An empty list clears this mod's set. Requires environment.
+    set-hidden-visuals: func(names: list<string>) -> result<_, string>;
 }
 
 /// Explicit local gameplay capabilities; no raw packet access.
@@ -940,8 +1042,26 @@ interface gameplay {
     /// The last rendered camera, including third-person and rig offsets. Angles are actor YXZ
     /// radians.
     record camera-pose { position: vector3, yaw: f32, pitch: f32 }
-    /// Requires players or terrain, as read-frame. None means gameplay does not own input.
+    /// Requires players or terrain, as read-frame. None outside gameplay input or without a rendered view in this world.
     read-camera: func() -> result<option<camera-pose>, string>;
+    /// Columns of the camera-relative view-projection matrix, each in x, y, z, w order.
+    /// Multiply by (world point minus read-camera position, 1). Points with
+    /// positive w are in front; divide by it. In view, x (right) and y (up) are in
+    /// [-1, 1] and reverse depth is in [0, 1] (near is 1). Outside it they exceed these.
+    /// Vertical FOV in radians and width divided by height precede projection distortion.
+    record projection {
+        x: tuple<f32, f32, f32, f32>,
+        y: tuple<f32, f32, f32, f32>,
+        z: tuple<f32, f32, f32, f32>,
+        w: tuple<f32, f32, f32, f32>,
+        vertical-fov: f32,
+        aspect-ratio: f32,
+        /// Camera viewport top left and extent in HUD root GUI units, including safe-area offsets.
+        hud-origin: tuple<f32, f32>,
+        hud-size: tuple<f32, f32>,
+    }
+    /// Same rendered frame, players or terrain grant and availability as read-camera.
+    read-projection: func() -> result<option<projection>, string>;
 
     /// Camera-local blocks (x right, y up, z back), roll in radians, FOV change in degrees.
     record camera-rig { offset: vector3, roll: f32, fov-delta: f32 }
@@ -1026,7 +1146,7 @@ interface render {
 /// `ui/<name>.json` files `mod.toml` indexes, in the mod's own namespace; they resolve only
 /// against the vanilla catalog, as a client part's modal templates do. Every
 /// mutation errs when the `screen` permission is denied.
-/// Grants: `screen` for mutations; layout, held-modifiers and elapsed-seconds need no grant.
+/// Grants: `screen` for cells and mutations; layout, held-modifiers and elapsed-seconds need no grant.
 interface screen {
     use cinnabar:server-experience/ui@1.5.0.{value, gui-size};
 
@@ -1036,6 +1156,16 @@ interface screen {
         y: f64,
         width: f64,
         height: f64,
+    }
+
+    /// A drawn slot identified by its JSON-UI collection and zero-based row.
+    record cell {
+        collection: string,
+        index: u32,
+        bounds: rect,
+        /// The x and y of a point in `bounds` where a pointer press reaches the slot: the
+        /// centre, unless another control covers it.
+        press: tuple<f64, f64>,
     }
 
     /// The open container screen as laid out for this frame.
@@ -1063,6 +1193,10 @@ interface screen {
 
     /// The open container screen's layout; none while no container screen is up.
     layout: func() -> option<screen-layout>;
+
+    /// Visible slots in GUI units after scrolling and clipping. Empty under a view.
+    /// None without the screen grant, an open container or a bounded snapshot.
+    cells: func() -> option<list<cell>>;
     /// Draws `template` beside every container screen, laid out over the whole root but drawn
     /// and hit only outside `gui` and the exclusions; none removes it.
     set-overlay: func(template: option<string>) -> result<_, string>;
@@ -1084,12 +1218,17 @@ interface screen {
     elapsed-seconds: func() -> f64;
 }
 
-/// Vanilla inventory requests a player mod asks for; each is one the vanilla screens can make,
-/// and the server checks it. Every function errs without the `inventory` permission. Requests
-/// are sent after the callback returns, at most `MAX_INVENTORY_REQUESTS` per callback.
+/// Inventory requests use the player's normal hotbar and screen controls. Every function
+/// errs without the `inventory` permission. Up to `MAX_INVENTORY_REQUESTS` requests can
+/// be staged per callback and commit only when it succeeds.
 /// Grants: `inventory`.
 interface inventory {
     use cinnabar:session/items@0.1.0.{item-key};
+
+    /// Selects a hotbar slot (0..8) during focused gameplay before hand actions.
+    /// Each request counts toward the inventory limit. Only the last accepted selection
+    /// in a successful callback applies. Selecting the current slot does nothing.
+    select-hotbar: func(slot: u8) -> result<_, string>;
 
     /// Exchanges player inventory cell `slot` (0..35, hotbar first) with the offhand.
     /// Requires focused gameplay and inventory authority; occupied equipment must admit the
@@ -1158,6 +1297,15 @@ interface camera {
     set-hand-motion: func(motion: option<hand-motion>) -> result<_, string>;
 }
 
+/// Gameplay requests without physical input.
+/// Grants: `act`.
+interface act {
+    /// Request one ordinary use tap with the selected item this gameplay frame.
+    /// Physical use takes priority. The tap cannot hold the button or bypass cooldowns.
+    /// Success stages a request only. Servers can deny it with `cinnabar:act`.
+    use-item: func() -> result<_, string>;
+}
+
 /// Opt-in item-use policy; requires the explicit item-use grant.
 /// Grants: `item_use`.
 interface item-use {
@@ -1169,9 +1317,9 @@ interface item-use {
     pulse-use: func() -> result<_, string>;
 }
 
-/// Bounded reads of the terrain the client has loaded: regions and block searches near the player,
-/// and whole columns at any distance. The queries a callback reads become its subscriptions, which
-/// the client samples before later frames, so a new query reads `pending` first. A deferred callback
+/// Bounded reads of loaded regions, block changes and searches near the player, and whole
+/// columns at any distance. Each successful frame replaces its subscriptions with the
+/// queries it read. New region samples start pending and change batches start empty. A deferred callback
 /// keeps its subscriptions. Unknown terrain is never reported as air.
 /// Grants: `terrain`.
 interface terrain {
@@ -1195,6 +1343,18 @@ interface terrain {
     flags geometry { collision, selection }
     /// Inclusive minimum and exclusive maximum; each extent is 1 to `MAX_TERRAIN_EXTENT` blocks.
     record region-query { min: position, max: position, geometry: geometry }
+    /// Loaded block edits since the last successful read of these bounds.
+    /// Sequence counts positions including any lost to overflow.
+    record block-changes {
+        session: u64,
+        dimension: s32,
+        sequence: u64,
+        overflow: bool,
+        positions: list<position>,
+    }
+    /// Requires terrain. Renew each frame with inclusive min and exclusive max.
+    /// A new subscription starts empty. Chunk loads and unchanged writes are excluded.
+    read-block-changes: func(min: position, max: position) -> result<block-changes, read-error>;
     /// Identifies one sample of one query; an equal stamp means identical contents.
     record stamp { session: u64, dimension: s32, registry: u64, revision: u64 }
     /// Available block contact properties; missing physics remains absent on the block state.
@@ -1479,6 +1639,7 @@ world extension {
     import player-state;
     import inventory;
     import item-use;
+    import act;
     import camera;
     import hud;
     import clock;
@@ -1491,6 +1652,7 @@ world extension {
     import events;
     import panel;
     import settings;
+    import storage;
     import files;
     import render;
     import budget;
@@ -1511,7 +1673,7 @@ world extension {
 interface action-filter {
     /// Closed in this version; additional actions require a new optional export.
     enum filtered-action { attack, item-use }
-    /// Repeat is an authorized pulse on physically held attack, not another device press.
+    /// Repeat is an authorized pulse or a use tap with held-after false.
     enum transition-kind { press, release, repeat }
     /// One resolved edge, with the physical held state immediately after it.
     record transition {

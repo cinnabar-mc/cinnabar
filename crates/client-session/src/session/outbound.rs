@@ -18,6 +18,11 @@ pub(super) trait OutboundSession: Send + 'static {
         opportunity: Option<simulation_clock::Moment>,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 
+    /// Whether a stalled startup can still send initialization in a batch.
+    fn initialization_pending(&self) -> bool {
+        false
+    }
+
     /// Takes the one-shot loading-end and initialization packets.
     fn take_finish_loading(&mut self) -> Vec<Packet> {
         Vec::new()
@@ -37,6 +42,10 @@ impl OutboundSession for protocol::PlayOutbound {
 
     fn take_finish_loading(&mut self) -> Vec<Packet> {
         protocol::PlayOutbound::take_finish_loading(self)
+    }
+
+    fn initialization_pending(&self) -> bool {
+        protocol::PlayOutbound::initialization_pending(self)
     }
 }
 
@@ -70,6 +79,7 @@ pub(super) struct OutboundRuntime<O, P, F, W> {
 
 struct QueuedPacket {
     packet: Packet,
+    joining: bool,
     sub_chunk: Option<SubChunkRequestReceipt>,
     chat: Option<ChatPacketSend>,
     physics: Option<PhysicsSendIdentity>,
@@ -81,6 +91,7 @@ impl QueuedPacket {
     fn plain(packet: Packet) -> Self {
         Self {
             packet,
+            joining: false,
             sub_chunk: None,
             chat: None,
             physics: None,
@@ -156,8 +167,10 @@ where
                 physics_reanchor,
                 interaction,
             }) => {
+                // Initialization can split a frame or end the preceding batch during recovery.
                 frame.push(QueuedPacket {
                     packet,
+                    joining: outbound.initialization_pending(),
                     sub_chunk,
                     chat,
                     physics,
@@ -242,7 +255,11 @@ where
             }
             continue;
         }
-        let (preceding, packet) = finalize_interaction_packet(queued.packet, queued.interaction);
+        let (preceding, mut packet) =
+            finalize_interaction_packet(queued.packet, queued.interaction);
+        if queued.joining {
+            packet.suppress_joining_rotation();
+        }
         // Traces are formatted from the final packet and published only after the write.
         let line = queued
             .physics
@@ -292,6 +309,7 @@ where
             experience_gate.acknowledged(epoch);
         }
     }
+    let initialization_pending = outbound.initialization_pending();
     match wait_for_send_or_cancel(outbound.send_batch(packets, now), shutdown_rx).await {
         None => Flush::Stopped,
         Some(Err(error)) => Flush::Failed(FlushFailure {
@@ -304,6 +322,18 @@ where
                     bridge::latency_trace::kind::OUTBOUND_FLUSH,
                     &[begun, trace.now(), count, tick],
                 );
+            }
+            // Presentation takes its packets before the write. Only recovery takes them inside it.
+            if initialization_pending
+                && !outbound.initialization_pending()
+                && !send_control_event_or_cancel(
+                    control_event_tx,
+                    shutdown_rx,
+                    NetworkControlEvent::StartupInitializationSent,
+                )
+                .await
+            {
+                return Flush::Stopped;
             }
             for receipt in receipts {
                 if !publish_receipt(

@@ -16,6 +16,7 @@ fn web_metadata(bulk: bool) -> serde_json::Value {
     serde_json::json!({
         "identity": identity("Fixture"), "client_cache": false, "packs_required": true,
         "trace_conn": 91, "pack_stream": bulk.then_some(JOIN),
+        "pack_metadata": pack_metadata(),
         "packs": [{"uuid": "00112233-4455-6677-8899-aabbccddeeff", "version": "1.0.0",
             "sub_pack": "high", "content_key": "a2V5", "size": 3,
             "sha256": <[u8; 32]>::from(Sha256::digest(b"abc"))}]
@@ -78,8 +79,12 @@ async fn injected_web_join_verifies_packs_and_preserves_play_order_and_trace() {
     for bulk in [true, false] {
         let (client, peer) = tokio::io::duplex(8192);
         let (read, write) = tokio::io::split(client);
-        let (reader, frames, writer) =
-            bridge::tasks::prepare_bounded_connection(read, write, bridge::MAX_FRAME_LEN, 4096);
+        let (reader, frames, writer) = bridge::tasks::prepare_bounded_connection(
+            read,
+            write,
+            bridge::FrameLimits::CLIENT,
+            4096,
+        );
         let writer = tokio::spawn(writer);
         let trace = Rc::new(Cell::new(0));
         let reader = HostFrames {
@@ -140,11 +145,19 @@ async fn injected_web_join_verifies_packs_and_preserves_play_order_and_trace() {
         );
         assert_eq!(data.world.local_player_runtime_id, RUNTIME_ID);
         assert_eq!(
+            serde_json::to_value(data.pack_metadata.as_deref()).unwrap(),
+            pack_metadata()
+        );
+        assert_eq!(
             trace.get(),
             91,
             "the underlying host receives the handoff identity"
         );
         assert!(packs.required());
+        assert!(
+            packs.stack_required(),
+            "legacy handoffs use the combined flag"
+        );
         let archives = packs.into_archives();
         assert_eq!(archives.len(), 1);
         assert_eq!(&*archives[0].archive, b"abc");
@@ -189,8 +202,12 @@ async fn injected_web_join_rejects_bad_admission_and_digest_before_preparation()
     ] {
         let (client, peer) = tokio::io::duplex(8192);
         let (read, write) = tokio::io::split(client);
-        let (reader, frames, writer) =
-            bridge::tasks::prepare_bounded_connection(read, write, bridge::MAX_FRAME_LEN, 4096);
+        let (reader, frames, writer) = bridge::tasks::prepare_bounded_connection(
+            read,
+            write,
+            bridge::FrameLimits::CLIENT,
+            4096,
+        );
         let writer = tokio::spawn(writer);
         let jobs = Rc::new(Cell::new(0));
         let preparation = LocalPreparation(Rc::clone(&jobs));
@@ -249,8 +266,12 @@ async fn injected_web_join_cancels_pack_open_on_terminal_play_or_drop() {
     for terminal in [true, false] {
         let (client, peer) = tokio::io::duplex(8192);
         let (read, write) = tokio::io::split(client);
-        let (reader, frames, writer) =
-            bridge::tasks::prepare_bounded_connection(read, write, bridge::MAX_FRAME_LEN, 4096);
+        let (reader, frames, writer) = bridge::tasks::prepare_bounded_connection(
+            read,
+            write,
+            bridge::FrameLimits::CLIENT,
+            4096,
+        );
         let writer = tokio::spawn(writer);
         let released = Rc::new(Cell::new(false));
         let release = Release(Rc::clone(&released));

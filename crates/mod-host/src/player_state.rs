@@ -1,6 +1,6 @@
 //! Bounded, read-only local player facts with callback-scoped reads and exact content tokens.
 
-use super::{MAX_IMPORT_WRITES, State, cinnabar, observations::Sidebar};
+use super::{State, cinnabar, observations::Sidebar};
 use crate::{PlayerStateItem, PlayerStateSlot, PlayerStateSnapshot};
 use anyhow::{Result, bail, ensure};
 use mod_api::{
@@ -9,6 +9,10 @@ use mod_api::{
 };
 use std::sync::Arc;
 
+#[path = "player_state/bones.rs"]
+mod bones;
+#[path = "player_state/local_facts.rs"]
+pub(super) mod local_facts;
 #[path = "player_state/split.rs"]
 mod split;
 
@@ -19,6 +23,7 @@ pub(super) struct PlayerState {
     comparison_revision: u64,
     current_revision: Option<u64>,
     revision: u64,
+    pub(super) imports_bones: bool,
     reads: u32,
     selected_slot_reads: u32,
     split: split::SplitState,
@@ -38,6 +43,7 @@ impl PlayerState {
             comparison_revision: 0,
             current_revision: self.current_revision,
             revision: 0,
+            imports_bones: self.imports_bones,
             reads: 0,
             selected_slot_reads: 0,
             split: self.split.transaction(),
@@ -120,10 +126,23 @@ impl PlayerState {
         Ok(())
     }
 
+    /// The observed world's session and dimension. A session without a stable world identity
+    /// has no world observation, so the callback's own snapshot supplies them.
+    fn live_scope(&self) -> Option<(u64, i32)> {
+        self.world
+            .as_ref()
+            .map(|world| (world.session, world.dimension))
+            .or_else(|| {
+                self.snapshot
+                    .as_deref()
+                    .map(|snapshot| (snapshot.session, snapshot.dimension))
+            })
+    }
+
     /// Full snapshot and revision imports consume the same callback read allowance.
     fn read_budget(&mut self) -> Result<()> {
         self.reads += 1;
-        if self.reads > MAX_IMPORT_WRITES {
+        if self.reads > mod_api::MAX_PLAYER_STATE_READS {
             bail!("player-state read budget exhausted");
         }
         Ok(())
@@ -177,6 +196,44 @@ pub(super) fn validate(snapshot: Option<&PlayerStateSnapshot>) -> Result<()> {
 }
 
 impl State {
+    /// Charges the shared allowance and resolves only admitted IDs of a granted kind.
+    fn read_admitted<T>(
+        &mut self,
+        runtime_ids: Vec<u64>,
+        read: impl Fn(
+            crate::module_observations::ActorLifeObservation,
+            &crate::module_observations::ModuleObservations,
+        ) -> Option<T>,
+    ) -> Result<Result<Vec<Option<T>>, String>> {
+        self.player_state.read_budget()?;
+        if runtime_ids.len() > mod_api::MAX_ACTOR_LIFE_READS {
+            return Ok(Err("actor read exceeds bounds".into()));
+        }
+        if !self.grants.players && !self.grants.entities {
+            return Ok(Err("actor observation capability denied".into()));
+        }
+        let lives = &self.player_state.observations.actor_lives;
+        Ok(Ok(runtime_ids
+            .into_iter()
+            .map(|runtime_id| {
+                let index = lives
+                    .binary_search_by_key(&runtime_id, |observed| observed.runtime_id)
+                    .ok()?;
+                let observed = lives[index];
+                let granted = if observed.player {
+                    self.grants.players
+                } else {
+                    self.grants.entities
+                };
+                if granted {
+                    read(observed, &self.player_state.observations)
+                } else {
+                    None
+                }
+            })
+            .collect()))
+    }
+
     /// Applies the combat stream's grants to both events and their retained lives.
     fn can_read_combat(&self, event: &crate::CombatObservation) -> bool {
         event.local
@@ -233,6 +290,21 @@ impl cinnabar::extension::player_state::Host for State {
         }
         Ok(Ok(self.player_state.observations.vitals))
     }
+    fn read_attributes(&mut self) -> Result<Result<Option<crate::Attributes>, String>> {
+        Ok(self
+            .local_attributes()?
+            .map(|record| record.as_deref().cloned()))
+    }
+    fn read_abilities(&mut self) -> Result<Result<Option<crate::Abilities>, String>> {
+        Ok(self
+            .local_abilities()?
+            .map(|record| record.as_deref().cloned()))
+    }
+    fn read_movement_states(&mut self) -> Result<Result<Option<crate::MovementStates>, String>> {
+        Ok(self
+            .local_movement_states()?
+            .map(|record| record.as_deref().cloned()))
+    }
     fn read_ping(&mut self) -> Result<Result<Option<u32>, String>> {
         self.player_state.read_budget()?;
         if !self.grants.player_state {
@@ -261,34 +333,64 @@ impl cinnabar::extension::player_state::Host for State {
         }
         Ok(Ok(self.player_state.observations.dropped_items.to_vec()))
     }
+    fn read_actor_bones(
+        &mut self,
+        runtime_ids: Vec<u64>,
+        names: Vec<String>,
+    ) -> Result<Result<Vec<Option<Vec<cinnabar::extension::player_state::ActorBone>>>, String>>
+    {
+        self.player_state.read_budget()?;
+        Ok(bones::read(self, runtime_ids, names))
+    }
     fn read_actor_lives(
         &mut self,
         runtime_ids: Vec<u64>,
     ) -> Result<Result<Vec<Option<crate::ActorLife>>, String>> {
-        self.player_state.read_budget()?;
-        if runtime_ids.len() > mod_api::MAX_ACTOR_LIFE_READS {
-            return Ok(Err("actor life read exceeds bounds".into()));
-        }
-        if !self.grants.players && !self.grants.entities {
-            return Ok(Err("actor observation capability denied".into()));
-        }
-        let lives = &self.player_state.observations.actor_lives;
-        Ok(Ok(runtime_ids
-            .into_iter()
-            .map(|runtime_id| {
-                let index = lives
-                    .binary_search_by_key(&runtime_id, |observed| observed.runtime_id)
-                    .ok()?;
-                let observed = lives[index];
-                let granted = if observed.player {
-                    self.grants.players
-                } else {
-                    self.grants.entities
-                };
-                granted.then_some(observed.life)
-            })
-            .collect()))
+        self.read_admitted(runtime_ids, |row, _| Some(row.life))
     }
+
+    fn read_actor_equipment(
+        &mut self,
+        runtime_ids: Vec<u64>,
+    ) -> Result<Result<Vec<Option<crate::ActorEquipment>>, String>> {
+        self.read_admitted(runtime_ids, |row, facts| {
+            let equipment = facts
+                .actor_details
+                .as_ref()?
+                .get(&row.runtime_id)?
+                .equipment
+                .as_ref()?;
+            let valid = [
+                &equipment.main_hand,
+                &equipment.offhand,
+                &equipment.helmet,
+                &equipment.chestplate,
+                &equipment.leggings,
+                &equipment.boots,
+                &equipment.body,
+            ]
+            .into_iter()
+            .all(valid_slot);
+            valid.then(|| equipment.clone())
+        })
+    }
+
+    fn read_actor_effects(
+        &mut self,
+        runtime_ids: Vec<u64>,
+    ) -> Result<Result<Vec<Option<Vec<crate::ActorEffect>>>, String>> {
+        self.read_admitted(runtime_ids, |row, facts| {
+            facts
+                .actor_details
+                .as_ref()?
+                .get(&row.runtime_id)?
+                .effects
+                .as_ref()
+                .filter(|effects| effects.len() <= mod_api::MAX_ACTOR_EFFECTS)
+                .cloned()
+        })
+    }
+
     fn read_combat(
         &mut self,
         after: u64,

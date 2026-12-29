@@ -135,6 +135,26 @@ fn assert_replay(
 }
 
 #[test]
+fn sneak_slowdown_samples_the_ease_origin_live_and_on_replay() {
+    let world = &SurfaceWater;
+    for (from, to, speed) in [(0.0, 4.5, 1.0), (1.5, -3.0, sim::sneak_factor(0))] {
+        let (mut physics, mut ticker) = controller(from);
+        let anchor = advance(&mut physics, &mut ticker, false);
+        let target = [0.0, to + PLAYER_NETWORK_OFFSET, 0.0];
+        assert!(physics.start_server_movement_lerp(target, false, Default::default(), world));
+        let input = MovementInput {
+            forward: 1.0,
+            sneaking: true,
+            ..Default::default()
+        };
+        let live = physics.advance(simulation_clock::TICK_DURATION, input, world);
+        assert_eq!(live.samples[0].move_vector[1], speed);
+        let replay = physics.replay_retained_from(anchor.tick, world).unwrap();
+        assert_eq!(replay.replayed_samples[0].move_vector[1], speed);
+    }
+}
+
+#[test]
 fn riptide_partial_water_contact_blocks_gliding_in_live_input_and_replay() {
     for (feet_y, spinning, water) in [
         (0.0, true, true),
@@ -155,6 +175,28 @@ fn riptide_partial_water_contact_blocks_gliding_in_live_input_and_replay() {
             flags.bits() & PlayerInputFlags::START_GLIDING.bits() != 0,
             !water
         );
+        assert_replay(&mut physics, &mut ticker, &anchor);
+    }
+}
+
+/// A server size write sizes the body at once, so the next tick already senses water with it.
+#[test]
+fn a_server_body_height_decides_the_next_liquid_contact() {
+    for (height, water) in [(0.6, true), (1.8, false)] {
+        let (mut physics, mut ticker) = controller(0.6);
+        let anchor = advance(&mut physics, &mut ticker, false);
+        assert!(!physics.in_water());
+        let mut dimensions = client_world::ExplicitDimensions::for_spawn(1);
+        dimensions.record(
+            &protocol::ActorMetadata {
+                key: protocol_ids::ActorDataKey::Height.wire_value(),
+                value: protocol::ActorMetadataValue::Float(height),
+            },
+            1,
+        );
+        physics.note_server_dimensions(dimensions);
+        advance(&mut physics, &mut ticker, false);
+        assert_eq!(physics.in_water(), water);
         assert_replay(&mut physics, &mut ticker, &anchor);
     }
 }
@@ -182,7 +224,13 @@ fn riptide_liquid_probe_changes_at_start_and_expiry_without_a_stale_glide_gate()
         } else {
             sim::PLAYER_HEIGHT
         };
-        assert_eq!(frame.input.liquid_contact_height, Some(height));
+        assert_eq!(
+            frame
+                .input
+                .liquid_contact_height
+                .map(|height| height as f32),
+            Some(height as f32)
+        );
         if !sample.processed.spinning {
             assert!(index > 0, "the launch must start a retained spin");
             break;
@@ -203,7 +251,7 @@ fn riptide_liquid_probe_changes_at_start_and_expiry_without_a_stale_glide_gate()
             .unwrap()
             .input
             .liquid_contact_height,
-        Some(sim::PLAYER_HEIGHT)
+        Some((sim::PLAYER_HEIGHT as f32).into())
     );
     assert_replay(&mut physics, &mut ticker, &anchor.unwrap());
 }

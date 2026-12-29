@@ -1126,3 +1126,52 @@ fn the_pointer_counts_as_moved_only_past_the_slop_or_across_the_window_edge() {
     assert!(pointer_moved(None, rested));
     assert!(pointer_moved(rested, None));
 }
+
+#[test]
+fn custom_form_highlights_the_first_toggle_before_and_after_idle_input() {
+    let mut player = player_state::PlayerState::new(1);
+    let mut runtime = crate::ui_runtime::presentation::forms::compatibility_tests::replay(
+        &mut player,
+        r#"{"type":"custom_form","content":[{"type":"toggle","text":"Fog"},{"type":"toggle","text":"Crosshairs"}]}"#,
+        false,
+    );
+    let mut presentation = restyled_highlight_presentation(|pack| {
+        let toggle = &mut pack["focus_button"];
+        toggle["type"] = json!("toggle");
+        toggle["toggle_name"] = json!("custom_toggle");
+        toggle["toggle_collection_name"] = json!("custom_form");
+        toggle["unchecked_control"] = toggle["default_control"].take();
+        toggle["unchecked_hover_control"] = toggle["hover_control"].take();
+    });
+    let draw = |presentation: &mut UiPresentationRuntime, runtime: &UiRuntime| {
+        pack_harness::drawn_texts(&pack_harness::render(
+            presentation,
+            runtime,
+            [960, 540],
+            1.0,
+        ))
+    };
+    for mode in [
+        semantic_input::InputMode::GamePad,
+        semantic_input::InputMode::KeyboardMouse,
+    ] {
+        runtime.set_input_mode(semantic_input::InputMode::Touch);
+        assert_eq!(draw(&mut presentation, &runtime), ["Rest", "Rest"]);
+        runtime.set_input_mode(mode);
+        assert_eq!(
+            draw(&mut presentation, &runtime),
+            ["First highlighted", "Rest"]
+        );
+    }
+    let identity = runtime.server_forms().active().unwrap().identity;
+    let frame = presentation.form_engine_frame(identity).unwrap();
+    idle_tests::step(&mut runtime, frame, None, 0.1);
+    assert_eq!(
+        draw(&mut presentation, &runtime),
+        ["First highlighted", "Rest"]
+    );
+    assert_eq!(
+        runtime.server_forms().engine().values,
+        [FormValue::Toggle(false), FormValue::Toggle(false)]
+    );
+}

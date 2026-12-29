@@ -9,7 +9,7 @@ use crate::{game_session::EndCause, runtime::network::session::NetworkConfig};
 use bevy::prelude::Commands;
 use bridge::CORE_START_TIMEOUT;
 use client_session::connection::core_target;
-use client_shell::{menu::MenuRuntime, presence_target::presence_target};
+use client_shell::menu::MenuRuntime;
 use client_state::JoinIntent;
 use launcher::menu::settings_options::SettingId;
 use launcher_host::{
@@ -104,14 +104,7 @@ pub(super) fn attempt_connect(
         .experiences
         .select_destination(address);
     menu.begin_join_progress(address, local_world);
-    let mut presence = presence_target(address, local_world);
-    if local_world {
-        presence.join = menu.hosted_world_address();
-        presence.max_players = menu.hosted_world_max_players();
-    } else {
-        presence.badge = menu.featured_badge(address);
-        presence.max_players = menu.destination_max_players(address);
-    }
+    let presence = menu.session_presence(address, local_world);
     let identity = if let Some(id) = menu.local_world_identity().filter(|_| local_world) {
         format!("{LOCAL_IDENTITY}{id}")
     } else {
@@ -148,7 +141,7 @@ fn provision_join(menu: &mut MenuRuntime, session: &mut SessionResources<'_, '_>
         )
     });
     let controller = &mut *session.controller;
-    if let Err(message) = controller.prepare_client_random_id(menu.layout()) {
+    if let Err(message) = controller.prepare_client_ids(menu.layout()) {
         controller.fail_join(menu, message);
         return;
     }
@@ -230,8 +223,8 @@ pub(super) fn poll_join(
     if !controller.slot.is_provisioning() {
         return;
     }
-    let client_random_id = match controller.poll_client_random_id() {
-        Ok(Some(id)) => id,
+    let client_ids = match controller.poll_client_ids() {
+        Ok(Some(ids)) => ids,
         Ok(None) => return,
         Err(message) => {
             let directory = controller.slot.end();
@@ -276,6 +269,7 @@ pub(super) fn poll_join(
         } => {
             let mut login_settings = login_settings(menu, session.input.as_deref());
             login_settings.server_address = server_address;
+            login_settings.signed_in_client_random_id = client_ids.minecraft;
             let started = start_network(
                 // The queue that ended the replaced session, so its restart runs before this start.
                 &mut session.state.commands,
@@ -284,7 +278,7 @@ pub(super) fn poll_join(
                 &controller.blob_cache,
                 socket_dir,
                 login_settings,
-                client_random_id,
+                client_ids.saved,
                 session.actor_artwork.as_deref().map(|artwork| &artwork.0),
                 session.ui_catalog.as_deref(),
                 session.state.pack_reload.as_deref(),
@@ -335,13 +329,14 @@ fn login_settings(
             .map_or(protocol::PlayerInputMode::Mouse, |snapshot| {
                 gameplay::mining::protocol_input_mode(snapshot.input_mode)
             }),
-        gui_scale_offset: menu.gui_scale_offset(),
+        gui_scale_offset: menu.login_gui_scale_offset(),
         memory_tier: protocol::login_memory_tier(physical_memory_bytes),
         graphics_mode: u8::from(menu.settings_snapshot().0.value(SettingId::GraphicsMode) != 0),
         filter_profanity: menu.settings_snapshot().0.value(SettingId::FilterProfanity) != 0,
         view_distance_chunks: menu.settings_snapshot().0.value(SettingId::RenderDistance) as u8,
         device_view_distance_chunks: ui::device_view_distance_chunks(physical_memory_bytes),
         resource_pack_cache_dir: Some(menu.layout().resource_pack_cache_dir()),
+        signed_in_client_random_id: None,
     }
 }
 
@@ -440,7 +435,7 @@ mod tests {
             r#"{"gui_scale_offset":-1}"#,
         )
         .unwrap();
-        let menu = MenuRuntime::new_with_layout(
+        let mut menu = MenuRuntime::new_with_layout(
             false,
             None,
             "Direct".to_owned(),
@@ -449,6 +444,12 @@ mod tests {
         );
         let settings = login_settings(&menu, None);
         assert_eq!(settings.gui_scale_offset, -1);
+        menu.sync_gui_scale(ui::DesktopGuiScale::for_window([1920, 1080]));
+        assert_eq!(login_settings(&menu, None).gui_scale_offset, -1);
+        for (percent, expected) in [(1, -2), (75, -1), (100, 0), (200, 0)] {
+            menu.set_gui_scale_percent(ui::GuiScalePercent::new(percent).unwrap());
+            assert_eq!(login_settings(&menu, None).gui_scale_offset, expected);
+        }
         assert_eq!(settings.input_mode, protocol::PlayerInputMode::Mouse);
         assert_eq!(
             settings.device_view_distance_chunks,

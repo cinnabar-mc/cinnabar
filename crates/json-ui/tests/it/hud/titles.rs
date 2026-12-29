@@ -54,3 +54,84 @@ fn one_line_title_keeps_the_java_placement() {
     assert_eq!(title, 95.0);
     assert_eq!(label_top(&model, true, "Sub"), Some(145.0));
 }
+
+/// Two title factories share a request. One hides its command label while the
+/// other passes the title through an alias to an animated image.
+#[test]
+fn title_factories_select_overlays_without_drawing_the_trigger_text() {
+    use super::{
+        Catalog, Context, FixedText, LayoutEnv, PackTextures, PathBuf, hud_data_source,
+        render_screen,
+    };
+    let mut catalog = Catalog::from_files([
+        ("ui/_global_variables.json", b"{}".as_slice()),
+        ("ui/_ui_defs.json", br#"{"ui_defs":["ui/hud.json"]}"#),
+        ("ui/hud.json", br##"{
+            "namespace":"hud",
+            "hud_screen":{"type":"panel","controls":[{"title":{"type":"panel","factory":{
+                "name":"hud_title_text_factory","control_ids":{"hud_title_text":"message@hud.message"}
+            }}}]},
+            "message":{"type":"label","text":"#text","bindings":[
+                {"binding_name":"#hud_title_text_string","binding_name_override":"#text"},
+                {"binding_type":"view","source_property_name":"((#text - 'fx.') = #text)","target_property_name":"#visible"}
+            ]}
+        }"##),
+    ]).unwrap();
+    catalog.apply_pack([
+        ("ui/_ui_defs.json", br#"{"ui_defs":["ui/overlay.json"]}"#.as_slice()),
+        ("ui/hud.json", br#"{"namespace":"hud",
+            "hud_screen":{"modifications":[{"array_name":"controls","operation":"insert_front","value":[
+                {"overlay":{"type":"panel","factory":{"name":"hud_title_text_factory",
+                    "control_ids":{"hud_title_text":"message@fx.display"}}}}
+            ]}]}
+        }"#),
+        ("ui/overlay.json", br#"{
+            "namespace":"fx",
+            "display":{"type":"panel","$title_text|default":"","$command":"$title_text","controls":[
+                {"slot@fx.first":{}}, {"slot@fx.second":{}}
+            ]},
+            "first":{"type":"image","texture":"one","ignored":"(not ($command = 'fx.one'))","alpha":"@fx.fade"},
+            "second":{"type":"image","texture":"two","ignored":"(not ($command = 'fx.two'))","alpha":"@fx.fade"},
+            "fade":{"anim_type":"alpha","from":0,"to":1,"easing":"out_quad","duration":0.25,"next":"@fx.hold"},
+            "hold":{"anim_type":"alpha","from":1,"to":1,"duration":10}
+        }"#),
+    ]);
+    for (title, expected) in [("fx.one", "one"), ("fx.two", "two"), ("Welcome", "Welcome")] {
+        let model = titled(title, "");
+        let frame = render_screen(
+            super::Reference::HudHudScreen.as_str(),
+            &catalog,
+            &Context::desktop(),
+            &hud_data_source(&model),
+            [320., 180.],
+            &LayoutEnv {
+                text: &FixedText,
+                textures: &PackTextures::new(PathBuf::new()),
+            },
+            &Default::default(),
+        )
+        .unwrap();
+        let mut animator = json_ui::Animator::new();
+        let clocks = json_ui::hud_clocks(&model);
+        let drawn: Vec<_> = frame
+            .nodes
+            .iter()
+            .filter_map(|node| match &node.draw {
+                Draw::Sprite { texture, .. } => {
+                    for (now, opacity) in [(0.125, 0.75), (1.0, 1.0)] {
+                        let sample = node.animate(&mut animator, now, Some(&clocks), None);
+                        assert!(
+                            (sample.opacity - opacity).abs() < 0.001,
+                            "{title} at {now}: {}",
+                            sample.opacity
+                        );
+                    }
+                    Some(texture.as_str())
+                }
+                Draw::Text { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(drawn, [expected]);
+    }
+}

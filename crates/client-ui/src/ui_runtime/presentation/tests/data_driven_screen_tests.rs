@@ -43,6 +43,11 @@ fn shown(options: usize) -> (player_state::PlayerState, UiRuntime) {
     };
     dropdown.insert("items".into(), DataValue::Map(items));
 
+    show_property(property)
+}
+
+/// Opens one script form through the store and screen events.
+fn show_property(property: DataValue) -> (player_state::PlayerState, UiRuntime) {
     let mut player = player_state::PlayerState::new(1);
     let mut runtime = UiRuntime::new(1);
     for (sequence, event) in (1..).zip(show_events(ScriptedScreen::CustomForm, 4, 7, property)) {
@@ -263,4 +268,117 @@ fn a_replacement_reusing_the_form_id_is_a_new_instance() {
         presentation.data_driven_painted_form(),
         Some(second.instance)
     );
+}
+
+#[test]
+fn scripted_form_draws_the_named_packs_image_at_the_requested_width() {
+    let png = |width, height| {
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(width, height, image::Rgba([12, 34, 56, 255]))
+            .write_to(&mut bytes, image::ImageFormat::Png)
+            .unwrap();
+        bytes.into_inner()
+    };
+    let path = "textures/ui/example.png";
+    for (width, expected, pixels) in [
+        (0.5, 0.5, 24u16),
+        (0.0, 1.0, 24),
+        (2.0, 1.0, 24),
+        (0.5, 0.5, 1200),
+    ] {
+        let view = resource_pack::test_support::layered_pack_view(&[
+            &[(path.into(), png(pixels.into(), (pixels / 2).into()))],
+            &[(path.into(), png(30, 30))],
+        ]);
+        let pack = view.stack().packs()[0].pack_id().to_string();
+        let mut property = custom_form_property();
+        let DataValue::Map(form) = &mut property else {
+            unreachable!()
+        };
+        let Some(DataValue::Map(layout)) = form.get_mut("layout") else {
+            unreachable!()
+        };
+        layout.insert(
+            "0".into(),
+            DataValue::Map(
+                [
+                    ("visible".into(), DataValue::Bool(true)),
+                    ("image_visible".into(), DataValue::Bool(true)),
+                    ("image_src".into(), DataValue::String(path.into())),
+                    ("image_pack".into(), DataValue::String(pack.as_str().into())),
+                    ("image_width".into(), DataValue::Number(width)),
+                ]
+                .into(),
+            ),
+        );
+        let (player, mut runtime) = show_property(property);
+        runtime.set_server_ui(Some(Arc::new(super::super::forms::ServerUiPack {
+            view: Some(view),
+            ..Default::default()
+        })));
+        let mut presentation =
+            UiPresentationRuntime::with_hud(fixture_font(), fixture_hud()).unwrap();
+        presentation
+            .enable_json_ui_inline(crate::test_support::mini_carrier())
+            .unwrap();
+        build(&player, &mut presentation, &runtime);
+        let frame = presentation.publication.last_frame.as_ref().unwrap();
+        let first = presentation.engine.as_ref().unwrap().textures.server_page;
+        let image = frame
+            .nodes
+            .iter()
+            .find(|node| {
+                matches!(node.visual(), ui::UiVisual::Sprite {texture_page, uv, ..}
+                if *texture_page >= first && uv[2].checked_sub(uv[0]) == Some(pixels)
+                    && uv[3].checked_sub(uv[1]) == Some(pixels / 2))
+            })
+            .expect("the named pack supplies the image despite the overlay");
+        let slider = bounds(&presentation, FormHit::Item(4)).unwrap();
+        assert!((image.bounds().width() - slider.width() * expected).abs() <= 1.0);
+        assert!((image.bounds().height() * 2.0 - image.bounds().width()).abs() <= 1.0);
+        assert!(bounds(&presentation, FormHit::Item(0)).is_none());
+    }
+}
+
+#[test]
+fn scripted_form_dropdown_draws_the_option_description_inside_its_hit_area() {
+    let mut property = custom_form_property();
+    let mut entry = &mut property;
+    for key in ["layout", "5", "items", "0"] {
+        let DataValue::Map(entries) = entry else {
+            unreachable!()
+        };
+        entry = entries.get_mut(key).unwrap();
+    }
+    let DataValue::Map(first) = entry else {
+        unreachable!()
+    };
+    first.insert(
+        "description".into(),
+        DataValue::String(r#"{"rawtext":[{"text":"Extra detail"}]}"#.into()),
+    );
+    let (player, mut runtime) = show_property(property);
+    runtime.data_driven_action(DataDrivenAction::Activate(5));
+    let mut presentation = UiPresentationRuntime::with_hud(fixture_font(), fixture_hud()).unwrap();
+    build(&player, &mut presentation, &runtime);
+    let frame = presentation.publication.last_frame.as_ref().unwrap();
+    let option = bounds(&presentation, FormHit::Option(0)).unwrap();
+    let detail = frame.nodes.iter().find(|node| matches!(
+        node.visual(), ui::UiVisual::Text { layout, .. }
+        if layout.glyphs().iter().map(|glyph| glyph.codepoint).collect::<String>() == "Extra detail"
+    )).expect("the option shows its resolved description");
+    // Text nodes use the scrolling list's local coordinates. Hits use the viewport.
+    let details = ui::UiTree::new(frame.nodes.clone())
+        .unwrap()
+        .layout(
+            ui_engine::engine::rect(0.0, 0.0, SIZE[0] as f32, SIZE[1] as f32).unwrap(),
+            ui::UiScale::default(),
+            presentation.safe_area,
+        )
+        .unwrap()
+        .bounds(detail.id())
+        .unwrap();
+    assert!(details.min().y() >= option.min().y());
+    assert!(details.max().y() <= option.max().y() + 1.0);
+    assert!(option.height() > bounds(&presentation, FormHit::Option(1)).unwrap().height());
 }

@@ -84,41 +84,35 @@ impl ActorStore {
         }
     }
 
-    pub(super) fn dragon_healing_beams(
+    /// Returns the retained healing beam for a living dragon and crystal pair.
+    pub(super) fn dragon_healing_beam(
         &self,
+        dragon: &ActorSnapshot,
         alpha: f32,
-    ) -> impl Iterator<Item = CrystalBeamView> + '_ {
-        self.effect_members
-            .dragons
-            .iter()
-            .filter_map(move |runtime| {
-                let dragon = self.actors.get(runtime)?;
-                if dragon.entity_fact.native_class != NativeEntityClass::EnderDragon
-                    || !alive(dragon)
-                {
-                    return None;
-                }
-                let (runtime, revision) = dragon.status.healing_crystal?;
-                let crystal = self.actors.get(&runtime)?;
-                if crystal.spawn_revision != revision
-                    || !alive(crystal)
-                    || crystal.entity_fact.native_class != NativeEntityClass::EnderCrystal
-                {
-                    return None;
-                }
-                let owner_position = dragon.interpolated_position(alpha)?.into_inner();
-                let mut target = owner_position;
-                target[1] += 2.0;
-                let mut crystal = crystal.interpolated_position(alpha)?.into_inner();
-                crystal[1] += 1.0;
-                Some(CrystalBeamView {
-                    runtime_id: dragon.runtime_id,
-                    owner_position,
-                    target,
-                    crystal,
-                    age_ticks: dragon.status.age_ticks as f32 + alpha,
-                })
-            })
+    ) -> Option<CrystalBeamView> {
+        if dragon.entity_fact.native_class != NativeEntityClass::EnderDragon || !alive(dragon) {
+            return None;
+        }
+        let (runtime, revision) = dragon.status.healing_crystal?;
+        let crystal = self.actors.get(&runtime)?;
+        if crystal.spawn_revision != revision
+            || !alive(crystal)
+            || crystal.entity_fact.native_class != NativeEntityClass::EnderCrystal
+        {
+            return None;
+        }
+        let owner_position = dragon.interpolated_position(alpha)?.into_inner();
+        let mut target = owner_position;
+        target[1] += 2.0;
+        let mut crystal = crystal.interpolated_position(alpha)?.into_inner();
+        crystal[1] += 1.0;
+        Some(CrystalBeamView {
+            runtime_id: dragon.runtime_id,
+            owner_position,
+            target,
+            crystal,
+            age_ticks: dragon.status.age_ticks as f32 + alpha,
+        })
     }
 }
 

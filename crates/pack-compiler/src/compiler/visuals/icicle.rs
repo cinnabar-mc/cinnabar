@@ -350,7 +350,8 @@ pub(in crate::compiler) fn compile_rule(
     } else {
         let template = push_model_template(
             icicle_quads(attached, hanging, top, side, cross),
-            assets::MODEL_TEMPLATE_FLAG_SPELEOTHEM,
+            // Unlike other spikes, icicles never slide around their column.
+            0,
             storage.templates,
             storage.quads,
         )?;

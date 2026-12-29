@@ -1,4 +1,4 @@
-use super::{MAX_IMPORT_WRITES, State, cinnabar};
+use super::{State, cinnabar};
 use crate::DamageShake;
 use anyhow::{Result, bail};
 use mod_api::native_camera::{HandMotion, ViewTilt};
@@ -34,7 +34,7 @@ impl cinnabar::extension::camera::Host for State {
     /// Stages a relative presented heading without changing player look or movement.
     fn set_view_yaw_offset(&mut self, degrees: f32) -> Result<Result<(), String>> {
         self.camera_writes += 1;
-        if self.camera_writes > MAX_IMPORT_WRITES {
+        if self.camera_writes > mod_api::MAX_IMPORT_WRITES {
             bail!("camera import budget exhausted");
         }
         if self.exclusive.camera {
@@ -58,7 +58,7 @@ impl cinnabar::extension::camera::Host for State {
         view: Option<cinnabar::extension::camera::Perspective>,
     ) -> Result<Result<(), String>> {
         self.camera_writes += 1;
-        if self.camera_writes > MAX_IMPORT_WRITES {
+        if self.camera_writes > mod_api::MAX_IMPORT_WRITES {
             bail!("camera import budget exhausted");
         }
         if self.exclusive.camera {
@@ -83,7 +83,7 @@ impl cinnabar::extension::camera::Host for State {
         tilt: Option<cinnabar::extension::camera::ViewTilt>,
     ) -> Result<Result<(), String>> {
         self.camera_writes += 1;
-        if self.camera_writes > MAX_IMPORT_WRITES {
+        if self.camera_writes > mod_api::MAX_IMPORT_WRITES {
             bail!("camera import budget exhausted");
         }
         if self.exclusive.camera {
@@ -112,7 +112,7 @@ impl cinnabar::extension::camera::Host for State {
         motion: Option<cinnabar::extension::camera::HandMotion>,
     ) -> Result<Result<(), String>> {
         self.camera_writes += 1;
-        if self.camera_writes > MAX_IMPORT_WRITES {
+        if self.camera_writes > mod_api::MAX_IMPORT_WRITES {
             bail!("camera import budget exhausted");
         }
         if !self.grants.camera {
@@ -134,7 +134,7 @@ impl cinnabar::extension::camera::Host for State {
 
     fn set_view_scale(&mut self, fov_scale: f32, look_scale: f32) -> Result<Result<(), String>> {
         self.camera_writes += 1;
-        if self.camera_writes > MAX_IMPORT_WRITES {
+        if self.camera_writes > mod_api::MAX_IMPORT_WRITES {
             bail!("camera import budget exhausted");
         }
         if self.exclusive.camera {
@@ -158,10 +158,7 @@ impl cinnabar::extension::camera::Host for State {
     /// The delivered damage shake, with the camera grant; it shares the gameplay read budget
     /// and, like a tilt, stays readable while a menu owns input.
     fn read_damage_shake(&mut self) -> Result<Result<Option<DamageShake>, String>> {
-        self.gameplay_reads += 1;
-        if self.gameplay_reads > MAX_IMPORT_WRITES {
-            bail!("gameplay read budget exhausted");
-        }
+        self.charge_gameplay_read()?;
         if !self.grants.camera {
             return Ok(Err("camera capability denied".into()));
         }
@@ -173,10 +170,7 @@ impl cinnabar::extension::camera::Host for State {
     fn read_perspective(
         &mut self,
     ) -> Result<Result<Option<cinnabar::extension::camera::Perspective>, String>> {
-        self.gameplay_reads += 1;
-        if self.gameplay_reads > MAX_IMPORT_WRITES {
-            bail!("gameplay read budget exhausted");
-        }
+        self.charge_gameplay_read()?;
         if !self.grants.camera {
             return Ok(Err("camera capability denied".into()));
         }

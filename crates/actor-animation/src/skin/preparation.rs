@@ -12,6 +12,7 @@ use render_api::SkinGeometrySource;
 use super::{
     super::{BoneTransform, RuntimeBone, compose_pose, skeleton, skin_layers},
     clips::SkinAliases,
+    queue::MAX_MEMO_SOURCE_BYTES,
 };
 
 /// A source's model, whether the source was rejected, and the animations it replaces.
@@ -115,7 +116,7 @@ impl SkinPreparationCache {
         lock().insert(key, prepared)
     }
 
-    /// Shares successful and rejected preparation without retaining more source bytes than actor admission.
+    /// Shares successful and rejected preparation within the memo's source and mesh bounds.
     fn insert(&mut self, key: SourceKey, prepared: Outcome) -> Outcome {
         // An overlapping batch may have prepared equal content first; keep sharing its result.
         if let Some(existing) = self.entries.get(&key) {
@@ -126,13 +127,13 @@ impl SkinPreparationCache {
             .0
             .as_ref()
             .map_or(0, |prepared| prepared.mesh_bytes());
-        if bytes > protocol::MAX_PLAYER_LIST_SKIN_BYTES
+        if bytes > MAX_MEMO_SOURCE_BYTES
             || mesh_bytes > render_model::MAX_ACTOR_CATALOG_VERTEX_BYTES
         {
             return prepared;
         }
         while self.entries.len() >= super::super::MAX_ANIMATED_ACTORS
-            || self.source_bytes + bytes > protocol::MAX_PLAYER_LIST_SKIN_BYTES
+            || self.source_bytes + bytes > MAX_MEMO_SOURCE_BYTES
             || self.mesh_bytes + mesh_bytes > render_model::MAX_ACTOR_CATALOG_VERTEX_BYTES
         {
             let Some(oldest) = self.order.pop_front() else {

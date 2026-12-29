@@ -90,7 +90,8 @@ pub use nametag::{
     MAX_NAMETAG_RECORDS, NAMETAG_ALPHA_CUTOFF, NAMETAG_ANNOTATION_TEXT, NAMETAG_ATLAS_SIDE,
     NAMETAG_BLOCKS_PER_FONT_PIXEL, NAMETAG_DIM_TEXT_ALPHA, NAMETAG_LINE_PITCH_PX,
     NAMETAG_TEXT_REVERSE_Z_BIAS, NametagAtlasRect, NametagLabel, NametagRecord, NametagScene,
-    java_nametag_line_backgrounds, nametag_line_backgrounds, nametag_line_left,
+    TEXT_ACOS_CUBIC, TEXT_ACOS_LINEAR, TEXT_HORIZONTAL_ZERO, nametag_background,
+    nametag_line_backgrounds, nametag_line_left,
 };
 pub use panorama::{MAX_PANORAMA_FACE_SIDE, PanoramaFaces, PanoramaView};
 pub use presentation::{
@@ -119,7 +120,7 @@ pub use ui_textures::{
     UI_SERVER_IMAGE_GROUPS, UI_SERVER_IMAGE_PAGE_OFFSET, UI_SERVER_IMAGE_PAGES,
     UI_SERVER_IMAGE_SIDE, UI_SERVER_UI_PAGES, UI_SESSION_GLYPH_PAGE_OFFSET,
     UI_SESSION_GLYPH_PAGE_SIDE, UI_SESSION_GLYPH_PAGES, UI_SESSION_ICON_PAGE_OFFSET,
-    UI_SHIELD_PAGE_OFFSET, UI_TRIM_PAGE_OFFSET, UiServerImageGroup, UiTextureBucket,
+    UI_SHIELD_PAGE_OFFSET, UI_TRIM_PAGE_OFFSET, UiPageCanvas, UiServerImageGroup, UiTextureBucket,
     UiTextureCatalog, UiTextureFormat, UiTextureLocation, UiTexturePage, UiTexturePlan,
     ui_native_sheet_growth, ui_server_image_group,
 };
@@ -211,9 +212,8 @@ pub use celestial::{
 pub use dropped_item::ItemMeshVertex;
 pub use dropped_item::{
     DYNAMIC_LIGHT_LEVELS, DroppedItemInstance, DroppedItemModel, DynamicLightRun,
-    MAX_DROPPED_ITEM_INSTANCES, MAX_DYNAMIC_ITEM_VERTICES, MAX_ITEM_LAYERS, MAX_ITEM_SPRITE_SIDE,
-    MIN_ITEM_ATLAS_SIDE, TerrainItemInstance, TerrainItemTransition, WHITE_LAYER,
-    dropped_item_transform,
+    MAX_DYNAMIC_ITEM_VERTICES, MAX_ITEM_LAYERS, MAX_ITEM_SPRITE_SIDE, MIN_ITEM_ATLAS_SIDE,
+    TerrainItemInstance, TerrainItemTransition, WHITE_LAYER, dropped_item_transform,
 };
 pub use dropped_item::{
     DroppedItemPose, DroppedItemShape, DroppedItemSpawnPose, mod_dropped_item_transform,
@@ -223,7 +223,7 @@ pub use dropped_item::{rope_color, rope_point, rope_ribbon};
 pub use hand::{
     HAND_ITEM_LAYER_FLAG, HAND_OFFHAND_LAYER_FLAG, HandItemAlphaMode, HandItemAtlas, HandRigLight,
 };
-pub use lightmap::{LightmapInputs, LightmapUniform, darkness_pulse};
+pub use lightmap::{LIGHTMAP_SIDE, LightmapInputs, darkness_pulse, native_lightmap_texels};
 
 pub use viewmodel::{ViewmodelGeometry, ViewmodelSkin};
 pub use weather::{

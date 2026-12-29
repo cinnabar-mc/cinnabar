@@ -14,7 +14,7 @@ use super::control::ControlWindow;
 use super::helpers::valid_storage_window_id;
 use super::{
     Cell, LARGE_STORAGE_SLOT_COUNT, PLAYER_INVENTORY_SLOT_COUNT, PlayerInventoryLedger,
-    SMALL_STORAGE_SLOT_COUNT, StorageWindow,
+    SMALL_STORAGE_SLOT_COUNT, StorageWindow, restatement::BeforeRewrite,
 };
 
 impl PlayerInventoryLedger {
@@ -24,15 +24,22 @@ impl PlayerInventoryLedger {
         self.storage.as_ref()?.open_sequence
     }
 
-    /// Only an event that installs a new window generation sets its FIFO position.
-    pub(crate) fn apply_sequenced(&mut self, event: &InventoryEvent, sequence: u64) {
+    /// Only an event that installs a new window generation sets its FIFO position. Returns
+    /// whether `event` only rewrote cells with what they already held.
+    pub(crate) fn apply_sequenced(&mut self, event: &InventoryEvent, sequence: u64) -> bool {
         let previous = self.storage_generation();
+        let before = BeforeRewrite::of(self, event);
         self.apply(event);
         if let Some(window) = &mut self.storage
             && previous != Some(window.generation)
         {
             window.open_sequence = Some(sequence);
         }
+        let Some(cells) = before.and_then(|before| before.restated_cells(self)) else {
+            return false;
+        };
+        self.confirmed = cells;
+        true
     }
 
     pub fn apply(&mut self, event: &InventoryEvent) {
@@ -54,7 +61,6 @@ impl PlayerInventoryLedger {
         self.admit(event);
         self.refold();
         self.reconcile_personal();
-        self.forget_settled_recovery();
     }
 
     fn admit(&mut self, event: &InventoryEvent) {
@@ -74,7 +80,6 @@ impl PlayerInventoryLedger {
                     self.unconfirmed_virtual_closes.clear();
                     self.controls.personal.desired_open = false;
                     self.controls.storage.desired_open = false;
-                    self.abandoned.clear();
                     self.discard_requests(|_| true);
                 }
                 self.authority = Some(*authority);
@@ -175,7 +180,6 @@ impl PlayerInventoryLedger {
                 }
                 self.confirmed.replace_player(&content.slots[..count]);
                 self.known.fill(true);
-                self.player_resync_required = false;
                 self.surface_refreshed(CellSurface::Player);
             }
             Some(CanonicalCell::Cursor) => {
@@ -183,7 +187,6 @@ impl PlayerInventoryLedger {
                 // remote data addressed to the cursor surface.
                 if let [stack] = content.slots.as_ref() {
                     self.set_authoritative_cell(Cell::Cursor, Held::new(stack));
-                    self.cursor_resync_required = false;
                     self.surface_refreshed(CellSurface::Cursor);
                 } else {
                     self.note_unrouted_container();
@@ -194,14 +197,12 @@ impl PlayerInventoryLedger {
                     self.set_authoritative_cell(Cell::Armor(slot as u8), Held::new(stack));
                 }
                 if content.slots.len() >= ARMOR_CELLS - 1 {
-                    self.armor_resync_required = false;
                     self.surface_refreshed(CellSurface::Armor);
                 }
             }
             Some(CanonicalCell::Offhand) => {
                 if let Some(stack) = content.slots.first() {
                     self.set_authoritative_cell(Cell::Offhand, Held::new(stack));
-                    self.offhand_resync_required = false;
                     self.surface_refreshed(CellSurface::Offhand);
                 } else {
                     self.note_unrouted_container();
@@ -321,12 +322,10 @@ impl PlayerInventoryLedger {
             // A single-cell surface is completely restated by one slot update.
             Cell::Cursor => {
                 self.set_authoritative_cell(Cell::Cursor, Held::new(stack));
-                self.cursor_resync_required = false;
                 self.surface_refreshed(CellSurface::Cursor);
             }
             Cell::Offhand => {
                 self.set_authoritative_cell(Cell::Offhand, Held::new(stack));
-                self.offhand_resync_required = false;
                 self.surface_refreshed(CellSurface::Offhand);
             }
             _ => {
@@ -474,7 +473,6 @@ impl PlayerInventoryLedger {
             identity: None,
             block_container: None,
             superseded_identity: None,
-            resync_required: false,
             closing: false,
         });
         self.confirmed.clear_storage();

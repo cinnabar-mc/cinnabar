@@ -93,6 +93,8 @@ pub struct LoginSettings {
     pub device_view_distance_chunks: u8,
     /// Trusted local archive directory, never sent in the upstream login claims.
     pub resource_pack_cache_dir: Option<std::path::PathBuf>,
+    /// The client ID a login with an account claims instead of the caller's stored one.
+    pub signed_in_client_random_id: Option<ClientRandomId>,
 }
 
 impl Default for LoginSettings {
@@ -108,6 +110,7 @@ impl Default for LoginSettings {
             view_distance_chunks: super::startup::DEFAULT_CHUNK_RADIUS,
             device_view_distance_chunks: render_api::MAX_DEVICE_VIEW_DISTANCE_CHUNKS,
             resource_pack_cache_dir: None,
+            signed_in_client_random_id: None,
         }
     }
 }
@@ -507,14 +510,12 @@ mod tests {
             .unwrap()
             .pop()
             .unwrap();
-        let Some(crate::WorldEvent::Actor(crate::ActorEvent::Skin {
-            skin: crate::PlayerSkin::Standard(received),
-            ..
-        })) = crate::into_world_event(packet, 0).unwrap()
+        let Some(crate::WorldEvent::Actor(crate::ActorEvent::Skin { skin: received, .. })) =
+            crate::into_world_event(packet, 0).unwrap()
         else {
             panic!("skin update")
         };
-        assert_eq!(received.geometry, skin.geometry);
+        assert_eq!(received.unpacked().unwrap().geometry, skin.geometry);
     }
 
     /// A re-vendored codec fails here until the target manifest records its pin.
@@ -547,6 +548,7 @@ mod tests {
                     target: None,
                     client_cache: false,
                     client_data: claims,
+                    signed_in_client_random_id: None,
                 };
                 let encoded = crate::session_wire::encode_connect(&request).unwrap();
                 let decoded: serde_json::Value = serde_json::from_slice(&encoded[1..]).unwrap();
@@ -604,6 +606,7 @@ mod tests {
                 Some(&skin),
                 &settings,
             ),
+            signed_in_client_random_id: None,
         };
         let encoded = crate::session_wire::encode_connect(&request).unwrap();
         let received = crate::session_wire::decode_connect(&encoded).unwrap();
@@ -777,6 +780,7 @@ mod tests {
                     None,
                     &settings,
                 ),
+                signed_in_client_random_id: None,
             };
             let encoded = crate::session_wire::encode_connect(&request).unwrap();
             let received = crate::session_wire::decode_connect(&encoded).unwrap();

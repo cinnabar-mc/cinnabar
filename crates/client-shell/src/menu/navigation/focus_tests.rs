@@ -12,8 +12,17 @@ use {
         MenuClipboard, MenuRuntime,
         input::{drive_menu_input, mode::MenuInputMode},
     },
-    launcher::menu::{MenuAction, MenuScreen, settings_options::SettingId},
+    launcher::menu::{
+        MenuAction, MenuScreen,
+        server_list::{SectionStep, ServerGroup, ServerListAction, ServerRow},
+        settings_options::SettingId,
+    },
 };
+
+/// A row of the saved section.
+fn saved(index: usize) -> ServerRow {
+    ServerRow::new(ServerGroup::Saved, index)
+}
 
 /// Paints the current screen and lets input consume its enabled controls.
 fn draw(app: &mut App) {
@@ -451,14 +460,15 @@ fn arrow_down_from_add_server_walks_the_server_list_and_stops_at_its_end() {
         key(&mut app, window, KeyCode::ArrowDown);
         let focused = app.world().resource::<MenuRuntime>().view().focused_action;
         match focused {
-            Some(MenuAction::SelectSaved(index)) => {
-                rows.push(index);
+            Some(MenuAction::SelectServer(row)) => {
+                assert_eq!(row.group, ServerGroup::Saved);
+                rows.push(row.index);
                 assert!(
                     app.world()
                         .resource::<UiPresentationResource>()
-                        .menu_action_bounds(MenuAction::SelectSaved(index))
+                        .menu_action_bounds(MenuAction::SelectServer(row))
                         .is_some(),
-                    "focused row {index} is scrolled into view"
+                    "focused row {row:?} is scrolled into view"
                 );
             }
             Some(MenuAction::ServerList(_)) => {}
@@ -469,7 +479,7 @@ fn arrow_down_from_add_server_walks_the_server_list_and_stops_at_its_end() {
     assert_eq!(rows, (0..SAVED).collect::<Vec<_>>());
     assert_eq!(
         app.world().resource::<MenuRuntime>().view().focused_action,
-        Some(MenuAction::SelectSaved(SAVED - 1)),
+        Some(MenuAction::SelectServer(saved(SAVED - 1))),
         "focus stops at the bottom of the list instead of wrapping"
     );
 }
@@ -493,32 +503,105 @@ fn server_focus_moves_through_the_pin_to_play_and_back() {
                 });
         }
         menu.activate(MenuAction::Navigate(MenuScreen::Servers));
-        menu.activate(MenuAction::SelectSaved(3));
+        menu.activate(MenuAction::SelectServer(saved(3)));
     }
     draw(&mut app);
     {
         let mut menu = app.world_mut().resource_mut::<MenuRuntime>();
         menu.nav.input_mode = MenuInputMode::Keyboard;
-        menu.focus_pointer(MenuAction::SelectSaved(3));
+        menu.focus_pointer(MenuAction::SelectServer(saved(3)));
     }
     let focused = |app: &App| app.world().resource::<MenuRuntime>().view().focused_action;
     use KeyCode::{ArrowLeft, ArrowRight, Enter};
-    use MenuAction::{PlaySaved, SelectSaved, ToggleFavorite};
+    use MenuAction::{PlaySaved, SelectServer, ToggleServerPin};
     for (input, expected) in [
-        (ArrowRight, ToggleFavorite(3)),
-        (Enter, ToggleFavorite(3)),
+        (ArrowRight, ToggleServerPin(saved(3))),
+        (Enter, ToggleServerPin(saved(3))),
         (ArrowRight, PlaySaved(3)),
         (ArrowRight, PlaySaved(3)),
-        (ArrowLeft, ToggleFavorite(3)),
-        (ArrowLeft, SelectSaved(3)),
-        (ArrowLeft, SelectSaved(3)),
-        (ArrowRight, ToggleFavorite(3)),
+        (ArrowLeft, ToggleServerPin(saved(3))),
+        (ArrowLeft, SelectServer(saved(3))),
+        (ArrowLeft, SelectServer(saved(3))),
+        (ArrowRight, ToggleServerPin(saved(3))),
         (ArrowRight, PlaySaved(3)),
     ] {
         key(&mut app, window, input);
         assert_eq!(focused(&app), Some(expected), "after {input:?}");
     }
     assert!(app.world().resource::<MenuRuntime>().catalog.servers[3].favorite);
+}
+
+#[test]
+fn a_focused_section_header_moves_its_section_from_the_keyboard_and_keeps_focus() {
+    let (mut app, window) = fixture_with(client_ui::test_support::mini_engine_presentation());
+    let header = |group| MenuAction::ServerList(ServerListAction::Toggle(group));
+    let step = |step| MenuAction::StepServerGroup(ServerGroup::Saved, step);
+    {
+        let mut menu = app.world_mut().resource_mut::<MenuRuntime>();
+        menu.catalog
+            .servers
+            .extend((0..30).map(|index| launcher::menu::view::SavedServer {
+                name: format!("Server {index}"),
+                address: format!("127.0.0.{index}:19132"),
+                favorite: false,
+                last_joined_unix: 0,
+            }));
+        menu.catalog.featured = vec![launcher::menu::MenuServerCard {
+            name: "Featured".into(),
+            address: "featured.test:19132".into(),
+            caption: String::new(),
+            image_path: String::new(),
+            icon: None,
+        }]
+        .into();
+        menu.activate(MenuAction::Navigate(MenuScreen::Servers));
+    }
+    draw(&mut app);
+    {
+        let mut menu = app.world_mut().resource_mut::<MenuRuntime>();
+        menu.nav.input_mode = MenuInputMode::Keyboard;
+        menu.focus_pointer(header(ServerGroup::Saved));
+    }
+    draw(&mut app);
+    let order = |app: &App| {
+        let menu = app.world().resource::<MenuRuntime>();
+        let listed = menu
+            .catalog
+            .server_rows()
+            .listed_groups(menu.preferences.settings_options.server_list());
+        (listed, menu.view().focused_action)
+    };
+    use KeyCode::{ArrowLeft, ArrowRight, Enter};
+    use ServerGroup::{Featured, Saved};
+    for (input, listed, focused) in [
+        // At the top of the list only Move Down is offered.
+        (ArrowRight, [Saved, Featured], step(SectionStep::Down)),
+        (Enter, [Featured, Saved], step(SectionStep::Down)),
+        (Enter, [Featured, Saved], step(SectionStep::Down)),
+        (ArrowLeft, [Featured, Saved], step(SectionStep::Up)),
+        (Enter, [Saved, Featured], step(SectionStep::Up)),
+        (ArrowLeft, [Saved, Featured], header(Saved)),
+    ] {
+        key(&mut app, window, input);
+        assert_eq!(
+            order(&app),
+            (listed.to_vec(), Some(focused)),
+            "after {input:?}"
+        );
+        assert!(
+            app.world()
+                .resource::<UiPresentationResource>()
+                .menu_action_bounds(header(Saved))
+                .is_some(),
+            "the moved section's header stays in view"
+        );
+    }
+    assert!(
+        app.world()
+            .resource::<MenuRuntime>()
+            .preferences
+            .settings_dirty
+    );
 }
 
 #[test]
@@ -624,7 +707,9 @@ fn down_from_play_reads_each_part_of_the_details() {
                 ..Default::default()
             },
         );
-        menu.catalog.feeds.selected_featured = Some(0);
+        menu.catalog
+            .feeds
+            .select(ServerRow::new(ServerGroup::Featured, 0));
         menu.activate(MenuAction::Navigate(MenuScreen::Servers));
     }
     draw(&mut app);
@@ -632,7 +717,7 @@ fn down_from_play_reads_each_part_of_the_details() {
         .world()
         .resource::<UiPresentationResource>()
         .visible_menu_actions()
-        .find(|action| matches!(action, MenuAction::PlayFeatured(_)))
+        .find(|action| matches!(action, MenuAction::PlayCatalog(_)))
         .expect("the details draw a Play button");
     {
         let mut menu = app.world_mut().resource_mut::<MenuRuntime>();

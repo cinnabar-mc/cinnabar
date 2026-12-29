@@ -1,6 +1,6 @@
 //! Projects the showing script screen from its store property into the OreUI form.
 
-use oreui::data_driven_screen::{DataDrivenForm, FormEntry, FormItem};
+use oreui::data_driven_screen::{DataDrivenForm, DropdownOption, FormEntry, FormItem};
 use protocol::ddui::{
     ControlKind, CustomFormView, DataValue, FormControl, MessageBoxView, ScreenButton, ScreenText,
     ScriptedScreen,
@@ -14,8 +14,8 @@ use super::ActiveScreen;
 pub(super) enum ItemTarget {
     /// A custom form control, by its layout index.
     Control { index: usize, kind: TargetKind },
-    /// A message box button; `true` for button 2.
-    MessageButton(bool),
+    /// A button that reports a press and closes the screen.
+    ClosingButton(&'static str),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -30,6 +30,8 @@ pub(super) enum TargetKind {
 /// One drawn form and the target behind each of its items, aligned with `form.items`.
 pub(super) struct Projection {
     pub(super) form: DataDrivenForm,
+    /// Escape and Back press the enabled footer even when its corner shortcut is hidden.
+    pub(super) close_button_enabled: bool,
     pub(super) targets: Vec<Option<ItemTarget>>,
 }
 
@@ -87,12 +89,28 @@ impl UiRuntime {
                 kind,
             }));
         }
+        let close_button_enabled = view.close_button.is_some_and(|button| !button.disabled);
+        if let Some(button) = view.close_button {
+            // Layout indices are strictly below the array length, even for sparse maps.
+            items.push(FormEntry {
+                key: usize::MAX,
+                item: FormItem::Button {
+                    label: self.screen_text(button.label),
+                    enabled: close_button_enabled,
+                },
+            });
+            targets.push(Some(ItemTarget::ClosingButton(
+                protocol::ddui::CLOSE_BUTTON_CLICKS,
+            )));
+        }
         Some(Projection {
             form: DataDrivenForm {
                 title: self.screen_text(view.title),
-                close: view.close_button.map(|button| !button.disabled),
+                close: (view.top_close_button_visible && view.close_button.is_some())
+                    .then_some(close_button_enabled),
                 items,
             },
+            close_button_enabled,
             targets,
         })
     }
@@ -105,8 +123,22 @@ impl UiRuntime {
             ControlKind::Header(value) => (FormItem::Header(text(*value)), None),
             ControlKind::Label(value) => (FormItem::Label(text(*value)), None),
             ControlKind::Divider => (FormItem::Divider, None),
-            // Pack images are not drawn yet; they keep the spacer's place.
-            ControlKind::Spacer | ControlKind::Image { .. } => (FormItem::Spacer, None),
+            ControlKind::Spacer => (FormItem::Spacer, None),
+            ControlKind::Image {
+                src: Some(src),
+                pack: Some(pack),
+                width,
+                ..
+            } => (
+                FormItem::Image {
+                    src: (*src).into(),
+                    pack: (*pack).into(),
+                    fraction: width.filter(|w| *w > 0.0 && *w <= 1.0).unwrap_or(1.0) as f32,
+                    icon: None,
+                },
+                None,
+            ),
+            ControlKind::Image { .. } => (FormItem::Spacer, None),
             ControlKind::Button(button) => (
                 FormItem::Button {
                     label: text(button.label),
@@ -172,7 +204,13 @@ impl UiRuntime {
                     FormItem::Dropdown {
                         label: text(*label),
                         description: description(*about),
-                        options: items.iter().map(|item| text(item.label)).collect(),
+                        options: items
+                            .iter()
+                            .map(|item| DropdownOption {
+                                label: text(item.label),
+                                description: description(item.description),
+                            })
+                            .collect(),
                         selected,
                         enabled: !disabled && !items.is_empty(),
                     },
@@ -218,7 +256,9 @@ impl UiRuntime {
                     enabled: !disabled,
                 },
             });
-            targets.push(Some(ItemTarget::MessageButton(second)));
+            targets.push(Some(ItemTarget::ClosingButton(
+                MessageBoxView::button_path(second),
+            )));
         }
         Some(Projection {
             form: DataDrivenForm {
@@ -226,6 +266,7 @@ impl UiRuntime {
                 close: None,
                 items,
             },
+            close_button_enabled: false,
             targets,
         })
     }

@@ -309,6 +309,8 @@ struct Caches {
     occluded: bool,
     /// Opaque cells the production occlusion proof tests bounds against.
     wall: Option<fn([i32; 3]) -> bool>,
+    /// Terrain proofs the sampler has asked for.
+    proofs: std::cell::Cell<u32>,
     equipment: Option<EquipmentRuntime>,
     cape_reach: f32,
     remote_hats: Vec<RemoteHat>,
@@ -383,6 +385,7 @@ impl Caches {
                 profiler: None,
             },
             |_, view, low, high| {
+                self.proofs.set(self.proofs.get() + 1);
                 self.occluded
                     || self.wall.is_some_and(|wall| {
                         meshing::occlusion::OcclusionBudget::default().hides_box(
@@ -466,9 +469,9 @@ fn assert_player_capacity(custom_model: bool, offscreen: usize) {
     }
 }
 
-/// Later runtime ids stand nearer, so admission by runtime id would keep exactly the wrong bodies.
+/// Later runtime ids stand nearer, so admission by runtime id would keep exactly the wrong skins.
 #[test]
-fn crowds_past_the_skin_arrays_draw_the_nearest_players_and_never_sample_the_rest() {
+fn crowds_past_the_skin_arrays_draw_everyone_and_keep_the_nearest_skins() {
     let slots = render_model::MAX_PLAYER_SKIN_SLOTS as u64;
     let (assets, artwork) = catalog(Some("query.frame_alpha < 0.75"), true, "Geometry.default");
     for count in [150, slots + 8] {
@@ -481,26 +484,19 @@ fn crowds_past_the_skin_arrays_draw_the_nearest_players_and_never_sample_the_res
         let (sampled, _) = Caches::default().sample(&stream, &artwork, 0.5);
         let batch =
             select_actor_presentations(sampled.local_runtime_id, false, None, sampled.remotes);
-        let mut drawn: Vec<_> = batch
-            .submissions
-            .iter()
-            .filter(|draw| draw.route != ActorRigRoute::NoDraw)
-            .map(|draw| draw.input.identity.runtime_id)
-            .collect();
-        drawn.sort_unstable();
-        let first_drawn = count.saturating_sub(slots) + 1;
-        assert!(
-            drawn.iter().copied().eq(first_drawn..=count),
-            "{count} players: only the farthest may be dropped, drew {drawn:?}"
-        );
-        let mut frame = sampled.render_frame.unwrap();
-        for id in 1..=count {
-            let before = frame.remaining_ops();
-            frame.layers(id).unwrap();
+        assert_eq!(batch.submissions.len() as u64, count);
+        // The default skin takes one of the slots once they run out.
+        let own = if count > slots { slots - 1 } else { count };
+        for draw in &batch.submissions {
+            let id = draw.input.identity.runtime_id;
+            assert_ne!(draw.route, ActorRigRoute::NoDraw, "{count} players: {id}");
+            let protocol::PlayerSkin::Standard(listed) = skin(id, false) else {
+                unreachable!()
+            };
             assert_eq!(
-                frame.remaining_ops() == before,
-                id >= first_drawn,
-                "{count} players: actor {id} is sampled only when drawn"
+                batch.skin_layers[draw.texture_layer as usize] == listed.rgba8,
+                id > count - own,
+                "{count} players: only the farthest may wear the default, not {id}"
             );
         }
     }
@@ -841,6 +837,7 @@ fn remote_body_batches_keep_serial_order_layers_and_budget() {
             sampled.java_posed,
             sampled.remote_skin_layers,
             sampled.remote_equipment,
+            sampled.remotes,
         );
     }
 }
@@ -952,6 +949,100 @@ fn mobs_between_players_keep_one_pose_sample_in_admission_order() {
             frame.remaining_ops(),
             "{choice}"
         );
+    }
+}
+
+/// Players posed while they are admitted must not split the rest into small batches.
+#[test]
+fn emoting_players_leave_the_others_in_one_pose_sample() {
+    const PLAYERS: u64 = 24;
+    let (assets, artwork) = catalog(Some("query.frame_alpha < 0.75"), true, "Geometry.default");
+    let world = || {
+        crowd_world(
+            &assets,
+            PLAYERS,
+            |id| skin(id, false),
+            |id| [0.0, 0.0, -4.0 - id as f32],
+        )
+    };
+    let (serial, batched) = (world(), world());
+    let mut caches = Caches {
+        remote_emotes: (1..=PLAYERS)
+            .filter(|id| id.is_multiple_of(3))
+            .map(|runtime_id| RemoteEmote {
+                runtime_id,
+                spawn_revision: batched
+                    .authority()
+                    .actor(runtime_id)
+                    .unwrap()
+                    .spawn_revision,
+                emote: cosmetics::test_support::playback_emote(),
+                elapsed: 0.1,
+            })
+            .collect(),
+        ..Default::default()
+    };
+    let before = bodies::PLAYER_SAMPLES.get();
+    let (sampled, _) = caches.sample(&batched, &artwork, 0.5);
+    assert_eq!(bodies::PLAYER_SAMPLES.get() - before, 1);
+    let drawn = sampled
+        .remotes
+        .iter()
+        .map(|body| body.submission.input.identity.runtime_id);
+    assert!(drawn.eq(1..=PLAYERS), "bodies stay nearest first");
+    let mut frame = serial.authority().actor_render_frame(0.5);
+    for id in (1..=PLAYERS).filter(|id| !sampled.remote_emote_poses.contains_key(id)) {
+        frame.layers_with_skin(id);
+    }
+    assert_eq!(
+        sampled.render_frame.as_ref().unwrap().remaining_ops(),
+        frame.remaining_ops()
+    );
+}
+
+/// Model slots run out in distance order, whether a body is posed at once or in the batch.
+#[test]
+fn a_farther_immediate_player_never_takes_a_nearer_players_model() {
+    let far = MAX_SKIN_RIGS as u64 + 1;
+    let (assets, artwork) = catalog(None, true, "Geometry.default");
+    let stream = crowd_world(
+        &assets,
+        far,
+        |id| skin(id, true),
+        |id| [0.0, 0.0, -4.0 - id as f32 * 0.04],
+    );
+    let emote = RemoteEmote {
+        runtime_id: far,
+        spawn_revision: stream.authority().actor(far).unwrap().spawn_revision,
+        emote: cosmetics::test_support::playback_emote(),
+        elapsed: 0.1,
+    };
+    for (what, mut caches) in [
+        (
+            "emoting",
+            Caches {
+                remote_emotes: vec![emote],
+                ..Default::default()
+            },
+        ),
+        (
+            "covered",
+            Caches {
+                coverage: vec![far],
+                ..Default::default()
+            },
+        ),
+    ] {
+        let (sampled, geometries) = caches.sample(&stream, &artwork, 0.5);
+        assert_eq!(sampled.remotes.len(), far as usize, "{what}");
+        assert_eq!(geometries.len(), MAX_SKIN_RIGS, "{what}");
+        let undrawn: Vec<_> = sampled
+            .remotes
+            .iter()
+            .filter(|body| body.submission.route == ActorRigRoute::NoDraw)
+            .map(|body| body.submission.input.identity.runtime_id)
+            .collect();
+        assert_eq!(undrawn, [far], "{what}");
     }
 }
 

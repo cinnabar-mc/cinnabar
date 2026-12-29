@@ -4,13 +4,18 @@ use super::*;
 use protocol::Packet;
 
 #[tokio::test]
-async fn status_only_delimiters_reach_the_writer_and_keep_its_failure_path() {
+async fn status_only_delimiters_report_startup_initialization_only_after_a_successful_write() {
     struct Opportunities {
         observed: Arc<Mutex<Vec<(usize, bool)>>>,
         fail: bool,
     }
     impl OutboundSession for Opportunities {
         type Error = &'static str;
+
+        // The first cache opportunity takes the one-shot initialization packets.
+        fn initialization_pending(&self) -> bool {
+            self.observed.lock().unwrap().is_empty()
+        }
 
         /// Records the actual write boundary and optionally models a stopped writer.
         async fn send_batch(
@@ -39,6 +44,7 @@ async fn status_only_delimiters_reach_the_writer_and_keep_its_failure_path() {
             .unwrap();
         drop(commands);
         let (hooks, mut received) = mpsc::unbounded_channel();
+        let (controls, mut events) = mpsc::channel::<NetworkControlEvent>(1);
         let (_shutdown, shutdown_rx) = watch::channel(false);
         super::super::outbound::run_outbound(super::super::outbound::OutboundRuntime {
             outbound: Opportunities {
@@ -46,7 +52,7 @@ async fn status_only_delimiters_reach_the_writer_and_keep_its_failure_path() {
                 fail,
             },
             commands: receiver,
-            control_event_tx: mpsc::channel::<NetworkControlEvent>(1).0,
+            control_event_tx: controls,
             hooks,
             shutdown_rx,
             experience_gate: Arc::default(),
@@ -66,7 +72,12 @@ async fn status_only_delimiters_reach_the_writer_and_keep_its_failure_path() {
                 hook,
                 super::super::outbound::PumpHook::CommandsClosed
             ));
+            assert!(matches!(
+                events.try_recv(),
+                Ok(NetworkControlEvent::StartupInitializationSent)
+            ));
         }
+        assert!(events.try_recv().is_err());
     }
 }
 
@@ -887,20 +898,18 @@ fn command_queued_during_a_blocked_inbound_decode_is_written_before_the_decode_e
     );
 }
 
-/// Ordinary gameplay packet families keep call order and share the explicit frame boundary.
-#[test]
-fn gameplay_packet_families_share_a_batch_in_admission_order() {
-    let (handle, mut captured) = NetworkHandle::stub_capturing_packets();
-    let movement = protocol::player_auth_input(protocol::PlayerAuthInputSnapshot {
-        tick: 11,
+/// A movement packet with a nonzero body and head rotation.
+fn movement_packet(tick: u64) -> Packet {
+    protocol::player_auth_input(protocol::PlayerAuthInputSnapshot {
+        tick,
         position: [0.0; 3],
         delta: [0.0; 3],
         move_vector: [0.0; 2],
         analogue_move_vector: [0.0; 2],
         raw_move_vector: [0.0; 2],
-        pitch: 0.0,
-        yaw: 0.0,
-        head_yaw: 0.0,
+        pitch: 15.0,
+        yaw: 64.0,
+        head_yaw: 64.0,
         interact_rotation: [0.0, 0.0],
         camera_orientation: [0.0, 0.0, 1.0],
         flags: protocol::PlayerInputFlags::NONE,
@@ -908,7 +917,94 @@ fn gameplay_packet_families_share_a_batch_in_admission_order() {
         interaction_model: protocol::PlayerInteractionModel::Crosshair,
         vehicle: None,
     })
-    .unwrap();
+    .unwrap()
+}
+
+/// Initialization can overtake a retried input or precede an already queued batch.
+#[tokio::test]
+async fn joining_angles_follow_initialization_in_send_order() {
+    struct Startup {
+        pending: bool,
+        sent: mpsc::UnboundedSender<Packet>,
+    }
+
+    impl OutboundSession for Startup {
+        type Error = &'static str;
+
+        fn initialization_pending(&self) -> bool {
+            self.pending
+        }
+
+        fn take_finish_loading(&mut self) -> Vec<Packet> {
+            assert!(std::mem::take(&mut self.pending));
+            vec![test_packet()]
+        }
+
+        async fn send_batch(
+            &mut self,
+            mut packets: Vec<Packet>,
+            opportunity: Option<simulation_clock::Moment>,
+        ) -> Result<(), Self::Error> {
+            if opportunity.is_some() {
+                packets.extend(self.take_finish_loading());
+            }
+            for packet in packets {
+                self.sent.send(packet).unwrap();
+            }
+            Ok(())
+        }
+    }
+
+    for recovery in [false, true] {
+        let (mut handle, _) = NetworkHandle::stub();
+        let (commands, receiver) = mpsc::channel(8);
+        handle.commands = commands;
+        let later = movement_packet(12);
+        handle.send_movement_packet(movement_packet(11)).unwrap();
+        if recovery {
+            handle.advance_simulation(simulation_clock::TICK_DURATION);
+            handle.flush_frame();
+        } else {
+            assert!(handle.finish_loading());
+        }
+        handle.send_movement_packet(later.clone()).unwrap();
+        handle.flush_frame();
+        drop(handle);
+
+        let (sent, mut written) = mpsc::unbounded_channel();
+        let (controls, _events) = mpsc::channel::<NetworkControlEvent>(1);
+        let (hooks, _hooks) = mpsc::unbounded_channel();
+        let (_shutdown, shutdown_rx) = watch::channel(false);
+        super::super::outbound::run_outbound(super::super::outbound::OutboundRuntime {
+            outbound: Startup {
+                pending: true,
+                sent,
+            },
+            commands: receiver,
+            control_event_tx: controls,
+            hooks,
+            shutdown_rx,
+            experience_gate: Arc::default(),
+            trace_line: |_: u64, _: &Packet| None::<String>,
+            write_trace: |_: &str| {},
+            fast_transfer_action_marker: None,
+        })
+        .await;
+
+        let first = protocol::player_auth_input_trace_sample(&written.try_recv().unwrap()).unwrap();
+        assert_eq!(first.tick, 11);
+        assert_eq!([first.pitch, first.yaw, first.head_yaw], [0.0, 0.0, 64.0]);
+        assert_eq!(written.try_recv().unwrap(), test_packet());
+        assert_eq!(written.try_recv().unwrap(), later);
+        assert!(written.try_recv().is_err());
+    }
+}
+
+/// Ordinary gameplay packet families keep call order and share the explicit frame boundary.
+#[test]
+fn gameplay_packet_families_share_a_batch_in_admission_order() {
+    let (handle, mut captured) = NetworkHandle::stub_capturing_packets();
+    let movement = movement_packet(11);
     let transaction = protocol::click_air_packet(
         protocol::HeldItemRequest {
             hand: protocol::ItemUseHand::Mainhand,

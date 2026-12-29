@@ -336,7 +336,7 @@ id = "actors-preview-worn-models"
 kind = "unverified"
 gate = "P4.3-RIGS"
 paths = ["crates/client-ui/src/ui_runtime/presentation/gui_models/live_equipment.rs"]
-summary = "Custom worn models on the HUD doll and inventory player have no retail comparison."
+summary = "Custom worn models on the inventory player and HUD doll, and held items and alternate player models on the HUD doll, lack matched retail captures."
 closes_when = "Matched captures pass for both views."
 
 [[gap]]
@@ -405,10 +405,10 @@ closes_when = "Each draws without a cap and matches a retail side-by-side, inclu
 
 [[gap]]
 id = "actors-hidden-held-item-icon"
-kind = "defect"
+kind = "unverified"
 gate = "P4.5-ITEM-ACTIONS"
 paths = ["crates/client-presentation/src/presentation/equipment/runtime/modern.rs"]
-summary = "A pack's held model that draws nothing still falls back to its icon in the main hand, without a pack player model or with empty geometry, where native shows none; arm and offhand timing while equipping lacks a retail comparison."
+summary = "Icon suppression for hidden held models and the timing of the arms and offhand during equip lack a matched retail comparison."
 closes_when = "An active attachable suppresses the icon in either hand and a matched retail capture agrees."
 
 [[gap]]
@@ -469,6 +469,14 @@ summary = "The held-item dip lacks a rendered comparison, 1.12's dip on a count 
 closes_when = "Matched captures pass."
 
 [[gap]]
+id = "actors-repeated-animation-roots"
+kind = "unverified"
+gate = "P4.3-RIGS"
+paths = ["crates/pack-compiler/entity/src/entity/animation/rig.rs"]
+summary = "Repeated clip and controller weights lack a live comparison across changes in skin ID."
+closes_when = "The same roots activate in the same order on both clients."
+
+[[gap]]
 id = "actors-missing-root-weights"
 kind = "unverified"
 gate = "P4.3-RIGS"
@@ -491,6 +499,22 @@ gate = "P4.3-RIGS"
 paths = ["crates/client-world/src/actor_store/player_appearance.rs", "crates/client-world/src/actor_store/skin_update.rs", "crates/actor-animation/src/skin_preparation.rs"]
 summary = "Server-modified skins, including standard 64-pixel ones and those a server gives the local player, received skin transparency and the animations skins replace lack in-game qualification."
 closes_when = "Matched in-game captures pass."
+
+[[gap]]
+id = "actors-skin-low-memory"
+kind = "provisional"
+gate = "P4.3-RIGS"
+paths = ["crates/client-world/src/actor_store/profiles.rs", "crates/client-world/src/actor_store/skin_unpacking.rs"]
+summary = "Skins past our fixed roster and spawned-player memory budgets show the default, where native leaves out other players' skins while the device is short of memory."
+closes_when = "Low-memory devices leave out the same skins as native."
+
+[[gap]]
+id = "actors-skin-texture-pressure"
+kind = "provisional"
+gate = "P4.3-RIGS"
+paths = ["crates/client-presentation/src/presentation/actors/residency.rs"]
+summary = "When one frame's player textures exceed the GPU budget, the farthest players wear the default skin on their own model; what retail draws there is unverified."
+closes_when = "A matched crowd draws as retail."
 
 [[gap]]
 id = "actors-skin-fallback"
@@ -523,6 +547,22 @@ gate = "P4.3-RIGS"
 paths = ["crates/actor-animation/src/skin/clips.rs", "crates/assets/src/skin_geometry.rs"]
 summary = "A skin's resource patch cannot replace animation controllers, hide armor, disable attachables or unlight the held item, and it cannot name an animation that only another entity plays."
 closes_when = "Each field acts as in retail and any pack animation resolves."
+
+[[gap]]
+id = "actors-server-animation-history"
+kind = "unverified"
+gate = "P4.3-RIGS"
+paths = ["crates/actor-animation/src/server_animation.rs"]
+summary = "An actor refuses new server animations when all 32 definitions are live or reachable, and this limit lacks a retail comparison."
+closes_when = "Matched runs confirm admission, later transitions and blend timing across the limit."
+
+[[gap]]
+id = "actors-controller-blend-frames"
+kind = "unverified"
+gate = "P4.3-RIGS"
+paths = ["crates/actor-animation/src/tick/controller.rs", "crates/actor-animation/src/pose.rs"]
+summary = "Multi-clip transitions lack matched retail frames, and shortest-path blends do not compose nested controller poses."
+closes_when = "Matched captures confirm entry, interruption and exit for direct clips and nested controllers."
 
 [[gap]]
 id = "actors-controller-instances"
@@ -751,6 +791,22 @@ summary = "Shields lack custom model-part trees, glint shading, third-person idl
 closes_when = "Each matches native."
 
 [[gap]]
+id = "actors-invisible-drops"
+kind = "unverified"
+gate = "P4.5-ITEM-ACTIONS"
+paths = ["crates/client-world/src/actor_store/dropped.rs"]
+summary = "Invisible item actors carrying a visible rider lack a matched ground and pickup capture."
+closes_when = "Both clients draw only the rider while the item is hidden."
+
+[[gap]]
+id = "actors-dropped-item-growth"
+kind = "unverified"
+gate = "P4.5-ITEM-ACTIONS"
+paths = ["crates/client-world/src/actor_store/dropped.rs", "crates/render/src/dropped_item_render/batching.rs"]
+summary = "Scenes with more than 1,024 dropped copies lack matched retail frames and hardware timings during instance buffer growth."
+closes_when = "Matched captures show the same visible drops and hardware frame times stay within budget."
+
+[[gap]]
 id = "actors-dropped-items"
 kind = "defect"
 gate = "P4.5-ITEM-ACTIONS"
@@ -802,8 +858,8 @@ closes_when = "Each matches native."
 id = "actors-custom-block-items"
 kind = "defect"
 gate = "P4.5-ITEM-ACTIONS"
-paths = ["crates/client-presentation/src/presentation/equipment/runtime/block_items.rs", "docs/reference/carried-block-textures.md"]
-summary = "Custom block items lack full texture resolution, non-cube shapes, tint, animation and matched inventory and held presentation."
+paths = ["crates/client-presentation/src/presentation/equipment/runtime/block_items.rs", "crates/render-model/src/equipment/blocks.rs", "docs/reference/carried-block-textures.md"]
+summary = "Custom block items still lack some textures, shapes and tints, and held flipbook timing and blending lack a matched retail capture."
 closes_when = "Every remaining shape matches."
 
 [[gap]]
@@ -961,6 +1017,22 @@ closes_when = "Both follow native registration."
 
 # Actor materials
 [[gap]]
+id = "actors-hurt-color-frames"
+kind = "unverified"
+gate = "P4.3-RIGS"
+paths = ["crates/actor-animation/src/render.rs", "crates/client-presentation/src/presentation/entity_layers.rs", "crates/client-presentation/src/presentation/equipment/runtime/style.rs"]
+summary = "Transparent hurt colours on body and worn layers and the dragon's death mask lack matched retail frames."
+closes_when = "Captures match through damage and recovery and at fractional ticks during the death dissolve."
+
+[[gap]]
+id = "actors-blended-emissive"
+kind = "unverified"
+gate = "P4.3-RIGS"
+paths = ["crates/render/src/actor.wesl"]
+summary = "Blended emissive-only materials lack matched retail frames and hardware performance measurements."
+closes_when = "Alpha endpoints and fractional texels match retail and the actor crowd meets its frame budget."
+
+[[gap]]
 id = "actors-declared-material-states"
 kind = "provisional"
 gate = "P4.3-RIGS"
@@ -1005,7 +1077,7 @@ id = "actors-nametag-frames"
 kind = "unverified"
 gate = "P4.4-LIVE-ACTOR"
 paths = ["docs/reference/nametag-rendering.md", "crates/render/src/nametag_render.rs"]
-summary = "Name tags lack matched frames for placement, budgets, colour, depth and oversized server cosmetics; background opacity was checked only on Windows at one size and scale."
+summary = "Name tags lack matched frames for multiline plate bounds, packed billboard angles, placement, budgets, colour, depth and oversized server cosmetics; background opacity was checked only on Windows at one size and scale."
 closes_when = "Frames match on each platform and display scale."
 
 [[gap]]

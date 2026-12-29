@@ -10,11 +10,14 @@ package redact
 import (
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/netip"
 	"regexp"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/sandertv/gophertunnel/minecraft/service"
 )
 
 //go:embed rules.json
@@ -126,7 +129,13 @@ func Error(err error) string {
 	if err == nil {
 		return ""
 	}
-	message := Text(err.Error())
+	message := err.Error()
+	// A service's response may name the account, so only its status is logged.
+	if answer := (*service.ResponseError)(nil); errors.As(err, &answer) {
+		bare := service.ResponseError{Method: answer.Method, URL: answer.URL, Status: fmt.Sprintf("HTTP %d", answer.StatusCode)}
+		message = strings.ReplaceAll(message, answer.Error(), bare.Error())
+	}
+	message = Text(message)
 	if len(message) <= maxLoggedError {
 		return message
 	}

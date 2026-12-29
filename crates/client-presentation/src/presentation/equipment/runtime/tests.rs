@@ -1054,6 +1054,7 @@ fn owner_layer(
         multitexture: None,
         color: [1.0; 4],
         overlay: [0.0; 4],
+        suppress_overlay: false,
         hidden_bones: Arc::from([]),
         uv_anim: render_model::IDENTITY_UV_ANIM,
         geometry,

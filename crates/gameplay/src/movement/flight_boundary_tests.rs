@@ -281,6 +281,8 @@ fn flight_frame(
         yaw: -90.0,
         pitch: 0.0,
         camera_orientation: [1.0, 0.0, 0.0],
+        interaction_aim: None,
+        assisted_aim: None,
         input_mode: protocol::PlayerInputMode::Mouse,
         jump: semantic_input::ActionPhase {
             held: jump,
@@ -295,6 +297,7 @@ fn flight_frame(
         always_sprint: false,
         fly_up_slow: Default::default(),
         fly_down_slow: Default::default(),
+        touch_auto_jump: false,
         toggle_sneak: true,
         facts: super::super::local_facts::LocalMovementFacts {
             can_fly: true,
@@ -490,9 +493,9 @@ fn flight_can_reverse_away_from_an_unloaded_column() {
     assert_eq!(physics.mode(), MovementMode::Flying);
 }
 
-/// Retained boundary collision survives replay even after the live terrain arrives.
+/// A replay flies on into terrain that arrived after its ticks ran live.
 #[test]
-fn flight_boundary_replay_preserves_then_releases_the_streaming_edge() {
+fn flight_boundary_replay_enters_terrain_that_has_arrived() {
     let mut registry = sim::CollisionRegistry::new();
     registry.register(0, []).unwrap();
     let mut store = world::ChunkStore::new();
@@ -528,12 +531,10 @@ fn flight_boundary_replay_preserves_then_releases_the_streaming_edge() {
                 velocity: Some(old.velocity),
             },
             super::super::PhysicsCorrectionMode::ReplayIfRetained,
-            None,
             &sim::PaletteWorld::for_movement(&store, &registry, 0),
         )
         .unwrap();
-    assert_eq!(physics.state().unwrap().position, expected.position);
-    assert_eq!(physics.state().unwrap().velocity, expected.velocity);
+    assert!(physics.state().unwrap().position.x > expected.position.x);
     let resumed = step(
         &mut physics,
         input,

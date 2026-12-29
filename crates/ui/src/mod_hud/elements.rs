@@ -1,26 +1,46 @@
 //! Vanilla HUD elements a mod may observe and hide, and the HUD root it lays out against.
 
-/// Vanilla HUD elements a mod may read and hide, in the WIT enum order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum VanillaElement {
-    Crosshair,
-    StatusEffects,
-    Sidebar,
-    Hunger,
-    /// The position line the `showcoordinates` rule or a held filled map shows.
-    Position,
+/// Defines the stable names and the dense indices used for retained paint and visibility.
+macro_rules! elements {
+    ($($kind:ident => $name:literal),+ $(,)?) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+        pub enum VanillaElement { $($kind),+ }
+
+        impl VanillaElement {
+            /// Every element in index order.
+            pub const ALL: [Self; Self::NAMES.len()] = [$(Self::$kind),+];
+            const NAMES: &'static [&'static str] = &[$($name),+];
+
+            /// Resolves an exact, case-sensitive HUD name.
+            pub fn named(name: &str) -> Option<Self> {
+                Self::NAMES.iter().position(|&n| n == name).map(|i| Self::ALL[i])
+            }
+        }
+    };
+}
+
+elements! {
+    Crosshair => "crosshair",
+    StatusEffects => "status-effects",
+    Sidebar => "sidebar",
+    Hunger => "hunger",
+    Position => "position",
+    Health => "health",
+    Armor => "armor",
+    AirBubbles => "air-bubbles",
+    Experience => "experience",
+    Hotbar => "hotbar",
+    MountHealth => "mount-health",
+    SelectedItemName => "selected-item-name",
+    PaperDoll => "paper-doll",
+    BossBars => "boss-bars",
+    Title => "title",
+    Actionbar => "actionbar",
+    ItemTooltips => "item-tooltips",
+    TouchControls => "touch-controls",
 }
 
 impl VanillaElement {
-    /// Every element, in enum order.
-    pub const ALL: [Self; 5] = [
-        Self::Crosshair,
-        Self::StatusEffects,
-        Self::Sidebar,
-        Self::Hunger,
-        Self::Position,
-    ];
-
     /// This element's position in [`Self::ALL`].
     pub fn index(self) -> usize {
         self as usize
@@ -29,9 +49,9 @@ impl VanillaElement {
 
 /// A set of vanilla elements, such as those mods hide.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct HiddenElements(u8);
+pub struct HiddenElements(u32);
 
-const _: () = assert!(VanillaElement::ALL.len() <= u8::BITS as usize);
+const _: () = assert!(VanillaElement::ALL.len() <= u32::BITS as usize);
 
 impl HiddenElements {
     /// Collects `elements`, ignoring repeats.
@@ -70,19 +90,41 @@ pub struct ElementState {
     pub visible: bool,
     /// `[x, y, width, height]` in GUI units from the HUD root's top left, when laid out.
     pub bounds: Option<[f32; 4]>,
+    /// Painted extent for reads by name, where it differs from the layout rule `bounds` follows.
+    /// The enum interface never reports it.
+    pub artwork: Option<[f32; 4]>,
 }
 
 impl ElementState {
+    /// Converts clipped logical paint edges to HUD GUI units.
+    pub fn from_paint(edges: Option<[f32; 4]>, px: f32) -> Self {
+        Self {
+            visible: edges.is_some(),
+            bounds: edges.map(|[left, top, right, bottom]| {
+                [
+                    left / px,
+                    top / px,
+                    (right - left) / px,
+                    (bottom - top) / px,
+                ]
+            }),
+            artwork: None,
+        }
+        .sanitized()
+    }
+
     /// Keeps finite, non-negative extents; anything else reports no bounds.
     pub fn sanitized(self) -> Self {
+        let valid = |rect: &[f32; 4]| {
+            rect.iter()
+                .all(|value| value.is_finite() && value.abs() <= 1_000_000.)
+                && rect[2] >= 0.
+                && rect[3] >= 0.
+        };
         Self {
             visible: self.visible,
-            bounds: self.bounds.filter(|rect| {
-                rect.iter()
-                    .all(|value| value.is_finite() && value.abs() <= 1_000_000.)
-                    && rect[2] >= 0.
-                    && rect[3] >= 0.
-            }),
+            bounds: self.bounds.filter(valid),
+            artwork: self.artwork.filter(valid),
         }
     }
 }
@@ -208,6 +250,10 @@ mod tests {
         assert!(all.contains(VanillaElement::Position));
         for (index, element) in VanillaElement::ALL.into_iter().enumerate() {
             assert_eq!(element.index(), index);
+            assert_eq!(
+                VanillaElement::named(VanillaElement::NAMES[index]),
+                Some(element)
+            );
         }
     }
 
@@ -216,12 +262,14 @@ mod tests {
         let state = ElementState {
             visible: true,
             bounds: Some([0., 0., f32::NAN, 1.]),
+            artwork: None,
         };
         assert_eq!(state.sanitized().bounds, None);
         assert!(state.sanitized().visible);
         let state = ElementState {
             visible: false,
             bounds: Some([1., 2., 3., 4.]),
+            artwork: None,
         };
         assert_eq!(state.sanitized(), state);
     }

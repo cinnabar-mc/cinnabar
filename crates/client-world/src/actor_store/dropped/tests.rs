@@ -1,6 +1,6 @@
 use super::*;
 use protocol::{ActorEvent, ActorMetadata, ActorMetadataValue, ActorSpawnEvent, NetworkItemStack};
-use protocol_ids::ActorDataKey;
+use protocol_ids::{ActorDataKey, ActorFlag};
 use std::sync::Arc;
 
 #[test]
@@ -71,6 +71,29 @@ fn dropped_item_spawn(id: u64, item: &str, count: u16) -> ActorEvent {
         properties: Arc::from([]),
         links: Arc::from([]),
     })
+}
+
+#[test]
+fn nearby_drops_precede_older_stacks_and_ties_use_runtime_id() {
+    let mut store = ActorStore::new(1, 0);
+    for (id, x) in [(7, 1.0), (8, 3.0), (9, 10.0)] {
+        let ActorEvent::Spawn(mut drop) = dropped_spawn(id, 1) else {
+            unreachable!()
+        };
+        drop.position[0] = x;
+        store.apply(1, id, ActorEvent::Spawn(drop));
+    }
+    let order = |store: &ActorStore| {
+        store
+            .dropped_items(0.0)
+            .into_iter()
+            .map(|view| view.runtime_id)
+            .collect::<Vec<_>>()
+    };
+    store.set_camera_position([10.0, 2.0, 3.0]);
+    assert_eq!(order(&store), [9, 8, 7]);
+    store.set_camera_position([2.0, 2.0, 3.0]);
+    assert_eq!(order(&store), [7, 8, 9]);
 }
 
 #[test]
@@ -189,6 +212,33 @@ fn malformed_pose_and_empty_stack_are_not_drawable() {
     store.apply(1, 2, dropped_spawn(7, 1));
     store.actors.get_mut(&7).unwrap().position[0] = f32::NAN;
     assert!(store.dropped_items(0.0).is_empty());
+}
+
+#[test]
+fn invisible_drops_draw_neither_a_ground_stack_nor_a_pickup_copy() {
+    let mut store = ActorStore::new(1, 0);
+    let ActorEvent::Spawn(mut item) = dropped_spawn(7, 32) else {
+        unreachable!()
+    };
+    item.metadata = Arc::from([ActorMetadata {
+        key: ActorDataKey::Flags.wire_value(),
+        value: ActorMetadataValue::Flags(1 << ActorFlag::Invisible.wire_value()),
+    }]);
+    store.apply(1, 1, ActorEvent::Spawn(item));
+    store.apply(1, 2, dropped_spawn(8, 1));
+    assert!(store.pickup_sound_position(7).is_some());
+    let visible = store.dropped_items(0.5);
+    assert_eq!(visible.len(), 1);
+    assert_eq!(visible[0].runtime_id, 8);
+    store.apply(
+        1,
+        3,
+        ActorEvent::TakeItem(protocol::ActorTakeItemEvent {
+            item_runtime_id: 7,
+            collector_runtime_id: 8,
+        }),
+    );
+    assert_eq!(store.dropped_items(0.5), visible);
 }
 
 #[test]

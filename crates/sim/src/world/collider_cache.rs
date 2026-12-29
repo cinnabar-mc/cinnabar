@@ -1,16 +1,13 @@
 //! Terrain colliders kept between frames for a body that queries the blocks around it repeatedly.
 
-use std::{
-    ops::ControlFlow,
-    sync::{Arc, atomic::Ordering},
-};
+use std::{ops::ControlFlow, sync::Arc};
 
 use assets::block_shapes::SelectionContext;
 use world::{ChunkKey, ChunkStore, SubChunkKey};
 
 use super::{
-    Aabb, CollisionRegistry, CollisionWorld, EXACT_COORDINATE, PaletteWorld, Vec3, WorldQueryError,
-    block_floor, validate_collision_query,
+    Aabb, ActorMover, CollisionRegistry, CollisionWorld, EXACT_COORDINATE, PaletteWorld, Vec3,
+    WorldQueryError, block_floor, validate_collision_query,
 };
 
 /// Scans one cache keeps: shallow and deep queries around both a body and its destination.
@@ -142,6 +139,7 @@ impl CollisionRegistry {
         Arc::ptr_eq(&self.blocks, &other.blocks)
             && Arc::ptr_eq(&self.shape_state_ids, &other.shape_state_ids)
             && self.air_runtime_id == other.air_runtime_id
+            && self.full_height.is_same(&other.full_height)
     }
 }
 
@@ -176,7 +174,6 @@ impl PaletteWorld<'_> {
             && self.actor_colliders.is_none()
             && self.dimension_bottom.is_none()
             && self.read_observation.is_none()
-            && !self.pistons_settled.load(Ordering::Relaxed)
             && self.tick() == self.store.simulation_tick()
     }
 
@@ -186,6 +183,7 @@ impl PaletteWorld<'_> {
             self.registry.physics(id).is_some_and(|block| {
                 block.random_offset.is_none()
                     && block.door.is_none()
+                    && !block.shulker_box
                     && !matches!(
                         block.selection_context,
                         SelectionContext::MovingBlock | SelectionContext::PistonArm
@@ -236,6 +234,7 @@ impl PaletteWorld<'_> {
         };
         let mut has_piston = false;
         let _ = self.scan_terrain(
+            ActorMover::Player,
             bounds,
             cells,
             &mut |_| {
