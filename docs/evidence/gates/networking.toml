@@ -274,6 +274,13 @@ summary = "Featured servers lack complete menu, gameplay and pack acceptance; re
 closes_when = "Each featured server passes with matched packets."
 
 [[gap]]
+id = "networking-servers-tab-sections"
+kind = "provisional"
+paths = ["core/catalog/servers.go"]
+summary = "The Servers tab folds the layout's titled sections into featured and creator groups without tile sections or badges, infers non-public blob entries from their text, and drops the whole layout when one experience is malformed."
+closes_when = "Every section and badge the layout sends is shown and a malformed experience is skipped alone."
+
+[[gap]]
 id = "networking-subpack-lists"
 kind = "unverified"
 paths = ["crates/resource-pack/src/subpacks.rs"]

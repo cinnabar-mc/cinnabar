@@ -1,10 +1,20 @@
 package catalog
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	playfab "github.com/df-mc/go-playfab/v2/catalog"
+	"github.com/sandertv/gophertunnel/minecraft/service"
 )
 
 func TestDiscoveryKeepsBothGroupsAndCompleteArtworkRoles(t *testing.T) {
@@ -23,7 +33,7 @@ func TestDiscoveryKeepsBothGroupsAndCompleteArtworkRoles(t *testing.T) {
 	if err := json.Unmarshal([]byte(fixture), &items); err != nil {
 		t.Fatal(err)
 	}
-	servers := discoveryServers(items)
+	servers := publicServers(discoveryEntries(items))
 	if len(servers) != 4 {
 		t.Fatalf("servers = %+v", servers)
 	}
@@ -52,5 +62,344 @@ func TestServerArtworkFallsBackOnlyWithinItsRole(t *testing.T) {
 	}
 	if got := serverImage(images, "Banner"); got.URL != "" {
 		t.Fatalf("a thumbnail became a banner: %+v", got)
+	}
+}
+
+const (
+	arenaID    = "11111111-1111-4111-8111-111111111111"
+	builderID  = "22222222-2222-4222-8222-222222222222"
+	caveID     = "33333333-3333-4333-8333-333333333333"
+	desertID   = "44444444-4444-4444-8444-444444444444"
+	emberID    = "55555555-5555-4555-8555-555555555555"
+	hiddenID   = "66666666-6666-4666-8666-666666666666"
+	resumedID  = "77777777-7777-4777-8777-777777777777"
+	blobOnlyID = "88888888-8888-4888-8888-888888888888"
+	testID     = "99999999-9999-4999-8999-999999999999"
+)
+
+// Synthesized in the live shape: the complete grid precedes the curated sections that repeat it.
+const serversTabFixture = `{"result":{"layoutStructure":{"body":{"fabs":[
+{"$type":"ExperienceFab","id":"best","variant":"feature-play","experience":{"experienceId":"` + arenaID + `","mode":"Public",
+ "title":{"value":"Arena"},"creatorName":"Maker","description":{"value":" Fight. "},
+ "logoImage":{"full":{"url":"https://cdn.example.test/arena-logo.png"}},"backgroundImage":{"full":{"url":"https://cdn.example.test/arena-wide.png"}},
+ "activities":[{"title":{"value":"Duel"},"subtitle":{"value":"Solo"},"image":{"half":{"url":"https://cdn.example.test/duel.png"}}},{"title":{"value":""}},
+  {"title":{"value":"Insecure"},"image":{"full":{"url":"http://insecure.test/x.png"}}}],
+ "listing":{"displayImage":{"full":{"url":"https://cdn.example.test/arena.png"}},"motd":{"value":" SNOW "}}}},
+{"$type":"TileListFab","id":"season","variant":"tile-grid","pageableTiles":{"tiles":[]}},
+{"$type":"ExperienceListFab","id":"all","variant":"grid","pagedExperiences":{"experiences":[
+ {"experienceId":"` + desertID + `","mode":"Public","title":{"value":"Desert"},"listing":{"motd":{"value":"Dunes"}}},
+ {"experienceId":"` + caveID + `","mode":"Public","title":{"value":"Cave"}},
+ {"experienceId":"` + arenaID + `","mode":"Public","title":{"value":"Arena"}},
+ {"experienceId":"` + hiddenID + `","mode":"Private","title":{"value":"Hidden"}},
+ {"experienceId":"` + builderID + `","mode":"Public","title":{"value":"Builder"},"listing":{"displayImage":{"full":{"url":"https://cdn.example.test/builder.png"}}}}]}},
+{"$type":"ExperienceListFab","id":"new","variant":"hero-motd","pagedExperiences":{"experiences":[
+ {"experienceId":"` + builderID + `","mode":"Public","title":{"value":"Builder"},"listing":{"displayImage":{"full":{"url":"https://cdn.example.test/builder.png"}},"motd":{"value":"BUILD"}}},
+ {"experienceId":"` + caveID + `","mode":"Public","title":{"value":"Cave"}}]}},
+{"$type":"ExperienceListFab","id":"resume","variant":"continue-playing","pagedExperiences":{"experiences":[{"experienceId":"` + resumedID + `","mode":"Public","title":{"value":"Resumed"}}]}},
+{"$type":"ExperienceListFab","id":"internal","variant":"internal-servers","pagedExperiences":{"experiences":[{"experienceId":"` + emberID + `","mode":"Public","title":{"value":"Ember"}}]}}
+]}}}}`
+
+// discoveryItem builds one gatherings entry with a square icon and a banner.
+func discoveryItem(id, title, description string) string {
+	return `{"ContentType":"3PP_V2.0","Title":{"NEUTRAL":"` + title + `"},"Description":{"NEUTRAL":"` + description + `"},
+"DisplayProperties":{"experienceId":"` + id + `","newsTitle":"News ` + title + `","news":"Body","availableGames":[{"title":"Game","imageTag":"g"}]},
+"Images":[{"Tag":"Icon","Url":"https://cdn.example.test/` + id + `/icon.png"},{"Tag":"Banner","Url":"https://cdn.example.test/` + id + `/banner.png"},
+{"Tag":"screenshot","Url":"https://cdn.example.test/` + id + `/shot.png"},{"Tag":"g","Url":"https://cdn.example.test/` + id + `/game.png"}]}`
+}
+
+func discoveryBlob(items ...string) string {
+	return `{"data":{"Items":[` + strings.Join(items, ",") + `]}}`
+}
+
+// fakeServices answers the Servers tab services by path and records each request.
+type fakeServices struct {
+	mu        sync.Mutex
+	requests  []string
+	responses map[string]func(*http.Request) (int, string)
+}
+
+const (
+	blobPath = "/api/v2.0/discovery/blob/client"
+	tabPath  = "/api/v1.0/layout/ServerTab"
+)
+
+func answer(status int, body string) func(*http.Request) (int, string) {
+	return func(*http.Request) (int, string) { return status, body }
+}
+
+func (f *fakeServices) RoundTrip(request *http.Request) (*http.Response, error) {
+	f.mu.Lock()
+	f.requests = append(f.requests, request.Method+" "+request.URL.Path)
+	f.mu.Unlock()
+	status, body := http.StatusNotFound, "{}"
+	if respond := f.responses[request.URL.Path]; respond != nil {
+		status, body = respond(request)
+	}
+	if err := request.Context().Err(); err != nil {
+		return nil, err
+	}
+	return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body)), Request: request}, nil
+}
+
+func (f *fakeServices) load(t *testing.T, tokens service.TokenSource) ([]FeaturedServer, error) {
+	t.Helper()
+	discovery := &service.Discovery{ServiceEnvironments: map[string]map[string]json.RawMessage{
+		"layout":     {"prod": json.RawMessage(`{"serviceUri":"https://layout.example.test"}`)},
+		"gatherings": {"prod": json.RawMessage(`{"serviceUri":"https://gatherings.example.test"}`)},
+	}}
+	return serversTab(context.Background(), discovery, tokens, &http.Client{Transport: f})
+}
+
+func serverNames(servers []FeaturedServer, group string) []string {
+	var names []string
+	for _, server := range servers {
+		if server.Group == group {
+			names = append(names, server.Name)
+		}
+	}
+	return names
+}
+
+func serverNamed(t *testing.T, servers []FeaturedServer, name string) FeaturedServer {
+	t.Helper()
+	index := slices.IndexFunc(servers, func(server FeaturedServer) bool { return server.Name == name })
+	if index < 0 {
+		t.Fatalf("no server %q in %+v", name, servers)
+	}
+	return servers[index]
+}
+
+// The layout's sections decide groups and order; the blob adds only the public servers it alone lists.
+func TestServersTabFollowsTheLayoutAndKeepsUnlistedPublicServers(t *testing.T) {
+	services := &fakeServices{responses: map[string]func(*http.Request) (int, string){
+		tabPath: answer(http.StatusOK, serversTabFixture),
+		blobPath: answer(http.StatusOK, discoveryBlob(
+			discoveryItem(blobOnlyID, "Unlisted", "Public."), discoveryItem(emberID, "Ember", "Public."),
+			discoveryItem(caveID, "Cave Beta", "Dig."), discoveryItem(desertID, "Desert", "Dry."),
+			discoveryItem(builderID, "Builder", "Build."), discoveryItem(arenaID, "Arena Dev", "Dev entry point"),
+			discoveryItem(hiddenID, "Hidden", "Private."), discoveryItem(testID, "Colosseum", "A Studio Test Experience for us."),
+		)),
+	}}
+	servers, err := services.load(t, fixedTokens{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := serverNames(servers, "featured"), []string{"Arena", "Builder", "Cave"}; !slices.Equal(got, want) {
+		t.Fatalf("featured = %v, want %v", got, want)
+	}
+	if got, want := serverNames(servers, "creator"), []string{"Desert", "Unlisted", "Ember"}; !slices.Equal(got, want) {
+		t.Fatalf("creators = %v, want %v", got, want)
+	}
+	if servers[0].Address != GatheringTargetPrefix+arenaID || servers[0].Caption != "SNOW" {
+		t.Fatalf("first server = %+v", servers[0])
+	}
+	if len(services.requests) != 2 {
+		t.Fatalf("a complete blob still loaded detail layouts: %v", services.requests)
+	}
+}
+
+// The blob fills what a listing lacks by experience id and never overrides what the layout says.
+func TestServersTabHydratesDetailsByExperience(t *testing.T) {
+	services := &fakeServices{responses: map[string]func(*http.Request) (int, string){
+		tabPath: answer(http.StatusOK, serversTabFixture),
+		blobPath: answer(http.StatusOK, discoveryBlob(
+			discoveryItem(arenaID, "Arena Dev", "Dev entry point"), discoveryItem(builderID, "Old Builder", " Build. "),
+			discoveryItem(caveID, "Cave", "Dig."), discoveryItem(desertID, "Desert", "Dry."),
+		)),
+	}}
+	servers, err := services.load(t, fixedTokens{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	art := "https://cdn.example.test/" + builderID
+	builder := serverNamed(t, servers, "Builder")
+	if builder.Caption != "BUILD" || builder.Description != "Build." || builder.NewsTitle != "News Old Builder" || builder.News != "Body" {
+		t.Fatalf("builder text = %+v", builder)
+	}
+	if builder.Logo.URL != art+"/icon.png" || builder.thumbnailURL != builder.Logo.URL || builder.Background.URL != art+"/banner.png" ||
+		len(builder.Screenshots) != 1 || len(builder.Games) != 1 || builder.Games[0].Image.URL != art+"/game.png" {
+		t.Fatalf("builder art = %+v", builder)
+	}
+	arena := serverNamed(t, servers, "Arena")
+	if arena.Description != "Fight." || len(arena.Games) != 2 || arena.Games[0].Title != "Duel" ||
+		arena.Games[0].Image.URL != "https://cdn.example.test/duel.png" || arena.Games[1].Image.URL != "" {
+		t.Fatalf("arena details = %+v", arena)
+	}
+	if arena.News != "" || len(arena.Screenshots) != 0 || arena.Logo.URL != "https://cdn.example.test/arena-logo.png" ||
+		arena.Background.URL != "https://cdn.example.test/arena-wide.png" {
+		t.Fatalf("a development entry's placeholders were used: %+v", arena)
+	}
+}
+
+// Rows the blob cannot describe load their linked page, but never more than the bound.
+func TestServersTabLoadsBoundedDetailPages(t *testing.T) {
+	var listed []string
+	for _, id := range []string{arenaID, builderID, caveID, desertID, emberID, blobOnlyID} {
+		listed = append(listed, `{"experienceId":"`+id+`","mode":"Public","title":{"value":"`+id[:1]+`"},"linksTo":{"type":"layout","id":"pdp%3d`+id+`"}}`)
+	}
+	services := &fakeServices{responses: map[string]func(*http.Request) (int, string){
+		tabPath: answer(http.StatusOK, `{"result":{"layoutStructure":{"body":{"fabs":[{"$type":"ExperienceListFab","variant":"grid","pagedExperiences":{"experiences":[`+
+			strings.Join(listed, ",")+`]}}]}}}}`),
+		blobPath: answer(http.StatusOK, discoveryBlob(discoveryItem(arenaID, "Arena", "Fight."))),
+		"/api/v1.0/layout/pdp=" + builderID: answer(http.StatusOK, `{"result":{"layoutStructure":{"body":{"fabs":[{"$type":"ExperiencePdpFab","experiencePdp":{
+"description":{"value":"From the page."},"banner":{"full":{"url":"https://cdn.example.test/page.png"}},
+"activities":[{"title":{"value":"Raid"}}],"news":{"title":{"value":"Update"},"description":{"value":"Out now"}}}}]}}}}`),
+	}}
+	servers, err := services.load(t, fixedTokens{})
+	if err == nil || len(servers) != 6 {
+		t.Fatalf("servers = %+v, err = %v; want every row beside the failed pages", servers, err)
+	}
+	if page := servers[1]; page.Description != "From the page." || page.Background.URL != "https://cdn.example.test/page.png" ||
+		page.NewsTitle != "Update" || page.News != "Out now" || len(page.Games) != 1 {
+		t.Fatalf("page details = %+v", page)
+	}
+	if got := len(services.requests); got != 2+maxDetailPages {
+		t.Fatalf("requests = %v", services.requests)
+	}
+	if slices.Contains(services.requests, "POST /api/v1.0/layout/pdp="+arenaID) {
+		t.Fatal("a row the blob describes loaded its page")
+	}
+}
+
+// Without the blob the layout's own rows are still listed, and the failure is reported.
+func TestServersTabListsTheLayoutWithoutTheBlob(t *testing.T) {
+	services := &fakeServices{responses: map[string]func(*http.Request) (int, string){tabPath: answer(http.StatusOK, serversTabFixture)}}
+	servers, err := services.load(t, fixedTokens{})
+	if err == nil {
+		t.Fatal("the failed blob was not reported")
+	}
+	if got, want := serverNames(servers, "featured"), []string{"Arena", "Builder", "Cave"}; !slices.Equal(got, want) {
+		t.Fatalf("featured = %v, want %v", got, want)
+	}
+	if got, want := serverNames(servers, "creator"), []string{"Desert"}; !slices.Equal(got, want) {
+		t.Fatalf("creators = %v, want %v", got, want)
+	}
+	arena := serverNamed(t, servers, "Arena")
+	if arena.Logo.URL != "https://cdn.example.test/arena-logo.png" || arena.Background.URL != "https://cdn.example.test/arena-wide.png" {
+		t.Fatalf("layout art = %+v", arena)
+	}
+	if builder := serverNamed(t, servers, "Builder"); builder.Logo.URL != "https://cdn.example.test/builder.png" {
+		t.Fatalf("listing art = %+v", builder)
+	}
+}
+
+// An experience named by a list before its own fab keeps the list's place and gains the fab's details.
+func TestServersTabMergesRepeatedExperiences(t *testing.T) {
+	services := &fakeServices{responses: map[string]func(*http.Request) (int, string){
+		tabPath: answer(http.StatusOK, `{"result":{"layoutStructure":{"body":{"fabs":[
+{"$type":"ExperienceListFab","variant":"hero","pagedExperiences":{"experiences":[{"experienceId":"`+arenaID+`","mode":"Public","title":{"value":"Arena"}},{"experienceId":"`+caveID+`","mode":"Public","title":{"value":"Cave"}}]}},
+{"$type":"ExperienceFab","variant":"feature-play","experience":{"experienceId":"`+caveID+`","mode":"Public","title":{"value":"Cave"},"description":{"value":"Dig."},
+ "backgroundImage":{"full":{"url":"https://cdn.example.test/cave-wide.png"}},"listing":{"motd":{"value":"DEEP"}}}}]}}}}`),
+		blobPath: answer(http.StatusOK, discoveryBlob()),
+	}}
+	servers, err := services.load(t, fixedTokens{})
+	if err != nil || len(servers) != 2 || servers[0].Name != "Arena" {
+		t.Fatalf("servers = %+v, err = %v", servers, err)
+	}
+	if cave := servers[1]; cave.Description != "Dig." || cave.Caption != "DEEP" || cave.Background.URL != "https://cdn.example.test/cave-wide.png" {
+		t.Fatalf("cave = %+v", cave)
+	}
+}
+
+// A failed, malformed or empty layout falls back to the blob's ranks without its development entries.
+func TestServersTabFallsBackToTheBlob(t *testing.T) {
+	ranked := strings.Replace(discoveryItem(arenaID, "Arena", "Fight."), `"newsTitle"`, `"rank":3,"newsTitle"`, 1)
+	blob := discoveryBlob(discoveryItem(desertID, "Desert", "Dry."), discoveryItem(caveID, "Cave Dev", "Dig."), ranked)
+	for name, tab := range map[string]func(*http.Request) (int, string){
+		"unavailable":  answer(http.StatusForbidden, `{}`),
+		"malformed id": answer(http.StatusOK, strings.Replace(serversTabFixture, desertID, "not-a-uuid", 1)),
+		"no listings":  answer(http.StatusOK, `{"result":{"layoutStructure":{"body":{"fabs":[]}}}}`),
+	} {
+		t.Run(name, func(t *testing.T) {
+			services := &fakeServices{responses: map[string]func(*http.Request) (int, string){tabPath: tab, blobPath: answer(http.StatusOK, blob)}}
+			servers, err := services.load(t, fixedTokens{})
+			if err == nil {
+				t.Fatal("the failed layout was not reported")
+			}
+			if len(servers) != 2 || servers[0].Name != "Arena" || servers[0].Group != "featured" || servers[1].Name != "Desert" || servers[1].Group != "creator" {
+				t.Fatalf("servers = %+v", servers)
+			}
+		})
+	}
+}
+
+// With neither source there is no list to show, so callers keep their last good one.
+func TestServersTabFailsOnlyWithoutBothSources(t *testing.T) {
+	servers, err := new(fakeServices).load(t, fixedTokens{})
+	if err == nil || len(servers) != 0 {
+		t.Fatalf("servers = %+v, err = %v", servers, err)
+	}
+	var response *service.ResponseError
+	if !errors.As(err, &response) || response.StatusCode != http.StatusNotFound {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// A source that stalls after the other answered cannot hold the list for its whole call timeout.
+func TestServersTabBoundsAStalledSource(t *testing.T) {
+	stall := func(request *http.Request) (int, string) {
+		<-request.Context().Done()
+		return 0, ""
+	}
+	blob := discoveryBlob(discoveryItem(desertID, "Desert", "Dry."))
+	for stalled, responses := range map[string]map[string]func(*http.Request) (int, string){
+		"layout": {tabPath: stall, blobPath: answer(http.StatusOK, blob)},
+		"blob":   {tabPath: answer(http.StatusOK, serversTabFixture), blobPath: stall},
+	} {
+		t.Run(stalled, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				started := time.Now()
+				servers, err := (&fakeServices{responses: responses}).load(t, fixedTokens{})
+				if err == nil || len(servers) == 0 {
+					t.Fatalf("servers = %+v, err = %v", servers, err)
+				}
+				if elapsed := time.Since(started); elapsed != companionGrace {
+					t.Fatalf("waited %v, want %v", elapsed, companionGrace)
+				}
+			})
+		})
+	}
+}
+
+// configuredTokens serves a token whose service configuration names another Servers tab layout.
+type configuredTokens struct{ fixedTokens }
+
+func (c configuredTokens) ServiceToken(ctx context.Context) (*service.Token, error) {
+	token, err := c.fixedTokens.ServiceToken(ctx)
+	token.Configuration = map[string]service.Configuration{"minecraft": {ID: "Minecraft", Parameters: map[string]string{serversTabParameter: " ServerTabB "}}}
+	return token, err
+}
+
+func TestServersTabLoadsTheConfiguredLayout(t *testing.T) {
+	services := &fakeServices{responses: map[string]func(*http.Request) (int, string){
+		"/api/v1.0/layout/ServerTabB": answer(http.StatusOK, serversTabFixture),
+		blobPath:                      answer(http.StatusOK, discoveryBlob()),
+	}}
+	servers, err := services.load(t, configuredTokens{})
+	if len(serverNames(servers, "featured")) != 3 {
+		t.Fatalf("servers = %+v, err = %v", servers, err)
+	}
+	if slices.Contains(services.requests, "POST "+tabPath) {
+		t.Fatalf("requests = %v", services.requests)
+	}
+}
+
+// Whole marker words hide an unlisted entry; public names that merely contain one stay.
+func TestNonPublicListing(t *testing.T) {
+	for _, tc := range []struct {
+		name, description string
+		want              bool
+	}{
+		{"Snowball Showdown Dev", "", true},
+		{"[Staging] Arena", "", true},
+		{"Colosseum", "A Studio Test Experience where you can help us.", true},
+		{"Arena", "Dev entry point", true},
+		{"FarmIt! Beta", "Plant, raise and trade.", false},
+		{"Devil's Island", "Put your skills to the test in this experience.", false},
+		{"The Hive", "Developed by players.", false},
+	} {
+		if got := nonPublicListing(tc.name, tc.description); got != tc.want {
+			t.Errorf("nonPublicListing(%q, %q) = %v, want %v", tc.name, tc.description, got, tc.want)
+		}
 	}
 }

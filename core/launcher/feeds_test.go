@@ -146,6 +146,22 @@ func TestFailedRefreshKeepsCache(t *testing.T) {
 	}
 }
 
+// Rows returned beside an error are a partial result, served and cached; an error alone is a failure.
+func TestPartialFeaturedListIsServedAndCached(t *testing.T) {
+	f := newFeedFixture(t)
+	f.writeCache(t, "Cached", "")
+	f.featured = func() ([]catalog.FeaturedServer, error) {
+		return []catalog.FeaturedServer{{Name: "Partial"}}, errors.New("one source offline")
+	}
+	service := f.service()
+	service.Prefetch()
+	settle(service)
+	servers, err := service.FeaturedServers(context.Background())
+	if err != nil || len(servers) != 1 || servers[0].Name != "Partial" || f.cachedFeatured(t) != "Partial" {
+		t.Fatalf("servers = %+v, err = %v", servers, err)
+	}
+}
+
 // Pruning removes only unreferenced old persona art; the client's cache files and recent or
 // referenced persona art stay.
 func TestPruneRemovesOnlyUnreferencedPersonaArt(t *testing.T) {
