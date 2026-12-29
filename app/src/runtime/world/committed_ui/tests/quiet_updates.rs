@@ -184,6 +184,91 @@ fn ui_events_mark_the_player_only_when_they_write_it() {
     }
 }
 
+/// Servers resend health, statuses, title resets and boss bars that already stand. Only the
+/// ones that change something may rebuild the HUD, and repeated timed text restarts its fade.
+#[test]
+fn restated_ui_events_leave_the_ui_unmarked() {
+    use protocol::{HudEvent, PlayerStatus, TitleAction, UiEvent};
+    let (mut app, _) = fixture_app();
+    let title = |action, text: &str| {
+        UiEvent::Title(protocol::TitleEvent {
+            action,
+            text: text.into(),
+            document: None,
+            fade_in_ticks: 5,
+            stay_ticks: 40,
+            fade_out_ticks: 5,
+            xuid: "".into(),
+            platform_online_id: "".into(),
+            filtered_message: "".into(),
+        })
+    };
+    let health = |health| UiEvent::Hud(HudEvent::Health { health });
+    let status = |status| UiEvent::Hud(HudEvent::PlayerStatus(status));
+    let boss = |action, progress| {
+        let WorldEvent::Ui(UiEvent::Boss(shown)) = super::boss_lifetime::show_boss(-17) else {
+            unreachable!()
+        };
+        UiEvent::Boss(protocol::BossEvent {
+            action,
+            progress,
+            ..shown
+        })
+    };
+    marks(&mut app, 1, super::boss_lifetime::boss_actor(0, -17, 17));
+    for (sequence, event, changes) in [
+        (2, health(20), true),
+        (3, health(20), false),
+        (4, health(19), true),
+        (5, status(PlayerStatus::PlayerSpawn), true),
+        (6, status(PlayerStatus::PlayerSpawn), false),
+        (7, title(TitleAction::SetDurations, ""), true),
+        (8, title(TitleAction::SetDurations, ""), false),
+        (9, title(TitleAction::Clear, ""), false),
+        (10, title(TitleAction::ActionBar, "kills: 3"), true),
+        (11, title(TitleAction::ActionBar, "kills: 3"), true),
+        (12, title(TitleAction::ActionBar, ""), false),
+        (13, title(TitleAction::Clear, ""), true),
+        (14, title(TitleAction::Clear, ""), false),
+        (15, boss(protocol::BossAction::Show, 1.0), true),
+        (16, boss(protocol::BossAction::SetProgress, 1.0), false),
+        (17, boss(protocol::BossAction::SetProgress, 0.5), true),
+        (18, boss(protocol::BossAction::SetTitle, 0.0), false),
+    ] {
+        let marked = marks(&mut app, sequence, WorldEvent::Ui(event));
+        assert_eq!(marked, [changes, false], "{sequence}");
+    }
+}
+
+/// Servers resend the player's abilities on every world change and permission check.
+#[test]
+fn restated_abilities_leave_the_player_unmarked() {
+    let (mut app, _) = fixture_app();
+    super::player_authority::bind_ability_fixture(&mut app);
+    let abilities = |values| {
+        WorldEvent::Abilities(protocol::AbilitiesUpdate {
+            actor_unique_id: 1,
+            player_permission: 0,
+            command_permission: 0,
+            layers: protocol::AbilityLayersEvidence::Received(Arc::from([
+                protocol::AbilityLayerEvidence {
+                    layer_type: 1,
+                    abilities: u32::MAX,
+                    values,
+                    fly_speed_bits: 0,
+                    vertical_fly_speed_bits: 0,
+                    walk_speed_bits: 0,
+                },
+            ])),
+        })
+    };
+    marks(&mut app, 1, attributes(&[("minecraft:movement", 0.1)]));
+    for (sequence, values, changes) in [(2, 0, true), (3, 0, false), (4, 1, true), (5, 1, false)] {
+        let marked = marks(&mut app, sequence, abilities(values));
+        assert_eq!(marked, [false, changes], "{sequence}");
+    }
+}
+
 /// Cracks progress on every frame and draw in the world, so recording them marks no UI change.
 #[test]
 fn recording_block_cracks_leaves_the_ui_unmarked() {

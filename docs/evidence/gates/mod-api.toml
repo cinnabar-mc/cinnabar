@@ -138,6 +138,13 @@ summary = "One-shot mod sounds and their interaction with built-in cues and soun
 closes_when = "A live client plays granted sounds alongside UI cues and suppresses cancelled requests."
 
 [[gap]]
+id = "mod-api-display-names"
+kind = "unverified"
+paths = ["crates/mod-host/src/presentation_host.rs", "app/src/ui_runtime/presentation/publish.rs"]
+summary = "Actor display names lack live acceptance on nametags and player-list rows."
+closes_when = "A live client shows annotated replacements on both surfaces, keeps real names in chat and clears replacements on world change."
+
+[[gap]]
 id = "mod-api-camera-projection"
 kind = "unverified"
 paths = ["app/src/modding/gameplay.rs", "crates/mod-host/src/gameplay.rs"]

@@ -14,7 +14,7 @@ use super::control::ControlWindow;
 use super::helpers::valid_storage_window_id;
 use super::{
     Cell, LARGE_STORAGE_SLOT_COUNT, PLAYER_INVENTORY_SLOT_COUNT, PlayerInventoryLedger,
-    SMALL_STORAGE_SLOT_COUNT, StorageWindow,
+    SMALL_STORAGE_SLOT_COUNT, StorageWindow, restatement::BeforeRewrite,
 };
 
 impl PlayerInventoryLedger {
@@ -24,15 +24,22 @@ impl PlayerInventoryLedger {
         self.storage.as_ref()?.open_sequence
     }
 
-    /// Only an event that installs a new window generation sets its FIFO position.
-    pub(crate) fn apply_sequenced(&mut self, event: &InventoryEvent, sequence: u64) {
+    /// Only an event that installs a new window generation sets its FIFO position. Returns
+    /// whether `event` only rewrote cells with what they already held.
+    pub(crate) fn apply_sequenced(&mut self, event: &InventoryEvent, sequence: u64) -> bool {
         let previous = self.storage_generation();
+        let before = BeforeRewrite::of(self, event);
         self.apply(event);
         if let Some(window) = &mut self.storage
             && previous != Some(window.generation)
         {
             window.open_sequence = Some(sequence);
         }
+        let Some(cells) = before.and_then(|before| before.restated_cells(self)) else {
+            return false;
+        };
+        self.confirmed = cells;
+        true
     }
 
     pub fn apply(&mut self, event: &InventoryEvent) {
