@@ -1,0 +1,137 @@
+use super::*;
+use render_model::{ActorRigGeometry, DIAGNOSTIC_RIG_ID, geometry_from_bones};
+
+fn bones(json: &str) -> Vec<EntityGeometryBone> {
+    let model = format!(
+        r#"{{"format_version":"1.12.0","minecraft:geometry":[{{"description":{{
+            "identifier":"geometry.worn","texture_width":64,"texture_height":32}},"bones":{json}}}]}}"#
+    );
+    assets::parse_skin_geometry(r#"{"geometry":{"default":"geometry.worn"}}"#, &model)
+        .unwrap()
+        .unwrap()
+        .bones
+        .to_vec()
+}
+
+fn mesh(bones: &[EntityGeometryBone]) -> ActorRigGeometry {
+    geometry_from_bones(bones, (64, 32), DIAGNOSTIC_RIG_ID).unwrap()
+}
+
+/// Cut ends reach a little past their texture.
+const QUARTER_TEXEL: f32 = 0.25 / 32.0;
+/// Higher pieces are this much wider at most.
+const HAIR: f32 = 0.05 / 16.0;
+
+#[test]
+fn inflated_armor_keeps_its_shape_and_texture_when_cut() {
+    let source = bones(
+        r#"[{"name":"leftLeg","pivot":[1.9,12,0],"cubes":[
+            {"origin":[-0.1,0,-2],"size":[4,12,4],"uv":[0,16],"inflate":1,"mirror":true}]}]"#,
+    );
+    let model = fold(&source).unwrap();
+    assert_eq!(
+        model.bones.iter().map(|b| &*b.name).collect::<Vec<_>>(),
+        ["leftLeg", "leftLeg.cinnabar_knee", "leftLeg.cinnabar_ankle"]
+    );
+    let (whole, cut) = (mesh(&source), mesh(&model.bones));
+    // Vertices come in face order: down, up, then four sides of two triangles each.
+    let quads = |mesh: &ActorRigGeometry| {
+        mesh.vertices
+            .chunks(6)
+            .map(<[_]>::to_vec)
+            .collect::<Vec<_>>()
+    };
+    let side = |quad: &[render_model::ActorRigVertex]| quad[0].normal[1].abs() < 0.5;
+    for quad in quads(&cut).iter().filter(|quad| side(quad)) {
+        let authored = quads(&whole)
+            .into_iter()
+            .find(|whole| {
+                (0..3).all(|axis| (whole[0].normal[axis] - quad[0].normal[axis]).abs() < 1e-4)
+            })
+            .unwrap();
+        for vertex in quad {
+            // The authored corner in the same column gives this column's texture edge.
+            let at = |top: bool| {
+                authored
+                    .iter()
+                    .find(|corner| {
+                        (corner.position[0] - vertex.position[0]).abs() < HAIR
+                            && (corner.position[2] - vertex.position[2]).abs() < HAIR
+                            && (corner.position[1] > 0.4) == top
+                    })
+                    .expect("cuts keep the inflated outline")
+            };
+            let (top, bottom) = (at(true), at(false));
+            let along =
+                (vertex.position[1] - bottom.position[1]) / (top.position[1] - bottom.position[1]);
+            for axis in 0..2 {
+                let expected = bottom.uv[axis] + (top.uv[axis] - bottom.uv[axis]) * along;
+                assert!(
+                    (vertex.uv[axis] - expected).abs() < QUARTER_TEXEL,
+                    "{vertex:?}"
+                );
+            }
+        }
+    }
+    let end = |mesh: &ActorRigGeometry| {
+        let quad = quads(mesh)
+            .into_iter()
+            .filter(|quad| quad[0].normal[1] < -0.5)
+            .min_by(|a, b| a[0].position[1].total_cmp(&b[0].position[1]))
+            .unwrap();
+        quad.iter().map(|v| (v.position, v.uv)).collect::<Vec<_>>()
+    };
+    assert_eq!(end(&cut), end(&whole), "the sole keeps its texture");
+}
+
+#[test]
+fn cut_ends_reach_past_the_ends_of_every_thinner_layer() {
+    let ends = |inflate: f32| {
+        let source = bones(&format!(
+            r#"[{{"name":"leftLeg","pivot":[1.9,12,0],"cubes":[
+                {{"origin":[-0.1,0,-2],"size":[4,12,4],"uv":[0,16],"inflate":{inflate}}}]}}]"#
+        ));
+        let model = fold(&source).unwrap();
+        let width = |bone: usize| model.bones[bone].cubes[0].size[0].get();
+        assert!(width(0) > width(1) && width(1) > width(2), "sides overlap");
+        [0, 1, 2].map(|bone| {
+            let cube = &model.bones[bone].cubes[0];
+            let bottom = cube.origin[1].get();
+            [bottom, bottom + cube.size[1].get()]
+        })
+    };
+    // Where the leg under the armor is cut: thigh, shin and foot.
+    let mut inner = [[5.0, 12.0], [2.0, 7.0], [0.0, 4.0]];
+    for inflate in [0.0, 0.5, 1.0] {
+        let outer = ends(inflate);
+        assert!(outer[0][0] < inner[0][0], "thigh: {outer:?}");
+        assert!(outer[1][0] < inner[1][0] && outer[1][1] > inner[1][1]);
+        assert!(outer[2][1] > inner[2][1], "foot: {outer:?}");
+        inner = outer;
+    }
+}
+
+#[test]
+fn rotated_pieces_move_whole_and_unbent_parts_stay_put() {
+    let source = bones(
+        r#"[{"name":"head","pivot":[0,24,0],"cubes":[{"origin":[-4,24,-4],"size":[8,8,8],"uv":[0,0]}]},
+            {"name":"rightLeg","pivot":[-1.9,12,0]},
+            {"name":"greave","parent":"rightLeg","pivot":[-1.9,5,0],"cubes":[
+                {"origin":[-4,3,-3],"size":[4,3,1],"uv":[0,0],"rotation":[20,0,0]},
+                {"origin":[-4,8,-3],"size":[4,3,1],"uv":[0,0],"rotation":[20,0,0]}]}]"#,
+    );
+    let model = fold(&source).unwrap();
+    assert_eq!(model.bones[0], source[0]);
+    assert_eq!(model.bones[2].cubes[..], source[2].cubes[1..]);
+    assert_eq!(model.bones[3].cubes[..], source[2].cubes[..1]);
+    assert_eq!(
+        model.folded,
+        [FoldedBone {
+            source: 2,
+            limb: "rightleg",
+            joint: "rightleg.cinnabar_knee".into(),
+            offset: -6.0 / 16.0,
+        }]
+    );
+    assert!(fold(&source[..1]).is_none(), "a helmet has nothing to bend");
+}

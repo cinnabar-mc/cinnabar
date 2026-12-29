@@ -23,6 +23,7 @@ struct AttachedPose<'a> {
 mod articulated;
 mod catalog;
 mod floor;
+pub mod worn;
 
 /// Render-only poses owned by this sample, including clothing/persona geometries.
 /// Feed `snapshot` into the ordinary *third-person* body publication path only.

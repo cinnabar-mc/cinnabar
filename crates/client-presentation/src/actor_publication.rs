@@ -10,6 +10,8 @@ mod commit;
 mod companions;
 pub(crate) mod fishing_line;
 mod flames;
+#[cfg(test)]
+mod folded_armour_tests;
 pub(crate) mod geometry;
 mod ground_effects;
 mod hand_frame;

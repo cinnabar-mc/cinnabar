@@ -85,15 +85,24 @@ pub fn geometry_from_geometry_index(
     id: EntityRigId,
 ) -> Result<ActorRigGeometry, ActorRigGeometryError> {
     let bones = resolve_geometry_bones(assets, geometry_index)?;
-    if bones.is_empty() || bones.len() > MAX_RENDER_BONES_PER_ACTOR {
-        return Err(ActorRigGeometryError::BoneCount);
-    }
     let texture_size = assets
         .geometries()
         .get(geometry_index)
         .map(|geometry| (geometry.texture_width, geometry.texture_height))
         .ok_or(ActorRigGeometryError::InvalidAssetGeometry)?;
-    let vertices = bone_vertices(&bones, texture_size)?;
+    geometry_from_bones(&bones, texture_size, id)
+}
+
+/// Rig geometry of already resolved bones under `id`, for render-only variants of a model.
+pub fn geometry_from_bones(
+    bones: &[EntityGeometryBone],
+    texture_size: (u16, u16),
+    id: EntityRigId,
+) -> Result<ActorRigGeometry, ActorRigGeometryError> {
+    if bones.is_empty() || bones.len() > MAX_RENDER_BONES_PER_ACTOR {
+        return Err(ActorRigGeometryError::BoneCount);
+    }
+    let vertices = bone_vertices(bones, texture_size)?;
     let bone_pivots = bones.iter().map(bone_bind_pivot).collect::<Vec<_>>();
     ActorRigGeometry::new(id, Arc::from(vertices), Arc::from(bone_pivots))
 }
@@ -232,7 +241,8 @@ pub fn find_geometry_index(assets: &RuntimeEntityAssets, identifier: &str) -> Op
         .and_then(|index| u32::try_from(index).ok())
 }
 
-pub(super) fn bone_bind_pivot(bone: &EntityGeometryBone) -> [f32; 3] {
+#[must_use]
+pub fn bone_bind_pivot(bone: &EntityGeometryBone) -> [f32; 3] {
     // Pivots share the vertices' rig frame, where authored X is mirrored.
     bone.pivot.map_or([0.0; 3], |pivot| {
         [
