@@ -4,6 +4,7 @@
 
 The pages below come from the WIT contract. Grants authorize calls; importing an interface grants nothing. See [limits](limits.md) and [worlds and callbacks](worlds.md).
 
+- [Act](act.md)
 - [Action filter](action-filter.md)
 - [Budget](budget.md)
 - [Camera](camera.md)
@@ -38,6 +39,7 @@ The pages below come from the WIT contract. Grants authorize calls; importing an
 - [Session: recipes](session-recipes.md)
 - [Settings](settings.md)
 - [Sound handling](sound-handling.md)
+- [Storage](storage.md)
 - [Teleport handling](teleport-handling.md)
 - [Terrain](terrain.md)
 - [Touch](touch.md)

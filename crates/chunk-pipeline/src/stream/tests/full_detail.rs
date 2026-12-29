@@ -466,6 +466,19 @@ fn initial_detail_scan_drops_membership_from_a_retired_dimension() {
     assert!(stream.wants_mesh(ChunkKey::new(1, 0, 0)));
 }
 
+/// The cave graph holds the air of exactly the columns near terrain can be seen through.
+fn assert_air_connectivity(stream: &WorldStream, step: usize) {
+    for &key in stream.residency.resident.iter() {
+        if stream.terrain_removal_kind(key) == render_api::TerrainRemovalKind::Empty {
+            assert_eq!(
+                stream.has_sub_chunk_connectivity(key),
+                stream.wants_connectivity(key.chunk()),
+                "{key:?} at step {step}"
+            );
+        }
+    }
+}
+
 /// Radius changes, mode and render-distance changes (Auto crossing its threshold), block
 /// changes, uploads, resends and evictions in a scrambled order never leave a column that had
 /// a drawer without one: near terrain draws it once its meshes are published, and far terrain
@@ -566,6 +579,7 @@ fn covered_columns_always_keep_a_drawer() {
         if !far_on && stream.far_terrain_enabled() && stream.all_loaded_near_drawn() {
             stream.set_far_terrain_enabled(false);
         }
+        assert_air_connectivity(&stream, step);
         let far_shown = stream.far_terrain_enabled();
         if !far_shown {
             far_summaries.clear();

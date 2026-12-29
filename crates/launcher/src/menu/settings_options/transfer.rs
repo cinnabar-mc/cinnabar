@@ -19,6 +19,7 @@ const LOCAL_OPTIONS: &[SettingId] = &[
     SettingId::VerboseLogging,
     SettingId::CinnabarVisible,
     SettingId::CinnabarBadges,
+    SettingId::CountServerPlay,
     SettingId::DiscordPresence,
     SettingId::DiscordServerDetails,
     SettingId::DiscordPartySize,
@@ -91,6 +92,10 @@ impl SettingsOptions {
         self.render_resolution_default
             .clone_from(render_resolution_default);
         self.key_labels.clone_from(key_labels);
+        // An opt-out outlives every backup and file, including one saved before it.
+        if current.value(SettingId::CountServerPlay) == 0 {
+            self.set(SettingId::CountServerPlay.index(), 0);
+        }
         self.detected_hardware.clone_from(detected_hardware);
     }
 

@@ -15,6 +15,7 @@ mod collision;
 mod contracts;
 mod current;
 mod door;
+mod end_gateway;
 mod flow;
 mod full_height;
 mod moving_block;
@@ -136,6 +137,7 @@ struct BlockPhysics {
     door: Option<DoorState>,
     one_way: bool,
     raises_occupant: bool,
+    end_gateway: bool,
     /// An open lid stretches the block's collision box.
     shulker_box: bool,
     flow: Option<FlowBlockFacts>,
@@ -305,6 +307,7 @@ impl CollisionRegistry {
                 door: None,
                 one_way: false,
                 raises_occupant: false,
+                end_gateway: false,
                 shulker_box: false,
                 flow: None,
                 shapes,
@@ -730,7 +733,7 @@ impl CollisionWorld for PaletteWorld<'_> {
                 value.push(instance.provenanced());
             }
         };
-        let identity = self.visit_terrain_instances(query, &mut emit)?;
+        let identity = self.visit_terrain_instances(ActorMover::Boat, query, &mut emit)?;
         self.emit_actor_instances(ActorMover::Boat, query, &mut emit);
         Ok(CollisionQuery { value, identity })
     }

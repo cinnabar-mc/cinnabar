@@ -153,7 +153,9 @@ type resolvedUpstreamTarget struct {
 	relay           *joinRelay              // signed-in relay config for addressed NetherNet joins and transfers
 	clientData      func(*login.ClientData) // applies a joined session's login fields
 	loginTokens     service.TokenSource     // account used by the last login hop, nil for offline
-	profileHash     *string                 // persona hash this join's signed-in logins claim; nil until one reads it
+	signedIn        signedInClaims          // IDs this join's signed-in logins claim
+	profileHash     string                  // persona hash of profileAccount, claimed by its logins in this join
+	profileAccount  *authcache.Account      // nil until a login reads its persona
 	friend          interface{ Close() error }
 	xbox            interface{ Close() error }
 	local           interface{ Close() error }

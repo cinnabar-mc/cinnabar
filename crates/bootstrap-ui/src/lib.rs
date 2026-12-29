@@ -139,8 +139,9 @@ impl Preferences {
     /// Physical pixels per rem for a window of `size`, from the same GUI-scale authority as the
     /// menus.
     pub fn rem(&self, size: PhysicalSize<u32>) -> f32 {
-        ui::DesktopGuiScale::for_window([size.width, size.height]).scale(self.gui_scale)
-            * ui::oreui_theme::GUI_PIXELS_PER_REM
+        let desktop = ui::DesktopGuiScale::for_window([size.width, size.height]);
+        let floor = ui::oreui_theme::minimum_gui_scale(desktop.native_scale(self.gui_scale), 1.0);
+        desktop.scale(self.gui_scale).max(floor) * ui::oreui_theme::GUI_PIXELS_PER_REM
     }
 }
 

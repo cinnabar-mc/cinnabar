@@ -208,12 +208,22 @@ pub(super) fn removed(
 
 /// Reads regular files with an enforced byte bound, rejecting leaf links on supported native platforms.
 pub(super) fn read(path: &Path, limit: usize) -> Result<Vec<u8>> {
+    read_bounded(path, limit, false)
+}
+
+/// Refuse aliases to another component when migrating private data.
+pub(crate) fn read_companion(path: &Path, limit: usize) -> Result<Vec<u8>> {
+    read_bounded(path, limit, true)
+}
+
+/// Read and validate the same handle even when a directory entry is replaced.
+fn read_bounded(path: &Path, limit: usize, private: bool) -> Result<Vec<u8>> {
     let mut options = fs::OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW);
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
     #[cfg(windows)]
     {
@@ -222,6 +232,27 @@ pub(super) fn read(path: &Path, limit: usize) -> Result<Vec<u8>> {
     }
     let file = options.open(path)?;
     let metadata = file.metadata()?;
+    #[cfg(unix)]
+    if private {
+        use std::os::unix::fs::MetadataExt;
+        ensure!(metadata.nlink() == 1, "Linked companion.");
+    }
+    #[cfg(windows)]
+    if private {
+        use std::os::windows::{fs::MetadataExt, io::AsRawHandle};
+        use windows_sys::Win32::Storage::FileSystem::{
+            BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_REPARSE_POINT, GetFileInformationByHandle,
+        };
+        let mut info = BY_HANDLE_FILE_INFORMATION::default();
+        // SAFETY: the open file and output buffer live through the call.
+        let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) };
+        ensure!(
+            ok != 0
+                && info.nNumberOfLinks == 1
+                && metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0,
+            "Linked companion."
+        );
+    }
     ensure!(
         metadata.is_file() && !metadata.file_type().is_symlink() && metadata.len() <= limit as u64,
         "Invalid marketplace cache file."
@@ -236,7 +267,7 @@ pub(super) fn read(path: &Path, limit: usize) -> Result<Vec<u8>> {
 }
 
 /// Replaces a complete private metadata checkpoint only after synchronizing its temporary file.
-pub(super) fn save(path: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn save(path: &Path, bytes: &[u8]) -> Result<()> {
     let parent = path
         .parent()
         .ok_or_else(|| anyhow::anyhow!("Missing marketplace cache directory."))?;

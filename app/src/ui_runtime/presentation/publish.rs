@@ -10,6 +10,7 @@ use {super::*, client_presentation::camera::CameraSettingsAuthority};
 
 use launcher::menu::settings_options::SettingId;
 use ui::mod_presentation::NametagVisibility;
+use ui_screens::contributor_badge;
 #[cfg(test)]
 mod camera_hand_tests;
 mod commit;
@@ -182,14 +183,14 @@ pub(crate) fn prepare_ui_runtime(
     // Every write below reports whether it changed anything, so an idle frame leaves the UI
     // runtime and presentation unchanged and publication may repeat the last frame.
     let mod_presentation = std::sync::Arc::clone(presentation.mod_ui().mod_presentation());
-    let annotations = roster::annotations(&mod_presentation, client_world.stream());
+    let roster_rows = roster::rows(&mod_presentation, client_world.stream());
     let now_millis = u64::try_from(time.elapsed().as_millis()).unwrap_or(u64::MAX);
     client_shell::ui_resources::update(&mut runtime, |runtime| {
         runtime.set_resource_pack_loading(
             pack_reload
                 .as_deref()
                 .is_some_and(PackReload::loading_screen),
-        ) | runtime.session.player_roster.set_annotations(annotations)
+        ) | runtime.session.player_roster.set_presentation(roster_rows)
             | runtime.advance_item_activation(now_millis)
             | runtime.advance_form_handoff(now_millis)
             | runtime.set_toast_lifetime(settings_snapshot.0.toast_lifetime_millis())
@@ -408,25 +409,10 @@ pub(crate) fn prepare_ui_runtime(
         && gameplay_hud_enabled
         && presentation.loading_stage().is_none()
         && !menu_visible;
-    let emote_preview = runtime
+    let playing_emote = runtime
         .emotes()
         .playback()
-        .map(|playback| (playback.emote, playback.elapsed(now_millis)))
-        .or_else(|| {
-            runtime
-                .emotes()
-                .is_open()
-                .then(|| {
-                    let slots = runtime.emotes().slots();
-                    let selected = runtime
-                        .emotes()
-                        .selected_slot()
-                        .and_then(|slot| slots[slot])
-                        .or_else(|| slots.iter().copied().flatten().next())?;
-                    Some((selected, now_millis as f64 / 1_000.0))
-                })
-                .flatten()
-        });
+        .map(|playback| (playback.emote, playback.elapsed(now_millis)));
     // The live capture writes only the player model, which advances its own revision that a
     // frame reads when it draws the model.
     let live = presentation.bypass_change_detection();
@@ -454,9 +440,16 @@ pub(crate) fn prepare_ui_runtime(
                 .stream()
                 .map(|stream| stream.authority().local_player_ui()),
             doll_state.is_some_and(|state| state.swimming),
-            emote_preview,
+            playing_emote,
         );
     }
+    live.capture_emote_previews(
+        client_world
+            .stream()
+            .map(|stream| stream.authority().local_player_ui()),
+        runtime.emotes(),
+        now_millis,
+    );
     let overlays = client_presentation::presentation::visibility::GameplayOverlayVisibility::new(
         hide_hud,
         settings.value(SettingId::HideHand) != 0,
@@ -717,6 +710,7 @@ pub(crate) fn prepare_ui_runtime(
             };
             let clip_from_world = clip_from_view * transform.to_matrix().inverse();
             let rotation = transform.rotation();
+            let sparkle = contributor_badge::frame(now_millis / contributor_badge::STEP_MILLIS);
             let mut admit = |tag: &mut nametags::NametagAnchor| {
                 if spectator
                     .as_deref()
@@ -739,14 +733,20 @@ pub(crate) fn prepare_ui_runtime(
                     return false;
                 }
                 let player = facts.player;
+                let roster = &runtime.session.player_roster;
+                let identity = authority.actor_player_roster_identity(tag.runtime_id());
                 tag.set_cinnabar_badge(
-                    authority
-                        .actor_player_roster_identity(tag.runtime_id())
-                        .is_some_and(|(xuid, uuid)| {
-                            runtime.session.player_roster.has_badge(xuid, uuid)
-                        }),
+                    identity.is_some_and(|(xuid, uuid)| roster.has_badge(xuid, uuid)),
                 );
-                tag.set_annotation(mod_presentation.nametag(tag.runtime_id(), player).cloned());
+                tag.set_contributor_frame(
+                    identity
+                        .is_some_and(|(xuid, uuid)| roster.contributor_badge(xuid, uuid))
+                        .then_some(sparkle),
+                );
+                tag.set_annotation(
+                    mod_presentation.nametag(tag.runtime_id(), player).cloned(),
+                    nametag_view,
+                );
 
                 nametag_presentation.nametag_intersects_view(tag, clip_from_world, rotation)
             };
@@ -754,6 +754,7 @@ pub(crate) fn prepare_ui_runtime(
                 &mut nametag_cache,
                 runtime.scoreboards(),
                 stream.authority().nametag_ui(),
+                &mod_presentation,
                 nametag_view,
                 picked_actor.as_deref().and_then(|picked| picked.0),
                 actor_partial.0,
@@ -773,6 +774,7 @@ pub(crate) fn prepare_ui_runtime(
                         nametag_view,
                         None,
                         name,
+                        &mod_presentation,
                         (!authority.remote_actors().any(|rider| {
                             authority.ridden_unique_id(rider.unique_id) == Some(actor.unique_id)
                         }))

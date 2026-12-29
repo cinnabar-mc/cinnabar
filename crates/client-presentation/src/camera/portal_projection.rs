@@ -4,6 +4,7 @@
 use bevy::prelude::{App, Entity, OrthographicProjection, Transform, Update, World};
 use bevy::{
     camera::{CameraProjection, SubCameraView},
+    ecs::system::SystemParam,
     math::Vec3A,
     prelude::{
         Mat4, PerspectiveProjection, Projection, Query, Res, ResMut, Single, Time, Vec3, Window,
@@ -13,7 +14,7 @@ use bevy::{
 };
 
 use super::{
-    CameraSettingsAuthority, FlyCamera, ServerCameraView,
+    CameraSettingsAuthority, FlyCamera, PortalProgress, ServerCameraView,
     fov::{CameraFovInputs, CameraFovState},
     projection_fov_radians, window_aspect,
 };
@@ -126,6 +127,56 @@ pub fn perspective_ref(projection: &Projection) -> Option<&PerspectiveProjection
     }
 }
 
+/// The camera as it would show with no visual hidden. The server receives the aim of a finger on
+/// the world, so that aim follows this view and hiding a visual never changes it.
+#[derive(SystemParam)]
+pub struct UnhiddenView<'w> {
+    fov: Option<Res<'w, CameraFovState>>,
+    portal: Option<Res<'w, PortalProgress>>,
+    server: Option<Res<'w, ServerCameraView>>,
+    settings: Option<Res<'w, CameraSettingsAuthority>>,
+}
+
+impl UnhiddenView<'_> {
+    /// The vertical FOV in radians and the aspect of the camera drawn with `projection`, or none
+    /// while a portal or nausea would distort it.
+    pub fn perspective(&self, projection: &Projection) -> Option<(f32, f32)> {
+        let distorted = match self
+            .portal
+            .as_deref()
+            .filter(|portal| portal.nausea_hidden())
+        {
+            Some(portal) => self.unhidden_distortion(portal) != Mat4::IDENTITY,
+            None => !matches!(projection, Projection::Perspective(_)),
+        };
+        if distorted {
+            return None;
+        }
+        let shown = perspective_ref(projection)?;
+        let fov = self
+            .fov
+            .as_deref()
+            .map_or(shown.fov, |fov| fov.unhidden_fov(shown.fov));
+        Some((fov, shown.aspect_ratio))
+    }
+
+    fn unhidden_distortion(&self, portal: &PortalProgress) -> Mat4 {
+        if self
+            .server
+            .as_deref()
+            .is_some_and(|server| !server.portal_distortion_enabled())
+        {
+            return Mat4::IDENTITY;
+        }
+        let (progress, confusion) = portal.unhidden();
+        let scale = self
+            .settings
+            .as_deref()
+            .map_or(1.0, |settings| settings.feel().distortion_scale);
+        portal_distortion(progress, portal.elapsed_ticks(), confusion, scale)
+    }
+}
+
 impl CameraProjection for PortalProjection {
     fn get_clip_from_view(&self) -> Mat4 {
         self.perspective.get_clip_from_view() * self.distortion
@@ -197,24 +248,30 @@ pub fn update_camera_fov(
     server: Res<ServerCameraView>,
     mut cameras: Query<&mut Projection, With<FlyCamera>>,
 ) {
-    let modifier = fov_state.advance(inputs.target_modifier(), time.delta_secs());
-    let modifier = if server.gameplay_fov_enabled() {
-        modifier
-    } else {
-        1.0
-    };
     let base = settings.horizontal_fov_degrees();
-    let gameplay_fov = (base * modifier).clamp(MIN_GAMEPLAY_FOV_DEGREES, MAX_GAMEPLAY_FOV_DEGREES);
     let rig_delta = settings.rig().map_or(0.0, |rig| rig.fov_delta_degrees);
-    let mut player_fov = gameplay_fov + rig_delta;
-    if server.player_effects_enabled() && inputs.death_ticks.is_some() {
-        player_fov = inputs
-            .death_fov_degrees(player_fov, !server.has_pose_override())
-            .clamp(MIN_GAMEPLAY_FOV_DEGREES, MAX_GAMEPLAY_FOV_DEGREES);
-    }
-    let fov_degrees =
-        server.fov_override_degrees(base).unwrap_or(player_fov) * settings.fov_scale();
-    let fov = projection_fov_radians(fov_degrees);
+    let world_fov = |modifier: f32| {
+        let modifier = if server.gameplay_fov_enabled() {
+            modifier
+        } else {
+            1.0
+        };
+        let gameplay_fov =
+            (base * modifier).clamp(MIN_GAMEPLAY_FOV_DEGREES, MAX_GAMEPLAY_FOV_DEGREES);
+        let mut player_fov = gameplay_fov + rig_delta;
+        if server.player_effects_enabled() && inputs.death_ticks.is_some() {
+            player_fov = inputs
+                .death_fov_degrees(player_fov, !server.has_pose_override())
+                .clamp(MIN_GAMEPLAY_FOV_DEGREES, MAX_GAMEPLAY_FOV_DEGREES);
+        }
+        projection_fov_radians(
+            server.fov_override_degrees(base).unwrap_or(player_fov) * settings.fov_scale(),
+        )
+    };
+    let delta = time.delta_secs();
+    let fov = world_fov(fov_state.advance(inputs.target_modifier(), delta));
+    let unhidden = world_fov(fov_state.advance_unhidden(inputs.unhidden_target_modifier(), delta));
+    fov_state.publish(fov, unhidden);
     let aspect_ratio = window_aspect(&window);
     for mut projection in &mut cameras {
         // Comparing first leaves an unchanged projection untouched, so Bevy skips its

@@ -6,7 +6,7 @@ use super::MovementTicker;
 const DEGREES_PER_RADIAN: f32 = 57.295_776;
 
 /// Converts a finite, nonzero ray into interaction pitch and yaw.
-fn from_direction([x, y, z]: [f32; 3]) -> Option<[f32; 2]> {
+pub(super) fn from_direction([x, y, z]: [f32; 3]) -> Option<[f32; 2]> {
     let horizontal = (x * x + z * z).sqrt();
     if ![x, y, z, horizontal].into_iter().all(f32::is_finite) || (horizontal == 0.0 && y == 0.0) {
         return None;
@@ -48,26 +48,42 @@ impl MovementTicker {
         )
     }
 
-    /// Publishes assisted aim for one unsent tick; a policy without a target uses actor facing,
-    /// or the live facing of a tick that waited for terrain.
-    pub fn publish_interaction_aim(&mut self, tick: u64, direction: Option<[f32; 3]>) -> bool {
-        let rotation = match direction.map(from_direction) {
-            Some(Some(rotation)) => Some(rotation),
-            Some(None) => return false,
-            None => None,
+    /// Reports the ray of a click the server was sent with `tick`, unsent or still to come, so
+    /// both name one aim. The last click of a tick wins.
+    pub fn report_click_aim(&mut self, tick: u64, direction: [f32; 3]) -> bool {
+        let Some(rotation) = from_direction(direction) else {
+            return false;
         };
-        let Some(sample) = self
+        if let Some(sample) = self
             .queues
             .outbox
             .iter_mut()
             .find(|sample| sample.snapshot.tick == tick)
-        else {
+        {
+            sample.snapshot.interact_rotation = rotation;
+            return true;
+        }
+        if tick != self.next_tick || !self.physics_is_authorized() {
             return false;
-        };
-        sample.snapshot.interact_rotation = rotation
-            .or(sample.waiting_facing)
-            .unwrap_or([sample.snapshot.pitch, sample.snapshot.yaw]);
+        }
+        self.staged.next_tick_click_aim = Some(rotation);
         true
+    }
+
+    /// Reports the ray held mining picked along on the ticks after `first` that carry its actions.
+    /// The first tick already reports it, or a click's.
+    pub fn report_held_mining_aim(&mut self, first: u64, direction: [f32; 3]) {
+        let Some(rotation) = from_direction(direction) else {
+            return;
+        };
+        for sample in &mut self.queues.outbox {
+            let mines = |mining: &crate::mining::QueuedMiningInteraction| {
+                !mining.interactions.block_actions.is_empty()
+            };
+            if sample.snapshot.tick > first && sample.mining.as_ref().is_some_and(mines) {
+                sample.snapshot.interact_rotation = rotation;
+            }
+        }
     }
 }
 

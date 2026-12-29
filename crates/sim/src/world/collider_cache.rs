@@ -6,8 +6,8 @@ use assets::block_shapes::SelectionContext;
 use world::{ChunkKey, ChunkStore, SubChunkKey};
 
 use super::{
-    Aabb, CollisionRegistry, CollisionWorld, EXACT_COORDINATE, PaletteWorld, Vec3, WorldQueryError,
-    block_floor, validate_collision_query,
+    Aabb, ActorMover, CollisionRegistry, CollisionWorld, EXACT_COORDINATE, PaletteWorld, Vec3,
+    WorldQueryError, block_floor, validate_collision_query,
 };
 
 /// Scans one cache keeps: shallow and deep queries around both a body and its destination.
@@ -234,6 +234,7 @@ impl PaletteWorld<'_> {
         };
         let mut has_piston = false;
         let _ = self.scan_terrain(
+            ActorMover::Player,
             bounds,
             cells,
             &mut |_| {

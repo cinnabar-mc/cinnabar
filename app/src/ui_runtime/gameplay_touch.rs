@@ -67,17 +67,19 @@ fn hud_phase(phase: TouchPhase) -> HudTouchPhase {
     }
 }
 
-/// Cancels fingers held on mod buttons, so a lift after the buttons change cannot complete a
-/// tap on a different button.
-fn cancel_mod_button_contacts(state: &mut TouchControlState) {
+/// Cancels fingers held on the controls `retired` names, so neither holding nor lifting them acts.
+fn cancel_contacts(state: &mut TouchControlState, retired: impl Fn(u16) -> bool) {
     for contact in state.sample() {
-        if contact
-            .hit_id
-            .is_some_and(|id| touch::mod_button_slot(id).is_some())
-        {
+        if contact.hit_id.is_some_and(&retired) {
             state.release(contact.contact_id);
         }
     }
+}
+
+/// Cancels fingers held on mod buttons, so a lift after the buttons change cannot complete a
+/// tap on a different button.
+fn cancel_mod_button_contacts(state: &mut TouchControlState) {
+    cancel_contacts(state, |id| touch::mod_button_slot(id).is_some());
 }
 
 /// Applies touch events in arrival order, so an id Android reuses after a lift starts a fresh
@@ -291,6 +293,9 @@ pub(crate) fn drive_gameplay_touch_targets(
         *mod_button_epoch = presentation.mod_touch_epoch();
         cancel_mod_button_contacts(&mut state);
     }
+    if presentation.touch_controls_hidden() {
+        cancel_contacts(&mut state, |id| presentation.touch_control_hidden(id));
+    }
     let size = [window.width().max(1.0), window.height().max(1.0)];
     let events: Vec<_> = events
         .iter()
@@ -326,7 +331,10 @@ pub(crate) fn drive_gameplay_touch_targets(
         mod_taps,
         cancelled,
     } = match apply_touch_events(&mut state, events, |position| {
-        presentation.gameplay_touch_region(position, size)
+        // Hiding takes effect before the next paint retires the controls' regions.
+        presentation
+            .gameplay_touch_region(position, size)
+            .filter(|region| !presentation.touch_control_hidden(region.hit_id))
     }) {
         Ok(frame) => frame,
         Err(hit_id) => {

@@ -38,7 +38,8 @@ pub(crate) fn install<B: Backend>(
                     .iter()
                     .any(|entry| same_path(entry.component(), target))
                 {
-                    B::forget(registration, target, request.clone()).map_err(anyhow::Error::msg)?;
+                    B::forget(registration, target, format!("{request}-clear"))
+                        .map_err(anyhow::Error::msg)?;
                 }
                 Ok(())
             })
@@ -54,7 +55,7 @@ pub(crate) fn install<B: Backend>(
                         previous_entry,
                         &target,
                         &manifest,
-                        request.clone(),
+                        &request,
                         retire_runtime,
                     )?;
                 }
@@ -89,10 +90,14 @@ fn migrate<B: Backend>(
     previous: &B::Registered,
     target: &Path,
     manifest: &crate::marketplace::Manifest,
-    request: String,
+    request: &str,
     retire_runtime: &mut impl FnMut(&B::Receipt) -> Result<B::Permit, String>,
 ) -> Result<(), String> {
-    let receipt = B::pause_marketplace(registration, previous.component(), request.clone())?;
+    let receipt = B::pause_marketplace(
+        registration,
+        previous.component(),
+        format!("{request}-migrate"),
+    )?;
     let result = (|| {
         let permit = retire_runtime(&receipt)?;
         B::confirm(&receipt, registration)?;
@@ -105,7 +110,13 @@ fn migrate<B: Backend>(
         copy_settings::<B>(previous.component(), target)?;
         B::confirm(&receipt, registration)?;
         permit.confirm()?;
-        B::replace_marketplace(registration, Some(previous), target, manifest, request)
+        B::replace_marketplace(
+            registration,
+            Some(previous),
+            target,
+            manifest,
+            format!("{request}-replace"),
+        )
     })();
     if let Err(error) = result {
         B::resume_marketplace(registration, &receipt)
@@ -115,32 +126,32 @@ fn migrate<B: Backend>(
     Ok(())
 }
 
-/// Atomically replaces stale destination settings while admission is fenced; retries copy again.
+/// Atomically replaces destination companions while admission is fenced; retries copy again.
 fn copy_settings<B: Backend>(previous: &Path, successor: &Path) -> Result<(), String> {
     let companion = B::settings_companion(previous);
     let next = B::settings_companion(successor);
-    if same_path(&companion, &next) {
-        return Ok(());
-    }
-    match std::fs::File::open(&companion) {
-        Ok(mut source) => {
-            let parent = next.parent().ok_or("Missing settings directory.")?;
-            let mut staged = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
-            std::io::copy(&mut source, &mut staged).map_err(|e| e.to_string())?;
-            staged.as_file().sync_all().map_err(|e| e.to_string())?;
-            staged.persist(&next).map_err(|e| e.to_string())?;
+    copy_companion(&companion, &next, mod_api::MAX_SETTINGS_BYTES)?;
+    copy_companion(
+        &mod_api::storage::companion(previous),
+        &mod_api::storage::companion(successor),
+        mod_api::storage::MAX_STORAGE_FILE_BYTES,
+    )
+}
+
+/// A missing source leaves the target alone, since an earlier transfer from this or another
+/// predecessor may have left the only copy there. Never follow a companion link.
+fn copy_companion(source: &Path, target: &Path, limit: usize) -> Result<(), String> {
+    match crate::marketplace::read_companion(source, limit) {
+        Ok(bytes) => crate::marketplace::save(target, &bytes).map_err(|e| e.to_string()),
+        Err(error)
+            if error
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
+        {
+            Ok(())
         }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            // An unfinished destination cannot supply defaults from an earlier admission.
-            match std::fs::remove_file(next) {
-                Ok(()) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => return Err(error.to_string()),
-            }
-        }
-        Err(error) => return Err(error.to_string()),
+        Err(error) => Err(error.to_string()),
     }
-    Ok(())
 }
 
 /// Waits for final guest writes, preserves settings for a replacement and deletes signed evidence last.
@@ -152,33 +163,44 @@ pub(super) fn retire<B: Backend>(
     guard: &Guard,
     retire_runtime: &mut impl FnMut(&B::Receipt) -> Result<B::Permit, String>,
 ) -> Result<(), String> {
-    let receipt = B::forget(registration, previous, request)?;
+    let transfer = successor.filter(|successor| {
+        !B::registered(registration)
+            .iter()
+            .any(|entry| same_path(entry.component(), successor))
+    });
+    let receipt = if let Some(successor) = transfer {
+        // Retirement matches applied registrations by request ID. A pause cannot acknowledge removal.
+        let pause = B::pause_marketplace(registration, previous, format!("{request}-pause"))?;
+        let prepare_removal = (|| {
+            let permit = retire_runtime(&pause)?;
+            B::confirm(&pause, registration)?;
+            permit.confirm()?;
+            if permit.shared_companion(&B::settings_companion(previous))
+                || permit.shared_companion(&B::settings_companion(successor))
+            {
+                return Err("Marketplace settings still have a running writer.".into());
+            }
+            copy_settings::<B>(previous, successor)?;
+            B::confirm(&pause, registration)?;
+            permit.confirm()?;
+            B::forget(registration, previous, request)
+        })();
+        match prepare_removal {
+            Ok(receipt) => receipt,
+            Err(error) => {
+                B::resume_marketplace(registration, &pause)
+                    .map_err(|resume| format!("{error} Could not resume predecessor: {resume}"))?;
+                return Err(error);
+            }
+        }
+    } else {
+        B::forget(registration, previous, request)?
+    };
     let permit = retire_runtime(&receipt)?;
     B::confirm(&receipt, registration)?;
     permit.confirm()?;
-    let companion = B::settings_companion(previous);
-    if let Some(successor) = successor
-        && !B::registered(registration)
-            .iter()
-            .any(|entry| same_path(entry.component(), successor))
-    {
-        if permit.shared_companion(&companion)
-            || permit.shared_companion(&B::settings_companion(successor))
-        {
-            return Err("Marketplace settings still have a running writer.".into());
-        }
-        copy_settings::<B>(previous, successor)?;
-    }
-    let shared = permit.shared_companion(&companion)
-        || B::registered(registration).iter().any(|entry| {
-            !same_path(entry.component(), previous)
-                && same_path(&B::settings_companion(entry.component()), &companion)
-        });
-    // Keep the source until companion cleanup succeeds, so recovery can retry every file.
-    if !shared && companion.try_exists().map_err(|e| e.to_string())? {
-        files::remove::<B>(&companion, None, registration, &receipt, &permit)?;
-    }
-    files::remove::<B>(previous, None, registration, &receipt, &permit)?;
+    // A locked file keeps the source and its companions, so recovery can retry every file.
+    files::remove::<B>(previous, registration, &receipt, &permit)?;
     crate::marketplace::retire_receipt(previous, guard).map_err(|e| e.to_string())
 }
 
@@ -199,16 +221,17 @@ pub(super) fn enable<B: Backend>(
             .ok_or("Missing signed release.")?;
         B::validate_source(&bytes)?;
         B::validate_marketplace(&bytes, &manifest)?;
-        for previous in guard
+        for (index, previous) in guard
             .predecessors(target, now)
             .into_iter()
             .filter(|path| path.exists())
+            .enumerate()
         {
             retire::<B>(
                 &previous,
                 Some(target),
                 registration,
-                request.clone(),
+                format!("{request}-{index:x}"),
                 guard,
                 retire_runtime,
             )?;

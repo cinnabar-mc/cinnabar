@@ -6,7 +6,8 @@
 
 What the connected server asks this mod to turn off. A mod that has the listed modules or
 features turns them off while they are listed and restores its own settings afterwards.
-The host applies neither list to mods: it only stops a whole mod the server disables by ID.
+The host stops a whole mod disabled by ID and rejects `act.use-item` when the server
+disables `cinnabar:act`. Mods enforce the remaining module and feature restrictions.
 
 **Grants:** None; only entries for this mod's own ID and shared feature IDs are exposed.
 

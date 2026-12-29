@@ -1,7 +1,7 @@
 //! Transactional HUD output: the mod's JSON-UI surface, hidden vanilla elements and local
 //! feedback, with no input or world authority.
 
-use super::{MAX_IMPORT_WRITES, State};
+use super::State;
 use anyhow::{Result, bail};
 use std::sync::Arc;
 use ui::mod_hud::{ElementStates, HiddenElements, HudViewport};
@@ -28,6 +28,8 @@ pub(super) struct HudState {
     /// revalidate only what the patch changes.
     index: ui::mod_panel::HudIndex,
     pub hidden: HiddenElements,
+    named: HiddenElements,
+    pending_named: Option<HiddenElements>,
     pending_hidden: Option<HiddenElements>,
     pub local_messages: Vec<String>,
     pending_messages: Vec<String>,
@@ -41,6 +43,11 @@ pub(super) struct HudState {
 }
 
 impl HudState {
+    /// The union of independently retained enum and named requests.
+    pub(super) fn hidden_elements(&self) -> HiddenElements {
+        self.hidden.union(self.named)
+    }
+
     /// Freezes import reads and starts empty writes without copying committed output ownership.
     pub(super) fn transaction(&self) -> Self {
         Self {
@@ -49,6 +56,8 @@ impl HudState {
             pending_surface: None,
             index: self.index.clone(),
             hidden: self.hidden,
+            named: self.named,
+            pending_named: None,
             pending_hidden: None,
             local_messages: self.local_messages.clone(),
             pending_messages: Vec::new(),
@@ -66,6 +75,7 @@ impl HudState {
             self.index = transaction.index;
         }
         self.pending_hidden = transaction.pending_hidden;
+        self.pending_named = transaction.pending_named;
         self.pending_messages = transaction.pending_messages;
     }
 
@@ -99,6 +109,8 @@ impl HudState {
             pending_surface,
             index,
             hidden: _,
+            named: _,
+            pending_named,
             pending_hidden,
             local_messages: _,
             pending_messages,
@@ -109,6 +121,7 @@ impl HudState {
         } = self;
         *pending_surface = None;
         *pending_hidden = None;
+        *pending_named = None;
         pending_messages.clear();
         *measures = 0;
         *index = surface
@@ -149,6 +162,9 @@ impl HudState {
             self.surface = surface;
             self.surface_revision = Self::next_revision();
         }
+        if let Some(named) = self.pending_named.take() {
+            self.named = named;
+        }
         if let Some(hidden) = self.pending_hidden.take() {
             self.hidden = hidden;
         }
@@ -158,7 +174,7 @@ impl HudState {
 /// Charges one HUD import and checks hud authority.
 pub(super) fn admit(state: &mut State) -> Result<Result<(), String>> {
     state.writes += 1;
-    if state.writes > MAX_IMPORT_WRITES {
+    if state.writes > mod_api::MAX_IMPORT_WRITES {
         bail!("HUD import budget exhausted");
     }
     Ok(if state.grants.hud {

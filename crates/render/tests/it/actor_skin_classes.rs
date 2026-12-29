@@ -172,7 +172,10 @@ fn raster(
             resource: wgpu::BindingResource::Sampler(&sampler),
         },
         texture(14, &glint),
-        buffer(20, &lightmap),
+        wgpu::BindGroupEntry {
+            binding: 20,
+            resource: wgpu::BindingResource::TextureView(&lightmap),
+        },
         buffer(21, &atmosphere),
     ];
     gpu.render(

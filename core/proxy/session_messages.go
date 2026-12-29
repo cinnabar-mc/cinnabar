@@ -25,6 +25,8 @@ type sessionConnectRequest struct {
 	// ClientData holds the Bedrock login client-data claims, as gophertunnel's login.ClientData names them.
 	// Its ThirdPartyName names an offline login; a signed-in core joins as its account.
 	ClientData json.RawMessage `json:"client_data"`
+	// SignedInClientRandomID replaces ClientData's ClientRandomId in a login with an account; zero keeps it.
+	SignedInClientRandomID int64 `json:"signed_in_client_random_id,omitempty"`
 }
 
 // sessionTarget is a connect.v1 target.

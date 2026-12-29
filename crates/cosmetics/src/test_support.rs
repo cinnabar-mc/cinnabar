@@ -7,7 +7,12 @@ pub fn emote(id: &str, name: &str, free: bool) -> emotes::Item {
         "../../../core/cinnabarapi/schema/emote-clips.json"
     ))
     .unwrap();
-    let bytes = serde_json::to_vec(&cases[0]["clip"]).unwrap();
+    emote_clip(id, name, free, &cases[0]["clip"])
+}
+
+/// Admits an authored clip, for tests that must tell two emotes apart.
+pub fn emote_clip(id: &str, name: &str, free: bool, clip: &serde_json::Value) -> emotes::Item {
+    let bytes = serde_json::to_vec(clip).unwrap();
     let descriptor = emotes::Descriptor {
         id: id.to_owned(),
         display_name: name.to_owned(),
