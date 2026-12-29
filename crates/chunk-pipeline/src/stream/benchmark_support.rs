@@ -162,13 +162,7 @@ impl ViewFillFixture {
         stream.reserve_connectivity_for_view();
         let range = vanilla_dimension_range(0).unwrap();
         let top = range.base_sub_chunk_y + range.sub_chunk_count as i32;
-        let reach = radius + world::CHUNK_VIEW_SLACK;
-        let mut columns = (-reach..=reach)
-            .flat_map(|x| (-reach..=reach).map(move |z| ChunkKey::new(0, x, z)))
-            .filter(|column| chunk_in_view(radius, [column.x, column.z], [0, 0]))
-            .collect::<Vec<_>>();
-        columns.sort_by_key(|column| column.x.pow(2) + column.z.pow(2));
-        let air = columns
+        let air = columns_in_view(radius)
             .into_iter()
             .flat_map(|column| {
                 (top - Self::AIR_SECTIONS as i32..top)
@@ -190,4 +184,71 @@ impl ViewFillFixture {
             std::hint::black_box(self.stream.record_known_air(*key));
         }
     }
+}
+
+/// A loaded view whose air reaches the retained radius and whose terrain is meshed only within
+/// full detail, without decoding or worker timing.
+pub struct FarViewFixture {
+    stream: WorldStream,
+}
+
+impl FarViewFixture {
+    /// The section holding the ground surface; every section above it is air.
+    pub const SURFACE_Y: i32 = 4;
+
+    /// Loads every column retained for `radius` around the origin, nearest first.
+    pub fn new(radius: i32, full_detail: i32) -> Self {
+        let mut stream = WorldStream::new(WorldBootstrap {
+            local_player_unique_id: 1,
+            dimension: 0,
+            local_player_runtime_id: 1,
+            player_position: [0.0; 3],
+            world_spawn_position: [0; 3],
+            air_network_id: 0,
+            block_network_ids_are_hashes: false,
+        });
+        stream.set_far_terrain_enabled(true);
+        stream.retention.chunk_radius = Some(radius);
+        stream.set_full_detail_radius(Some(full_detail));
+        let range = vanilla_dimension_range(0).unwrap();
+        let top = range.base_sub_chunk_y + range.sub_chunk_count as i32;
+        for column in columns_in_view(radius) {
+            stream.residency.loaded_columns.insert(column);
+            for y in Self::SURFACE_Y + 1..top {
+                stream.record_known_air(SubChunkKey::from_chunk(column, y));
+            }
+            // Open ground above rock; only meshed terrain has a matrix.
+            for y in range.base_sub_chunk_y..=Self::SURFACE_Y {
+                let matrix = if y == Self::SURFACE_Y {
+                    FaceConnectivity::all()
+                } else {
+                    FaceConnectivity::none()
+                };
+                if stream.wants_mesh(column) {
+                    stream.set_connectivity(SubChunkKey::from_chunk(column, y), Some(matrix));
+                }
+            }
+        }
+        Self { stream }
+    }
+
+    pub const fn stream(&self) -> &WorldStream {
+        &self.stream
+    }
+
+    /// Sections the cave graph covers.
+    pub fn graph_sections(&self) -> usize {
+        self.stream.residency.connectivity.len()
+    }
+}
+
+/// Every column the client retains for `radius` around the origin, nearest first.
+fn columns_in_view(radius: i32) -> Vec<ChunkKey> {
+    let reach = radius + world::CHUNK_VIEW_SLACK;
+    let mut columns = (-reach..=reach)
+        .flat_map(|x| (-reach..=reach).map(move |z| ChunkKey::new(0, x, z)))
+        .filter(|column| chunk_in_view(radius, [column.x, column.z], [0, 0]))
+        .collect::<Vec<_>>();
+    columns.sort_by_key(|column| column.x.pow(2) + column.z.pow(2));
+    columns
 }

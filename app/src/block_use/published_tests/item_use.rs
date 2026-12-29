@@ -303,3 +303,44 @@ fn a_written_release_does_not_hold_later_inputs_for_another_frame() {
         .expect("the next input must leave in the frame that admits the release");
     assert!(release < input);
 }
+
+#[test]
+fn act_use_matches_physical_snowball_press_packets() {
+    let run = |requested: bool| {
+        let (mut world, mut captured) = fixture();
+        // Creative throws have no per-transaction inventory change ID.
+        world
+            .resource_mut::<client_state::PlayerRuntime>()
+            .facts
+            .publish_player_game_mode(PlayerGameMode::Creative);
+        hold_snowball(&mut world);
+        let mut router = crate::semantic_controls::SemanticInputRuntime::default();
+        hold(
+            &mut world,
+            &mut router,
+            vec![],
+            if requested { vec![] } else { vec![2] },
+        );
+        world
+            .resource_mut::<client_state::SemanticInputSnapshot>()
+            .filter_actions(
+                &mut Default::default(),
+                None,
+                0,
+                [false; 2],
+                requested,
+                |_| unreachable!(),
+            );
+        produce_air_use(&mut world);
+        let packets = captured.drain();
+        assert!(
+            packets
+                .iter()
+                .filter_map(protocol::test_support::transactions::observe_transaction)
+                .any(|tx| tx.item_use().is_some()),
+            "requested={requested}, packets={packets:?}"
+        );
+        packets
+    };
+    assert_eq!(run(false), run(true));
+}

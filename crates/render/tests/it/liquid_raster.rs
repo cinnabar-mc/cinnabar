@@ -138,7 +138,7 @@ fn native_liquid_faces_admit_only_their_original_and_marked_reverse_windings() {
                         },
                         wgpu::BindGroupEntry {
                             binding: 27,
-                            resource: lightmap.as_entire_binding(),
+                            resource: wgpu::BindingResource::TextureView(&lightmap),
                         },
                         wgpu::BindGroupEntry {
                             binding: 28,
@@ -237,7 +237,6 @@ const WITNESS: &str = r#"
     out.textures.y = 0u;
     out.frame_blend = 0.0;
     out.water_tint = vec4(1.0, 1.0, 1.0, 0.5);
-    out.lighting = vec3(1.0);
     out.native_light_levels = vec2(0.0);
     out.native_face_shade = 1.0;
     out.depth_write_route = u32((data.z & LIQUID_DEPTH_WRITE_BIT) != 0u);
