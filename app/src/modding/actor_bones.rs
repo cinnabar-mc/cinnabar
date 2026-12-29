@@ -11,7 +11,7 @@ use std::{
 };
 
 type Matrix = [[f32; 4]; 3];
-type Poses = HashMap<u64, BodyPose>;
+pub(super) type Poses = HashMap<u64, BodyPose>;
 
 #[derive(Default, Resource)]
 pub(super) struct Publication {
@@ -367,6 +367,29 @@ pub(crate) fn drawn_player_bones(world: &bevy::prelude::World, id: u64) -> Optio
 }
 
 #[cfg(test)]
+impl Publication {
+    /// A single player body accepted by the renderer.
+    pub(super) fn drawn_body(authority: &WorldAuthority, runtime_id: u64) -> Self {
+        let frame = Self {
+            session: authority.actor_session_id(),
+            dimension: authority.current_dimension(),
+            bodies: vec![Body {
+                runtime_id,
+                life: authority.actor(runtime_id).unwrap().life(),
+                page: 0,
+                pose: BodyPose {
+                    player: true,
+                    bones: Vec::new(),
+                },
+            }],
+            ..Self::default()
+        };
+        frame.draws.publish(true, []);
+        frame
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -383,23 +406,7 @@ mod tests {
     #[test]
     fn actor_bones_expire_on_death_and_world_changes() {
         let (mut authority, _) = super::super::module_observations::local_actor_fixture();
-        let session = authority.actor_session_id();
-        let dimension = authority.current_dimension();
-        let life = authority.actor(1).unwrap().life();
-        let frame = || Publication {
-            session,
-            dimension,
-            bodies: vec![Body {
-                runtime_id: 1,
-                life,
-                page: 0,
-                pose: BodyPose {
-                    player: true,
-                    bones: Vec::new(),
-                },
-            }],
-            ..drawn()
-        };
+        let frame = || Publication::drawn_body(&authority, 1);
         let mut pending = frame();
         assert!(pending.take(Some(&authority)).unwrap().contains_key(&1));
         assert!(pending.take(Some(&authority)).is_none());
@@ -409,6 +416,7 @@ mod tests {
         let mut other = frame();
         other.session += 1;
         assert!(other.take(Some(&authority)).is_none());
+        let mut before_death = frame();
         authority
             .apply_ordered_event(
                 protocol::WorldEvent::Actor(protocol::ActorEvent::Status(
@@ -421,7 +429,7 @@ mod tests {
                 Some(2),
             )
             .unwrap();
-        assert!(frame().take(Some(&authority)).unwrap().is_empty());
+        assert!(before_death.take(Some(&authority)).unwrap().is_empty());
     }
 
     /// A pivot displaced by animation rotates with the body, even below one world-space ULP.

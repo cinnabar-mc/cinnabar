@@ -375,7 +375,7 @@ fn exercise_owner(
         &mut hosts.0,
         0,
         &mut state.0,
-        &mut FrameActors::new(&mut Default::default(), None),
+        &mut FrameActors::new(&mut Default::default(), None, None),
         &player,
         &ui,
         &mut presentation,
@@ -619,7 +619,7 @@ fn exercise_runtime(
 ) {
     drive(
         &mut runtime,
-        &mut FrameActors::new(&mut Default::default(), None),
+        &mut FrameActors::new(&mut Default::default(), None, None),
         &player,
         &ui,
         &mut presentation,

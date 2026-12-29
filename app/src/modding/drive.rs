@@ -67,7 +67,7 @@ pub(super) fn drive_mod(
         presented_camera,
         mut frame_rate,
         mut snapshots,
-        bones,
+        mut bones,
         mut module_observer,
         mut actor_observer,
         mut terrain,
@@ -298,7 +298,11 @@ pub(super) fn drive_mod(
             .hosts
             .set_invisible_effects(snapshots.invisible(&ui, &presentation));
     }
-    let mut actors = FrameActors::new(&mut actor_observer, gameplay.live_actors(&ui));
+    let mut actors = FrameActors::new(
+        &mut actor_observer,
+        gameplay.live_actors(&ui),
+        bones.as_deref_mut(),
+    );
     client_shell::ui_resources::update(&mut presentation, |presentation| {
         screens::drive(
             &mut extension,
@@ -332,7 +336,7 @@ pub(super) fn drive_mod(
     let player_state = gameplay.player_state(readers.player, &player_runtime, &ui);
     extension.hosts.set_food_catalog(ui.food_catalog());
     let world_observation = gameplay.world_observation(&ui);
-    let (mut modules, block_pick) = module_observer.capture(
+    let (modules, block_pick) = module_observer.capture(
         &gameplay,
         &ui,
         world_observation.as_ref(),
@@ -341,14 +345,6 @@ pub(super) fn drive_mod(
         &readers,
         actors,
     );
-    modules.actor_bones = bones.and_then(|mut publication| {
-        publication.take(
-            world_observation
-                .as_ref()
-                .and_then(|_| gameplay.world.as_ref()?.stream())
-                .map(|stream| stream.authority()),
-        )
-    });
     let (chat, sidebar) = snapshots.hud(
         &ui,
         &mut presentation,
