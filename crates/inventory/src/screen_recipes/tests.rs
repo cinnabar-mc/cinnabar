@@ -403,9 +403,9 @@ fn block_identity_changes_refresh_recipe_book_availability() {
     }
 }
 
-/// A CraftingData body with Bedrock's two cartography-table shapeless recipes and
-/// the four cartography multi recipes.
-fn cartography_body() -> Vec<u8> {
+/// A CraftingData body with Bedrock's cartography-table shapeless recipes and
+/// optionally the four cartography multi recipes.
+fn cartography_body_with_multi(include_multi: bool) -> Vec<u8> {
     let registry = protocol::vanilla_item_registry();
     let empty_map = registry
         .iter()
@@ -414,7 +414,7 @@ fn cartography_body() -> Vec<u8> {
         .network_id;
     let mut body = Vec::new();
     uint(&mut body, 0); // shaped
-    uint(&mut body, 2); // shapeless
+    uint(&mut body, 3); // shapeless
     for (name, ingredients, aux, id) in [
         (
             "minecraft:cartography_table_map",
@@ -427,6 +427,12 @@ fn cartography_body() -> Vec<u8> {
             &["minecraft:paper", "minecraft:compass"][..],
             2,
             4095,
+        ),
+        (
+            "minecraft:cartography_table_extend",
+            &["minecraft:filled_map", "minecraft:paper"][..],
+            0,
+            4097,
         ),
     ] {
         string(&mut body, name);
@@ -450,16 +456,18 @@ fn cartography_body() -> Vec<u8> {
         body.push(0);
         uint(&mut body, id);
     }
-    uint(&mut body, 4); // multi
-    for (high, low, id) in [
-        (0x442d85ed_82724543u64, 0xa6f1418f_90ded05du64, 2864u32),
-        (0x8b36268c_1829483cu64, 0xa0f1993b_7156a8f2u64, 2866),
-        (0x602234e4_cac14353u64, 0x8bb7b1eb_ff70024bu64, 2867),
-        (0x98c84b38_108546bdu64, 0xb1cedd38_c159e6ccu64, 2869),
-    ] {
-        body.extend_from_slice(&high.to_le_bytes());
-        body.extend_from_slice(&low.to_le_bytes());
-        uint(&mut body, id);
+    uint(&mut body, if include_multi { 4 } else { 0 }); // multi
+    if include_multi {
+        for (high, low, id) in [
+            (0x442d85ed_82724543u64, 0xa6f1418f_90ded05du64, 2864u32),
+            (0x8b36268c_1829483cu64, 0xa0f1993b_7156a8f2u64, 2866),
+            (0x602234e4_cac14353u64, 0x8bb7b1eb_ff70024bu64, 2867),
+            (0x98c84b38_108546bdu64, 0xb1cedd38_c159e6ccu64, 2869),
+        ] {
+            body.extend_from_slice(&high.to_le_bytes());
+            body.extend_from_slice(&low.to_le_bytes());
+            uint(&mut body, id);
+        }
     }
     for _ in 3..11 {
         uint(&mut body, 0);
@@ -469,10 +477,17 @@ fn cartography_body() -> Vec<u8> {
 }
 
 fn cartography_session(slots: &[(u8, &str, Arc<[u8]>)]) -> InventorySession {
+    cartography_session_with_body(cartography_body_with_multi(true), slots)
+}
+
+fn cartography_session_with_body(
+    body: Vec<u8>,
+    slots: &[(u8, &str, Arc<[u8]>)],
+) -> InventorySession {
     let registry = ItemRegistryEvent {
         entries: protocol::vanilla_item_registry(),
     };
-    let update = decode_recipe_update(&cartography_body()).unwrap();
+    let update = decode_recipe_update(&body).unwrap();
     assert!(
         !update.is_unavailable(),
         "cartography recipe body must decode (records {}, skipped {})",
@@ -719,6 +734,21 @@ fn cartography_inputs_select_the_native_mode_recipe_and_result() {
     );
     let cleared = session.predicted_cartography_output("").unwrap();
     assert_eq!(protocol::item_custom_name(&cleared.extra_data), None);
+}
+
+#[test]
+fn cartography_falls_back_to_a_shapeless_recipe_when_multi_is_unavailable() {
+    let empty: Arc<[u8]> = Arc::from([]);
+    let session = cartography_session_with_body(
+        cartography_body_with_multi(false),
+        &[
+            (12, "minecraft:filled_map", Arc::clone(&empty)),
+            (13, "minecraft:paper", Arc::clone(&empty)),
+        ],
+    );
+    let plan = session.cartography_plan().unwrap();
+    assert_eq!(plan.mode, CartographyMode::BasicMap);
+    assert_eq!(plan.recipe_network_id, 4097);
 }
 
 #[test]

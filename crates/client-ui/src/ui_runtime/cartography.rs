@@ -222,4 +222,28 @@ mod tests {
         assert!(runtime.screen_state().cartography_name.is_empty());
         assert!(runtime.screen_state().cartography_target.is_none());
     }
+
+    #[test]
+    fn presentation_capture_syncs_the_cartography_name() {
+        use crate::ui_runtime::presentation::{
+            UiPresentationRuntime,
+            publish::{capture_hud_frame, item_icons::ItemIconFrames},
+        };
+
+        let (mut runtime, mut player) = cartography_runtime();
+        place(&mut runtime, &mut player, named_map(30, "Old"));
+        let mut presentation =
+            UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap();
+        let capture = capture_hud_frame(
+            &player,
+            &mut runtime,
+            &mut presentation,
+            None,
+            true,
+            0,
+            ItemIconFrames::default(),
+        );
+        assert!(capture.runtime_changed);
+        assert_eq!(runtime.screen_state().cartography_name, "Old");
+    }
 }

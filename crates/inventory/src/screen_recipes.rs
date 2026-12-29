@@ -7,6 +7,10 @@ mod tests;
 
 use std::sync::Arc;
 
+use assets::facts::{
+    COMPASS_IDENTIFIER, EMPTY_MAP_IDENTIFIER, FILLED_MAP_IDENTIFIER, GLASS_PANE_IDENTIFIER,
+    PAPER_IDENTIFIER,
+};
 use protocol::{
     CartographyMultiRecipe, NetworkItemStack, RecipeCatalog, RecipeHandle, ScreenRecipe,
     ScreenRecipeKind, WindowKind,
@@ -101,14 +105,24 @@ fn bare_identifier(identifier: &str) -> &str {
     identifier.strip_prefix("minecraft:").unwrap_or(identifier)
 }
 
+fn matches_identifier(identifier: &str, canonical: &str) -> bool {
+    identifier == canonical || canonical.strip_prefix("minecraft:") == Some(identifier)
+}
+
 fn cartography_item(identifier: &str) -> CartographyItem {
-    match bare_identifier(identifier) {
-        "filled_map" | "map" => CartographyItem::FilledMap,
-        "empty_map" => CartographyItem::EmptyMap,
-        "paper" => CartographyItem::Paper,
-        "compass" => CartographyItem::Compass,
-        "glass_pane" => CartographyItem::GlassPane,
-        _ => CartographyItem::Other,
+    if matches_identifier(identifier, FILLED_MAP_IDENTIFIER) || bare_identifier(identifier) == "map"
+    {
+        CartographyItem::FilledMap
+    } else if matches_identifier(identifier, EMPTY_MAP_IDENTIFIER) {
+        CartographyItem::EmptyMap
+    } else if matches_identifier(identifier, PAPER_IDENTIFIER) {
+        CartographyItem::Paper
+    } else if matches_identifier(identifier, COMPASS_IDENTIFIER) {
+        CartographyItem::Compass
+    } else if matches_identifier(identifier, GLASS_PANE_IDENTIFIER) {
+        CartographyItem::GlassPane
+    } else {
+        CartographyItem::Other
     }
 }
 
@@ -272,35 +286,38 @@ impl InventorySession {
                 cartography_item(&right.identifier),
             );
             if let Some(multi) = cartography_multi(left_kind, right_kind) {
-                let recipe_network_id =
-                    self.screen_catalog()?.cartography_multi_recipe_id(multi)?;
-                let mut output = map_stack?.clone();
-                output.stack_network_id = 0;
-                output.count = 1;
-                let mode = match multi {
-                    CartographyMultiRecipe::Clone => {
-                        output.count = 2;
-                        CartographyMode::Clone
-                    }
-                    CartographyMultiRecipe::Extend => CartographyMode::Extend,
-                    CartographyMultiRecipe::Lock => {
-                        output.metadata = 6;
-                        CartographyMode::Lock
-                    }
-                    CartographyMultiRecipe::Upgrade => {
-                        if left_kind == CartographyItem::EmptyMap
-                            || right_kind == CartographyItem::EmptyMap
-                        {
-                            output.metadata = 2;
+                if let Some(recipe_network_id) = self
+                    .screen_catalog()
+                    .and_then(|catalog| catalog.cartography_multi_recipe_id(multi))
+                {
+                    let mut output = map_stack?.clone();
+                    output.stack_network_id = 0;
+                    output.count = 1;
+                    let mode = match multi {
+                        CartographyMultiRecipe::Clone => {
+                            output.count = 2;
+                            CartographyMode::Clone
                         }
-                        CartographyMode::LocatorMap
-                    }
-                };
-                return Some(CartographyPlan {
-                    mode,
-                    recipe_network_id,
-                    output,
-                });
+                        CartographyMultiRecipe::Extend => CartographyMode::Extend,
+                        CartographyMultiRecipe::Lock => {
+                            output.metadata = 6;
+                            CartographyMode::Lock
+                        }
+                        CartographyMultiRecipe::Upgrade => {
+                            if left_kind == CartographyItem::EmptyMap
+                                || right_kind == CartographyItem::EmptyMap
+                            {
+                                output.metadata = 2;
+                            }
+                            CartographyMode::LocatorMap
+                        }
+                    };
+                    return Some(CartographyPlan {
+                        mode,
+                        recipe_network_id,
+                        output,
+                    });
+                }
             }
         }
         let recipe = self.cartography_shapeless_recipe()?;
