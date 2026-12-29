@@ -239,7 +239,7 @@ impl Interactions {
                         let Some(id) = scene.world.block_network_id(hit.target.runtime_id) else {
                             return Ok(());
                         };
-                        MainMiss::Block(hit, id)
+                        MainMiss::Block(Box::new(hit), id)
                     }
                     None => MainMiss::Air(main),
                 };

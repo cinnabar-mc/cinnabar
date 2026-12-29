@@ -243,7 +243,7 @@ fn local_head_tracks_between_tick_look_while_moving_without_committing_a_pose() 
             ..rig
         };
         for alpha in [0.0, 0.25, 0.75, 1.0] {
-            let input = third_person_input(&rig, actor, None, alpha, true);
+            let input = third_person_input(&rig, actor, None, false, alpha, true);
             let body = lerp_degrees(rig.java.body_yaw[0], rig.java.body_yaw[1], alpha);
             assert_eq!(input.head_pitch, pitch);
             assert!(wrap_degrees(input.head_yaw + body - head_yaw).abs() < 1e-4);
@@ -284,7 +284,7 @@ fn nonlocal_head_keeps_tick_interpolation_and_takes_the_short_yaw_path() {
         ..rig
     };
     for alpha in [0.0, 0.25, 0.75, 1.0] {
-        let input = third_person_input(&rig, &actor, None, alpha, false);
+        let input = third_person_input(&rig, &actor, None, false, alpha, false);
         let body = lerp_degrees(rig.java.body_yaw[0], rig.java.body_yaw[1], alpha);
         assert_eq!(input.head_pitch, 10.0 + 20.0 * alpha);
         assert!(wrap_degrees(input.head_yaw + body - (179.0 + 2.0 * alpha)).abs() < 1e-4);
@@ -304,7 +304,7 @@ fn nonlocal_head_pitch_takes_the_short_path_across_the_signed_boundary() {
         actor.previous_pose.pitch = previous;
         actor.pitch = current;
         for alpha in [0.0, 0.25, 0.5, 0.75, 1.0] {
-            let input = third_person_input(&rig, &actor, None, alpha, false);
+            let input = third_person_input(&rig, &actor, None, false, alpha, false);
             assert_eq!(input.head_pitch, previous + delta * alpha);
         }
     }
@@ -945,7 +945,9 @@ fn retained_java_poses_match_fresh_retargeting_across_ticks() {
             let actor = stream.authority().actor(1).unwrap();
             let posed =
                 third_person(&stream, &rig, actor, None, true, alpha, &mut scratch).unwrap();
-            let pose = java::java_biped(&third_person_input(&posed.rig, actor, None, alpha, true));
+            let pose = java::java_biped(&third_person_input(
+                &posed.rig, actor, None, false, alpha, true,
+            ));
             let fresh = retargeted(&stream, &posed.rig, &pose, &parts, alpha).unwrap();
             assert_eq!(
                 render_bits(&posed.bones),

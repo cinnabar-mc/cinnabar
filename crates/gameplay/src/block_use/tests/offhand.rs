@@ -19,7 +19,7 @@ fn offhand_placement_keeps_the_failed_main_click_and_sends_one_delta() {
     let change = HeldPlacementInventory::default().prepare_change(&observed.selection, request);
     let packets = use_packets(
         (&observed, 9),
-        Some(&MainMiss::Block(main, 8)),
+        Some(&MainMiss::Block(Box::new(main), 8)),
         [0.5, 65.62, 0.5],
         ItemUseTrigger::PlayerInput,
         LocalUse::Place,

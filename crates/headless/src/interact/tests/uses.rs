@@ -381,7 +381,7 @@ fn an_offhand_bucket_scoops_open_water_past_a_main_hand_block() -> Result<()> {
     };
     let mut slots =
         vec![protocol::NetworkItemStack::empty(); usize::from(protocol::PLAYER_INVENTORY_SLOTS)];
-    slots[0] = stack(HELD, stone.unwrap());
+    slots[0] = stack(HELD, i32::try_from(stone.unwrap())?);
     let empty = protocol::NetworkItemStack::empty();
     let ledger = rig.terrain.items.player.inventory.ledger_mut();
     ledger.set_offhand_parity(true);

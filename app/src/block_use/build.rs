@@ -116,7 +116,7 @@ fn prepare(
     {
         fallback.identity = identity;
         fallback.value.main_miss = Some(MainMiss::Block(
-            main.value.observed,
+            Box::new(main.value.observed),
             main.value.block_network_id,
         ));
         return Some(fallback);

@@ -20,7 +20,7 @@ impl UseTargets {
 /// The main hand's declined click, which the server still sees before the off-hand use.
 #[derive(Debug, Clone)]
 pub enum MainMiss {
-    Block(FrozenBlockObservation, u32),
+    Block(Box<FrozenBlockObservation>, u32),
     /// The main hand reached no block, so it clicked the air.
     Air(FrozenMiningSelection),
 }
