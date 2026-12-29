@@ -751,7 +751,10 @@ pub(crate) fn prepare_ui_runtime(
                         .is_some_and(|(xuid, uuid)| roster.contributor_badge(xuid, uuid))
                         .then_some(sparkle),
                 );
-                tag.set_annotation(mod_presentation.nametag(tag.runtime_id(), player).cloned());
+                tag.set_annotation(
+                    mod_presentation.nametag(tag.runtime_id(), player).cloned(),
+                    nametag_view,
+                );
 
                 nametag_presentation.nametag_intersects_view(tag, clip_from_world, rotation)
             };
