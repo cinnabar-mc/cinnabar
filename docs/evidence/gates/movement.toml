@@ -158,8 +158,8 @@ closes_when = "Retail recordings of each match this revision's input flags, move
 id = "movement-late-chunk-waits"
 kind = "unverified"
 gate = "P3-MOVEMENT"
-paths = ["crates/gameplay/src/movement/physics/terrain_wait.rs"]
-summary = "Any unloaded chunk a tick queries starts a wait, not only the player's column, and a correction holds recorded waits without rechecking their chunks; dimension changes, corrections and flag writes around a wait, and moving modes into missing chunks, are unverified."
+paths = ["crates/gameplay/src/movement/physics/terrain_wait.rs", "crates/sim/src/world/collision.rs", "crates/sim/src/world/section.rs", "crates/sim/src/simulator/boat.rs"]
+summary = "A wait starts only for the section at the mover's own position (a player's eyes, a boat's network position, another mount's feet), while other missing sections of a received column are solid inside the dimension's height and air outside it, and block registries without a placeholder block still wait for every missing section inside it; this rests on the client code alone, a correction holds recorded waits without rechecking their chunks, and dimension changes, corrections and flag writes around a wait, and moving modes into missing chunks, are unverified."
 closes_when = "A retail recording matches this revision byte for byte in each case."
 
 [[gap]]
