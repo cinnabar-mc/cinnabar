@@ -4,6 +4,12 @@
 
 These are Cinnabar sandbox and API limits. Counts apply per mod unless stated otherwise. Bytes count UTF-8 or encoded data, not characters. Fuel measures guest execution; host imports have separate allowances. Handle errors and spread work across callbacks.
 
+## Gameplay requests
+
+| Constant | Value | Scope |
+| --- | ---: | --- |
+| `mod_api::MAX_USE_ITEM_CALLS` | 1 | Attempts to call act.use-item per callback, including refusals. |
+
 ## Event handlers
 
 | Constant | Value | Scope |
@@ -55,6 +61,7 @@ The guest's `budget.remaining-fuel` reports its cumulative invocation allowance 
 
 | Constant | Value | Scope |
 | --- | ---: | --- |
+| `mod_api::MAX_GAMEPLAY_READS` | 8 | Combined frame, movement, camera pose, projection, perspective and damage shake reads per callback. |
 | `mod_api::MAX_SELECTED_SLOT_READS` | 8 | Selected-slot reads per callback, apart from the player-state read allowance. |
 | `mod_api::MAX_INPUT_BINDINGS_PER_READ` | 16 | Physical binding entries copied per read. |
 | `mod_api::MAX_INPUT_BINDING_WRITES` | 8 | Actions whose player binding changes may await application at once. |
@@ -132,16 +139,25 @@ The guest's `budget.remaining-fuel` reports its cumulative invocation allowance 
 | `mod_api::MAX_OBSERVED_ACTORS` | 64 | Actors of each kind observed per callback, and the largest `read-actors-limited` limit. |
 | `mod_api::OBSERVED_ACTOR_RANGE_BLOCKS` | 128 | Radius of actor observations around the local feet, in blocks. |
 | `mod_api::MAX_OBSERVED_ACTOR_BOXES` | 8 | Boxes per observed actor. |
-| `mod_api::MAX_ACTOR_LIFE_READS` | 64 | Actor IDs per life lookup. |
+| `mod_api::MAX_ACTOR_EFFECTS` | 8 | Visible effects per actor. |
+| `mod_api::MAX_ACTOR_LIFE_READS` | 64 | Actor IDs per life, equipment or effects lookup. |
 | `mod_api::MAX_COMBAT_READ_EVENTS` | 4 | Combat events per incremental read. |
 | `mod_api::MAX_COMBAT_LIFE_READS` | 64 | Event sequences per combat-life lookup. |
 | `mod_api::MAX_FACT_READS` | 128 | Fact reads per callback. |
+| `mod_api::MAX_PLAYER_STATE_READS` | 8 | Shared player-state reads, including denied calls. |
+| `mod_api::MAX_PLAYER_ATTRIBUTES` | 128 | Replicated local attribute rows. |
+| `mod_api::MAX_PLAYER_ATTRIBUTE_NAME_BYTES` | 256 | Bytes per attribute name. |
+| `mod_api::MAX_PLAYER_STATE_NAMES` | 32 | Names per ability or movement list. |
+| `mod_api::MAX_PLAYER_STATE_NAME_BYTES` | 32 | Bytes per ability, movement state or game mode name. |
 | `mod_api::MAX_PLAYER_STATE_EFFECTS` | 32 | Effects per player snapshot. |
 | `mod_api::MAX_ITEM_IDENTIFIER_BYTES` | 128 | Item identifier bytes. |
+| `mod_api::MAX_TERRAIN_CALLS` | 8 | Terrain call attempts per callback. |
+| `mod_api::MAX_TERRAIN_CHANGE_EXTENT` | 128 | Block-change box extent per axis in blocks. |
+| `mod_api::MAX_TERRAIN_CHANGES` | 256 | Block positions per change subscription between successful reads. |
 | `mod_api::MAX_TERRAIN_EXTENT` | 16 | Region extent per axis in blocks. |
 | `mod_api::MAX_TERRAIN_CELLS` | 4096 | Cells per region query. |
-| `mod_api::MAX_TERRAIN_QUERIES` | 4 | Distinct region, block-search, column-list and column subscriptions per frame. |
-| `mod_api::MAX_TERRAIN_DISTANCE` | 128 | Region and block-search distance per axis from the player, in blocks. Column reads have none. |
+| `mod_api::MAX_TERRAIN_QUERIES` | 4 | Distinct region, block-change, block-search, column-list and column subscriptions per frame. |
+| `mod_api::MAX_TERRAIN_DISTANCE` | 128 | Region, block-change and block-search distance per axis from the player, in blocks. Column reads have none. |
 | `mod_api::MAX_TERRAIN_FRAME_CELLS` | 8192 | Changed cells re-sampled per frame across all mods. |
 | `mod_api::MAX_TERRAIN_BOXES` | 4096 | Distinct boxes per region. |
 | `mod_api::MAX_TERRAIN_METADATA_BYTES` | 262144 | Region metadata bytes. |

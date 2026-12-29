@@ -285,6 +285,7 @@ enum InstanceStatus {
 }
 
 pub(super) struct Instance {
+    pub(crate) actor_imports: crate::module_observations::ActorImports,
     store: suspension::InstanceStore,
     pre: wasmtime::component::InstancePre<State>,
     exports: exports::Exports,
@@ -645,6 +646,12 @@ impl Instance {
         state.touch.revoke();
     }
 
+    /// Whether this frame committed an ordinary use tap without a physical hold.
+    pub(super) fn use_tap_requested(&self) -> bool {
+        let state = self.store.data();
+        self.is_active() && state.item_use_policy.tap && !state.act_disabled()
+    }
+
     /// Reads the committed use pulse before output collection, without consuming it.
     pub(super) fn use_pulse_requested(&self) -> bool {
         self.is_active() && self.store.data().item_use_policy.pulse
@@ -705,6 +712,11 @@ impl Instance {
         &mut self,
     ) -> &mut [(crate::ColumnRequest, crate::terrain_columns::ColumnSample)] {
         &mut self.store.data_mut().terrain.columns.committed
+    }
+
+    /// Borrows the live subscriptions while a callback may be suspended.
+    pub(super) fn block_changes(&mut self) -> &mut crate::terrain_changes::Changes {
+        &mut self.store.data_mut().terrain.changes
     }
 
     pub(super) fn terrain_subscriptions(&self) -> usize {

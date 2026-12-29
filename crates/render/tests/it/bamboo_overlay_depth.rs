@@ -95,6 +95,7 @@ fn bamboo_leaf_overlays_survive_front_and_reverse_depth_without_duplicate_quads(
     };
     let source = shader_source::standalone(&source, &[])
         .replace("@group(1) @binding(0)", "@group(0) @binding(6)")
+        .replace("@group(1) @binding(3)", "@group(0) @binding(7)")
         .replace(
             "@vertex\nfn block_overlay_vertex(@builtin(vertex_index) vertex_index: u32)",
             "fn overlay_vertex(vertex_index: u32)",
@@ -131,6 +132,7 @@ fn bamboo_leaf_overlays_survive_front_and_reverse_depth_without_duplicate_quads(
         "production block-overlay pipeline must validate: {validation:?}"
     );
     let words = gpu.words(bytemuck::cast_slice(&vertices), wgpu::BufferUsages::STORAGE);
+    let lightmap_sampler = gpu.lightmap_sampler();
     let lightmap = gpu.lightmap(bytemuck::cast_slice(
         &render_model::LightmapInputs::default().build(),
     ));
@@ -152,7 +154,8 @@ fn bamboo_leaf_overlays_survive_front_and_reverse_depth_without_duplicate_quads(
             (0, view.as_entire_binding()),
             (1, words.as_entire_binding()),
             (5, output.as_entire_binding()),
-            (6, lightmap.as_entire_binding()),
+            (6, wgpu::BindingResource::TextureView(&lightmap)),
+            (7, wgpu::BindingResource::Sampler(&lightmap_sampler)),
         ]
         .map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource });
         let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {

@@ -330,8 +330,22 @@ summary = "Restoring particles, fog and collisions and applying the new custom b
 closes_when = "A transfer from a packed hashed world to a packless sequential world matches retail."
 
 [[gap]]
-id = "networking-login-identity-claims"
+id = "networking-login-device-id"
 kind = "defect"
-paths = ["core/authcache/login_device_id_other.go", "core/proxy/session.go", "crates/launcher-host/src/client_random_id.rs"]
-summary = "Only Windows with a readable MachineGuid derives retail's DeviceId, and no decoded retail 1.26.70 login confirms the claim order or the empty signed-in SelfSignedId seen on 1.26.71."
-closes_when = "Decoded retail and client logins agree on these claims and their order on each platform."
+paths = ["core/authcache/login_device_id_other.go", "core/proxy/session.go"]
+summary = "Only signed-in logins on Windows with a readable MachineGuid claim retail's DeviceId."
+closes_when = "Logins on every platform claim retail's DeviceId without changing an offline player's SelfSignedId."
+
+[[gap]]
+id = "networking-login-client-id-profile"
+kind = "defect"
+paths = ["crates/launcher-host/src/minecraft_import/locations.rs"]
+summary = "When the files of the Minecraft profile played last cannot be read, a join claims an older profile's client ID."
+closes_when = "An unreadable profile is reported and never replaced by an older one."
+
+[[gap]]
+id = "networking-login-identity-claims"
+kind = "unverified"
+paths = ["core/proxy/session.go", "core/proxy/local_auth.go"]
+summary = "The claim order and the empty signed-in SelfSignedId, seen on retail 1.26.71, lack a decoded 1.26.70 login to compare."
+closes_when = "Decoded retail and client logins of the supported version agree on these claims and their order."

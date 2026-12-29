@@ -309,10 +309,21 @@ impl UiPresentationRuntime {
         physical_size: [u32; 2],
         dpi_scale: f32,
     ) -> Option<[f32; 2]> {
-        let geometry = self.hud_geometry(physical_size, dpi_scale)?;
+        self.hud_geometry(physical_size, dpi_scale)?;
+        self.unfitted_hud_gui_point(logical, physical_size, dpi_scale)
+    }
+
+    /// [`Self::hud_gui_point`], also in a window too small to hold the HUD.
+    pub fn unfitted_hud_gui_point(
+        &self,
+        logical: [f32; 2],
+        physical_size: [u32; 2],
+        dpi_scale: f32,
+    ) -> Option<[f32; 2]> {
+        let scale = self.effective_gui_scale(physical_size) / dpi_scale;
         let point = [
-            (logical[0] - self.safe_area.left()) / geometry.scale,
-            (logical[1] - self.safe_area.top()) / geometry.scale,
+            (logical[0] - self.safe_area.left()) / scale,
+            (logical[1] - self.safe_area.top()) / scale,
         ];
         point.iter().all(|value| value.is_finite()).then_some(point)
     }

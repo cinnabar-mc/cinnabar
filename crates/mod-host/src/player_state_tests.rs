@@ -147,7 +147,7 @@ fn read_budget_is_bounded_and_renews_with_the_callback() {
         String::new(),
         Default::default(),
     );
-    for index in 0..MAX_IMPORT_WRITES {
+    for index in 0..mod_api::MAX_PLAYER_STATE_READS {
         if index % 2 == 0 {
             assert!(state.read_snapshot().unwrap().is_ok());
         } else {
@@ -635,7 +635,7 @@ fn legacy_and_bounded_actor_reads_share_one_callback_allowance() {
         String::new(),
         Default::default(),
     );
-    for index in 0..MAX_IMPORT_WRITES {
+    for index in 0..mod_api::MAX_PLAYER_STATE_READS {
         if index % 2 == 0 {
             assert!(state.read_actors().unwrap().is_ok());
         } else {
@@ -740,7 +740,7 @@ fn actor_lives_are_bounded_unlimited_by_actor_reads_and_callback_scoped() {
             .map(|runtime_id| published_life(*runtime_id))
             .collect::<Vec<_>>()
     );
-    for _ in 2..MAX_IMPORT_WRITES {
+    for _ in 2..mod_api::MAX_PLAYER_STATE_READS {
         assert!(state.read_actors().unwrap().is_ok());
     }
     assert!(state.read_actor_lives(vec![1]).is_err(), "budget is shared");
@@ -824,12 +824,12 @@ fn combat_lives_follow_event_grants_bounds_order_and_callback_lifetime() {
     );
     assert_eq!(state.read_combat_lives(vec![]).unwrap().unwrap(), []);
     state.player_state.begin_frame();
-    for _ in 0..MAX_IMPORT_WRITES {
+    for _ in 0..mod_api::MAX_PLAYER_STATE_READS {
         state.read_combat(0, 4).unwrap().unwrap();
     }
     assert!(state.read_combat_lives(vec![1]).is_err());
     state.player_state.begin_frame();
-    for _ in 0..MAX_IMPORT_WRITES {
+    for _ in 0..mod_api::MAX_PLAYER_STATE_READS {
         state.read_combat_lives(vec![1]).unwrap().unwrap();
     }
     assert!(state.read_combat(0, 4).is_err());
@@ -1046,7 +1046,7 @@ fn selected_slot_reads_use_their_own_bounded_allowance() {
     assert_eq!(state.read_selected_slot().unwrap().unwrap(), None);
     state.player_state.begin_frame();
     state.player_state.set_snapshot(Some(snapshot())).unwrap();
-    for _ in 0..MAX_IMPORT_WRITES {
+    for _ in 0..mod_api::MAX_PLAYER_STATE_READS {
         state.read_revision().unwrap().unwrap();
     }
     let expected = SelectedSlot {
@@ -1121,3 +1121,79 @@ fn invocation_revision_allocation_does_not_fork_native_comparison_tokens() {
     assert!(current.equipment > frozen.equipment);
     assert!(current.effects > frozen.effects);
 }
+
+/// Actor details share life admission, grants and allowance, even for denied requests.
+#[test]
+fn actor_details_follow_lives_and_expire_with_callback_reads() {
+    let mut native = State::new(ModGrants::default(), String::new(), Default::default());
+    let facts = &mut native.player_state.observations;
+    facts.actor_lives = published_lives(3);
+    use crate::module_observations::ActorDetails;
+    let empty = PlayerStateSlot {
+        known: true,
+        item: None,
+    };
+    let gear = crate::ActorEquipment {
+        main_hand: empty.clone(),
+        offhand: empty.clone(),
+        helmet: empty.clone(),
+        chestplate: empty.clone(),
+        leggings: empty.clone(),
+        boots: empty.clone(),
+        body: empty,
+    };
+    let row = Arc::new(ActorDetails {
+        equipment: Some(gear),
+        effects: Some(vec![crate::ActorEffect {
+            effect_id: 19,
+            ambient: true,
+        }]),
+    });
+    facts.actor_details = Some(Arc::new([(1, row.clone()), (2, row)].into()));
+    let mut state = native.frame_transaction();
+    assert!(state.read_actor_equipment(vec![1]).unwrap().is_err());
+    assert!(state.read_actor_effects(vec![2]).unwrap().is_err());
+    state.grants.players = true;
+    let too_many = vec![1; mod_api::MAX_ACTOR_LIFE_READS + 1];
+    assert!(
+        state
+            .read_actor_equipment(too_many.clone())
+            .unwrap()
+            .is_err()
+    );
+    assert!(state.read_actor_effects(too_many).unwrap().is_err());
+    let ids = vec![2, 1, 9, 1];
+    let gear = state.read_actor_equipment(ids.clone()).unwrap().unwrap();
+    assert_eq!(
+        gear.iter().map(Option::is_some).collect::<Vec<_>>(),
+        [false, true, false, true]
+    );
+    state.grants.players = false;
+    state.grants.entities = true;
+    let effects = state.read_actor_effects(ids).unwrap().unwrap();
+    assert_eq!(effects[0].as_ref().unwrap()[0].effect_id, 19);
+    assert!(effects[1..].iter().all(Option::is_none));
+    for _ in 6..mod_api::MAX_PLAYER_STATE_READS {
+        state.read_actor_lives(vec![]).unwrap().unwrap();
+    }
+    use cinnabar::extension::hud::Host as _;
+    state.set_label("discard".into()).unwrap().unwrap();
+    assert!(state.read_actor_effects(vec![]).is_err());
+    drop(state);
+    assert!(native.pending.is_none());
+    native.grants.entities = true;
+    let mut success = native.frame_transaction();
+    let rows = success.read_actor_effects(vec![2]).unwrap().unwrap();
+    success.set_label(rows.len().to_string()).unwrap().unwrap();
+    native.player_state.clear_presentation();
+    native.accept_frame(success, true, true, 0);
+    assert_eq!(native.pending.as_deref(), Some("1"));
+    native.grants.players = true;
+    assert!(native.read_actor_equipment(vec![1]).unwrap().unwrap()[0].is_none());
+    assert!(native.read_actor_effects(vec![1]).unwrap().unwrap()[0].is_none());
+    native.player_state.revoke();
+    assert!(native.player_state.observations.actor_details.is_none());
+}
+
+#[path = "player_state/local_facts_tests.rs"]
+mod local_facts_tests;

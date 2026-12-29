@@ -31,7 +31,7 @@ use std::{collections::BTreeMap, ops::Bound, sync::Arc, time::Duration};
 use world::{MeshNeighbourhood, SubChunk, SubChunkKey};
 
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-mod export;
+pub(crate) mod export;
 mod overlay;
 
 const KEYFRAME_LIMIT: usize = 128;

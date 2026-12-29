@@ -122,3 +122,76 @@ fn item_use_import_budget_quarantines_excess_writes() {
     assert!(!host.is_active());
     assert!(!host.use_pulse_requested());
 }
+
+/// Loads the same result-checking guest against the independent act import.
+fn load_act(frame: &str, act: bool) -> (tempfile::TempDir, ModHost) {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("act.wat");
+    std::fs::write(
+        &path,
+        source(frame)
+            .replace("/item-use@", "/act@")
+            .replace("pulse-use", "use-item"),
+    )
+    .unwrap();
+    let host = ModHost::load_with_grants(
+        &path,
+        ModGrants {
+            act,
+            item_use: !act,
+            interaction: !act,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    (directory, host)
+}
+
+#[test]
+fn act_requires_independent_authority_gameplay_and_server_permission() {
+    let (_dir, mut denied) = load_act(&call(true), false);
+    denied.observe_gameplay(held()).unwrap();
+    denied.frame_with_gameplay(false, Some(snapshot())).unwrap();
+    assert!(!denied.use_tap_requested());
+    let (_dir, mut menu) = load_act(&call(true), true);
+    menu.frame_with_gameplay(false, None).unwrap();
+    assert!(!menu.use_tap_requested());
+    let check = format!(
+        "{} i32.const 264 i32.load i32.const {} i32.ne if unreachable end",
+        call(true),
+        "act disabled by server".len()
+    );
+    let (_dir, mut blocked) = load_act(&check, true);
+    blocked.set_server_policy(Arc::new(ServerPolicy {
+        disabled_features: vec!["cinnabar:act".into()],
+        ..Default::default()
+    }));
+    blocked
+        .frame_with_gameplay(false, Some(snapshot()))
+        .unwrap();
+    assert!(!blocked.use_tap_requested());
+}
+
+#[test]
+fn act_publishes_only_a_successful_current_frame() {
+    let (_dir, mut host) = load_act(&call(false), true);
+    assert!(host.grants().needs_gameplay());
+    host.frame_with_gameplay(false, Some(snapshot())).unwrap();
+    assert!(host.use_tap_requested());
+    assert!(!host.use_pulse_requested());
+    host.begin_frame();
+    assert!(!host.use_tap_requested());
+    host.frame_with_gameplay(false, Some(snapshot())).unwrap();
+    assert!(host.use_tap_requested());
+    host.revoke();
+    assert!(!host.use_tap_requested());
+
+    let excess = std::iter::repeat_n(CALL_ANY, mod_api::MAX_USE_ITEM_CALLS as usize + 1)
+        .collect::<Vec<_>>()
+        .join(" ");
+    for frame in [format!("{CALL_ANY} unreachable"), excess] {
+        let (_dir, mut host) = load_act(&frame, true);
+        assert!(host.frame_with_gameplay(false, Some(snapshot())).is_err());
+        assert!(!host.is_active() && !host.use_tap_requested());
+    }
+}

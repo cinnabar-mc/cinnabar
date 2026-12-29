@@ -2295,6 +2295,7 @@ dependencies = [
  "acceptance",
  "actor-animation",
  "anyhow",
+ "ash",
  "assets",
  "base64",
  "bevy",

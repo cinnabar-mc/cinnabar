@@ -10,7 +10,8 @@ pub const SURVIVAL_ATTACK_REACH: f64 = 3.0;
 pub const CREATIVE_ATTACK_REACH: f64 = 7.0;
 
 /// Bedrock ability bit positions, per the pinned gophertunnel
-/// `minecraft/protocol/ability.go`. Only the bits the client gates on are named.
+/// `minecraft/protocol/ability.go`. Named bits are the boolean abilities mods can read
+/// and the speeds the client uses.
 pub mod ability_bit {
     pub const BUILD: u32 = 1 << 0;
     pub const MINE: u32 = 1 << 1;
@@ -20,12 +21,15 @@ pub mod ability_bit {
     pub const ATTACK_MOBS: u32 = 1 << 5;
     /// With Creative, overrides allow and deny blocks and breaks the markers themselves.
     pub const OPERATOR_COMMANDS: u32 = 1 << 6;
+    pub const TELEPORT: u32 = 1 << 7;
     pub const INVULNERABLE: u32 = 1 << 8;
     pub const FLYING: u32 = 1 << 9;
     pub const MAY_FLY: u32 = 1 << 10;
     // Retained wire evidence, not a mining gate. Vanilla instant destruction checks
     // the creative game mode, not the Instabuild ability (see game-mode-updates.md).
     pub const INSTANT_BUILD: u32 = 1 << 11;
+    pub const LIGHTNING: u32 = 1 << 12;
+    pub const MUTED: u32 = 1 << 15;
     /// Overrides allow and deny blocks, and lets the player edit the markers themselves.
     pub const WORLD_BUILDER: u32 = 1 << 16;
     pub const NO_CLIP: u32 = 1 << 17;
@@ -353,7 +357,7 @@ impl GameModeCapabilities {
 }
 
 /// Base-layer abilities a game-mode change defines. Creative leaves Flying as it was.
-const BASE_MODE_ABILITIES: u32 = ability_bit::FLYING
+pub const BASE_MODE_ABILITIES: u32 = ability_bit::FLYING
     | ability_bit::MAY_FLY
     | ability_bit::INSTANT_BUILD
     | ability_bit::INVULNERABLE

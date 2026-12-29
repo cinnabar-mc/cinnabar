@@ -46,6 +46,13 @@ summary = "Held-key lists stop at 64, so overflow can differ from native gates; 
 closes_when = "Overflow matches and devices pass."
 
 [[gap]]
+id = "mod-api-act-use-item"
+kind = "unverified"
+paths = ["crates/mod-host/src/item_use.rs", "crates/input/src/action_filter.rs", "app/src/modding/drive.rs"]
+summary = "Use taps without physical input lack live packet timing, release and server policy acceptance."
+closes_when = "A live comparison matches physical taps and server denial prevents use."
+
+[[gap]]
 id = "mod-api-interaction-capabilities"
 kind = "unverified"
 paths = ["crates/mod-host/src/gameplay.rs", "crates/mod-host/src/action_filter.rs"]
@@ -143,6 +150,13 @@ kind = "unverified"
 paths = ["crates/mod-host/src/presentation_host.rs", "app/src/ui_runtime/presentation/publish.rs"]
 summary = "Actor display names lack live acceptance on nametags and player-list rows."
 closes_when = "A live client shows annotated replacements on both surfaces, keeps real names in chat and clears replacements on world change."
+
+[[gap]]
+id = "mod-api-camera-projection"
+kind = "unverified"
+paths = ["app/src/modding/gameplay.rs", "crates/mod-host/src/gameplay.rs"]
+summary = "Camera projection into HUD coordinates lacks live rendered acceptance."
+closes_when = "A live overlay tracks known world points through perspective, FOV, GUI scale and safe-area changes."
 
 [[gap]]
 id = "mod-api-hand-item-gui-scales"
@@ -256,3 +270,24 @@ kind = "defect"
 paths = ["docs/marketplace.md", "crates/launcher-host/src/marketplace.rs"]
 summary = "Marketplace entry points stay hidden; a first send that fails is not retried until an account change or restart, and production and real-domain acceptance are missing."
 closes_when = "Production passes and failures retry."
+
+[[gap]]
+id = "mod-api-block-changes"
+kind = "unverified"
+paths = ["crates/mod-host/src/terrain_changes.rs", "crates/chunk-pipeline/src/stream/block_changes.rs", "app/src/modding/drive.rs"]
+summary = "Loaded block change batches lack live client acceptance."
+closes_when = "A live terrain subscriber observes predictions and server corrections, excludes chunk loads, detects overflow and clears on permission and world changes."
+
+[[gap]]
+id = "mod-api-local-player-facts"
+kind = "unverified"
+paths = ["app/src/modding/module_observations/local_player_facts.rs", "crates/mod-host/src/player_state.rs"]
+summary = "Local attribute, ability and movement reads lack live acceptance across menus and world changes."
+closes_when = "A granted component reads replicated updates through a menu and sees no stale rows after a transfer or reconnect."
+
+[[gap]]
+id = "mod-api-actor-details"
+kind = "unverified"
+paths = ["app/src/modding/actor_details.rs", "crates/mod-host/src/player_state.rs"]
+summary = "Actor equipment and visible effect reads lack live acceptance across equipment changes, effect clears and dimension changes."
+closes_when = "A live component observes each change under the appropriate actor grant."
