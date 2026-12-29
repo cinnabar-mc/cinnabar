@@ -255,6 +255,21 @@ fn capture(world: &mut World, input: &ActionSnapshot, phase: DispatchPhase) -> C
     }
 }
 
+/// Whether this frame's screen and player state allow gameplay to own input.
+pub(crate) fn gameplay_owns_input(
+    window_focused: bool,
+    focus: &client_state::ScreenFocus,
+    player: &player_state::PlayerState,
+    world: Option<&session_world::ClientWorld>,
+) -> bool {
+    window_focused
+        && !focus.menu_visible
+        && !focus.ui_focused
+        && !focus.absorbs_input
+        && player.facts.player_game_mode() != Some(protocol::PlayerGameMode::Spectator)
+        && !world.is_some_and(session_world::ClientWorld::respawn_holds_input)
+}
+
 /// Consumes each frame's edges once; unavailable actions never become later-frame input.
 pub(crate) fn drain(world: &mut World, phase: DispatchPhase, windows: &mut PrimaryWindows) {
     let snapshot = world
@@ -307,19 +322,12 @@ pub(crate) fn drain(world: &mut World, phase: DispatchPhase, windows: &mut Prima
             .expect("item-use scope synchronization");
         runtime.ingested = 0;
     }
-    let focused = windows.single(world).is_ok_and(|window| window.focused)
-        && !world.resource::<client_state::ScreenFocus>().menu_visible
-        && !world.resource::<client_state::ScreenFocus>().ui_focused
-        && !world.resource::<client_state::ScreenFocus>().absorbs_input;
-    let active = focused
-        && world
-            .resource::<client_state::PlayerRuntime>()
-            .facts
-            .player_game_mode()
-            != Some(protocol::PlayerGameMode::Spectator)
-        && !world
-            .resource::<session_world::ClientWorld>()
-            .respawn_holds_input();
+    let active = gameplay_owns_input(
+        windows.single(world).is_ok_and(|window| window.focused),
+        world.resource::<client_state::ScreenFocus>(),
+        world.resource::<client_state::PlayerRuntime>(),
+        Some(world.resource::<session_world::ClientWorld>()),
+    );
     let invalidation = runtime
         .frames
         .synchronize(scope, (new_frame && snapshot.authority_released) || !active);

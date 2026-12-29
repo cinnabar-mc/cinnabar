@@ -29,6 +29,7 @@ struct Selection {
     slot: u8,
     /// The slot it was chosen over. A newer choice by the player or server wins.
     replaces: Option<u8>,
+    choice_revision: u64,
 }
 
 impl DeferredSelection {
@@ -62,6 +63,7 @@ impl DeferredSelection {
         }
         if let Some(selection) = self.0.take()
             && player.selected_hotbar_slot() == selection.replaces
+            && player.inventory.hotbar_choice_revision() == selection.choice_revision
         {
             crate::hotbar::ordered::select_slot(player, item_use, selection.slot);
         }
@@ -113,9 +115,19 @@ pub(super) fn apply_inventory_requests(
     mut deferred: ResMut<DeferredSelection>,
     mut ui: ResMut<UiRuntimeResource>,
     world: Option<Res<ClientWorld>>,
+    focus: Res<client_state::ScreenFocus>,
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
 ) {
     let scope = observed_scope(world.as_deref());
-    if deferred.0.is_some() {
+    let active = crate::ordered_interactions::gameplay_owns_input(
+        windows.single().is_ok_and(|window| window.focused),
+        &focus,
+        &player_runtime,
+        world.as_deref(),
+    );
+    if !active {
+        deferred.0 = None;
+    } else if deferred.0.is_some() {
         let running = extension.as_deref().filter(|runtime| !runtime.suspended);
         deferred.retain_owner(running.into_iter().flat_map(|runtime| {
             (0..runtime.hosts.host_count())
@@ -133,6 +145,9 @@ pub(super) fn apply_inventory_requests(
             continue;
         };
         for request in requests {
+            if !active && matches!(request, InventoryRequest::SelectHotbar { .. }) {
+                continue;
+            }
             let result = apply_request(
                 (owner, &request),
                 scope,
@@ -173,6 +188,7 @@ fn apply_request(
                 scope: (*session, *dimension),
                 slot: *slot,
                 replaces: player.selected_hotbar_slot(),
+                choice_revision: player.inventory.hotbar_choice_revision(),
             });
             deferred.settle(scope, player, item_use, movement);
             return Ok(());
@@ -396,10 +412,11 @@ mod tests {
     fn a_waiting_selection_yields_to_newer_choices_and_ends_with_its_guest() {
         let scope = Some((7, 1));
         for (newer, owners, expected) in [
-            (None, vec![3, 1], 8),
-            (Some(5), vec![1], 5),
-            (None, vec![3], 2),
-            (None, vec![], 2),
+            (&[][..], vec![3, 1], 8),
+            (&[5], vec![1], 5),
+            (&[5, 2], vec![1], 2),
+            (&[], vec![3], 2),
+            (&[], vec![], 2),
         ] {
             let mut player = player();
             player.inventory.set_local_selected_slot(2);
@@ -410,7 +427,7 @@ mod tests {
             );
             let mut deferred = DeferredSelection::default();
             select(8, scope, &mut player, &releasing, &mut deferred).unwrap();
-            if let Some(slot) = newer {
+            for &slot in newer {
                 let mode = player.facts.player_game_mode();
                 player.inventory.queue_local_hotbar_selection(slot, mode);
             }

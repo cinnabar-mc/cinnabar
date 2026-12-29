@@ -28,11 +28,15 @@ impl InventorySession {
     /// Predict a local physical hotbar selection immediately.
     pub fn set_local_selected_slot(&mut self, slot: u8) {
         self.local_selected_slot = Some(slot);
+        self.hotbar_choice_revision = self.hotbar_choice_revision.wrapping_add(1);
     }
 
     /// Applies a server-selected hotbar slot and retires any local prediction.
     pub(crate) fn apply_server_selected_slot(&mut self, slot: u8) {
         debug_assert!(slot < protocol::HOTBAR_SLOT_COUNT);
+        if self.selected_hotbar_slot(None) != Some(slot) {
+            self.hotbar_choice_revision = self.hotbar_choice_revision.wrapping_add(1);
+        }
         self.server_selected_slot = Some(slot);
         self.local_selected_slot = None;
         self.pending_hotbar_selection = None;
@@ -83,6 +87,10 @@ impl InventorySession {
         }
         self.set_local_selected_slot(slot);
         self.pending_hotbar_selection = Some(slot);
+    }
+    /// Identifies the latest local selection or change of server-selected slot in this session.
+    pub const fn hotbar_choice_revision(&self) -> u64 {
+        self.hotbar_choice_revision
     }
     /// The latest selected slot still awaiting transport.
     pub const fn pending_hotbar_selection(&self) -> Option<u8> {
