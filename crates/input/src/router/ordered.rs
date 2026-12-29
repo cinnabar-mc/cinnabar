@@ -315,6 +315,50 @@ mod tests {
         assert_eq!(snapshot.look_delta, [4.0, -2.0]);
     }
 
+    #[test]
+    fn consuming_a_control_and_its_final_press_suppresses_both_clicks_in_either_order() {
+        let button = PhysicalControl::MouseButton(1);
+        for whole_first in [false, true] {
+            let mut router = SemanticInputRouter::default();
+            let mut events = DesktopEvents::default();
+            for pressed in [true, false, true] {
+                events.push(DesktopEvent::Button {
+                    control: button,
+                    pressed,
+                    modifiers: ModifierChord::default(),
+                });
+            }
+            router
+                .route(DeviceFrame {
+                    keyboard_mouse: Some(KeyboardMouseFrame {
+                        activity_sequence: 1,
+                        mouse_buttons: vec![1],
+                        ..Default::default()
+                    }),
+                    desktop_events: Some(events),
+                    ..Default::default()
+                })
+                .unwrap();
+            if whole_first {
+                router.consume_control(button);
+                router.consume_press(button, 0);
+            } else {
+                router.consume_press(button, 0);
+                router.consume_control(button);
+            }
+            let result = router.finalize().unwrap();
+            assert!(!result.admitted_desktop.contains(&button));
+            assert!(
+                result
+                    .ordered
+                    .unwrap()
+                    .events()
+                    .iter()
+                    .all(|event| event.action != Action::Attack)
+            );
+        }
+    }
+
     /// Scroll observes the last admitted buttons, even across a consumed modifier release.
     #[test]
     fn replay_samples_only_admitted_button_transitions_between_endpoints() {

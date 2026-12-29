@@ -1,6 +1,7 @@
 //! Macro presses consume one control even when the chat queue cannot accept a send.
 use bevy::prelude::{MouseButton, ResMut};
-use client_ui::ui_runtime::UiRuntime;
+use client_shell::physical_input::mouse_button_code;
+use client_ui::ui_runtime::{UiRuntime, interaction::PointerRouter};
 use semantic_input::PhysicalControl;
 
 use crate::semantic_controls::SemanticInputRuntime;
@@ -54,20 +55,23 @@ pub(super) fn dispatch_mouse(
     runtime: &mut ResMut<UiRuntimeResource>,
     player: &player_state::PlayerState,
     modifiers: semantic_input::ModifierChord,
-    (button, later): (MouseButton, usize),
+    (button, router): (MouseButton, Option<&PointerRouter<MouseButton>>),
     now_millis: u64,
     semantic: Option<&mut SemanticInputRuntime>,
 ) -> bool {
+    let Some(code) = mouse_button_code(button) else {
+        return false;
+    };
+    // Injected and native buttons can have different raw numbers for one binding.
+    let later = router.map_or(0, |router| {
+        router.later_matching(|candidate| mouse_button_code(candidate) == Some(code))
+    });
     dispatch(
         menu,
         runtime,
         player,
         modifiers,
-        (
-            client_shell::physical_input::mouse_button_code(button)
-                .map(PhysicalControl::MouseButton),
-            later,
-        ),
+        (Some(PhysicalControl::MouseButton(code)), later),
         now_millis,
         semantic,
     )

@@ -30,7 +30,7 @@ pub struct DesktopEvents {
 pub(crate) struct ConsumedPress {
     pub event: usize,
     pub control: PhysicalControl,
-    /// Whether this press put the control in quarantine, rather than an earlier hold.
+    /// Whether this press alone started quarantine, with no whole-control claim.
     pub fresh: bool,
 }
 

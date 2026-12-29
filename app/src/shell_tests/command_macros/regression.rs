@@ -279,6 +279,54 @@ fn command_macro_suppresses_a_held_key_until_physical_release() {
     );
 }
 
+/// Bind a gameplay action and an Alt macro to the same button.
+fn bind_mouse_macro(app: &mut App, control: PhysicalControl, binding: &str) {
+    arm(app, control);
+    let row = launcher::menu::settings_options::KEY_BINDINGS
+        .iter()
+        .position(|(_, name)| *name == binding)
+        .unwrap();
+    let mut menu = app.world_mut().resource_mut::<MenuRuntime>();
+    assert!(menu_fixture::remap_control(&mut menu, row, control));
+    let controls = menu.settings_snapshot().0.controls().unwrap();
+    let mut settings = app
+        .world_mut()
+        .resource_mut::<client_state::RuntimeSettings>();
+    let mut replacement = settings.user_settings_update().1.clone();
+    replacement.controls = controls;
+    settings.0.replace_user_settings(replacement);
+    app.update();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn command_macro_consumes_injected_and_x11_presses_of_the_same_binding() {
+    let mut app = crate::tests::gameplay_click::gameplay_app(false);
+    app.add_message::<WindowEvent>();
+    bind_mouse_macro(&mut app, PhysicalControl::MouseButton(6), "key.attack");
+    key(&mut app, KeyCode::AltLeft, ButtonState::Pressed, true);
+    mouse(&mut app, MouseButton::Other(5), true);
+    mouse(&mut app, MouseButton::Other(10), true);
+    app.update();
+
+    let runtime = app.world().resource::<UiRuntimeResource>();
+    assert_eq!(runtime.pending_chat_sends().len(), 2);
+    let result = app
+        .world()
+        .resource::<SemanticInputSnapshot>()
+        .snapshot()
+        .unwrap();
+    assert!(
+        result
+            .ordered
+            .as_ref()
+            .unwrap()
+            .events()
+            .iter()
+            .all(|event| event.action != Action::Attack)
+    );
+}
+
 /// A macro's own press stays out of gameplay when its button was released earlier in the frame.
 #[test]
 fn command_macro_consumes_a_press_after_a_release_in_the_same_frame() {
@@ -289,21 +337,7 @@ fn command_macro_consumes_a_press_after_a_release_in_the_same_frame() {
         let control = PhysicalControl::MouseButton(
             client_shell::physical_input::mouse_button_code(button).unwrap(),
         );
-        arm(&mut app, control);
-        let row = launcher::menu::settings_options::KEY_BINDINGS
-            .iter()
-            .position(|(_, name)| *name == binding)
-            .unwrap();
-        let mut menu = app.world_mut().resource_mut::<MenuRuntime>();
-        assert!(menu_fixture::remap_control(&mut menu, row, control));
-        let controls = menu.settings_snapshot().0.controls().unwrap();
-        let mut settings = app
-            .world_mut()
-            .resource_mut::<client_state::RuntimeSettings>();
-        let mut replacement = settings.user_settings_update().1.clone();
-        replacement.controls = controls;
-        settings.0.replace_user_settings(replacement);
-        app.update();
+        bind_mouse_macro(&mut app, control, binding);
         mouse(&mut app, button, true);
         app.update();
         let snapshot = app.world().resource::<SemanticInputSnapshot>();

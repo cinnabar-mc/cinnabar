@@ -354,7 +354,7 @@ pub(crate) fn drive_chat_keyboard_input(
                 &mut runtime,
                 &player_runtime,
                 chat_modifiers::held_chord(&keys),
-                (button, 0),
+                (button, None),
                 now_millis,
                 semantic.as_deref_mut(),
             ) {
@@ -457,7 +457,7 @@ pub(crate) fn drive_chat_keyboard_input(
                 &mut runtime,
                 &player_runtime,
                 chat_modifiers::held_chord(&modifiers),
-                (button, router.later(button)),
+                (button, Some(&router)),
                 now_millis,
                 semantic.as_deref_mut(),
             ) {
@@ -822,7 +822,7 @@ pub(crate) fn drive_chat_keyboard_input(
                 &mut runtime,
                 &player_runtime,
                 chat_modifiers::held_chord(&modifiers),
-                (button, router.later(button)),
+                (button, Some(&router)),
                 now_millis,
                 semantic.as_deref_mut(),
             ) {

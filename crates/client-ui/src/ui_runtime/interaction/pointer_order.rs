@@ -43,14 +43,11 @@ impl<B: Copy> PointerRouter<B> {
         self.next_before_key(usize::MAX)
     }
 
-    /// How many presses of `button` are left after the ones already taken.
-    pub fn later(&self, button: B) -> usize
-    where
-        B: PartialEq,
-    {
+    /// Count remaining presses using the caller's binding identity.
+    pub fn later_matching(&self, matches: impl Fn(B) -> bool) -> usize {
         self.presses[self.next..]
             .iter()
-            .filter(|(_, candidate)| *candidate == button)
+            .filter(|(_, candidate)| matches(*candidate))
             .count()
     }
 
