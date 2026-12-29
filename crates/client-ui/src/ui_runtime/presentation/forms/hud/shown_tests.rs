@@ -791,11 +791,20 @@ fn hidden_elements_invalidate_cached_text_without_a_new_layout() {
             VanillaElement::Actionbar,
         ]));
     assert_eq!(fixture.tick(110), ShownTexts::default());
+    fixture.hud().set_title("Next".into(), 3, 112);
+    fixture.hud().set_actionbar("Status".into(), 4, 112);
+    assert_eq!(fixture.tick(115), ShownTexts::default());
     fixture
         .presentation
         .mod_ui_mut()
         .set_hidden_hud_elements(HiddenElements::default());
-    assert_eq!(fixture.tick(120), shown);
+    assert_eq!(
+        fixture.tick(120),
+        ShownTexts {
+            title: Some("Next".into()),
+            ..shown
+        }
+    );
 }
 
 #[test]

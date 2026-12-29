@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use json_ui::{Animator, Draw, HudText, Timed};
-use ui::mod_hud::HiddenElements;
+use ui::mod_hud::{HiddenElements, VanillaElement};
 use ui::{ShownTexts, TimedText};
 use ui_screens::hud::HudScreens;
 use ui_screens::text::bounded_text;
@@ -114,6 +114,17 @@ impl Sources {
 }
 
 impl Painted<'_> {
+    /// Until the new layout identifies individual draws, respect the visibility
+    /// of the element that receives this request. Popups have their own controls
+    /// independent of the selected item name.
+    fn can_show_pending(&self, kind: HudText) -> bool {
+        match kind {
+            HudText::Title | HudText::Subtitle => !self.hidden.contains(VanillaElement::Title),
+            HudText::ActionBar => !self.hidden.contains(VanillaElement::Actionbar),
+            HudText::Tip | HudText::Popup | HudText::JukeboxPopup => true,
+        }
+    }
+
     fn sources(&self, indices: Vec<usize>) -> Sources {
         let draws = self.screens.hud.nodes();
         let mut ancestors = std::collections::HashSet::new();
@@ -241,8 +252,8 @@ impl UiPresentationRuntime {
     }
 
     /// The server texts on the HUD at the last UI tick. A text lasts until the pack's control for
-    /// it fades out or is removed, which may be before or after its default timer; the timer alone
-    /// decides while the HUD has not drawn it.
+    /// it fades out or is removed, which may be before or after its default timer; before the first draw,
+    /// the timer and element visibility decide.
     pub fn shown_texts(
         &mut self,
         player: &player_state::PlayerState,
@@ -274,7 +285,7 @@ impl UiPresentationRuntime {
             let visible = if current || retained_popup {
                 cache.shows(&painted, kind, &request.text)
             } else {
-                timed
+                timed && painted.can_show_pending(kind)
             };
             visible.then(|| Arc::clone(&request.text))
         };
@@ -312,7 +323,7 @@ impl UiPresentationRuntime {
             let visible = if current {
                 cache.shows(&painted, kind, text)
             } else {
-                timed
+                timed && painted.can_show_pending(kind)
             };
             visible.then(|| Arc::clone(text))
         };
