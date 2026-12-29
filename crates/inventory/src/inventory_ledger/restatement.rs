@@ -36,19 +36,16 @@ impl PlayerInventoryLedger {
         })
     }
 
-    /// Whether the rewrite since `before` left every cell as it was. The retained cells then
-    /// return, so projections keyed by their allocations stand.
-    pub(super) fn settle_rewrite(&mut self, before: BeforeRewrite) -> bool {
+    /// The retained cells when the rewrite since `before` left every cell as it was. Keeping
+    /// them lets projections keyed by their allocations stand.
+    pub(super) fn restated_cells(&self, before: BeforeRewrite) -> Option<Cells> {
         let restated = self.uncovered()
             && self.known == before.known
             && self.armor_known == before.armor_known
             && self.offhand_revision.is_some() == before.offhand_known
             && self.skipped_unknown_containers == before.skipped_unknown_containers
             && self.confirmed == before.cells;
-        if restated {
-            self.confirmed = before.cells;
-        }
-        restated
+        restated.then_some(before.cells)
     }
 
     fn uncovered(&self) -> bool {

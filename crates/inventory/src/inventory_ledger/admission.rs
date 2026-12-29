@@ -35,7 +35,11 @@ impl PlayerInventoryLedger {
         {
             window.open_sequence = Some(sequence);
         }
-        before.is_some_and(|before| self.settle_rewrite(before))
+        let Some(cells) = before.and_then(|before| self.restated_cells(before)) else {
+            return false;
+        };
+        self.confirmed = cells;
+        true
     }
 
     pub fn apply(&mut self, event: &InventoryEvent) {
