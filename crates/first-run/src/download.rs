@@ -221,6 +221,7 @@ mod tests {
     use std::{
         io::{BufRead, BufReader},
         net::{TcpListener, TcpStream},
+        sync::mpsc,
         thread,
     };
 
@@ -280,17 +281,19 @@ mod tests {
         seen
     }
 
-    /// Answers one request with `head`, then sends nothing until that client hangs up.
-    fn stall_after(head: &'static str) -> String {
+    /// Answers one request with `head`, reports that, then sends nothing until the client hangs up.
+    fn stall_after(head: &'static str) -> (String, mpsc::Receiver<()>) {
+        let (answered, stalled) = mpsc::channel();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
             read_request(&stream);
             stream.write_all(head.as_bytes()).unwrap();
+            answered.send(()).unwrap();
             let _ = std::io::copy(&mut stream, &mut std::io::sink());
         });
-        format!("http://{address}/pack.zip")
+        (format!("http://{address}/pack.zip"), stalled)
     }
 
     /// Cancel must not wait for the read timeout, before an answer or in the middle of the body.
@@ -305,10 +308,11 @@ mod tests {
         ] {
             let dir = Dir::new("download-cancel");
             let partial = dir.path().join("pack.zip.partial");
-            let url = stall_after(head);
+            let (url, stalled) = stall_after(head);
             let cancel = AtomicBool::new(false);
             let error = thread::scope(|scope| {
                 let run = scope.spawn(|| super::download(&url, &partial, &cancel, &mut |_, _| {}));
+                stalled.recv_timeout(Duration::from_secs(10)).unwrap();
                 assert!(test_time::wait_until(Duration::from_secs(10), || {
                     fs::read(&partial).ok().as_deref() == kept
                 }));
