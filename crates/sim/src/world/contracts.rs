@@ -66,6 +66,12 @@ pub trait CollisionWorld {
         Ok(None)
     }
 
+    /// Whether a column that has not arrived lies within eight blocks of the volume a move covers.
+    /// Worlds without streamed terrain miss none.
+    fn is_near_absent_column(&self, _volume: Aabb) -> bool {
+        false
+    }
+
     /// Deepest overlap, per axis in blocks, that the solid actors around `body` let a
     /// `mover` be ejected from. Zero without any, which leaves its own limit in force.
     fn actor_ejection_limit(&self, _mover: ActorMover, _body: Aabb) -> [f32; 3] {

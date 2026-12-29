@@ -8,6 +8,7 @@ mod fall;
 mod flight;
 mod geyser;
 mod immobile;
+mod impact;
 mod input;
 mod inside;
 mod ledge;
@@ -471,7 +472,6 @@ impl Simulator {
         let pre_collision_velocity = next.velocity;
         next.requested_movement = pre_collision_velocity;
         let impact = retained_velocity.unwrap_or(pre_collision_velocity);
-        let reflected = |axis| input.vertical_physics.reflected(axis, input.sneaking);
         let motion = resolve_motion(
             &view,
             collision_box,
@@ -522,15 +522,17 @@ impl Simulator {
         if motion.stepped {
             next.velocity.y = 0.0;
         }
-        if motion.collisions.x {
-            next.velocity.x = reflected(impact.x);
-        }
-        if motion.collisions.y {
-            next.velocity.y = inside::rebound(landing_surface, impact.y, &input);
-        }
-        if motion.collisions.z {
-            next.velocity.z = reflected(impact.z);
-        }
+        impact::settle(
+            world,
+            &motion,
+            impact::Impact {
+                velocity: impact,
+                volume: collision_box.swept(pre_collision_velocity),
+                surface: landing_surface,
+            },
+            &input,
+            &mut next.velocity,
+        );
         // A slowed move leaves no residual velocity or fall distance.
         if stuck.is_some() {
             next.velocity = Vec3::ZERO;

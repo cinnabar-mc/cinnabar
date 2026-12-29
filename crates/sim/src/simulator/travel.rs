@@ -228,18 +228,22 @@ pub(super) fn tick_mode(
     if motion.stepped {
         next.velocity.y = 0.0;
     }
-    if motion.collisions.y {
-        let surface =
-            super::inside::landing_surface(world, motion.support, &mut sampled, &mut identity)?;
-        next.velocity.y = super::inside::rebound(surface, impact.y, &input);
-    }
-    let reflected = |axis| input.vertical_physics.reflected(axis, input.sneaking);
-    if motion.collisions.x {
-        next.velocity.x = reflected(impact.x);
-    }
-    if motion.collisions.z {
-        next.velocity.z = reflected(impact.z);
-    }
+    let surface = if motion.collisions.y {
+        super::inside::landing_surface(world, motion.support, &mut sampled, &mut identity)?
+    } else {
+        sampled.movement.surface_response
+    };
+    super::impact::settle(
+        world,
+        &motion,
+        super::impact::Impact {
+            velocity: impact,
+            volume: collision_box.swept(pre_collision_velocity),
+            surface,
+        },
+        &input,
+        &mut next.velocity,
+    );
     if stuck.is_some() {
         next.velocity = Vec3::ZERO;
         next.fall_distance = 0.0;

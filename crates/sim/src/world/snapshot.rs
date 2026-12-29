@@ -115,6 +115,10 @@ impl CollisionWorld for CollisionSnapshot {
         self.world().liquid_current(previous_pose)
     }
 
+    fn is_near_absent_column(&self, volume: Aabb) -> bool {
+        self.world().is_near_absent_column(volume)
+    }
+
     fn actor_ejection_limit(&self, mover: ActorMover, body: Aabb) -> [f32; 3] {
         self.world().actor_ejection_limit(mover, body)
     }

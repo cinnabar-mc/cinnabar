@@ -400,6 +400,10 @@ impl<W: CollisionWorld + ?Sized> CollisionWorld for ScaffoldingView<'_, W> {
         self.inner.piston_pushes(query, tick)
     }
 
+    fn is_near_absent_column(&self, volume: Aabb) -> bool {
+        self.inner.is_near_absent_column(volume)
+    }
+
     fn actor_ejection_limit(&self, mover: crate::ActorMover, body: Aabb) -> [f32; 3] {
         self.inner.actor_ejection_limit(mover, body)
     }

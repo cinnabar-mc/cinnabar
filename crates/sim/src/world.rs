@@ -693,6 +693,10 @@ impl CollisionWorld for PaletteWorld<'_> {
         self.registry.identity()
     }
 
+    fn is_near_absent_column(&self, volume: Aabb) -> bool {
+        self.reaches_absent_column(volume)
+    }
+
     fn actor_ejection_limit(&self, mover: ActorMover, body: Aabb) -> [f32; 3] {
         let colliders = self.actor_colliders.as_deref().unwrap_or_default();
         actor_collider::ejection_limit(colliders, mover, body)
