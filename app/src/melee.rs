@@ -59,6 +59,36 @@ impl session_scope::SessionScoped for MeleeTarget {
 }
 
 impl MeleeTarget {
+    /// Hover and the raw crosshair must agree about the hand used to pick.
+    fn publish_pick(
+        &mut self,
+        picked: Option<crosshair::ResolvedTarget>,
+        player_runtime: &client_state::PlayerRuntime,
+        context: &MeleeContext,
+        movement: &MovementTicker,
+    ) {
+        self.crosshair = picked.map(|picked| picked.crosshair);
+        self.hover = picked.map(|picked| {
+            // Earlier queued movement must drain before this frame's first local tick.
+            let first_tick = movement
+                .completed_tick()
+                .saturating_sub((context.effects.recent_tick_count() as u64).saturating_sub(1));
+            hover::HoverReport {
+                first_tick,
+                capture: picked.capture,
+                snapshot: gameplay::entity_hover::HoverSnapshot {
+                    actor: picked.hover,
+                    held_item: context.client_world.stream().map_or((0, 0), |stream| {
+                        gameplay::entity_hover::held_item_key(
+                            player_runtime.selected_stack(),
+                            stream.authority(),
+                        )
+                    }),
+                },
+            }
+        });
+    }
+
     /// Reports whether the current published inputs belong to this movement authority.
     pub(crate) fn has_published_inputs(
         &self,
@@ -131,7 +161,7 @@ pub(crate) struct LocalCues<'w> {
 /// State shared by attack admission and held mining.
 #[derive(SystemParam)]
 struct AttackState<'w> {
-    target: Res<'w, MeleeTarget>,
+    target: ResMut<'w, MeleeTarget>,
     runtime: ResMut<'w, MeleeRuntime>,
     mining: ResMut<'w, client_interaction::survival_mining::SurvivalMiningRuntime>,
     swings: ResMut<'w, SwingTracker>,
@@ -166,33 +196,13 @@ pub(crate) fn prepare_melee(
     }
     target.attack = None;
     target.waiting_for_hand = false;
-    target.hover = None;
     let picked = target.frames.prepare(
         &player_runtime,
         &context,
         movement.position_authority_identity().1,
     );
     target.prepared = picked.and(identity);
-    target.crosshair = picked.map(|picked| picked.crosshair);
-    if let Some(picked) = picked {
-        // Earlier queued movement must drain before this frame's first local tick.
-        let first_tick = movement
-            .completed_tick()
-            .saturating_sub((context.effects.recent_tick_count() as u64).saturating_sub(1));
-        target.hover = Some(hover::HoverReport {
-            first_tick,
-            capture: picked.capture,
-            snapshot: gameplay::entity_hover::HoverSnapshot {
-                actor: picked.hover,
-                held_item: context.client_world.stream().map_or((0, 0), |stream| {
-                    gameplay::entity_hover::held_item_key(
-                        player_runtime.selected_stack(),
-                        stream.authority(),
-                    )
-                }),
-            },
-        });
-    }
+    target.publish_pick(picked, &player_runtime, &context, &movement);
     let item_timing = selected_attack_timing(&player_runtime, &context.client_world);
     swings.sync_ticks_for_item(
         movement.interaction_authority_identity(),
@@ -323,7 +333,7 @@ fn maintain_attacks(
     mut cues: LocalCues,
 ) {
     let AttackState {
-        target,
+        mut target,
         mut runtime,
         mut mining,
         mut swings,
@@ -349,18 +359,29 @@ fn maintain_attacks(
         if movement.has_held_release() {
             return None;
         }
-        if target.waiting_for_hand
-            && item_use.vetoes_build_action(&player, Some(stream.authority()))
-        {
-            runtime.cancel();
-            return None;
-        }
         let item = selected_attack_timing(&player, &context.client_world);
         if target.waiting_for_hand {
+            // Holding a light block changes which cells obstruct the actor. Use
+            // the published ray and boxes again without advancing frame history.
+            let resolved = crosshair::resolve_crosshair(
+                &player,
+                &context,
+                &target.frames,
+                movement.position_authority_identity().1,
+            );
+            target.publish_pick(resolved, &player, &context, &movement);
+            target.waiting_for_hand = false;
+            target.attack = None;
+            if item_use.vetoes_build_action(&player, Some(stream.authority())) {
+                runtime.cancel();
+                return None;
+            }
+            picked = resolved?;
             picked.crosshair = runtime.observe_attack_target(
                 picked.crosshair,
                 item.is_some_and(|timing| timing.piercing_weapon),
             );
+            target.attack = Some(picked);
         }
         let selection = hand_interaction_selection(&player)?;
         let sample = runtime.between_ticks_press(&movement).or_else(|| {

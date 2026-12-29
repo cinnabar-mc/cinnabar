@@ -747,6 +747,53 @@ fn ordered_mouse_mod_selection_yields_to_explicit_reselection_of_the_current_slo
     );
 }
 
+/// A light block only obstructs the published actor hit once the new hand is equipped.
+#[test]
+fn unordered_mod_selection_rechecks_light_block_obstruction_after_movement() {
+    use gameplay::melee::Crosshair;
+    let (mut world, mut captured) = selection_fixture();
+    world.init_resource::<crate::modding::inventory::DeferredSelection>();
+    let light = "minecraft:light_block_0";
+    set_blocks(&mut world, [4.5, 2.5, 8.5], &[([4, 2, 7], light)]);
+    set_hotbar_stack(&mut world, 1, Some(light));
+    older_tick(&mut world);
+    let input = hold(&mut world, &mut Default::default(), vec![], vec![1]);
+    assert!(input.ordered.is_none());
+    world
+        .run_system_cached_with(crate::modding::inventory::apply_selection, 1)
+        .unwrap();
+    world
+        .run_system_cached(crate::melee::prepare_melee)
+        .unwrap();
+    world
+        .run_system_cached(crate::melee::produce_attacks)
+        .unwrap();
+    let pick = |world: &World| {
+        world
+            .resource::<crate::melee::MeleeTarget>()
+            .attack
+            .unwrap()
+            .crosshair
+    };
+    assert!(matches!(pick(&world), Crosshair::Actor(hit) if hit.runtime_id == 99));
+    assert!(captured.drain().is_empty());
+
+    flush_movement(&mut world);
+    world
+        .run_system_cached(crate::item_use::produce_item_use)
+        .unwrap();
+    assert_eq!(
+        world
+            .resource::<client_state::PlayerRuntime>()
+            .selected_hotbar_slot(),
+        Some(1)
+    );
+    assert_eq!(pick(&world), Crosshair::Block);
+    assert!(!captured.drain().iter().any(|packet| {
+        observe_transaction(packet).is_some_and(|transaction| transaction.actor_use().is_some())
+    }));
+}
+
 #[test]
 fn unordered_mod_selection_resumes_the_skipped_actor_press_once_after_movement() {
     use protocol::test_support::packets::equipment;
