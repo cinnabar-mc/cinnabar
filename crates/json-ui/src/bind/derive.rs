@@ -131,9 +131,13 @@ impl BindState {
                 .memory
                 .hud_inputs
                 .get(text)
-                .is_some_and(|inputs| inputs.supplies(key, kind, current));
+                .is_some_and(|inputs| inputs.supplies(kind, current));
         }
-        kind.holds(key)
+        label
+            .scope
+            .factory_text
+            .as_ref()
+            .is_some_and(|inputs| inputs.supplies(kind, current))
             && label
                 .src
                 .prop(crate::hud::TEXT_SOURCE)

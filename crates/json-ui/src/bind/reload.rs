@@ -20,6 +20,7 @@ pub(super) struct Declared {
     /// The parent's `property_bag_for_children`.
     inherited: Arc<Bag>,
     child_inputs: Option<Arc<std::collections::BTreeMap<String, u8>>>,
+    factory_text: Option<Arc<super::hud_inputs::Inputs>>,
 }
 
 impl Declared {
@@ -28,6 +29,7 @@ impl Declared {
             && self.properties == control.properties
             && self.inherited == scope.for_children
             && self.child_inputs == scope.child_inputs
+            && self.factory_text == scope.factory_text
     }
 }
 
@@ -39,6 +41,7 @@ impl Retained {
             properties: control.properties.clone(),
             inherited: Arc::clone(&scope.for_children),
             child_inputs: scope.child_inputs.clone(),
+            factory_text: scope.factory_text.clone(),
         }));
     }
 

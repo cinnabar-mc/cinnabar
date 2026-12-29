@@ -221,21 +221,14 @@ impl HudText {
         1 << (self as u8)
     }
 
-    /// Whether this draw lies inside the factory instance, shared by title and subtitle.
-    pub fn holds(self, key: &str) -> bool {
-        let name = match self {
-            Self::Title | Self::Subtitle => TITLE_CLOCK,
-            Self::ActionBar => ACTIONBAR_CLOCK,
-            Self::Tip => TIP_CLOCK,
-            Self::Popup => POPUP_CLOCK,
-            Self::JukeboxPopup => JUKEBOX_CLOCK,
-        };
-        // Factory instances end in their collection index.
-        key.split('/').any(|segment| {
-            segment
-                .strip_prefix(name)
-                .is_some_and(|rest| rest.is_empty() || rest.starts_with(['[', '~']))
-        })
+    /// Only the HUD controller's own creation supplies these variables.
+    pub(crate) fn factory_channel(clock: &str, variable: &str) -> Option<Self> {
+        match (clock, variable) {
+            (TITLE_CLOCK, "title_text") => Some(Self::Title),
+            (TITLE_CLOCK, "subtitle_text") => Some(Self::Subtitle),
+            (ACTIONBAR_CLOCK, "actionbar_text") => Some(Self::ActionBar),
+            _ => None,
+        }
     }
 }
 

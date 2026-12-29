@@ -305,25 +305,29 @@ impl DrawNode {
             out.clip = moved(mover, &written, out.clip);
         }
         animator.set_quiet(quiet);
-        let alpha = match &self.draw {
-            Draw::Text { color, .. } | Draw::Solid { color } => Some(color[3]),
-            Draw::Sprite { color, .. } => Some(out.color.unwrap_or(*color)[3]),
-            Draw::Custom { .. } => None,
-        };
-        animator.note_fade(anim, alpha, out.opacity);
+        animator.note_fade(anim, self.tint_alpha(out.color), out.opacity);
         out
     }
-}
 
-impl DrawNode {
-    /// Text has a glyph alpha independent of control opacity, including locked labels.
-    pub fn paints_at_opacity(&self, opacity: f32) -> bool {
+    /// A sprite's sampled color replaces its authored tint. Custom renderers
+    /// own their colors and receive only the control opacity here.
+    fn tint_alpha(&self, sampled: Option<[u8; 4]>) -> Option<u8> {
         match &self.draw {
-            Draw::Text { color, .. } => {
-                (f32::from(color[3]) * opacity.clamp(0.0, 1.0)).round() > 0.0
-            }
-            _ => opacity > 0.0,
+            Draw::Text { color, .. } | Draw::Solid { color } => Some(color[3]),
+            Draw::Sprite { color, .. } => Some(sampled.unwrap_or(*color)[3]),
+            Draw::Custom { .. } => None,
         }
+    }
+
+    /// Whether a static draw paints any alpha at its authored opacity.
+    pub fn paints_static(&self) -> bool {
+        self.paints(self.alpha, None)
+    }
+
+    fn paints(&self, opacity: f32, sampled: Option<[u8; 4]>) -> bool {
+        self.tint_alpha(sampled).map_or(opacity > 0.0, |alpha| {
+            super::fade::painted(alpha, opacity).is_some_and(|alpha| alpha != 0)
+        })
     }
 
     /// Whether this draw shows at `now` or has yet to fade in, once every draw that may remove it
@@ -339,8 +343,8 @@ impl DrawNode {
             && drawn.dest.w > 0.0
             && drawn.dest.h > 0.0
             && !animator.is_destroyed(&self.key)
-            && (self.paints_at_opacity(drawn.opacity)
-                || self.paints_at_opacity(1.0)
+            && (self.paints(drawn.opacity, drawn.color)
+                || self.tint_alpha(drawn.color) != Some(0)
                     && self
                         .anim
                         .as_ref()

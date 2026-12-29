@@ -320,6 +320,7 @@ impl Scope {
             && (Arc::ptr_eq(&self.for_children, &other.for_children)
                 || self.for_children == other.for_children)
             && self.child_inputs == other.child_inputs
+            && self.factory_text == other.factory_text
             && self.parent_key == other.parent_key
             && self.retained_parent == other.retained_parent
             && self.retained_incarnation == other.retained_incarnation

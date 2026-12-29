@@ -208,6 +208,7 @@ impl<'a> Binder<'a> {
         // The item's property bag is readable throughout the created subtree.
         let mut item_scope = inner;
         item_scope.display_text.clone_from(&item.display_text);
+        item_scope.capture_factory_text(item, factory);
         item_scope.incarnation = Some(super::state::key_hash(
             item_scope.incarnation.unwrap_or(super::state::KEY_ROOT),
             &item

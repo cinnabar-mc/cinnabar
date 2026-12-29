@@ -264,6 +264,7 @@ struct Scope {
     /// The parent's `property_bag_for_children`.
     for_children: Arc<Bag>,
     child_inputs: Option<Arc<BTreeMap<String, u8>>>,
+    factory_text: Option<Arc<hud_inputs::Inputs>>,
     /// The parent's layout-key hash.
     parent_key: u64,
     /// The nearest retained ancestor's key hash.
@@ -290,6 +291,7 @@ impl Default for Scope {
             display_text: None,
             for_children: Arc::default(),
             child_inputs: None,
+            factory_text: None,
             parent_key: state::KEY_ROOT,
             retained_parent: state::KEY_ROOT,
             retained_incarnation: None,

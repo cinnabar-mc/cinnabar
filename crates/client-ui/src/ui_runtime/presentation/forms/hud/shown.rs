@@ -207,9 +207,7 @@ impl UiPresentationRuntime {
             }
             *shown = match &mut preview {
                 Some(animator) => node.lasts(animator, painted.now, clocks),
-                None => {
-                    node.paints_at_opacity(node.alpha) && node.dest.w > 0.0 && node.dest.h > 0.0
-                }
+                None => node.paints_static() && node.dest.w > 0.0 && node.dest.h > 0.0,
             };
         }
         cache.bars.clear();

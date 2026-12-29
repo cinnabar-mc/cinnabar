@@ -13,6 +13,9 @@ use crate::{
     },
 };
 
+#[path = "shown_sources.rs"]
+mod sources;
+
 struct Fixture {
     player: player_state::PlayerState,
     runtime: UiRuntime,
@@ -62,6 +65,8 @@ impl Fixture {
             "destroy_at_end":"hud_actionbar_text"},
         "dismiss_panel":{"anim_type":"wait","duration":0.5,"destroy_at_end":"custom_panel"},
         "dismiss_boss":{"anim_type":"wait","duration":0.5,"destroy_at_end":"boss_row"},
+        "clear_tint":{"anim_type":"color","from":[1,1,1,0],"to":[1,1,1,0],"duration":1},
+        "opaque_tint":{"anim_type":"color","from":[1,1,1,1],"to":[1,1,1,1],"duration":1},
         "message":message,
         "nested_caption":{"type":"label","text":"$caption","localize":false},
         "titles":{"type":"panel","controls":[
@@ -867,104 +872,4 @@ fn a_sibling_timer_can_remove_a_cached_title_without_rebuilding_the_hud() {
         assert!(animator.is_destroyed(&heading.key));
     }
     assert!(fixture.tick(200).title.is_none());
-}
-
-#[test]
-fn a_view_can_format_a_factory_message_from_an_intermediate_property() {
-    let mut fixture = Fixture::with_message(
-        json!({"type":"label","text":"#text","localize":false,
-        "property_bag":{"#message":"$actionbar_text"},"bindings":[
-            {"binding_type":"view","source_property_name":"('Status ' + #message)",
-                "target_property_name":"#text"}
-        ]}),
-        json!([]),
-    );
-    fixture.hud().set_actionbar("Ready".into(), 1, 100);
-    let shown = fixture.draw(100);
-    assert!(fixture.presentation.screens.hud.hud.nodes().iter().any(
-        |node| matches!(&node.draw, json_ui::Draw::Text { text, .. } if text == "Status Ready")
-    ));
-    assert_eq!(shown.actionbar.as_deref(), Some("Ready"));
-}
-
-#[test]
-fn only_the_last_binding_to_write_the_label_supplies_its_text() {
-    let mut fixture = Fixture::with(
-        json!([]),
-        json!([{"heading":{"type":"label","text":"#text","localize":false,"bindings":[
-            {"binding_name":"#hud_title_text_string","binding_name_override":"#text"},
-            {"binding_name":"#tip_text","binding_name_override":"#text"}
-        ]}}]),
-    );
-    // Equal strings must still be attributed to the binding that won.
-    fixture.hud().set_title("Arena".into(), 1, 100);
-    fixture.hud().set_tip("Arena".into(), 2, 100);
-    let shown = fixture.draw(100);
-    assert_eq!(shown.title, None);
-    assert_eq!(shown.tip.as_deref(), Some("Arena"));
-}
-
-#[test]
-fn nested_factories_keep_the_source_of_an_alias_but_not_a_literal() {
-    for (caption, expected) in [("$actionbar_text", Some("Ready")), ("Ready", None)] {
-        let mut fixture = Fixture::with_message(
-            json!({"type":"panel","$caption":caption,
-                "property_bag":{"#collection_length":1},
-                "factory":{"name":"nested","control_name":"@hud.nested_caption"}}),
-            json!([]),
-        );
-        fixture.hud().set_actionbar("Ready".into(), 1, 100);
-        let shown = fixture.draw(100);
-        assert!(
-            fixture.presentation.screens.hud.hud.nodes().iter().any(
-                |node| matches!(&node.draw, json_ui::Draw::Text { text, .. } if text == "Ready")
-            )
-        );
-        assert_eq!(shown.actionbar.as_deref(), expected);
-    }
-}
-
-#[test]
-fn a_boss_name_forwarded_by_a_panel_keeps_its_row() {
-    let mut fixture = Fixture::with(
-        json!([]),
-        json!([
-            {"stack":{"type":"panel","collection_name":"boss_bars","controls":[
-                {"feed":{"type":"panel","collection_index":1,"bindings":[
-                    {"binding_type":"collection","binding_collection_name":"boss_bars",
-                        "binding_name":"#bossName","binding_name_override":"#words"}]}}
-            ]}},
-            {"reader":{"type":"label","text":"#text","localize":false,"bindings":[
-                {"binding_type":"view","source_control_name":"feed",
-                    "source_property_name":"#words","target_property_name":"#text"}]}}
-        ]),
-    );
-    show_bosses(&mut fixture);
-    fixture.draw(100);
-    let bars = fixture
-        .presentation
-        .shown_boss_bars(&fixture.player, &fixture.runtime)
-        .unwrap();
-    assert_eq!(bars.len(), 1);
-    assert_eq!(bars[0].target_entity_id, 2);
-}
-
-#[test]
-fn transparent_locked_labels_show_neither_server_text_nor_boss_names() {
-    let mut fixture = Fixture::with_message(
-        json!({"type":"label","text":"$actionbar_text","enabled":false,"locked_alpha":0}),
-        json!([{"boss":{"type":"label","text":"#bossName","enabled":false,"locked_alpha":0,
-            "bindings":[{"binding_type":"collection","binding_collection_name":"boss_bars",
-                "binding_name":"#bossName"}]}}]),
-    );
-    show_bosses(&mut fixture);
-    fixture.hud().set_actionbar("Ready".into(), 1, 100);
-    assert_eq!(fixture.draw(100).actionbar, None);
-    assert!(
-        fixture
-            .presentation
-            .shown_boss_bars(&fixture.player, &fixture.runtime)
-            .unwrap()
-            .is_empty()
-    );
 }

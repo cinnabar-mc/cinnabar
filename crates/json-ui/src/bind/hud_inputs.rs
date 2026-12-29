@@ -7,9 +7,8 @@ use std::{collections::BTreeMap, sync::Arc};
 /// Only properties that actually contain server text need an entry.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Inputs {
-    factory: u8,
     pub(super) boss_rows: Vec<usize>,
-    globals: Vec<(HudText, Arc<str>)>,
+    texts: Vec<(HudText, Arc<str>)>,
 }
 
 impl Inputs {
@@ -19,7 +18,7 @@ impl Inputs {
         if let Some(kind) = HudText::from_binding(name)
             && let Scalar::Text(text) | Scalar::LiteralText(text) = value
         {
-            inputs.globals.push((kind, text.as_str().into()));
+            inputs.texts.push((kind, text.as_str().into()));
         }
         inputs
     }
@@ -38,40 +37,37 @@ impl Inputs {
         let mut result = Self::default();
         for name in source.properties() {
             if let Some(inputs) = node.memory.hud_inputs.get(name) {
-                result.factory |= inputs.factory;
                 for &row in &inputs.boss_rows {
                     if !result.boss_rows.contains(&row) {
                         result.boss_rows.push(row);
                     }
                 }
-                for entry in &inputs.globals {
-                    if !result.globals.contains(entry) {
-                        result.globals.push(entry.clone());
+                for entry in &inputs.texts {
+                    if !result.texts.contains(entry) {
+                        result.texts.push(entry.clone());
                     }
                 }
             } else if !node.own.contains_key(name)
                 && let Some(value) = fallback
                     .and_then(|data| data.global(super::apply::controller_index(&node.own), name))
             {
-                result.globals.extend(Self::global(name, value).globals);
+                result.texts.extend(Self::global(name, value).texts);
             }
         }
         result
     }
 
-    pub(super) fn supplies(&self, key: &str, kind: HudText, current: &str) -> bool {
-        self.factory & kind.source_bit() != 0 && kind.holds(key)
-            || self
-                .globals
-                .iter()
-                .any(|(channel, text)| *channel == kind && text.as_ref() == current)
+    pub(super) fn supplies(&self, kind: HudText, current: &str) -> bool {
+        self.texts
+            .iter()
+            .any(|(channel, text)| *channel == kind && text.as_ref() == current)
     }
 }
 
 impl Retained {
     /// An ordinary write replaces a prior HUD source even when both values look identical.
     pub(super) fn write_inputs(&mut self, target: &str, inputs: Inputs) {
-        if inputs.factory == 0 && inputs.globals.is_empty() && inputs.boss_rows.is_empty() {
+        if inputs.texts.is_empty() && inputs.boss_rows.is_empty() {
             self.hud_inputs.remove(target);
         } else {
             self.hud_inputs.insert(target.to_owned(), inputs);
@@ -82,21 +78,50 @@ impl Retained {
         self.hud_inputs.clear();
         let mut sources = scope.child_inputs.clone();
         overlay(&mut sources, control, "property_bag", hud::BAG_TEXT_SOURCES);
-        if let Some(sources) = sources {
-            for (name, &factory) in sources.iter() {
-                self.hud_inputs.insert(
-                    name.clone(),
-                    Inputs {
-                        factory,
-                        ..Default::default()
-                    },
+        if let (Some(sources), Some(origin)) = (sources, &scope.factory_text) {
+            for (name, &bits) in sources.iter() {
+                let mut inputs = Inputs::default();
+                inputs.texts.extend(
+                    origin
+                        .texts
+                        .iter()
+                        .filter(|(kind, _)| bits & kind.source_bit() != 0)
+                        .cloned(),
                 );
+                self.write_inputs(name, inputs);
             }
         }
     }
 }
 
 impl Scope {
+    /// Tag the original, unformatted text at creation. A view may move it outside
+    /// this subtree or retain it after a different message replaces the factory.
+    pub(super) fn capture_factory_text(
+        &mut self,
+        item: &super::FactoryItem,
+        factory: &crate::tree::Factory,
+    ) {
+        let Some(clock) = item.clock.as_deref() else {
+            return;
+        };
+        if factory.control_name.is_some() {
+            return;
+        }
+        let mut inputs = Inputs::default();
+        for (name, value) in &item.vars {
+            if !factory.variables.contains_key(name)
+                && let Some(kind) = HudText::factory_channel(clock, name)
+                && let Some(text) = value.as_str()
+            {
+                inputs.texts.push((kind, Arc::from(text)));
+            }
+        }
+        if !inputs.texts.is_empty() {
+            self.factory_text = Some(Arc::new(inputs));
+        }
+    }
+
     pub(super) fn inherit_inputs(&mut self, control: &ResolvedControl) {
         overlay(
             &mut self.child_inputs,
