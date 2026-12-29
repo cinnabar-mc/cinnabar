@@ -27,19 +27,30 @@ impl WorldStream {
             || neighbourhood(column).any(|neighbour| self.wants_mesh(neighbour))
     }
 
-    /// Adds a joining column's air to the cave graph; its terrain follows as it is meshed.
+    /// Adds the air the cave graph lacks around `column`, which now holds near terrain. The graph
+    /// itself is checked: a cancelled detail change can make a column near with no other step.
+    pub(super) fn connect_air_around(&mut self, column: ChunkKey) {
+        for column in neighbourhood(column) {
+            self.connect_air(column);
+        }
+    }
+
+    /// Adds the air the cave graph lacks in one column; its terrain follows as it is meshed.
     pub(super) fn connect_air(&mut self, column: ChunkKey) {
         let air: Vec<_> = self
             .sections(column)
-            .filter(|key| self.terrain_removal_kind(*key) == render_api::TerrainRemovalKind::Empty)
+            .filter(|key| {
+                !self.has_sub_chunk_connectivity(*key)
+                    && self.terrain_removal_kind(*key) == render_api::TerrainRemovalKind::Empty
+            })
             .collect();
         for key in air {
             self.set_connectivity(key, Some(FaceConnectivity::all()));
         }
     }
 
-    /// Drops `column`, whose near meshes were withdrawn, and its neighbours from the cave graph
-    /// unless they still border near terrain.
+    /// Drops `column`, which no longer holds near terrain, and its neighbours from the cave graph
+    /// unless they still border some.
     pub(super) fn release_connectivity(&mut self, column: ChunkKey) {
         for column in neighbourhood(column) {
             if !self.wants_connectivity(column) {

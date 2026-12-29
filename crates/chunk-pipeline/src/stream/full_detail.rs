@@ -295,8 +295,8 @@ impl WorldStream {
                     }
                     self.full_detail.initial_generation = None;
                     self.full_detail.initial_cursor = None;
-                    self.full_detail.checkpoint = None;
                     self.full_detail.demotion_cursor = None;
+                    self.clear_detail_checkpoint();
                     continue;
                 };
                 let initial_member = self
@@ -333,6 +333,7 @@ impl WorldStream {
                                 self.promote_full_detail_column(column);
                             } else {
                                 self.full_detail.insert_column(column);
+                                self.connect_air_around(column);
                             }
                         } else {
                             let (_, last) = disk.row(column.x).expect("a kept column has a row");
@@ -359,10 +360,10 @@ impl WorldStream {
                 } else {
                     if needs_refresh {
                         self.refresh_full_detail_column(column);
-                        self.connect_air(column);
                         self.full_detail.handoffs.remove(&column);
                         self.settle_leaving_column(column);
                     }
+                    self.connect_air(column);
                     self.full_detail.insert_column(column);
                 }
             } else if let Some(column) = scan.entering.as_mut().and_then(Iterator::next) {
@@ -384,6 +385,25 @@ impl WorldStream {
             items += 1;
         }
         self.full_detail.scan = Some(scan);
+    }
+
+    /// Ends membership by age. Members newer than the checkpoint count as near terrain only from
+    /// now on, so their air joins the cave graph here.
+    fn clear_detail_checkpoint(&mut self) {
+        let Some(checkpoint) = self.full_detail.checkpoint.take() else {
+            return;
+        };
+        let resident = &self.residency.resident;
+        let joining: Vec<_> = self
+            .full_detail
+            .columns
+            .iter()
+            .filter(|column| !resident.existed_at(**column, checkpoint.eligible_generation))
+            .copied()
+            .collect();
+        for column in joining {
+            self.connect_air_around(column);
+        }
     }
 
     /// Visits indexed detail and handoffs; initial limits also visit resident columns.
@@ -419,16 +439,11 @@ impl WorldStream {
         let unlit: Vec<_> = neighbourhood(column)
             .filter(|neighbour| !self.wants_light(*neighbour))
             .collect();
-        let unconnected: Vec<_> = neighbourhood(column)
-            .filter(|neighbour| !self.wants_connectivity(*neighbour))
-            .collect();
         self.full_detail.insert_column(column);
         self.full_detail.handoffs.remove(&column);
         self.refresh_full_detail_column(column);
         self.settle_leaving_column(column);
-        for neighbour in unconnected {
-            self.connect_air(neighbour);
-        }
+        self.connect_air_around(column);
         for neighbour in unlit {
             if !self.wants_mesh(neighbour) {
                 let keys: Vec<_> = self.residency.resident.column(neighbour).copied().collect();
@@ -461,6 +476,7 @@ impl WorldStream {
         if self.column_has_published_mesh(column) {
             let handoff = self.pending_handoff();
             self.full_detail.handoffs.insert(column, handoff);
+            self.connect_air_around(column);
             self.set_leaving(column, true);
             self.note_far_column_complete(column);
         } else {
@@ -583,17 +599,24 @@ impl WorldStream {
     }
 
     /// Drops handoffs and checkpoint membership that a replacement resident cannot inherit.
-    pub(super) fn forget_full_detail_columns(&mut self, columns: &BTreeSet<ChunkKey>) {
+    /// Returns the columns that held near terrain, whose borders may leave the cave graph.
+    pub(super) fn forget_full_detail_columns(
+        &mut self,
+        columns: &BTreeSet<ChunkKey>,
+    ) -> Vec<ChunkKey> {
+        let limited = self.full_detail.radius.is_some();
+        let near = columns
+            .iter()
+            .filter(|column| limited && self.wants_mesh(**column))
+            .copied()
+            .collect();
         for column in columns {
-            let mut left = self.full_detail.handoffs.remove(column).is_some();
+            self.full_detail.handoffs.remove(column);
             if self.full_detail.checkpoint.is_some() {
                 self.full_detail.remove_column(*column);
-                left = true;
-            }
-            if left {
-                self.release_connectivity(*column);
             }
         }
+        near
     }
 }
 

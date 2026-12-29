@@ -269,3 +269,143 @@ fn evicting_a_checkpoint_member_releases_its_border() {
     stream.evict_column(ChunkKey::new(0, 3, 0));
     assert!(!stream.has_sub_chunk_connectivity(border));
 }
+
+/// Delivers a column of sections holding air only.
+fn empty_column_event(x: i32) -> WorldEvent {
+    let mut payload = vec![9, 0, (-4_i8) as u8];
+    payload.extend(biome_payload(0, 1));
+    WorldEvent::LevelChunk(LevelChunkEvent {
+        dimension: 0,
+        x,
+        z: 0,
+        mode: LevelChunkMode::Inline { count: 1 },
+        payload,
+    })
+}
+
+/// Every air section the cave graph must cover is in it.
+fn assert_near_air_connected(stream: &WorldStream, when: &str) {
+    for &key in stream.residency.resident.iter() {
+        assert!(
+            !stream.wants_connectivity(key.chunk())
+                || stream.has_sub_chunk_connectivity(key)
+                || stream.terrain_removal_kind(key) != render_api::TerrainRemovalKind::Empty,
+            "{key:?} is missing from the cave graph {when}"
+        );
+    }
+}
+
+/// Delivered empty columns count as drawn without ever having been near. A cancelled restoration
+/// hands them over, and widening then takes them back; terrain past them must stay reachable.
+#[test]
+fn terrain_past_empty_columns_stays_visible_after_a_cancelled_restoration() {
+    let mut stream = stream();
+    stream
+        .submit(1, WorldEvent::ChunkRadiusUpdated(48))
+        .unwrap();
+    stream.set_full_detail_radius(Some(16));
+    for x in 0..=20 {
+        stream.submit(x as u64 + 2, empty_column_event(x)).unwrap();
+    }
+    stream
+        .submit(23, inline_block_entity_event(21, 7, Vec::new()))
+        .unwrap();
+    complete_pending_decode_jobs(&mut stream);
+    for x in 0..=21 {
+        upload(&mut stream, x);
+    }
+    assert!(drawn(&stream, 20) && !stream.wants_mesh(ChunkKey::new(0, 20, 0)));
+
+    // The restoration is cancelled before it reaches any column.
+    stream.budget.between_frames_service = true;
+    stream.set_full_detail_radius(None);
+    stream.set_full_detail_radius(Some(16));
+    stream.budget.between_frames_service = false;
+    stream.reevaluate_full_detail();
+    assert!(!stream.has_pending_full_detail());
+    assert!(stream.wants_mesh(ChunkKey::new(0, 20, 0)), "handing over");
+    stream.set_full_detail_radius(Some(32));
+
+    let ground = SubChunkKey::new(0, 21, -4, 0);
+    stream.set_connectivity(ground, Some(::meshing::FaceConnectivity::none()));
+    upload(&mut stream, 21);
+    let mut visible = crate::CaveVisibleSet::default();
+    assert!(stream.update_cave_visible_sub_chunks(
+        SubChunkKey::new(0, 0, 0, 0),
+        &mut crate::CaveVisibilityRebuild::synchronous(),
+        &mut crate::CaveVisibilityScratch::default(),
+        &mut crate::CaveVisibleSet::default(),
+        &mut visible,
+    ));
+    assert!(visible.contains(&ground));
+}
+
+/// Limits changed, cancelled and applied a few columns at a time, between moves, arrivals,
+/// evictions, uploads and finished handovers, never leave near air out of the cave graph. Once
+/// a limit has settled, the graph holds no other air either.
+#[test]
+fn interrupted_limits_keep_near_air_connected() {
+    const COLUMNS: u64 = 14;
+    let mut seed = 0x51ed_270b_u64;
+    let mut next = move |bound: u64| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        (seed >> 33) % bound
+    };
+    let mut stream = stream();
+    let mut sequence = 1;
+    stream
+        .submit(sequence, WorldEvent::ChunkRadiusUpdated(48))
+        .unwrap();
+    stream.budget.between_frames_service = true;
+    let mut settled = 0;
+    for step in 0..4000 {
+        let x = next(COLUMNS) as i32;
+        match next(10) {
+            0 => {
+                let radius = [Some(1), Some(3), Some(6), None][next(4) as usize];
+                stream.set_full_detail_radius(radius);
+            }
+            1 => stream.retention.local_player_chunk = Some(ChunkKey::new(0, x, 0)),
+            2 | 3 => {
+                sequence += 1;
+                let event = if next(2) == 0 {
+                    empty_column_event(x)
+                } else {
+                    inline_block_entity_event(x, 7, Vec::new())
+                };
+                stream.submit(sequence, event).unwrap();
+                complete_pending_decode_jobs(&mut stream);
+            }
+            4 => stream.evict_column(ChunkKey::new(0, x, 0)),
+            5 => {
+                upload(&mut stream, x);
+            }
+            6 => {
+                stream.dispatch_far_summaries();
+                stream.drain_far_summaries(&mut Vec::new());
+                for column in stream.far_handoffs().collect::<Vec<_>>() {
+                    stream.finish_far_handoff(column);
+                }
+            }
+            _ => {
+                stream.budget.service_yield = Some(Arc::new(AtomicBool::new(false)));
+                for _ in 0..=next(40) {
+                    stream.budget.poll_deadline = Some(Instant::now());
+                    stream.budget.maintenance_guarantee = true;
+                    stream.reevaluate_full_detail();
+                }
+                stream.budget.poll_deadline = None;
+                stream.budget.service_yield = None;
+            }
+        }
+        // Nothing is hidden while a limit is being applied, whatever the graph still lacks.
+        if !stream.full_detail_limit_changing() {
+            assert_near_air_connected(&stream, &format!("at step {step}"));
+        }
+        if !stream.has_pending_full_detail() {
+            settled += 1;
+            assert_air_connectivity(&stream, step);
+        }
+    }
+    assert!(settled > 100, "settled only {settled} times");
+}

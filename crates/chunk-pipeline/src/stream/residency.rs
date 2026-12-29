@@ -175,7 +175,7 @@ impl WorldStream {
         self.retire_far_columns(&columns);
         self.actor_block_syncs.remove_columns(&columns);
         self.forget_near_drawn(&columns);
-        self.forget_full_detail_columns(&columns);
+        let near = self.forget_full_detail_columns(&columns);
         self.note_far_unloaded(&columns);
         for &column in &columns {
             self.light_diagnostics.remove_column(column);
@@ -280,6 +280,9 @@ impl WorldStream {
         }
         for key in mesh_dirty {
             self.invalidate_retirement_neighbour(key, now);
+        }
+        for column in near {
+            self.release_connectivity(column);
         }
         // Settled air publishes no removal, so a column of it has none left to wait for.
         for &column in &columns {
