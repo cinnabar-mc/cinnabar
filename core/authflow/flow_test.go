@@ -3,6 +3,7 @@ package authflow
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -410,6 +411,123 @@ func tokenReply(status int, body string) func(*http.Request) (*http.Response, er
 
 func tokenFailure(err error) func(*http.Request) (*http.Response, error) {
 	return func(*http.Request) (*http.Response, error) { return nil, err }
+}
+
+// Exercise the real device authorization POST before the first token poll.
+func TestDeviceFlowRecoversBeforePublishingOnePrompt(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		fail func(*http.Request) (*http.Response, error)
+	}{
+		{"reset", tokenFailure(syscall.ECONNRESET)},
+		{"stalled request", func(r *http.Request) (*http.Response, error) {
+			<-r.Context().Done()
+			return nil, r.Context().Err()
+		}},
+		{"interrupted response", func(r *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusOK, Body: brokenBody{}, Request: r}, nil
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				endpoint := &scriptedTokenEndpoint{steps: []func(*http.Request) (*http.Response, error){
+					test.fail,
+					tokenReply(http.StatusOK, `{"device_code":"device","verification_uri":"https://login.example.test","user_code":"CODE","expires_in":900}`),
+					tokenReply(http.StatusOK, `{"access_token":"token","token_type":"bearer"}`),
+				}}
+				ctx := context.WithValue(context.Background(), oauth2.HTTPClient, &http.Client{Transport: endpoint, Timeout: time.Second})
+				prompts := 0
+				token, err := (DeviceFlow{}).Request(ctx, func(prompt *oauth2.DeviceAuthResponse) error {
+					prompts++
+					if prompt.UserCode != "CODE" || len(endpoint.polls) != 2 {
+						t.Fatal("published a prompt before receiving the replacement code")
+					}
+					return nil
+				})
+				if err != nil || token == nil || token.AccessToken != "token" || prompts != 1 || len(endpoint.polls) != 3 {
+					t.Fatalf("sign-in requests=%d prompts=%d err=%v", len(endpoint.polls), prompts, err)
+				}
+			})
+		})
+	}
+}
+
+func TestDeviceFlowStopsRequestingCodes(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		err  error
+		want int
+	}{
+		{"persistent reset", &url.Error{URL: "provider-secret", Err: syscall.ECONNRESET}, 2},
+		{"untrusted certificate", &url.Error{Err: &tls.CertificateVerificationError{Err: errors.New("provider-secret")}}, 1},
+		{"rejected", &oauth2.RetrieveError{ErrorCode: "invalid_client", ErrorDescription: "provider-secret"}, 1},
+		{"rate limited", &oauth2.RetrieveError{Response: &http.Response{StatusCode: http.StatusTooManyRequests}}, 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				requests := 0
+				var logs bytes.Buffer
+				flow := DeviceFlow{
+					Logger: slog.New(slog.NewTextHandler(&logs, nil)),
+					Authorize: func(context.Context) (*oauth2.DeviceAuthResponse, error) {
+						requests++
+						return nil, test.err
+					},
+				}
+				_, err := flow.Request(context.Background(), func(*oauth2.DeviceAuthResponse) error {
+					t.Fatal("published a failed device request")
+					return nil
+				})
+				if !errors.Is(err, errDeviceAuthorization) || strings.Contains(logs.String()+err.Error(), "provider-secret") || requests != test.want {
+					t.Fatalf("got %d requests, want %d and a sanitized failure", requests, test.want)
+				}
+			})
+		})
+	}
+}
+
+func TestDeviceFlowCallerDeadlineStopsPromptRetry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		defer cancel()
+		requests := 0
+		flow := DeviceFlow{Authorize: func(context.Context) (*oauth2.DeviceAuthResponse, error) {
+			requests++
+			return nil, &url.Error{Err: syscall.ECONNRESET}
+		}}
+		_, err := flow.Request(ctx, func(*oauth2.DeviceAuthResponse) error {
+			t.Fatal("published a prompt after the sign-in deadline")
+			return nil
+		})
+		if !errors.Is(ctx.Err(), context.DeadlineExceeded) || err == nil || requests != 1 {
+			t.Fatalf("sign-in requests=%d caller=%v err=%v", requests, ctx.Err(), err)
+		}
+	})
+}
+
+func TestDeviceFlowCancelsInFlightCodeRequest(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		endpoint := &scriptedTokenEndpoint{steps: []func(*http.Request) (*http.Response, error){
+			func(r *http.Request) (*http.Response, error) {
+				cancel()
+				synctest.Wait()
+				if !errors.Is(r.Context().Err(), context.Canceled) {
+					t.Error("device request outlived sign-in cancellation")
+				}
+				return nil, context.Canceled
+			},
+		}}
+		ctx = context.WithValue(ctx, oauth2.HTTPClient, &http.Client{Transport: endpoint})
+		_, err := (DeviceFlow{}).Request(ctx, func(*oauth2.DeviceAuthResponse) error {
+			t.Fatal("published a cancelled prompt")
+			return nil
+		})
+		if err == nil || len(endpoint.polls) != 1 {
+			t.Fatalf("cancelled sign-in after %d requests: %v", len(endpoint.polls), err)
+		}
+	})
 }
 
 // pollDevice runs a device flow whose polls reach endpoint through the real oauth2 poll loop.

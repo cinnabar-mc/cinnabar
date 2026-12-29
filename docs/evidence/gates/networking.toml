@@ -55,6 +55,13 @@ summary = "Recovering an invalid saved token through device sign-in has no live 
 closes_when = "A Windows run recovers."
 
 [[gap]]
+id = "networking-device-code-retry"
+kind = "unverified"
+paths = ["core/authflow/device.go"]
+summary = "Recovery from an interrupted Microsoft device-code request has only been tested with a simulated connection failure."
+closes_when = "A Windows sign-in reaches one browser prompt after the first request fails in transit."
+
+[[gap]]
 id = "networking-pack-offer-silence"
 kind = "provisional"
 paths = ["core/proxy/login_deadline.go"]

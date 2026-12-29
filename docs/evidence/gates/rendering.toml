@@ -433,6 +433,14 @@ summary = "The 1× MSAA default and platform VSync defaults lack version-matched
 closes_when = "A comparison of first-run captures from Cinnabar and version-matched retail Bedrock records both clients’ MSAA and VSync defaults on all three platforms."
 
 [[gap]]
+id = "rendering-two-sample-edges"
+kind = "unverified"
+gate = "P5.7-PARITY-PERF"
+paths = ["crates/render/src/scene_target/resolve_lut.rs", "crates/render/src/ui_composite.wgsl"]
+summary = "Full-client 2× MSAA edge colour and frame times during HUD coverage changes remain unverified on Polaris."
+closes_when = "Matched DX12 and Vulkan captures show stable terrain edges and frame times across direct and fused HUD presentation."
+
+[[gap]]
 id = "rendering-render-resolution"
 kind = "unmeasured"
 gate = "P5.7-PARITY-PERF"

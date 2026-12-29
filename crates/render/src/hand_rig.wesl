@@ -244,30 +244,39 @@ fn hand_fragment(input: VertexOutput, @builtin(front_facing) front: bool) -> @lo
     if ((!is_item || cutout) && color.a < 0.5) {
         discard;
     }
-    let sample = hand_light.block_level | (hand_light.sky_level << 4u);
-    let native = hand_light.java_lights[0].w == 0.0;
-    var gamma = hand_gamma_sample(color, native).rgb;
-    if native {
-        gamma *= input.native_light;
-    } else {
-        gamma = gamma * input.shade * native_light_texel(sample);
-    }
-    if (is_item && input.glint_instance != 0xffffffffu) {
-        var illumination = native_light_texel(sample);
-        if native {
-            illumination = hand_environment_light(input.skin_layer);
-        }
-        gamma = tint_to_gamma(tint_to_linear(vec4(gamma, 1.0))).rgb + item_foil(uv, input.uv.zw, input.glint_instance, illumination);
-    }
     let blend = is_item && (input.skin_layer & hand_material.texture_flags.z) != 0u;
-    // Opaque Bedrock output rounds in a gamma-byte attachment before scene conversion.
-    if native && !blend {
-        gamma = round(gamma * 255.0) / 255.0;
+    @if(MASK_HAND || MASK_ITEM) {
+        @if(MASK_HAND) let arm = 1.0;
+        @if(!MASK_HAND) let arm = 0.0;
+        @if(MASK_ITEM) let item = 1.0;
+        @if(!MASK_ITEM) let item = 0.0;
+        return vec4(vec3(select(arm, item, is_item)), select(1.0, color.a, blend));
     }
-@if(ENCODED_HAND_COLOR) return vec4(gamma, select(1.0, color.a, blend));
-    @if(!ENCODED_HAND_COLOR) {
-        let lit = tint_to_linear(vec4(gamma, 1.0)).rgb;
-        return vec4(lit, select(1.0, color.a, blend));
+    @if(!MASK_HAND && !MASK_ITEM) {
+        let sample = hand_light.block_level | (hand_light.sky_level << 4u);
+        let native = hand_light.java_lights[0].w == 0.0;
+        var gamma = hand_gamma_sample(color, native).rgb;
+        if native {
+            gamma *= input.native_light;
+        } else {
+            gamma = gamma * input.shade * native_light_texel(sample);
+        }
+        if (is_item && input.glint_instance != 0xffffffffu) {
+            var illumination = native_light_texel(sample);
+            if native {
+                illumination = hand_environment_light(input.skin_layer);
+            }
+            gamma = tint_to_gamma(tint_to_linear(vec4(gamma, 1.0))).rgb + item_foil(uv, input.uv.zw, input.glint_instance, illumination);
+        }
+        // Opaque Bedrock output rounds in a gamma-byte attachment before scene conversion.
+        if native && !blend {
+            gamma = round(gamma * 255.0) / 255.0;
+        }
+        @if(ENCODED_HAND_COLOR) return vec4(gamma, select(1.0, color.a, blend));
+        @if(!ENCODED_HAND_COLOR) {
+            let lit = tint_to_linear(vec4(gamma, 1.0)).rgb;
+            return vec4(lit, select(1.0, color.a, blend));
+        }
     }
 }
 
