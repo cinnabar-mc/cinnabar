@@ -1,10 +1,11 @@
 use super::*;
+use crate::scene_target::SceneTarget;
+use bevy::render::render_resource::BindGroupEntries;
 use wgpu::util::DeviceExt;
 
 const SIDE: u32 = 64;
 
-/// Per-sample codes from a hash of pixel, sample and channel, covering every code pair over many
-/// pixels, written through the UNORM view exactly as stored bytes.
+/// A known exposed edge followed by a mix of uniform and independent sample pairs.
 const SCENE: &str = "
 @vertex fn vertex(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
     return vec4(vec2(f32((index << 1u) & 2u), f32(index & 2u)) * 2.0 - 1.0, 0.0, 1.0);
@@ -17,6 +18,9 @@ fn hash(value: u32) -> u32 {
 @fragment fn samples(@builtin(position) position: vec4<f32>, @builtin(sample_index) sample: u32)
     -> @location(0) vec4<f32> {
     let pixel = vec2<u32>(position.xy);
+    if all(pixel == vec2(0u)) {
+        return select(vec4(0., 64., 255., 255.), vec4(255., 128., 0., 255.), sample == 1u) / 255.;
+    }
     let seed = (pixel.y * 64u + pixel.x) * 2u + sample;
     // Many pixels hold equal samples, as covered interiors do.
     let uniform_pixel = (hash(pixel.y * 64u + pixel.x) & 3u) == 0u;
@@ -26,27 +30,18 @@ fn hash(value: u32) -> u32 {
 
 /// Two-sample scene contents and the device's render-pass resolve of them.
 struct Scene {
-    samples: wgpu::Texture,
+    samples: SceneTarget,
     resolved: wgpu::Texture,
 }
 
+/// Draws through the same pair of colour views as the world passes.
 fn scene(gpu: &wgpu::Device, queue: &wgpu::Queue, format: TextureFormat) -> Scene {
     let size = wgpu::Extent3d {
         width: SIDE,
         height: SIDE,
         depth_or_array_layers: 1,
     };
-    let samples = gpu.create_texture(&wgpu::TextureDescriptor {
-        label: Some("random two-sample scene"),
-        size,
-        mip_level_count: 1,
-        sample_count: 2,
-        dimension: wgpu::TextureDimension::D2,
-        format: format.remove_srgb_suffix(),
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-        texture_binding_view_dimension: None,
-        view_formats: &[format],
-    });
+    let samples = SceneTarget::new(&RenderDevice::from(gpu.clone()), size, format, 2).unwrap();
     let resolved = gpu.create_texture(&wgpu::TextureDescriptor {
         label: Some("resolved scene"),
         size,
@@ -90,17 +85,12 @@ fn scene(gpu: &wgpu::Device, queue: &wgpu::Queue, format: TextureFormat) -> Scen
         multiview_mask: None,
         cache: None,
     });
-    let encoded = samples.create_view(&Default::default());
-    let linear = samples.create_view(&wgpu::TextureViewDescriptor {
-        format: Some(format),
-        ..Default::default()
-    });
     let resolved_view = resolved.create_view(&Default::default());
     let mut encoder = gpu.create_command_encoder(&Default::default());
     {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &encoded,
+                view: samples.color_view(true),
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations::default(),
@@ -113,7 +103,7 @@ fn scene(gpu: &wgpu::Device, queue: &wgpu::Queue, format: TextureFormat) -> Scen
     // The scene's end-of-frame resolve, as `SceneTarget::finish` encodes it.
     encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-            view: &linear,
+            view: samples.color_view(false),
             depth_slice: None,
             resolve_target: Some(&resolved_view),
             ops: wgpu::Operations {
@@ -127,15 +117,13 @@ fn scene(gpu: &wgpu::Device, queue: &wgpu::Queue, format: TextureFormat) -> Scen
     Scene { samples, resolved }
 }
 
-/// Runs a production composite entry over `ui` into an sRGB target, binding `scene` as either
-/// the resolved texture or the samples with the table.
+/// Runs a production composite entry into a readable sRGB target.
 fn composite(
     gpu: &wgpu::Device,
     queue: &wgpu::Queue,
     format: TextureFormat,
     entry: &str,
-    ui: &wgpu::TextureView,
-    scene: &[(u32, &wgpu::TextureView)],
+    entries: &[wgpu::BindGroupEntry<'_>],
 ) -> wgpu::Texture {
     let module = gpu.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("production UI composite"),
@@ -166,18 +154,10 @@ fn composite(
         multiview_mask: None,
         cache: None,
     });
-    let mut entries = vec![wgpu::BindGroupEntry {
-        binding: 0,
-        resource: wgpu::BindingResource::TextureView(ui),
-    }];
-    entries.extend(scene.iter().map(|(binding, view)| wgpu::BindGroupEntry {
-        binding: *binding,
-        resource: wgpu::BindingResource::TextureView(view),
-    }));
     let group = gpu.create_bind_group(&wgpu::BindGroupDescriptor {
         label: None,
         layout: &pipeline.get_bind_group_layout(0),
-        entries: &entries,
+        entries,
     });
     let output = gpu.create_texture(&wgpu::TextureDescriptor {
         label: None,
@@ -282,35 +262,52 @@ fn compare_resolve(format: TextureFormat) {
         )
         .create_view(&Default::default());
     let resolved = scene.resolved.create_view(&Default::default());
-    let samples = scene.samples.create_view(&Default::default());
-    let ordered = composite(
-        gpu,
-        queue,
-        format,
-        "composite_fragment",
-        &ui,
-        &[(1, &resolved)],
-    );
-    let fused = composite(
-        gpu,
-        queue,
-        format,
-        "fused_composite_fragment",
-        &ui,
-        &[(3, &samples), (4, &table)],
-    );
-    let device = bevy::render::renderer::RenderDevice::from(gpu.clone());
-    let queue = bevy::render::renderer::RenderQueue::new(queue.clone());
-    let read = |texture: &wgpu::Texture| {
-        crate::render_test_support::read_rgba8_layer(&device, &queue, texture, 0)
+    let samples = scene.samples.color_view(true);
+    let linear = scene.samples.color_view(false);
+    let (binding, mask) = crate::ui_render::composite::fused::full_tile_mask();
+    let tiles = gpu.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: None,
+        contents: mask,
+        usage: wgpu::BufferUsages::UNIFORM,
+    });
+    let device = RenderDevice::from(gpu.clone());
+    let render_queue = RenderQueue::new(queue.clone());
+    let draw = |entry, bindings: &[_]| {
+        let texture = composite(gpu, queue, format, entry, bindings);
+        crate::render_test_support::read_rgba8_layer(&device, &render_queue, &texture, 0)
     };
-    let (ordered, fused) = (read(&ordered), read(&fused));
-    let differing = ordered
-        .chunks(4)
-        .zip(fused.chunks(4))
-        .filter(|(ordered, fused)| ordered != fused)
-        .count();
-    assert_eq!(differing, 0, "of {} pixels", SIDE * SIDE);
+    let ordered = draw(
+        "composite_fragment",
+        &BindGroupEntries::with_indices(((0, &ui), (1, &resolved))),
+    );
+    let fused = BindGroupEntries::with_indices(((0, &ui), (3, samples), (4, &table)));
+    let tiled = BindGroupEntries::with_indices((
+        (0, &ui),
+        (3, samples),
+        (4, &table),
+        (binding, tiles.as_entire_binding()),
+        (6, linear),
+    ));
+    for (entry, bindings) in [
+        ("fused_composite_fragment", &fused[..]),
+        ("tiled_fused_composite_fragment", &tiled[..]),
+    ] {
+        let output = draw(entry, bindings);
+        // Half white and half black resolve to sRGB 188 in linear light.
+        for (value, expected) in output[..4].iter().zip([188, 102, 188, 255]) {
+            assert!(
+                value.abs_diff(expected) <= 1,
+                "{format:?} {entry}: {:?}",
+                &output[..4]
+            );
+        }
+        let differing = ordered
+            .chunks_exact(4)
+            .zip(output.chunks_exact(4))
+            .filter(|(a, b)| a != b)
+            .count();
+        assert_eq!(differing, 0, "{format:?} {entry} of {} pixels", SIDE * SIDE);
+    }
     // The scene differs between pixels, so equal outputs are not a constant.
     assert!(
         ordered
