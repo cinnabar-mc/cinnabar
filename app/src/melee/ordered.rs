@@ -194,6 +194,7 @@ pub(crate) fn press(
         },
     );
     if let Some(press_id) = admitted.admitted {
+        movement.report_click_aim(press.tick, picked.direction);
         bevy::log::trace!(
             press_id,
             input_sequence = input.context.identity.1.get(),

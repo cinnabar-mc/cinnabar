@@ -133,6 +133,8 @@ pub fn is_nethernet_target(address: &str) -> bool {
 /// read down the panel, and does nothing when activated.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ServerDetailPart {
+    /// Why a partner row is listed.
+    Listing,
     Description,
     /// An activity card, by position.
     Activity(usize),
@@ -223,6 +225,8 @@ pub struct MenuFeeds {
     pub license_account: bool,
     pub inbox_state: super::inbox::InboxState,
     pub details: HashMap<String, ServerDetails>,
+    /// Cinnabar's own directory, behind the partner and popular sections.
+    pub directory: std::sync::Arc<super::server_directory::ServerDirectory>,
     pub profile: MenuProfile,
     pub profile_refresh_requested: bool,
     /// The row picked on the Servers tab; [`super::server_list::ServerRows::shown`] resolves

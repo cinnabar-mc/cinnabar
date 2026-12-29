@@ -8,7 +8,7 @@ import (
 )
 
 // StartCinnabarAPI owns the account's Cinnabar API connection until shutdown or sign-out.
-func (s *Service) StartCinnabarAPI(ctx context.Context, onRelease func(cinnabarapi.Release)) *cinnabarapi.Client {
+func (s *Service) StartCinnabarAPI(ctx context.Context, onRelease func(cinnabarapi.Release), onServersChanged func(revision uint64)) *cinnabarapi.Client {
 	var token cinnabarapi.TokenSource
 	if s.cfg.Account != nil {
 		token = func(ctx context.Context, key *ecdsa.PublicKey) (string, error) {
@@ -19,7 +19,7 @@ func (s *Service) StartCinnabarAPI(ctx context.Context, onRelease func(cinnabara
 			return account.MultiplayerToken(ctx, key)
 		}
 	}
-	client := cinnabarapi.New(ctx, cinnabarapi.Options{Token: token, OnRelease: onRelease, Logger: s.logger})
+	client := cinnabarapi.New(ctx, cinnabarapi.Options{Token: token, OnRelease: onRelease, OnServersChanged: onServersChanged, Logger: s.logger})
 	s.cinnabar = client
 	return client
 }
