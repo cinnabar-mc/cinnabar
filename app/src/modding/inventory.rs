@@ -437,6 +437,51 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_waiting_selection_survives_only_confirmations_of_the_startup_slot() {
+        let scope = Some((7, 1));
+        let mut releasing = MovementTicker::default();
+        releasing.hold_release_after_tick(
+            0,
+            vec![protocol::swing_arm_packet(1, protocol::SwingSource::Build)],
+        );
+        for (announcements, expected) in [(&[0][..], 8), (&[5], 5), (&[5, 0], 0)] {
+            let mut player = player();
+            player
+                .facts
+                .publish_player_game_mode(protocol::PlayerGameMode::Survival);
+            assert_eq!(player.selected_hotbar_slot(), Some(0));
+            assert_eq!(player.inventory.selected_hotbar_slot(None), None);
+            let mut deferred = DeferredSelection::default();
+            select(8, scope, &mut player, &releasing, &mut deferred).unwrap();
+            assert!(deferred.pending());
+            for (sequence, &slot) in announcements.iter().enumerate() {
+                let event = InventoryEvent::SelectedSlot(protocol::SelectedSlotEvent {
+                    container: ContainerIdentity::window(0),
+                    slot,
+                    select_slot: true,
+                });
+                player
+                    .inventory
+                    .enqueue_inventory_event(player.facts.session_id(), sequence as u64 + 1, event)
+                    .unwrap();
+                player.inventory.apply_next().unwrap();
+            }
+            deferred.settle(
+                scope,
+                &mut player,
+                &mut ItemUseRuntime::default(),
+                &MovementTicker::default(),
+            );
+            assert_eq!(
+                player.selected_hotbar_slot(),
+                Some(expected),
+                "{announcements:?}"
+            );
+            assert!(!deferred.pending());
+        }
+    }
+
     /// Neither a slot chosen in the meantime nor the end of its guest lets an older request apply.
     #[test]
     fn a_waiting_selection_yields_to_newer_choices_and_ends_with_its_guest() {

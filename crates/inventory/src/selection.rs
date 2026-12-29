@@ -5,6 +5,8 @@ use crate::{
 use protocol::{EquipmentEvent, PlayerGameMode};
 use std::sync::Arc;
 
+const STARTUP_HOTBAR_SLOT: u8 = 0;
+
 /// Equipment received at one ordered point in the current connection.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SequencedLocalEquipment {
@@ -34,7 +36,13 @@ impl InventorySession {
     /// Applies a server-selected hotbar slot and retires any local prediction.
     pub(crate) fn apply_server_selected_slot(&mut self, slot: u8) {
         debug_assert!(slot < protocol::HOTBAR_SLOT_COUNT);
-        if self.selected_hotbar_slot(None) != Some(slot) {
+        // The first announcement can confirm the slot already shown at startup.
+        // Callers without a visible hotbar also compare the optional selection itself.
+        if self
+            .selected_hotbar_slot(None)
+            .unwrap_or(STARTUP_HOTBAR_SLOT)
+            != slot
+        {
             self.hotbar_choice_revision = self.hotbar_choice_revision.wrapping_add(1);
         }
         self.server_selected_slot = Some(slot);
@@ -279,7 +287,7 @@ impl InventorySession {
             .or_else(|| {
                 game_mode
                     .filter(|game_mode| game_mode.shows_hotbar())
-                    .map(|_| 0)
+                    .map(|_| STARTUP_HOTBAR_SLOT)
             })
     }
 
