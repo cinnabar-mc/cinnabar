@@ -9,6 +9,7 @@ use super::{
 use crate::{
     interaction_authority::FrozenBlockObservation, mining::FrozenMiningSelection,
     movement::PhysicsCollisionRegistries, placement_state::PlacementInput,
+    placement_support::accepts_full_support,
 };
 use assets::{
     NetworkIdMode,
@@ -353,6 +354,12 @@ impl UseScene<'_, '_> {
             target.position,
             target.face,
             collisions.block_identifier(mode, clicked)?,
+            || {
+                accepts_full_support(
+                    collisions.block_facts(mode, clicked),
+                    collisions.block_is_full_cube(mode, clicked),
+                )
+            },
             |cell| self.palette.is_air(cell).unwrap_or(false),
         )?;
         Some((cell, crop))

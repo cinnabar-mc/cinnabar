@@ -54,6 +54,8 @@ leaves the lowered shape beside walls to the server's update.
 Beds need verified support traits and local block-entity visual publication. Walls need their
 above-block collision rules; rails and redstone dust need complete connection and neighbor rules.
 Flowers and other substrate-sensitive plants need complete substrate membership.
+Seeds that allow any solid surface use known full attachment support for unlisted blocks.
+Unresolved support faces wait for the server.
 
 Existing vine/multiface masks, wet attachments, special support shapes, unknown door-hinge
 neighbors, snow covering plants, hanging signs, and unrecognized state keys also defer.

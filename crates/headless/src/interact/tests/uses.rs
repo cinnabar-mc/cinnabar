@@ -335,6 +335,42 @@ fn sweet_berries_plant_on_grass_with_or_without_the_bush_block() -> Result<()> {
 }
 
 #[test]
+fn glow_berries_plant_under_unlisted_stone_with_or_without_the_vine_block() -> Result<()> {
+    let crop = "minecraft:cave_vines";
+    let berries = entry(
+        HELD,
+        "minecraft:glow_berries",
+        Some(ItemComponents {
+            seed: Some(Arc::new(ItemSeed {
+                crop_result: crop.into(),
+                plant_at: [crop.into()].into(),
+                plant_at_any_solid_surface: true,
+                plant_at_face: 0,
+            })),
+            ..Default::default()
+        }),
+    );
+    for with_block in [true, false] {
+        let mut rig = rig(3, vec![berries.clone()])?;
+        let mode = rig.terrain.authority.network_id_mode();
+        let vine = rig.physics.block_default_runtime_id(mode, crop).unwrap();
+        let held_block = if with_block { vine } else { 0 };
+        rig.set_held_block(held_block);
+        rig.place_stone([0, 2, 2])?;
+        let (click, _) = rig.click(-13.)?;
+        assert_eq!((click.position, click.face), ([0, 2, 2], 0));
+        assert!(
+            click.predicted_success,
+            "stone ceiling should predict planting"
+        );
+        assert_eq!(rig.block([0, 1, 2]), Some(crop));
+        assert_eq!(click.item.block_runtime_id, held_block);
+        assert_eq!(rig.count(), 2);
+    }
+    Ok(())
+}
+
+#[test]
 fn seeds_with_a_crop_block_still_require_farmland() -> Result<()> {
     let mut rig = wheat_seeds(true)?;
     rig.place_stone([0, 0, 2])?;

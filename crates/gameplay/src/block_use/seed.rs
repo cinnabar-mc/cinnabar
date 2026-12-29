@@ -5,26 +5,29 @@ use assets::facts::pack::PackBlock;
 /// The cell a seed item plants into when used on `clicked`'s `face`, or `None` when the
 /// use fails or depends on facts the client does not resolve.
 ///
-/// The face must be the declared planting face, the clicked block one of the declared
-/// blocks, and the cell beyond that face air. A rule that declares no blocks and no
-/// solid-surface option plants on farmland, the native default. Planting on an undeclared
-/// block through `plant_at_any_solid_surface` needs native face-support facts and is left to
-/// the server.
+/// The face must be the declared planting face and the cell beyond it must be air.
+/// The clicked block must be a declared target or offer known solid support when the
+/// rule allows solid surfaces. An empty rule without the solid-surface option uses farmland.
 pub fn seed_planting_cell(
     seed: &protocol::ItemSeed,
     clicked: [i32; 3],
     face: u8,
     clicked_block: &str,
+    has_solid_support: impl FnOnce() -> bool,
     is_air: impl FnOnce([i32; 3]) -> bool,
 ) -> Option<[i32; 3]> {
+    if face != seed.plant_at_face {
+        return None;
+    }
     let accepted = if seed.plant_at.is_empty() && !seed.plant_at_any_solid_surface {
         clicked_block == PackBlock::Farmland.identifier()
     } else {
         seed.plant_at
             .iter()
             .any(|declared| same_block(declared, clicked_block))
+            || (seed.plant_at_any_solid_surface && has_solid_support())
     };
-    if face != seed.plant_at_face || !accepted {
+    if !accepted {
         return None;
     }
     let cell = super::placement_cell(clicked, face);
@@ -49,6 +52,17 @@ mod tests {
     use super::*;
     use std::sync::Arc;
 
+    /// Evaluates declared targets when solid face support is unavailable.
+    fn plant_on_named_support(
+        seed: &protocol::ItemSeed,
+        clicked: [i32; 3],
+        face: u8,
+        block: &str,
+        is_air: impl FnOnce([i32; 3]) -> bool,
+    ) -> Option<[i32; 3]> {
+        seed_planting_cell(seed, clicked, face, block, || false, is_air)
+    }
+
     fn seed(plant_at: &[&str], face: u8) -> protocol::ItemSeed {
         protocol::ItemSeed {
             crop_result: "minecraft:wheat".into(),
@@ -62,7 +76,7 @@ mod tests {
     fn wheat_seeds_plant_above_the_top_of_farmland() {
         let wheat = seed(&["minecraft:farmland"], 1);
         assert_eq!(
-            seed_planting_cell(&wheat, [4, 63, -2], 1, "minecraft:farmland", |cell| {
+            plant_on_named_support(&wheat, [4, 63, -2], 1, "minecraft:farmland", |cell| {
                 cell == [4, 64, -2]
             }),
             Some([4, 64, -2])
@@ -73,8 +87,10 @@ mod tests {
     fn a_rule_without_targets_plants_only_on_farmland() {
         let pitcher = seed(&[], 1);
         let air = |_| true;
-        assert!(seed_planting_cell(&pitcher, [0, 0, 0], 1, "minecraft:farmland", air).is_some());
-        assert!(seed_planting_cell(&pitcher, [0, 0, 0], 1, "minecraft:dirt", air).is_none());
+        assert!(
+            plant_on_named_support(&pitcher, [0, 0, 0], 1, "minecraft:farmland", air).is_some()
+        );
+        assert!(plant_on_named_support(&pitcher, [0, 0, 0], 1, "minecraft:dirt", air).is_none());
     }
 
     #[test]
@@ -82,15 +98,15 @@ mod tests {
         let wheat = seed(&["minecraft:farmland"], 1);
         let air = |_| true;
         assert_eq!(
-            seed_planting_cell(&wheat, [0, 0, 0], 2, "minecraft:farmland", air),
+            plant_on_named_support(&wheat, [0, 0, 0], 2, "minecraft:farmland", air),
             None
         );
         assert_eq!(
-            seed_planting_cell(&wheat, [0, 0, 0], 1, "minecraft:dirt", air),
+            plant_on_named_support(&wheat, [0, 0, 0], 1, "minecraft:dirt", air),
             None
         );
         assert_eq!(
-            seed_planting_cell(&wheat, [0, 0, 0], 1, "minecraft:farmland", |_| false),
+            plant_on_named_support(&wheat, [0, 0, 0], 1, "minecraft:farmland", |_| false),
             None
         );
     }
@@ -99,8 +115,8 @@ mod tests {
     fn bare_declared_names_match_only_vanilla_blocks() {
         let wart = seed(&["soul_sand"], 1);
         let air = |_| true;
-        assert!(seed_planting_cell(&wart, [0, 0, 0], 1, "minecraft:soul_sand", air).is_some());
-        assert!(seed_planting_cell(&wart, [0, 0, 0], 1, "custom:soul_sand", air).is_none());
+        assert!(plant_on_named_support(&wart, [0, 0, 0], 1, "minecraft:soul_sand", air).is_some());
+        assert!(plant_on_named_support(&wart, [0, 0, 0], 1, "custom:soul_sand", air).is_none());
     }
 
     #[test]
@@ -110,7 +126,7 @@ mod tests {
             berries.crop_result = "minecraft:sweet_berry_bush".into();
             let air = |_| true;
             assert_eq!(
-                seed_planting_cell(&berries, [0, 0, 0], 1, "minecraft:grass_block", air),
+                plant_on_named_support(&berries, [0, 0, 0], 1, "minecraft:grass_block", air),
                 Some([0, 1, 0])
             );
             for other in [
@@ -118,12 +134,15 @@ mod tests {
                 "custom:grass_block",
                 "minecraft:short_grass",
             ] {
-                assert_eq!(seed_planting_cell(&berries, [0, 0, 0], 1, other, air), None);
+                assert_eq!(
+                    plant_on_named_support(&berries, [0, 0, 0], 1, other, air),
+                    None
+                );
             }
         }
         let custom = seed(&["custom:grass"], 1);
         assert_eq!(
-            seed_planting_cell(&custom, [0, 0, 0], 1, "minecraft:grass_block", |_| true),
+            plant_on_named_support(&custom, [0, 0, 0], 1, "minecraft:grass_block", |_| true),
             None
         );
     }
@@ -132,17 +151,44 @@ mod tests {
     fn hanging_crops_plant_below_the_clicked_bottom_face() {
         let berries = seed(&["cave_vines"], 0);
         assert_eq!(
-            seed_planting_cell(&berries, [1, 70, 1], 0, "minecraft:cave_vines", |_| true),
+            plant_on_named_support(&berries, [1, 70, 1], 0, "minecraft:cave_vines", |_| true),
             Some([1, 69, 1])
         );
     }
 
     #[test]
-    fn solid_surface_planting_on_undeclared_blocks_stays_with_the_server() {
+    fn solid_surface_planting_requires_known_support() {
         let mut berries = seed(&[], 0);
         berries.plant_at_any_solid_surface = true;
         assert_eq!(
-            seed_planting_cell(&berries, [0, 0, 0], 0, "minecraft:stone", |_| true),
+            plant_on_named_support(&berries, [0, 0, 0], 0, "minecraft:stone", |_| true),
+            None
+        );
+    }
+
+    #[test]
+    fn solid_surface_planting_requires_opt_in_the_right_face_and_air() {
+        let mut berries = seed(&["cave_vines"], 0);
+        let support = || true;
+        let air = |_| true;
+        let clicked = [0, 0, 0];
+        let stone = "minecraft:stone";
+        assert_eq!(
+            seed_planting_cell(&berries, clicked, 0, stone, support, air),
+            None
+        );
+
+        berries.plant_at_any_solid_surface = true;
+        assert_eq!(
+            seed_planting_cell(&berries, clicked, 0, stone, support, air),
+            Some([0, -1, 0])
+        );
+        assert_eq!(
+            seed_planting_cell(&berries, clicked, 1, stone, support, air),
+            None
+        );
+        assert_eq!(
+            seed_planting_cell(&berries, clicked, 0, stone, support, |_| false),
             None
         );
     }
