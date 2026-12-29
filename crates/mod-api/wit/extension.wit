@@ -936,8 +936,26 @@ interface gameplay {
     /// The last rendered camera, including third-person and rig offsets. Angles are actor YXZ
     /// radians.
     record camera-pose { position: vector3, yaw: f32, pitch: f32 }
-    /// Requires players or terrain, as read-frame. None means gameplay does not own input.
+    /// Requires players or terrain, as read-frame. None outside gameplay input or without a rendered view in this world.
     read-camera: func() -> result<option<camera-pose>, string>;
+    /// Columns of the camera-relative view-projection matrix, each in x, y, z, w order.
+    /// Multiply by (world point minus read-camera position, 1). Points with
+    /// positive w are in front; divide by it. In view, x (right) and y (up) are in
+    /// [-1, 1] and reverse depth is in [0, 1] (near is 1). Outside it they exceed these.
+    /// Vertical FOV in radians and width divided by height precede projection distortion.
+    record projection {
+        x: tuple<f32, f32, f32, f32>,
+        y: tuple<f32, f32, f32, f32>,
+        z: tuple<f32, f32, f32, f32>,
+        w: tuple<f32, f32, f32, f32>,
+        vertical-fov: f32,
+        aspect-ratio: f32,
+        /// Camera viewport top left and extent in HUD root GUI units, including safe-area offsets.
+        hud-origin: tuple<f32, f32>,
+        hud-size: tuple<f32, f32>,
+    }
+    /// Same rendered frame, players or terrain grant and availability as read-camera.
+    read-projection: func() -> result<option<projection>, string>;
 
     /// Camera-local blocks (x right, y up, z back), roll in radians, FOV change in degrees.
     record camera-rig { offset: vector3, roll: f32, fov-delta: f32 }

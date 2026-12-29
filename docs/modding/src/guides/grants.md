@@ -30,7 +30,7 @@ Grant names below are the `ModGrants` field names; the label is what the permiss
 | `clock` | Clock | `clock.read-local-time` |
 | `environment` | Environment | Visual time and weather overrides, local fog suppression, local menu branding |
 | `fullbright` | Fullbright | `environment.set-fullbright`, separately from `environment` |
-| `players` | Player poses | Remote player rows in actor reads; `gameplay.read-frame` and `gameplay.read-camera`; per-actor presentation rows for players |
+| `players` | Player poses | Remote player rows in actor reads; `gameplay.read-frame`, `gameplay.read-camera` and `gameplay.read-projection`; per-actor presentation rows for players |
 | `entities` | Entities | Non-player actor rows in actor reads; per-actor presentation rows for other actors |
 | `hud` | HUD | HUD surfaces, nametag style and rules, display names, annotation policy, actor tints, tooltip lines, chat actions, dropped-item sizes, the GUI scale |
 | `audio` | Sound | Observe and cancel playback with `handle-sound` and request one-shot sounds with `gameplay.play-sound` |
@@ -52,7 +52,7 @@ Grant names below are the `ModGrants` field names; the label is what the permiss
 | `render_through_walls` | Through walls | Elevated drawing and protected world observations |
 | `render_material` | Drawing materials | Procedural drawing materials |
 | `render_post` | Post effects | Scene post effects over retained drawing and masks |
-| `terrain` | Terrain | All loaded terrain: `terrain.read-region`, `terrain.read-region-light`, `terrain.read-block-changes` and `terrain.find-blocks` near the player, `terrain.list-columns` and `terrain.read-column` at any distance with biomes and block entities; `gameplay.read-frame` and `gameplay.read-camera` |
+| `terrain` | Terrain | All loaded terrain: `terrain.read-region`, `terrain.read-region-light`, `terrain.read-block-changes` and `terrain.find-blocks` near the player, `terrain.list-columns` and `terrain.read-column` at any distance with biomes and block entities; `gameplay.read-frame`, `gameplay.read-camera` and `gameplay.read-projection` |
 | `local_terrain` | Local server terrain | `local-terrain.read-region`, whose [script pack](../appendix/local-terrain.md) joins local worlds opened while a mod holds the grant |
 | `local_terrain_load` | Local chunk simulation | Lets those reads load and tick the chunks they cover, in addition to `local_terrain` |
 | `screen` | Screens | A `player-mod` package's overlay and view beside container screens |
