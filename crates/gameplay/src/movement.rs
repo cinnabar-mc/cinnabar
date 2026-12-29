@@ -184,6 +184,7 @@ struct ReleaseFence {
 struct StagedInput {
     next_tick_flags: PlayerInputFlags,
     next_tick_rotation: Option<(f32, f32)>,
+    next_tick_click_aim: Option<[f32; 2]>,
     emote_ticks: u32,
     /// The touch control mode's interaction model, reported while input is touch.
     touch_interaction_model: protocol::PlayerInteractionModel,
@@ -286,6 +287,7 @@ impl MovementTicker {
             staged: StagedInput {
                 next_tick_flags: PlayerInputFlags::NONE,
                 next_tick_rotation: None,
+                next_tick_click_aim: None,
                 emote_ticks: 0,
                 touch_interaction_model: protocol::PlayerInteractionModel::default(),
             },
@@ -536,6 +538,12 @@ impl MovementTicker {
             .next_tick_rotation
             .take()
             .unwrap_or((sample.pitch, sample.yaw));
+        let interact_rotation = self
+            .staged
+            .next_tick_click_aim
+            .take()
+            .or_else(|| interaction_aim.and_then(interaction_rotation::from_direction))
+            .unwrap_or_else(|| interaction_rotation::from_facing(sample.live_facing()));
         let interaction_model = self.staged.touch_interaction_model;
         let snapshot = PlayerAuthInputSnapshot {
             tick: self.next_tick,
@@ -549,9 +557,7 @@ impl MovementTicker {
             yaw,
             head_yaw: sample.head_yaw,
             camera_orientation: sample.camera_orientation,
-            interact_rotation: interaction_aim
-                .and_then(interaction_rotation::from_direction)
-                .unwrap_or_else(|| interaction_rotation::from_facing(sample.live_facing())),
+            interact_rotation,
             flags: input_flags(sample, self.previous_input)
                 | Self::block_breaking_delay_flag(interaction_model)
                 | self.take_next_tick_flags()

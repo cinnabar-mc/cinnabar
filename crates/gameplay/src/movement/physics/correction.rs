@@ -46,6 +46,7 @@ impl LocalPhysicsController {
             view:
                 view @ ViewOffsets {
                     previous_position: _,
+                    previous_aim: _,
                     eye_offset: _,
                     visual_correction: _,
                 },

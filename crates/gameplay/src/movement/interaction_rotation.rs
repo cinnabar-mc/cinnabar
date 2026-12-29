@@ -48,23 +48,25 @@ impl MovementTicker {
         )
     }
 
-    /// Publishes assisted aim for one unsent tick; a policy without a target keeps the aim the
-    /// tick was queued with.
-    pub fn publish_interaction_aim(&mut self, tick: u64, direction: Option<[f32; 3]>) -> bool {
-        let Some(sample) = self
+    /// Reports the ray of a click the server was sent with `tick`, unsent or still to come, so
+    /// both name one aim. The last click of a tick wins.
+    pub fn report_click_aim(&mut self, tick: u64, direction: [f32; 3]) -> bool {
+        let Some(rotation) = from_direction(direction) else {
+            return false;
+        };
+        if let Some(sample) = self
             .queues
             .outbox
             .iter_mut()
             .find(|sample| sample.snapshot.tick == tick)
-        else {
-            return false;
-        };
-        if let Some(direction) = direction {
-            let Some(rotation) = from_direction(direction) else {
-                return false;
-            };
+        {
             sample.snapshot.interact_rotation = rotation;
+            return true;
         }
+        if tick != self.next_tick || !self.physics_is_authorized() {
+            return false;
+        }
+        self.staged.next_tick_click_aim = Some(rotation);
         true
     }
 }

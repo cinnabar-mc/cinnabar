@@ -358,7 +358,11 @@ fn maintain_attacks(
             .as_ref()
             .is_some_and(|(crosshair, _)| *crosshair == gameplay::melee::Crosshair::Block);
     let observation = if wants_target || block_press {
-        held.observe(&player, &context, &movement)
+        let origin = target
+            .frames
+            .tick_ray(movement.position_authority_identity().1)
+            .unwrap_or(&context.origin);
+        held.observe(&player, &context, &movement, origin)
     } else {
         None
     };
@@ -396,6 +400,7 @@ fn maintain_attacks(
                 .unwrap_or_default();
             state
         });
+    let press_tick = attack.as_ref().map(|(_, press)| press.tick);
     let admitted = gameplay::melee::admit_attack_frame(
         &mut runtime,
         &mut mining,
@@ -428,6 +433,11 @@ fn maintain_attacks(
             },
         },
     );
+    if let Some((tick, picked)) = press_tick.zip(target.attack)
+        && admitted.admitted.is_some()
+    {
+        movement.report_click_aim(tick, picked.direction);
+    }
     // An empty settlement leaves the player, and the UI frame reading it, unchanged.
     if !admitted.mining.is_empty() {
         admitted

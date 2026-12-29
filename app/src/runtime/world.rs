@@ -56,7 +56,7 @@ use {
         camera::CameraSettingsAuthority,
         local_player::{
             InteractionOriginSnapshot, LocalPlayerFrameCarrier, LocalPlayerFrameReset,
-            LocalViewPose,
+            LocalViewPose, bedrock_aim,
         },
     },
     session_world::{
@@ -130,6 +130,7 @@ pub(crate) struct WorldPollInputs<'w, 's> {
     melee: Option<ResMut<'w, client_interaction::melee::MeleeRuntime>>,
     locomotion: ResMut<'w, client_interaction::movement::LocomotionState>,
     look_smoother: ResMut<'w, client_presentation::camera::look::LookSmoother>,
+    aim_assist: Option<ResMut<'w, client_presentation::aim_assist::AimAssistFrame>>,
     #[cfg(not(target_arch = "wasm32"))]
     menu: Option<Res<'w, client_shell::menu::MenuRuntime>>,
     #[cfg(target_arch = "wasm32")]
@@ -170,6 +171,7 @@ pub(crate) fn reconcile_world_stream_before_physics(
         mut melee,
         mut locomotion,
         mut look_smoother,
+        mut aim_assist,
         #[cfg(not(target_arch = "wasm32"))]
         menu,
         #[cfg(target_arch = "wasm32")]
@@ -537,7 +539,13 @@ pub(crate) fn reconcile_world_stream_before_physics(
         let reset = match disposition {
             ControlDisposition::Handled => continue,
             ControlDisposition::Aim => {
+                let looked = view.rotation();
                 apply_committed_aim(control, &mut view, &mut local_physics, &mut rotation_filter);
+                if view.rotation() != looked {
+                    let aim = bedrock_aim(view.rotation());
+                    local_physics.snap_frame_aim(aim);
+                    interaction.turn(aim);
+                }
                 continue;
             }
             ControlDisposition::Environment => {
@@ -564,8 +572,13 @@ pub(crate) fn reconcile_world_stream_before_physics(
         ) = (control, corrected)
         {
             control_apply::apply_vehicle_correction(&mut view, previous, position);
+            local_physics.snap_frame_aim(bedrock_aim(view.rotation()));
             continue;
         }
+        let corrects = matches!(
+            control,
+            CommittedControlEvent::PlayerMovementCorrection { .. }
+        );
         apply_committed_control(
             control,
             &mut view,
@@ -573,5 +586,9 @@ pub(crate) fn reconcile_world_stream_before_physics(
             pending_surface_spawn,
             &mut rotation_filter,
         );
+        local_physics.snap_frame_aim(bedrock_aim(view.rotation()));
+        if !corrects && let Some(aim_assist) = aim_assist.as_deref_mut() {
+            aim_assist.forget_target();
+        }
     }
 }

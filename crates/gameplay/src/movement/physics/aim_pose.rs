@@ -1,8 +1,34 @@
-//! Borrowed tick poses separate aim evaluation from render interpolation.
+//! Tick poses for aim evaluation, and the aim a frame between ticks picks along.
 
 use super::*;
 
 impl LocalPhysicsController {
+    /// The `[yaw, pitch]` a frame picks along while the view looks along `live`: as far from the
+    /// aim the last tick started from as the frame is into the next one.
+    #[must_use]
+    pub fn frame_aim(&self, live: [f32; 2]) -> [f32; 2] {
+        let Some(previous) = self.view.previous_aim else {
+            return live;
+        };
+        let alpha = self.tick_alpha();
+        let turn = [
+            sim::wrap_degrees(live[0] - previous[0]),
+            live[1] - previous[1],
+        ];
+        if turn == [0.0; 2] {
+            return live;
+        }
+        [
+            sim::wrap_degrees(previous[0] + turn[0] * alpha),
+            previous[1] + turn[1] * alpha,
+        ]
+    }
+
+    /// Restarts frame aims from the `[yaw, pitch]` a server write left the view at.
+    pub fn snap_frame_aim(&mut self, aim: [f32; 2]) {
+        self.view.previous_aim = Some(aim);
+    }
+
     /// Returns each unseen retained tick in order; a newly activated policy starts at the current tick.
     pub fn aim_poses_after(
         &self,

@@ -83,17 +83,69 @@ fn an_unturned_or_undrawn_tick_reports_its_own_aim() {
     }
 }
 
-/// An aim policy without a target leaves the drawn frame's aim, and one with a target replaces it.
+/// A click between ticks is reported by the tick it precedes and no later one, unless a server
+/// reset revokes it; a replayed correction keeps it.
 #[test]
-fn an_untargeted_policy_keeps_the_drawn_aim() {
-    let mut ticker = queued([looking(50, [10.3, 20.7], drawn([4.0, 15.0]))]);
-    let before = ticker.pending_snapshots()[0];
-    assert!(ticker.publish_interaction_aim(before.tick, None));
-    assert_eq!(ticker.pending_snapshots()[0], before);
-    assert_looks_along(before.interact_rotation, [4.0, 15.0]);
-    assert!(ticker.publish_interaction_aim(before.tick, Some([1.0, 1.0, 0.0])));
-    assert_looks_along(
-        ticker.pending_snapshots()[0].interact_rotation,
-        [-45.0, -90.0],
+fn a_click_between_ticks_names_the_next_tick_aim() {
+    let clicked = [-30.0, 60.0];
+    let body = [10.0, 20.0];
+    for reset in [false, true] {
+        let mut ticker = queued([]);
+        let tick = ticker.next_tick();
+        assert!(!ticker.report_click_aim(tick + 1, drawn(clicked).unwrap()));
+        assert!(ticker.report_click_aim(tick, drawn(clicked).unwrap()));
+        if reset {
+            ticker.position_authority_changed();
+        } else {
+            ticker.correction_authority_changed(false);
+        }
+        for expected in [if reset { [4.0, 15.0] } else { clicked }, [4.0, 15.0]] {
+            let mut sample = completed_sample(ticker.next_tick(), [0.0, 2.620_01, 0.0]);
+            [sample.pitch, sample.yaw] = body;
+            ticker
+                .enqueue_completed_physics_at(sample, None, drawn([4.0, 15.0]))
+                .unwrap();
+            let input = *ticker.pending_snapshots().last().unwrap();
+            assert_eq!([input.pitch, input.yaw], body);
+            assert_looks_along(input.interact_rotation, expected);
+        }
+    }
+}
+
+/// Frames pick from the aim the last tick started from towards the live one, a snap restarts them
+/// there, and a controller that has not ticked picks along the live aim.
+#[test]
+fn a_frame_aim_follows_the_fraction_of_the_tick() {
+    let (mut physics, _) = walked_physics(0);
+    let live = [-170.0, 40.0];
+    assert_eq!(physics.frame_aim(live), live);
+    let turned = MovementInput {
+        yaw_degrees: 170.0,
+        ..MovementInput::default()
+    };
+    let context = PhysicsSampleContext {
+        pitch: 20.0,
+        ..Default::default()
+    };
+    physics.advance_with_context(
+        Duration::from_millis(50),
+        turned,
+        context,
+        &VersionedFloor(1),
     );
+    assert_eq!(physics.frame_aim(live), [170.0, 20.0]);
+    physics.advance_with_context(
+        Duration::from_millis(20),
+        turned,
+        context,
+        &VersionedFloor(1),
+    );
+    let [yaw, pitch] = physics.frame_aim(live);
+    assert!(
+        (yaw - 178.0).abs() < 1.0e-3 && (pitch - 28.0).abs() < 1.0e-3,
+        "{yaw} {pitch}"
+    );
+    assert_eq!(physics.frame_aim([170.0, 20.0]), [170.0, 20.0]);
+    physics.snap_frame_aim(live);
+    assert_eq!(physics.frame_aim(live), live);
 }

@@ -7,7 +7,7 @@ use web_time::Instant;
 use bevy::{
     ecs::system::SystemParam,
     math::DVec3,
-    prelude::{EulerRot, Res, ResMut, Time, Vec3},
+    prelude::{Res, ResMut, Time, Vec3},
     time::Real,
 };
 use client_packs::resource_packs::PackApplication;
@@ -336,11 +336,7 @@ pub(super) fn settle_passed_through_vehicle(
 
 /// The view's `[yaw, pitch]` in Bedrock degrees, as physics takes it every frame.
 fn view_aim(view: &LocalViewPose) -> [f32; 2] {
-    let (yaw, pitch, _) = view.rotation().to_euler(EulerRot::YXZ);
-    [
-        sim::wrap_degrees(180.0 - yaw.to_degrees()),
-        -pitch.to_degrees(),
-    ]
+    client_presentation::local_player::bedrock_aim(view.rotation())
 }
 
 /// Publishes retained physics while the shared presentation source resolves visual overrides.

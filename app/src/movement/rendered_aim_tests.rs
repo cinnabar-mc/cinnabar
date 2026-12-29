@@ -6,6 +6,7 @@ use crate::runtime::world::reconcile_world_stream_before_physics;
 use bevy::prelude::*;
 use client_interaction::movement::{LocalPhysicsController, MovementTicker};
 use client_packs::resource_packs::PackApplication;
+use client_presentation::aim_assist::{AimAssistFrame, ServerAimAssist};
 use client_presentation::local_player::{
     CameraPose, InteractionOriginSnapshot, LocalViewPose, publish_interaction_origin,
 };
@@ -17,6 +18,16 @@ use std::time::Duration;
 /// The look table's rounding, in degrees.
 const TABLE_ERROR: f32 = 0.02;
 const START: [f32; 3] = [0.0, 70.0, 0.0];
+
+/// The aim a followed vehicle turns the view to after the frame's ticks.
+#[derive(Resource, Default)]
+struct VehicleTurn(Option<[f32; 2]>);
+
+fn follow_vehicle(turn: Res<VehicleTurn>, mut view: ResMut<LocalViewPose>) {
+    if let Some([yaw, pitch]) = turn.0 {
+        view.set_rotation(bedrock_camera_rotation(yaw, pitch));
+    }
+}
 
 /// Falls through loaded air while production systems tick, draw and pick each frame. The packets
 /// keep the connection open, as a respawn owes the server one before movement resumes.
@@ -33,16 +44,23 @@ fn app() -> (App, client_session::CapturedPackets) {
         .init_resource::<client_state::SemanticInputSnapshot>()
         .init_resource::<CameraPose>()
         .init_resource::<FreeformPickPoint>()
+        .init_resource::<VehicleTurn>()
+        .init_resource::<ServerAimAssist>()
+        .init_resource::<AimAssistFrame>()
+        .init_resource::<client_presentation::camera::ServerCameraView>()
         .init_resource::<client_presentation::local_player_camera_receipt::CameraPublicationAttempt>()
         .add_systems(
             Update,
             (
                 crate::runtime::world::advance_dimension_transfer,
+                crate::camera::aim_assist::apply_aim_policy,
                 super::advance_local_physics,
+                follow_vehicle,
                 client_presentation::local_player_camera_receipt::begin_camera_publication_attempt,
                 crate::local_player::resolve_camera_pose,
                 crate::local_player::publish_local_player_frame,
                 publish_interaction_origin,
+                crate::camera::aim_assist::publish_assisted_interaction,
                 crate::camera::freeform_pick::publish,
             )
                 .chain()
@@ -123,46 +141,140 @@ fn assert_reports_ray(input: &PlayerAuthInputTraceSample, ray: Vec3, case: &str)
     );
 }
 
-/// Turning across ticks sends each tick's body aim beside the aim of the frame drawn before it,
-/// at any frame rate and with two ticks in one frame. Standing still, both agree.
+/// The interaction rotation a ray along `[yaw, pitch]` reports, bit for bit.
+fn reported([yaw, pitch]: [f32; 2]) -> [f32; 2] {
+    let ray = sim::view_direction(pitch, yaw);
+    let [x, y, z] = [ray.x as f32, ray.y as f32, ray.z as f32];
+    [
+        -y.atan2((x * x + z * z).sqrt()) * 57.295_776,
+        z.atan2(x) * 57.295_776 - 90.0,
+    ]
+}
+
+/// A device that turns the view in steps, `polls` times a second, however frames fall.
+#[derive(Clone, Copy, Debug)]
+struct Device {
+    polls: f64,
+    step: [f32; 2],
+    /// The view turns after the frame's ticks, as a followed vehicle turns it.
+    vehicle: bool,
+}
+
+/// Drives a second of `device` input at `rate` frames a second. Frames start a little into a tick
+/// and the device reports `offset` of its interval ahead of the tick clock. Returns how many ticks turned the body, and how many of those
+/// reported exactly the body's own aim.
+fn turned_ticks(rate: f64, offset: f64, device: Device) -> (usize, Vec<u64>) {
+    let (mut app, _packets) = app();
+    let base = [150.0_f32, -20.0];
+    let (mut now, mut body, mut previous) = (0.0031, base, base);
+    app.world_mut()
+        .resource_mut::<Time<bevy::time::Real>>()
+        .advance_by(Duration::ZERO);
+    frame(&mut app, Duration::from_secs_f64(now), base);
+    let (mut turned, mut equal) = (0, Vec::new());
+    for _ in 0..(rate * 1.5) as usize {
+        now += 1.0 / rate;
+        // Polls stop after a second, so the run ends standing still.
+        let polls = (now.min(1.0) * device.polls + offset).floor() as f32;
+        let aim = [
+            sim::wrap_degrees(base[0] + device.step[0] * polls),
+            base[1] + device.step[1] * polls,
+        ];
+        let look = if device.vehicle {
+            app.insert_resource(VehicleTurn(Some(aim)));
+            body
+        } else {
+            aim
+        };
+        let ray = drawn_ray(&app);
+        for input in frame(&mut app, Duration::from_secs_f64(1.0 / rate), look) {
+            let case = format!("{rate} FPS {device:?} tick {}", input.tick);
+            assert_reports_ray(&input, ray, &case);
+            let own = [input.yaw, input.pitch];
+            if own != previous {
+                turned += 1;
+                if input.interact_rotation == reported(own) {
+                    equal.push(input.tick);
+                }
+            } else if now > 1.2 {
+                assert_matches(&input, own, &case);
+            }
+            previous = own;
+        }
+        body = aim;
+    }
+    (turned, equal)
+}
+
+/// Real devices often send nothing on the frame that completes a tick. While the body turns from
+/// tick to tick, the frame drawn before it still trails its aim, and both agree once it rests.
 #[test]
-fn a_turning_player_reports_the_frame_drawn_before_each_tick() {
-    for rate in [15.0_f32, 60.0, 120.0, 240.0] {
-        let (mut app, _packets) = app();
-        let delta = Duration::from_secs_f32(1.0 / rate);
-        // Starts near the wrap and crosses it.
-        let turn = [240.0 / rate, 40.0 / rate];
-        let mut aim = [150.0, -20.0];
-        frame(&mut app, delta, aim);
-        let mut ticks = 0;
-        for _ in 0..rate as usize / 2 {
-            let (drawn, ray) = (aim, drawn_ray(&app));
-            aim = [sim::wrap_degrees(aim[0] + turn[0]), aim[1] + turn[1]];
-            for input in frame(&mut app, delta, aim) {
-                let case = format!("{rate} FPS tick {}", input.tick);
-                assert!((input.yaw - aim[0]).abs() < 1.0e-3, "{case}: {input:?}");
-                assert!((input.pitch - aim[1]).abs() < 1.0e-3, "{case}: {input:?}");
-                assert_matches(&input, drawn, &case);
-                assert_reports_ray(&input, ray, &case);
-                let lag = offset(&input, aim);
-                assert!(
-                    (0..2).all(|axis| (lag[axis] + turn[axis]).abs() < TABLE_ERROR),
-                    "{case}: {lag:?} behind the body for {turn:?} a frame"
-                );
-                ticks += 1;
+fn a_turning_player_never_reports_its_own_aim_whatever_the_polling() {
+    let mouse = |polls: f64, speed: f32| Device {
+        polls,
+        step: [speed / polls as f32, speed / (4.0 * polls as f32)],
+        vehicle: false,
+    };
+    let steered = Device {
+        polls: 20.0,
+        step: [4.0, 0.0],
+        vehicle: true,
+    };
+    let mut failures = Vec::new();
+    for (rate, device) in [
+        (240.0, mouse(125.0, 120.0)),
+        (144.0, mouse(125.0, 120.0)),
+        (120.0, mouse(60.0, 120.0)),
+        (240.0, mouse(90.0, 120.0)),
+        // A 1000 Hz mouse moved slowly sends one count every 5 ms.
+        (240.0, mouse(200.0, 12.0)),
+        (240.0, mouse(1000.0, 120.0)),
+        (60.0, mouse(125.0, 120.0)),
+        (30.0, mouse(125.0, 120.0)),
+        (15.0, mouse(125.0, 120.0)),
+        // Turns only between ticks: the frame that completes each tick never moves.
+        (240.0, mouse(20.0, 80.0)),
+        (240.0, steered),
+        (60.0, steered),
+    ] {
+        // Whether the frame that completes a tick sees a report depends on how the clocks line up.
+        for offset in [0.0, 0.3, 0.7] {
+            let (turned, equal) = turned_ticks(rate, offset, device);
+            assert!(turned >= 10, "{rate} FPS {device:?} turned {turned} ticks");
+            if !equal.is_empty() {
+                failures.push(format!(
+                    "{rate} FPS offset {offset} {device:?}: {} of {turned}",
+                    equal.len()
+                ));
             }
         }
-        assert!(ticks >= 8, "{rate} FPS ran {ticks} ticks");
-        // The first still frame is drawn before the ticks that follow it.
-        frame(&mut app, delta, aim);
-        let still: Vec<_> = (0..rate as usize / 5)
-            .flat_map(|_| frame(&mut app, delta, aim))
-            .collect();
-        assert!(!still.is_empty());
-        for input in still {
-            assert_matches(&input, [input.yaw, input.pitch], "standing still");
-        }
     }
+    assert!(
+        failures.is_empty(),
+        "ticks reported their own aim: {failures:#?}"
+    );
+}
+
+/// The ray lies as far between the last tick's aim and the live one as the frame does between
+/// ticks, across the yaw wrap, and the drawn camera stays on the live aim.
+#[test]
+fn a_frame_picks_between_the_last_tick_aim_and_the_live_one() {
+    let (mut app, _packets) = app();
+    let tick = simulation_clock::TICK_DURATION;
+    frame(&mut app, tick, [175.0, 10.0]);
+    for (part, passed) in [(4, 0.25), (4, 0.5), (4, 0.75)] {
+        assert!(frame(&mut app, tick / part, [-175.0, 20.0]).is_empty());
+        let expected = [
+            sim::wrap_degrees(175.0 + 10.0 * passed),
+            10.0 + 10.0 * passed,
+        ];
+        let ray = bedrock_camera_rotation(expected[0], expected[1]) * Vec3::NEG_Z;
+        assert!(drawn_ray(&app).abs_diff_eq(ray, 1.0e-3), "{passed}");
+        let camera = app.world().resource::<CameraPose>().transform().rotation;
+        assert!(camera.abs_diff_eq(bedrock_camera_rotation(-175.0, 20.0), 1.0e-5));
+    }
+    let sent = frame(&mut app, tick / 4, [-175.0, 20.0]);
+    assert_matches(&sent[0], [-177.5, 17.5], "the tick after three quarters");
 }
 
 /// A finger on the world aims clicks from the drawn frame, and the next tick reports that ray.
@@ -216,16 +328,7 @@ fn a_teleport_drops_the_aim_drawn_before_it() {
         let tick = simulation_clock::TICK_DURATION;
         frame(&mut app, tick, [60.0, -50.0]);
         let stale = drawn_ray(&app);
-        let sequence = {
-            let world = app.world().resource::<ClientWorld>();
-            world.stream().unwrap().committed_sequence() + 1
-        };
-        app.world_mut()
-            .resource_mut::<ClientWorld>()
-            .stream_mut()
-            .unwrap()
-            .submit(sequence, event)
-            .unwrap();
+        submit(&mut app, event);
         // The mouse turned this far before the server's move arrived.
         let mut sent = frame(&mut app, tick, [90.0, 0.0]);
         let mut frames = 1;
@@ -245,5 +348,216 @@ fn a_teleport_drops_the_aim_drawn_before_it() {
         let [pitch, yaw] = input.interact_rotation;
         let reported = bedrock_camera_rotation(yaw, pitch) * Vec3::NEG_Z;
         assert!(reported.distance(stale) > 0.3, "{case}: kept {stale}");
+    }
+}
+
+fn submit(app: &mut App, event: WorldEvent) {
+    let mut client = app.world_mut().resource_mut::<ClientWorld>();
+    let stream = client.stream_mut().unwrap();
+    let sequence = stream.committed_sequence() + 1;
+    stream.submit(sequence, event).unwrap();
+}
+
+/// A rotation-only move turns the view at once, so the next tick reports where it turned to.
+#[test]
+fn a_rotation_snap_drops_the_aim_drawn_before_it() {
+    let (mut app, _packets) = app();
+    let tick = simulation_clock::TICK_DURATION;
+    frame(&mut app, tick, [60.0, -50.0]);
+    let stale = drawn_ray(&app);
+    submit(
+        &mut app,
+        WorldEvent::MovePlayer(protocol::MovePlayerEvent {
+            runtime_id: 1,
+            position: START,
+            pitch: 25.0,
+            yaw: -120.0,
+            head_yaw: -120.0,
+            mode: protocol::MovePlayerMode::Rotation,
+            ..Default::default()
+        }),
+    );
+    let sent = frame(&mut app, tick, [60.0, -50.0]);
+    assert_matches(&sent[0], [-120.0, 25.0], "rotation snap");
+    assert!(drawn_ray(&app).distance(stale) > 0.3);
+    // The turn is a snap, not one the next frames ease through.
+    let snapped = bedrock_camera_rotation(-120.0, 25.0) * Vec3::NEG_Z;
+    assert!(drawn_ray(&app).abs_diff_eq(snapped, 1.0e-3));
+}
+
+const TARGET: u64 = 99;
+
+/// Assists aim toward an actor standing off the crosshair.
+fn assisted_app() -> (App, client_session::CapturedPackets) {
+    let (mut app, packets) = app();
+    submit(
+        &mut app,
+        WorldEvent::Actor(protocol::ActorEvent::Spawn(protocol::ActorSpawnEvent {
+            dimension: 0,
+            unique_id: TARGET as i64,
+            runtime_id: TARGET,
+            kind: protocol::ActorKind::Entity {
+                identifier: "minecraft:villager_v2".into(),
+            },
+            position: [1.5, 68.0, 5.0],
+            velocity: [0.0; 3],
+            pitch: 0.0,
+            yaw: 0.0,
+            head_yaw: 0.0,
+            body_yaw: 0.0,
+            held_item: protocol::NetworkItemStack::empty(),
+            metadata: [].into(),
+            attributes: [].into(),
+            properties: [].into(),
+            links: [].into(),
+        })),
+    );
+    policy(&mut app, protocol::CameraAimAssistAction::Set);
+    (app, packets)
+}
+
+/// Commits a server policy that assists, or clears it.
+fn policy(app: &mut App, action: protocol::CameraAimAssistAction) {
+    submit(
+        app,
+        WorldEvent::Camera(protocol::CameraEvent::AimAssist(
+            protocol::CameraAimAssistSettings {
+                preset_id: "".into(),
+                view_angle: [60.0; 2],
+                distance: 12.0,
+                target_mode: protocol::CameraAimAssistTargetMode::Distance,
+                action,
+                show_debug_render: false,
+            },
+        )),
+    );
+}
+
+fn target(app: &App) -> Option<Vec3> {
+    let frame = app.world().resource::<AimAssistFrame>();
+    frame.target.and_then(|_| frame.interaction_direction())
+}
+
+const FORWARD: [f32; 2] = [0.0, 0.0];
+
+/// Runs ticks until assistance selects the actor.
+fn lock(app: &mut App) -> Vec3 {
+    for _ in 0..6 {
+        frame(app, simulation_clock::TICK_DURATION, FORWARD);
+        if let Some(direction) = target(app) {
+            return direction;
+        }
+    }
+    panic!("no target: {:?}", app.world().resource::<AimAssistFrame>());
+}
+
+/// While assistance holds a target, each tick reports the ray clicks used before it.
+#[test]
+fn assisted_ticks_report_the_ray_clicks_used() {
+    let (mut app, _packets) = assisted_app();
+    let mut assisted = lock(&mut app);
+    for _ in 0..5 {
+        let ray = drawn_ray(&app);
+        assert!(ray.abs_diff_eq(assisted, 1.0e-5));
+        let sent = frame(&mut app, simulation_clock::TICK_DURATION, FORWARD);
+        assert_reports_ray(&sent[0], ray, "assisted");
+        let [yaw, _] = offset(&sent[0], FORWARD);
+        assert!(yaw < -3.0, "the target stands left of the crosshair: {yaw}");
+        assisted = target(&app).expect("a held target");
+    }
+}
+
+/// The inputs sent until assistance finds its target, then those after `end` takes it away.
+fn assistance_ends(end: impl FnOnce(&mut App)) -> [Vec<PlayerAuthInputTraceSample>; 2] {
+    let (mut app, _packets) = assisted_app();
+    let tick = simulation_clock::TICK_DURATION;
+    let mut sent = Vec::new();
+    while target(&app).is_none() {
+        sent.extend(frame(&mut app, tick, FORWARD));
+        assert!(sent.len() < 8, "no target");
+    }
+    end(&mut app);
+    let mut after = Vec::new();
+    while after.len() < 4 {
+        after.extend(frame(&mut app, tick, FORWARD));
+    }
+    [sent, after]
+}
+
+/// A target that lasts one tick is reported by the one tick that follows it.
+#[test]
+fn a_lost_target_is_reported_once() {
+    let [before, sent] = assistance_ends(|app| {
+        submit(
+            app,
+            WorldEvent::Actor(protocol::ActorEvent::Remove(protocol::ActorRemoveEvent {
+                dimension: 0,
+                unique_id: TARGET as i64,
+            })),
+        );
+    });
+    // The tick that found the target had already reported the crosshair.
+    for input in &before {
+        assert_matches(input, FORWARD, "before the target");
+    }
+    let assisted: Vec<_> = sent
+        .iter()
+        .map(|input| offset(input, FORWARD).iter().any(|axis| axis.abs() > 1.0))
+        .collect();
+    assert_eq!(assisted, [true, false, false, false], "{sent:?}");
+}
+
+/// Clearing the policy ends assistance before the next tick reads the ray.
+#[test]
+fn a_cleared_policy_is_never_reported() {
+    let [_, sent] = assistance_ends(|app| policy(app, protocol::CameraAimAssistAction::Clear));
+    for input in sent {
+        assert_matches(&input, FORWARD, "cleared policy");
+    }
+}
+
+/// A teleport leaves the target's geometry behind, even in the same dimension.
+#[test]
+fn a_teleport_drops_the_assisted_target() {
+    let (mut app, _packets) = assisted_app();
+    lock(&mut app);
+    submit(
+        &mut app,
+        WorldEvent::MovePlayer(protocol::MovePlayerEvent {
+            runtime_id: 1,
+            position: [-6.0, 90.0, -6.0],
+            pitch: -40.0,
+            yaw: 90.0,
+            head_yaw: 90.0,
+            teleported: true,
+            mode: protocol::MovePlayerMode::Teleport,
+            ..Default::default()
+        }),
+    );
+    let aim = [90.0, -40.0];
+    for _ in 0..4 {
+        for input in frame(&mut app, simulation_clock::TICK_DURATION, aim) {
+            assert_matches(&input, [input.yaw, input.pitch], "teleported");
+        }
+        assert_eq!(target(&app), None);
+    }
+}
+
+/// A finger outranks an assisted target for clicks and for the tick that follows them.
+#[test]
+fn a_finger_outranks_an_assisted_target() {
+    let (mut app, _packets) = assisted_app();
+    let assisted = lock(&mut app);
+    app.insert_resource(FreeformPickPoint(Some([0.9, 0.1])));
+    frame(&mut app, simulation_clock::TICK_DURATION, FORWARD);
+    for _ in 0..4 {
+        let ray = drawn_ray(&app);
+        assert!(target(&app).is_some());
+        assert!(
+            ray.distance(assisted) > 0.3,
+            "clicks follow the finger: {ray}"
+        );
+        let sent = frame(&mut app, simulation_clock::TICK_DURATION, FORWARD);
+        assert_reports_ray(&sent[0], ray, "finger over assistance");
     }
 }

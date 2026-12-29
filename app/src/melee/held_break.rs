@@ -9,6 +9,7 @@ use client_interaction::{
     movement::{LocomotionState, MovementTicker},
     survival_mining::SurvivalMiningRuntime,
 };
+use client_presentation::local_player::InteractionOriginSnapshot;
 use gameplay::survival_mining::{
     BlockBreakingAuthority, DestroyTarget, target::DestroyObservation,
 };
@@ -70,19 +71,20 @@ impl HeldMining {
         }
     }
 
-    /// Picks the block under the crosshair, or under the mod's point.
+    /// Picks the block along `origin`, or under the mod's point.
     pub fn observe(
         &self,
         player: &client_state::PlayerRuntime,
         context: &MeleeContext,
         movement: &MovementTicker,
+        origin: &InteractionOriginSnapshot,
     ) -> Option<DestroyObservation> {
         let input = context.input.snapshot()?;
-        let mut origin = (*context.origin).clone();
+        let mut origin = origin.clone();
         if let Some(point) = self.requested
             && let Some(ray) = origin.outbound_ray()
         {
-            origin.assist_direction(Vec3::from_array(point) - ray.origin());
+            origin.redirect(Vec3::from_array(point) - ray.origin());
         }
         observe_destroy_target(
             player,
@@ -172,7 +174,9 @@ pub(crate) fn predict_held_break(
     {
         return;
     }
-    let Some(DestroyObservation::Target(block)) = held.observe(&player, &context, &movement) else {
+    let Some(DestroyObservation::Target(block)) =
+        held.observe(&player, &context, &movement, &context.origin)
+    else {
         return;
     };
     if !held.accepts(&block) {

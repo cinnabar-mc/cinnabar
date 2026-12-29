@@ -865,6 +865,7 @@ impl MovementTicker {
     /// interactions; a replay keeps them unless it drops a tick that carried or awaits one.
     pub(super) fn correction_authority_changed(&mut self, revoke_interactions: bool) {
         let flags = self.take_next_tick_flags();
+        let click_aim = self.staged.next_tick_click_aim.take();
         let discarded_facing = self
             .release
             .held_release
@@ -877,6 +878,7 @@ impl MovementTicker {
             .filter(|_| !discarded_facing);
         self.reanchor_position_authority(revoke_interactions);
         self.staged.next_tick_flags = flags;
+        self.staged.next_tick_click_aim = click_aim;
         self.staged.next_tick_rotation = rotation;
     }
 
@@ -891,6 +893,7 @@ impl MovementTicker {
     fn reanchor_position_authority(&mut self, revoke_interactions: bool) {
         self.staged.next_tick_flags = protocol::PlayerInputFlags::NONE;
         self.staged.next_tick_rotation = None;
+        self.staged.next_tick_click_aim = None;
         self.epochs.reanchor_epoch = self.epochs.reanchor_epoch.next();
         self.epochs.epoch_publisher.send_if_modified(|published| {
             if *published == self.epochs.reanchor_epoch {

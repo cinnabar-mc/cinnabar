@@ -80,15 +80,20 @@ impl AimAssistFrame {
     /// Clear and policy replacement invalidate targets before the next simulation tick.
     pub fn synchronize(&mut self, state: &ServerAimAssist) {
         if self.revision != state.revision() || state.settings().is_none() {
-            self.target = None;
-            self.frustum = None;
-            self.entities.clear();
-            self.blocks.clear();
-            self.seen_blocks.clear();
-            self.last_tick = None;
-            self.aim_tick = 0;
+            self.forget_target();
             self.revision = state.revision();
         }
+    }
+
+    /// Drops the target and restarts the search, as when a server move leaves its geometry behind.
+    pub fn forget_target(&mut self) {
+        self.target = None;
+        self.frustum = None;
+        self.entities.clear();
+        self.blocks.clear();
+        self.seen_blocks.clear();
+        self.last_tick = None;
+        self.aim_tick = 0;
     }
 
     /// Evaluates each observed simulation tick once and retains the result between ticks.

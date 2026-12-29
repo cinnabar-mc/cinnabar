@@ -230,9 +230,9 @@ closes_when = "Recordings of turning teleports match exactly."
 id = "movement-interact-rotation-lag"
 kind = "unverified"
 gate = "P3-MOVEMENT"
-paths = ["app/src/movement/runtime_system.rs", "crates/gameplay/src/movement/interaction_rotation.rs"]
-summary = "Interaction rotation reports the last drawn frame, whose camera turns with the mouse and does not blend from the previous tick's rotation, and the first tick after a server reset or correction reports its own aim; neither is compared with retail 1.26.70 packets."
-closes_when = "Retail and client inputs recorded over the same turns, teleports and corrections match."
+paths = ["crates/gameplay/src/movement/physics/aim_pose.rs", "crates/gameplay/src/movement/interaction_rotation.rs", "app/src/camera/aim_assist.rs"]
+summary = "Clicks and the interaction rotation blend from the last tick's aim to the live one while the drawn camera stays live; that blend, its snaps on server moves and corrections, assisted aim and a click's aim on its own tick are not compared with retail 1.26.70 packets."
+closes_when = "Retail and client inputs and clicks recorded over the same turns, server moves and assisted targets match."
 
 [[gap]]
 id = "movement-sprint-stop-acceptance"
