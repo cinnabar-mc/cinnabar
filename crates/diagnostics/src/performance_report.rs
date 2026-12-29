@@ -388,7 +388,8 @@ impl Adapter {
             self.name, self.backend, self.kind
         ));
         // A colon between the IDs would read as a host and port, and be redacted.
-        if let [vendor @ 1.., device] = self.pci {
+        let [vendor, device] = self.pci;
+        if vendor != 0 {
             line.text
                 .push_str(&format!(" | PCI {vendor:#06x}/{device:#06x}"));
         }
