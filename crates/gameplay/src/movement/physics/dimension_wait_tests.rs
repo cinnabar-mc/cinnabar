@@ -346,54 +346,96 @@ fn loading_preserves_climber_authority_until_a_server_clear_or_contact_scan() {
     }
 }
 
-/// Recorded case: the server repeats the sprint of a tick from before the change after the player
-/// has already stopped it. Only a write that differs from its tick is news.
-#[test]
-fn a_late_echo_from_before_a_wait_does_not_restart_a_sprint() {
-    let sprint = |value| client_world::MovementFlagUpdate {
+fn sprint(value: bool) -> client_world::MovementFlagUpdate {
+    client_world::MovementFlagUpdate {
         sprinting: Some(value),
         ..Default::default()
-    };
-    for (stamp, value, adopted) in [
-        (100, true, None),
-        (101, true, None),
-        (101, false, Some(false)),
-    ] {
-        let mut physics = LocalPhysicsController::default();
-        physics.reanchor_network_position([0.5, 72.0, 0.5], 100, false);
-        physics.modes.adopt_actor_flags(sprint(true));
-        for _ in 0..3 {
-            physics.advance_dimension_wait(
-                simulation_clock::TICK_DURATION,
-                0.0,
-                PhysicsSampleContext::default(),
-                registry(),
-                &mut NoMovementEffects,
-            );
-        }
-        physics.modes.adopt_actor_flags(sprint(adopted.is_some()));
-        physics.apply_server_movement_flags(stamp, sprint(value));
-        assert_eq!(
-            physics
-                .take_server_control_flags()
-                .and_then(|flags| flags.sprinting),
-            adopted,
-            "stamp {stamp} value {value}"
-        );
     }
 }
 
-/// Each flag remembers its own ticks, and stamp zero names none of them.
+/// A player who has sprinted up to `tick`.
+fn sprinting_at(tick: u64) -> LocalPhysicsController {
+    let mut physics = LocalPhysicsController::default();
+    physics.reanchor_network_position([0.5, 72.0, 0.5], tick, false);
+    physics.modes.adopt_actor_flags(sprint(true));
+    physics
+}
+
+/// Completes `ticks` ticks of loading.
+fn wait(physics: &mut LocalPhysicsController, ticks: usize) {
+    for _ in 0..ticks {
+        let frame = physics.advance_dimension_wait(
+            simulation_clock::TICK_DURATION,
+            0.0,
+            PhysicsSampleContext::default(),
+            registry(),
+            &mut NoMovementEffects,
+        );
+        assert_eq!(frame.completed_ticks, 1);
+    }
+}
+
+/// The sprint that server writes left for the controls to adopt.
+fn adopted_sprint(physics: &mut LocalPhysicsController) -> Option<bool> {
+    physics
+        .take_server_control_flags()
+        .and_then(|flags| flags.sprinting)
+}
+
+/// Recorded case: the server repeats the sprint of a tick from before the change after the player
+/// has already stopped it. Only a write that differs from its tick is news, also once the server
+/// has moved the player since.
+#[test]
+fn a_late_echo_from_before_a_wait_does_not_restart_a_sprint() {
+    for snapped in [false, true] {
+        for (stamp, value, adopted) in [
+            (100, true, None),
+            (101, true, None),
+            (101, false, Some(false)),
+        ] {
+            let mut physics = sprinting_at(100);
+            wait(&mut physics, 3);
+            if snapped {
+                physics
+                    .apply_correction(
+                        crate::movement::PhysicsAnchor {
+                            network_position: [40.5, 72.0, 0.5],
+                            tick: 103,
+                            on_ground: false,
+                            velocity: None,
+                        },
+                        PhysicsCorrectionMode::Snap,
+                        &EmptyWorld,
+                    )
+                    .unwrap();
+            }
+            physics.modes.adopt_actor_flags(sprint(adopted.is_some()));
+            physics.apply_server_movement_flags(stamp, sprint(value));
+            assert_eq!(
+                adopted_sprint(&mut physics),
+                adopted,
+                "stamp {stamp} value {value} snapped {snapped}"
+            );
+        }
+    }
+}
+
+/// A new life owes nothing to the ticks the old one waited.
+#[test]
+fn a_respawn_forgets_the_ticks_that_waited() {
+    let mut physics = sprinting_at(100);
+    wait(&mut physics, 3);
+    physics.discard_server_flag_writes();
+    physics.modes.adopt_actor_flags(sprint(false));
+    physics.apply_server_movement_flags(101, sprint(true));
+    assert_eq!(adopted_sprint(&mut physics), Some(true));
+}
+
+/// Each flag is compared with its own tick, and stamp zero names none of them.
 #[test]
 fn an_echo_filter_keeps_flags_apart_and_unstamped_writes() {
-    let sprint = |value| client_world::MovementFlagUpdate {
-        sprinting: Some(value),
-        ..Default::default()
-    };
     for (start, stamp, adopted) in [(100, 100, None), (0, 1, None), (0, 0, Some(true))] {
-        let mut physics = LocalPhysicsController::default();
-        physics.reanchor_network_position([0.5, 72.0, 0.5], start, false);
-        physics.modes.adopt_actor_flags(sprint(true));
+        let mut physics = sprinting_at(start);
         for sneaking in [false, false, true] {
             physics
                 .modes
@@ -401,22 +443,55 @@ fn an_echo_filter_keeps_flags_apart_and_unstamped_writes() {
                     sneaking: Some(sneaking),
                     ..Default::default()
                 });
-            physics.advance_dimension_wait(
-                simulation_clock::TICK_DURATION,
-                0.0,
-                PhysicsSampleContext::default(),
-                registry(),
-                &mut NoMovementEffects,
-            );
+            wait(&mut physics, 1);
         }
         physics.modes.adopt_actor_flags(sprint(false));
         physics.apply_server_movement_flags(stamp, sprint(true));
         assert_eq!(
-            physics
-                .take_server_control_flags()
-                .and_then(|flags| flags.sprinting),
+            adopted_sprint(&mut physics),
             adopted,
             "wait after {start}, stamp {stamp}"
         );
     }
+}
+
+/// A sprint that ends in the middle of a wait leaves what the ticks before it held.
+#[test]
+fn a_flag_that_changes_while_waiting_keeps_its_earlier_ticks() {
+    for (stamp, adopted) in [
+        (100, None),
+        (101, None),
+        (102, Some(true)),
+        (103, Some(true)),
+    ] {
+        let mut physics = sprinting_at(100);
+        wait(&mut physics, 2);
+        physics.modes.adopt_actor_flags(sprint(false));
+        wait(&mut physics, 2);
+        physics.apply_server_movement_flags(stamp, sprint(true));
+        assert_eq!(adopted_sprint(&mut physics), adopted, "stamp {stamp}");
+    }
+}
+
+/// As on ordinary ticks, a write that repeats what its tick started with changes nothing, even
+/// after another write with that stamp did.
+#[test]
+fn a_second_write_with_one_stamp_is_still_compared_with_its_tick() {
+    let mut physics = sprinting_at(100);
+    wait(&mut physics, 3);
+    for value in [false, true] {
+        physics.apply_server_movement_flags(101, sprint(value));
+    }
+    assert_eq!(adopted_sprint(&mut physics), Some(false));
+    assert!(!physics.modes.sprinting());
+}
+
+/// A server that keeps changing a flag cannot grow the record of a long wait.
+#[test]
+fn waited_flags_keep_only_the_window_of_ticks() {
+    let mut waited = WaitedFlags::default();
+    for tick in 1..=100 {
+        waited.record(tick, sprint(tick % 2 == 0), 10);
+    }
+    assert_eq!(waited.0.len(), 11);
 }

@@ -43,6 +43,7 @@ impl HeldControls {
         sample.analogue_move_vector = [0.0; 2];
         sample.jumping = false;
         self.input = MovementInput {
+            sprinting: self.input.sprinting,
             yaw_degrees: self.input.yaw_degrees,
             pitch_degrees: self.input.pitch_degrees,
             sneak_profile: self.input.sneak_profile,

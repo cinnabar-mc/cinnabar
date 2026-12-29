@@ -191,14 +191,7 @@ pub fn settle_server_writes(
         .due_rewind()
         .and_then(|tick| run_due_rewind(ticker, physics, tick, world));
     if ticker.physics_is_authorized() {
-        for data in physics.take_actor_data() {
-            if let Some(edited) = physics.apply_server_movement_flags(data.tick, data.flags) {
-                physics.note_edit(edited, physics::Edit::Noted);
-            }
-            if let Some(dimensions) = data.dimensions {
-                physics.note_server_dimensions(dimensions);
-            }
-        }
+        physics.apply_actor_data();
     }
     outcome
 }

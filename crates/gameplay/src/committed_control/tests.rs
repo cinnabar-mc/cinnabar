@@ -189,6 +189,72 @@ fn dimension_observations_bracket_the_authoritative_snap_and_keep_the_speed() {
     assert!(movement.can_advance_physics_frame());
 }
 
+/// The server need not repeat a flag it sent right before the change, and the last one counts.
+#[test]
+fn flags_right_before_a_dimension_change_cross_it_with_the_player() {
+    let flags = |value| client_world::MovementFlagUpdate {
+        gliding: Some(value),
+        sprinting: Some(value),
+        ..Default::default()
+    };
+    let position = [10.0, 80.0, 20.0];
+    for (held, writes, crossed) in [
+        (true, &[false][..], false),
+        (false, &[true][..], true),
+        (false, &[true, false][..], false),
+        (true, &[false, true][..], true),
+    ] {
+        let (mut movement, mut physics, mut effects, mut speed) = owners();
+        physics.apply_server_movement_flags(0, flags(held));
+        physics.take_server_control_flags();
+        let writes = writes
+            .iter()
+            .map(|&value| CommittedControlEvent::LocalMovementFlags {
+                sequence: 1,
+                tick: 0,
+                flags: flags(value),
+                replacement: false,
+                dimensions: None,
+            });
+        let change = CommittedControlEvent::ChangeDimension {
+            sequence: 2,
+            change: protocol::ChangeDimensionEvent {
+                dimension: 1,
+                position,
+                ..Default::default()
+            },
+            resolved: ResolvedServerPosition {
+                position,
+                surface_anchor: None,
+            },
+        };
+        for control in writes.chain([change]) {
+            CommittedGameplayState {
+                movement: &mut movement,
+                physics: &mut physics,
+                effects: &mut effects,
+                speed: &mut speed,
+                session_generation: 7,
+                dimension: 1,
+                dimension_transfer_active: true,
+            }
+            .apply(control, &NoQueries, |_| {});
+        }
+        assert_eq!(physics.network_position(), Some(position));
+        assert_eq!(
+            physics.mode() == sim::MovementMode::Gliding,
+            crossed,
+            "held {held}"
+        );
+        let controls = physics.take_server_control_flags();
+        assert_eq!(
+            controls.and_then(|flags| flags.sprinting),
+            Some(crossed),
+            "held {held}"
+        );
+    }
+}
+
 /// The controls of one batch share the newest dimension, but each speed belongs to its own.
 #[test]
 fn a_speed_from_a_dimension_passed_in_one_batch_outlives_it() {
@@ -566,6 +632,7 @@ fn a_repeated_speed_counts_after_one_for_the_newest_tick() {
                 dimension: 0,
                 movement: Some(attribute),
                 movement_received: true,
+                replacement: false,
                 underwater: None,
                 lava: None,
                 modifiers: Default::default(),

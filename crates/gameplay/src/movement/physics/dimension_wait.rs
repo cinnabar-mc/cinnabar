@@ -2,63 +2,62 @@
 
 use super::*;
 
-/// One flag the player's own actions own, as consecutive ticks held it while loading.
+/// Consecutive ticks that waited for a dimension with the same flags.
 #[derive(Debug, Clone, Copy)]
-struct WaitedFlag {
+struct WaitedRun {
     first: u64,
     last: u64,
-    held: bool,
+    held: client_world::MovementFlagUpdate,
 }
 
-impl WaitedFlag {
-    /// Leaves out a write that only repeats the waited tick following `tick`. Vanilla compares a
-    /// late write with the tick it names, not with what the player does by now.
-    fn news(self, tick: u64, write: Option<bool>) -> Option<bool> {
-        let named = tick
-            .checked_add(1)
-            .is_some_and(|next| (self.first..=self.last).contains(&next));
-        write.filter(|value| !named || *value != self.held)
-    }
-}
-
-/// The flags the player's own actions own: sprint, sneak, glide, swim and crawl.
-#[derive(Debug, Clone, Copy)]
-pub(super) struct WaitedFlags([WaitedFlag; 5]);
+/// The flags the player's own actions own on each tick that waited for a dimension: sprint,
+/// sneak, glide, swim and crawl.
+#[derive(Debug, Clone, Default)]
+pub(super) struct WaitedFlags(VecDeque<WaitedRun>);
 
 impl WaitedFlags {
-    /// The flags `held` on `tick`, each joined to an unbroken wait `before` it that held the same.
-    fn on(tick: u64, held: [bool; 5], before: Option<Self>) -> Self {
-        Self(std::array::from_fn(|index| {
-            let held = held[index];
-            let first = before
-                .map(|before| before.0[index])
-                .filter(|flag| flag.held == held && flag.last.checked_add(1) == Some(tick))
-                .map_or(tick, |flag| flag.first);
-            WaitedFlag {
-                first,
+    /// Adds the flags `held` on `tick` and forgets ticks more than `window` before it.
+    fn record(&mut self, tick: u64, held: client_world::MovementFlagUpdate, window: usize) {
+        match self.0.back_mut() {
+            Some(run) if run.held == held && run.last.checked_add(1) == Some(tick) => {
+                run.last = tick;
+            }
+            _ => self.0.push_back(WaitedRun {
+                first: tick,
                 last: tick,
                 held,
-            }
-        }))
+            }),
+        }
+        let oldest = tick.saturating_sub(window as u64);
+        while self.0.front().is_some_and(|run| run.last < oldest) {
+            self.0.pop_front();
+        }
     }
 
-    /// Leaves out what a server write stamped before a waited tick only repeats. Stamp zero names
-    /// no tick, so such a write stays.
+    /// Leaves out what a server write stamped before a waited tick only repeats. Vanilla compares
+    /// every such write with the flags the tick started with, not with what the player does by
+    /// now or what another write with that stamp changed. Stamp zero names no tick, so its write
+    /// stays.
     pub(super) fn without_echo(
-        self,
+        &self,
         tick: u64,
         flags: client_world::MovementFlagUpdate,
     ) -> client_world::MovementFlagUpdate {
-        if tick == 0 {
+        let named = tick.checked_add(1).filter(|_| tick != 0);
+        let Some(run) = named.and_then(|named| {
+            self.0
+                .iter()
+                .find(|run| (run.first..=run.last).contains(&named))
+        }) else {
             return flags;
-        }
-        let [sprint, sneak, glide, swim, crawl] = self.0;
+        };
+        let news = |write: Option<bool>, held: Option<bool>| write.filter(|_| write != held);
         client_world::MovementFlagUpdate {
-            sprinting: sprint.news(tick, flags.sprinting),
-            sneaking: sneak.news(tick, flags.sneaking),
-            gliding: glide.news(tick, flags.gliding),
-            swimming: swim.news(tick, flags.swimming),
-            crawling: crawl.news(tick, flags.crawling),
+            sprinting: news(flags.sprinting, run.held.sprinting),
+            sneaking: news(flags.sneaking, run.held.sneaking),
+            gliding: news(flags.gliding, run.held.gliding),
+            swimming: news(flags.swimming, run.held.swimming),
+            crawling: news(flags.crawling, run.held.crawling),
             ..flags
         }
     }
@@ -156,17 +155,16 @@ impl LocalPhysicsController {
             };
             state.tick = tick;
             let poses = self.modes.pose_flags();
-            self.waited_flags = Some(WaitedFlags::on(
-                tick,
-                [
-                    self.modes.sprinting(),
-                    self.modes.sneaking(),
-                    poses.gliding,
-                    poses.swimming,
-                    poses.crawling,
-                ],
-                self.waited_flags,
-            ));
+            let held = client_world::MovementFlagUpdate {
+                sprinting: Some(self.modes.sprinting()),
+                sneaking: Some(self.modes.sneaking()),
+                gliding: Some(poses.gliding),
+                swimming: Some(poses.swimming),
+                crawling: Some(poses.crawling),
+                ..Default::default()
+            };
+            self.waited_flags
+                .record(tick, held, self.retained.history_capacity);
             effects.commit_successful_tick();
             self.prediction_sync.tick();
             frame.completed_ticks += 1;

@@ -26,12 +26,7 @@ impl LocalPhysicsController {
         effects: &mut impl MovementEffectSource,
     ) -> LocalPhysicsFrame {
         self.filter_input_requests(&mut input, &mut context);
-        if std::mem::take(&mut self.dimension_waiting)
-            && let Some(held) = &mut self.held_controls
-        {
-            // The terrain can still be missing, and never resumes the controls from before.
-            held.release_controls();
-        }
+        self.dimension_waiting = false;
         let Some(state) = self.state.as_mut() else {
             return LocalPhysicsFrame::default();
         };
