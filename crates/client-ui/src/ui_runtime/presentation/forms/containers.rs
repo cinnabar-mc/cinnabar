@@ -513,6 +513,13 @@ impl UiPresentationRuntime {
             dynamic_renderer: PreviewRenderer::handles,
             id_aux: &id_aux,
         };
+        let element = ui::mod_hud::VanillaElement::ItemTooltips;
+        // The hover text over a tab or button names no item.
+        self.screens.containers.hide_item_tooltip = runtime
+            .screen_state()
+            .hover
+            .is_none_or(|hit| hit.is_item_cell())
+            .then(|| self.screens.mod_ui.hidden_hud_elements().contains(element));
         let drawn = if prepare {
             let translator = runtime.translator();
             let resources = ui_engine::engine::layout_task::LayoutResources {
@@ -537,6 +544,9 @@ impl UiPresentationRuntime {
                 .containers
                 .paint(renderer, &source, &items, input, &mut paint_frame)
         };
+        if drawn.is_some() {
+            self.hud.hud_elements.states[element.index()] = self.screens.containers.item_tooltip;
+        }
         if prepare {
             time.holds_until(Some(f64::INFINITY));
         } else if let (Some(old), Some(new)) = (previous, &drawn)
@@ -601,6 +611,14 @@ impl UiPresentationRuntime {
     /// The container frame the last build drew, if any.
     pub fn engine_container_frame(&self) -> Option<&EngineFrame> {
         self.projections.container.as_ref().map(|(frame, _)| frame)
+    }
+
+    /// The drawn frame paired with the layout that resolves its collection rows.
+    pub fn engine_container_projection(&self) -> Option<(&EngineFrame, ScreenLayout)> {
+        self.projections
+            .container
+            .as_ref()
+            .map(|(frame, layout)| (frame, *layout))
     }
 
     /// The layout the open container's text field last painted with, for stepping its caret.

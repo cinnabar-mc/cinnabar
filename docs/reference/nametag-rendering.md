@@ -2,8 +2,12 @@
 
 ## Current actor labels
 
-Actor nametags use Java Edition rendering as an accepted deviation. All labels share
-camera-right and camera-up, including the front-view pitch sign, with a fixed
+Single-line actor names use Java Edition camera alignment, including the front-view
+pitch sign. Labels with several rows, including a one-line name with a separate counter
+row, face the eye from the unlifted anchor using the Bedrock cubic angles described below. The CPU packs yaw and pitch into two signed
+16-bit fractions of pi for both visibility and rendering. A tag that the record budget or
+atlas cuts to one drawn row uses the single-row alignment. The shader preserves each
+corner's perspective depth on these tilted planes. Both modes use a fixed
 `1.6 / 60` blocks per font pixel. The head anchor uses Java's fixed `1.8`-block
 standing height for upright players, so crouching collision height does not lower
 it again. Swimming, crawling and gliding players use their live published height,
@@ -11,9 +15,15 @@ as do other actors. The height follows the actor's Scale metadata, and vanilla's
 fixed `0.7` blocks of clearance sit above it. Sneaking players lower it by
 `0.125` blocks and move the quad `0.25` blocks along
 camera-down; sleeping players lower their anchor by `1.5` blocks.
-Each line's black plate has alpha `0.25`, one pixel of side padding,
-and vertical bounds `-1 .. 8`. The existing ten-pixel multiline spacing and
-`0.125` world lift per extra line stay unchanged.
+One black plate per actor label spans the widest centered row, including any
+badge or counter. Its default alpha is `0.25`, with one pixel of side padding.
+It extends from `-1` through `8` plus ten pixels per additional row. Space-only
+rows keep their slot, while consecutive newlines add no row. Each additional row lifts the label by `0.125` blocks.
+
+To check against the supplied Bedrock Zone PVP capture, view a multiline label
+with a short title, spacer rows and a wide final row from an oblique angle.
+The entire block should have one continuous background, including the gaps.
+Move sideways to check that the text and all four corners turn together.
 
 Ordinary labels draw a plate and full-opacity text through geometry so server
 cosmetics extending above the actor's published bounds cannot obscure the name. Each complete label is drawn back to front by camera
@@ -28,8 +38,10 @@ with the first slot. Fragmented cells are repacked before records capture their 
 Only lines that fit the scene and atlas contribute to the lift. Camera distance
 controls visibility and score range. Sneaking labels draw a depth-tested plate and dim text.
 The NameplateDepthTested flag also enables depth testing, with full-opacity text.
-Sneaking text alpha is `32 / 255`; depth-tested text writes depth. Labels have no depth
-bias, and sampled atlas coverage must exceed `0.1` before text alpha and cosmetic
+Sneaking text alpha is `32 / 255`; depth-tested text writes depth. A cosmetic shadow on a
+tilted depth-tested label tests depth without writing it, and draws before every glyph
+of the label, because coplanar tilted quads interpolate slightly different depths.
+Labels have no depth bias, and sampled atlas coverage must exceed `0.1` before text alpha and cosmetic
 opacity are applied. Tags stay within the server's nameplate render distance,
 including its boundary; the default is 64 blocks, independent of sneaking.
 A named actor is eligible when always-show actor data is nonzero or the shared
@@ -101,11 +113,8 @@ text entity, which sends its authored position with no offset. Without a publish
 `1.8` (`1.5` sneaking) stands in provisionally.
 
 For each nonempty LF-separated line the native font width is halved with integer truncation.
-Every line starts at its own negative half-width. Each line gets its own plate,
-padded one design pixel beyond its own half-width on each side and spanning
-`10 * index - 1 .. 10 * index + 9`, so plates stack edge to edge. This is an accepted Java
-Edition deviation: vanilla Bedrock draws one plate sized to the widest line. A lone line
-narrower than two design pixels has no plate. Primitive-shape text uses the same layout.
+Every line starts at its own negative half-width. Bedrock draws one plate sized
+to the widest line. Primitive-shape debug text retains its separate row plates.
 The billboard rotation uses the original eye-minus-base-anchor direction, while its position
 is lifted by `0.125 * (line_count - 1)`. Local X and Y are both negated by the world scale.
 There is no text shadow. The accepted open-font deviation remains: our font atlas is converted

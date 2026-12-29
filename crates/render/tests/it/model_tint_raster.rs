@@ -455,7 +455,7 @@ fn render_models(gpu: Gpu, cached: bool) {
             crate::material_shader::BIOME_QUERY_TABLES_BINDING,
             query_tables.as_entire_binding(),
         ),
-        (LIGHTMAP, lightmap.as_entire_binding()),
+        (LIGHTMAP, wgpu::BindingResource::TextureView(&lightmap)),
     ]
     .map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource });
     let cache = gpu.words(

@@ -52,7 +52,7 @@ fn listed(name: &str, names: &[&str]) -> bool {
 }
 
 /// Whether `name` is one visible file name that Windows, macOS and Linux all accept.
-fn portable(name: &str) -> bool {
+pub(crate) fn portable(name: &str) -> bool {
     let stem = name.split('.').next().unwrap_or_default().trim_end();
     let numbered = |prefix: &str| {
         stem.split_at_checked(3).is_some_and(|(name, number)| {

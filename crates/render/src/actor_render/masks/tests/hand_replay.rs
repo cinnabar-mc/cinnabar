@@ -48,8 +48,10 @@ fn a_mixed_mask_keeps_its_hand_while_actors_cannot_draw() {
     draw_frame(&mut app, &frame);
     assert_eq!(state(&app), (true, true, true, true));
 
-    let _fault = gpu_allocation::inject(|owner, _| owner == "actor instance and bone upload");
     frame.rig.frame_generation += 1;
+    // Identical instances need no upload, so advance the blend before injecting the failure.
+    std::sync::Arc::make_mut(&mut frame.rig.instances)[0].partial_tick = 0.5;
+    let _fault = gpu_allocation::inject(|owner, _| owner == "actor instance and bone upload");
     assert!(draw_frame(&mut app, &frame).is_empty());
     assert_eq!(state(&app), (true, false, true, false));
 }

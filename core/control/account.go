@@ -119,6 +119,8 @@ type EventsV1 struct {
 	ServerTrust *ServerTrustPrompt `json:"server_trust,omitempty"`
 	// CinnabarRelease is the newest release the Cinnabar API announced on the client's channel.
 	CinnabarRelease *CinnabarReleaseV1 `json:"cinnabar_release,omitempty"`
+	// CinnabarServersRevision is the newest server directory revision the Cinnabar API announced.
+	CinnabarServersRevision uint64 `json:"cinnabar_servers_revision,omitempty"`
 }
 
 // ConnectProgress is the preparing join's stage; an empty Stage means no join is being prepared.
@@ -208,7 +210,7 @@ func (store *Store) ObserveDisconnect(reason int32, message string) {
 func (store *Store) Events() EventsV1 {
 	store.mu.RLock()
 	defer store.mu.RUnlock()
-	events := EventsV1{SchemaVersion: bridgecontract.ControlSchemaVersion, Auth: store.auth}
+	events := EventsV1{SchemaVersion: bridgecontract.ControlSchemaVersion, Auth: store.auth, CinnabarServersRevision: store.cinnabarServers}
 	if store.disconnect != nil {
 		pending := *store.disconnect
 		events.Disconnect = &pending

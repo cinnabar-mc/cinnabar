@@ -64,7 +64,7 @@ other grants with the [development switches](https://github.com/cinnabar-mc/cinn
 | HUD surface, text metrics and vanilla elements | WIT `hud`; see [HUD surfaces](#hud-surfaces); retained output clears on quarantine/reload/unload |
 | Nametag style and visibility, actor annotations and tints, tooltip lines, chat actions | WIT `presentation`; `hud`, plus `players`/`entities` for per-actor rows; merged across mods in load order |
 | Item, food, potion and effect facts, and every installed food | WIT `facts`; `player-state`, with its own per-callback read budget |
-| Time, weather, fog and local menu branding | WIT `environment`; changes presentation, not server state |
+| Time, weather, fog, hidden effect visuals and local menu branding | WIT `environment`; changes presentation, not server state |
 | World primitives and post passes | WIT `render`; [render example](https://github.com/cinnabar-mc/cinnabar/tree/main/examples/mods/render-sample) |
 | Retained world drawing | [drawing WIT](https://github.com/cinnabar-mc/cinnabar/blob/main/crates/mod-api/wit/deps/world-draw/drawing.wit); separate material/depth/post/through-wall grants |
 | Entity masks | [Mask reference](entity-masks.md) |
@@ -244,7 +244,8 @@ gesture until physical release. Traps, invalid verdicts, owner changes, absorbin
 UI, suspension and session changes clear continuity and change the epoch. The host
 owns projection and lifecycle only; the module owns every filtering rule.
 Pulses from `gameplay.pulse-attack` and `item-use.pulse-use` reach the filter as
-repeats on a physically held control.
+repeats on a physically held control. An `act.use-item` tap reaches it as a
+single repeat with `held-after` false. Its press and release stay together.
 
 ## Touch buttons
 

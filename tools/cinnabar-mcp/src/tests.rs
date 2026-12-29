@@ -193,12 +193,45 @@ fn tool_arguments_become_commands_with_resolved_paths() {
     };
     assert_eq!(settings.fps, 30);
     assert!(settings.path.starts_with(control.join("recordings")));
-    assert!(commands::command("record_start", &json!({ "fps": 0 }), repo, &control).is_err());
+    let portrait = json!({ "size": [1080, 1920], "fps": 60, "encoder": "auto" });
+    let (command, _) = commands::command("record_start", &portrait, repo, &control).unwrap();
+    let Command::RecordStart(settings) = command else {
+        panic!("not record_start")
+    };
+    assert_eq!((settings.size, settings.fps), (Some([1080, 1920]), 60));
+    for invalid in [
+        json!({ "fps": 0 }),
+        json!({ "size": [1081, 1920] }),
+        json!({ "encoder": "quicksync" }),
+        json!({ "path": "../clip.mp4" }),
+    ] {
+        assert!(commands::command("record_start", &invalid, repo, &control).is_err());
+    }
     let (command, _) =
         commands::command("camera_path", &json!({ "release": true }), repo, &control).unwrap();
     assert_eq!(command, Command::CameraRelease);
     assert!(commands::command("camera_path", &json!({ "keyframes": [] }), repo, &control).is_err());
     assert!(commands::command("input", &json!({ "jumpp": true }), repo, &control).is_err());
+}
+
+/// Killing the client at the usual deadline would truncate a recording it is still writing.
+#[test]
+fn quitting_waits_for_an_unfinished_recording() {
+    let finishing = json!({ "quitting": true, "finishing_recording": true });
+    assert_eq!(
+        crate::tools::exit_grace(&Ok(finishing)),
+        commands::RECORD_STOP_TIMEOUT
+    );
+    for reply in [
+        Ok(json!({ "quitting": true, "finishing_recording": false })),
+        Ok(json!({ "quitting": true })),
+        Err("the client has exited".to_owned()),
+    ] {
+        assert_eq!(
+            crate::tools::exit_grace(&reply),
+            crate::processes::EXIT_GRACE
+        );
+    }
 }
 
 #[test]

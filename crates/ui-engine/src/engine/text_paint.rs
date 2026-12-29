@@ -507,6 +507,35 @@ pub fn painted_label_request<'a>(
 }
 
 impl Canvas<'_> {
+    /// Measures the same glyphs and shadow on a fresh paint and on a retained label.
+    pub(super) fn observe_text_bounds(
+        &mut self,
+        layout: &TextLayout,
+        shadow: TextShadow,
+        [left, top]: [f32; 2],
+        clip: [f32; 4],
+    ) {
+        if self.paint_bounds.is_some()
+            && let Some(ink) = glyph_ink(layout.glyphs())
+        {
+            let padding = match shadow {
+                TextShadow::None => 0.,
+                TextShadow::Offset64(offset) => {
+                    layout.key().scale_1024 as f32 / 1024. * offset as f32 / 64.
+                }
+            };
+            self.observe_paint_bounds(
+                [
+                    left + ink[0],
+                    top + ink[1],
+                    left + ink[2] + padding,
+                    top + ink[3] + padding,
+                ],
+                clip,
+            );
+        }
+    }
+
     /// A label's text as one layout: lines past its height drop and the last
     /// kept one ends in `...`; each line aligns within the label's width.
     pub fn text(
@@ -544,25 +573,7 @@ impl Canvas<'_> {
         let [left, top] = label_origin(dest, self.font, style.options, self.px);
         let parent = self.group(clip)?;
         let shadow = metrics.shadow(style.shadow);
-        if self.paint_bounds.is_some()
-            && let Some(ink) = glyph_ink(layout.glyphs())
-        {
-            let padding = match shadow {
-                TextShadow::None => 0.,
-                TextShadow::Offset64(offset) => {
-                    layout.key().scale_1024 as f32 / 1024. * offset as f32 / 64.
-                }
-            };
-            self.observe_paint_bounds(
-                [
-                    left + ink[0],
-                    top + ink[1],
-                    left + ink[2] + padding,
-                    top + ink[3] + padding,
-                ],
-                clip,
-            );
-        }
+        self.observe_text_bounds(&layout, shadow, [left, top], clip);
         // The selection highlights the advances of its glyphs where the full layout placed them,
         // so alignment and wrapping carry over. A single line spans the whole label height so
         // tall ink stays covered; wrapped lines each span their own line box.

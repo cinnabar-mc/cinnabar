@@ -31,6 +31,8 @@ mod color_tests;
 #[cfg(test)]
 mod crisp_tests;
 mod effects;
+mod elements;
+pub use elements::ElementMap;
 #[cfg(test)]
 mod image_tests;
 mod pack_cursor;
@@ -83,10 +85,14 @@ pub const JAVA_HUD_PACK: [(&str, &str, &[u8]); 4] = [
 ];
 
 /// The built-in Java HUD pack's original images, by extensionless pack path.
-pub const JAVA_HUD_IMAGES: [(&str, &[u8]); 3] = [
+pub const JAVA_HUD_IMAGES: [(&str, &[u8]); 4] = [
     (
         crate::player_list::CINNABAR_BADGE,
         crate::player_list::CINNABAR_BADGE_PNG,
+    ),
+    (
+        crate::contributor_badge::CONTRIBUTOR_BADGE,
+        crate::contributor_badge::CONTRIBUTOR_BADGE_PNG,
     ),
     (
         "textures/ui/hotbar_offhand_left",
@@ -129,6 +135,12 @@ fn install_java_hud(catalog: &mut Catalog) {
 /// The HUD and crosshair screens, carried across frames.
 #[derive(Default)]
 pub struct HudScreens {
+    /// Visibility applied only when the main HUD paints.
+    pub hidden: ui::mod_hud::HiddenElements,
+    /// Element states retained alongside the paint that drew them. The crosshair's covers
+    /// everything its overlay painted, relative to that overlay.
+    pub elements: ui::mod_hud::ElementStates,
+    element_map: ElementMap,
     pub hud: CachedScreen,
     /// The crosshair overlay screen.
     pub crosshair: CachedScreen,
@@ -163,6 +175,7 @@ pub struct HudScreens {
 /// One HUD screen's retained paint and the HUD state it was painted from.
 #[derive(Default)]
 struct RetainedHud {
+    hidden: ui::mod_hud::HiddenElements,
     paint: RetainedPaint,
     /// The native renderers' state, item icons, and chat and mention colours the retained paint
     /// drew.
@@ -371,7 +384,24 @@ impl HudScreens {
             )
         };
         let clocks = &self.clocks;
+        let hidden = self.hidden;
+        let bounds: [ui_engine::engine::PaintBounds; ui::mod_hud::VanillaElement::ALL.len()] =
+            Default::default();
+        let map = std::cell::RefCell::new(&mut self.element_map);
+        let reticle = ui::mod_hud::VanillaElement::Crosshair;
+        let select = |position, _: &json_ui::DrawNode| {
+            if crosshair {
+                // The caller hides the overlay whole.
+                return Some((reticle.index(), false));
+            }
+            let element = map.borrow().get(position)?;
+            Some((element.index(), hidden.contains(element)))
+        };
         let art = ScreenArt {
+            select_paint: Some(ui_engine::engine::PaintSelection {
+                bounds: &bounds,
+                select: &select,
+            }),
             text_format: Some(&text_format),
             nearest_sampling: true,
             clocks: Some(clocks),
@@ -386,7 +416,8 @@ impl HudScreens {
         };
         screen.keeps_bindings = true;
         screen.tree_hook = (!crosshair).then_some(pack_cursor::drop_fixed);
-        let reuse = renderers_unchanged
+        let reuse = (crosshair || retained.hidden == hidden)
+            && renderers_unchanged
             && retained.unchanged(paint, icons, [color, mention], &hunger_animation.borrow());
         let paints = retained.paint.paints;
         let caller = std::mem::take(&mut frame.renderers);
@@ -418,7 +449,11 @@ impl HudScreens {
                     let mut animator = engine.animator();
                     // `art` scales no opacity, so a fade's painted alpha is all it changes.
                     animator.hold_fades();
-                    screen.animate(env, &mut animator, now, Some(clocks))
+                    let render = screen.animate(env, &mut animator, now, Some(clocks))?;
+                    if !crosshair {
+                        map.borrow_mut().refresh(&render.nodes, elements::element);
+                    }
+                    Some(render)
                 },
             )
         };
@@ -431,6 +466,15 @@ impl HudScreens {
                 hunger_animation.advance(&control.key, control.instance);
             }
         } else {
+            retained.hidden = hidden;
+            // Each screen keeps the other's states, which its own paint retains.
+            for element in ui::mod_hud::VanillaElement::ALL {
+                if (element == reticle) == crosshair {
+                    let index = element.index();
+                    self.elements[index] =
+                        ui::mod_hud::ElementState::from_paint(bounds[index].get(), px);
+                }
+            }
             retained.effect_bounds = effect_bounds.get();
             retained.cursors = cursors.into_inner();
             retained.drawn = matches!(drawn, Ok(Some(_)))

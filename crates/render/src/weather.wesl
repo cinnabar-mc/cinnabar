@@ -1,5 +1,5 @@
 import bevy_render::view::View;
-import render::lighting::{lit_colour, light_colour};
+import render::lighting::lit_colour;
 import render::world_projection::camera_offset_clip;
 
 // Port of the vanilla RenderDragon `Weather` material: wrapped particle streaks stretched along
@@ -21,6 +21,7 @@ struct AtmosphereUniform {
 struct WeatherParams {
     forward: vec4<f32>,
     grid: vec4<i32>,
+    light: vec4<f32>,
 }
 
 struct Layer {
@@ -132,7 +133,7 @@ fn weather_fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if (texel.a <= 0.0 || occluded(in.world_position, in.kind)) {
         discard;
     }
-    let lit = lit_colour(texel.rgb, light_colour(240u));
+    let lit = lit_colour(texel.rgb, weather.light.rgb);
     let fog = clamp(
         (distance(in.world_position, view.world_position) - atmosphere.fog_color_start.w)
             / max(atmosphere.fog_end_time.x - atmosphere.fog_color_start.w, 0.0001),

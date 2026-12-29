@@ -37,6 +37,8 @@ const PHYSICS_FLAGS: [(BlockPhysicsFlags, TerrainPhysicsFlags); 7] = [
 /// round-robin cursors across every mod's subscriptions and the scans behind block searches.
 #[derive(Default)]
 pub(super) struct TerrainSampling {
+    /// The last callback pass left watches to revoke if the runtime is suspended.
+    pub(super) watching_blocks: bool,
     sampler: sim::TerrainSampler,
     descriptors: mod_host::TerrainDescriptors,
     scheduler: mod_host::TerrainScheduler,

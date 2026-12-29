@@ -181,7 +181,7 @@ fn translucent_hand_blends_in_gamma_over_existing_scene_bytes() {
     .to_vec();
     bindings.push(wgpu::BindGroupEntry {
         binding: 20,
-        resource: lightmap.as_entire_binding(),
+        resource: wgpu::BindingResource::TextureView(&lightmap),
     });
     let source = format!(
         "{}\n@vertex fn plate(@builtin(vertex_index) index: u32) -> VertexOutput {{
@@ -447,7 +447,6 @@ fn bedrock_and_java_hand_light_normals_and_compose_texture_in_gamma() {
                 (3, &spans),
                 (4, &bones),
                 (5, &bones),
-                (20, &lightmap),
             ];
             let mut bindings: Vec<_> = buffers
                 .into_iter()
@@ -456,6 +455,10 @@ fn bedrock_and_java_hand_light_normals_and_compose_texture_in_gamma() {
                     resource: buffer.as_entire_binding(),
                 })
                 .collect();
+            bindings.push(wgpu::BindGroupEntry {
+                binding: 20,
+                resource: wgpu::BindingResource::TextureView(&lightmap),
+            });
             bindings.extend(
                 HandFragmentBindings {
                     instances: &instances,
@@ -627,13 +630,16 @@ fn hand_mask_pixels_follow_the_visible_arm_and_offhand() {
         (3, &spans),
         (4, &pose),
         (5, &pose),
-        (20, &lightmap),
     ] {
         bindings.push(wgpu::BindGroupEntry {
             binding,
             resource: buffer.as_entire_binding(),
         });
     }
+    bindings.push(wgpu::BindGroupEntry {
+        binding: 20,
+        resource: wgpu::BindingResource::TextureView(&lightmap),
+    });
     let render = |defs: &[&str], bindings: &[wgpu::BindGroupEntry<'_>]| {
         gpu.render_with_state(
             &source_with_definitions(defs),

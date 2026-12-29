@@ -62,7 +62,7 @@ fn key_names_match_physical_observations_and_devices_stay_explicit() {
         };
         assert_eq!(project(&binding).unwrap().key, format!("{code:?}"));
     }
-    for (button, name) in super::super::input::POINTER_BUTTONS {
+    for (button, name) in POINTER_BUTTONS {
         let binding = ActionBinding {
             action: Action::Attack,
             context: InputContext::Gameplay,
@@ -78,7 +78,7 @@ fn key_names_match_physical_observations_and_devices_stay_explicit() {
     for control in [
         PhysicalControl::GamepadButton(0),
         PhysicalControl::TouchControl(0),
-        PhysicalControl::MouseButton(4),
+        PhysicalControl::MouseButton(9),
     ] {
         let binding = ActionBinding {
             action: Action::Attack,
@@ -98,12 +98,35 @@ fn observable_physical_names_resolve_back_to_their_controls() {
     let controls = client_shell::physical_input::DESKTOP_KEYS
         .iter()
         .filter_map(|(_, key)| key.usage().map(PhysicalControl::KeyboardUsage))
-        .chain([1, 2, 3].map(PhysicalControl::MouseButton));
+        .chain((1..=8).map(PhysicalControl::MouseButton));
     for control in controls {
         let name = physical_name(control).unwrap();
         assert_eq!(physical_control(&name), Some(control), "{name}");
     }
     assert_eq!(physical_control("KeyNotAKey"), None);
+    assert_eq!(physical_control("Mouse9"), None);
+}
+
+/// A mod can assign each mouse button through Controls and read back the same name.
+#[test]
+fn mouse_button_writes_round_trip_through_settings() {
+    let mut settings = launcher::menu::settings_options::SettingsOptions::default();
+    let mut cache = Bindings::default();
+    for (_, name) in POINTER_BUTTONS {
+        let (action, change) = key_change(&InputBindingWrite {
+            action: "freelook".into(),
+            change: InputBindingChange::Assign(name.into()),
+        })
+        .unwrap();
+        settings.change_action_key(action, change).unwrap();
+        let bindings = cache.sample(&settings.controls().unwrap());
+        assert!(
+            bindings
+                .entries
+                .iter()
+                .any(|row| row.action == "freelook" && row.key == name)
+        );
+    }
 }
 
 /// Mod requests name actions and keys as observed; unknown ones are refused before settings.

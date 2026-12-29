@@ -15,6 +15,7 @@ mod time_override;
 pub(crate) struct ModEnvironment {
     pub(crate) weather: Option<[f32; 2]>,
     pub(crate) fog: FogSuppression,
+    pub(crate) hidden_visuals: mod_api::presentation::HiddenVisuals,
 }
 
 impl session_scope::ProcessScoped for ModEnvironment {}
@@ -25,6 +26,7 @@ pub(crate) struct ClientPartEnvironment {
     pub(crate) time: Option<u32>,
     pub(crate) weather: Option<[f32; 2]>,
     pub(crate) fog: FogSuppression,
+    pub(crate) hidden_visuals: mod_api::presentation::HiddenVisuals,
 }
 
 impl session_scope::SessionScoped for ClientPartEnvironment {

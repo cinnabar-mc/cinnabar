@@ -46,6 +46,9 @@ pub struct ConnectRequest {
     /// Bedrock login client-data claims, keyed as the login JWT names them. Their `ThirdPartyName`
     /// names an offline login; a signed-in core joins as its account.
     pub client_data: serde_json::Value,
+    /// Replaces the claims' `ClientRandomId` in a login with an account; `None` keeps it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signed_in_client_random_id: Option<i64>,
 }
 
 /// Returns the Connect frame for `request`.

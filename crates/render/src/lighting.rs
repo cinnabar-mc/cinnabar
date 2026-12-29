@@ -1,3 +1,4 @@
+use crate::lightmap_texture;
 use crate::queue_writes::ProfiledQueue as _;
 use bevy::prelude::IntoScheduleConfigs;
 use bevy::{
@@ -19,7 +20,7 @@ use bevy::{
         renderer::{RenderDevice, RenderQueue},
     },
 };
-use render_model::{LightmapInputs, LightmapUniform};
+use render_model::{LightmapInputs, native_lightmap_texels};
 use render_scene::{WorldFullbright, WorldLighting, WorldPointLight, WorldPointLightSource};
 
 use crate::atmosphere_render::AtmosphereUniform;
@@ -108,7 +109,9 @@ fn finite_position(value: f32) -> f32 {
 
 #[derive(Resource)]
 pub(crate) struct LightmapGpu {
-    buffer: Buffer,
+    view: wgpu::TextureView,
+    sampler: wgpu::Sampler,
+    texels: [[u8; 4]; 256],
     pub(crate) bind_group: BindGroup,
     inputs: Option<LightmapInputs>,
     atmosphere: Buffer,
@@ -124,10 +127,10 @@ pub(crate) fn layout() -> BindGroupLayoutDescriptor {
             BindGroupLayoutEntry {
                 binding: 0,
                 visibility: ShaderStages::VERTEX_FRAGMENT,
-                ty: BindingType::Buffer {
-                    ty: BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: BufferSize::new(std::mem::size_of::<LightmapUniform>() as u64),
+                ty: BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
                 },
                 count: None,
             },
@@ -151,6 +154,12 @@ pub(crate) fn layout() -> BindGroupLayoutDescriptor {
                         std::mem::size_of::<PointLightUniform>() as u64
                     ),
                 },
+                count: None,
+            },
+            BindGroupLayoutEntry {
+                binding: 3,
+                visibility: ShaderStages::VERTEX_FRAGMENT,
+                ty: BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                 count: None,
             },
         ],
@@ -217,19 +226,13 @@ fn prepare(
     let inputs = world_lightmap_inputs(&input, &fullbright);
     if let Some(mut gpu) = gpu {
         if gpu.inputs != inputs {
-            queue.profiled_write_buffer(
-                &gpu.buffer,
-                0,
-                bytemuck::bytes_of(&LightmapUniform::new(light_table(inputs))),
-            );
+            // Small changes to the sky or an effect can leave every byte unchanged.
+            let texels = native_lightmap_texels(&light_table(inputs));
+            if texels != gpu.texels {
+                lightmap_texture::upload(&queue, &gpu.view, &texels);
+                gpu.texels = texels;
+            }
             gpu.inputs = inputs;
-        }
-        let mut bind_group_changed = false;
-        if let Some(atmosphere) = atmosphere.as_deref()
-            && gpu.atmosphere.id() != atmosphere.buffer.id()
-        {
-            gpu.atmosphere = atmosphere.buffer.clone();
-            bind_group_changed = true;
         }
         let point_light_uniform = PointLightUniform::from(*point_light);
         if gpu.point_light_input != point_light_uniform {
@@ -240,22 +243,25 @@ fn prepare(
             );
             gpu.point_light_input = point_light_uniform;
         }
-        if bind_group_changed {
+        if let Some(atmosphere) = atmosphere.as_deref()
+            && gpu.atmosphere.id() != atmosphere.buffer.id()
+        {
+            gpu.atmosphere = atmosphere.buffer.clone();
             gpu.bind_group = bind_group(
                 &device,
                 &cache,
-                &gpu.buffer,
+                &gpu.view,
+                &gpu.sampler,
                 &gpu.atmosphere,
                 &gpu.point_light,
             );
         }
         return;
     }
-    let buffer = device.create_buffer_with_data(&BufferInitDescriptor {
-        label: Some("world RGB lightmap"),
-        contents: bytemuck::bytes_of(&LightmapUniform::new(light_table(inputs))),
-        usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
-    });
+    let view = lightmap_texture::create(device.wgpu_device());
+    let sampler = lightmap_texture::sampler(device.wgpu_device());
+    let texels = native_lightmap_texels(&light_table(inputs));
+    lightmap_texture::upload(&queue, &view, &texels);
     let atmosphere = atmosphere.map(|gpu| gpu.buffer.clone()).unwrap_or_else(|| {
         device.create_buffer_with_data(&BufferInitDescriptor {
             label: Some("fallback world atmosphere"),
@@ -271,9 +277,11 @@ fn prepare(
         contents: bytemuck::bytes_of(&point_light_uniform),
         usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
     });
-    let bind_group = bind_group(&device, &cache, &buffer, &atmosphere, &point_light);
+    let bind_group = bind_group(&device, &cache, &view, &sampler, &atmosphere, &point_light);
     commands.insert_resource(LightmapGpu {
-        buffer,
+        view,
+        sampler,
+        texels,
         bind_group,
         inputs,
         atmosphere,
@@ -297,11 +305,12 @@ pub(crate) fn light_table(inputs: Option<LightmapInputs>) -> [[f32; 4]; 256] {
     inputs.map_or([[1.0; 4]; 256], LightmapInputs::build)
 }
 
-/// Binds the shared environment buffers for ordinary world passes.
+/// Binds the shared environment resources for ordinary world passes.
 fn bind_group(
     device: &RenderDevice,
     cache: &PipelineCache,
-    light: &Buffer,
+    view: &wgpu::TextureView,
+    sampler: &wgpu::Sampler,
     atmosphere: &Buffer,
     point_light: &Buffer,
 ) -> BindGroup {
@@ -311,7 +320,7 @@ fn bind_group(
         &[
             BindGroupEntry {
                 binding: 0,
-                resource: light.as_entire_binding(),
+                resource: wgpu::BindingResource::TextureView(view),
             },
             BindGroupEntry {
                 binding: 1,
@@ -320,6 +329,10 @@ fn bind_group(
             BindGroupEntry {
                 binding: 2,
                 resource: point_light.as_entire_binding(),
+            },
+            BindGroupEntry {
+                binding: 3,
+                resource: wgpu::BindingResource::Sampler(sampler),
             },
         ],
     )
@@ -415,6 +428,43 @@ mod prepared_fog_tests {
 #[cfg(test)]
 mod fullbright_tests {
     use super::*;
+
+    /// Counts the real queue writes across environment, quantization and fullbright changes.
+    #[test]
+    fn lightmap_writes_only_changed_texels_and_reuses_the_binding() {
+        use bevy::ecs::system::RunSystemOnce;
+        use render_scene::runtime_profile_uploads::measure;
+
+        let (mut app, _) = crate::queue_review_support::app();
+        let world = app.world_mut();
+        init_inputs(world);
+        let frame = |world: &mut World| measure(|| world.run_system_once(prepare).unwrap()).1;
+        assert_eq!(frame(world), (1, 1024));
+        let gpu = world.resource::<LightmapGpu>();
+        let group = gpu.bind_group.id();
+        assert_eq!(gpu.view.texture().format(), wgpu::TextureFormat::Rgba8Unorm);
+        assert_eq!(gpu.view.texture().width(), 16);
+        assert_eq!(gpu.view.texture().height(), 16);
+        assert_eq!(frame(world), (0, 0));
+        // A sub-byte brightness change rebuilds the table but leaves its bytes untouched.
+        world.resource_mut::<WorldLighting>().0.brightness = f32::MIN_POSITIVE;
+        assert_eq!(frame(world), (0, 0));
+        world.resource_mut::<WorldLighting>().0.sky_darken = 0.2;
+        assert_eq!(frame(world), (1, 1024));
+        world.resource_mut::<WorldFullbright>().0 = true;
+        assert_eq!(frame(world), (1, 1024));
+        world.resource_mut::<WorldLighting>().0.night_vision = 0.75;
+        assert_eq!(frame(world), (0, 0));
+        world.resource_mut::<WorldFullbright>().0 = false;
+        assert_eq!(frame(world), (1, 1024));
+        assert_eq!(frame(world), (0, 0));
+        let gpu = world.resource::<LightmapGpu>();
+        assert_eq!(gpu.bind_group.id(), group);
+        assert_eq!(
+            gpu.texels,
+            native_lightmap_texels(&world.resource::<WorldLighting>().0.build())
+        );
+    }
 
     #[test]
     fn fullbright_lights_every_sample_and_disabling_restores_current_environment() {
@@ -556,7 +606,7 @@ mod point_light_gain_tests {
                 bindings: &[
                     BindGroupEntry {
                         binding: 0,
-                        resource: table.as_entire_binding(),
+                        resource: wgpu::BindingResource::TextureView(&table),
                     },
                     BindGroupEntry {
                         binding: 2,
