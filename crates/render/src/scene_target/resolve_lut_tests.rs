@@ -302,8 +302,8 @@ fn compare_resolve(format: TextureFormat) {
             );
         }
         let differing = ordered
-            .chunks_exact(4)
-            .zip(output.chunks_exact(4))
+            .chunks(4)
+            .zip(output.chunks(4))
             .filter(|(a, b)| a != b)
             .count();
         assert_eq!(differing, 0, "{format:?} {entry} of {} pixels", SIDE * SIDE);
