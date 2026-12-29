@@ -48,7 +48,7 @@ mod correction_presentation;
 #[path = "teleport_ack_wiring_tests/dismount.rs"]
 mod dismount;
 #[path = "teleport_ack_wiring_tests/respawn.rs"]
-mod respawn;
+pub(super) mod respawn;
 
 fn fixture_world_identity() -> WorldCollisionIdentity {
     WorldCollisionIdentity::new(

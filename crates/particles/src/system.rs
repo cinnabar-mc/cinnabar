@@ -98,12 +98,14 @@ impl ParticleSystem {
     /// Drops every registered effect; those registered later read their materials from `materials`.
     #[must_use]
     pub fn with_materials(mut self, materials: ParticleMaterials) -> Self {
+        self.actor_bindings.invalidate();
         self.library = EffectLibrary::with_materials(materials);
         self
     }
 
     /// Registers or overrides an effect from raw json (joined server packs).
     pub fn register_effect(&mut self, bytes: &[u8]) -> bool {
+        self.actor_bindings.invalidate();
         self.library.insert(bytes)
     }
 
@@ -324,13 +326,11 @@ impl ParticleSystem {
 
     /// `(emitter id, actor runtime id, offset)` for every actor-bound emitter; the host sets each
     /// emitter's transform from the actor pose, or stops it when the actor is gone.
-    #[must_use]
-    pub fn bound_emitters(&self) -> Vec<(u64, u64, [f32; 3])> {
+    pub fn bound_emitters(&self) -> impl Iterator<Item = (u64, u64, [f32; 3])> + '_ {
         self.emitters
             .iter()
             .filter(|e| !e.done)
             .filter_map(|e| e.bound.map(|(actor, offset)| (e.id, actor, offset)))
-            .collect()
     }
 
     /// Moves each actor-bound emitter once, to its exact offset from the position that `transform`
@@ -858,7 +858,7 @@ mod tests {
         system: &mut ParticleSystem,
         mut transform: impl FnMut(u64) -> Option<([f32; 3], [[f32; 3]; 3])>,
     ) {
-        for (id, actor, offset) in system.bound_emitters() {
+        for (id, actor, offset) in system.bound_emitters().collect::<Vec<_>>() {
             match transform(actor) {
                 Some((position, basis)) => {
                     let (position, remainder) = offset_exact(position, [0.0; 3], offset);
@@ -954,7 +954,7 @@ mod tests {
             new.update_bound_emitters(std::hint::black_box(transform));
         }
         let new_time = started.elapsed() / frames;
-        assert_eq!(new.bound_emitters().len(), MAX_EMITTERS);
+        assert_eq!(new.bound_emitters().count(), MAX_EMITTERS);
         eprintln!(
             "FRAME_COST bound_particle_emitters_768: old={:.3}ms new={:.3}ms",
             old_time.as_secs_f64() * 1e3,

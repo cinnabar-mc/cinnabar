@@ -41,6 +41,8 @@ pub trait CustomRenderer {
 
 /// A laid-out `custom` node.
 pub struct CustomDraw<'a> {
+    /// The engine measures this draw but discards its nodes. Publish no visible node ids.
+    pub suppressed: bool,
     pub key: &'a str,
     pub renderer: &'a str,
     pub data: &'a BTreeMap<String, Value>,

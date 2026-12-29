@@ -60,6 +60,7 @@ fn fixture(exited: bool) -> (LauncherCoreSlot, MenuRuntime, World, PathBuf) {
         launcher_host::launcher_account::LauncherAccount::new(
             socket_dir.clone(),
             socket_dir.join("artwork"),
+            None,
         ),
     ));
     (slot, menu, world, socket_dir)

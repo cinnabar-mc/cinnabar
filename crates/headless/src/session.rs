@@ -445,6 +445,10 @@ mod state_tests {
     use super::*;
     use crate::terrain::tests::{fixture, registries};
     use protocol::UiEvent;
+    use render_api::primitive_shapes::{
+        PrimitiveShapeChange, PrimitiveShapeData, PrimitiveShapeKind, PrimitiveShapeUpdate,
+        PrimitiveShapesEvent,
+    };
 
     /// Server state this client does not model must show up in `state`.
     #[test]
@@ -487,6 +491,44 @@ mod state_tests {
         assert_eq!(
             json!(terrain.ignored),
             json!({"Objective": 1, "ShowCredits": 2})
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn state_counts_the_shapes_a_server_draws() -> Result<()> {
+        let mut rig = crate::interact::tests::Rig::new(crate::items::tests::holding(3))?;
+        let line = |network_id| {
+            PrimitiveShapeChange::Upsert(PrimitiveShapeUpdate {
+                network_id,
+                kind: PrimitiveShapeKind::Line,
+                location: None,
+                rotation: None,
+                scale: None,
+                color: None,
+                total_time_left: None,
+                maximum_render_distance: None,
+                dimension: None,
+                attached_actor: None,
+                data: PrimitiveShapeData::None,
+            })
+        };
+        for changes in [
+            vec![line(1), line(2), line(2)],
+            vec![PrimitiveShapeChange::Remove { network_id: 1 }],
+        ] {
+            let event = PrimitiveShapesEvent {
+                changes,
+                skipped_entries: 1,
+            };
+            rig.terrain
+                .apply(WorldEvent::PrimitiveShapes(event), &rig.physics)?;
+        }
+        let session = Session::fixture(rig.net, rig.terrain);
+        let state = session.state(Some(&rig.physics));
+        assert_eq!(
+            state["primitive_shapes"],
+            json!({"shapes": 1, "skipped_entries": 2})
         );
         Ok(())
     }

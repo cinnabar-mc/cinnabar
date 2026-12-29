@@ -228,7 +228,7 @@ fn missing_terrain_keeps_sending_held_controls() {
 }
 
 /// On the wire the analogue vector is held, while the raw stick and the interaction rotation
-/// follow the device, with or without an aim policy.
+/// follow the device.
 #[test]
 fn missing_terrain_holds_the_analogue_vector_and_not_the_aim() {
     let (input, mut context) = walking(0.0);
@@ -258,9 +258,6 @@ fn missing_terrain_holds_the_analogue_vector_and_not_the_aim() {
         assert_eq!(snapshot.raw_move_vector, [-right, forward]);
         let [pitch, yaw] = snapshot.interact_rotation;
         assert!((pitch - 30.0).abs() < 0.05 && (yaw - 35.0).abs() < 0.05);
-        assert!(ticker.publish_interaction_aim(snapshot.tick, None));
-        let untargeted = *ticker.pending_snapshots().last().unwrap();
-        assert_eq!(untargeted.interact_rotation, [30.0, 35.0]);
     }
 }
 

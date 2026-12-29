@@ -60,16 +60,17 @@ impl LocalPlayerFacts {
             .is_none_or(|binding| binding.session == session && Some(binding.stream) == stream)
     }
 
-    /// Retains only newer evidence matching the accepted session, stream and actor.
+    /// Retains only newer evidence matching the accepted session, stream and actor. Whether it
+    /// changed any fact besides the arrival sequence.
     pub fn apply_local_abilities(
         &mut self,
         session: u64,
         stream: u64,
         sequence: u64,
         update: AbilitiesUpdate,
-    ) {
+    ) -> bool {
         let Some(binding) = self.local_abilities.binding else {
-            return;
+            return false;
         };
         if self.session_id() != session
             || binding.session != session
@@ -80,11 +81,16 @@ impl LocalPlayerFacts {
                 .sequence
                 .is_some_and(|old| sequence <= old)
         {
-            return;
+            return false;
         }
-        self.instabuild.replace(&update.layers);
+        let mut instabuild = self.instabuild.clone();
+        instabuild.replace(&update.layers);
+        let changed =
+            instabuild != self.instabuild || self.local_abilities.update.as_ref() != Some(&update);
+        self.instabuild = instabuild;
         self.local_abilities.sequence = Some(sequence);
         self.local_abilities.update = Some(update);
+        changed
     }
 
     /// Rewrites the retained layers for a committed game mode; a later accepted update

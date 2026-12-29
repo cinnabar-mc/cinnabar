@@ -404,3 +404,53 @@ fn reserved_controls_stay_capturable_but_do_not_satisfy_native_pulse_gates() {
         ["KeyK", "MouseLeft", "MouseRight", "ShiftLeft"]
     );
 }
+
+/// Every bindable button reports one edge, stays held after reservation and clears on release.
+#[test]
+fn mouse_button_reservations_preserve_raw_edges_and_holds() {
+    let window = Entity::PLACEHOLDER;
+    let mut buttons = POINTER_BUTTONS.to_vec();
+    // X11 and Wayland number the buttons after Forward in their own ranges.
+    if cfg!(target_os = "linux") {
+        buttons.extend([
+            (MouseButton::Other(10), "Mouse6"),
+            (MouseButton::Other(0x119), "Mouse8"),
+        ]);
+    }
+    for (button, name) in buttons {
+        let mut physical = PhysicalControls::default();
+        let mut events = Messages::default();
+        let mut mouse = ButtonInput::default();
+        mouse.press(button);
+        let event = |state| MouseButtonInput {
+            window,
+            button,
+            state,
+        };
+        events.write(event(ButtonState::Pressed));
+        assert_eq!(
+            physical.pointer_edges(Some(&events), None, window, true),
+            [name]
+        );
+        consume_reserved(
+            &mut ButtonInput::default(),
+            Some(&mut mouse),
+            &[name.into()],
+            None,
+        );
+        assert!(!mouse.pressed(button) && !mouse.just_pressed(button));
+        assert!(
+            physical
+                .pointer_edges(Some(&events), None, window, true)
+                .is_empty()
+        );
+        assert_eq!(physical.held_sample(), [name]);
+        events.write(event(ButtonState::Released));
+        assert!(
+            physical
+                .pointer_edges(Some(&events), None, window, true)
+                .is_empty()
+        );
+        assert!(physical.held_sample().is_empty());
+    }
+}

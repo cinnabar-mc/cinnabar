@@ -1,4 +1,5 @@
 use super::*;
+use chunk_pipeline::benchmark_support::FarViewFixture;
 
 const CROSSINGS: usize = 32;
 
@@ -60,6 +61,39 @@ pub(super) fn camera_benches(c: &mut Criterion) {
                     black_box(&visible);
                 });
             });
+        }
+    }
+    group.finish();
+}
+
+/// Measures one full search beside full detail as the retained air around it grows; a flat time
+/// means far terrain adds nothing to the graph.
+pub(super) fn far_view_benches(c: &mut Criterion) {
+    let mut group = c.benchmark_group("pipeline/cave_search_in_far_view");
+    group.sample_size(10);
+    for full_detail in [16, 48] {
+        for radius in [64, 96] {
+            let fixture = FarViewFixture::new(radius, full_detail);
+            eprintln!(
+                "CAVE_FAR_VIEW radius={radius} full_detail={full_detail} graph_sections={}",
+                fixture.graph_sections()
+            );
+            let camera = SubChunkKey::new(0, 0, FarViewFixture::SURFACE_Y + 1, 0);
+            let mut scratch = CaveVisibilityScratch::default();
+            let mut visible = CaveVisibleSet::default();
+            group.bench_function(
+                BenchmarkId::new(format!("full_detail_{full_detail}"), radius),
+                |b| {
+                    b.iter(|| {
+                        fixture.stream().cave_visible_sub_chunks_into(
+                            camera,
+                            &mut scratch,
+                            &mut visible,
+                        );
+                        black_box(&visible);
+                    });
+                },
+            );
         }
     }
     group.finish();

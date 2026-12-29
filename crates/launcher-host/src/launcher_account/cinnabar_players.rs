@@ -39,6 +39,7 @@ struct Answer {
     refresh_after: Instant,
     expires_at: Instant,
     found: bool,
+    contributor: bool,
 }
 
 /// Which roster identifiers to ask about next and what each lookup answered.
@@ -164,8 +165,27 @@ impl Lookups {
                     refresh_after: now + self.ttl / 2,
                     expires_at: now + self.ttl,
                     found: cinnabar.contains(xuid.as_str()),
+                    contributor: false,
                 },
             );
+        }
+    }
+
+    /// Marks the contributors in the `batch` just given to [`Self::resolve`]; older answers keep
+    /// the mark, or lack of one, that they arrived with.
+    pub(super) fn mark_contributors(
+        &mut self,
+        session: u64,
+        batch: &[String],
+        contributors: &[String],
+    ) {
+        if self.session != Some(session) {
+            return;
+        }
+        for id in contributors.iter().filter(|id| batch.contains(id)) {
+            if let Some(answer) = self.resolved.get_mut(id) {
+                answer.contributor = true;
+            }
         }
     }
 
@@ -195,12 +215,22 @@ impl Lookups {
 
     /// Roster XUIDs the API last reported as Cinnabar players.
     pub(super) fn players(&self, now: Instant) -> HashSet<String> {
+        self.answered(now, |_| true)
+    }
+
+    /// The [`Self::players`] that belong to contributors.
+    pub(super) fn contributors(&self, now: Instant) -> HashSet<String> {
+        self.answered(now, |answer| answer.contributor)
+    }
+
+    /// Roster identifiers with a current positive answer that also passes `wanted`.
+    fn answered(&self, now: Instant, wanted: impl Fn(&Answer) -> bool) -> HashSet<String> {
         self.roster
             .iter()
             .filter(|xuid| {
                 self.resolved
                     .get(*xuid)
-                    .is_some_and(|answer| answer.found && now < answer.expires_at)
+                    .is_some_and(|answer| answer.found && now < answer.expires_at && wanted(answer))
             })
             .cloned()
             .collect()
@@ -270,6 +300,7 @@ fn run(socket_dir: &std::path::Path, shared: &Mutex<Snapshot>, requests: &Receiv
                                 answer.cinnabar.extend(answer.cinnabar_uuids);
                                 lookups.ttl = Duration::from_millis(answer.cache_ttl_ms.max(1));
                                 lookups.resolve(Instant::now(), session, &answer.resolved, &answer.cinnabar);
+                                lookups.mark_contributors(session, &answer.resolved, &answer.contributors);
                             }
                             Ok(Ok(Err(BridgeError::ControlRpc { code, .. }))) if code == RPC_CINNABAR_RATE_LIMITED => {
                                 tracing::debug!("Cinnabar lookup rate limited");
@@ -303,6 +334,10 @@ fn run(socket_dir: &std::path::Path, shared: &Mutex<Snapshot>, requests: &Receiv
                     if *snapshot.cinnabar_players != players {
                         tracing::debug!(found = players.len(), "Cinnabar badges published");
                         snapshot.cinnabar_players = Arc::new(players);
+                    }
+                    let contributors = lookups.contributors(now);
+                    if *snapshot.cinnabar_contributors != contributors {
+                        snapshot.cinnabar_contributors = Arc::new(contributors);
                     }
                 }
             });
@@ -350,6 +385,39 @@ mod tests {
         assert_eq!(batch, [uuid]);
         lookups.resolve(now, 1, &batch, &batch);
         assert_eq!(lookups.players(now), HashSet::from([uuid.into()]));
+    }
+
+    /// The mark covers reported players only, and goes with a later answer that no longer has it.
+    #[test]
+    fn contributors_are_the_marked_players_of_the_latest_answer() {
+        let now = Instant::now();
+        let ids = ["1".to_owned(), "2".to_owned(), "3".to_owned()];
+        let mut lookups = Lookups::default();
+        lookups.set_roster(roster(1, &["1", "2", "3"]));
+        lookups.resolve(now, 1, &ids, &ids[..2]);
+        lookups.mark_contributors(1, &ids, &["1".into(), "3".into(), "4".into()]);
+        assert_eq!(lookups.contributors(now), HashSet::from(["1".into()]));
+        assert_eq!(lookups.players(now).len(), 2);
+        assert!(lookups.contributors(now + RESOLVED_TTL).is_empty());
+        lookups.mark_contributors(2, &ids, &["2".into()]);
+        assert_eq!(lookups.contributors(now).len(), 1, "another session's mark");
+        lookups.resolve(now, 1, &ids, &ids);
+        assert!(lookups.contributors(now).is_empty());
+    }
+
+    /// A reply naming players it did not resolve leaves their earlier answers alone.
+    #[test]
+    fn contributors_outside_the_answered_batch_stay_unmarked() {
+        let now = Instant::now();
+        let ids = ["1".to_owned(), "2".to_owned()];
+        let mut lookups = Lookups::default();
+        lookups.set_roster(roster(1, &["1", "2"]));
+        for (batch, contributors) in [(&ids[..1], &[][..]), (&ids[1..], &ids[..])] {
+            lookups.resolve(now, 1, batch, batch);
+            lookups.mark_contributors(1, batch, contributors);
+        }
+        assert_eq!(lookups.players(now).len(), 2);
+        assert_eq!(lookups.contributors(now), HashSet::from(["2".into()]));
     }
 
     /// Mixed rosters ask once per key and cache XUID and UUID answers independently.

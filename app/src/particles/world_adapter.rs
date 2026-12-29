@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use assets::{
     BlockFlags, seasonal_foliage::SeasonalFoliageBlock,
@@ -12,10 +12,20 @@ use sim::{
 };
 use world::SubChunkKey;
 
+const LIGHT_COLUMNS_SIDE: usize = 4;
+
+#[derive(Clone, Copy)]
+struct ColumnLight {
+    column: [i32; 2],
+    revision: u64,
+}
+
 /// Live-session world access for particle collision, lighting and fluid checks.
 pub(super) struct StreamParticleWorld<'a> {
     stream: &'a WorldStream,
     scan: RefCell<ParticleCollisionScan<'a>>,
+    light_range: Option<protocol::DimensionRange>,
+    light_columns: [Cell<Option<ColumnLight>>; LIGHT_COLUMNS_SIDE * LIGHT_COLUMNS_SIDE],
     identities: Option<&'a client_interaction::movement::PhysicsCollisionRegistries>,
 }
 
@@ -51,6 +61,8 @@ impl<'a> StreamParticleWorld<'a> {
         Self {
             stream,
             scan: RefCell::new(scratch.scan(palette)),
+            light_range: stream.dimension_range(stream.current_dimension()),
+            light_columns: [const { Cell::new(None) }; LIGHT_COLUMNS_SIDE * LIGHT_COLUMNS_SIDE],
             identities,
         }
     }
@@ -119,6 +131,33 @@ impl ParticleWorld for StreamParticleWorld<'_> {
 
     fn light(&self, block: [i32; 3]) -> (u8, u8) {
         self.stream.light_level_at(block.map(|c| c as f32 + 0.5))
+    }
+
+    fn light_revision(&self, block: [i32; 3]) -> Option<[u64; 3]> {
+        // Match the cell sampled by light(), including rounding at distant coordinates.
+        let [x, y, z] = block.map(|c| (c as f32 + 0.5).floor() as i32);
+        if self
+            .light_range
+            .is_some_and(|range| !range.contains_block_y(y))
+        {
+            return None;
+        }
+        // The stream is immutable for this draw. A slot collision just rereads the column.
+        let column = [x >> 4, z >> 4];
+        let [cx, cz] = column.map(|axis| axis as usize % LIGHT_COLUMNS_SIDE);
+        let slot = &self.light_columns[cx + cz * LIGHT_COLUMNS_SIDE];
+        let revision = match slot.get() {
+            Some(cached) if cached.column == column => cached.revision,
+            _ => {
+                let key =
+                    world::ChunkKey::new(self.stream.current_dimension(), column[0], column[1]);
+                let revision = self.stream.column_light_revision(key).unwrap_or(0);
+                slot.set(Some(ColumnLight { column, revision }));
+                revision
+            }
+        };
+        let (session, epoch) = self.stream.terrain_generation();
+        Some([session, epoch, revision])
     }
 
     fn fluid(&self, block: [i32; 3]) -> Fluid {

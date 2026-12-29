@@ -34,21 +34,15 @@ impl State {
                 (Self::Menus, _) => "In the menus".to_owned(),
                 (Self::Joining, _) => "Joining a world".to_owned(),
                 (Self::Playing, None) => "In a world".to_owned(),
-                (Self::Playing, Some(Destination::Server(endpoint))) => {
-                    if let Some(badge) = target.and_then(|t| t.badge.as_ref()) {
-                        let badge_name = badge.name.trim();
-                        if !badge_name.is_empty()
-                            && badge_name != "Minecraft Bedrock"
-                            && !badge_name.contains(':')
-                        {
-                            format!("Playing on {badge_name}")
-                        } else {
-                            format!("Playing on {endpoint}")
-                        }
-                    } else {
-                        format!("Playing on {endpoint}")
-                    }
-                }
+                // Only a public name may be shown; the endpoint can be a private host or IP.
+                (Self::Playing, Some(Destination::Server(_))) => target
+                    .and_then(|target| target.badge.as_ref())
+                    .map(|badge| badge.name.trim())
+                    .filter(|name| !name.is_empty())
+                    .map_or_else(
+                        || "Playing on a server".to_owned(),
+                        |name| format!("Playing on {name}"),
+                    ),
                 (Self::Playing, Some(Destination::Realm)) => "Playing on a Realm".to_owned(),
                 (Self::Playing, Some(Destination::FriendWorld)) => {
                     "Playing in a friend's world".to_owned()

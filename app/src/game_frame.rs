@@ -111,6 +111,13 @@ pub(crate) fn configure_world(app: &mut App) {
             .after(advance_local_physics)
             .in_set(ClientFrameSet::NetworkSend),
     )
+    .add_systems(
+        Update,
+        crate::camera::aim_assist::apply_aim_policy
+            .after(crate::runtime::world::reconcile_world_stream_before_physics)
+            .before(crate::block_use::produce_block_use)
+            .before(ClientFrameSet::Physics),
+    )
     // Look following reads this frame's predicted and streamed vehicle headings before the
     // camera resolves.
     .init_resource::<client_presentation::camera::VehicleLookFollow>()

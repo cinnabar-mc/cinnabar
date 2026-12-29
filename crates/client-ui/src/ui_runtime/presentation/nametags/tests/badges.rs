@@ -24,7 +24,7 @@ fn badge_follows_roster_answers_expiry_and_display_setting() {
 
 /// The gem occupies one glyph-height square plus the font's ordinary one-pixel gap.
 #[test]
-fn badge_widens_only_the_name_plate_and_centers_beside_glyphs() {
+fn badge_widens_the_shared_plate_and_centers_beside_glyphs() {
     let plain = scene(&[anchor("ExamplePlayer\n20")]);
     let mut tag = anchor("ExamplePlayer\n20");
     tag.set_cinnabar_badge(true);
@@ -34,9 +34,9 @@ fn badge_widens_only_the_name_plate_and_centers_beside_glyphs() {
     let old_width = plain.records[0].rect[2] - plain.records[0].rect[0];
     let new_width = badged.records[0].rect[2] - badged.records[0].rect[0];
     assert!((new_width - old_width - advance).abs() <= 1.0);
-    assert_eq!(plain.records[1].rect, badged.records[1].rect);
-    let text = &badged.records[2];
-    let gem = &badged.records[4];
+    assert_eq!(plain.records[2].rect, badged.records[2].rect);
+    let text = &badged.records[1];
+    let gem = &badged.records[3];
     assert_eq!(gem.rect[2] - gem.rect[0], size);
     assert_eq!((gem.rect[1] + gem.rect[3]) / 2.0, size / 2.0);
     assert_eq!(text.rect[0] - gem.rect[2], 1.0);
@@ -94,6 +94,42 @@ fn badge_shares_text_visibility_and_opacity() {
         }
         assert_eq!(glyphs.len(), 2);
     }
+}
+
+/// A contributor's badge takes the gem's place and draws its own frame of the pinned sheet.
+#[test]
+fn contributor_badge_replaces_the_gem_and_sparkles() {
+    use ui_screens::contributor_badge::FRAMES;
+    let mut tag = anchor("ExamplePlayer");
+    tag.set_cinnabar_badge(true);
+    let plain = scene(std::slice::from_ref(&tag));
+    let gem = plain.records[2];
+    let side = gem.uv[2] - gem.uv[0];
+    let mut shown = vec![gem.uv];
+    for frame in 0..FRAMES {
+        tag.set_contributor_frame(Some(frame));
+        let own = scene(std::slice::from_ref(&tag));
+        assert_eq!(own.records[..2], plain.records[..2]);
+        let badge = own.records[2];
+        assert_eq!(
+            NametagRecord {
+                uv: gem.uv,
+                ..badge
+            },
+            gem
+        );
+        let left = gem.uv[0] + side * (frame + 1) as f32;
+        assert_eq!(badge.uv, [left, gem.uv[1], left + side, gem.uv[3]]);
+        assert!(!shown.contains(&badge.uv));
+        shown.push(badge.uv);
+    }
+    for frame in [FRAMES, u32::MAX] {
+        tag.set_contributor_frame(Some(frame));
+        let badge = scene(std::slice::from_ref(&tag)).records[2];
+        assert_eq!(badge.uv, shown[1], "a frame past the sheet rests");
+    }
+    tag.set_cinnabar_badge(false);
+    assert_eq!(scene(&[tag]).records.len(), 2, "no badge, no sparkle");
 }
 
 /// Badged tags must still respect the shared GPU draw-record limit for either depth policy.

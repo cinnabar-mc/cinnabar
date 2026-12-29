@@ -91,6 +91,8 @@ impl Content<'_, '_> {
             "Minimal bobs only the hand; Full also bobs the camera.".to_owned()
         } else if id == SettingId::CinnabarVisible {
             "Let other Cinnabar players see a Cinnabar badge next to your name.".to_owned()
+        } else if id == SettingId::CountServerPlay {
+            "Count your play on servers in Cinnabar's public list toward Popular on Cinnabar. Only the listing's ID is sent, never an address. Servers that aren't on that list, including private ones, are never reported. Nothing is counted while you are hidden.".to_owned()
         } else if id == SettingId::CinnabarBadges {
             "Show Cinnabar badges beside player names and in the player list.".to_owned()
         } else if id == SettingId::AutoUpdateEnabled {

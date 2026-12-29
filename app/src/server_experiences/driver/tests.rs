@@ -274,6 +274,23 @@ fn only_an_unanswered_offer_holds_the_world_entry() {
 }
 
 #[test]
+fn stopped_client_part_clears_visuals_before_the_camera_samples_them() {
+    use crate::environment::ClientPartEnvironment;
+    let mut app = join_app(State::Disabled);
+    configure_client_frame_schedule(&mut app);
+    app.world_mut()
+        .resource_mut::<ClientPartEnvironment>()
+        .hidden_visuals
+        .nausea = true;
+    app.add_systems(
+        Update,
+        (|environment: Res<ClientPartEnvironment>| assert!(!environment.hidden_visuals.nausea))
+            .in_set(ClientFrameSet::Camera),
+    );
+    app.update();
+}
+
+#[test]
 fn controller_follows_committed_drain_before_semantic_input() {
     let mut app = App::new();
     app.insert_resource(MenuRuntime::new(false, 2, "Test".into()));

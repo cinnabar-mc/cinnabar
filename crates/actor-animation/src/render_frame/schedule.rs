@@ -14,73 +14,117 @@ struct Sample<'a> {
     used: usize,
 }
 
+/// How one actor is sampled this frame, decided before its sample is taken.
+#[derive(Clone, Copy)]
+pub struct PacedSample {
+    id: u64,
+    request: layers::Request,
+}
+
 impl<'a> ActorRenderFrame<'a> {
-    /// Samples in admission order. Only players may reuse recent remote player poses.
-    pub fn sample_remote_players(&mut self, runtime_ids: &[u64]) {
+    /// Paces an actor whose sample waits for [`Self::sample_paced`]. Pace actors nearest first,
+    /// queued or not, so a farther one never takes a nearer one's place in a tier. Only players
+    /// may reuse recent remote player poses.
+    pub fn pace_remote(&mut self, id: u64) -> PacedSample {
         let actors = self.actors;
-        self.sample_batch(runtime_ids, |id| {
-            if !actors
-                .animated_actor(id)
-                .is_some_and(|actor| matches!(actor.kind(), ActorKind::Player { .. }))
-            {
-                return layers::Request::Layers;
-            }
+        let request = if actors
+            .animated_actor(id)
+            .is_some_and(|actor| matches!(actor.kind(), ActorKind::Player { .. }))
+        {
             actors
                 .snapshot_revision(id)
                 .map_or(layers::Request::Layers, layers::Request::Remote)
-        });
+        } else {
+            layers::Request::Layers
+        };
+        PacedSample {
+            id,
+            request: self.pace(id, request),
+        }
+    }
+
+    /// Samples actors already paced this frame, in order.
+    pub fn sample_paced(&mut self, samples: &[PacedSample]) {
+        self.sample_batch(samples, |sample| sample.id, |_, sample| sample.request);
+    }
+
+    /// Paces and samples remote bodies in one step.
+    #[cfg(test)]
+    pub(super) fn sample_remote_players(&mut self, runtime_ids: &[u64]) {
+        let samples: Vec<_> = runtime_ids.iter().map(|&id| self.pace_remote(id)).collect();
+        self.sample_paced(&samples);
     }
 
     /// Samples the requested actors in order, sharing results with later frame consumers.
     /// Each active worker holds its actor's allowance. The tail spends the exact remainder.
     /// The caller runs unclaimed work and never waits for a helper that has not started.
     pub fn sample_ordered(&mut self, runtime_ids: &[u64]) {
-        self.sample_batch(runtime_ids, |_| layers::Request::Layers);
+        self.sample_batch(
+            runtime_ids,
+            |&id| id,
+            |frame, &id| frame.pace(id, layers::Request::Layers),
+        );
     }
 
-    fn sample_batch(&mut self, runtime_ids: &[u64], request: impl Fn(u64) -> layers::Request) {
-        if runtime_ids.len() < MIN_PARALLEL_SAMPLES
+    /// Samples one actor inline against the frame's remaining budget.
+    fn sample_now(&mut self, id: u64, request: layers::Request) {
+        let layers = Self::sample(
+            self.store,
+            self.actors,
+            (self.camera_rotation, self.camera_position, self.alpha),
+            id,
+            &mut self.remaining_ops,
+            request,
+            self.fast_math,
+        );
+        self.sampled_layers.insert(id, layers);
+    }
+
+    /// Samples each item's actor once. `paced` runs only for actors this frame has not sampled.
+    fn sample_batch<T>(
+        &mut self,
+        items: &[T],
+        id: impl Fn(&T) -> u64,
+        paced: impl Fn(&mut Self, &T) -> layers::Request,
+    ) {
+        if items.len() < MIN_PARALLEL_SAMPLES
             || self.remaining_ops < 2 * MAX_MOLANG_OPS_PER_ACTOR_FRAME
             || rayon::current_num_threads() == 1
-            || runtime_ids
+            || items
                 .iter()
-                .filter(|&&id| !self.sampled_layers.contains_key(&id) && self.needs_worker(id))
+                .map(&id)
+                .filter(|id| !self.sampled_layers.contains_key(id) && self.needs_worker(*id))
                 .take(MIN_PARALLEL_SAMPLES)
                 .count()
                 < MIN_PARALLEL_SAMPLES
         {
-            for &id in runtime_ids {
-                self.cached_layers_for(id, request(id));
+            for item in items {
+                if !self.sampled_layers.contains_key(&id(item)) {
+                    let request = paced(self, item);
+                    self.sample_now(id(item), request);
+                }
             }
             return;
         }
-        let mut samples = Vec::with_capacity(runtime_ids.len());
-        for &id in runtime_ids {
+        let mut samples = Vec::with_capacity(items.len());
+        for item in items {
+            let id = id(item);
             if self.sampled_layers.contains_key(&id) {
                 continue;
             }
-            let request = self.pace(id, request(id));
+            let request = paced(self, item);
             // A reused pose spends no budget and needs no worker.
-            let layers = if request == layers::Request::Held {
-                Self::sample(
-                    self.store,
-                    self.actors,
-                    (self.camera_rotation, self.camera_position, self.alpha),
-                    id,
-                    &mut self.remaining_ops,
-                    request,
-                    self.fast_math,
-                )
-            } else {
-                samples.push(Sample {
-                    id,
-                    request,
-                    layers: None,
-                    used: 0,
-                });
-                None
-            };
-            self.sampled_layers.insert(id, layers);
+            if request == layers::Request::Held {
+                self.sample_now(id, request);
+                continue;
+            }
+            samples.push(Sample {
+                id,
+                request,
+                layers: None,
+                used: 0,
+            });
+            self.sampled_layers.insert(id, None);
         }
         let parallel = if samples
             .iter()
@@ -93,21 +137,13 @@ impl<'a> ActorRenderFrame<'a> {
         } else {
             0
         };
-        for (index, mut sample) in samples.into_iter().enumerate() {
+        for (index, sample) in samples.into_iter().enumerate() {
             if index < parallel {
                 self.remaining_ops -= sample.used;
+                self.sampled_layers.insert(sample.id, sample.layers);
             } else {
-                sample.layers = Self::sample(
-                    self.store,
-                    self.actors,
-                    (self.camera_rotation, self.camera_position, self.alpha),
-                    sample.id,
-                    &mut self.remaining_ops,
-                    sample.request,
-                    self.fast_math,
-                );
+                self.sample_now(sample.id, sample.request);
             }
-            self.sampled_layers.insert(sample.id, sample.layers);
         }
     }
 

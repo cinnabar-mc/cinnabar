@@ -40,40 +40,54 @@ pub(crate) struct AimContext<'w> {
     clock: Res<'w, WorldClock>,
     collisions: Res<'w, PhysicsCollisionRegistries>,
     player: Res<'w, PlayerRuntime>,
-    instructions: Res<'w, ServerCameraInstructions>,
     camera: Res<'w, ServerCameraView>,
     camera_settings: Res<'w, CameraSettingsAuthority>,
     network: Res<'w, NetworkHandle<PackApplication>>,
     physics: Res<'w, LocalPhysicsController>,
 }
 
-/// Native assistance changes interaction aim on every device without adding continuous look input.
-pub(crate) fn publish_assisted_interaction(
-    context: AimContext,
+/// The session and dimension that own the server's policy and its targets.
+fn policy_identity(world: &ClientWorld, clock: &WorldClock) -> Option<(u64, i32)> {
+    let stream = world.stream()?;
+    Some((clock.session_generation(), stream.current_dimension()))
+}
+
+/// Applies this frame's server policy before its ticks and clicks read the last drawn ray, so
+/// neither follows a target the policy no longer allows.
+pub(crate) fn apply_aim_policy(
+    world: Res<ClientWorld>,
+    clock: Res<WorldClock>,
+    instructions: Res<ServerCameraInstructions>,
     mut state: ResMut<ServerAimAssist>,
     mut frame: ResMut<AimAssistFrame>,
     mut interaction: ResMut<InteractionOriginSnapshot>,
-    mut activation: Local<AimActivation>,
-    mut movement: ResMut<client_interaction::movement::MovementTicker>,
 ) {
-    let identity = context.world.stream().map(|stream| {
-        (
-            context.clock.session_generation(),
-            stream.current_dimension(),
-        )
-    });
-    state.observe_identity(identity);
+    state.observe_identity(policy_identity(&world, &clock));
     let previous_skips = state.semantic_skips();
-    for instruction in context.instructions.iter() {
+    for instruction in instructions.iter() {
         state.apply(instruction.sequence, &instruction.event);
     }
+    let had_target = frame.target.is_some();
     frame.synchronize(&state);
+    if had_target && frame.target.is_none() {
+        interaction.drop_assist();
+    }
     if state.semantic_skips() != previous_skips {
         warn!(
             skipped = state.semantic_skips() - previous_skips,
             "skipped unknown aim-assist presets"
         );
     }
+}
+
+/// Native assistance changes interaction aim on every device without adding continuous look input.
+pub(crate) fn publish_assisted_interaction(
+    context: AimContext,
+    state: Res<ServerAimAssist>,
+    mut frame: ResMut<AimAssistFrame>,
+    mut interaction: ResMut<InteractionOriginSnapshot>,
+    mut activation: Local<AimActivation>,
+) {
     let Some(stream) = context.world.stream() else {
         return;
     };
@@ -81,7 +95,7 @@ pub(crate) fn publish_assisted_interaction(
         &context.camera,
         context.camera_settings.perspective(),
         &state,
-        identity,
+        policy_identity(&context.world, &context.clock),
         |packet| {
             context
                 .network
@@ -114,14 +128,6 @@ pub(crate) fn publish_assisted_interaction(
             |id| context.collisions.block_identifier(mode, id),
             |id| context.collisions.block_tags(mode, id),
         );
-        if state.settings().is_some() {
-            movement.publish_interaction_aim(
-                tick,
-                frame
-                    .interaction_direction()
-                    .map(|direction| direction.to_array()),
-            );
-        }
     }
     if frame.skipped_queries != previous_queries
         && (previous_queries == 0 || previous_queries / 64 != frame.skipped_queries / 64)

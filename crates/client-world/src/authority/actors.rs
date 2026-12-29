@@ -256,11 +256,10 @@ impl WorldAuthority {
     /// Samples one actor's shadow volume source at the render frame's interpolation fraction.
     pub fn actor_shadow_caster(
         &self,
-        runtime_id: u64,
+        actor: &ActorSnapshot,
         partial_tick: f32,
     ) -> Option<crate::ActorShadowCaster> {
-        self.actors
-            .shadow_caster(self.actors.get(runtime_id)?, partial_tick)
+        self.actors.shadow_caster(actor, partial_tick)
     }
 
     /// Sets the view `[pitch, yaw]` (degrees) that camera-facing billboard rigs sample per tick.
@@ -548,15 +547,24 @@ impl WorldAuthority {
             .block_entity_candidates_into(partial_tick, candidates);
     }
     /// End crystal beams with interpolated endpoints and actor animation age.
-    pub fn crystal_beams(&self, partial_tick: f32) -> Vec<crate::CrystalBeamView> {
+    pub fn crystal_beams(
+        &self,
+        partial_tick: f32,
+    ) -> impl Iterator<Item = crate::CrystalBeamView> + '_ {
         self.actors.crystal_beams(partial_tick)
     }
     /// Dying dragon body centers and ray parameters at the supplied frame fraction.
-    pub fn dragon_death_rays(&self, partial_tick: f32) -> Vec<crate::DragonDeathView> {
+    pub fn dragon_death_rays(
+        &self,
+        partial_tick: f32,
+    ) -> impl Iterator<Item = crate::DragonDeathView> + '_ {
         self.actors.dragon_death_rays(partial_tick)
     }
     /// Loyalty ropes from thrown tridents to their present owners at the frame fraction.
-    pub fn loyalty_ropes(&self, partial_tick: f32) -> Vec<crate::LoyaltyRopeView> {
+    pub fn loyalty_ropes(
+        &self,
+        partial_tick: f32,
+    ) -> impl Iterator<Item = crate::LoyaltyRopeView> + '_ {
         self.actors.loyalty_ropes(partial_tick)
     }
     /// Replaces `ropes` with fishing lines and leads at their interpolated endpoints.
@@ -664,6 +672,10 @@ impl WorldAuthority {
     /// Iterates the retained actor rigs for presentation.
     pub fn actor_rigs(&self) -> impl Iterator<Item = ActorRigSnapshot<'_>> {
         self.actors.actor_rigs()
+    }
+    /// Equal revisions mean the completed actor particle controllers have not changed.
+    pub fn particle_controller_revision(&self) -> u64 {
+        self.actors.particle_controller_revision()
     }
     /// Borrows controller states that completed authored actor animation evaluation.
     pub fn actor_particle_controllers(

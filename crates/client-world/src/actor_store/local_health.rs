@@ -88,6 +88,10 @@ impl ActorStore {
                 }
             }
         } else {
+            self.update_unspawned_local_actor(runtime_id, |actor, _, _| {
+                actor.apply_attributes(std::slice::from_ref(&health));
+                actor.sync_status_from_health();
+            });
             self.vitals.pending_local_health = Some(health);
             if dropped {
                 let pending = self

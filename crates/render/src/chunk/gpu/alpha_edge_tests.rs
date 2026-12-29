@@ -200,7 +200,10 @@ fn render_edge(gpu: &Gpu, held: bool, samples: u32, back: bool) -> Vec<u8> {
             }
             .entries(),
         );
-        entries.push(buffer_entry(27, &lightmap));
+        entries.push(wgpu::BindGroupEntry {
+            binding: 27,
+            resource: wgpu::BindingResource::TextureView(&lightmap),
+        });
         entries
     } else {
         vec![
@@ -219,7 +222,10 @@ fn render_edge(gpu: &Gpu, held: bool, samples: u32, back: bool) -> Vec<u8> {
                 binding: crate::material_shader::NATIVE_LEAF_SAMPLER_BINDING,
                 resource: wgpu::BindingResource::Sampler(&bounded_sampler),
             },
-            buffer_entry(27, &lightmap),
+            wgpu::BindGroupEntry {
+                binding: 27,
+                resource: wgpu::BindingResource::TextureView(&lightmap),
+            },
         ]
     };
     gpu.render_with_samples(

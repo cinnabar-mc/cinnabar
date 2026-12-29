@@ -19,20 +19,28 @@ pub(crate) fn flush_hotbar_selection(
     network: Res<NetworkHandle<PackApplication>>,
     mut fatal_error: ResMut<FatalError>,
     input: Option<Res<client_state::SemanticInputSnapshot>>,
+    controls: Option<Res<client_state::GameplayScreenControls>>,
+    block_use: Option<Res<client_interaction::block_use::BlockUseRuntime>>,
+    melee: Option<Res<client_interaction::melee::MeleeRuntime>>,
 ) {
     let Some(input) = input.as_ref().and_then(|input| input.snapshot()) else {
         return;
     };
-    let hand_action = [
-        semantic_input::Action::Attack,
-        semantic_input::Action::Use,
-        semantic_input::Action::PickItem,
-    ]
-    .into_iter()
-    .any(|action| {
-        let phase = input.phases[action as usize];
-        phase.pressed || phase.held || phase.released
-    });
+    // The screen can report a pick independently of the semantic action.
+    // A press waiting for movement may also outlive its release frame.
+    let hand_action = controls.is_some_and(|controls| controls.pick_block_pressed)
+        || block_use.is_some_and(|runtime| runtime.press_pending())
+        || melee.is_some_and(|runtime| runtime.press_pending())
+        || [
+            semantic_input::Action::Attack,
+            semantic_input::Action::Use,
+            semantic_input::Action::PickItem,
+        ]
+        .into_iter()
+        .any(|action| {
+            let phase = input.phases[action as usize];
+            phase.pressed || phase.held || phase.released
+        });
     // Borrowing the player mutably with nothing to announce would mark it changed for the UI frame.
     if input.ordered.is_some()
         || !hand_action

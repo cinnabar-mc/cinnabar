@@ -495,7 +495,7 @@ fn raster_batch_in_scene(
         },
         wgpu::BindGroupEntry {
             binding: 20,
-            resource: lightmap.as_entire_binding(),
+            resource: wgpu::BindingResource::TextureView(&lightmap),
         },
         wgpu::BindGroupEntry {
             binding: 21,
@@ -529,7 +529,9 @@ fn raster_batch_in_scene(
             fragment: state.actor_fragment.unwrap_or("actor_fragment"),
             vertices: vertices.clone(),
             bindings: &bindings,
-            blend: render::actor_material_blend_state(&material.raster()),
+            blend: state
+                .actor_blend
+                .or_else(|| render::actor_material_blend_state(&material.raster())),
             write_depth: state.actor_fragment.is_none() && material.raster().depth.write,
         })
         .collect();
@@ -581,13 +583,13 @@ fn raster_batch_in_scene(
             label: Some("actor fixture binding contract"),
             entries: &entries,
         });
-    let point_light_layout = gpu.point_light_layout();
+    let lighting_layout = gpu.lighting_layout();
     let state = gpu_snapshot::RasterState {
         layout: Some(
             gpu.device
                 .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                     label: Some("actor fixture pipeline"),
-                    bind_group_layouts: &[Some(&layout), Some(&point_light_layout)],
+                    bind_group_layouts: &[Some(&layout), Some(&lighting_layout)],
                     ..Default::default()
                 }),
         ),

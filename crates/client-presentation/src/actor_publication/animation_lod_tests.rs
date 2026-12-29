@@ -106,3 +106,46 @@ fn paced_poses_leave_roots_picks_and_hit_boxes_byte_identical() {
         assert_ne!(first, last, "held bodies keep moving");
     }
 }
+
+/// A tier fills nearest first, whether a player is posed at once or in the batch.
+#[test]
+fn a_farther_covered_player_never_lowers_a_nearer_players_tier() {
+    /// Players the high tier holds before the next drops to medium.
+    const HIGH: u64 = 20;
+    const FAR: u64 = HIGH + 1;
+    let (assets, artwork) = catalog(Some("query.frame_alpha < 0.75"), true, "Geometry.default");
+    // Beside the view ray and 8 to 16 blocks away, where only the tier's size decides.
+    let mut stream = crowd_world(
+        &assets,
+        FAR,
+        |id| skin(id, false),
+        |id| [3.0, 0.0, -7.6 - id as f32 * 0.35],
+    );
+    stream.set_actor_camera_position(Vec3::Y.to_array());
+    stream.set_actor_camera_rotation([0.0, 180.0]);
+    let mut caches = Caches {
+        coverage: vec![FAR],
+        ..Default::default()
+    };
+    let mut held = Vec::new();
+    for index in 0..8_u64 {
+        // Each frame draws the layer the last one hid, so a held pose shows.
+        let alpha = if index % 2 == 0 { 0.5 } else { 0.9 };
+        caches.animation_lod = Some(actor_animation::AnimationLod::at_fps(
+            index,
+            FAR as usize,
+            60,
+        ));
+        let (mut sampled, _) = caches.sample(&stream, &artwork, alpha);
+        let frame = sampled.render_frame.as_mut().unwrap();
+        let work = frame.animation_work();
+        assert_eq!(
+            (work.high, work.medium),
+            (HIGH as usize, 1),
+            "frame {index}"
+        );
+        held.extend((1..=FAR).filter(|&id| frame.layers(id).unwrap().is_empty() != (alpha > 0.75)));
+    }
+    assert!(!held.is_empty(), "the medium tier skips frames");
+    assert!(held.iter().all(|&id| id == FAR), "held {held:?}");
+}

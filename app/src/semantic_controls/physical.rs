@@ -249,6 +249,17 @@ struct TranslatedDeviceFrame {
     ignored_touches: usize,
 }
 
+/// Raw buttons can share a binding. The frame carries sets of codes, while the
+/// ordered event stream keeps every transition, including those aliases.
+fn mouse_codes<'a>(buttons: impl Iterator<Item = &'a MouseButton>) -> Vec<u8> {
+    let mut codes = buttons
+        .filter_map(|button| mouse_button_code(*button))
+        .collect::<Vec<_>>();
+    codes.sort_unstable();
+    codes.dedup();
+    codes
+}
+
 fn translate_device_frame(inputs: SemanticPhysicalInputs) -> TranslatedDeviceFrame {
     let SemanticPhysicalInputs {
         window,
@@ -292,17 +303,11 @@ fn translate_device_frame(inputs: SemanticPhysicalInputs) -> TranslatedDeviceFra
                 .collect::<Vec<_>>();
             keyboard_keys.sort_unstable();
             keyboard_keys.dedup();
-            let mut buttons = mouse_buttons
-                .get_pressed()
-                .filter_map(|button| mouse_button_code(*button))
-                .collect::<Vec<_>>();
-            buttons.sort_unstable();
-            buttons.dedup();
             let sampled_key = |key| keys.pressed(key) || keys.just_pressed(key);
             KeyboardMouseFrame {
                 activity_sequence: 0,
                 keys: keyboard_keys,
-                mouse_buttons: buttons,
+                mouse_buttons: mouse_codes(mouse_buttons.get_pressed()),
                 key_edges: ButtonEdges {
                     pressed: keys
                         .get_just_pressed()
@@ -314,14 +319,8 @@ fn translate_device_frame(inputs: SemanticPhysicalInputs) -> TranslatedDeviceFra
                         .collect(),
                 },
                 mouse_edges: ButtonEdges {
-                    pressed: mouse_buttons
-                        .get_just_pressed()
-                        .filter_map(|button| mouse_button_code(*button))
-                        .collect(),
-                    released: mouse_buttons
-                        .get_just_released()
-                        .filter_map(|button| mouse_button_code(*button))
-                        .collect(),
+                    pressed: mouse_codes(mouse_buttons.get_just_pressed()),
+                    released: mouse_codes(mouse_buttons.get_just_released()),
                 },
                 mouse_motion: mouse_motion.delta.to_array(),
                 modifiers: ModifierChord {

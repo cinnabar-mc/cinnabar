@@ -16,6 +16,7 @@ pub(crate) use grid::ConnectivityGrid;
 pub(crate) use incremental::update_visible;
 pub use rebuild::{CaveRebuildStats, CaveVisibilityRebuild};
 pub use visible_set::CaveVisibleSet;
+pub(crate) use visible_set::KeptColumns;
 
 use grid::Slot;
 
@@ -234,6 +235,15 @@ impl CaveVisibilityScratch {
         if fresh != 0 {
             self.stack.push((key, fresh));
         }
+    }
+
+    /// Shows exactly `kept` whole, besides what searches find, from this update on.
+    pub(crate) fn keep_columns(&mut self, visible: &mut CaveVisibleSet, kept: &KeptColumns) {
+        visible.keep(
+            kept.clone(),
+            &mut self.added_visible,
+            &mut self.removed_visible,
+        );
     }
 
     /// Newly visible keys from the latest incremental update, without scanning resident keys.

@@ -15,7 +15,7 @@ use bevy::{
     diagnostic::{DiagnosticPath, DiagnosticsStore},
     ecs::system::SystemParam,
     log::info,
-    prelude::{Local, Query, Res, ResMut, Time, Vec3},
+    prelude::{DetectChanges, Local, Query, Res, ResMut, Time, Vec3},
     time::Real,
 };
 use render_scene::{
@@ -128,6 +128,32 @@ pub(crate) fn send_player_auth_inputs(
     if acceptance.deadline_reached(Instant::now()) {
         movement.begin_terminal_drain();
     }
+    if network.closed_command_has_pending_control() {
+        metrics.0.record_outbound_movement_telemetry(
+            movement.sent_physics_packet_count(),
+            movement.pending_count(),
+            movement.pending_authority_fault().is_some(),
+        );
+        return;
+    }
+    let session = movement.interaction_authority_identity().0;
+    if let Some(runtime) = item_use.as_deref_mut() {
+        runtime.synchronize(session.get());
+    }
+    if held_equipment.idle(&movement)
+        && !player_runtime.is_changed()
+        && player_runtime
+            .inventory
+            .pending_hotbar_selection()
+            .is_none()
+    {
+        metrics.0.record_outbound_movement_telemetry(
+            movement.sent_physics_packet_count(),
+            0,
+            movement.pending_authority_fault().is_some(),
+        );
+        return;
+    }
     let trace = bridge::latency_trace::active();
     let evidence_context = input
         .snapshot()
@@ -157,15 +183,6 @@ pub(crate) fn send_player_auth_inputs(
                 free_camera_packet_count: movement.sent_free_camera_packet_count(),
             }
         });
-    if network.closed_command_has_pending_control() {
-        metrics.0.record_outbound_movement_telemetry(
-            movement.sent_physics_packet_count(),
-            movement.pending_count(),
-            movement.pending_authority_fault().is_some(),
-        );
-        return;
-    }
-    let session = movement.interaction_authority_identity().0;
     let use_selection = gameplay::mining::verified_selection(&player_runtime);
     let use_animation =
         use_selection
@@ -178,9 +195,6 @@ pub(crate) fn send_player_auth_inputs(
                     selected,
                 )
             });
-    if let Some(runtime) = item_use.as_deref_mut() {
-        runtime.synchronize(session.get());
-    }
     let local_runtime_id = client_world
         .stream()
         .map(|stream| stream.local_player_runtime_id());

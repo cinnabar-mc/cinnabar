@@ -816,7 +816,7 @@ fn render_cases(gpu: &Gpu, cases: Vec<Case>) {
             },
             wgpu::BindGroupEntry {
                 binding: 20,
-                resource: lightmap.as_entire_binding(),
+                resource: wgpu::BindingResource::TextureView(&lightmap),
             },
             wgpu::BindGroupEntry {
                 binding: 21,

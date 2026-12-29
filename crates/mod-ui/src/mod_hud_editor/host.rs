@@ -25,6 +25,7 @@ impl HudEditor {
             open: true,
             result: None,
             viewport: [0.; 2],
+            toolbar_scale: 1.,
             catalog: None,
             screen: CachedScreen::default(),
             data: Arc::new(DataSource::new()),

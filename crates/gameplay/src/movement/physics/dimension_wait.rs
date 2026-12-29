@@ -103,6 +103,7 @@ impl LocalPhysicsController {
             });
         }
         if frame.completed_ticks > 0 {
+            self.view.previous_aim = Some(sim::upright_aim([yaw, context.pitch]));
             // Only a held tick consumes a server impulse or a teleport's skipped travel.
             state.velocity = Vec3::ZERO;
             self.corrections.writes.forget_frames();

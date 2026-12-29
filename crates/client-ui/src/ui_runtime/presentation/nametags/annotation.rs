@@ -3,19 +3,13 @@
 use super::super::nametag_atlas::AtlasLine;
 use super::*;
 use std::sync::LazyLock;
-use ui::mod_presentation::{NametagStyle, SpanPosition, Spans};
+use ui::mod_presentation::{SpanPosition, Spans};
 
 static SPACE: LazyLock<Arc<str>> = LazyLock::new(|| Arc::from(" "));
 
 /// Pins span glyphs, and the gap beside the name, before this frame captures any atlas UVs.
 pub(super) fn texts(spans: &Spans) -> impl Iterator<Item = &Arc<str>> {
     spans.texts().chain(std::iter::once(&*SPACE))
-}
-
-/// Reserves one coloured run per span and, for spans on their own line, its backing plate.
-pub(super) fn record_budget(spans: &Spans, style: Option<&NametagStyle>) -> usize {
-    spans.spans.len() * style::record_cost(style, false)
-        + usize::from(own_line(spans.position)) * style::record_cost(style, true)
 }
 
 /// Whether spans take their own line, above or below the name, instead of extending its first

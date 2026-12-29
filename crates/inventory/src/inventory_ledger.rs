@@ -69,6 +69,7 @@ pub(crate) mod registry;
 #[cfg(test)]
 mod request_tests;
 mod response;
+mod restatement;
 mod revisions;
 mod screen_actions;
 mod trading;
@@ -433,6 +434,12 @@ impl PlayerInventoryLedger {
     #[must_use]
     pub fn window_kind(&self) -> Option<protocol::WindowKind> {
         Some(self.storage.as_ref()?.kind)
+    }
+
+    /// Whether the player closed the window and it only waits for its last requests to settle.
+    #[must_use]
+    pub fn window_closing(&self) -> bool {
+        self.storage.as_ref().is_some_and(|storage| storage.closing)
     }
 
     /// Where the open window's container sits in the world.

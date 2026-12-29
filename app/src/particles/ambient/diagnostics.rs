@@ -24,6 +24,15 @@ pub(super) struct Diagnostics {
 }
 
 impl Diagnostics {
+    /// Defer the report until a tick has fresh effect and view facts.
+    pub(super) fn idle(&mut self, elapsed: Duration) {
+        if self.enabled {
+            self.elapsed = self.elapsed.saturating_add(elapsed);
+        } else if !self.elapsed.is_zero() {
+            *self = Self::default();
+        }
+    }
+
     pub(super) fn report(
         &mut self,
         elapsed: Duration,
