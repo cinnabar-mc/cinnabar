@@ -96,7 +96,7 @@ fn extension_package() -> (&'static str, &'static str) {
 }
 
 /// Encodes a core module as a component of the real `extension` world.
-fn encode_extension(module: &str) -> Vec<u8> {
+pub(super) fn encode_extension(module: &str) -> Vec<u8> {
     let mut module = wat::parse_str(module).expect("terrain guest WAT");
     let mut resolve = wit_parser::Resolve::default();
     resolve.push_str("session.wit", SESSION_WIT).unwrap();
