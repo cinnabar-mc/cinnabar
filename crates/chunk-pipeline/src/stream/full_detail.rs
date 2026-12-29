@@ -26,8 +26,11 @@ pub(super) struct FullDetail {
     checkpoint: Option<DetailCheckpoint>,
     /// Near-drawn columns past the band, still meshed until far terrain covers them.
     handoffs: BTreeMap<ChunkKey, Handoff>,
-    /// The connectivity generation of the latest addition to `handoffs`.
-    handoff_revision: u64,
+    /// Every handoff, plus withdrawn columns until the renderer has given up their meshes, which
+    /// it still draws while they fade.
+    leaving: BTreeSet<ChunkKey>,
+    /// The connectivity generation of the latest change to `leaving`.
+    leaving_revision: u64,
     /// The radius changed and its scan has not visited every column yet.
     limit_changing: bool,
     scan: Option<DetailScan>,
@@ -162,19 +165,54 @@ impl WorldStream {
         self.full_detail.limit_changing
     }
 
-    /// Changes whenever a column starts handing over to far terrain.
-    pub(super) const fn handoff_revision(&self) -> u64 {
-        self.full_detail.handoff_revision
+    /// Changes whenever [`Self::leaving_sections`] does.
+    pub(super) const fn leaving_revision(&self) -> u64 {
+        self.full_detail.leaving_revision
     }
 
-    /// Near meshes still on screen in columns far terrain does not cover yet.
-    pub(super) fn handoff_meshes(&self) -> impl Iterator<Item = SubChunkKey> + '_ {
+    /// Every section, meshed yet or not, of columns the renderer may still draw on their way out.
+    pub(super) fn leaving_sections(&self) -> impl Iterator<Item = SubChunkKey> + '_ {
         self.full_detail
-            .handoffs
-            .keys()
-            .flat_map(|column| self.residency.resident.column(*column))
-            .filter(|key| self.mesh.sections.is_presented(**key))
-            .copied()
+            .leaving
+            .iter()
+            .flat_map(|column| self.column_heights(*column))
+    }
+
+    /// Every section height of `column`, loaded or not.
+    fn column_heights(&self, column: ChunkKey) -> impl Iterator<Item = SubChunkKey> + use<> {
+        self.dimension_range(column.dimension)
+            .into_iter()
+            .flat_map(move |range| {
+                (0..range.sub_chunk_count).map(move |offset| {
+                    SubChunkKey::from_chunk(column, range.base_sub_chunk_y + offset as i32)
+                })
+            })
+    }
+
+    /// Starts or ends the protection of a column on its way out of near terrain.
+    fn set_leaving(&mut self, column: ChunkKey, leaving: bool) {
+        let changed = if leaving {
+            self.full_detail.leaving.insert(column)
+        } else {
+            self.full_detail.leaving.remove(&column)
+        };
+        if changed {
+            self.bump_connectivity_generation();
+            self.full_detail.leaving_revision = self.residency.connectivity_generation;
+        }
+    }
+
+    /// Ends a withdrawn column's protection once the renderer has acknowledged every removal,
+    /// which it does only after the meshes have faded.
+    pub(super) fn note_mesh_acknowledged(&mut self, column: ChunkKey) {
+        if self.full_detail.leaving.contains(&column)
+            && !self.full_detail.handoffs.contains_key(&column)
+            && self
+                .column_heights(column)
+                .all(|key| self.mesh.revisions.dirty(key).is_none())
+        {
+            self.set_leaving(column, false);
+        }
     }
 
     /// True when `column` is meshed and uploaded; every column is without a radius.
@@ -185,6 +223,11 @@ impl WorldStream {
 
     /// Light is solved one column past full detail, so edge meshes sample current light.
     pub(super) fn wants_light(&self, column: ChunkKey) -> bool {
+        self.borders_full_detail(column)
+    }
+
+    /// True within or beside full detail, leaving out columns on their way out of it.
+    pub(super) fn borders_full_detail(&self, column: ChunkKey) -> bool {
         self.full_detail.radius.is_none()
             || (-1..=1).any(|dx| {
                 (-1..=1).any(|dz| {
@@ -322,6 +365,7 @@ impl WorldStream {
                         self.refresh_full_detail_column(column);
                         self.connect_air(column);
                         self.full_detail.handoffs.remove(&column);
+                        self.set_leaving(column, false);
                     }
                     self.full_detail.insert_column(column);
                 }
@@ -384,6 +428,7 @@ impl WorldStream {
             .collect();
         self.full_detail.insert_column(column);
         self.full_detail.handoffs.remove(&column);
+        self.set_leaving(column, false);
         self.refresh_full_detail_column(column);
         for neighbour in unconnected {
             self.connect_air(neighbour);
@@ -420,8 +465,7 @@ impl WorldStream {
         if self.column_has_published_mesh(column) {
             let handoff = self.pending_handoff();
             self.full_detail.handoffs.insert(column, handoff);
-            self.bump_connectivity_generation();
-            self.full_detail.handoff_revision = self.residency.connectivity_generation;
+            self.set_leaving(column, true);
             self.note_far_column_complete(column);
         } else {
             self.withdraw_full_detail_column(column);

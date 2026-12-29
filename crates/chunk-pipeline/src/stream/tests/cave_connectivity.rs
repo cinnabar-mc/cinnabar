@@ -239,7 +239,13 @@ fn far_air_neither_joins_nor_changes_the_cave_graph() {
             stream.record_known_air(SubChunkKey::new(0, x, 0, 0));
             stream.mark_dirty_exact(SubChunkKey::new(0, x, 0, 0), Instant::now());
         }
-        stream.dispatch_mesh_jobs([0.0; 3], 0);
+        stream.dispatch_mesh_jobs_with_limits([0.0; 3], 0, 64);
+        let removed: BTreeSet<_> = stream
+            .take_mesh_changes()
+            .iter()
+            .map(|change| change.key().x)
+            .collect();
+        assert_eq!(removed, BTreeSet::from_iter(6..=30), "far air publishes");
         stream.evict_column(ChunkKey::new(0, 30, 0));
         assert_eq!(stream.connectivity_generation(), generation);
         assert_eq!(stream.residency.connectivity.len(), 6);

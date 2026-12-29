@@ -146,16 +146,56 @@ fn a_due_superset_rebuild_runs_on_the_worker_while_the_superset_stays_drawn() {
     test.assert_exact(key(0), &graph);
 }
 
+/// A plane needing more exits than one update may explore, and two sections apart from it and
+/// each other.
+fn large_region_and_two_islands() -> (ConnectivityGrid, [SubChunkKey; 3]) {
+    let plane = (0..30).flat_map(|x| (0..30).map(move |z| SubChunkKey::new(0, x, 0, z)));
+    let [large, small, hidden] = [0, 10, 14].map(|y| SubChunkKey::new(0, 0, y, 0));
+    let sections = plane.chain([small, hidden]);
+    let graph = grid(sections.map(|key| (key, FaceConnectivity::all())));
+    (graph, [large, small, hidden])
+}
+
+/// The region left behind stays until the worker replies; nothing hidden from both cameras shows.
+#[test]
+fn a_direct_move_from_a_large_region_to_a_small_one_shows_nothing_else() {
+    let (graph, [large, small, hidden]) = large_region_and_two_islands();
+    let mut test = Controlled::new();
+    assert!(test.step(large, &graph));
+    assert!(!test.allows(small) && !test.allows(hidden));
+    assert!(!test.step(small, &graph));
+    assert!(test.allows(small) && test.allows(large));
+    assert!(!test.allows(hidden));
+    test.finish();
+    assert!(test.step(small, &graph));
+    test.assert_exact(small, &graph);
+    assert!(!test.allows(large));
+}
+
+/// A region too large to add in one update is not published in part: everything shows until the
+/// worker replies.
+#[test]
+fn a_direct_move_into_a_region_past_the_budget_hides_nothing() {
+    let (graph, [large, small, hidden]) = large_region_and_two_islands();
+    let mut test = Controlled::new();
+    assert!(test.step(small, &graph));
+    assert!(!test.allows(large));
+    assert!(test.step(large, &graph));
+    let budget = graph.cell_count() / CELLS_PER_INLINE_EXIT;
+    let explored = test.scratch.work().explored_exits;
+    assert!((budget - 6..=budget + CAMERA_PROOF_BUDGET).contains(&explored));
+    assert!(graph.keys().all(|key| test.allows(key)));
+    assert!(!test.scratch.is_exact());
+    test.finish();
+    assert!(test.step(large, &graph));
+    test.assert_exact(large, &graph);
+    assert!(!test.allows(small) && !test.allows(hidden));
+}
+
 #[test]
 fn an_invalidating_move_after_a_large_search_publishes_without_showing_everything() {
-    let mut sections: Vec<_> = (0..30)
-        .flat_map(|x| (0..30).map(move |z| (SubChunkKey::new(0, x, 0, z), FaceConnectivity::all())))
-        .collect();
-    let small = SubChunkKey::new(0, 0, 10, 0);
-    sections.push((small, FaceConnectivity::all()));
-    let graph = grid(sections);
+    let (graph, [large, small, _]) = large_region_and_two_islands();
     let mut test = Controlled::new();
-    let large = SubChunkKey::new(0, 0, 0, 0);
     assert!(test.step(large, &graph));
     assert!(test.scratch.work().explored_exits > graph.cell_count() / CELLS_PER_INLINE_EXIT);
     // Outside the graph no proof survives, so the next search starts over.
@@ -460,7 +500,8 @@ fn a_kept_neighbour_stays_visible_after_the_camera_leaves_it() {
         assert!(test.allows(diagonal));
         if kept {
             let keys = [diagonal].into_iter();
-            test.scratch.keep_visible(&mut test.visible, 1, keys);
+            let visible = &mut test.visible;
+            test.scratch.keep_visible(visible, false, 1, keys);
         }
         assert!(!test.step(key(4), &graph));
         assert_eq!(test.allows(diagonal), kept);

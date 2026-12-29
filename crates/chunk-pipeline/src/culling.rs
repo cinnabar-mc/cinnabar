@@ -243,14 +243,19 @@ impl CaveVisibilityScratch {
         self.kept_revision != revision
     }
 
-    /// Shows `keys` whatever the search found, until a later search replaces `visible`.
+    /// Shows `keys` whatever the search found. Unless the search just filled `visible`, it may
+    /// still hold keys kept before, so it is a superset until the next one replaces it.
     pub(crate) fn keep_visible(
         &mut self,
         visible: &mut CaveVisibleSet,
+        searched: bool,
         revision: u64,
         keys: impl Iterator<Item = SubChunkKey>,
     ) {
         self.kept_revision = revision;
+        if !searched {
+            self.mark_superset();
+        }
         self.added_visible
             .extend(keys.filter(|key| visible.keep(*key)));
     }

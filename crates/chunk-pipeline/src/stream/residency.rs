@@ -281,6 +281,10 @@ impl WorldStream {
         for key in mesh_dirty {
             self.invalidate_retirement_neighbour(key, now);
         }
+        // Settled air publishes no removal, so a column of it has none left to wait for.
+        for &column in &columns {
+            self.note_mesh_acknowledged(column);
+        }
         if !retired.is_empty() || retired_indexes.is_some() {
             #[cfg(feature = "tracy")]
             let _zone = tracing::info_span!("stream.retire_drop_dispatch").entered();
