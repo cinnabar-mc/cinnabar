@@ -240,7 +240,7 @@ fn persistent_actor_emitter_stays_bounded_and_finishes_on_actor_removal() {
     assert_eq!(system.emitter_count(), crate::system::MAX_EMITTERS);
     assert!(system.live_particles() > 0);
     system.update_bound_emitters(|_| None);
-    assert!(system.bound_emitters().is_empty());
+    assert!(system.bound_emitters().next().is_none());
     assert!(system.live_particles() > 0);
     for _ in 0..9 {
         system.tick(0.25, &EmptyWorld);
