@@ -21,9 +21,9 @@ impl ChunkStore {
     /// Records that the client has simulated `tick`. Piston arm actors that arrive later
     /// continue from the progress their arm reached by then.
     ///
-    /// Every loaded column whose arm progress or shulker box lids differ between the previous tick and `tick`
-    /// takes a new collision revision. A clock that restarts lower re-anchors every arm at
-    /// the progress it had reached.
+    /// Every loaded column whose arm progress or shulker box lids differ between the previous
+    /// tick and `tick` takes a new collision revision. A clock that restarts lower re-anchors
+    /// every arm and lid at the progress it had reached.
     pub fn set_simulation_tick(&mut self, tick: u64) -> Result<(), CollisionRevisionError> {
         let previous = self.simulation_tick;
         if tick < previous {

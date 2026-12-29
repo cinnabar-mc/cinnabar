@@ -296,31 +296,6 @@ impl BlockEntityNbt {
         Some(*motion)
     }
 
-    /// The lid of a shulker box.
-    #[must_use]
-    pub const fn shulker_lid(&self) -> Option<ShulkerLid> {
-        match &self.shape_actor {
-            ShapeActor::ShulkerBox(lid) => Some(*lid),
-            _ => None,
-        }
-    }
-
-    /// Goes on with the lid motion of `previous`, the actor this one replaces.
-    pub(crate) fn keep_lid(&mut self, previous: Option<&Self>) {
-        if let ShapeActor::ShulkerBox(lid) = &mut self.shape_actor
-            && let Some(previous) = previous.and_then(Self::shulker_lid)
-        {
-            *lid = lid.continuing(previous);
-        }
-    }
-
-    /// Replaces a shulker box's lid.
-    pub(crate) fn set_shulker_lid(&mut self, replacement: ShulkerLid) {
-        if let ShapeActor::ShulkerBox(lid) = &mut self.shape_actor {
-            *lid = replacement;
-        }
-    }
-
     /// Replaces a piston arm actor's client motion.
     pub(crate) fn set_piston_motion(&mut self, replacement: PistonMotion) {
         if let ShapeActor::Piston { motion, .. } = &mut self.shape_actor {

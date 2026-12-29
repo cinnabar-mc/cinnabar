@@ -3,6 +3,8 @@
 //! A block event opens or closes the lid. Each client tick first stretches the collision box by
 //! how far the lid is open, then moves the lid by one step.
 
+use super::{BlockEntityNbt, ShapeActor};
+
 /// Share of the way the lid moves in each tick.
 const STEP: f32 = 0.05;
 /// Ticks after which every motion has reached its end, with one spare for the rounding of its sum.
@@ -30,7 +32,7 @@ impl ShulkerLid {
     }
 
     /// This facing with the motion of the box it replaces.
-    pub(super) const fn continuing(self, previous: Self) -> Self {
+    const fn continuing(self, previous: Self) -> Self {
         Self {
             facing: self.facing,
             ..previous
@@ -93,5 +95,32 @@ impl ShulkerLid {
             open = (open + step).clamp(0.0, 1.0);
         }
         open
+    }
+}
+
+impl BlockEntityNbt {
+    /// The lid of a shulker box.
+    #[must_use]
+    pub const fn shulker_lid(&self) -> Option<ShulkerLid> {
+        match &self.shape_actor {
+            ShapeActor::ShulkerBox(lid) => Some(*lid),
+            _ => None,
+        }
+    }
+
+    /// Goes on with the lid motion of `previous`, the actor this one replaces.
+    pub(crate) fn keep_lid(&mut self, previous: Option<&Self>) {
+        if let ShapeActor::ShulkerBox(lid) = &mut self.shape_actor
+            && let Some(previous) = previous.and_then(Self::shulker_lid)
+        {
+            *lid = lid.continuing(previous);
+        }
+    }
+
+    /// Replaces a shulker box's lid.
+    pub(crate) fn set_shulker_lid(&mut self, replacement: ShulkerLid) {
+        if let ShapeActor::ShulkerBox(lid) = &mut self.shape_actor {
+            *lid = replacement;
+        }
     }
 }
