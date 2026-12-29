@@ -8,6 +8,7 @@ use std::{collections::BTreeMap, sync::Arc};
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Inputs {
     factory: u8,
+    pub(super) boss_rows: Vec<usize>,
     globals: Vec<(HudText, Arc<str>)>,
 }
 
@@ -23,12 +24,26 @@ impl Inputs {
         inputs
     }
 
+    /// A boss title may be read by a non-drawing panel on behalf of a label elsewhere.
+    pub(super) fn collection(collection: &str, row: usize) -> Self {
+        let mut inputs = Self::default();
+        if collection == "boss_bars" {
+            inputs.boss_rows.push(row);
+        }
+        inputs
+    }
+
     /// Gather the sources from the same bag or controller the expression read.
     pub(super) fn view(node: &Node, source: &Source, fallback: Option<&super::DataSource>) -> Self {
         let mut result = Self::default();
         for name in source.properties() {
             if let Some(inputs) = node.memory.hud_inputs.get(name) {
                 result.factory |= inputs.factory;
+                for &row in &inputs.boss_rows {
+                    if !result.boss_rows.contains(&row) {
+                        result.boss_rows.push(row);
+                    }
+                }
                 for entry in &inputs.globals {
                     if !result.globals.contains(entry) {
                         result.globals.push(entry.clone());
@@ -56,7 +71,7 @@ impl Inputs {
 impl Retained {
     /// An ordinary write replaces a prior HUD source even when both values look identical.
     pub(super) fn write_inputs(&mut self, target: &str, inputs: Inputs) {
-        if inputs.factory == 0 && inputs.globals.is_empty() {
+        if inputs.factory == 0 && inputs.globals.is_empty() && inputs.boss_rows.is_empty() {
             self.hud_inputs.remove(target);
         } else {
             self.hud_inputs.insert(target.to_owned(), inputs);

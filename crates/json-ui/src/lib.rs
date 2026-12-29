@@ -76,7 +76,7 @@ pub use emit::{
     Draw, DrawNode, RectOut, SpriteFilter, SpriteQuad, SpriteRepeat, StateGate, TextAlign, UvRect,
     color_value, emit, emit_gated,
 };
-pub use env::Env;
+pub use env::{Env, FactoryVars};
 pub use expr::{AxisContext, Length, Resolved, Term, Unit, length_from_value, parse_length};
 pub use form::{
     ActionElement, ActionForm, BoundedCatalogLibrary, ButtonImage, CachedLibrary, CatalogLibrary,

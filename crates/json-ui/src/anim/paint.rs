@@ -316,6 +316,16 @@ impl DrawNode {
 }
 
 impl DrawNode {
+    /// Text has a glyph alpha independent of control opacity, including locked labels.
+    pub fn paints_at_opacity(&self, opacity: f32) -> bool {
+        match &self.draw {
+            Draw::Text { color, .. } => {
+                (f32::from(color[3]) * opacity.clamp(0.0, 1.0)).round() > 0.0
+            }
+            _ => opacity > 0.0,
+        }
+    }
+
     /// Whether this draw shows at `now` or has yet to fade in, once every draw that may remove it
     /// was sampled: not after an animation destroyed it or left it transparent.
     pub fn lasts(
@@ -329,11 +339,12 @@ impl DrawNode {
             && drawn.dest.w > 0.0
             && drawn.dest.h > 0.0
             && !animator.is_destroyed(&self.key)
-            && (drawn.opacity > 0.0
-                || self
-                    .anim
-                    .as_ref()
-                    .is_some_and(|anim| animator.can_fade_in(anim)))
+            && (self.paints_at_opacity(drawn.opacity)
+                || self.paints_at_opacity(1.0)
+                    && self
+                        .anim
+                        .as_ref()
+                        .is_some_and(|anim| animator.can_fade_in(anim)))
     }
 }
 

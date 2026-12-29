@@ -62,7 +62,7 @@ pub trait ControlLibrary {
         &self,
         reference: &ControlRef,
         key: &str,
-        vars: &dyn Fn() -> BTreeMap<String, Value>,
+        vars: &dyn Fn() -> crate::FactoryVars,
     ) -> Option<ResolvedControl> {
         let _ = (key, vars);
         self.resolve(reference)
@@ -74,7 +74,7 @@ pub trait ControlLibrary {
         &self,
         reference: &ControlRef,
         key: &str,
-        vars: &dyn Fn() -> BTreeMap<String, Value>,
+        vars: &dyn Fn() -> crate::FactoryVars,
     ) -> Option<Arc<ResolvedControl>> {
         self.resolve_with(reference, key, vars).map(Arc::new)
     }
@@ -769,7 +769,9 @@ impl<'a> Binder<'a> {
         if let Some(resolved) = self.resolved.get(reference) {
             return resolved.clone();
         }
-        let resolved = self.lib.resolve_shared(reference, "", &BTreeMap::new);
+        let resolved = self
+            .lib
+            .resolve_shared(reference, "", &crate::FactoryVars::default);
         self.resolved.insert(reference.clone(), resolved.clone());
         resolved
     }

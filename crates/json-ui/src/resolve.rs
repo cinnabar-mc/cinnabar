@@ -14,6 +14,8 @@ use crate::tree::{ControlRef, Factory, ResolvedControl};
 pub(crate) const MAX_DEPTH: usize = 256;
 /// Property recording the `$vars` a factory's or grid's created controls see.
 pub(crate) const FACTORY_SCOPE: &str = "factory_scope";
+/// Captured aliases whose source cannot be inferred from the name.
+pub(crate) const FACTORY_CHANNELS: &str = "__factory_text_channels";
 /// A digest of [`FACTORY_SCOPE`], so equal scopes are recognised without comparing.
 pub(crate) const FACTORY_SCOPE_KEY: &str = "factory_scope_key";
 pub(crate) const MAX_NODES: usize = 200_000;
@@ -156,8 +158,15 @@ impl<'a> Resolver<'a> {
             .as_ref()
             .is_some_and(|factory| factory.control_name.is_some());
         if template || properties.contains_key("grid_item_template") {
-            let scope = self.local_scope(env);
-            let key = scope_key(&scope);
+            let captured = env.above(&self.root.clone().unwrap_or_default());
+            let scope = Value::Object(captured.values.into_iter().collect());
+            let key = scope_key(&scope, &captured.channels);
+            if !captured.channels.is_empty() {
+                properties.insert(
+                    FACTORY_CHANNELS.to_owned(),
+                    Value::Object(captured.channels),
+                );
+            }
             properties.insert(FACTORY_SCOPE.to_owned(), scope);
             properties.insert(FACTORY_SCOPE_KEY.to_owned(), Value::String(key));
         }
@@ -181,13 +190,6 @@ impl<'a> Resolver<'a> {
             children,
             factory,
         }
-    }
-
-    /// The variables `env` holds beyond the root scope, which the controls a
-    /// factory or grid creates resolve with, as they would inside it.
-    fn local_scope(&self, env: &Env) -> Value {
-        let root = self.root.clone().unwrap_or_default();
-        Value::Object(env.above(&root).into_iter().collect())
     }
 
     /// Link the control's animation references (named or inline, in the
@@ -542,10 +544,10 @@ impl<'a> Resolver<'a> {
 const MAX_BLOCK_HOPS: usize = 8;
 
 /// A stable digest of a scope's serialized vars.
-fn scope_key(scope: &Value) -> String {
+fn scope_key(scope: &Value, channels: &Map<String, Value>) -> String {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    serde_json::to_string(scope)
+    serde_json::to_string(&(scope, channels))
         .unwrap_or_default()
         .hash(&mut hasher);
     format!("{:016x}", hasher.finish())
@@ -570,12 +572,18 @@ fn build_properties(
         }
         if matches!(
             key.as_str(),
-            crate::hud::TEXT_SOURCE | crate::hud::CHILD_TEXT_SOURCES | crate::hud::BAG_TEXT_SOURCES
+            FACTORY_CHANNELS
+                | crate::hud::TEXT_SOURCE
+                | crate::hud::CHILD_TEXT_SOURCES
+                | crate::hud::BAG_TEXT_SOURCES
         ) {
             continue;
         }
         if matches!(key.as_str(), "property_bag" | "property_bag_for_children")
-            && let Some(bag) = value.as_object()
+            && let Some(bag) = value.as_object().or_else(|| {
+                // Structured variables are evaluated member by member during substitution.
+                env.get(value.as_str()?.strip_prefix('$')?)?.as_object()
+            })
         {
             let sources: serde_json::Map<_, _> = bag
                 .iter()

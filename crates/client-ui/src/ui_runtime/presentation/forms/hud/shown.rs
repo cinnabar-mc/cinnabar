@@ -172,7 +172,7 @@ impl UiPresentationRuntime {
         cache.refresh(&painted);
         let draws = cache
             .bar_draws
-            .get_or_insert_with(|| painted.screens.hud.collection_draws("boss_bars"));
+            .get_or_insert_with(|| painted.screens.hud.boss_bar_draws());
         let nodes = || {
             draws.iter().filter_map(|&(index, row)| {
                 Some((painted.screens.shown_hud_draw(index, painted.hidden)?, row))
@@ -207,7 +207,9 @@ impl UiPresentationRuntime {
             }
             *shown = match &mut preview {
                 Some(animator) => node.lasts(animator, painted.now, clocks),
-                None => node.alpha > 0.0 && node.dest.w > 0.0 && node.dest.h > 0.0,
+                None => {
+                    node.paints_at_opacity(node.alpha) && node.dest.w > 0.0 && node.dest.h > 0.0
+                }
             };
         }
         cache.bars.clear();

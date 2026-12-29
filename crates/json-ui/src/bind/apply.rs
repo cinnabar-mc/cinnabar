@@ -132,8 +132,15 @@ impl Binder<'_> {
                             .global(None, global)
                             .map(|v| (v.clone(), Inputs::global(global, v)));
                     }
-                    item.map(|item| &item.values)
-                        .or_else(|| self.data.collection_defaults.get(key))?
+                    if let Some(item) = item {
+                        return item
+                            .values
+                            .get(name)
+                            .map(|v| (v.clone(), Inputs::collection(collection, index as usize)));
+                    }
+                    self.data
+                        .collection_defaults
+                        .get(key)?
                         .get(name)
                         .map(|v| (v.clone(), Inputs::default()))
                 });

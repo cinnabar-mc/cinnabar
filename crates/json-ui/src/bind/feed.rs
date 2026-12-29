@@ -368,11 +368,7 @@ impl<'a> Binder<'a> {
         }
         let vars = || {
             let mut vars = factory_scope(scope);
-            vars.extend(
-                extra
-                    .iter()
-                    .map(|(name, value)| (name.clone(), value.clone())),
-            );
+            vars.extend(extra);
             vars
         };
         let resolved = self.lib.resolve_shared(reference, &cache_key.1, &vars);
@@ -382,14 +378,21 @@ impl<'a> Binder<'a> {
 }
 
 /// The `$vars` a factory or grid's created controls resolve with.
-pub(crate) fn factory_scope(control: &ResolvedControl) -> BTreeMap<String, Value> {
-    match control.properties.get(crate::resolve::FACTORY_SCOPE) {
+pub(crate) fn factory_scope(control: &ResolvedControl) -> crate::FactoryVars {
+    let values = match control.properties.get(crate::resolve::FACTORY_SCOPE) {
         Some(Value::Object(vars)) => vars
             .iter()
             .map(|(name, value)| (name.clone(), value.clone()))
             .collect(),
         _ => BTreeMap::new(),
-    }
+    };
+    let channels = control
+        .properties
+        .get(crate::resolve::FACTORY_CHANNELS)
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    crate::FactoryVars { values, channels }
 }
 
 /// A collection factory's instance count and the role each takes. Counts come from packs

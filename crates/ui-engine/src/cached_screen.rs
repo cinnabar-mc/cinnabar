@@ -444,9 +444,9 @@ impl CachedScreen {
         self.binding.text_derives_from(key, kind, current)
     }
 
-    /// Indices in the current draw list paired with the collection rows that own them.
-    pub fn collection_draws(&self, collection: &str) -> Vec<(usize, usize)> {
-        self.binding.collection_draws(collection, self.nodes())
+    /// Indices in the current draw list paired with the boss rows they show.
+    pub fn boss_bar_draws(&self) -> Vec<(usize, usize)> {
+        self.binding.boss_bar_draws(self.nodes())
     }
 
     /// Read a draw from this layout only when its state gates permit painting.

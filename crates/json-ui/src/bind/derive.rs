@@ -53,44 +53,65 @@ pub fn derives_from(root: &ResolvedControl, target: &str, inputs: &[&str]) -> Ve
 }
 
 impl BindState {
-    /// Match draw indices to their enclosing collection rows in one pass over the bound tree.
-    pub fn collection_draws(
-        &self,
-        collection: &str,
-        draws: &[crate::DrawNode],
-    ) -> Vec<(usize, usize)> {
-        fn collect_rows(node: &super::Node, collection: &str, rows: &mut HashMap<u64, usize>) {
+    /// Match draws to boss rows, including labels fed by a view outside the collection.
+    pub fn boss_bar_draws(&self, draws: &[crate::DrawNode]) -> Vec<(usize, usize)> {
+        struct Rows<'a> {
+            enclosing: Option<usize>,
+            text: &'a [usize],
+        }
+        fn collect_rows<'a>(node: &'a super::Node, rows: &mut HashMap<u64, Rows<'a>>) {
             // The saved scope precedes this control's own collection attachment.
             let scope = &node.scope;
-            let index = scope
+            let enclosing = scope
                 .parent_collection
                 .as_ref()
-                .filter(|(name, _)| name == collection)
+                .filter(|(name, _)| name == "boss_bars")
                 .and_then(|(_, grid)| super::attached_index(&node.src, *grid))
-                .or_else(|| scope.cursor.indices.get(collection).copied())
-                // Without a collection parent a standalone binding reads the first row.
-                .or_else(|| node.bindings.iter().any(|binding| matches!(
-                    &binding.kind, Kind::Collection { collection: source, .. } if source == collection
-                )).then_some(0));
-            if let Some(row) = index.and_then(|i| usize::try_from(i).ok()) {
-                rows.insert(node.key, row);
+                .or_else(|| scope.cursor.indices.get("boss_bars").copied())
+                // Standalone progress artwork can bind row zero without a parent collection.
+                .or_else(|| (node.src.prop("text").is_none() && node.bindings.iter().any(|binding|
+                    matches!(&binding.kind, Kind::Collection { collection, .. } if collection == "boss_bars")
+                )).then_some(0))
+                .and_then(|i| usize::try_from(i).ok());
+            let sources = node
+                .src
+                .prop("text")
+                .and_then(serde_json::Value::as_str)
+                .and_then(|name| node.memory.hud_inputs.get(name))
+                .map_or(&[][..], |inputs| inputs.boss_rows.as_slice());
+            if enclosing.is_some() || !sources.is_empty() {
+                rows.insert(
+                    node.key,
+                    Rows {
+                        enclosing,
+                        text: sources,
+                    },
+                );
             }
             for child in &node.children {
-                collect_rows(child, collection, rows);
+                collect_rows(child, rows);
             }
         }
         let mut rows = HashMap::new();
         if let Some(tree) = self.tree.as_deref() {
-            collect_rows(tree, collection, &mut rows);
+            collect_rows(tree, &mut rows);
         }
-        draws
-            .iter()
-            .enumerate()
-            .filter_map(|(index, draw)| {
-                let key = key_hash(KEY_ROOT, draw.key.as_bytes());
-                rows.get(&key).map(|row| (index, *row))
-            })
-            .collect()
+        let mut result = Vec::new();
+        for (index, draw) in draws.iter().enumerate() {
+            let key = key_hash(KEY_ROOT, draw.key.as_bytes());
+            if let Some(&Rows {
+                enclosing,
+                text: sources,
+            }) = rows.get(&key)
+            {
+                if !sources.is_empty() && matches!(draw.draw, crate::Draw::Text { .. }) {
+                    result.extend(sources.iter().map(|&row| (index, row)));
+                } else if let Some(row) = enclosing {
+                    result.push((index, row));
+                }
+            }
+        }
+        result
     }
 
     /// Whether this label uses the current HUD value, directly or through other controls.
