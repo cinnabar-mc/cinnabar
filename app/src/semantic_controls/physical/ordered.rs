@@ -66,9 +66,7 @@ pub(super) fn collect(
             }
             WindowEvent::MouseButtonInput(event) => {
                 event.window == window
-                    && !reserved.is_some_and(|controls| {
-                        controls.keys.contains(&format!("Mouse{:?}", event.button))
-                    })
+                    && !reserved.is_some_and(|controls| controls.withholds(event.button))
             }
             WindowEvent::MouseWheel(event) => {
                 event.window == window
