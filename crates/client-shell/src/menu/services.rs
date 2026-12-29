@@ -81,6 +81,7 @@ impl MenuRuntime {
                     options.update_preferences().channel,
                     options.value(CINNABAR_VISIBILITY_OPTION.id) != 0,
                 );
+                account.set_played_server(self.played(in_session));
                 account.set_xbox_presence(xbox_presence::state(
                     in_session,
                     player_runtime.facts.world_default_game_mode(),

@@ -1,10 +1,14 @@
 //! Sections of the server list, their saved order and visibility, and the rows they hold.
 //! Section order, visibility and pins never change which server is selected.
 
-use super::view::{MenuFeeds, MenuServerCard, MenuView, SavedServer};
+use super::server_directory::{DirectoryServer, MAX_PARTNERS, MAX_POPULAR, Relationship};
+use super::view::{MenuFeeds, MenuServerCard, MenuView, SavedServer, ServerDetails};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value, value::RawValue};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, BTreeSet, HashSet},
+};
 
 /// Declares every section with its settings key and heading, in default list order.
 macro_rules! server_groups {
@@ -30,6 +34,8 @@ macro_rules! server_groups {
 
 server_groups! {
     Saved("saved", "Custom servers"),
+    Partner("partners", "Cinnabar partners"),
+    Popular("popular", "Popular on Cinnabar"),
     Featured("featured", "Featured experiences"),
     Creator("creator", "Creator experiences"),
 }
@@ -43,7 +49,8 @@ impl ServerGroup {
     /// sponsored servers must return false.
     pub const fn auto_selects(self) -> bool {
         match self {
-            Self::Saved | Self::Featured | Self::Creator => true,
+            Self::Saved | Self::Popular | Self::Featured | Self::Creator => true,
+            Self::Partner => false,
         }
     }
 }
@@ -272,7 +279,8 @@ impl ServerListPreferences {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ServerRow {
     pub group: ServerGroup,
-    /// Position in the saved servers for [`ServerGroup::Saved`], otherwise in the catalog.
+    /// Position in the saved servers for [`ServerGroup::Saved`], in the directory's own rows for
+    /// [`ServerGroup::Partner`] and [`ServerGroup::Popular`], otherwise in the catalog.
     pub index: usize,
 }
 
@@ -291,11 +299,48 @@ pub struct ServerRows<'a> {
 }
 
 impl<'a> ServerRows<'a> {
-    /// The catalog server `row` shows; `None` for a saved or unknown one.
+    /// The catalog or directory server `row` shows; `None` for a saved or unknown one.
     pub fn catalog_server(self, row: ServerRow) -> Option<&'a MenuServerCard> {
-        (row.group != ServerGroup::Saved)
-            .then(|| self.catalog.get(row.index))
+        match row.group {
+            ServerGroup::Saved => None,
+            ServerGroup::Partner | ServerGroup::Popular => {
+                self.directory_server(row).map(|server| &server.card)
+            }
+            ServerGroup::Featured | ServerGroup::Creator => self.catalog.get(row.index),
+        }
+    }
+
+    fn directory_server(self, row: ServerRow) -> Option<&'a DirectoryServer> {
+        match row.group {
+            ServerGroup::Partner => Some(self.feeds.directory.partner(row.index)?.0),
+            ServerGroup::Popular => self.feeds.directory.popular(row.index),
+            _ => None,
+        }
+    }
+
+    /// What the details panel shows beside the name of a catalog or directory server.
+    pub fn details(self, row: ServerRow) -> Option<&'a ServerDetails> {
+        match self.directory_server(row) {
+            Some(server) => Some(&server.details),
+            None => self.feeds.details.get(&self.catalog_server(row)?.address),
+        }
+    }
+
+    /// Why a partner row is listed; every other section is organic.
+    pub fn relationship(self, row: ServerRow) -> Option<Relationship> {
+        (row.group == ServerGroup::Partner)
+            .then(|| self.feeds.directory.partner(row.index))
             .flatten()
+            .map(|(_, relationship)| relationship)
+    }
+
+    /// The badge on `row`: why a partner is listed, or a popular server's rank, which pins can
+    /// otherwise hide. Popularity is never shown as a number of players.
+    pub fn badge(self, row: ServerRow) -> Option<Cow<'static, str>> {
+        match row.group {
+            ServerGroup::Popular => Some(format!("#{}", row.index + 1).into()),
+            _ => Some(self.relationship(row)?.label().into()),
+        }
     }
 
     fn lists(self, row: ServerRow) -> bool {
@@ -307,6 +352,7 @@ impl<'a> ServerRows<'a> {
         };
         match row.group {
             ServerGroup::Saved => row.index < self.saved.len(),
+            ServerGroup::Partner | ServerGroup::Popular => self.catalog_server(row).is_some(),
             ServerGroup::Featured => creator(false),
             ServerGroup::Creator => creator(true),
         }
@@ -316,7 +362,9 @@ impl<'a> ServerRows<'a> {
     pub fn group(self, group: ServerGroup) -> impl Iterator<Item = ServerRow> {
         let count = match group {
             ServerGroup::Saved => self.saved.len(),
-            _ => self.catalog.len(),
+            ServerGroup::Partner => MAX_PARTNERS,
+            ServerGroup::Popular => MAX_POPULAR,
+            ServerGroup::Featured | ServerGroup::Creator => self.catalog.len(),
         };
         (0..count)
             .map(move |index| ServerRow::new(group, index))
@@ -351,17 +399,17 @@ impl<'a> ServerRows<'a> {
             .find_map(|group| self.group(group).next())
     }
 
-    /// The row of the catalog server at `address`, in `group` while it is still listed there.
+    /// The row of the server at `address`, in `group` while it is still listed there. It leaves
+    /// saved servers out.
     pub fn find_catalog(self, group: ServerGroup, address: &str) -> Option<ServerRow> {
-        let index = self
-            .catalog
-            .iter()
-            .position(|server| server.address == address)?;
         std::iter::once(group)
             .chain(ServerGroup::ALL)
             .filter(|group| *group != ServerGroup::Saved)
-            .map(|group| ServerRow::new(group, index))
-            .find(|row| self.lists(*row))
+            .flat_map(|group| self.group(group))
+            .find(|row| {
+                self.catalog_server(*row)
+                    .is_some_and(|server| server.address == address)
+            })
     }
 }
 

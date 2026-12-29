@@ -273,6 +273,51 @@ fn servers_section_focus() -> Fixture {
     Fixture::Menu(view)
 }
 
+/// Every section with the partner and popular rows of an anonymous directory; a sponsored row is
+/// picked, so its details say why it is listed.
+fn servers_discovery(dialog: Option<MenuDialog>) -> Fixture {
+    let Fixture::Menu(mut view) = servers_section_focus() else {
+        unreachable!("the server fixture is a menu")
+    };
+    let names = [
+        "Cloudreach",
+        "Emberfall",
+        "Tidewater",
+        "Skyhold",
+        "Fernwood",
+    ];
+    let id = |name: &str| name.to_lowercase();
+    let servers: Vec<_> = names
+        .iter()
+        .map(|name| {
+            serde_json::json!({
+                "id": id(name), "name": name, "summary": "Minigames, survival and seasonal events",
+                "join_host": format!("{}.invalid", id(name)), "join_port": 19132,
+                "match_hosts": [], "match_suffixes": [], "experience_ids": []
+            })
+        })
+        .collect();
+    let body = serde_json::json!({
+        "revision": 1,
+        "servers": servers,
+        "placements": [
+            {"server_id": "cloudreach", "relationship": "paid"},
+            {"server_id": "emberfall", "relationship": "partner"},
+            {"server_id": "tidewater", "relationship": "pick"}
+        ],
+        "popular": names.map(id)
+    });
+    view.feeds.directory = Arc::new(
+        launcher::menu::server_directory::ServerDirectory::parse(body.to_string().as_bytes())
+            .expect("the fixture directory is valid"),
+    );
+    view.feeds.select(ServerRow::new(ServerGroup::Partner, 0));
+    view.focused_action = None;
+    view.navigation_focus_visible = false;
+    view.dialog = dialog;
+    Fixture::Menu(view)
+}
+
 /// Saved servers, Play keyboard focus, joined Realm selection and leave confirmation.
 pub(super) const STATES: &[State] = &[
     State {
@@ -292,6 +337,27 @@ pub(super) const STATES: &[State] = &[
         size: SIZE,
         gui_scale: GUI_SCALE,
         fixture: servers_section_focus,
+    },
+    State {
+        name: "servers-discovery",
+        size: [1280, 1200],
+        gui_scale: GUI_SCALE,
+        fixture: || servers_discovery(None),
+    },
+    State {
+        name: "servers-play-reporting",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: || servers_discovery(Some(MenuDialog::PlayReporting)),
+    },
+    State {
+        name: "settings-privacy",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: || {
+            let section = SettingSection::Privacy.definition().name;
+            Fixture::Menu(Box::new(settings(section)))
+        },
     },
     State {
         name: "play-worlds-keyboard-focus",

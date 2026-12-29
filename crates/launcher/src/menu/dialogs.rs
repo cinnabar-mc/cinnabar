@@ -59,6 +59,7 @@ pub fn dialog(view: &MenuView, dialog: MenuDialog, translate: Translate<'_>) -> 
             String::new(),
             MenuAction::DismissDialog,
         ),
+        MenuDialog::PlayReporting => return play_reporting(translate),
         MenuDialog::SettingsResetGroup(group) => {
             return reset_group(group, translate);
         }
@@ -261,6 +262,18 @@ pub fn join_request(name: &str, translate: Translate<'_>) -> Popup {
         button2: translated(translate, "gui.decline", "Decline"),
         confirm: MenuAction::JoinRequest(true),
         dismiss: MenuAction::JoinRequest(false),
+    }
+}
+
+/// Says what counting play sends before any is sent. Turning it off is as easy as keeping it.
+fn play_reporting(translate: Translate<'_>) -> Popup {
+    Popup {
+        title: "Popular on Cinnabar".into(),
+        body: "Playing on a server from Cinnabar's public list counts toward its popularity. Cinnabar receives only that listing's ID, uses your account to count you once a day, and keeps daily totals.\n\nServers that aren't on that list, including private ones, are never reported, and no address is ever sent. You can change this in Settings > Privacy.".into(),
+        button1: translated(translate, "gui.ok", "OK"),
+        button2: "Turn off".into(),
+        confirm: MenuAction::PlayReporting(true),
+        dismiss: MenuAction::PlayReporting(false),
     }
 }
 

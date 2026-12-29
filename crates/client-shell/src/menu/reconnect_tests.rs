@@ -1,6 +1,9 @@
 use {
     super::MenuRuntime,
-    launcher::menu::{MenuAction, MenuScreen},
+    launcher::menu::{
+        MenuAction, MenuScreen,
+        server_list::{ServerGroup, ServerRow},
+    },
 };
 
 #[cfg(feature = "developer-control")]
@@ -225,7 +228,18 @@ fn dismiss_and_escape_return_to_the_origin_without_a_stale_retry() {
 #[test]
 fn featured_presence_survives_join_adoption_and_clears_on_transfer() {
     let mut menu = MenuRuntime::new(true, 2, "Player".into());
-    menu.request_featured_connect("example.invalid".into());
+    menu.catalog.featured = vec![launcher::menu::MenuServerCard {
+        name: "Featured".into(),
+        address: "example.invalid".into(),
+        caption: String::new(),
+        image_path: String::new(),
+        icon: None,
+    }]
+    .into();
+    menu.activate(MenuAction::PlayCatalog(ServerRow::new(
+        ServerGroup::Featured,
+        0,
+    )));
     let mut intent = menu.take_join_intent().unwrap();
     menu.remember_retry_target(&intent);
     assert!(menu.presence_is_featured());
@@ -270,4 +284,66 @@ fn remote_failure_projects_an_oreui_reason_and_keeps_navigation_actions() {
         menu.go_back();
         assert!(menu.view().disconnect_message.is_none());
     }
+}
+
+/// A menu whose directory lists one server as a partner and as popular, with reporting allowed.
+fn listed_menu() -> MenuRuntime {
+    let mut menu = MenuRuntime::new(true, 2, "Player".into());
+    menu.catalog.feeds.directory = std::sync::Arc::new(super::play_reporting::tests::directory());
+    std::sync::Arc::make_mut(&mut menu.preferences.settings_options).answer_play_reporting(true);
+    menu
+}
+
+/// Sponsored play must never become popularity, even after the network moves the player to
+/// another of its servers or the player retries; choosing the server another way is organic.
+#[test]
+fn a_partner_join_stays_placed_across_transfers_and_retries() {
+    let mut menu = listed_menu();
+    let placed = |menu: &MenuRuntime| menu.played(true).map(|played| played.placed);
+    menu.activate(MenuAction::PlayCatalog(ServerRow::new(
+        ServerGroup::Partner,
+        0,
+    )));
+    let mut intent = menu.take_join_intent().unwrap();
+    assert_eq!(placed(&menu), Some(true));
+    assert!(!menu.presence_is_featured());
+    intent.address = "lobby.islands.example:19140".into();
+    menu.remember_retry_target(&intent);
+    assert_eq!(placed(&menu), Some(true), "transfer");
+    menu.absorb_session_failure("network session failed: closed");
+    menu.activate(MenuAction::Reconnect);
+    menu.take_join_intent().unwrap();
+    assert_eq!(placed(&menu), Some(true), "retry");
+    menu.activate(MenuAction::PlayCatalog(ServerRow::new(
+        ServerGroup::Popular,
+        0,
+    )));
+    menu.take_join_intent().unwrap();
+    assert_eq!(
+        placed(&menu),
+        Some(false),
+        "the player chose the popular row"
+    );
+}
+
+/// Turning reporting off, leaving or a local world withholds the destination at once.
+#[test]
+fn play_is_offered_only_while_allowed_and_in_a_remote_session() {
+    let mut menu = listed_menu();
+    menu.request_connect("play.example.org".into());
+    let connecting = menu.played(false).unwrap();
+    assert_eq!(
+        (connecting.address, connecting.in_world),
+        ("play.example.org", false)
+    );
+    menu.take_join_intent().unwrap();
+    assert!(menu.played(true).unwrap().in_world);
+    assert_eq!(menu.played(false), None, "back in the menus");
+    std::sync::Arc::make_mut(&mut menu.preferences.settings_options).set(
+        launcher::menu::settings_options::COUNT_SERVER_PLAY_OPTION
+            .id
+            .index(),
+        0,
+    );
+    assert_eq!(menu.played(true), None);
 }

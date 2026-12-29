@@ -234,6 +234,10 @@ pub const UPDATE_CHANNEL_OPTION: SettingDefinition = SettingId::UpdateChannel.de
 /// Lets other Cinnabar players see this player as one through the Cinnabar API.
 pub const CINNABAR_VISIBILITY_OPTION: SettingDefinition = SettingId::CinnabarVisible.definition();
 
+/// Counts play on servers in the public directory; [`super::SettingsOptions::reports_play`] also
+/// needs the player to have been told.
+pub const COUNT_SERVER_PLAY_OPTION: SettingDefinition = SettingId::CountServerPlay.definition();
+
 /// Publishes the client's state to Discord Rich Presence.
 pub const DISCORD_PRESENCE_OPTION: SettingDefinition = SettingId::DiscordPresence.definition();
 
@@ -568,7 +572,9 @@ settings! {
     SwapGamepadXyButtons => "swap_gamepad_xy_buttons", toggle("options.swapGamepadXY", false),
         [(SettingPanel::Controller, 4)], [], None, None;
     CinnabarVisible => "cinnabar_visible", toggle("Show me as a Cinnabar player", true),
-        [(SettingPanel::GeneralNetwork, 0)], [], None, None;
+        [(SettingPanel::GeneralNetwork, 0), (SettingPanel::Privacy, 0)], [], None, None;
+    CountServerPlay => "count_server_play", toggle("Count my play on listed servers", true),
+        [(SettingPanel::Privacy, 1)], [], None, None;
     CinnabarBadges => "show_cinnabar_badges", toggle("Show Cinnabar badges", true),
         [(SettingPanel::GeneralNetwork, 1)], [], None, None;
     AutoUpdateEnabled => "auto_update_enabled", toggle("Check for updates automatically", super::super::updates::Preferences::DEFAULT.checks),

@@ -5,19 +5,30 @@ use bridge::ConnectTarget;
 use super::{MenuRuntime, target_for};
 
 impl MenuRuntime {
-    /// The featured server `address` joins, as Discord's corner art, when it has a logo URL.
+    /// The featured or listed server `address` joins, as Discord's corner art, when it has a
+    /// logo URL. Any other server stays unnamed.
     pub fn featured_badge(&self, address: &str) -> Option<rich_presence::Badge> {
         let target = target_for(address);
         let server = self
             .catalog
             .featured
             .iter()
-            .find(|server| target_for(&server.address) == target)?;
-        let image_url = &self.catalog.feeds.details.get(&server.address)?.logo_url;
-        (!image_url.is_empty()).then(|| rich_presence::Badge {
-            image_url: image_url.clone(),
-            name: server.name.clone(),
-        })
+            .find(|server| target_for(&server.address) == target)
+            .and_then(|server| {
+                let details = self.catalog.feeds.details.get(&server.address)?;
+                Some((&server.name, &details.logo_url))
+            });
+        let listed = || {
+            let server = self.catalog.feeds.directory.find(address)?;
+            Some((&server.card.name, &server.details.logo_url))
+        };
+        let named = |(name, image_url): (&String, &String)| {
+            (!image_url.is_empty()).then(|| rich_presence::Badge {
+                image_url: image_url.clone(),
+                name: name.clone(),
+            })
+        };
+        server.and_then(named).or_else(|| listed().and_then(named))
     }
 
     /// The player limit the menu last saw for `address`: a server's ping, a Realm's slots or a

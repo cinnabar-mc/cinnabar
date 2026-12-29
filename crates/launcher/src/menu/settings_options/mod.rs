@@ -44,12 +44,12 @@ pub use command_macros::{
 pub use control_bindings::{GAMEPAD_OFFSET, control_emoticon};
 pub use definitions::{
     ANIMATION_CHOICES, ANIMATIONS_OPTION, AUTO_UPDATE_OPTION, BEDROCK_HOTBAR_OPTION,
-    CINNABAR_VISIBILITY_OPTION, DISCORD_ALLOW_JOINS_OPTION, DISCORD_PARTY_SIZE_OPTION,
-    DISCORD_PRESENCE_OPTION, DISCORD_SERVER_DETAILS_OPTION, DISCORD_TIMESTAMP_OPTION,
-    DYNAMIC_LIGHTS_DESCRIPTION, FRAME_RATE_UNLIMITED, INSTALL_ON_QUIT_OPTION,
-    INVERT_CROSSHAIR_OPTION, MAX_FIXED_FRAME_RATE, MIN_FIXED_FRAME_RATE, MOTION_BLUR_CHOICES,
-    MOTION_BLUR_OPTION, MOUSE_SENSITIVITY_OPTION, NATIVE_SKYBOX_OFFSET_OPTION, SETTINGS_OPTIONS,
-    SMAA_CHOICES, SMAA_OPTION, SettingDefinition, SettingId, SettingKind,
+    CINNABAR_VISIBILITY_OPTION, COUNT_SERVER_PLAY_OPTION, DISCORD_ALLOW_JOINS_OPTION,
+    DISCORD_PARTY_SIZE_OPTION, DISCORD_PRESENCE_OPTION, DISCORD_SERVER_DETAILS_OPTION,
+    DISCORD_TIMESTAMP_OPTION, DYNAMIC_LIGHTS_DESCRIPTION, FRAME_RATE_UNLIMITED,
+    INSTALL_ON_QUIT_OPTION, INVERT_CROSSHAIR_OPTION, MAX_FIXED_FRAME_RATE, MIN_FIXED_FRAME_RATE,
+    MOTION_BLUR_CHOICES, MOTION_BLUR_OPTION, MOUSE_SENSITIVITY_OPTION, NATIVE_SKYBOX_OFFSET_OPTION,
+    SETTINGS_OPTIONS, SMAA_CHOICES, SMAA_OPTION, SettingDefinition, SettingId, SettingKind,
     THIRD_PERSON_CROSSHAIR_OPTION, UPDATE_CHANNEL_OPTION, VIEW_BOBBING_CHOICES, VRR_CHOICES,
     VRR_OPTION, VSYNC_CHOICES,
 };
@@ -110,6 +110,8 @@ pub struct SettingsOptions {
     /// None means the original custom catalog supplies first-run defaults.
     emote_slots: Option<[Option<String>; EMOTE_SLOT_COUNT]>,
     server_list: super::server_list::ServerListPreferences,
+    /// The player has answered the notice about counting play on listed servers.
+    play_reporting_answered: bool,
     touch_layout: touch_layout::TouchLayout,
     touch_profiles: touch_layout::TouchProfiles,
     #[serde(skip)]
@@ -132,6 +134,7 @@ impl Default for SettingsOptions {
             command_macros: None,
             emote_slots: None,
             server_list: super::server_list::ServerListPreferences::default(),
+            play_reporting_answered: false,
             touch_layout: Default::default(),
             touch_profiles: Default::default(),
             detected_hardware: Default::default(),
@@ -197,6 +200,22 @@ impl SettingsOptions {
 
     pub fn f5_self_visuals(&self) -> bool {
         self.value(SettingId::F5SelfVisuals) != 0
+    }
+
+    /// Whether play on a listed server may be reported: allowed, and the player was told.
+    pub fn reports_play(&self) -> bool {
+        self.play_reporting_answered && self.value(SettingId::CountServerPlay) != 0
+    }
+
+    /// Whether the player still has to be told that play on listed servers is counted.
+    pub fn play_reporting_unanswered(&self) -> bool {
+        !self.play_reporting_answered && self.value(SettingId::CountServerPlay) != 0
+    }
+
+    /// Records the answer to that notice.
+    pub fn answer_play_reporting(&mut self, keep: bool) {
+        self.play_reporting_answered = true;
+        self.set(SettingId::CountServerPlay.index(), i32::from(keep));
     }
 
     /// Whether launch and Settings layer debug levels for the net, session, core and packs

@@ -8,7 +8,7 @@ use super::{MenuCatalog, MenuRuntime};
 #[cfg(test)]
 use launcher::menu::view::{JoinStage, ServerDetails, ServerTrustPrompt};
 use launcher::menu::view::{MenuHome, MenuProfile, MenuServerCard, SavedServer};
-use launcher::menu::{MenuList, server_list::ServerGroup};
+use launcher::menu::{MenuList, server_directory::ServerDirectory, server_list::ServerGroup};
 
 use launcher_host::account_control::{AccountControl, AccountEvent};
 
@@ -17,22 +17,34 @@ use launcher_host::account_control::{AccountControl, AccountEvent};
 pub(super) struct PingTargets {
     featured: MenuList<MenuServerCard>,
     saved: MenuList<SavedServer>,
+    directory: Arc<ServerDirectory>,
     addresses: Arc<[String]>,
 }
 
 impl MenuCatalog {
     /// Updates ping addresses when a server list changes.
-    fn refresh_ping_targets(&mut self) -> Arc<[String]> {
+    pub(super) fn refresh_ping_targets(&mut self) -> Arc<[String]> {
         let saved_changed = !self.ping_targets.saved.shares_storage(&self.servers);
-        if saved_changed || !self.ping_targets.featured.shares_storage(&self.featured) {
+        let directory = &self.feeds.directory;
+        if saved_changed
+            || !Arc::ptr_eq(&self.ping_targets.directory, directory)
+            || !self.ping_targets.featured.shares_storage(&self.featured)
+        {
+            let rows = self.server_rows();
+            let listed = [ServerGroup::Partner, ServerGroup::Popular]
+                .into_iter()
+                .flat_map(|group| rows.group(group))
+                .filter_map(|row| rows.catalog_server(row));
             self.ping_targets.addresses = ping_targets(
                 self.featured
                     .iter()
+                    .chain(listed)
                     .map(|server| server.address.as_str())
                     .chain(self.servers.iter().map(|server| server.address.as_str())),
             );
             self.ping_targets.featured = self.featured.clone();
             self.ping_targets.saved = self.servers.clone();
+            self.ping_targets.directory = Arc::clone(&self.feeds.directory);
         }
         Arc::clone(&self.ping_targets.addresses)
     }
@@ -130,7 +142,8 @@ impl MenuRuntime {
             self.catalog.friends.replace(friends);
         }
         self.sync_lan_worlds(control);
-        if let Some(featured) = control.featured() {
+        let (featured, directory) = (control.featured(), control.server_directory());
+        if featured.is_some() || directory.is_some() {
             let picked = self
                 .catalog
                 .feeds
@@ -140,17 +153,26 @@ impl MenuRuntime {
                     let server = self.catalog.server_rows().catalog_server(row);
                     (row.group, server.map(|card| card.address.clone()))
                 });
-            self.catalog.feeds.details.extend(
-                featured
-                    .iter()
-                    .map(|(card, details)| (card.address.clone(), details.clone())),
-            );
-            self.catalog
-                .featured
-                .replace(featured.into_iter().map(|(card, _)| card).collect());
+            if let Some(featured) = featured {
+                self.catalog.feeds.details.extend(
+                    featured
+                        .iter()
+                        .map(|(card, details)| (card.address.clone(), details.clone())),
+                );
+                self.catalog
+                    .featured
+                    .replace(featured.into_iter().map(|(card, _)| card).collect());
+            }
+            let listed = directory.is_some();
+            if let Some(directory) = directory {
+                self.catalog.feeds.directory = directory;
+            }
             if let Some((group, address)) = picked {
                 self.catalog.feeds.selected_server = address
                     .and_then(|address| self.catalog.server_rows().find_catalog(group, &address));
+            }
+            if listed {
+                self.offer_play_reporting();
             }
         }
         if std::mem::take(&mut self.catalog.feeds.profile_refresh_requested) {

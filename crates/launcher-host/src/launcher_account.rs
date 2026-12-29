@@ -32,9 +32,11 @@ use launcher::menu::{
 
 mod artwork;
 mod cinnabar_players;
+mod directory;
 mod feeds;
 mod shared_players;
 mod website_link;
+pub use directory::Played;
 use feeds::{CatalogSchedule, CoreFeeds, catalog_round};
 pub use shared_players::SharedPlayerUpdates;
 mod invites;
@@ -77,6 +79,7 @@ struct Snapshot {
     xbox_presence: bridge::XboxPresenceState,
     /// The Cinnabar API identity and visibility the events worker keeps the core configured with.
     cinnabar_api: Option<bridge::CinnabarApiConfig>,
+    directory: directory::DirectoryState,
     shared_players: shared_players::Exchange,
     /// Roster identifiers the API reports as Cinnabar players; replaced whole on change.
     cinnabar_players: Arc<std::collections::HashSet<String>>,
@@ -170,8 +173,9 @@ pub struct LauncherAccount {
 impl LauncherAccount {
     /// Start polling the control endpoint under `socket_dir`, caching artwork under `artwork`;
     /// the workers stop when this is dropped. Events, the slow catalog and the screen feeds
-    /// each poll on their own worker, publishing every answer as it arrives.
-    pub fn new(socket_dir: PathBuf, artwork: PathBuf) -> Self {
+    /// each poll on their own worker, publishing every answer as it arrives. The public server
+    /// directory loads only with a file to cache it in, `servers`.
+    pub fn new(socket_dir: PathBuf, artwork: PathBuf, servers: Option<PathBuf>) -> Self {
         let (catalog_wake, catalog_changes) = bounded(1);
         let (feed_wake, feed_changes) = bounded(1);
         let (home_wake, home_changes) = bounded(1);
@@ -215,6 +219,14 @@ impl LauncherAccount {
         let _ = shared_players::start(socket_dir.clone(), Arc::clone(&snapshot), stop.clone());
         let (shared, dir, until) = (Arc::clone(&snapshot), socket_dir.clone(), stop.clone());
         thread::spawn(move || lan_worlds::poll(&dir, &shared, &until, &lan_changes));
+        if let Some(cache) = servers {
+            let (wake, changes) = bounded(1);
+            publish(&snapshot, |snapshot| {
+                snapshot.directory.wake = Some(wake.clone())
+            });
+            let (shared, art, until) = (Arc::clone(&snapshot), artwork.clone(), stop.clone());
+            thread::spawn(move || directory::poll(&cache, &art, wake, &shared, &until, &changes));
+        }
         let (shared, dir) = (Arc::clone(&snapshot), socket_dir.clone());
         thread::spawn(move || {
             profile_worker::poll(&dir, &artwork, &shared, &stop, &profile_requests)
@@ -253,8 +265,15 @@ impl LauncherAccount {
                 client_build: update_manifest::build_number(),
                 channel: channel.name().to_owned(),
                 visible,
+                server: String::new(),
+                placed: false,
             });
         });
+    }
+
+    /// Reports play on `played` if the directory lists it; the address stays in this process.
+    pub fn set_played_server(&self, played: Option<Played<'_>>) {
+        self.with(|snapshot| snapshot.directory.set_played(played));
     }
 
     /// Asks which of the server roster's identities are Cinnabar players when `(session, revision)` is new;
@@ -398,11 +417,11 @@ fn poll_events(socket_dir: &std::path::Path, shared: &Mutex<Snapshot>, requests:
                 presence_failed = true;
             }
         }
-        let cinnabar = shared
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .cinnabar_api
-            .clone();
+        let cinnabar = {
+            let snapshot = shared.lock().unwrap_or_else(|poison| poison.into_inner());
+            let config = snapshot.cinnabar_api.clone();
+            config.map(|config| snapshot.directory.describe(config, sent_cinnabar.as_ref()))
+        };
         if let Some(config) = &cinnabar
             && sent_cinnabar.as_ref() != Some(config)
         {
@@ -424,6 +443,9 @@ fn poll_events(socket_dir: &std::path::Path, shared: &Mutex<Snapshot>, requests:
                 crate::lifecycle::update::release_published(release);
             }
             publish(shared, |snapshot| {
+                snapshot
+                    .directory
+                    .announce(events.cinnabar_servers_revision);
                 if let Some(disconnect) = events.disconnect
                     && snapshot.last_disconnect != Some(disconnect.sequence)
                 {
@@ -808,6 +830,12 @@ impl AccountControl for LauncherAccount {
     fn featured(&mut self) -> Option<Vec<(MenuServerCard, ServerDetails)>> {
         let servers = self.with(|snapshot| snapshot.featured.take())?;
         Some(servers.iter().map(featured_card).collect())
+    }
+
+    fn server_directory(
+        &mut self,
+    ) -> Option<Arc<launcher::menu::server_directory::ServerDirectory>> {
+        self.with(|snapshot| snapshot.directory.take())
     }
 
     /// Queues an inbox action on the dedicated reporting worker.

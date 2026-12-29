@@ -109,7 +109,7 @@ pub(super) fn attempt_connect(
         presence.join = menu.hosted_world_address();
         presence.max_players = menu.hosted_world_max_players();
     } else {
-        presence.badge = menu.featured_badge(address);
+        presence.badge = menu.featured_badge(address).or(presence.badge);
         presence.max_players = menu.destination_max_players(address);
     }
     let identity = if let Some(id) = menu.local_world_identity().filter(|_| local_world) {

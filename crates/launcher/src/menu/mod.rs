@@ -16,6 +16,7 @@ pub mod play;
 pub mod profile;
 pub mod profile_achievements;
 pub mod realm_membership;
+pub mod server_directory;
 pub mod server_list;
 pub mod settings_options;
 pub mod settings_sections;
@@ -103,6 +104,8 @@ pub enum MenuDialog {
     SettingsResetGroup(settings_options::SettingsGroup),
     /// Confirms replacing the settings with the checked file.
     SettingsImport,
+    /// Tells the player once what play reporting sends, before any is sent.
+    PlayReporting,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -148,6 +151,8 @@ pub enum MenuAction {
     OpenExitDialog,
     ConfirmExit,
     DismissDialog,
+    /// Answers [`MenuDialog::PlayReporting`]: keep it on (true) or turn it off.
+    PlayReporting(bool),
     /// The quit dialog's header close control, independent of its Cancel button.
     CloseExitDialog,
     Reconnect,
@@ -164,7 +169,7 @@ pub enum MenuAction {
     OpenSignInLink,
     PlayAddServer,
     PlaySaved(usize),
-    PlayFeatured(usize),
+    PlayCatalog(server_list::ServerRow),
     PlayRealm(usize),
     /// Opens or advances Realm membership through an invite link or code.
     RealmMembership(realm_membership::Action),

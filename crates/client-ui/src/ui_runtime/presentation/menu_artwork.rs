@@ -16,6 +16,7 @@ use std::{
 use crossbeam_channel::{Receiver, Sender};
 
 use image::{ImageReader, Limits, imageops::FilterType};
+use launcher::menu::server_list::ServerGroup;
 
 use super::UiPresentationRuntime;
 use ui::IconRef;
@@ -657,10 +658,8 @@ pub fn view_paths(view: &launcher::menu::MenuView) -> Vec<(String, u32)> {
             .map(|friend| (friend.picture_path.clone(), THUMBNAIL_SIDE))
             .collect();
     }
-    let selected = view
-        .server_rows()
-        .shown_catalog_server()
-        .and_then(|server| view.feeds.details.get(&server.address));
+    let rows = view.server_rows();
+    let selected = rows.shown().and_then(|row| rows.details(row));
     let portraits = std::iter::once(view.feeds.profile.picture_path.clone())
         .chain(
             view.feeds
@@ -673,9 +672,14 @@ pub fn view_paths(view: &launcher::menu::MenuView) -> Vec<(String, u32)> {
                 .filter_map(|account| account.picture_path.clone()),
         )
         .map(|path| (path, THUMBNAIL_SIDE));
+    let listed = [ServerGroup::Partner, ServerGroup::Popular]
+        .into_iter()
+        .flat_map(|group| rows.group(group))
+        .filter_map(|row| rows.catalog_server(row));
     let thumbnails = view
         .featured
         .iter()
+        .chain(listed)
         .map(|server| (server.image_path.clone(), THUMBNAIL_SIDE));
     let full = home_art(&view.feeds.home)
         .into_iter()

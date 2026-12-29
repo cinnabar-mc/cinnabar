@@ -19,6 +19,7 @@ const LOCAL_OPTIONS: &[SettingId] = &[
     SettingId::VerboseLogging,
     SettingId::CinnabarVisible,
     SettingId::CinnabarBadges,
+    SettingId::CountServerPlay,
     SettingId::DiscordPresence,
     SettingId::DiscordServerDetails,
     SettingId::DiscordPartySize,
@@ -31,6 +32,7 @@ const LOCAL_OPTIONS: &[SettingId] = &[
 fn strip_local_fields(fields: &mut Map<String, Value>) {
     fields.remove("favorites");
     fields.remove("command_macros");
+    fields.remove("play_reporting_answered");
     if let Some(list) = fields.get_mut("server_list").and_then(Value::as_object_mut) {
         list.remove("pinned_catalog");
     }
@@ -79,6 +81,7 @@ impl SettingsOptions {
             command_macros: _,
             emote_slots: _,
             server_list: _,
+            play_reporting_answered,
             touch_layout: _,
             touch_profiles: _,
             detected_hardware,
@@ -91,6 +94,7 @@ impl SettingsOptions {
         self.render_resolution_default
             .clone_from(render_resolution_default);
         self.key_labels.clone_from(key_labels);
+        self.play_reporting_answered = *play_reporting_answered;
         self.detected_hardware.clone_from(detected_hardware);
     }
 

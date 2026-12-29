@@ -231,6 +231,7 @@ impl MenuRuntime {
         if returning {
             self.restore_navigation_focus();
         }
+        self.offer_play_reporting();
     }
 
     /// Moves `step` tabs along the Play screen's tab bar, as Bedrock's
