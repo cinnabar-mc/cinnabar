@@ -59,9 +59,12 @@ fn mounted(mut frame: super::PhysicsFrameInput) -> super::PhysicsFrameInput {
 /// The tick the rider jumps in is its last on a mount that does not spend the jump. The rest of
 /// its frame waits until the player got off and then moves it from the exit position. While the
 /// server locks dismounting, the jump ends nothing. A rewind that splits the frame changes neither.
+/// Other actors follow only the fraction of a tick left over, never the ticks that wait.
 #[test]
 fn a_jump_ends_the_ride_with_its_tick() {
     let lock = protocol::ClientInputLock::Dismount as u32;
+    let accrued = simulation_clock::TICK_DURATION / 2;
+    let mut shared = Vec::new();
     for (jump_leaves, locks, split) in [
         (true, 0, false),
         (true, 0, true),
@@ -74,6 +77,9 @@ fn a_jump_ends_the_ride_with_its_tick() {
         let mut rider = Rider::new();
         rider.advance(mounted(speed_frame(Default::default())));
         rider.flush_movement();
+        let mut between = mounted(speed_frame(Default::default()));
+        between.delta = accrued;
+        rider.advance(between);
         let mut jump = mounted(speed_frame(Default::default()));
         jump.delta = Duration::from_millis(100);
         jump.jump = semantic_input::ActionPhase {
@@ -90,6 +96,9 @@ fn a_jump_ends_the_ride_with_its_tick() {
         }
         rider.advance(jump.clone());
         assert_eq!(rider.physics.state().unwrap().tick - first, ticks);
+        let (ran, remainder) = rider.effects.simulation_step().unwrap();
+        assert_eq!(u64::from(ran), ticks);
+        shared.push(remainder);
         assert_eq!(rider.physics.mode(), sim::MovementMode::Riding);
         assert!(rider.sent.is_empty(), "the jumping tick still rides");
         rider.flush_movement();
@@ -105,6 +114,13 @@ fn a_jump_ends_the_ride_with_its_tick() {
             assert!(state.velocity.y > 0.0, "the held jump takes off at once");
         }
     }
+    let rounding = Duration::from_micros(1);
+    assert!(
+        shared
+            .iter()
+            .all(|remainder| remainder.abs_diff(accrued) < rounding),
+        "{shared:?}"
+    );
 }
 
 /// A camel's driver sprints from the control, whatever its hunger; any other rider's sprint
