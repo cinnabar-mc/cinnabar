@@ -17,6 +17,7 @@ mod furnace_fuel_tests;
 mod furnace_recipe_tests;
 mod hotbar_open_tests;
 mod inventory_layout_tests;
+mod item_tooltip_tests;
 mod pack_fallback_tests;
 mod prewarm_tests;
 mod search_focus_tests;
