@@ -311,6 +311,7 @@ fn frame_rate_slider_steps_from_the_top_cap_to_unlimited() {
     let mut menu = MenuRuntime::new(true, 2, "Test".into());
     menu.nav.screen = MenuScreen::Settings;
     let index = SettingId::MaxFramerate.index() as u16;
+    menu.set_named_option(SettingId::Vsync, render_api::VsyncMode::On as i32);
     menu.set_option(index, MAX_FIXED_FRAME_RATE);
     menu.refresh_settings_focus([MenuAction::SettingsOption(index, MAX_FIXED_FRAME_RATE)]);
     menu.activate_focused();
@@ -320,6 +321,10 @@ fn frame_rate_slider_steps_from_the_top_cap_to_unlimited() {
         (-1, MAX_FIXED_FRAME_RATE),
     ] {
         menu.move_horizontal_focus(direction);
+        assert_eq!(
+            menu.preferences.settings_options.vsync(),
+            render_api::VsyncMode::On
+        );
         assert_eq!(
             menu.preferences
                 .settings_options

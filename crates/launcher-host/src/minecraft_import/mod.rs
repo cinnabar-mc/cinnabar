@@ -37,6 +37,33 @@ pub fn game_data_roots() -> Vec<PathBuf> {
     roots
 }
 
+/// The `minecraftpe` folder of the release profile played last, once the player has agreed to import.
+pub(crate) fn last_played_profile(config_root: &Path) -> Option<PathBuf> {
+    last_played(config_root, locations::release)
+}
+
+/// Minecraft rewrites a profile's `telemetry_info.json` at every start, which dates its last use.
+/// `locations` lists folders, so it runs only once the player has agreed.
+fn last_played(
+    config_root: &Path,
+    locations: impl FnOnce() -> Vec<locations::Location>,
+) -> Option<PathBuf> {
+    if !storage::accepted(config_root) {
+        return None;
+    }
+    locations()
+        .iter()
+        .filter_map(|location| locations::discover(std::slice::from_ref(location)).ok())
+        .flatten()
+        .map(|source| source.root.join("minecraftpe"))
+        .filter_map(|profile| {
+            let started = std::fs::metadata(profile.join("telemetry_info.json")).ok()?;
+            Some((started.modified().ok()?, profile))
+        })
+        .max()
+        .map(|(_, profile)| profile)
+}
+
 /// All player preferences replaced by import, also used as the durable restore snapshot.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct UserState {

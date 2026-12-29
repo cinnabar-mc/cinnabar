@@ -8036,7 +8036,6 @@ dependencies = [
  "far-terrain",
  "glam 0.34.4",
  "image",
- "libc",
  "meshing",
  "mod-api",
  "mod-render",
