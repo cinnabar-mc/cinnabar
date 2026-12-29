@@ -4,7 +4,7 @@ use std::{
     sync::Arc,
 };
 
-use particles::{EmptyWorld, ParticleSystem, ParticleView, SpawnRequest, TileRequest};
+use particles::{AtlasPatch, EmptyWorld, ParticleSystem, ParticleView, SpawnRequest, TileRequest};
 use render_model::{ActorEmitterTransform, ActorVertex, UiPageCanvas, UiTexturePage, hats};
 use ui::{UiBlendMode, UiMesh, UiMeshBatch, UiMeshVertex};
 
@@ -30,8 +30,8 @@ pub(in crate::ui_runtime::presentation) struct PreviewParticles {
     owner: Option<Owner>,
     placements: Vec<(Key, ActorEmitterTransform)>,
     last: Option<f64>,
-    /// The atlas as last published, and the newest patch drawn on it.
-    canvas: Option<(UiPageCanvas, u64)>,
+    /// The atlas as last published, and the tile patches drawn on it, oldest first.
+    canvas: Option<(UiPageCanvas, Vec<AtlasPatch>)>,
     pub(in crate::ui_runtime::presentation) page: Option<UiTexturePage>,
     pub(super) mesh: Option<Arc<UiMesh>>,
 }
@@ -223,27 +223,36 @@ impl PreviewParticles {
         let draw = system.build_draw(&view, &EmptyWorld);
         self.mesh = particle_mesh(&draw, page, system.atlas().side());
         let atlas = system.atlas();
-        let seq = atlas.patch_seq();
         if let Some((canvas, drawn)) = &mut self.canvas {
-            if *drawn == seq {
+            let newest = drawn.last().map_or(0, |patch| patch.seq);
+            if newest == atlas.patch_seq() {
                 return false;
             }
-            // Patches replace whole slots, so the rest of the atlas stands.
-            for patch in atlas.patches().iter().filter(|patch| patch.seq > *drawn) {
+            let patches = atlas.patches();
+            // A replaced tile may be larger than the one now in its slot.
+            for old in drawn.iter() {
+                if patches
+                    .binary_search_by_key(&old.seq, |patch| patch.seq)
+                    .is_err()
+                {
+                    canvas.erase([old.x, old.y], [old.width, old.height]);
+                }
+            }
+            for patch in patches.iter().filter(|patch| patch.seq > newest) {
                 canvas.blit(
                     [patch.x, patch.y],
                     [patch.width, patch.height],
                     &patch.rgba8,
                 );
             }
-            *drawn = seq;
+            *drawn = patches;
         } else {
             let side = atlas.side();
             let Ok(mut canvas) = UiPageCanvas::new([side; 2]) else {
                 return false;
             };
             canvas.blit([0; 2], [side; 2], &atlas.pixels());
-            self.canvas = Some((canvas, seq));
+            self.canvas = Some((canvas, atlas.patches()));
         }
         self.page = self.canvas.as_mut().map(|(canvas, _)| canvas.publish());
         true

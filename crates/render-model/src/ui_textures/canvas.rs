@@ -1,6 +1,6 @@
 //! Pages producers redraw while the app runs, published without hashing their pixels.
 
-use std::sync::Arc;
+use std::{ops::Range, sync::Arc};
 
 use render_api::Stamp;
 
@@ -9,6 +9,7 @@ use crate::ui::UiRenderRejectReason;
 
 /// Leads every stamped identity, which so never equals a content digest.
 const STAMPED_IDENTITY: [u8; 24] = *b"cinnabar ui canvas page\0";
+const TEXEL: usize = UiTextureFormat::Rgba8.bytes_per_texel();
 
 /// One page's retained pixels, redrawn in place, and the immutable page last published from
 /// them. Unchanged pixels keep the published page and its identity, so they upload once.
@@ -16,18 +17,11 @@ const STAMPED_IDENTITY: [u8; 24] = *b"cinnabar ui canvas page\0";
 pub struct UiPageCanvas {
     dimensions: [u32; 2],
     pixels: Vec<u8>,
-    blank: bool, // no blit since the last clear wrote a nonzero byte
+    /// Which rows hold a nonzero byte, so erasing the last one makes the page blank again.
+    visible: Vec<bool>,
     published: Option<UiTexturePage>,
-    redraw: Redraw,
-}
-
-/// What happened to a canvas since it last published.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Redraw {
-    None,
-    Drawn,
-    /// Cleared first, so the redraw may have restored the published pixels.
-    Cleared,
+    /// The rows written since `published`, the only ones that can differ from it.
+    written: Range<usize>,
 }
 
 impl UiPageCanvas {
@@ -36,9 +30,9 @@ impl UiPageCanvas {
         Ok(Self {
             dimensions,
             pixels: vec![0; page_bytes(dimensions)?],
-            blank: true,
+            visible: vec![false; dimensions[1] as usize],
             published: None,
-            redraw: Redraw::None,
+            written: 0..0,
         })
     }
 
@@ -49,11 +43,20 @@ impl UiPageCanvas {
 
     /// Makes every texel transparent.
     pub fn clear(&mut self) {
-        if !self.blank {
+        if self.visible.contains(&true) {
             self.pixels.fill(0);
-            self.blank = true;
-            self.redraw = Redraw::Cleared;
+            self.visible.fill(false);
+            self.written = 0..self.visible.len();
         }
+    }
+
+    /// Makes one rectangle's texels transparent.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the rectangle leaves the page.
+    pub fn erase(&mut self, origin: [u32; 2], size: [u32; 2]) {
+        self.draw_rows(origin, size, |_, row| row.fill(0));
     }
 
     /// Copies `size` tightly packed RGBA8 texels to `origin`.
@@ -62,16 +65,10 @@ impl UiPageCanvas {
     ///
     /// Panics when the rectangle leaves the page or `texels` holds fewer than it covers.
     pub fn blit(&mut self, origin: [u32; 2], size: [u32; 2], texels: &[u8]) {
-        let row_bytes = size[0] as usize * UiTextureFormat::Rgba8.bytes_per_texel();
-        let unchanged = (0..size[1] as usize).all(|row| {
-            self.pixels[self.row(origin, size, row)]
-                == texels[row * row_bytes..(row + 1) * row_bytes]
+        let row_bytes = size[0] as usize * TEXEL;
+        self.draw_rows(origin, size, |row, target| {
+            target.copy_from_slice(&texels[row * row_bytes..(row + 1) * row_bytes]);
         });
-        if !unchanged {
-            self.draw_rows(origin, size, |row, target| {
-                target.copy_from_slice(&texels[row * row_bytes..(row + 1) * row_bytes]);
-            });
-        }
     }
 
     /// Hands `draw` each row of the rectangle in turn to write its RGBA8 texels.
@@ -81,47 +78,37 @@ impl UiPageCanvas {
     /// Panics when the rectangle leaves the page.
     pub fn draw_rows(
         &mut self,
-        origin: [u32; 2],
-        size: [u32; 2],
-        mut draw: impl FnMut(usize, &mut [u8]),
-    ) {
-        for row in 0..size[1] as usize {
-            let range = self.row(origin, size, row);
-            let target = &mut self.pixels[range];
-            draw(row, target);
-            self.blank = self.blank && target.iter().all(|&byte| byte == 0);
-        }
-        if self.redraw == Redraw::None {
-            self.redraw = Redraw::Drawn;
-        }
-    }
-
-    /// Where a rectangle's `row` sits in `pixels`.
-    fn row(
-        &self,
         [left, top]: [u32; 2],
         [width, height]: [u32; 2],
-        row: usize,
-    ) -> std::ops::Range<usize> {
+        mut draw: impl FnMut(usize, &mut [u8]),
+    ) {
         assert!(
             left + width <= self.dimensions[0] && top + height <= self.dimensions[1],
             "a blit must stay on its page"
         );
-        let texel = UiTextureFormat::Rgba8.bytes_per_texel();
-        let start = ((top as usize + row) * self.dimensions[0] as usize + left as usize) * texel;
-        start..start + width as usize * texel
+        let columns = left as usize * TEXEL..(left + width) as usize * TEXEL;
+        let rows = top as usize..(top + height) as usize;
+        let stride = self.stride();
+        for (row, y) in rows.clone().enumerate() {
+            let line = &mut self.pixels[y * stride..(y + 1) * stride];
+            draw(row, &mut line[columns.clone()]);
+            // Only a row whose visible texels may all have been erased is read whole.
+            self.visible[y] = visible(&line[columns.clone()]) || (self.visible[y] && visible(line));
+        }
+        self.written = if self.written.is_empty() {
+            rows
+        } else {
+            self.written.start.min(rows.start)..self.written.end.max(rows.end)
+        };
     }
 
     /// The immutable page holding these pixels: the last one published while they are unchanged,
     /// else a new one under an identity no other page in this process has.
     pub fn publish(&mut self) -> UiTexturePage {
-        let redraw = std::mem::replace(&mut self.redraw, Redraw::None);
+        let written = std::mem::take(&mut self.written);
+        let written = written.start * self.stride()..written.end * self.stride();
         if let Some(page) = &self.published
-            && match redraw {
-                Redraw::None => true,
-                Redraw::Drawn => false,
-                Redraw::Cleared => page.pixels() == self.pixels,
-            }
+            && page.pixels()[written.clone()] == self.pixels[written]
         {
             return page.clone();
         }
@@ -130,13 +117,22 @@ impl UiPageCanvas {
             identity: stamped_identity(Stamp::fresh()),
             format: UiTextureFormat::Rgba8,
             pixels: Pixels::Owned(Arc::from(self.pixels.as_slice())),
-            blank: self.blank,
+            blank: !self.visible.contains(&true),
             repeat_content: None,
             mips: Arc::from([]),
         };
         self.published = Some(page.clone());
         page
     }
+
+    fn stride(&self) -> usize {
+        self.dimensions[0] as usize * TEXEL
+    }
+}
+
+/// Whether any byte of `texels` is nonzero.
+fn visible(texels: &[u8]) -> bool {
+    texels.iter().any(|&byte| byte != 0)
 }
 
 fn stamped_identity(stamp: Stamp) -> [u8; 32] {
@@ -175,6 +171,23 @@ mod tests {
         assert_eq!(first.pixels()[20..28], [7; 8], "published pixels stay");
     }
 
+    /// A redraw that ends on the published texels must not upload the page again.
+    #[test]
+    fn a_redraw_that_restores_the_pixels_keeps_the_page() {
+        let mut canvas = canvas();
+        canvas.blit([1, 1], [2, 2], &[7; 16]);
+        let page = canvas.publish();
+        canvas.draw_rows([0, 0], [1, 1], |_, _| {});
+        assert_eq!(canvas.publish().identity(), page.identity());
+        canvas.blit([0, 3], [1, 1], &[9; 4]);
+        canvas.blit([1, 1], [1, 1], &[8; 4]);
+        canvas.blit([0, 3], [1, 1], &[0; 4]);
+        canvas.blit([1, 1], [1, 1], &[7; 4]);
+        assert_eq!(canvas.publish().identity(), page.identity());
+        canvas.blit([0, 3], [1, 1], &[9; 4]);
+        assert_ne!(canvas.publish().identity(), page.identity());
+    }
+
     /// Two canvases never share an identity, whatever they hold, nor a content digest's.
     #[test]
     fn equal_canvases_have_their_own_identities() {
@@ -199,6 +212,21 @@ mod tests {
         let cleared = canvas.publish();
         assert!(cleared.is_blank());
         assert!(cleared.pixels().iter().all(|&byte| byte == 0));
+    }
+
+    /// Erasing a page's last visible texel returns it to the shared blank layer, and no sooner.
+    #[test]
+    fn a_page_is_blank_again_once_its_last_texel_is_erased() {
+        let mut canvas = canvas();
+        for origin in [[0, 1], [3, 1], [2, 2]] {
+            canvas.blit(origin, [1, 1], &[5; 4]);
+        }
+        canvas.publish();
+        // A neighbour in the same row, then one in another row, keep the page visible.
+        for (origin, blank) in [([0, 1], false), ([3, 1], false), ([2, 2], true)] {
+            canvas.blit(origin, [1, 1], &[0; 4]);
+            assert_eq!(canvas.publish().is_blank(), blank, "{origin:?}");
+        }
     }
 
     #[test]
