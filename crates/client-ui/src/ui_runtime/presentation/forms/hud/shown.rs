@@ -3,8 +3,9 @@
 use std::sync::Arc;
 
 use json_ui::{Animator, Draw, HudText, Timed};
+use ui::mod_hud::HiddenElements;
 use ui::{ShownTexts, TimedText};
-use ui_engine::cached_screen::CachedScreen;
+use ui_screens::hud::HudScreens;
 use ui_screens::text::bounded_text;
 
 use super::{UiPresentationRuntime, UiRuntime, semantic};
@@ -15,6 +16,7 @@ pub(super) struct Cache {
     nodes: Option<std::sync::Weak<[json_ui::DrawNode]>>,
     clocks: std::collections::BTreeMap<String, f64>,
     events: u64,
+    hidden: HiddenElements,
     channels: [Option<Sample>; 6],
     bar_draws: Option<Vec<(usize, usize)>>,
     bars: Vec<ui::BossBarView>,
@@ -29,7 +31,7 @@ struct Sample {
 
 impl Cache {
     fn refresh(&mut self, painted: &Painted<'_>) {
-        let nodes = painted.screen.shared_nodes();
+        let nodes = painted.screens.hud.shared_nodes();
         let events = painted.live.map_or(0, Animator::events_fired);
         if self
             .nodes
@@ -37,14 +39,16 @@ impl Cache {
             .and_then(std::sync::Weak::upgrade)
             .zip(nodes)
             .is_some_and(|(old, new)| Arc::ptr_eq(&old, new))
-            && &self.clocks == painted.clocks
+            && &self.clocks == painted.screens.clocks()
             && self.events == events
+            && self.hidden == painted.hidden
         {
             return;
         }
         self.nodes = nodes.map(Arc::downgrade);
-        self.clocks.clone_from(painted.clocks);
+        self.clocks.clone_from(painted.screens.clocks());
         self.events = events;
+        self.hidden = painted.hidden;
         self.channels = Default::default();
         self.bar_draws = None;
     }
@@ -75,8 +79,8 @@ impl Cache {
 
 /// The last painted HUD, whose fades are sampled at one moment without advancing them.
 struct Painted<'a> {
-    screen: &'a CachedScreen,
-    clocks: &'a std::collections::BTreeMap<String, f64>,
+    screens: &'a HudScreens,
+    hidden: HiddenElements,
     live: Option<&'a Animator>,
     now: f64,
 }
@@ -87,7 +91,10 @@ impl Painted<'_> {
     fn sample(&self, kind: HudText, current: &str) -> (bool, json_ui::AnimationRecord) {
         let mut owned = Vec::new();
         let mut labels = Vec::new();
-        for node in self.screen.shown_nodes() {
+        for index in 0..self.screens.hud.nodes().len() {
+            let Some(node) = self.screens.shown_hud_draw(index, self.hidden) else {
+                continue;
+            };
             let instance = kind.holds(&node.key);
             if instance {
                 owned.push(node);
@@ -95,7 +102,7 @@ impl Painted<'_> {
             // A pack may format the label. Its source identifies the channel.
             if let Draw::Text { text, .. } = &node.draw
                 && !text.is_empty()
-                && self.screen.text_derives_from(&node.key, kind, current)
+                && self.screens.hud.text_derives_from(&node.key, kind, current)
             {
                 labels.push(node);
             }
@@ -110,11 +117,11 @@ impl Painted<'_> {
         animator.record();
         // Another child may finish an animation that removes the entire instance.
         for node in owned {
-            node.lasts(&mut animator, self.now, Some(self.clocks));
+            node.lasts(&mut animator, self.now, Some(self.screens.clocks()));
         }
         let visible = labels
             .iter()
-            .any(|node| node.lasts(&mut animator, self.now, Some(self.clocks)));
+            .any(|node| node.lasts(&mut animator, self.now, Some(self.screens.clocks())));
         (visible, animator.finish_record())
     }
 }
@@ -144,8 +151,8 @@ impl UiPresentationRuntime {
         }
         let animator = self.engine.as_ref().map(|engine| engine.animator());
         let painted = Painted {
-            screen: &self.screens.hud.hud,
-            clocks: self.screens.hud.clocks(),
+            screens: &self.screens.hud,
+            hidden: self.screens.mod_ui.hidden_hud_elements(),
             live: animator.as_deref(),
             now: semantic::seconds(runtime.hud().presentation_millis()),
         };
@@ -153,11 +160,11 @@ impl UiPresentationRuntime {
         cache.refresh(&painted);
         let draws = cache
             .bar_draws
-            .get_or_insert_with(|| painted.screen.collection_draws("boss_bars"));
+            .get_or_insert_with(|| painted.screens.hud.collection_draws("boss_bars"));
         let nodes = || {
-            draws
-                .iter()
-                .filter_map(|&(index, row)| Some((painted.screen.shown_draw(index)?, row)))
+            draws.iter().filter_map(|&(index, row)| {
+                Some((painted.screens.shown_hud_draw(index, painted.hidden)?, row))
+            })
         };
         let mut visible = [false; ui::MAX_SHOWN_BOSS_BARS];
         let mut preview = None;
@@ -169,7 +176,7 @@ impl UiPresentationRuntime {
                 continue;
             }
             *shown = if node.anim.is_none() {
-                node.alpha > 0.0
+                node.alpha > 0.0 && node.dest.w > 0.0 && node.dest.h > 0.0
             } else {
                 let animator = preview.get_or_insert_with(|| {
                     painted
@@ -177,7 +184,7 @@ impl UiPresentationRuntime {
                         .map(|live| live.preview_for(nodes().map(|(draw, _)| draw)))
                         .unwrap_or_default()
                 });
-                node.lasts(animator, painted.now, Some(painted.clocks))
+                node.lasts(animator, painted.now, Some(painted.screens.clocks()))
             };
         }
         cache.bars.clear();
@@ -211,8 +218,8 @@ impl UiPresentationRuntime {
         let model = &self.hud.hud_cache.model;
         let animator = self.engine.as_ref().map(|engine| engine.animator());
         let painted = Painted {
-            screen: &self.screens.hud.hud,
-            clocks: self.screens.hud.clocks(),
+            screens: &self.screens.hud,
+            hidden: self.screens.mod_ui.hidden_hud_elements(),
             live: animator.as_deref(),
             now: semantic::seconds(hud.presentation_millis()),
         };
@@ -223,7 +230,11 @@ impl UiPresentationRuntime {
             let request = request.filter(|request| !request.text.is_empty())?;
             let current = painted_from(model, request)
                 && (kind != HudText::ActionBar || creation_id == Some(request.fifo_sequence));
-            let visible = if current {
+            // Timer expiry drops the popup factory request at the next build. An
+            // independent bound label may still show the same controller text.
+            let retained_popup =
+                !timed && model.is_none() && matches!(kind, HudText::Popup | HudText::JukeboxPopup);
+            let visible = if current || retained_popup {
                 cache.shows(&painted, kind, &request.text)
             } else {
                 timed

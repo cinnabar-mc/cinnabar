@@ -332,7 +332,11 @@ impl DrawNode {
                     .iter()
                     .any(|control| animator.playing(&control.key))
         });
-        !drawn.hidden && !animator.is_destroyed(&self.key) && (drawn.opacity > 0.0 || fading)
+        !drawn.hidden
+            && drawn.dest.w > 0.0
+            && drawn.dest.h > 0.0
+            && !animator.is_destroyed(&self.key)
+            && (drawn.opacity > 0.0 || fading)
     }
 }
 

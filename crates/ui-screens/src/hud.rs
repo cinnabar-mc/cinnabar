@@ -586,6 +586,23 @@ impl HudScreens {
         self.crosshair_paint = RetainedHud::default();
     }
 
+    /// Apply the same element selection as the HUD painter to an original layout index.
+    /// A mod can change the hidden set without invalidating that layout.
+    pub fn shown_hud_draw(
+        &self,
+        index: usize,
+        hidden: ui::mod_hud::HiddenElements,
+    ) -> Option<&json_ui::DrawNode> {
+        if self
+            .element_map
+            .get(index)
+            .is_some_and(|element| hidden.contains(element))
+        {
+            return None;
+        }
+        self.hud.shown_draw(index)
+    }
+
     /// The fade clocks of the last painted frame.
     pub fn clocks(&self) -> &BTreeMap<String, f64> {
         &self.clocks

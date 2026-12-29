@@ -104,7 +104,11 @@ impl BindState {
                 .as_ref()
                 .filter(|(name, _)| name == collection)
                 .and_then(|(_, grid)| super::attached_index(&node.src, *grid))
-                .or_else(|| scope.cursor.indices.get(collection).copied());
+                .or_else(|| scope.cursor.indices.get(collection).copied())
+                // Without a collection parent a standalone binding reads the first row.
+                .or_else(|| node.bindings.iter().any(|binding| matches!(
+                    &binding.kind, Kind::Collection { collection: source, .. } if source == collection
+                )).then_some(0));
             if let Some(row) = index.and_then(|i| usize::try_from(i).ok()) {
                 rows.insert(node.key, row);
             }

@@ -562,7 +562,9 @@ fn a_pack_can_keep_popup_labels_past_the_default_timer() {
     fixture.hud().set_popup("Found".into(), 1, 100);
     fixture.hud().set_jukebox_popup("Playing".into(), 2, 100);
     fixture.draw(100);
-    let shown = fixture.tick(10000);
+    let retained = fixture.tick(10000);
+    let shown = fixture.draw(10000);
+    assert_eq!(shown, retained);
     assert!(fixture.hud().popup().is_none() && fixture.hud().jukebox_popup().is_none());
     assert_eq!(shown.popup.as_deref(), Some("\nFound"));
     assert_eq!(shown.jukebox_popup.as_deref(), Some("Playing\n"));
@@ -606,29 +608,7 @@ fn the_pack_selects_boss_rows_even_when_their_titles_match() {
             ]
         }}]),
     );
-    for id in 1..=3 {
-        fixture
-            .runtime
-            .session
-            .boss_bars
-            .apply(
-                id as u64,
-                ui::BossBarEvent {
-                    target_entity_id: id,
-                    action: ui::BossAction::Show,
-                    title: "Boss".into(),
-                    filtered_title: "".into(),
-                    health: 0.8,
-                    style: ui::BossStyle {
-                        color: ui::BossColor::Red,
-                        overlay: ui::BossOverlay::Progress,
-                        darken_sky: None,
-                        create_world_fog: None,
-                    },
-                },
-            )
-            .unwrap();
-    }
+    show_bosses(&mut fixture);
     fixture.draw(100);
     let bars = fixture
         .presentation
@@ -704,4 +684,97 @@ fn a_view_can_format_a_title_in_the_same_property() {
             .any(|node| matches!(&node.draw, json_ui::Draw::Text { text, .. } if text == "Score"))
     );
     assert_eq!(shown.title.as_deref(), Some("panel.Score"));
+}
+
+fn show_bosses(fixture: &mut Fixture) {
+    for id in 1..=3 {
+        fixture
+            .runtime
+            .session
+            .boss_bars
+            .apply(
+                id as u64,
+                ui::BossBarEvent {
+                    target_entity_id: id,
+                    action: ui::BossAction::Show,
+                    title: "Boss".into(),
+                    filtered_title: "".into(),
+                    health: 0.8,
+                    style: ui::BossStyle {
+                        color: ui::BossColor::Red,
+                        overlay: ui::BossOverlay::Progress,
+                        darken_sky: None,
+                        create_world_fog: None,
+                    },
+                },
+            )
+            .unwrap();
+    }
+}
+
+#[test]
+fn a_standalone_boss_binding_reads_row_zero_unless_its_element_is_hidden() {
+    use ui::mod_hud::{HiddenElements, VanillaElement};
+    let mut fixture = Fixture::with(
+        json!([]),
+        json!([{
+            "boss_health_panel":{"type":"label","text":"#bossName",
+                "bindings":[{"binding_type":"collection","binding_collection_name":"boss_bars",
+                    "binding_name":"#bossName"}]}
+        }]),
+    );
+    show_bosses(&mut fixture);
+    fixture.draw(100);
+    let bars = fixture
+        .presentation
+        .shown_boss_bars(&fixture.player, &fixture.runtime)
+        .unwrap();
+    assert_eq!(bars.len(), 1);
+    assert_eq!(bars[0].target_entity_id, 1);
+    fixture
+        .presentation
+        .mod_ui_mut()
+        .set_hidden_hud_elements(HiddenElements::from_elements([VanillaElement::BossBars]));
+    assert!(
+        fixture
+            .presentation
+            .shown_boss_bars(&fixture.player, &fixture.runtime)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn hidden_elements_invalidate_cached_text_without_a_new_layout() {
+    use ui::mod_hud::{HiddenElements, VanillaElement};
+    let mut fixture = Fixture::with(
+        json!([]),
+        json!([{"hud_title_text":label("#hud_title_text_string")}]),
+    );
+    fixture.hud().set_title("Title".into(), 1, 100);
+    fixture.hud().set_actionbar("Status".into(), 2, 100);
+    let shown = fixture.draw(100);
+    assert!(shown.title.is_some() && shown.actionbar.is_some());
+    fixture
+        .presentation
+        .mod_ui_mut()
+        .set_hidden_hud_elements(HiddenElements::from_elements([
+            VanillaElement::Title,
+            VanillaElement::Actionbar,
+        ]));
+    assert_eq!(fixture.tick(110), ShownTexts::default());
+    fixture
+        .presentation
+        .mod_ui_mut()
+        .set_hidden_hud_elements(HiddenElements::default());
+    assert_eq!(fixture.tick(120), shown);
+}
+
+#[test]
+fn a_zero_area_title_label_never_paints() {
+    let mut hidden = label("#hud_title_text_string");
+    hidden["size"] = json!([0, 0]);
+    let mut fixture = Fixture::with(json!([]), json!([{"heading":hidden}]));
+    fixture.hud().set_title("Title".into(), 1, 100);
+    assert_eq!(fixture.draw(100).title, None);
 }
