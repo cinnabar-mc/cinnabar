@@ -120,7 +120,7 @@ fn selection_pixels_show_black_edges_or_a_brighter_surface() {
             },
             wgpu::BindGroupEntry {
                 binding: 5,
-                resource: lightmap.as_entire_binding(),
+                resource: wgpu::BindingResource::TextureView(&lightmap),
             },
             wgpu::BindGroupEntry {
                 binding: 6,

@@ -20,6 +20,9 @@ pub(super) fn render() -> String {
         mod_api::MAX_SCREEN_COLLECTION_BYTES => "Bytes per slot collection name.",
         mod_api::MAX_PLAYER_MOD_CALLS => "Shared player-mod host calls per callback, including screen reads."
     );
+    section!("Gameplay requests",
+        mod_api::MAX_USE_ITEM_CALLS => "Attempts to call act.use-item per callback, including refusals."
+    );
     section!("Event handlers",
         mod_api::ACTION_FILTER_FUEL => "Independent fuel for one synchronous action-filter call.",
         mod_api::HANDLER_CALL_FUEL => "Fuel for one handler call; a handler is skipped when its event family's remaining allowance is smaller.",

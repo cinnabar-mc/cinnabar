@@ -196,7 +196,7 @@ fn raster_pass_from(
         },
         wgpu::BindGroupEntry {
             binding: 4,
-            resource: lightmap.as_entire_binding(),
+            resource: wgpu::BindingResource::TextureView(&lightmap),
         },
         wgpu::BindGroupEntry {
             binding: 5,

@@ -657,13 +657,9 @@ pub fn view_paths(view: &launcher::menu::MenuView) -> Vec<(String, u32)> {
             .map(|friend| (friend.picture_path.clone(), THUMBNAIL_SIDE))
             .collect();
     }
-    // The Servers tab shows the first experience until a server is picked.
-    let shown = match view.feeds.selected_saved {
-        Some(_) => None,
-        None => Some(view.feeds.selected_featured.unwrap_or(0)),
-    };
-    let selected = shown
-        .and_then(|index| view.featured.get(index))
+    let selected = view
+        .server_rows()
+        .shown_catalog_server()
         .and_then(|server| view.feeds.details.get(&server.address));
     let portraits = std::iter::once(view.feeds.profile.picture_path.clone())
         .chain(
