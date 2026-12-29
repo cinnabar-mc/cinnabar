@@ -1,5 +1,8 @@
 use super::*;
-use crate::{gpu_timing::tests::noop_device, input_pacing::PacingClock};
+use crate::{
+    gpu_timing::tests::noop_device,
+    input_pacing::{PacingClock, WakeSignal},
+};
 use bevy::{ecs::system::RunSystemOnce, prelude::World};
 use std::sync::Arc;
 
@@ -11,7 +14,7 @@ impl PacingClock for StoppedClock {
         self.0
     }
 
-    fn wait_until(&self, _: Instant, _: bool, _: &mut dyn FnMut() -> bool) {}
+    fn wait_until(&self, _: Instant, _: bool, _: &WakeSignal, _: &mut dyn FnMut() -> bool) {}
 }
 
 /// GPU ticks last one nanosecond on the noop device.
@@ -113,6 +116,34 @@ fn a_reading_that_no_longer_fits_is_taken_again_at_once() {
             now += Duration::from_millis(5);
         }
         assert_eq!(counter.reads, 1, "restart {restarts}");
+    }
+}
+
+/// The clocks drift between readings, so a frame that just ended can seem to end after `now`.
+/// Dropping it, or entering the driver for a new reading each frame, would starve the pacer.
+#[test]
+fn small_forward_drift_keeps_the_reading_and_the_completion() {
+    const HELD: u64 = 1_000_000_000;
+    let at = Instant::now();
+    let now = at + Duration::from_secs(1);
+    let end = HELD + 1_000_000_000;
+    for (ahead_micros, reads, placed) in [
+        (0, 0, now),
+        (300, 0, now),
+        (500, 0, now),
+        (501, 1, now - Duration::from_micros(20)),
+    ] {
+        let mut calibration = ClockCalibration(Some(ClockSample { ticks: HELD, at }));
+        let ticks = end + ahead_micros * 1_000;
+        let mut taken = 0;
+        let result = calibration.place(ticks, 1.0, now, || {
+            taken += 1;
+            Some(ClockSample {
+                ticks: ticks + 20_000,
+                at: now,
+            })
+        });
+        assert_eq!((result, taken), (Some(placed), reads), "{ahead_micros} µs");
     }
 }
 

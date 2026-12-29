@@ -240,9 +240,6 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
         "options.guiScale.optionName.description" => {
             "Ajustez la taille du HUD et des éléments de l'interface pour faciliter leur utilisation."
         }
-        "options.guiScale.disabled" => {
-            "La mise à l'échelle de l'interface n'est pas prise en charge sur cet écran."
-        }
         "options.guiAccessibilityScaling.name" => "Nouvelle interface très grande",
         "options.guiAccessibilityScaling.description" => {
             "Augmenter la taille de l'interface pour plus de clarté et une lecture facile"
@@ -770,9 +767,6 @@ pub(super) fn fallback(key: &str) -> &str {
         | "options.licensed_content.buttonLabel" => "Open",
         "options.font_license.buttonLabel" => "View",
         "options.guiScale.optionName.name" => "UI scale modifier",
-        "options.guiScale.disabled" => {
-            "UI scaling is unsupported on this monitor, most likely because of a low resolution."
-        }
         "options.renderDistanceFormat" => "%s chunks",
         "options.framerateLimit.max" => "Unlimited",
         "options.guiScale.optionName.description" => {

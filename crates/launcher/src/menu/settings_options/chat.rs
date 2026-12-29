@@ -5,6 +5,36 @@ use super::{
 };
 
 use super::SettingId;
+use render_api::DevicePlatform;
+
+/// The chat choices a profile without saved ones uses, and Reset Chat Settings restores.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ChatDefaults {
+    /// Chat Position starts at Top rather than Bottom.
+    pub top: bool,
+    /// Chat Input starts as Bedrock rather than Java.
+    pub bedrock_input: bool,
+}
+
+impl ChatDefaults {
+    /// The defaults of the platform this build targets.
+    pub const CURRENT: Self = Self::for_platform(DevicePlatform::CURRENT);
+
+    /// Follows the platform, never the attached input devices, so launches always agree.
+    pub const fn for_platform(platform: DevicePlatform) -> Self {
+        match platform {
+            DevicePlatform::Android | DevicePlatform::Ios => Self {
+                top: true,
+                bedrock_input: true,
+            },
+            DevicePlatform::Computer => Self {
+                top: false,
+                bedrock_input: false,
+            },
+        }
+    }
+}
+
 /// Selects the edge for built-in HUD chat and Java-style focused history.
 pub const CHAT_POSITION_OPTION: SettingDefinition =
     super::SettingId::CinnabarChatPosition.definition();

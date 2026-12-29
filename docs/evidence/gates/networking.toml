@@ -293,3 +293,10 @@ kind = "unverified"
 paths = ["app/src/runtime/network/pack_reload.rs", "crates/client-packs/src/resource_packs/join.rs", "crates/client-packs/src/reload_environment/publication.rs", "crates/gameplay/src/movement/session_blocks.rs"]
 summary = "Restoring particles, fog and collisions and applying the new custom block visuals on a packless transfer lack a retail comparison."
 closes_when = "A transfer from a packed hashed world to a packless sequential world matches retail."
+
+[[gap]]
+id = "networking-login-identity-claims"
+kind = "defect"
+paths = ["core/authcache/login_device_id_other.go", "core/proxy/session.go", "crates/launcher-host/src/client_random_id.rs"]
+summary = "Only Windows with a readable MachineGuid derives retail's DeviceId, and no decoded retail 1.26.70 login confirms the claim order or the empty signed-in SelfSignedId seen on 1.26.71."
+closes_when = "Decoded retail and client logins agree on these claims and their order on each platform."

@@ -37,7 +37,7 @@ impl UiPresentationRuntime {
         player_runtime: &player_state::PlayerState,
         nodes: &mut Vec<UiNode>,
         next_id: &mut u32,
-        geometry: Option<HudGeometry>,
+        geometry: Option<GuiGeometry>,
     ) -> Result<(), UiPresentationError> {
         let Some(geometry) = geometry else {
             return Ok(());
@@ -98,10 +98,7 @@ impl UiPresentationRuntime {
         self.menu.retained_menu = None;
         let logical_width = physical_size[0] as f32 / dpi_scale.get();
         let logical_height = physical_size[1] as f32 / dpi_scale.get();
-        let metrics =
-            TextMetrics::for_gui_scale(dpi_scale, self.effective_gui_scale(physical_size));
-        // The gameplay HUD lays out in Java GUI pixels; it fails closed to no
-        // HUD when the safe viewport cannot contain the fixed-width hotbar.
+        let metrics = self.text_metrics(physical_size, dpi_scale);
         let safe_area = self.safe_area;
         let hud_geometry = self
             .hud

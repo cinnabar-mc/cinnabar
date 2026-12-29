@@ -491,6 +491,7 @@ type preparedConnections struct {
 	currentAccount              func() *authcache.Account // nil keeps account
 	logger                      *slog.Logger
 	upstreamClientCache         bool
+	profileHash                 ProfileHashFunc // nil keeps the client's claim
 	connectPrepared             func(context.Context, dialerDownstream) (*preparedConnection, error)
 	resolveTarget               func(context.Context) (*resolvedUpstreamTarget, error)
 	httpClient                  *http.Client             // nil keeps the native pack downloader
@@ -536,6 +537,7 @@ func newPreparedConnections(upstreamAddress string, account *authcache.Account, 
 		logger := joinprofile.Logger(ctx, logger)
 		return connectUpstream(ctx, target.address, authenticationMode(dialer.TokenSource), logger, func(ctx context.Context, address string) (upstreamSession, error) {
 			attempt := withJoinStages(ctx, localHopDialer(target, address, dialer, accountTokenSource(connections.joinAccount())), logger)
+			connections.claimPersona(ctx, target, &attempt)
 			login := func(ctx context.Context, network minecraft.Network, address string) (*minecraft.Conn, error) {
 				return dialLogin(ctx, attempt, network, address)
 			}

@@ -167,10 +167,19 @@ impl Transfer {
         self.pending.is_some()
     }
 
-    /// Writes `profile` to a new file in `directory` and shows that folder. Does nothing while busy.
-    pub fn export(&mut self, directory: PathBuf, profile: Profile) -> Result<(), String> {
+    /// Exports portable settings using the source window's scale to resolve legacy offsets.
+    /// Before a window is known, a legacy offset resolves against the minimum desktop scale.
+    pub fn export(
+        &mut self,
+        directory: PathBuf,
+        mut profile: Profile,
+        desktop: Option<ui::DesktopGuiScale>,
+    ) -> Result<(), String> {
         let open_folder = Arc::clone(&self.desktop.open_folder);
         self.start(Kind::Export, move || {
+            let desktop = desktop.unwrap_or_else(|| ui::DesktopGuiScale::for_window([0, 0]));
+            profile.video.gui_scale =
+                ui::GuiScaleModifier::Percent(desktop.percent(profile.video.gui_scale));
             let written = write_new(&directory, &profile)
                 .map_err(|error| format!("Could not export settings: {error}."));
             if written.is_ok() {
@@ -330,7 +339,7 @@ fn decode(bytes: &[u8]) -> Result<Profile, String> {
     })
 }
 
-/// Decodes a value only if it names every field, so none silently takes its default.
+/// Decodes a value only if it supplies every serialized field, with no null standing in for a value.
 fn complete<T: Serialize + DeserializeOwned>(value: &Value) -> Option<T> {
     let decoded = T::deserialize(value).ok()?;
     let expected = serde_json::to_value(&decoded).ok()?;
@@ -338,7 +347,7 @@ fn complete<T: Serialize + DeserializeOwned>(value: &Value) -> Option<T> {
     expected
         .as_object()?
         .keys()
-        .all(|name| present.contains_key(name))
+        .all(|name| present.get(name).is_some_and(|value| !value.is_null()))
         .then_some(decoded)
 }
 

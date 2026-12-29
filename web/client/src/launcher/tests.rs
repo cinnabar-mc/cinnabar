@@ -232,7 +232,7 @@ fn launcher_addressed_servers_get_default_port_and_other_targets_are_refused() {
 #[test]
 fn launcher_preferences_round_trip_and_bound_untrusted_storage() {
     let mut preferences = Preferences {
-        gui_scale_offset: 1,
+        gui_scale: ::launcher::GuiScaleModifier::LegacyOffset(1),
         servers: vec![::launcher::menu::view::SavedServer {
             name: "Fixture".into(),
             address: "example.invalid".into(),
@@ -261,4 +261,46 @@ fn launcher_preferences_round_trip_and_bound_untrusted_storage() {
             last_joined_unix: 0,
         });
     assert!(preferences.encode().is_err());
+}
+
+#[test]
+fn gui_scale_preferences_round_trip_percentages_and_legacy_offsets() {
+    use ::launcher::{GuiScaleModifier, GuiScalePercent};
+    use serde_json::{Value, json};
+
+    for value in 1..=200 {
+        let document = json!({"servers": [], "gui_scale_percent": value, "gui_scale_offset": -1});
+        let prefs = Preferences::decode(&document.to_string()).unwrap();
+        assert_eq!(
+            prefs.gui_scale,
+            GuiScaleModifier::Percent(GuiScalePercent::new(value).unwrap())
+        );
+        assert_eq!(
+            serde_json::from_str::<Value>(&prefs.encode().unwrap()).unwrap(),
+            json!({"servers": [], "gui_scale_percent": value}),
+        );
+    }
+    for offset in [0, -1] {
+        let document = json!({"servers": [], "gui_scale_offset": offset});
+        let prefs = Preferences::decode(&document.to_string()).unwrap();
+        assert_eq!(prefs.gui_scale, GuiScaleModifier::LegacyOffset(offset));
+        assert_eq!(
+            serde_json::from_str::<Value>(&prefs.encode().unwrap()).unwrap(),
+            document
+        );
+    }
+    for document in [
+        json!({"servers": []}),
+        json!({"servers": [], "gui_scale_percent": 0}),
+        json!({"servers": [], "gui_scale_percent": 201, "gui_scale_offset": 0}),
+        json!({"servers": [], "gui_scale_percent": "100"}),
+        json!({"servers": [], "gui_scale_percent": null, "gui_scale_offset": -1}),
+        json!({"servers": [], "gui_scale_percent": 100, "gui_scale_offset": null}),
+        json!({"servers": [], "gui_scale_offset": 128}),
+    ] {
+        assert!(
+            Preferences::decode(&document.to_string()).is_err(),
+            "{document}"
+        );
+    }
 }
