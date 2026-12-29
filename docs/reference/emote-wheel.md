@@ -61,7 +61,8 @@ Unusual proportions and native/Marketplace animation parity remain incomplete.
 Sampling resolves named bones and composes body and attached layers together.
 Render time advances playback independently of simulation tick speed. The native
 first-person hand and actors without shared playback retain their normal poses.
-Gameplay actions, other modal screens and actor/session resets cancel playback.
+Local swings and actor/session resets cancel playback. Movement, screens and
+perspective changes do not; opening another screen closes only the wheel.
 Perspective remains user controlled.
 
 Starting or restarting a clip reports its catalog ID and phase through the
