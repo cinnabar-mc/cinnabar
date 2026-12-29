@@ -71,9 +71,19 @@ impl UiPresentationRuntime {
             .find_map(|(action, bounds)| bounds.contains(position).then_some(*action))
     }
 
-    /// Selects a fixed desktop GUI scale; `None` or 0 restores auto.
+    /// Selects a fixed desktop GUI scale; `None` or 0 restores the player's modifier.
     pub fn set_gui_scale_preference(&mut self, preference: Option<u8>) {
         self.gui_scale_preference = preference.filter(|value| *value > 0);
+    }
+
+    /// Updates the player's scale relative to the optimal desktop scale.
+    pub fn set_gui_scale_modifier(&mut self, modifier: ui::GuiScaleModifier) {
+        self.gui_scale_modifier = modifier;
+    }
+
+    /// Reads the player's scale setting independently of any override.
+    pub fn gui_scale_modifier(&self) -> ui::GuiScaleModifier {
+        self.gui_scale_modifier
     }
 
     /// Applies the platform safe area to layout and render clipping.
@@ -221,9 +231,48 @@ impl UiPresentationRuntime {
 
     /// Physical pixels per GUI unit: a mod's scale lowered to fit the window, or the player's.
     pub fn effective_gui_scale(&self, physical_size: [u32; 2]) -> f32 {
-        match self.screens.mod_ui.gui_scale() {
-            Some(scale) => ui::fit_gui_scale(physical_size, scale),
-            None => ui::gui_scale(physical_size, self.gui_scale_preference) as f32,
+        self.overriding_gui_scale(physical_size).unwrap_or_else(|| {
+            ui::DesktopGuiScale::for_window(physical_size).scale(self.gui_scale_modifier)
+        })
+    }
+
+    /// The mod's or fixed GUI scale used instead of the player's modifier.
+    fn overriding_gui_scale(&self, physical_size: [u32; 2]) -> Option<f32> {
+        if let Some(scale) = self.screens.mod_ui.gui_scale() {
+            Some(ui::fit_gui_scale(physical_size, scale))
+        } else {
+            self.gui_scale_preference
+                .map(|fixed| ui::gui_scale(physical_size, Some(fixed)) as f32)
+        }
+    }
+
+    /// Effective and native GUI scales painted into a menu frame.
+    pub(super) fn menu_gui_scales(&self, physical_size: [u32; 2]) -> [f32; 2] {
+        match self.overriding_gui_scale(physical_size) {
+            Some(scale) => [scale, scale],
+            None => {
+                let desktop = ui::DesktopGuiScale::for_window(physical_size);
+                [
+                    desktop.scale(self.gui_scale_modifier),
+                    desktop.native_scale(self.gui_scale_modifier),
+                ]
+            }
+        }
+    }
+
+    /// Text and sprite metrics at the effective GUI scale.
+    pub(super) fn text_metrics(
+        &self,
+        physical_size: [u32; 2],
+        dpi_scale: ui::DpiScale,
+    ) -> TextMetrics {
+        match self.overriding_gui_scale(physical_size) {
+            Some(scale) => TextMetrics::for_gui_scale(dpi_scale, scale),
+            None => TextMetrics::for_modifier(
+                dpi_scale,
+                ui::DesktopGuiScale::for_window(physical_size),
+                self.gui_scale_modifier,
+            ),
         }
     }
 
@@ -232,22 +281,21 @@ impl UiPresentationRuntime {
         &self,
         physical_size: [u32; 2],
         dpi_scale: f32,
-    ) -> Option<HudGeometry> {
-        HudGeometry::new(
+    ) -> Option<GuiGeometry> {
+        GuiGeometry::new(
             physical_size,
             dpi_scale,
             self.safe_area,
-            self.effective_gui_scale(physical_size),
+            self.effective_gui_scale(physical_size) / dpi_scale,
         )
     }
 
-    /// The effective GUI preference consumed by the app scale adapter.
+    /// The fixed GUI override, if one was requested.
     pub fn gui_scale_preference(&self) -> Option<u8> {
         self.gui_scale_preference
     }
 
-    /// The gameplay HUD root's size in GUI units for a window, inset by the safe area; none
-    /// when the window cannot hold the HUD.
+    /// The gameplay HUD root's size in GUI units inside the safe area.
     pub fn hud_gui_viewport(&self, physical_size: [u32; 2], dpi_scale: f32) -> Option<[f32; 2]> {
         let geometry = self.hud_geometry(physical_size, dpi_scale)?;
         Some([geometry.gui_width, geometry.gui_height])

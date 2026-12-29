@@ -1,7 +1,10 @@
 //! Per-frame text metrics shared by every HUD, chat, scoreboard and nametag run.
 
 use assets::RuntimeFontCatalog;
-use ui::{DpiScale, TextLayoutRequest, TextShadow, TextStyle, TextWrap, UiScale};
+use ui::{
+    DesktopGuiScale, DpiScale, GuiScaleModifier, TextLayoutRequest, TextShadow, TextStyle,
+    TextWrap, UiScale,
+};
 
 use ui::gui_scale;
 
@@ -15,6 +18,8 @@ pub struct TextMetrics {
     pub scale: UiScale,
     /// Physical pixels per GUI unit: the GUI scale, on whose pixel grid draws land.
     pub gui_scale: f32,
+    /// The GUI scale native sprites round their size at; a player's percentage scales the result.
+    pub native_gui_scale: f32,
     pub dpi_scale: DpiScale,
     pub line_height_64: u32,
     pub baseline_64: u32,
@@ -39,13 +44,26 @@ impl TextMetrics {
         let dpi = dpi_scale.get();
         let scale = gui_scale / (FONT_DESIGN_PIXEL_TEXELS as f32 * dpi);
         Self {
-            scale: UiScale::new_display(scale)
+            scale: UiScale::display_clamped(scale)
                 .expect("supported GUI scale and DPI produce a valid display scale"),
             gui_scale,
+            native_gui_scale: gui_scale,
             dpi_scale,
             line_height_64: TEXT_LINE_HEIGHT_64,
             baseline_64: TEXT_BASELINE_64,
             shadow: TextShadow::Offset64(TEXT_SHADOW_OFFSET_64),
+        }
+    }
+
+    /// Metrics for the player's modifier on a desktop window.
+    pub fn for_modifier(
+        dpi_scale: DpiScale,
+        desktop: DesktopGuiScale,
+        modifier: GuiScaleModifier,
+    ) -> Self {
+        Self {
+            native_gui_scale: desktop.native_scale(modifier),
+            ..Self::for_gui_scale(dpi_scale, desktop.scale(modifier))
         }
     }
 
@@ -79,7 +97,7 @@ impl TextMetrics {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ui::DesktopGuiScale;
+    use ui::GuiScalePercent;
 
     #[test]
     fn desktop_default_scale_uses_physical_pixels_at_every_display_dpi() {
@@ -106,28 +124,19 @@ mod tests {
     }
 
     #[test]
-    fn every_desktop_modifier_reaches_layout_with_one_dpi_conversion() {
-        for physical in [[1280, 720], [1366, 768], [1920, 1080], [2560, 1440]] {
-            let desktop = DesktopGuiScale::for_window(physical);
-            let optimal = f32::from(desktop.scale_for_offset(0));
-            for choice in desktop.choices() {
-                let selected = desktop.scale_for_offset(choice.offset);
-                for dpi in [1.0, 1.25, 1.5] {
-                    let metrics = TextMetrics::for_viewport(
-                        physical,
-                        DpiScale::new(dpi).unwrap(),
-                        Some(selected),
-                    );
-                    assert_eq!(metrics.gui_scale, f32::from(selected));
-                    let physical_gui_pixel =
-                        metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32 * dpi;
-                    assert!((physical_gui_pixel - f32::from(selected)).abs() < 1e-5);
-                    assert_eq!(
-                        (physical_gui_pixel / optimal * 100.0).round() as u16,
-                        choice.percentage,
-                        "{physical:?}, DPI {dpi}, modifier {}",
-                        choice.offset
-                    );
+    fn every_percentage_reaches_layout_with_one_dpi_conversion() {
+        for optimal in 1..=8 {
+            let desktop = DesktopGuiScale::for_window([376 * optimal, 250 * optimal]);
+            for percent in GuiScalePercent::MIN..=GuiScalePercent::MAX {
+                let gui = desktop.scale(GuiScaleModifier::Percent(
+                    GuiScalePercent::new(percent).unwrap(),
+                ));
+                for dpi in [DpiScale::MIN, 1.0, 1.5, 2.0, 3.0, DpiScale::MAX] {
+                    let metrics = TextMetrics::for_gui_scale(DpiScale::new(dpi).unwrap(), gui);
+                    assert_eq!(metrics.gui_scale, gui);
+                    let expected = gui / (FONT_DESIGN_PIXEL_TEXELS as f32 * dpi);
+                    assert_eq!(metrics.scale.get(), expected);
+                    assert!(metrics.scale.quantized().get() > 0.0);
                 }
             }
         }

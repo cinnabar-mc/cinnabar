@@ -278,6 +278,7 @@ fn worker_decode_preserves_air_unavailable_and_sequence_without_assets() {
             entries: vec![
                 SubChunkEntryEvent {
                     diagnostics: Some(protocol::SubChunkDiagnostic {
+                        cache_reply_id: 0,
                         payload_present: false,
                         heightmap: protocol::HeightmapDiagnostic {
                             kind: 2,

@@ -1,4 +1,4 @@
-//! Vanilla swim start/stop trigger, for unmounted desktop input.
+//! Vanilla swim start/stop trigger, for an unmounted player.
 
 use sim::view_direction;
 
@@ -13,9 +13,11 @@ const ENTRY_UPWARD_LIMIT: f32 = 0.15;
 const SURFACE_KEEP_ANGLE: f32 = 45.0;
 const NATIVE_DEGREES_PER_RADIAN: f32 = 57.295_776;
 
-/// `height` is the box height the preceding pose left behind.
+/// `height` is the box height the preceding pose left behind. A `released` touch sprint ends the
+/// swim.
 pub(super) fn select(
     swimming: bool,
+    released: bool,
     height: f64,
     intent: ModeIntent,
     observed: ModeObservation,
@@ -45,10 +47,11 @@ pub(super) fn select(
             && primary_is_air(world, above)? == Some(false));
     }
 
-    // Hunger, mounting and desktop/touch input determine separate native stop
-    // requests. Continued swimming does not require the sprint flag or forward input.
+    // Hunger, mounting and a released touch sprint are separate native stop requests. Continued
+    // swimming needs neither the sprint flag nor forward input.
     let keep = input_magnitude(observed) >= MIN_SWIM_INPUT
         && !intent.swim_hunger_blocked
+        && !released
         && observed.in_water;
     if keep {
         let attach_air = primary_is_air(world, attach_cell(observed))?;

@@ -335,8 +335,8 @@ pub fn mover_collision_boxes_with_provenance(
 }
 
 /// A mover's contextual collision: scaffolding is solid only under the feet
-/// of a player not descending through it, and powder snow collides as
-/// [`super::powder_snow::collision_shape`] decides.
+/// of a player not descending through it, a falling block only under the feet,
+/// and powder snow collides as [`super::powder_snow::collision_shape`] decides.
 pub(super) struct ScaffoldingView<'a, W: ?Sized> {
     inner: &'a W,
     player: Aabb,
@@ -388,24 +388,27 @@ impl<W: CollisionWorld + ?Sized> CollisionWorld for ScaffoldingView<'_, W> {
         self.inner.begin_tick(tick);
     }
 
-    fn settle_pistons(&self) {
-        self.inner.settle_pistons();
-    }
-
-    fn piston_pushes(
+    fn moved_slime(
         &self,
         query: Aabb,
-        tick: u64,
-    ) -> Result<Option<CollisionQuery<Vec<crate::PistonPush>>>, WorldQueryError> {
-        self.inner.piston_pushes(query, tick)
+    ) -> Result<Option<CollisionQuery<Vec<Aabb>>>, WorldQueryError> {
+        self.inner.moved_slime(query)
     }
 
     fn actor_ejection_limit(&self, mover: crate::ActorMover, body: Aabb) -> [f32; 3] {
         self.inner.actor_ejection_limit(mover, body)
     }
 
+    fn actor_boxes(&self, mover: crate::ActorMover, query: Aabb) -> Vec<Aabb> {
+        self.inner.actor_boxes(mover, query)
+    }
+
     fn is_one_way(&self, runtime_id: u64) -> bool {
         self.inner.is_one_way(runtime_id)
+    }
+
+    fn raises_occupant(&self, runtime_id: u64) -> bool {
+        self.inner.raises_occupant(runtime_id)
     }
 
     fn collision_boxes(&self, query: Aabb) -> Result<CollisionQuery<Vec<Aabb>>, WorldQueryError> {
@@ -429,6 +432,7 @@ impl<W: CollisionWorld + ?Sized> CollisionWorld for ScaffoldingView<'_, W> {
         let crate::MoverColliders {
             colliders: candidates,
             powder_snow,
+            falling_blocks,
         } = colliders.value;
         let mut kept = Vec::with_capacity(candidates.len() + powder_snow.len());
         let mut identity = colliders.identity;
@@ -470,6 +474,17 @@ impl<W: CollisionWorld + ?Sized> CollisionWorld for ScaffoldingView<'_, W> {
                 });
             }
         }
+        kept.extend(
+            falling_blocks
+                .into_iter()
+                .filter(|bounds| bounds.max.y as f32 <= self.player.min.y as f32)
+                .map(|aabb| ProvenancedCollider {
+                    aabb,
+                    block: None,
+                    runtime_id: None,
+                    cell_has_scaffolding: Some(false),
+                }),
+        );
         Ok(CollisionQuery {
             value: kept,
             identity,

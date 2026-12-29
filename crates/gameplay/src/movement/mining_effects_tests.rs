@@ -332,7 +332,6 @@ fn passive_retention_preserves_frames_at_success_failure_drop_replay_and_reancho
                 velocity: None,
             },
             PhysicsCorrectionMode::ReplayIfRetained,
-            None,
             &EmptyWorld,
         )
         .unwrap();
@@ -346,7 +345,6 @@ fn passive_retention_preserves_frames_at_success_failure_drop_replay_and_reancho
                 velocity: None,
             },
             PhysicsCorrectionMode::ReplayIfRetained,
-            None,
             &EmptyWorld,
         )
         .unwrap();

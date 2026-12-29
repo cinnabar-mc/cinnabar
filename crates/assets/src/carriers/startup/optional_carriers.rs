@@ -24,13 +24,8 @@ pub(super) fn load_material_keys(
 ) -> Option<crate::material_keys::MaterialKeys> {
     let path = world_asset_path.with_extension("matkeys.json");
     let file = File::open(&path).ok()?;
-    let mut bytes = Vec::new();
-    file.take(crate::material_keys::MAX_MATERIAL_KEYS_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    if bytes.len() as u64 > crate::material_keys::MAX_MATERIAL_KEYS_BYTES {
-        return None;
-    }
+    let bytes =
+        super::read_carrier_bytes(file, crate::material_keys::MAX_MATERIAL_KEYS_BYTES).ok()??;
     let keys = crate::material_keys::MaterialKeys::from_json(&bytes, material_count);
     if keys.is_none() {
         tracing::warn!(

@@ -9,7 +9,6 @@ import (
 	"github.com/df-mc/go-nethernet/discovery"
 	"github.com/hashimthearab/rust-mcbe/core/localworld"
 	"github.com/pion/webrtc/v5"
-	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/p2p"
 )
 
@@ -49,18 +48,7 @@ func TestLocalWorldTransportsGatherLoopbackCandidates(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = target.close() })
-			var api *webrtc.API
-			switch network := target.network.(type) {
-			case localNetherNetNetwork:
-				api = network.Dialer.API
-			case minecraft.NetherNet:
-				api = network.Dialer.API
-			default:
-				t.Fatalf("unexpected local transport %T", target.network)
-			}
-			if api == nil {
-				api = webrtc.NewAPI()
-			}
+			api := target.network.(localNetherNetNetwork).forDial().Dialer.API
 			gatherer, err := api.NewICEGatherer(webrtc.ICEGatherOptions{})
 			if err != nil {
 				t.Fatal(err)

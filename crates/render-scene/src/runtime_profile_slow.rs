@@ -169,8 +169,9 @@ pub(crate) struct HardHitch {
     pub(crate) between_updates: Duration,
     /// Drawable-acquisition waits that ended by the frame's close; they overlap the other times.
     pub(crate) surface_wait: Duration,
-    /// Nanoseconds per stage recorded before the main frame ended.
+    /// Nanoseconds per stage recorded before the main frame ended, then until the next began.
     pub(crate) stages: [u64; STAGES],
+    pub(crate) stages_after_main: [u64; STAGES],
 }
 
 impl HardHitch {
@@ -179,6 +180,7 @@ impl HardHitch {
         between_updates: Duration::ZERO,
         surface_wait: Duration::ZERO,
         stages: [0; STAGES],
+        stages_after_main: [0; STAGES],
     };
 
     pub(crate) fn add(&mut self, later: &Self) {
@@ -186,6 +188,10 @@ impl HardHitch {
         self.between_updates += later.between_updates;
         self.surface_wait += later.surface_wait;
         for (total, nanos) in self.stages.iter_mut().zip(later.stages) {
+            *total += nanos;
+        }
+        let after = self.stages_after_main.iter_mut();
+        for (total, nanos) in after.zip(later.stages_after_main) {
             *total += nanos;
         }
     }
@@ -328,6 +334,11 @@ impl SlowFrameRecorder {
             .sum()
     }
 
+    /// Sets whether gameplay or menus and loading screens are shown.
+    pub(crate) fn set_context(&self, context: render_model::FrameRateContext) {
+        self.history().set_context(context);
+    }
+
     /// Marks the open frame as one that advanced the fixed-rate simulation.
     pub(crate) fn mark_simulation_tick(&self) {
         self.history().mark_simulation_tick();
@@ -406,15 +417,15 @@ impl FrameWindow {
                     let interval = now.saturating_duration_since(started);
                     self.counts.hitches += u64::from(interval > budgets.hitch);
                     let hard_hitch = interval >= budgets.hard_hitch;
+                    let window = delta(totals, self.baseline);
                     if hard_hitch {
                         self.counts.hard_hitches += 1;
                         self.hard_hitch = Some(HardHitch {
                             main,
                             between_updates: interval.saturating_sub(main),
-                            surface_wait: Duration::from_nanos(
-                                totals[SURFACE].wrapping_sub(self.baseline[SURFACE]),
-                            ),
+                            surface_wait: Duration::from_nanos(window[SURFACE]),
                             stages,
+                            stages_after_main: delta(window, stages),
                         });
                     }
                     let mut reasons = violations;
@@ -447,7 +458,6 @@ impl FrameWindow {
                         return (event, None);
                     }
                     self.last_log = Some(now);
-                    let window = delta(totals, self.baseline);
                     let suppressed = std::mem::take(&mut self.suppressed);
                     (
                         event,

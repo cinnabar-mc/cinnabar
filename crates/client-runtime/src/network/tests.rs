@@ -182,6 +182,7 @@ fn leave_then_immediate_rejoin_keeps_old_and_new_ingress_separate() {
             target: client_session::SessionTransferTarget {
                 host: "old.example".into(),
                 port: 19132,
+                loopback: false,
             },
             decode_error_count: 0,
         })

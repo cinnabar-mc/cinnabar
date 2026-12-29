@@ -1,5 +1,7 @@
 use bedrock_protocol_1_26_70::packets;
 
+use crate::session_wire::SessionTransfer;
+
 /// Longest retained transfer host, in bytes.
 ///
 /// DNS names cap at 253 octets and literal IPv6 at 45 characters, so this
@@ -16,6 +18,8 @@ pub struct ServerTransferEvent {
     pub host: String,
     pub port: u16,
     pub reload_world: bool,
+    /// Set only by the core, which knows the server that sent the player.
+    pub loopback: bool,
 }
 
 /// Why a completely decoded Transfer packet named an unusable target.
@@ -46,8 +50,18 @@ impl ServerTransferEvent {
         .map(Some)
     }
 
-    /// Validates a destination, from a packet or the core's terminal Transfer, before it is kept.
-    pub(crate) fn from_target(
+    /// Validates the core's terminal Transfer before it is kept.
+    pub(crate) fn from_session(
+        transfer: &SessionTransfer,
+    ) -> Result<Self, ServerTransferRejection> {
+        let target = Self::from_target(&transfer.address, transfer.port, transfer.reload_world)?;
+        Ok(Self {
+            loopback: transfer.loopback,
+            ..target
+        })
+    }
+
+    fn from_target(
         address: &str,
         port: u16,
         reload_world: bool,
@@ -69,6 +83,7 @@ impl ServerTransferEvent {
             host: host.to_owned(),
             port,
             reload_world,
+            loopback: false,
         })
     }
 }

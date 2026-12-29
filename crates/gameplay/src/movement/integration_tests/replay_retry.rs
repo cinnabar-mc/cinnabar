@@ -743,3 +743,65 @@ fn respawn_flow_without_the_opt_in_never_renders_handled_teleport() {
         "default-off must stay byte-identical to the un-gated stream: {line}"
     );
 }
+
+/// A write noted on what is now the oldest frame still lets a correction replay every later
+/// tick, whose results the server expects.
+#[test]
+fn a_correction_replays_across_an_edit_of_the_oldest_frame() {
+    let window = 5;
+    for age in [window - 2, window - 1, window] {
+        let mut physics = LocalPhysicsController::default();
+        physics.set_rewind_history_size(window);
+        physics.reanchor_network_position([0.0, 2.620_01, 0.0], 100, true);
+        let mut ticker = MovementTicker::default();
+        ticker.reset(7, 100, [0.0, 2.620_01, 0.0]);
+        ticker.set_source(MovementSource::Physics);
+        let mut tick = |physics: &mut LocalPhysicsController| {
+            let frame = physics.advance_with_context(
+                Duration::from_millis(50),
+                forward_physics_input(),
+                PhysicsSampleContext::default(),
+                &VersionedFloor(1),
+            );
+            assert_eq!(frame.samples.len(), 1);
+            for sample in frame.samples {
+                ticker.enqueue_completed_physics(sample).unwrap();
+            }
+        };
+        for _ in 0..window + 3 {
+            tick(&mut physics);
+        }
+        let edited = physics.state().unwrap().tick;
+        physics.note_edit(edited - 1, super::physics::Edit::Noted);
+        for _ in 0..age {
+            tick(&mut physics);
+        }
+        let newest = physics.state().unwrap().tick;
+        let [x, y, z] = physics.sample_at(newest - 1).unwrap().position;
+        let before = physics.network_position().unwrap();
+        let anchor = super::PhysicsAnchor {
+            network_position: [x + 0.5, y, z],
+            tick: newest - 1,
+            on_ground: true,
+            velocity: Some(physics.sample_at(newest - 1).unwrap().velocity),
+        };
+        assert_eq!(
+            super::record_prediction_correction(&ticker, &mut physics, anchor),
+            Ok(true)
+        );
+        let outcome = super::settle_server_writes(&mut ticker, &mut physics, &VersionedFloor(1));
+        assert!(
+            matches!(outcome, Some(PhysicsCorrectionOutcome::Replayed { .. })),
+            "age {age}: {outcome:?}"
+        );
+        let after = physics.network_position().unwrap();
+        assert!(
+            (after[0] - before[0] - 0.5).abs() < 1.0e-4,
+            "age {age}: {after:?}"
+        );
+        assert!(
+            (after[2] - before[2]).abs() < 1.0e-4,
+            "the last tick is played again"
+        );
+    }
+}

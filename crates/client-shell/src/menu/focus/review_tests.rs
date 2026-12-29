@@ -212,52 +212,37 @@ fn gui_scale_slider_adjusts_only_while_selected_and_stops_at_its_ends() {
     let mut menu = MenuRuntime::new(true, 2, "Test".into());
     menu.nav.screen = MenuScreen::Settings;
     menu.set_gui_scale_preference(None);
-    menu.sync_gui_scale(
-        0,
-        ui::DesktopGuiScale::for_window([1920, 1080])
-            .choices()
-            .collect(),
-    );
-    let row = |offset| {
+    menu.sync_gui_scale(ui::DesktopGuiScale::for_window([375, 249]));
+    let action = |percent| MenuAction::SettingsScale(ui::GuiScalePercent::new(percent).unwrap());
+    let row = |percent| {
         [
             (MenuAction::AddBack, [0.0, 0.0, 100.0, 10.0]),
-            (MenuAction::SettingsScale(offset), [0.0, 20.0, 100.0, 30.0]),
+            (action(percent), [0.0, 20.0, 100.0, 30.0]),
         ]
     };
-    native_rows(&mut menu, &row(0));
+    native_rows(&mut menu, &row(100));
     menu.nav.focused = 1;
-    assert_eq!(
-        menu.focus_actions()[menu.nav.focused],
-        MenuAction::SettingsScale(0)
-    );
     menu.move_horizontal_focus(-1);
-    assert_eq!(
-        menu.gui_scale_offset(),
-        0,
-        "an unselected slider navigates instead of adjusting"
-    );
+    assert_eq!(menu.view().gui_scale_percent.get(), 100);
     menu.nav.focused = 1;
     menu.activate_focused();
-    assert_eq!(
-        menu.gui_scale_offset(),
-        0,
-        "selecting the slider keeps its value"
-    );
-    for expected in [-1, -2, -2] {
-        menu.move_horizontal_focus(-1);
-        assert_eq!(menu.gui_scale_offset(), expected);
+    assert_eq!(menu.view().gui_scale_percent.get(), 100);
+    for (direction, expected) in [(-5, 99), (5, 100), (1, 101)] {
+        menu.move_horizontal_focus(direction);
+        assert_eq!(menu.view().gui_scale_percent.get(), expected);
         native_rows(&mut menu, &row(expected));
-        assert_eq!(
-            menu.focus_actions()[menu.nav.focused],
-            MenuAction::SettingsScale(expected),
-            "the slider keeps focus and selection across the relayout"
-        );
+        assert_eq!(menu.focus_actions()[menu.nav.focused], action(expected));
     }
-    menu.move_horizontal_focus(1);
-    assert_eq!(menu.gui_scale_offset(), -1);
+    for (start, direction, end) in [(2, -1, 1), (199, 1, 200)] {
+        menu.set_gui_scale_percent(ui::GuiScalePercent::new(start).unwrap());
+        for _ in 0..2 {
+            menu.move_horizontal_focus(direction);
+            assert_eq!(menu.view().gui_scale_percent.get(), end);
+        }
+    }
     assert!(menu.clear_settings_slider_selection());
-    menu.move_horizontal_focus(1);
-    assert_eq!(menu.gui_scale_offset(), -1);
+    menu.move_horizontal_focus(-1);
+    assert_eq!(menu.view().gui_scale_percent.get(), 200);
 }
 #[test]
 fn review_settings_focus_reaches_visible_ordinary_controls() {
@@ -311,6 +296,7 @@ fn frame_rate_slider_steps_from_the_top_cap_to_unlimited() {
     let mut menu = MenuRuntime::new(true, 2, "Test".into());
     menu.nav.screen = MenuScreen::Settings;
     let index = SettingId::MaxFramerate.index() as u16;
+    menu.set_named_option(SettingId::Vsync, render_api::VsyncMode::On as i32);
     menu.set_option(index, MAX_FIXED_FRAME_RATE);
     menu.refresh_settings_focus([MenuAction::SettingsOption(index, MAX_FIXED_FRAME_RATE)]);
     menu.activate_focused();
@@ -320,6 +306,10 @@ fn frame_rate_slider_steps_from_the_top_cap_to_unlimited() {
         (-1, MAX_FIXED_FRAME_RATE),
     ] {
         menu.move_horizontal_focus(direction);
+        assert_eq!(
+            menu.preferences.settings_options.vsync(),
+            render_api::VsyncMode::On
+        );
         assert_eq!(
             menu.preferences
                 .settings_options

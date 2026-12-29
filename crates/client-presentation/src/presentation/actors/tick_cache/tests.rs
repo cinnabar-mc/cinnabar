@@ -313,3 +313,25 @@ fn frames_between_ticks_only_re_place_the_tick_presentation() {
     assert_eq!(format!("{cached:?}"), format!("{fresh:?}"));
     assert_ne!(cached.skin_rgba8, last_player.unwrap().skin_rgba8);
 }
+
+/// A departed player's skin pixels go once a frame passes without drawing them.
+#[test]
+fn an_undrawn_presentation_releases_its_skin() {
+    let mut world = world();
+    world.advance_actor_interpolation_frame(1);
+    let rig = world.actor_rig(PLAYER).unwrap();
+    let actor = world.actor(PLAYER).unwrap();
+    let profile = world.actor_player_profile(PLAYER).unwrap();
+    let PlayerSkin::Standard(skin) = &profile.skin else {
+        panic!("the fixture player wears a skin")
+    };
+    let owners = || Arc::strong_count(skin.rgba8.pixels());
+    let before = owners();
+    let mut poses = PoseConversions::default();
+    poses.begin_frame();
+    drop(actor_rig_presentation_cached(&rig, actor, Some(profile), 0.5, &mut poses).unwrap());
+    poses.begin_frame();
+    assert!(owners() > before, "the next frame may reuse it");
+    poses.begin_frame();
+    assert_eq!(owners(), before);
+}

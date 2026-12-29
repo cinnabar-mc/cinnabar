@@ -20,6 +20,8 @@ pub struct ActorCollider {
     pub bounds: Aabb,
     pub collidable: bool,
     pub stackable: bool,
+    /// Holds up players whose feet are at or above its top, even when not collidable.
+    pub falling_block: bool,
     /// Deepest overlap, per axis in blocks, that nearby movers are still ejected from, whether
     /// they overlap this actor or terrain.
     pub ejection_limit: [f32; 3],

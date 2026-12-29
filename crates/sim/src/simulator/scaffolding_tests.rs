@@ -307,6 +307,7 @@ fn actors_and_unloaded_boundaries_keep_their_shapes_without_material_queries() {
                 bounds: actor,
                 collidable: true,
                 stackable: false,
+                falling_block: false,
                 ejection_limit: [0.0; 3],
             },
         ]),

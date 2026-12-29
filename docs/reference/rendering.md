@@ -26,8 +26,9 @@ rules; this document does not close the cross-platform visual parity gate.
 | Android and iOS | No platform-specific default established. | Shared platform-class branches do not identify these operating systems. |
 | Xbox, PlayStation and Switch | No platform-specific default established. | Console and handheld-console defaults require separate confirmation. |
 
-Cinnabar's desktop default of two samples follows the inspected Windows raster setting.
-It does not define a mobile or console default.
+Cinnabar deliberately starts at 1× (MSAA off) on every platform, below the inspected
+Windows Bedrock preview’s 2×. Balanced follows that default. Quality uses up to 4× and
+Ultra uses the highest supported count. Explicit saved choices, including 2×, take precedence.
 
 Cinnabar removes FXAA, keeps nearest terrain texels within each mip, and selects MSAA from the
 intersection supported by its color, depth and shadow-stencil attachments. The Video slider

@@ -14,6 +14,13 @@ import (
 	"github.com/sandertv/gophertunnel/minecraft/protocol/login"
 )
 
+// lanNetwork accepts the identityless answers sent by LAN hosts.
+func lanNetwork(signaling nethernet.Signaling) localNetherNetNetwork {
+	return localNetherNetNetwork{NetherNet: minecraft.NetherNet{
+		Signaling: signaling, Dialer: nethernet.Dialer{AllowIdentitylessServer: true},
+	}}
+}
+
 // LANWorlds finds a listed LAN world and the signaling that reaches it; release lets the
 // signaling close once the session ends.
 type LANWorlds interface {
@@ -69,7 +76,7 @@ func resolveLANTarget(ctx context.Context, address string, lan LANWorlds, accoun
 		lanFallback: !offline && data.AcceptsSelfSignedAuth,
 		relay:       accountRelay.join(),
 		// LAN hosts answer without an SDP identity.
-		network:    minecraft.NetherNet{Signaling: signaling, Dialer: nethernet.Dialer{API: localNetherNetAPI(), AllowIdentitylessServer: true}},
+		network:    lanNetwork(signaling),
 		clientData: func(client *login.ClientData) { client.Nonce = data.Nonce },
 	}, nil
 }

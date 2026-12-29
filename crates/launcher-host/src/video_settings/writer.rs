@@ -118,9 +118,9 @@ mod tests {
             }
         })
         .unwrap();
-        let snapshot = |gui_scale_offset| SavedVideoSettings {
+        let snapshot = |offset| SavedVideoSettings {
             fullscreen: false,
-            gui_scale_offset,
+            gui_scale: ui::GuiScaleModifier::LegacyOffset(offset),
         };
         writer.submit(snapshot(0)).unwrap();
         assert_eq!(

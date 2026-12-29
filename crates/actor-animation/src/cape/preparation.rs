@@ -84,7 +84,7 @@ impl WorkerCache {
         }
         while self.entries.len() >= MAX_RENDERED_PLAYERS
             || self.source_bytes.saturating_add(source.rgba8.len())
-                > protocol::MAX_PLAYER_LIST_SKIN_BYTES
+                > crate::skin::queue::MAX_MEMO_SOURCE_BYTES
         {
             let Some(oldest) = self.order.pop_front() else {
                 return pixels;

@@ -36,9 +36,10 @@ pub(in crate::menu) fn field_editor(field: MenuField) -> ChatEditor {
 /// A field's byte budget; world fields allow their vanilla character limits in any script.
 fn max_bytes(field: MenuField) -> usize {
     match field {
-        MenuField::FriendQuery | MenuField::SettingsQuery | MenuField::StorageQuery => {
-            ui::MAX_CHAT_INPUT_BYTES
-        }
+        MenuField::FriendQuery
+        | MenuField::SettingsQuery
+        | MenuField::StorageQuery
+        | MenuField::WebsiteCode => ui::MAX_CHAT_INPUT_BYTES,
         MenuField::RealmCode => MAX_SERVER_ADDRESS_BYTES,
         MenuField::TouchLayoutCode => {
             launcher::menu::settings_options::touch_layout::MAX_TOUCH_CODE_BYTES
@@ -61,6 +62,7 @@ impl super::MenuRuntime {
             MenuField::FriendQuery => &self.text.friend_query,
             MenuField::SettingsQuery => &self.text.settings_query,
             MenuField::StorageQuery => &self.text.storage_query,
+            MenuField::WebsiteCode => &self.account.website_link.code,
             MenuField::RealmCode => &self.catalog.realm_membership.code,
             MenuField::TouchLayoutCode => &self.preferences.touch_layout.code,
             MenuField::Name => &self.text.name,
@@ -80,6 +82,7 @@ impl super::MenuRuntime {
             MenuField::FriendQuery => &mut self.text.friend_query,
             MenuField::SettingsQuery => &mut self.text.settings_query,
             MenuField::StorageQuery => &mut self.text.storage_query,
+            MenuField::WebsiteCode => &mut self.account.website_link.code,
             MenuField::RealmCode => &mut self.catalog.realm_membership.code,
             MenuField::TouchLayoutCode => {
                 self.preferences.touch_layout.error = None;

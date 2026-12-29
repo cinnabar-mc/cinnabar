@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use super::{BlockEntityNbt, COMPOUND_TAG, MAX_NBT_DEPTH, Reader, ScanState};
+use super::{BlockEntityNbt, COMPOUND_TAG, MAX_NBT_DEPTH, Reader, ScanState, root_extent};
 
 /// One decoded NBT value.
 #[derive(Debug, Clone, PartialEq)]
@@ -238,8 +238,8 @@ impl BlockEntityNbt {
 }
 
 impl NbtCompound {
-    /// A non-compound consumes one byte. Malformed wire consumes the tail, while a bad
-    /// root field still leaves subsequent entries aligned.
+    /// A non-compound consumes one byte. Every other unusable root consumes its own extent, so
+    /// subsequent entries stay aligned.
     pub(crate) fn read_root_prefix(input: &[u8]) -> (Option<Self>, usize) {
         if input.first() != Some(&COMPOUND_TAG) {
             return (None, input.len().min(1));
@@ -250,7 +250,7 @@ impl NbtCompound {
             invalid_root: false,
         };
         let Some(root) = cursor.root() else {
-            return (None, input.len());
+            return (None, root_extent(input));
         };
         (
             (!cursor.invalid_root).then_some(root),

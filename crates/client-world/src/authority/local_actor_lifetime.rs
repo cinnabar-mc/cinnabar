@@ -17,7 +17,9 @@ impl WorldAuthority {
             return;
         }
         self.local.published_local_actor_revision = revision;
-        let actor = self.actors.get(self.local.local_player_runtime_id);
+        let actor = self
+            .actors
+            .actor_authority(self.local.local_player_runtime_id);
         let flags = crate::MovementFlagUpdate::for_replacement(actor);
         let dimensions = actor.map_or_else(
             || crate::ExplicitDimensions::for_spawn(revision),

@@ -48,6 +48,19 @@ impl WorldAuthority {
                     creation_time,
                 });
             }
+            // Vanilla drops a transaction whose actor does not exist. The local player does from
+            // the start, before its first pose publishes it.
+            WorldEvent::TransactionRequest(request) => {
+                if !matches!(request, protocol::TransactionRequestEvent::Actor { actor_runtime_id, .. }
+                    if actor_runtime_id != self.local.local_player_runtime_id
+                        && self.actors.get(actor_runtime_id).is_none())
+                {
+                    self.push_committed_control(CommittedControlEvent::TransactionRequest {
+                        sequence: sequence.expect("transaction requests commit through submit"),
+                        request,
+                    });
+                }
+            }
             WorldEvent::ActorMotion(motion) => {
                 let sequence = sequence.expect("sequenced actor motion commits through submit");
                 if motion.actor_runtime_id != self.local.local_player_runtime_id {
@@ -143,7 +156,10 @@ impl WorldAuthority {
             }
             WorldEvent::ItemCooldown(event) => {
                 assert!(self.committed.committed_item_cooldowns.len() < WORLD_EVENT_CAPACITY);
-                self.committed.committed_item_cooldowns.push_back(event);
+                let sequence = sequence.expect("item cooldowns commit through submit");
+                self.committed
+                    .committed_item_cooldowns
+                    .push_back((sequence, event));
             }
             WorldEvent::Camera(protocol::CameraEvent::InputLocks(locks)) => {
                 let sequence = sequence.expect("input locks commit through submit");
@@ -601,6 +617,8 @@ impl WorldAuthority {
         }
         Ok(())
     }
+    /// Resolves and queues a server move of the local player. A teleport that names no known
+    /// vehicle takes the player off its mount at once, ahead of the server's unlink.
     pub fn commit_local_player_move(
         &mut self,
         sequence: u64,
@@ -609,6 +627,9 @@ impl WorldAuthority {
     ) -> ResolvedServerPosition {
         let riding_actor_resolved =
             movement.riding_runtime_id != 0 && self.actor(movement.riding_runtime_id).is_some();
+        if movement.mode.is_teleport() && !riding_actor_resolved {
+            self.leave_local_mount();
+        }
         let resolved = if movement.mode.is_rotation_only() {
             self.resolved_server_position()
         } else {

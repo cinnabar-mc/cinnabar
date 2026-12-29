@@ -437,20 +437,25 @@ impl BlobCacheResolver {
     }
 
     pub fn pop_ready(&mut self) -> Option<BlobCacheReady> {
-        self.pop_ready_ingress().map(ResolverReady::into_public)
+        self.pop_ready_ingress()
+            .map(|(value, _)| value.into_public())
     }
 
-    pub(crate) fn pop_ready_ingress(&mut self) -> Option<ResolverReady> {
+    /// Returns ready ingress with its original cached reply identity, if any.
+    pub(crate) fn pop_ready_ingress(&mut self) -> Option<(ResolverReady, u64)> {
         if let Some(recovery) = self.pop_recovery_ready() {
             self.pop_trace_origin(None);
-            return Some(ResolverReady::WorldEvent(WorldEvent::ChunkResync(recovery)));
+            return Some((
+                ResolverReady::WorldEvent(WorldEvent::ChunkResync(recovery)),
+                0,
+            ));
         }
         let sequence = self.first_unblocked_sequence()?;
-        let value = if let Some(ready) = self.ready.remove(&sequence) {
+        let result = if let Some(ready) = self.ready.remove(&sequence) {
             self.remove_columns(sequence, &ready.columns);
             self.ready_accounted_bytes -= ready.accounted_bytes;
             self.retained_column_slots -= ready.columns.len();
-            ready.value
+            (ready.value, ready.cache_reply_id)
         } else {
             self.ordinary_lane_stalled = false;
             let ready = self
@@ -460,12 +465,12 @@ impl BlobCacheResolver {
             self.remove_columns(sequence, &ready.columns);
             self.stats.ordinary_ready_bytes -=
                 size_of::<(u64, ImmediateReady)>() + ready.accounted_bytes;
-            ready.value
+            (ready.value, 0)
         };
         self.refresh_pending_accounting()
             .expect("retained ready accounting cannot overflow after a pop");
         self.pop_trace_origin(Some(sequence));
-        Some(value)
+        Some(result)
     }
 
     /// Merge the lanes in wire order so neither probes candidates past the first deliverable one.
@@ -559,6 +564,7 @@ impl BlobCacheResolver {
             sequence,
             ReadyTransaction {
                 value: ResolverReady::Packet(transaction.packet.into_uncached()),
+                cache_reply_id: transaction.cache_reply_id,
                 columns: transaction.columns,
                 accounted_bytes: ready_bytes,
                 sequence,

@@ -39,6 +39,18 @@ const TELEPORT_CAUSE_COMMAND: i32 = 3;
 /// `MovePlayerTeleportData::source_actor_type` is likewise a bare `i32`.
 const SOURCE_ACTOR_TYPE: i32 = 87;
 
+/// Item user data of about 300 KB, as a shulker box full of written books carries: a compound
+/// holding one byte array, then empty restriction lists.
+pub(super) fn large_item_user_data() -> Vec<u8> {
+    const BYTES: usize = 300_000;
+    let mut data = vec![0xff, 0xff, 1, 10, 0, 0, 7, 5, 0];
+    data.extend_from_slice(b"Books");
+    data.extend_from_slice(&(BYTES as i32).to_le_bytes());
+    data.resize(data.len() + BYTES, 7);
+    data.extend_from_slice(&[0; 9]);
+    data
+}
+
 fn decode_one(fixture: &'static [u8], id: PacketId) -> protocol::Packet {
     let packets = decode_batch(Bytes::from_static(fixture)).expect("decode fixture");
     assert_eq!(packets.len(), 1);

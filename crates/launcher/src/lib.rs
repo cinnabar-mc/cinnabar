@@ -48,6 +48,7 @@ pub mod graphics_backend;
 pub mod install_layout;
 pub mod local_worlds;
 pub mod menu;
+pub use ui::{GuiScaleModifier, GuiScalePercent};
 pub mod minecraft_import;
 pub mod mods;
 pub mod ownership;

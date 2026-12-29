@@ -62,7 +62,12 @@ named_facts!(
         WaterSurface,
         WeepingVines,
         TwistingVines,
-        Ladder
+        Ladder,
+        FacesPlayer,
+        FacesSide,
+        ClickedFace,
+        EndRod,
+        Leaves
     }
 );
 

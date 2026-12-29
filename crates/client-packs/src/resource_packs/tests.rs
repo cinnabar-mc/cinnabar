@@ -234,7 +234,7 @@ fn transparent_effect_icons_are_blank() {
     // The HUD may pass over a large file for a lower pack's, so the effect is never called blank.
     // No read returns a file over the largest limit at all.
     let limits = [
-        resource_pack::MAX_PACK_TEXTURE_BYTES,
+        resource_pack::MAX_INLINE_TEXTURE_BYTES,
         resource_pack::MAX_FILE_BYTES,
     ];
     for (upper, lower, limit) in [

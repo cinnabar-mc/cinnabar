@@ -5,7 +5,6 @@ use bedrock_protocol_1_26_70::{
     wire,
 };
 
-use super::MAX_PLAYER_LIST_SKIN_BYTES;
 use render_api::{
     CAPE_DIMENSIONS, CLASSIC_SKIN_SIDE, CapeImage, MAX_CLASSIC_SKIN_SIDE,
     MAX_SKIN_GEOMETRY_SOURCE_BYTES, MAX_STANDARD_SKIN_SIDE, SkinGeometrySource, SkinRgba8,
@@ -15,6 +14,8 @@ use render_api::{
 mod alpha;
 pub use alpha::{normalize_classic_skin_rgba8, normalize_custom_skin_rgba8};
 mod animation;
+mod packed;
+pub use packed::{PackedSkin, PackedSkinId};
 
 /// Borrowed image facts shared by the two generated skin layouts.
 pub(super) struct SkinRaster<'a> {
@@ -33,8 +34,8 @@ pub(super) trait SkinSource {
     fn geometry(&self) -> (&wire::Str, &wire::Str);
     /// Reports whether the raster belongs to an assembled persona.
     fn persona(&self) -> bool;
-    /// Retains transmitted animation atlases within the shared skin budget.
-    fn animations(&self, retained: &mut usize) -> Arc<[render_api::SkinAnimation]>;
+    /// Retains the valid transmitted animation atlases.
+    fn animations(&self) -> Arc<[render_api::SkinAnimation]>;
 }
 
 macro_rules! skin_source {
@@ -60,22 +61,19 @@ macro_rules! skin_source {
             fn persona(&self) -> bool {
                 self.is_persona
             }
-            fn animations(&self, retained: &mut usize) -> Arc<[render_api::SkinAnimation]> {
-                animation::normalize(
-                    self.animated_image_data
-                        .iter()
-                        .map(|image| animation::AnimationView {
-                            raster: SkinRaster {
-                                width: image.skin_image.width.0,
-                                height: image.skin_image.height.0,
-                                bytes: &image.skin_image.image_bytes,
-                            },
-                            kind: image.animated_texture_type.to_raw(),
-                            frames: image.frames.0,
-                            expression: image.animation_expression.to_raw(),
-                        }),
-                    retained,
-                )
+            fn animations(&self) -> Arc<[render_api::SkinAnimation]> {
+                animation::normalize(self.animated_image_data.iter().map(|image| {
+                    animation::AnimationView {
+                        raster: SkinRaster {
+                            width: image.skin_image.width.0,
+                            height: image.skin_image.height.0,
+                            bytes: &image.skin_image.image_bytes,
+                        },
+                        kind: image.animated_texture_type.to_raw(),
+                        frames: image.frames.0,
+                        expression: image.animation_expression.to_raw(),
+                    }
+                }))
             }
         }
     };
@@ -84,40 +82,28 @@ skin_source!(SerializedSkinRef);
 skin_source!(SerializedSkin);
 
 /// Keeps the resource patch even without model data, so classic slim skins select their model.
-fn geometry_source(
-    skin: &impl SkinSource,
-    retained_bytes: &mut usize,
-) -> Option<Arc<SkinGeometrySource>> {
+fn geometry_source(skin: &impl SkinSource) -> Option<Arc<SkinGeometrySource>> {
     let (resource_patch, geometry_data) = skin.geometry();
-    let bytes = resource_patch.len() + geometry_data.len();
-    let next = retained_bytes.checked_add(bytes)?;
     if resource_patch.is_empty()
-        || bytes > MAX_SKIN_GEOMETRY_SOURCE_BYTES
-        || next > MAX_PLAYER_LIST_SKIN_BYTES
+        || resource_patch.len() + geometry_data.len() > MAX_SKIN_GEOMETRY_SOURCE_BYTES
     {
         return None;
     }
-    *retained_bytes = next;
     Some(Arc::new(SkinGeometrySource {
         resource_patch: resource_patch.to_string_lossy().into(),
         geometry_data: geometry_data.to_string_lossy().into(),
-        animations: skin.animations(retained_bytes),
+        animations: skin.animations(),
     }))
 }
 
-/// Retains a supported cape raster within the shared skin budget.
-fn normalize_cape(image: SkinRaster<'_>, retained_bytes: &mut usize) -> Option<CapeImage> {
+/// Retains a cape raster of a supported size.
+fn normalize_cape(image: SkinRaster<'_>) -> Option<CapeImage> {
     let (width, height) = (image.width, image.height);
     if !CAPE_DIMENSIONS.contains(&(width, height)) {
         return None;
     }
     let expected = usize::try_from(width).ok()? * usize::try_from(height).ok()? * 4;
-    let next = retained_bytes.checked_add(expected)?;
-    if image.bytes.len() != expected || next > MAX_PLAYER_LIST_SKIN_BYTES {
-        return None;
-    }
-    *retained_bytes = next;
-    Some(CapeImage {
+    (image.bytes.len() == expected).then(|| CapeImage {
         width,
         height,
         rgba8: Arc::from(image.bytes),
@@ -128,19 +114,43 @@ fn normalize_cape(image: SkinRaster<'_>, retained_bytes: &mut usize) -> Option<C
 pub enum PlayerSkinUnavailable {
     InvalidDimensions,
     InvalidByteLength,
+    /// The roster's byte budget was full when this skin arrived.
     RetainedBudgetExceeded,
+    /// Other spawned players hold the memory this skin would unpack into.
+    ResidentBudgetExceeded,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PlayerSkin {
     Standard(StandardSkin),
+    /// A skin as the server lists it, not yet unpacked for a drawn player.
+    Packed(PackedSkin),
     Unavailable(PlayerSkinUnavailable),
 }
 
-pub(super) fn normalize_player_skin(
-    skin: impl SkinSource,
-    retained_bytes: &mut usize,
-) -> PlayerSkin {
+impl PlayerSkin {
+    /// Compresses a standard skin; others are unchanged.
+    #[must_use]
+    pub fn packed(self) -> Self {
+        match self {
+            Self::Standard(skin) => Self::Packed(PackedSkin::pack(&skin)),
+            skin => skin,
+        }
+    }
+
+    /// The drawable skin, unpacked when it was packed.
+    #[must_use]
+    pub fn unpacked(&self) -> Option<StandardSkin> {
+        match self {
+            Self::Standard(skin) => Some(skin.clone()),
+            Self::Packed(skin) => Some(skin.unpack()),
+            Self::Unavailable(_) => None,
+        }
+    }
+}
+
+/// Accepts every skin of a supported shape; the packet's own size is the only byte bound.
+pub(super) fn normalize_player_skin(skin: impl SkinSource) -> PlayerSkin {
     // Serialized persona payloads carry the assembled model, base raster and animation atlases.
     let image = skin.image();
     let (width, mut height) = (image.width, image.height);
@@ -172,16 +182,8 @@ pub(super) fn normalize_player_skin(
     } else {
         image.bytes.to_vec()
     };
-    let expected_bytes = rgba8.len();
-    let Some(next_bytes) = retained_bytes.checked_add(expected_bytes) else {
-        return PlayerSkin::Unavailable(PlayerSkinUnavailable::RetainedBudgetExceeded);
-    };
-    if next_bytes > MAX_PLAYER_LIST_SKIN_BYTES {
-        return PlayerSkin::Unavailable(PlayerSkinUnavailable::RetainedBudgetExceeded);
-    }
-    *retained_bytes = next_bytes;
-    let cape = normalize_cape(skin.cape(), retained_bytes);
-    let geometry = geometry_source(&skin, retained_bytes);
+    let cape = normalize_cape(skin.cape());
+    let geometry = geometry_source(&skin);
     alpha::normalize(skin.persona(), width, height, &mut rgba8);
     PlayerSkin::Standard(StandardSkin {
         width,
@@ -204,11 +206,9 @@ mod tests {
             geometry_data: "null".into(),
             ..Default::default()
         };
-        let mut bytes = 0;
-        let source = geometry_source(&skin, &mut bytes).expect("named classic model survives");
+        let source = geometry_source(&skin).expect("named classic model survives");
         assert_eq!(skin.resource_patch, source.resource_patch.as_ref());
         assert_eq!(source.geometry_data.as_ref(), "null");
-        assert_eq!(bytes, source.byte_len());
     }
 
     #[test]
@@ -223,12 +223,12 @@ mod tests {
                 ..Default::default()
             };
             assert_eq!(
-                normalize_player_skin(source.clone(), &mut 0),
+                normalize_player_skin(source.clone()),
                 PlayerSkin::Unavailable(PlayerSkinUnavailable::InvalidDimensions)
             );
             source.is_persona = true;
             assert!(matches!(
-                normalize_player_skin(source, &mut 0),
+                normalize_player_skin(source),
                 PlayerSkin::Standard(_)
             ));
         }
@@ -260,18 +260,14 @@ mod tests {
                     },
                     ..Default::default()
                 };
-                let mut retained = 0;
-                let PlayerSkin::Standard(skin) = normalize_player_skin(source, &mut retained)
-                else {
+                let PlayerSkin::Standard(skin) = normalize_player_skin(source) else {
                     panic!("supported received skin");
                 };
                 assert_eq!(skin.height, side);
+                assert_eq!(skin.rgba8.len(), expected.len());
                 let changed = skin.rgba8.iter().zip(&expected).position(|(a, b)| a != b);
                 assert_eq!(changed, None, "changed byte in {side}x{height}, {model}");
-                assert_eq!(
-                    retained,
-                    expected.len() + skin.geometry.as_ref().unwrap().byte_len()
-                );
+                assert!(skin.geometry.is_some());
             }
         }
     }

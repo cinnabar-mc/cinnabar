@@ -1,3 +1,5 @@
+mod teleport;
+
 use super::*;
 
 const PLAYER_POSITION: [f32; 3] = [-511.0, 43.62, -511.0];
@@ -152,6 +154,7 @@ fn request_and_subchunk_completion_use_confirmed_player_grid_interest() {
         .submit(
             5,
             WorldEvent::SubChunkReplyAdmission(SubChunkReplyAdmissionEvent {
+                cache_reply_id: 0,
                 dimension: key.dimension,
                 positions: vec![[sub_chunk.x, sub_chunk.y, sub_chunk.z]],
             }),

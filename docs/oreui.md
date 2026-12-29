@@ -88,7 +88,16 @@ Dressing Room uses a custom OreUI wardrobe with Steve, Alex and imported skins. 
 selection are independent and persist across launches; both reach the local character and network
 skin. Official Java cape textures download into the private runtime cache. Custom PNG skins and
 capes support rename and removal. The fitted preview has idle arm motion, drag rotation and mouse
-head tracking. Home and Pause fit the interactive character inside their own cards. Profile remains
+head tracking.
+
+The Cosmetics section groups items by collection, the first catalog tag, and lists each slot's worn
+item under the character with its own remove button. Slot tabs only filter; they never unequip.
+"Owned only" hides locked items. A bar that stays in view at every window size names the chosen
+item and equips it.
+An item tagged `exclusive` is listed only for accounts that own it, and `free` is never a
+collection name.
+
+Home and Pause fit the interactive character inside their own cards. Profile remains
 a separate screen.
 
 Pause, server drafts and loading use an owner-requested OreUI design rather than vanilla's legacy
