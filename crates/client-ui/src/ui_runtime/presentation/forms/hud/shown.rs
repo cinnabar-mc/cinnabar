@@ -13,26 +13,24 @@ use super::{UiPresentationRuntime, UiRuntime, semantic};
 struct Painted<'a> {
     screen: &'a CachedScreen,
     clocks: &'a std::collections::BTreeMap<String, f64>,
-    animator: Animator,
+    live: Option<&'a Animator>,
     now: f64,
 }
 
 impl Painted<'_> {
-    /// Whether a label showing `text` is still drawn or about to fade in: any label of the
-    /// instance created for `kind`, or another one drawing all of `text` from its binding. None
-    /// when the HUD laid out no such label. Other labels may repeat the words, as a sidebar
-    /// heading or chat line can.
-    fn shows(&mut self, kind: HudText, text: &str) -> Option<bool> {
+    /// A current layout with no label hides the request. Only the factory instance
+    /// and labels deriving their text from its binding can keep a request visible.
+    fn shows(&self, kind: HudText, text: &str) -> bool {
         let text = bounded_text(text, protocol::MAX_UI_TEXT_BYTES);
+        let mut owned = Vec::new();
         let mut labels = Vec::new();
         for node in self.screen.nodes() {
-            let owned = kind.holds(&node.key);
-            if owned {
-                // Any control of the instance may be the one whose fade removes it.
-                node.lasts(&mut self.animator, self.now, Some(self.clocks));
+            let instance = kind.holds(&node.key);
+            if instance {
+                owned.push(node);
             }
             if let Draw::Text { text: drawn, .. } = &node.draw
-                && (owned
+                && (instance
                     || drawn == text
                         && kind.binding().is_some_and(|binding| {
                             self.screen.text_derives_from(&node.key, binding)
@@ -41,11 +39,20 @@ impl Painted<'_> {
                 labels.push(node);
             }
         }
-        (!labels.is_empty()).then(|| {
-            labels
-                .iter()
-                .any(|node| node.lasts(&mut self.animator, self.now, Some(self.clocks)))
-        })
+        if labels.is_empty() {
+            return false;
+        }
+        let mut animator = self
+            .live
+            .map(|live| live.preview_for(owned.iter().chain(&labels).copied()))
+            .unwrap_or_default();
+        // Another child may finish an animation that removes the entire instance.
+        for node in owned {
+            node.lasts(&mut animator, self.now, Some(self.clocks));
+        }
+        labels
+            .iter()
+            .any(|node| node.lasts(&mut animator, self.now, Some(self.clocks)))
     }
 }
 
@@ -68,19 +75,25 @@ impl UiPresentationRuntime {
     ) -> ShownTexts {
         let hud = runtime.hud();
         let model = &self.hud.hud_cache.model;
-        let mut painted = Painted {
+        let animator = self.form_animator();
+        let painted = Painted {
             screen: &self.screens.hud.hud,
             clocks: self.screens.hud.clocks(),
-            animator: Animator::new(),
+            live: animator.as_deref(),
             now: semantic::seconds(hud.presentation_millis()),
         };
-        let mut shown = |kind, model: &Option<Timed>, request: Option<&TimedText>, timed| {
+        let shown = |kind, model: &Option<Timed>, request: Option<&TimedText>, timed| {
             let request = request.filter(|request| !request.text.is_empty())?;
-            painted_from(model, request)
-                .then(|| painted.shows(kind, &request.text))
-                .flatten()
-                .unwrap_or(timed)
-                .then(|| Arc::clone(&request.text))
+            let current = painted_from(model, request)
+                && (kind != HudText::ActionBar
+                    || self.hud.hud_cache.model.actionbar_creation_id
+                        == Some(request.fifo_sequence));
+            let visible = if current {
+                painted.shows(kind, &request.text)
+            } else {
+                timed
+            };
+            visible.then(|| Arc::clone(&request.text))
         };
         let actionbar = shown(
             HudText::ActionBar,
@@ -98,10 +111,24 @@ impl UiPresentationRuntime {
         let popup = shown(HudText::Popup, &model.popup, popup, true);
         let jukebox_popup = shown(HudText::JukeboxPopup, &model.jukebox_popup, jukebox, true);
         // Packs may keep a label on the latest title after its own control is gone.
-        let mut latest = |kind, text: Option<&Arc<str>>, model: &Option<String>, timed| {
+        let latest = |kind, text: Option<&Arc<str>>, model: &Option<String>, timed| {
             let text = text.filter(|text| !text.is_empty())?;
             let current = model.as_deref() == Some(bounded_text(text, protocol::MAX_UI_TEXT_BYTES));
-            (timed || current && painted.shows(kind, text) == Some(true)).then(|| Arc::clone(text))
+            let current = current
+                && hud.title().is_none_or(|title| {
+                    self.hud
+                        .hud_cache
+                        .model
+                        .title
+                        .as_ref()
+                        .is_some_and(|painted| painted.creation_id == title.fifo_sequence)
+                });
+            let visible = if current {
+                painted.shows(kind, text)
+            } else {
+                timed
+            };
+            visible.then(|| Arc::clone(text))
         };
         ShownTexts {
             title: latest(

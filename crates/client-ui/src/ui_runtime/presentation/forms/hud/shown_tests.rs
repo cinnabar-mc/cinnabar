@@ -43,13 +43,20 @@ impl Fixture {
 
     /// The same HUD with `controls` in place of those two labels.
     fn with(anims: Value, controls: Value) -> Self {
+        Self::with_message(
+            json!({"type":"label","text":"$actionbar_text","localize":false,"anims":anims}),
+            controls,
+        )
+    }
+
+    fn with_message(message: Value, controls: Value) -> Self {
         let hud = json!({"namespace":"hud",
         "stay":{"anim_type":"wait","duration":1.0,"next":"@hud.fade"},
         "fade":{"anim_type":"alpha","from":1,"to":0,"duration":0.5},
         "stay_removed":{"anim_type":"wait","duration":1.0,"next":"@hud.fade_removed"},
         "fade_removed":{"anim_type":"alpha","from":1,"to":0,"duration":0.5,
             "destroy_at_end":"hud_actionbar_text"},
-        "message":{"type":"label","text":"$actionbar_text","localize":false,"anims":anims},
+        "message":message,
         "caption":label("#hud_title_text_string"),
         "popup":label("#item_text"),
         "jukebox":label("#jukebox_text"),
@@ -220,17 +227,18 @@ fn a_sidebar_heading_repeating_a_text_does_not_keep_it() {
     hud.set_title("Arena".into(), 2, 100);
     hud.set_actionbar("Arena".into(), 3, 100);
     hud.set_tip("Arena".into(), 4, 100);
-    let text = || Some(Arc::from("Arena"));
-    let mut expected = ShownTexts {
-        title: text(),
-        subtitle: text(),
-        actionbar: text(),
-        tip: text(),
-        ..Default::default()
-    };
-    assert_eq!(fixture.draw(100), expected);
-    expected.actionbar = None;
-    assert_eq!(fixture.draw(1_700), expected, "its own label was removed");
+    assert_eq!(
+        fixture.draw(100),
+        ShownTexts {
+            actionbar: Some("Arena".into()),
+            ..Default::default()
+        }
+    );
+    assert_eq!(
+        fixture.draw(1_700),
+        ShownTexts::default(),
+        "its own label was removed"
+    );
     for _ in 0..2 {
         assert_eq!(fixture.draw(30_000), ShownTexts::default());
     }
@@ -266,4 +274,42 @@ fn a_label_that_gets_the_title_through_other_controls_keeps_it() {
             assert_eq!(shown.title.as_deref(), Some("Arena"), "{now} {controls}");
         }
     }
+}
+
+#[test]
+fn current_layout_hides_unpainted_triggers_and_early_title_fades() {
+    let fading = |name: &str| {
+        let mut control = label(name);
+        control["anims"] = json!(["@hud.stay"]);
+        control
+    };
+    let mut fixture = Fixture::with_message(
+        json!({"type":"panel","size":[1,1]}),
+        json!([{"heading":fading("#hud_title_text_string")},{"sub":fading("#hud_subtitle_text_string")}]),
+    );
+    fixture.hud().set_subtitle("Round".into(), 1, 100);
+    fixture.hud().set_title("Arena".into(), 2, 100);
+    fixture.hud().set_actionbar("Trigger".into(), 3, 100);
+    assert!(fixture.tick(100).actionbar.is_some());
+    let first = fixture.draw(100);
+    assert_eq!(first.actionbar, None);
+    assert!(first.title.is_some() && first.subtitle.is_some());
+    assert_eq!(fixture.draw(1_700), ShownTexts::default());
+    assert!(fixture.hud().title().is_some());
+}
+
+#[test]
+fn non_fast_forwarding_fades_follow_the_first_paint_without_advancing_it() {
+    let mut fixture = Fixture::with_message(
+        json!({"type":"label","text":"$actionbar_text","localize":false,
+            "disable_anim_fast_forward":true,"anims":["@hud.stay_removed"]}),
+        json!([]),
+    );
+    fixture.hud().set_actionbar("Status".into(), 1, 100);
+    assert!(fixture.draw(2_000).actionbar.is_some());
+    let uses = fixture.presentation.form_animator().unwrap().uses();
+    assert!(fixture.tick(3_400).actionbar.is_some());
+    assert!(fixture.tick(3_600).actionbar.is_none());
+    assert_eq!(fixture.presentation.form_animator().unwrap().uses(), uses);
+    assert!(fixture.draw(3_600).actionbar.is_none());
 }
