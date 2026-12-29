@@ -176,7 +176,7 @@ fn unrelated_actors_do_not_enter_effect_views_and_block_order_is_stable() {
     assert!(store.effect_members.crystals.is_empty());
     assert!(store.effect_members.dragons.is_empty());
     assert!(store.ropes(0.5).is_empty());
-    assert!(store.crystal_beams(0.5).is_empty());
+    assert!(store.crystal_beams(0.5).next().is_none());
     for (offset, runtime) in [500, 4, 257].into_iter().enumerate() {
         store.apply(
             1,

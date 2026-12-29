@@ -53,7 +53,8 @@ struct Laid {
     view: ViewState,
     layout: LayoutCacheKey,
     language: [usize; 3],
-    texture_metadata: u64,
+    /// The metadata revision laid out under; `None` once told that textures changed.
+    texture_metadata: Option<u64>,
     /// An animation brought grid cells into view that the next bind must build.
     grid_moved: bool,
     render: FormRender,
@@ -139,10 +140,12 @@ impl CachedScreen {
         self.laid = None;
     }
 
-    /// Texture metadata participates in layout, including tiled sprite sizes.
+    /// Texture metadata participates in layout, including tiled sprite sizes. The next render
+    /// lays sprites out again, keeping the bound tree and its text measurements.
     pub fn invalidate_textures(&mut self) {
-        self.laid = None;
-        self.measures = json_ui::MeasureCache::default();
+        if let Some(laid) = &mut self.laid {
+            laid.texture_metadata = None;
+        }
     }
 
     /// Whether the bound HUD has content for an extension to accompany.
@@ -211,7 +214,7 @@ impl CachedScreen {
         env: &json_ui::LayoutEnv,
         view: &ViewState,
     ) -> Option<&FormRender> {
-        let texture_metadata = env.textures.metadata_revision();
+        let texture_metadata = Some(env.textures.metadata_revision());
         let layout = LayoutCacheKey::new(root, px, env);
         let fresh = self.laid.as_ref().is_some_and(|laid| {
             !self.binding.has_pending_visibility()
@@ -281,17 +284,17 @@ impl CachedScreen {
                 cache: &self.library,
             };
             let previous = self.laid.take().filter(|_| current);
-            let same_frame = previous.as_ref().is_some_and(|laid| {
-                laid.layout == layout
-                    && laid.language == language
-                    && laid.texture_metadata == texture_metadata
-            });
             let bound = match previous {
                 Some(mut laid) => {
+                    let same_measures = laid.layout == layout && laid.language == language;
+                    let same_textures = laid.texture_metadata == texture_metadata;
+                    let same_frame = same_measures && same_textures;
                     let same_view = laid.matches_view(view, self.gated);
                     let mut bound = laid.render.bound;
-                    if !same_frame {
+                    if !same_measures {
                         self.measures = json_ui::MeasureCache::default();
+                    } else if !same_textures {
+                        self.measures.forget_textures(&bound);
                     }
                     let changed = rebind(
                         tree,

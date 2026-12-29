@@ -201,13 +201,13 @@ fn loading_discards_previous_movement_and_deferred_corrections() {
     );
     assert_eq!(moved.samples.len(), 1);
     assert_ne!(physics.state().unwrap().requested_movement, Vec3::ZERO);
-    physics.defer_prediction_correction(crate::movement::PhysicsAnchor {
+    physics.record_correction(crate::movement::PhysicsAnchor {
         network_position: [20.0, 80.0, 30.0],
         tick: 500,
         on_ground: true,
         velocity: Some([0.0; 3]),
     });
-    assert!(physics.has_pending_prediction_corrections());
+    assert!(physics.rewind_is_due());
     physics.advance_dimension_wait(
         Duration::from_millis(50),
         0.0,
@@ -216,7 +216,7 @@ fn loading_discards_previous_movement_and_deferred_corrections() {
         &mut NoMovementEffects,
     );
     assert_eq!(physics.state().unwrap().requested_movement, Vec3::ZERO);
-    assert!(!physics.has_pending_prediction_corrections());
+    assert!(!physics.rewind_is_due());
 }
 
 /// The tick a teleport keeps from travelling passes while the client loads, so the first tick
@@ -280,7 +280,6 @@ fn loading_preserves_climber_authority_until_a_server_clear_or_contact_scan() {
                             velocity: None,
                         },
                         PhysicsCorrectionMode::Snap,
-                        None,
                         &EmptyWorld,
                     )
                     .unwrap();

@@ -13,6 +13,18 @@ pub(crate) struct HeldEquipmentSchedule {
 }
 
 impl HeldEquipmentSchedule {
+    /// Nothing to reconcile if both hands drained under this same completed input.
+    pub(super) fn idle(&self, movement: &MovementTicker) -> bool {
+        movement.pending_count() == 0
+            && movement.physics_is_authorized()
+            && movement.outbox_reconciliation()
+                == gameplay::movement::MovementOutboxReconciliation::Drained
+            && self.scope == Some(movement.interaction_authority_identity())
+            && self.observed_completed_tick == Some(movement.completed_tick())
+            && self.mainhand.is_none()
+            && self.offhand.is_none()
+    }
+
     /// Admits new hand changes only against newly observed local physics ticks.
     pub(super) fn observe(
         &mut self,

@@ -169,6 +169,11 @@ impl ActorStore {
             let mut state = actor.motion_state();
             state.tick();
             actor.apply_motion_state(state);
+            if actor.is_horse() {
+                let standing = actor.flag(protocol_ids::ActorFlag::Standing.wire_value());
+                actor.status.rearing =
+                    actor_animation::step_rearing(actor.status.rearing, standing);
+            }
             let reshaped = actor.advance_shulker();
             if reshaped
                 || actor.position.map(f32::to_bits)

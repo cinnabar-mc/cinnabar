@@ -21,16 +21,18 @@ pub struct CrystalBeamView {
 
 impl ActorStore {
     /// Publishes crystal target beams and the dragons' retained healing beams.
-    pub(crate) fn crystal_beams(&self, partial_tick: f32) -> Vec<CrystalBeamView> {
+    pub(crate) fn crystal_beams(
+        &self,
+        partial_tick: f32,
+    ) -> impl Iterator<Item = CrystalBeamView> + '_ {
         let alpha = partial_tick.clamp(0.0, 1.0);
-        let mut beams = self
-            .effect_members
+        self.effect_members
             .crystals
-            .iter()
-            .filter_map(|runtime| {
+            .union(&self.effect_members.dragons)
+            .filter_map(move |runtime| {
                 let actor = self.actors.get(runtime)?;
-                if actor.entity_fact.native_class != NativeEntityClass::EnderCrystal {
-                    return None;
+                if actor.entity_fact.native_class == NativeEntityClass::EnderDragon {
+                    return self.dragon_healing_beam(actor, alpha);
                 }
                 let ActorMetadataValue::BlockPosition(target) = actor
                     .metadata
@@ -41,20 +43,17 @@ impl ActorStore {
                 if *target == [0; 3] {
                     return None;
                 }
+                let crystal = actor.interpolated_position(alpha)?.into_inner();
                 // Vanilla beam rendering offsets only the target Y by one
                 // and ends at the interpolated actor origin.
                 Some(CrystalBeamView {
                     runtime_id: actor.runtime_id,
-                    owner_position: actor.interpolated_position(alpha)?.into_inner(),
+                    owner_position: crystal,
                     target: [target[0] as f32, target[1] as f32 + 1.0, target[2] as f32],
-                    crystal: actor.interpolated_position(alpha)?.into_inner(),
+                    crystal,
                     age_ticks: actor.status.age_ticks as f32 + alpha,
                 })
             })
-            .chain(self.dragon_healing_beams(alpha))
-            .collect::<Vec<_>>();
-        beams.sort_unstable_by_key(|beam| beam.runtime_id);
-        beams
     }
 }
 
@@ -103,7 +102,7 @@ mod tests {
         ] {
             let mut store = ActorStore::new(1, 0);
             store.apply(1, 1, spawn(identifier, target));
-            let beams = store.crystal_beams(0.5);
+            let beams = store.crystal_beams(0.5).collect::<Vec<_>>();
             assert_eq!(beams.len(), usize::from(present));
             if present {
                 assert_eq!(beams[0].target, [7.0, 81.0, -2.0]);
@@ -124,7 +123,7 @@ mod tests {
                 ActorMetadataValue::BlockPosition([7, 80, -2]),
             ),
         );
-        assert_eq!(store.crystal_beams(0.0).len(), 1);
+        assert_eq!(store.crystal_beams(0.0).count(), 1);
         store.apply(
             1,
             2,
@@ -139,7 +138,7 @@ mod tests {
                 tick: 0,
             }),
         );
-        assert!(store.crystal_beams(0.0).is_empty());
+        assert!(store.crystal_beams(0.0).next().is_none());
         store.apply(
             1,
             3,
@@ -148,8 +147,8 @@ mod tests {
                 ActorMetadataValue::BlockPosition([7, 80, -2]),
             ),
         );
-        assert_eq!(store.crystal_beams(0.0).len(), 1);
+        assert_eq!(store.crystal_beams(0.0).count(), 1);
         store.reset_dimension(1, 4, 1);
-        assert!(store.crystal_beams(0.0).is_empty());
+        assert!(store.crystal_beams(0.0).next().is_none());
     }
 }

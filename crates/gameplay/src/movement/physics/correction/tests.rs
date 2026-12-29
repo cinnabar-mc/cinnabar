@@ -41,7 +41,7 @@ fn predict(
 fn full_window_replay_matches_on_time_states_and_unsent_packet_bytes() {
     let ticks = u64::from(MAX_REWIND_HISTORY_SIZE) + 7;
     let (mut late, mut ticker) = predict(ticks, None);
-    let anchor = late.retained.history.oldest_tick().unwrap();
+    let anchor = late.oldest_retained_tick().unwrap();
     let motion = [0.45, 0.0, -0.35];
     let (expected, on_time) = predict(ticks, Some((anchor, motion)));
     assert_eq!(late.queue_server_motion(motion, anchor), Some(anchor));
@@ -56,8 +56,8 @@ fn full_window_replay_matches_on_time_states_and_unsent_packet_bytes() {
     );
     for tick in anchor..=ticks {
         assert_eq!(
-            late.retained_state(tick),
-            expected.retained_state(tick),
+            late.retained.history.state_at(tick),
+            expected.retained.history.state_at(tick),
             "tick {tick}"
         );
     }
@@ -78,11 +78,11 @@ fn full_window_replay_matches_on_time_states_and_unsent_packet_bytes() {
 #[test]
 fn rollback_restores_replay_changes_and_keeps_new_live_input() {
     let (mut physics, _) = predict(12, None);
-    physics.require_timeline_rewind(8);
+    physics.note_edit(8, Edit::Rewinds);
     let restore = physics.replay_rollback(10, Some(7));
     let before = physics.clone();
     physics.retained.sample_history.back_mut().unwrap().position[0] += 1.0;
-    physics.retained.rewind_pending = None;
+    physics.postpone_rewind();
     physics.jump.processed_jump_arc_active = !before.jump.processed_jump_arc_active;
     physics.jump.jump_edge_pending = true;
     physics.clock.accumulated_seconds = 0.012;
@@ -93,7 +93,7 @@ fn rollback_restores_replay_changes_and_keeps_new_live_input() {
         physics.retained.sample_history,
         before.retained.sample_history
     );
-    assert_eq!(physics.rewind_before(10), Some(8));
+    assert_eq!(physics.due_rewind(), Some(8));
     assert_eq!(
         physics.jump.processed_jump_arc_active,
         before.jump.processed_jump_arc_active
@@ -142,7 +142,7 @@ fn queue_rejection_restores_the_suffix_and_leaves_the_edit_due() {
         assert_eq!(actual.entry_velocity, original.entry_velocity);
         assert_eq!(actual.input, original.input);
     }
-    assert_eq!(physics.rewind_before(11), Some(tick));
+    assert_eq!(physics.edit_before(11), Some(tick));
     ticker
         .queues
         .outbox

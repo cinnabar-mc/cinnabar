@@ -5,7 +5,7 @@ use super::{section::SectionCache, *};
 // Collision revision allocation starts at one; zero identifies an absent column.
 const UNLOADED_BOUNDARY_REVISION: u64 = 0;
 // Extend beyond valid i32 coordinates so f32-rounded queries overlap at both limits.
-const UNLOADED_BOUNDARY_VERTICAL_LIMIT: f64 = -(i32::MIN as f64) * 2.0;
+pub(super) const COLUMN_VERTICAL_LIMIT: f64 = -(i32::MIN as f64) * 2.0;
 /// Blocks around a move in which a missing column changes how its collisions end.
 const ABSENT_COLUMN_REACH: i32 = 8;
 /// Blocks between a dimension's lowest block row and the top of the floor beneath it.
@@ -80,8 +80,8 @@ impl<'a> PaletteWorld<'a> {
         let x = f64::from(chunk.x) * side;
         let z = f64::from(chunk.z) * side;
         let shape = Aabb::new(
-            Vec3::new(x, -UNLOADED_BOUNDARY_VERTICAL_LIMIT, z),
-            Vec3::new(x + side, UNLOADED_BOUNDARY_VERTICAL_LIMIT, z + side),
+            Vec3::new(x, -COLUMN_VERTICAL_LIMIT, z),
+            Vec3::new(x + side, COLUMN_VERTICAL_LIMIT, z + side),
         );
         shape.intersects(query).then_some(shape)
     }
@@ -96,7 +96,7 @@ impl<'a> PaletteWorld<'a> {
         }
         let top = f64::from(bottom) - f64::from(DIMENSION_FLOOR_DEPTH);
         let shape = Aabb::new(
-            Vec3::new(query.min.x, -UNLOADED_BOUNDARY_VERTICAL_LIMIT, query.min.z),
+            Vec3::new(query.min.x, -COLUMN_VERTICAL_LIMIT, query.min.z),
             Vec3::new(query.max.x, top, query.max.z),
         );
         shape.intersects(query).then_some(shape)
@@ -217,6 +217,26 @@ impl<'a> PaletteWorld<'a> {
                 return Ok(ControlFlow::Break(()));
             }
         }
+        let carried = self.carried_blocks(min, max);
+        for block in &carried {
+            visit_owner(ChunkKey::new(
+                self.dimension,
+                block.piston[0] >> 4,
+                block.piston[2] >> 4,
+            ))?;
+            if block.shape.intersects(query)
+                && emit(CollisionInstance {
+                    shape: block.shape,
+                    block: Some(block.from),
+                    runtime_id: Some(block.runtime_id),
+                    cell_has_scaffolding: Some(false),
+                    powder_snow: false,
+                })
+                .is_break()
+            {
+                return Ok(ControlFlow::Break(()));
+            }
+        }
         let mut section = SectionCache::default();
         // Consecutive scan columns share a chunk column; check its boundary state once.
         let mut column: Option<(ChunkKey, bool)> = None;
@@ -236,6 +256,9 @@ impl<'a> PaletteWorld<'a> {
                 }
                 for y in min[1]..=max[1] {
                     let block = [x, y, z];
+                    if carried.iter().any(|carried| carried.from == block) {
+                        continue;
+                    }
                     let layers = self.layers_at(block, &mut section)?;
                     // Every shape of the cell carries its any-layer scaffolding fact. An unknown
                     // layer fails below in scan order, discarding the whole query.
@@ -306,11 +329,22 @@ impl<'a> PaletteWorld<'a> {
                 }
             }
         }
+        for chunk in self.columns_in([min, max]) {
+            for instance in self.full_height_instances(query, chunk) {
+                if emit(instance).is_break() {
+                    return Ok(ControlFlow::Break(()));
+                }
+            }
+        }
         Ok(ControlFlow::Continue(()))
     }
 
     /// The boxes of the solid actors that block `mover` and meet `query`.
-    fn actor_bounds(&self, mover: ActorMover, query: Aabb) -> impl Iterator<Item = Aabb> + '_ {
+    pub(super) fn actor_bounds(
+        &self,
+        mover: ActorMover,
+        query: Aabb,
+    ) -> impl Iterator<Item = Aabb> + '_ {
         self.actor_colliders
             .iter()
             .flat_map(|all| all.iter())
@@ -549,6 +583,7 @@ mod tests {
             vehicle: Vec3::new(x, 80.0, 8.5),
             vehicle_motion: Vec3::ZERO,
             seat: Vec3::new(x, 80.0, 8.5),
+            seated: Vec3::new(x, 80.0, 8.5),
             rider_width: crate::PLAYER_WIDTH,
             rider_height: crate::PLAYER_HEIGHT,
         };
@@ -601,6 +636,7 @@ mod tests {
             vehicle: Vec3::new(8.5, y + 0.375, 8.5),
             vehicle_motion: Vec3::ZERO,
             seat: Vec3::new(8.5, y, 8.5),
+            seated: Vec3::new(8.5, y, 8.5),
             rider_width: crate::PLAYER_WIDTH,
             rider_height: height,
         }

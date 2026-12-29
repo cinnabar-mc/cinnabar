@@ -200,29 +200,23 @@ fn glide_conversion_and_boost_round_in_vanilla_order() {
     }
 }
 
-/// Steering reads the previous rotation advanced by the wrapped difference,
-/// whose float rounding can move the look's trig-table index.
+/// Steering reads the tick's own rotation. Rebuilding it from the previous one could round to
+/// the neighbouring entry of the trig table.
 #[test]
-fn glide_look_interpolates_from_the_previous_rotation() {
+fn glide_look_ignores_the_previous_rotation() {
     let pitch = f32::from_bits(0x424c_a786);
     let yaw = f32::from_bits(0x428e_ab1f);
     let previous = [f32::from_bits(0xc22b_487a), f32::from_bits(0x4277_45bc)];
-    let steered = glide(
-        [0.2, -0.3, 0.4],
-        pitch,
-        yaw,
-        Some(previous),
-        MovementEffects::default(),
-    );
-    assert_eq!(bits(steered), [0x3dfe_d291, 0xbeab_cc05, 0x3ebf_c7df]);
-    let unrotated = glide(
-        [0.2, -0.3, 0.4],
-        pitch,
-        yaw,
-        None,
-        MovementEffects::default(),
-    );
-    assert_eq!(bits(unrotated), [0x3dfe_d1a7, 0xbeab_cc05, 0x3ebf_c733]);
+    for previous in [Some(previous), None] {
+        let steered = glide(
+            [0.2, -0.3, 0.4],
+            pitch,
+            yaw,
+            previous,
+            MovementEffects::default(),
+        );
+        assert_eq!(bits(steered), [0x3dfe_d1a7, 0xbeab_cc05, 0x3ebf_c733]);
+    }
 }
 
 #[test]

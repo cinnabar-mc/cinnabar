@@ -505,7 +505,7 @@ forbidden_dependencies = ["asset-compiler"]
 [[crates]]
 name = "cinnabar-headless"
 path = "crates/headless"
-allowed_dependencies = ["assets", "bridge", "client-session", "client-world", "developer-control", "gameplay", "inventory", "pack-runtime", "player-state", "protocol", "protocol-ids", "resource-pack", "semantic-input", "sim", "simulation-clock", "test-time", "world"]
+allowed_dependencies = ["assets", "bridge", "client-session", "client-world", "developer-control", "gameplay", "inventory", "pack-runtime", "player-state", "protocol", "protocol-ids", "render-api", "resource-pack", "semantic-input", "sim", "simulation-clock", "test-time", "world"]
 forbidden_transitive_dependencies = ["app", "winit", "render", "meshing", "client-audio", "client-ui"]
 
 # Control wire, auth and recording primitives shared by the client glue and controllers.
@@ -1123,6 +1123,12 @@ forbidden_owned_types = ["InventorySession", "PlayerInventoryLedger", "LocalPlay
 [[module_boundaries.ownership_exceptions]]
 path = "crates/gameplay/src/movement/physics.rs"
 owner = "LocalPhysicsController"
+owned_type = "PlayerState"
+
+# The same predicted state, as each retained tick started with it.
+[[module_boundaries.ownership_exceptions]]
+path = "crates/gameplay/src/movement/physics/controller_frame.rs"
+owner = "FrameEntry"
 owned_type = "PlayerState"
 
 [[module_boundaries]]

@@ -38,6 +38,7 @@ use render_scene::{ViewmodelCompletionGate, ViewmodelScene};
 use std::{mem::size_of, sync::Mutex};
 mod gpu;
 pub(crate) mod node;
+pub(crate) use gpu::HandGpu;
 use gpu::*;
 #[cfg(test)]
 mod tests;
