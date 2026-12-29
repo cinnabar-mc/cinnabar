@@ -145,13 +145,15 @@ fn abilities(
     let containers = caps.map(|c| c.can_open_containers);
     let commands = caps.map(|c| c.operator_commands);
     let builder = caps.map(|c| c.world_builder);
+    // A mode veto wins over a later base-layer update. Otherwise each target has its own bit.
+    let attack_veto = caps.filter(|c| !c.can_attack).map(|_| false);
     let entries = [
         ("build", BUILD, caps.map(|c| c.can_build)),
         ("mine", MINE, caps.map(|c| c.can_mine)),
         ("doors-and-switches", DOORS_AND_SWITCHES, switches),
         ("open-containers", OPEN_CONTAINERS, containers),
-        ("attack-players", ATTACK_PLAYERS, None),
-        ("attack-mobs", ATTACK_MOBS, None),
+        ("attack-players", ATTACK_PLAYERS, attack_veto),
+        ("attack-mobs", ATTACK_MOBS, attack_veto),
         ("operator-commands", OPERATOR_COMMANDS, commands),
         ("teleport", TELEPORT, None),
         ("invulnerable", INVULNERABLE, caps.map(|c| c.invulnerable)),
@@ -364,6 +366,22 @@ mod tests {
             ["build", "mine", "doors-and-switches", "open-containers"]
         );
         facts.publish_player_game_mode(PlayerGameMode::Spectator);
+        assert_eq!(
+            abilities(&facts).1.collect::<Vec<_>>(),
+            ["invulnerable", "flying", "no-clip"]
+        );
+    }
+
+    #[test]
+    fn spectator_override_survives_a_base_layer_attack_refresh() {
+        let attacks = bit::ATTACK_PLAYERS | bit::ATTACK_MOBS;
+        let mut facts = LocalPlayerFacts::new(1);
+        facts.publish_player_game_mode(PlayerGameMode::Survival);
+        facts.bind_local_abilities(1, 2, 3, true);
+        layer(&mut facts, 1, attacks, bit::ATTACK_PLAYERS);
+        assert_eq!(abilities(&facts).1.collect::<Vec<_>>(), ["attack-players"]);
+        facts.publish_player_game_mode(PlayerGameMode::Spectator);
+        layer(&mut facts, 2, attacks, attacks);
         assert_eq!(
             abilities(&facts).1.collect::<Vec<_>>(),
             ["invulnerable", "flying", "no-clip"]
