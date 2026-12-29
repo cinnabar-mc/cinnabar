@@ -1122,14 +1122,15 @@ fn offhand_placement_keeps_the_failed_main_click_and_sends_one_delta() {
         verified(network_item(2, 77)),
     );
     observed.selection.slot = 3;
-    let mut main = observed.selection.clone();
-    main.item = verified(network_item(9, 0));
+    let mut main = observed.clone();
+    main.selection.item = verified(network_item(9, 0));
+    main.target.position = [2, 62, 0];
     let request = protocol::next_legacy_request_id().unwrap();
     let change =
         super::HeldPlacementInventory::default().prepare_change(&observed.selection, request);
     let packets = use_packets(
         (&observed, 9),
-        Some(&main),
+        Some((&main, 8)),
         [0.5, 65.62, 0.5],
         ItemUseTrigger::PlayerInput,
         LocalUse::Place,
@@ -1152,7 +1153,8 @@ fn offhand_placement_keeps_the_failed_main_click_and_sends_one_delta() {
         (b.slot, b.item.network_id, b.predicted_success),
         (0, 2, true)
     );
-    assert_eq!(a.position, b.position);
+    assert_eq!((a.position, a.target_block_id), ([2, 62, 0], 8));
+    assert_eq!((b.position, b.target_block_id), ([2, 63, 0], 9));
     assert_eq!(a.click_position, b.click_position);
     assert!(first.actions.is_empty());
     assert_eq!(last.actions.len(), 1);

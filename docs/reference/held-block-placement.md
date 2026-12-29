@@ -77,9 +77,11 @@ accepts ordinary stacks when enabled. Quick-move keeps its normal destination or
 
 A targeted block or usable main-hand item gets the first chance to consume the press.
 For a predicted main-hand miss followed by a viable off-hand placement, Cinnabar sends
-both clicks in order with the same hit. This lets a server-only interaction consume the
-first click. The [ErodiaPE 26.70 handler](https://github.com/ErodiaPE/PocketMine-MP/blob/ee6134115748d494987a228bf000c3f1f22b7c25/src/network/mcpe/handler/InGamePacketHandler.php)
-recognizes this sequence and suppresses a duplicate success.
+both clicks in order. The [ErodiaPE 26.70 handler](https://github.com/ErodiaPE/PocketMine-MP/blob/ee6134115748d494987a228bf000c3f1f22b7c25/src/network/mcpe/handler/InGamePacketHandler.php#L638-L663)
+can suppress the second click when the first one succeeds on the same hit. An off-hand
+bucket keeps its separate liquid hit while the primary item targets the solid block.
+For actor interactions, only an empty main hand without an offer can yield to an
+explicit off-hand interaction.
 
 The off-hand transaction names slot zero in its own container. The selected hotbar
 index stays unchanged. Prediction commits only after transport admission and yields

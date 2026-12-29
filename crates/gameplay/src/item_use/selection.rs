@@ -127,7 +127,8 @@ pub fn actor_selection(
     client_world::ActorUseDecision,
 ) {
     let decision = world.actor_use(actor, &main.item);
-    if !decision.outcome.takes_press()
+    if main.item.is_empty()
+        && !decision.outcome.takes_press()
         && let Some((secondary, _)) = fallback_selection(player, world, main)
     {
         let alternative = world.actor_use(actor, &secondary.item);
@@ -444,9 +445,7 @@ impl ItemUseRuntime {
         Option<u64>,
         Option<AirUse>,
     ) {
-        if self.using_offhand()
-            && (selection.is_none() || player.inventory.ledger().offhand_pending())
-        {
+        if self.using_offhand() && player.inventory.ledger().offhand_pending() {
             return (ItemUseHand::Offhand, None, None, None);
         }
         match self.secondary_air_use(player, world, selection.as_ref(), primary) {
@@ -466,20 +465,27 @@ impl ItemUseRuntime {
         main: Option<&FrozenMiningSelection>,
         primary: Option<AirUse>,
     ) -> Option<(FrozenMiningSelection, u64, Option<AirUse>)> {
-        let main = main?;
-        if !self.using_offhand() && (self.is_using() || self.armor_use || primary.is_some()) {
-            return None;
-        }
-        let (stack, _) = player.inventory.ledger().offhand_for_use()?;
+        let ledger = player.inventory.ledger();
+        let (stack, _) = ledger.offhand_for_use()?;
+        let slot = if self.using_offhand() {
+            player.selected_hotbar_slot()?
+        } else {
+            let main = main?;
+            if self.is_using() || primary.is_some() || ledger.armor_equip_slot(&main.item).is_some()
+            {
+                return None;
+            }
+            main.slot
+        };
         let action =
             air_use_for_stack(stack, world, None).or_else(|| parity_shield(player, world, stack));
         if action.is_none()
             && !self.using_offhand()
-            && (!main.item.is_empty() || stack.block_runtime_id != 0)
+            && (!main?.item.is_empty() || stack.block_runtime_id != 0)
         {
             return None;
         }
-        let (selection, revision) = verified_offhand(player, main.slot)?;
+        let (selection, revision) = verified_offhand(player, slot)?;
         Some((selection, revision, action))
     }
 

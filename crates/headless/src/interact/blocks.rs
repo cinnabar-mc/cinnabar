@@ -106,23 +106,17 @@ impl Interactions {
             Target::Block(hit) => Some(*hit),
             Target::Miss => aim.ledge(&view, false),
         };
-        let hit =
-            if self
-                .blocks
-                .inventory
-                .picks_liquid(&scene.items.player, scene.world, &selection)
-            {
-                // Vanilla reaches the liquid only when the ordinary hit's own use fails.
-                hit.filter(|hit| takes_use(scene, &press, &selection, hit.runtime_id))
-                    .or_else(|| aim.liquid(&view))
-            } else {
-                hit
-            };
-        match hit {
-            Some(hit) => {
-                let observed = aim.freeze(scene, selection, hit);
-                self.click_block(scene, &press, observed)
-            }
+        let freeze = |hit| aim.freeze(scene, selection.clone(), hit);
+        let targets = self.blocks.inventory.use_targets(
+            &scene.items.player,
+            scene.world,
+            &selection,
+            hit.map(freeze),
+            || aim.liquid(&view).map(freeze),
+            |clicked| takes_use(scene, &press, &selection, clicked),
+        );
+        match targets {
+            Some(targets) => self.click_block(scene, &press, targets),
             None => {
                 self.record(&press, LocalUse::Nothing, false);
                 Ok(())
@@ -199,8 +193,9 @@ impl Interactions {
         &mut self,
         scene: &mut Scene<'_>,
         press: &Press,
-        mut observed: FrozenBlockObservation,
+        targets: gameplay::block_use::UseTargets,
     ) -> Result<()> {
+        let mut observed = targets.primary;
         let mut server = observed.selection.clone();
         let mut revision = scene
             .items
@@ -218,12 +213,15 @@ impl Interactions {
         if let Some((secondary, epoch)) =
             plan.fallback_hand(&scene.items.player, scene.world, &observed.selection)
         {
-            let mut other = observed.clone();
+            let mut other = targets.offhand.unwrap_or_else(|| observed.clone());
             other.selection = self.blocks.inventory.offhand_selection(&secondary, epoch);
             if let Some(fallback) = self.plan(scene, press, &other)
                 && fallback.handles_press()
             {
-                main_miss = Some(observed.selection);
+                let Some(id) = scene.world.block_network_id(observed.target.runtime_id) else {
+                    return Ok(());
+                };
+                main_miss = Some((observed, id));
                 observed = other;
                 plan = fallback;
                 server = secondary;
@@ -271,7 +269,7 @@ impl Interactions {
             .then_some(plan.destination);
         let packets = use_packets(
             (&observed, wire_block),
-            main_miss.as_ref(),
+            main_miss.as_ref().map(|(hit, id)| (hit, *id)),
             press.state.position,
             PRESS,
             plan.outcome,

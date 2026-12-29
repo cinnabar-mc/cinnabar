@@ -357,7 +357,7 @@ impl ItemUseRuntime {
         if !self.is_releasing(held) {
             return false;
         }
-        if (active.hand != hand && selection.is_some())
+        if active.hand != hand
             || active.release_selection_changed(selection, !self.release.is_captured())
         {
             self.stop_without_release();
@@ -570,7 +570,7 @@ impl ItemUseRuntime {
         let Some(active) = &self.active else {
             return false;
         };
-        if active.hand != frame.hand && frame.selection.is_some() {
+        if active.hand != frame.hand {
             self.stop_active_use();
             self.riptide_release = None;
             return false;

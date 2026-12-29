@@ -741,12 +741,74 @@ fn offhand_selection_respects_world_priority_ammunition_and_pending_use() {
         hand
     );
     let pending = runtime.air_selection(&player, &world, None, None, None);
-    assert_eq!(pending, (hand, None, None, None));
+    // A hidden main-hand stack cannot hide the independently confirmed off-hand stack.
+    assert_eq!(pending.0, hand);
+    assert_eq!(pending.1, input.selection);
     input.tick += 1;
     input.selection = pending.1;
     assert!(runtime.step(&input).packets.is_empty());
     assert!(runtime.using_offhand());
     input.tick += 1;
     input.held = false;
-    assert!(runtime.step(&input).released);
+    assert!(runtime.clone().step(&input).released);
+    player
+        .inventory
+        .ledger_mut()
+        .apply(&InventoryEvent::Content(InventoryContentEvent {
+            container: ContainerIdentity::window(protocol::OFFHAND_WINDOW_ID),
+            slots: Arc::from([NetworkItemStack::empty()]),
+            storage_item: NetworkItemStack::empty(),
+        }));
+    (
+        input.hand,
+        input.selection,
+        input.inventory_revision,
+        input.air_use,
+    ) = runtime.air_selection(&player, &world, None, None, None);
+    assert!(runtime.step(&input).packets.is_empty());
+    assert!(!runtime.is_using());
+}
+
+#[test]
+fn offhand_bucket_preserves_the_main_hands_ordinary_hit() {
+    use crate::{block_use::HeldPlacementInventory, interaction_authority::FrozenBlockObservation};
+    use protocol::{ContainerIdentity, InventoryContentEvent, InventoryEvent};
+    let registry = protocol::test_support::items::component_item_registry(
+        assets::facts::EMPTY_BUCKET_IDENTIFIER,
+        15002,
+        16,
+        0,
+    );
+    let world = shooter_world(registry.clone());
+    let mut player = player_state::PlayerState::new(1);
+    player
+        .facts
+        .publish_player_game_mode(protocol::PlayerGameMode::Survival);
+    let ledger = player.inventory.ledger_mut();
+    ledger.apply_registry(&registry);
+    ledger.set_offhand_parity(true);
+    ledger.apply(&InventoryEvent::Content(InventoryContentEvent {
+        container: ContainerIdentity::window(protocol::OFFHAND_WINDOW_ID),
+        slots: Arc::from([NetworkItemStack {
+            network_id: 15002,
+            count: 1,
+            stack_network_id: 2,
+            ..NetworkItemStack::empty()
+        }]),
+        storage_item: NetworkItemStack::empty(),
+    }));
+    let main = selection(2, 15001);
+    let hit = |y| FrozenBlockObservation::fixture([0, y, 0], 1, main.item.clone());
+    let targets = HeldPlacementInventory::default()
+        .use_targets(
+            &player,
+            &world,
+            &main,
+            Some(hit(62)),
+            || Some(hit(63)),
+            |_| false,
+        )
+        .unwrap();
+    assert_eq!(targets.primary.target.position, [0, 62, 0]);
+    assert_eq!(targets.offhand.unwrap().target.position, [0, 63, 0]);
 }

@@ -774,7 +774,7 @@ pub fn held_block_store_id(stream: &impl crate::GameplayWorld, item_block: i32) 
 #[allow(clippy::too_many_arguments)]
 pub fn use_packets(
     (observed, block_network_id): (&FrozenBlockObservation, u32),
-    main_miss: Option<&crate::mining::FrozenMiningSelection>,
+    main_miss: Option<(&FrozenBlockObservation, u32)>,
     player_position: [f32; 3],
     trigger: ItemUseTrigger,
     local_use: LocalUse,
@@ -784,18 +784,19 @@ pub fn use_packets(
     mut try_swing: impl FnMut(u64) -> bool,
     tick: u64,
 ) -> Vec<protocol::Packet> {
-    let request = |hand, selection: &crate::mining::FrozenMiningSelection| BlockUseRequest {
-        hand,
-        block_position: observed.target.position,
-        face: observed.target.face,
-        selected_slot: selection.slot,
-        selected_item: selection.item.clone(),
-        player_position,
-        relative_hit: observed.target.relative_hit,
-        block_runtime_id: u64::from(block_network_id),
-    };
+    let request =
+        |hand, (observed, block_network_id): (&FrozenBlockObservation, u32)| BlockUseRequest {
+            hand,
+            block_position: observed.target.position,
+            face: observed.target.face,
+            selected_slot: observed.selection.slot,
+            selected_item: observed.selection.item.clone(),
+            player_position,
+            relative_hit: observed.target.relative_hit,
+            block_runtime_id: u64::from(block_network_id),
+        };
     // Server-only interactions still get the first chance to consume the click. Both
-    // transactions use the same hit and enter the transport as a single ordered batch.
+    // transactions retain their own hit and enter the transport as one ordered batch.
     let mut packets = Vec::with_capacity(3 + usize::from(main_miss.is_some()));
     let hand = if let Some(main) = main_miss {
         let Ok(miss) = protocol::click_block_transaction_packet(
@@ -812,7 +813,7 @@ pub fn use_packets(
         protocol::ItemUseHand::Mainhand
     };
     let Ok(packet) = protocol::click_block_transaction_packet(
-        request(hand, &observed.selection),
+        request(hand, (observed, block_network_id)),
         trigger,
         local_use != LocalUse::Nothing,
         change,
@@ -846,7 +847,7 @@ mod intention;
 pub use intention::{BuildIntention, PlacementTarget, orientation_sensitive};
 
 mod packets;
-pub use packets::HeldPlacementInventory;
+pub use packets::{HeldPlacementInventory, UseTargets};
 
 mod stopping;
 

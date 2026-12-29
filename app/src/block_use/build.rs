@@ -8,7 +8,7 @@ use gameplay::{
 
 /// Current target and movement facts for one immediate build call.
 pub(crate) struct BuildInput {
-    observed: FrozenBlockObservation,
+    targets: gameplay::block_use::UseTargets,
     pub state: UnsentSampleView,
     pub trigger: ItemUseTrigger,
     pub due: std::time::Duration,
@@ -20,7 +20,7 @@ pub(crate) struct BuildInput {
 struct BuildPlan {
     observed: FrozenBlockObservation,
     hand: protocol::ItemUseHand,
-    main_miss: Option<FrozenMiningSelection>,
+    main_miss: Option<(FrozenBlockObservation, u32)>,
     server_selection: FrozenMiningSelection,
     inventory_revision: u64,
     resolved: UsePlan,
@@ -34,7 +34,7 @@ struct BuildPlan {
 impl BuildInput {
     /// Groups the current press facts for shared prediction and transport admission.
     pub(super) fn new(
-        observed: FrozenBlockObservation,
+        targets: gameplay::block_use::UseTargets,
         state: UnsentSampleView,
         trigger: ItemUseTrigger,
         due: std::time::Duration,
@@ -42,7 +42,7 @@ impl BuildInput {
         view: LocalViewPose,
     ) -> Self {
         Self {
-            observed,
+            targets,
             state,
             trigger,
             due,
@@ -73,7 +73,7 @@ fn prepare(
     let Some(secondary) = main.value.resolved.fallback_hand(
         player_runtime,
         context.client_world.stream()?.authority(),
-        &attempt.observed.selection,
+        &attempt.targets.primary.selection,
     ) else {
         return Some(main);
     };
@@ -89,7 +89,7 @@ fn prepare(
         && let Ok(identity) = main.identity.merge(&fallback.identity)
     {
         fallback.identity = identity;
-        fallback.value.main_miss = Some(main.value.observed.selection);
+        fallback.value.main_miss = Some((main.value.observed, main.value.block_network_id));
         return Some(fallback);
     }
     Some(main)
@@ -105,7 +105,11 @@ fn prepare_hand(
     attempt: &BuildInput,
     secondary: Option<(FrozenMiningSelection, u64)>,
 ) -> Option<sim::CollisionQuery<BuildPlan>> {
-    let mut observed = attempt.observed.clone();
+    let mut observed = secondary
+        .as_ref()
+        .and(attempt.targets.offhand.as_ref())
+        .unwrap_or(&attempt.targets.primary)
+        .clone();
     let state = &attempt.state;
     let tick = state.tick.saturating_add(1);
     let stream = context.client_world.stream()?;
@@ -296,7 +300,7 @@ pub(crate) fn advance(
     let mut before_swing = swings.clone();
     let packets = use_packets(
         (observed, plan.block_network_id),
-        plan.main_miss.as_ref(),
+        plan.main_miss.as_ref().map(|(hit, id)| (hit, *id)),
         state.position,
         trigger,
         resolved.outcome,

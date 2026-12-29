@@ -1,6 +1,12 @@
 //! Held-placement inventory prediction and ordered outbound packets.
-use crate::mining::FrozenMiningSelection;
+use crate::{interaction_authority::FrozenBlockObservation, mining::FrozenMiningSelection};
 use protocol::PredictedSlotChange;
+
+/// Keep the ordinary observation until the main hand has actually declined it.
+pub struct UseTargets {
+    pub primary: FrozenBlockObservation,
+    pub offhand: Option<FrozenBlockObservation>,
+}
 
 /// Keeps local count changes until the server restates the selected slot.
 #[derive(Debug, Default)]
@@ -47,23 +53,43 @@ impl HeldPlacementInventory {
         })
     }
 
-    /// Selects the liquid-aware ray for buckets and other surface items. A main-hand
-    /// block keeps its ordinary placement target and interactive blocks still go first.
-    pub fn picks_liquid(
+    /// Only a main-hand surface item can redirect the primary click onto water.
+    /// A secondary bucket gets its own observation, used only if the primary plan fails.
+    pub fn use_targets(
         &self,
         player: &player_state::PlayerState,
         world: &client_world::WorldAuthority,
         main: &FrozenMiningSelection,
-    ) -> bool {
+        ordinary: Option<FrozenBlockObservation>,
+        liquid: impl FnOnce() -> Option<FrozenBlockObservation>,
+        takes_use: impl FnOnce(u32) -> bool,
+    ) -> Option<UseTargets> {
         let picks = |selection: &FrozenMiningSelection| {
             let id = world.item_identifier(selection.item.network_id());
             super::uses_liquid_pick(&selection.item, id.as_deref())
         };
-        picks(main)
-            || (main.item.block_runtime_id() == 0
-                && crate::item_use::selection::fallback_selection(player, world, main).is_some_and(
-                    |(server, revision)| picks(&self.offhand_selection(&server, revision)),
-                ))
+        if picks(main) {
+            let primary = ordinary
+                .filter(|hit| takes_use(hit.target.runtime_id))
+                .or_else(liquid)?;
+            return Some(UseTargets {
+                primary,
+                offhand: None,
+            });
+        }
+        let secondary = crate::item_use::selection::fallback_selection(player, world, main)
+            .filter(|(server, revision)| picks(&self.offhand_selection(server, *revision)))
+            .and_then(|_| liquid());
+        match ordinary {
+            Some(primary) => Some(UseTargets {
+                primary,
+                offhand: secondary,
+            }),
+            None => Some(UseTargets {
+                primary: secondary?,
+                offhand: None,
+            }),
+        }
     }
 
     /// A bucket can change item before the server restates the off-hand slot. Hotbar

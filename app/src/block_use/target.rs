@@ -23,7 +23,7 @@ pub(super) fn observe_use_target(
     pick: Option<FramePick>,
     trigger: ItemUseTrigger,
     state: &gameplay::movement::UnsentSampleView,
-) -> Option<FrozenBlockObservation> {
+) -> Option<gameplay::block_use::UseTargets> {
     let reach = if survival {
         survival_reach(input_mode)
     } else {
@@ -133,26 +133,26 @@ pub(super) fn observe_use_target(
         observed.ray.direction = pick.direction.to_array();
         Some(observed)
     };
-    let ordinary = observe(false);
-    if !runtime
-        .inventory
-        .picks_liquid(player_runtime, stream.authority(), &selection)
-    {
-        return ordinary;
-    }
-    // Vanilla reaches the liquid only when the ordinary hit's own use fails.
-    let caps = player_runtime.facts.game_mode_capabilities()?;
-    ordinary
-        .filter(|observed| {
-            let clicked = observed.target.runtime_id;
-            LocalUse::block_takes_use(
-                &selection.item,
-                context.collisions.block_facts(mode, clicked),
-                context.collisions.block_canonical_state(mode, clicked),
-                held.unwrap_or_default(),
-                sneaking,
-                &caps,
-            )
-        })
-        .or_else(|| observe(true))
+    runtime.inventory.use_targets(
+        player_runtime,
+        stream.authority(),
+        &selection,
+        observe(false),
+        || observe(true),
+        |clicked| {
+            player_runtime
+                .facts
+                .game_mode_capabilities()
+                .is_some_and(|caps| {
+                    LocalUse::block_takes_use(
+                        &selection.item,
+                        context.collisions.block_facts(mode, clicked),
+                        context.collisions.block_canonical_state(mode, clicked),
+                        held.unwrap_or_default(),
+                        sneaking,
+                        &caps,
+                    )
+                })
+        },
+    )
 }
