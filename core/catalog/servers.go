@@ -35,8 +35,12 @@ const (
 	maxDetailPages = 4
 )
 
+// ErrServersPartial marks a Servers tab list that is the current result, even when empty, although part
+// of it failed to load. Any other error comes without a result.
+var ErrServersPartial = errors.New("servers partially unavailable")
+
 // FeaturedServers loads the Servers tab: the layout service's sections, detailed from the gatherings
-// discovery blob. When one source fails, the other's rows are returned beside the error.
+// discovery blob. When only one source answers, its list is returned beside ErrServersPartial.
 func FeaturedServers(ctx context.Context, account *authcache.Account) ([]FeaturedServer, error) {
 	if account == nil {
 		return nil, errNoAccount
@@ -62,6 +66,7 @@ func serversTab(ctx context.Context, discovery *service.Discovery, tokens servic
 	if err != nil {
 		return nil, fmt.Errorf("request service token: %w", err)
 	}
+	httpClient = httpsOnly(httpClient)
 	loading, cancel := context.WithCancel(ctx)
 	defer cancel()
 	sources.Go(func() {
@@ -77,24 +82,58 @@ func serversTab(ctx context.Context, discovery *service.Discovery, tokens servic
 		blobErr = fmt.Errorf("load server discovery: %w", blobErr)
 	}
 	var rows []layoutRow
+	excluded := false // the layout answered, and everything it lists is non-public
 	if layoutErr == nil {
 		var private map[string]bool
 		rows, private = layoutRows(tab)
 		// What the layout marks non-public stays hidden, even when the blob supplies the whole list.
 		entries = slices.DeleteFunc(entries, func(entry discoveryEntry) bool { return private[entry.server.Address] })
 		if len(rows) == 0 {
+			excluded = len(private) > 0
 			layoutErr = errors.New("layout lists no public experience")
 		}
 	}
 	if layoutErr != nil {
 		layoutErr = fmt.Errorf("load Servers tab layout: %w", layoutErr)
-		if blobErr != nil {
+		servers := shuffleCreators(publicServers(entries))
+		if len(servers) == 0 && !excluded {
 			return nil, errors.Join(layoutErr, blobErr)
 		}
-		return shuffleCreators(publicServers(entries)), layoutErr
+		return servers, partialServers(layoutErr, blobErr)
 	}
 	servers, detailErr := mergeServers(ctx, layouts, rows, entries)
-	return servers, errors.Join(blobErr, detailErr)
+	return servers, partialServers(blobErr, detailErr)
+}
+
+// partialServers joins failures that leave a usable list under ErrServersPartial, or returns nil.
+func partialServers(failures ...error) error {
+	if err := errors.Join(failures...); err != nil {
+		return fmt.Errorf("%w: %w", ErrServersPartial, err)
+	}
+	return nil
+}
+
+// httpsOnly returns a copy of client, or of the default client when nil, that follows no redirect off
+// https, because Go keeps the service token's header on a same-host redirect.
+func httpsOnly(client *http.Client) *http.Client {
+	if client == nil {
+		client = http.DefaultClient
+	}
+	scoped := *client
+	next := scoped.CheckRedirect
+	scoped.CheckRedirect = func(request *http.Request, via []*http.Request) error {
+		if request.URL.Scheme != "https" {
+			return http.ErrUseLastResponse // an error here would be retried as a network failure
+		}
+		if next != nil {
+			return next(request, via)
+		}
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		return nil
+	}
+	return &scoped
 }
 
 // serversTabLayoutID returns the layout the token's service configuration names for the Servers tab.

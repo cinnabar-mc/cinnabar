@@ -62,7 +62,7 @@ var featuredFeed = feedSpec[[]catalog.FeaturedServer]{
 	slot: func(snap *snapshot) *feed[[]catalog.FeaturedServer] { return &snap.Featured },
 	fetch: func(s *Service, ctx context.Context, src *authcache.Account) ([]catalog.FeaturedServer, error) {
 		servers, err := s.cfg.Featured(ctx, src)
-		if err != nil && len(servers) > 0 {
+		if errors.Is(err, catalog.ErrServersPartial) {
 			s.logger.Warn("launcher feed partly failed", "feed", "featured", "error", redact.Error(err))
 			err = nil
 		}

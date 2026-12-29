@@ -144,11 +144,15 @@ func (f *fakeServices) RoundTrip(request *http.Request) (*http.Response, error) 
 
 func (f *fakeServices) load(t *testing.T, tokens service.TokenSource) ([]FeaturedServer, error) {
 	t.Helper()
-	discovery := &service.Discovery{ServiceEnvironments: map[string]map[string]json.RawMessage{
-		"layout":     {"prod": json.RawMessage(`{"serviceUri":"https://layout.example.test"}`)},
+	return serversTab(context.Background(), tabDiscovery("https://layout.example.test"), tokens, &http.Client{Transport: f})
+}
+
+// tabDiscovery discovers the Servers tab services, with the layout service at layoutURI.
+func tabDiscovery(layoutURI string) *service.Discovery {
+	return &service.Discovery{ServiceEnvironments: map[string]map[string]json.RawMessage{
+		"layout":     {"prod": json.RawMessage(`{"serviceUri":"` + layoutURI + `"}`)},
 		"gatherings": {"prod": json.RawMessage(`{"serviceUri":"https://gatherings.example.test"}`)},
 	}}
-	return serversTab(context.Background(), discovery, tokens, &http.Client{Transport: f})
 }
 
 func serverNames(servers []FeaturedServer, group string) []string {
@@ -390,11 +394,7 @@ func TestServersTabRefusesAnInsecureLayoutEndpoint(t *testing.T) {
 	services := &fakeServices{responses: map[string]func(*http.Request) (int, string){
 		tabPath: answer(http.StatusOK, serversTabFixture), blobPath: answer(http.StatusOK, discoveryBlob(discoveryItem(desertID, "Desert", "Dry."))),
 	}}
-	discovery := &service.Discovery{ServiceEnvironments: map[string]map[string]json.RawMessage{
-		"layout":     {"prod": json.RawMessage(`{"serviceUri":"http://layout.example.test"}`)},
-		"gatherings": {"prod": json.RawMessage(`{"serviceUri":"https://gatherings.example.test"}`)},
-	}}
-	servers, err := serversTab(context.Background(), discovery, fixedTokens{}, &http.Client{Transport: services})
+	servers, err := serversTab(context.Background(), tabDiscovery("http://layout.example.test"), fixedTokens{}, &http.Client{Transport: services})
 	if err == nil || len(servers) != 1 || servers[0].Name != "Desert" || slices.Contains(services.requests, "POST "+tabPath) {
 		t.Fatalf("servers = %+v, requests = %v, err = %v", servers, services.requests, err)
 	}
@@ -422,10 +422,80 @@ func TestServersTabFallsBackToTheBlob(t *testing.T) {
 	}
 }
 
+// A layout that lists only non-public experiences is an answer: the empty list replaces a cached one
+// that still names them, whether or not the blob loads.
+func TestServersTabOnlyPrivateIsAnEmptyResult(t *testing.T) {
+	private := tabWith(`{"$type":"ExperienceListFab","variant":"grid","pagedExperiences":{"experiences":[{"experienceId":"` + hiddenID + `","mode":"Private","title":{"value":"Hidden"}}]}}`)
+	for name, blob := range map[string]func(*http.Request) (int, string){
+		"blob lists only it": answer(http.StatusOK, discoveryBlob(discoveryItem(hiddenID, "Hidden", "Private."))),
+		"blob unavailable":   answer(http.StatusForbidden, `{}`),
+	} {
+		t.Run(name, func(t *testing.T) {
+			services := &fakeServices{responses: map[string]func(*http.Request) (int, string){tabPath: private, blobPath: blob}}
+			servers, err := services.load(t, fixedTokens{})
+			if servers == nil || len(servers) != 0 || !errors.Is(err, ErrServersPartial) {
+				t.Fatalf("servers = %#v, err = %v; want an empty partial result", servers, err)
+			}
+		})
+	}
+}
+
+// An empty layout excludes nothing, so without blob rows it is a failure that keeps the cached list.
+func TestServersTabEmptyLayoutIsNotAResult(t *testing.T) {
+	services := &fakeServices{responses: map[string]func(*http.Request) (int, string){tabPath: tabWith(""), blobPath: answer(http.StatusOK, discoveryBlob())}}
+	if servers, err := services.load(t, fixedTokens{}); err == nil || errors.Is(err, ErrServersPartial) || len(servers) != 0 {
+		t.Fatalf("servers = %+v, err = %v; want a failure", servers, err)
+	}
+}
+
+// A redirect off https would carry the service token in cleartext, so none is followed; one that stays
+// on https is.
+func TestServersTabFollowsOnlyHTTPSRedirects(t *testing.T) {
+	const pagePath = "/api/v1.0/layout/pdp"
+	responses := map[string]func(*http.Request) (int, string){
+		tabPath:  tabWith(`{"$type":"ExperienceListFab","variant":"hero","pagedExperiences":{"experiences":[{"experienceId":"` + arenaID + `","mode":"Public","title":{"value":"Arena"},"linksTo":{"type":"layout","id":"pdp"}}]}}`),
+		pagePath: tabWith(`{"$type":"ExperiencePdpFab","experiencePdp":{"description":{"value":"From the page."},"banner":{"full":{"url":"https://cdn.example.test/page.png"}}}}`),
+		blobPath: answer(http.StatusOK, discoveryBlob(discoveryItem(desertID, "Desert", "Dry."))),
+	}
+	for name, redirected := range map[string]string{"tab": tabPath, "detail": pagePath, "blob": blobPath} {
+		for _, scheme := range []string{"http", "https"} {
+			t.Run(name+" to "+scheme, func(t *testing.T) {
+				services := &fakeServices{responses: responses}
+				var followed []string
+				client := &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+					if request.URL.Path == redirected {
+						target := scheme + "://" + request.URL.Host + "/moved" + request.URL.Path
+						return &http.Response{StatusCode: http.StatusTemporaryRedirect, Header: http.Header{"Location": {target}}, Body: http.NoBody, Request: request}, nil
+					}
+					if path, moved := strings.CutPrefix(request.URL.Path, "/moved"); moved {
+						followed = append(followed, request.URL.Scheme+" "+request.Header.Get("Authorization"))
+						request = request.Clone(request.Context())
+						request.URL.Path = path
+					}
+					return services.RoundTrip(request)
+				})}
+				servers, err := serversTab(context.Background(), tabDiscovery("https://layout.example.test"), fixedTokens{}, client)
+				if scheme == "https" {
+					if err != nil || !slices.Equal(followed, []string{"https MCToken synthetic"}) || len(servers) != 2 || servers[0].Description != "From the page." {
+						t.Fatalf("servers = %+v, followed = %v, err = %v", servers, followed, err)
+					}
+					return
+				}
+				if len(followed) != 0 {
+					t.Fatalf("the token left https: %v", followed)
+				}
+				if !errors.Is(err, ErrServersPartial) || len(servers) == 0 {
+					t.Fatalf("servers = %+v, err = %v; want the other source's rows", servers, err)
+				}
+			})
+		}
+	}
+}
+
 // With neither source there is no list to show, so callers keep their last good one.
 func TestServersTabFailsOnlyWithoutBothSources(t *testing.T) {
 	servers, err := new(fakeServices).load(t, fixedTokens{})
-	if err == nil || len(servers) != 0 {
+	if err == nil || errors.Is(err, ErrServersPartial) || len(servers) != 0 {
 		t.Fatalf("servers = %+v, err = %v", servers, err)
 	}
 	var response *service.ResponseError

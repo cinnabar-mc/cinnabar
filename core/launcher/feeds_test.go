@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -146,19 +148,28 @@ func TestFailedRefreshKeepsCache(t *testing.T) {
 	}
 }
 
-// Rows returned beside an error are a partial result, served and cached; an error alone is a failure.
-func TestPartialFeaturedListIsServedAndCached(t *testing.T) {
-	f := newFeedFixture(t)
-	f.writeCache(t, "Cached", "")
-	f.featured = func() ([]catalog.FeaturedServer, error) {
-		return []catalog.FeaturedServer{{Name: "Partial"}}, errors.New("one source offline")
-	}
-	service := f.service()
-	service.Prefetch()
-	settle(service)
-	servers, err := service.FeaturedServers(context.Background())
-	if err != nil || len(servers) != 1 || servers[0].Name != "Partial" || f.cachedFeatured(t) != "Partial" {
-		t.Fatalf("servers = %+v, err = %v", servers, err)
+// A partial result replaces the cached list in memory and on disk even when it is empty, so an
+// experience the services now hide does not linger.
+func TestPartialFeaturedListReplacesTheCache(t *testing.T) {
+	for name, partial := range map[string][]catalog.FeaturedServer{"rows": {{Name: "Partial"}}, "empty": {}} {
+		t.Run(name, func(t *testing.T) {
+			f := newFeedFixture(t)
+			f.writeCache(t, "Hidden", "")
+			f.featured = func() ([]catalog.FeaturedServer, error) {
+				return partial, fmt.Errorf("%w: one source offline", catalog.ErrServersPartial)
+			}
+			service := f.service()
+			service.Prefetch()
+			settle(service)
+			servers, err := service.FeaturedServers(context.Background())
+			if err != nil || !reflect.DeepEqual(servers, partial) {
+				t.Fatalf("servers = %+v, err = %v, want %+v", servers, err, partial)
+			}
+			restarted := f.service()
+			if got := restarted.snap.Featured.Value; !reflect.DeepEqual(got, partial) {
+				t.Fatalf("cache file holds %+v, want %+v", got, partial)
+			}
+		})
 	}
 }
 
