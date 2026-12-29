@@ -410,6 +410,9 @@ pub fn drive_menu_input(
             gui_scale_drag.editor_mode = true;
         }
         modifiers.capture_pressed(&keys);
+        if menu_cancel_mouse(Some(&menu), &mouse_buttons).is_some() {
+            presentation.touch_editor_key("Escape", modifiers.field());
+        }
         for input in keyboard_messages.read() {
             modifiers.observe(input);
             if input.state == ButtonState::Pressed {
