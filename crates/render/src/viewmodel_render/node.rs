@@ -1,4 +1,5 @@
 use super::*;
+use crate::actor_render::masks::hand;
 use bevy::render::{renderer::RenderContext, view::ViewTarget};
 use render_scene::{ViewmodelCompletionGate, ViewmodelScene, ViewmodelToken};
 type HandViewQuery = (
@@ -95,6 +96,19 @@ pub(crate) fn hand_view<const AFTER_PACK: bool>(
     pass.set_bind_group(0, binding, &[]);
     pass.set_vertex_buffer(0, vertices.slice(..));
     pass.draw(0..gpu.vertex_count, 0..1);
+    if let Some(slot) = hand::requested(world, view_entity)
+        && let Some(id) = gpu.pipeline
+    {
+        let _ = slot.set(hand::Frame::single(hand::Draw::Static {
+            pipeline: id,
+            binding: binding.clone(),
+            vertices: vertices.clone(),
+            count: gpu.vertex_count,
+            item: world
+                .get_resource::<ViewmodelScene>()
+                .is_some_and(ViewmodelScene::is_opaque_cube),
+        }));
+    }
     if let Some(scene) = world.get_resource::<ViewmodelScene>()
         && let Some(frame) = &scene.frame
         && frame.token == token

@@ -5,7 +5,7 @@ import re
 import sys
 import tomllib
 
-from wgpu_fork_pin import compare_status, on_branch
+from wgpu_fork_pin import on_branch
 
 FORK_URL = "https://github.com/cinnabar-mc/bevy"
 
@@ -49,9 +49,8 @@ def main() -> int:
     manifest = tomllib.loads(path.read_text())
     repository, rev, branch = pin(manifest)
     check_lock(manifest, tomllib.loads(path.with_name("Cargo.lock").read_text()), rev)
-    status = compare_status(repository, branch, rev)
-    if not on_branch(status):
-        print(f"{rev} is not on {repository}:{branch} ({status}); merge it there before pinning it.", file=sys.stderr)
+    if not on_branch(FORK_URL, branch, rev):
+        print(f"{rev} is not on {repository}:{branch}; merge it there before pinning it.", file=sys.stderr)
         return 1
     print(f"Bevy fork pin {rev[:9]} is on {repository}:{branch}")
     return 0

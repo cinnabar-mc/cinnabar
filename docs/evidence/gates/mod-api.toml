@@ -180,6 +180,13 @@ summary = "World drawing has headless captures only; bone attachment, silhouette
 closes_when = "Displayed captures pass within budget."
 
 [[gap]]
+id = "mod-api-first-person-masks"
+kind = "unverified"
+paths = ["crates/render/src/actor_render/masks/hand.rs", "crates/mod-host/src/masks.rs"]
+summary = "First-person mask coverage lacks live acceptance across animations, pack models, hidden views and mixed actor effects, and shader-pack replacement draws have no native coverage."
+closes_when = "Live comparisons match each drawn subject through view changes and pass hardware frame budgets."
+
+[[gap]]
 id = "mod-api-blur-and-masks"
 kind = "unmeasured"
 paths = ["crates/mod-render/src/masks.rs"]

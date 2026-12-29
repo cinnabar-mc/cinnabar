@@ -7183,6 +7183,7 @@ dependencies = [
  "assets",
  "bytemuck",
  "glam 0.34.4",
+ "hashbrown 0.16.1",
  "pack-json",
  "protocol-ids",
  "render-model",

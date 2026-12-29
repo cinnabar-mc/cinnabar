@@ -172,3 +172,38 @@ fn shell_controls_disables_touch_presentation_when_touch_unavailable() {
     let pres = app.world().resource::<UiPresentationResource>();
     assert!(!pres.touch_controls_enabled());
 }
+
+#[test]
+fn an_intervening_screen_change_replaces_the_sampled_focus() {
+    let mut app = App::new();
+    app.init_resource::<ScreenFocus>()
+        .insert_resource(PlayerRuntime(player_state::PlayerState::new(1)))
+        .insert_resource(UiRuntimeResource(UiRuntime::new(1)))
+        .insert_resource(UiPresentationResource(Box::new(
+            client_ui::test_support::mini_engine_presentation(),
+        )))
+        .insert_resource(MenuRuntime::new(false, 2, "Focus".into()));
+    assert!(!publish(&mut app).absorbs_input);
+    let sampled = app
+        .world()
+        .get_resource_ref::<ScreenFocus>()
+        .unwrap()
+        .last_changed();
+    app.world_mut()
+        .run_system_once(refresh_screen_focus)
+        .unwrap();
+    assert_eq!(
+        app.world()
+            .get_resource_ref::<ScreenFocus>()
+            .unwrap()
+            .last_changed(),
+        sampled
+    );
+    app.world_mut()
+        .resource_mut::<MenuRuntime>()
+        .set_visible(true);
+    app.world_mut()
+        .run_system_once(refresh_screen_focus)
+        .unwrap();
+    assert!(app.world().resource::<ScreenFocus>().absorbs_input);
+}
