@@ -32,9 +32,11 @@ pub struct AttachableAnimationInput<'a> {
     pub frame_alpha: f32,
     /// Elapsed render time for clip application; absent inputs use the actor timestep.
     pub delta_seconds: Option<f32>,
-    /// Animation frame of the owner's main-hand item, visible to either rendered hand.
+    /// Animation frame of the selected item, shared unless the off hand has its own frame.
     pub animation_frame: u32,
-    /// Owner's elapsed main-hand use ticks, also visible to offhand attachables.
+    /// Frame and charge sampled for an independently usable off-hand ranged item.
+    pub offhand_frame: Option<(u32, bool)>,
+    /// Owner's elapsed use ticks, visible to both attachables.
     pub use_elapsed_ticks: Option<u32>,
     pub max_use_ticks: u32,
     pub hand_charged: bool,
@@ -68,9 +70,12 @@ impl AttachableAnimationInput<'_> {
     /// Selects the rendered hand from the owner's first-person use frame.
     pub fn for_hand(self, off_hand: bool) -> Self {
         if off_hand {
+            let (animation_frame, hand_charged) =
+                self.offhand_frame.unwrap_or((self.animation_frame, false));
             Self {
                 off_hand,
-                hand_charged: false,
+                animation_frame,
+                hand_charged,
                 ..self
             }
         } else {

@@ -19,6 +19,11 @@ impl PlayerInventoryLedger {
             .then_some(self.slot_revisions[usize::from(slot)])
     }
 
+    /// The backing off-hand epoch remains available during a pending screen move.
+    pub const fn authoritative_offhand_revision(&self) -> Option<u64> {
+        self.offhand.revision()
+    }
+
     /// Captures an inventory or offhand stack for prediction after admission.
     pub fn ammunition_source(&self, target: InventoryTarget) -> Option<AmmunitionSource> {
         let revision = match target {

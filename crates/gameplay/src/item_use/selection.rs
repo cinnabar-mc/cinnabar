@@ -466,7 +466,7 @@ impl ItemUseRuntime {
         primary: Option<AirUse>,
     ) -> Option<(FrozenMiningSelection, u64, Option<AirUse>)> {
         let ledger = player.inventory.ledger();
-        let (stack, revision) = ledger.offhand_for_use()?;
+        let (stack, _) = ledger.offhand_for_use()?;
         let slot = if self.using_offhand() {
             player.selected_hotbar_slot()?
         } else {
@@ -478,9 +478,7 @@ impl ItemUseRuntime {
             main.slot
         };
         // A charge or shot the server has not restated yet decides whether this press fires.
-        let projectile =
-            self.crossbows
-                .projectile_for_stack(ItemUseHand::Offhand, slot, revision, stack);
+        let projectile = self.offhand_projectile(player, stack);
         let action = air_use_for_stack(stack, world, projectile)
             .or_else(|| parity_shield(player, world, stack));
         if action.is_none()
@@ -491,6 +489,20 @@ impl ItemUseRuntime {
         }
         let (selection, revision) = verified_offhand(player, slot)?;
         Some((selection, revision, action))
+    }
+
+    /// Checks the supplied backing or displayed stack against the off-hand prediction.
+    pub fn offhand_projectile(
+        &self,
+        player: &PlayerState,
+        stack: &protocol::NetworkItemStack,
+    ) -> Option<Option<assets::item_use::ItemProjectileRole>> {
+        self.crossbows.projectile_for_stack(
+            ItemUseHand::Offhand,
+            0,
+            player.inventory.ledger().authoritative_offhand_revision()?,
+            stack,
+        )
     }
 
     /// Resolves a charge prediction against the currently selected authoritative stack.
@@ -547,16 +559,18 @@ impl ItemUseRuntime {
         let item = world.and_then(|world| world.canonical_item_stack(stack));
         // A predicted crossbow charge or discharge wins over the server's stack, read against
         // the same backing stack air use reads.
-        let charged = (!self.using_offhand())
-            .then(|| self.selected_projectile(player))
-            .flatten()
-            .map_or_else(
-                || {
-                    item.as_ref()
-                        .is_some_and(|item| item.charged_projectile.is_some())
-                },
-                |projectile| projectile.is_some(),
-            );
+        let prediction = if self.using_offhand() {
+            self.offhand_projectile(player, stack)
+        } else {
+            self.selected_projectile(player)
+        };
+        let charged = prediction.map_or_else(
+            || {
+                item.as_ref()
+                    .is_some_and(|item| item.charged_projectile.is_some())
+            },
+            |projectile| projectile.is_some(),
+        );
         let exempt = item.as_ref().is_some_and(|item| {
             matches!(
                 item.identifier.as_deref(),
