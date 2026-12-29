@@ -91,7 +91,7 @@ func Fetch(ctx context.Context, account *authcache.Account) (File, error) {
 		result.Friends = values
 	}
 
-	if values, err := FeaturedServers(ctx, account); err != nil {
+	if values, err := FeaturedServers(ctx, account); err != nil && !errors.Is(err, ErrServersPartial) {
 		result.Errors = append(result.Errors, "Featured servers: "+err.Error())
 	} else {
 		for _, server := range values {

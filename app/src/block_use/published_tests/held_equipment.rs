@@ -223,6 +223,54 @@ fn retry_without_tick(app: &mut App) {
     app.world_mut().run_schedule(Update);
 }
 
+#[test]
+fn drained_frames_keep_mid_tick_equipment_changes_behind_the_next_input_boundary() {
+    let (mut app, mut captured) = retry_app();
+    {
+        let mut movement = app.world_mut().resource_mut::<MovementTicker>();
+        let (session_generation, reanchor_epoch) = movement.position_authority_identity();
+        for (admission_id, tick) in [(0, 101), (1, 102)] {
+            assert!(
+                movement.acknowledge_physics_send(protocol::PhysicsSendIdentity {
+                    session_generation,
+                    reanchor_epoch,
+                    admission_id,
+                    tick: PhysicsTick::new(tick),
+                })
+            );
+        }
+        assert_eq!(movement.pending_count(), 0);
+    }
+    let world = app.world_mut();
+    world
+        .resource_mut::<LocalMovementEffectTimeline>()
+        .begin_frame();
+    // Only the sender can write the movement outbox during this probe.
+    let prepares = |world: &mut World| {
+        world.clear_trackers();
+        world
+            .run_system_cached(crate::runtime::telemetry::send_player_auth_inputs)
+            .unwrap();
+        world.is_resource_changed::<MovementTicker>()
+    };
+    assert!(prepares(world), "first observation");
+    assert!(!prepares(world));
+    retry_counts(world, 8, 2);
+    assert!(prepares(world), "inventory changed");
+    assert!(!prepares(world));
+    assert!(retry_events(&captured.drain()).is_empty());
+    ticks(world, 103, 104);
+    assert!(prepares(world), "new input");
+    assert_eq!(
+        retry_events(&captured.drain()),
+        [
+            RetryEvent::Main(8),
+            RetryEvent::Off(2),
+            RetryEvent::Input(103)
+        ]
+    );
+}
+
 /// Exercises partial admission at the real sender and transport boundaries.
 fn retry_boundary(available: usize, first: &[RetryEvent], retry: &[RetryEvent]) {
     let (mut app, mut captured) = retry_app();
