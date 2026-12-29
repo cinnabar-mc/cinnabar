@@ -30,6 +30,7 @@ impl State {
             presentation,
             facts: _,
             files: _,
+            storage: _,
             pending: _,
             writes: _,
             grants: _,

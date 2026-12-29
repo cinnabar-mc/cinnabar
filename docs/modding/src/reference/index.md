@@ -39,6 +39,7 @@ The pages below come from the WIT contract. Grants authorize calls; importing an
 - [Session: recipes](session-recipes.md)
 - [Settings](settings.md)
 - [Sound handling](sound-handling.md)
+- [Storage](storage.md)
 - [Teleport handling](teleport-handling.md)
 - [Terrain](terrain.md)
 - [Touch](touch.md)

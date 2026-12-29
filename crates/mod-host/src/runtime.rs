@@ -63,6 +63,7 @@ mod files_host;
 mod gameplay;
 #[path = "hud.rs"]
 mod hud;
+pub(crate) mod storage;
 pub use hud::HudTextMeasure;
 mod inventory;
 #[path = "item_use.rs"]
@@ -102,6 +103,7 @@ pub(crate) struct State {
     presentation: presentation_host::PresentationState,
     facts: facts_host::FactsState,
     files: files_host::FilesState,
+    storage: storage::Storage,
     pending: Option<String>,
     writes: u32,
     pub(crate) grants: ModGrants,
@@ -160,6 +162,7 @@ impl State {
             presentation: Default::default(),
             facts: Default::default(),
             files: Default::default(),
+            storage: Default::default(),
             pending: None,
             writes: 0,
             grants,
@@ -637,6 +640,7 @@ impl Instance {
         state.hud.revoke();
         state.presentation = Default::default();
         state.files.revoke();
+        state.storage.revoke();
         state.player_state.revoke();
         state.terrain = Default::default();
         state.environment.revoke();

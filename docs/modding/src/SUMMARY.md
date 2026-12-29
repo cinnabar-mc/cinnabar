@@ -57,6 +57,7 @@
 - [Session: recipes](reference/session-recipes.md)
 - [Settings](reference/settings.md)
 - [Sound handling](reference/sound-handling.md)
+- [Storage](reference/storage.md)
 - [Teleport handling](reference/teleport-handling.md)
 - [Terrain](reference/terrain.md)
 - [Touch](reference/touch.md)

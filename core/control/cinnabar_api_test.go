@@ -77,7 +77,15 @@ func TestCinnabarConfigurationReachesTheConnection(t *testing.T) {
 	if got := <-api.configs; got != (cinnabarapi.Config{ClientVersion: "0.1.18", ClientBuild: 42, Channel: "beta", Visible: false}) {
 		t.Fatalf("config = %+v", got)
 	}
+	payload = exchange(t, dir, []byte(`{"jsonrpc":"2.0","id":1,"method":"cinnabar_api.v1","params":{"client_version":"0.1.18","channel":"beta","visible":true,"server":"islands","placed":true}}`))
+	if err := rpcError(t, payload); err != nil {
+		t.Fatalf("played server rejected: %s", payload)
+	}
+	if got := <-api.configs; got.Server != "islands" || !got.Placed {
+		t.Fatalf("played server = %+v", got)
+	}
 	for _, params := range []string{
+		`{"client_version":"0.1.18","channel":"beta","visible":true,"server":"play.example.org"}`,
 		`{"client_version":"0.1.18","channel":"beta"}`,
 		`{"client_version":"","channel":"beta","visible":true}`,
 		`{"client_version":"0.1.18","channel":"beta","visible":true,"extra":1}`,
@@ -162,6 +170,10 @@ func TestCinnabarReleaseAppearsInEvents(t *testing.T) {
 	store.ObserveCinnabarRelease(release)
 	if got := store.Events().CinnabarRelease; got == nil || *got != release {
 		t.Fatalf("release = %+v", got)
+	}
+	store.ObserveCinnabarServers(7)
+	if got := store.Events().CinnabarServersRevision; got != 7 {
+		t.Fatalf("server directory revision = %d", got)
 	}
 }
 

@@ -223,10 +223,12 @@ impl ModHost {
     pub(super) fn queue_settings(&mut self) {
         if let Some(writer) = &self.settings_writer
             && writer.is_active()
-            && let Some(json) = self.instance.settings_write()
         {
-            writer.submit(json.to_owned());
-            self.instance.settings_written();
+            self.instance.queue_storage(writer);
+            if let Some(json) = self.instance.settings_write() {
+                writer.submit(json.to_owned());
+                self.instance.settings_written();
+            }
         }
     }
 

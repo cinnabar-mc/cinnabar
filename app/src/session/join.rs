@@ -9,7 +9,7 @@ use crate::{game_session::EndCause, runtime::network::session::NetworkConfig};
 use bevy::prelude::Commands;
 use bridge::CORE_START_TIMEOUT;
 use client_session::connection::core_target;
-use client_shell::{menu::MenuRuntime, presence_target::presence_target};
+use client_shell::menu::MenuRuntime;
 use client_state::JoinIntent;
 use launcher::menu::settings_options::SettingId;
 use launcher_host::{
@@ -104,14 +104,7 @@ pub(super) fn attempt_connect(
         .experiences
         .select_destination(address);
     menu.begin_join_progress(address, local_world);
-    let mut presence = presence_target(address, local_world);
-    if local_world {
-        presence.join = menu.hosted_world_address();
-        presence.max_players = menu.hosted_world_max_players();
-    } else {
-        presence.badge = menu.featured_badge(address);
-        presence.max_players = menu.destination_max_players(address);
-    }
+    let presence = menu.session_presence(address, local_world);
     let identity = if let Some(id) = menu.local_world_identity().filter(|_| local_world) {
         format!("{LOCAL_IDENTITY}{id}")
     } else {
