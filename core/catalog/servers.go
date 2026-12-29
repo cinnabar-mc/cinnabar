@@ -29,7 +29,7 @@ const (
 
 	// serversTabParameter is the service configuration parameter naming the Servers tab's layout.
 	serversTabParameter = "mc-servers-tab-layout-id"
-	// companionGrace bounds the wait for the second Servers tab source once the first has answered.
+	// companionGrace bounds the wait for the second Servers tab source once the first has finished.
 	companionGrace = 10 * time.Second
 	// maxDetailPages bounds the detail layouts one load requests.
 	maxDetailPages = 4
@@ -57,26 +57,32 @@ func serversTab(ctx context.Context, discovery *service.Discovery, tokens servic
 		layoutErr, blobErr error
 		sources            sync.WaitGroup
 	)
+	// Both sources need the token, so a slow sign-in must not count against companionGrace.
+	token, err := tokens.ServiceToken(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("request service token: %w", err)
+	}
 	loading, cancel := context.WithCancel(ctx)
 	defer cancel()
 	sources.Go(func() {
-		if layouts, tab, layoutErr = loadServersLayout(loading, discovery, tokens, httpClient); layoutErr == nil {
-			time.AfterFunc(companionGrace, cancel)
-		}
+		layouts, tab, layoutErr = loadServersLayout(loading, discovery, tokens, httpClient, serversTabLayoutID(token))
+		time.AfterFunc(companionGrace, cancel)
 	})
 	sources.Go(func() {
-		if entries, blobErr = loadDiscoveryEntries(loading, discovery, tokens, httpClient); blobErr == nil {
-			time.AfterFunc(companionGrace, cancel)
-		}
+		entries, blobErr = loadDiscoveryEntries(loading, discovery, tokens, httpClient)
+		time.AfterFunc(companionGrace, cancel)
 	})
 	sources.Wait()
 	if blobErr != nil {
 		blobErr = fmt.Errorf("load server discovery: %w", blobErr)
 	}
 	var rows []layoutRow
-	var private map[string]bool
 	if layoutErr == nil {
-		if rows, private = layoutRows(tab); len(rows) == 0 {
+		var private map[string]bool
+		rows, private = layoutRows(tab)
+		// What the layout marks non-public stays hidden, even when the blob supplies the whole list.
+		entries = slices.DeleteFunc(entries, func(entry discoveryEntry) bool { return private[entry.server.Address] })
+		if len(rows) == 0 {
 			layoutErr = errors.New("layout lists no public experience")
 		}
 	}
@@ -87,23 +93,23 @@ func serversTab(ctx context.Context, discovery *service.Discovery, tokens servic
 		}
 		return shuffleCreators(publicServers(entries)), layoutErr
 	}
-	servers, detailErr := mergeServers(ctx, layouts, rows, private, entries)
+	servers, detailErr := mergeServers(ctx, layouts, rows, entries)
 	return servers, errors.Join(blobErr, detailErr)
 }
 
-// loadServersLayout loads the layout the account's service configuration names for the Servers tab.
-func loadServersLayout(ctx context.Context, discovery *service.Discovery, tokens service.TokenSource, httpClient *http.Client) (*layout.Client, *layout.Layout, error) {
+// serversTabLayoutID returns the layout the token's service configuration names for the Servers tab.
+func serversTabLayoutID(token *service.Token) string {
+	if id := strings.TrimSpace(token.Configuration["minecraft"].Parameters[serversTabParameter]); id != "" {
+		return id
+	}
+	return layout.ServerTab
+}
+
+// loadServersLayout loads the layout id and returns the client its detail layouts load through.
+func loadServersLayout(ctx context.Context, discovery *service.Discovery, tokens service.TokenSource, httpClient *http.Client, id string) (*layout.Client, *layout.Layout, error) {
 	env := &layout.Environment{HTTPClient: httpClient}
 	if err := discovery.Environment(env); err != nil {
 		return nil, nil, fmt.Errorf("resolve layout service: %w", err)
-	}
-	token, err := tokens.ServiceToken(ctx)
-	if err != nil {
-		return nil, nil, fmt.Errorf("request service token: %w", err)
-	}
-	id := strings.TrimSpace(token.Configuration["minecraft"].Parameters[serversTabParameter])
-	if id == "" {
-		id = layout.ServerTab
 	}
 	client := env.New(tokens)
 	tab, err := client.Layout(ctx, id)
@@ -130,8 +136,19 @@ type layoutRow struct {
 	wide   Image // screen-shaped art, a last resort for the 10:3 banner
 }
 
+// complete fills what row leaves empty from other, a duplicate listing of the same experience.
+func (row *layoutRow) complete(other layoutRow) {
+	row.server.complete(other.server)
+	if _, linked := row.page.LayoutID(); !linked {
+		row.page = other.page
+	}
+	if row.wide.URL == "" {
+		row.wide = other.wide
+	}
+}
+
 // layoutRows returns the layout's public experiences once each, featured sections first, and the
-// addresses it marks as not public.
+// addresses it only lists as non-public.
 func layoutRows(tab *layout.Layout) (rows []layoutRow, private map[string]bool) {
 	private = map[string]bool{}
 	listed := map[string]int{}
@@ -153,16 +170,16 @@ func layoutRows(tab *layout.Layout) (rows []layoutRow, private map[string]bool) 
 				}
 				row := newLayoutRow(group, experience)
 				if index, seen := listed[row.server.Address]; seen {
-					rows[index].server.complete(row.server)
-					if rows[index].wide.URL == "" {
-						rows[index].wide = row.wide
-					}
+					rows[index].complete(row)
 				} else if row.server.Name != "" {
 					listed[row.server.Address] = len(rows)
 					rows = append(rows, row)
 				}
 			}
 		}
+	}
+	for address := range listed {
+		delete(private, address)
 	}
 	return rows, private
 }
@@ -257,7 +274,7 @@ func (server *FeaturedServer) complete(other FeaturedServer) {
 
 // mergeServers completes the layout's rows from the discovery entries, then from their own pages, and
 // appends the public servers only the entries list. The error reports pages that failed to load.
-func mergeServers(ctx context.Context, layouts *layout.Client, rows []layoutRow, private map[string]bool, entries []discoveryEntry) ([]FeaturedServer, error) {
+func mergeServers(ctx context.Context, layouts *layout.Client, rows []layoutRow, entries []discoveryEntry) ([]FeaturedServer, error) {
 	// A development entry's text and art are placeholders, even for an experience the layout lists.
 	details := make(map[string]discoveryEntry, len(entries))
 	for _, entry := range entries {
@@ -286,7 +303,7 @@ func mergeServers(ctx context.Context, layouts *layout.Client, rows []layoutRow,
 		servers = append(servers, row.server)
 	}
 	for _, server := range publicServers(entries) {
-		if !listed[server.Address] && !private[server.Address] {
+		if !listed[server.Address] {
 			server.Group = groupCreator
 			servers = append(servers, server)
 		}

@@ -301,6 +301,47 @@ func TestServersTabMergesRepeatedExperiences(t *testing.T) {
 	}
 }
 
+// A listing without a detail link takes one from its duplicate, whichever section comes first.
+func TestServersTabKeepsADuplicatesDetailLink(t *testing.T) {
+	fab := func(variant, link string) string {
+		return `{"$type":"ExperienceListFab","variant":"` + variant + `","pagedExperiences":{"experiences":[{"experienceId":"` + arenaID + `","mode":"Public","title":{"value":"Arena"}` + link + `}]}}`
+	}
+	featured, grid := fab("hero", ""), fab("grid", `,"linksTo":{"type":"layout","id":"pdp"}`)
+	for name, fabs := range map[string]string{"featured first": featured + "," + grid, "grid first": grid + "," + featured} {
+		t.Run(name, func(t *testing.T) {
+			services := &fakeServices{responses: map[string]func(*http.Request) (int, string){
+				tabPath:  answer(http.StatusOK, `{"result":{"layoutStructure":{"body":{"fabs":[`+fabs+`]}}}}`),
+				blobPath: answer(http.StatusOK, discoveryBlob()),
+				"/api/v1.0/layout/pdp": answer(http.StatusOK, `{"result":{"layoutStructure":{"body":{"fabs":[{"$type":"ExperiencePdpFab","experiencePdp":{
+"description":{"value":"From the page."},"banner":{"full":{"url":"https://cdn.example.test/page.png"}}}}]}}}}`),
+			}}
+			servers, err := services.load(t, fixedTokens{})
+			if err != nil || len(servers) != 1 || servers[0].Group != "featured" {
+				t.Fatalf("servers = %+v, err = %v", servers, err)
+			}
+			if servers[0].Description != "From the page." || servers[0].Background.URL != "https://cdn.example.test/page.png" {
+				t.Fatalf("the duplicate's detail link was lost: %+v", servers[0])
+			}
+		})
+	}
+}
+
+// An experience the layout marks non-public stays hidden when the layout has nothing else to list.
+func TestServersTabFallbackHidesPrivateExperiences(t *testing.T) {
+	services := &fakeServices{responses: map[string]func(*http.Request) (int, string){
+		tabPath: answer(http.StatusOK, `{"result":{"layoutStructure":{"body":{"fabs":[{"$type":"ExperienceListFab","variant":"grid","pagedExperiences":{"experiences":[
+{"experienceId":"`+hiddenID+`","mode":"Private","title":{"value":"Hidden"}}]}}]}}}}`),
+		blobPath: answer(http.StatusOK, discoveryBlob(discoveryItem(hiddenID, "Hidden", "Private."), discoveryItem(desertID, "Desert", "Dry."))),
+	}}
+	servers, err := services.load(t, fixedTokens{})
+	if err == nil {
+		t.Fatal("the layout without public experiences was not reported")
+	}
+	if len(servers) != 1 || servers[0].Name != "Desert" {
+		t.Fatalf("servers = %+v, want only Desert", servers)
+	}
+}
+
 // A failed, malformed or empty layout falls back to the blob's ranks without its development entries.
 func TestServersTabFallsBackToTheBlob(t *testing.T) {
 	ranked := strings.Replace(discoveryItem(arenaID, "Arena", "Fight."), `"newsTitle"`, `"rank":3,"newsTitle"`, 1)
@@ -335,22 +376,31 @@ func TestServersTabFailsOnlyWithoutBothSources(t *testing.T) {
 	}
 }
 
-// A source that stalls after the other answered cannot hold the list for its whole call timeout.
+// Once either source finishes, with rows or an error, a stalled one cannot hold the list for its whole
+// call timeout.
 func TestServersTabBoundsAStalledSource(t *testing.T) {
 	stall := func(request *http.Request) (int, string) {
 		<-request.Context().Done()
 		return 0, ""
 	}
 	blob := discoveryBlob(discoveryItem(desertID, "Desert", "Dry."))
-	for stalled, responses := range map[string]map[string]func(*http.Request) (int, string){
-		"layout": {tabPath: stall, blobPath: answer(http.StatusOK, blob)},
-		"blob":   {tabPath: answer(http.StatusOK, serversTabFixture), blobPath: stall},
+	for name, tc := range map[string]struct {
+		tab, blob func(*http.Request) (int, string)
+		listed    bool
+	}{
+		"layout after the blob":         {stall, answer(http.StatusOK, blob), true},
+		"blob after the layout":         {answer(http.StatusOK, serversTabFixture), stall, true},
+		"layout after a refused blob":   {stall, answer(http.StatusForbidden, `{}`), false},
+		"blob after a refused layout":   {answer(http.StatusForbidden, `{}`), stall, false},
+		"blob after a malformed layout": {answer(http.StatusOK, `{"result":`), stall, false},
+		"layout after a malformed blob": {stall, answer(http.StatusOK, `{"data":`), false},
 	} {
-		t.Run(stalled, func(t *testing.T) {
+		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
+				services := &fakeServices{responses: map[string]func(*http.Request) (int, string){tabPath: tc.tab, blobPath: tc.blob}}
 				started := time.Now()
-				servers, err := (&fakeServices{responses: responses}).load(t, fixedTokens{})
-				if err == nil || len(servers) == 0 {
+				servers, err := services.load(t, fixedTokens{})
+				if err == nil || (len(servers) > 0) != tc.listed {
 					t.Fatalf("servers = %+v, err = %v", servers, err)
 				}
 				if elapsed := time.Since(started); elapsed != companionGrace {
@@ -359,6 +409,35 @@ func TestServersTabBoundsAStalledSource(t *testing.T) {
 			})
 		})
 	}
+}
+
+// slowSignIn issues tokens only once a sign-in longer than companionGrace has finished.
+type slowSignIn struct{ ready time.Time }
+
+func (s slowSignIn) ServiceToken(ctx context.Context) (*service.Token, error) {
+	select {
+	case <-time.After(time.Until(s.ready)):
+		return fixedTokens{}.ServiceToken(ctx)
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// A slow sign-in, which both sources wait for, is not charged against the grace an early failure starts.
+func TestServersTabGraceExcludesSignIn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		services := &fakeServices{responses: map[string]func(*http.Request) (int, string){
+			blobPath: answer(http.StatusOK, discoveryBlob(discoveryItem(desertID, "Desert", "Dry."))),
+		}}
+		tokens := slowSignIn{ready: time.Now().Add(companionGrace + time.Second)}
+		discovery := &service.Discovery{ServiceEnvironments: map[string]map[string]json.RawMessage{
+			"gatherings": {"prod": json.RawMessage(`{"serviceUri":"https://gatherings.example.test"}`)},
+		}}
+		servers, err := serversTab(context.Background(), discovery, tokens, &http.Client{Transport: services})
+		if err == nil || len(servers) != 1 || servers[0].Name != "Desert" {
+			t.Fatalf("servers = %+v, err = %v", servers, err)
+		}
+	})
 }
 
 // configuredTokens serves a token whose service configuration names another Servers tab layout.

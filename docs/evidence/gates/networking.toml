@@ -274,6 +274,13 @@ summary = "Featured servers lack complete menu, gameplay and pack acceptance; re
 closes_when = "Each featured server passes with matched packets."
 
 [[gap]]
+id = "networking-servers-tab-details"
+kind = "provisional"
+paths = ["core/catalog/servers.go"]
+summary = "Each Servers tab load requests at most four detail layouts, so further servers the discovery blob cannot describe lack a description or banner."
+closes_when = "Every listed server shows its details."
+
+[[gap]]
 id = "networking-servers-tab-sections"
 kind = "provisional"
 paths = ["core/catalog/servers.go"]
