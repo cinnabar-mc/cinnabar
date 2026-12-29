@@ -296,7 +296,7 @@ fn fixture_with_network(
 }
 
 /// Drains completed movement before the frame-time air-use producer runs.
-fn produce_air_use(world: &mut World) {
+pub(crate) fn produce_air_use(world: &mut World) {
     world.resource_scope(|world, mut movement: Mut<MovementTicker>| {
         let network = world.resource::<NetworkHandle<PackApplication>>();
         gameplay::movement::flush_player_auth_inputs_guarded(
@@ -808,7 +808,7 @@ fn hold_use(world: &mut World) {
 }
 
 /// Publishes an authoritative hotbar stack with the matched block palette for placement tests.
-fn set_hotbar_stack(world: &mut World, slot: u16, block: Option<&str>) {
+pub(crate) fn set_hotbar_stack(world: &mut World, slot: u16, block: Option<&str>) {
     let stack = block.map_or_else(protocol::NetworkItemStack::empty, |name| {
         let records = assets::read_registry_for_protocol(
             assets::pinned_block_registry_bytes(),
@@ -1094,6 +1094,13 @@ fn an_unrelated_inventory_request_does_not_delay_a_placement() {
 
 #[path = "published_tests/frame_picks.rs"]
 mod frame_picks;
+
+/// Publishes and picks along one frame's eye ray, as the frame before an action does.
+pub(crate) fn publish_view(world: &mut World, eye: Vec3, rotation: Quat) {
+    let origin = frame_origin(world, eye, rotation);
+    world.insert_resource(origin.clone());
+    retain_pick(world, &origin);
+}
 
 /// Captures the supplied frame without replacing the current action origin.
 fn retain_pick(world: &mut World, origin: &InteractionOriginSnapshot) {

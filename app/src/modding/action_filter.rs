@@ -18,6 +18,7 @@ pub(super) fn inactive(
 
 /// Resolves one owner and applies its return value before gameplay consumes the input.
 /// `repeat` holds the attack and item-use pulses mods requested; returns those admitted.
+/// The caller admits a tap against live gameplay, independently of world-observation authority.
 pub(super) fn apply(
     state: &mut input::ActionFilterState,
     input: Option<&mut SemanticInputSnapshot>,
@@ -39,7 +40,7 @@ pub(super) fn apply(
         identity,
         clock(time_us),
         repeat.map(|repeat| enabled && repeat),
-        enabled && use_tap,
+        use_tap,
         |frame| {
             let index = owner?;
             match hosts.host_mut(index).filter_actions(to_guest(frame)) {

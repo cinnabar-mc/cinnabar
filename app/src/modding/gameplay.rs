@@ -195,6 +195,15 @@ impl GameplayContext<'_> {
             && !world.dimension_transfer_active()
     }
 
+    /// Session and dimension that own mod actions, with or without a destination identity.
+    pub(super) fn action_scope(&self, ui: &client_ui::ui_runtime::UiRuntime) -> Option<(u64, i32)> {
+        if !self.live_world(ui) {
+            return None;
+        }
+        let dimension = self.world.as_ref()?.stream()?.current_dimension();
+        Some((self.clock.as_ref()?.session_generation(), dimension))
+    }
+
     /// Read-only current world identity and feet pose, independent of input capture.
     pub(super) fn world_observation(
         &self,
@@ -221,7 +230,7 @@ impl GameplayContext<'_> {
             world: identity.to_owned(),
             dimension: authority.current_dimension(),
             position: (position.x, position.y, position.z),
-            alive: ui.hud().health().is_none_or(|health| health.current() > 0),
+            alive: alive(ui),
             runtime_id: authority.local_player_runtime_id(),
         })
     }
@@ -544,6 +553,11 @@ impl GameplayContext<'_> {
             apply_delta(view, delta);
         }
     }
+}
+
+/// Whether the player is alive, which holds until the server first reports health.
+pub(super) fn alive(ui: &client_ui::ui_runtime::UiRuntime) -> bool {
+    ui.hud().health().is_none_or(|health| health.current() > 0)
 }
 
 /// A compatible actor observation resolves both hits and misses for terrain readers.

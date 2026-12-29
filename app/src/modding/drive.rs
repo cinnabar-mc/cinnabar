@@ -434,9 +434,7 @@ pub(super) fn drive_mod(
     if let Some(watcher) = watcher.as_ref() {
         watcher.remember_settings(Some(&extension));
     }
-    let scope = world_observation
-        .as_ref()
-        .map(|world| (world.session, world.dimension));
+    let scope = gameplay.action_scope(&ui);
     // Controller and touch gestures reach gameplay without cursor capture, so they are
     // filtered under the same source gates.
     let source_admitted = gameplay
@@ -456,7 +454,8 @@ pub(super) fn drive_mod(
     if *action_scope != scope || !source_admitted || absorbed {
         action_filter.reset();
     }
-    let enabled = source_admitted && !absorbed && scope.is_some();
+    let gameplay_input = source_admitted && !absorbed;
+    let enabled = gameplay_input && world_observation.is_some();
     let attack_requested = extension
         .hosts
         .iter_mut()
@@ -465,8 +464,9 @@ pub(super) fn drive_mod(
         .hosts
         .iter_mut()
         .any(|host| host.use_pulse_requested());
-    let use_tap = enabled
-        && world_observation.as_ref().is_some_and(|world| world.alive)
+    let use_tap = gameplay_input
+        && scope.is_some()
+        && gameplay::alive(&ui)
         && gameplay.admit_use_tap(
             &mut last_use_tick,
             extension
@@ -670,9 +670,7 @@ pub(super) fn drive_mod(
         environment.weather = merged.weather_override;
         environment.fog = merged.fog_suppression;
     }
-    *action_scope = world_observation
-        .as_ref()
-        .map(|world| (world.session, world.dimension));
+    *action_scope = scope;
     // Every write below reports whether it changed anything, so a mod that changes nothing leaves
     // the presentation unchanged and publication may repeat the last frame.
     client_shell::ui_resources::update(&mut presentation, |presentation| {
@@ -839,6 +837,9 @@ pub(super) fn present_frame_panel(
     }
     changed | mod_ui.set_mod_panel_open(extension.hosts.host(owner).panel_open())
 }
+
+#[cfg(test)]
+mod act_tests;
 
 #[cfg(test)]
 mod idle_presentation_tests;
