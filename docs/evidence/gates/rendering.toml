@@ -430,7 +430,7 @@ kind = "unverified"
 gate = "P5.7-PARITY-PERF"
 paths = ["crates/ui/src/settings.rs", "crates/render-api/src/vsync.rs", "docs/reference/rendering.md"]
 summary = "The 1× MSAA default and platform VSync defaults lack version-matched comparisons with retail Bedrock on Windows, Android and iOS."
-closes_when = "First-run captures record both settings in each client on all three platforms."
+closes_when = "A comparison of first-run captures from Cinnabar and version-matched retail Bedrock records both clients’ MSAA and VSync defaults on all three platforms."
 
 [[gap]]
 id = "rendering-render-resolution"
