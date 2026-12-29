@@ -366,3 +366,61 @@ fn retained_text_observations_allocate_nothing_on_settled_frames() {
     });
     assert_eq!(allocations, 0);
 }
+
+#[test]
+fn a_factory_alias_keeps_the_channel_until_a_local_value_shadows_it() {
+    let mut fixture = Fixture::with_message(
+        json!({"type":"panel","$caption":"$actionbar_text","controls":[
+            {"message":{"type":"label","$words":"$caption","text":"$words",
+                "localize":false,"anims":["@hud.stay"]}},
+            {"static_label":{"type":"label","$caption":"Status","text":"$caption","localize":false}}
+        ]}),
+        json!([]),
+    );
+    fixture.hud().set_actionbar("Status".into(), 1, 100);
+    assert_eq!(fixture.draw(100).actionbar.as_deref(), Some("Status"));
+    assert_eq!(fixture.tick(1_700).actionbar, None);
+}
+
+#[test]
+fn a_formatted_title_still_reports_the_server_text() {
+    let mut fixture = Fixture::with(
+        json!([]),
+        json!([{"heading":{"type":"label","text":"#text","localize":false,"bindings":[
+            {"binding_name":"#hud_title_text_string"},
+            {"binding_type":"view","source_property_name":"('[' + #hud_title_text_string + ']')",
+                "target_property_name":"#text"}
+        ]}}]),
+    );
+    fixture.hud().set_title("Arena".into(), 1, 100);
+    let shown = fixture.draw(100);
+    assert!(
+        fixture.presentation.screens.hud.hud.nodes().iter().any(
+            |node| matches!(&node.draw, json_ui::Draw::Text { text, .. } if text == "[Arena]")
+        )
+    );
+    assert_eq!(shown.title.as_deref(), Some("Arena"));
+}
+
+#[test]
+fn hiding_the_hud_suppresses_retained_and_new_texts_until_restored() {
+    use launcher::menu::settings_options::{SettingId, SettingsOptions};
+    let mut fixture = Fixture::new(json!([]));
+    fixture.hud().set_actionbar("Status".into(), 1, 100);
+    assert!(fixture.draw(100).actionbar.is_some());
+    let mut settings = SettingsOptions::default();
+    settings.set(SettingId::HideHud.index(), 1);
+    fixture
+        .presentation
+        .set_chat_settings_snapshot((Arc::new(settings.clone()), None));
+    fixture.hud().set_title("Arena".into(), 2, 150);
+    assert_eq!(fixture.tick(150), ShownTexts::default());
+    assert_eq!(fixture.draw(160), ShownTexts::default());
+    settings.set(SettingId::HideHud.index(), 0);
+    fixture
+        .presentation
+        .set_chat_settings_snapshot((Arc::new(settings), None));
+    let restored = fixture.draw(170);
+    assert_eq!(restored.actionbar.as_deref(), Some("Status"));
+    assert_eq!(restored.title.as_deref(), Some("Arena"));
+}

@@ -8,7 +8,7 @@ use std::{borrow::Cow, collections::BTreeMap, sync::Arc};
 
 use serde_json::Value;
 
-use crate::predicate::Operand;
+use crate::{hud::HudText, predicate::Operand};
 
 /// A stack of variable frames, cheap to clone and extend.
 #[derive(Clone, Debug, Default)]
@@ -18,8 +18,15 @@ pub struct Env {
 
 #[derive(Clone, Debug, Default)]
 struct Frame {
-    vars: BTreeMap<String, Value>,
+    vars: BTreeMap<String, Variable>,
     parent: Option<Arc<Frame>>,
+}
+
+/// A factory text keeps its channel when a pack passes it through local variables.
+#[derive(Clone, Debug)]
+struct Variable {
+    value: Value,
+    channel: Option<HudText>,
 }
 
 impl Env {
@@ -30,8 +37,16 @@ impl Env {
     /// The nearest concrete `name`, else the nearest `name|default`; a `null`
     /// value counts as unset.
     pub fn get(&self, name: &str) -> Option<&Value> {
+        self.variable(name).map(|var| &var.value)
+    }
+
+    fn variable(&self, name: &str) -> Option<&Variable> {
         self.find(name, |value| !value.is_null())
             .or_else(|| self.find_default(name))
+    }
+
+    pub(crate) fn text_channel(&self, raw: &Value) -> Option<HudText> {
+        self.variable(raw.as_str()?.strip_prefix('$')?)?.channel
     }
 
     /// The text `$name` contributes to a control key: the nearest concrete string (other
@@ -40,7 +55,7 @@ impl Env {
     fn key_text(&self, name: &str) -> Option<&str> {
         self.find(name, Value::is_string)
             .or_else(|| self.find_default(name))
-            .map(|value| match value {
+            .map(|var| match &var.value {
                 Value::String(text) => text.as_str(),
                 Value::Bool(true) => "true",
                 Value::Bool(false) => "false",
@@ -48,14 +63,14 @@ impl Env {
             })
     }
 
-    fn find_default(&self, name: &str) -> Option<&Value> {
+    fn find_default(&self, name: &str) -> Option<&Variable> {
         self.find(&format!("{name}|default"), |value| !value.is_null())
     }
 
-    fn find(&self, key: &str, accept: impl Fn(&Value) -> bool) -> Option<&Value> {
+    fn find(&self, key: &str, accept: impl Fn(&Value) -> bool) -> Option<&Variable> {
         let mut frame = self.top.as_deref();
         while let Some(current) = frame {
-            if let Some(value) = current.vars.get(key).filter(|value| accept(value)) {
+            if let Some(value) = current.vars.get(key).filter(|var| accept(&var.value)) {
                 return Some(value);
             }
             frame = current.parent.as_deref();
@@ -65,8 +80,21 @@ impl Env {
 
     /// Set `name` (without `$`, any `|default` suffix kept) in the top frame.
     pub fn set(&mut self, name: impl Into<String>, value: Value) {
+        let name = name.into();
+        let channel = match name.as_str() {
+            "title_text" => Some(HudText::Title),
+            "subtitle_text" => Some(HudText::Subtitle),
+            "actionbar_text" => Some(HudText::ActionBar),
+            _ => None,
+        };
+        self.declare(name, value, channel);
+    }
+
+    pub(crate) fn declare(&mut self, name: String, value: Value, channel: Option<HudText>) {
         let top = self.top.get_or_insert_with(Arc::default);
-        Arc::make_mut(top).vars.insert(name.into(), value);
+        Arc::make_mut(top)
+            .vars
+            .insert(name, Variable { value, channel });
     }
 
     /// A new, empty frame over this scope, for one control's declarations.
@@ -97,8 +125,9 @@ impl Env {
         while let Some(current) = frame
             && Some(Arc::as_ptr(current)) != stop
         {
-            for (name, value) in &current.vars {
-                vars.entry(name.clone()).or_insert_with(|| value.clone());
+            for (name, var) in &current.vars {
+                vars.entry(name.clone())
+                    .or_insert_with(|| var.value.clone());
             }
             frame = current.parent.as_ref();
         }

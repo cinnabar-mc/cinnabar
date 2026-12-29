@@ -19,7 +19,6 @@ pub(super) struct Cache {
 }
 
 struct Sample {
-    text: Arc<str>,
     at: f64,
     visible: bool,
     record: json_ui::AnimationRecord,
@@ -46,10 +45,9 @@ impl Cache {
         self.channels = Default::default();
     }
 
-    fn shows(&mut self, painted: &Painted<'_>, kind: HudText, text: &Arc<str>) -> bool {
+    fn shows(&mut self, painted: &Painted<'_>, kind: HudText) -> bool {
         let slot = &mut self.channels[kind as usize];
         if let Some(sample) = slot
-            && Arc::ptr_eq(text, &sample.text)
             && painted.now >= sample.at
             && let Some(until) = painted
                 .live
@@ -58,9 +56,8 @@ impl Cache {
         {
             return sample.visible;
         }
-        let (visible, record) = painted.sample(kind, text);
+        let (visible, record) = painted.sample(kind);
         *slot = Some(Sample {
-            text: Arc::clone(text),
             at: painted.now,
             visible,
             record,
@@ -80,8 +77,7 @@ struct Painted<'a> {
 impl Painted<'_> {
     /// A current layout with no label hides the request. Only the factory instance
     /// and labels deriving their text from its binding can keep a request visible.
-    fn sample(&self, kind: HudText, text: &str) -> (bool, json_ui::AnimationRecord) {
-        let text = bounded_text(text, protocol::MAX_UI_TEXT_BYTES);
+    fn sample(&self, kind: HudText) -> (bool, json_ui::AnimationRecord) {
         let mut owned = Vec::new();
         let mut labels = Vec::new();
         for node in self.screen.nodes() {
@@ -89,8 +85,9 @@ impl Painted<'_> {
             if instance {
                 owned.push(node);
             }
-            if let Draw::Text { text: drawn, .. } = &node.draw
-                && drawn == text
+            // A pack may format the label. Its source identifies the channel.
+            if let Draw::Text { text, .. } = &node.draw
+                && !text.is_empty()
                 && ((instance
                     && kind
                         .variable()
@@ -138,6 +135,9 @@ impl UiPresentationRuntime {
         player: &player_state::PlayerState,
         runtime: &UiRuntime,
     ) -> ShownTexts {
+        if self.hud_hidden_by_setting() {
+            return ShownTexts::default();
+        }
         let hud = runtime.hud();
         let model = &self.hud.hud_cache.model;
         let animator = self.engine.as_ref().map(|engine| engine.animator());
@@ -155,7 +155,7 @@ impl UiPresentationRuntime {
             let current = painted_from(model, request)
                 && (kind != HudText::ActionBar || creation_id == Some(request.fifo_sequence));
             let visible = if current {
-                cache.shows(&painted, kind, &request.text)
+                cache.shows(&painted, kind)
             } else {
                 timed
             };
@@ -188,7 +188,7 @@ impl UiPresentationRuntime {
                         .is_some_and(|painted| painted.creation_id == title.fifo_sequence)
                 });
             let visible = if current {
-                cache.shows(&painted, kind, text)
+                cache.shows(&painted, kind)
             } else {
                 timed
             };

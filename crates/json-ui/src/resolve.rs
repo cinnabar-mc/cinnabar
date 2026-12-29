@@ -385,8 +385,8 @@ impl<'a> Resolver<'a> {
         let mut env = parent.child();
         for (key, value) in props {
             if let Some(name) = key.strip_prefix('$') {
-                let value = evaluate(value, &env);
-                env.set(name, value);
+                let channel = env.text_channel(value);
+                env.declare(name.to_owned(), evaluate(value, &env), channel);
             }
         }
         if let Some(blocks) = props.get("variables") {
@@ -425,6 +425,7 @@ impl<'a> Resolver<'a> {
             let Some(name) = key.strip_prefix('$') else {
                 continue;
             };
+            let channel = env.text_channel(value);
             let mut value = value.clone();
             for _ in 0..MAX_BLOCK_HOPS {
                 if !value.as_str().is_some_and(|text| text.starts_with('$')) {
@@ -436,7 +437,7 @@ impl<'a> Resolver<'a> {
                 }
                 value = next;
             }
-            env.set(name, value);
+            env.declare(name.to_owned(), value, channel);
         }
     }
 
@@ -567,14 +568,15 @@ fn build_properties(
         if control_ids_consumed && key == "control_ids" {
             continue;
         }
-        // Preserve the original HUD text source before factory variables become literals.
+        if key == crate::hud::TEXT_SOURCE {
+            continue;
+        }
         if key == "text"
-            && matches!(
-                value.as_str(),
-                Some("$title_text" | "$subtitle_text" | "$actionbar_text")
-            )
+            && let Some(source) = env
+                .text_channel(value)
+                .and_then(crate::hud::HudText::variable)
         {
-            properties.insert(crate::hud::TEXT_SOURCE.to_owned(), value.clone());
+            properties.insert(crate::hud::TEXT_SOURCE.to_owned(), Value::from(source));
         }
         properties.insert(key.clone(), substitute(value, env, missing));
     }

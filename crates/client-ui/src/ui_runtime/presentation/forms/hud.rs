@@ -89,6 +89,15 @@ impl UiPresentationRuntime {
         }
     }
 
+    fn hud_hidden_by_setting(&self) -> bool {
+        self.screens
+            .chat
+            .settings
+            .options()
+            .value(SettingId::HideHud)
+            != 0
+    }
+
     /// Draw the gameplay HUD screen, or its crosshair overlay screen, through
     /// the engine; `Ok(false)` when the engine is not loaded.
     #[allow(clippy::too_many_arguments)]
@@ -106,13 +115,7 @@ impl UiPresentationRuntime {
         let Some(renderer) = self.engine.as_deref() else {
             return Ok(false);
         };
-        if self
-            .screens
-            .chat
-            .settings
-            .options()
-            .value(SettingId::HideHud)
-            != 0
+        if self.hud_hidden_by_setting()
             || self.hud.hud_frame.death_screen
             || self.screens.mod_ui.mod_panel_open()
                 && (crosshair || !self.screens.mod_ui.mod_panel_shows_gameplay_hud())
