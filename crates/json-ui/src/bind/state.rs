@@ -465,6 +465,11 @@ impl BindState {
         self.built.len()
     }
 
+    /// Counts binding refreshes, including those that leave the layout unchanged.
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
     /// Counts all rebuilt controls, so callers can measure work across binds and cache hits.
     pub fn rebuilt_total(&self) -> usize {
         self.rebuilt_total

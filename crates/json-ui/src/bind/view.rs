@@ -688,8 +688,7 @@ impl Binder<'_> {
             // downstream views of the new source without replaying a native write.
             if inputs.writer.is_some() {
                 let prior = node.memory.hud_inputs.get(target);
-                sources_changed =
-                    prior.map_or_else(|| !inputs.is_empty(), |prior| prior != &inputs);
+                sources_changed = prior != Some(&inputs);
                 if sources_changed {
                     node.memory.write_inputs(target, inputs);
                     touched = true;

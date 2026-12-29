@@ -439,6 +439,11 @@ impl CachedScreen {
         })
     }
 
+    /// A rebind may change the sources of a draw without changing its pixels.
+    pub fn binding_generation(&self) -> u64 {
+        self.binding.generation()
+    }
+
     /// Labels drawing the current channel, in paint order.
     pub fn hud_text_draws(&self, kind: json_ui::HudText, current: &str) -> Vec<usize> {
         self.binding.hud_text_draws(self.nodes(), kind, current)

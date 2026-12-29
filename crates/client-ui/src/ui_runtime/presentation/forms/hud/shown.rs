@@ -16,6 +16,7 @@ pub(super) struct Cache {
     nodes: Option<std::sync::Weak<[json_ui::DrawNode]>>,
     clocks: std::collections::BTreeMap<String, f64>,
     events: u64,
+    binding_generation: u64,
     hidden: HiddenElements,
     channels: [Option<(Arc<str>, Sources)>; 6],
     #[cfg(test)]
@@ -33,6 +34,7 @@ struct Sample {
 impl Cache {
     fn refresh(&mut self, painted: &Painted<'_>) {
         let nodes = painted.screens.hud.shared_nodes();
+        let binding_generation = painted.screens.hud.binding_generation();
         let events = painted.live.map_or(0, Animator::events_fired);
         if self
             .nodes
@@ -41,6 +43,7 @@ impl Cache {
             .zip(nodes)
             .is_some_and(|(old, new)| Arc::ptr_eq(&old, new))
             && &self.clocks == painted.screens.clocks()
+            && self.binding_generation == binding_generation
             && self.events == events
             && self.hidden == painted.hidden
         {
@@ -48,6 +51,7 @@ impl Cache {
         }
         self.nodes = nodes.map(Arc::downgrade);
         self.clocks.clone_from(painted.screens.clocks());
+        self.binding_generation = binding_generation;
         self.events = events;
         self.hidden = painted.hidden;
         self.channels = Default::default();

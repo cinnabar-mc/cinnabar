@@ -68,10 +68,13 @@ impl BindState {
                 .filter(|(name, _)| name == "boss_bars")
                 .and_then(|(_, grid)| super::attached_index(&node.src, *grid))
                 .or_else(|| scope.cursor.indices.get("boss_bars").copied())
-                // Standalone progress artwork can bind row zero without a parent collection.
-                .or_else(|| (node.src.prop("text").is_none() && node.bindings.iter().any(|binding|
-                    matches!(&binding.kind, Kind::Collection { collection, .. } if collection == "boss_bars")
-                )).then_some(0))
+                // A standalone binding reads row zero, even on a literal label.
+                // Specific text sources take precedence when matching draws below.
+                .or_else(|| {
+                    node.bindings.iter().any(|binding| {
+                        matches!(&binding.kind, Kind::Collection { collection, .. } if collection == "boss_bars")
+                    }).then_some(0)
+                })
                 .and_then(|i| usize::try_from(i).ok());
             let sources = node
                 .src

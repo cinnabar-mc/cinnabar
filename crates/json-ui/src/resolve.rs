@@ -435,7 +435,7 @@ impl<'a> Resolver<'a> {
             let Some(name) = key.strip_prefix('$') else {
                 continue;
             };
-            let channels = env.text_channels(value);
+            let mut channels = env.text_channels(value);
             let mut value = value.clone();
             for _ in 0..MAX_BLOCK_HOPS {
                 if !value.as_str().is_some_and(|text| text.starts_with('$')) {
@@ -445,6 +445,7 @@ impl<'a> Resolver<'a> {
                 if next == value {
                     break;
                 }
+                channels |= env.text_channels(&next);
                 value = next;
             }
             env.declare(name.to_owned(), value, channels);

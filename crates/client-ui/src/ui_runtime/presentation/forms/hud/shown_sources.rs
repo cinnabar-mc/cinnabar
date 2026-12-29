@@ -307,3 +307,57 @@ fn a_finished_boss_animation_needs_no_more_preview_allocations() {
     });
     assert_eq!(allocations, 0);
 }
+
+#[test]
+fn a_variables_block_keeps_the_actionbar_through_an_alias_chain() {
+    let mut fixture = Fixture::with_message(
+        json!({"type":"label","$aa":"$bb","$bb":"$actionbar_text",
+            "variables":[{"requires":true,"$caption":"$aa"}],
+            "text":"$caption","localize":false}),
+        json!([]),
+    );
+    fixture.hud().set_actionbar("Ready".into(), 1, 100);
+    assert_eq!(fixture.draw(100).actionbar.as_deref(), Some("Ready"));
+}
+
+#[test]
+fn a_literal_boss_label_uses_its_standalone_visibility_binding() {
+    let mut fixture = Fixture::with(
+        json!([]),
+        json!([{"badge":{"type":"label","text":"Battle","localize":false,"bindings":[
+            {"binding_type":"collection","binding_collection_name":"boss_bars",
+                "binding_name":"#bar_visible","binding_name_override":"#visible"}
+        ]}}]),
+    );
+    show_bosses(&mut fixture);
+    fixture.draw(100);
+    let bars = fixture
+        .presentation
+        .shown_boss_bars(&fixture.player, &fixture.runtime)
+        .unwrap();
+    assert_eq!(bars.len(), 1);
+    assert_eq!(bars[0].target_entity_id, 1);
+}
+
+#[test]
+fn a_rebind_can_switch_the_source_of_an_unchanged_label() {
+    let mut fixture = Fixture::with(
+        json!([]),
+        json!([{"heading":{"type":"label","text":"#text","localize":false,"bindings":[
+            {"binding_name":"#level_number"},
+            {"binding_name":"#hud_title_text_string","binding_name_override":"#text"},
+            {"binding_name":"#tip_text","binding_name_override":"#text","binding_condition":"once"}
+        ]}}]),
+    );
+    fixture.hud().set_title("Arena".into(), 1, 100);
+    fixture.hud().set_tip("Arena".into(), 2, 100);
+    let first = fixture.draw(100);
+    assert_eq!(first.title, None);
+    assert_eq!(first.tip.as_deref(), Some("Arena"));
+    let passes = fixture.presentation.screens.hud.hud.passes;
+    fixture.hud().set_experience(12, 0.3);
+    let second = fixture.draw(116);
+    assert_eq!(fixture.presentation.screens.hud.hud.passes, passes);
+    assert_eq!(second.title.as_deref(), Some("Arena"));
+    assert_eq!(second.tip, None);
+}

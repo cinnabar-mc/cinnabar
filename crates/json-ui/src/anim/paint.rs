@@ -343,11 +343,10 @@ impl DrawNode {
             && in_clip(drawn.dest, drawn.clip, drawn.transform)
             && !animator.is_destroyed(&self.key)
             && (self.paints(drawn.opacity, drawn.color)
-                || self.tint_alpha(drawn.color) != Some(0)
-                    && self
-                        .anim
-                        .as_ref()
-                        .is_some_and(|anim| animator.can_fade_in(anim)))
+                || self
+                    .anim
+                    .as_ref()
+                    .is_some_and(|anim| self.paints(animator.fade_opacity(anim), drawn.color)))
     }
 }
 

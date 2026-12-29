@@ -4,7 +4,8 @@ use super::{Node, Retained, Scope, spec::Source};
 use crate::{HudText, hud, predicate::Scalar, tree::ResolvedControl};
 use std::{collections::BTreeMap, sync::Arc};
 
-/// Only properties that actually contain server text need an entry.
+/// A view can start with a literal and acquire HUD sources without changing its value.
+/// Keep the winning view index even when neither source list has entries.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Inputs {
     /// Only the last writer may refresh these sources without replacing the value.
@@ -60,7 +61,7 @@ impl Inputs {
     }
 
     pub(super) fn is_empty(&self) -> bool {
-        self.texts.is_empty() && self.boss_rows.is_empty()
+        self.writer.is_none() && self.texts.is_empty() && self.boss_rows.is_empty()
     }
 
     pub(super) fn supplies(&self, kind: HudText, current: &str) -> bool {
@@ -166,5 +167,27 @@ fn overlay(
                 entries.remove(name);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_view_with_a_literal_keeps_ownership_until_another_binding_writes() {
+        let mut memory = Retained::default();
+        for index in [1, 2] {
+            memory.write_inputs(
+                "#text",
+                Inputs {
+                    writer: Some(index),
+                    ..Default::default()
+                },
+            );
+            assert_eq!(memory.hud_inputs["#text"].writer, Some(index));
+        }
+        memory.write_inputs("#text", Inputs::default());
+        assert!(!memory.hud_inputs.contains_key("#text"));
     }
 }

@@ -259,7 +259,74 @@ fn a_parallel_wait_preserves_a_faded_draw_only_if_it_can_reveal_it() {
             ..Default::default()
         };
         assert!(animator.playing("/root"));
-        assert_eq!(animator.can_fade_in(&draw), reveals);
+        assert_eq!(animator.fade_opacity(&draw) > 0.0, reveals);
+    }
+}
+
+#[test]
+fn a_sprite_chain_that_never_finishes_cannot_reveal_a_faded_control() {
+    for (kind, looping, resettable) in [
+        (AnimKind::Aseprite, false, false),
+        (AnimKind::FlipBook, true, false),
+        (AnimKind::FlipBook, false, true),
+    ] {
+        let mut sprite = node("wait", 0.0, 0.0);
+        sprite.kind = kind;
+        sprite.looping = looping;
+        sprite.resettable = resettable;
+        sprite.next = Some(2);
+        let alpha = control(
+            vec![node("alpha", 1.0, 0.0), sprite, node("alpha", 0.0, 1.0)],
+            vec![0, 1],
+        );
+        let mut animator = Animator::new();
+        animator.sample_layout(&alpha, 0.0, None, &Ready);
+        animator.sample_layout(&alpha, 1.5, None, &Ready);
+        let draw = NodeAnim {
+            alpha: vec![alpha],
+            alpha_static: 1.0,
+            ..Default::default()
+        };
+        assert_eq!(animator.fade_opacity(&draw), 0.0);
+    }
+}
+
+#[test]
+fn tint_rounding_preserves_a_pending_fade_in_but_not_a_fade_out() {
+    use crate::{
+        emit::{Draw, DrawNode},
+        layout::Rect,
+    };
+    for (from, to, now, pending) in [
+        (0.0, 1.0, 0.25, true),
+        (1.0, 0.0, 0.75, false),
+        (0.0, 0.4, 0.25, false),
+    ] {
+        let mut animator = Animator::new();
+        let draw = DrawNode {
+            name: "art".into(),
+            key: "/root".into(),
+            dest: Rect::new(0.0, 0.0, 10.0, 10.0).into(),
+            clip: Rect::new(0.0, 0.0, 10.0, 10.0).into(),
+            draw: Draw::Solid {
+                color: [255, 255, 255, 1],
+            },
+            layer: 0,
+            alpha: 1.0,
+            paint_region: None,
+            anim: Some(Arc::new(NodeAnim {
+                alpha: vec![control(vec![node("alpha", from, to)], vec![0])],
+                alpha_static: 1.0,
+                ..Default::default()
+            })),
+            gates: Vec::new(),
+        };
+        draw.lasts(&mut animator, 0.0, None);
+        assert_eq!(
+            draw.lasts(&mut animator, now, None),
+            pending,
+            "{from} to {to}"
+        );
     }
 }
 
