@@ -3,7 +3,7 @@
 use assets::compiled::block_destroy::BlockDestroyFacts;
 use client_world::game_mode_capabilities::GameModeCapabilities;
 use gameplay::{
-    mining::{creative_reach, hand_interaction_selection, protocol_input_mode, survival_reach},
+    mining::{attack_selection, creative_reach, protocol_input_mode, survival_reach},
     survival_mining::target::{DestroyCatalog, DestroyContext, DestroyObservation, DiggerQuery},
 };
 use semantic_input::identity::{InputAuthorityGeneration, InputSequence};
@@ -31,7 +31,7 @@ pub(crate) fn observe_destroy_target(
     if context.focus.ui_focused {
         return None;
     }
-    let selection = hand_interaction_selection(player_runtime)?;
+    let selection = attack_selection(player_runtime)?;
     let input_mode = protocol_input_mode(input_mode);
     let observed = observe_block(
         pick.origin,

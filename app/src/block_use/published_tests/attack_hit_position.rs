@@ -187,33 +187,16 @@ fn attack_hit_position_retains_completed_geometry_after_catchup() {
     }
 }
 
-/// Publishes a frame whose interaction admission waits for its hotbar announcement.
+/// Publishes a frame whose interaction admission waits for an unsent drop from the held stack.
 pub(super) fn defer_hand_admission(world: &mut World) {
-    let runtime_id = world
-        .resource::<session_world::ClientWorld>()
-        .stream()
-        .unwrap()
-        .local_player_runtime_id();
+    item_use_tests::hold_snowball(world);
     {
         let mut player = world.resource_mut::<client_state::PlayerRuntime>();
-        let session = player.inventory.session_id();
-        player
-            .inventory
-            .publish_local_runtime_id(session, runtime_id)
-            .unwrap();
-        player
-            .inventory
-            .ledger_mut()
-            .apply(&InventoryEvent::Slot(InventorySlotEvent {
-                identity: SlotIdentity {
-                    container: ContainerIdentity::window(0),
-                    slot: 1,
-                },
-                stack: protocol::NetworkItemStack::empty(),
-                storage_item: None,
-            }));
-        let mode = player.facts.player_game_mode();
-        player.inventory.queue_local_hotbar_selection(1, mode);
+        let ledger = player.inventory.ledger_mut();
+        ledger.apply(&InventoryEvent::Authority(
+            protocol::InventoryAuthority::Server,
+        ));
+        ledger.begin_world_drop(0, Some(1)).unwrap();
         assert!(gameplay::mining::hand_interaction_selection(&player).is_none());
     }
     world
@@ -221,15 +204,11 @@ pub(super) fn defer_hand_admission(world: &mut World) {
         .unwrap();
 }
 
-/// Sends the pending announcement and confirms that hand admission has resumed.
+/// Admits the pending drop and confirms that hand admission has resumed.
 pub(super) fn resume_hand_admission(world: &mut World) {
-    assert!(
-        world
-            .run_system_cached(crate::hotbar::ordered::flush_existing)
-            .unwrap()
-    );
-    let player = world.resource::<client_state::PlayerRuntime>();
-    assert!(gameplay::mining::hand_interaction_selection(player).is_some());
+    let mut player = world.resource_mut::<client_state::PlayerRuntime>();
+    assert!(player.inventory.ledger_mut().mark_transport_enqueued(0));
+    assert!(gameplay::mining::hand_interaction_selection(&player).is_some());
 }
 
 #[test]

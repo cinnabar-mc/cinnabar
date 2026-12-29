@@ -175,14 +175,22 @@ pub fn verified_selection(player: &player_state::PlayerState) -> Option<FrozenMi
 pub fn hand_interaction_selection(
     player: &player_state::PlayerState,
 ) -> Option<FrozenMiningSelection> {
+    if player.inventory.pending_hotbar_selection().is_some() {
+        return None;
+    }
+    attack_selection(player)
+}
+
+/// Bare-hand selection for attacks and mining, usable before its hotbar announcement: an attack
+/// names its own slot and stack, and the tick that mines announces the slot first.
+pub fn attack_selection(player: &player_state::PlayerState) -> Option<FrozenMiningSelection> {
     let selected = player
         .inventory
         .selected_backing_stack_snapshot(player.facts.player_game_mode())?;
-    if player.inventory.pending_hotbar_selection().is_some()
-        || player
-            .inventory
-            .ledger()
-            .slot_backing_transport_pending(selected.slot)
+    if player
+        .inventory
+        .ledger()
+        .slot_backing_transport_pending(selected.slot)
     {
         return None;
     }

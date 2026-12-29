@@ -239,19 +239,14 @@ fn attack_press_waits_for_backing_drop_admission() {
         semantic_input::finalized::FinalizedInput::from_finalized(idle),
     ));
     produce(&mut world);
-    assert!(actor_attacks(&mut captured).is_empty());
-    assert!(world.resource::<MeleeRuntime>().press_pending());
-    world
-        .run_system_cached(crate::hotbar::flush_hotbar_selection)
-        .unwrap();
     assert_eq!(
         world
             .resource::<client_state::PlayerRuntime>()
             .inventory
             .pending_hotbar_selection(),
-        None
+        Some(0),
+        "the attack names its slot, so the tick still owes the announcement"
     );
-    produce(&mut world);
     let attacks = actor_attacks(&mut captured);
     assert_eq!(attacks.len(), 1);
     assert_eq!(

@@ -55,7 +55,7 @@ pub(crate) fn press(
         gameplay::movement::note_click_drop("attack", gameplay::melee::USING_ITEM);
         return;
     }
-    let Some(selection) = hand_interaction_selection(&player) else {
+    let Some(selection) = attack_selection(&player) else {
         return;
     };
     let position = movement.position_authority_identity().1;

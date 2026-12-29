@@ -14,9 +14,7 @@ use std::{ops::Range, sync::Arc};
 
 use super::MeleeContext;
 use crate::interaction_override::{block_pick_reach, effective_reach};
-use gameplay::mining::{
-    creative_reach, hand_interaction_selection, protocol_input_mode, survival_reach,
-};
+use gameplay::mining::{attack_selection, creative_reach, protocol_input_mode, survival_reach};
 use session_world::interaction_authority::{
     BlockRayUnavailable, observe_nearest_block_ray, ray_is_current,
 };
@@ -345,7 +343,7 @@ pub(super) fn resolve_captured(
 }
 
 /// Applies current admission policy to one coherent published camera and actor frame.
-/// Defers hover and attack together while the selected hand awaits transport.
+/// Defers hover and attack together while the selected stack awaits transport.
 fn resolve_frame(
     player: &client_state::PlayerRuntime,
     context: &MeleeContext,
@@ -362,7 +360,7 @@ fn resolve_frame(
         return None;
     }
     let world = stream.authority();
-    let selection = hand_interaction_selection(player)?;
+    let selection = attack_selection(player)?;
     let input_mode = protocol_input_mode(mode);
     let reach = attack_reach(player, context, mode);
     let actor_reach = reach.actor;
