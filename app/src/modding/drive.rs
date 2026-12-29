@@ -1,6 +1,6 @@
 //! Applies extension observations through the shared gameplay and presentation owners.
 
-use super::*;
+use super::{actor_details::FrameActors, *};
 
 /// Native presentation facts and retained observers available to one mod frame.
 #[derive(SystemParam)]
@@ -19,6 +19,7 @@ pub(super) struct ModObservation<'w, 's> {
     frame_rate: Local<'s, presentation_facts::FrameRate>,
     snapshots: Local<'s, presentation_facts::Snapshots>,
     module_observer: Local<'s, module_observations::ModuleObserver>,
+    actor_observer: Local<'s, actor_details::ActorObserver>,
     terrain: Local<'s, terrain::TerrainSampling>,
     actor_style: Option<ResMut<'w, client_presentation::actor_publication::ActorPresentationStyle>>,
     /// The damage shake that `read-damage-shake` reports.
@@ -68,6 +69,7 @@ pub(super) fn drive_mod(
         mut frame_rate,
         mut snapshots,
         mut module_observer,
+        mut actor_observer,
         mut terrain,
         mut actor_style,
         damage_shake,
@@ -209,6 +211,7 @@ pub(super) fn drive_mod(
         gameplay.apply_movement_intents(None, false);
         gameplay.apply_control_modes(None);
         gameplay.apply_movement_input(None, false, &ui);
+        *actor_observer = Default::default();
         return;
     };
     if extension.suspended {
@@ -249,6 +252,7 @@ pub(super) fn drive_mod(
             );
         }
         clear_touch_buttons(&mut presentation);
+        *actor_observer = Default::default();
         return;
     }
     // Screen authority and cursor capture may change after wheel input was staged.
@@ -289,15 +293,16 @@ pub(super) fn drive_mod(
     for host in extension.hosts.iter_mut() {
         host.observe_container_screen(container, pointer_available);
     }
-    let readers = presentation_facts::Readers::active(&extension.hosts);
-    if readers.player {
+    if presentation_facts::Readers::active(&extension.hosts).player {
         extension
             .hosts
             .set_invisible_effects(snapshots.invisible(&ui, &presentation));
     }
+    let mut actors = FrameActors::new(&mut actor_observer, gameplay.live_actors(&ui));
     client_shell::ui_resources::update(&mut presentation, |presentation| {
         screens::drive(
             &mut extension,
+            &mut actors,
             &player_runtime,
             &ui,
             presentation,
@@ -307,6 +312,9 @@ pub(super) fn drive_mod(
             &mut screen_input,
         )
     });
+    // An event callback may have stopped a reader.
+    let readers = presentation_facts::Readers::active(&extension.hosts);
+    let actors = actors.finish(&extension.hosts);
     let pressed = keybind_allowed(focused, absorbed) && keys.just_pressed(DEMO_KEY);
     let mut controls = std::mem::replace(&mut extension.controls, mod_host::empty_controls());
     let native_editing = std::mem::take(&mut extension.native_editing);
@@ -331,6 +339,7 @@ pub(super) fn drive_mod(
         &player_runtime,
         Some(&interaction),
         &readers,
+        actors,
     );
     let (chat, sidebar) = snapshots.hud(
         &ui,
