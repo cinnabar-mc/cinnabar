@@ -284,6 +284,7 @@ enum InstanceStatus {
 }
 
 pub(super) struct Instance {
+    pub(crate) actor_imports: crate::module_observations::ActorImports,
     store: suspension::InstanceStore,
     pre: wasmtime::component::InstancePre<State>,
     exports: exports::Exports,

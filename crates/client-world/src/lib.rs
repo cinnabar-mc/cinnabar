@@ -32,7 +32,7 @@ pub use actor_store::{
     MAX_STATUS_NOTICES, MIN_COLLISION_DIMENSION, MovementFlagUpdate, PICKUP_DURATION_TICKS,
     PlayerProfile, PoseYOrigin, PropertyDefault, ROCKET_LAUNCH_EVENT, RideSeat, RiderSeats,
     RopeKind, RopeView, SLEEPING_PLAYER_NETWORK_OFFSET, SeatViewLock, VehicleRevision,
-    dropped_item_copy_count, seat_world_offset, tnt_presentation,
+    VisibleEffects, dropped_item_copy_count, seat_world_offset, tnt_presentation,
 };
 pub use item::{
     ActorArmorPiece, ActorArmorSnapshot, ActorEquipmentSnapshot, ActorEventIdentity,
