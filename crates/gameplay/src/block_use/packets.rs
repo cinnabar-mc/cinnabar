@@ -3,9 +3,26 @@ use crate::{interaction_authority::FrozenBlockObservation, mining::FrozenMiningS
 use protocol::PredictedSlotChange;
 
 /// Keep the ordinary observation until the main hand has actually declined it.
+/// Both hits carry the main-hand selection they were observed with.
 pub struct UseTargets {
-    pub primary: FrozenBlockObservation,
+    /// Empty when only the off-hand's liquid pick hit, which the main hand cannot click.
+    pub primary: Option<FrozenBlockObservation>,
     pub offhand: Option<FrozenBlockObservation>,
+}
+
+impl UseTargets {
+    /// The off-hand's own hit, or the ordinary one it shares with the main hand.
+    pub fn for_offhand(&self) -> Option<&FrozenBlockObservation> {
+        self.offhand.as_ref().or(self.primary.as_ref())
+    }
+}
+
+/// The main hand's declined click, which the server still sees before the off-hand use.
+#[derive(Debug, Clone)]
+pub enum MainMiss {
+    Block(FrozenBlockObservation, u32),
+    /// The main hand reached no block, so it clicked the air.
+    Air(FrozenMiningSelection),
 }
 
 /// Keeps local count changes until the server restates the selected slot.
@@ -73,23 +90,17 @@ impl HeldPlacementInventory {
                 .filter(|hit| takes_use(hit.target.runtime_id))
                 .or_else(liquid)?;
             return Some(UseTargets {
-                primary,
+                primary: Some(primary),
                 offhand: None,
             });
         }
-        let secondary = crate::item_use::selection::fallback_selection(player, world, main)
+        let offhand = crate::item_use::selection::fallback_selection(player, world, main)
             .filter(|(server, revision)| picks(&self.offhand_selection(server, *revision)))
             .and_then(|_| liquid());
-        match ordinary {
-            Some(primary) => Some(UseTargets {
-                primary,
-                offhand: secondary,
-            }),
-            None => Some(UseTargets {
-                primary: secondary?,
-                offhand: None,
-            }),
-        }
+        (ordinary.is_some() || offhand.is_some()).then_some(UseTargets {
+            primary: ordinary,
+            offhand,
+        })
     }
 
     /// A bucket can change item before the server restates the off-hand slot. Hotbar

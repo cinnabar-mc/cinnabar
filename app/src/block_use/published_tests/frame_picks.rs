@@ -201,7 +201,7 @@ fn target_for_mode(
         ItemUseTrigger::SimulationTick,
         &movement.build_action_state()?,
     )
-    .map(|targets| targets.primary)
+    .and_then(|targets| targets.primary)
 }
 
 /// Demonstrates an added support-centre rejection after the placement-line segment passes.

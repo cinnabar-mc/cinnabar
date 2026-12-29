@@ -1034,7 +1034,7 @@ fn remote_java_pose_follows_the_controller_hold() {
         &stream,
         &rig,
         actor,
-        None,
+        (None, false),
         false,
         0.1,
         &mut scratch,
@@ -1052,7 +1052,7 @@ fn remote_java_pose_follows_the_controller_hold() {
             &stream,
             &rig,
             actor,
-            None,
+            (None, false),
             false,
             0.75,
             &mut scratch,
@@ -1070,8 +1070,17 @@ fn remote_java_pose_follows_the_controller_hold() {
         assert!(next.posed.reusable());
         scratch.previous.insert(1, next.posed);
     }
-    let local =
-        third_person_at(&stream, &rig, actor, None, true, 0.9, &mut scratch, Some(4)).unwrap();
+    let local = third_person_at(
+        &stream,
+        &rig,
+        actor,
+        (None, false),
+        true,
+        0.9,
+        &mut scratch,
+        Some(4),
+    )
+    .unwrap();
     assert!(!local.posed.reusable());
     assert!(!Arc::ptr_eq(&local.bones, &body.current_bones));
 }
@@ -1098,7 +1107,7 @@ fn a_held_java_pose_updates_for_a_new_grip_or_bow_aim() {
             &stream,
             &rig,
             actor,
-            main,
+            (main, false),
             false,
             0.5,
             &mut scratch,

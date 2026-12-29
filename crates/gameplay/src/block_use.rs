@@ -774,7 +774,7 @@ pub fn held_block_store_id(stream: &impl crate::GameplayWorld, item_block: i32) 
 #[allow(clippy::too_many_arguments)]
 pub fn use_packets(
     (observed, block_network_id): (&FrozenBlockObservation, u32),
-    main_miss: Option<(&FrozenBlockObservation, u32)>,
+    main_miss: Option<&MainMiss>,
     player_position: [f32; 3],
     trigger: ItemUseTrigger,
     local_use: LocalUse,
@@ -798,19 +798,37 @@ pub fn use_packets(
     // Server-only interactions still get the first chance to consume the click. Both
     // transactions retain their own hit and enter the transport as one ordered batch.
     let mut packets = Vec::with_capacity(3 + usize::from(main_miss.is_some()));
-    let hand = if let Some(main) = main_miss {
-        let Ok(miss) = protocol::click_block_transaction_packet(
-            request(protocol::ItemUseHand::Mainhand, main),
-            trigger,
-            false,
-            None,
-        ) else {
-            return Vec::new();
-        };
-        packets.push(miss);
-        protocol::ItemUseHand::Offhand
-    } else {
-        protocol::ItemUseHand::Mainhand
+    let hand = match main_miss {
+        None => protocol::ItemUseHand::Mainhand,
+        Some(miss) => {
+            let miss = match miss {
+                MainMiss::Block(hit, block) => Some(protocol::click_block_transaction_packet(
+                    request(protocol::ItemUseHand::Mainhand, (hit, *block)),
+                    trigger,
+                    false,
+                    None,
+                )),
+                // Like the air path, an empty hand or a held repeat clicks nothing.
+                MainMiss::Air(main) => {
+                    (trigger == ItemUseTrigger::PlayerInput && !main.item.is_empty()).then(|| {
+                        protocol::click_air_packet(
+                            protocol::HeldItemRequest {
+                                hand: protocol::ItemUseHand::Mainhand,
+                                selected_slot: main.slot,
+                                selected_item: main.item.clone(),
+                                player_position,
+                            },
+                            None,
+                        )
+                    })
+                }
+            };
+            match miss.transpose() {
+                Ok(miss) => packets.extend(miss),
+                Err(_) => return Vec::new(),
+            }
+            protocol::ItemUseHand::Offhand
+        }
     };
     let Ok(packet) = protocol::click_block_transaction_packet(
         request(hand, (observed, block_network_id)),
@@ -847,7 +865,7 @@ mod intention;
 pub use intention::{BuildIntention, PlacementTarget, orientation_sensitive};
 
 mod packets;
-pub use packets::{HeldPlacementInventory, UseTargets};
+pub use packets::{HeldPlacementInventory, MainMiss, UseTargets};
 
 mod stopping;
 

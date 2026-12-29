@@ -819,16 +819,22 @@ fn offhand_bucket_preserves_the_main_hands_ordinary_hit() {
     }));
     let main = selection(2, 15001);
     let hit = |y| FrozenBlockObservation::fixture([0, y, 0], 1, main.item.clone());
-    let targets = HeldPlacementInventory::default()
-        .use_targets(
-            &player,
-            &world,
-            &main,
-            Some(hit(62)),
-            || Some(hit(63)),
-            |_| false,
-        )
-        .unwrap();
-    assert_eq!(targets.primary.target.position, [0, 62, 0]);
-    assert_eq!(targets.offhand.unwrap().target.position, [0, 63, 0]);
+    // Over open water only the liquid ray hits, and the main hand must not inherit it.
+    for ordinary in [Some(62), None] {
+        let targets = HeldPlacementInventory::default()
+            .use_targets(
+                &player,
+                &world,
+                &main,
+                ordinary.map(hit),
+                || Some(hit(63)),
+                |_| false,
+            )
+            .unwrap();
+        assert_eq!(
+            targets.primary.map(|hit| hit.target.position),
+            ordinary.map(|y| [0, y, 0])
+        );
+        assert_eq!(targets.offhand.unwrap().target.position, [0, 63, 0]);
+    }
 }

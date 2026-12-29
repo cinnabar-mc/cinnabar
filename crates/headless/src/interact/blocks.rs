@@ -4,7 +4,7 @@ use super::{AimScene, Interactions, PRESS, Scene, aim::Target};
 use anyhow::{Result, bail};
 use gameplay::{
     block_use::{
-        LocalUse, PlacementTarget, RepeatClock, UseFacts, UsePlan, UsePose, UseScene,
+        LocalUse, MainMiss, PlacementTarget, RepeatClock, UseFacts, UsePlan, UsePose, UseScene,
         held_block_store_id, use_packets,
     },
     interaction_authority::FrozenBlockObservation,
@@ -195,40 +195,67 @@ impl Interactions {
         press: &Press,
         targets: gameplay::block_use::UseTargets,
     ) -> Result<()> {
-        let mut observed = targets.primary;
-        let mut server = observed.selection.clone();
-        let mut revision = scene
+        let Some(offhand_hit) = targets.for_offhand().cloned() else {
+            return Ok(());
+        };
+        let server = offhand_hit.selection.clone();
+        let revision = scene
             .items
             .player
             .inventory
             .ledger()
             .authoritative_slot_revision(server.slot)
             .unwrap_or(0);
-        observed.selection = self.blocks.inventory.selection(&server, revision);
-        let Some(mut plan) = self.plan(scene, press, &observed) else {
-            return Ok(());
-        };
-        let mut hand = protocol::ItemUseHand::Mainhand;
-        let mut main_miss = None;
-        if let Some((secondary, epoch)) =
-            plan.fallback_hand(&scene.items.player, scene.world, &observed.selection)
-        {
-            let mut other = targets.offhand.unwrap_or_else(|| observed.clone());
-            other.selection = self.blocks.inventory.offhand_selection(&secondary, epoch);
-            if let Some(fallback) = self.plan(scene, press, &other)
-                && fallback.handles_press()
-            {
-                let Some(id) = scene.world.block_network_id(observed.target.runtime_id) else {
+        let main = self.blocks.inventory.selection(&server, revision);
+        let planned = match targets.primary {
+            Some(mut observed) => {
+                observed.selection = main.clone();
+                let Some(plan) = self.plan(scene, press, &observed) else {
                     return Ok(());
                 };
-                main_miss = Some((observed, id));
-                observed = other;
-                plan = fallback;
-                server = secondary;
-                revision = epoch;
-                hand = protocol::ItemUseHand::Offhand;
+                Some((observed, plan))
             }
-        }
+            None => None,
+        };
+        let secondary = match &planned {
+            Some((_, plan)) => plan.fallback_hand(&scene.items.player, scene.world, &main),
+            None => gameplay::item_use::selection::fallback_selection(
+                &scene.items.player,
+                scene.world,
+                &main,
+            ),
+        };
+        let fallback = secondary.and_then(|(secondary, epoch)| {
+            let mut observed = offhand_hit;
+            observed.selection = self.blocks.inventory.offhand_selection(&secondary, epoch);
+            let plan = self.plan(scene, press, &observed)?;
+            plan.handles_press()
+                .then_some((observed, plan, secondary, epoch))
+        });
+        let (observed, plan, server, revision, hand, main_miss) = match (fallback, planned) {
+            (Some((observed, plan, server, revision)), planned) => {
+                let miss = match planned {
+                    Some((hit, _)) => {
+                        let Some(id) = scene.world.block_network_id(hit.target.runtime_id) else {
+                            return Ok(());
+                        };
+                        MainMiss::Block(hit, id)
+                    }
+                    None => MainMiss::Air(main),
+                };
+                let hand = protocol::ItemUseHand::Offhand;
+                (observed, plan, server, revision, hand, Some(miss))
+            }
+            (None, Some((observed, plan))) => {
+                let hand = protocol::ItemUseHand::Mainhand;
+                (observed, plan, server, revision, hand, None)
+            }
+            // Neither hand can use what was hit, so the press stays an ordinary miss.
+            (None, None) => {
+                self.record(press, LocalUse::Nothing, false);
+                return Ok(());
+            }
+        };
         let change = if plan.outcome == LocalUse::Place && press.clock.survival {
             let Some(request) = protocol::next_legacy_request_id() else {
                 return Ok(());
@@ -269,7 +296,7 @@ impl Interactions {
             .then_some(plan.destination);
         let packets = use_packets(
             (&observed, wire_block),
-            main_miss.as_ref().map(|(hit, id)| (hit, *id)),
+            main_miss.as_ref(),
             press.state.position,
             PRESS,
             plan.outcome,

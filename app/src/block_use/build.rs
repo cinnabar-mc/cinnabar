@@ -2,6 +2,7 @@
 
 use super::*;
 use gameplay::{
+    block_use::MainMiss,
     mining::FrozenMiningSelection,
     movement::{MiningEffects, UnsentSampleView},
 };
@@ -20,7 +21,7 @@ pub(crate) struct BuildInput {
 struct BuildPlan {
     observed: FrozenBlockObservation,
     hand: protocol::ItemUseHand,
-    main_miss: Option<(FrozenBlockObservation, u32)>,
+    main_miss: Option<gameplay::block_use::MainMiss>,
     server_selection: FrozenMiningSelection,
     inventory_revision: u64,
     resolved: UsePlan,
@@ -61,6 +62,31 @@ fn prepare(
     movement: &MovementTicker,
     attempt: &BuildInput,
 ) -> Option<sim::CollisionQuery<BuildPlan>> {
+    if attempt.targets.primary.is_none() {
+        let server = &attempt.targets.for_offhand()?.selection;
+        let secondary = gameplay::item_use::selection::fallback_selection(
+            player_runtime,
+            context.client_world.stream()?.authority(),
+            server,
+        )?;
+        let revision = context
+            .ui
+            .inventory_ledger(player_runtime)
+            .authoritative_slot_revision(server.slot)
+            .unwrap_or(0);
+        let main = runtime.inventory.selection(server, revision);
+        let mut only = prepare_hand(
+            player_runtime,
+            context,
+            runtime,
+            item_use,
+            movement,
+            attempt,
+            Some(secondary),
+        )?;
+        only.value.main_miss = Some(MainMiss::Air(main));
+        return Some(only);
+    }
     let main = prepare_hand(
         player_runtime,
         context,
@@ -73,7 +99,7 @@ fn prepare(
     let Some(secondary) = main.value.resolved.fallback_hand(
         player_runtime,
         context.client_world.stream()?.authority(),
-        &attempt.targets.primary.selection,
+        &attempt.targets.primary.as_ref()?.selection,
     ) else {
         return Some(main);
     };
@@ -89,7 +115,10 @@ fn prepare(
         && let Ok(identity) = main.identity.merge(&fallback.identity)
     {
         fallback.identity = identity;
-        fallback.value.main_miss = Some((main.value.observed, main.value.block_network_id));
+        fallback.value.main_miss = Some(MainMiss::Block(
+            main.value.observed,
+            main.value.block_network_id,
+        ));
         return Some(fallback);
     }
     Some(main)
@@ -105,11 +134,11 @@ fn prepare_hand(
     attempt: &BuildInput,
     secondary: Option<(FrozenMiningSelection, u64)>,
 ) -> Option<sim::CollisionQuery<BuildPlan>> {
-    let mut observed = secondary
-        .as_ref()
-        .and(attempt.targets.offhand.as_ref())
-        .unwrap_or(&attempt.targets.primary)
-        .clone();
+    let mut observed = match &secondary {
+        Some(_) => attempt.targets.for_offhand(),
+        None => attempt.targets.primary.as_ref(),
+    }?
+    .clone();
     let state = &attempt.state;
     let tick = state.tick.saturating_add(1);
     let stream = context.client_world.stream()?;
@@ -263,6 +292,11 @@ pub(crate) fn advance(
         runtime.clear_press();
         return false;
     }
+    // Neither hand can use what was hit, so the press stays an ordinary miss.
+    if matches!(plan.main_miss, Some(MainMiss::Air(_))) && !resolved.handles_press() {
+        runtime.record(trigger, due, tick, LocalUse::Nothing, false, clock);
+        return true;
+    }
     if trigger == ItemUseTrigger::SimulationTick && !resolved.repeats_while_held {
         runtime.record(trigger, due, tick, LocalUse::Nothing, false, clock);
         return false;
@@ -300,7 +334,7 @@ pub(crate) fn advance(
     let mut before_swing = swings.clone();
     let packets = use_packets(
         (observed, plan.block_network_id),
-        plan.main_miss.as_ref().map(|(hit, id)| (hit, *id)),
+        plan.main_miss.as_ref(),
         state.position,
         trigger,
         resolved.outcome,

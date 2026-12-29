@@ -173,7 +173,7 @@ fn observed_target(world: &mut World, trigger: ItemUseTrigger) -> Option<FrozenB
         trigger,
         &movement.build_action_state()?,
     )
-    .map(|targets| targets.primary)
+    .and_then(|targets| targets.primary)
 }
 
 #[test]
