@@ -107,16 +107,6 @@ impl Items {
         }
     }
 
-    /// Presses the inventory key. Like the graphical client, a press the inventory cannot take, or
-    /// one while the last window still closes, does nothing.
-    pub fn toggle(&mut self) {
-        if self.is_open() || self.player.inventory.ledger().window_kind().is_some() {
-            self.close();
-        } else {
-            self.open().ok();
-        }
-    }
-
     pub fn click(&mut self, click: InventoryClick) -> Result<i32> {
         let ledger = self.player.inventory_commands();
         ensure!(ledger.screen_accepts_gestures(), "inventory is not ready");
@@ -398,7 +388,7 @@ pub(crate) mod tests {
         assert_eq!(after["container"][0]["count"], 3);
         assert_eq!(after["pending_requests"], 1);
         // The closed chest is off screen while the server still owes the move's answer.
-        items.toggle();
+        items.close();
         assert_eq!(items.snapshot()["pending_requests"], 1);
         assert!(!items.is_open());
         Ok(())

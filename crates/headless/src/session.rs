@@ -187,10 +187,6 @@ impl Session {
         Ok(reply)
     }
 
-    pub fn inventory_is_open(&self) -> bool {
-        self.terrain.as_ref().is_some_and(|t| t.items.is_open())
-    }
-
     pub fn inventory_ready(&self) -> bool {
         self.terrain.as_ref().is_some_and(|t| {
             t.items.is_open() && t.items.player.inventory.ledger().screen_accepts_gestures()

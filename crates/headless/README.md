@@ -48,8 +48,8 @@ These are developer-control commands, named as for the graphical client. Any oth
 | `connect`, `disconnect`, `quit` | Manage the session and process |
 
 `input` takes `key.forward`, `key.back`, `key.left`, `key.right`, `key.jump`, `key.sneak`,
-`key.sprint`, `key.attack` (or `MouseLeft`), `key.use` (or `MouseRight`), `key.inventory`, and `key.drop`
-in `press` only. `key.inventory` opens the inventory, or closes it or the open container. Press `ControlLeft` with `key.drop` to throw the whole stack. `move`, `jump`, `sneak`,
+`key.sprint`, `key.attack` (or `MouseLeft`), `key.use` (or `MouseRight`), and `key.drop` in `press`
+only. Press `ControlLeft` with `key.drop` to throw the whole stack. `move`, `jump`, `sneak`,
 `sprint` and `look` work as they do in the graphical client. Send `hotbar` on its own.
 
 There are no commands for flying, gliding or swimming. The player starts them as a real one does,

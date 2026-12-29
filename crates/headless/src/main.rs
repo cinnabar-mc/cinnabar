@@ -97,11 +97,7 @@ fn main() -> Result<()> {
         waits.poll(&client);
         if let Some(waiting) = opening.take() {
             match client.session() {
-                // The inventory key can close it again before it is ready.
-                Some(session)
-                    if client.generation() != waiting.generation
-                        || !session.inventory_is_open() =>
-                {
+                Some(_) if client.generation() != waiting.generation => {
                     waiting.reply.send(Err("inventory open cancelled".into()));
                 }
                 Some(session) if session.inventory_ready() => {

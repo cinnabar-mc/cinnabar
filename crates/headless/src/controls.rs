@@ -9,13 +9,11 @@ use semantic_input::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-/// A physical control the built-in layout binds, or the inventory key, which opens a screen
-/// instead of reaching the gameplay router.
+/// A physical control the built-in layout binds.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 enum Held {
     Key(u16),
     Mouse(u8),
-    Inventory,
 }
 
 /// How much of the selected stack one drop press throws.
@@ -34,12 +32,10 @@ pub struct Controls {
     released: BTreeSet<Held>,
     look: Option<Look>,
     drops: Vec<Throw>,
-    inventory_presses: u32,
     sequence: u64,
 }
 
 const DROP_BINDING: &str = "key.drop";
-const INVENTORY_BINDING: &str = "key.inventory";
 /// Drop presses kept for the next tick; more than this in one tick are refused.
 const MAX_QUEUED_DROPS: usize = 64;
 
@@ -47,7 +43,6 @@ const MAX_QUEUED_DROPS: usize = 64;
 fn resolve(control: &Control) -> Result<Held> {
     let action = match control {
         Control::Binding(name) => match name.as_str() {
-            INVENTORY_BINDING => return Ok(Held::Inventory),
             "key.forward" => Action::MoveForward,
             "key.back" => Action::MoveBackward,
             "key.left" => Action::MoveLeft,
@@ -101,7 +96,6 @@ fn split<'a>(controls: impl IntoIterator<Item = &'a Held>) -> (Vec<u16>, Vec<u8>
         match *control {
             Held::Key(usage) => keys.push(usage),
             Held::Mouse(button) => buttons.push(button),
-            Held::Inventory => {}
         }
     }
     (keys, buttons)
@@ -124,7 +118,6 @@ impl Controls {
             self.released.clear();
             self.look = None;
             self.drops.clear();
-            self.inventory_presses = 0;
             return Ok(());
         }
         let drops = take_drops(&mut plan.tap);
@@ -172,12 +165,8 @@ impl Controls {
 
     /// Puts `control` down for `ticks`, or until released. One already down only changes how long.
     fn press(&mut self, control: Held, ticks: Option<u32>) {
-        if self.held.insert(control, ticks).is_some() {
-            return;
-        }
-        self.pressed.insert(control);
-        if control == Held::Inventory {
-            self.inventory_presses += 1;
+        if self.held.insert(control, ticks).is_none() {
+            self.pressed.insert(control);
         }
     }
 
@@ -185,11 +174,6 @@ impl Controls {
         if self.held.remove(&control).is_some() {
             self.released.insert(control);
         }
-    }
-
-    /// Takes how often the inventory key went down since the last tick.
-    pub fn take_inventory_presses(&mut self) -> u32 {
-        std::mem::take(&mut self.inventory_presses)
     }
 
     /// Takes the drop presses made since the last tick.
@@ -468,35 +452,6 @@ mod tests {
                     assert!(!controls.driven());
                 }
             }
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn the_inventory_key_acts_each_time_it_goes_down() -> Result<()> {
-        let mut controls = Controls::default();
-        let key = "key.inventory";
-        for (commands, presses) in [
-            (vec![hold(key)], 1),
-            (vec![hold(key), press(key)], 0),
-            (vec![release(key), release(key)], 0),
-            (vec![hold(key), release(key), hold(key)], 2),
-            (vec![release(key)], 0),
-        ] {
-            for command in &commands {
-                controls.apply(command, [0.; 2])?;
-            }
-            controls.frame(&mut [0.; 2])?;
-            assert_eq!(controls.take_inventory_presses(), presses, "{commands:?}");
-        }
-        let long_press = InputCommand {
-            press_frames: Some(20),
-            ..press(key)
-        };
-        for presses in [1, 0] {
-            controls.apply(&long_press, [0.; 2])?;
-            controls.frame(&mut [0.; 2])?;
-            assert_eq!(controls.take_inventory_presses(), presses);
         }
         Ok(())
     }
