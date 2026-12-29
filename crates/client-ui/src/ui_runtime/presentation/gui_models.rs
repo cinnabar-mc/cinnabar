@@ -215,16 +215,10 @@ impl GuiModels {
 
     /// Every retained model a frame may place, the HUD's doll first.
     pub(super) fn skinned_models(&self) -> hud_model::SkinnedModels<'_> {
-        let [first, second, third, fourth] = &self.emote_previews.performers;
-        [
-            &self.hud_model,
-            &self.screen_model,
-            &self.portrait_model,
-            &first.model,
-            &second.model,
-            &third.model,
-            &fourth.model,
-        ]
+        let mut models = [&self.hud_model, &self.screen_model, &self.portrait_model]
+            .into_iter()
+            .chain(self.emote_previews.performers.iter().map(|one| &one.model));
+        std::array::from_fn(|_| models.next().expect("one model for each skinned control"))
     }
 
     /// Clears selected hand models when their equipment catalog changes.

@@ -109,7 +109,7 @@ fn catalog_shortcut_honors_the_configured_xy_button_swap() {
                 .press(button);
             h.app.update();
             assert_eq!(
-                h.runtime().emotes().is_choosing(),
+                h.runtime().emotes().is_picking(),
                 chooses,
                 "swap={swapped}, button={button:?}"
             );
@@ -373,8 +373,8 @@ fn stationary_pointer_preserves_keyboard_selection_until_accept() {
         let displaced = emotes.slots()[1];
         emotes.open();
         emotes.change_emotes();
-        emotes.activate_slot(0, 0);
         emotes.activate_slot(1, 0);
+        emotes.choose(0);
         emotes.close();
         assert_eq!(emotes.slots()[0], displaced);
         assert!(emotes.slots()[1].is_some());
@@ -397,6 +397,24 @@ fn stationary_pointer_preserves_keyboard_selection_until_accept() {
         !h.runtime().chat_focused(),
         "wheel Enter cannot open the secondary chat binding"
     );
+}
+
+#[test]
+fn keyboard_fills_a_corner_slot_in_the_picker_and_plays_it_from_the_wheel() {
+    let _catalog = cosmetics::test_support::playback_catalog();
+    let mut h = Harness::new();
+    h.press(KeyCode::KeyB);
+    h.press(KeyCode::KeyC);
+    assert!(h.runtime().emotes().is_picking());
+    h.press(KeyCode::Digit8);
+    h.press(KeyCode::ArrowRight);
+    h.press(KeyCode::Enter);
+    assert!(h.runtime().emotes().slots()[7].is_some());
+    h.press(KeyCode::Escape);
+    assert!(h.runtime().emotes().is_open() && !h.runtime().emotes().is_picking());
+    h.press(KeyCode::Digit8);
+    assert!(h.runtime().emotes().playback().is_some());
+    assert!(!h.runtime().emotes().is_open());
 }
 
 #[test]
@@ -474,20 +492,20 @@ fn controller_can_equip_and_play_the_left_slot_using_the_opening_button() {
     press(&mut h, GamepadButton::DPadLeft);
     assert!(h.runtime().emotes().is_open());
     assert_eq!(h.runtime().emotes().selected_slot(), None);
-    h.app
-        .world_mut()
-        .resource_mut::<UiRuntimeResource>()
-        .emotes_mut()
-        .change_emotes();
-    press(&mut h, GamepadButton::DPadUp);
-    press(&mut h, GamepadButton::South);
-    assert!(h.runtime().emotes().is_equipping());
-    press(&mut h, GamepadButton::DPadLeft);
+    press(&mut h, GamepadButton::North);
+    assert!(h.runtime().emotes().is_picking());
+    assert_eq!(h.runtime().emotes().selected_slot(), Some(1));
+    for _ in 0..5 {
+        press(&mut h, GamepadButton::RightTrigger);
+    }
+    press(&mut h, GamepadButton::LeftTrigger);
     assert_eq!(h.runtime().emotes().selected_slot(), Some(3));
+    press(&mut h, GamepadButton::DPadUp);
     press(&mut h, GamepadButton::South);
     assert!(h.runtime().emotes().slots()[3].is_some());
     assert!(h.runtime().emotes().slots()[0].is_none());
-    assert!(!h.runtime().emotes().is_equipping());
+    press(&mut h, GamepadButton::East);
+    assert!(!h.runtime().emotes().is_picking());
     press(&mut h, GamepadButton::DPadLeft);
     assert!(h.runtime().emotes().is_open());
     assert_eq!(h.runtime().emotes().selected_slot(), Some(3));

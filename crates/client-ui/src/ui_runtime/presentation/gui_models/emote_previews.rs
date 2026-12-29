@@ -1,8 +1,8 @@
-//! The dances an open emote wheel shows, each performed by its own copy of the player.
+//! The dances an open emote wheel or picker shows, each performed by its own copy of the player.
 
 use client_world::ui_read::LocalPlayerUi;
-use launcher::menu::settings_options::EMOTE_SLOT_COUNT;
 use ui::{IconRef, UiNode, UiVisual};
+use ui_screens::emote_screen::EMOTE_PREVIEW_COUNT;
 
 use super::{
     super::{UiPresentationRuntime, player_preview},
@@ -12,7 +12,7 @@ use super::{
 };
 use crate::ui_runtime::emotes::EmoteState;
 
-/// One wheel slice's performer. It wears the player's skin, cape and cosmetics, without armor,
+/// One shown emote's performer. It wears the player's skin, cape and cosmetics, without armor,
 /// held items or pets that would cover the moves.
 #[derive(Default)]
 pub(super) struct Performer {
@@ -20,26 +20,39 @@ pub(super) struct Performer {
     pub(super) model: std::sync::Mutex<HudModel>,
 }
 
-#[derive(Default)]
 pub(super) struct EmotePreviews {
-    pub(super) performers: [Performer; EMOTE_SLOT_COUNT],
+    /// One for each of [`EMOTE_PREVIEW_COUNT`], on the heap: together they would overflow the
+    /// stack of the thread that builds the presentation.
+    pub(super) performers: Box<[Performer]>,
     captured: bool,
 }
 
+impl Default for EmotePreviews {
+    fn default() -> Self {
+        Self {
+            performers: std::iter::repeat_with(Performer::default)
+                .take(EMOTE_PREVIEW_COUNT)
+                .collect(),
+            captured: false,
+        }
+    }
+}
+
 impl UiPresentationRuntime {
-    /// The placeholder the slice at `slot` paints. Each differs from the player preview and from
-    /// the others by the raster rows it leaves out, so a node names the performer that fills it.
+    /// The placeholder the emote at `index` of [`EmoteState::previewed`] paints. Each differs from
+    /// the player preview and from the others by the raster rows it leaves out, so a node names
+    /// the performer that fills it.
     pub(in crate::ui_runtime::presentation) fn emote_preview_icon(
         &self,
-        slot: usize,
+        index: usize,
     ) -> Option<IconRef> {
-        const { assert!(EMOTE_SLOT_COUNT < player_preview::PREVIEW_HEIGHT as usize) };
+        const { assert!(EMOTE_PREVIEW_COUNT < player_preview::PREVIEW_HEIGHT as usize) };
         let mut icon = self.player_preview_icon()?;
-        icon.uv[3] -= slot as u16 + 1;
+        icon.uv[3] -= index as u16 + 1;
         Some(icon)
     }
 
-    /// Poses a performer for each dance the wheel shows, or releases them all once it closes.
+    /// Poses a performer for each dance shown, or releases them all once the wheel closes.
     /// Every clip restarts at its end, including those that hold their last pose when played.
     pub fn capture_emote_previews(
         &mut self,
@@ -56,31 +69,31 @@ impl UiPresentationRuntime {
         self.gui_models.emote_previews.captured = true;
         let seconds = now_millis as f64 / 1_000.0;
         let motion = self.gui_models.live_player.hat_motion.clone();
-        for (slot, emote) in emotes.display_slots().into_iter().enumerate() {
+        for (index, emote) in emotes.previewed().into_iter().enumerate() {
             let emote = emote.map(|emote| (emote, seconds.rem_euclid(emote.duration_seconds())));
-            self.swap_performer(slot);
+            self.swap_performer(index);
             self.gui_models.live_player.hat_motion.clone_from(&motion);
             self.capture_live_pose(local.filter(|_| emote.is_some()), false, emote);
-            self.swap_performer(slot);
+            self.swap_performer(index);
         }
     }
 
     /// Exchanges the live player with a performer, so both are posed by the same capture.
-    fn swap_performer(&mut self, slot: usize) {
+    fn swap_performer(&mut self, index: usize) {
         std::mem::swap(
             &mut self.gui_models.live_player,
-            &mut self.gui_models.emote_previews.performers[slot].player,
+            &mut self.gui_models.emote_previews.performers[index].player,
         );
     }
 
-    /// Fills each slice's placeholder with its performer. One this frame has no room for keeps
+    /// Fills each emote's placeholder with its performer. One this frame has no room for keeps
     /// the still player.
     pub(super) fn apply_emote_previews(&self, nodes: &mut [UiNode]) {
         if !self.gui_models.emote_previews.captured {
             return;
         }
-        for slot in 0..EMOTE_SLOT_COUNT {
-            let Some(key) = self.emote_preview_icon(slot).map(icon_key) else {
+        for preview in 0..EMOTE_PREVIEW_COUNT {
+            let Some(key) = self.emote_preview_icon(preview).map(icon_key) else {
                 return;
             };
             let Some((index, color)) =
@@ -101,7 +114,7 @@ impl UiPresentationRuntime {
             self.gui_models
                 .player_model_drawn
                 .store(true, std::sync::atomic::Ordering::Relaxed);
-            let mesh = self.emote_preview_mesh(slot, |indices, batches| {
+            let mesh = self.emote_preview_mesh(preview, |indices, batches| {
                 ui::UiTree::check_visual_budget_with_mesh(
                     nodes.iter().map(UiNode::visual),
                     indices,
@@ -111,7 +124,7 @@ impl UiPresentationRuntime {
                 .is_ok_and(|bound| bound <= ui::UiLimits::MAX_DRAW_BATCHES)
             });
             let Some(mesh) = mesh else { continue };
-            self.gui_models.emote_previews.performers[slot]
+            self.gui_models.emote_previews.performers[preview]
                 .model
                 .lock()
                 .unwrap_or_else(|error| error.into_inner())
