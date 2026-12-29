@@ -32,7 +32,7 @@ pub(super) fn unpublished_attack_fixture(z: f32) -> (World, client_session::Capt
 }
 
 /// Supplies one selectable actor and publishes the frame before its attack.
-pub(super) fn attack_fixture(z: f32) -> (World, client_session::CapturedPackets) {
+pub(crate) fn attack_fixture(z: f32) -> (World, client_session::CapturedPackets) {
     let (mut world, captured) = unpublished_attack_fixture(z);
     // Publish the frame before the attack without pressing the attack button.
     world
@@ -65,7 +65,7 @@ pub(super) fn actor_pick_lifetime(world: &World) -> actor_animation::ActorLifeti
 }
 
 /// Admits a fresh attack through the production pick and packet producers.
-pub(super) fn attack(world: &mut World) {
+pub(crate) fn attack(world: &mut World) {
     let snapshot = world
         .resource_mut::<crate::semantic_controls::SemanticInputRuntime>()
         .route_and_finalize(semantic_input::DeviceFrame {

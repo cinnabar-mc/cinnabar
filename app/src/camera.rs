@@ -108,7 +108,7 @@ impl Plugin for FlyCameraPlugin {
                     .after(ClientFrameSet::SemanticFinalize)
                     .before(FlyCameraUpdateSet),
                 (
-                    presentation::collect_death_fov_inputs,
+                    presentation::collect_late_fov_inputs,
                     update_camera_fov,
                     presentation::apply_actor_damage_camera_rotation
                         .in_set(client_presentation::camera::actor_effects::ActorCameraEffects),

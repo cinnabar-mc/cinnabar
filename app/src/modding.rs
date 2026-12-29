@@ -465,6 +465,7 @@ fn install(app: &mut App, mut hosts: Vec<ModHost>) {
     app.insert_resource(crate::environment::ModEnvironment {
         weather: host.weather_override(),
         fog: host.fog_suppression(),
+        hidden_visuals: host.hidden_visuals(),
     });
     let mut runtime = ModRuntime::new(host, metadata);
     for (host, metadata) in hosts {

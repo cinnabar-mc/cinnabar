@@ -430,7 +430,7 @@ fn load_order_decides_single_valued_outputs_and_keeps_every_command() {
 
 /// Fog requests combine instead of following load order.
 #[test]
-fn every_mods_fog_request_combines() {
+fn hidden_visuals_and_fog_combine_across_mods() {
     let directory = tempfile::tempdir().unwrap();
     let package = include_str!("../../../mod-api/wit/extension.wit")
         .lines()
@@ -441,18 +441,33 @@ fn every_mods_fog_request_combines() {
     let (name, version) = package.split_once('@').unwrap();
     // The fixture's bit masks for air and powder snow.
     let mods = [1, 8].map(|mediums| {
+        let name_ptr = if mediums == 1 { 128 } else { 136 };
         let source = include_str!("../../../mod-host/src/tests/fog.wat")
             .replace("$ENVIRONMENT", &format!("{name}/environment@{version}"))
             .replace("$ERROR", "0")
-            .replace("$INIT", &format!("i32.const {mediums} call $set"))
+            .replace(
+                "$INIT",
+                &format!(
+                    "i32.const {mediums} call $set i32.const {name_ptr} i32.const 1 call $hide"
+                ),
+            )
             .replace("$FRAME", "");
         let path = directory.path().join(format!("fog-{mediums}.wat"));
         std::fs::write(&path, source).unwrap();
         (path, granted())
     });
     let mut runtime = load_set(Vec::from(mods));
+    let outputs = collect_frame_outputs(&mut runtime);
     assert_eq!(
-        collect_frame_outputs(&mut runtime).fog_suppression,
+        outputs.hidden_visuals,
+        mod_api::presentation::HiddenVisuals {
+            nausea: true,
+            darkness: true,
+            ..Default::default()
+        }
+    );
+    assert_eq!(
+        outputs.fog_suppression,
         mod_render::FogSuppression {
             air: true,
             powder_snow: true,

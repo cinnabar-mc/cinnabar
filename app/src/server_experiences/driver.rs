@@ -128,6 +128,7 @@ pub(crate) fn configure(app: &mut App) {
                 drive.before(client_state::ExperienceInputSet),
                 modal_hotbar.before(client_state::ExperienceInputSet),
                 present_media.after(client_state::ExperienceInputSet),
+                super::drawing::publish_environment,
             )
                 .chain()
                 .before(ClientFrameSet::SemanticSample)

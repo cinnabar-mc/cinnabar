@@ -1,4 +1,4 @@
-use super::{MAX_IMPORT_WRITES, State, cinnabar};
+use super::{State, cinnabar};
 use anyhow::{Result, bail};
 
 /// Independent held pulses and ordinary taps published only when the frame succeeds.
@@ -25,7 +25,7 @@ impl cinnabar::extension::item_use::Host for State {
     /// Stages one use press edge while gameplay owns input and the use control is held.
     fn pulse_use(&mut self) -> Result<Result<(), String>> {
         self.item_use_policy.writes += 1;
-        if self.item_use_policy.writes > MAX_IMPORT_WRITES {
+        if self.item_use_policy.writes > mod_api::MAX_IMPORT_WRITES {
             bail!("item-use import budget exhausted");
         }
         if !self.grants.item_use {
