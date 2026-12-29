@@ -24,6 +24,7 @@ pub(super) struct PlayerState {
     reads: u32,
     selected_slot_reads: u32,
     display_reads: u32,
+    event_display: Option<Arc<crate::display::Display>>,
     split: split::SplitState,
     pub observations: crate::module_observations::ModuleObservations,
     pub world: Option<crate::WorldObservation>,
@@ -44,6 +45,7 @@ impl PlayerState {
             reads: 0,
             selected_slot_reads: 0,
             display_reads: 0,
+            event_display: self.event_display.clone(),
             split: self.split.transaction(),
             observations: self.observations.clone(),
             world: self.world.clone(),
@@ -109,6 +111,7 @@ impl PlayerState {
 
     /// Removes callback-only presentation data after successful dispatch or revocation.
     pub fn clear_presentation(&mut self) {
+        self.event_display = None;
         self.observations = Default::default();
         self.world = None;
         self.fps = None;
@@ -116,15 +119,20 @@ impl PlayerState {
         self.chat = Arc::default();
     }
 
-    /// Installs the display shown in `world`. Event callbacks read it before the frame observes
-    /// that world, so the fence applies here too.
-    pub fn set_display(
+    /// Screen events run before the frame installs a world or player snapshot.
+    pub fn set_event_display(
         &mut self,
-        world: Option<&crate::WorldObservation>,
+        scope: Option<(u64, i32)>,
         display: Option<Arc<crate::display::Display>>,
     ) {
-        self.observations.display =
-            display.filter(|display| world.is_some_and(|world| display.matches(world)));
+        self.observations.display = None;
+        self.event_display = display.filter(|display| Some(display.scope) == scope);
+    }
+
+    /// Frame reads use the session carried by the world or the local player snapshot.
+    pub fn set_modules(&mut self, observations: crate::module_observations::ModuleObservations) {
+        self.event_display = None;
+        self.observations = observations;
     }
 
     /// Only update the actor rows used by screen events. Other event inputs have
@@ -230,15 +238,13 @@ impl State {
         if !self.grants.player_state {
             return Ok(Err("player-state capability denied".into()));
         }
-        // An event callback has no frame world; `set_display` already fenced what it reads.
-        Ok(Ok(player.observations.display.as_deref().filter(
-            |display| {
-                player
-                    .world
-                    .as_ref()
-                    .is_none_or(|world| display.matches(world))
-            },
-        )))
+        Ok(Ok(player.event_display.as_deref().or_else(|| {
+            player
+                .observations
+                .display
+                .as_deref()
+                .filter(|display| Some(display.scope) == player.live_scope())
+        })))
     }
 
     /// Charges the shared allowance and resolves only admitted IDs of a granted kind.

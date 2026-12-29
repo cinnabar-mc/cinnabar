@@ -167,7 +167,25 @@ impl UiPresentationRuntime {
             })
         };
         let mut visible = [false; ui::MAX_SHOWN_BOSS_BARS];
-        let mut preview = None;
+        let clocks = Some(painted.screens.clocks());
+        // A later child can remove an entire row, including its earlier static draws.
+        let mut preview = nodes()
+            .any(|(node, _)| {
+                node.anim.is_some()
+                    || painted
+                        .live
+                        .is_some_and(|live| live.is_destroyed(&node.key))
+            })
+            .then(|| {
+                let mut animator = painted
+                    .live
+                    .map(|live| live.preview_for(nodes().map(|(draw, _)| draw)))
+                    .unwrap_or_default();
+                for (node, _) in nodes().filter(|(node, _)| node.anim.is_some()) {
+                    node.lasts(&mut animator, painted.now, clocks);
+                }
+                animator
+            });
         for (node, row) in nodes() {
             let Some(shown) = visible.get_mut(row) else {
                 continue;
@@ -175,16 +193,9 @@ impl UiPresentationRuntime {
             if *shown || matches!(&node.draw, Draw::Text{text, ..} if text.is_empty()) {
                 continue;
             }
-            *shown = if node.anim.is_none() {
-                node.alpha > 0.0 && node.dest.w > 0.0 && node.dest.h > 0.0
-            } else {
-                let animator = preview.get_or_insert_with(|| {
-                    painted
-                        .live
-                        .map(|live| live.preview_for(nodes().map(|(draw, _)| draw)))
-                        .unwrap_or_default()
-                });
-                node.lasts(animator, painted.now, Some(painted.screens.clocks()))
+            *shown = match &mut preview {
+                Some(animator) => node.lasts(animator, painted.now, clocks),
+                None => node.alpha > 0.0 && node.dest.w > 0.0 && node.dest.h > 0.0,
             };
         }
         cache.bars.clear();

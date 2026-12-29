@@ -29,15 +29,15 @@ impl FrameObservations {
 }
 
 impl crate::ModHost {
-    /// Supplies what the client shows in `world` to event callbacks delivered before this frame's
+    /// Supplies what the live session shows to event callbacks delivered before this frame's
     /// observations. Finishing the frame releases it.
     pub fn observe_display(
         &mut self,
-        world: Option<&crate::WorldObservation>,
+        scope: Option<(u64, i32)>,
         display: Option<Arc<crate::display::Display>>,
     ) {
         let state = self.instance.store.data_mut();
-        state.player_state.set_display(world, display);
+        state.player_state.set_event_display(scope, display);
     }
 
     /// Event actors arrive after the screen's display has already been fenced to its world.
@@ -165,14 +165,9 @@ impl Instance {
         Ok(())
     }
 
-    /// Replaces the frame's native facts, keeping a display only in the world it was shown in.
-    fn publish_modules(&mut self, mut observations: ModuleObservations) {
-        let state = &mut self.store.data_mut().player_state;
-        let display = observations.display.take();
-        state.observations = observations;
-        let world = state.world.take();
-        state.set_display(world.as_ref(), display);
-        state.world = world;
+    /// Replaces event observations before the frame's player snapshot arrives.
+    fn publish_modules(&mut self, observations: ModuleObservations) {
+        self.store.data_mut().player_state.set_modules(observations);
     }
 
     /// Records the last laid-out HUD root and vanilla element states for later reads.
@@ -317,6 +312,12 @@ mod tests {
             let live = world.is_some() || snapshot.is_some();
             for (session, dimension) in [(7, 2), (6, 2), (7, 0)] {
                 let facts = ModuleObservations {
+                    display: crate::display::DisplayCache::default().capture(
+                        Some((session, dimension)),
+                        Default::default(),
+                        None,
+                        None,
+                    ),
                     attributes: Some(Arc::new(crate::Attributes {
                         session,
                         dimension,
@@ -341,6 +342,10 @@ mod tests {
                 let state = host.instance.store.data_mut();
                 state.player_state.set_snapshot(snapshot.clone()).unwrap();
                 let present = live && (session, dimension) == (7, 2);
+                assert_eq!(
+                    state.read_display_revision().unwrap().unwrap().is_some(),
+                    present
+                );
                 assert_eq!(state.read_attributes().unwrap().unwrap().is_some(), present);
                 assert_eq!(state.read_abilities().unwrap().unwrap().is_some(), present);
                 assert_eq!(

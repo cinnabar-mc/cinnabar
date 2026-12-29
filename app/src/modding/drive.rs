@@ -298,15 +298,16 @@ pub(super) fn drive_mod(
             .set_invisible_effects(snapshots.invisible(&ui, &presentation));
     }
     let world_observation = gameplay.world_observation(&ui);
+    let scope = gameplay.action_scope(&ui);
     let display = snapshots.display(
-        world_observation.as_ref().filter(|_| readers.player),
+        scope.filter(|_| readers.player),
         &player_runtime,
         &ui,
         presentation.bypass_change_detection(),
     );
     // Screen events run callbacks before the frame's observations arrive.
     for host in extension.hosts.iter_mut() {
-        host.observe_display(world_observation.as_ref(), display.clone());
+        host.observe_display(scope, display.clone());
     }
     let mut actors = FrameActors::new(&mut actor_observer, gameplay.live_actors(&ui));
     client_shell::ui_resources::update(&mut presentation, |presentation| {
@@ -493,7 +494,6 @@ pub(super) fn drive_mod(
     if let Some(watcher) = watcher.as_ref() {
         watcher.remember_settings(Some(&extension));
     }
-    let scope = gameplay.action_scope(&ui);
     // Controller and touch gestures reach gameplay without cursor capture, so they are
     // filtered under the same source gates.
     let source_admitted = gameplay

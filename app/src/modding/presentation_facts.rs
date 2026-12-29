@@ -78,19 +78,19 @@ impl Snapshots {
         })
     }
 
-    /// What the client shows in `world`, whatever owns input.
+    /// What the client shows in a live session, whatever owns input.
     pub(super) fn display(
         &mut self,
-        world: Option<&mod_host::WorldObservation>,
+        scope: Option<(u64, i32)>,
         player: &player_state::PlayerState,
         ui: &UiRuntimeResource,
         presentation: &mut UiPresentationResource,
     ) -> Option<Arc<mod_host::display::Display>> {
-        let texts = world.map(|_| presentation.shown_texts(player, ui));
+        let texts = scope.map(|_| presentation.shown_texts(player, ui));
         self.display.capture(
-            world,
+            scope,
             texts.unwrap_or_default(),
-            world.and_then(|_| presentation.shown_boss_bars(player, ui)),
+            scope.and_then(|_| presentation.shown_boss_bars(player, ui)),
             ui.server_forms().active().map(|entry| {
                 let id = entry.identity;
                 (id.session, id.form_id, id.revision, &entry.json)

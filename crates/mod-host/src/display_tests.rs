@@ -45,6 +45,7 @@ fn world() -> WorldObservation {
 fn display_reads_are_frozen_bounded_and_fenced() {
     let mut state = State::new(ModGrants::default(), String::new(), Default::default());
     let world = world();
+    let scope = Some((world.session, world.dimension));
     let texts = ShownTexts {
         title: Some("first".into()),
         subtitle: Some("second".into()),
@@ -59,12 +60,12 @@ fn display_reads_are_frozen_bounded_and_fenced() {
     let mut cache = DisplayCache::default();
     let form = Some((7, 42, 9, &json));
     let display = cache
-        .capture(Some(&world), texts.clone(), Some(&bars.stacked()), form)
+        .capture(scope, texts.clone(), Some(&bars.stacked()), form)
         .unwrap();
     assert!(Arc::ptr_eq(
         &display,
         &cache
-            .capture(Some(&world), texts.clone(), Some(&bars.stacked()), form)
+            .capture(scope, texts.clone(), Some(&bars.stacked()), form)
             .unwrap()
     ));
     state.player_state.world = Some(world.clone());
@@ -97,7 +98,7 @@ fn display_reads_are_frozen_bounded_and_fenced() {
     frozen.player_state.begin_callback();
     bars.clear();
     state.player_state.observations.display = cache.capture(
-        Some(&world),
+        scope,
         Default::default(),
         Some(&bars.stacked()),
         Some((8, 42, 9, &json)),
@@ -138,7 +139,7 @@ fn an_oversized_text_reads_as_a_prefix() {
             ..Default::default()
         };
         let display = DisplayCache::default()
-            .capture(Some(&world()), texts, None, None)
+            .capture(Some((7, 0)), texts, None, None)
             .unwrap();
         let rows = display.texts();
         assert_eq!(rows.len(), 1);
@@ -160,7 +161,7 @@ fn only_the_bars_the_hud_draws_are_read() {
     let mut capture = |bars: &BossBarStore| {
         cache
             .capture(
-                Some(&world()),
+                Some((7, 0)),
                 ShownTexts::default(),
                 Some(&bars.stacked()),
                 None,
@@ -179,13 +180,13 @@ fn only_the_bars_the_hud_draws_are_read() {
     assert_ne!(moved.revision, full.revision);
 
     let hidden = cache
-        .capture(Some(&world()), ShownTexts::default(), None, None)
+        .capture(Some((7, 0)), ShownTexts::default(), None, None)
         .unwrap();
     assert!(hidden.bars().is_empty());
     assert_ne!(hidden.revision, moved.revision);
     let restored = cache
         .capture(
-            Some(&world()),
+            Some((7, 0)),
             ShownTexts::default(),
             Some(&bars.stacked()),
             None,
@@ -198,12 +199,11 @@ fn only_the_bars_the_hud_draws_are_read() {
 /// Screen events run before the frame observes its world, under the same grant and fence.
 #[test]
 fn event_callbacks_read_the_display_of_its_own_world_until_the_frame_ends() {
-    let shown = world();
-    let mut elsewhere = world();
-    elsewhere.dimension = 1;
+    let shown = (7, 0);
+    let elsewhere = (7, 1);
     let display = DisplayCache::default()
         .capture(
-            Some(&shown),
+            Some(shown),
             ShownTexts {
                 title: Some("Arena".into()),
                 ..Default::default()
@@ -218,10 +218,10 @@ fn event_callbacks_read_the_display_of_its_own_world_until_the_frame_ends() {
         ..Default::default()
     };
     let mut state = State::new(grants, String::new(), Default::default());
-    for (world, rows) in [(Some(&shown), 1), (Some(&elsewhere), 0), (None, 0)] {
+    for (scope, rows) in [(Some(shown), 1), (Some(elsewhere), 0), (None, 0)] {
         state
             .player_state
-            .set_display(world, Some(Arc::clone(&display)));
+            .set_event_display(scope, Some(Arc::clone(&display)));
         state
             .player_state
             .set_event_actors(crate::module_observations::ModuleObservations {
@@ -243,7 +243,9 @@ fn event_callbacks_read_the_display_of_its_own_world_until_the_frame_ends() {
             rows == 1
         );
     }
-    state.player_state.set_display(Some(&shown), Some(display));
+    state
+        .player_state
+        .set_event_display(Some(shown), Some(display));
     state.player_state.clear_presentation();
     assert!(state.read_display_texts().unwrap().unwrap().is_empty());
 }

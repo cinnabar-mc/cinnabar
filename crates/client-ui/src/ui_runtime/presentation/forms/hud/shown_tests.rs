@@ -60,6 +60,7 @@ impl Fixture {
         "stay_removed":{"anim_type":"wait","duration":1.0,"next":"@hud.fade_removed"},
         "fade_removed":{"anim_type":"alpha","from":1,"to":0,"duration":0.5,
             "destroy_at_end":"hud_actionbar_text"},
+        "dismiss_boss":{"anim_type":"wait","duration":0.5,"destroy_at_end":"boss_row"},
         "message":message,
         "titles":{"type":"panel","controls":[
             {"title":{"type":"label","text":"$title_text","localize":false}},
@@ -777,4 +778,46 @@ fn a_zero_area_title_label_never_paints() {
     let mut fixture = Fixture::with(json!([]), json!([{"heading":hidden}]));
     fixture.hud().set_title("Title".into(), 1, 100);
     assert_eq!(fixture.draw(100).title, None);
+}
+
+#[test]
+fn a_finished_parent_fade_hides_the_label_while_its_own_chain_waits() {
+    let mut fixture = Fixture::with_message(
+        json!({"type":"panel","anims":["@hud.fade"],"propagate_alpha":true,
+            "controls":[{"status":{"type":"label","text":"$actionbar_text","anims":["@hud.stay"]}}]}),
+        json!([]),
+    );
+    fixture.hud().set_actionbar("Status".into(), 1, 100);
+    assert!(fixture.draw(100).actionbar.is_some());
+    assert!(fixture.tick(350).actionbar.is_some());
+    assert!(fixture.tick(750).actionbar.is_none());
+}
+
+#[test]
+fn a_child_can_remove_a_boss_row_with_a_static_label() {
+    let mut fixture = Fixture::with(
+        json!([]),
+        json!([{"stack":{"type":"panel","collection_name":"boss_bars","controls":[
+            {"boss_row":{"type":"panel","collection_index":0,"controls":[
+                {"title":{"type":"label","text":"#bossName",
+                    "bindings":[{"binding_type":"collection","binding_collection_name":"boss_bars",
+                        "binding_name":"#bossName"}]}},
+                {"timer":{"type":"label","text":"time","anims":["@hud.dismiss_boss"]}}
+            ]}}
+        ]}}]),
+    );
+    show_bosses(&mut fixture);
+    fixture.draw(100);
+    let count = |fixture: &mut Fixture| {
+        fixture
+            .presentation
+            .shown_boss_bars(&fixture.player, &fixture.runtime)
+            .unwrap()
+            .len()
+    };
+    assert_eq!(count(&mut fixture), 1);
+    fixture.tick(800);
+    assert_eq!(count(&mut fixture), 0);
+    fixture.draw(800);
+    assert_eq!(count(&mut fixture), 0);
 }

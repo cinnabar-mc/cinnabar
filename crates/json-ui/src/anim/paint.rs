@@ -325,18 +325,15 @@ impl DrawNode {
         clocks: Option<&BTreeMap<String, f64>>,
     ) -> bool {
         let drawn = self.animate(animator, now, clocks, None);
-        let fading = self.anim.as_ref().is_some_and(|anim| {
-            anim.alpha_static > 0.0
-                && anim
-                    .alpha
-                    .iter()
-                    .any(|control| animator.playing(&control.key))
-        });
         !drawn.hidden
             && drawn.dest.w > 0.0
             && drawn.dest.h > 0.0
             && !animator.is_destroyed(&self.key)
-            && (drawn.opacity > 0.0 || fading)
+            && (drawn.opacity > 0.0
+                || self
+                    .anim
+                    .as_ref()
+                    .is_some_and(|anim| animator.can_fade_in(anim)))
     }
 }
 
