@@ -200,14 +200,9 @@ impl HudText {
         }
     }
 
-    /// A variable substituted directly into the label by its factory.
-    pub fn variable(self) -> Option<&'static str> {
-        match self {
-            Self::Title => Some("$title_text"),
-            Self::Subtitle => Some("$subtitle_text"),
-            Self::ActionBar => Some("$actionbar_text"),
-            Self::Tip | Self::Popup | Self::JukeboxPopup => None,
-        }
+    /// Factory expressions may combine several channels in one resolved label.
+    pub(crate) fn source_bit(self) -> u8 {
+        1 << (self as u8)
     }
 
     /// Whether this draw lies inside the factory instance, shared by title and subtitle.

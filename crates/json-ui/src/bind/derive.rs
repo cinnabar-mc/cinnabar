@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use super::BindState;
 use super::spec::{self, Kind};
 use super::state::{KEY_ROOT, key_hash};
-use crate::tree::ResolvedControl;
+use crate::{predicate::Scalar, tree::ResolvedControl};
 
 /// One binding: the properties it reads, the named control whose bag holds them when not its
 /// own, and the properties it writes.
@@ -53,28 +53,32 @@ pub fn derives_from(root: &ResolvedControl, target: &str, inputs: &[&str]) -> Ve
 }
 
 impl BindState {
-    /// Whether the text of the label at layout `key` comes from the controller's global `input`, as
-    /// the last bind resolved its bindings: directly or through other properties and controls.
-    pub fn text_derives_from(&self, key: &str, input: &str) -> bool {
+    /// Whether this label uses the current HUD value, directly or through other controls.
+    pub fn text_derives_from(&self, key: &str, kind: crate::HudText, current: &str) -> bool {
         let Some(tree) = self.tree.as_deref() else {
             return false;
         };
-        let key = key_hash(KEY_ROOT, key.as_bytes());
-        let Some(label) = super::reuse::find(tree, key) else {
+        let hash = key_hash(KEY_ROOT, key.as_bytes());
+        let Some(label) = super::reuse::find(tree, hash) else {
             return false;
         };
-        if input.starts_with('$') {
-            return label
-                .src
-                .prop(crate::hud::TEXT_SOURCE)
-                .and_then(serde_json::Value::as_str)
-                == Some(input);
+        if label
+            .src
+            .prop(crate::hud::TEXT_SOURCE)
+            .and_then(serde_json::Value::as_u64)
+            .is_some_and(|bits| bits & u64::from(kind.source_bit()) != 0)
+            && kind.holds(key)
+        {
+            return true;
         }
+        let Some(input) = kind.binding() else {
+            return false;
+        };
         let Some(text) = label.src.prop("text").and_then(serde_json::Value::as_str) else {
             return false;
         };
         // Each property to explain, with the control whose bag holds it.
-        let mut traced = vec![(key, text)];
+        let mut traced = vec![(hash, text)];
         let mut next = 0;
         while let Some(&(owner, property)) = traced.get(next) {
             next += 1;
@@ -101,9 +105,19 @@ impl BindState {
                 if !writes {
                     continue;
                 }
+                // A global binding reads the controller directly. A latched target can still
+                // hold an older value even when another binding has read the current title.
+                if matches!(&binding.kind, Kind::Global { .. }) {
+                    if source.properties().any(|name| name == input)
+                        && matches!(node.own.get(property), Some(Scalar::Text(value) | Scalar::LiteralText(value)) if value == current)
+                    {
+                        return true;
+                    }
+                    continue;
+                }
                 for name in source.properties() {
-                    // A control's own bindings ask the controller for what its bag lacks.
-                    if holder == owner && name == input {
+                    // An own view asks the controller only when the bag lacks this input.
+                    if holder == owner && name == input && !node.own.contains_key(name) {
                         return true;
                     }
                     if !traced.contains(&(holder, name)) {

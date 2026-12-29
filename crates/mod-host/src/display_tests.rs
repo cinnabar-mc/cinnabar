@@ -59,12 +59,12 @@ fn display_reads_are_frozen_bounded_and_fenced() {
     let mut cache = DisplayCache::default();
     let form = Some((7, 42, 9, &json));
     let display = cache
-        .capture(Some(&world), texts.clone(), &bars, form)
+        .capture(Some(&world), texts.clone(), Some(&bars), form)
         .unwrap();
     assert!(Arc::ptr_eq(
         &display,
         &cache
-            .capture(Some(&world), texts.clone(), &bars, form)
+            .capture(Some(&world), texts.clone(), Some(&bars), form)
             .unwrap()
     ));
     state.player_state.world = Some(world.clone());
@@ -99,7 +99,7 @@ fn display_reads_are_frozen_bounded_and_fenced() {
     state.player_state.observations.display = cache.capture(
         Some(&world),
         Default::default(),
-        &bars,
+        Some(&bars),
         Some((8, 42, 9, &json)),
     );
     assert_eq!(
@@ -123,7 +123,7 @@ fn display_reads_are_frozen_bounded_and_fenced() {
     assert!(state.player_state.observations.display.is_none());
     assert!(
         cache
-            .capture(None, Default::default(), &bars, form)
+            .capture(None, Default::default(), Some(&bars), form)
             .is_none()
     );
 }
@@ -138,7 +138,7 @@ fn an_oversized_text_reads_as_a_prefix() {
             ..Default::default()
         };
         let display = DisplayCache::default()
-            .capture(Some(&world()), texts, &BossBarStore::default(), None)
+            .capture(Some(&world()), texts, None, None)
             .unwrap();
         let rows = display.texts();
         assert_eq!(rows.len(), 1);
@@ -159,7 +159,7 @@ fn only_the_bars_the_hud_draws_are_read() {
     }
     let mut capture = |bars: &BossBarStore| {
         cache
-            .capture(Some(&world()), ShownTexts::default(), bars, None)
+            .capture(Some(&world()), ShownTexts::default(), Some(bars), None)
             .unwrap()
     };
     let ids = |display: &Display| display.bars().iter().map(|bar| bar.id).collect::<Vec<_>>();
@@ -172,6 +172,17 @@ fn only_the_bars_the_hud_draws_are_read() {
     let moved = capture(&bars);
     assert_eq!(ids(&moved), (1..=shown).collect::<Vec<_>>());
     assert_ne!(moved.revision, full.revision);
+
+    let hidden = cache
+        .capture(Some(&world()), ShownTexts::default(), None, None)
+        .unwrap();
+    assert!(hidden.bars().is_empty());
+    assert_ne!(hidden.revision, moved.revision);
+    let restored = cache
+        .capture(Some(&world()), ShownTexts::default(), Some(&bars), None)
+        .unwrap();
+    assert_eq!(ids(&restored), ids(&moved));
+    assert_ne!(restored.revision, hidden.revision);
 }
 
 /// Screen events run before the frame observes its world, under the same grant and fence.
@@ -187,7 +198,7 @@ fn event_callbacks_read_the_display_of_its_own_world_until_the_frame_ends() {
                 title: Some("Arena".into()),
                 ..Default::default()
             },
-            &BossBarStore::default(),
+            None,
             None,
         )
         .unwrap();

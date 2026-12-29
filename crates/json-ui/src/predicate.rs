@@ -148,6 +148,24 @@ pub fn eval_scalar(expression: &str, env: &Env, bindings: &dyn Bindings) -> Opti
     evaluate(expression, env, bindings, 0).map(|operand| Scalar::from_json(&ops::to_json(operand)))
 }
 
+/// Visits variable operands in the same groups the evaluator reads, skipping quoted text.
+pub(crate) fn visit_variables(expression: &str, mut visit: impl FnMut(&str)) {
+    fn walk(tokens: &[Token], visit: &mut impl FnMut(&str)) {
+        for token in tokens {
+            match token {
+                Token::Variable(name) => {
+                    visit(name.split_once('|').map_or(name.as_str(), |(name, _)| name))
+                }
+                Token::Group(inner) => walk(inner, visit),
+                _ => {}
+            }
+        }
+    }
+    if let Some(tokens) = parsed(expression) {
+        walk(&tokens, &mut visit);
+    }
+}
+
 /// The `#name` tokens an expression reads, in order, nested groups included.
 pub(crate) fn property_tokens(expression: &str) -> Vec<String> {
     let mut names = Vec::new();

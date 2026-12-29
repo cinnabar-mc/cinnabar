@@ -414,6 +414,12 @@ fn hiding_the_hud_suppresses_retained_and_new_texts_until_restored() {
         .presentation
         .set_chat_settings_snapshot((Arc::new(settings.clone()), None));
     fixture.hud().set_title("Arena".into(), 2, 150);
+    assert!(
+        fixture
+            .presentation
+            .shown_boss_bars(&fixture.runtime)
+            .is_none()
+    );
     assert_eq!(fixture.tick(150), ShownTexts::default());
     assert_eq!(fixture.draw(160), ShownTexts::default());
     settings.set(SettingId::HideHud.index(), 0);
@@ -421,6 +427,61 @@ fn hiding_the_hud_suppresses_retained_and_new_texts_until_restored() {
         .presentation
         .set_chat_settings_snapshot((Arc::new(settings), None));
     let restored = fixture.draw(170);
+    assert!(
+        fixture
+            .presentation
+            .shown_boss_bars(&fixture.runtime)
+            .is_some()
+    );
     assert_eq!(restored.actionbar.as_deref(), Some("Status"));
     assert_eq!(restored.title.as_deref(), Some("Arena"));
+}
+
+#[test]
+fn a_factory_expression_keeps_the_actionbar_but_a_quoted_name_does_not() {
+    let mut fixture = Fixture::with_message(
+        json!({"type":"panel","controls":[
+            {"message":{"type":"label","text":"('[' + $actionbar_text + ']')",
+                "localize":false,"anims":["@hud.stay"]}},
+            {"other":{"type":"label","text":"('literal ' + '$actionbar_text')","localize":false}}
+        ]}),
+        json!([]),
+    );
+    fixture.hud().set_actionbar("Status".into(), 1, 100);
+    assert_eq!(fixture.draw(100).actionbar.as_deref(), Some("Status"));
+    assert!(
+        fixture.presentation.screens.hud.hud.nodes().iter().any(
+            |node| matches!(&node.draw, json_ui::Draw::Text { text, .. } if text == "[Status]")
+        )
+    );
+    assert_eq!(fixture.tick(1_700).actionbar, None);
+}
+
+#[test]
+fn a_latched_title_does_not_publish_the_next_request() {
+    let mut fixture = Fixture::with(
+        json!([]),
+        json!([
+            {"title_data":{"type":"panel","size":[0,0],"bindings":[
+                {"binding_name":"#hud_title_text_string"},
+                {"binding_name":"#hud_title_text_string","binding_name_override":"#preserved",
+                    "binding_condition":"visibility_changed"},
+                {"binding_type":"view","target_property_name":"#visible",
+                    "source_property_name":"(not(#hud_title_text_string = #preserved) and not((#hud_title_text_string - 'panel.') = #hud_title_text_string))"}
+            ]}},
+            {"reader":{"type":"label","text":"#text","localize":false,"bindings":[
+                {"binding_type":"view","source_control_name":"title_data",
+                    "source_property_name":"#preserved","target_property_name":"#text"}
+            ]}}
+        ]),
+    );
+    assert_eq!(fixture.draw(0).title, None);
+    fixture.hud().set_title("panel.Score".into(), 1, 100);
+    fixture.draw(100);
+    assert_eq!(fixture.draw(116).title.as_deref(), Some("panel.Score"));
+    fixture.hud().set_title("other.Status".into(), 2, 200);
+    assert_eq!(fixture.draw(200).title, None);
+    assert!(fixture.presentation.screens.hud.hud.nodes().iter().any(
+        |node| matches!(&node.draw, json_ui::Draw::Text { text, .. } if text == "panel.Score")
+    ));
 }

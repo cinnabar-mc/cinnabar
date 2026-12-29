@@ -28,7 +28,7 @@ impl DisplayCache {
         &mut self,
         world: Option<&WorldObservation>,
         texts: ShownTexts,
-        bars: &BossBarStore,
+        bars: Option<&BossBarStore>,
         form: Option<(u64, u32, u64, &Arc<str>)>,
     ) -> Option<Arc<Display>> {
         let Some(world) = world else {
@@ -43,7 +43,11 @@ impl DisplayCache {
             ("popup", texts.popup),
             ("jukebox-popup", texts.jukebox_popup),
         ];
-        let shown_bars = || bars.stacked_iter().take(ui::MAX_SHOWN_BOSS_BARS);
+        let shown_bars = || {
+            bars.into_iter()
+                .flat_map(BossBarStore::stacked_iter)
+                .take(ui::MAX_SHOWN_BOSS_BARS)
+        };
         let form = form
             .filter(|f| f.0 == world.session)
             .map(|(_, id, revision, json)| (id, revision, json.clone()));

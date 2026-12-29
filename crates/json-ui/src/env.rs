@@ -26,7 +26,7 @@ struct Frame {
 #[derive(Clone, Debug)]
 struct Variable {
     value: Value,
-    channel: Option<HudText>,
+    channels: u8,
 }
 
 impl Env {
@@ -45,8 +45,18 @@ impl Env {
             .or_else(|| self.find_default(name))
     }
 
-    pub(crate) fn text_channel(&self, raw: &Value) -> Option<HudText> {
-        self.variable(raw.as_str()?.strip_prefix('$')?)?.channel
+    /// Keep the channels used by a label even after resolution folds its expression.
+    pub(crate) fn text_channels(&self, raw: &Value) -> u8 {
+        let Some(text) = raw.as_str() else { return 0 };
+        let channels = |name: &str| self.variable(name).map_or(0, |var| var.channels);
+        if let Some(name) = text.strip_prefix('$') {
+            return channels(name);
+        }
+        let mut bits = 0;
+        if text.starts_with('(') && text.contains('$') {
+            crate::predicate::visit_variables(text, |name| bits |= channels(name));
+        }
+        bits
     }
 
     /// The text `$name` contributes to a control key: the nearest concrete string (other
@@ -81,20 +91,20 @@ impl Env {
     /// Set `name` (without `$`, any `|default` suffix kept) in the top frame.
     pub fn set(&mut self, name: impl Into<String>, value: Value) {
         let name = name.into();
-        let channel = match name.as_str() {
-            "title_text" => Some(HudText::Title),
-            "subtitle_text" => Some(HudText::Subtitle),
-            "actionbar_text" => Some(HudText::ActionBar),
-            _ => None,
+        let channels = match name.as_str() {
+            "title_text" => HudText::Title.source_bit(),
+            "subtitle_text" => HudText::Subtitle.source_bit(),
+            "actionbar_text" => HudText::ActionBar.source_bit(),
+            _ => 0,
         };
-        self.declare(name, value, channel);
+        self.declare(name, value, channels);
     }
 
-    pub(crate) fn declare(&mut self, name: String, value: Value, channel: Option<HudText>) {
+    pub(crate) fn declare(&mut self, name: String, value: Value, channels: u8) {
         let top = self.top.get_or_insert_with(Arc::default);
         Arc::make_mut(top)
             .vars
-            .insert(name, Variable { value, channel });
+            .insert(name, Variable { value, channels });
     }
 
     /// A new, empty frame over this scope, for one control's declarations.

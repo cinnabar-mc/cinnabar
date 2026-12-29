@@ -19,6 +19,7 @@ pub(super) struct Cache {
 }
 
 struct Sample {
+    text: Arc<str>,
     at: f64,
     visible: bool,
     record: json_ui::AnimationRecord,
@@ -45,9 +46,10 @@ impl Cache {
         self.channels = Default::default();
     }
 
-    fn shows(&mut self, painted: &Painted<'_>, kind: HudText) -> bool {
+    fn shows(&mut self, painted: &Painted<'_>, kind: HudText, text: &Arc<str>) -> bool {
         let slot = &mut self.channels[kind as usize];
         if let Some(sample) = slot
+            && Arc::ptr_eq(text, &sample.text)
             && painted.now >= sample.at
             && let Some(until) = painted
                 .live
@@ -56,8 +58,10 @@ impl Cache {
         {
             return sample.visible;
         }
-        let (visible, record) = painted.sample(kind);
+        let (visible, record) =
+            painted.sample(kind, bounded_text(text, protocol::MAX_UI_TEXT_BYTES));
         *slot = Some(Sample {
+            text: Arc::clone(text),
             at: painted.now,
             visible,
             record,
@@ -77,7 +81,7 @@ struct Painted<'a> {
 impl Painted<'_> {
     /// A current layout with no label hides the request. Only the factory instance
     /// and labels deriving their text from its binding can keep a request visible.
-    fn sample(&self, kind: HudText) -> (bool, json_ui::AnimationRecord) {
+    fn sample(&self, kind: HudText, current: &str) -> (bool, json_ui::AnimationRecord) {
         let mut owned = Vec::new();
         let mut labels = Vec::new();
         for node in self.screen.nodes() {
@@ -88,13 +92,7 @@ impl Painted<'_> {
             // A pack may format the label. Its source identifies the channel.
             if let Draw::Text { text, .. } = &node.draw
                 && !text.is_empty()
-                && ((instance
-                    && kind
-                        .variable()
-                        .is_some_and(|var| self.screen.text_derives_from(&node.key, var)))
-                    || kind
-                        .binding()
-                        .is_some_and(|binding| self.screen.text_derives_from(&node.key, binding)))
+                && self.screen.text_derives_from(&node.key, kind, current)
             {
                 labels.push(node);
             }
@@ -127,6 +125,11 @@ fn painted_from(model: &Option<Timed>, request: &TimedText) -> bool {
 }
 
 impl UiPresentationRuntime {
+    /// Hide the stacked bars with the HUD without clearing the server's bar store.
+    pub fn shown_boss_bars<'a>(&self, runtime: &'a UiRuntime) -> Option<&'a ui::BossBarStore> {
+        (!self.hud_hidden_by_setting()).then(|| runtime.boss_bars())
+    }
+
     /// The server texts on the HUD at the last UI tick. A text lasts until the pack's control for
     /// it fades out or is removed, which may be before or after its default timer; the timer alone
     /// decides while the HUD has not drawn it.
@@ -155,7 +158,7 @@ impl UiPresentationRuntime {
             let current = painted_from(model, request)
                 && (kind != HudText::ActionBar || creation_id == Some(request.fifo_sequence));
             let visible = if current {
-                cache.shows(&painted, kind)
+                cache.shows(&painted, kind, &request.text)
             } else {
                 timed
             };
@@ -188,7 +191,7 @@ impl UiPresentationRuntime {
                         .is_some_and(|painted| painted.creation_id == title.fifo_sequence)
                 });
             let visible = if current {
-                cache.shows(&painted, kind)
+                cache.shows(&painted, kind, text)
             } else {
                 timed
             };

@@ -439,9 +439,9 @@ impl CachedScreen {
         })
     }
 
-    /// Whether the label drawn at `key` takes its text from the controller's global `input`.
-    pub fn text_derives_from(&self, key: &str, input: &str) -> bool {
-        self.binding.text_derives_from(key, input)
+    /// Whether the label drawn at `key` derives from the current HUD text.
+    pub fn text_derives_from(&self, key: &str, kind: json_ui::HudText, current: &str) -> bool {
+        self.binding.text_derives_from(key, kind, current)
     }
 
     /// Identity for projections of the current draw list. Keep only a weak reference.

@@ -385,8 +385,8 @@ impl<'a> Resolver<'a> {
         let mut env = parent.child();
         for (key, value) in props {
             if let Some(name) = key.strip_prefix('$') {
-                let channel = env.text_channel(value);
-                env.declare(name.to_owned(), evaluate(value, &env), channel);
+                let channels = env.text_channels(value);
+                env.declare(name.to_owned(), evaluate(value, &env), channels);
             }
         }
         if let Some(blocks) = props.get("variables") {
@@ -425,7 +425,7 @@ impl<'a> Resolver<'a> {
             let Some(name) = key.strip_prefix('$') else {
                 continue;
             };
-            let channel = env.text_channel(value);
+            let channels = env.text_channels(value);
             let mut value = value.clone();
             for _ in 0..MAX_BLOCK_HOPS {
                 if !value.as_str().is_some_and(|text| text.starts_with('$')) {
@@ -437,7 +437,7 @@ impl<'a> Resolver<'a> {
                 }
                 value = next;
             }
-            env.declare(name.to_owned(), value, channel);
+            env.declare(name.to_owned(), value, channels);
         }
     }
 
@@ -571,12 +571,11 @@ fn build_properties(
         if key == crate::hud::TEXT_SOURCE {
             continue;
         }
-        if key == "text"
-            && let Some(source) = env
-                .text_channel(value)
-                .and_then(crate::hud::HudText::variable)
-        {
-            properties.insert(crate::hud::TEXT_SOURCE.to_owned(), Value::from(source));
+        if key == "text" {
+            let channels = env.text_channels(value);
+            if channels != 0 {
+                properties.insert(crate::hud::TEXT_SOURCE.to_owned(), Value::from(channels));
+            }
         }
         properties.insert(key.clone(), substitute(value, env, missing));
     }
