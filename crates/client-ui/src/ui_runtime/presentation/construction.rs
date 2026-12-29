@@ -123,6 +123,7 @@ impl UiPresentationRuntime {
                 equipment_catalog: None,
                 preview_equipment_selection: Default::default(),
                 player_preview_pixels: None,
+                preview_canvas: None,
                 preview_dirty: false,
                 player_preview_icon: None,
             },

@@ -24,15 +24,18 @@ impl PlayerInventoryLedger {
         self.storage.as_ref()?.open_sequence
     }
 
-    /// Only an event that installs a new window generation sets its FIFO position.
-    pub(crate) fn apply_sequenced(&mut self, event: &InventoryEvent, sequence: u64) {
+    /// Only an event that installs a new window generation sets its FIFO position. Returns
+    /// whether `event` only rewrote cells with what they already held.
+    pub(crate) fn apply_sequenced(&mut self, event: &InventoryEvent, sequence: u64) -> bool {
         let previous = self.storage_generation();
+        let before = self.before_rewrite(event);
         self.apply(event);
         if let Some(window) = &mut self.storage
             && previous != Some(window.generation)
         {
             window.open_sequence = Some(sequence);
         }
+        before.is_some_and(|before| self.settle_rewrite(before))
     }
 
     pub fn apply(&mut self, event: &InventoryEvent) {

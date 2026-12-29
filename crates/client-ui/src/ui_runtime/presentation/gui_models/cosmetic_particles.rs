@@ -5,7 +5,7 @@ use std::{
 };
 
 use particles::{EmptyWorld, ParticleSystem, ParticleView, SpawnRequest, TileRequest};
-use render_model::{ActorEmitterTransform, ActorVertex, UiTexturePage, hats};
+use render_model::{ActorEmitterTransform, ActorVertex, UiPageCanvas, UiTexturePage, hats};
 use ui::{UiBlendMode, UiMesh, UiMeshBatch, UiMeshVertex};
 
 use super::super::{
@@ -30,7 +30,8 @@ pub(in crate::ui_runtime::presentation) struct PreviewParticles {
     owner: Option<Owner>,
     placements: Vec<(Key, ActorEmitterTransform)>,
     last: Option<f64>,
-    patch_seq: Option<u64>,
+    /// The atlas as last published, and the newest patch drawn on it.
+    canvas: Option<(UiPageCanvas, u64)>,
     pub(in crate::ui_runtime::presentation) page: Option<UiTexturePage>,
     pub(super) mesh: Option<Arc<UiMesh>>,
 }
@@ -221,13 +222,30 @@ impl PreviewParticles {
         };
         let draw = system.build_draw(&view, &EmptyWorld);
         self.mesh = particle_mesh(&draw, page, system.atlas().side());
-        let seq = system.atlas().patch_seq();
-        if self.patch_seq == Some(seq) {
-            return false;
+        let atlas = system.atlas();
+        let seq = atlas.patch_seq();
+        if let Some((canvas, drawn)) = &mut self.canvas {
+            if *drawn == seq {
+                return false;
+            }
+            // Patches replace whole slots, so the rest of the atlas stands.
+            for patch in atlas.patches().iter().filter(|patch| patch.seq > *drawn) {
+                canvas.blit(
+                    [patch.x, patch.y],
+                    [patch.width, patch.height],
+                    &patch.rgba8,
+                );
+            }
+            *drawn = seq;
+        } else {
+            let side = atlas.side();
+            let Ok(mut canvas) = UiPageCanvas::new([side; 2]) else {
+                return false;
+            };
+            canvas.blit([0; 2], [side; 2], &atlas.pixels());
+            self.canvas = Some((canvas, seq));
         }
-        let side = system.atlas().side();
-        self.page = UiTexturePage::owned([side; 2], system.atlas().pixels()).ok();
-        self.patch_seq = Some(seq);
+        self.page = self.canvas.as_mut().map(|(canvas, _)| canvas.publish());
         true
     }
 }
