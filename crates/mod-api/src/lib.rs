@@ -1,9 +1,6 @@
 //! Guest SDK for player mods, generated from the same `extension` WIT contract used by the host.
 //! A server Experience's client part uses `experience-sdk`'s `client` feature instead.
 
-/// Shared per-callback write limit for each import group, including environment setters.
-pub const MAX_IMPORT_WRITES: u32 = 8;
-
 /// Maximum use-item attempts per callback, including refused calls.
 pub const MAX_USE_ITEM_CALLS: u32 = 1;
 
