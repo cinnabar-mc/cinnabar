@@ -20,7 +20,7 @@ pub(crate) mod ordered;
 mod requested_breaks;
 pub(crate) mod server_swings;
 
-use crate::interaction_override::ModInteraction;
+use crate::{interaction_override::ModInteraction, ordered_interactions::DispatchPhase};
 use client_shell::ui_resources::UiRuntimeResource;
 use {
     client_interaction::movement::{
@@ -107,6 +107,7 @@ pub(crate) struct LocalCues<'w> {
 /// State shared by attack admission and held mining.
 #[derive(SystemParam)]
 struct AttackState<'w> {
+    target: Res<'w, MeleeTarget>,
     runtime: ResMut<'w, MeleeRuntime>,
     mining: ResMut<'w, client_interaction::survival_mining::SurvivalMiningRuntime>,
     swings: ResMut<'w, SwingTracker>,
@@ -255,26 +256,42 @@ pub(crate) fn produce_attacks(
     world: &mut bevy::prelude::World,
     mut windows: bevy::prelude::Local<crate::ordered_interactions::PrimaryWindows>,
 ) {
-    crate::ordered_interactions::drain(
-        world,
-        crate::ordered_interactions::DispatchPhase::BeforeMovement,
-        &mut windows,
-    );
-    crate::ordered_interactions::run_cached(world, maintain_attacks, ())
+    crate::ordered_interactions::drain(world, DispatchPhase::BeforeMovement, &mut windows);
+    crate::ordered_interactions::run_cached(world, maintain_attacks, DispatchPhase::BeforeMovement)
         .expect("attack maintenance resources");
+}
+
+/// Retry only the press that was waiting for equipment, using this frame's original pick.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn resume_unordered_press(world: &mut bevy::prelude::World) {
+    if world
+        .get_resource::<MeleeTarget>()
+        .is_some_and(|target| target.attack.is_some())
+        && world
+            .get_resource::<MeleeRuntime>()
+            .is_some_and(MeleeRuntime::press_pending)
+    {
+        crate::ordered_interactions::run_cached(
+            world,
+            maintain_attacks,
+            DispatchPhase::AfterMovement,
+        )
+        .expect("deferred attack resources");
+    }
 }
 
 /// Admits attack presses and their mining carriers through one ordered queue.
 fn maintain_attacks(
+    bevy::prelude::In(phase): bevy::prelude::In<DispatchPhase>,
     mut player: ResMut<client_state::PlayerRuntime>,
     mut context: MeleeContext,
-    target: Res<MeleeTarget>,
     state: AttackState,
     mut movement: ResMut<MovementTicker>,
     mut view: ResMut<client_presentation::local_player::LocalViewPose>,
     mut cues: LocalCues,
 ) {
     let AttackState {
+        target,
         mut runtime,
         mut mining,
         mut swings,
@@ -406,38 +423,50 @@ fn maintain_attacks(
                 .unwrap_or_default();
             state
         });
-    let admitted = gameplay::melee::admit_attack_frame(
-        &mut runtime,
-        &mut mining,
-        &mut swings,
-        &mut movement,
-        gameplay::melee::AttackFrame {
-            attack,
-            mining_target: destroy.as_ref(),
-            attack_held,
-            allow_mining_start,
-            authority,
-            now_millis,
-            local_runtime_id,
+    let frame = gameplay::melee::AttackFrame {
+        attack,
+        mining_target: destroy.as_ref(),
+        attack_held,
+        allow_mining_start,
+        authority,
+        now_millis,
+        local_runtime_id,
+    };
+    let effects = gameplay::melee::AttackEffects {
+        send: |packets| {
+            network.send_inventory_packets(crosshair::capture_packets(packets, capture))
         },
-        gameplay::melee::AttackEffects {
-            send: |packets| {
-                network.send_inventory_packets(crosshair::capture_packets(packets, capture))
-            },
-            swing_duration: |tick| swing_duration(effects.mining_tick(tick, completed_tick).0),
-            request_id: |slot, damage| {
-                player
-                    .inventory
-                    .ledger_mut()
-                    .begin_mining_request(slot, damage)
-            },
-            predict_break: |position| {
-                if let Some(stream) = world.stream_mut() {
-                    stream.predict_block(position, 0, stream.air_block_id());
-                }
-            },
+        swing_duration: |tick| swing_duration(effects.mining_tick(tick, completed_tick).0),
+        request_id: |slot, damage| {
+            player
+                .inventory
+                .ledger_mut()
+                .begin_mining_request(slot, damage)
         },
-    );
+        predict_break: |position| {
+            if let Some(stream) = world.stream_mut() {
+                stream.predict_block(position, 0, stream.air_block_id());
+            }
+        },
+    };
+    let admitted = match phase {
+        DispatchPhase::BeforeMovement => gameplay::melee::admit_attack_frame(
+            &mut runtime,
+            &mut mining,
+            &mut swings,
+            &mut movement,
+            frame,
+            effects,
+        ),
+        DispatchPhase::AfterMovement => gameplay::melee::resume_attack_press(
+            &mut runtime,
+            &mut mining,
+            &mut swings,
+            &mut movement,
+            frame,
+            effects,
+        ),
+    };
     // An empty settlement leaves the player, and the UI frame reading it, unchanged.
     if !admitted.mining.is_empty() {
         admitted
@@ -454,7 +483,9 @@ fn maintain_attacks(
         }
         cues.attack.write(attack_cue(&context, hit.runtime_id));
     }
-    requested_breaks::apply(&player, &mut context, &mut movement, active);
+    if phase == DispatchPhase::BeforeMovement {
+        requested_breaks::apply(&player, &mut context, &mut movement, active);
+    }
     for cue in mining.take_break_cues() {
         let gameplay::survival_mining::BlockBreakCue::Break {
             position,

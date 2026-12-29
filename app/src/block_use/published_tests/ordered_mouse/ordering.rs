@@ -293,12 +293,21 @@ fn flush_movement(world: &mut World) {
 #[test]
 fn ordered_mouse_mod_selection_waits_for_older_movement_before_attack_or_use() {
     use protocol::test_support::packets::equipment;
-    for button in [MouseButton::Left, MouseButton::Right] {
+    for (button, ordered) in [
+        (MouseButton::Left, true),
+        (MouseButton::Right, true),
+        (MouseButton::Left, false),
+    ] {
         let (mut world, mut captured) = selection_fixture();
         world.init_resource::<crate::modding::inventory::DeferredSelection>();
         older_tick(&mut world);
-        tap(&mut world, button);
-        route_mouse(&mut world, button, &[], |_| {});
+        if ordered {
+            tap(&mut world, button);
+            route_mouse(&mut world, button, &[], |_| {});
+        } else {
+            let input = hold(&mut world, &mut Default::default(), vec![], vec![1]);
+            assert!(input.ordered.is_none());
+        }
         world
             .run_system_cached_with(crate::modding::inventory::apply_selection, 1)
             .unwrap();
@@ -331,14 +340,25 @@ fn ordered_mouse_mod_selection_waits_for_older_movement_before_attack_or_use() {
             .iter()
             .position(|p| equipment(p).is_some_and(|report| report.selected_slot == 1))
             .unwrap();
-        let hand = packets
+        let hands: Vec<_> = packets
             .iter()
-            .position(|p| {
-                observe_transaction(p)
-                    .is_some_and(|tx| tx.actor_use().is_some_and(|actor| actor.slot == 1))
+            .enumerate()
+            .filter_map(|(index, packet)| {
+                let transaction = observe_transaction(packet)?;
+                let actor = transaction.actor_use()?;
+                Some((index, actor.runtime_id, actor.slot, actor.action))
             })
-            .unwrap();
-        assert!(movement < selection && selection < hand, "{button:?}");
+            .collect();
+        assert_eq!(hands.len(), 1, "{button:?} ordered={ordered}: {hands:?}");
+        let (hand, actor, slot, action) = hands[0];
+        assert_eq!((actor, slot), (99, 1));
+        if button == MouseButton::Left {
+            assert_eq!(action, Some(ActorUseAction::Attack));
+        }
+        assert!(
+            movement < selection && selection < hand,
+            "{button:?} ordered={ordered}"
+        );
     }
 }
 
@@ -774,4 +794,34 @@ fn unordered_mod_selection_resumes_the_skipped_actor_press_once_after_movement()
         matches!(hands.as_slice(), [(index, 1)] if *index > selection),
         "{hands:?}"
     );
+}
+
+#[test]
+fn unordered_mod_selection_leaves_unchanged_resources_clean_while_waiting_or_reselecting() {
+    use client_interaction::item_use::ItemUseRuntime;
+    let (mut world, _) = selection_fixture();
+    world.init_resource::<crate::modding::inventory::DeferredSelection>();
+    older_tick(&mut world);
+    let ticks = |world: &World| {
+        (
+            world
+                .resource_ref::<client_state::PlayerRuntime>()
+                .last_changed(),
+            world.resource_ref::<UiRuntimeResource>().last_changed(),
+            world.resource_ref::<ItemUseRuntime>().last_changed(),
+        )
+    };
+    let before = ticks(&world);
+    for slot in [0, 1, 0] {
+        world
+            .run_system_cached_with(crate::modding::inventory::apply_selection, slot)
+            .unwrap();
+        assert_eq!(ticks(&world), before);
+        assert_eq!(
+            world
+                .resource::<crate::modding::inventory::DeferredSelection>()
+                .pending(),
+            slot == 1
+        );
+    }
 }

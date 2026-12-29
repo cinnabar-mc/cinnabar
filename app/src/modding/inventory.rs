@@ -47,6 +47,28 @@ impl DeferredSelection {
         }
     }
 
+    /// Observe a choice without marking the player, item use or UI as changed.
+    fn stage(
+        &mut self,
+        owner: u64,
+        observed: (u64, i32),
+        slot: u8,
+        scope: Option<(u64, i32)>,
+        player: &player_state::PlayerState,
+    ) -> Result<(), InventoryGestureError> {
+        if scope != Some(observed) {
+            return Err(InventoryGestureError::AuthorityUnavailable);
+        }
+        self.0 = Some(Selection {
+            owner,
+            scope: observed,
+            slot,
+            replaces: player.selected_hotbar_slot(),
+            choice_revision: player.inventory.hotbar_choice_revision(),
+        });
+        Ok(())
+    }
+
     /// Discard superseded choices before deciding whether later hand actions must wait.
     fn take_ready(
         &mut self,
@@ -87,6 +109,7 @@ impl DeferredSelection {
         }
     }
 
+    #[cfg(test)]
     fn settle(
         &mut self,
         scope: Option<(u64, i32)>,
@@ -198,9 +221,9 @@ pub(super) fn apply_inventory_requests(
 fn apply_request(
     (owner, request): (u64, &InventoryRequest),
     scope: Option<(u64, i32)>,
-    player: &mut player_state::PlayerState,
-    ui: &mut client_ui::ui_runtime::UiRuntime,
-    item_use: &mut ItemUseRuntime,
+    player: &mut ResMut<client_state::PlayerRuntime>,
+    ui: &mut ResMut<UiRuntimeResource>,
+    item_use: &mut ResMut<ItemUseRuntime>,
     movement: &MovementTicker,
     deferred: &mut DeferredSelection,
 ) -> Result<(), InventoryGestureError> {
@@ -210,24 +233,12 @@ fn apply_request(
             dimension,
             slot,
         } => {
-            if scope != Some((*session, *dimension)) {
-                return Err(InventoryGestureError::AuthorityUnavailable);
-            }
-            deferred.0 = Some(Selection {
-                owner,
-                scope: (*session, *dimension),
-                slot: *slot,
-                replaces: player.selected_hotbar_slot(),
-                choice_revision: player.inventory.hotbar_choice_revision(),
-            });
-            deferred.settle(scope, player, item_use, movement);
+            deferred.stage(owner, (*session, *dimension), *slot, scope, player)?;
+            deferred.settle_tracked(scope, player, item_use, movement);
             return Ok(());
         }
         InventoryRequest::SwapOffhand { session, slot } => {
-            if Some(*session) != scope.map(|(session, _)| session) {
-                return Err(InventoryGestureError::AuthorityUnavailable);
-            }
-            ui.mod_swap_offhand(player, *slot)
+            swap_offhand(*session, *slot, scope, player, ui)
         }
         InventoryRequest::CreativeTake {
             identifier,
@@ -237,6 +248,19 @@ fn apply_request(
         InventoryRequest::FillRecipe { network_id } => ui.mod_fill_recipe(player, *network_id),
     }
     .map(|_| ())
+}
+
+fn swap_offhand(
+    session: u64,
+    slot: u8,
+    scope: Option<(u64, i32)>,
+    player: &mut player_state::PlayerState,
+    ui: &mut client_ui::ui_runtime::UiRuntime,
+) -> Result<i32, InventoryGestureError> {
+    if Some(session) != scope.map(|(session, _)| session) {
+        return Err(InventoryGestureError::AuthorityUnavailable);
+    }
+    ui.mod_swap_offhand(player, slot)
 }
 
 /// Applies one committed selection for the current world through the production request path.
@@ -319,38 +343,16 @@ mod tests {
     #[test]
     fn offhand_requests_use_actor_sessions_and_refuse_stale_or_disconnected_requests() {
         use inventory::inventory_ledger::InventoryTarget;
-        let request = InventoryRequest::SwapOffhand {
-            session: 7,
-            slot: 20,
-        };
         let mut player = player();
         let mut ui = client_ui::ui_runtime::UiRuntime::new(1);
-        let mut item_use = ItemUseRuntime::default();
         for actor_session in [None, Some(8), Some(player.facts.session_id())] {
             assert_eq!(
-                apply_request(
-                    (1, &request),
-                    actor_session.map(|id| (id, 0)),
-                    &mut player,
-                    &mut ui,
-                    &mut item_use,
-                    &MovementTicker::default(),
-                    &mut DeferredSelection::default(),
-                ),
+                swap_offhand(7, 20, actor_session.map(|id| (id, 0)), &mut player, &mut ui),
                 Err(InventoryGestureError::AuthorityUnavailable)
             );
             assert_eq!(player.inventory.ledger().pending_request_count(), 0);
         }
-        apply_request(
-            (1, &request),
-            Some((7, 0)),
-            &mut player,
-            &mut ui,
-            &mut item_use,
-            &MovementTicker::default(),
-            &mut DeferredSelection::default(),
-        )
-        .unwrap();
+        swap_offhand(7, 20, Some((7, 0)), &mut player, &mut ui).unwrap();
         let ledger = player.inventory.ledger();
         assert!(ledger.displayed_stack(20).is_none());
         assert_eq!(
@@ -371,22 +373,9 @@ mod tests {
         movement: &MovementTicker,
         deferred: &mut DeferredSelection,
     ) -> Result<(), InventoryGestureError> {
-        apply_request(
-            (
-                1,
-                &InventoryRequest::SelectHotbar {
-                    session: 7,
-                    dimension: 1,
-                    slot,
-                },
-            ),
-            scope,
-            player,
-            &mut client_ui::ui_runtime::UiRuntime::new(1),
-            &mut ItemUseRuntime::default(),
-            movement,
-            deferred,
-        )
+        deferred.stage(1, (7, 1), slot, scope, player)?;
+        deferred.settle(scope, player, &mut ItemUseRuntime::default(), movement);
+        Ok(())
     }
 
     #[test]
