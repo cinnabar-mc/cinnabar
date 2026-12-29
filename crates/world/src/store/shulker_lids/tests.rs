@@ -300,3 +300,18 @@ fn a_lid_that_closes_after_one_step_still_shows_that_step() {
         assert_eq!(reach(&store, key, now + 2), 0.0, "restarts: {restarts}");
     }
 }
+
+/// Restarting the simulation clock at tick zero preserves the pre-step reach on tick zero and the
+/// next step on tick one.
+#[test]
+fn a_clock_that_restarts_at_zero_keeps_the_current_reach() {
+    let (mut store, key) = stored_box();
+    store.turn_shulker_lid(key, true).unwrap();
+    store.set_simulation_tick(15).unwrap();
+    let current = reach(&store, key, 15);
+    let next = reach(&store, key, 16);
+    assert!(current > 0.0 && next > current, "{current} -> {next}");
+    store.set_simulation_tick(0).unwrap();
+    assert_eq!(reach(&store, key, 0), current);
+    assert_eq!(reach(&store, key, 1), next);
+}

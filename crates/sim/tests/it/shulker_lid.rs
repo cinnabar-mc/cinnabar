@@ -187,3 +187,21 @@ fn a_replayed_tick_meets_the_lid_as_it_was() {
     assert_eq!(top(200), 9.0);
     assert_eq!(top(201), 9.0);
 }
+
+/// Fallback picks without compiled selection shapes stay on the closed cube while the lid opens.
+#[test]
+fn fallback_picks_keep_the_closed_cube() {
+    let (mut store, registry) = opening_box(1);
+    store.set_simulation_tick(130).unwrap();
+    let world = PaletteWorld::new(&store, &registry, 0, Default::default());
+    let hit = world
+        .block_interaction_ray_current(Vec3::new(8.5, 9.75, 8.5), Vec3::new(0.0, -1.0, 0.0), 2.0)
+        .unwrap()
+        .expect("closed shulker box hit");
+    assert_eq!(hit.block_pos, [8, 8, 8]);
+    assert!(
+        (hit.hit_world.y - 9.0).abs() < 1e-6,
+        "expected closed top at y=9.0, got {}",
+        hit.hit_world.y
+    );
+}

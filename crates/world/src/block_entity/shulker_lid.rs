@@ -68,16 +68,14 @@ impl ShulkerLid {
         Self {
             anchor_tick: tick,
             anchor_open: self.open_after(from).to_bits(),
-            before_anchor: self.open_after(from.saturating_sub(1)).to_bits(),
+            before_anchor: self.open_before(from).to_bits(),
             ..self
         }
     }
 
     /// Whether the box is a plain cube on `tick` and stays one without another event.
     pub(crate) fn rests_shut(self, tick: u64) -> bool {
-        !self.opening
-            && self.open_after(tick.saturating_sub(1)) == 0.0
-            && self.open_after(tick) == 0.0
+        !self.opening && self.open_before(tick) == 0.0 && self.open_after(tick) == 0.0
     }
 
     /// The direction the box stretches in.
@@ -97,8 +95,16 @@ impl ShulkerLid {
     /// Blocks by which the box reaches out of its cell on `tick`.
     #[must_use]
     pub fn reach_at(self, tick: u64) -> f32 {
-        let shut = 1.0 - self.open_after(tick.saturating_sub(1));
+        let shut = 1.0 - self.open_before(tick);
         (1.0 - shut * shut * shut) * 0.5
+    }
+
+    /// The share the lid was open before `tick` moved it.
+    fn open_before(self, tick: u64) -> f32 {
+        tick.checked_sub(1).map_or_else(
+            || f32::from_bits(self.before_anchor),
+            |previous| self.open_after(previous),
+        )
     }
 
     /// The share the lid is open once `tick` has moved it.

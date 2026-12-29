@@ -410,7 +410,7 @@ impl TerrainSampler {
             return Ok(std::borrow::Cow::Borrowed(&[]));
         }
         if physics.pick_shapes.is_none() {
-            return world.block_collision_shapes(position, physics, unit(position));
+            return world.block_fallback_pick_shapes(position, physics, unit(position));
         }
         if let Some(owner) = world.actor_selection_owner(position, physics)? {
             self.owner_column(world, owner)?;

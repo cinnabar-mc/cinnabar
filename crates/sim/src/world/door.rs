@@ -118,6 +118,21 @@ impl PaletteWorld<'_> {
         ]))
     }
 
+    /// Resolves fallback pick geometry for blocks without compiled selection shapes.
+    ///
+    /// Shulker boxes keep their closed cube for picks even while their collision box stretches.
+    pub(super) fn block_fallback_pick_shapes<'a>(
+        &self,
+        position: [i32; 3],
+        physics: &'a BlockPhysics,
+        query: Aabb,
+    ) -> Result<Cow<'a, [Aabb]>, WorldQueryError> {
+        if physics.shulker_box {
+            return Ok(Cow::Borrowed(&physics.shapes));
+        }
+        self.block_collision_shapes(position, physics, query)
+    }
+
     /// The box of the shulker box at `position` while its lid reaches out of the cell. `None`
     /// unless `physics` is that of the cell's primary block: the actor can outlive a predicted
     /// break, and water shares its cell.
