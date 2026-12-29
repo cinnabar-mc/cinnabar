@@ -293,12 +293,16 @@ fn flush_movement(world: &mut World) {
 #[test]
 fn ordered_mouse_mod_selection_waits_for_older_movement_before_attack_or_use() {
     use protocol::test_support::packets::equipment;
-    for (button, ordered) in [
-        (MouseButton::Left, true),
-        (MouseButton::Right, true),
-        (MouseButton::Left, false),
+    for (button, ordered, eating) in [
+        (MouseButton::Left, true, false),
+        (MouseButton::Right, true, false),
+        (MouseButton::Left, false, false),
+        (MouseButton::Left, false, true),
     ] {
         let (mut world, mut captured) = selection_fixture();
+        if eating {
+            attack_while_using_tests::start_eating(&mut world);
+        }
         world.init_resource::<crate::modding::inventory::DeferredSelection>();
         older_tick(&mut world);
         if ordered {

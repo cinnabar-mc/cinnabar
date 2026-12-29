@@ -45,6 +45,8 @@ pub(crate) struct MeleeTarget {
         simulation_clock::identity::PositionAuthorityGeneration,
     )>,
     pub(crate) attack: Option<crosshair::ResolvedTarget>,
+    /// This pick preceded a pending selection, so it still needs the new hand's rules.
+    waiting_for_hand: bool,
     /// What this frame's ray found, whether or not an attack may press on it.
     pub(crate) crosshair: Option<gameplay::melee::Crosshair>,
     hover: Option<hover::HoverReport>,
@@ -97,6 +99,22 @@ pub(crate) struct MeleeContext<'w, 's> {
     pub(crate) physics: Option<Res<'w, client_interaction::movement::LocalPhysicsController>>,
 }
 
+impl MeleeContext<'_, '_> {
+    /// The current hand may still belong to a previous slot until movement drains.
+    fn selection_pending(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.deferred
+                .as_deref()
+                .is_some_and(crate::modding::inventory::DeferredSelection::pending)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            false
+        }
+    }
+}
+
 /// Locally predicted sounds an attack frame voices: mining break cues and actor attacks.
 #[derive(SystemParam)]
 pub(crate) struct LocalCues<'w> {
@@ -141,6 +159,7 @@ pub(crate) fn prepare_melee(
         return;
     }
     target.attack = None;
+    target.waiting_for_hand = false;
     target.hover = None;
     let picked = target.frames.prepare(
         &player_runtime,
@@ -190,16 +209,20 @@ pub(crate) fn prepare_melee(
     let now_millis = u64::try_from(context.time.elapsed().as_millis()).unwrap_or(u64::MAX);
     let focused =
         !context.focus.menu_visible && context.windows.single().is_ok_and(|window| window.focused);
+    // Keep the published pick while a new slot waits. Only the hand that wins
+    // the selection can veto the attack or turn a block hit into an item attack.
+    let waiting = ordered.is_none() && context.selection_pending();
     if let Err(reason) = press_admission(
         focused && !context.focus.ui_focused,
         player_runtime.facts.player_game_mode(),
-        item_use.vetoes_build_action(
-            &player_runtime,
-            context
-                .client_world
-                .stream()
-                .map(|stream| stream.authority()),
-        ),
+        !waiting
+            && item_use.vetoes_build_action(
+                &player_runtime,
+                context
+                    .client_world
+                    .stream()
+                    .map(|stream| stream.authority()),
+            ),
     ) {
         drop(reason);
         runtime.cancel();
@@ -244,10 +267,13 @@ pub(crate) fn prepare_melee(
         runtime.defer(now_millis);
         return;
     };
-    picked.crosshair = runtime.observe_attack_target(
-        picked.crosshair,
-        item_timing.is_some_and(|timing| timing.piercing_weapon),
-    );
+    target.waiting_for_hand = waiting;
+    if !waiting {
+        picked.crosshair = runtime.observe_attack_target(
+            picked.crosshair,
+            item_timing.is_some_and(|timing| timing.piercing_weapon),
+        );
+    }
     target.attack = Some(picked);
 }
 
@@ -266,7 +292,7 @@ pub(crate) fn produce_attacks(
 pub(crate) fn resume_unordered_press(world: &mut bevy::prelude::World) {
     if world
         .get_resource::<MeleeTarget>()
-        .is_some_and(|target| target.attack.is_some())
+        .is_some_and(|target| target.waiting_for_hand && target.attack.is_some())
         && world
             .get_resource::<MeleeRuntime>()
             .is_some_and(MeleeRuntime::press_pending)
@@ -308,19 +334,27 @@ fn maintain_attacks(
         {
             return None;
         }
-        #[cfg(not(target_arch = "wasm32"))]
-        if context
-            .deferred
-            .as_deref()
-            .is_some_and(crate::modding::inventory::DeferredSelection::pending)
-        {
+        if context.selection_pending() {
             return None;
         }
-        let picked = target.attack?;
+        let mut picked = target.attack?;
         let input = context.input.snapshot()?;
         let stream = context.client_world.stream()?;
         if movement.has_held_release() {
             return None;
+        }
+        if target.waiting_for_hand
+            && item_use.vetoes_build_action(&player, Some(stream.authority()))
+        {
+            runtime.cancel();
+            return None;
+        }
+        let item = selected_attack_timing(&player, &context.client_world);
+        if target.waiting_for_hand {
+            picked.crosshair = runtime.observe_attack_target(
+                picked.crosshair,
+                item.is_some_and(|timing| timing.piercing_weapon),
+            );
         }
         let selection = hand_interaction_selection(&player)?;
         let sample = runtime.between_ticks_press(&movement).or_else(|| {
@@ -331,7 +365,6 @@ fn maintain_attacks(
                 now_millis,
             )
         })?;
-        let item = selected_attack_timing(&player, &context.client_world);
         Some((
             picked.crosshair,
             PressContext {

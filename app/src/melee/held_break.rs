@@ -121,12 +121,7 @@ pub(super) fn allows_start(
     item_use: &ItemUseRuntime,
     movement: &MovementTicker,
 ) -> bool {
-    #[cfg(not(target_arch = "wasm32"))]
-    if context
-        .deferred
-        .as_deref()
-        .is_some_and(crate::modding::inventory::DeferredSelection::pending)
-    {
+    if context.selection_pending() {
         return false;
     }
     context.ordered.as_deref().is_none_or(|ordered| {
