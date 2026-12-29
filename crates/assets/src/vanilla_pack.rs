@@ -124,7 +124,7 @@ impl PackPaths {
     }
 
     /// Removes staging directories that killed runs abandoned beside this cache or another pack
-    /// version's; returns how many. Skips a version that any process is extracting.
+    /// version's; returns how many. Skips linked versions and any that a process is extracting.
     pub fn reclaim_stale_staging(&self) -> usize {
         let (Some(name), Some(versions)) = (
             self.cache.file_name(),
@@ -132,6 +132,9 @@ impl PackPaths {
         ) else {
             return 0;
         };
+        if !publish::is_real_directory(versions) {
+            return 0;
+        }
         fs::read_dir(versions).map_or(0, |versions| {
             versions
                 .flatten()

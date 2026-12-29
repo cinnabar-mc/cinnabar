@@ -13,6 +13,19 @@ fn staging_prefix(cache: &Path) -> Option<String> {
     Some(format!("{}.extracting", cache.file_name()?.to_str()?))
 }
 
+/// Whether `name` has the `<prefix>-<pid>-<nanos>` form that [`Staging::create`] makes.
+fn is_staging_name(name: &str, prefix: &str) -> bool {
+    let number = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    name.strip_prefix(prefix)
+        .and_then(|rest| rest.strip_prefix('-')?.split_once('-'))
+        .is_some_and(|(pid, nanos)| number(pid) && number(nanos))
+}
+
+/// Whether `path` itself is a directory, not a link to one.
+pub(super) fn is_real_directory(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|entry| entry.is_dir())
+}
+
 /// The lock every extraction beside `cache` shares. Its file stays for good: a replaced one would
 /// let two processes hold different locks.
 fn open_lock(cache: &Path) -> Option<File> {
@@ -60,24 +73,27 @@ impl Drop for Staging {
 }
 
 /// Removes the staging that killed runs left beside `cache`, unless something is extracting there
-/// now; returns how many directories were removed.
+/// now; returns how many directories were removed. Never follows a link.
 pub(crate) fn reclaim_abandoned(cache: &Path) -> usize {
     let (Some(prefix), Some(parent)) = (staging_prefix(cache), cache.parent()) else {
         return 0;
     };
+    if !is_real_directory(parent) {
+        return 0;
+    }
     let Ok(children) = fs::read_dir(parent) else {
         return 0;
     };
     let staging: Vec<PathBuf> = children
         .flatten()
-        .filter(|child| child.file_type().is_ok_and(|kind| kind.is_dir()))
         .filter(|child| {
             child
                 .file_name()
                 .to_str()
-                .is_some_and(|name| name.starts_with(&prefix))
+                .is_some_and(|name| is_staging_name(name, &prefix))
         })
         .map(|child| child.path())
+        .filter(|path| is_real_directory(path))
         .collect();
     if staging.is_empty() {
         return 0;

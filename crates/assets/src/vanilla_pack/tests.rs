@@ -2,6 +2,7 @@ use std::{
     fs::{self, File},
     io::Write,
     path::Path,
+    sync::Mutex,
 };
 
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
@@ -361,18 +362,81 @@ fn every_abandoned_staging_directory_is_reclaimed() {
     assert!(!versions.join("older/full.extracting-3-3").exists());
 }
 
-/// Another launch or build beside the same cache must not delete files still being written.
+/// Another launch or build beside the same cache must not delete files still being written, but a
+/// directory of the same name left by a killed run must go.
 #[test]
 fn a_running_extraction_keeps_its_staging() {
     let fixture = Fixture::new();
     fixture.write_zip(|zip| pack(zip, ""));
+    let staging = Mutex::new(Vec::new());
     let unpacked = unpack(&fixture.paths, &UnpackLimits::PINNED, &|| {
         assert_eq!(fixture.paths.reclaim_stale_staging(), 0);
-        assert!(!fixture.parent_entries().is_empty());
+        *staging.lock().unwrap() = fixture.parent_entries();
         false
     });
     assert_eq!(unpacked.unwrap(), Unpacked::Published);
     assert_eq!(fixture.parent_entries(), ["full"]);
+
+    let [name] = <[String; 1]>::try_from(staging.into_inner().unwrap()).unwrap();
+    fs::create_dir(fixture.paths.cache.with_file_name(name)).unwrap();
+    assert_eq!(fixture.paths.reclaim_stale_staging(), 1);
+}
+
+/// Cleanup deletes whole trees, so a player's own copy beside the cache must not look like staging.
+#[test]
+fn directories_that_extraction_never_names_are_kept() {
+    let fixture = Fixture::new();
+    let mut names = [
+        "full.extracting",
+        "full.extracting-",
+        "full.extracting-1",
+        "full.extracting-1-",
+        "full.extracting-1-1-1",
+        "full.extracting-1-1.old",
+        "full.extracting-1-backup",
+        "full.extracting-backup",
+        "full.extracting-backup-1",
+        "full.extracting1-1",
+    ];
+    for name in names {
+        fs::create_dir_all(fixture.paths.cache.with_file_name(name).join("mine")).unwrap();
+    }
+    assert_eq!(fixture.paths.reclaim_stale_staging(), 0);
+    let mut kept = fixture.parent_entries();
+    kept.sort();
+    names.sort_unstable();
+    assert_eq!(kept, names);
+}
+
+/// A linked version, staging directory or pack folder can lead anywhere on the disk.
+#[cfg(unix)]
+#[test]
+fn cleanup_never_follows_links() {
+    use std::os::unix::fs::symlink;
+    let fixture = Fixture::new();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let target = elsewhere.path().join("pack/full.extracting-1-1");
+    fs::create_dir_all(target.join("mine")).unwrap();
+    let version = fixture.paths.cache.parent().unwrap();
+    fs::create_dir_all(version).unwrap();
+    symlink(
+        elsewhere.path().join("pack"),
+        version.with_file_name("linked"),
+    )
+    .unwrap();
+    symlink(&target, version.join("full.extracting-2-2")).unwrap();
+    assert_eq!(fixture.paths.reclaim_stale_staging(), 0);
+    assert!(target.join("mine").is_dir());
+    assert!(version.join("full.extracting-2-2").is_symlink());
+
+    let versions = elsewhere.path().join("linked-versions");
+    symlink(elsewhere.path(), &versions).unwrap();
+    let paths = PackPaths {
+        cache: versions.join("pack/full"),
+        ..fixture.paths.clone()
+    };
+    assert_eq!(paths.reclaim_stale_staging(), 0);
+    assert!(target.join("mine").is_dir());
 }
 
 #[test]
