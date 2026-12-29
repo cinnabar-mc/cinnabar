@@ -381,11 +381,11 @@ fn a_failed_rewind_does_not_return_to_where_the_player_moved_on_from() {
     }
 }
 
-/// Flags still queued when a life or world ends never reach the next one, and a game-mode change
-/// that stops item use outlasts the flags before it.
+/// Flags still queued when a life ends never reach the next one, while a dimension change keeps
+/// them with the player. A game-mode change that stops item use outlasts the flags before it.
 #[test]
-fn queued_flags_end_with_the_world_they_arrived_in() {
-    for crossed in [false, true] {
+fn queued_flags_end_with_the_life_they_arrived_in() {
+    for crossed in ["nothing", "dimension", "life"] {
         let (mut physics, mut ticker) = walked_physics(3);
         let flags = client_world::MovementFlagUpdate {
             gliding: Some(true),
@@ -397,15 +397,21 @@ fn queued_flags_end_with_the_world_they_arrived_in() {
             value: 1.0,
         });
         physics.defer_actor_data(0, flags, Some(small));
-        if crossed {
-            physics.discard_server_flag_writes();
+        match crossed {
+            "dimension" => physics.carry_server_flag_writes(),
+            "life" => physics.discard_server_flag_writes(),
+            _ => {}
         }
         crate::movement::settle_server_writes(&mut ticker, &mut physics, &WORLD);
-        assert_eq!(physics.mode() == sim::MovementMode::Gliding, !crossed);
+        assert_eq!(
+            physics.mode() == sim::MovementMode::Gliding,
+            crossed != "life",
+            "crossed {crossed}"
+        );
         assert_eq!(
             physics.collision_size(),
             Some([sim::PLAYER_WIDTH as f32, 1.0]),
-            "the size stays"
+            "the size stays through {crossed}"
         );
     }
     for stopped in [false, true] {

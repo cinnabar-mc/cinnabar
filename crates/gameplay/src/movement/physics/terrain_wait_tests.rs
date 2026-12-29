@@ -659,6 +659,66 @@ fn a_wait_in_water_keeps_the_controls_unslowed() {
     }
 }
 
+/// Sprints forward on the ground for five ticks, then loads a dimension for `loading` while its
+/// terrain is still missing. Also returns the last sample before the loading.
+fn sprinted_into_loading(
+    loading: Duration,
+) -> (LocalPhysicsController, Ground, PhysicsMovementSample) {
+    let world = Ground::default();
+    let mut physics = LocalPhysicsController::default();
+    physics.reanchor_network_position([0.5, PLAYER_NETWORK_OFFSET, 0.5], 100, true);
+    let (mut input, mut context) = walking(0.0);
+    input.sprinting = true;
+    context.input.sprint_down = true;
+    let mut walked = tick(&mut physics, (input, context), &world).unwrap();
+    for _ in 1..5 {
+        walked = tick(&mut physics, (input, context), &world).unwrap();
+    }
+    assert!(walked.processed.sprinting);
+    physics.advance_dimension_wait(
+        loading,
+        0.0,
+        PhysicsSampleContext::default(),
+        sim::CollisionRegistry::new().identity(),
+        &mut NoMovementEffects,
+    );
+    world.missing.set(true);
+    (physics, world, walked)
+}
+
+/// Loading can end before the terrain arrives. The sprint it kept still lasts until the first
+/// tick that reads controls again, which reports the stop.
+#[test]
+fn a_sprint_kept_while_loading_outlasts_the_wait_for_terrain_behind_it() {
+    let stop = PlayerInputFlags::STOP_SPRINTING.bits();
+    let edges = stop | PlayerInputFlags::START_SPRINTING.bits();
+    let (mut physics, world, _) = sprinted_into_loading(Duration::from_millis(50));
+    for (missing, expected) in [(true, 0), (true, 0), (false, stop), (false, 0)] {
+        world.missing.set(missing);
+        let sample = tick(&mut physics, idle(), &world).unwrap();
+        assert_eq!(sample.processed.sprinting, missing, "tick {}", sample.tick);
+        assert_eq!(physics.modes.sprinting(), missing, "tick {}", sample.tick);
+        let flags = encoding::input_flags(&sample, encoding::HeldInput::default());
+        assert_eq!(flags.bits() & edges, expected, "tick {}", sample.tick);
+    }
+}
+
+/// Only a completed tick of loading lets go of the controls it held.
+#[test]
+fn a_loading_frame_without_a_tick_keeps_the_held_controls() {
+    for (loading, released) in [(Duration::ZERO, false), (Duration::from_millis(50), true)] {
+        let (mut physics, world, walked) = sprinted_into_loading(loading);
+        assert_ne!(walked.move_vector, [0.0; 2]);
+        let waited = tick(&mut physics, idle(), &world).unwrap();
+        let expected = if released {
+            [0.0; 2]
+        } else {
+            walked.move_vector
+        };
+        assert_eq!(waited.move_vector, expected, "loading {loading:?}");
+    }
+}
+
 /// The receipts of waiting ticks do not retire a released trident's launch, which runs once on
 /// the first tick with terrain.
 #[test]

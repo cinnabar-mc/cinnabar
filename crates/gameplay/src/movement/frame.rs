@@ -521,7 +521,7 @@ impl LocomotionState {
         let requested_speed;
         let frame = if let Some(hold) = frame.hold {
             self.reset();
-            movement_speed.stop_for_loading();
+            movement_speed.rebase_for_loading();
             requested_speed = movement_speed.prediction_speed();
             physics.advance_dimension_wait(
                 delta,
@@ -532,6 +532,13 @@ impl LocomotionState {
                     head_yaw,
                     camera_orientation: frame.camera_orientation,
                     input_mode,
+                    input: super::TickInput {
+                        jump,
+                        sneak,
+                        fly_up_slow,
+                        fly_down_slow,
+                        ..Default::default()
+                    },
                     ..PhysicsSampleContext::default()
                 },
                 hold.registry,
@@ -669,6 +676,7 @@ impl LocomotionState {
                         locks: facts.input_locks,
                         terrain_wait: None,
                         sprint_down: controlled.sprint_down,
+                        kept_sprint: false,
                         sneak_down: input.sneaking,
                         // A gamepad's sneak control is vanilla's toggle-sneak
                         // control under either sneak setting.

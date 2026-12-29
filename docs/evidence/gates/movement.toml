@@ -914,9 +914,9 @@ closes_when = "A second client matches retail for each."
 id = "movement-dimension-change-lifetime"
 kind = "unverified"
 gate = "P3-MOVEMENT"
-paths = ["crates/client-world/src/actor_store/unspawned_local.rs", "crates/client-world/src/authority/local_actor_lifetime.rs"]
-summary = "A dimension change keeps the local player's server-owned flags and health but resets its poses, other attributes and body size, without a retail recording that shows what survives."
-closes_when = "A retail recording through a dimension change matches the flags, attributes and size this revision keeps."
+paths = ["crates/client-world/src/actor_store/unspawned_local.rs", "crates/client-world/src/authority/local_actor_lifetime.rs", "crates/gameplay/src/committed_control.rs", "crates/gameplay/src/movement/physics/dimension_wait.rs"]
+summary = "A dimension change keeps the player's speed attributes and modifiers, ground contact, server flags, sprint, glide, sneak, swim, crawl, health and body size, and ends item use and a Riptide spin; one retail recording matches its positions and input flags while sprinting and gliding, but does not show the attributes and modifiers, a sneak, swim, crawl, item use or spin, the other server flags, health or server-set sizes."
+closes_when = "Retail recordings that change dimension with each of those states match this revision."
 
 [[gap]]
 id = "movement-end-gateway-mounts"

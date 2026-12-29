@@ -32,7 +32,8 @@ fn undrained_ui_commits_apply_bounded_backpressure_without_panicking() {
     assert_eq!(stream.take_committed_ui().len(), COMMITTED_UI_CAPACITY);
 }
 
-/// A blocked dimension change needs all three controls before it can change admission context.
+/// A blocked dimension change needs the room of a whole control batch before it can change
+/// admission context.
 #[test]
 fn dimension_change_reserves_its_entire_control_batch() {
     let mut stream = block_entity_visual_stream();
@@ -55,7 +56,7 @@ fn dimension_change_reserves_its_entire_control_batch() {
     assert_eq!(stream.take_committed_controls().len() as u64, count);
     stream.submit(count + 1, change).unwrap();
     assert_eq!(stream.lane_context().dimension, 1);
-    assert_eq!(stream.take_committed_controls().len(), 3);
+    assert_eq!(stream.take_committed_controls().len(), 1);
 }
 
 /// A held audio event reserves the last sound slot without taking a control slot.
