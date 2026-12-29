@@ -37,18 +37,18 @@ pub fn game_data_roots() -> Vec<PathBuf> {
     roots
 }
 
-/// The `minecraftpe` folder of the release profile played last, once the player has agreed to import.
+/// The `minecraftpe` folder of the release profile played last, while the player shares its client ID.
 pub(crate) fn last_played_profile(config_root: &Path) -> Option<PathBuf> {
     last_played(config_root, locations::release)
 }
 
 /// Minecraft rewrites a profile's `telemetry_info.json` at every start, which dates its last use.
-/// `locations` lists folders, so it runs only once the player has agreed.
+/// `locations` lists folders, so it runs only while the player shares the ID.
 fn last_played(
     config_root: &Path,
     locations: impl FnOnce() -> Vec<locations::Location>,
 ) -> Option<PathBuf> {
-    if !storage::accepted(config_root) {
+    if !storage::shares_client_id(config_root) {
         return None;
     }
     locations()
@@ -178,6 +178,7 @@ impl Service {
         match action {
             Action::NotNow => {
                 storage::answer(&self.config_root, false)?;
+                storage::share_client_id(&self.config_root, false)?;
                 self.preview = None;
                 self.snapshot.phase = Phase::Idle;
             }
@@ -247,6 +248,7 @@ impl Service {
                 state.servers = servers;
                 skipped += server_skips;
                 state.active = library.active().to_vec();
+                storage::share_client_id(&self.config_root, true)?;
                 self.snapshot.phase = Phase::Result;
                 self.snapshot.body = format!(
                     "Settings and servers imported; resource packs are being applied. Skipped {skipped} entries. Revert restores the previous preferences and active pack order; copied packs stay installed."
@@ -260,9 +262,11 @@ impl Service {
             Action::Revert => {
                 storage::restore(&self.config_root)?;
                 self.snapshot.phase = Phase::Revert;
-                self.snapshot.body = "Restore the settings, server list and active pack order saved before the last import? This also replaces changes you made since that import. Copied packs stay installed.".to_owned();
+                self.snapshot.body = "Restore the settings, server list and active pack order saved before the last import, and stop sending Minecraft's client ID? This also replaces changes you made since that import. Copied packs stay installed.".to_owned();
             }
             Action::ConfirmRevert if self.snapshot.phase == Phase::Revert => {
+                // First, so a backup that cannot be restored still ends the sharing.
+                storage::share_client_id(&self.config_root, false)?;
                 let mut restored = storage::restore(&self.config_root)?;
                 let stack = library.stage_selection(&restored.active)?;
                 restored.active = library.active().to_vec();

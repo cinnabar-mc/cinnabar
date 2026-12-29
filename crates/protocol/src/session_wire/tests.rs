@@ -17,6 +17,7 @@ fn connect_encoding_matches_the_core_fixture() {
         target: Some(ConnectTarget::Server("play.example.net:19132".into())),
         client_cache: true,
         client_data: serde_json::json!({"DeviceOS": 7, "GameVersion": bridge::contract::GAME_VERSION}),
+        signed_in_client_random_id: None,
     };
     assert_eq!(&encode_connect(&request).unwrap()[..], CONNECT_FIXTURE);
 
@@ -402,6 +403,7 @@ fn connect_keeps_diagnostic_identity_separate_from_login_claims() {
         client_cache: false,
         client_data: serde_json::json!({}),
         join_profile_id: Some(42),
+        signed_in_client_random_id: None,
     };
     let decoded = decode_connect(&encode_connect(&request).unwrap()).unwrap();
     assert_eq!(decoded.join_profile_id, Some(42));

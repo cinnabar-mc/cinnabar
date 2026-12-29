@@ -904,9 +904,84 @@ fn last_played_profile_needs_consent_and_follows_minecrafts_last_start() {
     let unasked = || panic!("folders were listed without consent");
 
     assert_eq!(last_played(&config, unasked), None);
-    storage::answer(&config, false).unwrap();
-    assert_eq!(last_played(&config, unasked), None);
-    storage::answer(&config, true).unwrap();
+    for answer in [false, true] {
+        storage::answer(&config, answer).unwrap();
+        assert_eq!(last_played(&config, unasked), None);
+    }
+    storage::share_client_id(&config, true).unwrap();
     assert_eq!(last_played(&config, || vec![first, second]), Some(latest));
     assert_eq!(last_played(&config, Vec::new), None);
+}
+
+/// Gives the service's profile a client ID and the marker of Minecraft's last start.
+fn play_minecraft(service: &Service) {
+    let profile = service.locations[0].path.join("minecraftpe");
+    std::fs::write(profile.join("clientId.txt"), "42").unwrap();
+    std::fs::write(profile.join("telemetry_info.json"), "{}").unwrap();
+}
+
+/// The Minecraft client ID the next signed-in join would claim, read as after a restart.
+fn shared_client_id(service: &Service) -> Option<String> {
+    let profile = last_played(&service.config_root, || service.locations.clone())?;
+    Some(std::fs::read_to_string(profile.join("clientId.txt")).unwrap())
+}
+
+/// Previewing reads Minecraft's data but shares nothing, so cancelling at any step keeps Cinnabar's ID.
+#[test]
+fn a_cancelled_import_never_shares_minecrafts_client_id() {
+    let root = tempfile::tempdir().unwrap();
+    let mut service = service(root.path());
+    let mut library = library(root.path());
+    play_minecraft(&service);
+    for (action, phase) in [
+        (Action::Begin, Phase::Preview),
+        (Action::Close, Phase::Idle),
+        (Action::Begin, Phase::Preview),
+        (Action::Apply, Phase::ConfirmImport),
+        (Action::Close, Phase::Preview),
+        (Action::Close, Phase::Idle),
+    ] {
+        let request = Request {
+            action,
+            state: state(),
+        };
+        assert_eq!(service.act(request, &mut library).snapshot.phase, phase);
+        assert_eq!(
+            shared_client_id(&service),
+            None,
+            "{action:?} shared the client ID"
+        );
+    }
+}
+
+/// Only a confirmed import shares the ID. Cancelling a revert or a later preview keeps it, and a
+/// confirmed revert withdraws it.
+#[test]
+fn a_reverted_import_stops_sharing_minecrafts_client_id() {
+    let root = tempfile::tempdir().unwrap();
+    let mut service = service(root.path());
+    let mut library = library(root.path());
+    play_minecraft(&service);
+    for (action, shared) in [
+        (Action::Begin, false),
+        (Action::Apply, false),
+        (Action::ConfirmApply, true),
+        (Action::Begin, true),
+        (Action::Close, true),
+        (Action::Revert, true),
+        (Action::Close, true),
+        (Action::Revert, true),
+        (Action::ConfirmRevert, false),
+    ] {
+        let request = Request {
+            action,
+            state: state(),
+        };
+        service.act(request, &mut library);
+        assert_eq!(
+            shared_client_id(&service).as_deref(),
+            shared.then_some("42"),
+            "after {action:?}"
+        );
+    }
 }

@@ -3,37 +3,44 @@ package proxy
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
+	"net"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/hashimthearab/rust-mcbe/core/authcache"
 	"github.com/sandertv/gophertunnel/minecraft"
+	"github.com/sandertv/gophertunnel/minecraft/device"
+	"github.com/sandertv/gophertunnel/minecraft/protocol"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/login"
 	"golang.org/x/oauth2"
 )
 
-// A signed-in login reaches the server with retail's empty SelfSignedId; an offline login, and an
-// offline retry built from the same session, keep the derived one.
-func TestUpstreamLoginSelfSignedIDFollowsSignIn(t *testing.T) {
+// A signed-in login reaches the server with retail's IDs and empty SelfSignedId; an offline login, and an
+// offline retry built from the same session, keep the saved IDs and the SelfSignedId derived from them.
+func TestUpstreamLoginIdentityFollowsSignIn(t *testing.T) {
 	const address = "play.example.net:19132"
 	request := testSessionConnect(t)
 	var input login.ClientData
 	if err := json.Unmarshal(request.ClientData, &input); err != nil {
 		t.Fatal(err)
 	}
+	const minecraftID = -9
+	const nativeID = login.DeviceID("cce5c55d799a14039c0f3ead28b87e53")
+	profile := device.Profile{OS: protocol.DeviceWin32, Model: "Fixture", ID: "00112233445566778899aabbccddeeff"}
 	input.ClientRandomID = 7
-	input.DeviceID = "00112233445566778899aabbccddeeff"
 	input.SelfSignedID = ""
 	input.ExtraData = map[string]json.RawMessage{"FixtureClaim": json.RawMessage(`7`)}
-	input.MarkClaims("ClientRandomId", "DeviceId", "SelfSignedId")
+	input.MarkClaims("ClientRandomId", "SelfSignedId")
 	request.ClientData, _ = json.Marshal(input)
-	downstream, err := newSessionDownstream(request, nil)
+	request.SignedInClientRandomID = minecraftID
+	downstream, err := (&sessionServer{device: &profile, loginDeviceID: nativeID}).newDownstream(request)
 	if err != nil {
 		t.Fatal(err)
 	}
-	derived := login.DeriveSelfSignedID(input.ClientRandomID, string(input.DeviceID))
+	derived := login.DeriveSelfSignedID(input.ClientRandomID, string(profile.ID))
 	account := oauth2.StaticTokenSource(&oauth2.Token{AccessToken: "unused"})
 	for _, test := range []struct {
 		name         string
@@ -46,7 +53,7 @@ func TestUpstreamLoginSelfSignedIDFollowsSignIn(t *testing.T) {
 		{name: "offline", want: derived},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			target := &resolvedUpstreamTarget{address: "lan/42", lanFallback: test.lanFallback}
+			target := &resolvedUpstreamTarget{address: "lan/42", lanFallback: test.lanFallback, signedIn: downstream.sessionSignedInClaims()}
 			dialer := localHopDialer(target, address, newUpstreamDialerForAdmission(downstream, test.login, nil, nil, false), test.joins)
 			dialer.TokenSource = nil // the claims are settled; the fixture server needs no account
 			dialer.IdentityData = downstream.IdentityData()
@@ -55,6 +62,13 @@ func TestUpstreamLoginSelfSignedIDFollowsSignIn(t *testing.T) {
 			if got.SelfSignedID != test.want {
 				t.Fatalf("SelfSignedId = %q, want %q", got.SelfSignedID, test.want)
 			}
+			wantDevice, wantRandom := nativeID, int64(minecraftID)
+			if test.want != "" {
+				wantDevice, wantRandom = profile.ID, input.ClientRandomID
+			}
+			if got.DeviceID != wantDevice || got.ClientRandomID != wantRandom {
+				t.Fatalf("claimed device %q and client %d, want %q and %d", got.DeviceID, got.ClientRandomID, wantDevice, wantRandom)
+			}
 			if string(got.ExtraData["FixtureClaim"]) != "7" {
 				t.Fatal("the login lost an unknown claim")
 			}
@@ -62,6 +76,30 @@ func TestUpstreamLoginSelfSignedIDFollowsSignIn(t *testing.T) {
 	}
 	if _, leaked := downstream.ClientData().ExtraData["SelfSignedId"]; leaked {
 		t.Fatal("a signed-in login changed the session's claims")
+	}
+}
+
+// A join hands its session's signed-in IDs to the target, whose hops decide whether to claim them.
+func TestSessionJoinCarriesItsSignedInClaims(t *testing.T) {
+	profile := device.Profile{OS: protocol.DeviceWin32, Model: "Fixture", ID: "00112233445566778899aabbccddeeff"}
+	request := testSessionConnect(t)
+	request.SignedInClientRandomID = -9
+	downstream, err := newSessionDownstream(request, &profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	connections := newPreparedConnections("play.example.net:19132", nil, slog.New(slog.DiscardHandler))
+	defer connections.shutdown()
+	var got signedInClaims
+	connections.dialTarget = func(_ context.Context, target *resolvedUpstreamTarget, _ minecraft.Dialer) (upstreamSession, error) {
+		got = target.signedIn
+		return nil, net.ErrClosed
+	}
+	if _, err := connections.connect(t.Context(), downstream); !errors.Is(err, net.ErrClosed) {
+		t.Fatal(err)
+	}
+	if want := (signedInClaims{deviceID: authcache.LoginDeviceID(profile), clientRandomID: -9}); got != want {
+		t.Fatalf("signed-in claims = %+v, want %+v", got, want)
 	}
 }
 

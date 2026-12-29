@@ -75,9 +75,9 @@ impl Snapshot {
     /// Explains the first offer's scope or returns the current operation's details.
     pub fn body(&self) -> &str {
         if self.phase == Phase::ConfirmImport {
-            "Import these settings, servers and packs? You can revert this later in Settings."
+            "Import these settings, servers and packs? Servers you join while signed in will also get the client ID of the Minecraft profile you played last, so they can recognize you in both games. You can revert this later in Settings."
         } else if self.phase == Phase::Offered {
-            "Preview and import your Minecraft settings, saved servers and resource packs."
+            "Preview and import your Minecraft settings, saved servers, resource packs and client ID."
         } else {
             &self.body
         }
