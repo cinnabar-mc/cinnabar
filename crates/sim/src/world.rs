@@ -524,7 +524,8 @@ pub struct PaletteWorld<'a> {
     unloaded_collision_barriers: bool,
     actor_colliders: Option<std::sync::Arc<[ActorCollider]>>,
     mobs: Vec<Aabb>,
-    dimension_bottom: Option<i32>,
+    /// The block rows the dimension has, when known.
+    dimension_rows: Option<std::ops::Range<i32>>,
     /// Resolves the block states of the cell overlays the interaction ray also picks; without
     /// it overlays cannot be picked.
     overlay_ids: Option<&'a (dyn world::BlockIds + Sync)>,
@@ -606,7 +607,7 @@ impl<'a> PaletteWorld<'a> {
             unloaded_collision_barriers: false,
             actor_colliders: None,
             mobs: Vec::new(),
-            dimension_bottom: None,
+            dimension_rows: None,
             overlay_ids: None,
         }
     }
@@ -629,11 +630,12 @@ impl<'a> PaletteWorld<'a> {
         self
     }
 
-    /// Adds the solid floor under the dimension whose lowest block row is `bottom`, and retains
-    /// it in prediction snapshots. Without it, terrain below the dimension has no floor.
+    /// Sets the block rows the dimension has, and retains them in prediction snapshots. Movement
+    /// meets air outside them, down to a solid floor under the dimension. Without them, missing
+    /// sections block it at every height and there is no floor.
     #[must_use]
-    pub fn with_dimension_floor(mut self, bottom: i32) -> Self {
-        self.dimension_bottom = Some(bottom);
+    pub fn with_dimension_rows(mut self, rows: std::ops::Range<i32>) -> Self {
+        self.dimension_rows = Some(rows);
         self
     }
 

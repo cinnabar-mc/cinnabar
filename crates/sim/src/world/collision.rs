@@ -21,20 +21,28 @@ impl WorldCollisionIdentity {
 }
 
 impl<'a> PaletteWorld<'a> {
-    /// Keeps a mover blocked until the section holding its own position arrives.
+    /// Keeps a mover blocked while the column at its own position is absent or the block there
+    /// is the stand-in for a missing section, which a server can also place. Like in vanilla, a
+    /// received column has air outside the dimension's height, so it never blocks there.
     pub(super) fn require_movement_origin(&self, position: Vec3) -> Result<(), WorldQueryError> {
         validate_collision_query(Aabb::new(position, position))?;
-        let [x, y, z] = block_floor(position)?;
-        let section = SubChunkKey::new(self.dimension, x >> 4, y >> 4, z >> 4);
-        if self.unloaded_collision_barriers && !self.store.is_sub_chunk_loaded(section) {
-            return Err(WorldQueryError::UnloadedChunk(section.chunk()));
+        let block = block_floor(position)?;
+        if !self.unloaded_collision_barriers {
+            return Ok(());
+        }
+        let column = ChunkKey::new(self.dimension, block[0] >> 4, block[2] >> 4);
+        if self.unloaded_boundary_revision(column).is_some()
+            || Some(self.primary_runtime_id(block)?) == self.registry.unloaded_section_runtime_id
+        {
+            return Err(WorldQueryError::UnloadedChunk(column));
         }
         Ok(())
     }
 
     /// Borrows movement terrain with solid unloaded-column collision barriers.
     /// Prediction still waits for the section holding the mover's own position. Like in vanilla,
-    /// every other missing section of a received column is solid.
+    /// every other missing section of a received column is solid inside the dimension's height
+    /// and air outside it.
     #[must_use]
     pub fn for_movement(
         store: &'a ChunkStore,
@@ -75,7 +83,7 @@ impl<'a> PaletteWorld<'a> {
     /// for queries whose top is below the dimension's lowest block row, spans the query's
     /// horizontal extent and ends [`DIMENSION_FLOOR_DEPTH`] blocks under that row.
     fn dimension_floor_shape(&self, query: Aabb) -> Option<Aabb> {
-        let bottom = self.dimension_bottom?;
+        let bottom = self.dimension_rows.as_ref()?.start;
         if query.max.y >= f64::from(bottom) {
             return None;
         }
@@ -493,14 +501,14 @@ mod tests {
         assert_eq!(hits, [(Some(1), Some(true))]);
     }
 
-    /// The overworld's lowest block row, which puts its floor top at Y -104.
-    const OVERWORLD_BOTTOM: i32 = -64;
+    /// The overworld's block rows, which put its floor top at Y -104.
+    const OVERWORLD_ROWS: std::ops::Range<i32> = -64..320;
 
     #[test]
     fn dimension_floor_spans_queries_entirely_below_the_dimension() {
         let (store, registry) = terrain();
         let world =
-            PaletteWorld::for_movement(&store, &registry, 0).with_dimension_floor(OVERWORLD_BOTTOM);
+            PaletteWorld::for_movement(&store, &registry, 0).with_dimension_rows(OVERWORLD_ROWS);
         let query = Aabb::new(Vec3::new(7.7, -104.5, 7.7), Vec3::new(8.3, -102.7, 8.3));
         let boxes = world.collision_boxes(query).unwrap();
         assert_eq!(boxes.value.len(), 1);
@@ -522,7 +530,7 @@ mod tests {
     fn dimension_floor_is_absent_when_the_query_reaches_the_dimension_or_no_floor_is_set() {
         let (store, registry) = terrain();
         let floored =
-            PaletteWorld::for_movement(&store, &registry, 0).with_dimension_floor(OVERWORLD_BOTTOM);
+            PaletteWorld::for_movement(&store, &registry, 0).with_dimension_rows(OVERWORLD_ROWS);
         let reaching = Aabb::new(Vec3::new(7.7, -110.0, 7.7), Vec3::new(8.3, -64.0, 8.3));
         assert!(floored.collision_boxes(reaching).unwrap().value.is_empty());
         let below = Aabb::new(Vec3::new(7.7, -104.5, 7.7), Vec3::new(8.3, -102.7, 8.3));
@@ -543,7 +551,7 @@ mod tests {
     fn falling_players_land_on_the_floor_forty_blocks_below_the_dimension() {
         let (store, registry) = terrain();
         let world =
-            PaletteWorld::for_movement(&store, &registry, 0).with_dimension_floor(OVERWORLD_BOTTOM);
+            PaletteWorld::for_movement(&store, &registry, 0).with_dimension_rows(OVERWORLD_ROWS);
         let mut state = PlayerState::new(Vec3::new(8.0, -103.9, 8.0));
         state.velocity.y = -0.5;
         let result = Simulator::default()

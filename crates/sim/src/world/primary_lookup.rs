@@ -25,7 +25,7 @@ impl PaletteWorld<'_> {
         let key = SubChunkKey::new(self.dimension, x >> 4, y >> 4, z >> 4);
         self.record_cell_read(key)?;
         if !self.store.is_sub_chunk_loaded(key) {
-            let block = self.unloaded_section_block(key.chunk())?;
+            let block = self.unloaded_section_block(key)?;
             return Ok(if layer == 0 {
                 block
             } else {

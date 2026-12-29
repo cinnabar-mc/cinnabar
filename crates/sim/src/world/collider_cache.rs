@@ -172,7 +172,7 @@ impl PaletteWorld<'_> {
     fn shows_only_stored_terrain(&self) -> bool {
         !self.unloaded_collision_barriers
             && self.actor_colliders.is_none()
-            && self.dimension_bottom.is_none()
+            && self.dimension_rows.is_none()
             && self.read_observation.is_none()
             && self.tick() == self.store.simulation_tick()
     }

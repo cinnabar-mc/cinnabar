@@ -12,8 +12,9 @@ use super::{
 pub type CameraSegmentEntry = Result<(Option<f64>, LenientSkipCounts), WorldQueryError>;
 
 pub trait CollisionWorld {
-    /// Requires terrain at the mover's own position before prediction or anchor recovery: the
-    /// feet of a vehicle, [`crate::PLAYER_NETWORK_OFFSET`] above them for a player.
+    /// Requires terrain at the mover's own position before prediction or anchor recovery:
+    /// [`crate::PLAYER_NETWORK_OFFSET`] above the feet for a player, the network position of a
+    /// boat, and the feet of any other mount.
     /// Worlds without streamed terrain need no availability check.
     fn ensure_movement_origin(&self, _position: Vec3) -> Result<(), WorldQueryError> {
         Ok(())
