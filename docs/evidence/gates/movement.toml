@@ -650,8 +650,16 @@ id = "movement-boat-gaps"
 kind = "defect"
 gate = "P3-MOVEMENT"
 paths = ["crates/sim/src/simulator/boat.rs"]
-summary = "Missing for boats: collision with other boats, leashed momentum, snow-layer friction, touch paddle buttons, and any effect of bubble columns, honey, cobwebs, powder snow and lily pads."
+summary = "Missing for boats: collision with other boats, leashed momentum, snow-layer friction and touch paddle buttons."
 closes_when = "Each matches native."
+
+[[gap]]
+id = "movement-boat-block-effects"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/sim/src/simulator/boat_inside.rs", "crates/gameplay/src/movement/vehicle/steered.rs"]
+summary = "Steered boats touching bubble columns, honey, cobwebs, powder snow and lily pads lack matched retail recordings."
+closes_when = "Boat motion and input packets match retail for each contact and remount, including order and tick offsets."
 
 [[gap]]
 id = "movement-horse-gaps"

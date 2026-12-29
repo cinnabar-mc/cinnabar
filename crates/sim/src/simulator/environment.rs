@@ -316,7 +316,7 @@ pub(super) fn sample(
 }
 
 /// Vanilla keeps the default friction over air, such as with the feet probe past a block edge.
-fn probes_air(
+pub(super) fn probes_air(
     world: &(impl CollisionWorld + ?Sized),
     block: [i32; 3],
     identity: &mut WorldCollisionIdentity,
@@ -409,7 +409,7 @@ pub(super) struct StuckContact {
 }
 
 impl StuckContact {
-    fn of(layers: &[crate::BlockPhysicsFacts]) -> Self {
+    pub(super) fn of(layers: &[crate::BlockPhysicsFacts]) -> Self {
         let mut contact = Self::default();
         for facts in layers {
             if facts.flags.contains(BlockPhysicsFlags::COBWEB) {
@@ -492,8 +492,8 @@ fn active_surface_response(
         {
             SurfaceResponse::None
         }
-        // Carpets only redirect the jump probe.
-        SurfaceResponse::Carpet => SurfaceResponse::None,
+        // Carpets only redirect the jump probe, and lily pads only slow boats.
+        SurfaceResponse::Carpet | SurfaceResponse::LilyPad => SurfaceResponse::None,
         response => response,
     }
 }

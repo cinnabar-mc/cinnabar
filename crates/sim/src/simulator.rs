@@ -1,4 +1,5 @@
 mod boat;
+mod boat_inside;
 mod buoyancy;
 mod collision;
 mod controls;
