@@ -24,7 +24,6 @@ fn fog_defaults_on_in_older_settings_and_resets_with_video() {
 fn performance_video_options_default_persist_and_reset() {
     for (id, default) in [
         (SettingId::FastRender, 0),
-        (SettingId::FastMath, 0),
         (SettingId::Particles, 0),
         (SettingId::EntityShadows, 1),
         (SettingId::FogStart, 0),

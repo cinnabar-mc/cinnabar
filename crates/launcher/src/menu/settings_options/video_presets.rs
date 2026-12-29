@@ -162,10 +162,6 @@ const PRESET_OPTIONS: &[PresetOption] = &[
         values: [Fixed(1), Fixed(1), Default, Default, Default],
     },
     PresetOption {
-        id: SettingId::FastMath,
-        values: [Fixed(1), Fixed(1), Default, Default, Default],
-    },
-    PresetOption {
         id: SettingId::Particles,
         values: [Fixed(2), Fixed(1), Default, Default, Default],
     },

@@ -262,7 +262,6 @@ pub struct VideoSettings {
     pub upscaling: render_api::UpscalingMode,
     /// Lowers the world resolution below `render_scale_percent` while the GPU is overloaded.
     pub dynamic_resolution: bool,
-    pub fast_math: bool,
     pub particles: ParticleDensity,
     pub entity_shadows: bool,
     pub rain_snow: bool,
@@ -322,7 +321,6 @@ impl Default for VideoSettings {
             render_scale_percent: DEFAULT_RENDER_SCALE_PERCENT,
             upscaling: render_api::UpscalingMode::DEFAULT,
             dynamic_resolution: false,
-            fast_math: false,
             particles: ParticleDensity::All,
             entity_shadows: true,
             rain_snow: true,

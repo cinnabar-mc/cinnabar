@@ -99,7 +99,6 @@ impl SettingsOptions {
             settings.video.motion_blur = ui::MotionBlurQuality::Off;
             settings.video.smaa_mode = ui::SmaaMode::Off;
         }
-        settings.video.fast_math = self.value(SettingId::FastMath) != 0;
         settings.video.particles = match self.value(SettingId::Particles) {
             1 => ui::ParticleDensity::Decreased,
             2 => ui::ParticleDensity::Minimal,
@@ -187,14 +186,14 @@ mod tests {
         let original = options.user_settings().video;
         options.apply_video_preset(VideoPreset::Minimum);
         let minimum = options.user_settings().video;
-        assert!(minimum.fast_math && !minimum.entity_shadows && !minimum.rain_snow);
+        assert!(!minimum.entity_shadows && !minimum.rain_snow);
         assert_eq!(minimum.particles, ui::ParticleDensity::Minimal);
         assert!(!minimum.animated_textures);
         assert_eq!(options.value(SettingId::SunMoon), 0);
         assert_eq!(options.value(SettingId::RenderFog), 0);
         options.apply_video_preset(VideoPreset::Performance);
         let fast = options.user_settings().video;
-        assert!(fast.fast_math && !fast.entity_shadows && fast.rain_snow);
+        assert!(!fast.entity_shadows && fast.rain_snow);
         assert_eq!(fast.particles, ui::ParticleDensity::Decreased);
         options.apply_video_preset(VideoPreset::Balanced);
         assert_eq!(options.user_settings().video, original);

@@ -101,21 +101,11 @@ impl ActorRigState {
         local: &[LocalDelta],
         output: &mut [BoneTransform],
     ) -> Option<()> {
-        self.compose_visual_into(local, output, false)
-    }
-
-    /// The frame's math preference only applies to this interpolated pose.
-    pub(super) fn compose_visual_into(
-        &self,
-        local: &[LocalDelta],
-        output: &mut [BoneTransform],
-        fast_math: bool,
-    ) -> Option<()> {
         match self.skin_skeleton() {
             Some(skeleton) => {
                 let prepared = &skeleton.prepared;
                 let program = prepared.composition.as_ref()?;
-                program.compose_visual_into(
+                program.compose_into(
                     &prepared.bones,
                     |index| {
                         skeleton.driver[index]
@@ -123,14 +113,12 @@ impl ActorRigState {
                             .unwrap_or_default()
                     },
                     output,
-                    fast_math,
                 )
             }
-            None => self.composition.compose_visual_into(
+            None => self.composition.compose_into(
                 &self.bones,
                 |index| local.get(index).copied().unwrap_or_default(),
                 output,
-                fast_math,
             ),
         }
     }

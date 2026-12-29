@@ -149,7 +149,6 @@ pub struct ActorRenderFrame<'a> {
     camera_position: [f32; 3],
     alpha: f32,
     remaining_ops: usize,
-    fast_math: bool,
     /// One sample per actor, shared by every consumer of the frame.
     sampled_layers: HashMap<u64, Option<SharedRenderLayers<'a>>>,
     /// Controller-only samples must never answer a request for native bones.
@@ -178,16 +177,10 @@ impl<'a> ActorRenderFrame<'a> {
                 0.0
             },
             remaining_ops: MAX_MOLANG_OPS_PER_RENDER_FRAME,
-            fast_math: false,
             sampled_layers: HashMap::new(),
             java_layers: HashMap::new(),
             pacing: None,
         }
-    }
-
-    /// Selects the visual bone rotation path before sampling any actors in this frame.
-    pub fn set_fast_math(&mut self, enabled: bool) {
-        self.fast_math = enabled;
     }
 
     /// Makes room for `actors` samples, so sampling them does not regrow the frame's map.
@@ -271,7 +264,6 @@ impl<'a> ActorRenderFrame<'a> {
         runtime_id: u64,
         remaining_ops: &mut usize,
         request: layers::Request,
-        fast_math: bool,
     ) -> Option<SharedRenderLayers<'a>> {
         store.sample_layers(
             actors.animated_actor(runtime_id)?,
@@ -281,7 +273,6 @@ impl<'a> ActorRenderFrame<'a> {
             remaining_ops,
             true,
             request,
-            fast_math,
             None,
         )
     }
@@ -311,7 +302,6 @@ impl<'a> ActorRenderFrame<'a> {
                     runtime_id,
                     &mut self.remaining_ops,
                     request,
-                    self.fast_math,
                 )
             })
             .as_ref()
@@ -464,7 +454,6 @@ impl<'a> ActorRenderFrame<'a> {
             runtime_id,
             &mut self.remaining_ops,
             request,
-            self.fast_math,
         );
         self.java_layers.insert(runtime_id, layers.clone());
         layers
@@ -500,7 +489,6 @@ pub(super) struct FrameState {
 /// One frame lock protects the independent scratch streams and their sampled outputs.
 #[derive(Debug, Default)]
 pub(crate) struct FrameSamplingCache {
-    fast_math: bool,
     variables: evaluation::variables::frame::FrameVariables,
     previous: evaluation::variables::frame::FrameVariables,
     current: evaluation::variables::frame::FrameVariables,

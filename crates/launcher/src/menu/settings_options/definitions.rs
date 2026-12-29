@@ -723,8 +723,6 @@ settings! {
         [(SettingPanel::VideoClouds, 5)], [SettingsGroup::Video], None, None;
     FastRender => "fast_render", toggle("Fast Render", false),
         [(SettingPanel::VideoPerformance, 12)], [SettingsGroup::Video], None, None;
-    FastMath => "fast_math", toggle("Fast Math", false),
-        [(SettingPanel::VideoPerformance, 13)], [SettingsGroup::Video], None, None;
     Particles => "particles", dropdown("Particles", PARTICLES_CHOICES, 0),
         [(SettingPanel::VideoGraphics, 6)], [SettingsGroup::Video], None, None;
     EntityShadows => "entity_shadows", toggle("Entity Shadows", true),

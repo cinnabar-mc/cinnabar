@@ -44,32 +44,6 @@ fn tree(seed: &mut u64, count: usize) -> Vec<RuntimeBone> {
         .collect()
 }
 
-#[test]
-fn fast_math_composes_small_arcs_and_preserves_invalid_pose_rejection() {
-    let bones = vec![RuntimeBone::default()];
-    let program = Composition::new(&bones).unwrap();
-    for rotation in [[24.0, -49.0, 90.0], [120.0, 0.0, -380.0], [f32::NAN; 3]] {
-        let delta = |_| LocalDelta {
-            rotation,
-            ..Default::default()
-        };
-        let mut exact = [BoneTransform::default()];
-        let mut fast = exact;
-        let result = program.compose_into(&bones, delta, &mut exact);
-        assert_eq!(
-            program.compose_visual_into(&bones, delta, &mut fast, true),
-            result
-        );
-        if result.is_some() {
-            for (a, b) in exact[0].rotation.into_iter().zip(fast[0].rotation) {
-                assert!((a - b).abs() <= 4.0e-7);
-            }
-        } else {
-            assert!(rotation[0].is_nan());
-        }
-    }
-}
-
 /// Compares every float's bits, including signed zero, rather than approximate equality.
 fn assert_bits(expected: &[BoneTransform], actual: &[BoneTransform]) {
     assert_eq!(expected.len(), actual.len());

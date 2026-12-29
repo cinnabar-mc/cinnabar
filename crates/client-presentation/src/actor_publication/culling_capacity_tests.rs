@@ -375,7 +375,6 @@ impl Caches {
                 camera_subject: None,
                 entity_distance: self.entity_distance,
                 animation_lod: self.animation_lod,
-                fast_math: false,
                 poses: &mut self.poses,
                 java_poses: &mut self.java_poses,
                 native_pose: &mut self.native_pose,

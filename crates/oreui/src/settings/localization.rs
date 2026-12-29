@@ -124,9 +124,6 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
         "Fast Render.description" => {
             "Désactive temporairement le flou de mouvement, le MSAA et le SMAA, sans perdre vos choix."
         }
-        "Fast Math.description" => {
-            "Trigonométrie accélérée pour les animations visuelles, avec une légère approximation."
-        }
         "Particles" => "Particules",
         "Particles.description" => {
             "Réduites garde une particule sur deux. Minimal en garde une sur huit et retire les effets ambiants et les éclaboussures de pluie."
@@ -640,9 +637,6 @@ pub(super) fn fallback(key: &str) -> &str {
         }
         "Fast Render.description" => {
             "Temporarily turns off motion blur, MSAA and SMAA without losing your choices."
-        }
-        "Fast Math.description" => {
-            "Faster trigonometry for visual animations, with a slight approximation."
         }
         "Particles.description" => {
             "Decreased keeps one in two particles. Minimal keeps one in eight and skips ambient effects and rain splashes."

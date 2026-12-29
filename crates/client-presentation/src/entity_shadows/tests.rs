@@ -33,7 +33,7 @@ fn toggling_shadows_retires_the_previous_casters_once() {
     world
         .run_system_once(|mut scene: ResMut<EntityShadowScene>| {
             let mut staging = vec![at(0.0, 0.0, 0.0)];
-            assert!(scene.0.publish(&mut staging));
+            assert!(scene.0.publish(&staging));
             assert!(!shadows_disabled(true, &mut scene, &mut staging));
             assert_eq!(scene.0.shadows.len(), 1);
             assert!(shadows_disabled(false, &mut scene, &mut staging));

@@ -60,7 +60,6 @@ impl ActorAnimationStore {
             remaining_ops,
             sample_skin,
             request,
-            false,
             Some(render),
         )
         .map(SharedRenderLayers::unwrap_or_clone)
@@ -77,7 +76,6 @@ impl ActorAnimationStore {
         remaining_ops: &mut usize,
         sample_skin: bool,
         request: Request,
-        fast_math: bool,
         mut render: Option<&mut Vec<RenderTextureLayer>>,
     ) -> Option<SharedRenderLayers<'_>> {
         let lifetime = self.runtime_to_lifetime.get(&actor.runtime_id())?;
@@ -120,11 +118,10 @@ impl ActorAnimationStore {
         };
         if matches!(request, Request::Held | Request::HeldJava) {
             let cache = frame.cache.lock().unwrap();
-            if cache.fast_math == fast_math
-                && let Some(held) = cache
-                    .retained
-                    .as_ref()
-                    .and_then(|sample| sample.held(request == Request::HeldJava))
+            if let Some(held) = cache
+                .retained
+                .as_ref()
+                .and_then(|sample| sample.held(request == Request::HeldJava))
             {
                 return Some(SharedRenderLayers(SharedSample::Owned(held)));
             }
@@ -259,13 +256,7 @@ impl ActorAnimationStore {
             return Some(SharedRenderLayers::from(layers));
         }
         let mut scratch = frame.cache.lock().unwrap();
-        if scratch.fast_math != fast_math {
-            scratch.fast_math = fast_math;
-            scratch.compositions = Default::default();
-            scratch.retained = None;
-        }
         let FrameSamplingCache {
-            fast_math: _,
             variables: variable_scratch,
             previous: previous_scratch,
             current: current_scratch,
@@ -534,7 +525,7 @@ impl ActorAnimationStore {
                 let Some(pose) =
                     compositions.compose(None, true, state.posed_bones().len(), local, || {
                         let mut pose = vec![BoneTransform::default(); state.posed_bones().len()];
-                        state.compose_visual_into(local, &mut pose, fast_math)?;
+                        state.compose_into(local, &mut pose)?;
                         Some(pose)
                     })
                 else {
@@ -549,7 +540,7 @@ impl ActorAnimationStore {
                 let Some(pose) =
                     compositions.compose(None, false, state.posed_bones().len(), local, || {
                         let mut pose = vec![BoneTransform::default(); state.posed_bones().len()];
-                        state.compose_visual_into(local, &mut pose, fast_math)?;
+                        state.compose_into(local, &mut pose)?;
                         Some(pose)
                     })
                 else {

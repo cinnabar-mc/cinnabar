@@ -627,11 +627,6 @@ fn video_performance_switches_and_particle_levels_are_searchable() {
     let mut view = settings_view("video_forced_index");
     for (query, panel, id) in [
         (
-            "fast math",
-            SettingPanel::VideoPerformance,
-            SettingId::FastMath,
-        ),
-        (
             "fast render",
             SettingPanel::VideoPerformance,
             SettingId::FastRender,
@@ -672,11 +667,6 @@ fn video_performance_switches_and_particle_levels_are_searchable() {
             "fps en arrière-plan",
             SettingPanel::VideoPerformance,
             SettingId::BackgroundFramerate,
-        ),
-        (
-            "calcul rapide",
-            SettingPanel::VideoPerformance,
-            SettingId::FastMath,
         ),
         (
             "particules réduites",

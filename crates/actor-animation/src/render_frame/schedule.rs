@@ -75,7 +75,6 @@ impl<'a> ActorRenderFrame<'a> {
             id,
             &mut self.remaining_ops,
             request,
-            self.fast_math,
         );
         self.sampled_layers.insert(id, layers);
     }

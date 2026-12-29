@@ -82,7 +82,6 @@ fn aliases(id: SettingId) -> &'static str {
         SettingId::Upscaling => "lag fps fsr1 sharpness bilinear resolution scaling",
         SettingId::DynamicResolution => "lag fps drs adaptive automatic resolution scaling",
         SettingId::FastRender => "fps fast-render rendu rapide",
-        SettingId::FastMath => "fps fast-math calcul rapide",
         SettingId::Particles => "particles particules minimal",
         SettingId::RenderFog | SettingId::FogStart => "fog brouillard",
         SettingId::RainSnow => "weather pluie neige météo",

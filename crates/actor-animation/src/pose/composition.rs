@@ -85,18 +85,7 @@ impl Composition {
         local: impl Fn(usize) -> LocalDelta + Copy,
         output: &mut [BoneTransform],
     ) -> Option<()> {
-        self.compose_visual_into(bones, local, output, false)
-    }
-
-    /// Only interpolated render poses opt into approximate small-angle rotations.
-    pub(crate) fn compose_visual_into(
-        &self,
-        bones: &[RuntimeBone],
-        local: impl Fn(usize) -> LocalDelta + Copy,
-        output: &mut [BoneTransform],
-        fast_math: bool,
-    ) -> Option<()> {
-        self.write(bones, local, &[], false, output, fast_math)?;
+        self.compose_with_targets_into(bones, local, &[], output)?;
         let mut legacy = false;
         for (index, transform) in output.iter_mut().enumerate() {
             if let Some(delta) = local(index).legacy_swing {
@@ -106,14 +95,13 @@ impl Composition {
             }
         }
         if legacy {
-            self.write(bones, local, &[], true, output, fast_math)?;
+            self.write(bones, local, &[], true, output)?;
         }
         Some(())
     }
 
     /// Replaces explicit model-space targets and composes their descendants in original order.
     /// As in the recursive composer, the caller first validates an untargeted pose.
-    #[cfg(test)]
     pub(crate) fn compose_with_targets_into(
         &self,
         bones: &[RuntimeBone],
@@ -121,7 +109,7 @@ impl Composition {
         targets: &[Option<BoneTransform>],
         output: &mut [BoneTransform],
     ) -> Option<()> {
-        self.write(bones, local, targets, false, output, false)
+        self.write(bones, local, targets, false, output)
     }
 
     /// Runs the program; legacy targets already occupy their final output slots on the second pass.
@@ -132,7 +120,6 @@ impl Composition {
         targets: &[Option<BoneTransform>],
         legacy: bool,
         output: &mut [BoneTransform],
-        fast_math: bool,
     ) -> Option<()> {
         #[cfg(test)]
         super::work::compose();
@@ -165,11 +152,7 @@ impl Composition {
             });
             let root_rotation = if mode == 1 { [0.0; 3] } else { step.rotation };
             let [x, y, z] = std::array::from_fn(|axis| root_rotation[axis] + delta.rotation[axis]);
-            let rotation = if fast_math {
-                quaternion([-x, -y, z], fast_math::sin_cos)
-            } else {
-                quat_from_euler([-x, -y, z])
-            };
+            let rotation = quat_from_euler([-x, -y, z]);
             let transform = if let Some(parent) = step.parent.filter(|_| mode == 0) {
                 let parent = output[parent];
                 let parent_scale = total_scale(&parent);

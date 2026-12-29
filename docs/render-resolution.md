@@ -26,8 +26,8 @@ the menu ceiling still apply. A window the system reports as occluded keeps its
 20 FPS ceiling. Video presets leave both FPS sliders alone.
 
 **Fast Render** selects one sample per pixel and skips SMAA and motion blur.
-Switch it off to restore your saved choices. **Fast Math** uses a small-angle
-approximation for interpolated actor poses. Both leave render resolution alone.
+Switch it off to restore your saved choices.
+Fast Render leaves the render resolution unchanged.
 
 In **Graphics**, turning off fog hides **Fog Start** until you turn fog back on.
 The selected distance is preserved. **Particles** controls how many spawn
