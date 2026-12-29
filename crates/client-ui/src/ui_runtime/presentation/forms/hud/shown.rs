@@ -130,8 +130,12 @@ fn painted_from(model: &Option<Timed>, request: &TimedText) -> bool {
 impl UiPresentationRuntime {
     /// A pack may omit the boss collection, hide individual rows or draw a row more than once.
     /// Keep the stack order and identities that supplied the painted controls.
-    pub fn shown_boss_bars(&mut self, runtime: &UiRuntime) -> Option<&[ui::BossBarView]> {
-        if !self.shows_gameplay_hud(runtime) {
+    pub fn shown_boss_bars(
+        &mut self,
+        player: &player_state::PlayerState,
+        runtime: &UiRuntime,
+    ) -> Option<&[ui::BossBarView]> {
+        if !self.shows_gameplay_hud(player, runtime) {
             return None;
         }
         let hud = &mut self.hud.hud_cache;
@@ -200,7 +204,7 @@ impl UiPresentationRuntime {
         player: &player_state::PlayerState,
         runtime: &UiRuntime,
     ) -> ShownTexts {
-        if !self.shows_gameplay_hud(runtime) {
+        if !self.shows_gameplay_hud(player, runtime) {
             return ShownTexts::default();
         }
         let hud = runtime.hud();

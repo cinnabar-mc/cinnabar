@@ -52,6 +52,43 @@ pub fn derives_from(root: &ResolvedControl, target: &str, inputs: &[&str]) -> Ve
         .collect()
 }
 
+/// Walk back from the label to the nearest bag defining its property. A literal
+/// definition shadows any sources from more distant ancestors, even with identical text.
+fn label_source(node: &super::Node, key: u64) -> Option<(&super::Node, Option<u64>)> {
+    if node.key == key {
+        let bits = node
+            .src
+            .prop(crate::hud::TEXT_SOURCE)
+            .and_then(serde_json::Value::as_u64);
+        let name = node.src.prop("text").and_then(serde_json::Value::as_str);
+        let inherited = name.is_some_and(|name| {
+            name.starts_with('#')
+                && node
+                    .src
+                    .prop("property_bag")
+                    .and_then(|bag| bag.get(name))
+                    .is_none()
+        });
+        return Some((node, bits.or((!inherited).then_some(0))));
+    }
+    let (label, bits) = node
+        .children
+        .iter()
+        .find_map(|child| label_source(child, key))?;
+    let bits = bits.or_else(|| {
+        let name = label.src.prop("text")?.as_str()?;
+        node.src.prop("property_bag_for_children")?.get(name)?;
+        Some(
+            node.src
+                .prop(crate::hud::CHILD_TEXT_SOURCES)
+                .and_then(|sources| sources.get(name))
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0),
+        )
+    });
+    Some((label, bits))
+}
+
 impl BindState {
     /// Match draw indices to their enclosing collection rows in one pass over the bound tree.
     pub fn collection_draws(
@@ -95,16 +132,10 @@ impl BindState {
             return false;
         };
         let hash = key_hash(KEY_ROOT, key.as_bytes());
-        let Some(label) = super::reuse::find(tree, hash) else {
+        let Some((label, bits)) = label_source(tree, hash) else {
             return false;
         };
-        if label
-            .src
-            .prop(crate::hud::TEXT_SOURCE)
-            .and_then(serde_json::Value::as_u64)
-            .is_some_and(|bits| bits & u64::from(kind.source_bit()) != 0)
-            && kind.holds(key)
-        {
+        if bits.unwrap_or(0) & u64::from(kind.source_bit()) != 0 && kind.holds(key) {
             return true;
         }
         let Some(input) = kind.binding() else {

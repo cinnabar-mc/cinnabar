@@ -415,7 +415,7 @@ fn death_and_panels_hide_both_texts_and_bars_without_dropping_the_text() {
     let bars = |fixture: &mut Fixture| {
         fixture
             .presentation
-            .shown_boss_bars(&fixture.runtime)
+            .shown_boss_bars(&fixture.player, &fixture.runtime)
             .is_some()
     };
 
@@ -453,7 +453,7 @@ fn hiding_the_hud_suppresses_retained_and_new_texts_until_restored() {
     assert!(
         fixture
             .presentation
-            .shown_boss_bars(&fixture.runtime)
+            .shown_boss_bars(&fixture.player, &fixture.runtime)
             .is_none()
     );
     assert_eq!(fixture.tick(150), ShownTexts::default());
@@ -466,7 +466,7 @@ fn hiding_the_hud_suppresses_retained_and_new_texts_until_restored() {
     assert!(
         fixture
             .presentation
-            .shown_boss_bars(&fixture.runtime)
+            .shown_boss_bars(&fixture.player, &fixture.runtime)
             .is_some()
     );
     assert_eq!(restored.actionbar.as_deref(), Some("Status"));
@@ -582,7 +582,7 @@ fn chat_covers_a_topmost_only_hud_without_discarding_the_labels() {
     assert!(
         fixture
             .presentation
-            .shown_boss_bars(&fixture.runtime)
+            .shown_boss_bars(&fixture.player, &fixture.runtime)
             .is_none()
     );
     fixture.runtime.session.chat_focused = false;
@@ -632,8 +632,49 @@ fn the_pack_selects_boss_rows_even_when_their_titles_match() {
     fixture.draw(100);
     let bars = fixture
         .presentation
-        .shown_boss_bars(&fixture.runtime)
+        .shown_boss_bars(&fixture.player, &fixture.runtime)
         .unwrap();
     assert_eq!(bars.len(), 1);
     assert_eq!(bars[0].target_entity_id, 2);
+}
+
+#[test]
+fn inventory_covers_a_topmost_only_hud_until_it_closes() {
+    let mut fixture = Fixture::scene(
+        json!({"type":"label","text":"$actionbar_text"}),
+        json!([]),
+        true,
+    );
+    fixture.hud().set_actionbar("Status".into(), 1, 100);
+    let before = fixture.draw(100);
+    assert!(before.actionbar.is_some());
+    fixture.runtime.session.inventory_open = true;
+    assert_eq!(fixture.tick(110), ShownTexts::default());
+    assert!(
+        fixture
+            .presentation
+            .shown_boss_bars(&fixture.player, &fixture.runtime)
+            .is_none()
+    );
+    fixture.runtime.session.inventory_open = false;
+    assert_eq!(fixture.tick(120), before);
+}
+
+#[test]
+fn inherited_actionbar_text_stops_at_the_nearest_property_definition() {
+    let mut fixture = Fixture::with_message(
+        json!({"type":"panel", "property_bag_for_children":{"#caption":"$actionbar_text"},
+        "controls":[
+            {"pass":{"type":"panel","controls":[
+                {"text":{"type":"label","text":"#caption","localize":false,"anims":["@hud.stay"]}}
+            ]}},
+            {"shadow":{"type":"panel","property_bag_for_children":{"#caption":"Status"},
+                "controls":[{"literal":{"type":"label","text":"#caption","localize":false}}]}},
+            {"own":{"type":"label","text":"#caption","property_bag":{"#caption":"Status"}}}
+        ]}),
+        json!([]),
+    );
+    fixture.hud().set_actionbar("Status".into(), 1, 100);
+    assert_eq!(fixture.draw(100).actionbar.as_deref(), Some("Status"));
+    assert_eq!(fixture.tick(1700).actionbar, None);
 }

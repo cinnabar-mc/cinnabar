@@ -97,9 +97,20 @@ impl UiPresentationRuntime {
                 && (crosshair || !self.screens.mod_ui.mod_panel_shows_gameplay_hud())
     }
 
-    /// Chat can cover a pack's gameplay scene even while its last layout is retained.
-    fn shows_gameplay_hud(&mut self, runtime: &UiRuntime) -> bool {
-        if self.hud_suppressed(false) {
+    /// A retained layout may be covered by another scene. Use the frame's scene policy
+    /// before checking the HUD renderer's additional chat restriction.
+    fn shows_gameplay_hud(
+        &mut self,
+        player: &player_state::PlayerState,
+        runtime: &UiRuntime,
+    ) -> bool {
+        use crate::ui_runtime::scene_stack::Scene;
+        if self.hud_suppressed(false)
+            || !runtime
+                .scenes_in(player, self.scene_host(), &self.screen_settings())
+                .visible_iter(false)
+                .any(|scene| scene == Scene::Hud)
+        {
             return false;
         }
         if !runtime.chat_focused() {

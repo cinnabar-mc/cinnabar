@@ -568,8 +568,25 @@ fn build_properties(
         if control_ids_consumed && key == "control_ids" {
             continue;
         }
-        if key == crate::hud::TEXT_SOURCE {
+        if key == crate::hud::TEXT_SOURCE || key == crate::hud::CHILD_TEXT_SOURCES {
             continue;
+        }
+        if key == "property_bag_for_children"
+            && let Some(bag) = value.as_object()
+        {
+            let sources: serde_json::Map<_, _> = bag
+                .iter()
+                .filter_map(|(name, raw)| {
+                    let bits = env.text_channels(raw);
+                    (bits != 0).then(|| (name.clone(), Value::from(bits)))
+                })
+                .collect();
+            if !sources.is_empty() {
+                properties.insert(
+                    crate::hud::CHILD_TEXT_SOURCES.to_owned(),
+                    Value::Object(sources),
+                );
+            }
         }
         if key == "text" {
             // A factory label may route its text through a named property in its own bag.

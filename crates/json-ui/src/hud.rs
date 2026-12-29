@@ -159,6 +159,8 @@ pub fn hud_context(base: &Context) -> Context {
 
 /// Internal source of a factory label whose text was substituted during resolution.
 pub(crate) const TEXT_SOURCE: &str = "__hud_text_source";
+/// Source bits for properties a factory panel passes on to its descendants.
+pub(crate) const CHILD_TEXT_SOURCES: &str = "__hud_child_text_sources";
 const TITLE_CLOCK: &str = "hud_title_text";
 const ACTIONBAR_CLOCK: &str = "hud_actionbar_text";
 const ITEM_NAME_CLOCK: &str = "item_name_text";
