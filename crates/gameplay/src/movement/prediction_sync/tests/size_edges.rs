@@ -175,21 +175,19 @@ fn matching_sneak_keeps_horizontal_transitions_independent() {
         3,
         sneak | (1 << ActorFlag::DamageNearbyMobs.wire_value()),
     );
-    // The accepted spin owns the horizontal pose independently of Sneaking.
-    assert_eq!(reported_box(&mut physics, &world), [1.0, WIDTH, WIDTH]);
+    // Neither flag the server wrote sizes the body, and nor does going on with them.
+    assert_eq!(reported_box(&mut physics, &world), [1.0, WIDTH, 0.7]);
     tick_sneak(&mut physics, true);
-    assert_eq!(reported_box(&mut physics, &world), [1.0, WIDTH, WIDTH]);
+    assert_eq!(reported_box(&mut physics, &world), [1.0, WIDTH, 0.7]);
     write_dimensions(&mut world, &mut physics, 4, &[(ActorDataKey::Height, 0.9)]);
     assert_eq!(reported_box(&mut physics, &world), [1.0, WIDTH, 0.9]);
     write_flags(&mut world, &mut physics, 5, sneak);
     tick_sneak(&mut physics, true);
+    assert_eq!(reported_box(&mut physics, &world), [1.0, WIDTH, 0.9]);
+    tick_sneak(&mut physics, false);
     assert_eq!(
         reported_box(&mut physics, &world),
-        [
-            1.0,
-            WIDTH,
-            sim::MovementMode::Walking.hitbox_height(true, sim::SneakProfile::Current) as f32
-        ]
+        [1.0, WIDTH, STANDING_HEIGHT]
     );
 }
 
@@ -229,7 +227,6 @@ fn pending_sneak_and_explicit_size_survive_replay() {
                 velocity: Some(anchor.velocity),
             },
             crate::movement::PhysicsCorrectionMode::ReplayIfRetained,
-            None,
             &OpenWorld,
         )
         .unwrap();
@@ -352,18 +349,20 @@ fn replacement_size_uses_its_later_accepted_sneak() {
     }
 }
 
-/// Replacement resets the old horizontal pose before a new spin write resizes it.
+/// Replacement sizes the body anew, and the poses the server writes around it never do.
 #[test]
-fn replacement_resets_horizontal_pose_before_new_server_writes() {
+fn replacement_sizes_the_body_and_server_poses_do_not() {
     let mut world = local_actor_authority();
     let mut physics = due_physics();
     apply_controls(&mut world, &mut physics);
     tick_sneak(&mut physics, true);
     let sneak = 1 << ActorFlag::Sneaking.wire_value();
     let spin = 1 << ActorFlag::DamageNearbyMobs.wire_value();
+    let crouching =
+        sim::MovementMode::Walking.hitbox_height(true, sim::SneakProfile::Current) as f32;
     write_flags(&mut world, &mut physics, 2, sneak | spin);
     tick_sneak(&mut physics, true);
-    assert_eq!(reported_box(&mut physics, &world), [1.0, WIDTH, WIDTH]);
+    assert_eq!(reported_box(&mut physics, &world), [1.0, WIDTH, crouching]);
     replace_with_width(&mut world, &mut physics, 3);
     assert_eq!(
         reported_box(&mut physics, &world),
@@ -374,19 +373,17 @@ fn replacement_resets_horizontal_pose_before_new_server_writes() {
         reported_box(&mut physics, &world),
         [1.0, 0.8, STANDING_HEIGHT]
     );
-    write_flags(&mut world, &mut physics, 4, sneak | spin);
+    for (sequence, flags) in [(4, sneak | spin), (5, sneak)] {
+        write_flags(&mut world, &mut physics, sequence, flags);
+        tick_sneak(&mut physics, true);
+        assert_eq!(
+            reported_box(&mut physics, &world),
+            [1.0, 0.8, STANDING_HEIGHT]
+        );
+    }
+    tick_sneak(&mut physics, false);
     tick_sneak(&mut physics, true);
-    assert_eq!(reported_box(&mut physics, &world), [1.0, WIDTH, WIDTH]);
-    write_flags(&mut world, &mut physics, 5, sneak);
-    tick_sneak(&mut physics, true);
-    assert_eq!(
-        reported_box(&mut physics, &world),
-        [
-            1.0,
-            WIDTH,
-            sim::MovementMode::Walking.hitbox_height(true, sim::SneakProfile::Current) as f32
-        ]
-    );
+    assert_eq!(reported_box(&mut physics, &world), [1.0, WIDTH, crouching]);
 }
 
 /// Pending and replayed replacements keep accepted pose comparisons and reject older carriers.
@@ -435,7 +432,6 @@ fn replacement_sneak_and_dimensions_survive_replay() {
                     velocity: Some(anchor.velocity),
                 },
                 crate::movement::PhysicsCorrectionMode::ReplayIfRetained,
-                None,
                 &OpenWorld,
             )
             .unwrap();

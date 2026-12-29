@@ -125,6 +125,15 @@ pub(super) fn maintain_block_use(
         return;
     };
     runtime.selection_changed(&selection);
+    // A press that waited for a server release never moves to another block or an actor.
+    if let (Some((position, _)), Some(pick)) = (runtime.deferred_target(), &pick)
+        && !matches!(
+            pick.hits.ordinary,
+            Some(gameplay::block_use::PickResult::Block(block)) if block.position == position
+        )
+    {
+        runtime.clear_press();
+    }
     // Vanilla builds before each simulation tick, from the last completed tick's end state;
     // this runs before the frame's physics, so a placed block is in the world the tick sees.
     let Some(state) = movement.build_action_state() else {

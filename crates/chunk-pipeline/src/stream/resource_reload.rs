@@ -96,7 +96,6 @@ impl WorldStream {
         self.mesh_inputs.mesh_render_revision += 1;
         self.invalidate_meshes(now);
         self.mesh.staged_mesh_completions.clear();
-        self.mesh.staged_mesh_bytes = 0;
     }
 
     /// Captures resident render neighbourhoods only when their lighting is ready.

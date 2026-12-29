@@ -26,6 +26,12 @@ const RAIL: f32 = 0.8;
 const DRAWER_WIDTH: f32 = 34.0;
 const SPEED_WIDTH: f32 = 7.2;
 const TRANSPORT_WIDTH: f32 = CONTROL * 5.0 + SPEED_WIDTH + GAP * 3.0;
+/// The smallest area that holds the stacked controls: the transport between its margins, and the
+/// top bar above a timeline panel with two rows of buttons.
+const MIN_SIZE: [f32; 2] = [
+    TRANSPORT_WIDTH + PAD * 2.0,
+    PAD * 4.0 + TRACK_ROW + CONTROL * 3.0 + GAP * 3.0,
+];
 
 /// What one editor paint leaves the viewer's input.
 pub struct ReplayEditorPaint {
@@ -92,22 +98,27 @@ fn draw(
     editor: &Editor,
     size: [f32; 2],
 ) -> Result<Areas, PaintError> {
-    let mut painter = Painter {
-        canvas,
-        view,
-        editor,
-        tracks: Vec::new(),
-        panels: Vec::new(),
-    };
-    if editor.exporting {
-        painter.exporting(size)?;
-    } else {
-        let drawer_bottom = painter.top_bar(size)?;
-        if let Some(timeline_top) = painter.timeline(size, drawer_bottom)? {
-            painter.status(size, timeline_top)?;
+    let scale = (size[0] / canvas.r(MIN_SIZE[0]))
+        .min(size[1] / canvas.r(MIN_SIZE[1]))
+        .min(1.0);
+    canvas.with_scale(scale, |canvas| {
+        let mut painter = Painter {
+            canvas,
+            view,
+            editor,
+            tracks: Vec::new(),
+            panels: Vec::new(),
+        };
+        if editor.exporting {
+            painter.exporting(size)?;
+        } else {
+            let drawer_bottom = painter.top_bar(size)?;
+            if let Some(timeline_top) = painter.timeline(size, drawer_bottom)? {
+                painter.status(size, timeline_top)?;
+            }
         }
-    }
-    Ok((painter.tracks, painter.panels))
+        Ok((painter.tracks, painter.panels))
+    })
 }
 
 impl Painter<'_, '_> {

@@ -37,7 +37,7 @@ fn groups_admitted_columns_in_one_request() {
     let sent = flush_sub_chunk_requests(&mut stream, 8, [0; 3], |receipt, packet| {
         receipts.push(receipt);
         packets.push(packet);
-        Ok(())
+        Ok(0)
     })
     .unwrap();
 
@@ -75,7 +75,7 @@ fn distant_requests_encode_the_prepared_origin_after_send_rejection() {
                 Err(client_session::PacketSendError::Full(packet))
             } else {
                 sent_receipt = Some(receipt);
-                Ok(())
+                Ok(0)
             }
         })
         .unwrap();
@@ -95,7 +95,7 @@ fn full_outbound_queue_retries_the_same_request_then_preserves_fifo_order() {
     assert_eq!(
         flush_sub_chunk_requests(&mut stream, 1, [0; 3], |receipt, _| {
             receipts.push(receipt);
-            Ok(())
+            Ok(0)
         })
         .unwrap(),
         1
@@ -128,7 +128,7 @@ fn full_outbound_queue_retries_the_same_request_then_preserves_fifo_order() {
                     .collect::<Vec<_>>(),
             );
             receipts.push(receipt);
-            Ok(())
+            Ok(0)
         })
         .unwrap(),
         1
@@ -147,7 +147,7 @@ fn command_admission_leaves_deadline_unarmed_until_transport_success_acknowledge
     assert_eq!(
         flush_sub_chunk_requests(&mut stream, 1, [0; 3], |sent, _| {
             receipt = Some(sent);
-            Ok(())
+            Ok(0)
         })
         .unwrap(),
         1
@@ -195,7 +195,7 @@ fn client_world_publication_contract_crosses_the_app_boundary() {
     let batch = stream
         .prepare_sub_chunk_request([0; 3], 1)
         .expect("sub-chunk request");
-    stream.record_sub_chunk_request_transport_pending(&batch);
+    stream.record_sub_chunk_request_transport_pending(&batch, 0);
     stream.acknowledge_sub_chunk_request_sent(&batch.receipt, Instant::now());
     let [x, y, z] = batch.receipt.members[0].position;
     let key = SubChunkKey::new(batch.receipt.dimension, x, y, z);
@@ -291,4 +291,105 @@ fn zero_world_admission_still_drains_control_ack_and_leaves_world_fifo_untouched
                 event: WorldEvent::ChunkRadiusUpdated(16),
             }) if session_generation.get() == 7 && sequence.get() == 1
     ));
+}
+
+/// A frame can send more than one packet and retries only the rejected suffix.
+#[test]
+fn large_view_dispatches_nearest_columns_across_bounded_packets() {
+    let mut stream = requested_columns(&[]);
+    let columns = chunk_pipeline::OUTBOUND_REQUEST_CAPACITY;
+    stream
+        .submit(
+            1,
+            WorldEvent::ChunkRadiusUpdated(i32::from(render_api::MAX_DEVICE_VIEW_DISTANCE_CHUNKS)),
+        )
+        .unwrap();
+    for (index, x) in (0..columns as i32).rev().enumerate() {
+        stream
+            .submit(
+                index as u64 + 2,
+                WorldEvent::LevelChunk(LevelChunkEvent {
+                    dimension: 0,
+                    x,
+                    z: 0,
+                    mode: LevelChunkMode::LimitlessRequests,
+                    payload: overworld_biome_payload(),
+                }),
+            )
+            .unwrap();
+        if (index + 1).is_multiple_of(chunk_pipeline::MAX_IN_FLIGHT_DECODE_JOBS) {
+            complete_world_stream_decodes(&mut stream);
+        }
+    }
+    complete_world_stream_decodes(&mut stream);
+    assert_eq!(stream.pending_request_count(), columns);
+    let mut attempts = Vec::new();
+    let sent = flush_sub_chunk_requests(&mut stream, columns, [0; 3], |receipt, packet| {
+        attempts.push(receipt.members);
+        if attempts.len() == 2 {
+            Err(client_session::PacketSendError::Full(packet))
+        } else {
+            Ok(0)
+        }
+    })
+    .unwrap();
+    assert_eq!(sent, 1);
+    assert_eq!(attempts.len(), 2);
+    let mut accepted = attempts[0].to_vec();
+    let sent = flush_sub_chunk_requests(&mut stream, columns, [0; 3], |receipt, _| {
+        assert_eq!(attempts[1], receipt.members);
+        accepted.extend_from_slice(&receipt.members);
+        Ok(0)
+    })
+    .unwrap();
+    assert_eq!(sent, 1);
+    assert!(
+        attempts.iter().all(|members| members.len()
+            <= render_api::sub_chunk_requests::SUB_CHUNK_REQUEST_DISPATCH_LIMIT)
+    );
+    let range = protocol::MODERN_OVERWORLD_RANGE;
+    let start = range.base_sub_chunk_y;
+    let end = start + range.sub_chunk_count as i32;
+    assert_eq!(
+        accepted
+            .iter()
+            .map(|member| member.position)
+            .collect::<Vec<_>>(),
+        (0..columns as i32)
+            .flat_map(|x| (start..end).map(move |y| [x, y, 0]))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(stream.pending_request_count(), 0);
+}
+
+/// Separate origins must make progress within both the packet and intent budgets.
+#[test]
+fn tall_columns_use_multiple_packets_without_draining_the_queue() {
+    let mut stream = requested_columns(&[]);
+    stream.set_start_game_overworld_range(protocol::DimensionRange {
+        base_sub_chunk_y: -128,
+        sub_chunk_count: world::MAX_COLUMN_SUB_CHUNKS,
+    });
+    for x in 0..5 {
+        stream
+            .submit(
+                x as u64 + 1,
+                WorldEvent::LevelChunk(LevelChunkEvent {
+                    dimension: 0,
+                    x,
+                    z: 0,
+                    mode: LevelChunkMode::LimitlessRequests,
+                    payload: Vec::new(),
+                }),
+            )
+            .unwrap();
+    }
+    complete_world_stream_decodes(&mut stream);
+    let intents = stream.pending_request_count();
+    let sent = flush_sub_chunk_requests(&mut stream, intents, [0; 3], |_, _| Ok(0)).unwrap();
+    assert_eq!(sent, 4, "each tall segment requires a separate packet");
+    assert_eq!(stream.pending_request_count(), intents - sent);
+    let next = flush_sub_chunk_requests(&mut stream, 1, [0; 3], |_, _| Ok(0)).unwrap();
+    assert_eq!(next, 1);
+    assert_eq!(stream.pending_request_count(), intents - sent - next);
 }

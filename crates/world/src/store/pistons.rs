@@ -6,9 +6,7 @@ use std::{
 };
 
 use super::{ChunkStore, column_map::ColumnMap};
-use crate::{
-    BlockEntityKey, BlockEntityNbt, Chunk, ChunkKey, CollisionRevisionError, PistonMotion,
-};
+use crate::{BlockEntityKey, BlockEntityNbt, Chunk, ChunkKey, CollisionRevisionError};
 
 #[cfg(test)]
 mod tests;
@@ -47,33 +45,12 @@ impl ChunkStore {
             if before.progress != after.progress || (moves_blocks && before != after) {
                 changed.insert(key.chunk());
             }
-            motion.settled_after() + u64::from(moves_blocks) > tick
+            // The server's own updates replace the blocks, however long they take.
+            (moves_blocks && !motion.reports_rest())
+                || motion.settled_after() + u64::from(moves_blocks) > tick
         });
         self.simulation_tick = tick;
         self.revise_columns(changed)
-    }
-
-    /// The piston arm actors stored at positions from `min` to `max` inclusive.
-    pub fn piston_actors_in(
-        &self,
-        dimension: i32,
-        min: [i32; 3],
-        max: [i32; 3],
-    ) -> impl Iterator<Item = (BlockEntityKey, PistonMotion)> + '_ {
-        let columns = (min[0] >> 4..=max[0] >> 4)
-            .flat_map(move |x| (min[2] >> 4..=max[2] >> 4).map(move |z| (x, z)));
-        columns
-            .filter_map(move |(x, z)| self.chunks.get(&ChunkKey::new(dimension, x, z)))
-            .flat_map(move |chunk| {
-                (min[0]..=max[0]).flat_map(move |x| {
-                    chunk.block_entities.range(
-                        BlockEntityKey::new(dimension, x, min[1], i32::MIN)
-                            ..=BlockEntityKey::new(dimension, x, max[1], i32::MAX),
-                    )
-                })
-            })
-            .filter(move |(key, _)| (min[2]..=max[2]).contains(&key.z))
-            .filter_map(|(&key, nbt)| Some((key, *nbt.piston_motion()?)))
     }
 
     /// The piston arm actors in `dimension` whose motion may still move them or their attached

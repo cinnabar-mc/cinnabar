@@ -27,6 +27,7 @@ fn owner_mask_reservation_combines_geometry_views_and_multisampling() {
     let frame = publication(1, &[20], 1);
     let identity = frame.rig.manifest[0].identity;
     let mask = mod_render::masks::Mask {
+        subjects: Default::default(),
         position: None,
         handle: DrawingHandle {
             owner: 1,

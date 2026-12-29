@@ -120,7 +120,7 @@ test "$accept" = 1
 echo 'warning: Java font unavailable, offline' >&2
 "#,
     );
-    for carrier in carriers::required().chain([&carriers::FONT]) {
+    for carrier in carriers::required() {
         script.push_str(&format!("echo outline > \"$out/{}\"\n", carrier.output));
     }
     fs::write(&compiler, script).unwrap();

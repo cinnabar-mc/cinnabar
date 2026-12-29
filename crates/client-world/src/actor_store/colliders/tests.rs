@@ -84,7 +84,8 @@ fn current(store: &ActorStore, mover: u64, rider: i64) -> Arc<[ActorCollider]> {
     let expected: Vec<_> = actors
         .into_iter()
         .filter(|actor| {
-            actor.is_collidable()
+            (actor.is_collidable()
+                || actor.entity_fact.native_class == NativeEntityClass::FallingBlock)
                 && actor.runtime_id != mover
                 && Some(actor.unique_id) != mount
                 && !store.rides(actor.unique_id, rider)
@@ -487,6 +488,44 @@ fn late_constructor_bounds_presentation_reanchoring_and_resets_refresh_snapshots
     spawn(&mut store, 1, 10, true);
     assert_eq!(current(&store, 0, 0).len(), 1);
     assert_eq!(positioned.len(), 1);
+}
+
+/// Each size the server omits takes the falling block's own, never a generic actor's.
+#[test]
+fn a_falling_block_defaults_to_its_native_size() {
+    let float = |key: ActorDataKey, value| ActorMetadata {
+        key: key.wire_value(),
+        value: ActorMetadataValue::Float(value),
+    };
+    for (sent, [width, height]) in [
+        (vec![], [0.98, 0.98]),
+        (vec![float(ActorDataKey::Width, 2.0)], [2.0, 0.98]),
+        (vec![float(ActorDataKey::Height, 2.0)], [0.98, 2.0]),
+        (vec![float(ActorDataKey::Scale, 0.5)], [0.49, 0.49]),
+    ] {
+        let mut store = ActorStore::new(1, 0);
+        let spawned = entity_spawn(1, 10, "minecraft:falling_block", sent.into());
+        apply(&mut store, spawned);
+        let (min, max) = current(&store, 0, 0)[0].bounds;
+        for (axis, size) in [width, height, width].into_iter().enumerate() {
+            assert!((max[axis] - min[axis] - size).abs() < 1e-4);
+        }
+    }
+}
+
+/// Vanilla's constructor lets a falling block hold players up, so its flags need not say so.
+#[test]
+fn a_falling_block_is_tracked_without_the_collidable_flag() {
+    let mut store = ActorStore::new(1, 0);
+    let flags = ActorMetadata {
+        key: ActorDataKey::FlagsTwo.wire_value(),
+        value: ActorMetadataValue::FlagsExtended(0),
+    };
+    let spawned = entity_spawn(1, 10, "minecraft:falling_block", [flags].into());
+    apply(&mut store, spawned);
+    let boxes = current(&store, 0, 0);
+    assert_eq!(boxes.len(), 1);
+    assert!(boxes[0].falling_block && !boxes[0].collidable && !boxes[0].stackable);
 }
 
 #[test]

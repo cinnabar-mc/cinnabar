@@ -137,7 +137,7 @@ fn signed_in_account_rows_all_have_actions() {
     let mut view = MenuView::new(true, launcher::PRODUCT_NAME.into());
     view.auth_state = AuthState::Authenticated;
     let (labels, actions) = account_panel(&view);
-    let buttons = ["Open", "Manage", "Sign Out"];
+    let buttons = ["Open", "Manage", "Enter code", "Sign Out"];
     let drawn = labels
         .iter()
         .filter(|label| buttons.contains(&label.as_str()))
@@ -148,6 +148,7 @@ fn signed_in_account_rows_all_have_actions() {
         [
             MenuAction::SettingsSupport(SupportAction::Open(SupportLink::Gamertag)),
             MenuAction::SettingsSupport(SupportAction::Open(SupportLink::Account)),
+            MenuAction::SettingsSupport(SupportAction::EditWebsiteCode),
             MenuAction::SignOut,
         ]
     );

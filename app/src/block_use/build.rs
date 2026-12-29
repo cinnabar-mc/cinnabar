@@ -195,6 +195,16 @@ pub(crate) fn advance(
     let Some(stream) = context.client_world.stream() else {
         return false;
     };
+    // A press that waited for a server release may only start the use it was made for, on the
+    // block it was made on.
+    let clicked = (observed.target.position, observed.target.runtime_id);
+    if runtime
+        .deferred_target()
+        .is_some_and(|made_on| made_on != clicked || resolved.outcome != LocalUse::UseItem)
+    {
+        runtime.clear_press();
+        return false;
+    }
     if trigger == ItemUseTrigger::SimulationTick && !resolved.repeats_while_held {
         runtime.record(trigger, due, tick, LocalUse::Nothing, false, clock);
         return false;
@@ -218,6 +228,11 @@ pub(crate) fn advance(
         face: observed.target.face,
     };
     if !runtime.may_attempt(tick, resolved.outcome, target, swings) {
+        return false;
+    }
+    // Sent now, the use it starts would reach the server ahead of that release and be ended by it.
+    if resolved.outcome == LocalUse::UseItem && item_use.owes_server_release() {
+        runtime.defer_press(clicked);
         return false;
     }
     let start_destination = runtime

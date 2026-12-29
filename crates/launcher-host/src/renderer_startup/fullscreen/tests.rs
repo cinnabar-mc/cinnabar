@@ -5,7 +5,7 @@ use crate::video_settings::SavedVideoSettings;
 fn saved(root: &Path) -> SavedVideoSettings {
     let settings = SavedVideoSettings {
         fullscreen: true,
-        gui_scale_offset: 2,
+        gui_scale: ui::GuiScaleModifier::LegacyOffset(2),
     };
     video_settings::save(root, settings).unwrap();
     settings

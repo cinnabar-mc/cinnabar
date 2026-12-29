@@ -214,6 +214,7 @@ pub const ENTITY: Carrier = Carrier {
         true,
     )
 };
+/// Every other face falls back to it, so without it all text is blank.
 pub const FONT: Carrier = Carrier {
     font_face: Some(FontFace {
         native_raster: false,
@@ -239,7 +240,7 @@ pub const FONT: Carrier = Carrier {
         Recipe::Font,
         "ui-cinnangles-sans-v1.mcbefont",
         Some("ui-cinnangles-sans-font-assets.json"),
-        false,
+        true,
     )
 };
 pub const FONT_TEN: Carrier = Carrier {
@@ -665,13 +666,12 @@ mod tests {
     }
 
     #[test]
-    fn shipped_fonts_are_optional_and_independent_of_the_game_pack() {
+    fn only_the_sans_font_is_required_and_no_font_needs_the_game_pack() {
         for carrier in CARRIERS
             .iter()
             .filter(|carrier| carrier.recipe == Recipe::Font)
         {
-            assert!(!carrier.required);
-            assert_eq!(carrier.recipe, Recipe::Font);
+            assert_eq!(carrier.required, carrier.name == FONT.name);
             assert!(!carrier.inputs.contains(&Input::Pack));
             let java = carrier.inputs.contains(&Input::JavaFont);
             assert_eq!(java, carrier.name == FONT.name);

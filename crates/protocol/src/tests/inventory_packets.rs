@@ -29,6 +29,8 @@ use protocol::{NetworkItemStack, WorldEvent, decode_batch, encode, into_world_ev
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
+use super::fixtures::large_item_user_data;
+
 const CONTENT_FIXTURE: &[u8] = include_bytes!("../../fixtures/inventory_content.bin");
 const SLOT_FIXTURE: &[u8] = include_bytes!("../../fixtures/inventory_slot.bin");
 /// A zeqa.net hotbar item: window 0 whose container name is `AnvilMaterial` (1).
@@ -723,17 +725,6 @@ fn invalid_slots_items_and_collection_sizes_fail_closed() {
         }
     );
 
-    let bad_extra = InventoryContentPacket {
-        container_id: wire::VarUInt(u32::from(INVENTORY_CONTAINER)),
-        slots: vec![item(1, 1, 1, vec![0; protocol::MAX_ITEM_EXTRA_BYTES + 1])],
-        full_container_name: FullContainerName::default(),
-        storage_item: ItemStackDescriptor::default(),
-    };
-    assert!(matches!(
-        normalize_content(bad_extra),
-        Err(InventoryPacketError::ItemExtraTooLarge { .. })
-    ));
-
     assert_eq!(
         validate_item_nbt_size(MAX_ITEM_NBT_BYTES + 1).unwrap_err(),
         InventoryPacketError::ItemNbtTooLarge {
@@ -741,6 +732,33 @@ fn invalid_slots_items_and_collection_sizes_fail_closed() {
             max: MAX_ITEM_NBT_BYTES
         }
     );
+}
+
+/// One item with large user data must not cost the container its other slots.
+#[test]
+fn a_container_holding_an_item_with_large_user_data_keeps_every_slot() {
+    let user_data = large_item_user_data();
+    let content = InventoryContentPacket {
+        container_id: wire::VarUInt(u32::from(INVENTORY_CONTAINER)),
+        slots: vec![
+            item(1, 1, 1, Vec::new()),
+            item(2, 1, 2, user_data.clone()),
+            item(3, 1, 3, Vec::new()),
+        ],
+        full_container_name: FullContainerName::default(),
+        storage_item: item(4, 1, 4, user_data.clone()),
+    };
+    let InventoryEvent::Content(content) = normalize_content(content).unwrap() else {
+        panic!("expected container contents")
+    };
+    let ids: Vec<_> = content.slots.iter().map(|slot| slot.network_id).collect();
+    assert_eq!(ids, [1, 2, 3]);
+    assert_eq!(content.slots[1].extra_data.as_ref(), user_data);
+    assert_eq!(content.storage_item.extra_data.as_ref(), user_data);
+
+    let digest = content.slots[1].nbt_digest;
+    let verified = VerifiedNetworkItemStack::try_new(content.slots[1].clone(), digest).unwrap();
+    assert_eq!(verified.extra_data(), user_data);
 }
 
 #[test]

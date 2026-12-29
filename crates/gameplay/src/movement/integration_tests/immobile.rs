@@ -93,7 +93,7 @@ fn delayed_immobile_flag_replays_stationary_ticks_and_rewrites_unsent_positions(
         Some(102),
     );
     reconcile_timeline_rewind(&mut ticker, &mut delayed, 102, &VersionedFloor(1)).unwrap();
-    assert_eq!(delayed.state(), on_time.state());
+    assert_replayed_state(&delayed, &on_time);
     for tick in [103, 104] {
         let sample = delayed.sample_at(tick).unwrap();
         assert_eq!(sample.velocity, [0.0; 3]);

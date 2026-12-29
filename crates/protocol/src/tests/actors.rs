@@ -573,8 +573,8 @@ fn player_list_retains_bounded_standard_and_persona_baked_skins() {
         panic!("expected trusted add entry")
     };
     assert_eq!(
-        skin,
-        &PlayerSkin::Standard(StandardSkin {
+        skin.unpacked(),
+        Some(StandardSkin {
             geometry: None,
             cape: None,
             width: 64,
@@ -593,7 +593,7 @@ fn player_list_retains_bounded_standard_and_persona_baked_skins() {
         panic!("expected untrusted add entry")
     };
     assert!(
-        matches!(skin, PlayerSkin::Standard(skin) if skin.width == 64),
+        skin.unpacked().is_some_and(|skin| skin.width == 64),
         "a persona skin keeps its baked image"
     );
 }

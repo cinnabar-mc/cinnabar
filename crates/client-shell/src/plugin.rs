@@ -55,7 +55,7 @@ impl Plugin for ClientShellPlugin {
             )
             .add_systems(
                 Update,
-                menu::screen_focus::publish_screen_focus
+                menu::screen_focus::refresh_screen_focus
                     .in_set(ClientFrameSet::SemanticFinalize)
                     .in_set(ShellFrameSet::FinalFocus),
             )

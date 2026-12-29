@@ -113,8 +113,8 @@ pub struct Preferences {
     pub settings: SettingsOptions,
     /// Light or dark OreUI.
     pub appearance: Appearance,
-    /// The menus' GUI-scale offset.
-    pub gui_scale_offset: i8,
+    /// The menus' saved GUI scale.
+    pub gui_scale: ui::GuiScaleModifier,
 }
 
 impl Preferences {
@@ -126,23 +126,21 @@ impl Preferences {
                 .with_file_name(launcher::menu::settings_options::SETTINGS_FILE),
         );
         let appearance = Appearance::from_dark(settings.oreui_dark_mode());
-        let gui_scale_offset = launcher_host::video_settings::load(&layout.user_config_root)
+        let gui_scale = launcher_host::video_settings::load(&layout.user_config_root)
             .unwrap_or_default()
-            .gui_scale_offset;
+            .gui_scale;
         Self {
             settings,
             appearance,
-            gui_scale_offset,
+            gui_scale,
         }
     }
 
     /// Physical pixels per rem for a window of `size`, from the same GUI-scale authority as the
     /// menus.
     pub fn rem(&self, size: PhysicalSize<u32>) -> f32 {
-        f32::from(
-            ui::DesktopGuiScale::for_window([size.width, size.height])
-                .scale_for_offset(self.gui_scale_offset),
-        ) * ui::oreui_theme::GUI_PIXELS_PER_REM
+        ui::DesktopGuiScale::for_window([size.width, size.height]).scale(self.gui_scale)
+            * ui::oreui_theme::GUI_PIXELS_PER_REM
     }
 }
 

@@ -5,6 +5,16 @@ use bevy::platform::collections::HashMap;
 use bevy::math::Vec3;
 use render_model::{BookPose, EnchantingBook};
 
+/// The local eye and every remote player's eye-level position, as Bedrock measures readers.
+pub(super) fn book_readers(stream: &chunk_pipeline::WorldStream, eye: Vec3) -> Vec<Vec3> {
+    let remote = stream
+        .authority()
+        .remote_actors()
+        .filter(|actor| matches!(&actor.kind, protocol::ActorKind::Player { .. }))
+        .map(|actor| Vec3::from_array(actor.native_position()));
+    std::iter::once(eye).chain(remote).collect()
+}
+
 /// Most ticks one frame catches up on, so a long hitch does not spin every book.
 const MAX_CATCH_UP_TICKS: u64 = 20;
 
@@ -33,6 +43,11 @@ impl TableBooks {
         self.partial = ticks.fract() as f32;
     }
 
+    /// Reader positions only affect whole ticks.
+    pub(super) fn ticking(&self) -> bool {
+        self.steps != 0
+    }
+
     /// Runs the book at `position` through this frame's ticks with `players` (eye-level
     /// positions) as possible readers, and returns its pose for drawing.
     pub(super) fn advance(&mut self, position: [i32; 3], players: &[Vec3]) -> BookPose {
@@ -42,13 +57,13 @@ impl TableBooks {
             .books
             .entry(position)
             .or_insert_with(|| (EnchantingBook::new(position), frame.wrapping_add(1)));
-        if *seen != frame {
-            *seen = frame;
+        if *seen != frame && self.steps != 0 {
             let reader = book.nearest_reader(players.iter().copied());
             for _ in 0..self.steps {
                 book.tick(reader);
             }
         }
+        *seen = frame;
         book.pose(self.partial)
     }
 

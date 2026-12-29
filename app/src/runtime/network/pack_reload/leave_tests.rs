@@ -96,6 +96,7 @@ fn browser_transfer_without_a_replacement_restores_globals_once() {
     let transfer = EndCause::Transferred(session_world::TransferNotice {
         host: "next.example.net".into(),
         port: 19132,
+        loopback: false,
     });
     for joined in [false, true] {
         let mut reload = PackReload::default();
@@ -123,6 +124,7 @@ fn transferring() -> App {
                 &EndCause::Transferred(session_world::TransferNotice {
                     host: "next.example.net".into(),
                     port: 19132,
+                    loopback: false,
                 }),
                 2,
             );
@@ -201,6 +203,7 @@ fn exhausted_transfer_chain_restores_the_menu_without_another_join() {
         .transfer_notice = Some(session_world::TransferNotice {
         host: "loop.example.net".into(),
         port: 19132,
+        loopback: false,
     });
     app.world_mut()
         .run_system_cached(crate::session::follow_server_transfer)

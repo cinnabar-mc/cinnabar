@@ -27,6 +27,8 @@ pub struct HandRigScene {
     frame: Option<HandRigFrame>,
     /// Field of view of the player's model layers in the actor frame, while the hand draws any.
     model_layers: Option<f32>,
+    /// Player models precede held models in the hand layer numbering.
+    pub player_model_count: usize,
     /// The last publication token handed out.
     publications: u64,
 }

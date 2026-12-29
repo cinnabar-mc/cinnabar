@@ -45,7 +45,17 @@ impl WorldStream {
         }
         let occupied = self.mesh.admitted_mesh_jobs.load(Ordering::Acquire);
         let mesh_worker_cap = super::admission::mesh_worker_cap();
-        let regular_budget = budget.min(mesh_worker_cap.saturating_sub(occupied));
+        // Every job dispatched here can still be staged when no publication permit is free, and
+        // stalled publication leaves the rest of the output budget to urgent sections.
+        let staging = if self.staged_mesh_bytes() >= MAX_STAGED_MESH_BYTES {
+            0
+        } else {
+            MAX_STAGED_MESH_COMPLETIONS
+                .saturating_sub(self.mesh.staged_mesh_completions.len() + occupied)
+        };
+        let regular_budget = budget
+            .min(mesh_worker_cap.saturating_sub(occupied))
+            .min(staging);
         let worker_budget = budget.min((mesh_worker_cap + urgent_reserve).saturating_sub(occupied));
         // Keep wakeups and retries queued until preparation can produce a worker job.
         if worker_budget == 0 || self.mesh.mesh_changes.len() >= MAX_PENDING_MESH_CHANGES {
@@ -204,7 +214,7 @@ impl WorldStream {
                 }
                 // Air needs no worker, so its removal never waits for an older build in flight.
                 if !self.mesh_requires_geometry(key) {
-                    self.mesh.air_removals.insert(key, pending.revision);
+                    self.queue_air_removal(key, pending.revision);
                     continue;
                 }
                 if self.mesh.mesh_jobs.in_flight.contains_key(&key) || seen.contains(&key) {
@@ -625,61 +635,92 @@ impl WorldStream {
         {
             self.mesh.mesh_jobs.in_flight.remove(&completion.key);
         }
+        // Staged payloads go first, or smaller results would keep spending the bytes, items or live
+        // window they wait for. Only one pass of urgent results may go ahead before the next turn.
+        if !self.has_staged_payload() {
+            self.mesh.urgent_overtakes = 0;
+        } else if completion.urgent && self.mesh.urgent_overtakes < URGENT_RESULTS_PER_PASS {
+            self.mesh.urgent_overtakes += 1;
+        } else if completion.urgent || !completion.mesh.is_empty() {
+            self.stage_mesh_completion(completion, false);
+            return;
+        }
         if let Some(denied) = self.publish_mesh_completion(completion) {
-            self.stage_denied_mesh_completion(denied);
+            let urgent = denied.urgent;
+            self.stage_mesh_completion(denied, urgent);
         }
     }
-    /// Retries at most `limit` permit-denied completions in arrival order.
+    /// Whether a mesh with geometry waits for a publication permit; empty ones use their own.
+    fn has_staged_payload(&self) -> bool {
+        self.mesh
+            .staged_mesh_completions
+            .iter()
+            .any(|staged| !staged.mesh.is_empty())
+    }
+    fn staged_mesh_bytes(&self) -> u64 {
+        self.mesh
+            .staged_mesh_completions
+            .iter()
+            .map(|staged| chunk_publication_byte_len(&staged.mesh, &staged.biome))
+            .sum()
+    }
+    /// Publishes at most `limit` permit-denied completions in arrival order.
     pub(in crate::stream) fn retry_staged_mesh_completions(&mut self, limit: usize) {
-        let count = self.mesh.staged_mesh_completions.len().min(limit);
-        for index in 0..count {
-            if self.service_yield_requested()
-                || self.mesh.mesh_changes.len() >= MAX_PENDING_MESH_CHANGES
-                || (index != 0 && self.poll_budget_exhausted())
-                || !self.retry_staged_front()
-            {
-                break;
-            }
-        }
+        self.retry_staged(limit, false);
     }
 
-    /// Retries at most `limit` urgent staged completions, which staging keeps at the front.
+    /// Publishes at most `limit` urgent staged completions, which staging keeps at the front.
     pub(in crate::stream) fn retry_urgent_staged_mesh_completions(&mut self, limit: usize) {
-        for _ in 0..limit {
-            if self.mesh.mesh_changes.len() >= MAX_PENDING_MESH_CHANGES
-                || !self
-                    .mesh
-                    .staged_mesh_completions
-                    .front()
-                    .is_some_and(|completion| completion.urgent)
-                || !self.retry_staged_front()
-            {
+        self.retry_staged(limit, true);
+    }
+
+    /// Publishes staged completions until a payload is denied again. A denied empty mesh keeps its
+    /// place but holds back only other empty ones, which alone wait for the same capacity.
+    fn retry_staged(&mut self, limit: usize, urgent_pass: bool) {
+        let mut published = 0;
+        let mut index = 0;
+        let mut denied_empty = None; // whether the last denied empty mesh was urgent
+        while published < limit
+            && self.mesh.mesh_changes.len() < MAX_PENDING_MESH_CHANGES
+            && let Some(staged) = self.mesh.staged_mesh_completions.get(index)
+        {
+            let urgent = staged.urgent;
+            let empty = staged.mesh.is_empty();
+            let stop = if urgent_pass {
+                !urgent
+            } else {
+                self.service_yield_requested() || (published != 0 && self.poll_budget_exhausted())
+            };
+            if stop {
                 break;
+            }
+            if empty && denied_empty.is_some_and(|denied_urgent| denied_urgent || !urgent) {
+                index += 1;
+                continue;
+            }
+            let Some(completion) = self.mesh.staged_mesh_completions.remove(index) else {
+                break;
+            };
+            if let Some(denied) = self.publish_mesh_completion(completion) {
+                self.mesh.staged_mesh_completions.insert(index, denied);
+                if !empty {
+                    break;
+                }
+                denied_empty = Some(urgent);
+                index += 1;
+                continue;
+            }
+            published += 1;
+            if !urgent {
+                self.mesh.urgent_overtakes = 0;
             }
         }
     }
-
-    /// Publishes the front staged completion; false when it is denied again or none is staged.
-    fn retry_staged_front(&mut self) -> bool {
-        let Some(completion) = self.mesh.staged_mesh_completions.pop_front() else {
-            return false;
-        };
-        let bytes = chunk_publication_byte_len(&completion.mesh, &completion.biome);
-        self.mesh.staged_mesh_bytes -= bytes;
-        if let Some(denied) = self.publish_mesh_completion(completion) {
-            self.mesh.staged_mesh_bytes += bytes;
-            self.mesh.staged_mesh_completions.push_front(denied);
-            return false;
-        }
-        true
-    }
-    /// Keeps a current mesh for a later permit instead of meshing it again;
-    /// past the staging bound it falls back to rescheduling.
-    fn stage_denied_mesh_completion(&mut self, completion: MeshCompletion) {
-        let bytes = chunk_publication_byte_len(&completion.mesh, &completion.biome);
-        if self.mesh.staged_mesh_completions.len() >= MAX_STAGED_MESH_COMPLETIONS
-            || self.mesh.staged_mesh_bytes.saturating_add(bytes) > MAX_STAGED_MESH_BYTES
-        {
+    /// Keeps a current mesh of any size for a later permit instead of meshing it again, `ahead` of
+    /// the meshes already staged or behind them. Output permits bound the staged bytes; past the
+    /// staged count it falls back to rescheduling.
+    fn stage_mesh_completion(&mut self, completion: MeshCompletion, ahead: bool) {
+        if self.mesh.staged_mesh_completions.len() >= MAX_STAGED_MESH_COMPLETIONS {
             self.requeue_current_mesh_completion(
                 completion.key,
                 completion.revision,
@@ -687,8 +728,7 @@ impl WorldStream {
             );
             return;
         }
-        self.mesh.staged_mesh_bytes += bytes;
-        if completion.urgent {
+        if ahead {
             self.mesh.staged_mesh_completions.push_front(completion);
         } else {
             self.mesh.staged_mesh_completions.push_back(completion);

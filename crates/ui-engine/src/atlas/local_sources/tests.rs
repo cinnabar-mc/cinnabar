@@ -47,7 +47,7 @@ fn local_source_replacement_publishes_only_the_new_original_pixels() {
     let key = "textures/reloaded";
     root.write(
         "textures/reloaded.png",
-        png(MAX_PACK_TEXTURE_BYTES as usize + 1),
+        png(MAX_INLINE_TEXTURE_BYTES as usize + 1),
     );
     let departing = ServerAtlas::new(&[], None, 1)
         .with_fallbacks(Some(root.clone()), None)
@@ -60,7 +60,7 @@ fn local_source_replacement_publishes_only_the_new_original_pixels() {
         .write_to(&mut encoded, image::ImageFormat::Png)
         .unwrap();
     let mut encoded = encoded.into_inner();
-    encoded.resize(MAX_PACK_TEXTURE_BYTES as usize + 1, 0);
+    encoded.resize(MAX_INLINE_TEXTURE_BYTES as usize + 1, 0);
     root.write("textures/reloaded.png", encoded);
     let mut replacement = ServerAtlas::new(&[], None, 1)
         .with_fallbacks(Some(root), None)
@@ -84,7 +84,7 @@ fn unreadable_large_local_extension_reveals_small_fallback_and_settles_missing_k
     let key = "textures/fallback";
     root.write(
         "textures/fallback.png",
-        vec![0; MAX_PACK_TEXTURE_BYTES as usize + 1],
+        vec![0; MAX_INLINE_TEXTURE_BYTES as usize + 1],
     );
     root.write("textures/fallback.tga", png(0));
     let mut atlas = ServerAtlas::new(&[], None, 1).with_fallbacks(Some(root.clone()), None);
@@ -103,7 +103,7 @@ fn unreadable_large_local_extension_reveals_small_fallback_and_settles_missing_k
     let missing = "textures/missing";
     root.write(
         "textures/missing.png",
-        vec![0; MAX_PACK_TEXTURE_BYTES as usize + 1],
+        vec![0; MAX_INLINE_TEXTURE_BYTES as usize + 1],
     );
     assert_eq!(atlas.fallback_size(missing), None);
     test_time::eventually("invalid local source becomes a terminal miss", || {
@@ -139,8 +139,8 @@ fn local_and_archive_sources_share_the_large_encoded_budget() {
             atlas.image_size(key).is_some()
         },
     );
-    assert_eq!(atlas.source_read_limit(), MAX_PACK_TEXTURE_BYTES);
-    encoded.resize(MAX_PACK_TEXTURE_BYTES as usize + 1, 0);
+    assert_eq!(atlas.source_read_limit(), MAX_INLINE_TEXTURE_BYTES);
+    encoded.resize(MAX_INLINE_TEXTURE_BYTES as usize + 1, 0);
     root.write("textures/budget.png", encoded);
     root.write("textures/budget.tga", png(0));
     atlas = atlas.with_fallbacks(Some(root), None);
@@ -158,6 +158,6 @@ fn local_and_archive_sources_share_the_large_encoded_budget() {
             .unwrap()
             .bytes
             .len() as u64
-            <= MAX_PACK_TEXTURE_BYTES
+            <= MAX_INLINE_TEXTURE_BYTES
     );
 }

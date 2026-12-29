@@ -73,7 +73,6 @@ fn nonbinary_primary_bits_and_captured_directions_survive_replay_replacement() {
     }
     ticker.pop_pending().unwrap();
     let before = ticker.pending_samples();
-    let confirmation = ticker.sent_confirmation(101);
     let plan = physics
         .clone()
         .apply_correction(
@@ -84,7 +83,6 @@ fn nonbinary_primary_bits_and_captured_directions_survive_replay_replacement() {
                 velocity: None,
             },
             PhysicsCorrectionMode::ReplayIfRetained,
-            confirmation.as_ref(),
             &VersionedFloor(1),
         )
         .unwrap();
@@ -213,12 +211,7 @@ fn correction_recomputes_pose_from_the_corrected_position() {
         velocity: None,
     };
     let first = physics
-        .apply_correction(
-            anchor,
-            PhysicsCorrectionMode::ReplayIfRetained,
-            None,
-            &LowRoof,
-        )
+        .apply_correction(anchor, PhysicsCorrectionMode::ReplayIfRetained, &LowRoof)
         .unwrap();
     assert_eq!(first.replayed_samples.len(), 2);
     assert!(
@@ -228,19 +221,14 @@ fn correction_recomputes_pose_from_the_corrected_position() {
             .all(|sample| sample.sneaking && sample.processed.forced_sneak)
     );
     let second = physics
-        .apply_correction(
-            anchor,
-            PhysicsCorrectionMode::ReplayIfRetained,
-            None,
-            &LowRoof,
-        )
+        .apply_correction(anchor, PhysicsCorrectionMode::ReplayIfRetained, &LowRoof)
         .unwrap();
     assert_eq!(first.replayed_samples, second.replayed_samples);
 }
 
 /// Correction replay uses historical ceiling changes even after the live palette is gone.
 #[test]
-fn correction_replays_controller_modes_against_historical_palettes() {
+fn correction_replays_controller_modes_against_current_blocks() {
     let mut registry = sim::CollisionRegistry::new();
     registry.register(0, []).unwrap();
     registry
@@ -279,7 +267,6 @@ fn correction_replays_controller_modes_against_historical_palettes() {
         original.extend(frame.samples);
     }
     assert!(!original[0].sneaking && original[1].sneaking && !original[2].sneaking);
-    store.evict_chunk(world::ChunkKey::new(0, 0, 0));
     let plan = physics
         .apply_correction(
             super::PhysicsAnchor {
@@ -289,11 +276,10 @@ fn correction_replays_controller_modes_against_historical_palettes() {
                 velocity: Some(original[0].velocity),
             },
             PhysicsCorrectionMode::ReplayIfRetained,
-            None,
             &sim::PaletteWorld::new(&store, &registry, 0, Default::default()),
         )
         .unwrap();
-    assert_eq!(plan.replayed_samples, original[1..]);
+    assert!(plan.replayed_samples.iter().all(|sample| !sample.sneaking));
 }
 
 /// Mounting ends the player's jump arc in both live prediction and repeated replay.
@@ -351,7 +337,6 @@ fn replayed_mount_closes_the_airborne_jump_arc() {
             .apply_correction(
                 anchor,
                 PhysicsCorrectionMode::ReplayIfRetained,
-                None,
                 &VersionedFloor(1),
             )
             .unwrap();

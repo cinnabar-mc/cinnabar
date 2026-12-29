@@ -36,7 +36,11 @@ fn a_large_prediction_correction_replays_retained_ticks_without_teleporting() {
     );
     assert_eq!(physics.state().unwrap().tick, 103);
     assert!(physics.retains_tick(anchor.tick));
-    assert_eq!(ticker.pending_count(), 2);
+    assert_eq!(
+        ticker.pending_count(),
+        3,
+        "every completed tick keeps the input it sends"
+    );
 }
 
 #[test]

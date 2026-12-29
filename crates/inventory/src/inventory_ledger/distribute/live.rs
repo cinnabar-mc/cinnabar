@@ -95,7 +95,6 @@ impl PlayerInventoryLedger {
                 .iter()
                 .any(|t| !matches!(t, InventoryTarget::Storage(_))),
         )?;
-        self.check_surfaces([Cell::Cursor])?;
         let mut state = match retained {
             Some(state) => state.clone(),
             None => DragDistribution {
@@ -137,7 +136,6 @@ impl PlayerInventoryLedger {
         }
         for contribution in &mut state.cells {
             self.check_target(contribution.cell)?;
-            self.check_surfaces([contribution.cell])?;
             let held = self.named(self.view().get(contribution.cell).cloned())?;
             if held
                 .as_ref()
@@ -156,7 +154,6 @@ impl PlayerInventoryLedger {
             if matches!(cell, Cell::Armor(_) | Cell::Offhand)
                 || state.cells.iter().any(|entry| entry.cell == cell)
                 || self.check_target(cell).is_err()
-                || self.check_surfaces([cell]).is_err()
                 || self.placement_capacity(cell, &state.template) == Some(0)
             {
                 continue;
