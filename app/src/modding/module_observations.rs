@@ -25,7 +25,6 @@ pub(super) struct ModuleObserver {
     sequence: u64,
     history: VecDeque<RecordedCombatObservation>,
     ping: PingPoll,
-    lives: super::actor_lives::Lives,
 }
 
 /// Converts a HUD stat's retained counters back to attribute points, as mods read them.
@@ -471,9 +470,17 @@ impl ModuleObserver {
         player: &player_state::PlayerState,
         interaction: Option<&super::interaction::ModInteraction>,
         readers: &super::presentation_facts::Readers,
+        actors: ModuleObservations,
     ) -> (ModuleObservations, BlockPick) {
-        let (mut modules, block_pick) =
-            self.capture_world(gameplay, ui, world, player, interaction, readers);
+        let (mut modules, block_pick) = self.capture_world(
+            gameplay,
+            ui,
+            world,
+            player,
+            interaction,
+            readers.actors,
+            actors,
+        );
         match gameplay.live_authority(ui) {
             Some((session, authority))
                 if readers.player && player.facts.session_id() == session =>
@@ -499,13 +506,14 @@ impl ModuleObserver {
         world: Option<&WorldObservation>,
         player: &player_state::PlayerState,
         interaction: Option<&super::interaction::ModInteraction>,
-        readers: &super::presentation_facts::Readers,
+        actor_reads: bool,
+        actors: ModuleObservations,
     ) -> (ModuleObservations, BlockPick) {
         let Some(world) = world else {
             self.scope = None;
             self.history.clear();
             self.ping.sample(0, 0, None, Instant::now());
-            return (ModuleObservations::default(), BlockPick::Fresh);
+            return (actors, BlockPick::Fresh);
         };
         let Some(authority) = gameplay
             .world
@@ -513,7 +521,7 @@ impl ModuleObserver {
             .and_then(|world| world.stream())
             .map(|stream| stream.authority())
         else {
-            return (ModuleObservations::default(), BlockPick::Fresh);
+            return (actors, BlockPick::Fresh);
         };
         let scope = (world.session, world.dimension);
         self.bind_scope(
@@ -567,7 +575,7 @@ impl ModuleObserver {
         });
         let partial = gameplay.actor_partial.as_ref().map_or(0., |tick| tick.0);
         let mut block_pick = BlockPick::Fresh;
-        let actors = capture_actors(readers.actors, authority, world, partial, || {
+        let nearby = capture_actors(actor_reads, authority, world, partial, || {
             current_target(gameplay, ui, interaction, &mut block_pick)
         });
         if let Some(attack) = gameplay
@@ -610,16 +618,9 @@ impl ModuleObserver {
             motion,
             vitals,
             ping_ms,
-            actors,
+            actors: nearby,
             combat: self.history.iter().cloned().collect(),
-            actor_lives: if readers.actors {
-                self.lives.publish(Some(authority), |id| {
-                    readers.heads && authority.actor_player_head(id).is_some()
-                })
-            } else {
-                Default::default()
-            },
-            ..Default::default()
+            ..actors
         };
         (modules, block_pick)
     }

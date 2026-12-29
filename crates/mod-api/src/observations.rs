@@ -16,7 +16,9 @@ pub const MAX_OBSERVED_ACTOR_NAME_BYTES: usize = 128;
 pub const MAX_OBSERVED_COMBAT_EVENTS: usize = 64;
 /// Roster entries available to surface images and IDs per availability read.
 pub const MAX_PLAYER_HEADS: usize = 128;
-/// Runtime IDs one `read-actor-lives` call may request.
+/// Visible effects packed into one actor's synced metadata.
+pub const MAX_ACTOR_EFFECTS: usize = 8;
+/// Runtime IDs one life, equipment or visible effects call may request.
 pub const MAX_ACTOR_LIFE_READS: usize = 64;
 /// Sequences one `read-combat-lives` call may request, covering the retained history.
 pub const MAX_COMBAT_LIFE_READS: usize = MAX_OBSERVED_COMBAT_EVENTS;

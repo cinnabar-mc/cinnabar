@@ -80,8 +80,8 @@ pub use runtime::cinnabar::extension::gameplay::{
     Vector3 as GameplayVector3,
 };
 pub use runtime::cinnabar::extension::player_state::{
-    Abilities, Actor as ActorObservation, ActorLife, Attribute, Attributes,
-    Bounds as ActorObservationBounds, ChatMessage as ObservedChatMessage,
+    Abilities, Actor as ActorObservation, ActorEffect, ActorEquipment, ActorLife, Attribute,
+    Attributes, Bounds as ActorObservationBounds, ChatMessage as ObservedChatMessage,
     CombatEvent as CombatObservation, CombatKind, Effect as PlayerStateEffect,
     Food as FoodObservation, Item as PlayerStateItem, Motion as MotionObservation, MovementStates,
     ObservedActor, Sidebar as SidebarSnapshot, SidebarRow, Slot as PlayerStateSlot,

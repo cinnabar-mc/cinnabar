@@ -26,6 +26,22 @@ pub struct RecordedCombatObservation {
     pub life: Option<u64>,
 }
 
+/// Actor reads a component imports, independent of its current grants.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub struct ActorImports {
+    pub equipment: bool,
+    pub effects: bool,
+}
+
+/// One remote actor's immutable observations at callback entry.
+pub struct ActorDetails {
+    pub equipment: Option<crate::ActorEquipment>,
+    pub effects: Option<Vec<crate::ActorEffect>>,
+}
+
+/// A frame shares one table, including unchanged rows from previous frames.
+pub type ActorRows = std::collections::HashMap<u64, Arc<ActorDetails>>;
+
 /// Callback-scoped read-only facts captured by native owning adapters.
 #[derive(Clone, Default)]
 pub struct ModuleObservations {
@@ -44,6 +60,8 @@ pub struct ModuleObservations {
     /// Every admitted actor in the current dimension, sorted by runtime ID; shared by every mod
     /// in one frame.
     pub actor_lives: Arc<Vec<ActorLifeObservation>>,
+    /// Absent when no active component imports either read with a matching grant.
+    pub actor_details: Option<Arc<ActorRows>>,
 }
 
 /// Checks one finite world vector without inventing missing native evidence.

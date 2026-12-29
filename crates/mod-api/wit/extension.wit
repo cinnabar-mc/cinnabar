@@ -355,6 +355,25 @@ interface player-state {
     /// caller lacks the grant for its kind. Player rows require players, other rows entities.
     /// At most MAX_ACTOR_LIFE_READS IDs; shares the actor reads' callback allowance.
     read-actor-lives: func(runtime-ids: list<u64>) -> result<list<option<actor-life>>, string>;
+    /// Each slot distinguishes unknown from known empty. Body is separate from chestplate.
+    record actor-equipment {
+        main-hand: slot,
+        offhand: slot,
+        helmet: slot,
+        chestplate: slot,
+        leggings: slot,
+        boots: slot,
+        body: slot,
+    }
+    /// One entry per ID, with the same admission, grants, order, MAX_ACTOR_LIFE_READS
+    /// limit and shared allowance as read-actor-lives. The local player gives none.
+    /// Rows are frozen when the callback starts.
+    read-actor-equipment: func(runtime-ids: list<u64>) -> result<list<option<actor-equipment>>, string>;
+    /// One entry in the actor's visible effect metadata.
+    record actor-effect { effect-id: u8, ambient: bool }
+    /// Same lookup rules as read-actor-equipment. Missing metadata also gives none.
+    /// A present list has at most MAX_ACTOR_EFFECTS entries and can be empty.
+    read-actor-effects: func(runtime-ids: list<u64>) -> result<list<option<list<actor-effect>>>, string>;
     /// Whether each runtime ID has a usable player-head surface image, in request order.
     /// Requires players and either hud or controls. At most MAX_PLAYER_HEADS IDs per call.
     /// Shares the actor reads' MAX_IMPORT_WRITES allowance. Missing and unsupported skins return false.

@@ -467,6 +467,54 @@ record actor-life {
 | `life` | `u64` |  |
 | `dead` | `bool` |  |
 
+<a id="type-actor-equipment"></a>
+
+### `actor-equipment`
+
+Each slot distinguishes unknown from known empty. Body is separate from chestplate.
+
+```wit
+record actor-equipment {
+    main-hand: slot,
+    offhand: slot,
+    helmet: slot,
+    chestplate: slot,
+    leggings: slot,
+    boots: slot,
+    body: slot,
+}
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `main-hand` | `slot` |  |
+| `offhand` | `slot` |  |
+| `helmet` | `slot` |  |
+| `chestplate` | `slot` |  |
+| `leggings` | `slot` |  |
+| `boots` | `slot` |  |
+| `body` | `slot` |  |
+
+Types: [`slot`](player-state.md#type-slot).
+
+<a id="type-actor-effect"></a>
+
+### `actor-effect`
+
+One entry in the actor's visible effect metadata.
+
+```wit
+record actor-effect {
+    effect-id: u8,
+    ambient: bool,
+}
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `effect-id` | `u8` |  |
+| `ambient` | `bool` |  |
+
 <a id="type-chat-message"></a>
 
 ### `chat-message`
@@ -754,6 +802,33 @@ caller lacks the grant for its kind. Player rows require players, other rows ent
 At most MAX_ACTOR_LIFE_READS IDs; shares the actor reads' callback allowance.
 
 Types: [`actor-life`](player-state.md#type-actor-life).
+
+<a id="read-actor-equipment"></a>
+
+### `read-actor-equipment`
+
+```wit
+read-actor-equipment: func(runtime-ids: list<u64>) -> result<list<option<actor-equipment>>, string>;
+```
+
+One entry per ID, with the same admission, grants, order, MAX_ACTOR_LIFE_READS
+limit and shared allowance as read-actor-lives. The local player gives none.
+Rows are frozen when the callback starts.
+
+Types: [`actor-equipment`](player-state.md#type-actor-equipment).
+
+<a id="read-actor-effects"></a>
+
+### `read-actor-effects`
+
+```wit
+read-actor-effects: func(runtime-ids: list<u64>) -> result<list<option<list<actor-effect>>>, string>;
+```
+
+Same lookup rules as read-actor-equipment. Missing metadata also gives none.
+A present list has at most MAX_ACTOR_EFFECTS entries and can be empty.
+
+Types: [`actor-effect`](player-state.md#type-actor-effect).
 
 <a id="read-player-heads"></a>
 
