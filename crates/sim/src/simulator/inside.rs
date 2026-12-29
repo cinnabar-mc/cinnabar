@@ -26,11 +26,28 @@ pub(super) const HONEY_MIN_VERTICAL: f32 = -0.12;
 pub(super) const BUBBLE_UP: [(f32, f32); 2] = [(0.1, 1.8), (0.06, 0.7)];
 pub(super) const BUBBLE_DOWN: [(f32, f32); 2] = [(-0.03, -0.9), (-0.03, -0.3)];
 
+/// The contact that slows this tick's move: what the last tick left, or `sampled` after none.
+pub(super) fn entry_contact(
+    left: Option<StuckContact>,
+    sampled: StuckContact,
+    input: &MovementInput,
+) -> StuckContact {
+    left.unwrap_or_else(|| held_contact(sampled, input))
+}
+
+/// The contact a tick leaves for the next move. Creative flight sheds it by the travel of the tick
+/// that touched the blocks, so the tick that starts a flight still leaves it behind.
+fn held_contact(contact: StuckContact, input: &MovementInput) -> StuckContact {
+    if input.travel() == MovementMode::Flying && input.creative_flight {
+        StuckContact::default()
+    } else {
+        contact
+    }
+}
+
 /// This tick's move multiplier from the blocks the body is stuck in.
 pub(super) fn stuck_multiplier(contact: StuckContact, input: &MovementInput) -> Option<[f32; 3]> {
-    // Creative flight and NoClip pass through block movement slowdowns; spectator
-    // travel never reaches this path.
-    if input.no_clip || (input.travel() == MovementMode::Flying && input.creative_flight) {
+    if input.no_clip {
         return None;
     }
     let other = contact.other();
@@ -159,10 +176,11 @@ pub(super) fn after_move(
         stuck.bush = terrain.bush;
     }
     next.terrain.bush = stuck.bush;
-    if stuck_multiplier(stuck, input).is_some() {
+    let held = held_contact(stuck, input);
+    if stuck_multiplier(held, input).is_some() {
         next.fall_distance = 0.0;
     }
-    next.stuck = Some(stuck);
+    next.stuck = Some(held);
     velocity.y = f64::from(vertical);
     if !was_in_water {
         for _ in 0..honey_cells {
