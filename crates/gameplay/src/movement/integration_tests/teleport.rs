@@ -464,43 +464,58 @@ fn a_correction_after_a_teleport_keeps_its_stationary_tick() {
     }
 }
 
-/// A teleport of the newest tick outlives the rewind an earlier correction asked for, so the
-/// input that acknowledges it reports where the server put the player.
+/// A teleport of the newest tick outlives the rewind an earlier correction asked for, whether or
+/// not it can run, so the input that acknowledges it reports where the server put the player.
 #[test]
 fn a_teleport_behind_a_correction_is_acknowledged_where_it_landed() {
-    let world = VersionedFloor(1);
     let target = [1.0, 2.620_01, 3.0];
-    let (mut physics, mut ticker) = walked_physics(4);
-    let correction = super::PhysicsAnchor {
-        network_position: [0.0, 2.620_01, 6.0],
-        tick: 102,
-        on_ground: true,
-        velocity: Some([0.0; 3]),
-    };
-    assert_eq!(
-        super::record_prediction_correction(&ticker, &mut physics, correction),
-        Ok(true)
-    );
-    ticker.note_server_teleport(super::teleport_ack::ServerTeleportKind::MovePlayer);
-    super::reconcile_move_player_teleport(&mut ticker, &mut physics, target, 104, true, &world)
-        .unwrap();
-    super::settle_server_writes(&mut ticker, &mut physics, &world).expect("the rewind ran");
-    assert!(physics.sample_at(104).unwrap().position[2] > 5.0);
-
-    let landed = run_one_tick(&mut physics, &world);
-    assert_eq!((landed.tick, landed.velocity), (105, [0.0; 3]));
-    ticker.enqueue_completed_physics(landed).unwrap();
-    let mut acknowledged = Vec::new();
-    flush_player_auth_inputs(&mut ticker, 5, Some(evidence_context()), |_, packet| {
-        let sample = protocol::player_auth_input_trace_sample(&packet).unwrap();
-        if sample.flag_names.contains(&"HandledTeleport") {
-            acknowledged.push((sample.tick, sample.position));
+    for rewinds in [true, false] {
+        // Another registry fails the replay.
+        let world = VersionedFloor(if rewinds { 1 } else { 2 });
+        let (mut physics, mut ticker) = walked_physics(4);
+        let correction = super::PhysicsAnchor {
+            network_position: [0.0, 2.620_01, 6.0],
+            tick: 102,
+            on_ground: true,
+            velocity: Some([0.0; 3]),
+        };
+        assert_eq!(
+            super::record_prediction_correction(&ticker, &mut physics, correction),
+            Ok(true)
+        );
+        ticker.note_server_teleport(super::teleport_ack::ServerTeleportKind::MovePlayer);
+        super::reconcile_move_player_teleport(&mut ticker, &mut physics, target, 104, true, &world)
+            .unwrap();
+        let outcome = super::settle_server_writes(&mut ticker, &mut physics, &world).unwrap();
+        if rewinds {
+            assert!(matches!(outcome, PhysicsCorrectionOutcome::Replayed { .. }));
+            assert!(physics.sample_at(104).unwrap().position[2] > 5.0);
+        } else {
+            assert_eq!(outcome, PhysicsCorrectionOutcome::Snapped { tick: 104 });
+            // The snap drops the time of the frame it ran in.
+            let dropped = physics.advance(
+                simulation_clock::TICK_DURATION,
+                forward_physics_input(),
+                &world,
+            );
+            assert!(dropped.samples.is_empty());
         }
-        Ok::<_, &str>(())
-    })
-    .unwrap();
-    assert_eq!(acknowledged, [(105, target)]);
-    assert_ne!(run_one_tick(&mut physics, &world).position, target);
+
+        let landed = run_one_tick(&mut physics, &world);
+        assert_eq!((landed.tick, landed.velocity), (105, [0.0; 3]));
+        ticker.enqueue_completed_physics(landed).unwrap();
+        let mut acknowledged = Vec::new();
+        flush_player_auth_inputs(&mut ticker, 5, Some(evidence_context()), |_, packet| {
+            let sample = protocol::player_auth_input_trace_sample(&packet).unwrap();
+            if sample.flag_names.contains(&"HandledTeleport") {
+                acknowledged.push((sample.tick, sample.position));
+            }
+            Ok::<_, &str>(())
+        })
+        .unwrap();
+        assert_eq!(acknowledged, [(105, target)], "rewinds {rewinds}");
+        assert_ne!(run_one_tick(&mut physics, &world).position, target);
+    }
 }
 
 #[test]

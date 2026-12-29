@@ -83,6 +83,7 @@ pub fn boat() -> SteeredVehicle {
         velocity: [0.0; 3],
         seat: [0.0, -0.2, 0.0],
         revision: client_world::VehicleRevision { pose: 0, motion: 0 },
+        placed_at: 0,
     }
 }
 

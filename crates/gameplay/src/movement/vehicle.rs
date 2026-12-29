@@ -36,6 +36,8 @@ pub struct SteeredVehicle {
     /// Server changes to the vehicle: a new pose revision restarts prediction, a new motion
     /// revision replaces its motion.
     pub revision: client_world::VehicleRevision,
+    /// Arrival of the server's latest spawn or move of this very vehicle, ridden or not.
+    pub placed_at: u64,
 }
 
 /// The predicted vehicle reported in one tick's input.
@@ -108,6 +110,8 @@ struct Session {
     motion_revision: u64,
     /// The latest server placement the session followed, apart from corrections.
     placed_revision: u64,
+    /// [`SteeredVehicle::placed_at`] as of the last tick.
+    placed_at: u64,
     /// How far the last tick moved the vehicle, which rounding far from the origin keeps apart
     /// from its velocity.
     travel: [f32; 3],
@@ -177,7 +181,7 @@ pub(super) struct VehiclePrediction {
 struct LeftBoat {
     unique_id: i64,
     /// The server placement the ride had followed.
-    pose_revision: u64,
+    placed_at: u64,
     state: VehicleState,
 }
 
@@ -252,6 +256,7 @@ impl VehiclePrediction {
                 ),
                 motion_revision: vehicle.revision.motion,
                 placed_revision: vehicle.revision.pose,
+                placed_at: vehicle.placed_at,
                 travel: [0.0; 3],
                 previous_yaw: vehicle.yaw,
                 previous_position: vehicle.position,
@@ -265,7 +270,7 @@ impl VehiclePrediction {
                 .iter()
                 .find(|left| left.unique_id == owner.unique_id)
         {
-            let moved = left.pose_revision != owner.pose_revision;
+            let moved = left.placed_at != vehicle.placed_at;
             session.state.resume(&left.state, moved);
         }
         session.visual_correction.tick();
@@ -276,6 +281,7 @@ impl VehiclePrediction {
             session.state.nudge(placed);
         }
         session.placed_revision = owner.pose_revision;
+        session.placed_at = vehicle.placed_at;
         let before = session.state.clone();
         let wave_draw = next_draw(&mut self.wave_seed);
         let steer = session.state.steer(
@@ -384,7 +390,7 @@ impl VehiclePrediction {
         }
         self.left.push_back(LeftBoat {
             unique_id,
-            pose_revision: session.owner.pose_revision,
+            placed_at: session.placed_at,
             state: session.state.clone(),
         });
     }
@@ -620,6 +626,7 @@ impl VehiclePrediction {
                 state: VehicleState::start(vehicle.body, vehicle.position, vehicle.yaw, [0.0; 3]),
                 motion_revision: vehicle.revision.motion,
                 placed_revision: vehicle.revision.pose,
+                placed_at: vehicle.placed_at,
                 travel: [0.0; 3],
                 previous_yaw: vehicle.yaw,
                 previous_position: vehicle.position,

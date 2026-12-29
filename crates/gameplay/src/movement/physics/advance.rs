@@ -599,6 +599,7 @@ impl LocalPhysicsController {
                         // The frame's later ticks run once the player got off.
                         let later = allowed - tick_index - 1;
                         self.clock.accumulated_seconds += later as f64 * LOCAL_PHYSICS_TICK_SECONDS;
+                        frame.ride_ended = true;
                         break;
                     }
                 }

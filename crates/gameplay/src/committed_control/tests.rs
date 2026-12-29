@@ -557,6 +557,7 @@ fn an_applied_vehicle_correction_resets_presentation() {
             velocity: [0.0; 3],
             seat: [0.0, -0.2, 0.0],
             revision: client_world::VehicleRevision { pose: 0, motion: 0 },
+            placed_at: 0,
         },
         100,
     );
@@ -611,5 +612,71 @@ fn an_applied_vehicle_correction_resets_presentation() {
     ];
     for (axis, expected) in position.iter().zip(seat) {
         assert!((axis - expected).abs() < 1.0e-5, "{position:?}");
+    }
+}
+
+/// An effect id no client knows leaves history alone, so a later correction still rewinds from
+/// its own tick. A known one that starts rewinds from its stamp.
+#[test]
+fn an_unknown_effect_does_not_move_the_start_of_a_rewind() {
+    for (effect_id, rewinds_from) in [
+        (1_000, 103),
+        (protocol_ids::Effect::Levitation.wire_value(), 101),
+    ] {
+        let (mut movement, mut physics, mut effects, mut speed) = owners();
+        for _ in 0..4 {
+            let frame = physics.advance(
+                simulation_clock::TICK_DURATION,
+                Default::default(),
+                &eased_move::Floor,
+            );
+            for sample in frame.samples {
+                movement.enqueue_completed_physics(sample).unwrap();
+            }
+        }
+        let effect = protocol::ActorEffectEvent {
+            dimension: 0,
+            actor_runtime_id: 42,
+            action: protocol::ActorEffectAction::Add,
+            effect_id,
+            amplifier: 0,
+            particles: false,
+            ambient: false,
+            duration_ticks: 100,
+            tick: 101,
+        };
+        CommittedGameplayState {
+            movement: &mut movement,
+            physics: &mut physics,
+            effects: &mut effects,
+            speed: &mut speed,
+            session_generation: 7,
+            dimension: 0,
+            dimension_transfer_active: false,
+        }
+        .apply(
+            CommittedControlEvent::LocalMovementEffect {
+                sequence: 1,
+                event: effect,
+            },
+            &eased_move::Floor,
+            |_| {},
+        );
+        let [x, y, z] = physics.sample_at(103).unwrap().position;
+        let correction = crate::movement::PhysicsAnchor {
+            network_position: [x + 1.0, y, z],
+            tick: 103,
+            on_ground: true,
+            velocity: Some([0.0; 3]),
+        };
+        crate::movement::record_prediction_correction(&movement, &mut physics, correction).unwrap();
+        assert_eq!(
+            crate::movement::settle_server_writes(&mut movement, &mut physics, &eased_move::Floor),
+            Some(PhysicsCorrectionOutcome::Replayed {
+                corrected_tick: rewinds_from,
+                replayed_ticks: 104 - rewinds_from as usize,
+            }),
+            "effect {effect_id}"
+        );
     }
 }

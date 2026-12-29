@@ -260,6 +260,7 @@ fn steered_vehicle(stream: &impl crate::GameplayWorld) -> Option<super::vehicle:
         velocity: vehicle.native_velocity(),
         seat,
         revision: stream.local_vehicle_revision(),
+        placed_at: vehicle.movement_revision.max(vehicle.spawn_revision),
     })
 }
 
@@ -339,6 +340,8 @@ mod tests {
     use protocol::{AbilityLayerEvidence, AbilityLayersEvidence};
 
     use super::*;
+
+    mod reboarding;
 
     /// Resolves the fixture's movement traits from the pinned carrier.
     fn flies(stack: &client_world::CanonicalItemStack, corrected_damage: Option<u32>) -> bool {

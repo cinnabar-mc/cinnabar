@@ -646,6 +646,22 @@ summary = "Missing for steered horses: buoyancy settings a pack changes, leashes
 closes_when = "Each matches native."
 
 [[gap]]
+id = "movement-horse-replay-rounding"
+kind = "defect"
+gate = "P3-MOVEMENT"
+paths = ["crates/sim/src/simulator/mount.rs"]
+summary = "Three of the 165 recorded steered-horse scenes differ from retail in their last digits."
+closes_when = "All of them replay exactly."
+
+[[gap]]
+id = "movement-horse-replay-teleport"
+kind = "defect"
+gate = "P3-MOVEMENT"
+paths = ["crates/gameplay/src/movement/vehicle/steered.rs"]
+summary = "One recorded steered-horse scene differs from retail after a teleport."
+closes_when = "The scene replays exactly."
+
+[[gap]]
 id = "movement-steered-vehicle-moves"
 kind = "unverified"
 gate = "P3-MOVEMENT"

@@ -218,6 +218,7 @@ mod tests {
                 velocity: [0.0; 3],
                 seat: [0.0; 3],
                 revision: client_world::VehicleRevision { pose: 0, motion: 0 },
+                placed_at: 0,
             },
             100,
         );
@@ -254,6 +255,7 @@ mod tests {
                     velocity: [0.6, 0.0, 0.0],
                     seat: [0.0, 0.0, 0.0],
                     revision: client_world::VehicleRevision { pose: 0, motion: 0 },
+                    placed_at: 0,
                 }),
                 ..ModeIntent::default()
             },
@@ -311,6 +313,7 @@ mod tests {
                     velocity: [0.6, 0.0, 0.0],
                     seat: [0.0, 0.0, 0.0],
                     revision: client_world::VehicleRevision { pose: 1, motion: 0 },
+                    placed_at: 0,
                 }),
                 ..ModeIntent::default()
             },
@@ -346,6 +349,7 @@ mod tests {
             velocity: [0.3, 0.0, 0.0],
             seat: [0.0, 0.0, 0.0],
             revision: Default::default(),
+            placed_at: 0,
         };
         let mut committed = false;
         for _ in 0..20 {
@@ -396,6 +400,7 @@ mod tests {
             velocity: [0.0; 3],
             seat: [0.0, 0.0, 0.0],
             revision: client_world::VehicleRevision { pose, motion: 0 },
+            placed_at: 0,
         };
         let mut advance = |vehicle| {
             let ride = crate::movement::PhysicsSampleContext {
@@ -470,6 +475,7 @@ mod tests {
             velocity: [0.0; 3],
             seat: [0.0, 0.0, 0.0],
             revision: client_world::VehicleRevision { pose, motion: 0 },
+            placed_at: 0,
         };
         let advance = |physics: &mut super::super::LocalPhysicsController, vehicle| {
             let ride = crate::movement::PhysicsSampleContext {
@@ -514,6 +520,7 @@ mod tests {
             velocity: [0.0; 3],
             seat: [0.0, -0.2, 0.0],
             revision: client_world::VehicleRevision { pose: 0, motion: 0 },
+            placed_at: 0,
         };
         let diagonal = MovementInput {
             forward: std::f64::consts::FRAC_1_SQRT_2,
@@ -563,6 +570,7 @@ mod tests {
                 velocity: [0.0; 3],
                 seat: [0.0, -0.2, 0.0],
                 revision: client_world::VehicleRevision { pose: 0, motion: 0 },
+                placed_at: 0,
             }),
             // The streamed seat sampled before the tick, which replay must not reuse.
             ride_seat: Some([9.0, 9.0, 9.0]),

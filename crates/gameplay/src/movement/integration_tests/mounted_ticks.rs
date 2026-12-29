@@ -58,11 +58,17 @@ fn mounted(mut frame: super::PhysicsFrameInput) -> super::PhysicsFrameInput {
 
 /// The tick the rider jumps in is its last on a mount that does not spend the jump. The rest of
 /// its frame waits until the player got off and then moves it from the exit position. While the
-/// server locks dismounting, the jump ends nothing.
+/// server locks dismounting, the jump ends nothing. A rewind that splits the frame changes neither.
 #[test]
 fn a_jump_ends_the_ride_with_its_tick() {
     let lock = protocol::ClientInputLock::Dismount as u32;
-    for (jump_leaves, locks) in [(true, 0), (true, lock), (false, 0)] {
+    for (jump_leaves, locks, split) in [
+        (true, 0, false),
+        (true, 0, true),
+        (true, lock, false),
+        (true, lock, true),
+        (false, 0, false),
+    ] {
         let leaves = jump_leaves && locks == 0;
         let ticks = if leaves { 1 } else { 2 };
         let mut rider = Rider::new();
@@ -78,6 +84,10 @@ fn a_jump_ends_the_ride_with_its_tick() {
         jump.facts.jump_leaves_mount = jump_leaves;
         jump.facts.input_locks = protocol::ClientInputLocks::from_bits(locks);
         let first = rider.physics.state().unwrap().tick;
+        if split {
+            rider.physics.queue_server_motion([0.0; 3], first);
+            assert!(rider.physics.next_tick_rewinds());
+        }
         rider.advance(jump.clone());
         assert_eq!(rider.physics.state().unwrap().tick - first, ticks);
         assert_eq!(rider.physics.mode(), sim::MovementMode::Riding);

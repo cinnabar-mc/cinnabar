@@ -174,6 +174,12 @@ impl LocalMovementEffectTimeline {
         self.begin_frame();
     }
 
+    /// Whether the client knows the effect and the action of `event`. Any other changes nothing.
+    pub(crate) fn takes(event: &ActorEffectEvent) -> bool {
+        Effect::from_wire(event.effect_id).is_some()
+            && !matches!(event.action, ActorEffectAction::Unknown(_))
+    }
+
     pub fn apply(&mut self, session_generation: u64, sequence: u64, event: ActorEffectEvent) {
         if session_generation != self.session_generation
             || self
@@ -185,7 +191,7 @@ impl LocalMovementEffectTimeline {
             return;
         }
         self.last_sequence = Some(sequence);
-        if Effect::from_wire(event.effect_id).is_none() {
+        if !Self::takes(&event) {
             self.diagnostics.unknown_effect_or_action =
                 self.diagnostics.unknown_effect_or_action.saturating_add(1);
             return;
@@ -233,10 +239,7 @@ impl LocalMovementEffectTimeline {
                         sequence,
                     });
             }
-            ActorEffectAction::Unknown(_) => {
-                self.diagnostics.unknown_effect_or_action =
-                    self.diagnostics.unknown_effect_or_action.saturating_add(1);
-            }
+            ActorEffectAction::Unknown(_) => {}
         }
     }
 

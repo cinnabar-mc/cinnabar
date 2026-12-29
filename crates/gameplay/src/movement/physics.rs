@@ -250,6 +250,8 @@ pub struct LocalPhysicsFrame {
     pub dropped_ticks: u64,
     pub blocked_tick_index: Option<usize>,
     pub blocked: Option<SimulationError>,
+    /// The last tick jumped off its mount. The time after it waits in the clock.
+    pub ride_ended: bool,
     pub samples: Vec<PhysicsMovementSample>,
 }
 

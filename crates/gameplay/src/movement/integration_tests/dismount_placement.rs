@@ -111,6 +111,7 @@ fn steering(
         velocity,
         seat: [0.0, -SEAT_DEPTH, 0.0],
         revision: client_world::VehicleRevision { pose: 0, motion: 0 },
+        placed_at: 0,
     });
     frame.facts.vehicle_controlled_locally = true;
     frame

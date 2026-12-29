@@ -185,10 +185,8 @@ fn a_boat_goes_on_from_its_last_ride() {
         let again = SteeredVehicle {
             position: last.position,
             velocity: [9.0; 3],
-            revision: client_world::VehicleRevision {
-                pose: u64::from(moved),
-                motion: 1,
-            },
+            revision: client_world::VehicleRevision { pose: 0, motion: 1 },
+            placed_at: u64::from(moved),
             ..boat()
         };
         let first = drive(&mut prediction, again, 30, 1);

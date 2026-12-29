@@ -102,6 +102,16 @@ impl PhysicsFrameInput {
     }
 }
 
+/// How one uninterrupted part of a frame ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SpanEnd {
+    Ran,
+    /// The player jumped off its mount, so the frame's later ticks wait until it got off.
+    RideEnded,
+    /// Movement lost its authority.
+    Failed,
+}
+
 /// Loading freezes movement; spawn search also suppresses wire input.
 #[derive(Clone, Copy)]
 pub struct PhysicsFrameHold {
@@ -408,7 +418,7 @@ impl LocomotionState {
         if frame.hold.is_none() && physics.next_tick_rewinds() && physics.ticks_due(frame.delta) > 1
         {
             let (first, rest) = frame.split_after_tick(physics.time_to_next_tick());
-            if !self.advance_span(
+            match self.advance_span(
                 first,
                 physics,
                 movement_ticker,
@@ -416,7 +426,13 @@ impl LocomotionState {
                 movement_speed,
                 world,
             ) {
-                return false;
+                SpanEnd::Failed => return false,
+                SpanEnd::RideEnded => {
+                    physics.defer(rest.delta);
+                    movement_effects.frame_remainder = Some(physics.tick_remainder());
+                    return true;
+                }
+                SpanEnd::Ran => {}
             }
             movement_effects.frame_remainder = None;
             frame = rest;
@@ -428,7 +444,7 @@ impl LocomotionState {
             movement_effects,
             movement_speed,
             world,
-        )
+        ) != SpanEnd::Failed
     }
 
     /// Runs the ticks due in one uninterrupted part of a frame.
@@ -440,7 +456,7 @@ impl LocomotionState {
         movement_effects: &mut LocalMovementEffectTimeline,
         movement_speed: &mut LocalMovementSpeedAuthority,
         world: &impl sim::CollisionWorld,
-    ) -> bool {
+    ) -> SpanEnd {
         if frame.hold.is_none() && physics.ticks_due(frame.delta) > 0 {
             super::settle_server_writes(movement_ticker, physics, world);
         }
@@ -452,7 +468,7 @@ impl LocomotionState {
             && movement_ticker.physics_is_authorized()
             && !movement_ticker.accepting_physics_admissions()
         {
-            return true;
+            return SpanEnd::Ran;
         }
         let PhysicsFrameInput {
             now,
@@ -669,9 +685,7 @@ impl LocomotionState {
         if let Some(sample) = frame.samples.last() {
             self.sprint_button_down = sample.input.sprint_down && !always_sprint;
             if let Some(mount) = facts.mount_runtime_id
-                && jump_leaves_mount
-                && sample.processed.ride.is_some()
-                && sample.jumping
+                && frame.ride_ended
             {
                 self.pending_dismount.get_or_insert(PendingDismount {
                     session: movement_ticker.session_generation,
@@ -723,7 +737,7 @@ impl LocomotionState {
         {
             movement_ticker.record_physics_fault(fault);
             physics.deactivate();
-            return false;
+            return SpanEnd::Failed;
         }
         for sample in frame.samples {
             let admitted = if withhold_input {
@@ -734,13 +748,17 @@ impl LocomotionState {
             if let Err(fault) = admitted {
                 debug!(?fault, "local Physics movement authority failed closed");
                 physics.deactivate();
-                return false;
+                return SpanEnd::Failed;
             }
         }
         if frame.blocked.is_none() {
             movement_effects.frame_remainder = Some(physics.tick_remainder());
         }
-        true
+        if frame.ride_ended {
+            SpanEnd::RideEnded
+        } else {
+            SpanEnd::Ran
+        }
     }
 
     /// Retains riding input even when transport admission pauses physics, preserving server links.

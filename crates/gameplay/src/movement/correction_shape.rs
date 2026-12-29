@@ -231,6 +231,7 @@ fn run_due_rewind(
         tick,
         "movement replay failed; snapping correction to the current tick"
     );
+    let stands_still = physics.skips_next_travel_tick();
     let outcome = reconcile_anchor(
         ticker,
         physics,
@@ -240,6 +241,10 @@ fn run_due_rewind(
         world,
     )
     .ok()?;
+    if stands_still {
+        // The input that acknowledges a teleport is still to come, and reports its target.
+        physics.skip_next_travel_tick();
+    }
     ticker.note_committed_correction_outcome(outcome);
     Some(outcome)
 }

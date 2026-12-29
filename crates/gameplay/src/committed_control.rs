@@ -105,6 +105,9 @@ impl CommittedGameplayState<'_> {
         if let CommittedControlEvent::LocalMovementEffect { sequence, event } = control {
             let previous = self.effects.strength(event.effect_id);
             self.effects.apply(self.session_generation, sequence, event);
+            if !LocalMovementEffectTimeline::takes(&event) {
+                return ControlDisposition::Handled;
+            }
             let speed = self
                 .speed
                 .apply_effect(self.session_generation, sequence, event);

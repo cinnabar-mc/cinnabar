@@ -147,8 +147,12 @@ impl LocalPhysicsController {
         }
     }
 
+    /// Whether a teleport still holds the travel of the next tick that has terrain.
+    pub(in crate::movement) const fn skips_next_travel_tick(&self) -> bool {
+        self.skip_travel_pending
+    }
+
     /// Defers travel suppression until a successful tick can retain it for replay.
-    #[cfg(test)]
     pub(in crate::movement) fn skip_next_travel_tick(&mut self) {
         self.skip_travel_pending = true;
     }
