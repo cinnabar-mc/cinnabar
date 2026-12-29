@@ -397,6 +397,9 @@ impl ChunkStore {
         let motion = nbt.report_piston(replacing, self.simulation_tick);
         nbt.keep_lid(replacing);
         let actor_revision = self.reserve_actor_update(key.chunk(), replacing, Some(&nbt))?;
+        if nbt.shulker_lid().is_none() {
+            self.open_lids.remove(&key);
+        }
         let chunk = self
             .chunks
             .column_or_default(&mut self.content, key.chunk());

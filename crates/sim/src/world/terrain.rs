@@ -502,6 +502,7 @@ impl Rule {
         Self {
             collision: offset
                 || physics.door.is_some()
+                || physics.shulker_box
                 || physics.selection_context == SelectionContext::PistonArm,
             selection: world.may_pick(physics) && (offset || contextual),
         }

@@ -299,6 +299,14 @@ summary = "Standing on or beside a shulker box while its lid moves has no matche
 closes_when = "A retail recording on top of and beside opening and closing boxes matches this revision."
 
 [[gap]]
+id = "movement-shulker-lid-picks"
+kind = "defect"
+gate = "P3-MOVEMENT"
+paths = ["crates/sim/src/world/selection.rs", "crates/sim/src/world/raycast.rs"]
+summary = "Crosshair picks and block outlines use the closed cube of a shulker box whose lid is open."
+closes_when = "Both follow the box the lid stretches."
+
+[[gap]]
 id = "movement-elytra-ascent"
 kind = "unverified"
 gate = "P3-MOVEMENT"

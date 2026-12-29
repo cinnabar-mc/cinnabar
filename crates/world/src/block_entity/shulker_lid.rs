@@ -18,6 +18,8 @@ pub struct ShulkerLid {
     anchor_tick: u64,
     /// Bits of the share the lid was open once `anchor_tick` had moved it.
     anchor_open: u32,
+    /// The same before `anchor_tick` moved it, which every earlier tick counts as.
+    before_anchor: u32,
 }
 
 impl ShulkerLid {
@@ -28,6 +30,7 @@ impl ShulkerLid {
             opening: false,
             anchor_tick: 0,
             anchor_open: 0.0_f32.to_bits(),
+            before_anchor: 0.0_f32.to_bits(),
         }
     }
 
@@ -39,31 +42,42 @@ impl ShulkerLid {
         }
     }
 
-    /// The motion after an event opens or closes the lid once the client has simulated `tick`.
+    /// The motion after an event opens or closes the lid once the client has simulated `tick`,
+    /// whose own box keeps its size.
     pub(crate) fn turned(self, opening: bool, tick: u64) -> Self {
         if opening == self.opening {
             return self;
         }
         Self {
             opening,
-            anchor_tick: tick,
-            anchor_open: self.open_after(tick).to_bits(),
-            ..self
+            ..self.anchored(tick, tick)
         }
     }
 
-    /// The same motion for a simulation clock that restarted from `from` at `tick`.
+    /// The same motion for a simulation clock that restarted from `from` at `tick`. A box that
+    /// rests shut starts over, as its last motion ended on the old clock.
     pub(crate) fn rebased(self, from: u64, tick: u64) -> Self {
+        if self.rests_shut(from) {
+            return Self::shut(self.facing);
+        }
+        self.anchored(from, tick)
+    }
+
+    /// This lid as `from` left it, taken as what `tick` left.
+    fn anchored(self, from: u64, tick: u64) -> Self {
         Self {
             anchor_tick: tick,
             anchor_open: self.open_after(from).to_bits(),
+            before_anchor: self.open_after(from.saturating_sub(1)).to_bits(),
             ..self
         }
     }
 
     /// Whether the box is a plain cube on `tick` and stays one without another event.
     pub(crate) fn rests_shut(self, tick: u64) -> bool {
-        !self.opening && self.open_after(tick.saturating_sub(1)) == 0.0
+        !self.opening
+            && self.open_after(tick.saturating_sub(1)) == 0.0
+            && self.open_after(tick) == 0.0
     }
 
     /// The direction the box stretches in.
@@ -89,8 +103,11 @@ impl ShulkerLid {
 
     /// The share the lid is open once `tick` has moved it.
     fn open_after(self, tick: u64) -> f32 {
+        if tick < self.anchor_tick {
+            return f32::from_bits(self.before_anchor);
+        }
         let mut open = f32::from_bits(self.anchor_open);
-        for _ in 0..tick.saturating_sub(self.anchor_tick).min(SETTLE_TICKS) {
+        for _ in 0..(tick - self.anchor_tick).min(SETTLE_TICKS) {
             let step = if self.opening { STEP } else { -STEP };
             open = (open + step).clamp(0.0, 1.0);
         }

@@ -39,6 +39,17 @@ impl ChunkStore {
             .flatten()
     }
 
+    /// The lid of the shulker box at `key`, unless it rests shut from `tick` on. A replay of an
+    /// earlier tick still meets a lid that has closed since.
+    #[must_use]
+    pub fn shulker_lid_on(&self, key: BlockEntityKey, tick: u64) -> Option<ShulkerLid> {
+        if tick < self.simulation_tick {
+            lid(&self.chunks, key)
+        } else {
+            self.open_shulker_lid(key)
+        }
+    }
+
     /// The columns whose boxes stretch differently on `tick` than on `previous`. Boxes that rest
     /// shut leave the open ones.
     pub(super) fn move_lids(&mut self, previous: u64, tick: u64) -> BTreeSet<ChunkKey> {
@@ -62,15 +73,23 @@ impl ChunkStore {
         self.open_lids.retain(|key| lid(chunks, *key).is_some());
     }
 
-    /// Re-anchors every open lid for a clock that restarts from `from` at `tick`.
+    /// Re-anchors every lid that ever moved for a clock that restarts from `from` at `tick`, and
+    /// returns their columns.
     pub(super) fn rebase_lids(&mut self, from: u64, tick: u64) -> BTreeSet<ChunkKey> {
-        let open: Vec<_> = self.open_lids.iter().copied().collect();
-        for &key in &open {
-            if let Some(lid) = lid(&self.chunks, key) {
-                self.set_lid(key, lid.rebased(from, tick));
-            }
+        let rebased: Vec<_> = self
+            .chunks
+            .iter()
+            .flat_map(|(_, chunk)| chunk.block_entities.iter())
+            .filter_map(|(&key, nbt)| {
+                let lid = nbt.shulker_lid()?;
+                let rebased = lid.rebased(from, tick);
+                (rebased != lid).then_some((key, rebased))
+            })
+            .collect();
+        for &(key, lid) in &rebased {
+            self.set_lid(key, lid);
         }
-        open.into_iter().map(BlockEntityKey::chunk).collect()
+        rebased.into_iter().map(|(key, _)| key.chunk()).collect()
     }
 
     fn set_lid(&mut self, key: BlockEntityKey, lid: ShulkerLid) {

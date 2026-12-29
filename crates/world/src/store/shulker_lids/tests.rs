@@ -195,3 +195,108 @@ fn a_box_that_leaves_the_store_takes_its_lid_along() {
         assert!(store.open_lids.is_empty(), "removal {index}");
     }
 }
+
+/// The box of the tick an event arrives in stands until the next one, and that one still shows
+/// the step the lid took before it turned back.
+#[test]
+fn a_lid_that_turns_back_keeps_the_box_of_the_current_tick() {
+    for opening in [true, false] {
+        let (mut store, key) = stored_box();
+        store.turn_shulker_lid(key, true).unwrap();
+        store.set_simulation_tick(15).unwrap();
+        if !opening {
+            store.set_simulation_tick(40).unwrap();
+            store.turn_shulker_lid(key, false).unwrap();
+            store.set_simulation_tick(45).unwrap();
+        }
+        let now = store.simulation_tick();
+        let [current, next] = [now, now + 1].map(|tick| reach(&store, key, tick));
+        assert_ne!(current, next);
+        store.turn_shulker_lid(key, !opening).unwrap();
+        assert_eq!(reach(&store, key, now), current, "opening: {opening}");
+        assert_eq!(reach(&store, key, now + 1), next, "opening: {opening}");
+        let after = reach(&store, key, now + 2);
+        assert_eq!(after < next, opening, "opening: {opening}");
+        let revision = store.collision_revision(key.chunk());
+        store.set_simulation_tick(now + 1).unwrap();
+        assert_ne!(store.collision_revision(key.chunk()), revision);
+    }
+}
+
+/// Runs the box at `key` through one opening and closing, until it rests shut on tick 100.
+fn open_and_shut(store: &mut ChunkStore, key: BlockEntityKey) {
+    store.turn_shulker_lid(key, true).unwrap();
+    store.set_simulation_tick(40).unwrap();
+    store.turn_shulker_lid(key, false).unwrap();
+    store.set_simulation_tick(100).unwrap();
+    assert_eq!(store.open_shulker_lid(key), None);
+}
+
+/// A correction that arrives after the lid has closed replays ticks in which it had not.
+#[test]
+fn a_replay_of_an_earlier_tick_meets_the_lid_that_has_closed_since() {
+    let (mut store, key) = stored_box();
+    open_and_shut(&mut store, key);
+    let on = |tick| {
+        store
+            .shulker_lid_on(key, tick)
+            .map(|lid| lid.reach_at(tick))
+    };
+    assert_eq!(on(41), Some(0.5));
+    assert!(on(50).is_some_and(|reach| reach > 0.0 && reach < 0.5));
+    assert_eq!(on(99), Some(0.0));
+    assert_eq!(on(100), None);
+    assert_eq!(on(101), None);
+}
+
+/// The motion of a lid that closed ended on the old clock, so the next session opens it from shut.
+#[test]
+fn a_clock_that_restarts_leaves_a_closed_lid_shut() {
+    let (mut store, key) = stored_box();
+    open_and_shut(&mut store, key);
+    let old = store.collision_snapshot();
+    store.set_simulation_tick(0).unwrap();
+    assert!(!Arc::ptr_eq(&old, &store.collision_snapshot()));
+    store.set_simulation_tick(5).unwrap();
+    for tick in 0..=6 {
+        let lid = store.shulker_lid_on(key, tick);
+        assert_eq!(lid.map_or(0.0, |lid| lid.reach_at(tick)), 0.0);
+    }
+    store.turn_shulker_lid(key, true).unwrap();
+    assert_eq!(reach(&store, key, 5), 0.0);
+    assert_eq!(reach(&store, key, 6), 0.0);
+    let first = reach(&store, key, 7);
+    assert!(first > 0.0 && first < 0.1, "{first}");
+}
+
+#[test]
+fn an_actor_without_a_lid_takes_the_box_out_of_the_open_ones() {
+    let (mut store, key) = stored_box();
+    store.turn_shulker_lid(key, true).unwrap();
+    let mut chest = NbtCompound::default();
+    chest.insert("id", NbtValue::String("Chest".into()));
+    let chest = BlockEntityNbt::decode_prefix(&chest.encode_root().unwrap())
+        .unwrap()
+        .0;
+    store.commit_block_entity_update(key, chest).unwrap();
+    assert!(store.open_lids.is_empty());
+}
+
+/// The box of the tick an event closes the lid in is still a cube one tick after it opened, but
+/// the lid has already moved.
+#[test]
+fn a_lid_that_closes_after_one_step_still_shows_that_step() {
+    for restarts in [false, true] {
+        let (mut store, key) = stored_box();
+        store.turn_shulker_lid(key, true).unwrap();
+        store.set_simulation_tick(11).unwrap();
+        let step = reach(&store, key, 12);
+        assert!(step > 0.0);
+        store.turn_shulker_lid(key, false).unwrap();
+        let now = if restarts { 3 } else { 11 };
+        store.set_simulation_tick(now).unwrap();
+        assert_eq!(reach(&store, key, now), 0.0, "restarts: {restarts}");
+        assert_eq!(reach(&store, key, now + 1), step, "restarts: {restarts}");
+        assert_eq!(reach(&store, key, now + 2), 0.0, "restarts: {restarts}");
+    }
+}

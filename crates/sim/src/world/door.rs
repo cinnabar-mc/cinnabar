@@ -127,7 +127,7 @@ impl PaletteWorld<'_> {
         }
         let [x, y, z] = position;
         let key = world::BlockEntityKey::new(self.dimension, x, y, z);
-        let lid = self.store.open_shulker_lid(key)?;
+        let lid = self.store.shulker_lid_on(key, self.tick())?;
         let primary = self.primary_runtime_id(position).ok()?;
         if !std::ptr::eq(self.registry.physics(primary)?, physics) {
             return None;

@@ -171,3 +171,19 @@ fn cached_queries_beside_the_cell_find_the_lid() {
     }
     assert_eq!(cache.palette_scans(), 2);
 }
+
+/// A correction replays ticks in which the lid was still closing, although it has closed since.
+#[test]
+fn a_replayed_tick_meets_the_lid_as_it_was() {
+    let (mut store, registry) = opening_box(1);
+    store.set_simulation_tick(130).unwrap();
+    store
+        .turn_shulker_lid(BlockEntityKey::new(0, 8, 8, 8), false)
+        .unwrap();
+    store.set_simulation_tick(200).unwrap();
+    let top = |tick| colliders(&store, &registry, tick)[0].max.y;
+    assert_eq!(top(131), 9.5);
+    assert!(top(140) > 9.0 && top(140) < 9.5);
+    assert_eq!(top(200), 9.0);
+    assert_eq!(top(201), 9.0);
+}
