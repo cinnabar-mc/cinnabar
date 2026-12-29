@@ -161,6 +161,7 @@ fn panel_categories_match_the_controls_rendered_by_each_section() {
 fn aliases_link_to_the_detailed_tab_once() {
     for (query, panel, id) in [
         ("zoom", SettingPanel::VideoCamera, SettingId::FieldOfView),
+        ("vsync", SettingPanel::VideoPerformance, SettingId::Vsync),
         ("brightness", SettingPanel::VideoGraphics, SettingId::Gamma),
         (
             "fps",

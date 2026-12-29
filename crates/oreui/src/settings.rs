@@ -740,11 +740,11 @@ impl Content<'_, '_> {
                                 .replace("%s", &chunks.to_string())
                         })
                     }
-                    SettingId::MaxFramerate => {
-                        launcher::menu::settings_options::frame_rate_label(value, &|key: &str| {
-                            self.word(key)
-                        })
-                    }
+                    SettingId::MaxFramerate => launcher::menu::settings_options::frame_rate_label(
+                        value,
+                        self.view.vsync_enabled(),
+                        &|key| self.word(key),
+                    ),
                     SettingId::Msaa => value.to_string(),
                     SettingId::ChatFontSize => format!("{}%", value * 10),
                     _ => format!("{value}%"),
