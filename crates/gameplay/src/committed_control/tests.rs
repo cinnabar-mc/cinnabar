@@ -458,6 +458,66 @@ fn a_delayed_speed_update_replays_nothing_by_itself() {
     assert_eq!(replay_queries(Some(0.05)), 0);
 }
 
+/// After a speed for the newest tick, an update that only repeats its own tick still counts, even
+/// though a rewind came before the tick between them.
+#[test]
+fn a_repeated_speed_counts_after_one_for_the_newest_tick() {
+    let (mut movement, mut physics, mut effects, mut speed) = owners();
+    let run = |movement: &mut MovementTicker, physics: &mut LocalPhysicsController| {
+        let tick = std::time::Duration::from_millis(50);
+        let frame = physics.advance(tick, sim::MovementInput::default(), &OpenAir);
+        assert_eq!(frame.completed_ticks, 1, "{:?}", frame.blocked);
+        for sample in frame.samples {
+            movement.enqueue_completed_physics(sample).unwrap();
+        }
+    };
+    let rewind = |movement: &mut MovementTicker, physics: &mut LocalPhysicsController| {
+        crate::movement::reconcile_timeline_rewind(movement, physics, 101, &OpenAir).unwrap();
+    };
+    let slow = attribute(f64::from(0.1_f32), 0.1, None);
+    let fast = attribute(f64::from(0.2_f32), 0.2, None);
+    for _ in 0..2 {
+        run(&mut movement, &mut physics);
+    }
+    assert!(speed.apply(7, 1, 0, slow));
+    let recorded = crate::movement::MovementSpeedUpdate::Attribute(slow);
+    physics.retime_movement_speed(101, recorded);
+    for _ in 0..2 {
+        run(&mut movement, &mut physics);
+    }
+    rewind(&mut movement, &mut physics);
+    for (sequence, attribute, tick) in [(2, fast, 104), (3, slow, 102)] {
+        if sequence == 3 {
+            rewind(&mut movement, &mut physics);
+            run(&mut movement, &mut physics);
+        }
+        CommittedGameplayState {
+            movement: &mut movement,
+            physics: &mut physics,
+            effects: &mut effects,
+            speed: &mut speed,
+            session_generation: 7,
+            dimension: 0,
+            dimension_transfer_active: false,
+        }
+        .apply(
+            CommittedControlEvent::LocalMovementSpeed {
+                sequence,
+                dimension: 0,
+                movement: Some(attribute),
+                movement_received: true,
+                underwater: None,
+                lava: None,
+                modifiers: Default::default(),
+                tick,
+            },
+            &OpenAir,
+            |_| {},
+        );
+        assert_eq!(speed.current(), Some(attribute.current), "tick {tick}");
+    }
+}
+
 /// A Speed amplifier update refreshes the effective attribute without a sprint edge.
 #[test]
 fn speed_effect_updates_refresh_current_while_sprint_is_held() {
