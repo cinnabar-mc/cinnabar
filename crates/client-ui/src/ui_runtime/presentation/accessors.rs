@@ -231,12 +231,34 @@ impl UiPresentationRuntime {
 
     /// Physical pixels per GUI unit: a mod's scale lowered to fit the window, or the player's.
     pub fn effective_gui_scale(&self, physical_size: [u32; 2]) -> f32 {
-        if let Some(scale) = self.screens.mod_ui.gui_scale() {
-            ui::fit_gui_scale(physical_size, scale)
-        } else if let Some(fixed) = self.gui_scale_preference {
-            ui::gui_scale(physical_size, Some(fixed)) as f32
-        } else {
+        self.overriding_gui_scale(physical_size).unwrap_or_else(|| {
             ui::DesktopGuiScale::for_window(physical_size).scale(self.gui_scale_modifier)
+        })
+    }
+
+    /// The mod's or fixed GUI scale used instead of the player's modifier.
+    fn overriding_gui_scale(&self, physical_size: [u32; 2]) -> Option<f32> {
+        if let Some(scale) = self.screens.mod_ui.gui_scale() {
+            Some(ui::fit_gui_scale(physical_size, scale))
+        } else {
+            self.gui_scale_preference
+                .map(|fixed| ui::gui_scale(physical_size, Some(fixed)) as f32)
+        }
+    }
+
+    /// Text and sprite metrics at the effective GUI scale.
+    pub(super) fn text_metrics(
+        &self,
+        physical_size: [u32; 2],
+        dpi_scale: ui::DpiScale,
+    ) -> TextMetrics {
+        match self.overriding_gui_scale(physical_size) {
+            Some(scale) => TextMetrics::for_gui_scale(dpi_scale, scale),
+            None => TextMetrics::for_modifier(
+                dpi_scale,
+                ui::DesktopGuiScale::for_window(physical_size),
+                self.gui_scale_modifier,
+            ),
         }
     }
 

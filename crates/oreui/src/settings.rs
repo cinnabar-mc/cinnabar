@@ -127,11 +127,13 @@ pub(super) fn draw(
     {
         return shader_catalog::preview(canvas, view, size, preview);
     }
-    // Extra Large UI uses a narrower fit while leaving room for the Settings heading.
+    // Twice the optimal GUI scale leaves 37.6rem by 25rem in the smallest window that offers it,
+    // so only smaller windows shrink a percentage. Extra Large UI's added pixel needs a narrower
+    // fit, which still leaves room for the Settings heading.
     let width = if view.settings_options.extra_large_ui() {
-        38.0
+        36.8
     } else {
-        40.0
+        37.6
     };
     let scale = (size[0] / canvas.r(width))
         .min(size[1] / canvas.r(24.0))

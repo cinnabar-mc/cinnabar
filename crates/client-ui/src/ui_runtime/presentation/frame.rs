@@ -98,8 +98,7 @@ impl UiPresentationRuntime {
         self.menu.retained_menu = None;
         let logical_width = physical_size[0] as f32 / dpi_scale.get();
         let logical_height = physical_size[1] as f32 / dpi_scale.get();
-        let metrics =
-            TextMetrics::for_gui_scale(dpi_scale, self.effective_gui_scale(physical_size));
+        let metrics = self.text_metrics(physical_size, dpi_scale);
         let safe_area = self.safe_area;
         let hud_geometry = self
             .hud

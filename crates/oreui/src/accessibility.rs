@@ -15,6 +15,7 @@ impl OreUiScreen {
     pub fn accessibility_metrics(&self, mut metrics: TextMetrics) -> TextMetrics {
         if self.extra_large_ui {
             metrics.gui_scale += 1.0;
+            metrics.native_gui_scale += 1.0;
             metrics.scale = ui::UiScale::display_clamped(
                 metrics.gui_scale / (ui::FONT_DESIGN_PIXEL_TEXELS as f32 * metrics.dpi_scale.get()),
             )

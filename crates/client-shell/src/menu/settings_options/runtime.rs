@@ -178,6 +178,7 @@ impl MenuRuntime {
         if let Some(mut writer) = self.preferences.settings_writer.take() {
             writer.finish()?;
         }
+        crate::menu::video_settings::flush_video_settings(self);
         Ok(())
     }
 

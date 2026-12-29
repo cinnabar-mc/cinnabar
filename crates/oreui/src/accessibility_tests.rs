@@ -878,6 +878,33 @@ fn desktop_settings_controls_follow_every_gui_scale_percentage() {
 }
 
 #[test]
+fn settings_controls_grow_through_200_percent_in_every_desktop_window_shape() {
+    use ui::{DesktopGuiScale, GuiScaleModifier, GuiScalePercent};
+
+    let tightest = (1..=8).map(|optimal| [376 * optimal, 250 * optimal]);
+    for physical in tightest.chain([[1536, 1024], [1080, 1920], [1366, 768]]) {
+        let desktop = DesktopGuiScale::for_window(physical);
+        let size = physical.map(|side| side as f32);
+        let mut view = crate::test_support::settings_view("accessibility_forced_index");
+        let mut height = |percent: u8| {
+            view.gui_scale_percent = GuiScalePercent::new(percent).unwrap();
+            let gui = desktop.scale(GuiScaleModifier::Percent(view.gui_scale_percent));
+            let metrics = TextMetrics::for_gui_scale(DpiScale::new(1.0).unwrap(), gui);
+            back(&paint(&mut OreUiScreen::default(), &view, metrics, size)).height()
+        };
+        let default = height(100);
+        for percent in [1, 50, 99, 150, 188, 192, 196, 200] {
+            let expected = default * f32::from(percent) / 100.0;
+            let actual = height(percent);
+            assert!(
+                (actual - expected).abs() < 0.001,
+                "{percent}% in {physical:?}: {actual} != {expected}"
+            );
+        }
+    }
+}
+
+#[test]
 fn settings_keep_painted_controls_clickable_at_small_and_large_percentages() {
     use ui::{DesktopGuiScale, GuiScaleModifier, GuiScalePercent};
 

@@ -13,9 +13,15 @@ fn a_mod_scale_replaces_the_players_until_cleared() {
     let mut presentation = UiPresentationRuntime::new(fixture_font()).unwrap();
     let modifier = ui::GuiScaleModifier::Percent(ui::GuiScalePercent::new(175).unwrap());
     presentation.set_gui_scale_modifier(modifier);
+    let scales = |presentation: &UiPresentationRuntime| {
+        let metrics = presentation.text_metrics(WINDOW, DpiScale::new(1.0).unwrap());
+        [metrics.gui_scale, metrics.native_gui_scale]
+    };
     assert_eq!(presentation.effective_gui_scale(WINDOW), 3.5);
+    assert_eq!(scales(&presentation), [3.5, 2.0]);
     presentation.set_gui_scale_preference(Some(1));
     assert_eq!(presentation.effective_gui_scale(WINDOW), 1.0);
+    assert_eq!(scales(&presentation), [1.0, 1.0]);
     for (scale, effective) in [(1.5, 1.5), (0.5, 0.5), (8.0, 720.0 / 250.0)] {
         assert!(presentation.mod_ui_mut().set_gui_scale(Some(scale)));
         assert!(!presentation.mod_ui_mut().set_gui_scale(Some(scale)));

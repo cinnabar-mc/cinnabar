@@ -628,6 +628,20 @@ pub fn drive_menu_input(
         menu.nav.hovered = Some(settings_pointer::slider_thumb_action(&menu, row));
     }
     menu.nav.pointer_down = pointer_pressed;
+    if menu.screen() == launcher::menu::MenuScreen::Settings
+        && !pointer_pressed
+        && gui_scale_drag.captured
+        && let Some(point) = pointer
+    {
+        // Movement can arrive in the same frame as the release.
+        settings_pointer::gui_scale_drag(
+            &mut menu,
+            &presentation,
+            point,
+            gui_scale_drag.gui_scale_track,
+            true,
+        );
+    }
     if menu.screen() != launcher::menu::MenuScreen::Settings
         || !pointer_pressed && gui_scale_drag.captured
     {

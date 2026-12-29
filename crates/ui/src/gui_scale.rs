@@ -142,6 +142,14 @@ impl DesktopGuiScale {
         }
     }
 
+    /// The whole GUI scale a modifier resizes: the optimal one for a percentage.
+    pub fn native_scale(self, modifier: GuiScaleModifier) -> f32 {
+        match modifier {
+            GuiScaleModifier::Percent(_) => f32::from(self.optimal),
+            GuiScaleModifier::LegacyOffset(_) => self.scale(modifier),
+        }
+    }
+
     /// Displays a legacy offset as the nearest percentage for this viewport.
     pub fn percent(self, modifier: GuiScaleModifier) -> GuiScalePercent {
         match modifier {

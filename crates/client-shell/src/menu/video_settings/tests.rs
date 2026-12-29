@@ -401,6 +401,34 @@ fn gui_scale_drag_saves_when_the_pointer_releases() {
 }
 
 #[test]
+fn gui_scale_drag_flushes_video_preferences_on_shutdown() {
+    use launcher::menu::{settings_options::SettingId, view::SettingsSliderPointer};
+    use ui::{GuiScaleModifier, GuiScalePercent};
+
+    let root = ConfigRoot::new();
+    let percent = GuiScalePercent::new(142).unwrap();
+    {
+        let mut menu = root.menu();
+        menu.preferences.settings.slider_pointer = Some(SettingsSliderPointer {
+            option: SettingId::GuiScale.index() as u16,
+            fraction: percent.fraction(),
+            mouse_input: true,
+            captured_track: None,
+        });
+        menu.set_gui_scale_percent(percent);
+        let mut app = App::new();
+        app.insert_resource(menu)
+            .add_systems(Update, persist_video_settings);
+        app.update();
+        assert!(!root.0.join(FILE_NAME).exists());
+    }
+    assert_eq!(
+        load(&root.0).unwrap().gui_scale,
+        GuiScaleModifier::Percent(percent)
+    );
+}
+
+#[test]
 fn video_and_accessibility_group_resets_restore_default_gui_scale() {
     use launcher::menu::{MenuScreen, settings_options::SettingsGroup};
     use ui::{GuiScaleModifier, GuiScalePercent};

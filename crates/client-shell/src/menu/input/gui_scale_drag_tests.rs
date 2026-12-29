@@ -529,5 +529,24 @@ fn gui_scale_drag_survives_relayout_for_mouse_and_touch() {
         let menu = app.world().resource::<MenuRuntime>();
         assert!(!menu.settings_slider_held());
         assert_eq!(menu.view().gui_scale_percent, GuiScalePercent::DEFAULT);
+
+        send(&mut app, at(0.499), TouchPhase::Started);
+        if !mouse {
+            app.world_mut().write_message(TouchInput {
+                window,
+                phase: TouchPhase::Moved,
+                position: at(1.0),
+                force: None,
+                id: 7,
+            });
+        }
+        send(&mut app, at(1.0), TouchPhase::Ended);
+        let menu = app.world().resource::<MenuRuntime>();
+        assert!(!menu.settings_slider_held());
+        assert_eq!(
+            menu.view().gui_scale_percent.get(),
+            GuiScalePercent::MAX,
+            "movement in the release frame still counts: mouse={mouse}"
+        );
     }
 }

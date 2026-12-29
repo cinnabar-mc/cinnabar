@@ -1,7 +1,10 @@
 //! Per-frame text metrics shared by every HUD, chat, scoreboard and nametag run.
 
 use assets::RuntimeFontCatalog;
-use ui::{DpiScale, TextLayoutRequest, TextShadow, TextStyle, TextWrap, UiScale};
+use ui::{
+    DesktopGuiScale, DpiScale, GuiScaleModifier, TextLayoutRequest, TextShadow, TextStyle,
+    TextWrap, UiScale,
+};
 
 use ui::gui_scale;
 
@@ -15,6 +18,8 @@ pub struct TextMetrics {
     pub scale: UiScale,
     /// Physical pixels per GUI unit: the GUI scale, on whose pixel grid draws land.
     pub gui_scale: f32,
+    /// The GUI scale native sprites round their size at; a player's percentage scales the result.
+    pub native_gui_scale: f32,
     pub dpi_scale: DpiScale,
     pub line_height_64: u32,
     pub baseline_64: u32,
@@ -42,10 +47,23 @@ impl TextMetrics {
             scale: UiScale::display_clamped(scale)
                 .expect("supported GUI scale and DPI produce a valid display scale"),
             gui_scale,
+            native_gui_scale: gui_scale,
             dpi_scale,
             line_height_64: TEXT_LINE_HEIGHT_64,
             baseline_64: TEXT_BASELINE_64,
             shadow: TextShadow::Offset64(TEXT_SHADOW_OFFSET_64),
+        }
+    }
+
+    /// Metrics for the player's modifier on a desktop window.
+    pub fn for_modifier(
+        dpi_scale: DpiScale,
+        desktop: DesktopGuiScale,
+        modifier: GuiScaleModifier,
+    ) -> Self {
+        Self {
+            native_gui_scale: desktop.native_scale(modifier),
+            ..Self::for_gui_scale(dpi_scale, desktop.scale(modifier))
         }
     }
 
@@ -79,7 +97,7 @@ impl TextMetrics {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ui::{DesktopGuiScale, GuiScaleModifier, GuiScalePercent};
+    use ui::GuiScalePercent;
 
     #[test]
     fn desktop_default_scale_uses_physical_pixels_at_every_display_dpi() {

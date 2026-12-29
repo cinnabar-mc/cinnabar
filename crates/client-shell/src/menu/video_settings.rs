@@ -43,6 +43,15 @@ pub fn persist_video_settings(mut menu: ResMut<MenuRuntime>) {
     sync_video_settings(&mut menu);
 }
 
+/// Submits and drains pending video preferences during orderly shutdown, even while a drag is held.
+pub(super) fn flush_video_settings(menu: &mut MenuRuntime) {
+    if menu.external.is_some() || menu.preferences.transfer.saving() {
+        return;
+    }
+    sync_video_settings(menu);
+    drop(menu.display.video_settings_writer.take());
+}
+
 /// Also queues edits that overtook a confirmed import during the last frame.
 pub(super) fn sync_video_settings(menu: &mut MenuRuntime) {
     let settings = menu.video_preferences();
