@@ -623,11 +623,14 @@ def artifacts(env, name, newest=False):
     found = []
     for page in itertools.count(1):
         listed = json.loads(command("gh", "api", f"repos/{repo}/actions/artifacts?per_page=100&page={page}"))
-        recent = [entry for entry in listed["artifacts"] if datetime.fromisoformat(entry["created_at"]) >= oldest]
+        # GitHub may leave `created_at` null: such an artifact can't show that a page is old, or be ordered.
+        recent = [entry for entry in listed["artifacts"]
+                  if entry["created_at"] is None or datetime.fromisoformat(entry["created_at"]) >= oldest]
         if not recent:
             return sorted(found, key=lambda artifact: artifact["created_at"], reverse=True)
         trusted = trusted_artifacts(
-            [entry for entry in recent if entry["name"] == name or entry["name"].startswith(name + "-")],
+            [entry for entry in recent if entry["created_at"] is not None
+             and (entry["name"] == name or entry["name"].startswith(name + "-"))],
             lambda run_id: json.loads(command("gh", "api", f"repos/{repo}/actions/runs/{run_id}")),
             env,
         )

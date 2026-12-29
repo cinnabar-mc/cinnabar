@@ -868,6 +868,15 @@ class ProvenanceTests(unittest.TestCase):
         found, _ = self.list_artifacts([[self.listed(1, trusted=False)], [trusted]], newest=True)
         self.assertEqual(found, [trusted])
 
+    def test_artifacts_without_a_creation_time_are_passed_over(self):
+        """GitHub's schema lets `created_at` be null, on any artifact of the repository."""
+        unrelated, undated = ({**self.listed(1, name), "created_at": None} for name in ("other", "compiler-2-1"))
+        dated = self.listed(2)
+        for newest in (True, False):
+            with self.subTest(newest=newest):
+                found, _ = self.list_artifacts([[unrelated, undated], [unrelated, dated]], newest=newest)
+                self.assertEqual(found, [dated])
+
     def test_listing_ends_once_a_page_predates_the_retention(self):
         """The repository keeps other artifacts for months; no cache can be among them."""
         week = 7 * 24
