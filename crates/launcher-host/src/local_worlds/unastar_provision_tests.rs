@@ -139,9 +139,10 @@ pub(super) fn fixture(root: &Path) -> (UnastarRunner, [FakeMojang; 3]) {
 /// Keep the archive URL tied to the simulated client pin.
 pub(super) fn repin(cache: &mut UnastarProvision, tag: &str) {
     let sources = cache.sources.get_mut().unwrap();
+    let encoded = tag.replace('+', "%2B");
     sources.release.tag = tag.into();
     for target in sources.release.targets.values_mut() {
-        target.archive.url = format!("{}/download/{tag}/{}", sources.releases, target.asset);
+        target.archive.url = format!("{}/download/{encoded}/{}", sources.releases, target.asset);
     }
 }
 

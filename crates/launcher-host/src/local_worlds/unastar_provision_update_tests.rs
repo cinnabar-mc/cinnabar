@@ -237,12 +237,31 @@ fn only_an_activated_upgrade_is_announced_and_only_once() {
     assert_eq!(cache.take_notice(), None, "reopened");
 
     repin(cache, &format!("unastar-v{game}.5"));
-    assert_ne!(open_managed(cache).unwrap(), path);
+    let newer = open_managed(cache).unwrap();
+    assert_ne!(newer, path);
     let notice = format!("Unastar updated to {game}.5");
     assert_eq!(cache.take_notice(), Some(notice), "newer bundled pin");
     repin(cache, &format!("unastar-v{game}.5+rebuilt"));
-    open_managed(cache).unwrap();
+    assert_ne!(open_managed(cache).unwrap(), newer);
     assert_eq!(cache.take_notice(), None, "rebuilt");
+}
+
+/// Cancelling the join after an upgrade leaves its notice unread, which a local build must not show.
+#[cfg(unix)]
+#[test]
+fn a_local_build_discards_the_unread_notice_of_a_managed_upgrade() {
+    let dir = scratch();
+    let (mut runner, servers) = update_fixture(dir.path());
+    let mut spec = spec(dir.path());
+    spec.world.backend = Backend::Unastar;
+    let local = open_managed(&runner.provision).unwrap();
+    offer(&runner.provision, &servers[0], "unastar-v2.0.0");
+    assert_ne!(reopen_updated(&runner.provision).unwrap(), local);
+    assert!(lock(&runner.provision.notice).is_some());
+    runner.binary_override = Some(local);
+    let server = runner.start(&spec, &Cancel::never()).unwrap();
+    server.stop(test_time::DEFAULT_TIMEOUT).unwrap();
+    assert_eq!(runner.take_update_notice(), None);
 }
 
 #[cfg(unix)]

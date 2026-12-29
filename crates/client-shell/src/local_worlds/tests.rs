@@ -237,38 +237,6 @@ fn playing(root: &std::path::Path) -> (LocalWorlds, Manager, World, crossbeam_ch
     (worlds, manager, world, save)
 }
 
-/// The notice waits for a running world whose chat the host can see, then appears once.
-#[test]
-fn a_server_upgrade_is_announced_once_when_no_menu_covers_chat() {
-    const NOTICE: &str = "Unastar updated to 1.26.70.4";
-    let dir = tempfile::tempdir().unwrap();
-    let manager =
-        launcher_host::local_worlds::open_updated_store(dir.path().join("worlds"), NOTICE).unwrap();
-    let world = create_world(&manager, "Home");
-    let mut worlds = LocalWorlds::default();
-    worlds.manager = Some(manager.clone());
-    let mut menu = MenuRuntime::new(false, 2, "Player".into());
-    let mut runtime = UiRuntimeResource(client_ui::ui_runtime::UiRuntime::new(1));
-    let mut announce = |menu: &MenuRuntime| {
-        worlds.announce_update(menu, &mut &mut runtime, 1);
-        let chat = runtime.chat().messages();
-        chat.iter()
-            .map(|line| line.message.to_string())
-            .collect::<Vec<_>>()
-    };
-    assert!(announce(&menu).is_empty(), "no world runs");
-    manager.open(&world.id, None).unwrap();
-    test_time::eventually("the upgraded server to run", || {
-        manager.status().state == WorldState::Running
-    });
-    menu.set_visible(true);
-    assert!(announce(&menu).is_empty(), "a menu covers chat");
-    menu.set_visible(false);
-    for _ in 0..2 {
-        assert_eq!(announce(&menu), [NOTICE]);
-    }
-}
-
 /// Play starts a cancellable open before the save finishes.
 #[test]
 fn leave_refresh_allows_immediate_rejoin() {

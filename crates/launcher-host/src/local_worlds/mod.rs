@@ -154,17 +154,6 @@ pub fn open_saving_store(root: PathBuf) -> Result<(Manager, Sender<()>), WorldEr
     Ok((Manager::from_parts(parts), save))
 }
 
-/// A test store whose Rust BDS server reports `notice` as its last upgrade.
-#[cfg(feature = "test-support")]
-pub fn open_updated_store(root: PathBuf, notice: &str) -> Result<Manager, WorldError> {
-    let mut parts = test_store(root)?;
-    parts.unastar = Some(Arc::new(test_support::FakeRunner {
-        update_notice: Mutex::new(Some(notice.to_owned())),
-        ..Default::default()
-    }));
-    Ok(Manager::from_parts(parts))
-}
-
 /// A local test store with consent already recorded.
 #[cfg(any(test, feature = "test-support"))]
 fn test_store(root: PathBuf) -> Result<manager::Parts, WorldError> {

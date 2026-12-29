@@ -12,7 +12,7 @@ use launcher::local_worlds::model;
 #[cfg(test)]
 mod settings_storage_flow_tests;
 
-use std::{collections::HashMap, io, ops::DerefMut, path::PathBuf, sync::Arc};
+use std::{collections::HashMap, io, path::PathBuf, sync::Arc};
 
 use launcher::install_layout::InstallLayout;
 use launcher_host::local_worlds::{Host, LocalTerrain, Manager};
@@ -26,7 +26,6 @@ use launcher::local_worlds::world::WorldThumbnail;
 use launcher::menu::{LocalWorldCard, MenuList, worlds_tab::world_card};
 use model::{Effect, Event, Input, Screen, WorldsMenu};
 
-use crate::{menu::MenuRuntime, ui_resources::UiRuntimeResource};
 use client::WorldsClient;
 
 /// Shown for an import with no attached worker; one cut off by a detach never publishes.
@@ -140,19 +139,9 @@ impl LocalWorlds {
         }
     }
 
-    /// Tells the spawned host once in chat that the open world's server was upgraded, waiting while
-    /// a menu covers chat. Borrows `runtime` mutably only to add the line.
-    pub fn announce_update(
-        &self,
-        menu: &MenuRuntime,
-        runtime: &mut impl DerefMut<Target = UiRuntimeResource>,
-        now_millis: u64,
-    ) {
-        if !menu.is_visible()
-            && let Some(notice) = self.manager.as_ref().and_then(Manager::take_update_notice)
-        {
-            runtime.push_local_chat_line(notice.into(), now_millis);
-        }
+    /// Takes the running world's one-shot server upgrade notice.
+    pub fn take_update_notice(&self) -> Option<String> {
+        self.manager.as_ref()?.take_update_notice()
     }
 
     /// Access to the open world's blocks, once worlds are attached.

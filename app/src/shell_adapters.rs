@@ -70,7 +70,9 @@ pub(crate) fn drive_menu_services(
         });
         if spawned {
             let now_millis = u64::try_from(time.elapsed().as_millis()).unwrap_or(u64::MAX);
-            worlds.announce_update(&menu, &mut runtime, now_millis);
+            announce_upgrade(&client_world, &menu, &mut runtime, now_millis, || {
+                worlds.take_update_notice()
+            });
         }
     }
     // This reusable core permits caching; each Connect narrows that capability using its
@@ -84,6 +86,27 @@ pub(crate) fn drive_menu_services(
         launcher_account,
         local_worlds.as_deref_mut(),
     );
+}
+
+/// Adds a server upgrade to chat once a local world's host has loaded in and nothing covers chat.
+/// Until then the notice is left untaken and `runtime` unchanged.
+fn announce_upgrade(
+    world: &ClientWorld,
+    menu: &MenuRuntime,
+    runtime: &mut impl std::ops::DerefMut<Target = UiRuntimeResource>,
+    now_millis: u64,
+    take_notice: impl FnOnce() -> Option<String>,
+) {
+    let readable = menu.playing_local_world().is_some()
+        && world
+            .session
+            .as_ref()
+            .is_some_and(|session| !session.joining)
+        && !runtime.resource_pack_loading()
+        && !menu.is_visible();
+    if readable && let Some(notice) = take_notice() {
+        runtime.push_local_chat_line(notice.into(), now_millis);
+    }
 }
 
 use client_audio::audio::AudioSettings;
@@ -177,5 +200,54 @@ fn server_kind(
         Destination::FriendWorld => ServerKind::FriendWorld,
         Destination::Experience => ServerKind::Experience,
         Destination::LocalWorld(_) => ServerKind::LocalWorld,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use client_shell::menu::test_support::set_playing_local_world;
+
+    /// A notice taken behind a cover would expire before the host could read it.
+    #[test]
+    fn a_server_upgrade_stays_untaken_until_its_host_can_read_chat() {
+        const NOTICE: &str = "Unastar updated to 2.0.0";
+        let stream = chunk_pipeline::WorldStream::new(protocol::WorldBootstrap {
+            dimension: 0,
+            local_player_runtime_id: 1,
+            local_player_unique_id: 1,
+            player_position: [0.0; 3],
+            world_spawn_position: [0; 3],
+            air_network_id: protocol_ids::SEQUENTIAL_AIR_NETWORK_ID,
+            block_network_ids_are_hashes: false,
+        });
+        let mut world = ClientWorld::with_stream(stream);
+        let mut menu = MenuRuntime::new(false, 2, "Player".to_owned());
+        let mut ui = UiRuntimeResource(client_ui::ui_runtime::UiRuntime::new(1));
+        let mut notice = Some(NOTICE.to_owned());
+        let mut lines =
+            |world: &ClientWorld, menu: &MenuRuntime, mut ui: &mut UiRuntimeResource| {
+                announce_upgrade(world, menu, &mut ui, 1, || notice.take());
+                ui.chat().messages().len()
+            };
+
+        set_playing_local_world(&mut menu, Some("world"));
+        world.session_mut().joining = true;
+        assert_eq!(lines(&world, &menu, &mut ui), 0, "still loading in");
+        world.session_mut().joining = false;
+        ui.set_resource_pack_loading(true);
+        assert_eq!(lines(&world, &menu, &mut ui), 0, "resource packs loading");
+        ui.set_resource_pack_loading(false);
+        menu.set_visible(true);
+        assert_eq!(lines(&world, &menu, &mut ui), 0, "menu open");
+        menu.set_visible(false);
+        set_playing_local_world(&mut menu, None);
+        assert_eq!(lines(&world, &menu, &mut ui), 0, "remote session");
+
+        set_playing_local_world(&mut menu, Some("world"));
+        for _ in 0..2 {
+            assert_eq!(lines(&world, &menu, &mut ui), 1);
+        }
+        assert_eq!(ui.chat().messages()[0].message.as_ref(), NOTICE);
     }
 }

@@ -310,7 +310,10 @@ impl Runner for UnastarRunner {
             self.provision.activate(pending);
             process
         } else {
-            launch_local(command, startup, cancel)?
+            let process = launch_local(command, startup, cancel)?;
+            // An unread managed upgrade says nothing about this build.
+            self.provision.take_notice();
+            process
         };
         if unsaved {
             for command in rule_commands(&spec.world) {
