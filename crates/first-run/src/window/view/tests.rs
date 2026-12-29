@@ -151,3 +151,43 @@ fn render_bootstrap_states_without_downloaded_assets() {
         }
     }
 }
+
+#[test]
+fn small_percentages_scale_every_target_and_its_layout() {
+    use ui::{DesktopGuiScale, GuiScaleModifier, GuiScalePercent};
+    let mut text = font();
+    let size = [1024, 640];
+    for (name, screen) in screens() {
+        let mut painted = |percent| {
+            let modifier = GuiScaleModifier::Percent(GuiScalePercent::new(percent).unwrap());
+            let style = Style {
+                rem: DesktopGuiScale::for_window(size).scale(modifier) * theme::GUI_PIXELS_PER_REM,
+                appearance: Appearance::Default,
+                hovered: None,
+                focused: None,
+                pressed: None,
+                updating: true,
+                logo: None,
+                log_hint: "/scratch/install/logs/first-run.log",
+            };
+            let mut canvas = Canvas::new(size[0], size[1]);
+            let panel = layout(&canvas, &mut text, &screen, &style).panel;
+            let hits = draw(&mut canvas, &mut text, &screen, &style);
+            let mut bounds = vec![panel];
+            bounds.extend(hits.into_iter().map(|(_, rect)| rect));
+            bounds
+        };
+        let one = painted(1);
+        for percent in 1..=10 {
+            for (small, large) in one.iter().zip(painted(percent)) {
+                for (small, large) in [(small.w, large.w), (small.h, large.h)] {
+                    let expected = small * f32::from(percent);
+                    assert!(
+                        small > 0.0 && (large - expected).abs() < expected * 0.05,
+                        "{name} at {percent}%: {large} != {expected}"
+                    );
+                }
+            }
+        }
+    }
+}

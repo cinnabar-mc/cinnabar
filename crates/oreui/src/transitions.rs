@@ -3,8 +3,7 @@
 use std::collections::HashMap;
 
 use super::motion::Tween;
-use super::play_servers::Selection;
-use launcher::menu::MenuAction;
+use launcher::menu::{MenuAction, server_list::ServerRow};
 
 mod progress;
 pub(super) mod resources;
@@ -76,7 +75,7 @@ pub struct Transitions {
     inbox_drawn: bool,
     world_icon: Option<(u8, f64)>,
     world_drawn: bool,
-    server_icon: Option<(Selection, f64)>,
+    server_icon: Option<(ServerRow, f64)>,
     servers_drawn: bool,
     pub(super) text: text::TextEdits,
     pub(super) progress: progress::ProgressTween,
@@ -214,14 +213,14 @@ impl Transitions {
         self.highlight_frame(self.world_icon, selected)
     }
 
-    pub(super) fn begin_servers(&mut self, selected: Option<Selection>) {
+    pub(super) fn begin_servers(&mut self, selected: Option<ServerRow>) {
         if self.server_icon.map(|(previous, _)| previous) != selected {
-            self.server_icon = selected.map(|selection| (selection, self.seconds));
+            self.server_icon = selected.map(|row| (row, self.seconds));
         }
         self.servers_drawn = true;
     }
 
-    pub(super) fn server_icon_frame(&self, selected: Selection) -> Option<u16> {
+    pub(super) fn server_icon_frame(&self, selected: ServerRow) -> Option<u16> {
         self.highlight_frame(self.server_icon, selected)
     }
 
@@ -321,6 +320,14 @@ impl Transitions {
             state.serial = serial;
         }
         state.position.sample(seconds)
+    }
+
+    /// Tracks a direct pointer drag even when it starts at an in-flight tween's target.
+    pub(super) fn drag_slider(&mut self, index: u16, target: f32, seconds: f64) -> f32 {
+        if let Some(state) = self.sliders.get_mut(&(self.section, index)) {
+            state.active = false;
+        }
+        self.slider(index, target, true, seconds)
     }
 
     pub(super) fn slider(&mut self, index: u16, target: f32, immediate: bool, seconds: f64) -> f32 {

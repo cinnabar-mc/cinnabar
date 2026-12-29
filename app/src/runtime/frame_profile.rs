@@ -53,7 +53,9 @@ pub(crate) fn install(app: &mut App, profiler: RuntimeStageProfiler) {
                 flush_trace_on_exit,
             )
                 .chain()
-                .after(client_runtime::shutdown::arm_shutdown_watchdog),
+                .after(client_runtime::shutdown::arm_shutdown_watchdog)
+                // It tells the profiler whether the frame it closes was gameplay.
+                .after(crate::frame_pacing::update_frame_pacing),
         );
     render::install_main_phase_spans(app);
     install_update_sections(app);

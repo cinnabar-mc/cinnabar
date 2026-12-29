@@ -138,6 +138,13 @@ summary = "One-shot mod sounds and their interaction with built-in cues and soun
 closes_when = "A live client plays granted sounds alongside UI cues and suppresses cancelled requests."
 
 [[gap]]
+id = "mod-api-display-names"
+kind = "unverified"
+paths = ["crates/mod-host/src/presentation_host.rs", "app/src/ui_runtime/presentation/publish.rs"]
+summary = "Actor display names lack live acceptance on nametags and player-list rows."
+closes_when = "A live client shows annotated replacements on both surfaces, keeps real names in chat and clears replacements on world change."
+
+[[gap]]
 id = "mod-api-hand-item-gui-scales"
 kind = "unverified"
 paths = ["crates/mod-host/src/presentation_host.rs", "crates/mod-host/src/camera.rs"]
@@ -178,6 +185,13 @@ kind = "unverified"
 paths = ["crates/mod-render/src/retained/entities.rs", "crates/mod-host/src/drawing.rs"]
 summary = "World drawing has headless captures only; bone attachment, silhouettes, full-block highlights, ordering, resolution changes, clips and block grids lack platform and hardware acceptance."
 closes_when = "Displayed captures pass within budget."
+
+[[gap]]
+id = "mod-api-first-person-masks"
+kind = "unverified"
+paths = ["crates/render/src/actor_render/masks/hand.rs", "crates/mod-host/src/masks.rs"]
+summary = "First-person mask coverage lacks live acceptance across animations, pack models, hidden views and mixed actor effects, and shader-pack replacement draws have no native coverage."
+closes_when = "Live comparisons match each drawn subject through view changes and pass hardware frame budgets."
 
 [[gap]]
 id = "mod-api-blur-and-masks"

@@ -2,6 +2,8 @@
 
 import importlib.util
 from pathlib import Path
+import subprocess
+import tempfile
 import tomllib
 import unittest
 
@@ -29,10 +31,28 @@ class WgpuForkPinTests(unittest.TestCase):
             fork_pin.pin(manifest("a" * 40, "b" * 40))
 
     def test_only_commits_contained_in_the_branch_pass(self):
-        self.assertTrue(fork_pin.on_branch("identical"))
-        self.assertTrue(fork_pin.on_branch("behind"))
-        self.assertFalse(fork_pin.on_branch("ahead"))
-        self.assertFalse(fork_pin.on_branch("diverged"))
+        with tempfile.TemporaryDirectory() as fork:
+            def git(*arguments: str) -> str:
+                identity = ("-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false")
+                return subprocess.run(
+                    ("git", "-C", fork, *identity, *arguments), check=True, capture_output=True, text=True
+                ).stdout.strip()
+
+            def commit(message: str) -> str:
+                git("commit", "--quiet", "--allow-empty", "-m", message)
+                return git("rev-parse", "HEAD")
+
+            git("init", "--quiet", "-b", "release")
+            older, tip = commit("older"), commit("tip")
+            git("switch", "--quiet", "-c", "ahead")
+            ahead = commit("ahead")
+            git("switch", "--quiet", "-c", "diverged", older)
+            diverged = commit("diverged")
+            for rev, expected in ((older, True), (tip, True), (ahead, False), (diverged, False), ("f" * 40, False)):
+                with self.subTest(rev=rev):
+                    self.assertEqual(fork_pin.on_branch(fork, "release", rev), expected)
+            with self.assertRaises(subprocess.CalledProcessError):
+                fork_pin.on_branch(fork, "missing", tip)
 
     def test_the_workspace_manifest_pins_one_fork_commit(self):
         root = Path(__file__).resolve().parents[2]

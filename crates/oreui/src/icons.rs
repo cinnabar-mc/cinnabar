@@ -7,15 +7,18 @@ use super::paint::{Bounds, Canvas};
 use super::theme::{EDGE, Rgba};
 use ui_engine::engine::screen::PaintError;
 
-/// Native category sprites round their 24-texel squares down at odd GUI scales.
+/// The side of a 24-texel category sprite.
 pub(super) fn native_side(canvas: &Canvas<'_>) -> f32 {
     24.0 * native_scale(canvas)
 }
 
+/// Logical pixels per sprite texel. Native sprites round down at odd GUI scales; a player's
+/// percentage resizes that rounded art in proportion.
 pub(super) fn native_scale(canvas: &Canvas<'_>) -> f32 {
-    let dpi = canvas.metrics.dpi_scale.get();
-    let gui_scale = canvas.rem * dpi / 5.0;
-    (gui_scale * 0.5).floor().max(0.5) / dpi
+    let native = canvas.metrics.native_gui_scale;
+    let texel = native * 0.5;
+    let rounded = texel.floor().max(texel.min(0.5));
+    rounded * canvas.rem / (super::theme::GUI_PIXELS_PER_REM * native)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -41,6 +44,8 @@ pub(super) enum Icon {
     Pause,
     SkipBack,
     SkipForward,
+    MoveUp,
+    MoveDown,
 }
 
 impl Icon {
@@ -61,7 +66,9 @@ impl Icon {
             | Self::Play
             | Self::Pause
             | Self::SkipBack
-            | Self::SkipForward => return None,
+            | Self::SkipForward
+            | Self::MoveUp
+            | Self::MoveDown => return None,
             Self::Lock | Self::Trash | Self::Sun | Self::Off | Self::Reload | Self::Info => {
                 return None;
             }
@@ -85,6 +92,12 @@ impl Icon {
             Self::SkipForward => &[
                 "#.....##", "###...##", "#####.##", "########", "########", "#####.##", "###...##",
                 "#.....##",
+            ],
+            Self::MoveUp => &[
+                "...#...", "..###..", ".#####.", "#######", "..###..", "..###..", "..###..",
+            ],
+            Self::MoveDown => &[
+                "..###..", "..###..", "..###..", "#######", ".#####.", "..###..", "...#...",
             ],
             Self::Star => &[
                 ".....#.....",
@@ -373,6 +386,8 @@ mod tests {
             Icon::Pinned,
             Icon::Star,
             Icon::StarFilled,
+            Icon::MoveUp,
+            Icon::MoveDown,
         ] {
             let width = icon.pixels()[0].len();
             assert!(

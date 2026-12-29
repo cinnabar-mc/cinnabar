@@ -1,12 +1,20 @@
 # Built-in chat
 
-Chat defaults to **Top** HUD notifications and the full-screen **Bedrock**
-input. Both choices live in Chat settings. Profiles without saved values use
-these defaults, and Reset Chat Settings restores them. Saved choices carry
-over on upgrade. The chat editor and input host handle sending, pasting, sent
-history, and command completion in both styles. The built-in pack owns the
-chat screen, suggestions and HUD history. Other server HUD widgets use the
-pack stack.
+Chat defaults depend on the platform:
+
+| Platform | Chat Position | Chat Input |
+| --- | --- | --- |
+| Phones and tablets (Android, iOS) | **Top** | **Bedrock** |
+| Computers (Windows, macOS, Linux) | **Bottom** | **Java** |
+
+Attached keyboards, controllers and touchscreens do not change them. Both
+choices live in Chat settings. Profiles without saved values use the platform's
+defaults, and Reset Chat Settings restores them. Saved choices carry over on
+upgrade.
+
+The chat editor and input host handle sending, pasting, sent history, and
+command completion in both styles. The built-in pack owns the chat screen,
+suggestions and HUD history. Other server HUD widgets use the pack stack.
 
 HUD and Java-style history rows are 9 GUI px per line, with 1 px above and below
 7 px capitals. Opening the Java-style input leaves those lines in place. At whole

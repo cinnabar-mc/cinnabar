@@ -353,6 +353,7 @@ fn modified_slider_stays_editable_while_crossing_default() {
                 option: index,
                 fraction: 0.5,
                 mouse_input: true,
+                captured_track: None,
             });
         view.settings.slider_selected = (!pointer).then_some(index);
         for value in [75, 50, 25, 50] {

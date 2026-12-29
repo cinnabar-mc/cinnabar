@@ -741,19 +741,29 @@ fn dashed_frame(canvas: &mut Canvas<'_>, b: Bounds, color: theme::Rgba) -> Resul
     let edge = canvas.r(EDGE);
     let dash = canvas.r(1.2);
     let step = dash + canvas.r(0.8);
-    let mut x = b[0];
-    while x < b[2] {
+    if !step.is_finite() || step <= 0.0 {
+        return Ok(());
+    }
+    const MAX_DASHES: u16 = 256;
+    let horizontal_step = step.max((b[2] - b[0]) / f32::from(MAX_DASHES));
+    for index in 0..MAX_DASHES {
+        let x = b[0] + f32::from(index) * horizontal_step;
+        if x >= b[2] {
+            break;
+        }
         let end = (x + dash).min(b[2]);
         canvas.fill([x, b[1], end, b[1] + edge], color)?;
         canvas.fill([x, b[3] - edge, end, b[3]], color)?;
-        x += step;
     }
-    let mut y = b[1];
-    while y < b[3] {
+    let vertical_step = step.max((b[3] - b[1]) / f32::from(MAX_DASHES));
+    for index in 0..MAX_DASHES {
+        let y = b[1] + f32::from(index) * vertical_step;
+        if y >= b[3] {
+            break;
+        }
         let end = (y + dash).min(b[3]);
         canvas.fill([b[0], y, b[0] + edge, end], color)?;
         canvas.fill([b[2] - edge, y, b[2], end], color)?;
-        y += step;
     }
     Ok(())
 }

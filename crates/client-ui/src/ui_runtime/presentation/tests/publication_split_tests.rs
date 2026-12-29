@@ -51,6 +51,28 @@ fn inventory_state(
     )
 }
 
+/// Checks that two presentations drew the same frame. Each names the pages it redraws itself, so
+/// those compare by their texels.
+fn assert_draws_alike(actual: &UiRenderInput, expected: &UiRenderInput) {
+    let pages = |input: &UiRenderInput| input.textures.pages().to_vec();
+    let (drawn, wanted) = (pages(actual), pages(expected));
+    assert_eq!(drawn.len(), wanted.len());
+    for (index, (drawn, wanted)) in drawn.iter().zip(&wanted).enumerate() {
+        assert!(
+            drawn.mip_levels().eq(wanted.mip_levels())
+                && drawn.format() == wanted.format()
+                && drawn.is_blank() == wanted.is_blank()
+                && drawn.repeat_content() == wanted.repeat_content(),
+            "page {index} holds other texels"
+        );
+    }
+    let actual = UiRenderInput {
+        textures: Arc::clone(&expected.textures),
+        ..actual.clone()
+    };
+    assert!(actual == *expected, "the draws differ");
+}
+
 #[test]
 fn captured_inventory_keeps_pre_send_pixels_and_restores_post_send_authority() {
     let mut player_runtime = player_state::PlayerState::new(1);
@@ -85,7 +107,7 @@ fn captured_inventory_keeps_pre_send_pixels_and_restores_post_send_authority() {
                 .unwrap()
         },
     );
-    assert_eq!(actual, expected);
+    assert_draws_alike(&actual, &expected);
     assert_eq!(inventory_state(&player_runtime, &runtime), after_send);
     assert_ne!(
         immediate
@@ -153,7 +175,7 @@ fn deferred_and_immediate_ui_match_across_retained_frames() {
                     .unwrap()
             },
         );
-        assert_eq!(actual, expected);
+        assert_draws_alike(&actual, &expected);
     }
 }
 

@@ -32,7 +32,7 @@ Grant names below are the `ModGrants` field names; the label is what the permiss
 | `fullbright` | Fullbright | `environment.set-fullbright`, separately from `environment` |
 | `players` | Player poses | Remote player rows in actor reads; `gameplay.read-frame` and `gameplay.read-camera`; per-actor presentation rows for players |
 | `entities` | Entities | Non-player actor rows in actor reads; per-actor presentation rows for other actors |
-| `hud` | HUD | HUD surfaces, nametag style and rules, annotation policy, actor tints, tooltip lines, chat actions, dropped-item sizes, the GUI scale |
+| `hud` | HUD | HUD surfaces, nametag style and rules, display names, annotation policy, actor tints, tooltip lines, chat actions, dropped-item sizes, the GUI scale |
 | `audio` | Sound | Observe and cancel playback with `handle-sound` and request one-shot sounds with `gameplay.play-sound` |
 | `controls` | Controls | Key edges, reserved keys, text input, touch buttons, the panel, chat-action clicks |
 | `camera` | Camera rotation | Camera rotation, rigs, view tilt and scale, local hand motion, teleport handlers |
@@ -47,7 +47,7 @@ Grant names below are the `ModGrants` field names; the label is what the permiss
 | `render_depth` | Scene depth | Lets render passes read scene depth |
 | `world_draw` | World drawing | Retained world geometry |
 | `entity_observe` | Entity observation | Session-authorized actor observations for drawing |
-| `entity_highlight` | Entity highlights | Drawing attached to authorized actors |
+| `entity_highlight` | Entity highlights | Drawing attached to authorized actors and masks of the first-person hand and held item |
 | `render_through_walls` | Through walls | Elevated drawing and protected world observations |
 | `render_material` | Drawing materials | Procedural drawing materials |
 | `render_post` | Post effects | Scene post effects over retained drawing and masks |

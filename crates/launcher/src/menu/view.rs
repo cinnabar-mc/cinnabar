@@ -212,7 +212,7 @@ impl MenuProfile {
 }
 
 /// Service feed data beyond the catalog cards: featured-server details keyed
-/// by address, the profile, and the featured server the info panel shows.
+/// by address, the profile, and the server picked on the Servers tab.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct MenuFeeds {
     pub accounts: Vec<crate::accounts::AccountProfile>,
@@ -225,9 +225,9 @@ pub struct MenuFeeds {
     pub details: HashMap<String, ServerDetails>,
     pub profile: MenuProfile,
     pub profile_refresh_requested: bool,
-    pub selected_featured: Option<usize>,
-    /// The saved server the Servers tab's details show, instead of a featured one.
-    pub selected_saved: Option<usize>,
+    /// The row picked on the Servers tab; [`super::server_list::ServerRows::shown`] resolves
+    /// what the details show.
+    pub selected_server: Option<super::server_list::ServerRow>,
     /// The Realm the Realms tab's details show.
     pub selected_realm: Option<usize>,
     /// Server statuses keyed by the address the row joins.
@@ -396,16 +396,9 @@ pub struct ButtonArt {
 }
 
 impl MenuFeeds {
-    /// Show another featured server.
-    pub fn select(&mut self, index: usize) {
-        self.selected_featured = Some(index);
-        self.selected_saved = None;
-    }
-
-    /// Show a saved server's details in place of the featured one.
-    pub fn select_saved(&mut self, index: usize) {
-        self.selected_saved = Some(index);
-        self.selected_featured = None;
+    /// Shows `row`'s details on the Servers tab.
+    pub fn select(&mut self, row: super::server_list::ServerRow) {
+        self.selected_server = Some(row);
     }
 }
 
@@ -491,10 +484,8 @@ pub struct MenuView {
     pub death_presentation: super::death::DeathPresentation,
     /// Ordinary death controls have completed their delay and may accept input.
     pub death_controls_visible: bool,
-    pub gui_scale_offset: i8,
-    /// The unclamped modifier, or None while a fixed scale overrides it.
-    pub gui_scale_modifier: Option<i8>,
-    pub gui_scale_choices: Vec<ui::DesktopGuiScaleChoice>,
+    pub gui_scale_percent: ui::GuiScalePercent,
+    pub gui_scale_modified: bool,
     pub fullscreen: bool,
     pub render_mode: ui::RenderMode,
     /// Names of the discovered shader packs that [`super::RendererChoice::ShaderPack`] indexes.
@@ -581,6 +572,8 @@ pub struct SettingsSliderPointer {
     pub option: u16,
     pub fraction: f32,
     pub mouse_input: bool,
+    /// The window-logical track held by a GUI-scale drag through layout changes.
+    pub captured_track: Option<ui::UiRect>,
 }
 
 /// A control's complete layout bounds, retained even outside a scroll viewport.
@@ -789,9 +782,8 @@ impl MenuView {
             death_loading: false,
             death_presentation: super::death::DeathPresentation::default(),
             death_controls_visible: true,
-            gui_scale_offset: 0,
-            gui_scale_modifier: Some(0),
-            gui_scale_choices: ui::DesktopGuiScale::for_window([1, 1]).choices().collect(),
+            gui_scale_percent: ui::GuiScalePercent::DEFAULT,
+            gui_scale_modified: false,
             fullscreen: false,
             render_mode: ui::RenderMode::Vanilla,
             shader_packs: std::sync::Arc::from([]),

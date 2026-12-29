@@ -153,6 +153,8 @@ pub enum MenuAction {
     Reconnect,
     SelectServerTab(MenuServerTab),
     ServerList(server_list::ServerListAction),
+    /// Moves a section one place past its listed neighbour.
+    StepServerGroup(server_list::ServerGroup, server_list::SectionStep),
     SelectProfileTab(ProfileTab),
     RefreshProfile,
     StartSignIn,
@@ -172,8 +174,8 @@ pub enum MenuAction {
     ConfirmLeaveRealm(u32),
     PlayFriend(usize),
     PlayLan(usize),
-    ToggleFavorite(usize),
-    ToggleCatalogPin(usize),
+    /// Pins or unpins a server within its section.
+    ToggleServerPin(server_list::ServerRow),
     RemoveSavedDialog(usize),
     ConfirmRemoveSaved(usize),
     AddName,
@@ -200,7 +202,7 @@ pub enum MenuAction {
     /// Opens the native touch-control layout draft.
     EditTouchControls,
     TouchLayout(settings_options::touch_layout::TouchLayoutAction),
-    SettingsScale(i8),
+    SettingsScale(ui::GuiScalePercent),
     SettingsFullscreen(bool),
     SettingsStorage(settings_storage::StorageAction),
     SettingsSupport(settings_support::SupportAction),
@@ -251,10 +253,8 @@ pub enum MenuAction {
     /// A press in Settings' Game section for the world being played.
     WorldSettings(crate::local_worlds::in_world::Action),
     SignOut,
-    /// Show a featured server in the Servers tab's info panel.
-    SelectFeatured(usize),
-    /// Show a saved server's details on the Servers tab.
-    SelectSaved(usize),
+    /// Show a server's details on the Servers tab.
+    SelectServer(server_list::ServerRow),
     ServerDetail(view::ServerDetailPart),
     /// Show a Realm's details on the Realms tab.
     SelectRealm(usize),

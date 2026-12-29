@@ -433,6 +433,14 @@ summary = "The 1× MSAA default and platform VSync defaults lack version-matched
 closes_when = "A comparison of first-run captures from Cinnabar and version-matched retail Bedrock records both clients’ MSAA and VSync defaults on all three platforms."
 
 [[gap]]
+id = "rendering-two-sample-edges"
+kind = "unverified"
+gate = "P5.7-PARITY-PERF"
+paths = ["crates/render/src/scene_target/resolve_lut.rs", "crates/render/src/ui_composite.wgsl"]
+summary = "Full-client 2× MSAA edge colour and frame times during HUD coverage changes remain unverified on Polaris."
+closes_when = "Matched DX12 and Vulkan captures show stable terrain edges and frame times across direct and fused HUD presentation."
+
+[[gap]]
 id = "rendering-render-resolution"
 kind = "unmeasured"
 gate = "P5.7-PARITY-PERF"
@@ -495,6 +503,14 @@ gate = "P5.7-PARITY-PERF"
 paths = ["crates/render/src/present_mode.rs"]
 summary = "Windowed DX12 with VSync off still hitches while DXGI holds the swap chain's latency handle, for an unconfirmed reason."
 closes_when = "PresentMon shows whether Windows or the GPU retired the two preceding presents late, and the hitch is gone."
+
+[[gap]]
+id = "rendering-uncapped-input-pacing"
+kind = "unmeasured"
+gate = "P5.7-PARITY-PERF"
+paths = ["crates/render/src/input_pacing.rs", "crates/render/src/input_pacing/wait.rs", "crates/render/src/device_poll.rs"]
+summary = "Input pacing's stall handling, early wakes and device poll have no before and after capture on an uncapped, CPU-bound DX12 client."
+closes_when = "A Windows capture records input_pacing_wait, render_tail and their p99."
 
 [[gap]]
 id = "rendering-late-swapchain-acquire"

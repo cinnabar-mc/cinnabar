@@ -55,7 +55,7 @@ pub(super) struct HandRigSkin {
 }
 
 #[derive(Resource)]
-pub(super) struct HandRigGpu {
+pub(crate) struct HandRigGpu {
     pub(super) layout: BindGroupLayoutDescriptor,
     pub(super) sampler: Sampler,
     pub(super) view_uniform: Buffer,
@@ -100,7 +100,7 @@ pub(super) struct HandRigGpu {
 }
 
 /// Allocates persistent rig buffers, layouts and nearest-sampled artwork bindings.
-pub(super) fn init_gpu(
+pub(crate) fn init_gpu(
     mut commands: Commands,
     device: Res<RenderDevice>,
     adapter: Option<Res<bevy::render::renderer::RenderAdapterInfo>>,
@@ -708,6 +708,17 @@ impl HandRigGpu {
             return (None, None);
         };
         (self.pipeline_variants[slot], self.erase_variants[slot])
+    }
+
+    /// Every rig draw a view with this attachment can use as its light changes.
+    pub(crate) fn draws(
+        &self,
+        samples: u32,
+        format: TextureFormat,
+    ) -> impl Iterator<Item = CachedRenderPipelineId> {
+        [false, true]
+            .into_iter()
+            .filter_map(move |encoded| self.pair(samples, format, encoded).0)
     }
 }
 

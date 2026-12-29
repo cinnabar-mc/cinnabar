@@ -10,9 +10,8 @@ use std::time::Instant;
 #[derive(Debug)]
 pub(super) struct MenuDisplay {
     pub(super) gui_scale_preference: Option<u8>,
-    pub(super) gui_scale_offset: i8,
-    pub(super) gui_scale_display_offset: i8,
-    pub(super) gui_scale_choices: Vec<ui::DesktopGuiScaleChoice>,
+    pub(super) gui_scale: ui::GuiScaleModifier,
+    pub(super) desktop_scale: Option<ui::DesktopGuiScale>,
     pub(super) fullscreen: bool,
     pub(super) fullscreen_change: Option<bool>,
     pub(super) video_settings_writer: Option<writer::Writer>,
@@ -37,10 +36,20 @@ impl MenuRuntime {
 /// Run after the fullscreen and GUI adapters so the stored tuple is the applied
 /// mode plus the raw modifier. A viewport clamp never changes the saved value.
 pub fn persist_video_settings(mut menu: ResMut<MenuRuntime>) {
-    if menu.external.is_some() || menu.preferences.transfer.saving() {
+    if menu.external.is_some() || menu.preferences.transfer.saving() || menu.settings_slider_held()
+    {
         return;
     }
     sync_video_settings(&mut menu);
+}
+
+/// Submits and drains pending video preferences during orderly shutdown, even while a drag is held.
+pub(super) fn flush_video_settings(menu: &mut MenuRuntime) {
+    if menu.external.is_some() || menu.preferences.transfer.saving() {
+        return;
+    }
+    sync_video_settings(menu);
+    drop(menu.display.video_settings_writer.take());
 }
 
 /// Also queues edits that overtook a confirmed import during the last frame.

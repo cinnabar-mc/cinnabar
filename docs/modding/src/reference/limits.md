@@ -70,6 +70,9 @@ The guest's `budget.remaining-fuel` reports its cumulative invocation allowance 
 | `ui::mod_panel::MAX_SURFACE_BINDINGS` | 384 | Scalar surface bindings. |
 | `ui::mod_panel::MAX_SURFACE_PATCH_BYTES` | 65536 | Surface patch bytes. |
 | `mod_api::presentation::MAX_ANNOTATIONS` | 128 | Actor annotations. |
+| `mod_api::presentation::MAX_DISPLAY_NAMES` | 128 | Actor display names. |
+| `mod_api::presentation::MAX_DISPLAY_NAME_BYTES` | 64 | Bytes per display name. |
+| `mod_api::presentation::MAX_PRESENTATION_WRITES` | 8 | Presentation calls per callback. |
 | `mod_api::presentation::MAX_ANNOTATION_SPANS` | 4 | Spans per annotation surface. |
 | `mod_api::presentation::MAX_ANNOTATION_SPAN_BYTES` | 32 | Bytes per annotation span. |
 | `mod_api::presentation::MAX_NAMETAG_RULES` | 128 | Nametag visibility rules. |
@@ -218,7 +221,9 @@ The guest's `budget.remaining-fuel` reports its cumulative invocation allowance 
 | `mod_api::MAX_MATERIAL_EMISSION` | 16 | Linear emission component. |
 | `mod_api::drawing::MAX_MASKS` | 8 | Retained union masks per owner. |
 | `mod_api::drawing::MAX_MASK_ENTITIES` | 32 | Actors per mask. |
-| `mod_api::drawing::MAX_MASK_VERTICES` | 262144 | Actor vertices per mask, including equipment. |
+| `mod_api::drawing::MAX_MASK_SUBJECTS` | 2 | Named subjects per mask. |
+| `mod_api::drawing::MAX_MASK_SUBJECT_BYTES` | 32 | Bytes per mask subject name. |
+| `mod_api::drawing::MAX_MASK_VERTICES` | 262144 | Vertices per mask, including equipment and first-person draws. |
 | `mod_api::drawing::MAX_MASK_ATTACHMENT_BYTES` | 268435456 | Mask attachment bytes across masks and views. |
 | `mod_api::drawing::MAX_MASK_CALLS` | 64 | Mask calls per callback. |
 | `mod_api::drawing::MAX_MASK_OUTLINE_RADIUS` | 4 | Outline radius in physical pixels. |

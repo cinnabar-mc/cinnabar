@@ -85,6 +85,11 @@ struct Layout {
     log: Option<f32>,
 }
 
+/// Rounds a control edge to a whole pixel, except at scales where that would distort its size.
+fn snap(value: f32, rem: f32) -> f32 {
+    if rem < 1.0 { value } else { value.round() }
+}
+
 /// Fits the panel, then the logo and the details log, before shrinking the scale.
 fn layout(
     canvas: &Canvas,
@@ -95,7 +100,7 @@ fn layout(
 ) -> Layout {
     let (width, height) = (canvas.width as f32, canvas.height as f32);
     let body_text = summary.body();
-    let mut rem = style.rem.max(1.0);
+    let mut rem = style.rem;
     loop {
         let margin = theme::SPACE[4] * rem;
         let pad = theme::LOADING_PAD * rem;
@@ -159,10 +164,10 @@ fn layout(
             return Layout {
                 rem,
                 panel: Rect {
-                    x: ((width - panel_w) * 0.5).round(),
-                    y: (top + group_h - panel_h).round(),
-                    w: panel_w.round(),
-                    h: panel_h.round(),
+                    x: snap((width - panel_w) * 0.5, rem),
+                    y: snap(top + group_h - panel_h, rem),
+                    w: snap(panel_w, rem),
+                    h: snap(panel_h, rem),
                 },
                 logo,
                 body,
@@ -256,8 +261,8 @@ pub(super) fn draw(
     let gap = theme::SPACE[1] * rem;
     let button_w = (inner.w - gap * (ROW.len() - 1) as f32) / ROW.len() as f32;
     for (index, action) in ROW.into_iter().enumerate() {
-        let x0 = (inner.x + index as f32 * (button_w + gap)).round();
-        let x1 = (inner.x + index as f32 * (button_w + gap) + button_w).round();
+        let left = inner.x + index as f32 * (button_w + gap);
+        let [x0, x1] = [left, left + button_w].map(|x| snap(x, rem));
         let rect = Rect {
             x: x0,
             y,
@@ -425,7 +430,7 @@ fn details_toggle(
     let rect = Rect {
         x,
         y,
-        w: (content + theme::SPACE[4] * 2.0 * rem).round(),
+        w: snap(content + theme::SPACE[4] * 2.0 * rem, rem),
         h: theme::BUTTON_HEIGHT * rem,
     };
     let role = style.appearance.role(theme::MENU_SECONDARY);
@@ -480,12 +485,12 @@ fn discord_button(
     let action = CrashAction::Discord;
     let label = screen.label(action);
     let px = theme::SECONDARY_BUTTON.size * rem;
-    let icon = (DISCORD_ICON * rem).round();
+    let icon = snap(DISCORD_ICON * rem, rem);
     let gap = theme::SPACE[1] * rem;
     let content = icon + gap + text.width(label, px);
-    let w = (content + theme::SPACE[4] * 2.0 * rem).round();
+    let w = snap(content + theme::SPACE[4] * 2.0 * rem, rem);
     let rect = Rect {
-        x: (right - w).round(),
+        x: snap(right - w, rem),
         y,
         w,
         h: theme::BUTTON_HEIGHT * rem,

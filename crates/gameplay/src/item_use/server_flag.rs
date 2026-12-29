@@ -262,7 +262,7 @@ impl ItemUseRuntime {
             // The flag clears in packet order: over an earlier server start, not a later one.
             self.server_using = ServerUseState::Idle;
             self.local_using = None;
-            physics.write_local_using_item(false);
+            physics.clear_server_using_item();
         }
         owed
     }

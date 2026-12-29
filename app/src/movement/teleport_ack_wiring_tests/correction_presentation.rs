@@ -166,7 +166,7 @@ fn vehicle_resolution_follows_move_commit_order_before_controls_drain() {
 }
 
 #[test]
-fn pending_transport_correction_keeps_the_presented_view_without_advancing_authority() {
+fn a_correction_waits_for_the_next_tick_and_then_eases_the_view() {
     let initial = [4.5, 1.0 + protocol::PLAYER_NETWORK_OFFSET, 8.5];
     let mut physics = LocalPhysicsController::default();
     physics.reanchor_network_position(initial, 100, true);
@@ -212,6 +212,7 @@ fn pending_transport_correction_keeps_the_presented_view_without_advancing_autho
         .resource::<LocalPhysicsController>()
         .network_position()
         .unwrap();
+    let predicted = position;
     position[0] += 2.0;
     let mut admitted = None;
     flush_player_auth_inputs(
@@ -246,11 +247,10 @@ fn pending_transport_correction_keeps_the_presented_view_without_advancing_autho
 
     let physics = app.world().resource::<LocalPhysicsController>();
     let ticker = app.world().resource::<MovementTicker>();
-    assert!(!ticker.can_advance_physics_frame());
     assert_eq!(ticker.pending_count(), 2);
     assert_eq!(physics.state().unwrap().tick, tick);
     assert!((physics.tick_alpha() - 0.5).abs() < 1e-6);
-    assert_eq!(physics.state().unwrap().position.x, f64::from(position[0]));
+    assert_eq!(physics.network_position(), Some(predicted));
     assert_eq!(
         app.world()
             .resource::<ClientWorld>()
@@ -288,6 +288,7 @@ fn pending_transport_correction_keeps_the_presented_view_without_advancing_autho
     }
     let physics = app.world().resource::<LocalPhysicsController>();
     assert_eq!(physics.state().unwrap().tick, tick + 1);
+    assert!((physics.state().unwrap().position.x - f64::from(position[0])).abs() < 0.1);
     assert!(
         (physics.tick_alpha() - 0.5).abs() < 1.0e-6,
         "{}",

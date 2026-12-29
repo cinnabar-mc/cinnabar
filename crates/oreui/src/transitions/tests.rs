@@ -1,11 +1,14 @@
-use {super::*, launcher::menu::MenuAction};
+use {
+    super::*,
+    launcher::menu::{MenuAction, server_list::ServerGroup},
+};
 
 #[test]
 fn server_glimmer_changes_only_with_selection_and_obeys_the_motion_setting() {
     let mut transitions = Transitions::default();
     transitions.begin_frame(None, false, 0.0);
-    let first = Selection::Featured(4);
-    let second = Selection::Saved(4);
+    let first = ServerRow::new(ServerGroup::Featured, 4);
+    let second = ServerRow::new(ServerGroup::Saved, 4);
     transitions.begin_servers(Some(first));
     assert_eq!(transitions.server_icon_frame(first), Some(0));
     transitions.end_frame();

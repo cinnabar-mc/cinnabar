@@ -30,6 +30,7 @@ pub fn hold_settings_slider(menu: &mut MenuRuntime, held: bool) {
             option: launcher::menu::settings_options::SettingId::MaxFramerate.index() as u16,
             fraction: 0.5,
             mouse_input: false,
+            captured_track: None,
         });
 }
 

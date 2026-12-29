@@ -55,6 +55,13 @@ summary = "Recovering an invalid saved token through device sign-in has no live 
 closes_when = "A Windows run recovers."
 
 [[gap]]
+id = "networking-device-code-retry"
+kind = "unverified"
+paths = ["core/authflow/device.go"]
+summary = "Recovery from an interrupted Microsoft device-code request has only been tested with a simulated connection failure."
+closes_when = "A Windows sign-in reaches one browser prompt after the first request fails in transit."
+
+[[gap]]
 id = "networking-pack-offer-silence"
 kind = "provisional"
 paths = ["core/proxy/login_deadline.go"]
@@ -274,6 +281,34 @@ summary = "Featured servers lack complete menu, gameplay and pack acceptance; re
 closes_when = "Each featured server passes with matched packets."
 
 [[gap]]
+id = "networking-servers-tab-details"
+kind = "provisional"
+paths = ["core/catalog/servers.go"]
+summary = "Each Servers tab load requests at most four detail layouts, so further servers the discovery blob cannot describe lack a description or banner."
+closes_when = "Every listed server shows its details."
+
+[[gap]]
+id = "networking-servers-tab-sections"
+kind = "provisional"
+paths = ["core/catalog/servers.go"]
+summary = "The Servers tab folds the layout's titled sections into featured and creator groups, without tile sections or badges."
+closes_when = "Every section and badge the layout sends is shown."
+
+[[gap]]
+id = "networking-servers-tab-malformed"
+kind = "provisional"
+paths = ["core/catalog/servers.go"]
+summary = "One malformed experience in the Servers tab layout drops the whole layout to the discovery blob."
+closes_when = "A malformed experience is skipped alone."
+
+[[gap]]
+id = "networking-servers-tab-test-entries"
+kind = "provisional"
+paths = ["core/catalog/servers.go"]
+summary = "Development and test entries of the discovery blob are recognised by words in their name or description."
+closes_when = "A service field identifies them, or the blob no longer supplies servers."
+
+[[gap]]
 id = "networking-subpack-lists"
 kind = "unverified"
 paths = ["crates/resource-pack/src/subpacks.rs"]
@@ -293,3 +328,10 @@ kind = "unverified"
 paths = ["app/src/runtime/network/pack_reload.rs", "crates/client-packs/src/resource_packs/join.rs", "crates/client-packs/src/reload_environment/publication.rs", "crates/gameplay/src/movement/session_blocks.rs"]
 summary = "Restoring particles, fog and collisions and applying the new custom block visuals on a packless transfer lack a retail comparison."
 closes_when = "A transfer from a packed hashed world to a packless sequential world matches retail."
+
+[[gap]]
+id = "networking-login-identity-claims"
+kind = "defect"
+paths = ["core/authcache/login_device_id_other.go", "core/proxy/session.go", "crates/launcher-host/src/client_random_id.rs"]
+summary = "Only Windows with a readable MachineGuid derives retail's DeviceId, and no decoded retail 1.26.70 login confirms the claim order or the empty signed-in SelfSignedId seen on 1.26.71."
+closes_when = "Decoded retail and client logins agree on these claims and their order on each platform."

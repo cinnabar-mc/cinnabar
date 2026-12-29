@@ -36,6 +36,12 @@ Each tag starts at the client's own rule — `hidden` while the HUD is hidden, `
 
 Put hiding rules after showing ones. To show your own tag only while the HUD shows, follow `local-player` → `shown` with `all`, `hud_hidden: true` → `hidden`.
 
+## Display names
+
+`set_display_names` takes a list of `DisplayName { runtime_id, text }` rows. Each call replaces your whole set. Omit a row to release that name or send an empty list to release all names. IDs must be distinct and nonzero. Use nonblank plain text without control characters or `§`. An invalid row rejects the whole call. To hide a tag, use a `hidden` nametag rule.
+
+Only the actor's eligible nametag and, for a known player, their player-list row show the replacement. Nametag visibility and style still apply. Scores stay separate and annotations go around the replacement. Everything else keeps the real name, including chat, commands, scoreboards, facts read by mods and anything sent to the server.
+
 ## Annotations
 
 `set_annotations` attaches your text spans to actors' nametags and, for players whose actor the client knows, to their player-list rows. Each `annotation` names a nonzero `runtime_id` (distinct within one call) and two span lists, `nametag` and `roster`, each with a position: `before` or `after` extend the name's line with exactly one host-inserted space between name and spans, while `above` and `below` put the spans on their own centred line. A player-list row has one line, so roster spans placed `above` or `below` follow the name as `after` does.
@@ -44,6 +50,8 @@ A span is plain single-line text with an `rgba` colour — no style codes. Spans
 
 | Limit | Value | Constant |
 | --- | --- | --- |
+| Display names per mod | 128 | `MAX_DISPLAY_NAMES` |
+| Bytes per display name | 64 | `MAX_DISPLAY_NAME_BYTES` |
 | Annotated actors per mod | 128 | `MAX_ANNOTATIONS` |
 | Spans per surface | 4 | `MAX_ANNOTATION_SPANS` |
 | Bytes per span | 32 | `MAX_ANNOTATION_SPAN_BYTES` |
@@ -90,6 +98,7 @@ The scale holds until your next `frame` completes, so a deferred or suspended ca
 The client merges loaded mods in load order:
 
 - The earliest mod with a nonempty nametag style, nametag rule list or chat-action list owns that policy outright, and for each tint state the earliest mod with a tint for that state owns every tint for it. Later mods' values for the same policy are ignored while the owner's stand; clearing it lets a later mod take over.
+- For each runtime ID, the earliest mod with a replacement and the actor’s required grant supplies the display name on both surfaces. Annotation ownership is independent.
 - For each runtime id and surface, the earliest mod whose grants admit the actor's kind owns the annotation for that actor.
 - For each dropped-item identifier, the earliest mod naming it decides the size.
 - The earliest mod setting a GUI scale decides it. Every mod's own value is accepted, so the next one applies as soon as an earlier mod stops setting its own.

@@ -427,6 +427,8 @@ struct PollBudget {
     frame_deadline: Option<Instant>,
     /// A live block change left urgent light or mesh work to dispatch.
     urgent_work_due: bool,
+    /// An ingress drain dispatches urgent work once, after its last commit.
+    ingress_draining: bool,
     /// Per-frame ingress, commit and scheduling allocation.
     poll_budget: Duration,
     polling: bool,
