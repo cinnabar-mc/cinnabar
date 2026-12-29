@@ -159,6 +159,8 @@ pub fn hud_context(base: &Context) -> Context {
 
 /// Internal source of a factory label whose text was substituted during resolution.
 pub(crate) const TEXT_SOURCE: &str = "__hud_text_source";
+/// Source bits for the control's own bag, including intermediate view properties.
+pub(crate) const BAG_TEXT_SOURCES: &str = "__hud_bag_text_sources";
 /// Source bits for properties a factory panel passes on to its descendants.
 pub(crate) const CHILD_TEXT_SOURCES: &str = "__hud_child_text_sources";
 const TITLE_CLOCK: &str = "hud_title_text";
@@ -202,12 +204,16 @@ impl HudText {
         }
     }
 
-    /// Whether the controller supplies this property as one of the observed server texts.
-    pub(crate) fn is_text_binding(name: &str) -> bool {
-        matches!(
-            name,
-            TITLE_BINDING | SUBTITLE_BINDING | TIP_BINDING | ITEM_BINDING | JUKEBOX_BINDING
-        )
+    /// The server text supplied by this controller property, if any.
+    pub(crate) fn from_binding(name: &str) -> Option<Self> {
+        match name {
+            TITLE_BINDING => Some(Self::Title),
+            SUBTITLE_BINDING => Some(Self::Subtitle),
+            TIP_BINDING => Some(Self::Tip),
+            ITEM_BINDING => Some(Self::Popup),
+            JUKEBOX_BINDING => Some(Self::JukeboxPopup),
+            _ => None,
+        }
     }
 
     /// Factory expressions may combine several channels in one resolved label.

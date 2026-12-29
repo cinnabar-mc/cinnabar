@@ -5,6 +5,7 @@
 use serde_json::{Map, Value};
 
 use super::bag::Bag;
+use super::hud_inputs::Inputs;
 use super::native::{self, Native};
 use super::spec::{Binding, Condition, Kind, Source};
 use super::state::Retained;
@@ -53,29 +54,7 @@ impl Binder<'_> {
                 }
             };
             if due {
-                self.run(control, binding, scope, own, native);
-                // A view can format its own source in place. Keep the unformatted text
-                // only when this binding runs, so a latched title keeps its old input.
-                if let Kind::Global {
-                    source: Source::Simple(name),
-                    rename,
-                } = &binding.kind
-                    && crate::HudText::is_text_binding(name)
-                {
-                    let target = if rename.is_empty() { name } else { rename };
-                    match own.get(target) {
-                        Some(Scalar::Text(value) | Scalar::LiteralText(value)) => {
-                            memory
-                                .hud_inputs
-                                .entry(index)
-                                .or_default()
-                                .clone_from(value);
-                        }
-                        _ => {
-                            memory.hud_inputs.remove(&index);
-                        }
-                    }
-                }
+                self.run(control, binding, scope, own, native, memory);
             }
         }
     }
@@ -87,12 +66,13 @@ impl Binder<'_> {
         scope: &Scope,
         own: &mut Bag,
         native: &mut Native,
+        memory: &mut Retained,
     ) {
         match &binding.kind {
             Kind::Global { source, rename } => {
                 let data = self.data;
                 let index = controller_index(own);
-                self.query(control, source, rename, own, native, |name| {
+                self.query(control, source, rename, (own, native, memory), |name| {
                     scope
                         .cursor
                         .items
@@ -108,9 +88,15 @@ impl Binder<'_> {
                                 .collections
                                 .get(key)?
                                 .get(usize::try_from(*index).ok()?)?;
-                            item.controller_values.get(name).cloned()
+                            item.controller_values
+                                .get(name)
+                                .cloned()
+                                .map(|v| (v, Inputs::default()))
                         })
-                        .or_else(|| data.global(index, name).cloned())
+                        .or_else(|| {
+                            data.global(index, name)
+                                .map(|v| (v.clone(), Inputs::global(name, v)))
+                        })
                 });
             }
             Kind::Collection {
@@ -134,18 +120,22 @@ impl Binder<'_> {
                     .map_or(fallback.as_str(), String::as_str);
                 let items = self.data.collections.get(key);
                 let item = items.and_then(|items| items.get(index as usize));
-                self.query(control, source, rename, own, native, |name| {
+                self.query(control, source, rename, (own, native, memory), |name| {
                     // The controller answers a collection's size itself.
                     if name == "#collection_total_items" {
-                        return items.map(|items| Scalar::Int(items.len() as i64));
+                        return items
+                            .map(|items| (Scalar::Int(items.len() as i64), Inputs::default()));
                     }
                     if let Some(global) = item.and_then(|item| item.global_bindings.get(name)) {
-                        return self.data.global(None, global).cloned();
+                        return self
+                            .data
+                            .global(None, global)
+                            .map(|v| (v.clone(), Inputs::global(global, v)));
                     }
                     item.map(|item| &item.values)
                         .or_else(|| self.data.collection_defaults.get(key))?
                         .get(name)
-                        .cloned()
+                        .map(|v| (v.clone(), Inputs::default()))
                 });
             }
             Kind::Details { collection, prefix } => details(collection, prefix, scope, own),
@@ -161,15 +151,15 @@ impl Binder<'_> {
         control: &ResolvedControl,
         source: &Source,
         rename: &str,
-        own: &mut Bag,
-        native: &mut Native,
-        answer: impl Fn(&str) -> Option<Scalar>,
+        (own, native, memory): (&mut Bag, &mut Native, &mut Retained),
+        answer: impl Fn(&str) -> Option<(Scalar, Inputs)>,
     ) {
         let strict = self.data.strict;
         for (rank, property) in source.properties().enumerate() {
             let target = if rename.is_empty() { property } else { rename };
             match answer(property) {
-                Some(value) => {
+                Some((value, inputs)) => {
+                    memory.write_inputs(target, inputs);
                     own.insert(target.to_owned(), value);
                 }
                 // A controller answers a visibility or checked flag, or an
@@ -182,6 +172,7 @@ impl Binder<'_> {
                     let checked = target == "#toggle_state"
                         && control.properties.get("toggle_default_state")
                             == Some(&Value::Bool(true));
+                    memory.hud_inputs.remove(target);
                     own.insert(target.to_owned(), Scalar::Bool(checked));
                 }
                 None => {}

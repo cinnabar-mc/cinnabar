@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use super::BindState;
 use super::spec::{self, Kind};
 use super::state::{KEY_ROOT, key_hash};
-use crate::{predicate::Scalar, tree::ResolvedControl};
+use crate::tree::ResolvedControl;
 
 /// One binding: the properties it reads, the named control whose bag holds them when not its
 /// own, and the properties it writes.
@@ -50,43 +50,6 @@ pub fn derives_from(root: &ResolvedControl, target: &str, inputs: &[&str]) -> Ve
     (0..count)
         .map(|control| derived.contains(&(control, target)))
         .collect()
-}
-
-/// Walk back from the label to the nearest bag defining its property. A literal
-/// definition shadows any sources from more distant ancestors, even with identical text.
-fn label_source(node: &super::Node, key: u64) -> Option<(&super::Node, Option<u64>)> {
-    if node.key == key {
-        let bits = node
-            .src
-            .prop(crate::hud::TEXT_SOURCE)
-            .and_then(serde_json::Value::as_u64);
-        let name = node.src.prop("text").and_then(serde_json::Value::as_str);
-        let inherited = name.is_some_and(|name| {
-            name.starts_with('#')
-                && node
-                    .src
-                    .prop("property_bag")
-                    .and_then(|bag| bag.get(name))
-                    .is_none()
-        });
-        return Some((node, bits.or((!inherited).then_some(0))));
-    }
-    let (label, bits) = node
-        .children
-        .iter()
-        .find_map(|child| label_source(child, key))?;
-    let bits = bits.or_else(|| {
-        let name = label.src.prop("text")?.as_str()?;
-        node.src.prop("property_bag_for_children")?.get(name)?;
-        Some(
-            node.src
-                .prop(crate::hud::CHILD_TEXT_SOURCES)
-                .and_then(|sources| sources.get(name))
-                .and_then(serde_json::Value::as_u64)
-                .unwrap_or(0),
-        )
-    });
-    Some((label, bits))
 }
 
 impl BindState {
@@ -136,75 +99,25 @@ impl BindState {
             return false;
         };
         let hash = key_hash(KEY_ROOT, key.as_bytes());
-        let Some((label, bits)) = label_source(tree, hash) else {
-            return false;
-        };
-        if bits.unwrap_or(0) & u64::from(kind.source_bit()) != 0 && kind.holds(key) {
-            return true;
-        }
-        let Some(input) = kind.binding() else {
+        let Some(label) = super::reuse::find(tree, hash) else {
             return false;
         };
         let Some(text) = label.src.prop("text").and_then(serde_json::Value::as_str) else {
             return false;
         };
-        // Each property to explain, with the control whose bag holds it.
-        let mut traced = vec![(hash, text)];
-        let mut next = 0;
-        while let Some(&(owner, property)) = traced.get(next) {
-            next += 1;
-            let Some(node) = super::reuse::find(tree, owner) else {
-                continue;
-            };
-            for (index, binding) in node.bindings.iter().enumerate() {
-                let (source, target, holder) = match &binding.kind {
-                    Kind::Global { source, rename } => (source, rename, owner),
-                    Kind::View { source, target, .. } => {
-                        match node.memory.view_sources.get(&index) {
-                            Some(Some(holder)) => (source, target, *holder),
-                            _ => continue,
-                        }
-                    }
-                    // Collection items answer these, not the controller's globals.
-                    Kind::Collection { .. } | Kind::Details { .. } => continue,
-                };
-                // Without a target each property is written under its own name.
-                let writes = match target.is_empty() {
-                    true => source.properties().any(|name| name == property),
-                    false => target == property,
-                };
-                if !writes {
-                    continue;
-                }
-                // A global binding reads the controller directly. A latched target can still
-                // hold an older value even when another binding has read the current title.
-                if matches!(&binding.kind, Kind::Global { .. }) {
-                    let applied = match source {
-                        spec::Source::Simple(_) => node
-                            .memory
-                            .hud_inputs
-                            .get(&index)
-                            .is_some_and(|value| value == current),
-                        spec::Source::Expression { .. } => matches!(node.own.get(property),
-                            Some(Scalar::Text(value) | Scalar::LiteralText(value)) if value == current),
-                    };
-                    if applied && source.properties().any(|name| name == input) {
-                        return true;
-                    }
-                    continue;
-                }
-                for name in source.properties() {
-                    // An own view asks the controller only when the bag lacks this input.
-                    if holder == owner && name == input && !node.own.contains_key(name) {
-                        return true;
-                    }
-                    if !traced.contains(&(holder, name)) {
-                        traced.push((holder, name));
-                    }
-                }
-            }
+        if text.starts_with('#') {
+            return label
+                .memory
+                .hud_inputs
+                .get(text)
+                .is_some_and(|inputs| inputs.supplies(key, kind, current));
         }
-        false
+        kind.holds(key)
+            && label
+                .src
+                .prop(crate::hud::TEXT_SOURCE)
+                .and_then(serde_json::Value::as_u64)
+                .is_some_and(|bits| bits & u64::from(kind.source_bit()) != 0)
     }
 }
 

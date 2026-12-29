@@ -19,6 +19,7 @@ pub(super) struct Declared {
     properties: Properties,
     /// The parent's `property_bag_for_children`.
     inherited: Arc<Bag>,
+    child_inputs: Option<Arc<std::collections::BTreeMap<String, u8>>>,
 }
 
 impl Declared {
@@ -26,6 +27,7 @@ impl Declared {
         self.control_type == control.control_type
             && self.properties == control.properties
             && self.inherited == scope.for_children
+            && self.child_inputs == scope.child_inputs
     }
 }
 
@@ -36,6 +38,7 @@ impl Retained {
             control_type: control.control_type.clone(),
             properties: control.properties.clone(),
             inherited: Arc::clone(&scope.for_children),
+            child_inputs: scope.child_inputs.clone(),
         }));
     }
 

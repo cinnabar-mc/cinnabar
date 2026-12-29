@@ -620,6 +620,7 @@ impl Binder<'_> {
         index: usize,
         source: Option<&[usize]>,
     ) -> bool {
+        let mut inputs = super::hud_inputs::Inputs::default();
         let observed = source.and_then(|source| {
             let node = node_at(root, path);
             let Kind::View {
@@ -630,20 +631,31 @@ impl Binder<'_> {
             else {
                 return None;
             };
-            let bag = &node_at(root, source).own;
-            observe(expression, bag, &self.env).or_else(|| {
+            let origin = node_at(root, source);
+            let bag = &origin.own;
+            let mut fallback = None;
+            let value = observe(expression, bag, &self.env).or_else(|| {
                 // A view on its own control reads a property its bag lacks from the
                 // screen controller, as server packs that pick layouts by
                 // `#title_text` rely on.
                 if *scope != ViewScope::Own {
                     return None;
                 }
+                fallback = Some(self.data);
                 let answered = Answered {
                     bag,
                     data: self.data,
                 };
                 observe_in(expression, &answered, &self.env)
-            })
+            });
+            // Read before the target write, which can replace the source itself.
+            if value.is_some()
+                && (node.memory.creation_views.contains(&index)
+                    || node.memory.views.get(&index) != Some(&value))
+            {
+                inputs = super::hud_inputs::Inputs::view(origin, expression, fallback);
+            }
+            value
         });
         let source_key = source.map(|source| node_at(root, source).key);
         let node = node_at_mut(root, path);
@@ -667,6 +679,7 @@ impl Binder<'_> {
             if let (true, Some(value)) = (fire, observed) {
                 wrote = node.own.get(target) != Some(&value);
                 let applied = value.to_json();
+                node.memory.write_inputs(target, inputs);
                 node.own.insert(target.clone(), value);
                 native::apply(
                     target,

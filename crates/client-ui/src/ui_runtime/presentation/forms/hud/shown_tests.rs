@@ -856,3 +856,38 @@ fn a_sibling_timer_can_remove_a_cached_title_without_rebuilding_the_hud() {
     }
     assert!(fixture.tick(200).title.is_none());
 }
+
+#[test]
+fn a_view_can_format_a_factory_message_from_an_intermediate_property() {
+    let mut fixture = Fixture::with_message(
+        json!({"type":"label","text":"#text","localize":false,
+        "property_bag":{"#message":"$actionbar_text"},"bindings":[
+            {"binding_type":"view","source_property_name":"('Status ' + #message)",
+                "target_property_name":"#text"}
+        ]}),
+        json!([]),
+    );
+    fixture.hud().set_actionbar("Ready".into(), 1, 100);
+    let shown = fixture.draw(100);
+    assert!(fixture.presentation.screens.hud.hud.nodes().iter().any(
+        |node| matches!(&node.draw, json_ui::Draw::Text { text, .. } if text == "Status Ready")
+    ));
+    assert_eq!(shown.actionbar.as_deref(), Some("Ready"));
+}
+
+#[test]
+fn only_the_last_binding_to_write_the_label_supplies_its_text() {
+    let mut fixture = Fixture::with(
+        json!([]),
+        json!([{"heading":{"type":"label","text":"#text","localize":false,"bindings":[
+            {"binding_name":"#hud_title_text_string","binding_name_override":"#text"},
+            {"binding_name":"#tip_text","binding_name_override":"#text"}
+        ]}}]),
+    );
+    // Equal strings must still be attributed to the binding that won.
+    fixture.hud().set_title("Arena".into(), 1, 100);
+    fixture.hud().set_tip("Arena".into(), 2, 100);
+    let shown = fixture.draw(100);
+    assert_eq!(shown.title, None);
+    assert_eq!(shown.tip.as_deref(), Some("Arena"));
+}

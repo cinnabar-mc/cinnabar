@@ -568,10 +568,13 @@ fn build_properties(
         if control_ids_consumed && key == "control_ids" {
             continue;
         }
-        if key == crate::hud::TEXT_SOURCE || key == crate::hud::CHILD_TEXT_SOURCES {
+        if matches!(
+            key.as_str(),
+            crate::hud::TEXT_SOURCE | crate::hud::CHILD_TEXT_SOURCES | crate::hud::BAG_TEXT_SOURCES
+        ) {
             continue;
         }
-        if key == "property_bag_for_children"
+        if matches!(key.as_str(), "property_bag" | "property_bag_for_children")
             && let Some(bag) = value.as_object()
         {
             let sources: serde_json::Map<_, _> = bag
@@ -583,20 +586,18 @@ fn build_properties(
                 .collect();
             if !sources.is_empty() {
                 properties.insert(
-                    crate::hud::CHILD_TEXT_SOURCES.to_owned(),
+                    if key == "property_bag" {
+                        crate::hud::BAG_TEXT_SOURCES
+                    } else {
+                        crate::hud::CHILD_TEXT_SOURCES
+                    }
+                    .to_owned(),
                     Value::Object(sources),
                 );
             }
         }
         if key == "text" {
-            // A factory label may route its text through a named property in its own bag.
-            // Inspect only the referenced property, never unrelated values in the same bag.
-            let source = value
-                .as_str()
-                .filter(|name| name.starts_with('#'))
-                .and_then(|name| control.props.get("property_bag")?.get(name))
-                .unwrap_or(value);
-            let channels = env.text_channels(source);
+            let channels = env.text_channels(value);
             if channels != 0 {
                 properties.insert(crate::hud::TEXT_SOURCE.to_owned(), Value::from(channels));
             }
