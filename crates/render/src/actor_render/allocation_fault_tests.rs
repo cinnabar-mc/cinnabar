@@ -270,7 +270,17 @@ fn execute_draws(world: &mut World) {
         assert_eq!(gpu.frame_generation, generation);
     }
     let outcome = world.resource::<render_scene::ActorDrawOutcome>();
-    for &page in world.resource::<ActorRenderFrame>().instance_pages.iter() {
+    let frame = world.resource::<ActorRenderFrame>();
+    for &page in frame.instance_pages.iter() {
+        // This fixture executes only Opaque3d. The hand, masks and sorted spans use
+        // separate passes. A failed upload must still report every page as undrawn.
+        if gpu.instance_count != 0
+            && !gpu.spans.iter().any(|span| {
+                span.page == page && !super::super::phase::sorted(span.material, &span.raster)
+            })
+        {
+            continue;
+        }
         assert_eq!(
             outcome.draws(page),
             spans.iter().any(|span| span.page == page),

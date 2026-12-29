@@ -279,13 +279,18 @@ pub(crate) fn prepare_actor_bind_group(
     }
 }
 
-/// Reports the frame's upload and binding failures to the main world. An empty frame loses no
-/// draws, so it keeps the last outcome.
+/// Resource preparation still runs behind opaque screens. A suppressed world pass
+/// draws no bodies even if the frame's buffers and artwork are ready.
 pub(super) fn publish_draw_outcome(
     gpu: Res<ActorGpu>,
     frame: Res<ActorRenderFrame>,
     outcome: Res<render_scene::ActorDrawOutcome>,
+    panorama: Option<Res<render_scene::panorama::PanoramaScene>>,
 ) {
+    if !render_scene::panorama::world_passes_enabled(panorama) {
+        outcome.publish(false, []);
+        return;
+    }
     if frame.rig.instances.is_empty() {
         return;
     }
