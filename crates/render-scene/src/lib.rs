@@ -110,8 +110,8 @@ pub use primitive_shapes::PrimitiveShapesScene;
 pub use readiness::{PipelineWarmupReadiness, SampleCountPreflight, SampleCountRequest};
 pub use runtime_profile::budget_map::{FrameLane, StageMeans, StageRow, StageScope};
 pub use runtime_profile::history::{
-    FrameIntervals, FrameMeans, FrameTimes, HISTORY_WINDOW, HardHitchMeans, Percentiles,
-    RecentPerformance,
+    FrameIntervals, FrameMeans, FrameTimes, HISTORY_WINDOW, HardHitchMeans, MenuFrames,
+    Percentiles, RecentPerformance,
 };
 pub use runtime_profile::sections::{RenderSections, UpdateSections};
 pub use runtime_profile::stage::RuntimeStage;
