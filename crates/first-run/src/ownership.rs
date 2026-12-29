@@ -17,7 +17,7 @@ use launcher_host::{
 use serde::Serialize;
 
 use crate::{
-    Progress,
+    EULA_URL, Progress,
     screen::{Action, Effect, Meter, Screen, refused_actions},
     status::Status,
 };
@@ -283,7 +283,7 @@ pub(crate) fn with_dialogs(
     }
 }
 
-/// One gate screen for a host that draws its own setup interface.
+/// One question for a host that draws its own setup interface.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Prompt {
     pub title: String,
@@ -309,8 +309,18 @@ pub struct Button {
 }
 
 impl Prompt {
-    /// `store_app` opens "Get Minecraft" first.
-    fn new(screen: &Screen, store_app: Option<&str>) -> Self {
+    /// Asks the player to accept the Minecraft EULA before setup downloads anything.
+    pub(crate) fn consent(updating: bool) -> Self {
+        Self::new(&Screen::Consent, updating, None)
+    }
+
+    /// Reports the failure that stopped setup and offers to run it again.
+    pub(crate) fn failure(updating: bool, message: String) -> Self {
+        Self::new(&Screen::Failed { message }, updating, None)
+    }
+
+    /// `updating` picks update wording; `store_app` opens "Get Minecraft" first.
+    fn new(screen: &Screen, updating: bool, store_app: Option<&str>) -> Self {
         let button = |action: Action| Button {
             label: screen.button_label(action).to_owned(),
             open: match (action, screen) {
@@ -318,6 +328,7 @@ impl Prompt {
                     Some(sources.get_minecraft_url().to_owned())
                 }
                 (Action::OpenLink, Screen::SignIn { uri, .. }) => Some(uri.clone()),
+                (Action::ViewEula, _) => Some(EULA_URL.to_owned()),
                 _ => None,
             },
             app: store_app
@@ -326,21 +337,21 @@ impl Prompt {
             quit: action == Action::Quit,
         };
         Self {
-            title: screen.title(false).to_owned(),
+            title: screen.title(updating).to_owned(),
             body: screen.body(),
             buttons: screen.actions().iter().copied().map(button).collect(),
         }
     }
 }
 
-/// A setup interface that draws the gate's screens itself, as Android's setup activity does.
+/// A setup interface that draws setup's screens itself, as mobile apps do.
 pub trait GateHost {
-    /// Shows a report while a check runs.
+    /// Shows a report while a check or preparation runs.
     fn progress(&mut self, update: &Progress);
     /// Shows `prompt` while a check runs; its buttons only open links or quit.
     fn show(&mut self, prompt: &Prompt);
     /// Shows `prompt` and returns the index of the answering button pressed, or `None` once the
-    /// host has closed.
+    /// player quit or the host has closed.
     fn choose(&mut self, prompt: &Prompt) -> Option<usize>;
 }
 
@@ -381,7 +392,7 @@ fn with_host(cancel: &AtomicBool, host: &mut dyn GateHost, verify: &mut Verify<'
                 uri: uri.to_owned(),
                 code: code.to_owned(),
             };
-            host.show(&Prompt::new(&screen, None));
+            host.show(&Prompt::new(&screen, false, None));
         });
         if cancel.load(Ordering::Relaxed) {
             return false;
@@ -393,7 +404,7 @@ fn with_host(cancel: &AtomicBool, host: &mut dyn GateHost, verify: &mut Verify<'
                 sources: checked.sources,
             },
         };
-        let prompt = Prompt::new(&screen, checked.store_app);
+        let prompt = Prompt::new(&screen, false, checked.store_app);
         sign_in = loop {
             let Some(&action) = host
                 .choose(&prompt)

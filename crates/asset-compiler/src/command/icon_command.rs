@@ -59,7 +59,7 @@ pub(super) fn compile_icon_assets_command(
     block_assets: Option<&Path>,
     out: &Path,
     report: &Path,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<String, Box<dyn std::error::Error>> {
     let canonical_pack = fs::canonicalize(pack).map_err(|source| AssetError::Io {
         path: pack.to_path_buf(),
         source,
@@ -121,22 +121,21 @@ pub(super) fn compile_icon_assets_command(
     report_bytes.push(b'\n');
     validate_output_bundle(out, report)?;
     write_output_bundle(&[(out, &compiled.bytes), (report, &report_bytes)])?;
-    if world.is_some() {
-        println!(
+    Ok(if world.is_some() {
+        format!(
             "compiled {} sprite and provisional ordinary-cube thumbnails ({} entries) to {} and {}",
             report_data.counts.sprites,
             report_data.counts.entries,
             out.display(),
             report.display()
-        );
+        )
     } else {
-        println!(
+        format!(
             "compiled {} pinned official Mojang sample item icons ({} entries) to {} and {}",
             report_data.counts.sprites,
             report_data.counts.entries,
             out.display(),
             report.display()
-        );
-    }
-    Ok(())
+        )
+    })
 }

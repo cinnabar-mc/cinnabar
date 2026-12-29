@@ -45,7 +45,7 @@ fn entity_only_behavior_seats_bind_the_same_equipment_entity_digest() {
     let manifest = root.path().join("source.json");
     std::fs::write(
         &manifest,
-        include_bytes!("../../../../../../assets/vanilla-source.json"),
+        include_bytes!("../../../../../assets/vanilla-source.json"),
     )
     .unwrap();
     let out = root.path().join("equipment.bin");
