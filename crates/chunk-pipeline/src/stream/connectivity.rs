@@ -4,6 +4,11 @@ impl WorldStream {
     /// Records a section's matrix, or removes it when `None` or outside the cave graph's columns.
     pub(super) fn set_connectivity(&mut self, key: SubChunkKey, value: Option<FaceConnectivity>) {
         let value = value.filter(|_| self.wants_connectivity(key.chunk()));
+        self.write_connectivity(key, value);
+    }
+
+    /// [`Self::set_connectivity`] for a caller that has checked the column.
+    fn write_connectivity(&mut self, key: SubChunkKey, value: Option<FaceConnectivity>) {
         let changed = match value {
             Some(value) => self.residency.connectivity.insert(key, value) != Some(value),
             None => self.residency.connectivity.remove(&key).is_some(),
@@ -37,6 +42,9 @@ impl WorldStream {
 
     /// Adds the air the cave graph lacks in one column; its terrain follows as it is meshed.
     pub(super) fn connect_air(&mut self, column: ChunkKey) {
+        if !self.wants_connectivity(column) {
+            return;
+        }
         let air: Vec<_> = self
             .sections(column)
             .filter(|key| {
@@ -45,7 +53,7 @@ impl WorldStream {
             })
             .collect();
         for key in air {
-            self.set_connectivity(key, Some(FaceConnectivity::all()));
+            self.write_connectivity(key, Some(FaceConnectivity::all()));
         }
     }
 
@@ -56,7 +64,7 @@ impl WorldStream {
             if !self.wants_connectivity(column) {
                 let keys: Vec<_> = self.sections(column).collect();
                 for key in keys {
-                    self.set_connectivity(key, None);
+                    self.write_connectivity(key, None);
                 }
             }
         }

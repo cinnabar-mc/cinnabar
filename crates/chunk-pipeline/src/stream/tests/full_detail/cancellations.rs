@@ -409,3 +409,68 @@ fn interrupted_limits_keep_near_air_connected() {
     }
     assert!(settled > 100, "settled only {settled} times");
 }
+
+/// Runs one maintenance slice with room for a single item, returning the column ages it compared.
+fn detail_slice(stream: &mut WorldStream) -> usize {
+    stream.budget.service_yield = Some(Arc::new(AtomicBool::new(false)));
+    stream.budget.poll_deadline = Some(Instant::now());
+    stream.budget.maintenance_guarantee = true;
+    let items = stream.budget.maintenance_items;
+    crate::stream::column_set::take_age_checks();
+    stream.reevaluate_full_detail();
+    let checks = crate::stream::column_set::take_age_checks();
+    assert!(stream.budget.maintenance_items - items <= 1);
+    stream.budget.poll_deadline = None;
+    stream.budget.service_yield = None;
+    checks
+}
+
+/// However a twice-interrupted restoration ends, no slice looks at the whole view, not even the
+/// one that settles membership, and the graph ends up exact.
+#[test]
+fn settling_an_interrupted_restoration_is_bounded_per_slice() {
+    let (width, depth) = (-60..=60, -20..=20);
+    let columns = width.clone().count() * depth.clone().count();
+    for last in [None, Some(48)] {
+        let mut stream = stream();
+        stream.set_full_detail_radius(Some(48));
+        for (x, z) in width
+            .clone()
+            .flat_map(|x| depth.clone().map(move |z| (x, z)))
+        {
+            stream.record_known_air(SubChunkKey::new(0, x, 0, z));
+        }
+        stream.budget.between_frames_service = true;
+        for radius in [None, Some(48)] {
+            stream.set_full_detail_radius(radius);
+            for _ in 0..300 {
+                detail_slice(&mut stream);
+            }
+            assert!(stream.has_pending_full_detail());
+        }
+        // Drawn columns too new for the checkpoint join only when it clears.
+        let late = (-40..=40).map(|x| SubChunkKey::new(0, x, 0, 21));
+        for key in late.clone() {
+            stream.residency.loaded_columns.insert(key.chunk());
+            stream.record_known_air(key);
+            stream.note_near_drawn(key.chunk());
+        }
+        stream.set_full_detail_radius(last);
+        let (mut peak, mut slices) = (0, 0);
+        while stream.has_pending_full_detail() {
+            peak = peak.max(detail_slice(&mut stream));
+            slices += 1;
+            assert!(slices < 10 * columns, "never settles");
+        }
+        assert!(
+            peak * 4 < columns,
+            "one slice compared {peak} ages among {columns} columns, ending at {last:?}"
+        );
+        assert_eq!(stream.full_detail_radius(), last);
+        assert_air_connectivity(&stream, slices);
+        assert!(
+            late.clone()
+                .all(|key| stream.has_sub_chunk_connectivity(key))
+        );
+    }
+}
