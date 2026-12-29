@@ -235,6 +235,15 @@ impl FrameInputs {
         CapturedInputs(Arc::clone(&self.late))
     }
 
+    /// Moves the last published frame to a ray the server re-aimed since, leaving the target that
+    /// assisted it. Without a ray the server moved the player, and the frame cannot be picked from.
+    pub(super) fn follow(&mut self, origin: &InteractionOriginSnapshot) {
+        let current = Arc::make_mut(&mut self.current);
+        current.origin.clone_from(origin);
+        current.assisted = None;
+        current.action_rotation = None;
+    }
+
     /// The ray this frame's ticks report, once a frame has published one. Held mining picks along
     /// it too: this frame's own ray is drawn after the ticks it would mine on.
     pub(super) fn tick_ray(

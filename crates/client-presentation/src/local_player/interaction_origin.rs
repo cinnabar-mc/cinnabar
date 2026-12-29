@@ -22,6 +22,7 @@ pub struct FrozenInteractionOrigin {
     crosshair: Vec3,
     assisted: Option<Vec3>,
     finger: Option<Vec3>,
+    reaimed: bool, // Since its frame was drawn, by the server.
 }
 
 impl FrozenInteractionOrigin {
@@ -69,7 +70,26 @@ impl FrozenInteractionOrigin {
     /// crosshair.
     #[must_use]
     pub fn direction(&self) -> Vec3 {
-        self.finger.or(self.assisted).unwrap_or(self.crosshair)
+        self.assisted_direction()
+            .unwrap_or_else(|| self.unassisted_direction())
+    }
+
+    /// Where an assisted target aims the interaction, unless a finger does.
+    #[must_use]
+    pub fn assisted_direction(&self) -> Option<Vec3> {
+        self.assisted.filter(|_| self.finger.is_none())
+    }
+
+    /// Where the finger or crosshair aims the interaction without assistance.
+    #[must_use]
+    pub fn unassisted_direction(&self) -> Vec3 {
+        self.finger.unwrap_or(self.crosshair)
+    }
+
+    /// Whether the server changed where this ray points after its frame picked along it.
+    #[must_use]
+    pub const fn reaimed(&self) -> bool {
+        self.reaimed
     }
 
     /// Whether a finger aims this ray instead of the crosshair.
@@ -98,6 +118,7 @@ impl InteractionOriginSnapshot {
     /// Returns the frozen interaction to its finger or crosshair once assistance ends.
     pub fn drop_assist(&mut self) {
         if let Some(ray) = self.0.as_mut() {
+            ray.reaimed |= ray.assisted_direction().is_some();
             ray.assisted = None;
         }
     }
@@ -131,6 +152,7 @@ impl InteractionOriginSnapshot {
             ray.crosshair = super::look_vector([yaw, pitch]);
             ray.assisted = None;
             ray.finger = None;
+            ray.reaimed = true;
         }
     }
 
@@ -147,6 +169,7 @@ impl InteractionOriginSnapshot {
             crosshair: frame.direction(),
             assisted: None,
             finger: None,
+            reaimed: false,
         });
     }
 

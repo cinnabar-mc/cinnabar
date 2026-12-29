@@ -539,9 +539,11 @@ pub(crate) fn reconcile_world_stream_before_physics(
         let reset = match disposition {
             ControlDisposition::Handled => continue,
             ControlDisposition::Aim => {
-                let looked = view.rotation();
                 apply_committed_aim(control, &mut view, &mut local_physics, &mut rotation_filter);
-                if view.rotation() != looked {
+                // Even a move to the look the view already has, which the ray may still trail.
+                if matches!(control, CommittedControlEvent::MovePlayer { movement, .. }
+                    if movement.mode.is_rotation_only())
+                {
                     let aim = bedrock_aim(view.rotation());
                     local_physics.snap_frame_aim(aim);
                     interaction.turn(aim);

@@ -470,6 +470,7 @@ impl MovementTicker {
 
     /// Moves the completed tick's end to a server placement that keeps queued inputs.
     pub(super) fn place_tick_end(&mut self, position: [f32; 3]) {
+        self.staged.next_tick_click_aim = None; // Its click was aimed from the pose left behind.
         self.previous_position = position;
         let tick = self.completed_tick();
         let sneaking = self.tick_ends.get(tick).is_some_and(|end| end.sneaking);
@@ -484,6 +485,7 @@ impl MovementTicker {
 
     /// Moves the completed tick's end to where a server actor move put the player.
     pub(crate) fn move_tick_end(&mut self, position: [f32; 3]) {
+        self.staged.next_tick_click_aim = None;
         if let Some(end) = self.tick_ends.get(self.completed_tick()) {
             self.tick_ends.record(UnsentSampleView { position, ..end });
         }
@@ -865,7 +867,11 @@ impl MovementTicker {
     /// interactions; a replay keeps them unless it drops a tick that carried or awaits one.
     pub(super) fn correction_authority_changed(&mut self, revoke_interactions: bool) {
         let flags = self.take_next_tick_flags();
-        let click_aim = self.staged.next_tick_click_aim.take();
+        let click_aim = self
+            .staged
+            .next_tick_click_aim
+            .take()
+            .filter(|_| !revoke_interactions);
         let discarded_facing = self
             .release
             .held_release

@@ -385,6 +385,30 @@ fn a_rotation_snap_drops_the_aim_drawn_before_it() {
     assert!(drawn_ray(&app).abs_diff_eq(snapped, 1.0e-3));
 }
 
+/// A rotation-only move to the look the view already has still settles a ray that trails it.
+#[test]
+fn a_rotation_move_to_the_live_look_settles_the_trailing_ray() {
+    let (mut app, _packets) = app();
+    let tick = simulation_clock::TICK_DURATION;
+    let look = [30.0, 12.0];
+    frame(&mut app, tick, [0.0, 0.0]);
+    assert!(frame(&mut app, tick / 2, look).is_empty());
+    submit(
+        &mut app,
+        WorldEvent::MovePlayer(protocol::MovePlayerEvent {
+            runtime_id: 1,
+            position: START,
+            pitch: look[1],
+            yaw: look[0],
+            head_yaw: look[0],
+            mode: protocol::MovePlayerMode::Rotation,
+            ..Default::default()
+        }),
+    );
+    let sent = frame(&mut app, tick / 2, look);
+    assert_matches(&sent[0], look, "settled");
+}
+
 const TARGET: u64 = 99;
 
 /// Assists aim toward an actor standing off the crosshair.
@@ -559,5 +583,191 @@ fn a_finger_outranks_an_assisted_target() {
         );
         let sent = frame(&mut app, simulation_clock::TICK_DURATION, FORWARD);
         assert_reports_ray(&sent[0], ray, "finger over assistance");
+    }
+}
+
+/// How far a serialized input's interaction rotation lies from its own aim, and how far the frame
+/// that aimed it did before the look table rounded it, on each turning tick.
+fn turning_lags(rate: f64, polls: f64, phase: f64, offset: f64) -> Vec<([f32; 2], [f32; 2])> {
+    let (mut app, _packets) = app();
+    let base = [150.0_f32, -20.0];
+    let step = [120.0 / polls as f32, 30.0 / polls as f32];
+    let (mut now, mut previous) = (phase, base);
+    frame(&mut app, Duration::from_secs_f64(now), base);
+    let mut lags = Vec::new();
+    let mut picked = base;
+    for _ in 0..rate as usize {
+        now += 1.0 / rate;
+        let count = (now * polls + offset).floor() as f32;
+        let aim = [
+            sim::wrap_degrees(base[0] + step[0] * count),
+            base[1] + step[1] * count,
+        ];
+        for input in frame(&mut app, Duration::from_secs_f64(1.0 / rate), aim) {
+            let own = [input.yaw, input.pitch];
+            if own != previous {
+                let exact = [
+                    sim::wrap_degrees(own[0] - picked[0]).abs(),
+                    (own[1] - picked[1]).abs(),
+                ];
+                let sent = reported(own);
+                let serialized = [
+                    (input.interact_rotation[0] - sent[0]).abs(),
+                    (input.interact_rotation[1] - sent[1]).abs(),
+                ];
+                lags.push((serialized, exact));
+            }
+            previous = own;
+        }
+        let world = app.world();
+        let live = client_presentation::local_player::bedrock_aim(
+            world.resource::<LocalViewPose>().rotation(),
+        );
+        picked = world.resource::<LocalPhysicsController>().frame_aim(live);
+    }
+    lags
+}
+
+/// Wherever frames and reports fall within a tick, every turning tick serializes an interaction
+/// rotation apart from its own aim.
+#[test]
+fn no_clock_phase_serializes_the_body_aim_of_a_turning_tick() {
+    for (rate, polls) in [
+        (240.0, 125.0),
+        (144.0, 125.0),
+        (120.0, 60.0),
+        (240.0, 90.0),
+        (240.0, 1000.0),
+    ] {
+        for part in 0..6 {
+            // Spread over one frame, so the last one before a tick lands at every distance from it.
+            let phase = (f64::from(part) + 0.5) / 6.0 / rate;
+            for offset in [0.0, 0.5] {
+                let lags = turning_lags(rate, polls, phase, offset);
+                assert!(lags.len() >= 15, "{rate} FPS {polls} Hz");
+                for (serialized, exact) in lags {
+                    assert!(
+                        serialized != [0.0; 2],
+                        "{rate} FPS {polls} Hz, phase {phase}, offset {offset}: {exact:?} rounded away"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// An aim closer to the body's than one step of the look table cannot be told from it. Nothing
+/// widens the gap, so only a frame drawn within that distance of a tick reports the body's aim.
+#[test]
+fn only_a_lag_below_the_look_table_step_rounds_away() {
+    const STEP: f32 = 360.0 / 65_536.0;
+    for (before, separate) in [(1.0e-3, true), (1.0e-4, true), (5.0e-6, false)] {
+        let (mut app, _packets) = app();
+        let tick = simulation_clock::TICK_DURATION.as_secs_f64();
+        let (start, turned) = ([100.0, 10.0], [106.0, 11.5]);
+        frame(&mut app, simulation_clock::TICK_DURATION, start);
+        assert!(frame(&mut app, Duration::from_secs_f64(tick - before), turned).is_empty());
+        let input = &frame(&mut app, Duration::from_secs_f64(before * 2.0), turned)[0];
+        let own = [input.yaw, input.pitch];
+        let lag = 6.0 * (before / tick) as f32;
+        assert_eq!(lag > STEP, separate, "{before}");
+        assert_eq!(
+            input.interact_rotation != reported(own),
+            separate,
+            "{before}"
+        );
+    }
+}
+
+/// A click waiting for the next tick was aimed from a pose the server then takes the player from,
+/// so that tick reports its own aim. A correction that replays keeps the click and its aim.
+#[test]
+fn a_pending_click_ends_with_the_pose_it_was_aimed_from() {
+    let clicked = [-60.0, 35.0];
+    let direction = {
+        let ray = sim::view_direction(clicked[1], clicked[0]);
+        [ray.x as f32, ray.y as f32, ray.z as f32]
+    };
+    let move_player = |position, mode, source_tick| {
+        WorldEvent::MovePlayer(protocol::MovePlayerEvent {
+            runtime_id: 1,
+            position,
+            pitch: 10.0,
+            yaw: 100.0,
+            head_yaw: 100.0,
+            teleported: mode == protocol::MovePlayerMode::Teleport,
+            mode,
+            source_tick,
+            ..Default::default()
+        })
+    };
+    use protocol::MovePlayerMode::{Reset, Teleport};
+    for (case, event) in [
+        ("near teleport", move_player([1.0, 70.0, 1.0], Teleport, 0)),
+        (
+            "far teleport",
+            move_player([-9.0, 90.0, -9.0], Teleport, 102),
+        ),
+        ("unstamped reset", move_player([1.0, 70.0, 1.0], Reset, 0)),
+        ("stamped reset", move_player([1.0, 70.0, 1.0], Reset, 102)),
+        (
+            "dimension",
+            WorldEvent::ChangeDimension(protocol::ChangeDimensionEvent {
+                dimension: 1,
+                position: [8.0, 70.0, 8.0],
+                ..Default::default()
+            }),
+        ),
+        (
+            "respawn",
+            WorldEvent::Respawn(protocol::RespawnEvent {
+                position: [4.0, 72.0, 4.0],
+                state: 1,
+                runtime_entity_id: 1,
+            }),
+        ),
+        (
+            "correction",
+            WorldEvent::PlayerMovementCorrection(protocol::PlayerMovementCorrectionEvent {
+                position: [0.5, 69.8, 0.0],
+                delta: [0.0; 3],
+                pitch: 0.0,
+                yaw: 0.0,
+                subject: protocol::MovementCorrectionSubject::Player,
+                on_ground: false,
+                tick: 102,
+                vehicle_angular_velocity: None,
+            }),
+        ),
+    ] {
+        let (mut app, _packets) = app();
+        let tick = simulation_clock::TICK_DURATION;
+        for _ in 0..3 {
+            frame(&mut app, tick, [20.0, 5.0]);
+        }
+        let accepted = {
+            let mut ticker = app.world_mut().resource_mut::<MovementTicker>();
+            let next = ticker.next_tick();
+            assert!(ticker.report_click_aim(next, direction));
+            ticker.interaction_authority_identity()
+        };
+        submit(&mut app, event);
+        let mut sent = frame(&mut app, tick, [20.0, 5.0]);
+        for _ in 0..4 {
+            if sent.is_empty() {
+                sent = frame(&mut app, tick, [20.0, 5.0]);
+            }
+        }
+        let input = sent.first().unwrap_or_else(|| panic!("{case}: no tick"));
+        let reports_click = offset(input, clicked)
+            .iter()
+            .all(|axis| axis.abs() < TABLE_ERROR);
+        let kept = case == "correction"
+            && app
+                .world()
+                .resource::<MovementTicker>()
+                .interaction_authority_identity()
+                == accepted;
+        assert_eq!(reports_click, kept, "{case}: {input:?}");
     }
 }

@@ -69,6 +69,22 @@ impl MovementTicker {
         self.staged.next_tick_click_aim = Some(rotation);
         true
     }
+
+    /// Reports the ray held mining picked along on the ticks after `first` that carry its actions.
+    /// The first tick already reports it, or a click's.
+    pub fn report_held_mining_aim(&mut self, first: u64, direction: [f32; 3]) {
+        let Some(rotation) = from_direction(direction) else {
+            return;
+        };
+        for sample in &mut self.queues.outbox {
+            let mines = |mining: &crate::mining::QueuedMiningInteraction| {
+                !mining.interactions.block_actions.is_empty()
+            };
+            if sample.snapshot.tick > first && sample.mining.as_ref().is_some_and(mines) {
+                sample.snapshot.interact_rotation = rotation;
+            }
+        }
+    }
 }
 
 #[cfg(test)]

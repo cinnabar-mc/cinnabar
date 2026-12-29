@@ -149,3 +149,44 @@ fn a_frame_aim_follows_the_fraction_of_the_tick() {
     physics.snap_frame_aim(live);
     assert_eq!(physics.frame_aim(live), live);
 }
+
+/// A target is chosen for one tick, so of a frame's two ticks only the first reports it. Mining on
+/// the second that followed the target reports it there too.
+#[test]
+fn a_catch_up_frame_reports_its_target_once() {
+    let (crosshair, target) = ([4.0, 15.0], [-20.0, 70.0]);
+    for (millis, ticks) in [(50, 1), (100, 2)] {
+        let mut frame = looking(millis, [10.0, 20.0], drawn(crosshair));
+        frame.assisted_aim = drawn(target);
+        let ticker = queued([frame, looking(50, [10.0, 20.0], drawn(crosshair))]);
+        let sent = ticker.pending_snapshots();
+        assert_eq!(sent.len(), ticks + 1);
+        assert_looks_along(sent[0].interact_rotation, target);
+        for input in &sent[1..] {
+            assert_looks_along(input.interact_rotation, crosshair);
+        }
+    }
+}
+
+/// Just short of a tick the fraction of it rounds to one in 32 bits, which would drop the rest of
+/// the turn.
+#[test]
+fn a_frame_a_nanosecond_before_a_tick_keeps_its_share_of_the_turn() {
+    let (mut physics, _) = walked_physics(0);
+    let start = MovementInput::default();
+    let context = PhysicsSampleContext {
+        pitch: 80.0,
+        ..Default::default()
+    };
+    physics.advance_with_context(
+        Duration::from_millis(50),
+        start,
+        context,
+        &VersionedFloor(1),
+    );
+    let short = Duration::from_nanos(49_999_999);
+    physics.advance_with_context(short, start, context, &VersionedFloor(1));
+    // Near zero a 32-bit angle can still hold what is left.
+    let [_, pitch] = physics.frame_aim([0.0, 0.0]);
+    assert!(pitch > 0.0 && pitch < 1.0e-5, "{pitch}");
+}

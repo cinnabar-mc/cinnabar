@@ -103,6 +103,11 @@ impl HeldMining {
         )
     }
 
+    /// Whether a mod's point aims the mining instead of the player.
+    pub const fn mod_aimed(&self) -> bool {
+        self.requested.is_some()
+    }
+
     /// Whether a picked block is the one a mod asked for, when it asked for one.
     pub fn accepts(&self, target: &DestroyTarget) -> bool {
         self.requested

@@ -19,6 +19,7 @@ fn speed_frame(sprint: semantic_input::ActionPhase) -> super::PhysicsFrameInput 
         pitch: 0.0,
         camera_orientation: [0.0, 0.0, -1.0],
         interaction_aim: None,
+        assisted_aim: None,
         input_mode: PlayerInputMode::Mouse,
         jump: Default::default(),
         sprint,

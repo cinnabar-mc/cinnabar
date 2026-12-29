@@ -98,6 +98,10 @@ pub(crate) fn advance_local_physics(
     let raw_movement = input.raw_movement();
     let analogue_movement = input.analogue_movement();
     let [yaw, pitch] = view_aim(&view);
+    let ray = interaction
+        .origin
+        .as_deref()
+        .and_then(InteractionOriginSnapshot::outbound_ray);
     let facts = gameplay::movement::local_facts::read(
         player.as_deref().map(|player| &**player),
         stream.authority(),
@@ -144,11 +148,10 @@ pub(crate) fn advance_local_physics(
         yaw,
         pitch,
         camera_orientation: (view.rotation() * Vec3::NEG_Z).to_array(),
-        interaction_aim: interaction
-            .origin
-            .as_deref()
-            .and_then(InteractionOriginSnapshot::outbound_ray)
-            .map(|ray| ray.direction().to_array()),
+        interaction_aim: ray.map(|ray| ray.unassisted_direction().to_array()),
+        assisted_aim: ray
+            .and_then(|ray| ray.assisted_direction())
+            .map(|direction| direction.to_array()),
         input_mode,
         jump: input.phase(Action::Jump),
         sprint: input.phase(Action::Sprint),

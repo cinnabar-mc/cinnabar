@@ -1,6 +1,7 @@
 //! Clicks and the input of the tick they belong to name one aim while the player turns.
 use super::*;
 use client_presentation::{
+    aim_assist::{AimAssistFrame, AimAssistTarget, TargetKind},
     camera::{CameraSettingsAuthority, FlyCamera},
     environment::{WeatherState, WorldClock, replace_session},
     local_player::CameraPose,
@@ -55,10 +56,61 @@ fn turning_fixture(actor: bool) -> (World, client_session::CapturedPackets) {
         replace_session(&mut clock, &mut weather, environment, 0.0);
     }
     world.insert_resource(clock);
+    world.insert_resource(weather);
+    world.init_resource::<Assist>();
+    // What world reconciliation reads besides the interaction fixture.
+    world.init_resource::<render_scene::ChunkUploadBudget>();
+    world.init_resource::<session_world::WorldStreamFramePoll>();
+    world.init_resource::<Messages<client_audio::audio_ingress::SequencedAudioEvent>>();
+    world.init_resource::<client_presentation::server_camera::ServerCameraInstructions>();
+    world.init_resource::<client_presentation::aim_assist::ServerAimAssist>();
+    world.init_resource::<client_presentation::camera::look::LookSmoother>();
     world.spawn((FlyCamera::default(), Transform::default()));
     world.resource_mut::<BlockUseRuntime>().clear_picks();
     captured.drain();
     (world, captured)
+}
+
+/// Commits a server policy that assists aim, or clears it.
+fn policy(world: &mut World, action: protocol::CameraAimAssistAction) {
+    let settings = protocol::CameraAimAssistSettings {
+        preset_id: "".into(),
+        view_angle: [60.0; 2],
+        distance: 12.0,
+        target_mode: protocol::CameraAimAssistTargetMode::Distance,
+        action,
+        show_debug_render: false,
+    };
+    let event = protocol::WorldEvent::Camera(protocol::CameraEvent::AimAssist(settings));
+    let mut client = world.resource_mut::<session_world::ClientWorld>();
+    let stream = client.stream_mut().unwrap();
+    let sequence = stream.committed_sequence() + 1;
+    stream.submit(sequence, event).unwrap();
+}
+
+/// The target the policy selects for the frames drawn from now on.
+#[derive(Resource, Default)]
+struct Assist(Option<(TargetKind, Vec3)>);
+
+/// Stands in for the target search, which needs a policy that ranks blocks.
+fn assist(
+    assist: Res<Assist>,
+    mut frame: ResMut<AimAssistFrame>,
+    mut interaction: ResMut<InteractionOriginSnapshot>,
+) {
+    let Some((kind, point)) = assist.0 else {
+        return;
+    };
+    let direction = (point - Vec3::from_array(EYE)).normalize();
+    frame.target = Some(AimAssistTarget {
+        kind,
+        minimum: point - Vec3::splat(0.5),
+        maximum: point + Vec3::splat(0.5),
+        point,
+        direction,
+        score: 0.0,
+    });
+    interaction.assist_direction(direction);
 }
 
 /// Runs one frame of `millis` in production order, looking along `[yaw, pitch]`. A `late` press is
@@ -78,6 +130,12 @@ fn frame_dispatching(
         .resource_mut::<Time<Real>>()
         .advance_by(Duration::from_millis(millis));
     route_mouse(world, button, if late { &[] } else { states }, |_| {});
+    world
+        .run_system_cached(crate::runtime::world::reconcile_world_stream_before_physics)
+        .unwrap();
+    world
+        .run_system_cached(crate::camera::aim_assist::apply_aim_policy)
+        .unwrap();
     world.run_system_cached(produce_block_use).unwrap();
     world
         .run_system_cached(crate::melee::held_break::predict_held_break)
@@ -97,6 +155,7 @@ fn frame_dispatching(
     world
         .run_system_cached(client_presentation::local_player::publish_interaction_origin)
         .unwrap();
+    world.run_system_cached(assist).unwrap();
     world
         .run_system_cached(crate::block_use::retain_block_use_pick)
         .unwrap();
@@ -151,12 +210,17 @@ fn assert_aims_at(input: &protocol::PlayerAuthInputTraceSample, aimed: Aimed, ca
                 "{case}: the input aims along {ray}, the click along {to}: {input:?}"
             );
         }
-        Aimed::Block([x, _, z]) => {
+        Aimed::Block(block) => {
             // The row's front face is a plane, so where the ray meets it names the block.
-            let met = eye.x + ray.x * (z as f32 + 1.0 - eye.z) / ray.z;
+            let ahead = (block[2] as f32 + 1.0 - eye.z) / ray.z;
+            let met = eye + ray * ahead;
+            let inside = |axis: usize| {
+                let from = block[axis] as f32;
+                (from - 1.0e-3..=from + 1.0 + 1.0e-3).contains(&met[axis])
+            };
             assert!(
-                (x as f32 - 1.0e-3..=x as f32 + 1.0 + 1.0e-3).contains(&met),
-                "{case}: the input's aim meets the row at {met}, the action at {x}: {input:?}"
+                ahead > 0.0 && inside(0) && inside(1),
+                "{case}: the input's aim meets the row at {met}, the action at {block:?}: {input:?}"
             );
         }
     }
@@ -323,4 +387,172 @@ fn a_click_moves_only_its_own_tick() {
         })
         .count();
     assert!(moved <= 1, "{moved} ticks left the drawn ray for one click");
+}
+
+fn looking([yaw, pitch]: [f32; 2]) -> Vec3 {
+    session_world::bedrock_camera_rotation(yaw, pitch) * Vec3::NEG_Z
+}
+
+/// The packets of the frame on which the server re-aims the player, who acts on that same frame.
+/// Every frame completes a tick. `old` is where the frames before it looked.
+fn act_on_reaim(
+    actor: bool,
+    button: MouseButton,
+    states: [&[ButtonState]; 2],
+    old: [f32; 2],
+    assisted: Option<(TargetKind, Vec3)>,
+    snap: Option<[f32; 2]>,
+) -> (World, Vec<protocol::Packet>) {
+    let (mut world, mut captured) = turning_fixture(actor);
+    world.resource_mut::<Assist>().0 = assisted;
+    if assisted.is_some() {
+        policy(&mut world, protocol::CameraAimAssistAction::Set);
+    }
+    for index in 0..6 {
+        let states = if index == 3 { states[0] } else { &[] };
+        frame(&mut world, 50, old, button, states);
+    }
+    captured.drain();
+    if assisted.is_some() {
+        let ray = world.resource::<InteractionOriginSnapshot>();
+        let ray = ray.outbound_ray().unwrap();
+        assert!(
+            ray.direction().distance(looking(old)) > 0.1,
+            "no assistance"
+        );
+        world.resource_mut::<Assist>().0 = None;
+        policy(&mut world, protocol::CameraAimAssistAction::Clear);
+    }
+    if let Some([yaw, pitch]) = snap {
+        let mut client = world.resource_mut::<session_world::ClientWorld>();
+        let stream = client.stream_mut().unwrap();
+        let sequence = stream.committed_sequence() + 1;
+        let event = protocol::MovePlayerEvent {
+            runtime_id: 42,
+            position: EYE,
+            pitch,
+            yaw,
+            head_yaw: yaw,
+            mode: protocol::MovePlayerMode::Rotation,
+            on_ground: true,
+            ..Default::default()
+        };
+        stream
+            .submit(sequence, protocol::WorldEvent::MovePlayer(event))
+            .unwrap();
+    }
+    frame(&mut world, 50, old, button, states[1]);
+    let packets = captured.drain();
+    // The tick of the frame reports the new aim, whatever acted on it.
+    let input = packets
+        .iter()
+        .find_map(protocol::player_auth_input_trace_sample)
+        .expect("a tick");
+    let [yaw, pitch] = snap.unwrap_or(old);
+    let turned = [
+        sim::wrap_degrees(input.interact_rotation[1] - yaw),
+        input.interact_rotation[0] - pitch,
+    ];
+    assert!(
+        turned.iter().all(|axis| axis.abs() < 0.05),
+        "{button:?} left the tick {turned:?} from {yaw} {pitch}"
+    );
+    check(&packets, &format!("{button:?} on a re-aimed frame"));
+    (world, packets)
+}
+
+const PRESS: [&[ButtonState]; 2] = [&[], &[ButtonState::Pressed, ButtonState::Released]];
+const HOLD: [&[ButtonState]; 2] = [&[ButtonState::Pressed], &[]];
+/// Looks at the fixture's actor, and well past it.
+const AT_ACTOR: [f32; 2] = [180.0, 40.0];
+const PAST_ACTOR: [f32; 2] = [-130.0, 40.0];
+
+/// How many actor transactions `packets` carry.
+fn actor_uses(packets: &[protocol::Packet]) -> usize {
+    packets
+        .iter()
+        .filter_map(observe_transaction)
+        .filter(|transaction| transaction.actor_use().is_some())
+        .count()
+}
+
+/// A press on the frame of a rotation snap acts where the server turned the player to, and is
+/// not lost.
+#[test]
+fn a_press_on_a_rotation_snap_acts_along_the_new_look() {
+    for button in [MouseButton::Left, MouseButton::Right] {
+        let toward = act_on_reaim(true, button, PRESS, PAST_ACTOR, None, Some(AT_ACTOR));
+        assert_eq!(actor_uses(&toward.1), 1, "{button:?} toward the actor");
+        let away = act_on_reaim(true, button, PRESS, AT_ACTOR, None, Some(PAST_ACTOR));
+        assert_eq!(actor_uses(&away.1), 0, "{button:?} away from the actor");
+    }
+}
+
+/// A press on the frame that clears the aim policy acts along the crosshair, not at the target
+/// that assisted the frame before.
+#[test]
+fn a_press_on_a_cleared_policy_acts_along_the_crosshair() {
+    for button in [MouseButton::Left, MouseButton::Right] {
+        let target = |world: &World| {
+            let (minimum, maximum) = attack_hit_position_tests::actor_pick_bounds(world);
+            let actor = attack_hit_position_tests::actor_pick_lifetime(world);
+            (TargetKind::Actor(actor), (minimum + maximum) * 0.5)
+        };
+        // Lifetimes belong to one world, so the target is read from the one that acts.
+        let (mut world, mut captured) = turning_fixture(true);
+        let assisted = target(&world);
+        for cleared in [false, true] {
+            world.resource_mut::<Assist>().0 = Some(assisted);
+            policy(&mut world, protocol::CameraAimAssistAction::Set);
+            for _ in 0..4 {
+                frame(&mut world, 50, PAST_ACTOR, button, &[]);
+            }
+            captured.drain();
+            if cleared {
+                world.resource_mut::<Assist>().0 = None;
+                policy(&mut world, protocol::CameraAimAssistAction::Clear);
+            }
+            frame(&mut world, 50, PAST_ACTOR, button, PRESS[1]);
+            let packets = captured.drain();
+            if button == MouseButton::Left {
+                assert_eq!(actor_uses(&packets), usize::from(!cleared), "{cleared}");
+            } else if cleared {
+                assert_eq!(actor_uses(&packets), 0);
+            }
+            let input = packets
+                .iter()
+                .find_map(protocol::player_auth_input_trace_sample)
+                .unwrap();
+            if cleared {
+                let yaw = sim::wrap_degrees(input.interact_rotation[1] - PAST_ACTOR[0]);
+                assert!(yaw.abs() < 0.05, "{button:?} left the crosshair by {yaw}");
+            }
+            // Rests between presses, past the attack's own delays.
+            for _ in 0..12 {
+                frame(&mut world, 50, PAST_ACTOR, button, &[]);
+            }
+        }
+    }
+}
+
+/// Held mining follows a snap, and an assisted block it loses, on the tick that reports the change.
+#[test]
+fn held_mining_follows_a_reaimed_frame_at_once() {
+    let mined = |world: &World| {
+        world
+            .resource::<client_interaction::survival_mining::SurvivalMiningRuntime>()
+            .destroying_target()
+            .map(|(position, _)| position)
+    };
+    let left = [155.0, 5.0];
+    let right = [-155.0, 5.0];
+    let (world, _) = act_on_reaim(false, MouseButton::Left, HOLD, left, None, Some(right));
+    assert_eq!(mined(&world), Some([5, 2, 6]), "after a snap");
+    let block = TargetKind::Block {
+        position: [5, 2, 6],
+        face: 3,
+    };
+    let assisted = Some((block, Vec3::new(5.2, 2.5, 7.0)));
+    let (world, _) = act_on_reaim(false, MouseButton::Left, HOLD, left, assisted, None);
+    assert_eq!(mined(&world), Some([3, 2, 6]), "after a cleared policy");
 }

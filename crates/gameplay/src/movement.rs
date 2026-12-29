@@ -414,8 +414,8 @@ impl MovementTicker {
         self.enqueue_completed_physics_at(completed, None, None)
     }
 
-    /// Retains the frame's sampling time and [`PhysicsFrameInput::interaction_aim`] with the
-    /// completed tick through transport retries.
+    /// Retains the frame's sampling time and the aim it reports with the completed tick through
+    /// transport retries.
     fn enqueue_completed_physics_at(
         &mut self,
         completed: PhysicsMovementSample,

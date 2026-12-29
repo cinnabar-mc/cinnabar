@@ -10,7 +10,9 @@ impl LocalPhysicsController {
         let Some(previous) = self.view.previous_aim else {
             return live;
         };
-        let alpha = self.tick_alpha();
+        // Kept in 64 bits: just short of a tick, a 32-bit fraction rounds to the whole of it.
+        let alpha = (self.clock.accumulated_seconds / LOCAL_PHYSICS_TICK_SECONDS).clamp(0.0, 1.0);
+        let blend = |from: f32, turn: f32| (f64::from(from) + f64::from(turn) * alpha) as f32;
         let turn = [
             sim::wrap_degrees(live[0] - previous[0]),
             live[1] - previous[1],
@@ -19,8 +21,8 @@ impl LocalPhysicsController {
             return live;
         }
         [
-            sim::wrap_degrees(previous[0] + turn[0] * alpha),
-            previous[1] + turn[1] * alpha,
+            sim::wrap_degrees(blend(previous[0], turn[0])),
+            blend(previous[1], turn[1]),
         ]
     }
 
