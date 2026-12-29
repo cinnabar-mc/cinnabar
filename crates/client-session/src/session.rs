@@ -525,18 +525,6 @@ impl<P> NetworkHandle<P> {
         self.readiness_ingress.progress()
     }
 
-    /// Receive-worker progress for the current play session, independent of the render queue.
-    pub fn foreground_probe_progress(&self) -> (u64, u64) {
-        (
-            self.readiness_ingress
-                .latest_world_sequence
-                .load(Ordering::Acquire),
-            self.readiness_ingress
-                .radius_replies
-                .load(Ordering::Acquire),
-        )
-    }
-
     pub fn record_readiness_event_consumed(&self, event: &WorldEvent) {
         self.readiness_ingress.record_consumed(event);
     }

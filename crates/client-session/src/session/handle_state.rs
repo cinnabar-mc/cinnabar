@@ -1,6 +1,18 @@
 use super::*;
 
 impl<P> NetworkHandle<P> {
+    /// Receive-worker progress for the current play session, independent of the render queue.
+    pub fn foreground_probe_progress(&self) -> (u64, u64) {
+        (
+            self.readiness_ingress
+                .latest_world_sequence
+                .load(Ordering::Acquire),
+            self.readiness_ingress
+                .radius_replies
+                .load(Ordering::Acquire),
+        )
+    }
+
     /// The pump queues its terminal control before dropping the command
     /// receiver. When both conditions hold, outbound producers must let the
     /// bounded control drain classify that close instead of racing it with a
