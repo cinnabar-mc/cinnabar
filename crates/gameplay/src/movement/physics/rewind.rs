@@ -181,13 +181,19 @@ impl PendingWrites {
 
     /// Ends the player's history with `tick`, which stepped a vehicle the client predicts.
     ///
-    /// Vanilla empties the history when the player gets on and lends it to the vehicle. Getting
-    /// off starts a new one, so writes stamped before either only change the live player.
+    /// Vanilla empties the history when the player gets on and lends it to the vehicle, so writes
+    /// stamped during the ride only change the live player. Getting off starts a new history,
+    /// which treats older stamps as one started by a reset does.
     pub(super) fn lend_history(&mut self, tick: u64) {
         let view = self.view;
         self.forget_frames();
         self.vehicle_tick = Some(tick);
         self.view = view;
+    }
+
+    /// Whether `tick` ran after the last one a vehicle took the history of.
+    pub(super) fn follows_ride(&self, tick: u64) -> bool {
+        self.vehicle_tick.is_none_or(|lent| tick > lent)
     }
 }
 
@@ -211,12 +217,11 @@ impl LocalPhysicsController {
     /// start of a rewind.
     pub(super) fn oldest_frame(&self) -> Option<u64> {
         let frames = &self.retained.controller_history;
-        let lent = self.corrections.writes.vehicle_tick;
         frames
             .iter()
             .skip(frames.len().saturating_sub(self.addressable_ticks()))
             .map(|frame| frame.tick)
-            .find(|tick| lent.is_none_or(|lent| *tick > lent))
+            .find(|tick| self.corrections.writes.follows_ride(*tick))
     }
 
     /// Whether `tick` names a retained frame or one still to come.
@@ -308,13 +313,15 @@ impl LocalPhysicsController {
     }
 
     /// The player after `tick` as vanilla compares a correction with it: what the following frame
-    /// started from, or the live player before that frame has run.
+    /// started from, or the live player before that frame has run. No frame answers for a tick
+    /// up to the end of a predicted ride.
     pub(in crate::movement) fn state_after(&self, tick: u64) -> Option<&PlayerState> {
         let following = self
             .retained
             .controller_history
             .iter()
-            .find(|frame| Some(frame.tick) == tick.checked_add(1));
+            .find(|frame| Some(frame.tick) == tick.checked_add(1))
+            .filter(|_| self.corrections.writes.follows_ride(tick));
         match following {
             Some(frame) => Some(&frame.entry.state),
             None => self.state.as_ref().filter(|state| state.tick == tick),
@@ -398,7 +405,8 @@ impl LocalPhysicsController {
 
     /// Where the newest position write left the player, for a rewind that cannot replay to it.
     /// `None` if no correction waits for one, as every other write moved the live player when it
-    /// arrived, or if an earlier rewind already covered the newest.
+    /// arrived, or if an earlier rewind already covered the newest. Writes from before the player
+    /// got off a vehicle do not count.
     /// A placement keeps the velocity of the motion write before it.
     pub(in crate::movement) fn latest_position_write(&self) -> Option<PhysicsAnchor> {
         /// The newest position write and the velocity the player has after it.
@@ -443,15 +451,20 @@ impl LocalPhysicsController {
                 .iter()
                 .any(|write| matches!(write, SpatialEdit::Correction(_)))
         };
+        let frames = self
+            .retained
+            .controller_history
+            .iter()
+            .filter(|frame| self.corrections.writes.follows_ride(frame.tick));
         let waiting = corrects(&self.corrections.writes.next_spatial)
-            || self.retained.controller_history.iter().any(|frame| {
+            || frames.clone().any(|frame| {
                 !frame.settled && (corrects(&frame.spatial) || corrects(&frame.overtaking))
             });
         if !waiting {
             return None;
         }
         let mut latest = Written::default();
-        for frame in &self.retained.controller_history {
+        for frame in frames {
             latest.renewed = false;
             follow(&mut latest, &frame.spatial);
             place(&mut latest, frame.actor_position, frame.server_ground);

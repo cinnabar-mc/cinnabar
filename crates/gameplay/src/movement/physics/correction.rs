@@ -269,7 +269,7 @@ impl LocalPhysicsController {
             .as_ref()
             .expect("active correction checked for local state")
             .tick;
-        if tick > current_tick {
+        if tick > current_tick || !self.corrections.writes.follows_ride(tick) {
             return Err(PhysicsCorrectionError::NotRetained { tick });
         }
         if !self
@@ -300,6 +300,7 @@ impl LocalPhysicsController {
     ///
     /// The first frame starts from what it recorded and later ones from the replayed player,
     /// which becomes their record. A `correction` also becomes the reported position of `tick`.
+    /// No replay starts from a tick of a predicted ride or from before one.
     fn replay(
         &mut self,
         tick: u64,
@@ -312,6 +313,7 @@ impl LocalPhysicsController {
             .ok_or(PhysicsCorrectionError::NotRetained { tick })?
             .tick;
         if tick > newest
+            || !self.corrections.writes.follows_ride(tick)
             || !self
                 .retained
                 .sample_history

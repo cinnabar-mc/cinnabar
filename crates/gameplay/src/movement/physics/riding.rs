@@ -271,12 +271,27 @@ mod tests {
         assert_eq!(physics.network_position().unwrap()[0], 99.95);
     }
 
-    /// Getting on empties the player's history and getting off starts a new one, so a write
-    /// stamped before either changes the live player alone.
-    #[test]
-    fn a_predicted_ride_takes_the_history_of_the_ticks_before_it() {
+    /// A world whose collisions cannot be read, so every replay in it fails.
+    struct UnreadableGround;
+
+    impl CollisionWorld for UnreadableGround {
+        fn collision_boxes(
+            &self,
+            _query: Aabb,
+        ) -> Result<CollisionQuery<Vec<Aabb>>, WorldQueryError> {
+            Err(WorldQueryError::InvalidBounds)
+        }
+    }
+
+    /// A player standing on [`Ground`] beside a boat, after tick 100.
+    fn beside_a_boat() -> super::super::LocalPhysicsController {
         let mut physics = super::super::LocalPhysicsController::default();
         physics.reanchor_network_position([0.5, protocol::PLAYER_NETWORK_OFFSET, 0.5], 100, true);
+        physics
+    }
+
+    /// Runs `ticks` ticks on foot, or steering the boat when `riding`.
+    fn run(physics: &mut super::super::LocalPhysicsController, riding: bool, ticks: usize) {
         let on_boat = crate::movement::PhysicsSampleContext {
             mode_intent: ModeIntent {
                 ride: Some(crate::movement::RideKind::Boat),
@@ -300,18 +315,23 @@ mod tests {
             },
             ..Default::default()
         };
-        let run = |physics: &mut super::super::LocalPhysicsController, riding, ticks| {
-            for _ in 0..ticks {
-                let context = if riding { on_boat } else { Default::default() };
-                let frame = physics.advance_with_context(
-                    std::time::Duration::from_millis(50),
-                    MovementInput::default(),
-                    context,
-                    &Ground,
-                );
-                assert_eq!(frame.completed_ticks, 1, "{:?}", frame.blocked);
-            }
-        };
+        for _ in 0..ticks {
+            let context = if riding { on_boat } else { Default::default() };
+            let frame = physics.advance_with_context(
+                std::time::Duration::from_millis(50),
+                MovementInput::default(),
+                context,
+                &Ground,
+            );
+            assert_eq!(frame.completed_ticks, 1, "{:?}", frame.blocked);
+        }
+    }
+
+    /// Getting on empties the player's history, so a write stamped during the ride changes the
+    /// live player alone. Getting off starts a new one, whose first frame takes older stamps.
+    #[test]
+    fn a_predicted_ride_takes_the_history_of_the_ticks_before_it() {
+        let mut physics = beside_a_boat();
         run(&mut physics, false, 3);
         assert!(physics.names_a_frame(102));
         run(&mut physics, true, 2);
@@ -319,6 +339,7 @@ mod tests {
             assert!(!physics.names_a_frame(tick), "riding, tick {tick}");
         }
         assert_eq!(physics.queue_server_motion([0.0, 0.25, 0.0], 102), None);
+        assert_eq!(physics.state().unwrap().velocity.y, 0.25);
         assert_eq!(physics.due_rewind(), None);
         run(&mut physics, false, 3);
         assert_eq!(physics.oldest_frame(), Some(106));
@@ -327,6 +348,83 @@ mod tests {
             Some(107)
         );
         assert_eq!(physics.due_rewind(), Some(107));
+        assert_eq!(
+            physics.queue_server_motion([0.0, 0.25, 0.0], 102),
+            Some(106)
+        );
+        assert_eq!(physics.due_rewind(), Some(106));
+    }
+
+    /// A correction no rewind carried before the player got on must not place the player when a
+    /// rewind fails after the ride.
+    #[test]
+    fn a_failed_rewind_after_a_ride_ignores_corrections_from_before_it() {
+        let mut physics = beside_a_boat();
+        run(&mut physics, false, 3);
+        assert!(physics.record_correction(crate::movement::PhysicsAnchor {
+            network_position: [9.5, protocol::PLAYER_NETWORK_OFFSET, 0.5],
+            tick: 102,
+            on_ground: true,
+            velocity: Some([0.0; 3]),
+        }));
+        assert!(physics.latest_position_write().is_some());
+        run(&mut physics, true, 2);
+        run(&mut physics, false, 3);
+        assert_eq!(physics.latest_position_write(), None);
+
+        let mut ticker = crate::movement::MovementTicker::default();
+        ticker.reset(7, 108, physics.network_position().unwrap());
+        ticker.set_source(crate::movement::MovementSource::Physics);
+        assert_eq!(
+            physics.queue_server_motion([0.0, 0.25, 0.0], 107),
+            Some(107)
+        );
+        let live = physics.network_position();
+        let outcome =
+            crate::movement::settle_server_writes(&mut ticker, &mut physics, &UnreadableGround);
+        assert_eq!(outcome, None);
+        assert_eq!(physics.network_position(), live);
+        assert_eq!(physics.state().unwrap().velocity.y, 0.25);
+    }
+
+    /// A correction or rewind stamped before the player got off cannot replay across the ride.
+    #[test]
+    fn no_replay_starts_before_the_end_of_a_predicted_ride() {
+        use super::super::{PhysicsCorrectionError, PhysicsCorrectionMode};
+
+        let mut physics = beside_a_boat();
+        run(&mut physics, false, 3);
+        run(&mut physics, true, 2);
+        run(&mut physics, false, 3);
+        let correct = |physics: &mut super::super::LocalPhysicsController, tick| {
+            physics.apply_correction(
+                crate::movement::PhysicsAnchor {
+                    network_position: [9.5, protocol::PLAYER_NETWORK_OFFSET, 0.5],
+                    tick,
+                    on_ground: true,
+                    velocity: None,
+                },
+                PhysicsCorrectionMode::ReplayIfRetained,
+                &Ground,
+            )
+        };
+        let live = physics.state().cloned();
+        for tick in 101..=105 {
+            let refused = PhysicsCorrectionError::NotRetained { tick };
+            assert_eq!(physics.state_after(tick), None, "tick {tick}");
+            assert_eq!(correct(&mut physics, tick).unwrap_err(), refused);
+            assert_eq!(
+                physics.replay_retained_from(tick, &Ground).unwrap_err(),
+                refused
+            );
+        }
+        assert_eq!(physics.state().cloned(), live);
+        assert_eq!(physics.due_rewind(), None);
+        assert_eq!(
+            correct(&mut physics, 106).unwrap().replayed_samples.len(),
+            2
+        );
+        assert!((physics.network_position().unwrap()[0] - 9.5).abs() < 1.0e-4);
     }
 
     /// [`Ground`] whose terrain past x = 10,000,000.5 is unloaded.
