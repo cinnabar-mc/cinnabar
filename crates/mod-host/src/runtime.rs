@@ -43,7 +43,6 @@ wasmtime::component::bindgen!({
     with: { "cinnabar:extension/budget@0.1.0": crate::runtime::budget_host },
 });
 
-pub(crate) const MAX_IMPORT_WRITES: u32 = mod_api::MAX_IMPORT_WRITES;
 /// Consecutive frame fuel overruns before a local guest loses its session authority.
 pub(crate) const MAX_CONSECUTIVE_FRAME_OVERRUNS: u32 = 3;
 #[path = "budget_host.rs"]
@@ -252,7 +251,7 @@ impl cinnabar::extension::hud::Host for State {
     /// Stages bounded plain text; nothing is published until the guest returns.
     fn set_label(&mut self, text: String) -> Result<Result<(), String>> {
         self.writes += 1;
-        if self.writes > MAX_IMPORT_WRITES {
+        if self.writes > mod_api::MAX_IMPORT_WRITES {
             bail!("HUD import budget exhausted");
         }
         if text.len() > MAX_LABEL_BYTES || text.chars().any(|c| c.is_control() || c == '§') {
