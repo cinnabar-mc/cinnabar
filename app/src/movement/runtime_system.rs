@@ -80,6 +80,10 @@ pub(crate) fn advance_local_physics(
         return;
     }
     settle_passed_through_vehicle(&mut client_world, &physics);
+    if let Some(session) = client_world.session.as_mut() {
+        let registry = collisions.registry(session.stream.network_id_mode());
+        session_world::colliders::measure_falling_blocks(&mut session.stream, registry);
+    }
     let Some(session) = client_world.session.as_ref() else {
         return;
     };

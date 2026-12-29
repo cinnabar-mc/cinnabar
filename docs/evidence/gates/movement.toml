@@ -850,9 +850,17 @@ closes_when = "A retail recording through a dimension change matches the flags, 
 id = "movement-falling-block-motion"
 kind = "provisional"
 gate = "P3-MOVEMENT"
-paths = ["crates/client-world/src/actor_store/colliders.rs"]
-summary = "Falling blocks move only with server updates, while vanilla also moves them itself between updates, so a player landing on one can meet it at a slightly different height."
-closes_when = "Falling blocks move by their own physics between updates and a landing on one matches retail."
+paths = ["crates/client-world/src/actor_store/falling_block.rs"]
+summary = "A falling block's own tick moves it only vertically and lets one that overlaps terrain fall through it, where vanilla pushes it out."
+closes_when = "Falling blocks leave overlapped terrain like vanilla."
+
+[[gap]]
+id = "movement-falling-block-frame-ticks"
+kind = "provisional"
+gate = "P3-MOVEMENT"
+paths = ["crates/client-world/src/actor_store/falling_block.rs"]
+summary = "A frame that runs several ticks shows the player only the first one's fall of a falling block."
+closes_when = "Every tick meets the fall of its own."
 
 [[gap]]
 id = "movement-falling-block-retail-comparison"

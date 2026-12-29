@@ -84,6 +84,9 @@ pub struct ActorStatus {
     pub(super) movement_interpolation: super::movement_interpolation::MovementInterpolation,
     /// Teleports applied over this lifetime; later ordinary moves never hide one.
     pub teleports: u64,
+    /// Free height below a falling block, measured before the player moves. Absent while
+    /// nothing measures it, which leaves the block to the server's moves.
+    pub(super) fall_room: Option<f32>,
     /// Vanilla velocity per tick, distinct from query-derived movement speed.
     pub(crate) native_velocity: [f32; 3],
     /// Consecutive gliding ticks; vanilla advances them only for the input-driven local player.

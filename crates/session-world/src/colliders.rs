@@ -47,6 +47,34 @@ impl MovementColliderCache {
     }
 }
 
+/// Measures how far each falling block can fall, so that the player meets it where its own next
+/// tick takes it.
+pub fn measure_falling_blocks(
+    stream: &mut chunk_pipeline::WorldStream,
+    registry: &sim::CollisionRegistry,
+) {
+    let mut blocks = stream.authority().falling_blocks().peekable();
+    if blocks.peek().is_none() {
+        return;
+    }
+    let world = sim::PaletteWorld::for_movement(
+        stream.collision_store(),
+        registry,
+        stream.current_dimension(),
+    );
+    let rooms: Vec<_> = blocks
+        .map(|block| {
+            let corner = |v: [f32; 3]| sim::Vec3::new(v[0].into(), v[1].into(), v[2].into());
+            let body = sim::Aabb::new(corner(block.bounds.0), corner(block.bounds.1));
+            let room = sim::free_drop(&world, body, block.reach.into());
+            (block.runtime, room)
+        })
+        .collect();
+    for (runtime, room) in rooms {
+        stream.set_fall_room(runtime, room);
+    }
+}
+
 /// Borrows terrain and retains solid actor bounds and the floor under the current dimension
 /// for prediction and correction replay.
 pub fn collision_world<'a>(

@@ -27,12 +27,12 @@ pub use actor_store::{
     ActorPresentationRevision, ActorShadowCaster, ActorSnapshot, ActorStatus, ActorStatusNotice,
     BlockEntityCandidate, BlockEntityKind, BlockEntityView, CrystalBeamView, DEATH_DURATION_TICKS,
     DEFAULT_PLAYER_HEALTH, DimensionWrite, DragonDeathView, DroppedItemView, ExplicitDimensions,
-    FishingHookPose, HURT_DURATION_TICKS, HURT_OVERLAY_ALPHA, LightningBoltView, LocalItemUse,
-    LocalPlayerFeed, LocalSlotIds, LocalVehicleFeed, LoyaltyRopeView, MAX_DROPPED_ITEM_COPIES,
-    MAX_STATUS_NOTICES, MIN_COLLISION_DIMENSION, MovementFlagUpdate, PICKUP_DURATION_TICKS,
-    PlayerProfile, PoseYOrigin, PropertyDefault, ROCKET_LAUNCH_EVENT, RideSeat, RiderSeats,
-    RopeKind, RopeView, SLEEPING_PLAYER_NETWORK_OFFSET, SeatViewLock, VehicleRevision,
-    dropped_item_copy_count, seat_world_offset, tnt_presentation,
+    FallingBlock, FishingHookPose, HURT_DURATION_TICKS, HURT_OVERLAY_ALPHA, LightningBoltView,
+    LocalItemUse, LocalPlayerFeed, LocalSlotIds, LocalVehicleFeed, LoyaltyRopeView,
+    MAX_DROPPED_ITEM_COPIES, MAX_STATUS_NOTICES, MIN_COLLISION_DIMENSION, MovementFlagUpdate,
+    PICKUP_DURATION_TICKS, PlayerProfile, PoseYOrigin, PropertyDefault, ROCKET_LAUNCH_EVENT,
+    RideSeat, RiderSeats, RopeKind, RopeView, SLEEPING_PLAYER_NETWORK_OFFSET, SeatViewLock,
+    VehicleRevision, dropped_item_copy_count, seat_world_offset, tnt_presentation,
 };
 pub use item::{
     ActorArmorPiece, ActorArmorSnapshot, ActorEquipmentSnapshot, ActorEventIdentity,

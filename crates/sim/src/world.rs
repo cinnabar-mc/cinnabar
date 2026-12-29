@@ -16,6 +16,7 @@ mod contracts;
 mod current;
 mod door;
 mod flow;
+mod free_drop;
 mod full_height;
 mod moving_block;
 mod one_way;
@@ -30,6 +31,7 @@ pub use block_facts::{
 pub use collider_cache::ColliderCache;
 pub use contracts::{CameraSegmentEntry, CollisionWorld};
 pub use flow::FlowBlockFacts;
+pub use free_drop::free_drop;
 pub use particle_collision::{ParticleCollisionScan, ParticleCollisionScratch};
 pub use terrain::{
     TERRAIN_EMPTY_SHAPE, TERRAIN_NO_LAYER, TerrainColumn, TerrainGeometry, TerrainSample,

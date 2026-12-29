@@ -7,7 +7,7 @@ use std::{
 
 use assets::facts::entity::NativeEntityClass;
 
-use super::ActorSnapshot;
+use super::{ActorSnapshot, falling_block::fallen_bounds};
 
 /// Feet-anchored minimum and maximum corners, before simulation coordinate conversion.
 pub type ActorCollisionBounds = ([f32; 3], [f32; 3]);
@@ -33,7 +33,7 @@ pub struct ActorCollider {
 impl ActorCollider {
     fn of(actor: &ActorSnapshot) -> Option<Self> {
         Some(Self {
-            bounds: actor.movement_collision_bounds()?,
+            bounds: fallen_bounds(actor)?,
             collidable: actor.is_collidable(),
             stackable: actor.is_stackable(),
             falling_block: actor.entity_fact.native_class == NativeEntityClass::FallingBlock,

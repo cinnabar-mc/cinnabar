@@ -161,6 +161,10 @@ impl ActorStore {
     fn step_motion(&mut self) {
         for actor in self.actors.values_mut() {
             actor.previous_pose = actor.current_pose();
+            if let Some(drop) = actor.status.fall() {
+                actor.keep_current_target();
+                actor.translate_native_height(drop);
+            }
             // Vanilla's interpolation tick clears velocity
             // before decrementing any positive interpolation count, including its last tick.
             if actor.interpolation_ticks_remaining > 0 {
@@ -168,14 +172,19 @@ impl ActorStore {
             }
             let mut state = actor.motion_state();
             state.tick();
+            let before = actor.position;
             actor.apply_motion_state(state);
             if actor.is_horse() {
                 let standing = actor.flag(protocol_ids::ActorFlag::Standing.wire_value());
                 actor.status.rearing =
                     actor_animation::step_rearing(actor.status.rearing, standing);
             }
+            actor.status.keep_fall_room(std::array::from_fn(|axis| {
+                actor.position[axis] - before[axis]
+            }));
             let reshaped = actor.advance_shulker();
             if reshaped
+                || actor.status.fall_room.is_some()
                 || actor.position.map(f32::to_bits)
                     != actor.previous_pose.position.map(f32::to_bits)
             {
@@ -576,6 +585,7 @@ impl ActorStore {
             }
         }
         self.riding.scratch = riding;
+        self.forget_fall_rooms();
     }
 }
 

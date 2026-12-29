@@ -726,6 +726,7 @@ impl Terrain {
             interactions.suspend();
             self.motion.controls.take_drops();
         }
+        measure_falling_blocks(&mut self.authority, physics);
         let mut scene = Scene {
             world: &mut self.authority,
             collisions: physics,
@@ -761,6 +762,27 @@ impl Terrain {
             .motion
             .sync_prediction(scene.world, &scene.items.player, net);
         Ok(())
+    }
+}
+
+/// Measures how far each falling block can fall before the player moves.
+fn measure_falling_blocks(authority: &mut WorldAuthority, physics: &PhysicsCollisionRegistries) {
+    let point = |v: [f32; 3]| sim::Vec3::new(v[0].into(), v[1].into(), v[2].into());
+    let world = sim::PaletteWorld::for_movement(
+        authority.terrain(),
+        physics.registry(authority.network_id_mode()),
+        authority.current_dimension(),
+    );
+    let rooms: Vec<_> = authority
+        .falling_blocks()
+        .map(|block| {
+            let body = sim::Aabb::new(point(block.bounds.0), point(block.bounds.1));
+            let room = sim::free_drop(&world, body, block.reach.into());
+            (block.runtime, room)
+        })
+        .collect();
+    for (runtime, room) in rooms {
+        authority.set_fall_room(runtime, room);
     }
 }
 
