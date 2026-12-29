@@ -233,10 +233,10 @@ fn cut(cube: &EntityGeometryCube, height: f32, limb: &Limb) -> Option<Pieces> {
     if grown.size.iter().any(|size| size.get() < 0.0) || grown.size[1].get() == 0.0 {
         return None;
     }
-    // The body is cut at the same heights. Ends that reach past its ends, thicker layers further,
-    // keep the skin's joint caps from showing through. The texture still ends at the cut, so no
+    // The body is cut at the same heights, and a skin's outer layer ends 0.25 past each cut. Ends
+    // that reach past that, thicker armor further, keep its caps from showing through. The texture still ends at the cut, so no
     // sliver of the next row appears along the edge.
-    let reach = 0.125 + 0.125 * grow.max(0.0);
+    let reach = 0.3 + 0.1 * grow.max(0.0);
     let between = |covers: &Range<f32>, below: usize| -> Option<Option<EntityGeometryCube>> {
         let [low, high] = [height + covers.start, height + covers.end];
         let bottom = grown.origin[1].get();

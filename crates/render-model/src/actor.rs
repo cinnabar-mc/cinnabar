@@ -19,10 +19,9 @@ mod texel_fit;
 mod texture_mesh;
 
 pub use asset_geometry::{
-    bone_bind_pivot, entity_geometry, equipment_geometry, find_geometry_index,
-    geometry_bone_binding_expressions, geometry_bone_names, geometry_bone_pivots,
-    geometry_from_bones, geometry_from_geometry_index, geometry_from_runtime_assets,
-    pack_geometries, resolve_geometry_bones, skin_geometry,
+    bone_bind_pivot, entity_geometry, equipment_geometry, find_geometry_index, geometry_bone_names,
+    geometry_bone_pivots, geometry_from_bones, geometry_from_geometry_index,
+    geometry_from_runtime_assets, pack_geometries, resolve_geometry_bones, skin_geometry,
 };
 pub use biped::{
     ActorVertex, STANDARD_BIPED_BONES, STANDARD_BIPED_VERTEX_COUNT,

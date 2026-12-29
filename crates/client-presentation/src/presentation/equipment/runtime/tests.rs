@@ -812,10 +812,12 @@ fn review_render_pack_replacement_invalidates_only_pack_armor_maps() {
             .worn
             .armor_maps
             .insert(key, folded_armor::ArmorBones::authored([Some(0)]).into());
+        runtime.worn.folded_armor.insert(key.1, None);
     }
     runtime.set_pack_layer(None);
     assert_eq!(runtime.worn.armor_maps.len(), 1);
     assert!(runtime.worn.armor_maps.contains_key(&vanilla));
+    assert!(runtime.worn.folded_armor.keys().eq([&vanilla.1]));
 }
 
 #[test]

@@ -5,8 +5,8 @@ use assets::{RuntimeAssets, RuntimeEntityAssets, RuntimeEquipmentCatalog, Runtim
 use bevy::math::{Quat, Vec3};
 use protocol::{ActorEvent, ActorKind, ActorSpawnEvent, WorldBootstrap, WorldEvent};
 
-/// Cut armor reaches an eighth of a pixel past the ends of the body, and is a hair wider.
-const CUT_REACH: f32 = 0.15 / 16.0;
+/// Cut armor reaches 0.3 pixels past the ends of the body, and is a hair wider.
+const CUT_REACH: f32 = 0.31 / 16.0;
 
 const LIMBS: &str = r#"{"name":"body","pivot":[0,24,0],"cubes":[{"origin":[-4,12,-2],"size":[8,12,4],"uv":[16,16]}]},
     {"name":"leftArm","parent":"body","pivot":[5,22,0],"cubes":[{"origin":[4,12,-2],"size":[4,12,4],"uv":[40,16]}]},

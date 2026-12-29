@@ -18,7 +18,7 @@ fn mesh(bones: &[EntityGeometryBone]) -> ActorRigGeometry {
 }
 
 /// Cut ends reach a little past their texture.
-const QUARTER_TEXEL: f32 = 0.25 / 32.0;
+const HALF_TEXEL: f32 = 0.5 / 32.0;
 /// Higher pieces are this much wider at most.
 const HAIR: f32 = 0.05 / 16.0;
 
@@ -67,7 +67,7 @@ fn inflated_armor_keeps_its_shape_and_texture_when_cut() {
             for axis in 0..2 {
                 let expected = bottom.uv[axis] + (top.uv[axis] - bottom.uv[axis]) * along;
                 assert!(
-                    (vertex.uv[axis] - expected).abs() < QUARTER_TEXEL,
+                    (vertex.uv[axis] - expected).abs() < HALF_TEXEL,
                     "{vertex:?}"
                 );
             }
@@ -100,8 +100,8 @@ fn cut_ends_reach_past_the_ends_of_every_thinner_layer() {
             [bottom, bottom + cube.size[1].get()]
         })
     };
-    // Where the leg under the armor is cut: thigh, shin and foot.
-    let mut inner = [[5.0, 12.0], [2.0, 7.0], [0.0, 4.0]];
+    // The thigh, shin and foot of the skin's outer layer, inflated by 0.25 after the cut.
+    let mut inner = [[4.75, 12.25], [1.75, 7.25], [-0.25, 4.25]];
     for inflate in [0.0, 0.5, 1.0] {
         let outer = ends(inflate);
         assert!(outer[0][0] < inner[0][0], "thigh: {outer:?}");
@@ -134,4 +134,30 @@ fn rotated_pieces_move_whole_and_unbent_parts_stay_put() {
         }]
     );
     assert!(fold(&source[..1]).is_none(), "a helmet has nothing to bend");
+}
+
+#[test]
+fn polygon_and_texture_meshes_stay_on_their_own_bone() {
+    let mut source = bones(
+        r#"[{"name":"leftLeg","pivot":[1.9,12,0],
+            "cubes":[{"origin":[-0.1,0,-2],"size":[4,12,4],"uv":[0,16]}],
+            "poly_mesh":{"positions":[[0,0,0],[1,0,0],[0,1,0]],"normals":[[0,0,1]],
+                "uvs":[[0,0]],"polys":[[[0,0,0],[1,0,0],[2,0,0]]]}}]"#,
+    );
+    source[0].texture_meshes = Box::new([assets::EntityGeometryTextureMesh {
+        local_pivot: [Scalar::ZERO; 3],
+        position: [Scalar::ZERO; 3],
+        rotation: [Scalar::ZERO; 3],
+        scale: assets::EntityGeometryTextureMesh::DEFAULT_SCALE,
+        use_pixel_depth: true,
+        texture: "default".into(),
+    }]);
+    let model = fold(&source).unwrap();
+    assert!(source[0].poly_mesh.is_some());
+    assert_eq!(model.bones[0].poly_mesh, source[0].poly_mesh);
+    assert_eq!(model.bones[0].texture_meshes, source[0].texture_meshes);
+    assert_eq!(model.bones.len(), 3);
+    for piece in &model.bones[1..] {
+        assert!(piece.poly_mesh.is_none() && piece.texture_meshes.is_empty());
+    }
 }
