@@ -147,6 +147,14 @@ summary = "A mount the player gets on and then off on the client within one fram
 closes_when = "That boarding ends ordinary flight and a retail recording matches this revision."
 
 [[gap]]
+id = "movement-flight-toggles"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/gameplay/src/movement/locomotion.rs", "crates/sim/src/simulator/inside.rs"]
+summary = "The packets of a flight toggle that a fixed ability layer refuses, creative flight that starts or ends in a web, and the corrections left when a swim starts under a ceiling lack a matched retail recording."
+closes_when = "Retail recordings of each match this revision's input flags, movement and corrections."
+
+[[gap]]
 id = "movement-late-chunk-waits"
 kind = "unverified"
 gate = "P3-MOVEMENT"
@@ -225,6 +233,14 @@ gate = "P3-MOVEMENT"
 paths = ["crates/gameplay/src/movement/local_facts.rs"]
 summary = "Whether a survival player allowed to fly may sprint and swim without food is unverified."
 closes_when = "A retail recording settles it."
+
+[[gap]]
+id = "movement-rewind-inside-ease"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/gameplay/src/movement/physics/correction.rs", "crates/gameplay/src/movement/physics/movement_lerp.rs"]
+summary = "A correction that rewinds to a tick inside an eased server move, and the ground flag such a move carries, have no matched retail recording."
+closes_when = "A retail recording of a corrected jump off a surface the server moves matches this revision."
 
 [[gap]]
 id = "movement-turned-teleport-rounding"
@@ -650,8 +666,16 @@ id = "movement-boat-gaps"
 kind = "defect"
 gate = "P3-MOVEMENT"
 paths = ["crates/sim/src/simulator/boat.rs"]
-summary = "Missing for boats: collision with other boats, leashed momentum, snow-layer friction, touch paddle buttons, and any effect of bubble columns, honey, cobwebs, powder snow and lily pads."
+summary = "Missing for boats: collision with other boats, leashed momentum, snow-layer friction and touch paddle buttons."
 closes_when = "Each matches native."
+
+[[gap]]
+id = "movement-boat-block-effects"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/sim/src/simulator/boat_inside.rs", "crates/gameplay/src/movement/vehicle/steered.rs"]
+summary = "Steered boats touching bubble columns, honey, cobwebs, powder snow and lily pads lack matched retail recordings."
+closes_when = "Boat motion and input packets match retail for each contact and remount, including order and tick offsets."
 
 [[gap]]
 id = "movement-horse-gaps"
@@ -684,6 +708,14 @@ gate = "P3-MOVEMENT"
 paths = ["crates/gameplay/src/movement/vehicle/steered.rs"]
 summary = "A server move takes a steered boat or horse a third of the way at once and leaves the rest to the correction that follows; whether vanilla finishes its ease without one is unrecorded."
 closes_when = "Recordings of near and far server moves without a correction match."
+
+[[gap]]
+id = "movement-vehicle-history-lending"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/gameplay/src/movement/physics/rewind.rs", "crates/gameplay/src/movement/physics/advance.rs"]
+summary = "Late server corrections around boarding, dismounting and steering a horse, and whether a due rewind runs before the boarding tick lends the history, lack a matched retail recording."
+closes_when = "Retail recordings with a late correction in each case, one of them due on the boarding tick, match this revision."
 
 [[gap]]
 id = "movement-vehicle-correction-easing"

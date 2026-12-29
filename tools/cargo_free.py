@@ -5,6 +5,7 @@ import os
 import hashlib
 import json
 import subprocess
+from itertools import takewhile
 from pathlib import Path
 import sys
 
@@ -66,7 +67,8 @@ for slot in range(1, count + 1):
     selected = root / name
     break
 # Clippy replaces the workspace wrapper, so its intermediates need their own workspace cache.
-if "clippy" in sys.argv[1:]:
+cargo_args = takewhile(lambda arg: arg != "--", sys.argv[1:])
+if {"clippy", "gate-clippy"}.intersection(cargo_args):
     checkout = hashlib.sha256(str(workspace).encode()).hexdigest()
     selected = root / "clippy" / checkout
 os.environ["CARGO_BUILD_BUILD_DIR"] = str(selected)

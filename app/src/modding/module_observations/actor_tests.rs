@@ -4,7 +4,7 @@ use protocol::{ActorEvent, ActorKind, WorldEvent};
 use std::sync::Arc;
 
 /// Admits one remote actor at `position` with the given attributes.
-fn spawn(
+pub(super) fn spawn(
     authority: &mut client_world::WorldAuthority,
     sequence: u64,
     (runtime_id, unique_id): (u64, i64),
@@ -37,7 +37,7 @@ fn spawn(
 }
 
 /// A remote player with a distinct identity.
-fn player(runtime_id: u64) -> ActorKind {
+pub(super) fn player(runtime_id: u64) -> ActorKind {
     ActorKind::Player {
         uuid: [runtime_id as u8; 16],
         username: format!("player-{runtime_id}").into(),

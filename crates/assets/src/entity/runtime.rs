@@ -273,6 +273,13 @@ impl RuntimeEntityAssets {
         &self.geometries
     }
 
+    /// Identifies the immutable geometry table, including the inheritance it was validated with.
+    /// Weak references let consumers recognize replacements without retaining an old catalog.
+    #[must_use]
+    pub fn geometry_identity(&self) -> std::sync::Weak<[EntityGeometry]> {
+        Arc::downgrade(&self.geometries)
+    }
+
     /// Selected inheritance parents validated when this immutable catalog was admitted.
     #[must_use]
     pub fn geometry_parents(&self) -> &[Option<usize>] {

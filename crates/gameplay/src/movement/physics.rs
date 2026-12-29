@@ -332,9 +332,6 @@ struct MotionLog {
 #[derive(Debug, Clone)]
 struct PendingCorrections {
     actor_position_pending: Option<actor_move::ActorPositionUpdate>,
-    /// A server ground flag the next completed tick starts with, adopted after any pending
-    /// actor position.
-    server_ground_pending: Option<bool>,
     writes: rewind::PendingWrites,
 }
 
@@ -439,7 +436,6 @@ impl Default for LocalPhysicsController {
             },
             corrections: PendingCorrections {
                 actor_position_pending: None,
-                server_ground_pending: None,
                 writes: Default::default(),
             },
             easing: MoveEasing {

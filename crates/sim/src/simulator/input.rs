@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{MovementEffects, MovementMode, SimulationError, SneakProfile, VerticalPhysics};
+use crate::Vec3;
 
 /// A body height that stays until the pose changes, however the height came about.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -63,9 +64,13 @@ pub struct MovementInput {
     /// Suppresses this tick's travel while jump state and block contacts still update.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub skip_travel: bool,
-    /// A server move eased the body before this tick's travel, so no block nudges it.
+    /// A server move still has to ease the body or its aim in later ticks, so no block nudges it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub eased: bool,
+    /// Where the body stood before a server move eased it in this tick. Bedrock reads liquids
+    /// there, and the ease clears the speed their current added.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eased_from: Option<Vec3>,
     /// Axes precede item and pose slowdown. False preserves historical
     /// already-processed input clamping; true retains partial-axis magnitude.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

@@ -1007,6 +1007,28 @@ fn actor_reads_need_no_destination_identity() {
     assert_eq!(label(&mut app).as_deref(), Some("YY"));
 }
 
+/// A socket-only session can present a body even though it cannot identify the destination.
+#[test]
+fn actor_bones_follow_the_live_session_without_a_destination_identity() {
+    use crate::modding::{actor_bones::Publication, actor_details::FrameActors};
+    let mut app = effects_app("", false, None);
+    let observe =
+        |gameplay: GameplayContext, ui: Res<UiRuntimeResource>, runtime: Res<ModRuntime>| {
+            assert!(gameplay.world_observation(&ui).is_none());
+            let world = gameplay.live_actors(&ui).unwrap();
+            let mut drawn = Publication::drawn_body(world, 2);
+            let mut observer = Default::default();
+            let actors = FrameActors::new(&mut observer, Some(world), Some(&mut drawn));
+            let rows = actors.finish(&runtime.hosts);
+            assert!(rows.actor_bones.unwrap().contains_key(&2));
+            let mut stale = Publication::drawn_body(world, 2);
+            let actors = FrameActors::new(&mut observer, None, Some(&mut stale));
+            assert!(actors.finish(&runtime.hosts).actor_bones.is_none());
+            assert!(stale.take(Some(world)).is_none());
+        };
+    app.world_mut().run_system_once(observe).unwrap();
+}
+
 /// Event callbacks run before the frame's observations, for the screen owner and other packages.
 #[test]
 fn event_callbacks_read_the_current_actors() {
@@ -1037,7 +1059,11 @@ fn a_reader_stopped_by_an_event_leaves_no_actor_capture() {
 
         let world = app.world().resource::<session_world::ClientWorld>();
         let mut observer = Default::default();
-        let mut actors = FrameActors::new(&mut observer, Some(world.stream().unwrap().authority()));
+        let mut actors = FrameActors::new(
+            &mut observer,
+            Some(world.stream().unwrap().authority()),
+            None,
+        );
         actors.observe(&mut runtime.hosts, 0).unwrap();
         assert_eq!(Arc::strong_count(&generation), retained);
     }
