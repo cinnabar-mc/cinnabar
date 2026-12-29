@@ -52,6 +52,8 @@ pub struct ScreenState {
     pub cartography_focused: bool,
     /// The map and resolved name the cartography name box was last filled from.
     pub cartography_target: Option<super::cartography::CartographyNameState>,
+    /// The operation the cartography name was entered for.
+    pub cartography_mode: inventory::CartographyMode,
     /// The beacon's pyramid level, from its block entity.
     pub beacon_level: Option<u8>,
     pub crafter: CrafterView,
@@ -169,6 +171,7 @@ impl ScreenState {
             self.cartography_name.clear();
             self.cartography_focused = false;
             self.cartography_target = None;
+            self.cartography_mode = inventory::CartographyMode::None;
             self.beacon_level = None;
             self.crafter = CrafterView::default();
             self.mount_identifier = None;

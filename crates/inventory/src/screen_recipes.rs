@@ -72,8 +72,9 @@ struct Item {
 }
 
 /// The cartography table's input combination, as the native client classifies it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum CartographyMode {
+    #[default]
     None,
     Rename,
     BasicMap,
@@ -90,6 +91,13 @@ pub struct CartographyPlan {
     pub recipe_network_id: u32,
     pub output: NetworkItemStack,
 }
+
+/// Metadata of an empty locator map.
+const LOCATOR_MAP_METADATA: u32 = 2;
+/// Lowest metadata of an explorer map; plain maps stay below it.
+const FIRST_EXPLORER_MAP_METADATA: u32 = 3;
+/// Metadata of a locked filled map.
+const LOCKED_MAP_METADATA: u32 = 6;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CartographyItem {
@@ -139,6 +147,25 @@ fn cartography_multi(a: CartographyItem, b: CartographyItem) -> Option<Cartograp
         Some(CartographyMultiRecipe::Upgrade)
     } else {
         None
+    }
+}
+
+/// Whether the native table offers `recipe` for this map, as far as the item itself tells.
+fn cartography_offers(
+    recipe: CartographyMultiRecipe,
+    filled: bool,
+    map: &NetworkItemStack,
+) -> bool {
+    let locked = filled && map.metadata == LOCKED_MAP_METADATA;
+    match recipe {
+        CartographyMultiRecipe::Clone => true,
+        CartographyMultiRecipe::Extend => map.metadata < FIRST_EXPLORER_MAP_METADATA,
+        CartographyMultiRecipe::Lock => !locked,
+        CartographyMultiRecipe::Upgrade => {
+            let shows_players = protocol::item_map_displays_players(&map.extra_data)
+                || (!filled && map.metadata == LOCATOR_MAP_METADATA);
+            !locked && !shows_players
+        }
     }
 }
 
@@ -285,48 +312,53 @@ impl InventorySession {
                 cartography_item(&left.identifier),
                 cartography_item(&right.identifier),
             );
-            if let Some(multi) = cartography_multi(left_kind, right_kind) {
-                if let Some(recipe_network_id) = self
+            let filled = [left_kind, right_kind].contains(&CartographyItem::FilledMap);
+            // A refused or unadvertised operation leaves the inputs to the shapeless recipes.
+            if let Some(multi) = cartography_multi(left_kind, right_kind)
+                && let Some(map) = map_stack.filter(|map| cartography_offers(multi, filled, map))
+                && let Some(recipe_network_id) = self
                     .screen_catalog()
                     .and_then(|catalog| catalog.cartography_multi_recipe_id(multi))
-                {
-                    let mut output = map_stack?.clone();
-                    output.stack_network_id = 0;
-                    output.count = 1;
-                    let mode = match multi {
-                        CartographyMultiRecipe::Clone => {
-                            output.count = 2;
-                            CartographyMode::Clone
+            {
+                let mut output = map.clone();
+                output.stack_network_id = 0;
+                output.count = 1;
+                let mode = match multi {
+                    CartographyMultiRecipe::Clone => {
+                        output.count = 2;
+                        CartographyMode::Clone
+                    }
+                    CartographyMultiRecipe::Extend => CartographyMode::Extend,
+                    CartographyMultiRecipe::Lock => {
+                        output.metadata = LOCKED_MAP_METADATA;
+                        CartographyMode::Lock
+                    }
+                    CartographyMultiRecipe::Upgrade => {
+                        if !filled {
+                            output.metadata = LOCATOR_MAP_METADATA;
                         }
-                        CartographyMultiRecipe::Extend => CartographyMode::Extend,
-                        CartographyMultiRecipe::Lock => {
-                            output.metadata = 6;
-                            CartographyMode::Lock
-                        }
-                        CartographyMultiRecipe::Upgrade => {
-                            if left_kind == CartographyItem::EmptyMap
-                                || right_kind == CartographyItem::EmptyMap
-                            {
-                                output.metadata = 2;
-                            }
-                            CartographyMode::LocatorMap
-                        }
-                    };
-                    return Some(CartographyPlan {
-                        mode,
-                        recipe_network_id,
-                        output,
-                    });
-                }
+                        CartographyMode::LocatorMap
+                    }
+                };
+                return Some(CartographyPlan {
+                    mode,
+                    recipe_network_id,
+                    output,
+                });
             }
         }
         let recipe = self.cartography_shapeless_recipe()?;
         let declared = recipe.output.as_ref()?;
         let output = declared.stack();
-        let mode = if declared.aux == 2 {
+        let mode = if u32::from(declared.aux) == LOCATOR_MAP_METADATA {
             CartographyMode::LocatorMap
-        } else {
+        } else if ledger
+            .negotiated_item_entry(declared.network_id)
+            .is_some_and(|entry| cartography_item(&entry.identifier) == CartographyItem::EmptyMap)
+        {
             CartographyMode::BasicMap
+        } else {
+            CartographyMode::None
         };
         Some(CartographyPlan {
             mode,

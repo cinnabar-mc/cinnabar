@@ -403,9 +403,10 @@ fn block_identity_changes_refresh_recipe_book_availability() {
     }
 }
 
-/// A CraftingData body with Bedrock's cartography-table shapeless recipes and
-/// optionally the four cartography multi recipes.
+/// A CraftingData body with Bedrock's two cartography-table shapeless recipes and either its
+/// four multi recipes or, in their place, a server's own shapeless zoom recipe.
 fn cartography_body_with_multi(include_multi: bool) -> Vec<u8> {
+    let shapeless = if include_multi { 2 } else { 3 };
     let registry = protocol::vanilla_item_registry();
     let empty_map = registry
         .iter()
@@ -414,7 +415,7 @@ fn cartography_body_with_multi(include_multi: bool) -> Vec<u8> {
         .network_id;
     let mut body = Vec::new();
     uint(&mut body, 0); // shaped
-    uint(&mut body, 3); // shapeless
+    uint(&mut body, shapeless);
     for (name, ingredients, aux, id) in [
         (
             "minecraft:cartography_table_map",
@@ -434,7 +435,10 @@ fn cartography_body_with_multi(include_multi: bool) -> Vec<u8> {
             0,
             4097,
         ),
-    ] {
+    ]
+    .into_iter()
+    .take(shapeless as usize)
+    {
         string(&mut body, name);
         uint(&mut body, ingredients.len() as u32);
         for ingredient in ingredients {
@@ -476,17 +480,22 @@ fn cartography_body_with_multi(include_multi: bool) -> Vec<u8> {
     body
 }
 
+/// One cartography input: UI slot, identifier, metadata and item data.
+type CartographyInput<'a> = (u8, &'a str, u32, Arc<[u8]>);
+
+/// An open table with the vanilla recipes and plain (metadata 0) inputs.
 fn cartography_session(slots: &[(u8, &str, Arc<[u8]>)]) -> InventorySession {
-    cartography_session_with_body(cartography_body_with_multi(true), slots)
+    let slots: Vec<_> = slots
+        .iter()
+        .map(|(slot, identifier, extra)| (*slot, *identifier, 0, Arc::clone(extra)))
+        .collect();
+    cartography_session_with_body(cartography_body_with_multi(true), &slots)
 }
 
 fn cartography_session_with_body(
     body: Vec<u8>,
-    slots: &[(u8, &str, Arc<[u8]>)],
+    slots: &[CartographyInput<'_>],
 ) -> InventorySession {
-    let registry = ItemRegistryEvent {
-        entries: protocol::vanilla_item_registry(),
-    };
     let update = decode_recipe_update(&body).unwrap();
     assert!(
         !update.is_unavailable(),
@@ -494,15 +503,14 @@ fn cartography_session_with_body(
         update.record_count(),
         update.skipped_screen_recipes()
     );
-    let mut session = InventorySession::new(1);
-    session.ledger_mut().apply_registry(&registry);
-    session.crafting_authority.observe(
-        1,
-        1,
-        &crate::InventoryAuthorityEvent::Inventory(InventoryEvent::Recipes(update)),
-    );
-    session.synchronize_crafting_frontier(1, Some((1, 0, Some(1))));
-    session.crafting_authority.advance();
+    open_cartography(update, slots)
+}
+
+fn open_cartography(
+    update: protocol::RecipeUpdate,
+    slots: &[CartographyInput<'_>],
+) -> InventorySession {
+    let mut session = session_with(update);
     session
         .ledger_mut()
         .apply(&InventoryEvent::Open(protocol::ContainerOpenEvent {
@@ -511,7 +519,7 @@ fn cartography_session_with_body(
             position: [0, 64, 0],
             runtime_entity_id: -1,
         }));
-    for (slot, identifier, extra) in slots {
+    for (slot, identifier, metadata, extra) in slots {
         let network_id = protocol::vanilla_item_registry()
             .iter()
             .find(|entry| entry.identifier.as_ref() == *identifier)
@@ -532,6 +540,7 @@ fn cartography_session_with_body(
                     network_id,
                     stack_network_id: i32::from(*slot),
                     count: 1,
+                    metadata: *metadata,
                     extra_data: Arc::clone(extra),
                     nbt_digest: Sha256::digest(extra.as_ref()).into(),
                     ..NetworkItemStack::empty()
@@ -742,13 +751,131 @@ fn cartography_falls_back_to_a_shapeless_recipe_when_multi_is_unavailable() {
     let session = cartography_session_with_body(
         cartography_body_with_multi(false),
         &[
-            (12, "minecraft:filled_map", Arc::clone(&empty)),
-            (13, "minecraft:paper", Arc::clone(&empty)),
+            (12, "minecraft:filled_map", 0, Arc::clone(&empty)),
+            (13, "minecraft:paper", 0, Arc::clone(&empty)),
         ],
     );
     let plan = session.cartography_plan().unwrap();
     assert_eq!(plan.mode, CartographyMode::BasicMap);
     assert_eq!(plan.recipe_network_id, 4097);
+}
+
+/// The native table pictures no operation for a server recipe that makes no empty map.
+#[test]
+fn a_shapeless_recipe_for_another_item_selects_no_mode() {
+    use protocol::test_support::recipes::{
+        CraftingDataFixture, IngredientFixture, OutputFixture, RecipeFixture,
+    };
+
+    let filled_map = protocol::vanilla_item_registry()
+        .iter()
+        .find(|entry| entry.identifier.as_ref() == "minecraft:filled_map")
+        .unwrap()
+        .network_id;
+    let recipe = RecipeFixture {
+        tag: "cartography_table".into(),
+        net_id: 7,
+        ..RecipeFixture::shapeless(
+            "test:zoom",
+            vec![
+                IngredientFixture::named("minecraft:filled_map", 0),
+                IngredientFixture::named("minecraft:paper", 0),
+            ],
+            vec![OutputFixture::new(filled_map, 1)],
+        )
+    };
+    let plain: Arc<[u8]> = Arc::from([]);
+    let session = open_cartography(
+        CraftingDataFixture::clearing(vec![recipe]).update(),
+        &[
+            (12, "minecraft:filled_map", 0, Arc::clone(&plain)),
+            (13, "minecraft:paper", 0, Arc::clone(&plain)),
+        ],
+    );
+    let plan = session.cartography_plan().unwrap();
+    assert_eq!(
+        (plan.mode, plan.recipe_network_id, plan.output.network_id),
+        (CartographyMode::None, 7, filled_map)
+    );
+}
+
+/// Item data marking a map as one that shows players.
+fn player_map_extra() -> Arc<[u8]> {
+    let name = b"map_display_players";
+    let mut extra = vec![255, 255, 1, 10, 0, 0, 1, name.len() as u8, 0];
+    extra.extend_from_slice(name);
+    extra.extend_from_slice(&[1, 0]);
+    extra.into()
+}
+
+/// The vanilla table with one map and one modifier, the map in `map_slot`.
+fn special_map_session(
+    map_slot: u8,
+    (map, metadata, extra): (&str, u32, &Arc<[u8]>),
+    modifier: &str,
+) -> InventorySession {
+    let (map, modifier) = (format!("minecraft:{map}"), format!("minecraft:{modifier}"));
+    cartography_session_with_body(
+        cartography_body_with_multi(true),
+        &[
+            (map_slot, map.as_str(), metadata, Arc::clone(extra)),
+            (25 - map_slot, modifier.as_str(), 0, Arc::from([])),
+        ],
+    )
+}
+
+/// The native table refuses these, so offering one would predict a craft the server rejects.
+#[test]
+fn cartography_refuses_locked_explorer_and_player_maps() {
+    let plain: Arc<[u8]> = Arc::from([]);
+    let players = player_map_extra();
+    for (what, map, modifier) in [
+        ("zoom locked", ("filled_map", 6, &plain), "paper"),
+        ("zoom monument", ("filled_map", 3, &plain), "paper"),
+        ("zoom mansion", ("filled_map", 4, &plain), "paper"),
+        ("zoom treasure", ("filled_map", 5, &plain), "paper"),
+        ("zoom later explorer", ("filled_map", 14, &plain), "paper"),
+        ("lock locked", ("filled_map", 6, &plain), "glass_pane"),
+        ("upgrade locked", ("filled_map", 6, &plain), "compass"),
+        ("upgrade player", ("filled_map", 0, &players), "compass"),
+        ("upgrade locator", ("empty_map", 2, &plain), "compass"),
+        ("upgrade marked", ("empty_map", 0, &players), "compass"),
+    ] {
+        for map_slot in [12, 13] {
+            let session = special_map_session(map_slot, map, modifier);
+            assert_eq!(session.cartography_plan(), None, "{what}");
+            assert_eq!(session.cartography_mode(), CartographyMode::None, "{what}");
+            assert!(
+                session.predicted_cartography_output("New").is_none()
+                    && session.predicted_screen_output(None).is_none(),
+                "{what}"
+            );
+        }
+    }
+}
+
+#[test]
+fn cartography_still_offers_what_special_maps_allow() {
+    use CartographyMode as Mode;
+
+    let plain: Arc<[u8]> = Arc::from([]);
+    let players = player_map_extra();
+    for (map, modifier, mode, metadata) in [
+        (("filled_map", 6, &plain), "empty_map", Mode::Clone, 6),
+        (("filled_map", 4, &plain), "glass_pane", Mode::Lock, 6),
+        (("filled_map", 4, &plain), "compass", Mode::LocatorMap, 4),
+        (("filled_map", 2, &players), "paper", Mode::Extend, 2),
+        (("filled_map", 0, &players), "glass_pane", Mode::Lock, 6),
+    ] {
+        let plan = special_map_session(12, map, modifier)
+            .cartography_plan()
+            .unwrap();
+        assert_eq!(
+            (plan.mode, plan.output.metadata),
+            (mode, metadata),
+            "{map:?} with {modifier}"
+        );
+    }
 }
 
 #[test]

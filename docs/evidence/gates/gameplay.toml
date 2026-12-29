@@ -508,6 +508,30 @@ summary = "Items a result take consumes and the loom's free pattern list are pro
 closes_when = "Native rules and results replace them."
 
 [[gap]]
+id = "gameplay-cartography-map-data"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/inventory/src/screen_recipes.rs", "crates/protocol/src/world/block_side.rs"]
+summary = "The cartography table offers to zoom out a map already at the largest scale and to change a map whose data has not arrived, because received map scale and lock state are not kept."
+closes_when = "The table reads both from received map data and refuses the same crafts as retail."
+
+[[gap]]
+id = "gameplay-cartography-placeholder"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/client-ui/src/ui_runtime/presentation/publish/recipes.rs"]
+summary = "The cartography name box labels an unnamed locator or explorer map with its plain item name."
+closes_when = "The placeholder follows the map's own description."
+
+[[gap]]
+id = "gameplay-cartography-retail"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/inventory/src/screen_recipes.rs", "crates/client-ui/src/ui_runtime/cartography.rs"]
+summary = "Cartography requests, name edits and predicted results have no packet comparison with the retail client."
+closes_when = "The same crafts match a retail capture."
+
+[[gap]]
 id = "gameplay-crafting-extra-results"
 kind = "defect"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"

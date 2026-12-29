@@ -19,6 +19,8 @@ pub struct StationOutput {
     pub stack: NetworkItemStack,
     pub icon: Option<IconRef>,
     pub durability: Option<f32>,
+    /// The item's own name, resolved only for the cartography table's name box.
+    pub default_name: Option<Arc<str>>,
 }
 
 /// The client's authority as the container screens read it; the client's adapter answers from

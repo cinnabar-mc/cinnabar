@@ -40,6 +40,7 @@ fn with_output_frame(check: impl FnOnce(ContainerFrame<'_>)) {
             glint: true,
         }),
         durability: Some(0.5),
+        default_name: None,
         stack: NetworkItemStack {
             network_id: 7,
             count: 1,
