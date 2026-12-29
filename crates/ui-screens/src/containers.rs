@@ -465,8 +465,10 @@ struct ScreenCache {
     data: Option<Arc<DataSource>>,
     /// The bound tree while no layout holds it, so a relayout never clones it.
     tree: Option<json_ui::ResolvedControl>,
-    /// The tree's measurements at the laid root size, reused while scrolling.
+    /// The tree's measurements under `measured`, reused while scrolling.
     measures: json_ui::MeasureCache,
+    /// Outlives `laid`, which data and texture changes drop.
+    measured: Option<json_ui::LayoutCacheKey>,
     laid: Option<(ViewState, json_ui::LayoutCacheKey, Arc<json_ui::FormRender>)>,
     /// The open screen's live bindings across data refreshes.
     binding: json_ui::BindState,
@@ -500,17 +502,13 @@ impl ScreenCache {
         ))
     }
 
-    /// Releases texture-dependent measurements and layout while retaining the live bound tree.
+    /// Releases texture-dependent measurements and layout while retaining the live bound tree
+    /// and its text measurements.
     fn invalidate_textures(&mut self) {
-        if let Some((_, _, render)) = self.laid.take()
-            && self.tree.is_none()
-        {
-            self.tree = Some(
-                Arc::try_unwrap(render)
-                    .map_or_else(|shared| shared.bound.clone(), |render| render.bound),
-            );
+        self.tree = self.bound_tree();
+        if let Some(tree) = &self.tree {
+            self.measures.forget_textures(tree);
         }
-        self.measures = json_ui::MeasureCache::default();
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -546,6 +544,7 @@ impl ScreenCache {
                 data: None,
                 tree: None,
                 measures: json_ui::MeasureCache::default(),
+                measured: None,
                 laid: None,
                 binding: recipe_book::screen_binding(virtualize_recipe_book),
                 live: false,
@@ -559,10 +558,7 @@ impl ScreenCache {
         let cached = cache.as_mut()?;
         let layout = json_ui::LayoutCacheKey::new(root, text.0, env);
         let text_changed = cached.language != text.1;
-        let layout_changed = cached
-            .laid
-            .as_ref()
-            .is_some_and(|(_, previous, _)| *previous != layout);
+        let layout_changed = cached.measured.replace(layout) != Some(layout);
         if text_changed {
             cached.language = text.1;
         }

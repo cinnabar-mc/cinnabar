@@ -2,6 +2,12 @@
 
 /// Most annotated actors one mod retains through `presentation.set-annotations`.
 pub const MAX_ANNOTATIONS: usize = 128;
+/// Most actor names one mod replaces.
+pub const MAX_DISPLAY_NAMES: usize = MAX_ANNOTATIONS;
+/// Most UTF-8 bytes in a replacement name.
+pub const MAX_DISPLAY_NAME_BYTES: usize = 64;
+/// Shared write allowance for all presentation imports per callback.
+pub const MAX_PRESENTATION_WRITES: u32 = 8;
 /// Most text spans on one annotation surface.
 pub const MAX_ANNOTATION_SPANS: usize = 4;
 /// Most UTF-8 bytes in one annotation span.

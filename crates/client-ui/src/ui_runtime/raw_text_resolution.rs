@@ -92,17 +92,14 @@ impl UiRuntime {
             .known_player_names
             .iter()
             .eq(entries.iter().map(|entry| &entry.0));
-        let changed = session.player_roster.set_entries(entries);
+        // Rows may draw a replaced name, so completion and selectors read the entries.
         if names_changed {
             session.known_player_names.clear();
-            session.known_player_names.extend(
-                session
-                    .player_roster
-                    .rows()
-                    .iter()
-                    .map(|row| Arc::clone(&row.name)),
-            );
+            session
+                .known_player_names
+                .extend(entries.iter().map(|entry| Arc::clone(&entry.0)));
         }
+        let changed = session.player_roster.set_entries(entries);
         let portraits = session
             .player_roster
             .set_portraits(|uuid| authority.player_list_portrait(uuid));

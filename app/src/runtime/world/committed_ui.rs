@@ -127,12 +127,14 @@ pub(crate) fn drain_committed_ui_before_authority(
                 event,
             } => {
                 if Some(stream_identity) == ability_stream {
-                    player_runtime.facts.apply_local_abilities(
-                        session,
-                        stream_identity,
-                        sequence,
-                        event,
-                    );
+                    client_shell::ui_resources::update(&mut player_runtime, |player| {
+                        player.facts.apply_local_abilities(
+                            session,
+                            stream_identity,
+                            sequence,
+                            event,
+                        )
+                    });
                 }
                 Ok(())
             }
@@ -244,8 +246,7 @@ pub(crate) fn drain_committed_ui_before_authority(
                 if UiRuntime::event_writes_player(&event) {
                     player_runtime.set_changed();
                 }
-                let restated = matches!(&event, protocol::UiEvent::Score(scores)
-                    if ui_runtime.restates_scores(scores));
+                let restated = ui_runtime.restates(&event);
                 #[cfg(not(target_arch = "wasm32"))]
                 let handler = chat
                     .as_mut()

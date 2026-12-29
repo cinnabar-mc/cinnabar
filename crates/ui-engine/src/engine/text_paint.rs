@@ -431,6 +431,10 @@ impl Measure<'_, '_> {
 }
 
 impl TextMeasure for Measure<'_, '_> {
+    fn font_identity(&self) -> [u8; 32] {
+        self.font.identity().carrier_sha256
+    }
+
     /// Converts the renderer's physical coverage pixel into the layout's virtual units.
     fn physical_pixel_size(&self) -> f64 {
         1.0 / f64::from(self.px * self.metrics.dpi_scale.get())

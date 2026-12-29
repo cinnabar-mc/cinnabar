@@ -19,7 +19,9 @@ impl Items {
                 sequence,
                 stream_identity,
                 event,
-            } => facts.apply_local_abilities(session, stream_identity, sequence, event),
+            } => {
+                facts.apply_local_abilities(session, stream_identity, sequence, event);
+            }
             CommittedUiEvent::Ui {
                 event: UiEvent::GameMode(event),
                 ..

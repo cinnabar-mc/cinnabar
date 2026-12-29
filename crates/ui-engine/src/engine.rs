@@ -410,6 +410,7 @@ impl FormEngine {
         art.view = Some(view);
         let px = frame.metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
         let dpi_scale = frame.metrics.dpi_scale.get();
+        let font = frame.font.identity().carrier_sha256;
         let text = frame.language;
         render_with(self.art(), frame, art, |env, root| {
             let key = screen_cache::ScreenKey {
@@ -421,6 +422,7 @@ impl FormEngine {
                 root,
                 px,
                 dpi_scale,
+                font,
                 text,
                 texture_metadata: env.textures.metadata_revision(),
             };
