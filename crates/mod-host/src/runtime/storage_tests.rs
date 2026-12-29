@@ -338,9 +338,9 @@ fn storage_components_differing_only_by_extension_stay_apart() {
         settings: true,
         ..Default::default()
     };
-    let [first, second] = ["notes.wat", "notes.WAT"].map(|name| dir.path().join(name));
+    let [first, second] = ["notes.wat", "notes.wasm"].map(|name| dir.path().join(name));
     fs::write(&first, writer_guest("")).unwrap();
-    let source = fs::read(&first).unwrap();
+    let source = wat::parse_file(&first).unwrap();
     let mut old = crate::ModHost::load_with_grants(&first, grants.clone()).unwrap();
     let mut next =
         crate::ModHost::prepare_snapshot_with_grants(&second, &source, grants, None).unwrap();
