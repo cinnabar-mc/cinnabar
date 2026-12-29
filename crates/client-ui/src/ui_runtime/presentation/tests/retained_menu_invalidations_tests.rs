@@ -193,7 +193,7 @@ fn retained_hover_and_settings_changes_repaint_then_settle() {
         return;
     };
     let mut view = servers_view();
-    let address = view.featured[0].address.clone();
+    let address = view.servers[0].address.clone();
     pong(&mut view, address, true);
     settle(&mut presentation, &view, 0);
     let paints = presentation.publication.oreui_paints;
