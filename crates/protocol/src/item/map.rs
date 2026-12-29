@@ -14,11 +14,14 @@ pub fn item_map_id(extra_data: &[u8]) -> Option<i64> {
     map_id_from_decimal(payload.get(..length)?)
 }
 
+/// Root byte marking a map that shows players.
+pub(super) const DISPLAY_PLAYERS: &[u8] = b"map_display_players";
+
 /// Whether a filled or empty map's user data marks it as one that shows players.
 #[must_use]
 pub fn item_map_displays_players(extra_data: &[u8]) -> bool {
     decode_extra_nbt(extra_data)
-        .and_then(|nbt| root_tag(&mut &*nbt, 1, b"map_display_players"))
+        .and_then(|nbt| root_tag(&mut &*nbt, 1, DISPLAY_PLAYERS))
         .and_then(|payload| payload.first())
         .is_some_and(|&value| value != 0)
 }
@@ -78,7 +81,7 @@ mod tests {
     #[test]
     fn only_a_set_byte_marks_a_map_that_shows_players() {
         let marked = |tag: u8, value: &[u8]| {
-            let name = b"map_display_players";
+            let name = DISPLAY_PLAYERS;
             let mut bytes = vec![255, 255, 1, 10, 0, 0, tag, name.len() as u8, 0];
             bytes.extend_from_slice(name);
             bytes.extend_from_slice(value);

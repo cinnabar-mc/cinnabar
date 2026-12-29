@@ -136,9 +136,7 @@ pub(super) fn screen_previews<'a>(
                 protocol::WindowKind::Anvil => runtime.anvil_output(player),
                 protocol::WindowKind::Grindstone => runtime.grindstone_output(player),
                 protocol::WindowKind::Smithing => player.inventory.predicted_smithing_trim(),
-                protocol::WindowKind::Cartography => player
-                    .inventory
-                    .predicted_cartography_output(&runtime.screen_state().cartography_name),
+                protocol::WindowKind::Cartography => runtime.cartography_output(player),
                 _ => None,
             }
             .or_else(|| {

@@ -92,7 +92,7 @@ pub struct CartographyPlan {
     pub output: NetworkItemStack,
 }
 
-/// Metadata of an empty locator map.
+/// Metadata of a map made to show players.
 const LOCATOR_MAP_METADATA: u32 = 2;
 /// Lowest metadata of an explorer map; plain maps stay below it.
 const FIRST_EXPLORER_MAP_METADATA: u32 = 3;
@@ -161,12 +161,20 @@ fn cartography_offers(
         CartographyMultiRecipe::Clone => true,
         CartographyMultiRecipe::Extend => map.metadata < FIRST_EXPLORER_MAP_METADATA,
         CartographyMultiRecipe::Lock => !locked,
-        CartographyMultiRecipe::Upgrade => {
-            let shows_players = protocol::item_map_displays_players(&map.extra_data)
-                || (!filled && map.metadata == LOCATOR_MAP_METADATA);
-            !locked && !shows_players
-        }
+        CartographyMultiRecipe::Upgrade => !locked && !is_locator_map(map),
     }
+}
+
+/// Whether the map already shows players, by its metadata or its item data.
+fn is_locator_map(map: &NetworkItemStack) -> bool {
+    map.metadata == LOCATOR_MAP_METADATA || protocol::item_map_displays_players(&map.extra_data)
+}
+
+/// Edits a predicted stack's item data; `None` when that data is malformed.
+fn edit_stack(stack: &mut NetworkItemStack, edit: &protocol::ItemNbtEdit) -> Option<()> {
+    stack.extra_data = protocol::edit_item_extra(&stack.extra_data, edit)?;
+    stack.nbt_digest = Sha256::digest(&stack.extra_data).into();
+    Some(())
 }
 
 /// Resolve one screen cell through the current session registry.
@@ -232,8 +240,20 @@ impl InventorySession {
             .collect()
     }
 
-    /// The slot holding the cartography table's map input, preferring a filled map.
-    pub fn cartography_map_slot(&self) -> Option<u8> {
+    /// The cartography inputs holding a filled or empty map, first input first.
+    pub fn cartography_map_slots(&self) -> impl Iterator<Item = u8> {
+        [12u8, 13u8].into_iter().filter(move |&slot| {
+            item_in(self.ledger(), slot).is_some_and(|item| {
+                matches!(
+                    cartography_item(&item.identifier),
+                    CartographyItem::FilledMap | CartographyItem::EmptyMap
+                )
+            })
+        })
+    }
+
+    /// The slot holding the map a cartography operation changes, preferring a filled map.
+    fn cartography_map_slot(&self) -> Option<u8> {
         let ledger = self.ledger();
         let mut empty = None;
         for slot in [12u8, 13u8] {
@@ -334,7 +354,13 @@ impl InventorySession {
                         CartographyMode::Lock
                     }
                     CartographyMultiRecipe::Upgrade => {
-                        if !filled {
+                        if filled {
+                            let edit = protocol::ItemNbtEdit {
+                                map_displays_players: true,
+                                ..Default::default()
+                            };
+                            edit_stack(&mut output, &edit)?;
+                        } else {
                             output.metadata = LOCATOR_MAP_METADATA;
                         }
                         CartographyMode::LocatorMap
@@ -350,7 +376,7 @@ impl InventorySession {
         let recipe = self.cartography_shapeless_recipe()?;
         let declared = recipe.output.as_ref()?;
         let output = declared.stack();
-        let mode = if u32::from(declared.aux) == LOCATOR_MAP_METADATA {
+        let mode = if is_locator_map(&output) {
             CartographyMode::LocatorMap
         } else if ledger
             .negotiated_item_entry(declared.network_id)
@@ -375,20 +401,21 @@ impl InventorySession {
 
     /// The predicted cartography result with the text box name applied.
     pub fn predicted_cartography_output(&self, name: &str) -> Option<NetworkItemStack> {
+        self.named_cartography_plan(name).map(|plan| plan.output)
+    }
+
+    /// The current operation with the text box name applied to its predicted result.
+    pub fn named_cartography_plan(&self, name: &str) -> Option<CartographyPlan> {
         let mut plan = self.cartography_plan()?;
         let desired = (!name.is_empty()).then_some(name);
         if protocol::item_custom_name(&plan.output.extra_data).as_deref() != desired {
-            let extra = protocol::edit_item_extra(
-                &plan.output.extra_data,
-                &protocol::ItemNbtEdit {
-                    custom_name: Some(desired.map(str::to_owned)),
-                    ..Default::default()
-                },
-            )?;
-            plan.output.extra_data = extra;
-            plan.output.nbt_digest = Sha256::digest(&plan.output.extra_data).into();
+            let edit = protocol::ItemNbtEdit {
+                custom_name: Some(desired.map(str::to_owned)),
+                ..Default::default()
+            };
+            edit_stack(&mut plan.output, &edit)?;
         }
-        Some(plan.output)
+        Some(plan)
     }
 
     /// The recipe the open stonecutter, smithing or cartography screen applies now.
@@ -424,12 +451,12 @@ impl InventorySession {
         }
     }
 
-    /// The result the open screen previews before it is taken: the chosen
-    /// recipe's on the stonecutter, smithing and cartography tables, the
-    /// grid's recipe on a crafter.
+    /// The result the open screen previews before it is taken: the chosen recipe's on the
+    /// stonecutter and smithing table, the grid's recipe on a crafter. The cartography table
+    /// previews [`Self::predicted_cartography_output`].
     pub fn predicted_screen_output(&self, choice: Option<u32>) -> Option<protocol::RecipeOutput> {
         match self.ledger().window_kind()? {
-            WindowKind::Stonecutter | WindowKind::Smithing | WindowKind::Cartography => {
+            WindowKind::Stonecutter | WindowKind::Smithing => {
                 self.active_screen_recipe(choice)?.output.clone()
             }
             WindowKind::Crafter => {

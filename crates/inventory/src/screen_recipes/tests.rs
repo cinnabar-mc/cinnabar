@@ -551,9 +551,17 @@ fn open_cartography(
     session
 }
 
+/// The saved map every named fixture carries; predictions must not drop it.
+const MAP_ID: i64 = 266;
+
+/// Item data of a saved map with a custom name.
 fn named_map_extra(name: &str) -> Arc<[u8]> {
+    let mut map = vec![255, 255, 1, 10, 0, 0, 4, 8, 0];
+    map.extend_from_slice(b"map_uuid");
+    map.extend_from_slice(&MAP_ID.to_le_bytes());
+    map.extend_from_slice(&[0; 9]);
     protocol::edit_item_extra(
-        &[],
+        &map,
         &protocol::ItemNbtEdit {
             custom_name: Some(Some(name.to_owned())),
             ..Default::default()
@@ -660,6 +668,7 @@ fn cartography_inputs_select_the_native_mode_recipe_and_result() {
             protocol::item_custom_name(&output.extra_data).as_deref(),
             Some("New")
         );
+        assert_eq!(protocol::item_map_id(&output.extra_data), Some(MAP_ID));
     }
 
     let cases = [
@@ -708,6 +717,11 @@ fn cartography_inputs_select_the_native_mode_recipe_and_result() {
             (network_id, metadata, count),
             "{modifier}"
         );
+        assert_eq!(
+            protocol::item_map_id(&plan.output.extra_data),
+            Some(MAP_ID),
+            "{modifier}"
+        );
     }
 
     let plan = cartography_session(&[
@@ -743,6 +757,9 @@ fn cartography_inputs_select_the_native_mode_recipe_and_result() {
     );
     let cleared = session.predicted_cartography_output("").unwrap();
     assert_eq!(protocol::item_custom_name(&cleared.extra_data), None);
+    for output in [&renamed, &cleared] {
+        assert_eq!(protocol::item_map_id(&output.extra_data), Some(MAP_ID));
+    }
 }
 
 #[test]
@@ -758,11 +775,16 @@ fn cartography_falls_back_to_a_shapeless_recipe_when_multi_is_unavailable() {
     let plan = session.cartography_plan().unwrap();
     assert_eq!(plan.mode, CartographyMode::BasicMap);
     assert_eq!(plan.recipe_network_id, 4097);
+    assert!(
+        session.predicted_screen_output(None).is_none(),
+        "the plan a click takes is the only cartography preview"
+    );
 }
 
-/// The native table pictures no operation for a server recipe that makes no empty map.
+/// The native table pictures a server recipe by its result: a map that shows players, an empty
+/// map, or no operation for anything else.
 #[test]
-fn a_shapeless_recipe_for_another_item_selects_no_mode() {
+fn a_shapeless_recipes_result_selects_its_mode() {
     use protocol::test_support::recipes::{
         CraftingDataFixture, IngredientFixture, OutputFixture, RecipeFixture,
     };
@@ -772,31 +794,39 @@ fn a_shapeless_recipe_for_another_item_selects_no_mode() {
         .find(|entry| entry.identifier.as_ref() == "minecraft:filled_map")
         .unwrap()
         .network_id;
-    let recipe = RecipeFixture {
-        tag: "cartography_table".into(),
-        net_id: 7,
-        ..RecipeFixture::shapeless(
-            "test:zoom",
-            vec![
-                IngredientFixture::named("minecraft:filled_map", 0),
-                IngredientFixture::named("minecraft:paper", 0),
-            ],
-            vec![OutputFixture::new(filled_map, 1)],
-        )
-    };
     let plain: Arc<[u8]> = Arc::from([]);
-    let session = open_cartography(
-        CraftingDataFixture::clearing(vec![recipe]).update(),
-        &[
-            (12, "minecraft:filled_map", 0, Arc::clone(&plain)),
-            (13, "minecraft:paper", 0, Arc::clone(&plain)),
-        ],
-    );
-    let plan = session.cartography_plan().unwrap();
-    assert_eq!(
-        (plan.mode, plan.recipe_network_id, plan.output.network_id),
-        (CartographyMode::None, 7, filled_map)
-    );
+    for (user_data, mode) in [
+        (Vec::new(), CartographyMode::None),
+        (player_map_extra().to_vec(), CartographyMode::LocatorMap),
+    ] {
+        let recipe = RecipeFixture {
+            tag: "cartography_table".into(),
+            net_id: 7,
+            ..RecipeFixture::shapeless(
+                "test:zoom",
+                vec![
+                    IngredientFixture::named("minecraft:filled_map", 0),
+                    IngredientFixture::named("minecraft:paper", 0),
+                ],
+                vec![OutputFixture {
+                    user_data,
+                    ..OutputFixture::new(filled_map, 1)
+                }],
+            )
+        };
+        let session = open_cartography(
+            CraftingDataFixture::clearing(vec![recipe]).update(),
+            &[
+                (12, "minecraft:filled_map", 0, Arc::clone(&plain)),
+                (13, "minecraft:paper", 0, Arc::clone(&plain)),
+            ],
+        );
+        let plan = session.cartography_plan().unwrap();
+        assert_eq!(
+            (plan.mode, plan.recipe_network_id, plan.output.network_id),
+            (mode, 7, filled_map)
+        );
+    }
 }
 
 /// Item data marking a map as one that shows players.
@@ -805,6 +835,7 @@ fn player_map_extra() -> Arc<[u8]> {
     let mut extra = vec![255, 255, 1, 10, 0, 0, 1, name.len() as u8, 0];
     extra.extend_from_slice(name);
     extra.extend_from_slice(&[1, 0]);
+    extra.extend_from_slice(&[0; 8]);
     extra.into()
 }
 
@@ -838,6 +869,11 @@ fn cartography_refuses_locked_explorer_and_player_maps() {
         ("lock locked", ("filled_map", 6, &plain), "glass_pane"),
         ("upgrade locked", ("filled_map", 6, &plain), "compass"),
         ("upgrade player", ("filled_map", 0, &players), "compass"),
+        (
+            "upgrade filled locator",
+            ("filled_map", 2, &plain),
+            "compass",
+        ),
         ("upgrade locator", ("empty_map", 2, &plain), "compass"),
         ("upgrade marked", ("empty_map", 0, &players), "compass"),
     ] {
@@ -845,13 +881,28 @@ fn cartography_refuses_locked_explorer_and_player_maps() {
             let session = special_map_session(map_slot, map, modifier);
             assert_eq!(session.cartography_plan(), None, "{what}");
             assert_eq!(session.cartography_mode(), CartographyMode::None, "{what}");
-            assert!(
-                session.predicted_cartography_output("New").is_none()
-                    && session.predicted_screen_output(None).is_none(),
-                "{what}"
-            );
+            assert_eq!(session.predicted_cartography_output("New"), None, "{what}");
         }
     }
+}
+
+/// The predicted upgrade already shows players, so it takes no second compass.
+#[test]
+fn an_upgraded_map_refuses_another_compass() {
+    let named = named_map_extra("Old");
+    let upgraded = special_map_session(12, ("filled_map", 0, &named), "compass")
+        .predicted_cartography_output("Old")
+        .unwrap();
+    let extra = &upgraded.extra_data;
+    assert!(protocol::item_map_displays_players(extra));
+    assert_eq!(protocol::item_map_id(extra), Some(MAP_ID));
+    assert_eq!(protocol::item_custom_name(extra).as_deref(), Some("Old"));
+    assert_eq!(
+        upgraded.nbt_digest,
+        <[u8; 32]>::from(Sha256::digest(extra.as_ref()))
+    );
+    let again = special_map_session(12, ("filled_map", upgraded.metadata, extra), "compass");
+    assert_eq!(again.cartography_plan(), None);
 }
 
 #[test]

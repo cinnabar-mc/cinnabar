@@ -245,6 +245,11 @@ pub fn hovered_stack(
                     .anvil_output(player_runtime)
                     .map(|stack| (stack, None));
             }
+            Hit::CraftOutput if ledger.window_kind() == Some(protocol::WindowKind::Cartography) => {
+                return runtime
+                    .cartography_output(player_runtime)
+                    .map(|stack| (stack, None));
+            }
             Hit::CraftOutput if ledger.window_kind() == Some(protocol::WindowKind::Grindstone) => {
                 return runtime
                     .grindstone_output(player_runtime)

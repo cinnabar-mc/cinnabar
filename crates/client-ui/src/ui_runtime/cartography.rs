@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use inventory::{CartographyMode, inventory_ledger::InventoryTarget};
-use protocol::WindowKind;
+use protocol::{NetworkItemStack, WindowKind};
 
 use super::UiRuntime;
 
@@ -29,18 +29,45 @@ struct CartographyTargetIdentity {
 }
 
 impl UiRuntime {
-    /// The map input's custom name, preferring a retained server correction to its NBT.
-    fn cartography_target_name(
+    /// The result the table shows: the server's stated stack, else the prediction.
+    pub(super) fn cartography_output(
         &self,
         player_runtime: &player_state::PlayerState,
-        slot: u8,
-        stack: &protocol::NetworkItemStack,
-    ) -> Option<Arc<str>> {
+    ) -> Option<NetworkItemStack> {
+        self.inventory_ledger(player_runtime)
+            .created_output_stack()
+            .cloned()
+            .or_else(|| {
+                player_runtime
+                    .inventory
+                    .predicted_cartography_output(&self.screen_state().cartography_name)
+            })
+    }
+
+    /// The map the name box starts from and its custom name: the first input map with one,
+    /// else the first map. A retained server correction replaces the name in the item data.
+    fn cartography_named_map<'a>(
+        &self,
+        player_runtime: &'a player_state::PlayerState,
+    ) -> Option<(u8, &'a NetworkItemStack, Arc<str>)> {
         let ledger = self.inventory_ledger(player_runtime);
-        ledger
-            .presented_target_overlay(InventoryTarget::Craft(slot))
-            .and_then(|overlay| overlay.custom_name.clone())
-            .or_else(|| protocol::item_custom_name(&stack.extra_data))
+        let mut first = None;
+        for slot in player_runtime.inventory.cartography_map_slots() {
+            let target = InventoryTarget::Craft(slot);
+            let Some(stack) = ledger.target_stack(target).filter(|stack| stack.count > 0) else {
+                continue;
+            };
+            let name = ledger
+                .presented_target_overlay(target)
+                .and_then(|overlay| overlay.custom_name.clone())
+                .or_else(|| protocol::item_custom_name(&stack.extra_data))
+                .unwrap_or_default();
+            if !name.is_empty() {
+                return Some((slot, stack, name));
+            }
+            first = first.or(Some((slot, stack, name)));
+        }
+        first
     }
 
     /// Prefills the name box with the map's custom name whenever a different map is placed or
@@ -57,16 +84,8 @@ impl UiRuntime {
             .map_or(CartographyMode::None, |plan| plan.mode);
         let mode_changed = self.screen_state().cartography_mode != mode;
         // Inputs without a result have nothing to name.
-        let map = plan
-            .and_then(|_| player_runtime.inventory.cartography_map_slot())
-            .and_then(|slot| {
-                let stack = ledger
-                    .target_stack(InventoryTarget::Craft(slot))
-                    .filter(|stack| stack.count > 0)?
-                    .clone();
-                Some((slot, stack))
-            });
-        let Some((slot, stack)) = map else {
+        let map = plan.and_then(|_| self.cartography_named_map(player_runtime));
+        let Some((slot, stack, name)) = map else {
             if !mode_changed && self.screen_state().cartography_target.is_none() {
                 return false;
             }
@@ -97,12 +116,8 @@ impl UiRuntime {
         }
         let untouched =
             previous.is_some_and(|previous| state.cartography_name == previous.prefilled);
-        let name = self
-            .cartography_target_name(player_runtime, slot, &stack)
-            .unwrap_or_default()
-            .to_string();
         let changed_target_name =
-            !same_facts && previous.is_some_and(|previous| previous.prefilled != name);
+            !same_facts && previous.is_some_and(|previous| previous.prefilled != *name);
         let same_target = previous.is_some_and(|previous| {
             previous.target.slot == identity.slot
                 && previous.target.network_id == identity.network_id
@@ -115,10 +130,10 @@ impl UiRuntime {
         state.cartography_target = Some(CartographyNameState {
             target: identity,
             stated_name,
-            prefilled: name.clone(),
+            prefilled: name.to_string(),
         });
         if mode_changed || !same_target || untouched || changed_target_name {
-            state.cartography_name = name;
+            state.cartography_name = name.to_string();
         }
         true
     }
@@ -163,7 +178,7 @@ mod tests {
                 identity: SlotIdentity {
                     container: ContainerIdentity {
                         window_id: Some(protocol::UI_INVENTORY_WINDOW_ID),
-                        slot_type: Some(protocol::ui_slot_container_name(slot).unwrap()),
+                        slot_type: protocol::ui_slot_container_name(slot),
                         dynamic_id: None,
                     },
                     slot: u16::from(slot),
@@ -197,6 +212,7 @@ mod tests {
             entries: Arc::from([
                 entry("minecraft:filled_map", 10),
                 entry("minecraft:paper", 11),
+                entry("minecraft:empty_map", 12),
             ]),
         }
     }
@@ -214,6 +230,21 @@ mod tests {
             runtime_entity_id: -1,
         }));
         (runtime, player)
+    }
+
+    /// Commits a catalog holding only `recipe`.
+    fn advertise(
+        runtime: &mut UiRuntime,
+        player: &mut player_state::PlayerState,
+        recipe: protocol::CartographyMultiRecipe,
+    ) {
+        let update =
+            protocol::test_support::recipes::multi_recipe_update(recipe.uuid().as_u128(), 2866);
+        runtime
+            .enqueue_inventory_event(player, 1, 1, InventoryEvent::Recipes(update))
+            .unwrap();
+        runtime.synchronize_crafting_frontier(player, 1, Some((1, 0, Some(1))));
+        runtime.drain_pending_inventory(player);
     }
 
     #[test]
@@ -243,15 +274,11 @@ mod tests {
     #[test]
     fn another_operation_drops_typed_text_and_restores_the_map_name() {
         let (mut runtime, mut player) = cartography_runtime();
-        let extend = protocol::test_support::recipes::multi_recipe_update(
-            protocol::CartographyMultiRecipe::Extend.uuid().as_u128(),
-            2866,
+        advertise(
+            &mut runtime,
+            &mut player,
+            protocol::CartographyMultiRecipe::Extend,
         );
-        runtime
-            .enqueue_inventory_event(&mut player, 1, 1, InventoryEvent::Recipes(extend))
-            .unwrap();
-        runtime.synchronize_crafting_frontier(&mut player, 1, Some((1, 0, Some(1))));
-        runtime.drain_pending_inventory(&mut player);
         place(&mut runtime, &mut player, 12, named_map(30, "Old"));
         assert!(runtime.sync_cartography_name(&player));
 
@@ -277,6 +304,109 @@ mod tests {
             assert!(runtime.sync_cartography_name(&player), "{mode:?}");
             assert_eq!(runtime.screen_state().cartography_name, name, "{mode:?}");
         }
+    }
+
+    /// A copy starts from the first input map with a custom name, filled or empty.
+    #[test]
+    fn copying_prefills_from_the_first_named_map() {
+        let empty_map = |stack_id, name| NetworkItemStack {
+            network_id: 12,
+            ..named_map(stack_id, name)
+        };
+        for (first, second, name) in [
+            (named_map(30, ""), empty_map(31, "Blank"), "Blank"),
+            (empty_map(30, "Blank"), named_map(31, "Old"), "Blank"),
+            (empty_map(30, ""), named_map(31, "Old"), "Old"),
+            (named_map(30, "Old"), empty_map(31, "Blank"), "Old"),
+        ] {
+            let (mut runtime, mut player) = cartography_runtime();
+            advertise(
+                &mut runtime,
+                &mut player,
+                protocol::CartographyMultiRecipe::Clone,
+            );
+            place(&mut runtime, &mut player, 12, first);
+            place(&mut runtime, &mut player, 13, second);
+            assert_eq!(player.inventory.cartography_mode(), CartographyMode::Clone);
+            assert!(runtime.sync_cartography_name(&player));
+            assert_eq!(runtime.screen_state().cartography_name, name);
+        }
+    }
+
+    /// The hovered cell and the take agree on one stack. A take that leaves the same operation
+    /// keeps the typed name for the next one, as the native table does.
+    #[test]
+    fn hover_and_take_share_the_result_and_a_remaining_stack_keeps_the_name() {
+        let (mut runtime, mut player) = cartography_runtime();
+        let maps = NetworkItemStack {
+            count: 2,
+            ..named_map(30, "Old")
+        };
+        place(&mut runtime, &mut player, 12, maps);
+        assert!(runtime.sync_cartography_name(&player));
+        runtime.screen_state_mut().cartography_focused = true;
+        runtime.screen_state_mut().type_text(" New");
+        let hovered = take_hovered_output(&mut runtime, &mut player);
+        assert_eq!(
+            protocol::item_custom_name(&hovered.extra_data).as_deref(),
+            Some("Old New")
+        );
+        let ledger = runtime.inventory_ledger(&player);
+        let left = ledger.target_stack(InventoryTarget::Craft(12)).unwrap();
+        assert_eq!(left.count, 1);
+        runtime.sync_cartography_name(&player);
+        assert_eq!(runtime.screen_state().cartography_name, "Old New");
+    }
+
+    /// A result the server states is what the cell shows, hovers and hands over.
+    #[test]
+    fn a_server_stated_result_wins_over_the_prediction() {
+        let (mut runtime, mut player) = cartography_runtime();
+        place(&mut runtime, &mut player, 12, named_map(30, "Old"));
+        assert!(runtime.sync_cartography_name(&player));
+        let stated = named_map(70, "Stated");
+        place(
+            &mut runtime,
+            &mut player,
+            protocol::CREATED_OUTPUT_SLOT,
+            stated.clone(),
+        );
+        assert_eq!(take_hovered_output(&mut runtime, &mut player), stated);
+    }
+
+    /// Hovers the output cell, clicks it and checks the cursor received the hovered stack.
+    fn take_hovered_output(
+        runtime: &mut UiRuntime,
+        player: &mut player_state::PlayerState,
+    ) -> NetworkItemStack {
+        use crate::ui_runtime::{
+            inventory_drag::PointerAction, presentation::publish::hovered_stack,
+        };
+        use ui_screens::container_actions::InventoryCellHit;
+
+        runtime.screen_state_mut().hover = Some(InventoryCellHit::CraftOutput);
+        let (hovered, name) = hovered_stack(player, runtime).unwrap();
+        assert_eq!(name, None);
+        runtime
+            .try_pointer_action(player, PointerAction::Click(InventoryCellHit::CraftOutput))
+            .unwrap();
+        let taken = runtime.inventory_ledger(player).cursor_stack().unwrap();
+        assert_eq!(
+            (taken.network_id, taken.count, &taken.extra_data),
+            (hovered.network_id, hovered.count, &hovered.extra_data)
+        );
+        hovered
+    }
+
+    #[test]
+    fn closing_the_inventory_reports_the_released_name_box() {
+        let player = player_state::PlayerState::new(1);
+        let mut runtime = UiRuntime::new(1);
+        runtime.observe_inventory_window(&player);
+        assert!(!runtime.observe_inventory_window(&player));
+        runtime.screen_state_mut().cartography_focused = true;
+        assert!(runtime.observe_inventory_window(&player));
+        assert!(!runtime.screen_state().cartography_focused);
     }
 
     #[test]

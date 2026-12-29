@@ -658,17 +658,17 @@ impl UiRuntime {
             }
             Some(WindowKind::Cartography) => {
                 let name = self.screen_state().cartography_name.clone();
-                let plan = player_runtime
+                let mut plan = player_runtime
                     .inventory
-                    .cartography_plan()
+                    .named_cartography_plan(&name)
                     .ok_or(InventoryGestureError::InvalidRequest)?;
-                let output = player_runtime
-                    .inventory
-                    .predicted_cartography_output(&name)
-                    .ok_or(InventoryGestureError::InvalidRequest)?;
+                // A server-stated result is what the screen shows, so the take moves it.
+                if let Some(stated) = self.inventory_ledger(player_runtime).created_output_stack() {
+                    plan.output = stated.clone();
+                }
                 let craft = ScreenCraft::Cartography {
                     recipe_network_id: plan.recipe_network_id,
-                    output,
+                    output: plan.output,
                     name: std::sync::Arc::from(name),
                 };
                 self.inventory_ledger_mut(player_runtime)
