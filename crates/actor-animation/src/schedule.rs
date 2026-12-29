@@ -63,23 +63,19 @@ impl ActorAnimationStore {
         exempt: Option<u64>,
         admit: impl Fn(&A) -> bool,
     ) -> bool {
-        // Almost every rig is initialized, so that is settled before looking up its actor.
-        self.rigs
-            .iter()
-            .filter(|(_, state)| !state.initialized)
-            .any(|(lifetime, state)| {
-                actors.get(&lifetime.runtime_id).is_some_and(|actor| {
-                    admit(actor)
-                        && initially_admitted(
-                            state,
-                            actor,
-                            view,
-                            exempt,
-                            self.assets.as_deref(),
-                            self.pack.as_ref(),
-                        )
-                })
+        self.rigs.pending().any(|(lifetime, state)| {
+            actors.get(&lifetime.runtime_id).is_some_and(|actor| {
+                admit(actor)
+                    && initially_admitted(
+                        state,
+                        actor,
+                        view,
+                        exempt,
+                        self.assets.as_deref(),
+                        self.pack.as_ref(),
+                    )
             })
+        })
     }
 
     /// [`Self::advance_tick`] with each context built in two parts, so a rig outside the view
@@ -184,23 +180,30 @@ impl ActorAnimationStore {
         let completed_tick = *completed_tick;
         let mut ordered: Vec<(ActorLifetimeId, &mut ActorRigState)> = if refresh_view {
             let local = refresh_local.and_then(|id| runtime_to_lifetime.get(&id).copied());
-            // Only the admitted rigs change, so only they take a new presentation revision.
-            rigs.iter_mut_where(|lifetime, state| {
-                Some(*lifetime) == local
-                    || (initialize_new
-                        && actors.get(&lifetime.runtime_id).is_some_and(|actor| {
-                            initially_admitted(
-                                state,
-                                actor,
-                                view,
-                                exempt,
-                                Some(&assets),
-                                pack.as_ref(),
-                            )
-                        }))
-            })
-            .map(|(lifetime, state)| (*lifetime, state))
-            .collect()
+            if !initialize_new || rigs.pending().next().is_none() {
+                local
+                    .and_then(|id| rigs.get_mut(&id).map(|state| (id, state)))
+                    .into_iter()
+                    .collect()
+            } else {
+                // Only the admitted rigs take a new presentation revision.
+                rigs.iter_mut_where(|lifetime, state| {
+                    Some(*lifetime) == local
+                        || (!state.initialized
+                            && actors.get(&lifetime.runtime_id).is_some_and(|actor| {
+                                initially_admitted(
+                                    state,
+                                    actor,
+                                    view,
+                                    exempt,
+                                    Some(&assets),
+                                    pack.as_ref(),
+                                )
+                            }))
+                })
+                .map(|(lifetime, state)| (*lifetime, state))
+                .collect()
+            }
         } else {
             rigs.iter_mut()
                 .map(|(lifetime, state)| (*lifetime, state))
@@ -390,6 +393,7 @@ impl ActorAnimationStore {
         for index in warm_failed {
             jobs[index].state.culled = false;
         }
+        rigs.retire_presented();
         let starved = ledger.starved;
         clip_events::publish(
             &assets,

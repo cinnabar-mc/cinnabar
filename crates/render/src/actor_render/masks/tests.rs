@@ -259,6 +259,8 @@ fn mask_selection_suppresses_failed_actor_uploads_and_recovers() {
 
     let mut next = control;
     next.rig.frame_generation += 1;
+    // Identical instances need no upload, so advance the blend before injecting the failure.
+    std::sync::Arc::make_mut(&mut next.rig.instances)[0].partial_tick = 0.5;
     let fault = gpu_allocation::inject(|owner, _| owner == "actor instance and bone upload");
     assert!(draw_frame(&mut app, &next).is_empty());
     let gpu = app.sub_app(RenderApp).world().resource::<ActorGpu>();
