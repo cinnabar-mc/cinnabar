@@ -254,16 +254,6 @@ fn control_effects_are_exposed_only_after_older_heavy_sequence_commits_in_fifo_o
         controls.as_slice(),
         [
             super::CommittedControlEvent::MovePlayer { sequence: 2, .. },
-            super::CommittedControlEvent::LocalMovementFlags {
-                sequence: 3,
-                replacement: true,
-                ..
-            },
-            super::CommittedControlEvent::LocalMovementSpeed {
-                sequence: 3,
-                dimension: 1,
-                ..
-            },
             super::CommittedControlEvent::ChangeDimension { sequence: 3, .. },
         ]
     ));

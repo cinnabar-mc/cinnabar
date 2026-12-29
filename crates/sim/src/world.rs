@@ -120,6 +120,8 @@ pub struct CollisionRegistry {
     blocks: Arc<physics_table::PhysicsTable>,
     shape_state_ids: Arc<HashMap<[u8; 32], [u32; 2]>>,
     air_runtime_id: u32,
+    /// The block movement meets in a section that has not arrived, when the registry has one.
+    unloaded_section_runtime_id: Option<u32>,
     collision_halo: [(i32, i32); 3],
     offset_halo: [(i32, i32); 3],
     selection_halo: selection::halo::SelectionHalo,
@@ -138,6 +140,8 @@ struct BlockPhysics {
     one_way: bool,
     raises_occupant: bool,
     end_gateway: bool,
+    /// An open lid stretches the block's collision box.
+    shulker_box: bool,
     flow: Option<FlowBlockFacts>,
     /// Shared among every state registered with bit-identical shapes.
     shapes: Arc<[Aabb]>,
@@ -202,6 +206,7 @@ impl CollisionRegistry {
             blocks: Arc::new(physics_table::PhysicsTable::new(identity.id_space)),
             shape_state_ids: Arc::new(HashMap::new()),
             air_runtime_id: 0,
+            unloaded_section_runtime_id: None,
             collision_halo: [(0, 0); 3],
             offset_halo: [(0, 0); 3],
             selection_halo: selection::halo::SelectionHalo::default(),
@@ -216,6 +221,12 @@ impl CollisionRegistry {
 
     pub fn set_air_runtime_id(&mut self, runtime_id: u32) {
         self.air_runtime_id = runtime_id;
+    }
+
+    /// Sets the block that stands in for a missing section of a column that has arrived. Movement
+    /// waits at such a section without one.
+    pub fn set_unloaded_section_runtime_id(&mut self, runtime_id: u32) {
+        self.unloaded_section_runtime_id = Some(runtime_id);
     }
 
     pub fn register(
@@ -306,6 +317,7 @@ impl CollisionRegistry {
                 one_way: false,
                 raises_occupant: false,
                 end_gateway: false,
+                shulker_box: false,
                 flow: None,
                 shapes,
                 pick_shapes: None,
@@ -518,7 +530,8 @@ pub struct PaletteWorld<'a> {
     unloaded_collision_barriers: bool,
     actor_colliders: Option<std::sync::Arc<[ActorCollider]>>,
     mobs: Vec<Aabb>,
-    dimension_bottom: Option<i32>,
+    /// The block rows the dimension has, when known.
+    dimension_rows: Option<std::ops::Range<i32>>,
     /// Resolves the block states of the cell overlays the interaction ray also picks; without
     /// it overlays cannot be picked.
     overlay_ids: Option<&'a (dyn world::BlockIds + Sync)>,
@@ -600,7 +613,7 @@ impl<'a> PaletteWorld<'a> {
             unloaded_collision_barriers: false,
             actor_colliders: None,
             mobs: Vec::new(),
-            dimension_bottom: None,
+            dimension_rows: None,
             overlay_ids: None,
         }
     }
@@ -623,11 +636,12 @@ impl<'a> PaletteWorld<'a> {
         self
     }
 
-    /// Adds the solid floor under the dimension whose lowest block row is `bottom`, and retains
-    /// it in prediction snapshots. Without it, terrain below the dimension has no floor.
+    /// Sets the block rows the dimension has, and retains them in prediction snapshots. Movement
+    /// meets air outside them, down to a solid floor under the dimension. Without them, missing
+    /// sections block it at every height and there is no floor.
     #[must_use]
-    pub fn with_dimension_floor(mut self, bottom: i32) -> Self {
-        self.dimension_bottom = Some(bottom);
+    pub fn with_dimension_rows(mut self, rows: std::ops::Range<i32>) -> Self {
+        self.dimension_rows = Some(rows);
         self
     }
 
@@ -690,8 +704,8 @@ impl<'a> PaletteWorld<'a> {
 
 impl CollisionWorld for PaletteWorld<'_> {
     /// Keeps absent-column material fallbacks confined to neighbouring travel regions.
-    fn ensure_movement_origin(&self, feet: Vec3) -> Result<(), WorldQueryError> {
-        self.require_movement_origin(feet)
+    fn ensure_movement_origin(&self, position: Vec3) -> Result<(), WorldQueryError> {
+        self.require_movement_origin(position)
     }
 
     fn registry_identity(&self) -> CollisionRegistryIdentity {

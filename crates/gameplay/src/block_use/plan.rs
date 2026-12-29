@@ -356,8 +356,7 @@ impl UseScene<'_, '_> {
     /// The current dimension's build heights, or `None` before its range is known.
     fn build_height(&self) -> Option<Range<i32>> {
         let range = self.world.dimension_range(self.world.current_dimension())?;
-        let bottom = range.base_sub_chunk_y;
-        Some(bottom * 16..(bottom + range.sub_chunk_count as i32) * 16)
+        Some(range.block_rows())
     }
 
     /// The cell a seed item plants into and its crop's default state.

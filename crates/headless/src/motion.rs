@@ -79,11 +79,18 @@ impl Motion {
                 flags, replacement, ..
             } => {
                 if replacement {
-                    facts.clear_actor_movement_authority(session);
+                    facts.clear_actor_movement_flags(session);
                 }
                 facts.apply_local_movement_flags(session, flags);
             }
-            CommittedControlEvent::LocalMovementSpeed { modifiers, .. } => {
+            CommittedControlEvent::LocalMovementSpeed {
+                modifiers,
+                replacement,
+                ..
+            } => {
+                if replacement {
+                    facts.clear_movement_modifiers(session);
+                }
                 facts.apply_movement_modifiers(session, modifiers);
             }
             CommittedControlEvent::ClientInputLocks { locks, .. } => {

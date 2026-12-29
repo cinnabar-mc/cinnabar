@@ -3,7 +3,10 @@ use render_model::{PresentModeKind, SurfacePresentModes};
 
 use super::*;
 
+/// Metal presenting from the render thread.
 const METAL: SurfacePresentModes = SurfacePresentModes::FIFO_ONLY.with(PresentModeKind::Immediate);
+/// Metal presenting asynchronously, the macOS default.
+const ASYNC_METAL: SurfacePresentModes = METAL.with(PresentModeKind::Mailbox);
 const MAILBOX_ONLY: SurfacePresentModes =
     SurfacePresentModes::FIFO_ONLY.with(PresentModeKind::Mailbox);
 
@@ -402,6 +405,23 @@ fn saved_vsync_off_prefers_immediate_over_mailbox() {
     publish_capabilities(&app, MAILBOX_ONLY.with(PresentModeKind::Immediate));
     publish_video(&mut app, |video| video.vsync = render_api::VsyncMode::Off);
     assert_eq!(primary_present_mode(&mut app), PresentMode::Immediate);
+}
+
+/// On macOS each VSync choice reaches a different presenter, as on other desktops.
+#[test]
+fn asynchronous_metal_gives_each_vsync_choice_its_own_mode() {
+    use render_api::VsyncMode::{Off, OffNoTearing, On};
+    let mut app = vsync_app(PresentModeRuntime::from_startup(false, false, false, false));
+    publish_capabilities(&app, ASYNC_METAL);
+    for (mode, expected) in [
+        (OffNoTearing, PresentMode::Mailbox),
+        (On, PresentMode::Fifo),
+        (Off, PresentMode::Immediate),
+        (OffNoTearing, PresentMode::Mailbox),
+    ] {
+        publish_video(&mut app, |video| video.vsync = mode);
+        assert_eq!(primary_present_mode(&mut app), expected, "{mode:?}");
+    }
 }
 
 /// Both VSync-off choices fall back across nonblocking modes and keep FIFO as the last resort.

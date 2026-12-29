@@ -322,6 +322,18 @@ pub(crate) fn arm_resumable<T>(store: &mut Store<T>, fuel: u64, epoch_yields: bo
     Ok(())
 }
 
+/// Arms a resumable frame callback driven to completion without a frame scheduler.
+/// Neither fuel slices nor wall-clock epoch ticks yield, because nothing observes a yield
+/// and fuel alone bounds execution.
+pub(crate) fn arm_unscheduled<T>(store: &mut Store<T>, fuel: u64) -> Result<()> {
+    store.set_hostcall_fuel(HOSTCALL_BYTES);
+    store.set_fuel(fuel)?;
+    store.fuel_async_yield_interval(None)?;
+    store.epoch_deadline_callback(|_| Ok(UpdateDeadline::Continue(1)));
+    store.set_epoch_deadline(1);
+    Ok(())
+}
+
 /// Rounds a positive remaining duration up to whole ticker periods.
 fn epoch_ticks(duration: Duration) -> u64 {
     duration.as_nanos().div_ceil(EPOCH_PERIOD.as_nanos()) as u64

@@ -356,7 +356,6 @@ impl WorldAuthority {
         self.local.local_actor_position = None;
         self.form_dimension_epoch = sequence;
         // Its coordinates named a block in the dimension just left.
-        self.publish_local_actor_replacement(sequence);
         self.publish_local_mount_change(sequence, previous_mount);
     }
     /// The mount an actor rides as the client shows it; the local player rides none once it

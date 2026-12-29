@@ -277,6 +277,7 @@ impl Terrain {
         self.order.clear();
         // Replies still on their way name no pending column, so they are skipped.
         self.replies.clear();
+        self.authority.clear_block_events();
         self.authority
             .commit_dimension_change(self.motion.sequence, change);
         self.interactions.item_use.cancel_for_respawn();
@@ -453,20 +454,47 @@ impl Terrain {
         let key = SubChunkKey::new(update.dimension, x >> 4, y >> 4, z >> 4);
         if self.authority.terrain().is_sub_chunk_loaded(key) {
             let ids = self.authority.decode_ids(update.dimension);
-            self.authority.update_block(
+            let update = world::BlockUpdate {
+                x: (x & 15) as u8,
+                y: (y & 15) as u8,
+                z: (z & 15) as u8,
+                layer: update.layer.try_into()?,
+                runtime_id: ids.resolve(update.network_id),
+            };
+            // The server never sends the water that a block placed into it keeps.
+            let prepared = client_world::ingestion::prepare_block_mutation(
                 key,
-                world::BlockUpdate {
-                    x: (x & 15) as u8,
-                    y: (y & 15) as u8,
-                    z: (z & 15) as u8,
-                    layer: update.layer.try_into()?,
-                    runtime_id: ids.resolve(update.network_id),
-                },
+                self.authority.terrain().sub_chunk_ref(key),
+                &[update],
                 ids.air(),
+                self.authority.network_id_mode(),
             )?;
+            self.authority
+                .commit_prepared_block_updates(vec![prepared])?;
         }
         Ok(())
     }
+
+    /// Stores live block entity data. Returns false for data that is unusable, outside the
+    /// dimension's height or for terrain that is not loaded.
+    fn update_block_entity(&mut self, update: &protocol::BlockEntityUpdateEvent) -> bool {
+        let [x, y, z] = update.position;
+        let key = world::BlockEntityKey::new(update.dimension, x, y, z);
+        // A loaded column also counts as loaded outside the dimension's height.
+        let in_height = self
+            .authority
+            .dimension_range(key.dimension)
+            .is_some_and(|range| range.contains_block_y(y));
+        in_height
+            && self
+                .authority
+                .terrain()
+                .is_sub_chunk_loaded(key.sub_chunk())
+            && world::DecodedBlockEntities::decode_live(key, &update.nbt)
+                .and_then(|nbt| self.authority.commit_block_entity_update(key, nbt))
+                .is_ok()
+    }
+
     pub fn apply(&mut self, event: WorldEvent, physics: &PhysicsCollisionRegistries) -> Result<()> {
         match event {
             WorldEvent::LevelChunk(event) => self.column(&event, &event.payload)?,
@@ -504,8 +532,9 @@ impl Terrain {
                     match entry.result {
                         SubChunkResult::Success { payload } => {
                             let ids = self.authority.decode_ids(key.dimension);
-                            self.authority
-                                .commit_sub_chunk(key, world::SubChunk::decode(&payload, &ids))?;
+                            // Block entities follow the blocks in the same reply.
+                            let decoded = world::DecodedSubChunk::decode(key, &payload, &ids);
+                            self.authority.commit_decoded_sub_chunk(key, decoded)?;
                         }
                         SubChunkResult::AllAir => {
                             self.authority.apply_all_air(key)?;
@@ -572,6 +601,14 @@ impl Terrain {
                 self.ignore(&event);
                 self.apply_ordered(event);
             }
+            WorldEvent::BlockEntityUpdate(update) => {
+                if !self.update_block_entity(&update) {
+                    self.count_ignored("BlockEntityUpdate".into());
+                }
+            }
+            WorldEvent::BlockEvent(event) => self
+                .authority
+                .consume_block_event(self.motion.sequence, event),
             WorldEvent::NetworkStackLatency(time) => self.latency_probe = Some(time),
             WorldEvent::ChangeDimension(change) => self.change_dimension(change),
             WorldEvent::Respawn(respawn) => {
@@ -583,8 +620,6 @@ impl Terrain {
             | WorldEvent::BiomeDefinitions(_)
             | WorldEvent::ChunkResync(_)
             | WorldEvent::SubChunkReplyAdmission(_)
-            | WorldEvent::BlockEntityUpdate(_)
-            | WorldEvent::BlockEvent(_)
             | WorldEvent::MapData(_)
             | WorldEvent::OpenSign(_)
             | WorldEvent::OpenCommandBlock(_)
@@ -746,6 +781,10 @@ impl Terrain {
             &interactions.item_use,
             hold,
         )?;
+        // Piston arms and shulker box lids move with the player's own ticks.
+        if let Some(state) = scene.motion.physics.state() {
+            scene.world.set_simulation_tick(state.tick)?;
+        }
         if !frozen {
             interactions.attack(&mut scene)?;
         }
@@ -790,7 +829,7 @@ fn collision_world<'a>(
     )
     .with_actor_colliders(colliders);
     match authority.dimension_range(dimension) {
-        Some(range) => world.with_dimension_floor(range.base_sub_chunk_y.saturating_mul(16)),
+        Some(range) => world.with_dimension_rows(range.block_rows()),
         None => world,
     }
 }

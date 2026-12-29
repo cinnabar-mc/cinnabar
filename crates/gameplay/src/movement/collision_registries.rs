@@ -348,6 +348,12 @@ impl PhysicsCollisionRegistries {
                 {
                     registry.set_raises_occupant(id);
                 }
+                if record
+                    .traits
+                    .contains(assets::registry::BlockTraits::SHULKER_BOX)
+                {
+                    registry.set_shulker_box(id);
+                }
                 if record.name.as_ref() == assets::facts::block::BORDER_IDENTIFIER {
                     registry.set_full_height(id);
                 }
@@ -404,6 +410,9 @@ impl PhysicsCollisionRegistries {
                 }
                 if shapes.flags.contains(assets::block_shapes::ShapeFlags::AIR) {
                     registry.set_air_runtime_id(id);
+                }
+                if record.name.as_ref() == assets::facts::block::UNLOADED_SECTION_IDENTIFIER {
+                    registry.set_unloaded_section_runtime_id(id);
                 }
             }
             if record.name.as_ref() != RESERVED_BLOCK_NAME {

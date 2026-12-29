@@ -13,6 +13,8 @@ use assets::entity::mount::{MountBody, MountSlots};
 use inventory::inventory_ledger::{ANVIL_TARGET_SLOT, InventoryTarget};
 use ui::IconRef;
 
+mod cartography;
+
 /// Beacon power buttons by collection: `(name, effect id, secondary)`.
 const BEACON_POWERS: [(&str, i32, bool); 6] = [
     ("speed", 1, false),
@@ -145,7 +147,7 @@ pub(crate) fn station_controls(
         WindowKind::Stonecutter => data.set_collection("stones", stones(source, frame)),
         WindowKind::Beacon => beacon_buttons(data, source),
         WindowKind::Loom => loom_controls(source, data),
-        WindowKind::Cartography => data.set_global("#is_none_mode", Scalar::Bool(true)),
+        WindowKind::Cartography => cartography::controls(source, frame.recipe_output, data),
         WindowKind::Crafter => crafter_controls(data, source, frame),
         WindowKind::Trade { .. } => crate::trading::data(source, data),
         _ => {}
@@ -287,6 +289,9 @@ pub(crate) fn widget_hit(screen: &str, region: &HitRegion) -> Option<Widget> {
             Widget::EnchantOption(u8::try_from(index).ok()?)
         }
         ("anvil.anvil_screen", _) if region.kind == HitKind::EditBox => Widget::AnvilName,
+        ("cartography.cartography_screen", _) if region.kind == HitKind::EditBox => {
+            Widget::CartographyName
+        }
         ("loom.loom_screen", Some("patterns")) => Widget::LoomPatternAt(u8::try_from(index).ok()?),
         ("stonecutter.stonecutter_screen", Some("stones")) if index < STONECUTTER_CELLS => {
             Widget::StonecutterRecipe(u8::try_from(index).ok()?)
@@ -725,6 +730,8 @@ pub(crate) mod banner_tests {
                 mount_equipment: Default::default(),
                 anvil_name: "",
                 anvil_caret: None,
+                cartography_name: "",
+                cartography_caret: None,
                 anvil_cost: None,
                 recipe_choice: None,
                 beacon: (0, 0),

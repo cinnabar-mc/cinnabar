@@ -404,7 +404,19 @@ impl LocalPhysicsController {
         });
     }
 
-    pub(in crate::movement) fn take_actor_data(&mut self) -> Vec<ActorData> {
+    /// Applies the queued actor flags and sizes in the order they arrived.
+    pub(in crate::movement) fn apply_actor_data(&mut self) {
+        for data in self.take_actor_data() {
+            if let Some(edited) = self.apply_server_movement_flags(data.tick, data.flags) {
+                self.note_edit(edited, Edit::Noted);
+            }
+            if let Some(dimensions) = data.dimensions {
+                self.note_server_dimensions(dimensions);
+            }
+        }
+    }
+
+    pub(super) fn take_actor_data(&mut self) -> Vec<ActorData> {
         std::mem::take(&mut self.corrections.writes.actor_data)
     }
 

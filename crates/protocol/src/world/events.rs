@@ -34,6 +34,16 @@ pub struct DimensionRange {
 }
 
 impl DimensionRange {
+    /// The block heights the dimension has.
+    #[must_use]
+    pub fn block_rows(self) -> std::ops::Range<i32> {
+        let bottom = self.base_sub_chunk_y.saturating_mul(16);
+        let height = i32::try_from(self.sub_chunk_count)
+            .unwrap_or(i32::MAX)
+            .saturating_mul(16);
+        bottom..bottom.saturating_add(height)
+    }
+
     /// Whether the dimension has a block at height `y`.
     #[must_use]
     pub fn contains_block_y(self, y: i32) -> bool {

@@ -227,3 +227,24 @@ fn a_refused_respawn_completion_stays_owed() -> Result<()> {
     assert!(!terrain.lifecycle.input_held());
     Ok(())
 }
+
+/// A block event of the old dimension says nothing about the block at its position in the new one.
+#[test]
+fn a_dimension_change_forgets_block_events() -> Result<()> {
+    let mut terrain = fixture()?;
+    let physics = registries()?;
+    let position = [0; 3];
+    terrain.apply(
+        WorldEvent::BlockEvent(protocol::BlockEventEvent {
+            dimension: 0,
+            position,
+            event_type: 1,
+            event_value: 1,
+        }),
+        &physics,
+    )?;
+    assert!(terrain.authority.block_event_cue(position).is_some());
+    terrain.apply(enter(1), &physics)?;
+    assert!(terrain.authority.block_event_cue(position).is_none());
+    Ok(())
+}
