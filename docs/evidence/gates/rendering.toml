@@ -106,7 +106,7 @@ open = [
 
 [[area]]
 title = "Graphics adapter selection"
-built = "Adapters rank by power preference, device type, backend order and blocklist, then a measured preference orders one GPU's own APIs (Vulkan first on AMD Polaris under Windows); failures advance through all candidates with one retry, and cancelled startups write no sentinel."
+built = "Adapters rank by power preference, device type, backend order and blocklist, then the winning GPU starts with its measured API if it has one (Vulkan on AMD Polaris under Windows); failures advance through all candidates with one retry, and cancelled startups write no sentinel."
 
 # Lighting, sky, fog and weather
 [[gap]]

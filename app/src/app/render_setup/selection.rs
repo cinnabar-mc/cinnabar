@@ -71,16 +71,17 @@ pub(super) fn summary(
         (None, Some(api)) => format!("{api:?} from the Video setting"),
         (None, None) => "Auto".to_owned(),
     };
+    let automatic = policy.preference.map_or_else(
+        || "the first working API in automatic order".to_owned(),
+        |reason| format!("preferred for this GPU: {reason}"),
+    );
     let why = match fallback {
         Some(fallback) => format!(
-            "Auto fallback because {:?} cannot be used: {}",
+            "Auto fallback because {:?} cannot be used: {}; {automatic}",
             fallback.requested, fallback.reason
         ),
         None if environment.is_some() || video.is_some() => "the requested API".to_owned(),
-        None => policy.preference.map_or_else(
-            || "the first working API in automatic order".to_owned(),
-            |reason| format!("preferred for this GPU: {reason}"),
-        ),
+        None => automatic,
     };
     let mut summary =
         format!("Renderer API: requested {requested}; using {chosen:?}; reason: {why}");
@@ -92,13 +93,22 @@ pub(super) fn summary(
         summary.push_str("; skipped ");
         summary.push_str(rule);
     }
+    for unusable in &policy.unusable {
+        summary.push_str("; cannot use ");
+        summary.push_str(unusable);
+    }
     if !policy.failed.is_empty() {
         summary.push_str("; could not start ");
         summary.push_str(&policy.failed.join(", "));
     }
     for backend in &policy.excluded {
+        let action = if *backend == chosen {
+            "retried"
+        } else {
+            "excluded"
+        };
         summary.push_str(&format!(
-            "; excluded {backend:?} because {}",
+            "; {action} {backend:?}: {}",
             launcher::graphics_backend::PREVIOUS_FAILURE_REASON
         ));
     }
@@ -145,11 +155,11 @@ pub(super) struct Candidate<T> {
     pub backend: Backend,
     pub identity: Adapter,
     pub device_type: wgpu::DeviceType,
-    /// The operating system's identifier for the GPU, equal across the APIs that list it.
+    /// The operating system's identifier for the GPU, equal in every API that lists it.
     pub luid: Option<u64>,
     /// The adapter, API and driver rule that make Auto prefer other hardware.
     pub driver_rule: Option<String>,
-    /// Why Auto tries this API before the GPU's others.
+    /// Why Auto tries this API first if its GPU ranks first.
     pub preference: Option<&'static str>,
     pub native: T,
 }
@@ -208,8 +218,10 @@ pub(super) struct AutoPolicy {
     used: Option<String>,
     /// Why the adapter in use runs this API before its others.
     preference: Option<&'static str>,
-    /// APIs left out after a renderer failure in an earlier launch.
+    /// APIs a renderer failure in an earlier launch excluded, even if a later pass retried them.
     excluded: Vec<Backend>,
+    /// APIs and adapters that failed before a device could be tried, and why.
+    unusable: Vec<String>,
     /// The adapter and API in use, or being tried.
     current: Option<String>,
     /// Adapters and APIs that were tried before the one in use.
@@ -219,11 +231,18 @@ pub(super) struct AutoPolicy {
 impl AutoPolicy {
     /// Records the allowed APIs that this pass leaves out of `order`.
     pub(super) fn exclude(&mut self, allowed: &[Backend], order: &[Backend]) {
-        self.excluded = allowed
-            .iter()
-            .copied()
-            .filter(|backend| !order.contains(backend))
-            .collect();
+        for backend in allowed {
+            if !order.contains(backend) && !self.excluded.contains(backend) {
+                self.excluded.push(*backend);
+            }
+        }
+    }
+
+    /// Records an API or adapter that cannot be tried; a retry probes it again.
+    pub(super) fn unusable(&mut self, failure: &str) {
+        if !self.unusable.iter().any(|known| known == failure) {
+            self.unusable.push(failure.to_owned());
+        }
     }
 
     /// Applies the shipped API preferences and driver rules to a candidate; explicit APIs bypass
@@ -289,8 +308,8 @@ fn device_rank(kind: wgpu::DeviceType, preference: wgpu::PowerPreference) -> u8 
 }
 
 /// Ranks hardware ahead of software and flagged drivers behind other hardware, then device types by
-/// power preference and APIs by the platform's default order. Only then does a preferred API move
-/// ahead of the same GPU's other APIs.
+/// power preference and APIs by the platform's default order. The winning GPU then starts with its
+/// preferred API.
 pub(super) fn rank<T>(
     candidates: &mut [Candidate<T>],
     platform: Platform,
@@ -307,43 +326,24 @@ pub(super) fn rank<T>(
                 .position(|backend| *backend == candidate.backend),
         )
     });
-    apply_preferences(candidates);
+    prefer_api(candidates);
 }
 
-/// Moves each preferred API directly ahead of its GPU's best-ranked other API. GPUs keep their
-/// order, and a preferred API that fails is followed by the same GPU's default.
-fn apply_preferences<T>(candidates: &mut [Candidate<T>]) {
-    for index in 0..candidates.len() {
-        let preferred = &candidates[index];
-        if preferred.preference.is_none() || preferred.driver_rule.is_some() {
-            continue;
-        }
-        let other = candidates[..index].iter().position(|other| {
-            other.backend != preferred.backend
-                && other.driver_rule.is_none()
-                && same_gpu(candidates, other, preferred)
-        });
-        if let Some(other) = other {
-            candidates[other..=index].rotate_right(1);
-        }
+/// Moves the winning GPU's preferred API to the front, directly ahead of that GPU's default. All
+/// other candidates keep their order, so no other GPU gains or loses a place.
+fn prefer_api<T>(candidates: &mut [Candidate<T>]) {
+    let preferred = candidates.iter().position(|candidate| {
+        candidate.preference.is_some()
+            && candidate.driver_rule.is_none()
+            && candidate.luid.is_some()
+            && candidate.luid == candidates[0].luid
+    });
+    if let Some(index) = preferred {
+        candidates[..=index].rotate_right(1);
     }
-}
-
-/// Whether two APIs listed the same GPU. Without both LUIDs, matching PCI IDs count only if each
-/// API lists one such GPU, so identical cards keep their order.
-fn same_gpu<T>(candidates: &[Candidate<T>], a: &Candidate<T>, b: &Candidate<T>) -> bool {
-    if let (Some(a), Some(b)) = (a.luid, b.luid) {
-        return a == b;
+    for other in candidates.iter_mut().skip(usize::from(preferred.is_some())) {
+        other.preference = None;
     }
-    let pci = |candidate: &Candidate<T>| (candidate.identity.vendor, candidate.identity.device);
-    let listed_once = |backend: Backend| {
-        candidates
-            .iter()
-            .filter(|other| other.backend == backend && pci(other) == pci(a))
-            .count()
-            == 1
-    };
-    pci(a) == pci(b) && listed_once(a.backend) && listed_once(b.backend)
 }
 
 /// Tries every ranked candidate, retaining a sentinel for native creation and cleanup.

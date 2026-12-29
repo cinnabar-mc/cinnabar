@@ -268,19 +268,10 @@ fn windows_auto_starts_only_polaris_with_vulkan() {
     }
 }
 
-/// The GPUs of a ranking, each at its best position.
-fn gpus(order: impl IntoIterator<Item = Option<u64>>) -> Vec<Option<u64>> {
-    let mut gpus = Vec::new();
-    for gpu in order {
-        if !gpus.contains(&gpu) {
-            gpus.push(gpu);
-        }
-    }
-    gpus
-}
-
+/// Comparing whole orders matters: a later place decides which GPU wins once an earlier one fails.
 #[test]
-fn preferring_vulkan_on_polaris_never_changes_the_order_of_gpus() {
+fn preferring_vulkan_moves_only_a_winning_polaris_gpu() {
+    let polaris_vulkan = (Backend::Vulkan, Some(1));
     for (kind, vendor, device) in [
         (INTEGRATED, INTEL_PCI_VENDOR, 0x4680),
         (INTEGRATED, AMD_PCI_VENDOR, 0x1638),
@@ -305,17 +296,17 @@ fn preferring_vulkan_on_polaris_never_changes_the_order_of_gpus() {
             ] {
                 let mut unpreferred = hardware();
                 rank(&mut unpreferred, Platform::Windows, power);
-                let order = auto_order(hardware(), power);
+                let mut expected: Vec<_> =
+                    unpreferred.iter().map(|a| (a.backend, a.luid)).collect();
+                if expected[0] == (Backend::Dx12, Some(1)) {
+                    expected.retain(|entry| *entry != polaris_vulkan);
+                    expected.insert(0, polaris_vulkan);
+                }
                 assert_eq!(
-                    gpus(order.iter().map(|(_, luid)| *luid)),
-                    gpus(unpreferred.iter().map(|a| a.luid)),
+                    auto_order(hardware(), power),
+                    expected,
                     "{vendor:#x}:{device:#x} {power:?}"
                 );
-                let vulkan = order
-                    .iter()
-                    .position(|entry| *entry == (Backend::Vulkan, Some(1)))
-                    .unwrap();
-                assert_eq!(order[vulkan + 1], (Backend::Dx12, Some(1)), "{order:?}");
             }
         }
     }
@@ -343,7 +334,7 @@ fn polaris_falls_back_to_its_own_dx12_when_vulkan_fails_or_has_crashed() {
             (
                 Some(Backend::Vulkan),
                 &[(Backend::Dx12, Some(1))][..],
-                "; excluded Vulkan because it failed during an earlier launch",
+                "; excluded Vulkan: it failed during an earlier launch",
             ),
         ] {
             let tried = std::cell::RefCell::new(Vec::new());
@@ -359,19 +350,12 @@ fn polaris_falls_back_to_its_own_dx12_when_vulkan_fails_or_has_crashed() {
     }
 }
 
-/// Pairing the wrong cards would put one GPU's Vulkan ahead of another GPU.
+/// PCI IDs name a model, so pairing by them could start another card of the same model.
 #[test]
-fn cards_without_luids_are_paired_by_pci_id_only_when_it_is_unambiguous() {
+fn cards_without_luids_keep_the_platform_order() {
     use Backend::{Dx12, Vulkan};
-    let cards = |luids: &[Option<u64>]| {
-        Vec::from_iter(
-            luids
-                .iter()
-                .flat_map(|luid| listed(DISCRETE, AMD_PCI_VENDOR, RX_570, *luid)),
-        )
-    };
     for (luids, expected) in [
-        (&[None][..], vec![(Vulkan, None), (Dx12, None)]),
+        (&[None][..], vec![(Dx12, None), (Vulkan, None)]),
         (
             &[None, None][..],
             vec![(Dx12, None), (Dx12, None), (Vulkan, None), (Vulkan, None)],
@@ -381,14 +365,31 @@ fn cards_without_luids_are_paired_by_pci_id_only_when_it_is_unambiguous() {
             vec![
                 (Vulkan, Some(1)),
                 (Dx12, Some(1)),
-                (Vulkan, Some(2)),
                 (Dx12, Some(2)),
+                (Vulkan, Some(2)),
             ],
         ),
     ] {
-        let order = auto_order(cards(luids), wgpu::PowerPreference::HighPerformance);
+        let cards = luids
+            .iter()
+            .flat_map(|luid| listed(DISCRETE, AMD_PCI_VENDOR, RX_570, *luid))
+            .collect();
+        let order = auto_order(cards, wgpu::PowerPreference::HighPerformance);
         assert_eq!(order, expected);
     }
+}
+
+/// Auto restores an excluded API once nothing else works, and the report must still say why.
+#[test]
+fn a_restored_api_reports_its_earlier_failure() {
+    let hardware = || Vec::from(listed(DISCRETE, AMD_PCI_VENDOR, RX_570, Some(1)));
+    let vulkan_works = |a: &Candidate<()>| a.backend == Backend::Vulkan;
+    let (backend, _, passes, line) = auto(Some(Backend::Vulkan), hardware, vulkan_works);
+    assert_eq!((backend, passes), (Backend::Vulkan, 2));
+    assert!(
+        line.ends_with("; retried Vulkan: it failed during an earlier launch"),
+        "{line}"
+    );
 }
 
 #[test]
@@ -1012,4 +1013,15 @@ fn startup_summary_names_the_request_the_api_in_use_and_the_reason() {
         summary(Some(&[Backend::Dx12]), None, Backend::Dx12, None, &none).contains("WGPU_BACKEND")
     );
     assert!(summary(None, None, Backend::Vulkan, None, &none).contains("requested Auto"));
+    let mut policy = AutoPolicy::default();
+    for _ in 0..2 {
+        policy.unusable("test GPU (Dx12): GPU lacks VERTEX_STORAGE");
+    }
+    let line = summary(None, None, Backend::Vulkan, None, &policy);
+    assert_eq!(
+        line.matches("; cannot use test GPU (Dx12): GPU lacks VERTEX_STORAGE")
+            .count(),
+        1,
+        "{line}"
+    );
 }

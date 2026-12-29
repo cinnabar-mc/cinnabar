@@ -64,6 +64,7 @@ pub(super) fn identity(adapter: &wgpu::Adapter) -> Adapter {
 }
 
 /// The identifier Windows gives a GPU until the next restart, which DXGI and Vulkan both report.
+/// Linked GPUs share one, and wgpu's DX12 uses only their first, so Vulkan's others report none.
 #[cfg(windows)]
 pub(super) fn luid(adapter: &wgpu::Adapter) -> Option<u64> {
     match adapter.get_info().backend {
@@ -90,7 +91,8 @@ pub(super) fn luid(adapter: &wgpu::Adapter) -> Option<u64> {
                     .raw_instance()
                     .get_physical_device_properties2(native.raw_physical_device(), &mut properties);
             }
-            (id.device_luid_valid == ash::vk::TRUE).then(|| u64::from_le_bytes(id.device_luid))
+            (id.device_luid_valid == ash::vk::TRUE && id.device_node_mask == 1)
+                .then(|| u64::from_le_bytes(id.device_luid))
         }
         _ => None,
     }
