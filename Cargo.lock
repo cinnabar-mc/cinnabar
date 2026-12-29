@@ -2452,6 +2452,7 @@ dependencies = [
  "player-state",
  "protocol",
  "protocol-ids",
+ "render-api",
  "resource-pack",
  "semantic-input",
  "serde_json",

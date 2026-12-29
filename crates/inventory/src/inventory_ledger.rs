@@ -435,6 +435,12 @@ impl PlayerInventoryLedger {
         Some(self.storage.as_ref()?.kind)
     }
 
+    /// Whether the player closed the window and it only waits for its last requests to settle.
+    #[must_use]
+    pub fn window_closing(&self) -> bool {
+        self.storage.as_ref().is_some_and(|storage| storage.closing)
+    }
+
     /// Where the open window's container sits in the world.
     #[must_use]
     pub fn window_position(&self) -> Option<[i32; 3]> {
