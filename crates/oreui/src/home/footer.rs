@@ -43,9 +43,9 @@ pub(super) fn draw(
     }
     account(canvas, view, bounds[0], portrait)?;
     let friends = if view.friends.is_empty() {
-        "Friends".to_owned()
+        "Social".to_owned()
     } else {
-        format!("Friends ({})", view.friends.len())
+        format!("Social ({})", view.friends.len())
     };
     let inbox = if view.feeds.home.inbox_unread == 0 {
         "Inbox".to_owned()

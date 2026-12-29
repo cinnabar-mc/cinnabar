@@ -35,6 +35,45 @@ fn chat_settings_back_returns_to_the_world_without_pause() {
 }
 
 #[test]
+fn social_privacy_returns_through_the_drawer_to_pause() {
+    use launcher::menu::settings_sections::SettingSection;
+    let mut menu = MenuRuntime::new(false, 2, "Player".into());
+    menu.open_pause();
+    menu.activate(MenuAction::Navigate(MenuScreen::Friends));
+    assert_eq!(menu.screen(), MenuScreen::Friends);
+    assert!(menu.over_world());
+    menu.activate(MenuAction::SocialSettings);
+    assert_eq!(menu.settings_section(), Some(SettingSection::Discord));
+    menu.activate(MenuAction::AddBack);
+    assert_eq!(menu.screen(), MenuScreen::Friends);
+    menu.activate(MenuAction::AddBack);
+    assert_eq!(menu.screen(), MenuScreen::Pause);
+}
+
+#[test]
+fn a_social_join_still_targets_the_painted_friend_after_catalog_reordering() {
+    let mut menu = join_from(MenuScreen::Play);
+    menu.open_pause();
+    menu.activate(MenuAction::Navigate(MenuScreen::Friends));
+    menu.catalog.friends.replace(
+        [("1", "River"), ("2", "Alex")]
+            .into_iter()
+            .map(|(xuid, gamertag)| launcher::menu::MenuFriendCard {
+                xuid: xuid.into(),
+                gamertag: gamertag.into(),
+                world_name: "Arena".into(),
+                members: String::new(),
+                max_members: 0,
+            })
+            .collect(),
+    );
+    menu.activate(MenuAction::JoinSocialFriend(2));
+    assert_eq!(
+        menu.take_join_intent().unwrap().address,
+        format!("{}2", launcher::menu::FRIEND_ADDRESS_PREFIX),
+    );
+}
+#[test]
 fn a_loaded_self_profile_can_open_dressing_room_from_keyboard_focus() {
     let mut menu = MenuRuntime::new(true, 2, "BugTest".into());
     menu.account.control_auth = Some(launcher::menu::auth::AuthState::Authenticated);

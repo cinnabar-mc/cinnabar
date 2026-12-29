@@ -171,6 +171,7 @@ pub enum MenuAction {
     /// Leaves the joined Realm with this service id after the player confirmed.
     ConfirmLeaveRealm(u32),
     PlayFriend(usize),
+    JoinSocialFriend(u64),
     PlayLan(usize),
     ToggleFavorite(usize),
     ToggleCatalogPin(usize),
@@ -181,6 +182,7 @@ pub enum MenuAction {
     AddPort,
     EditSkinName,
     SearchFriends,
+    SocialSettings,
     SearchSettings,
     ClearSettingsSearch,
     /// Opens a matching category and clears its search query.

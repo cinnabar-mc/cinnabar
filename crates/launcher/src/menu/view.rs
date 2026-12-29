@@ -429,6 +429,23 @@ pub struct MenuFriendCard {
     pub max_members: u32,
 }
 
+/// Filters joinable Xbox friend worlds and retains their stable account identities.
+pub fn matching_friend_worlds<'a>(
+    friends: &'a [MenuFriendCard],
+    query: &str,
+) -> impl Iterator<Item = (u64, &'a MenuFriendCard)> + use<'a> {
+    let query = query.trim().to_lowercase();
+    let mut seen = std::collections::HashSet::new();
+    friends.iter().filter_map(move |friend| {
+        let xuid = friend.xuid.parse().ok()?;
+        (seen.insert(xuid)
+            && (query.is_empty()
+                || friend.gamertag.to_lowercase().contains(&query)
+                || friend.world_name.to_lowercase().contains(&query)))
+        .then_some((xuid, friend))
+    })
+}
+
 /// One world found on the local network.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct MenuLanCard {
@@ -685,6 +702,11 @@ impl From<CatalogFriend> for MenuFriendCard {
 }
 
 impl MenuView {
+    /// Lists visible friend worlds with the account identities used to join them.
+    pub fn joinable_friend_worlds(&self) -> impl Iterator<Item = (u64, &MenuFriendCard)> {
+        matching_friend_worlds(&self.friends, &self.friend_query)
+    }
+
     /// Hides a channel choice until the update service has verified that channel's release.
     pub fn setting_choice_visible(
         &self,

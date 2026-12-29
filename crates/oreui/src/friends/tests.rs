@@ -1,5 +1,6 @@
 use super::*;
 use crate::review_tests::paint;
+use launcher::menu::MenuScreen;
 use launcher::menu::view::MenuFriendCard;
 use std::collections::HashMap;
 
@@ -13,31 +14,33 @@ fn search_has_an_input_target_and_filters_without_renumbering_friends() {
             gamertag: "Player One".into(),
             world_name: String::new(),
             members: String::new(),
-            xuid: String::new(),
+            xuid: "1".into(),
             max_members: 0,
         },
         MenuFriendCard {
             gamertag: "Player Two".into(),
-            world_name: String::new(),
+            world_name: "Arena".into(),
             members: String::new(),
-            xuid: String::new(),
+            xuid: "2".into(),
             max_members: 0,
         },
     ]
     .into();
-    for query in ["", "tWo", "nobody"] {
+    for query in ["", "tWo", " arena ", "nobody"] {
         view.friend_query = query.into();
         let (_, hits, _) = paint(HashMap::new(), |canvas| {
             draw(canvas, &view, [1920.0, 1080.0]).unwrap();
         });
         let actions: Vec<_> = hits.into_iter().map(|(action, _)| action).collect();
         assert!(actions.contains(&MenuAction::SearchFriends));
+        assert!(actions.contains(&MenuAction::AddBack));
+        assert!(actions.contains(&MenuAction::SocialSettings));
         assert_eq!(
-            actions.contains(&MenuAction::PlayFriend(0)),
+            actions.contains(&MenuAction::JoinSocialFriend(1)),
             query.is_empty()
         );
         assert_eq!(
-            actions.contains(&MenuAction::PlayFriend(1)),
+            actions.contains(&MenuAction::JoinSocialFriend(2)),
             query != "nobody"
         );
     }

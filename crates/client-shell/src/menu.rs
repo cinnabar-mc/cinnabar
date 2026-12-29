@@ -476,6 +476,7 @@ impl MenuRuntime {
                     | MenuAction::PlayFeatured(_)
                     | MenuAction::PlayRealm(_)
                     | MenuAction::PlayFriend(_)
+                    | MenuAction::JoinSocialFriend(_)
                     | MenuAction::PlayLocalWorld(_)
                     | MenuAction::LocalWorld(_)
             )
@@ -677,6 +678,21 @@ impl MenuRuntime {
                     }
                 }
             }
+            MenuAction::JoinSocialFriend(xuid) => {
+                if self.nav.screen == MenuScreen::Friends
+                    && let Some(friend) = self
+                        .catalog
+                        .friends
+                        .iter()
+                        .find(|friend| friend.xuid.parse::<u64>() == Ok(xuid))
+                {
+                    self.request_connect(format!(
+                        "{}{}",
+                        launcher::menu::FRIEND_ADDRESS_PREFIX,
+                        friend.xuid
+                    ));
+                }
+            }
             MenuAction::AddName
             | MenuAction::AddAddress
             | MenuAction::AddPort
@@ -718,6 +734,11 @@ impl MenuRuntime {
             }
             MenuAction::PauseSettings => {
                 self.enter(MenuScreen::Settings);
+            }
+            MenuAction::SocialSettings => {
+                use launcher::menu::settings_sections::SettingSection;
+                self.enter(MenuScreen::Settings);
+                self.activate_settings_section(SettingSection::Discord.definition().index);
             }
             MenuAction::EditSaved(index) => {
                 if let Some(server) = self.catalog.servers.get(index) {
