@@ -747,6 +747,58 @@ fn ordered_mouse_mod_selection_yields_to_explicit_reselection_of_the_current_slo
     );
 }
 
+/// The pick pass follows item maintenance. A flushed release is not a flushed slot change.
+#[test]
+fn unordered_mod_selection_fences_a_pick_behind_an_accepted_release() {
+    use protocol::test_support::packets::equipment;
+    let (mut world, mut captured) = selection_fixture();
+    world.init_resource::<crate::modding::inventory::DeferredSelection>();
+    older_tick(&mut world);
+    world
+        .resource_mut::<MovementTicker>()
+        .hold_release_after_tick(
+            102,
+            vec![protocol::swing_arm_packet(42, protocol::SwingSource::Build)],
+        );
+    let input = hold(&mut world, &mut Default::default(), vec![], vec![]);
+    assert!(input.ordered.is_none());
+    world
+        .resource_mut::<client_state::GameplayScreenControls>()
+        .pick_block_pressed = true;
+    world
+        .run_system_cached_with(crate::modding::inventory::apply_selection, 1)
+        .unwrap();
+    flush_movement(&mut world);
+    world
+        .run_system_cached(crate::item_use::produce_item_use)
+        .unwrap();
+    assert!(
+        world
+            .resource::<crate::modding::inventory::DeferredSelection>()
+            .pending()
+    );
+    world
+        .run_system_cached(crate::pick_block::produce_pick_block)
+        .unwrap();
+    let pick = protocol::actor_pick_request_packet(99, false);
+    assert!(!captured.drain().contains(&pick));
+
+    // A fresh press after the equipment flush may use the new slot.
+    world
+        .run_system_cached(crate::item_use::produce_item_use)
+        .unwrap();
+    world
+        .run_system_cached(crate::pick_block::produce_pick_block)
+        .unwrap();
+    let packets = captured.drain();
+    let selected = packets
+        .iter()
+        .position(|p| equipment(p).is_some_and(|e| e.selected_slot == 1))
+        .unwrap();
+    let picked = packets.iter().position(|p| *p == pick).unwrap();
+    assert!(selected < picked);
+}
+
 /// A light block only obstructs the published actor hit once the new hand is equipped.
 #[test]
 fn unordered_mod_selection_rechecks_light_block_obstruction_after_movement() {
