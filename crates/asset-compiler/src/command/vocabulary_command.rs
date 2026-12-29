@@ -31,9 +31,9 @@ pub(super) fn compile(
         return Err("vocabulary archive does not match the pinned SHA-256".into());
     }
     vanilla_pack::unpack(&paths, &UnpackLimits::PINNED, &|| false)?;
-    let (vocabulary, actors) = asset_compiler::vocabulary::generate(&paths.cache)?;
+    let (vocabulary, actors) = crate::vocabulary::generate(&paths.cache)?;
     let ui = ui_out
-        .map(|_| asset_compiler::ui_vocabulary::generate(&paths.cache))
+        .map(|_| crate::ui_vocabulary::generate(&paths.cache))
         .transpose()?;
     let mut outputs = vec![
         (out, vocabulary.as_slice()),
@@ -62,17 +62,17 @@ mod tests {
         fs::write(&manifest, assets::VANILLA_SOURCE_MANIFEST).unwrap();
         fs::write(
             &out,
-            include_bytes!("../../../../assets/data/vanilla-pack-vocabulary-1.26.70.tsv"),
+            include_bytes!("../../../assets/data/vanilla-pack-vocabulary-1.26.70.tsv"),
         )
         .unwrap();
         fs::write(
             &actors,
-            include_bytes!("../../../../protocol/data/retail_actors_1_26_70.txt"),
+            include_bytes!("../../../protocol/data/retail_actors_1_26_70.txt"),
         )
         .unwrap();
         fs::write(
             &ui,
-            include_bytes!("../../../../json-ui/data/vanilla-ui-vocabulary-1.26.70.txt"),
+            include_bytes!("../../../json-ui/data/vanilla-ui-vocabulary-1.26.70.txt"),
         )
         .unwrap();
         let before = (

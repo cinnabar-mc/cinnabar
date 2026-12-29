@@ -8,12 +8,15 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail};
-use assets::carriers::{self, COMPILED_DIR};
+use assets::carriers::{
+    self, COMPILED_DIR,
+    preparation::{Event, Selection},
+};
 use diagnostics::session_log::{Family, Retention, SessionLog, SharedLog};
 
 use super::{
     download, next,
-    runner::{self, Compiler, Event, Selection},
+    runner::{self, Compiler},
     status::{Phase, Status},
 };
 use launcher::install_layout::InstallLayout;
@@ -78,6 +81,8 @@ pub(super) fn prepare_assets(
     cancel: &AtomicBool,
     report: &mut dyn FnMut(Status),
 ) -> Result<()> {
+    // First, because a full disk could not even open the log.
+    download::reclaim(&layout.prep_kit(), &layout.prepare_workspace());
     let mut session_log = None;
     let result = open_log(layout).and_then(|log| {
         session_log = Some(log.clone());
@@ -158,7 +163,7 @@ fn run(
     compiler.prepare(&staged, fetch_font, |event| {
         match event {
             Event::Start { name, label } => running.push((name.clone(), label.clone())),
-            Event::Done { name } | Event::Failed { name, .. } => {
+            Event::Done { name, .. } | Event::Failed { name, .. } => {
                 running.retain(|(running, _)| running != name);
                 finished += 1;
             }
@@ -167,6 +172,7 @@ fn run(
                 total = unpack + stale.len() + usize::from(fetch_font);
                 return;
             }
+            Event::Note { .. } => return,
         }
         // The longest-running carrier names the step.
         if let Some((_, label)) = running.first() {

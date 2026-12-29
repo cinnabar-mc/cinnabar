@@ -1,15 +1,21 @@
 use std::{
     collections::HashMap,
     fs,
+    num::NonZeroUsize,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicUsize, Ordering},
 };
 
+use assets::carriers::preparation::{Event, Monitor, Options};
 use assets::carriers::{
-    self, AUDIO, BLOCK_PHYSICS, CARRIERS, Carrier, FONT, HUD, ICON, Input, Sources, WEATHER, WORLD,
+    self, AUDIO, BLOCK_PHYSICS, CARRIERS, Carrier, FONT, FONT_FIVE, HUD, ICON, Input, Sources,
+    WEATHER, WORLD,
 };
 
-use super::{Command, Queue, Reporter, command, execute, take_ready};
-use crate::prepare_plan::{Context, Entry, Plan, Stamp, kit_files, plan, read_stamp, write_stamp};
+use super::plan::{
+    Context, Entry, Plan, Stamp, kit_files, plan, plan_with_cache, read_stamp, write_stamp,
+};
+use super::{Command, Queue, command, execute, take_ready};
 
 const COMPILER: &str = "compiler-a";
 
@@ -298,14 +304,8 @@ fn run(root: &Path, only: &str) -> (Result<(), String>, Stamp) {
     let context = context(root);
     let plan = plan(&context, COMPILER, &[only.to_owned()], &Stamp::default()).unwrap();
     fs::create_dir_all(&context.out).unwrap();
-    let result = execute(
-        &context,
-        &plan,
-        Stamp::default(),
-        &Reporter { json: true },
-        None,
-    );
-    (result, read_stamp(&context.out))
+    let result = execute(&context, &plan, Stamp::default(), &(), None);
+    (result.map(drop), read_stamp(&context.out))
 }
 
 #[test]
@@ -405,7 +405,7 @@ fn physics_compiles_from_the_seed_and_is_reused_until_an_input_changes() {
     fs::write(&files[0], assets::pinned_block_registry_bytes()).unwrap();
     fs::write(
         &files[1],
-        include_bytes!("../../../../assets/data/block-physics-seed-v2259.bin"),
+        include_bytes!("../../../assets/data/block-physics-seed-v2259.bin"),
     )
     .unwrap();
     let (result, _) = run(dir.path(), BLOCK_PHYSICS.name);
@@ -414,7 +414,7 @@ fn physics_compiles_from_the_seed_and_is_reused_until_an_input_changes() {
     let output = fs::read(ctx.out.join(BLOCK_PHYSICS.output)).unwrap();
     assert_eq!(
         format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(&output)),
-        include_str!("../../../../assets/data/block-physics-v2259.sha256").trim(),
+        include_str!("../../../assets/data/block-physics-v2259.sha256").trim(),
         "prepared physics must match the client's startup pin"
     );
     let protocol = assets::active_content_registry_protocol();
@@ -493,7 +493,7 @@ fn prepared_actor_and_equipment_decode_against_the_published_entity_carrier() {
     fs::write(behavior.join("mount.json"), br#"{"format_version":"1.21.0","minecraft:entity":{"description":{"identifier":"fixture:mount"},"components":{"minecraft:rideable":{"seats":{"position":[0,1,0]}}}}}"#).unwrap();
     fs::write(
         root.path().join(carriers::VANILLA_MANIFEST),
-        include_bytes!("../../../../../assets/vanilla-source.json"),
+        include_bytes!("../../../../assets/vanilla-source.json"),
     )
     .unwrap();
     fs::create_dir_all(&context.out).unwrap();
@@ -502,7 +502,7 @@ fn prepared_actor_and_equipment_decode_against_the_published_entity_carrier() {
             fs::remove_dir_all(&behavior).unwrap();
         }
         for carrier in [carriers::ENTITY, carriers::ACTOR, carriers::EQUIPMENT] {
-            crate::run(command(&carrier, &context).unwrap()).unwrap();
+            crate::command::run(command(&carrier, &context).unwrap(), &()).unwrap();
         }
         let entity = assets::RuntimeEntityAssets::decode(
             &fs::read(context.out.join(carriers::ENTITY.output)).unwrap(),
@@ -626,14 +626,7 @@ fn a_kit_staged_from_the_packaged_list_plans_and_builds_without_the_checkout() {
     assert!(pack_free.iter().any(|name| name == BLOCK_PHYSICS.name));
     let planned = plan(&context, COMPILER, &pack_free, &Stamp::default()).unwrap();
     fs::create_dir_all(&context.out).unwrap();
-    execute(
-        &context,
-        &planned,
-        Stamp::default(),
-        &Reporter { json: true },
-        None,
-    )
-    .unwrap();
+    execute(&context, &planned, Stamp::default(), &(), None).unwrap();
     let stamp = read_stamp(&context.out);
     for name in &pack_free {
         assert!(
@@ -666,14 +659,7 @@ fn a_kit_staged_from_the_packaged_list_prepares_every_required_carrier_from_the_
     let context = Context::new(Sources::Kit(kit), repository(), out, None).unwrap();
     let planned = plan(&context, COMPILER, &[], &Stamp::default()).unwrap();
     fs::create_dir_all(&context.out).unwrap();
-    execute(
-        &context,
-        &planned,
-        Stamp::default(),
-        &Reporter { json: true },
-        None,
-    )
-    .unwrap();
+    execute(&context, &planned, Stamp::default(), &(), None).unwrap();
     assert!(carriers::required_present(&context.out));
 }
 
@@ -696,23 +682,21 @@ fn java_font_is_only_fetched_by_consented_builds_and_an_offline_fallback_stays_c
     stage_kit(&kit);
     let out = dir.path().join("out");
     let only = [FONT.name.to_owned()];
-    let options = |check, accept_eula| super::Options {
-        root: dir.path().to_owned(),
-        workspace: None,
-        kit: Some(kit.clone()),
-        out: Some(out.clone()),
+    let options = |accept_eula| Options {
+        sources: Sources::Kit(kit.clone()),
+        workspace: dir.path().to_owned(),
+        out: out.clone(),
         only: only.to_vec(),
-        check,
         accept_eula,
-        json: true,
         clouds_override: None,
-        jobs: Some(1),
-        lifeline: false,
+        jobs: Some(NonZeroUsize::MIN),
     };
-    for (check, consent) in [(true, true), (true, false), (false, false)] {
-        super::prepare_with(options(check, consent), |_| panic!("unexpected download")).unwrap();
-        assert_eq!(out.exists(), !check);
+    for consent in [true, false] {
+        assert!(super::check(&options(consent)).unwrap().needs_java_font);
+        assert!(!out.exists());
     }
+    super::prepare_with(&options(false), &(), |_| panic!("unexpected download")).unwrap();
+    assert!(out.exists());
     let context = Context::new(
         Sources::Kit(kit.clone()),
         dir.path().into(),
@@ -738,34 +722,26 @@ fn java_font_is_only_fetched_by_consented_builds_and_an_offline_fallback_stays_c
     );
 
     let attempted = std::cell::Cell::new(false);
-    super::prepare_with(options(false, true), |_| {
+    super::prepare_with(&options(true), &(), |_| {
         attempted.set(true);
         Err("offline".into())
     })
     .unwrap();
     assert!(attempted.get());
     assert_eq!(read_stamp(&out).carriers, stamp.carriers);
-    let upgraded =
-        crate::prepare_plan::plan_with_cache(&context, super::COMPILER, &only, &stamp, || {
-            Ok(cached_font())
-        })
-        .unwrap();
+    let upgraded = plan_with_cache(&context, super::COMPILER, &only, &stamp, || {
+        Ok(cached_font())
+    })
+    .unwrap();
     assert_eq!(upgraded.stale.len(), 1);
     assert_eq!(upgraded.stale[0].name, FONT.name);
-    execute(
-        &context,
-        &upgraded,
-        stamp,
-        &Reporter { json: true },
-        Some(1),
-    )
-    .unwrap();
+    execute(&context, &upgraded, stamp, &(), Some(NonZeroUsize::MIN)).unwrap();
     let ready = read_stamp(&out);
     assert!(!ready.carriers[FONT.name].java_font_missing);
     assert!(catalog().pages()[0].source_path.starts_with("font/java-"));
     let after_eviction = plan(&context, super::COMPILER, &only, &ready).unwrap();
     assert!(after_eviction.stale.is_empty() && !after_eviction.needs_java_font());
-    super::prepare_with(options(false, true), |_| panic!("refetch after eviction")).unwrap();
+    super::prepare_with(&options(true), &(), |_| panic!("refetch after eviction")).unwrap();
 }
 
 #[test]
@@ -778,7 +754,7 @@ fn corrupt_java_data_builds_the_full_outline_carrier() {
         None,
     )
     .unwrap();
-    let planned = crate::prepare_plan::plan_with_cache(
+    let planned = plan_with_cache(
         &context,
         COMPILER,
         &[FONT.name.to_owned()],
@@ -795,8 +771,8 @@ fn corrupt_java_data_builds_the_full_outline_carrier() {
         &context,
         &planned,
         Stamp::default(),
-        &Reporter { json: true },
-        Some(1),
+        &(),
+        Some(NonZeroUsize::MIN),
     )
     .unwrap();
     let stamp = read_stamp(&context.out);
@@ -813,4 +789,80 @@ fn corrupt_java_data_builds_the_full_outline_carrier() {
             .iter()
             .all(|page| page.source_path.starts_with("font/provider-"))
     );
+}
+
+/// Cancels as soon as the first carrier finishes, once every worker has one to build.
+struct StopAfterOne {
+    workers: usize,
+    all_busy: std::sync::Barrier,
+    started: AtomicUsize,
+    finished: AtomicUsize,
+}
+
+impl StopAfterOne {
+    fn new(workers: usize) -> Self {
+        Self {
+            workers,
+            all_busy: std::sync::Barrier::new(workers),
+            started: AtomicUsize::new(0),
+            finished: AtomicUsize::new(0),
+        }
+    }
+}
+
+impl Monitor for StopAfterOne {
+    fn event(&self, event: &Event) {
+        match event {
+            Event::Start { name, .. } => {
+                let started = self.started.fetch_add(1, Ordering::SeqCst);
+                assert!(started < self.workers, "{name} started after cancellation");
+                self.all_busy.wait();
+            }
+            Event::Done { .. } => {
+                self.finished.fetch_add(1, Ordering::SeqCst);
+            }
+            _ => {}
+        }
+    }
+
+    fn cancelled(&self) -> bool {
+        self.finished.load(Ordering::SeqCst) != 0
+    }
+}
+
+/// An app cannot kill its own compiler, so cancelling must start nothing more, and the carriers
+/// already being built must finish and still count as current. Setup builds two at once.
+#[test]
+fn cancelling_starts_no_further_carrier_and_keeps_finished_ones() {
+    let kit = tempfile::tempdir().unwrap();
+    stage_kit(kit.path());
+    let only = [
+        carriers::ITEM_FACTS.name,
+        carriers::ENTITY_FACTS.name,
+        carriers::OREUI_ICONS.name,
+        FONT_FIVE.name,
+    ];
+    for workers in [1, 2] {
+        let dir = tempfile::tempdir().unwrap();
+        let options = Options {
+            sources: Sources::Kit(kit.path().to_owned()),
+            workspace: dir.path().to_owned(),
+            out: dir.path().join("out"),
+            only: only.map(str::to_owned).to_vec(),
+            accept_eula: false,
+            clouds_override: None,
+            jobs: NonZeroUsize::new(workers),
+        };
+        let monitor = StopAfterOne::new(workers);
+        let summary = super::prepare(&options, &monitor).unwrap();
+        assert!(
+            summary.starts_with(&format!("prepare: {workers} rebuilt,")),
+            "{summary}"
+        );
+        assert_eq!(monitor.finished.into_inner(), workers);
+        assert_eq!(
+            super::check(&options).unwrap().stale.len(),
+            only.len() - workers
+        );
+    }
 }

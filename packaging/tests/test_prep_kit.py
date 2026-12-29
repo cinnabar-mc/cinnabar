@@ -104,6 +104,14 @@ class PrepKitTests(unittest.TestCase):
             sorted(f"prep-kit/{file}" for file in ["bin/assetc", *LISTED]),
         )
 
+    def test_an_app_that_links_the_compiler_ships_only_the_listed_files(self):
+        """iOS runs no helper executables, and an unlisted one would break its code signature."""
+        resources = self.temp / "local"
+        result = bash('stage_resources "$1"', str(resources))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(files_below(resources / "prep-kit"), sorted(LISTED))
+        self.assertTrue((resources / "assets/block-physics-v2259.bin").is_file())
+
     def test_shared_notices_match_sources_and_are_required_in_each_installer(self):
         """Keep licenses and source notices together in every payload."""
         codec = json.loads((ROOT / "assets/bedrock-target.json").read_text())["codec_crate"]
