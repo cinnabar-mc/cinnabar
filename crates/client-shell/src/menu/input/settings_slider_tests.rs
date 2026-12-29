@@ -647,6 +647,12 @@ fn rail(app: &App) -> Rail {
     }
 }
 
+/// The position of the brightness thumb along its rail.
+fn selected_fraction(app: &App) -> f32 {
+    let option = &SETTINGS_OPTIONS[usize::from(gamma())];
+    (persisted(app) - option.min) as f32 / (option.max - option.min) as f32
+}
+
 fn persisted(app: &App) -> i32 {
     app.world()
         .resource::<MenuRuntime>()
@@ -729,6 +735,65 @@ fn assert_pointer(app: &App, fraction: f32, mouse_input: bool) {
 }
 
 #[test]
+fn checking_connection_blocks_stale_slider_hits_but_accepts_a_cancel_tap() {
+    let Some((mut app, window)) = fixture("checking_connection_blocks_stale_slider_hits") else {
+        return;
+    };
+    let rail = rail(&app);
+    let thumb = rail.point(selected_fraction(&app), rail.middle);
+    let mut menu = app.world_mut().resource_mut::<MenuRuntime>();
+    menu.activate(MenuAction::SearchSettings);
+    menu.set_checking_connection(true);
+
+    // Input runs before the check replaces the previous frame's slider targets.
+    mouse(&mut app, window, thumb, Some(ButtonState::Pressed));
+    mouse(&mut app, window, thumb, Some(ButtonState::Released));
+    touch(&mut app, window, thumb, TouchPhase::Started);
+    let menu = app.world().resource::<MenuRuntime>();
+    assert_eq!(menu.view().field, Some(MenuField::SettingsQuery));
+    assert!(!menu.settings_slider_held());
+    touch(&mut app, window, thumb, TouchPhase::Ended);
+
+    build(&mut app);
+    let bounds = app
+        .world()
+        .resource::<UiPresentationResource>()
+        .menu_action_bounds(MenuAction::AddBack)
+        .expect("the check offers Cancel");
+    let cancel = Vec2::new(
+        (bounds.min().x() + bounds.max().x()) * 0.5,
+        (bounds.min().y() + bounds.max().y()) * 0.5,
+    );
+    touch(&mut app, window, cancel, TouchPhase::Started);
+    touch(&mut app, window, cancel, TouchPhase::Ended);
+    let mut menu = app.world_mut().resource_mut::<MenuRuntime>();
+    assert!(menu.take_disconnect_request());
+}
+
+#[test]
+fn checking_connection_releases_an_existing_slider_drag() {
+    let Some((mut app, window)) = fixture("checking_connection_releases_an_existing_slider_drag")
+    else {
+        return;
+    };
+    let rail = rail(&app);
+    let thumb = rail.point(selected_fraction(&app), rail.middle);
+    touch(&mut app, window, thumb, TouchPhase::Started);
+    let mut menu = app.world_mut().resource_mut::<MenuRuntime>();
+    assert!(menu.settings_slider_held());
+    menu.set_checking_connection(true);
+    let before = persisted(&app);
+    touch(
+        &mut app,
+        window,
+        rail.point(0.1, rail.middle),
+        TouchPhase::Moved,
+    );
+    assert!(!app.world().resource::<MenuRuntime>().settings_slider_held());
+    assert_eq!(persisted(&app), before);
+}
+
+#[test]
 fn native_slider_thumb_retains_raw_mouse_position_until_release() {
     let Some((mut app, window)) =
         fixture("native_slider_thumb_retains_raw_mouse_position_until_release")
@@ -737,7 +802,7 @@ fn native_slider_thumb_retains_raw_mouse_position_until_release() {
     };
     let rail = rail(&app);
     let option = &SETTINGS_OPTIONS[usize::from(gamma())];
-    let selected = (persisted(&app) - option.min) as f32 / (option.max - option.min) as f32;
+    let selected = selected_fraction(&app);
     let thumb = rail.point(selected, rail.middle);
     assert!(
         app.world()
@@ -764,7 +829,7 @@ fn native_slider_thumb_retains_raw_mouse_position_until_release() {
             .slider_pointer
             .unwrap()
             .fraction,
-        (persisted(&app) - option.min) as f32 / (option.max - option.min) as f32,
+        selected_fraction(&app),
         "the thumb follows the pointer between saved integer values"
     );
     build(&mut app);
@@ -846,8 +911,7 @@ fn native_slider_touch_drag_keeps_continuous_position_and_releases_capture() {
         return;
     };
     let rail = rail(&app);
-    let option = &SETTINGS_OPTIONS[usize::from(gamma())];
-    let selected = (persisted(&app) - option.min) as f32 / (option.max - option.min) as f32;
+    let selected = selected_fraction(&app);
     touch(
         &mut app,
         window,
@@ -902,8 +966,7 @@ fn native_slider_rail_hover_keeps_focus_and_thumb_hover_is_independent() {
         "the rail has no mouse-enter focus listener"
     );
     assert_eq!(view.settings.slider_hovered, None);
-    let option = &SETTINGS_OPTIONS[usize::from(gamma())];
-    let selected = (persisted(&app) - option.min) as f32 / (option.max - option.min) as f32;
+    let selected = selected_fraction(&app);
     mouse(&mut app, window, rail.point(selected, rail.middle), None);
     let view = app.world().resource::<MenuRuntime>().view();
     assert_eq!(view.settings.slider_hovered, Some(gamma()));

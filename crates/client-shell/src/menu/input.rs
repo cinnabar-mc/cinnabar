@@ -531,8 +531,14 @@ pub fn drive_menu_input(
     if menu.join_request_prompted() {
         menu.text.field = None;
     }
-    let native_settings = presentation.uses_oreui_settings();
-    let cursor_position = window.cursor_position();
+    // On return the hit targets still belong to the covered menu until the check is painted.
+    let stale_targets = menu.play.checking_connection
+        && presentation.drawn_menu_context().map(|(screen, _)| screen) != menu.scene();
+    if stale_targets {
+        gui_scale_drag.release_captures(&mut menu, &mut presentation);
+    }
+    let native_settings = !menu.play.checking_connection && presentation.uses_oreui_settings();
+    let cursor_position = window.cursor_position().filter(|_| !stale_targets);
     let pointer = cursor_position.and_then(|p| UiPoint::new(p.x, p.y).ok());
     menu.preferences.settings.pointer = pointer
         .filter(|_| native_settings)
@@ -565,7 +571,7 @@ pub fn drive_menu_input(
     let pointer_pressed = mouse_buttons.pressed(MouseButton::Left) || gui_scale_drag.left_held;
     let pointer_just_pressed = mouse_buttons.just_pressed(MouseButton::Left)
         || (pointer_pressed && !menu.nav.pointer_down);
-    if gui_scale_drag.menu_touch.is_none() {
+    if !stale_targets && gui_scale_drag.menu_touch.is_none() {
         gui_scale_drag.menu_touch = touches.iter_just_pressed().next().map(|touch| touch.id());
     }
     let touch_owner = gui_scale_drag.menu_touch;

@@ -26,6 +26,9 @@ pub(super) fn update_slider(
     touch_held: bool,
     native_settings: bool,
 ) {
+    if menu.play.checking_connection {
+        return;
+    }
     update_shader_slider(
         menu,
         presentation,
