@@ -129,6 +129,7 @@ pub(super) fn link(
         forward!("set-block-mining-target", set_block_mining_target, point: Option<gameplay::Vector3>);
         forward!("break-blocks", break_blocks, positions: Vec<gameplay::BlockPosition>);
         forward!("read-camera", read_camera);
+        forward!("read-projection", read_projection);
         forward!("set-camera-rig", set_camera_rig, rig: Option<gameplay::CameraRig>);
         forward!("request-command", request_command, command: String);
         forward!("play-sound", play_sound, name: String, volume: f32, pitch: f32);
