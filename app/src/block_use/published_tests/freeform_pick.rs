@@ -103,12 +103,18 @@ fn a_finger_aims_along_the_aimed_look_and_not_the_drawn_one() {
     );
 }
 
+struct FingerFrame {
+    aim: [u32; 3],
+    fov: Option<f32>,
+    rotations: Vec<[f32; 2]>,
+}
+
 /// The aim of an off-centre finger on each frame of a camera under `effect_id`, and whether the
 /// world camera drew that frame as an undistorted view of the returned field of view.
 fn finger_aims(
     effect_id: i32,
     hidden: [mod_api::presentation::HiddenVisuals; 6],
-) -> Vec<([u32; 3], Option<f32>)> {
+) -> Vec<FingerFrame> {
     use crate::environment::ModEnvironment;
     use bevy::prelude::{App, Time, Window, With};
     use client_presentation::camera::FlyCamera;
@@ -117,6 +123,8 @@ fn finger_aims(
     let crosshair = fixture
         .remove_resource::<InteractionOriginSnapshot>()
         .unwrap();
+    let ray = crosshair.outbound_ray().unwrap();
+    let mut carrier = client_presentation::local_player::LocalPlayerFrameCarrier::default();
     let mut ui = client_ui::ui_runtime::UiRuntime::new(1);
     ui.apply_local_effect(
         1,
@@ -145,6 +153,11 @@ fn finger_aims(
     .insert_resource(fixture.remove_resource::<MovementTicker>().unwrap())
     .insert_resource(FreeformPickPoint(Some([0.3, 0.6])))
     .init_resource::<ModEnvironment>();
+    crate::game_frame::configure_client_frame_schedule(&mut app);
+    app.add_systems(
+        Update,
+        publish.in_set(client_state::ClientFrameSet::Interaction),
+    );
     app.world_mut().spawn((
         Window::default(),
         bevy::window::CursorOptions::default(),
@@ -159,9 +172,45 @@ fn finger_aims(
             app.world_mut()
                 .resource_mut::<Time>()
                 .advance_by(std::time::Duration::from_millis(100));
+            // Two new unsent ticks must both get this frame's pick, even after a distorted frame.
+            let mut movement = app.world_mut().resource_mut::<MovementTicker>();
+            let tick = movement.completed_tick() + 2;
+            for next in [tick - 1, tick] {
+                let sample = gameplay::test_support::survival_mining::completed(next);
+                movement.enqueue_completed_physics(sample).unwrap();
+            }
+            carrier
+                .publish(client_presentation::local_player::LocalPlayerFrameSample {
+                    session_generation: ray.session_generation(),
+                    actor_session_id: ray.actor_session_id(),
+                    fifo_sequence: ray.fifo_sequence(),
+                    physics_tick: PhysicsTick::new(tick),
+                    perspective: ray.perspective(),
+                    world_collision_identity: ray.world_collision_identity().clone(),
+                    pose: Transform::from_translation(ray.origin()),
+                    eye: ray.origin(),
+                    feet: ray.origin() - Vec3::Y * 1.62,
+                    rotation: Quat::IDENTITY,
+                })
+                .unwrap();
+            let mut origin = InteractionOriginSnapshot::default();
+            origin.publish_from_local_player_frame(&carrier);
+            app.insert_resource(origin);
             app.update();
-            app.insert_resource(crosshair.clone());
-            app.world_mut().run_system_cached(publish).unwrap();
+            let queued = app.world().resource::<MovementTicker>().pending_snapshots();
+            let rotations: Vec<_> = queued
+                .iter()
+                .map(|sample| sample.interact_rotation)
+                .collect();
+            let picked = app
+                .world()
+                .resource::<InteractionOriginSnapshot>()
+                .outbound_ray()
+                .unwrap()
+                .freeform();
+            for sample in &queued[queued.len() - 2..] {
+                assert_eq!(sample.interact_rotation[0] != 0.0, picked);
+            }
             let aim = app
                 .world()
                 .resource::<InteractionOriginSnapshot>()
@@ -179,7 +228,11 @@ fn finger_aims(
                 Projection::Perspective(perspective) => Some(perspective.fov),
                 _ => None,
             };
-            (aim, fov)
+            FingerFrame {
+                aim,
+                fov,
+                rotations,
+            }
         })
         .collect()
 }
@@ -211,9 +264,13 @@ fn hidden_visuals_change_the_view_but_never_a_fingers_aim() {
     ] {
         let native = finger_aims(effect, [none; 6]);
         let modded = finger_aims(effect, [none, none, request, request, none, none]);
-        assert_ne!(native[3].1, modded[3].1, "effect {effect} is hidden");
+        assert_ne!(native[3].fov, modded[3].fov, "effect {effect} is hidden");
         for (frame, (native, modded)) in native.iter().zip(&modded).enumerate() {
-            assert_eq!(native.0, modded.0, "effect {effect}, frame {frame}");
+            assert_eq!(
+                native.rotations, modded.rotations,
+                "queued aim for effect {effect}, frame {frame}"
+            );
+            assert_eq!(native.aim, modded.aim, "effect {effect}, frame {frame}");
         }
     }
 }
