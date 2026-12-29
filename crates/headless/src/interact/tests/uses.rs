@@ -302,6 +302,39 @@ fn seeds_plant_their_crop_on_farmland() -> Result<()> {
 }
 
 #[test]
+fn sweet_berries_plant_on_grass_with_or_without_the_bush_block() -> Result<()> {
+    let crop = "minecraft:sweet_berry_bush";
+    let berries = entry(
+        HELD,
+        "minecraft:sweet_berries",
+        Some(ItemComponents {
+            seed: Some(Arc::new(ItemSeed {
+                crop_result: crop.into(),
+                plant_at: ["grass".into()].into(),
+                plant_at_any_solid_surface: false,
+                plant_at_face: 1,
+            })),
+            ..Default::default()
+        }),
+    );
+    for with_block in [true, false] {
+        let mut rig = rig(3, vec![berries.clone()])?;
+        let mode = rig.terrain.authority.network_id_mode();
+        let bush = rig.physics.block_default_runtime_id(mode, crop).unwrap();
+        let held_block = if with_block { bush } else { 0 };
+        rig.set_held_block(held_block);
+        rig.place("minecraft:grass_block", [0, 0, 2])?;
+        let (click, _) = rig.click(19.)?;
+        assert_eq!((click.position, click.face), ([0, 0, 2], 1));
+        assert!(click.predicted_success);
+        assert_eq!(rig.block([0, 1, 2]), Some(crop));
+        assert_eq!(click.item.block_runtime_id, held_block);
+        assert_eq!(rig.count(), 2);
+    }
+    Ok(())
+}
+
+#[test]
 fn seeds_with_a_crop_block_still_require_farmland() -> Result<()> {
     let mut rig = wheat_seeds(true)?;
     rig.place_stone([0, 0, 2])?;

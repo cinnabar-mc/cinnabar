@@ -31,13 +31,17 @@ pub fn seed_planting_cell(
     is_air(cell).then_some(cell)
 }
 
-/// Compares a declared block name with a registry identifier; bare names are vanilla blocks.
+/// Compares a declared block name with a registry identifier, including the legacy grass name.
+/// Bare names are vanilla blocks.
 fn same_block(declared: &str, identifier: &str) -> bool {
-    if declared.contains(':') {
+    let exact = if declared.contains(':') {
         declared == identifier
     } else {
         identifier.strip_prefix("minecraft:") == Some(declared)
-    }
+    };
+    exact
+        || (identifier == "minecraft:grass_block"
+            && matches!(declared, "grass" | "minecraft:grass"))
 }
 
 #[cfg(test)]
@@ -97,6 +101,31 @@ mod tests {
         let air = |_| true;
         assert!(seed_planting_cell(&wart, [0, 0, 0], 1, "minecraft:soul_sand", air).is_some());
         assert!(seed_planting_cell(&wart, [0, 0, 0], 1, "custom:soul_sand", air).is_none());
+    }
+
+    #[test]
+    fn legacy_grass_targets_plant_only_on_the_vanilla_grass_block() {
+        for declared in ["grass", "minecraft:grass"] {
+            let mut berries = seed(&[declared], 1);
+            berries.crop_result = "minecraft:sweet_berry_bush".into();
+            let air = |_| true;
+            assert_eq!(
+                seed_planting_cell(&berries, [0, 0, 0], 1, "minecraft:grass_block", air),
+                Some([0, 1, 0])
+            );
+            for other in [
+                "custom:grass",
+                "custom:grass_block",
+                "minecraft:short_grass",
+            ] {
+                assert_eq!(seed_planting_cell(&berries, [0, 0, 0], 1, other, air), None);
+            }
+        }
+        let custom = seed(&["custom:grass"], 1);
+        assert_eq!(
+            seed_planting_cell(&custom, [0, 0, 0], 1, "minecraft:grass_block", |_| true),
+            None
+        );
     }
 
     #[test]
