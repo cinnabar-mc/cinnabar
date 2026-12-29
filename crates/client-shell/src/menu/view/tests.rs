@@ -1,7 +1,10 @@
 use crate::menu::{
     LocalWorldCard, MenuFriendCard, MenuRealmCard, MenuRuntime, MenuServerCard, SavedServer,
 };
-use launcher::menu::{MenuAction, MenuView};
+use launcher::menu::{
+    MenuAction, MenuView,
+    server_list::{ServerGroup, ServerRow},
+};
 
 /// Creates populated owners without starting any catalog or account worker.
 fn menu() -> MenuRuntime {
@@ -109,7 +112,10 @@ fn settings_views_retain_interactions_without_including_live_pointer_capture() {
 fn saved_server_actions_publish_only_the_changed_list_and_retain_prior_views() {
     let mut menu = menu();
     let original = menu.view();
-    menu.activate(MenuAction::ToggleFavorite(0));
+    menu.activate(MenuAction::ToggleServerPin(ServerRow::new(
+        ServerGroup::Saved,
+        0,
+    )));
     let favorite = menu.view();
     assert!(!original.servers.shares_storage(&favorite.servers));
     assert!(!original.servers[0].favorite);

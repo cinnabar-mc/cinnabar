@@ -97,24 +97,32 @@ func TestTransferFromAnOfflineHostReadsThePersona(t *testing.T) {
 	}
 }
 
-// A join spends its wait for the persona once, however many servers it passes through.
-func TestJoinReadsThePersonaOnce(t *testing.T) {
+// A join spends its wait for an account's persona once, however many servers it passes through. An account
+// signed in between two of them never claims the previous one's.
+func TestJoinReadsEachAccountsPersonaOnce(t *testing.T) {
 	connections := newPreparedConnections("unused.invalid:19132", nil, slog.New(slog.DiscardHandler))
 	defer connections.shutdown()
-	reads := 0
-	connections.profileHash = func(*authcache.Account, context.Context) (string, error) {
-		reads++
-		return "", context.DeadlineExceeded
+	first, second := closedAccount(t), closedAccount(t)
+	reads := map[*authcache.Account]int{}
+	connections.profileHash = func(account *authcache.Account, _ context.Context) (string, error) {
+		reads[account]++
+		if account == second {
+			return "", context.DeadlineExceeded
+		}
+		return "first", nil
 	}
 	target := new(resolvedUpstreamTarget)
-	for range 2 {
-		dialer := minecraft.Dialer{TokenSource: closedAccount(t), ClientData: login.ClientData{ProfileHash: "stale"}}
-		if connections.claimPersona(t.Context(), target, &dialer); dialer.ClientData.ProfileHash != "" {
-			t.Fatalf("claimed %q", dialer.ClientData.ProfileHash)
+	for hop, step := range []struct {
+		account *authcache.Account
+		want    string
+	}{{first, "first"}, {first, "first"}, {second, ""}, {second, ""}} {
+		dialer := minecraft.Dialer{TokenSource: step.account, ClientData: login.ClientData{ProfileHash: "stale"}}
+		if connections.claimPersona(t.Context(), target, &dialer); dialer.ClientData.ProfileHash != step.want {
+			t.Errorf("hop %d claimed %q, want %q", hop, dialer.ClientData.ProfileHash, step.want)
 		}
 	}
-	if reads != 1 {
-		t.Fatalf("read the persona %d times, want 1", reads)
+	if reads[first] != 1 || reads[second] != 1 {
+		t.Fatalf("read the personas %d and %d times, want once each", reads[first], reads[second])
 	}
 }
 

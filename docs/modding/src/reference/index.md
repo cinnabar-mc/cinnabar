@@ -4,6 +4,7 @@
 
 The pages below come from the WIT contract. Grants authorize calls; importing an interface grants nothing. See [limits](limits.md) and [worlds and callbacks](worlds.md).
 
+- [Act](act.md)
 - [Action filter](action-filter.md)
 - [Budget](budget.md)
 - [Camera](camera.md)

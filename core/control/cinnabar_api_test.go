@@ -11,13 +11,14 @@ import (
 )
 
 type fakeCinnabarAPI struct {
-	configs     chan cinnabarapi.Config
-	lookups     chan []string
-	answer      []string
-	uuidLookups chan []string
-	uuidAnswer  []string
-	err         error
-	limit       int
+	configs      chan cinnabarapi.Config
+	lookups      chan []string
+	answer       []string
+	uuidLookups  chan []string
+	uuidAnswer   []string
+	contributors []string
+	err          error
+	limit        int
 }
 
 // LookupLimit supplies the fallback wire batch size for the test API.
@@ -38,7 +39,7 @@ func (api *fakeCinnabarAPI) Lookup(_ context.Context, xuids, uuids []string) (ci
 	if api.uuidLookups != nil {
 		api.uuidLookups <- uuids
 	}
-	return cinnabarapi.LookupResult{Cinnabar: api.answer, CinnabarUUIDs: api.uuidAnswer}, api.err
+	return cinnabarapi.LookupResult{Cinnabar: api.answer, CinnabarUUIDs: api.uuidAnswer, Contributors: api.contributors}, api.err
 }
 
 func startCinnabarControl(t *testing.T, api CinnabarAPI) (string, *Server) {
@@ -167,7 +168,7 @@ func TestCinnabarReleaseAppearsInEvents(t *testing.T) {
 // Mixed rosters reach the API with both arrays, and UUID matches come back separately.
 func TestCinnabarLookupPassesUUIDsThrough(t *testing.T) {
 	uuid := "00112233-4455-6677-8899-aabbccddeeff"
-	api := &fakeCinnabarAPI{lookups: make(chan []string, 1), uuidLookups: make(chan []string, 1), uuidAnswer: []string{uuid}}
+	api := &fakeCinnabarAPI{lookups: make(chan []string, 1), uuidLookups: make(chan []string, 1), uuidAnswer: []string{uuid}, contributors: []string{uuid}}
 	dir, _ := startCinnabarControl(t, api)
 	payload := exchange(t, dir, []byte(`{"jsonrpc":"2.0","id":1,"method":"cinnabar_lookup.v1","params":{"xuids":["11"],"uuids":["`+uuid+`"]}}`))
 	var answer struct {
@@ -176,6 +177,9 @@ func TestCinnabarLookupPassesUUIDsThrough(t *testing.T) {
 	if err := json.Unmarshal(payload, &answer); err != nil || len(answer.Result.CinnabarUUIDs) != 1 || answer.Result.CinnabarUUIDs[0] != uuid ||
 		len(answer.Result.ResolvedUUIDs) != 1 || answer.Result.ResolvedUUIDs[0] != uuid || len(answer.Result.Resolved) != 1 {
 		t.Fatalf("lookup: %s", payload)
+	}
+	if len(answer.Result.Contributors) != 1 || answer.Result.Contributors[0] != uuid {
+		t.Fatalf("contributors: %s", payload)
 	}
 	if got := <-api.lookups; len(got) != 1 || got[0] != "11" {
 		t.Fatalf("forwarded XUIDs %v", got)

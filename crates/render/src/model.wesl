@@ -7,7 +7,7 @@ import render::chunk_bindings::{
 import render::material::{MaterialGpu, materials, positional_material_id, texture_layer, texture_page, material_uv_flags, texture_model_uv, texture_gradient_scale, material_vertex_shade, material_uses_overlay_mask, material_mask_varyings, material_mask_reference};
 import render::world_projection::{section_camera_offset, camera_offset_clip};
 import render::biome_tint::blended_biome_tint_gamma;
-import render::lighting::{light_ao_factor, light_colour, material_ambient_occlusion, material_face_shade, point_lit_terrain_light_colour, tint_to_linear, terrain_light_levels};
+import render::lighting::{light_ao_factor, material_ambient_occlusion, material_face_shade, point_lit_terrain_light_colour, tint_to_linear, terrain_light_levels};
 @if(ALPHA_TO_COVERAGE)
 import render::lighting::{CutoutSample, cutout_alpha_array, cutout_mix};
 
@@ -29,7 +29,6 @@ struct VertexOutput {
     // x: visibility and sidedness flags; y: the exact f32 bits of the Cinnabar mask strength;
     // zw: inverted Cinnabar glow and emissive mask references (zero names none).
     @location(8) @interpolate(flat) visibility: vec4<u32>,
-    @location(9) lighting: vec3<f32>,
     @location(11) native_light_levels: vec2<f32>,
     @location(6) native_ao_face: f32,
     @location(10) @interpolate(flat) world_origin: vec3<f32>,
@@ -69,7 +68,6 @@ fn invisible_vertex() -> VertexOutput {
     invisible.textures.y = 0u;
     invisible.frame_blend = 0.0;
     invisible.visibility.x = 0u;
-    invisible.lighting = vec3(0.0);
     invisible.native_light_levels = vec2(0.0);
     invisible.native_ao_face = 0.0;
     invisible.tint_gamma = vec3(1.0);
@@ -548,14 +546,12 @@ fn model_vertex(vertex_index: u32, instance_index: u32) -> VertexOutput {
     let ao = model_ambient_occlusion(light_sample, material.flags);
     let dimming = material_face_shade(model_shade_normal(quad, light_sample, material.flags), (light_sample & 2048u) != 0u, material.flags);
     let terrain_shade = select(material_vertex_shade(ao, dimming, material.flags, material.ao_exponent), pad_shade, is_lily_pad);
-    out.lighting = light_colour(light_sample) * terrain_shade;
     out.native_light_levels = terrain_light_levels(light_sample);
     out.native_ao_face = terrain_shade;
     // Crop the decoded attributes at the same coordinates as geometry and UVs.
     // Keeping these as floats avoids repeating or quantizing a whole-face gradient.
     if (quad.surface_patch != 0u) {
         let point = patch_coordinate(quad, corner);
-        out.lighting = vec3(0.0);
         out.native_light_levels = vec2(0.0);
         out.native_ao_face = 0.0;
         for (var source = 0u; source < 4u; source += 1u) {
@@ -564,7 +560,6 @@ fn model_vertex(vertex_index: u32, instance_index: u32) -> VertexOutput {
             let source_ao = model_ambient_occlusion(sample, material.flags);
             let source_dimming = material_face_shade(model_shade_normal(quad, sample, material.flags), (sample & 2048u) != 0u, material.flags);
             let source_shade = material_vertex_shade(source_ao, source_dimming, material.flags, material.ao_exponent);
-            out.lighting += weight * light_colour(sample) * source_shade;
             out.native_light_levels += weight * terrain_light_levels(sample);
             out.native_ao_face += weight * source_shade;
         }

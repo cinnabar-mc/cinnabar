@@ -1,7 +1,10 @@
 //! Menu flows at the session boundary: death and respawn, local worlds, disconnect wording.
 use {
     super::MenuRuntime,
-    launcher::menu::{MenuAction, MenuScreen},
+    launcher::menu::{
+        MenuAction, MenuScreen,
+        server_list::{ServerGroup, ServerRow},
+    },
 };
 
 #[test]
@@ -479,13 +482,14 @@ fn adding_a_server_selects_it_over_the_previous_selection() {
         menu.text.address.set_text(address);
         menu.activate(MenuAction::AddSave);
     }
-    menu.catalog.feeds.select_saved(0);
+    let saved = |index| ServerRow::new(ServerGroup::Saved, index);
+    menu.catalog.feeds.select(saved(0));
     menu.activate(MenuAction::PlayAddServer);
     menu.text.name.set_text("Third");
     menu.text.address.set_text("127.0.0.3");
     menu.activate(MenuAction::AddSave);
     assert_eq!(menu.catalog.servers[2].name, "Third");
-    assert_eq!(menu.view().feeds.selected_saved, Some(2));
+    assert_eq!(menu.view().feeds.selected_server, Some(saved(2)));
     menu.catalog.saves.flush();
     let _ = std::fs::remove_dir_all(root);
 }

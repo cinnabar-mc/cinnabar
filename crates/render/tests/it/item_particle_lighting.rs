@@ -196,7 +196,7 @@ fn items_and_particles_compose_native_rgb_in_darkness_and_daylight() {
                             },
                             wgpu::BindGroupEntry {
                                 binding: 20,
-                                resource: lightmap.as_entire_binding(),
+                                resource: wgpu::BindingResource::TextureView(&lightmap),
                             },
                         ],
                     )
@@ -236,7 +236,7 @@ fn items_and_particles_compose_native_rgb_in_darkness_and_daylight() {
                             },
                             wgpu::BindGroupEntry {
                                 binding: 20,
-                                resource: lightmap.as_entire_binding(),
+                                resource: wgpu::BindingResource::TextureView(&lightmap),
                             },
                             wgpu::BindGroupEntry {
                                 binding: 21,
@@ -356,7 +356,7 @@ fn particle_pixel(gpu: &Gpu, texels: &[u8], record: ParticleInstance) -> [u8; 4]
         },
         wgpu::BindGroupEntry {
             binding: 20,
-            resource: lightmap.as_entire_binding(),
+            resource: wgpu::BindingResource::TextureView(&lightmap),
         },
     ];
     let pixels = gpu.render_srgb(

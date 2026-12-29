@@ -22,6 +22,7 @@
 - [API index](reference/index.md)
 - [Limits](reference/limits.md)
 - [Worlds and callbacks](reference/worlds.md)
+- [Act](reference/act.md)
 - [Action filter](reference/action-filter.md)
 - [Budget](reference/budget.md)
 - [Camera](reference/camera.md)

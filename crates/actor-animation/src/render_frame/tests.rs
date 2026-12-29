@@ -10,7 +10,7 @@ mod reuse;
 mod rotation;
 mod walk;
 
-struct Snapshots<'a>(&'a HashMap<u64, TestActor>, u64);
+pub(super) struct Snapshots<'a>(pub(super) &'a HashMap<u64, TestActor>, pub(super) u64);
 
 impl AnimatedActors for Snapshots<'_> {
     fn animated_actor(&self, id: u64) -> Option<&dyn AnimatedActor> {
