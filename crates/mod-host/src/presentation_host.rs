@@ -6,6 +6,7 @@ use super::{
     cinnabar::extension::{presentation as wit, render::Rgba},
 };
 use anyhow::{Result, bail};
+use mod_api::presentation::{MAX_DISPLAY_NAME_BYTES, MAX_DISPLAY_NAMES, MAX_PRESENTATION_WRITES};
 use std::{collections::BTreeMap, sync::Arc};
 use ui::mod_presentation::{
     ActorSelector, Annotation, ChatAction, MAX_ANNOTATIONS, MAX_CHAT_ACTIONS, MAX_ITEM_SCALES,
@@ -16,7 +17,8 @@ use ui::mod_presentation::{
 
 // The guest-facing limits in `mod-api` are the ones the shared presentation types enforce.
 const _: () = assert!(
-    mod_api::presentation::MAX_ANNOTATIONS == MAX_ANNOTATIONS
+    MAX_PRESENTATION_WRITES == MAX_IMPORT_WRITES
+        && mod_api::presentation::MAX_ANNOTATIONS == MAX_ANNOTATIONS
         && mod_api::presentation::MAX_ANNOTATION_SPANS
             == ui::mod_presentation::MAX_ANNOTATION_SPANS
         && mod_api::presentation::MAX_ANNOTATION_SPAN_BYTES
@@ -324,6 +326,29 @@ impl wit::Host for State {
             }
             Err(error) => Ok(Err(error)),
         }
+    }
+
+    fn set_display_names(&mut self, names: Vec<wit::DisplayName>) -> Result<Result<(), String>> {
+        if let Err(error) = admit(self, !names.is_empty())? {
+            return Ok(Err(error));
+        }
+        if names.len() > MAX_DISPLAY_NAMES {
+            return Ok(Err("too many display names".into()));
+        }
+        let mut rows = BTreeMap::new();
+        for name in names {
+            if !ui::mod_presentation::plain_text(&name.text, MAX_DISPLAY_NAME_BYTES)
+                || name.text.trim().is_empty()
+            {
+                return Ok(Err("invalid display name".into()));
+            }
+            if name.runtime_id == 0 || rows.insert(name.runtime_id, Arc::from(name.text)).is_some()
+            {
+                return Ok(Err("display names need distinct nonzero runtime IDs".into()));
+            }
+        }
+        replace!(self.presentation, display_names, rows);
+        Ok(Ok(()))
     }
 
     fn set_annotations(&mut self, rows: Vec<wit::Annotation>) -> Result<Result<(), String>> {

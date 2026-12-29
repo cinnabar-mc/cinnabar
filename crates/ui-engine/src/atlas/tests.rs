@@ -54,7 +54,7 @@ fn arbitrary_pack_texture_keeps_source_dimensions_sidecar_and_pixels() {
         let [x, y, _, _] = placement.rect;
         let offset = ((u32::from(y) * PAGE_SIDE + u32::from(x)) * 4) as usize;
         assert_eq!(
-            &atlas.residency.pages[usize::from(placement.page)].pixels[offset..offset + 4],
+            &atlas.images()[usize::from(placement.page)].pixels()[offset..offset + 4],
             &[24, 48, 72, 255]
         );
     }

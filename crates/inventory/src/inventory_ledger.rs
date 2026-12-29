@@ -69,6 +69,7 @@ pub(crate) mod registry;
 #[cfg(test)]
 mod request_tests;
 mod response;
+mod restatement;
 mod revisions;
 mod screen_actions;
 mod trading;
