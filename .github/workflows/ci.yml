@@ -218,7 +218,7 @@ jobs:
       # Whole-workspace builds match the cached features, so only affected crates are linted.
       - name: Lint Rust workspace
         if: ${{ !cancelled() }}
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        run: cargo gate-clippy
       - name: Lint shipped and off-by-default features
         if: ${{ !cancelled() }}
         run: |
