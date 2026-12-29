@@ -575,12 +575,12 @@ fn cartography_inputs_select_the_native_mode_recipe_and_result() {
     let empty: Arc<[u8]> = Arc::from([]);
     let named = named_map_extra("Old");
     let empty_map_id = protocol::vanilla_item_registry()
-        .into_iter()
+        .iter()
         .find(|entry| entry.identifier.as_ref() == "minecraft:empty_map")
         .unwrap()
         .network_id;
     let filled_map_id = protocol::vanilla_item_registry()
-        .into_iter()
+        .iter()
         .find(|entry| entry.identifier.as_ref() == "minecraft:filled_map")
         .unwrap()
         .network_id;
