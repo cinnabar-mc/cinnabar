@@ -33,7 +33,7 @@ pub mod item_renderer;
 mod ownership_tests;
 pub mod pack_catalog;
 mod paint_bounds;
-pub use paint_bounds::{PaintBounds, PaintObserver};
+pub use paint_bounds::{PaintBounds, PaintObserver, PaintSelection};
 pub mod layout_task;
 mod paint_transform;
 pub mod pixel_snap;
@@ -451,6 +451,7 @@ pub struct ScreenArt<'a> {
     /// Keeps this screen's sprites on the shared nearest sampler, including pack overrides.
     pub nearest_sampling: bool,
     /// Optional bounds observation of selected screen artwork, across renderer types.
+    pub select_paint: Option<PaintSelection<'a>>,
     pub paint_bounds: Option<PaintObserver<'a>>,
     /// GUI offset into the source coordinate system used for physical-pixel snapping.
     /// Cached artwork adds this before snapping each control and removes it afterward.
@@ -773,6 +774,7 @@ impl Canvas<'_> {
         node: &DrawNode,
         renderers: &mut [&mut dyn CustomRenderer],
         slot: Option<control_paint::Slot<'_>>,
+        suppressed: bool,
     ) -> Result<(), PaintError> {
         if let Draw::Sprite { texture, .. } = &node.draw
             && node
@@ -969,6 +971,7 @@ impl Canvas<'_> {
                 }
                 Draw::Custom { renderer, data } => {
                     let custom = CustomDraw {
+                        suppressed,
                         key: &node.key,
                         renderer,
                         data,
