@@ -44,12 +44,22 @@ pub fn persist_video_settings(mut menu: ResMut<MenuRuntime>) {
 }
 
 /// Submits and drains pending video preferences during orderly shutdown, even while a drag is held.
-pub(super) fn flush_video_settings(menu: &mut MenuRuntime) {
+pub(super) fn flush_video_settings(menu: &mut MenuRuntime) -> std::io::Result<()> {
     if menu.external.is_some() || menu.preferences.transfer.saving() {
-        return;
+        return Ok(());
     }
-    sync_video_settings(menu);
-    drop(menu.display.video_settings_writer.take());
+    let settings = menu.video_preferences();
+    let result = if let Some(mut writer) = menu.display.video_settings_writer.take() {
+        writer.submit(settings).and_then(|()| writer.finish())
+    } else if settings != menu.display.last_saved_video_settings {
+        save(&menu.layout.user_config_root, settings).map_err(|error| format!("{error:#}"))
+    } else {
+        return Ok(());
+    };
+    result.map_err(|error| std::io::Error::other(format!("video settings: {error}")))?;
+    menu.display.last_saved_video_settings = settings;
+    menu.display.failed_video_settings_save = None;
+    Ok(())
 }
 
 /// Also queues edits that overtook a confirmed import during the last frame.

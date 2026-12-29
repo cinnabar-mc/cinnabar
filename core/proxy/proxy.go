@@ -67,7 +67,7 @@ type Config struct {
 	SessionTarget func(ctx context.Context, kind, value string) (string, error)
 	// Device, when set, is the install's device, claimed on every session login in place of the client's.
 	Device *device.Profile
-	// LoginDeviceID, when set, is claimed at login in place of Device.ID, which still scopes offline identity.
+	// LoginDeviceID, when set, is claimed by signed-in logins; offline ones claim Device.ID.
 	LoginDeviceID login.DeviceID
 	// ProfileHash, when set, supplies the persona hash claimed on signed-in logins.
 	ProfileHash ProfileHashFunc

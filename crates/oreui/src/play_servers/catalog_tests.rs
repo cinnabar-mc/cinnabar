@@ -1,4 +1,4 @@
-use launcher::menu::{MenuGameCard, ServerDetails};
+use launcher::menu::{MenuGameCard, ServerDetails, server_list::ServerRow};
 use ui_engine::test_support::fixture_font;
 use {
     super::*,
@@ -140,8 +140,10 @@ fn groups_preserve_catalog_action_indices_and_use_real_motds() {
             ..Default::default()
         },
     );
-    assert_eq!(group_entries(&view, "featured"), vec![1]);
-    assert_eq!(group_entries(&view, "creator"), vec![0]);
+    let rows = |group| view.server_rows().group(group).collect::<Vec<_>>();
+    for (group, index) in [(ServerGroup::Featured, 1), (ServerGroup::Creator, 0)] {
+        assert_eq!(rows(group), [ServerRow::new(group, index)]);
+    }
     assert!(server_caption(&view, &view.featured[0]).is_empty());
     view.feeds.pings.insert(
         view.featured[0].address.clone(),

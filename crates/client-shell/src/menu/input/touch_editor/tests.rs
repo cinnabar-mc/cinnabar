@@ -94,6 +94,45 @@ fn center([x, y, w, h]: [f32; 4]) -> [f32; 2] {
 }
 
 #[test]
+fn touch_editor_platform_back_discards_only_the_draft() {
+    let Some((mut app, window)) = fixture() else {
+        return;
+    };
+    let at = center(bounds(&app, "jump"));
+    touch(&mut app, window, 1, TouchPhase::Started, at);
+    touch(
+        &mut app,
+        window,
+        1,
+        TouchPhase::Ended,
+        [at[0] - 140., at[1] - 80.],
+    );
+    assert!(center(bounds(&app, "jump"))[0] < at[0] - 100.);
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .press(crate::physical_input::PLATFORM_BACK);
+    app.update();
+    app.update();
+    let menu = app.world().resource::<MenuRuntime>();
+    assert!(!menu.touch_editor_shown());
+    assert_eq!(menu.screen(), MenuScreen::Settings);
+    assert!(!menu.preferences.settings_dirty);
+    assert!(
+        menu.preferences
+            .settings_options
+            .touch_layout()
+            .position("jump")
+            .is_none()
+    );
+    assert!(
+        app.world()
+            .resource::<UiPresentationResource>()
+            .touch_editor_bounds("jump")
+            .is_none()
+    );
+}
+
+#[test]
 fn touch_editor_second_finger_cannot_steal_drag_and_cancellation_rolls_it_back() {
     let Some((mut app, window)) = fixture() else {
         return;

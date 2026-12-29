@@ -128,7 +128,7 @@ fn raster(gpu: &Gpu, model: &DroppedItemModel, eye: Vec3, samples: u32, cull: bo
         },
         wgpu::BindGroupEntry {
             binding: 20,
-            resource: light.as_entire_binding(),
+            resource: wgpu::BindingResource::TextureView(&light),
         },
         wgpu::BindGroupEntry {
             binding: 21,

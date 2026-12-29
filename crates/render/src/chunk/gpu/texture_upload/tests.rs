@@ -23,7 +23,7 @@ fn atlas_views_share_each_uploaded_texture_page() {
         .collect::<std::collections::HashSet<_>>();
     assert_eq!(
         views.len(),
-        crate::material_shader::CHUNK_SAMPLED_TEXTURE_BINDINGS as usize
+        crate::material_shader::ATLAS_VIEW_COUNT as usize
     );
     assert_ne!(*prepared.sampler, *prepared.native_leaf_sampler);
 
