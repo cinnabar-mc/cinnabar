@@ -85,7 +85,7 @@ fn pacing(app: &App) -> FramePacing {
     *app.world().resource::<FramePacing>()
 }
 
-fn set_focus(app: &mut App, window: Entity, focused: bool) {
+pub(super) fn set_focus(app: &mut App, window: Entity, focused: bool) {
     app.world_mut().get_mut::<Window>(window).unwrap().focused = focused;
     app.update();
 }
@@ -175,12 +175,26 @@ fn background_cap_changes_live_and_unlimited_keeps_the_session_limit() {
     assert_eq!(pacing(&app).rate, hz(144));
 }
 
-#[test]
-fn unlimited_background_removes_only_the_unfocused_ceiling() {
-    let (mut app, window) = pacing_app_with((None, false), FrameRateLimit::Unlimited, |video| {
+/// A surface that supports VSync off, with both frame limits set to Unlimited.
+pub(super) fn uncapped_background_app() -> (App, Entity) {
+    use render_model::{PresentModeKind, SurfacePresentModes};
+
+    let (app, window) = pacing_app_with((None, false), FrameRateLimit::Unlimited, |video| {
         video.background_frame_rate_limit = FrameRateLimit::Unlimited;
         video.vsync = render_api::VsyncMode::Off;
     });
+    app.world()
+        .resource::<PresentModeRuntime>()
+        .policy()
+        .publish_capabilities(Some(
+            SurfacePresentModes::FIFO_ONLY.with(PresentModeKind::Immediate),
+        ));
+    (app, window)
+}
+
+#[test]
+fn unlimited_background_removes_only_the_unfocused_ceiling() {
+    let (mut app, window) = uncapped_background_app();
     set_focus(&mut app, window, false);
     assert_eq!(pacing(&app).rate, None);
     assert!(!pacing(&app).display_sync);

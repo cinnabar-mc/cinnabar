@@ -57,8 +57,8 @@ fn watch_refresh_cap(
         ),
         refresh: display.0.refresh,
     };
-    // Menus, background windows and required limits pace frames below the player's own cap.
-    let measurable = pacing.rate == request.frame_cap;
+    // An unfocused window can run at the same rate as a focused one.
+    let measurable = pacing.precise && pacing.rate == request.frame_cap;
     watch.0.update(now, request, measurable, |since| {
         let since = time.last_update()?.checked_sub(now.saturating_sub(since))?;
         profiler.as_ref()?.refresh_cap_frames(since)
