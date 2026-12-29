@@ -10,7 +10,7 @@ use std::{
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-use crate::{carriers::Sources, rename_no_replace, vanilla_pack::publish::create_staging};
+use crate::{carriers::Sources, rename_no_replace, vanilla_pack::publish};
 
 pub const MANIFEST: &str = "assets/java-font-source.json";
 const PIN: &[u8] = include_bytes!("../../../assets/java-font-source.json");
@@ -89,29 +89,26 @@ impl Source {
         archive.rewind()?;
         let mut zip = zip::ZipArchive::new(archive)?;
         self.staging_root()?;
-        let stage = create_staging(&self.cache).map_err(io::Error::other)?;
-        let result = (|| {
-            let ready = stage.join("ready");
-            for (name, hash) in &self.pin.members {
-                let entry = zip.by_name(name)?;
-                if entry.size() > MEMBER_LIMIT {
-                    return Err(io::Error::other("oversized Java font member"));
-                }
-                let bytes = verified(entry, hash)?;
-                let path = ready.join(name);
-                fs::create_dir_all(path.parent().unwrap())?;
-                fs::write(path, bytes)?;
+        publish::reclaim_abandoned(&self.cache);
+        let staging = publish::Staging::create(&self.cache).map_err(io::Error::other)?;
+        let ready = staging.path().join("ready");
+        for (name, hash) in &self.pin.members {
+            let entry = zip.by_name(name)?;
+            if entry.size() > MEMBER_LIMIT {
+                return Err(io::Error::other("oversized Java font member"));
             }
-            if self.cache.exists() {
-                if self.cached().is_ok() {
-                    return Ok(());
-                }
-                rename_no_replace(&self.cache, &stage.join("invalid"))?;
+            let bytes = verified(entry, hash)?;
+            let path = ready.join(name);
+            fs::create_dir_all(path.parent().unwrap())?;
+            fs::write(path, bytes)?;
+        }
+        if self.cache.exists() {
+            if self.cached().is_ok() {
+                return Ok(());
             }
-            rename_no_replace(&ready, &self.cache)
-        })();
-        let _ = fs::remove_dir_all(stage);
-        result
+            rename_no_replace(&self.cache, &staging.path().join("invalid"))?;
+        }
+        rename_no_replace(&ready, &self.cache)
     }
 }
 
@@ -219,7 +216,12 @@ mod tests {
                 source.pin.members.values_mut().next_back().unwrap().clear();
             }
             assert!(source.install(jar).is_err());
-            assert!(dir.path().read_dir().unwrap().next().is_none());
+            assert!(
+                dir.path()
+                    .read_dir()
+                    .unwrap()
+                    .all(|entry| entry.unwrap().file_name() == "cache.extracting.lock")
+            );
         }
     }
 }

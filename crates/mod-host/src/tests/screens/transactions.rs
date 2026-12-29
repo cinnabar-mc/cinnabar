@@ -578,6 +578,8 @@ fn callbacks_commit_once_reset_budgets_and_discard_trapped_screens() {
             Ok(())
         })
         .unwrap();
+    assert!(!instance.reads_cells());
+    instance.set_cells(Some(ScreenCells::default()));
     let before = instance.store.data().screens.clone();
     let key = instance
         .store
@@ -621,6 +623,7 @@ fn callbacks_commit_once_reset_budgets_and_discard_trapped_screens() {
             .is_err()
     );
     assert!(!instance.is_active());
+    assert!(instance.store.data().events.cells.is_none());
     assert!(instance.store.data().pending_screens.is_none());
     same_screens(&instance.store.data().screens, &ModScreens::default());
 }
@@ -646,4 +649,79 @@ fn elapsed_seconds_count_up_from_the_instance() {
     let first = state.elapsed_seconds().unwrap();
     let second = state.elapsed_seconds().unwrap();
     assert!(first >= 0.0 && second >= first);
+}
+
+#[test]
+fn screen_cells_are_bounded_granted_and_frozen_across_frame_publication() {
+    use mod_api::{MAX_SCREEN_CELLS, MAX_SCREEN_COLLECTION_BYTES};
+    let mut live = state();
+    assert_eq!(live.cells().unwrap(), None);
+    let name = "a".repeat(MAX_SCREEN_COLLECTION_BYTES);
+    let row = (name.as_str(), 9, [3., 4., 13., 24.], [5., 6.]);
+    assert!(ScreenCells::collect(std::iter::repeat_n(row, MAX_SCREEN_CELLS + 1)).is_none());
+    let long = "a".repeat(MAX_SCREEN_COLLECTION_BYTES + 1);
+    assert!(ScreenCells::collect(std::iter::once((long.as_str(), 0, row.2, row.3))).is_none());
+    live.events.cells = ScreenCells::collect(std::iter::repeat_n(row, MAX_SCREEN_CELLS));
+    live.grants.screen = false;
+    assert_eq!(live.cells().unwrap(), None);
+    live.grants.screen = true;
+    let mut frozen = live.frame_transaction();
+    live.events.cells = Some(ScreenCells::default());
+    let rows = frozen.cells().unwrap().unwrap();
+    assert_eq!(rows.len(), MAX_SCREEN_CELLS);
+    assert_eq!(rows[0].collection, name);
+    assert_eq!(rows[0].index, 9);
+    assert_eq!(
+        rows[0].bounds,
+        screen::Rect {
+            x: 3.,
+            y: 4.,
+            width: 10.,
+            height: 20.
+        }
+    );
+    assert_eq!(rows[0].press, (5., 6.));
+    live.accept_frame(frozen, false, true, 0);
+    assert_eq!(live.cells().unwrap(), Some(vec![]));
+    live.clear_world_output();
+    assert_eq!(live.cells().unwrap(), None);
+    live.calls = MAX_HOST_CALLS;
+    assert!(live.cells().is_err());
+}
+
+#[test]
+fn screen_cells_outlive_an_owners_layout_and_clear_on_close_and_revocation() {
+    let (engine, _ticker) = crate::execution::engine().unwrap();
+    let initial = state();
+    let mut instance = Instance::new(
+        &engine,
+        br#"(component
+            (import "cinnabar:extension/screen@0.1.0" (instance
+                (type $r (record (field "x" f64) (field "y" f64)
+                    (field "width" f64) (field "height" f64)))
+                (export "rect" (type $rect (eq $r)))
+                (type $c (record (field "collection" string) (field "index" u32)
+                    (field "bounds" $rect) (field "press" (tuple f64 f64))))
+                (export "cell" (type $cell (eq $c)))
+                (export "cells" (func (result (option (list $cell)))))))
+            (core module $m (func (export "init")) (func (export "frame")))
+            (core instance $i (instantiate $m))
+            (func (export "init") (canon lift (core func $i "init")))
+            (func (export "frame") (canon lift (core func $i "frame"))))"#,
+        initial.grants,
+        String::new(),
+        Arc::unwrap_or_clone(initial.declared),
+        None,
+    )
+    .unwrap();
+    assert!(instance.reads_cells());
+    instance.set_cells(Some(ScreenCells::default()));
+    // Another mod taking the screens ends this one's layout while the container stays open.
+    instance.set_layout(None);
+    assert!(instance.store.data().events.cells.is_some());
+    instance.set_cells(None);
+    assert!(instance.store.data().events.cells.is_none());
+    instance.set_cells(Some(ScreenCells::default()));
+    instance.revoke();
+    assert!(instance.store.data().events.cells.is_none());
 }

@@ -31,6 +31,7 @@ use super::{ModHosts, ModRuntime, actor_details::FrameActors};
 #[derive(Default)]
 pub(super) struct ScreenState {
     session: SessionDataCache,
+    cells: Option<CellCache>,
     /// The mod that owned the screens last frame.
     owner: Option<usize>,
     /// The layout last delivered to the owner as `screen-changed`.
@@ -39,7 +40,57 @@ pub(super) struct ScreenState {
     data_change: Option<ModEvent>,
 }
 
+/// The slots of the last drawn layout. Its hit list includes scroll, clipping and paint
+/// transforms.
+struct CellCache {
+    hits: Arc<[json_ui::HitRegion]>,
+    layout: ui_screens::containers::ScreenLayout,
+    rows: Option<mod_host::ScreenCells>,
+}
+
 impl ScreenState {
+    /// Reuses the slot snapshot while the same layout and hit regions are drawn.
+    fn screen_cells(
+        &mut self,
+        presentation: &UiPresentationRuntime,
+        current: Option<&str>,
+    ) -> Option<mod_host::ScreenCells> {
+        let drawn = presentation
+            .engine_container_projection()
+            .filter(|(_, layout)| Some(layout.screen().0) == current);
+        let Some((frame, layout)) = drawn else {
+            self.cells = None;
+            return None;
+        };
+        if presentation.mod_ui().mod_view_shown() {
+            return Some(mod_host::ScreenCells::default());
+        }
+        self.layout_cells(frame, layout)
+    }
+
+    /// Resolves the slots again only when a hit region changed. New slot or progress data lays
+    /// the screen out afresh, usually into equal regions.
+    fn layout_cells(
+        &mut self,
+        frame: &ui_engine::frame::EngineFrame,
+        layout: ui_screens::containers::ScreenLayout,
+    ) -> Option<mod_host::ScreenCells> {
+        if let Some(cache) = &mut self.cells
+            && layout == cache.layout
+            && (Arc::ptr_eq(&frame.hits, &cache.hits) || frame.hits == cache.hits)
+        {
+            cache.hits = Arc::clone(&frame.hits);
+            return cache.rows.clone();
+        }
+        let rows = mod_host::ScreenCells::collect(layout.cell_boxes(frame));
+        self.cells = Some(CellCache {
+            hits: Arc::clone(&frame.hits),
+            layout,
+            rows: rows.clone(),
+        });
+        rows
+    }
+
     /// Keeps cached layout and pending notifications attached to their reordered instance.
     pub(super) fn swap_hosts(&mut self, left: usize, right: usize) {
         if self.owner == Some(left) {
@@ -63,6 +114,7 @@ impl ScreenState {
         if self.owner == Some(index) {
             self.owner = None;
             self.layout = None;
+            self.cells = None;
             self.data_change = None;
         }
     }
@@ -146,24 +198,34 @@ pub(super) fn drive(
 ) -> bool {
     let owner = runtime.hosts.screen_owner();
     let mut changes = Vec::new();
-    let readers: Vec<usize> = (0..runtime.hosts.host_count())
-        .filter(|&index| {
-            let host = runtime.hosts.host(index);
-            let grants = host.grants();
-            host.package().is_some() && host.is_active() && (grants.items || grants.recipes)
-        })
-        .collect();
-    if !readers.is_empty() {
-        let session = session_data(&mut runtime.screens.session, player_runtime, ui);
-        for index in readers {
-            if let Some(event) = runtime
-                .hosts
-                .host_mut(index)
-                .update_session(Arc::clone(&session))
-            {
+    let mut session = None;
+    let mut snapshot = None;
+    for (index, host) in runtime.hosts.iter_mut().enumerate() {
+        if !host.is_active() {
+            continue;
+        }
+        // Any component may read the slots. Only input and drawing need an owner.
+        if host.reads_screen_cells() {
+            let rows = snapshot.get_or_insert_with(|| {
+                runtime.screens.screen_cells(
+                    presentation,
+                    super::drive::observed_container_screen(player_runtime, ui),
+                )
+            });
+            host.set_screen_cells(rows.clone());
+        }
+        let grants = host.grants();
+        if host.package().is_some() && (grants.items || grants.recipes) {
+            let data = session.get_or_insert_with(|| {
+                session_data(&mut runtime.screens.session, player_runtime, ui)
+            });
+            if let Some(event) = host.update_session(Arc::clone(data)) {
                 changes.push((index, event));
             }
         }
+    }
+    if snapshot.is_none() {
+        runtime.screens.cells = None;
     }
     set_owner(runtime, actors, owner);
     for (index, event) in changes {

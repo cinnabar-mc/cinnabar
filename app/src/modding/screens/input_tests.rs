@@ -1187,5 +1187,7 @@ fn escape_closes_a_view_after_same_frame_pointer_actions() {
     );
 }
 
+#[path = "cell_tests.rs"]
+mod cell_tests;
 #[path = "deferred_tests.rs"]
 mod deferred_tests;
