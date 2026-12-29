@@ -187,6 +187,10 @@ impl Session {
         Ok(reply)
     }
 
+    pub fn inventory_is_open(&self) -> bool {
+        self.terrain.as_ref().is_some_and(|t| t.items.is_open())
+    }
+
     pub fn inventory_ready(&self) -> bool {
         self.terrain.as_ref().is_some_and(|t| {
             t.items.is_open() && t.items.player.inventory.ledger().screen_accepts_gestures()
@@ -519,14 +523,17 @@ mod state_tests {
         ] {
             let event = PrimitiveShapesEvent {
                 changes,
-                skipped_entries: 0,
+                skipped_entries: 1,
             };
             rig.terrain
                 .apply(WorldEvent::PrimitiveShapes(event), &rig.physics)?;
         }
         let session = Session::fixture(rig.net, rig.terrain);
         let state = session.state(Some(&rig.physics));
-        assert_eq!(state["primitive_shapes"]["shapes"], 1);
+        assert_eq!(
+            state["primitive_shapes"],
+            json!({"shapes": 1, "skipped_entries": 2})
+        );
         Ok(())
     }
 

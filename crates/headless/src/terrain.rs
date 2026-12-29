@@ -112,6 +112,8 @@ pub struct Terrain {
     pub interactions: Interactions,
     /// Network IDs of the shapes the server keeps on screen.
     pub shapes: HashSet<u64>,
+    /// Shape changes the protocol layer refused.
+    pub skipped_shapes: u64,
     pub packs: usize,
 }
 
@@ -179,6 +181,7 @@ impl Terrain {
             forms: Default::default(),
             interactions: Interactions::new(destroy),
             shapes: Default::default(),
+            skipped_shapes: 0,
             packs,
         })
     }
@@ -604,6 +607,7 @@ impl Terrain {
             | WorldEvent::TransactionRequest(_)
             | WorldEvent::Particle(_)) => self.ignore(&event),
             WorldEvent::PrimitiveShapes(event) => {
+                self.skipped_shapes += u64::from(event.skipped_entries);
                 for change in event.changes {
                     match change {
                         PrimitiveShapeChange::Upsert(shape) => {
@@ -723,12 +727,7 @@ impl Terrain {
             self.motion.controls.take_drops();
         }
         if self.motion.controls.take_inventory_toggle() && !frozen && !self.forms.is_open() {
-            if self.items.is_open() {
-                self.items.close();
-            } else {
-                // Like the graphical client, a press the inventory cannot take does nothing.
-                self.items.open().ok();
-            }
+            self.items.toggle();
         }
         let mut scene = Scene {
             world: &mut self.authority,

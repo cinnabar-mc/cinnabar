@@ -107,6 +107,16 @@ impl Items {
         }
     }
 
+    /// Presses the inventory key. Like the graphical client, a press the inventory cannot take, or
+    /// one while the last window still closes, does nothing.
+    pub fn toggle(&mut self) {
+        if self.is_open() || self.player.inventory.ledger().window_kind().is_some() {
+            self.close();
+        } else {
+            self.open().ok();
+        }
+    }
+
     pub fn click(&mut self, click: InventoryClick) -> Result<i32> {
         let ledger = self.player.inventory_commands();
         ensure!(ledger.screen_accepts_gestures(), "inventory is not ready");
@@ -175,9 +185,11 @@ impl Items {
                 .is_ok()
     }
 
+    /// Whether the player sees the inventory or a container.
     pub fn is_open(&self) -> bool {
         let ledger = self.player.inventory.ledger();
-        ledger.personal_inventory_desired_open() || ledger.window_kind().is_some()
+        ledger.personal_inventory_desired_open()
+            || ledger.window_kind().is_some() && !ledger.window_closing()
     }
 
     fn report(&self, stack: Option<&NetworkItemStack>) -> Option<Value> {
@@ -227,7 +239,7 @@ impl Items {
 
     pub fn snapshot(&self) -> Value {
         let ledger = self.player.inventory.ledger();
-        let window = ledger.window_kind();
+        let window = ledger.window_kind().filter(|_| self.is_open());
         let screen = match window {
             Some(WindowKind::Workbench) => Some("crafting_table"),
             Some(WindowKind::Storage) => Some("container"),
@@ -385,6 +397,10 @@ pub(crate) mod tests {
         assert_eq!(after["inventory"][0], Value::Null);
         assert_eq!(after["container"][0]["count"], 3);
         assert_eq!(after["pending_requests"], 1);
+        // The closed chest is off screen while the server still owes the move's answer.
+        items.toggle();
+        assert_eq!(items.snapshot()["pending_requests"], 1);
+        assert!(!items.is_open());
         Ok(())
     }
 

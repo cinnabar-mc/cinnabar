@@ -27,12 +27,13 @@ pub enum Throw {
 pub struct Controls {
     router: SemanticInputRouter,
     held: BTreeMap<Held, Option<u32>>,
-    /// Holds no tick has sampled yet; releasing one still presses it for a tick.
+    /// Presses no tick has sampled yet; releasing one still presses it for a tick.
     unsampled: BTreeSet<Held>,
     look: Option<Look>,
     drops: Vec<Throw>,
     /// Whether an odd number of inventory key presses waits for the next tick.
     toggle_inventory: bool,
+    inventory_held: bool,
     sequence: u64,
 }
 
@@ -116,6 +117,7 @@ impl Controls {
             self.look = None;
             self.drops.clear();
             self.toggle_inventory = false;
+            self.inventory_held = false;
             return Ok(());
         }
         let drops = take_drops(&mut plan.tap);
@@ -123,9 +125,12 @@ impl Controls {
             self.drops.len() + drops.len() <= MAX_QUEUED_DROPS,
             "too many drops in one tick"
         );
-        // The key acts when pressed; holding it on does nothing more.
-        let pressed_inventory = take_inventory(&mut plan.tap) | take_inventory(&mut plan.hold);
-        take_inventory(&mut plan.release);
+        // The key acts when it goes down; holding it on does nothing more.
+        let released_inventory = take_inventory(&mut plan.release) || plan.release_all;
+        let inventory_was_held = self.inventory_held && !released_inventory;
+        let hold_inventory = take_inventory(&mut plan.hold);
+        let pressed_inventory =
+            (take_inventory(&mut plan.tap) | hold_inventory) && !inventory_was_held;
         let mut held = self.held.clone();
         let mut unsampled = self.unsampled.clone();
         if plan.release_all {
@@ -134,7 +139,7 @@ impl Controls {
         }
         for control in &plan.release {
             let control = resolve(control)?;
-            if unsampled.remove(&control) {
+            if unsampled.contains(&control) {
                 held.insert(control, Some(1));
             } else {
                 held.remove(&control);
@@ -147,7 +152,10 @@ impl Controls {
             }
         }
         for control in &plan.tap {
-            held.insert(resolve(control)?, Some(plan.tap_frames));
+            let control = resolve(control)?;
+            if held.insert(control, Some(plan.tap_frames)).is_none() {
+                unsampled.insert(control);
+            }
         }
         if let Some(mut look) = plan.look {
             if look.relative {
@@ -168,6 +176,7 @@ impl Controls {
         self.unsampled = unsampled;
         self.drops.extend(drops);
         self.toggle_inventory ^= pressed_inventory;
+        self.inventory_held = inventory_was_held || hold_inventory;
         Ok(())
     }
 
@@ -392,52 +401,58 @@ mod tests {
         Ok(())
     }
 
+    fn hold(control: &str) -> InputCommand {
+        InputCommand {
+            hold: vec![control.into()],
+            ..Default::default()
+        }
+    }
+
+    fn press(control: &str) -> InputCommand {
+        InputCommand {
+            press: vec![control.into()],
+            ..Default::default()
+        }
+    }
+
+    fn release(control: &str) -> InputCommand {
+        InputCommand {
+            release: vec![control.into()],
+            ..Default::default()
+        }
+    }
+
     /// A press and release that both land between two ticks still reach the game once.
     #[test]
     fn a_release_before_the_next_tick_still_presses_for_one() -> Result<()> {
-        let mut controls = Controls::default();
         let mut rotation = [0.; 2];
-        let attack = || vec!["key.attack".into()];
-        controls.apply(
-            &InputCommand {
-                hold: attack(),
-                ..Default::default()
-            },
-            rotation,
-        )?;
-        controls.apply(
-            &InputCommand {
-                release: attack(),
-                ..Default::default()
-            },
-            rotation,
-        )?;
-        assert!(controls.frame(&mut rotation)?.phases[Action::Attack as usize].pressed);
-        assert!(!controls.frame(&mut rotation)?.phases[Action::Attack as usize].held);
-        assert!(!controls.driven());
+        for down in [hold("key.attack"), press("key.attack")] {
+            let mut controls = Controls::default();
+            for command in [&down, &release("key.attack"), &release("key.attack")] {
+                controls.apply(command, rotation)?;
+            }
+            assert!(controls.frame(&mut rotation)?.phases[Action::Attack as usize].pressed);
+            assert!(!controls.frame(&mut rotation)?.phases[Action::Attack as usize].held);
+            assert!(!controls.driven());
+        }
         Ok(())
     }
 
     #[test]
-    fn the_inventory_key_toggles_once_per_press() -> Result<()> {
+    fn the_inventory_key_toggles_only_when_it_goes_down() -> Result<()> {
         let mut controls = Controls::default();
-        let key = || vec!["key.inventory".into()];
-        controls.apply(
-            &InputCommand {
-                hold: key(),
-                ..Default::default()
-            },
-            [0.; 2],
-        )?;
-        controls.apply(
-            &InputCommand {
-                release: key(),
-                ..Default::default()
-            },
-            [0.; 2],
-        )?;
-        assert!(controls.take_inventory_toggle());
-        assert!(!controls.take_inventory_toggle());
+        for (command, toggles) in [
+            (hold("key.inventory"), true),
+            (hold("key.inventory"), false),
+            (press("key.inventory"), false),
+            (release("key.inventory"), false),
+            (release("key.inventory"), false),
+            (press("key.inventory"), true),
+            (hold("key.inventory"), true),
+        ] {
+            controls.apply(&command, [0.; 2])?;
+            assert_eq!(controls.take_inventory_toggle(), toggles, "{command:?}");
+        }
         assert!(!controls.driven());
         Ok(())
     }

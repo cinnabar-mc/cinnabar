@@ -48,8 +48,8 @@ These are developer-control commands, named as for the graphical client. Any oth
 | `connect`, `disconnect`, `quit` | Manage the session and process |
 
 `input` takes `key.forward`, `key.back`, `key.left`, `key.right`, `key.jump`, `key.sneak`,
-`key.sprint`, `key.attack` (or `MouseLeft`), `key.use` (or `MouseRight`), and `key.drop` in `press`
-only. Press `ControlLeft` with `key.drop` to throw the whole stack. `move`, `jump`, `sneak`,
+`key.sprint`, `key.attack` (or `MouseLeft`), `key.use` (or `MouseRight`), `key.inventory`, and `key.drop`
+in `press` only. `key.inventory` opens the inventory, or closes it or the open container. Press `ControlLeft` with `key.drop` to throw the whole stack. `move`, `jump`, `sneak`,
 `sprint` and `look` work as they do in the graphical client. Send `hotbar` on its own.
 
 There are no commands for flying, gliding or swimming. The player starts them as a real one does,
@@ -120,7 +120,7 @@ The graphical client accepts only `in_world`, `chunks_loaded`, `screen`, `entity
 | `{"chat":{"matches":"hi","after":4}}` | A retained message numbered above `after` matches |
 | `{"form":{"matches":"Kits"}}` | The open form's title or JSON matches |
 | `{"entity":{"matches":"cow","radius":8}}` | Such an actor is near |
-| `{"screen":{"name":"Inventory"}}` | That screen is on top: `Gameplay`, `Inventory` or `ServerForm` |
+| `{"screen":{"name":"Container"}}` | That screen is on top: `Gameplay`, `Container` (the inventory or a container) or `ServerForm` |
 | `inventory_ready`, `inventory_settled` | Clicks are accepted; no request is unanswered |
 
 Read `state.chat_received` before an action and pass it as `after` to match only its reply.
@@ -143,6 +143,8 @@ Fields share the graphical client's names where both report them.
 - **Text:** `chat` holds 16 messages or command message IDs of up to 1,024 characters, and
   `chat_received` counts them all. `hud` holds the last `title`, `subtitle`, `action_bar`, `popup`
   and `tip`, which stay until replaced or cleared.
+- **Shapes:** `primitive_shapes` counts the `shapes` the server keeps drawn and the
+  `skipped_entries` it sent that no client can draw. Their geometry is not kept.
 - **Coverage:** `ignored_events` counts, by event name, everything received that the client does
   not simulate, such as `ActorLink` or `ServerPolicy`. `protocol` counts inputs sent, pending and
   dropped. Check these before trusting a scenario that depends on one of them.
