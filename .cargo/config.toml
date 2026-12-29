@@ -1,3 +1,7 @@
+[alias]
+# The merge gate's exact lint command, so local runs and the gate reuse the same artifacts.
+gate-clippy = "clippy --locked --workspace --all-targets -- -D warnings"
+
 [build]
 # Intermediates live outside the checkout, one directory per worktree: workspace crates hash
 # the same in every checkout and freshness is mtime-based, so a shared directory serves stale crates.
