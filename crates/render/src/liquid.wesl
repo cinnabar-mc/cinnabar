@@ -10,7 +10,7 @@ import render::material::{MaterialGpu, materials, positional_material_id, textur
 import render::world_projection::{section_camera_offset, camera_offset_clip};
 @if(!DEPTH_WRITING_LIQUID)
 import render::biome_tint::blended_biome_tint;
-import render::lighting::{light_ao_factor, light_colour, face_shade, point_lit_terrain_light_colour, tint_to_gamma, tint_to_linear, terrain_light_levels};
+import render::lighting::{face_shade, point_lit_terrain_light_colour, tint_to_gamma, tint_to_linear, terrain_light_levels};
 
 struct FrameSample { current: u32, next: u32, blend: f32 }
 
@@ -35,8 +35,6 @@ struct VertexOutput {
     @location(3) @interpolate(flat) frame_blend: f32,
     @if(!DEPTH_WRITING_LIQUID)
     @location(4) water_tint: vec4<f32>,
-    @if(!DEPTH_WRITING_LIQUID)
-    @location(5) lighting: vec3<f32>,
     @location(8) @interpolate(flat) depth_write_route: u32,
     @location(9) world_position: vec3<f32>,
     @location(12) native_light_levels: vec2<f32>,
@@ -285,8 +283,6 @@ fn vertex_for_record(record_index: u32, vertex_index: u32) -> VertexOutput {
     );
     @if(!DEPTH_WRITING_LIQUID)
     out.water_tint.a = liquid_vertex_alpha(out.water_tint.a, distance(world_position, view.world_position), atmosphere.liquid_distance.x);
-    @if(!DEPTH_WRITING_LIQUID)
-    out.lighting = light_colour(light_sample) * light_ao_factor((light_sample >> 8u) & 7u) * face_shade(face_normal(face), (light_sample & 2048u) != 0u);
     out.native_light_levels = terrain_light_levels(light_sample);
     out.native_face_shade = face_shade(face_normal(face), (light_sample & 2048u) != 0u);
     out.depth_write_route = packed_material >> 31u;
