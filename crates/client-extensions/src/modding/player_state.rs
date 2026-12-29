@@ -107,8 +107,18 @@ fn project_item(
     overlay: Option<&StackResponseOverlay>,
 ) -> Option<PlayerStateItem> {
     let canonical = authority.canonical_item_stack(stack)?;
-    let identifier = canonical.identifier.filter(|identifier| {
-        identifier.len() <= mod_api::MAX_ITEM_IDENTIFIER_BYTES
+    Some(canonical_item(&canonical, overlay))
+}
+
+/// Projects the same canonical identity for local inventory and observed actor stacks.
+pub fn canonical_item(
+    canonical: &client_world::CanonicalItemStack,
+    overlay: Option<&StackResponseOverlay>,
+) -> PlayerStateItem {
+    let stack = &canonical.identity;
+    let identifier = canonical.identifier.as_ref().filter(|identifier| {
+        !identifier.is_empty()
+            && identifier.len() <= mod_api::MAX_ITEM_IDENTIFIER_BYTES
             && !identifier.chars().any(char::is_control)
     });
     let max_durability = canonical.durability.maximum();
@@ -116,7 +126,7 @@ fn project_item(
         .and_then(|overlay| overlay.durability_correction)
         .and_then(|damage| u32::try_from(damage).ok())
         .or(canonical.damage);
-    Some(PlayerStateItem {
+    PlayerStateItem {
         identifier: identifier.map(|identifier| identifier.to_string()),
         network_id: stack.network_id,
         metadata: stack.metadata,
@@ -127,7 +137,7 @@ fn project_item(
         ),
         damage,
         max_durability,
-    })
+    }
 }
 
 #[cfg(test)]

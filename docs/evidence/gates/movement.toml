@@ -147,6 +147,14 @@ summary = "A mount the player gets on and then off on the client within one fram
 closes_when = "That boarding ends ordinary flight and a retail recording matches this revision."
 
 [[gap]]
+id = "movement-flight-toggles"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/gameplay/src/movement/locomotion.rs", "crates/sim/src/simulator/inside.rs"]
+summary = "The packets of a flight toggle that a fixed ability layer refuses, creative flight that starts or ends in a web, and the corrections left when a swim starts under a ceiling lack a matched retail recording."
+closes_when = "Retail recordings of each match this revision's input flags, movement and corrections."
+
+[[gap]]
 id = "movement-late-chunk-waits"
 kind = "unverified"
 gate = "P3-MOVEMENT"
@@ -195,6 +203,14 @@ summary = "Lava's pull on a submerged player whose gravity the server cleared is
 closes_when = "A retail recording confirms it."
 
 [[gap]]
+id = "movement-newest-tick-speed-rewind"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/gameplay/src/committed_control.rs", "crates/gameplay/src/movement/physics/rewind.rs"]
+summary = "A speed change stamped with the newest tick, a rewind before the next tick and a repeated older speed have no matched retail recording."
+closes_when = "The speed and movement packets match retail for that sequence, including order and tick offsets."
+
+[[gap]]
 id = "movement-speed-attribute-limit"
 kind = "provisional"
 gate = "P3-MOVEMENT"
@@ -225,6 +241,14 @@ gate = "P3-MOVEMENT"
 paths = ["crates/gameplay/src/movement/physics/rewind.rs"]
 summary = "A correction after a teleport that turned the player from 90 degrees differs from retail by up to 0.000001 blocks, and turns are recorded per tick instead of per rendered frame."
 closes_when = "Recordings of turning teleports match exactly."
+
+[[gap]]
+id = "movement-interact-rotation-lag"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/gameplay/src/movement/physics/aim_pose.rs", "crates/gameplay/src/movement/interaction_rotation.rs", "app/src/camera/aim_assist.rs"]
+summary = "Clicks and the interaction rotation blend from the last tick's aim to the live one while the drawn camera stays live; that blend, its snaps on server moves and corrections, assisted aim and a click's aim on its own tick are not compared with retail 1.26.70 packets."
+closes_when = "Retail and client inputs and clicks recorded over the same turns, server moves and assisted targets match."
 
 [[gap]]
 id = "movement-sprint-stop-acceptance"
@@ -634,8 +658,16 @@ id = "movement-boat-gaps"
 kind = "defect"
 gate = "P3-MOVEMENT"
 paths = ["crates/sim/src/simulator/boat.rs"]
-summary = "Missing for boats: collision with other boats, leashed momentum, snow-layer friction, touch paddle buttons, and any effect of bubble columns, honey, cobwebs, powder snow and lily pads."
+summary = "Missing for boats: collision with other boats, leashed momentum, snow-layer friction and touch paddle buttons."
 closes_when = "Each matches native."
+
+[[gap]]
+id = "movement-boat-block-effects"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/sim/src/simulator/boat_inside.rs", "crates/gameplay/src/movement/vehicle/steered.rs"]
+summary = "Steered boats touching bubble columns, honey, cobwebs, powder snow and lily pads lack matched retail recordings."
+closes_when = "Boat motion and input packets match retail for each contact and remount, including order and tick offsets."
 
 [[gap]]
 id = "movement-horse-gaps"
@@ -826,9 +858,17 @@ closes_when = "A retail recording sets the tick."
 id = "movement-first-view-angles"
 kind = "defect"
 gate = "P3-MOVEMENT"
-paths = ["crates/gameplay/src/movement/encoding.rs"]
-summary = "Until the view first moves after a join, vanilla's inputs carry pitch and yaw 0 and only the head yaw takes the server's angle; Cinnabar sends the server's angles from the first tick."
-closes_when = "The first inputs carry vanilla's angles, with a test."
+paths = ["crates/client-session/src/session/outbound.rs", "crates/protocol/src/movement.rs"]
+summary = "The first input after loading sends the full server pitch where retail recordings show a smaller angle."
+closes_when = "The first post-load pitch matches retail for nonzero spawn angles."
+
+[[gap]]
+id = "movement-join-angle-timing"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/client-session/src/session/outbound.rs"]
+summary = "Zero pitch and yaw before initialization and the view during dimension changes lack a paired retail packet comparison."
+closes_when = "Matched joins and dimension changes agree on input bytes, packet order and tick offsets."
 
 [[gap]]
 id = "movement-remote-movement-acceptance"
@@ -847,6 +887,14 @@ summary = "A recording of vanilla shows that sprint, glide, position and input f
 closes_when = "A retail recording sneaks, swims and is resized through a dimension change and matches this revision."
 
 [[gap]]
+id = "movement-end-gateway-mounts"
+kind = "defect"
+gate = "P3-MOVEMENT"
+paths = ["crates/sim/src/world/end_gateway.rs"]
+summary = "End gateways stop boats in the End but let the horses the client moves through, where vanilla stops every mount, and no server run or retail recording rides into one there."
+closes_when = "A retail recording rides a boat and a horse into a gateway in the End and matches this revision."
+
+[[gap]]
 id = "movement-falling-block-motion"
 kind = "provisional"
 gate = "P3-MOVEMENT"
@@ -861,3 +909,11 @@ gate = "P3-MOVEMENT"
 paths = ["crates/sim/src/world/actor_collider.rs", "crates/sim/src/simulator/scaffolding.rs"]
 summary = "Standing on, stepping into and jumping through falling blocks, with and without the collidable flag, has no paired retail packet and timing comparison."
 closes_when = "Matched recordings of each agree byte for byte, with order and timing compared separately."
+
+[[gap]]
+id = "movement-moving-slime-landing"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/sim/src/world/moving_block.rs"]
+summary = "Landing on slime while a piston pushes it sideways follows the native code without a matched retail recording."
+closes_when = "A retail recording of such landings in every direction matches this revision."

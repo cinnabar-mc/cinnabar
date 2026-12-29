@@ -772,3 +772,74 @@ fn a_wheel_opened_after_an_idle_identity_change_stays_open() {
         "the wheel is not retired for an identity change settled frames earlier"
     );
 }
+
+/// Switches the fixture's camera and settles the actor frame, returning the local rig's
+/// `(reset_generation, rest_reset_generation)`.
+fn settle_perspective(
+    world: &mut World,
+    mode: semantic_input::PerspectiveMode,
+    revision: u64,
+) -> (u64, u64) {
+    let mut settings = ui::UserSettings::default();
+    settings.gameplay.default_perspective = mode;
+    world
+        .resource_mut::<client_presentation::camera::CameraSettingsAuthority>()
+        .replace(revision, &settings)
+        .unwrap();
+    world
+        .resource_mut::<Time<Real>>()
+        .advance_by(std::time::Duration::from_millis(100));
+    world
+        .run_system_cached(crate::runtime::network::advance_actor_frame)
+        .unwrap();
+    let stream = world.resource::<ClientWorld>().stream().unwrap();
+    let rig = stream.authority().actor_rig(1).unwrap();
+    (rig.reset_generation, rig.rest_reset_generation)
+}
+
+#[test]
+fn changing_perspective_preserves_playback() {
+    use semantic_input::PerspectiveMode;
+
+    let _catalog = cosmetics::test_support::playback_catalog();
+    let mut h = Harness::new();
+    h.app
+        .world_mut()
+        .resource_scope(|world, mut runtime: Mut<UiRuntimeResource>| {
+            let mut player = world.resource_mut::<PlayerRuntime>();
+            player.begin_session(2);
+            runtime.begin_session(2);
+            runtime.publish_local_runtime_id(&mut player, 2, 1).unwrap();
+        });
+    let mut actors = crate::runtime::network::actor_publication_test_world();
+    let (mut pose, rest) = settle_perspective(&mut actors, PerspectiveMode::ThirdPersonBack, 1);
+    // The emote driver reads the world the actor frame just advanced.
+    let update = |h: &mut Harness, actors: &mut World| {
+        h.app
+            .insert_resource(actors.remove_resource::<ClientWorld>().unwrap());
+        h.app.update();
+        actors.insert_resource(h.app.world_mut().remove_resource::<ClientWorld>().unwrap());
+    };
+    update(&mut h, &mut actors);
+    {
+        let mut runtime = h.app.world_mut().resource_mut::<UiRuntimeResource>();
+        runtime.emotes_mut().open();
+        assert!(runtime.emotes_mut().activate_slot(0, 0).is_some());
+    }
+    let playback = h.runtime().emotes().playback();
+    for (revision, mode) in [
+        (2, PerspectiveMode::FirstPerson),
+        (3, PerspectiveMode::ThirdPersonBack),
+        (4, PerspectiveMode::ThirdPersonFront),
+        (5, PerspectiveMode::FirstPerson),
+    ] {
+        let (next, next_rest) = settle_perspective(&mut actors, mode, revision);
+        if mode != PerspectiveMode::ThirdPersonFront {
+            assert_ne!(next, pose, "{mode:?} restarts the rig's pose history");
+        }
+        assert_eq!(next_rest, rest);
+        pose = next;
+        update(&mut h, &mut actors);
+        assert_eq!(h.runtime().emotes().playback(), playback, "{mode:?}");
+    }
+}

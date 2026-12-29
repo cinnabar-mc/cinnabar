@@ -334,3 +334,33 @@ fn column_lists_are_sampled_fairly_within_the_shared_budget() {
         }
     }
 }
+
+/// The component checks the empty first read, exactly one delivered position and its acknowledgement.
+#[test]
+fn block_changes_cross_the_component_boundary_once() {
+    let bytes = terrain_guest::encode_extension(include_str!("block_changes.wat"));
+    let mut host = ModHost::load_snapshot_with_grants(
+        Path::new("block-changes.wasm"),
+        &bytes,
+        ModGrants {
+            terrain: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(!host.has_block_watches());
+    run(&mut host).unwrap();
+    assert!(host.has_block_watches());
+    let mut listener = None;
+    host.observe_block_changes(Some((1, 0)), |min, max, sink| {
+        assert_eq!((min, max), (MIN, MAX));
+        listener = Some(sink);
+    });
+    let listener = listener.unwrap();
+    listener.upgrade().unwrap()([1, 64, 1]);
+    run(&mut host).unwrap();
+    run(&mut host).unwrap();
+    run(&mut host).unwrap();
+    assert!(!host.has_block_watches());
+    assert!(listener.upgrade().is_none());
+}

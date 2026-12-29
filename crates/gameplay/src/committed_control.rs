@@ -173,10 +173,11 @@ impl CommittedGameplayState<'_> {
                         self.speed.note_recorded();
                     } else if !self.physics.names_a_frame(tick) {
                         self.speed.note_unstamped();
-                    } else {
+                    } else if !live.is_some_and(|live| live.same_value(&attribute)) {
                         // The tick about to run keeps it, so the next rewind starts there even
                         // if one before that tick overtakes it.
-                        edited |= !live.is_some_and(|live| live.same_value(&attribute));
+                        self.physics.note_live_speed(tick);
+                        edited = true;
                     }
                 }
             }

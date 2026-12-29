@@ -1,4 +1,5 @@
 mod boat;
+mod boat_inside;
 mod buoyancy;
 mod collision;
 mod controls;
@@ -482,7 +483,10 @@ impl Simulator {
             next.velocity.y =
                 f64::from(next.velocity.y as f32 * (sampled.movement.vertical_speed_factor) as f32);
         }
-        let stuck = inside::stuck_multiplier(next.stuck.unwrap_or(sampled.stuck), &input);
+        let stuck = inside::stuck_multiplier(
+            inside::entry_contact(next.stuck, sampled.stuck, &input),
+            &input,
+        );
         let mut retained_velocity =
             move_limits::limit_request(&mut next.velocity, stuck, input.no_clip);
         let mut identity = sampled.take_identity();

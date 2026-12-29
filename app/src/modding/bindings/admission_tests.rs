@@ -419,3 +419,30 @@ fn ordered_consumed_release_repress_rearms_admission_in_the_same_batch() {
         ["MouseLeft"]
     );
 }
+
+/// Consuming a side or numbered button removes its admission and closes the same pulse gate.
+#[test]
+fn mouse_button_admission_tracks_consumption_for_both_pulses() {
+    let attack = PhysicalControl::MouseButton(4);
+    let use_item = PhysicalControl::MouseButton(8);
+    let controls = settings(&[
+        (Action::Attack, attack, ModifierChord::default()),
+        (Action::Use, use_item, ModifierChord::default()),
+    ]);
+    let mut runtime = SemanticInputRuntime::default();
+    runtime.replace_bindings(controls.clone()).unwrap();
+    let mut sample = |consume, attack, use_held| {
+        if let Some(control) = consume {
+            runtime.consume_control(control);
+        }
+        assert_equivalent(
+            runtime.route_and_finalize(desktop(&[], &[4, 8])).unwrap(),
+            &controls,
+            attack,
+            use_held,
+        )
+    };
+    assert_eq!(sample(None, true, true), ["Mouse8", "MouseBack"]);
+    assert_eq!(sample(Some(attack), false, true), ["Mouse8"]);
+    assert!(sample(Some(use_item), false, false).is_empty());
+}

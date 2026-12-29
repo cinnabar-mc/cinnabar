@@ -27,7 +27,8 @@ pub(in crate::app) enum WorldInput {
     },
 }
 
-/// A join may consume world data only after the complete prepared bundle is installed.
+/// The complete world bundle is installed; until then no join may consume world data, and renderer
+/// recovery that covers pipeline warm-up stays pending.
 #[derive(Resource)]
 pub(crate) struct WorldReady;
 

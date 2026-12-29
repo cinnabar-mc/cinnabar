@@ -1,7 +1,7 @@
 use std::ops::{BitOr, BitOrAssign};
 
 use bedrock_protocol_1_26_70::enums::{ClientPlayMode, InputData, InputMode, NewInteractionModel};
-use bedrock_protocol_1_26_70::packets::PlayerAuthInput;
+use bedrock_protocol_1_26_70::packets::{self, PlayerAuthInput};
 use bedrock_protocol_1_26_70::types::{ActorUniqueID, PlayerInputTick};
 use bedrock_protocol_1_26_70::wire;
 use thiserror::Error;
@@ -18,6 +18,15 @@ pub use prediction_sync::{MovementPredictionSync, client_movement_prediction_syn
 pub use trace::{PlayerAuthInputTraceSample, player_auth_input_trace_sample};
 
 use crate::Packet;
+
+impl Packet {
+    /// Clears body rotation on pre-initialization inputs while preserving head and interaction aim.
+    pub fn suppress_joining_rotation(&mut self) {
+        if let packets::Packet::PlayerAuthInput(input) = &mut *self.data {
+            input.player_rotation = [0.0_f32; 2].into();
+        }
+    }
+}
 
 /// Input flags exposed to the app without leaking the generated packet API.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

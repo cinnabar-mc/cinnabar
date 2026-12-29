@@ -59,6 +59,12 @@ pub struct PhysicsFrameInput {
     pub yaw: f32,
     pub pitch: f32,
     pub camera_orientation: [f32; 3],
+    /// Direction of the ray the last drawn frame left for clicks, without assistance. This frame's
+    /// ticks report it as their interaction rotation; without one each reports its own aim.
+    pub interaction_aim: Option<[f32; 3]>,
+    /// Direction of the target that assisted that ray, which only the frame's first tick reports:
+    /// a target is chosen for one tick at a time.
+    pub assisted_aim: Option<[f32; 3]>,
     pub input_mode: protocol::PlayerInputMode,
     pub jump: ActionPhase,
     pub sprint: ActionPhase,
@@ -84,6 +90,7 @@ impl PhysicsFrameInput {
         };
         let mut rest = Self {
             delta: self.delta.saturating_sub(first),
+            assisted_aim: None,
             jump: after(self.jump),
             sprint: after(self.sprint),
             sneak: after(self.sneak),
@@ -477,6 +484,8 @@ impl LocomotionState {
             raw_movement,
             analogue_movement,
             yaw,
+            interaction_aim,
+            mut assisted_aim,
             input_mode,
             jump,
             sprint,
@@ -751,7 +760,8 @@ impl LocomotionState {
             let admitted = if withhold_input {
                 movement_ticker.withhold_respawn_input(sample)
             } else {
-                movement_ticker.enqueue_completed_physics_at(sample, Some(now))
+                let aim = assisted_aim.take().or(interaction_aim);
+                movement_ticker.enqueue_completed_physics_at(sample, Some(now), aim)
             };
             if let Err(fault) = admitted {
                 debug!(?fault, "local Physics movement authority failed closed");

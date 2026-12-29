@@ -1,4 +1,4 @@
-use launcher::menu::server_list::{ServerGroup, ServerListAction};
+use launcher::menu::server_list::{ServerGroup, ServerListAction, ServerRow};
 use launcher::menu::{MenuScreen, MenuServerCard, MenuView, PingInfo, SavedServer};
 use {super::*, launcher::menu::MenuAction};
 
@@ -52,8 +52,9 @@ fn selected_ping_animation_follows_default_explicit_and_collapsed_selection() {
     let animated = oreui::animated_server_details;
     assert!(
         animated(&view),
-        "the default featured detail has a pending ping"
+        "the default saved detail has a pending ping"
     );
+    view.feeds.select(ServerRow::new(ServerGroup::Featured, 0));
     let featured = view.featured[0].address.clone();
     pong(&mut view, featured.clone(), true);
     assert!(
@@ -65,7 +66,7 @@ fn selected_ping_animation_follows_default_explicit_and_collapsed_selection() {
         animated(&view),
         "an offline pong still uses the looping icon"
     );
-    view.feeds.select_saved(0);
+    view.feeds.select(ServerRow::new(ServerGroup::Saved, 0));
     assert!(
         animated(&view),
         "explicit custom selection uses its missing pong"
@@ -100,6 +101,7 @@ fn gathering_details_without_a_ping_strip_can_be_retained() {
     let mut view = servers_view();
     view.featured[0].address =
         format!("{}fixture", launcher::menu::view::EXPERIENCE_ADDRESS_PREFIX);
+    view.feeds.select(ServerRow::new(ServerGroup::Featured, 0));
     assert!(!oreui::animated_server_details(&view));
     view.featured.clear();
     assert!(
@@ -164,8 +166,9 @@ fn missing_and_offline_selected_pings_keep_publishing_spinner_cells() {
         };
         install_ping_cells(&mut presentation);
         let mut view = servers_view();
+        view.feeds.select(ServerRow::new(ServerGroup::Featured, 0));
         if saved {
-            view.feeds.select_saved(0);
+            view.feeds.select(ServerRow::new(ServerGroup::Saved, 0));
             let address = view.servers[0].address.clone();
             pong(&mut view, address, false);
         }
@@ -190,7 +193,7 @@ fn retained_hover_and_settings_changes_repaint_then_settle() {
         return;
     };
     let mut view = servers_view();
-    let address = view.featured[0].address.clone();
+    let address = view.servers[0].address.clone();
     pong(&mut view, address, true);
     settle(&mut presentation, &view, 0);
     let paints = presentation.publication.oreui_paints;

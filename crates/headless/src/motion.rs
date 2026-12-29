@@ -141,6 +141,8 @@ impl Motion {
             yaw,
             pitch,
             camera_orientation: [v.x as f32, v.y as f32, v.z as f32],
+            interaction_aim: None, // Nothing is drawn.
+            assisted_aim: None,
             input_mode: Default::default(),
             jump: actions.phases[Action::Jump as usize],
             sprint: actions.phases[Action::Sprint as usize],
