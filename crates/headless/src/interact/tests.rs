@@ -87,6 +87,10 @@ impl Rig {
 
     /// Has the server set a cell of the current dimension to `name`'s default state.
     fn place(&mut self, name: &str, position: [i32; 3]) -> Result<()> {
+        self.place_layer(name, position, 0)
+    }
+
+    fn place_layer(&mut self, name: &str, position: [i32; 3], layer: usize) -> Result<()> {
         let world = &self.terrain.authority;
         let block = self
             .physics
@@ -94,7 +98,7 @@ impl Rig {
         let update = BlockUpdateEvent {
             dimension: world.current_dimension(),
             position,
-            layer: 0,
+            layer,
             network_id: block.ok_or_else(|| anyhow::anyhow!("no {name} in the registry"))?,
         };
         self.receive(WorldEvent::BlockUpdates(vec![update]))

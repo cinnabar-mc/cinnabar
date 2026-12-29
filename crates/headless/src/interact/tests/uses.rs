@@ -313,6 +313,32 @@ fn seeds_with_a_crop_block_still_require_farmland() -> Result<()> {
 }
 
 #[test]
+fn seeds_with_a_crop_block_refuse_the_side_of_farmland() -> Result<()> {
+    let mut rig = wheat_seeds(true)?;
+    rig.place("minecraft:farmland", [0, 1, 2])?;
+    let (click, _) = rig.click(0.)?;
+    assert_eq!((click.position, click.face), ([0, 1, 2], 2));
+    assert!(!click.predicted_success);
+    assert_eq!(rig.count(), 3);
+    assert_eq!(rig.block([0, 1, 1]), Some("minecraft:air"));
+    Ok(())
+}
+
+#[test]
+fn seeds_require_air_on_both_layers_above_farmland() -> Result<()> {
+    for layer in [0, 1] {
+        let mut rig = wheat_seeds(true)?;
+        rig.place("minecraft:farmland", [0, 0, 2])?;
+        rig.place_layer("minecraft:water", [0, 1, 2], layer)?;
+        let (click, _) = rig.click(19.)?;
+        assert_eq!((click.position, click.face), ([0, 0, 2], 1));
+        assert!(!click.predicted_success, "water on layer {layer}");
+        assert_eq!(rig.count(), 3);
+    }
+    Ok(())
+}
+
+#[test]
 fn a_stack_carrying_a_different_block_still_places_that_block() -> Result<()> {
     let mut rig = wheat_seeds(false)?;
     rig.set_held_block(rig.stone()?);

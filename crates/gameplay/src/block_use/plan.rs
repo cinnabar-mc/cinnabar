@@ -13,7 +13,6 @@ use crate::{
 use assets::{
     NetworkIdMode,
     facts::{BRUSH_IDENTIFIER, ItemTraits, VesselKind, has_bucket_name},
-    registry::BlockTraits as T,
 };
 use client_world::{
     WorldAuthority,
@@ -354,11 +353,7 @@ impl UseScene<'_, '_> {
             target.position,
             target.face,
             collisions.block_identifier(mode, clicked)?,
-            |cell| {
-                self.palette
-                    .primary_runtime_id(cell)
-                    .is_ok_and(|block| collisions.block_facts(mode, block).traits.contains(T::AIR))
-            },
+            |cell| self.palette.is_air(cell).unwrap_or(false),
         )?;
         Some((cell, crop))
     }
