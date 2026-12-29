@@ -1,5 +1,7 @@
 //! Publishes screen ownership and menu-configured controls to gameplay.
-use bevy::prelude::{ButtonInput, Gamepad, KeyCode, MouseButton, Query, Res, ResMut};
+use bevy::prelude::{
+    ButtonInput, DetectChanges, Gamepad, KeyCode, MouseButton, Query, Res, ResMut,
+};
 use client_state::{GameplayScreenControls, PlayerRuntime, ScreenFocus};
 use client_ui::ui_runtime::{
     presentation::forms::scene_policy::MenuScene,
@@ -11,12 +13,50 @@ use super::{MenuRuntime, settings_options::control_bindings};
 use crate::ui_resources::{UiPresentationResource, UiRuntimeResource};
 use launcher::menu::settings_options::{BindingId, SettingId};
 
+/// The screen owners that can change between semantic sampling and finalization.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct ScreenOwners<'w> {
+    player: Res<'w, PlayerRuntime>,
+    ui: Option<Res<'w, UiRuntimeResource>>,
+    menu: Option<Res<'w, MenuRuntime>>,
+    presentation: Option<Res<'w, UiPresentationResource>>,
+}
+
+/// Inventory input or a dimension transfer may have changed ownership after sampling.
+pub(crate) fn refresh_screen_focus(
+    owners: ScreenOwners,
+    focus: ResMut<ScreenFocus>,
+    ticks: bevy::ecs::system::SystemChangeTick,
+) {
+    let changed = |tick: bevy::ecs::change_detection::Tick| {
+        tick.is_newer_than(focus.last_changed(), ticks.this_run())
+    };
+    if changed(owners.player.last_changed())
+        || owners
+            .ui
+            .as_ref()
+            .is_none_or(|ui| changed(ui.last_changed()))
+        || owners
+            .menu
+            .as_ref()
+            .is_none_or(|menu| changed(menu.last_changed()))
+        || owners
+            .presentation
+            .as_ref()
+            .is_none_or(|view| changed(view.last_changed()))
+    {
+        publish_screen_focus(owners, focus);
+    }
+}
+
 /// Samples the current screen stack after shell and UI changes become authoritative.
 pub fn publish_screen_focus(
-    player: Res<PlayerRuntime>,
-    ui: Option<Res<UiRuntimeResource>>,
-    menu: Option<Res<MenuRuntime>>,
-    presentation: Option<Res<UiPresentationResource>>,
+    ScreenOwners {
+        player,
+        ui,
+        menu,
+        presentation,
+    }: ScreenOwners,
     mut focus: ResMut<ScreenFocus>,
 ) {
     let menu_scene = menu.as_deref().map(|menu| menu as &dyn MenuScene);

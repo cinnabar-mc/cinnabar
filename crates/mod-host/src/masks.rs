@@ -43,7 +43,10 @@ fn token(value: DrawingHandle) -> types::Handle {
 /// Keeps typed failures separate from traps and callback-budget exhaustion.
 fn error(value: MaskError) -> types::DrawError {
     let (code, detail) = match value {
-        MaskError::Invalid => (types::ErrorCode::Invalid, "invalid mask appearance"),
+        MaskError::Invalid => (
+            types::ErrorCode::Invalid,
+            "invalid mask appearance or subject",
+        ),
         MaskError::Denied => (types::ErrorCode::Denied, "entity mask authority denied"),
         MaskError::StaleHandle => (
             types::ErrorCode::StaleHandle,
@@ -102,6 +105,19 @@ impl wit::Host for State {
                 handle(mask),
                 &entities.into_iter().map(handle).collect::<Vec<_>>(),
             )
+            .map_err(error))
+    }
+
+    fn set_subjects(
+        &mut self,
+        mask: types::Handle,
+        names: Vec<String>,
+    ) -> anyhow::Result<Result<(), types::DrawError>> {
+        self.render.mask_budget()?;
+        Ok(self
+            .render
+            .masks
+            .set_subjects(handle(mask), &names)
             .map_err(error))
     }
 
@@ -192,6 +208,72 @@ mod tests {
         assert!(state.entity(1).is_err());
         state.render.begin_callback();
         assert!(state.entity(1).is_ok());
+    }
+
+    #[test]
+    fn mask_subjects_are_bounded_transactional_and_session_scoped() {
+        use mod_api::drawing::*;
+        let mut state = State::new(Default::default(), String::new(), Default::default());
+        let names = vec!["first-person-hand".into(), "first-person-item".into()];
+        assert_eq!(
+            state
+                .set_subjects(
+                    token(DrawingHandle {
+                        owner: 1,
+                        generation: 1,
+                        slot: 1
+                    }),
+                    names.clone()
+                )
+                .unwrap()
+                .unwrap_err()
+                .code,
+            types::ErrorCode::Denied
+        );
+        state.render.masks.bind(DrawingSession {
+            connection: 1,
+            permissions: DrawingPermissions {
+                entity_highlight: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        let mask = state.create(wit::DepthPolicy::Test).unwrap().unwrap();
+        state.set_subjects(mask, names.clone()).unwrap().unwrap();
+        for (bad, code) in [
+            (
+                vec![names[0].clone(), "unknown".into()],
+                types::ErrorCode::Invalid,
+            ),
+            (
+                vec![names[0].clone(); MAX_MASK_SUBJECTS + 1],
+                types::ErrorCode::BudgetExceeded,
+            ),
+            (
+                vec!["x".repeat(MAX_MASK_SUBJECT_BYTES + 1)],
+                types::ErrorCode::BudgetExceeded,
+            ),
+        ] {
+            assert_eq!(
+                state.set_subjects(mask, bad).unwrap().unwrap_err().code,
+                code
+            );
+        }
+        assert!(state.render.output().masks.is_empty());
+        state.render.commit_retained();
+        let mut failed = state.render.transaction();
+        failed.masks.set_subjects(handle(mask), &[]).unwrap();
+        drop(failed);
+        state.render.commit_retained();
+        let subjects = state.render.output().masks[0].subjects;
+        assert!(subjects.hand && subjects.item);
+        state.set_subjects(mask, vec![]).unwrap().unwrap();
+        state.render.commit_retained();
+        assert_eq!(state.render.output().masks[0].subjects, Default::default());
+        state.set_subjects(mask, names).unwrap().unwrap();
+        state.render.commit_retained();
+        state.render.revoke();
+        assert!(state.render.output().masks.is_empty());
     }
 
     #[test]
