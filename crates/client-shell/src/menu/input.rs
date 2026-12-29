@@ -695,6 +695,7 @@ pub fn drive_menu_input(
     );
     if pointer_just_pressed
         && !on_scrollbar
+        && !gui_scale_drag.touch_holds_gui_scale()
         && matches!(
             menu.nav.hovered,
             Some(launcher::menu::MenuAction::SettingsScale(_))
@@ -726,6 +727,7 @@ pub fn drive_menu_input(
     if pointer_just_pressed
         && !on_scrollbar
         && !gui_scale_drag.captured
+        && !gui_scale_drag.touch_holds_gui_scale()
         && let Some(action) = menu.nav.hovered
     {
         if native_settings {
