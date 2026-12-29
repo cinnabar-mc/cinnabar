@@ -84,6 +84,7 @@ fn a_stale_file_entry_defers_to_the_path_walk() {
     fs::write(&path, [0; 7]).unwrap();
     let entry = fs::read_dir(root.path()).unwrap().next().unwrap().unwrap();
     let mut sizes = windows::file_sizes(root.path());
+    assert_eq!(sizes(&entry), Some(7));
     fs::remove_file(&path).unwrap();
     assert_eq!(sizes(&entry), None);
     assert_eq!(
