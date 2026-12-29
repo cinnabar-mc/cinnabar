@@ -35,7 +35,7 @@ pub(in crate::ui_runtime::presentation) struct SemanticHud {
     chat_rows: Vec<u64>,
     chat_options: Option<(f64, char, char, bool)>,
     sidebar_key: Option<(u64, u64, bool)>,
-    bosses: Vec<BossBarView>,
+    pub(super) bosses: Vec<BossBarView>,
     world_text: components::WorldTextInput,
     /// Whether vanilla shows the position line this frame, ignoring a mod hiding it.
     position_shown: bool,
@@ -471,9 +471,9 @@ pub(super) fn popups<'a>(
     let changed = runtime.selected_item_changed_millis();
     let popup = runtime
         .hud()
-        .popup()
+        .popup_request()
         .filter(|text| changed.is_none_or(|changed| text.started_millis >= changed));
-    [popup, runtime.hud().jukebox_popup()]
+    [popup, runtime.hud().jukebox_popup_request()]
 }
 
 /// Replaces a cheap semantic value and reports whether its bindings need refreshing.

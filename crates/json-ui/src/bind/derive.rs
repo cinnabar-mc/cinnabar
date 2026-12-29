@@ -53,6 +53,42 @@ pub fn derives_from(root: &ResolvedControl, target: &str, inputs: &[&str]) -> Ve
 }
 
 impl BindState {
+    /// Match draw indices to their enclosing collection rows in one pass over the bound tree.
+    pub fn collection_draws(
+        &self,
+        collection: &str,
+        draws: &[crate::DrawNode],
+    ) -> Vec<(usize, usize)> {
+        fn collect_rows(node: &super::Node, collection: &str, rows: &mut HashMap<u64, usize>) {
+            // The saved scope precedes this control's own collection attachment.
+            let scope = &node.scope;
+            let index = scope
+                .parent_collection
+                .as_ref()
+                .filter(|(name, _)| name == collection)
+                .and_then(|(_, grid)| super::attached_index(&node.src, *grid))
+                .or_else(|| scope.cursor.indices.get(collection).copied());
+            if let Some(row) = index.and_then(|i| usize::try_from(i).ok()) {
+                rows.insert(node.key, row);
+            }
+            for child in &node.children {
+                collect_rows(child, collection, rows);
+            }
+        }
+        let mut rows = HashMap::new();
+        if let Some(tree) = self.tree.as_deref() {
+            collect_rows(tree, collection, &mut rows);
+        }
+        draws
+            .iter()
+            .enumerate()
+            .filter_map(|(index, draw)| {
+                let key = key_hash(KEY_ROOT, draw.key.as_bytes());
+                rows.get(&key).map(|row| (index, *row))
+            })
+            .collect()
+    }
+
     /// Whether this label uses the current HUD value, directly or through other controls.
     pub fn text_derives_from(&self, key: &str, kind: crate::HudText, current: &str) -> bool {
         let Some(tree) = self.tree.as_deref() else {

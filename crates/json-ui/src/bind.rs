@@ -231,6 +231,24 @@ fn bind_with(
 /// The collection a `collection_details` binding names, for hit regions.
 pub(crate) const COLLECTION_NAME_KEY: &str = "#collection_name";
 
+/// The row attached to a child, or none when it inherits its enclosing cursor.
+fn attached_index(src: &Src, grid: bool) -> Option<i64> {
+    if src.prop("ignoreCollectionItem").and_then(Value::as_bool) == Some(true) {
+        return None;
+    }
+    let index = src
+        .prop("collection_index")
+        .and_then(Value::as_i64)
+        .map(|index| index as i32 as i64)
+        .filter(|index| *index != -1);
+    let index = match (index, grid) {
+        (Some(index), _) => index,
+        (None, true) => return None,
+        (None, false) => -1,
+    };
+    Some(index)
+}
+
 /// The collection cursors and inherited bags a control is created under.
 #[derive(Clone, Debug)]
 struct Scope {
@@ -595,19 +613,7 @@ impl<'a> Binder<'a> {
     /// Without a `collection_index`, panel children use `-1` and grid cells keep the enclosing index.
     fn attach_item(&self, src: &Src, scope: &mut Scope) -> Option<String> {
         let (collection, grid) = scope.parent_collection.take()?;
-        if src.prop("ignoreCollectionItem").and_then(Value::as_bool) == Some(true) {
-            return None;
-        }
-        let index = src
-            .prop("collection_index")
-            .and_then(Value::as_i64)
-            .map(|index| index as i32 as i64)
-            .filter(|index| *index != -1);
-        let index = match (index, grid) {
-            (Some(index), _) => index,
-            (None, true) => return None,
-            (None, false) => -1,
-        };
+        let index = attached_index(src, grid)?;
         // A factory or grid instance already entered its own list; a collection panel's child inside a
         // factory item reads that item's own list when one is registered, else the shared one.
         let entered = scope

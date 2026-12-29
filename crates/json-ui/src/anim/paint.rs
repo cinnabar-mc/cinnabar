@@ -326,9 +326,11 @@ impl DrawNode {
     ) -> bool {
         let drawn = self.animate(animator, now, clocks, None);
         let fading = self.anim.as_ref().is_some_and(|anim| {
-            anim.alpha
-                .iter()
-                .any(|control| animator.playing(&control.key))
+            anim.alpha_static > 0.0
+                && anim
+                    .alpha
+                    .iter()
+                    .any(|control| animator.playing(&control.key))
         });
         !drawn.hidden && !animator.is_destroyed(&self.key) && (drawn.opacity > 0.0 || fading)
     }

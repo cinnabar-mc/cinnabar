@@ -572,7 +572,14 @@ fn build_properties(
             continue;
         }
         if key == "text" {
-            let channels = env.text_channels(value);
+            // A factory label may route its text through a named property in its own bag.
+            // Inspect only the referenced property, never unrelated values in the same bag.
+            let source = value
+                .as_str()
+                .filter(|name| name.starts_with('#'))
+                .and_then(|name| control.props.get("property_bag")?.get(name))
+                .unwrap_or(value);
+            let channels = env.text_channels(source);
             if channels != 0 {
                 properties.insert(crate::hud::TEXT_SOURCE.to_owned(), Value::from(channels));
             }

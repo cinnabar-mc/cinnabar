@@ -50,6 +50,10 @@ impl Fixture {
     }
 
     fn with_message(message: Value, controls: Value) -> Self {
+        Self::scene(message, controls, false)
+    }
+
+    fn scene(message: Value, controls: Value, topmost: bool) -> Self {
         let hud = json!({"namespace":"hud",
         "stay":{"anim_type":"wait","duration":1.0,"next":"@hud.fade"},
         "fade":{"anim_type":"alpha","from":1,"to":0,"duration":0.5},
@@ -64,7 +68,7 @@ impl Fixture {
         "caption":label("#hud_title_text_string"),
         "popup":label("#item_text"),
         "jukebox":label("#jukebox_text"),
-        "hud_screen":{"type":"screen","controls":[
+        "hud_screen":{"type":"screen","render_only_when_topmost":topmost,"controls":[
             {"actionbars":created("hud_actionbar_text_factory",
                 json!({"hud_actionbar_text":"@hud.message"}))},
             {"items":created("item_text_factory",
@@ -408,7 +412,7 @@ fn death_and_panels_hide_both_texts_and_bars_without_dropping_the_text() {
     fixture.hud().set_actionbar("Status".into(), 1, 100);
     let visible = fixture.draw(100);
     assert_eq!(visible.actionbar.as_deref(), Some("Status"));
-    let bars = |fixture: &Fixture| {
+    let bars = |fixture: &mut Fixture| {
         fixture
             .presentation
             .shown_boss_bars(&fixture.runtime)
@@ -417,10 +421,10 @@ fn death_and_panels_hide_both_texts_and_bars_without_dropping_the_text() {
 
     fixture.presentation.hud_frame_mut().death_screen = true;
     assert_eq!(fixture.tick(110), ShownTexts::default());
-    assert!(!bars(&fixture));
+    assert!(!bars(&mut fixture));
     fixture.presentation.hud_frame_mut().death_screen = false;
     assert_eq!(fixture.tick(120), visible);
-    assert!(bars(&fixture));
+    assert!(bars(&mut fixture));
 
     let panel = mod_ui::test_support::sample_panel();
     let ui = fixture.presentation.mod_ui_mut();
@@ -428,10 +432,10 @@ fn death_and_panels_hide_both_texts_and_bars_without_dropping_the_text() {
         .unwrap();
     ui.set_mod_panel_open(true);
     assert_eq!(fixture.tick(130), ShownTexts::default());
-    assert!(!bars(&fixture));
+    assert!(!bars(&mut fixture));
     fixture.presentation.mod_ui_mut().set_mod_panel_open(false);
     assert_eq!(fixture.tick(140), visible);
-    assert!(bars(&fixture));
+    assert!(bars(&mut fixture));
 }
 
 #[test]
@@ -516,4 +520,120 @@ fn a_latched_title_does_not_publish_the_next_request() {
     assert!(fixture.presentation.screens.hud.hud.nodes().iter().any(
         |node| matches!(&node.draw, json_ui::Draw::Text { text, .. } if text == "panel.Score")
     ));
+}
+
+#[test]
+fn a_factory_label_reads_the_actionbar_through_its_property_bag() {
+    let mut fixture = Fixture::with_message(
+        json!({
+            "type":"label","text":"#text","property_bag":{"#text":"$actionbar_text"},
+            "bindings":[{"binding_name":"#text","binding_condition":"once"}]
+        }),
+        json!([]),
+    );
+    fixture.hud().set_actionbar("Status".into(), 1, 100);
+    assert_eq!(fixture.draw(100).actionbar.as_deref(), Some("Status"));
+    assert_eq!(fixture.tick(6000).actionbar.as_deref(), Some("Status"));
+}
+
+#[test]
+fn an_animated_label_cannot_outlive_a_permanently_transparent_parent() {
+    let mut fixture = Fixture::with_message(
+        json!({
+            "type":"panel","alpha":0,"propagate_alpha":true,"controls":[
+                {"status":{"type":"label","text":"$actionbar_text","anims":["@hud.stay"]}}
+            ]
+        }),
+        json!([]),
+    );
+    fixture.hud().set_actionbar("Status".into(), 1, 100);
+    assert!(fixture.draw(100).actionbar.is_none());
+    assert!(fixture.tick(500).actionbar.is_none());
+}
+
+#[test]
+fn a_pack_can_keep_popup_labels_past_the_default_timer() {
+    let mut fixture = Fixture::with(
+        json!([]),
+        json!([
+            {"item":label("#item_text")}, {"record":label("#jukebox_text")}
+        ]),
+    );
+    fixture.hud().set_popup("Found".into(), 1, 100);
+    fixture.hud().set_jukebox_popup("Playing".into(), 2, 100);
+    fixture.draw(100);
+    let shown = fixture.tick(10000);
+    assert!(fixture.hud().popup().is_none() && fixture.hud().jukebox_popup().is_none());
+    assert_eq!(shown.popup.as_deref(), Some("\nFound"));
+    assert_eq!(shown.jukebox_popup.as_deref(), Some("Playing\n"));
+}
+
+#[test]
+fn chat_covers_a_topmost_only_hud_without_discarding_the_labels() {
+    let mut fixture = Fixture::scene(
+        json!({"type":"label","text":"$actionbar_text"}),
+        json!([{"tip":label("#tip_text")}]),
+        true,
+    );
+    fixture.hud().set_actionbar("Status".into(), 1, 100);
+    assert!(fixture.draw(100).actionbar.is_some());
+    fixture.runtime.session.chat_focused = true;
+    assert_eq!(fixture.tick(110), ShownTexts::default());
+    assert!(
+        fixture
+            .presentation
+            .shown_boss_bars(&fixture.runtime)
+            .is_none()
+    );
+    fixture.runtime.session.chat_focused = false;
+    assert!(fixture.tick(120).actionbar.is_some());
+}
+
+#[test]
+fn the_pack_selects_boss_rows_even_when_their_titles_match() {
+    let row = |index, visible| {
+        json!({
+            "type":"label","text":"#bossName","collection_index":index,"visible":visible,
+            "bindings":[{"binding_type":"collection","binding_collection_name":"boss_bars",
+                "binding_name":"#bossName"}]
+        })
+    };
+    let mut fixture = Fixture::with(
+        json!([]),
+        json!([{"stack":{
+            "type":"panel","collection_name":"boss_bars","controls":[
+                {"hidden":row(0,false)},{"second":row(1,true)},{"duplicate":row(1,true)}
+            ]
+        }}]),
+    );
+    for id in 1..=3 {
+        fixture
+            .runtime
+            .session
+            .boss_bars
+            .apply(
+                id as u64,
+                ui::BossBarEvent {
+                    target_entity_id: id,
+                    action: ui::BossAction::Show,
+                    title: "Boss".into(),
+                    filtered_title: "".into(),
+                    health: 0.8,
+                    style: ui::BossStyle {
+                        color: ui::BossColor::Red,
+                        overlay: ui::BossOverlay::Progress,
+                        darken_sky: None,
+                        create_world_fog: None,
+                    },
+                },
+            )
+            .unwrap();
+    }
+    fixture.draw(100);
+    let bars = fixture
+        .presentation
+        .shown_boss_bars(&fixture.runtime)
+        .unwrap();
+    assert_eq!(bars.len(), 1);
+    assert_eq!(bars[0].target_entity_id, 2);
 }

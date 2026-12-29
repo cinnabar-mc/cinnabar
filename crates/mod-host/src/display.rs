@@ -2,7 +2,7 @@
 use crate::{BossBar, DisplayText, OpenForm, WorldObservation};
 use mod_api::{MAX_DISPLAY_TEXT_BYTES, MAX_DISPLAY_TEXTS, MAX_OPEN_FORM_BYTES};
 use std::sync::Arc;
-use ui::{BossBarStore, BossBarView, BossColor, BossOverlay, ShownTexts};
+use ui::{BossBarView, BossColor, BossOverlay, ShownTexts};
 
 const _: () = assert!(ui::MAX_SHOWN_BOSS_BARS == mod_api::MAX_DISPLAY_BARS);
 const _: () = assert!(ui::UiLimits::MAX_TEXT_BYTES <= mod_api::MAX_DISPLAY_BAR_TITLE_BYTES);
@@ -28,7 +28,7 @@ impl DisplayCache {
         &mut self,
         world: Option<&WorldObservation>,
         texts: ShownTexts,
-        bars: Option<&BossBarStore>,
+        bars: Option<&[BossBarView]>,
         form: Option<(u64, u32, u64, &Arc<str>)>,
     ) -> Option<Arc<Display>> {
         let Some(world) = world else {
@@ -43,11 +43,8 @@ impl DisplayCache {
             ("popup", texts.popup),
             ("jukebox-popup", texts.jukebox_popup),
         ];
-        let shown_bars = || {
-            bars.into_iter()
-                .flat_map(BossBarStore::stacked_iter)
-                .take(ui::MAX_SHOWN_BOSS_BARS)
-        };
+        let bars = bars.unwrap_or_default();
+        let bars = &bars[..bars.len().min(ui::MAX_SHOWN_BOSS_BARS)];
         let form = form
             .filter(|f| f.0 == world.session)
             .map(|(_, id, revision, json)| (id, revision, json.clone()));
@@ -55,7 +52,7 @@ impl DisplayCache {
             !old.matches(world)
                 || old.texts != texts
                 || old.form != form
-                || !shown_bars().eq(old.bars.iter().cloned())
+                || bars != old.bars.as_slice()
         }) {
             self.revision = self.revision.checked_add(1)?;
             self.current = Some(Arc::new(Display {
@@ -63,7 +60,7 @@ impl DisplayCache {
                 dimension: world.dimension,
                 revision: self.revision,
                 texts,
-                bars: shown_bars().collect(),
+                bars: bars.to_vec(),
                 form,
             }));
         }

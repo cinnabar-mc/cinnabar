@@ -16,6 +16,8 @@ pub(super) struct Cache {
     clocks: std::collections::BTreeMap<String, f64>,
     events: u64,
     channels: [Option<Sample>; 6],
+    bar_draws: Option<Vec<(usize, usize)>>,
+    bars: Vec<ui::BossBarView>,
 }
 
 struct Sample {
@@ -44,6 +46,7 @@ impl Cache {
         self.clocks.clone_from(painted.clocks);
         self.events = events;
         self.channels = Default::default();
+        self.bar_draws = None;
     }
 
     fn shows(&mut self, painted: &Painted<'_>, kind: HudText, text: &Arc<str>) -> bool {
@@ -84,7 +87,7 @@ impl Painted<'_> {
     fn sample(&self, kind: HudText, current: &str) -> (bool, json_ui::AnimationRecord) {
         let mut owned = Vec::new();
         let mut labels = Vec::new();
-        for node in self.screen.nodes() {
+        for node in self.screen.shown_nodes() {
             let instance = kind.holds(&node.key);
             if instance {
                 owned.push(node);
@@ -125,9 +128,68 @@ fn painted_from(model: &Option<Timed>, request: &TimedText) -> bool {
 }
 
 impl UiPresentationRuntime {
-    /// Hide the stacked bars with the HUD without clearing the server's bar store.
-    pub fn shown_boss_bars<'a>(&self, runtime: &'a UiRuntime) -> Option<&'a ui::BossBarStore> {
-        (!self.hud_suppressed(false)).then(|| runtime.boss_bars())
+    /// A pack may omit the boss collection, hide individual rows or draw a row more than once.
+    /// Keep the stack order and identities that supplied the painted controls.
+    pub fn shown_boss_bars(&mut self, runtime: &UiRuntime) -> Option<&[ui::BossBarView]> {
+        if !self.shows_gameplay_hud(runtime) {
+            return None;
+        }
+        let hud = &mut self.hud.hud_cache;
+        if hud.bosses.is_empty() {
+            return Some(&[]);
+        }
+        let animator = self.engine.as_ref().map(|engine| engine.animator());
+        let painted = Painted {
+            screen: &self.screens.hud.hud,
+            clocks: self.screens.hud.clocks(),
+            live: animator.as_deref(),
+            now: semantic::seconds(runtime.hud().presentation_millis()),
+        };
+        let cache = &mut hud.shown;
+        cache.refresh(&painted);
+        let draws = cache
+            .bar_draws
+            .get_or_insert_with(|| painted.screen.collection_draws("boss_bars"));
+        let nodes = || {
+            draws
+                .iter()
+                .filter_map(|&(index, row)| Some((painted.screen.shown_draw(index)?, row)))
+        };
+        let mut visible = [false; ui::MAX_SHOWN_BOSS_BARS];
+        let mut preview = None;
+        for (node, row) in nodes() {
+            let Some(shown) = visible.get_mut(row) else {
+                continue;
+            };
+            if *shown || matches!(&node.draw, Draw::Text{text, ..} if text.is_empty()) {
+                continue;
+            }
+            *shown = if node.anim.is_none() {
+                node.alpha > 0.0
+            } else {
+                let animator = preview.get_or_insert_with(|| {
+                    painted
+                        .live
+                        .map(|live| live.preview_for(nodes().map(|(draw, _)| draw)))
+                        .unwrap_or_default()
+                });
+                node.lasts(animator, painted.now, Some(painted.clocks))
+            };
+        }
+        cache.bars.clear();
+        // A despawn or a reordered stack can retire a painted row before the next build.
+        cache.bars.extend(
+            runtime
+                .boss_bars()
+                .stacked_iter()
+                .zip(&hud.bosses)
+                .zip(visible)
+                .filter_map(|((current, bar), shown)| {
+                    (shown && current.target_entity_id == bar.target_entity_id).then_some(bar)
+                })
+                .cloned(),
+        );
+        Some(&cache.bars)
     }
 
     /// The server texts on the HUD at the last UI tick. A text lasts until the pack's control for
@@ -138,7 +200,7 @@ impl UiPresentationRuntime {
         player: &player_state::PlayerState,
         runtime: &UiRuntime,
     ) -> ShownTexts {
-        if self.hud_suppressed(false) {
+        if !self.shows_gameplay_hud(runtime) {
             return ShownTexts::default();
         }
         let hud = runtime.hud();
@@ -177,8 +239,13 @@ impl UiPresentationRuntime {
             hud.tip().is_some(),
         );
         let [popup, jukebox] = semantic::popups(player, runtime);
-        let popup = shown(HudText::Popup, &model.popup, popup, true);
-        let jukebox_popup = shown(HudText::JukeboxPopup, &model.jukebox_popup, jukebox, true);
+        let popup = shown(HudText::Popup, &model.popup, popup, hud.popup().is_some());
+        let jukebox_popup = shown(
+            HudText::JukeboxPopup,
+            &model.jukebox_popup,
+            jukebox,
+            hud.jukebox_popup().is_some(),
+        );
         // Packs may keep a label on the latest title after its own control is gone.
         let title_model = &model.title;
         let mut latest = |kind, text: Option<&Arc<str>>, model: &Option<String>, timed| {

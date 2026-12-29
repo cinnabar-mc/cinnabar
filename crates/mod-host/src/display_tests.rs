@@ -59,12 +59,12 @@ fn display_reads_are_frozen_bounded_and_fenced() {
     let mut cache = DisplayCache::default();
     let form = Some((7, 42, 9, &json));
     let display = cache
-        .capture(Some(&world), texts.clone(), Some(&bars), form)
+        .capture(Some(&world), texts.clone(), Some(&bars.stacked()), form)
         .unwrap();
     assert!(Arc::ptr_eq(
         &display,
         &cache
-            .capture(Some(&world), texts.clone(), Some(&bars), form)
+            .capture(Some(&world), texts.clone(), Some(&bars.stacked()), form)
             .unwrap()
     ));
     state.player_state.world = Some(world.clone());
@@ -99,7 +99,7 @@ fn display_reads_are_frozen_bounded_and_fenced() {
     state.player_state.observations.display = cache.capture(
         Some(&world),
         Default::default(),
-        Some(&bars),
+        Some(&bars.stacked()),
         Some((8, 42, 9, &json)),
     );
     assert_eq!(
@@ -123,7 +123,7 @@ fn display_reads_are_frozen_bounded_and_fenced() {
     assert!(state.player_state.observations.display.is_none());
     assert!(
         cache
-            .capture(None, Default::default(), Some(&bars), form)
+            .capture(None, Default::default(), Some(&bars.stacked()), form)
             .is_none()
     );
 }
@@ -159,7 +159,12 @@ fn only_the_bars_the_hud_draws_are_read() {
     }
     let mut capture = |bars: &BossBarStore| {
         cache
-            .capture(Some(&world()), ShownTexts::default(), Some(bars), None)
+            .capture(
+                Some(&world()),
+                ShownTexts::default(),
+                Some(&bars.stacked()),
+                None,
+            )
             .unwrap()
     };
     let ids = |display: &Display| display.bars().iter().map(|bar| bar.id).collect::<Vec<_>>();
@@ -179,7 +184,12 @@ fn only_the_bars_the_hud_draws_are_read() {
     assert!(hidden.bars().is_empty());
     assert_ne!(hidden.revision, moved.revision);
     let restored = cache
-        .capture(Some(&world()), ShownTexts::default(), Some(&bars), None)
+        .capture(
+            Some(&world()),
+            ShownTexts::default(),
+            Some(&bars.stacked()),
+            None,
+        )
         .unwrap();
     assert_eq!(ids(&restored), ids(&moved));
     assert_ne!(restored.revision, hidden.revision);

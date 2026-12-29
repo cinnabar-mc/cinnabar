@@ -429,6 +429,16 @@ impl HudStore {
         self.tip.as_ref()
     }
 
+    /// Last ordinary popup before the default display timer is applied.
+    pub fn popup_request(&self) -> Option<&TimedText> {
+        self.popup.as_ref()
+    }
+
+    /// Last jukebox popup before the default display timer is applied.
+    pub fn jukebox_popup_request(&self) -> Option<&TimedText> {
+        self.jukebox_popup.as_ref()
+    }
+
     /// The ordinary popup above the hotbar, independent of title action-bar requests.
     pub fn popup(&self) -> Option<&TimedText> {
         self.popup

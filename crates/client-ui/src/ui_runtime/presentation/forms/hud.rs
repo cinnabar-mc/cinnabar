@@ -97,6 +97,24 @@ impl UiPresentationRuntime {
                 && (crosshair || !self.screens.mod_ui.mod_panel_shows_gameplay_hud())
     }
 
+    /// Chat can cover a pack's gameplay scene even while its last layout is retained.
+    fn shows_gameplay_hud(&mut self, runtime: &UiRuntime) -> bool {
+        if self.hud_suppressed(false) {
+            return false;
+        }
+        if !runtime.chat_focused() {
+            return true;
+        }
+        let Some(renderer) = self.engine.as_deref() else {
+            return true;
+        };
+        let placement = self.hud_placement();
+        let context = self.screens.hud.context(renderer.context(), placement);
+        renderer
+            .scene_settings(Reference::HudHudScreen.as_str(), &context)
+            .renders(false)
+    }
+
     fn hud_hidden_by_setting(&self) -> bool {
         self.screens
             .chat

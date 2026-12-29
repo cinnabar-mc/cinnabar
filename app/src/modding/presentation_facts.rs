@@ -90,7 +90,7 @@ impl Snapshots {
         self.display.capture(
             world,
             texts.unwrap_or_default(),
-            presentation.shown_boss_bars(ui),
+            world.and_then(|_| presentation.shown_boss_bars(ui)),
             ui.server_forms().active().map(|entry| {
                 let id = entry.identity;
                 (id.session, id.form_id, id.revision, &entry.json)
