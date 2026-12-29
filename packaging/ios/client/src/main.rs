@@ -4,6 +4,8 @@
 mod ios;
 #[cfg(target_os = "ios")]
 mod setup;
+#[cfg(any(target_os = "ios", test))]
+mod setup_flow;
 
 // Keep live heap accounting available to the cooperative in-app shader compiler.
 #[cfg(target_os = "ios")]

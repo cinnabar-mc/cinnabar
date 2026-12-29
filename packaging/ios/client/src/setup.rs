@@ -8,22 +8,25 @@ use std::{
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
-        mpsc::{Receiver, Sender, TryRecvError, channel},
+        mpsc::{Sender, channel},
     },
     thread,
 };
 
 use anyhow::{Context, Result};
 use block2::RcBlock;
-use first_run::{Button, GateHost, Progress, Prompt};
+use first_run::{Button, Progress, Prompt};
 use launcher::install_layout::InstallLayout;
 use objc2::{MainThreadMarker, MainThreadOnly, rc::Retained};
 use objc2_foundation::{NSArray, NSDictionary, NSString, NSTimer, NSURL};
 use objc2_ui_kit::{
-    NSLayoutConstraint, UIAction, UIApplication, UIButton, UIButtonConfiguration, UIColor, UIFont,
-    UILabel, UILayoutConstraintAxis, UIProgressView, UIStackView, UIStackViewDistribution,
-    UITextView, UIUserInterfaceStyle, UIView, UIViewController, UIWindow, UIWindowScene,
+    NSLayoutConstraint, UIAction, UIApplication, UIButton, UIButtonConfiguration, UIColor,
+    UICoordinateSpace, UIFont, UILabel, UILayoutConstraintAxis, UIProgressView,
+    UISceneActivationState, UIStackView, UIStackViewDistribution, UITextView, UIUserInterfaceStyle,
+    UIView, UIViewController, UIWindow, UIWindowScene,
 };
+
+use crate::setup_flow::{self, Display, Setup, Step};
 
 /// How often the main thread draws what the worker reported.
 const REFRESH_SECONDS: f64 = 0.05;
@@ -31,36 +34,6 @@ const MARGIN: f64 = 24.0;
 const SPACING: f64 = 12.0;
 /// Keeps lines readable on an iPad.
 const MAX_WIDTH: f64 = 640.0;
-
-/// What the worker asks the main thread to do.
-enum Update {
-    Progress(Progress),
-    /// Shows a prompt, whose answering button sends its index when there is a sender.
-    Prompt(Prompt, Option<Sender<usize>>),
-    /// Setup succeeded; the game can start.
-    Ready,
-}
-
-/// The worker's side of the screen.
-struct Host(Sender<Update>);
-
-impl GateHost for Host {
-    fn progress(&mut self, update: &Progress) {
-        let _ = self.0.send(Update::Progress(update.clone()));
-    }
-
-    fn show(&mut self, prompt: &Prompt) {
-        let _ = self.0.send(Update::Prompt(prompt.clone(), None));
-    }
-
-    fn choose(&mut self, prompt: &Prompt) -> Option<usize> {
-        let (answer, chosen) = channel();
-        self.0
-            .send(Update::Prompt(prompt.clone(), Some(answer)))
-            .ok()?;
-        chosen.recv().ok()
-    }
-}
 
 /// Starts the application, prepares `layout`'s carriers and then calls `start_game` on the main
 /// thread, where it is free never to return.
@@ -71,29 +44,26 @@ pub(crate) fn run(layout: InstallLayout, start_game: impl FnOnce() + 'static) ->
     let worker_cancel = Arc::clone(&cancel);
     thread::Builder::new()
         .name("first-run-setup".into())
-        .spawn(move || {
-            let mut host = Host(updates);
-            if first_run::prepare_with_host(&layout, &worker_cancel, &mut host) {
-                let _ = host.0.send(Update::Ready);
-            }
-        })
+        .spawn(move || setup_flow::work(&layout, &worker_cancel, updates))
         .context("start the setup thread")?;
-    let setup = RefCell::new(Setup {
-        updates: received,
+    let display = UiKit {
+        mtm,
         cancel,
         screen: None,
-        ready: false,
-    });
+    };
+    let setup = RefCell::new(Setup::new(display, received));
     let start_game = RefCell::new(Some(start_game));
     // A timer fires from the run loop itself. A main-queue block would keep the queue from
     // draining for as long as the game runs inside it.
     every(REFRESH_SECONDS, move |timer| {
-        if !setup.borrow_mut().refresh(mtm) {
-            return;
+        let step = setup.borrow_mut().refresh();
+        match step {
+            Step::Wait => return,
+            Step::WorkerDied => stopped(),
+            Step::StartGame => timer.invalidate(),
         }
-        timer.invalidate();
         UIApplication::sharedApplication(mtm).setIdleTimerDisabled(false);
-        if let Some(screen) = setup.borrow_mut().screen.take() {
+        if let Some(screen) = setup.borrow_mut().display.screen.take() {
             hide_once_covered(screen.window);
         }
         if let Some(start) = start_game.borrow_mut().take() {
@@ -124,39 +94,61 @@ fn hide_once_covered(window: Retained<UIWindow>) {
     });
 }
 
-/// The main thread's side of setup.
-struct Setup {
-    updates: Receiver<Update>,
+/// Setup's window, which follows the app's one scene.
+struct UiKit {
+    mtm: MainThreadMarker,
     cancel: Arc<AtomicBool>,
-    /// Built once UIKit has connected the scene.
+    /// Built once UIKit has connected the first scene.
     screen: Option<Screen>,
-    ready: bool,
 }
 
-impl Setup {
-    /// Draws the newest report; true once the finished screen has been drawn.
-    fn refresh(&mut self, mtm: MainThreadMarker) -> bool {
-        if self.ready {
-            return true;
-        }
+impl Display for UiKit {
+    type Scene = Retained<UIWindowScene>;
+
+    fn visible_scene(&self) -> Option<Self::Scene> {
+        UIApplication::sharedApplication(self.mtm)
+            .connectedScenes()
+            .iter()
+            .filter_map(|scene| scene.downcast::<UIWindowScene>().ok())
+            .find(|scene| {
+                matches!(
+                    scene.activationState(),
+                    UISceneActivationState::ForegroundActive
+                        | UISceneActivationState::ForegroundInactive
+                )
+            })
+    }
+
+    fn window_scene(&self) -> Option<Self::Scene> {
+        self.screen.as_ref()?.window.windowScene()
+    }
+
+    fn attach(&mut self, scene: &Self::Scene) -> bool {
         if self.screen.is_none() {
             // Setup runs for minutes without a touch, and a locked phone suspends it.
-            UIApplication::sharedApplication(mtm).setIdleTimerDisabled(true);
-            self.screen = Screen::new(mtm);
+            UIApplication::sharedApplication(self.mtm).setIdleTimerDisabled(true);
+            self.screen = Screen::new(scene, self.mtm);
         }
-        let Some(screen) = &mut self.screen else {
+        let Some(screen) = &self.screen else {
             return false;
         };
-        loop {
-            match self.updates.try_recv() {
-                Ok(Update::Progress(update)) => screen.progress(&update, &self.cancel, mtm),
-                Ok(Update::Prompt(prompt, answer)) => screen.prompt(&prompt, answer, mtm),
-                Ok(Update::Ready) => self.ready = true,
-                Err(TryRecvError::Empty) => return false,
-                // The worker's panic is already logged, and the next launch resumes setup.
-                Err(TryRecvError::Disconnected) if !self.ready => stopped(),
-                Err(TryRecvError::Disconnected) => return false,
-            }
+        screen.window.setWindowScene(Some(scene));
+        // coordinateSpace also works on the minimum supported iOS version (17).
+        #[allow(deprecated)]
+        screen.window.setFrame(scene.coordinateSpace().bounds());
+        screen.window.makeKeyAndVisible();
+        true
+    }
+
+    fn progress(&mut self, update: &Progress) {
+        if let Some(screen) = &mut self.screen {
+            screen.progress(update, &self.cancel, self.mtm);
+        }
+    }
+
+    fn prompt(&mut self, prompt: &Prompt, answer: Option<Sender<usize>>) {
+        if let Some(screen) = &mut self.screen {
+            screen.prompt(prompt, answer, self.mtm);
         }
     }
 }
@@ -184,12 +176,8 @@ struct Screen {
 }
 
 impl Screen {
-    /// Fills the app's scene, or returns `None` until UIKit has connected it.
-    fn new(mtm: MainThreadMarker) -> Option<Self> {
-        let scene = UIApplication::sharedApplication(mtm)
-            .connectedScenes()
-            .anyObject()?;
-        let scene = scene.downcast_ref::<UIWindowScene>()?;
+    /// An empty screen that fills `scene`.
+    fn new(scene: &UIWindowScene, mtm: MainThreadMarker) -> Option<Self> {
         let window = UIWindow::initWithWindowScene(UIWindow::alloc(mtm), scene);
         window.setOverrideUserInterfaceStyle(UIUserInterfaceStyle::Dark);
         let controller = UIViewController::new(mtm);
@@ -247,7 +235,6 @@ impl Screen {
             mtm,
         );
         window.setRootViewController(Some(&controller));
-        window.makeKeyAndVisible();
         Some(Self {
             window,
             title,

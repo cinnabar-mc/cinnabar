@@ -213,7 +213,7 @@ wit-parser = "=0.247.0"
 # Keep Linux crash dumps when a thread's stack cannot be read.
 minidump-writer = { git = "https://github.com/cinnabar-mc/minidump-writer", rev = "389d34092fb3323f2253010615eda402212e534f" }
 # Mobile input support; patches live on `cinnabar-v0.30`.
-winit = { git = "https://github.com/cinnabar-mc/winit", rev = "7ace5c0c446cba5025fa2015a8a77375bda7671f" }
+winit = { git = "https://github.com/cinnabar-mc/winit", rev = "a529218914ffdb47c3e22d58462bd006a952538f" }
 naga = { git = "https://github.com/cinnabar-mc/wgpu", rev = "e9f3bcf486b943113f576a90651ba8cc7076a90e" }
 wgpu = { git = "https://github.com/cinnabar-mc/wgpu", rev = "e9f3bcf486b943113f576a90651ba8cc7076a90e" }
 wgpu-core = { git = "https://github.com/cinnabar-mc/wgpu", rev = "e9f3bcf486b943113f576a90651ba8cc7076a90e" }

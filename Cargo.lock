@@ -2482,6 +2482,7 @@ dependencies = [
  "serde_json",
  "shaderpack",
  "tempfile",
+ "test-time",
 ]
 
 [[package]]
@@ -3896,7 +3897,7 @@ checksum = "75b325c5dbd37f80359721ad39aca5a29fb04c89279657cffdda8736d0c0b9d2"
 [[package]]
 name = "dpi"
 version = "0.1.1"
-source = "git+https://github.com/cinnabar-mc/winit?rev=7ace5c0c446cba5025fa2015a8a77375bda7671f#7ace5c0c446cba5025fa2015a8a77375bda7671f"
+source = "git+https://github.com/cinnabar-mc/winit?rev=a529218914ffdb47c3e22d58462bd006a952538f#a529218914ffdb47c3e22d58462bd006a952538f"
 
 [[package]]
 name = "dragonfly-extension-client"
@@ -11504,7 +11505,7 @@ checksum = "d6bbff5f0aada427a1e5a6da5f1f98158182f26556f345ac9e04d36d0ebed650"
 [[package]]
 name = "winit"
 version = "0.30.13"
-source = "git+https://github.com/cinnabar-mc/winit?rev=7ace5c0c446cba5025fa2015a8a77375bda7671f#7ace5c0c446cba5025fa2015a8a77375bda7671f"
+source = "git+https://github.com/cinnabar-mc/winit?rev=a529218914ffdb47c3e22d58462bd006a952538f#a529218914ffdb47c3e22d58462bd006a952538f"
 dependencies = [
  "ahash",
  "android-activity",
