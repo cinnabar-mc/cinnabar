@@ -40,6 +40,8 @@ impl<'a> ContainerAuthority<'a> {
             mount_equipment: state.mount_equipment,
             anvil_name: &state.anvil_name,
             anvil_caret: None,
+            cartography_name: &state.cartography_name,
+            cartography_caret: None,
             anvil_cost: if runtime
                 .inventory_ledger(player)
                 .created_output_stack()
@@ -116,6 +118,8 @@ impl ContainerAuthority<'_> {
             book.caret = Some(caret);
         } else if state.anvil_focused {
             self.screen.anvil_caret = Some(caret);
+        } else if state.cartography_focused {
+            self.screen.cartography_caret = Some(caret);
         } else {
             self.screen.search_caret = Some(caret);
         }

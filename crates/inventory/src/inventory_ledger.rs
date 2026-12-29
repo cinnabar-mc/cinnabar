@@ -663,6 +663,7 @@ impl PlayerInventoryLedger {
                     pending.request_id,
                     pending.actions.as_slice(),
                     pending.filter_strings.as_slice(),
+                    pending.filter_origin,
                 )
             })
             .collect();

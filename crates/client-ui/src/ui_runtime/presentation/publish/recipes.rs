@@ -128,14 +128,16 @@ pub(super) fn screen_previews<'a>(
         choices.resize(ui_screens::container_actions::STONECUTTER_CELLS, None);
         choices
     });
+    // The cartography result carries the box's name even when the server states it.
     let output = ledger
         .created_output_stack()
-        .is_none()
+        .is_none_or(|_| kind == protocol::WindowKind::Cartography)
         .then(|| {
             match kind {
                 protocol::WindowKind::Anvil => runtime.anvil_output(player),
                 protocol::WindowKind::Grindstone => runtime.grindstone_output(player),
                 protocol::WindowKind::Smithing => player.inventory.predicted_smithing_trim(),
+                protocol::WindowKind::Cartography => runtime.cartography_output(player),
                 _ => None,
             }
             .or_else(|| {
@@ -155,6 +157,7 @@ pub(super) fn screen_outputs(
     items: &ItemResolver<'_>,
     window_icons: &mut WindowIcons,
 ) {
+    let ledger = items.runtime.inventory_ledger(player_runtime);
     let previews = screen_previews(player_runtime, items.runtime);
     if let Some(choices) = previews.choices {
         window_icons.recipe = choices
@@ -163,9 +166,15 @@ pub(super) fn screen_outputs(
             .collect();
     }
     if let Some(stack) = previews.output {
+        let names_map = ledger.window_kind() == Some(protocol::WindowKind::Cartography);
+        let default_name = names_map
+            .then(|| items.identifier(&stack))
+            .flatten()
+            .map(|identifier| items.runtime.localized_item_name(&identifier).into());
         window_icons.recipe_output = Some(ui_screens::container_source::StationOutput {
             icon: items.icon(&stack, None),
             durability: items.durability(&stack, None),
+            default_name,
             stack: stack.into_owned(),
         });
     }

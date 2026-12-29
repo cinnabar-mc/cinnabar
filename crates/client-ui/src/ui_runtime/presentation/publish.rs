@@ -55,6 +55,7 @@ pub fn capture_hud_frame(
         runtime.session_id(),
     );
     let mut runtime_changed = runtime.sync_anvil_name(player_runtime);
+    runtime_changed |= runtime.sync_cartography_name(player_runtime);
     runtime_changed |= observe_storage_block(runtime, player_runtime, world);
     // Inventory capture precedes lectern opening and screen selection. Selected-item
     // and sleep observations run after item capture, immediately before publication.
@@ -242,6 +243,11 @@ pub fn hovered_stack(
             Hit::CraftOutput if ledger.window_kind() == Some(protocol::WindowKind::Anvil) => {
                 return runtime
                     .anvil_output(player_runtime)
+                    .map(|stack| (stack, None));
+            }
+            Hit::CraftOutput if ledger.window_kind() == Some(protocol::WindowKind::Cartography) => {
+                return runtime
+                    .cartography_output(player_runtime)
                     .map(|stack| (stack, None));
             }
             Hit::CraftOutput if ledger.window_kind() == Some(protocol::WindowKind::Grindstone) => {

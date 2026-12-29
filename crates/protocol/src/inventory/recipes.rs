@@ -24,8 +24,8 @@ pub use model::{
     RecipeUpdate,
 };
 pub use screen::{
-    BrewingItem, BrewingRecipe, MultiRecipe, ScreenIngredient, ScreenRecipe, ScreenRecipeKind,
-    ScreenRecipes,
+    BrewingItem, BrewingRecipe, CartographyMultiRecipe, MultiRecipe, ScreenIngredient,
+    ScreenRecipe, ScreenRecipeKind, ScreenRecipes,
 };
 pub(crate) use unlocks::normalize_recipe_unlocks;
 pub use unlocks::{
