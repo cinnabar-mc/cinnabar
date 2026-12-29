@@ -7,7 +7,7 @@ use semantic_input::{
     Action, ActionSnapshot, ControlSettings, DeviceFrame, KeyboardMouseFrame, PhysicalControl,
     SemanticInputRouter,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// A physical control the built-in layout binds.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -27,12 +27,17 @@ pub enum Throw {
 pub struct Controls {
     router: SemanticInputRouter,
     held: BTreeMap<Held, Option<u32>>,
+    /// Holds no tick has sampled yet; releasing one still presses it for a tick.
+    unsampled: BTreeSet<Held>,
     look: Option<Look>,
     drops: Vec<Throw>,
+    /// Whether an odd number of inventory key presses waits for the next tick.
+    toggle_inventory: bool,
     sequence: u64,
 }
 
 const DROP_BINDING: &str = "key.drop";
+const INVENTORY_BINDING: &str = "key.inventory";
 /// Drop presses kept for the next tick; more than this in one tick are refused.
 const MAX_QUEUED_DROPS: usize = 64;
 
@@ -86,6 +91,14 @@ fn take_drops(taps: &mut Vec<Control>) -> Vec<Throw> {
     vec![drop; count]
 }
 
+/// Takes the inventory key out of `controls`, returning whether it was there.
+fn take_inventory(controls: &mut Vec<Control>) -> bool {
+    let before = controls.len();
+    controls
+        .retain(|control| !matches!(control, Control::Binding(name) if name == INVENTORY_BINDING));
+    controls.len() != before
+}
+
 impl Controls {
     pub fn driven(&self) -> bool {
         !self.held.is_empty() || self.look.is_some()
@@ -99,8 +112,10 @@ impl Controls {
         );
         if plan.release_control {
             self.held.clear();
+            self.unsampled.clear();
             self.look = None;
             self.drops.clear();
+            self.toggle_inventory = false;
             return Ok(());
         }
         let drops = take_drops(&mut plan.tap);
@@ -108,15 +123,28 @@ impl Controls {
             self.drops.len() + drops.len() <= MAX_QUEUED_DROPS,
             "too many drops in one tick"
         );
+        // The key acts when pressed; holding it on does nothing more.
+        let pressed_inventory = take_inventory(&mut plan.tap) | take_inventory(&mut plan.hold);
+        take_inventory(&mut plan.release);
         let mut held = self.held.clone();
+        let mut unsampled = self.unsampled.clone();
         if plan.release_all {
             held.clear();
+            unsampled.clear();
         }
         for control in &plan.release {
-            held.remove(&resolve(control)?);
+            let control = resolve(control)?;
+            if unsampled.remove(&control) {
+                held.insert(control, Some(1));
+            } else {
+                held.remove(&control);
+            }
         }
         for control in &plan.hold {
-            held.insert(resolve(control)?, None);
+            let control = resolve(control)?;
+            if held.insert(control, None).is_none() {
+                unsampled.insert(control);
+            }
         }
         for control in &plan.tap {
             held.insert(resolve(control)?, Some(plan.tap_frames));
@@ -137,8 +165,15 @@ impl Controls {
             self.look = None;
         }
         self.held = held;
+        self.unsampled = unsampled;
         self.drops.extend(drops);
+        self.toggle_inventory ^= pressed_inventory;
         Ok(())
+    }
+
+    /// Takes whether the inventory key was pressed since the last tick.
+    pub fn take_inventory_toggle(&mut self) -> bool {
+        std::mem::take(&mut self.toggle_inventory)
     }
 
     /// Takes the drop presses made since the last tick.
@@ -167,6 +202,7 @@ impl Controls {
                 Held::Mouse(button) => keyboard.mouse_buttons.push(button),
             }
         }
+        self.unsampled.clear();
         self.held.retain(|_, left| match left {
             None => true,
             Some(frames) => {
@@ -353,6 +389,56 @@ mod tests {
         )?;
         controls.frame(&mut rotation)?;
         assert!(rotation[1].is_finite());
+        Ok(())
+    }
+
+    /// A press and release that both land between two ticks still reach the game once.
+    #[test]
+    fn a_release_before_the_next_tick_still_presses_for_one() -> Result<()> {
+        let mut controls = Controls::default();
+        let mut rotation = [0.; 2];
+        let attack = || vec!["key.attack".into()];
+        controls.apply(
+            &InputCommand {
+                hold: attack(),
+                ..Default::default()
+            },
+            rotation,
+        )?;
+        controls.apply(
+            &InputCommand {
+                release: attack(),
+                ..Default::default()
+            },
+            rotation,
+        )?;
+        assert!(controls.frame(&mut rotation)?.phases[Action::Attack as usize].pressed);
+        assert!(!controls.frame(&mut rotation)?.phases[Action::Attack as usize].held);
+        assert!(!controls.driven());
+        Ok(())
+    }
+
+    #[test]
+    fn the_inventory_key_toggles_once_per_press() -> Result<()> {
+        let mut controls = Controls::default();
+        let key = || vec!["key.inventory".into()];
+        controls.apply(
+            &InputCommand {
+                hold: key(),
+                ..Default::default()
+            },
+            [0.; 2],
+        )?;
+        controls.apply(
+            &InputCommand {
+                release: key(),
+                ..Default::default()
+            },
+            [0.; 2],
+        )?;
+        assert!(controls.take_inventory_toggle());
+        assert!(!controls.take_inventory_toggle());
+        assert!(!controls.driven());
         Ok(())
     }
 }

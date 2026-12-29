@@ -113,6 +113,7 @@ fn world(t: &Terrain, physics: &PhysicsCollisionRegistries) -> Value {
         "actor_count": actor_count,
         "actors": actors.into_iter().map(|(_, actor)| actor).collect::<Vec<_>>(),
         "target": t.interactions.target(&view).report(&view),
+        "primitive_shapes": {"shapes": t.shapes.len()},
         "held_item": t.items.held(),
         "inventory": t.items.snapshot(),
         "packs": t.packs,
