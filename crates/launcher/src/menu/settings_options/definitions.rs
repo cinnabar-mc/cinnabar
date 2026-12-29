@@ -234,10 +234,6 @@ pub const UPDATE_CHANNEL_OPTION: SettingDefinition = SettingId::UpdateChannel.de
 /// Lets other Cinnabar players see this player as one through the Cinnabar API.
 pub const CINNABAR_VISIBILITY_OPTION: SettingDefinition = SettingId::CinnabarVisible.definition();
 
-/// Counts play on servers in the public directory; [`super::SettingsOptions::reports_play`] also
-/// needs the player to have been told.
-pub const COUNT_SERVER_PLAY_OPTION: SettingDefinition = SettingId::CountServerPlay.definition();
-
 /// Publishes the client's state to Discord Rich Presence.
 pub const DISCORD_PRESENCE_OPTION: SettingDefinition = SettingId::DiscordPresence.definition();
 
