@@ -253,19 +253,17 @@ impl UseScene<'_, '_> {
         if facts.skip_interaction && outcome == LocalUse::Interact {
             outcome = LocalUse::Nothing;
         }
-        let planted = seed
-            .filter(|_| ready && caps.can_build && outcome == LocalUse::Nothing && holding)
-            .and_then(|seed| self.planted(seed, observed));
-        if planted.is_some() {
-            outcome = LocalUse::Place;
-        }
-        // A block that takes the press, such as a cauldron, decides what the vessel does.
+        // An interactive block can own the press without a locally predicted result.
         let takes_press = block_takes_use_press(surroundings.clicked, facts.pose.sneaking);
+        let can_use_held = ready && caps.can_build && outcome == LocalUse::Nothing && !takes_press;
+        let planted = seed
+            .filter(|_| can_use_held && holding)
+            .and_then(|seed| self.planted(seed, observed));
         let poured = identifier
-            .filter(|_| ready && caps.can_build && outcome == LocalUse::Nothing && !takes_press)
+            .filter(|_| can_use_held && seed.is_none())
             .and_then(|identifier| VesselKind::from_identifier(identifier, item.metadata()))
             .and_then(|vessel| self.poured(vessel, observed));
-        if poured.is_some() {
+        if planted.is_some() || poured.is_some() {
             outcome = LocalUse::Place;
         }
         if ready {

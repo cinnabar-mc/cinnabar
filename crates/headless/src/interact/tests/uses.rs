@@ -255,21 +255,28 @@ fn a_bucket_yields_to_the_clicked_blocks_own_use() -> Result<()> {
     Ok(())
 }
 
+/// The seed component that plants wheat on the top face of farmland.
+fn wheat_seed_components() -> ItemComponents {
+    ItemComponents {
+        seed: Some(Arc::new(ItemSeed {
+            crop_result: "minecraft:wheat".into(),
+            plant_at: ["minecraft:farmland".into()].into(),
+            plant_at_any_solid_surface: false,
+            plant_at_face: 1,
+        })),
+        ..Default::default()
+    }
+}
+
 /// Three seeds, optionally carrying the crop's block state as Dragonfly sends it.
 fn wheat_seeds(with_block: bool) -> Result<Rig> {
-    let seed = ItemSeed {
-        crop_result: "minecraft:wheat".into(),
-        plant_at: ["minecraft:farmland".into()].into(),
-        plant_at_any_solid_surface: false,
-        plant_at_face: 1,
-    };
-    let components = ItemComponents {
-        seed: Some(Arc::new(seed)),
-        ..Default::default()
-    };
     let mut rig = rig(
         3,
-        vec![entry(HELD, "minecraft:wheat_seeds", Some(components))],
+        vec![entry(
+            HELD,
+            "minecraft:wheat_seeds",
+            Some(wheat_seed_components()),
+        )],
     )?;
     if with_block {
         let mode = rig.terrain.authority.network_id_mode();
@@ -280,6 +287,39 @@ fn wheat_seeds(with_block: bool) -> Result<Rig> {
         rig.set_held_block(wheat);
     }
     Ok(rig)
+}
+
+#[test]
+fn refused_planting_never_pours_or_swaps_a_seed_bucket() -> Result<()> {
+    for with_block in [true, false] {
+        let mut rig = rig(
+            1,
+            vec![
+                entry(
+                    HELD,
+                    "minecraft:water_bucket",
+                    Some(wheat_seed_components()),
+                ),
+                entry(LEFT, "minecraft:bucket", None),
+            ],
+        )?;
+        let mode = rig.terrain.authority.network_id_mode();
+        let wheat = rig
+            .physics
+            .block_default_runtime_id(mode, "minecraft:wheat")
+            .unwrap();
+        let held_block = if with_block { wheat } else { 0 };
+        rig.set_held_block(held_block);
+        rig.place_stone([0, 0, 2])?;
+        let (click, left) = rig.click(19.)?;
+        assert_eq!((click.position, click.face), ([0, 0, 2], 1));
+        assert!(!click.predicted_success);
+        assert_eq!(left, None);
+        assert_eq!(click.item.block_runtime_id, held_block);
+        assert_eq!(rig.block([0, 1, 2]), Some("minecraft:air"));
+        assert_eq!(rig.count(), 1);
+    }
+    Ok(())
 }
 
 #[test]
@@ -334,28 +374,38 @@ fn sweet_berries_plant_on_grass_with_or_without_the_bush_block() -> Result<()> {
     Ok(())
 }
 
-#[test]
-fn glow_berries_plant_under_unlisted_stone_with_or_without_the_vine_block() -> Result<()> {
-    let crop = "minecraft:cave_vines";
+const GLOW_BERRY_CROP: &str = "minecraft:cave_vines";
+
+/// Three glow berries with an optional vine block on the stack.
+fn glow_berries(with_block: bool) -> Result<(Rig, u32)> {
     let berries = entry(
         HELD,
         "minecraft:glow_berries",
         Some(ItemComponents {
             seed: Some(Arc::new(ItemSeed {
-                crop_result: crop.into(),
-                plant_at: [crop.into()].into(),
+                crop_result: GLOW_BERRY_CROP.into(),
+                plant_at: [GLOW_BERRY_CROP.into()].into(),
                 plant_at_any_solid_surface: true,
                 plant_at_face: 0,
             })),
             ..Default::default()
         }),
     );
+    let mut rig = rig(3, vec![berries])?;
+    let mode = rig.terrain.authority.network_id_mode();
+    let vine = rig
+        .physics
+        .block_default_runtime_id(mode, GLOW_BERRY_CROP)
+        .unwrap();
+    let held_block = if with_block { vine } else { 0 };
+    rig.set_held_block(held_block);
+    Ok((rig, held_block))
+}
+
+#[test]
+fn glow_berries_plant_under_unlisted_stone_with_or_without_the_vine_block() -> Result<()> {
     for with_block in [true, false] {
-        let mut rig = rig(3, vec![berries.clone()])?;
-        let mode = rig.terrain.authority.network_id_mode();
-        let vine = rig.physics.block_default_runtime_id(mode, crop).unwrap();
-        let held_block = if with_block { vine } else { 0 };
-        rig.set_held_block(held_block);
+        let (mut rig, held_block) = glow_berries(with_block)?;
         rig.place_stone([0, 2, 2])?;
         let (click, _) = rig.click(-13.)?;
         assert_eq!((click.position, click.face), ([0, 2, 2], 0));
@@ -363,9 +413,32 @@ fn glow_berries_plant_under_unlisted_stone_with_or_without_the_vine_block() -> R
             click.predicted_success,
             "stone ceiling should predict planting"
         );
-        assert_eq!(rig.block([0, 1, 2]), Some(crop));
+        assert_eq!(rig.block([0, 1, 2]), Some(GLOW_BERRY_CROP));
         assert_eq!(click.item.block_runtime_id, held_block);
         assert_eq!(rig.count(), 2);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_jukebox_keeps_the_press_from_glow_berries() -> Result<()> {
+    for with_block in [true, false] {
+        let (mut rig, held_block) = glow_berries(with_block)?;
+        rig.place("minecraft:jukebox", [0, 2, 2])?;
+        rig.face(-13., 0.)?;
+        rig.press("key.use")?;
+        let sent = rig.step(1)?;
+        let transactions: Vec<_> = sent.iter().filter_map(observe_transaction).collect();
+        let uses: Vec<_> = transactions.iter().filter_map(|tx| tx.item_use()).collect();
+        let [click] = uses.as_slice() else {
+            panic!("expected only the jukebox click, got {sent:?}");
+        };
+        assert_eq!(click.action, ItemUseAction::ClickBlock);
+        assert_eq!((click.position, click.face), ([0, 2, 2], 0));
+        assert!(!click.predicted_success);
+        assert_eq!(click.item.block_runtime_id, held_block);
+        assert_eq!(rig.block([0, 1, 2]), Some("minecraft:air"));
+        assert_eq!(rig.count(), 3);
     }
     Ok(())
 }
