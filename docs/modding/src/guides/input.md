@@ -112,13 +112,22 @@ Separate grants let a mod request actions instead of only observing input. Each 
 | `gameplay::set_block_mining` | `interaction` | Holds ordinary mining on the crosshair block for this successful frame; renew while needed |
 | `gameplay::read_block_target` | `terrain` | Reads the center of the current crosshair block while gameplay owns input |
 | `gameplay::set_block_mining_target` | `interaction`, `terrain` | Directs physically held mining toward a point without moving the view; renew each frame |
+| `act::use_item` | `act` | One ordinary tap of use with the selected item |
 | `item_use::pulse_use` | `item_use` | One item-use press edge for the next gameplay tick, only while the physical use control is held; skips only the client's use repeat delays |
 | `gameplay::request_command` | `commands` | Sends a player command request after the frame returns; the command name must be granted. At most 4 per frame and 10 per second, each at most 128 bytes |
 | `gameplay::set_attack_reach` | `interaction` | Sets local actor pick and attack range from 0 through `MAX_ENTITY_REACH_BLOCKS`; a value needs a current gameplay frame, and none restores game-mode rules |
 
 The reach override can shorten or extend the local range, within the [current cap](../reference/limits.md). It does not enable attacks forbidden by the game mode, and block obstructions still apply.
 
-Server movement, hunger and item-use restrictions still apply to all of these. The host stages local requests; it does not grant server permission to carry them out.
+Server movement, hunger and item-use restrictions still apply to all of these. The host stages local requests and the server decides what takes effect.
+
+## Use without physical input
+
+Call [`act.use-item`](../reference/act.md) at most once per callback. Even a refused call counts, and exceeding the limit traps. Only a successful gameplay frame can publish a tap. Without the separate `act` grant the call returns `act capability denied`. A server can disable it for every mod with `cinnabar:act` in `disabled_features`, which returns `act disabled by server`.
+
+Success requests a press and release together for the next gameplay tick. All mods share one tap opportunity per gameplay tick, after physical edges. A suppressed tap also consumes that opportunity. A physical use press, hold or release takes priority, including a hold retained by a filter. The filter sees the tap as one `item-use` repeat with `held-after` false and can suppress it as a unit. The tap never keeps food, bows or shields held. Calling again requests another tap.
+
+The client uses the current slot and aim. Blocks and actors get ordinary interaction priority. The recent-attack delay, rearm delay, item cooldowns and one air use per slot per tick still apply. Spectator mode, death or respawn, screens that take gameplay input, and loading or world changes block new taps. A refused request is dropped without retry. Already accepted actions follow the same prediction and release rules as physical taps.
 
 ## Filtering attack and use actions
 

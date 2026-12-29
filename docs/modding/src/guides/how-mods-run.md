@@ -27,7 +27,7 @@ A snapshot has three lists, and each is enforced differently:
 | --- | --- |
 | Whole mods, by mod ID | The client. It stops the mod before its next frame callback and removes its HUD, drawing, camera, environment and input output, its event handlers and the input it held. |
 | Modules, by mod ID and module ID | Your mod. The host only passes on the entries listed under your mod's own ID. |
-| Features, by shared ID | The client for its own `cinnabar:freelook`, which stops even while its key is held and keeps its binding. Your mod for every feature it implements itself. |
+| Features, by shared ID | The client for `cinnabar:act` across all mods and for its own `cinnabar:freelook`, which stops even while its key is held and keeps its binding. Your mod for every feature it implements itself. |
 
 When the server allows a stopped mod again, the host starts a fresh guest: memory resets, `init` runs again, and the settings file is the one the player left. A mod the player disabled or that a trap quarantined stays that way.
 

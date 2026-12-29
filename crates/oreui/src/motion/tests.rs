@@ -1,4 +1,7 @@
-use launcher::menu::settings_options::SettingId;
+use launcher::menu::{
+    server_list::{ServerGroup, ServerRow},
+    settings_options::SettingId,
+};
 use {
     super::*,
     launcher::menu::{MenuAction, MenuScreen},
@@ -45,7 +48,7 @@ fn highlight_reverses_continuously_and_settles_without_a_tail() {
 
 #[test]
 fn server_group_disclosure_mounts_at_saved_state_and_collapses_continuously() {
-    use launcher::menu::server_list::{ServerGroup, ServerListAction};
+    use launcher::menu::server_list::ServerListAction;
     let mut motion = warm();
     let action = Some(MenuAction::ServerList(ServerListAction::Toggle(
         ServerGroup::Featured,
@@ -134,7 +137,10 @@ fn idle_controls_need_no_retained_entries_and_state_is_retired_on_unmount() {
     for index in 0..1000 {
         motion.feedback(
             Surface::Screen(MenuScreen::Servers),
-            Some(MenuAction::SelectSaved(index)),
+            Some(MenuAction::SelectServer(ServerRow::new(
+                ServerGroup::Saved,
+                index,
+            ))),
             Kind::Surface,
             Feedback::default(),
             1.0,
@@ -266,7 +272,7 @@ fn persisted_screen_animation_setting_controls_all_oreui_timelines() {
 
 #[test]
 fn disclosure_reopening_keeps_a_timeline_after_idle_collapsed_frames() {
-    use launcher::menu::server_list::{ServerGroup, ServerListAction};
+    use launcher::menu::server_list::ServerListAction;
     let mut motion = Motion::default();
     let action = Some(MenuAction::ServerList(ServerListAction::Toggle(
         ServerGroup::Featured,

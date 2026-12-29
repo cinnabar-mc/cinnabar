@@ -1,6 +1,10 @@
-use bevy::{prelude::*, window::WindowResolution};
+use bevy::{
+    input::touch::{TouchInput, TouchPhase, touch_screen_input_system},
+    prelude::*,
+    window::WindowResolution,
+};
 use launcher::menu::settings_options::SettingId;
-use ui::{DpiScale, UiRect};
+use ui::{DpiScale, GuiScaleModifier, GuiScalePercent, UiRect};
 
 use super::*;
 use client_ui::ui_runtime::UiRuntime;
@@ -388,66 +392,149 @@ fn settings_slider_drag_keeps_tracking_outside_hover_until_released() {
     );
 }
 
+/// Opens the real Accessibility pane and scrolls the scale slider into view.
+fn scale_slider() -> (App, Entity, UiRect) {
+    let mut menu = MenuRuntime::new(true, 4, "Player".into());
+    menu.display.gui_scale = GuiScaleModifier::LegacyOffset(0);
+    menu.activate(MenuAction::Navigate(MenuScreen::Settings));
+    menu.activate(MenuAction::SettingsSection(
+        client_ui::test_support::settings_section_index("accessibility_forced_index").unwrap(),
+    ));
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins)
+        .add_message::<KeyboardInput>()
+        .add_message::<MouseButtonInput>()
+        .add_message::<TouchInput>()
+        .init_resource::<ButtonInput<KeyCode>>()
+        .init_resource::<ButtonInput<MouseButton>>()
+        .init_resource::<Touches>()
+        .init_resource::<MenuClipboard>()
+        .insert_resource(client_state::PlayerRuntime(player_state::PlayerState::new(
+            1,
+        )))
+        .insert_resource(menu)
+        .insert_resource(UiPresentationResource(Box::new(
+            client_ui::test_support::mini_engine_presentation(),
+        )))
+        .add_systems(PreUpdate, touch_screen_input_system)
+        .add_systems(Update, (drive_menu_input, apply_gui_scale_setting).chain());
+    let window = app
+        .world_mut()
+        .spawn((
+            Window {
+                focused: true,
+                resolution: WindowResolution::new(PHYSICAL[0], PHYSICAL[1]),
+                ..Default::default()
+            },
+            CursorOptions::default(),
+            PrimaryWindow,
+        ))
+        .id();
+    app.update();
+
+    let action = MenuAction::SettingsScale(GuiScalePercent::DEFAULT);
+    frame(&mut app, action);
+    let presentation = app.world().resource::<UiPresentationResource>();
+    let start_track = presentation
+        .gui_scale_slider_track()
+        .expect("the painted GUI-scale slider");
+    (app, window, start_track)
+}
+
+/// Sends a finger sample through the same input system as the window.
+fn touch(app: &mut App, window: Entity, position: Vec2, phase: TouchPhase) {
+    app.world_mut().write_message(TouchInput {
+        window,
+        phase,
+        position,
+        force: None,
+        id: 7,
+    });
+    app.update();
+}
+
+/// Returns a point along the painted rail, including both thumb-centre endpoints.
+fn rail(track: UiRect, fraction: f32) -> Vec2 {
+    Vec2::new(
+        track.min().x() + track.width() * fraction,
+        (track.min().y() + track.max().y()) / 2.0,
+    )
+}
+
+#[test]
+fn gui_scale_vertical_swipe_scrolls_without_changing_the_setting() {
+    let (mut app, window, track) = scale_slider();
+    let start = rail(track, 0.25);
+    let point = UiPoint::new(start.x, start.y).unwrap();
+    let extent = |app: &App| {
+        app.world()
+            .resource::<UiPresentationResource>()
+            .menu_scroll_extent(point)
+            .unwrap()
+    };
+    let (before, max) = extent(&app);
+    assert!(max > 0.0);
+    let end = start + Vec2::new(4.0, if before < max / 2.0 { -80.0 } else { 80.0 });
+    for (phase, position) in [
+        (TouchPhase::Started, start),
+        (TouchPhase::Moved, end),
+        (TouchPhase::Ended, end),
+    ] {
+        touch(&mut app, window, position, phase);
+        let menu = app.world().resource::<MenuRuntime>();
+        assert_eq!(menu.gui_scale_modifier(), GuiScaleModifier::LegacyOffset(0));
+        assert!(!menu.settings_slider_held());
+    }
+    assert_ne!(extent(&app).0, before);
+}
+
+#[test]
+fn gui_scale_track_tap_selects_on_release() {
+    let (mut app, window, track) = scale_slider();
+    let point = rail(track, 0.25);
+    touch(&mut app, window, point, TouchPhase::Started);
+    assert!(!app.world().resource::<MenuRuntime>().settings_slider_held());
+    touch(&mut app, window, point, TouchPhase::Ended);
+    let menu = app.world().resource::<MenuRuntime>();
+    assert_eq!(
+        menu.view().gui_scale_percent,
+        GuiScalePercent::from_fraction(0.25)
+    );
+    assert!(!menu.settings_slider_held());
+}
+
+#[test]
+fn gui_scale_mouse_release_keeps_the_touch_drag() {
+    let (mut app, window, track) = scale_slider();
+    let thumb = rail(track, GuiScalePercent::DEFAULT.fraction());
+    pointer(&mut app, window, thumb, Some(ButtonState::Pressed));
+    touch(&mut app, window, thumb, TouchPhase::Started);
+    pointer(
+        &mut app,
+        window,
+        rail(track, 0.0),
+        Some(ButtonState::Released),
+    );
+    let menu = app.world().resource::<MenuRuntime>();
+    assert!(menu.settings_slider_held());
+    assert_eq!(menu.view().gui_scale_percent, GuiScalePercent::DEFAULT);
+    touch(&mut app, window, rail(track, 1.0), TouchPhase::Moved);
+    touch(&mut app, window, rail(track, 1.0), TouchPhase::Ended);
+    let menu = app.world().resource::<MenuRuntime>();
+    assert_eq!(menu.view().gui_scale_percent.get(), GuiScalePercent::MAX);
+    assert!(!menu.settings_slider_held());
+}
+
 #[test]
 fn gui_scale_drag_survives_relayout_for_mouse_and_touch() {
-    use bevy::input::touch::{TouchInput, TouchPhase, touch_screen_input_system};
-    use ui::{GuiScaleModifier, GuiScalePercent};
-
     for mouse in [true, false] {
-        let mut menu = MenuRuntime::new(true, 4, "Player".into());
-        menu.display.gui_scale = GuiScaleModifier::LegacyOffset(0);
-        menu.activate(MenuAction::Navigate(MenuScreen::Settings));
-        menu.activate(MenuAction::SettingsSection(
-            client_ui::test_support::settings_section_index("accessibility_forced_index").unwrap(),
-        ));
-        let mut app = App::new();
-        app.add_plugins(MinimalPlugins)
-            .add_message::<KeyboardInput>()
-            .add_message::<MouseButtonInput>()
-            .add_message::<TouchInput>()
-            .init_resource::<ButtonInput<KeyCode>>()
-            .init_resource::<ButtonInput<MouseButton>>()
-            .init_resource::<Touches>()
-            .init_resource::<MenuClipboard>()
-            .insert_resource(client_state::PlayerRuntime(player_state::PlayerState::new(
-                1,
-            )))
-            .insert_resource(menu)
-            .insert_resource(UiPresentationResource(Box::new(
-                client_ui::test_support::mini_engine_presentation(),
-            )))
-            .add_systems(PreUpdate, touch_screen_input_system)
-            .add_systems(Update, (drive_menu_input, apply_gui_scale_setting).chain());
-        let window = app
-            .world_mut()
-            .spawn((
-                Window {
-                    focused: true,
-                    resolution: WindowResolution::new(PHYSICAL[0], PHYSICAL[1]),
-                    ..Default::default()
-                },
-                CursorOptions::default(),
-                PrimaryWindow,
-            ))
-            .id();
-        app.update();
-
-        let action = MenuAction::SettingsScale(GuiScalePercent::DEFAULT);
-        frame(&mut app, action);
+        let (mut app, window, start_track) = scale_slider();
         let presentation = app.world().resource::<UiPresentationResource>();
-        let start_track = presentation
-            .gui_scale_slider_track()
-            .expect("the painted GUI-scale slider");
         let start_back_height = presentation
             .menu_action_bounds(MenuAction::AddBack)
             .unwrap()
             .height();
-        let at = |fraction: f32| {
-            Vec2::new(
-                start_track.min().x() + start_track.width() * fraction,
-                (start_track.min().y() + start_track.max().y()) / 2.0,
-            )
-        };
+        let at = |fraction| rail(start_track, fraction);
         let send = |app: &mut App, position, phase| {
             if mouse {
                 let event = match phase {
@@ -457,14 +544,7 @@ fn gui_scale_drag_survives_relayout_for_mouse_and_touch() {
                 };
                 pointer(app, window, position, event);
             } else {
-                app.world_mut().write_message(TouchInput {
-                    window,
-                    phase,
-                    position,
-                    force: None,
-                    id: 7,
-                });
-                app.update();
+                touch(app, window, position, phase);
             }
         };
 

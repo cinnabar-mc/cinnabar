@@ -88,6 +88,54 @@ fn queued_import_requests_finish_when_library_initialization_fails() {
     }
 }
 
+/// An unusable pack catalog stops the worker, which must not keep Minecraft's client ID shared.
+#[test]
+fn a_malformed_pack_catalog_still_lets_the_player_stop_sharing_the_client_id() {
+    let (mut app, incoming, outgoing) = fixture();
+    let config = app
+        .world()
+        .resource::<MenuRuntime>()
+        .layout()
+        .user_config_root
+        .clone();
+    let shared = config.join("minecraft-client-id-shared.json");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(&shared, b"true").unwrap();
+    let press = |app: &mut App, action| {
+        app.world_mut()
+            .resource_mut::<MenuRuntime>()
+            .activate(MenuAction::MinecraftImport(action));
+        app.update();
+    };
+    press(&mut app, ImportAction::Revert);
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("global_packs.json"), b"malformed").unwrap();
+    run(
+        root.path().to_owned(),
+        config,
+        Vec::new(),
+        incoming,
+        outgoing,
+    );
+    app.update();
+    let import = |app: &App| {
+        let view = app.world().resource::<MenuRuntime>().view();
+        (*view.minecraft_import).clone()
+    };
+    assert!(shared.is_file(), "opening the prompt withdrew consent");
+    assert_eq!(
+        import(&app).actions(),
+        [ImportAction::StopSharing, ImportAction::Close]
+    );
+    press(&mut app, ImportAction::StopSharing);
+    assert!(!shared.exists(), "the client ID is still shared");
+    assert_eq!(import(&app).phase, Phase::Result);
+    assert!(import(&app).body().contains("no longer sent"));
+    // Nothing is left to withdraw, so a later revert only reports the worker.
+    press(&mut app, ImportAction::Revert);
+    assert!(import(&app).body().contains("worker is unavailable"));
+}
+
 #[test]
 fn delivered_completion_is_published_before_worker_disconnection() {
     let (mut app, incoming, outgoing) = fixture();
