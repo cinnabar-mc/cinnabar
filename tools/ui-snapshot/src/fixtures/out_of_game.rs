@@ -1,7 +1,10 @@
 //! Anonymous session-boundary and launcher popup fixtures.
 
 use super::{Arc, Fixture, GUI_SCALE, SIZE, SettingSection, State, settings};
-use launcher::menu::{MenuAction, MenuDialog, MenuScreen, MenuView};
+use launcher::menu::{
+    MenuAction, MenuDialog, MenuScreen, MenuView,
+    server_list::{ServerGroup, ServerListAction, ServerRow},
+};
 
 /// Creates a menu fixture with no account or network services.
 fn menu() -> MenuView {
@@ -232,12 +235,42 @@ fn server_avatars(loaded: bool) -> Fixture {
             last_joined_unix: 0,
         })
         .collect();
-    view.feeds.select_saved(0);
+    view.feeds.select(ServerRow::new(ServerGroup::Saved, 0));
     if loaded {
         Arc::make_mut(&mut view.feeds.server_avatars)
             .insert(view.servers[0].address.clone(), Some("meadow.png".into()));
     }
     Fixture::Menu(Box::new(view))
+}
+
+/// Every section with no server picked and the keyboard on a section's header.
+fn servers_section_focus() -> Fixture {
+    let Fixture::Menu(mut view) = server_avatars(false) else {
+        unreachable!("the server fixture is a menu")
+    };
+    view.feeds.selected_server = None;
+    view.featured = ["Lagoon", "Workshop"]
+        .into_iter()
+        .map(|name| launcher::menu::MenuServerCard {
+            name: name.into(),
+            address: format!("{}.invalid", name.to_lowercase()),
+            caption: String::new(),
+            image_path: String::new(),
+            icon: None,
+        })
+        .collect();
+    view.feeds.details.insert(
+        view.featured[1].address.clone(),
+        launcher::menu::ServerDetails {
+            group: "creator".into(),
+            ..Default::default()
+        },
+    );
+    view.focused_action = Some(MenuAction::ServerList(ServerListAction::Toggle(
+        ServerGroup::Featured,
+    )));
+    view.navigation_focus_visible = true;
+    Fixture::Menu(view)
 }
 
 /// Saved servers, Play keyboard focus, joined Realm selection and leave confirmation.
@@ -253,6 +286,12 @@ pub(super) const STATES: &[State] = &[
         size: SIZE,
         gui_scale: GUI_SCALE,
         fixture: || server_avatars(true),
+    },
+    State {
+        name: "servers-section-focus",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: servers_section_focus,
     },
     State {
         name: "play-worlds-keyboard-focus",

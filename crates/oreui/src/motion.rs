@@ -21,7 +21,7 @@ pub(super) enum Surface {
     Mod(u64, bool),
     Wardrobe(launcher::dressing_room::DressingRoomSection),
     Play(u8),
-    ServerDetails(usize, bool),
+    ServerDetails(launcher::menu::server_list::ServerRow),
     Inbox(u8),
     InboxMessage(u64),
     InboxSettings,

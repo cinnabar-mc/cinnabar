@@ -41,6 +41,8 @@ pub(super) enum Icon {
     Pause,
     SkipBack,
     SkipForward,
+    MoveUp,
+    MoveDown,
 }
 
 impl Icon {
@@ -61,7 +63,9 @@ impl Icon {
             | Self::Play
             | Self::Pause
             | Self::SkipBack
-            | Self::SkipForward => return None,
+            | Self::SkipForward
+            | Self::MoveUp
+            | Self::MoveDown => return None,
             Self::Lock | Self::Trash | Self::Sun | Self::Off | Self::Reload | Self::Info => {
                 return None;
             }
@@ -85,6 +89,12 @@ impl Icon {
             Self::SkipForward => &[
                 "#.....##", "###...##", "#####.##", "########", "########", "#####.##", "###...##",
                 "#.....##",
+            ],
+            Self::MoveUp => &[
+                "...#...", "..###..", ".#####.", "#######", "..###..", "..###..", "..###..",
+            ],
+            Self::MoveDown => &[
+                "..###..", "..###..", "..###..", "#######", ".#####.", "..###..", "...#...",
             ],
             Self::Star => &[
                 ".....#.....",
@@ -373,6 +383,8 @@ mod tests {
             Icon::Pinned,
             Icon::Star,
             Icon::StarFilled,
+            Icon::MoveUp,
+            Icon::MoveDown,
         ] {
             let width = icon.pixels()[0].len();
             assert!(
