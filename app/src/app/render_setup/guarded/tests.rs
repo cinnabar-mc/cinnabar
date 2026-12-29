@@ -464,6 +464,7 @@ fn saved_choice_falls_back_after_a_render_thread_panic_before_presentation() {
 }
 
 /// `--replay-export` reports a cancelled video as a failure, which says nothing about the driver.
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 #[test]
 fn cancelling_a_replay_export_before_presentation_keeps_the_api() {
     let directory = tempfile::tempdir().unwrap();
