@@ -25,14 +25,28 @@ struct ActiveEmitter {
 #[derive(Debug, Default)]
 pub struct ActorEffectTracker {
     active: BTreeMap<ActorEffectKey, ActiveEmitter>,
+    observed: Option<(u64, u64)>,
 }
 
 impl ActorEffectTracker {
     pub fn clear(&mut self) {
         self.active.clear();
+        self.observed = None;
+    }
+
+    /// A pending locator or an entry deferred by capacity must retry between ticks.
+    pub fn begin_if_changed(&mut self, controllers: u64, bindings: u64) -> bool {
+        let revision = (controllers, bindings);
+        if self.observed == Some(revision) {
+            return false;
+        }
+        self.begin_frame();
+        self.observed = Some(revision);
+        true
     }
 
     pub fn begin_frame(&mut self) {
+        self.observed = None;
         for emitter in self.active.values_mut() {
             emitter.seen = false;
         }
@@ -45,6 +59,7 @@ impl ActorEffectTracker {
             return emitter.pending;
         }
         if self.active.len() >= crate::system::MAX_EMITTERS {
+            self.observed = None;
             return false;
         }
         self.active.insert(
@@ -69,6 +84,9 @@ impl ActorEffectTracker {
     /// Ends emission on state exit or actor replacement; existing particles finish naturally.
     pub fn finish_frame(&mut self, mut stop: impl FnMut(u64)) {
         self.active.retain(|_, emitter| {
+            if emitter.seen && emitter.pending {
+                self.observed = None;
+            }
             if !emitter.seen {
                 if let Some(id) = emitter.id {
                     stop(id);
@@ -97,6 +115,28 @@ mod tests {
             entered_tick: 0,
             effect_index: 0,
         }
+    }
+
+    #[test]
+    fn stable_controllers_skip_only_settled_occurrences() {
+        let mut tracker = ActorEffectTracker::default();
+        assert!(tracker.begin_if_changed(1, 2));
+        assert!(tracker.admit(key()));
+        tracker.finish_frame(|_| unreachable!());
+        assert!(tracker.begin_if_changed(1, 2), "retry missing placement");
+        assert!(tracker.admit(key()));
+        tracker.started(key(), Some(7));
+        tracker.finish_frame(|_| unreachable!());
+        assert!(!tracker.begin_if_changed(1, 2));
+        assert!(tracker.begin_if_changed(1, 3), "new bindings");
+        assert!(!tracker.admit(key()));
+        tracker.finish_frame(|_| unreachable!());
+        assert!(tracker.begin_if_changed(2, 3), "rig retired");
+        let mut stopped = None;
+        tracker.finish_frame(|id| stopped = Some(id));
+        assert_eq!(stopped, Some(7));
+        tracker.clear();
+        assert!(tracker.begin_if_changed(2, 3));
     }
 
     #[test]
