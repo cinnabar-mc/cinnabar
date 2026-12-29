@@ -40,6 +40,7 @@ pub(super) fn admit(columns: usize, rows: usize) -> Item {
     };
     let mut descriptor = crate::hats::fixture::bunny().descriptor().clone();
     descriptor.id = format!("fixture:continuous_cloth_{columns}_{rows}");
+    descriptor.display_name = "Cloth cape".into();
     descriptor.slot = "back".into();
     descriptor.attachment_bone = "body".into();
     descriptor.geometry_id = "geometry.fixture.cloth".into();
