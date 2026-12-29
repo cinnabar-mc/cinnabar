@@ -14,10 +14,12 @@ mod construction;
 mod effect_members;
 pub use colliders::{ActorCollider, ActorCollisionBounds};
 pub use local_vehicle::{LocalVehicleFeed, VehicleRevision};
+pub use rider_ticks::RiderSeats;
 mod death_visibility;
 mod local_presentation;
 mod local_vehicle;
 mod native_facts;
+mod rider_ticks;
 #[cfg(test)]
 pub(crate) use appearance_preparation::MAX_APPEARANCES_PUBLISHED_PER_FRAME;
 
@@ -454,6 +456,10 @@ impl ActorSnapshot {
                 rejected = true;
                 continue;
             }
+            if &*attribute.name == protocol_ids::Attribute::Movement.wire_name() {
+                self.status.movement_speed =
+                    crate::MovementSpeedAttribute::from_attribute(attribute);
+            }
             self.attributes
                 .insert(attribute.name.clone(), attribute.clone());
         }
@@ -743,6 +749,7 @@ struct Riding {
     max_actor_links: usize,
     /// The vehicle the local player steers, whose pose the client predicts.
     local_vehicle: local_vehicle::LocalVehicle,
+    drawn_mount: rider_ticks::DrawnMount,
     /// Each vehicle's passenger list in vanilla's order, including linked riders whose actors
     /// do not exist yet; the inverse of `rider_to_ridden`.
     vehicle_riders: HashMap<i64, Vec<i64>>,
@@ -898,9 +905,9 @@ pub use entities::{
 };
 pub use hitbox::ActorHitBoxes;
 pub use hurt::{
-    ActorDamageState, ActorPickup, ActorStatus, ActorStatusNotice, DEATH_DURATION_TICKS,
-    FishingHookPose, HURT_DURATION_TICKS, HURT_OVERLAY_ALPHA, MAX_STATUS_NOTICES,
-    PICKUP_DURATION_TICKS,
+    ActorDamageState, ActorMovementEffects, ActorPickup, ActorStatus, ActorStatusNotice,
+    DEATH_DURATION_TICKS, FishingHookPose, HURT_DURATION_TICKS, HURT_OVERLAY_ALPHA,
+    MAX_STATUS_NOTICES, PICKUP_DURATION_TICKS,
 };
 pub use lightning::LightningBoltView;
 pub use placement::{ActorFluidProbe, RideSeat, SeatViewLock, seat_world_offset};

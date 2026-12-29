@@ -44,13 +44,15 @@ pub use collision_registries::{PhysicsCollisionRegistries, PhysicsCollisionRegis
 pub use control_trace::{trace_local_attributes, trace_server_control};
 pub use coordination::physics_authority_fault_for_frame;
 pub use correction_shape::CorrectionShape;
+#[cfg(test)]
+pub(crate) use correction_shape::reconcile_prediction_correction;
 pub use correction_shape::{
     PhysicsAnchor, reconcile_candidate_physics_correction, reconcile_physics_anchor,
 };
 pub use correction_shape::{
     reconcile_committed_correction, reconcile_move_player_reset, reconcile_move_player_teleport,
-    reconcile_prediction_correction, reconcile_timeline_rewind, reconcile_vehicle_correction,
-    settle_current_correction,
+    reconcile_timeline_rewind, reconcile_vehicle_correction, record_prediction_correction,
+    settle_server_writes,
 };
 pub use diagnostics::{
     CorrectionContext, CorrectionContextLine, CorrectionContextLog, CorrectionKind,
@@ -72,7 +74,7 @@ pub use outbox::{
     InteractionSample, MovementOutboxReconciliation, UnsentSampleView,
     flush_player_auth_inputs_guarded,
 };
-use physics::PhysicsCorrectionConfirmation;
+pub(crate) use physics::Edit;
 pub use physics::{
     LocalPhysicsController, LocalPhysicsFrame, MAX_LOCAL_PHYSICS_TICKS_PER_FRAME,
     MovementEffectSource, PhysicsCorrectionMode, PhysicsCorrectionOutcome, PhysicsMotionSample,
@@ -81,6 +83,7 @@ pub use physics::{
 pub use prediction_sync::{send_movement_prediction_sync, send_movement_prediction_sync_for_actor};
 use sim::WorldCollisionIdentity;
 pub use speed_authority::LocalMovementSpeedAuthority;
+pub(crate) use speed_authority::MovementSpeedUpdate;
 pub use state::{PoseFlags, ProcessedMovementState};
 pub use teleport_ack::ServerTeleportKind;
 use tokio::sync::watch;
@@ -578,20 +581,6 @@ impl MovementTicker {
         self.queues.outbox.pop_front()
     }
 
-    fn sent_confirmation(&self, tick: u64) -> Option<PhysicsCorrectionConfirmation> {
-        self.queues
-            .sent_history
-            .iter()
-            .rev()
-            .find(|sample| {
-                sample.session_generation == self.session_generation && sample.tick == tick
-            })
-            .map(|sample| PhysicsCorrectionConfirmation {
-                position: sample.position,
-                world_identity: sample.world_identity.clone(),
-            })
-    }
-
     fn next_send_identity(&self, sample: &QueuedPhysicsSample) -> PhysicsSendIdentity {
         PhysicsSendIdentity {
             session_generation: SessionGeneration::new(sample.session_generation),
@@ -919,9 +908,9 @@ mod zeqa_tests;
 pub use teleport_ack::TELEPORT_ACK_ADMITTED_TICK_BUDGET;
 
 mod frame;
+use frame::camera_yaw;
 pub use frame::{
     LocomotionState, PhysicsFrameHold, PhysicsFrameInput, SeatedInteractions, frame_simulates_tick,
-    wire_head_yaw,
 };
 
 #[cfg(test)]

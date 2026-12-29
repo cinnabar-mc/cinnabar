@@ -720,9 +720,10 @@ fn creative_double_tap_switches_a_glide_to_flight() {
     );
 }
 
-/// A server-ended glide never carries its tick count into the next glide.
+/// The tick count of a glide the server ended lasts into the next tick: a press on that
+/// tick starts and ends a glide, and the count starts again on the tick after it.
 #[test]
-fn an_ended_glide_restarts_the_cancel_window() {
+fn a_glide_the_server_ended_refuses_one_on_the_next_tick() {
     let mut tracker = ModeTracker::default();
     let intent = ModeIntent {
         elytra_ready: true,
@@ -735,6 +736,24 @@ fn an_ended_glide_restarts_the_cancel_window() {
     let mut poses = tracker.pose_flags();
     poses.gliding = false;
     tracker.adopt_pose_flags(poses);
+    let mut later = tracker;
+    let refused = tracker
+        .select(intent, pressed(airborne()), &Ceiling(None))
+        .unwrap();
+    assert_eq!(
+        (refused.mode, refused.refused_glide),
+        (MovementMode::Walking, true)
+    );
+    pick(&mut later, intent, airborne());
+    for mut tracker in [tracker, later] {
+        let choice = tracker
+            .select(intent, pressed(airborne()), &Ceiling(None))
+            .unwrap();
+        assert_eq!(
+            (choice.mode, choice.refused_glide),
+            (MovementMode::Gliding, false)
+        );
+    }
     assert_eq!(
         pick(&mut tracker, intent, pressed(airborne())),
         MovementMode::Gliding

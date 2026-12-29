@@ -345,6 +345,7 @@ fn invalid_reset_generation_preserves_the_previous_maximum_vertex_count_behavior
     input.input.reset_generation = u64::from(u32::MAX) + 1;
     let frame = builder.build(0.5, None, [input]);
     assert_eq!(frame.maximum_vertex_count, vertices);
+    assert_eq!(builder.build(0.5, None, []).maximum_vertex_count, 0);
     assert_eq!(frame.rejects.invalid_identity, 1);
     assert!(frame.instances.is_empty());
     assert!(frame.previous_bones.is_empty());

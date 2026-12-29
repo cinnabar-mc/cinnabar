@@ -18,15 +18,15 @@ impl LocalPhysicsController {
             // Loading cannot retain a collision snapshot of absent terrain.
             // Later corrections therefore snap these ticks instead of replaying
             // ordinary gravity through a stationary loading interval.
-            self.retained.clear_worlds();
+            self.retained.history = PredictionHistory::new(self.retained.history_capacity)
+                .expect("local physics history capacity is non-zero");
             self.retained.sample_history.clear();
             self.replayed_speed = None;
-            self.retained.rewind_pending = None;
             self.posture.live_posture = Default::default();
             self.retained.controller_history.clear();
             self.motion.motion_ticks.clear();
             self.motion.motion_anchor = None;
-            self.corrections.deferred_corrections = Default::default();
+            self.corrections.writes.forget_frames();
             self.jump.previous_jump_held = false;
             self.jump.jump_edge_pending = false;
             self.input_edges = Default::default();
@@ -105,7 +105,7 @@ impl LocalPhysicsController {
         if frame.completed_ticks > 0 {
             // Only a held tick consumes a server impulse or a teleport's skipped travel.
             state.velocity = Vec3::ZERO;
-            self.server_motions.clear();
+            self.corrections.writes.forget_frames();
             self.skip_travel_pending = false;
         }
         // The hold can end before the terrain arrives, and never resumes the earlier controls.

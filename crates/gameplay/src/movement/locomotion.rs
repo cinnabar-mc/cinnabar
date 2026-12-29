@@ -61,6 +61,8 @@ pub struct ModeIntent {
     pub vehicle: Option<super::vehicle::SteeredVehicle>,
     /// The mounted vehicle selects this local player as its controller.
     pub vehicle_controlled_locally: bool,
+    /// A riding tick the player jumps in is its last on the mount.
+    pub jump_leaves_mount: bool,
     /// Abilities permit flight.
     pub can_fly: bool,
     /// Effective flight value and authority retained from the winning ability layer.
@@ -136,6 +138,8 @@ pub(super) struct ModeChoice {
     pub start_sprinting: bool,
     /// The sprint started on this tick also stopped on it.
     pub refused_sprint: bool,
+    /// The glide started on this tick also stopped on it.
+    pub refused_glide: bool,
     /// The double-tap requested starting (true) or stopping (false) flight this tick.
     pub flight_request: Option<bool>,
     /// Instabuild jump input pushes this tick's glide upward.
@@ -270,6 +274,11 @@ impl ModeTracker {
         self.fall_fly_ticks
     }
 
+    /// Measures the next sprint decision from where `live` last made one.
+    pub(super) fn keep_sprint_origin(&mut self, live: &Self) {
+        self.previous_feet = live.previous_feet;
+    }
+
     /// Sets the glide counter, which vanilla keeps in its own component.
     pub(super) fn set_glide_counter(&mut self, ticks: u32) {
         self.fall_fly_ticks = ticks;
@@ -305,12 +314,16 @@ impl ModeTracker {
     /// Move vector factor for the coming tick, which must be read before `select`.
     ///
     /// Vanilla slows the vector before it updates the pose, so the held control counts at once
-    /// but a finished crouch or crawl still slows one more tick.
-    pub(super) fn pose_speed_factor(&self, sneak_control: bool, in_water: bool) -> f32 {
-        let exempt = matches!(self.mode, MovementMode::Flying | MovementMode::Riding)
-            || self.poses.swimming
-            || in_water;
-        if !exempt && (sneak_control || self.sneaking || self.poses.crawling) {
+    /// but a finished crouch or crawl still slows one more tick. Water exempts from the tick
+    /// that starts in it, so `in_water` is asked only where a pose would slow the player.
+    pub(super) fn pose_speed_factor(
+        &self,
+        sneak_control: bool,
+        in_water: impl FnOnce() -> bool,
+    ) -> f32 {
+        let exempt =
+            matches!(self.mode, MovementMode::Flying | MovementMode::Riding) || self.poses.swimming;
+        if !exempt && (sneak_control || self.sneaking || self.poses.crawling) && !in_water() {
             sim::sneak_factor(self.pose_swift_sneak)
         } else {
             1.0
@@ -330,19 +343,20 @@ impl ModeTracker {
             .record_controls(input.processed_controls().move_vector[1] as f32, sneak_down);
     }
 
-    /// Sprint request for a replayed tick. A retained authoritative sprint keeps an
-    /// active sprint going like native continuation, which needs no request, but
-    /// never starts one: native applies the server flag once, so after any stop
-    /// only the player's own request restarts it. An authoritative stop holds.
+    /// Sprint request for a replayed tick that ran live from `sprinting_live` with `requested`.
+    ///
+    /// Vanilla replays the sprint decision from the flag the replayed tick starts with. A sprint
+    /// that is on continues without a request, and only the sprint control or a double tap
+    /// starts one, so the live request stands only where the tick starts as it did live.
     pub(super) const fn replay_sprint_request(
         &self,
-        sprint_override: Option<bool>,
+        sprinting_live: bool,
         requested: bool,
     ) -> bool {
-        match sprint_override {
-            Some(true) => requested || self.sprinting,
-            Some(false) => false,
-            None => requested,
+        if self.sprinting == sprinting_live {
+            requested
+        } else {
+            self.sprinting
         }
     }
 
@@ -402,6 +416,7 @@ impl ModeTracker {
                 sprinting: self.sprinting,
                 start_sprinting: sprint.started,
                 refused_sprint: sprint.started && !self.sprinting,
+                refused_glide: false,
                 flight_request: None,
                 glide_ascent: false,
             });
@@ -429,6 +444,9 @@ impl ModeTracker {
             }
         };
         if intent.ride.is_some() {
+            let sprint =
+                self.sprint_trigger
+                    .select(self.sprinting, self.previous_feet, intent, observed);
             self.last_flight = intent.flight;
             self.last_ability_sequence = intent.ability_sequence;
             self.mode = MovementMode::Riding;
@@ -436,7 +454,10 @@ impl ModeTracker {
             self.poses.swimming = false;
             // The mounted sneak producer stops an accepted crawl.
             self.poses.crawling = false;
-            self.sprinting = false;
+            self.sprinting = sprint.sustained;
+            if !self.sprinting {
+                self.sprint_trigger.clear_latch();
+            }
             self.sneaking = false;
             self.previous_feet = Some(observed.feet);
             self.fall_fly_ticks = 0;
@@ -446,9 +467,10 @@ impl ModeTracker {
                 travel_mode: None,
                 sneaking: false,
                 forced_sneak: false,
-                sprinting: false,
-                start_sprinting: false,
-                refused_sprint: false,
+                sprinting: self.sprinting,
+                start_sprinting: sprint.started,
+                refused_sprint: sprint.started && !self.sprinting,
+                refused_glide: false,
                 flight_request,
                 glide_ascent: false,
             });
@@ -502,21 +524,22 @@ impl ModeTracker {
         // A fresh jump press deploys the elytra even while rising; once the glide
         // has lasted long enough, another press ends it unless Instabuild is
         // granted. Water, ground, flight and climbable feet end it too, including
-        // on the tick it would start.
-        let gliding = !flying
+        // on the tick it would start. The ticks of a glide the server just ended still
+        // count, so a press on the next tick starts a glide and ends it at once.
+        let may_glide = !flying
             && intent.elytra_ready
             && !observed.on_ground
             && !observed.in_water
-            && if self.poses.gliding {
-                !observed.jump_edge || intent.instabuild || self.fall_fly_ticks < GLIDE_CANCEL_TICKS
-            } else {
-                observed.jump_edge
-            }
+            && (self.poses.gliding || observed.jump_edge)
             && !feet_end_glide(world, observed.feet, intent.can_stand_on_snow)?;
+        let outlasted = !intent.instabuild && self.fall_fly_ticks >= GLIDE_CANCEL_TICKS;
+        let gliding = may_glide && !(observed.jump_edge && outlasted);
+        let refused_glide = may_glide && !gliding && !self.poses.gliding;
         // Flight only keeps a swim from starting.
         let swimming = (self.poses.swimming || !held_flight)
             && swimming_trigger::select(
                 self.poses.swimming,
+                sprint.released,
                 self.contact_height(),
                 intent,
                 observed,
@@ -560,7 +583,7 @@ impl ModeTracker {
             && intent.instabuild
             && observed.jump_down
             && self.fall_fly_ticks >= GLIDE_CANCEL_TICKS;
-        // Every glide entry counts from its own first tick.
+        // The first tick without a glide resets the count.
         self.fall_fly_ticks = match (self.poses.gliding, poses.gliding) {
             (true, true) => self.fall_fly_ticks.saturating_add(1),
             (false, true) => 1,
@@ -595,6 +618,7 @@ impl ModeTracker {
             sprinting: self.sprinting,
             start_sprinting: sprint.started,
             refused_sprint: sprint.started && stopped,
+            refused_glide,
             flight_request,
             glide_ascent,
         })

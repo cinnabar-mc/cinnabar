@@ -54,7 +54,7 @@ type Config struct {
 	AccountXUID     func(context.Context, *authcache.Account) string
 	Remove          func(path string) error
 
-	Featured                  func(context.Context, *authcache.Account) ([]catalog.FeaturedServer, error)
+	Featured                  func(context.Context, *authcache.Account) ([]catalog.FeaturedServer, error) // ErrServersPartial comes beside a result
 	ExperienceCounts          func(context.Context, *authcache.Account) ([]gatherings.ExperiencePlayerCount, error)
 	Profile                   func(context.Context, *authcache.Account) (catalog.Profile, error)
 	ProfileFeaturedScreenshot func(context.Context, *authcache.Account, string) (catalog.Image, error)

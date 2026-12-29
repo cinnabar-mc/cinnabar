@@ -738,9 +738,7 @@ impl ServerAtlas {
         changed.dedup();
         for page in changed {
             let page = &mut self.residency.pages[page];
-            if let Ok(image) = UiTexturePage::owned([PAGE_SIDE; 2], page.pixels.clone().into()) {
-                page.image = image;
-            }
+            page.image = page.canvas.publish();
         }
         if self.residency.images.len() != self.residency.pages.len()
             || self
@@ -795,13 +793,7 @@ impl ServerAtlas {
             return None;
         };
         let page = &mut self.residency.pages[index];
-        let row_bytes = PAGE_SIDE as usize * 4;
-        let width = size[0] as usize * 4;
-        for row in 0..size[1] as usize {
-            let start = (origin[1] as usize + row) * row_bytes + origin[0] as usize * 4;
-            page.pixels[start..start + width]
-                .copy_from_slice(&rgba[row * width..(row + 1) * width]);
-        }
+        page.canvas.blit(origin, size, &rgba);
         page.keys.push(key.to_owned());
         page.used = self.residency.clock;
         let rect = [origin[0], origin[1], size[0], size[1]].map(|value| value as u16);
@@ -849,7 +841,7 @@ impl ServerAtlas {
             }
         }
         self.revision.bump();
-        page.pixels.fill(0);
+        page.canvas.clear();
         page.cursor = [0; 3];
         Some((index, page.allocate(size)?))
     }

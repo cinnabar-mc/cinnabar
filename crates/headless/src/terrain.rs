@@ -14,7 +14,7 @@ use gameplay::movement::{
 };
 use simulation_clock::TICK_DURATION;
 use std::{
-    collections::{BTreeMap, BTreeSet, VecDeque},
+    collections::{BTreeMap, BTreeSet, HashSet, VecDeque},
     fmt::{self, Write},
     sync::Arc,
     time::Duration,
@@ -24,6 +24,7 @@ use protocol::{
     BatchSendError, ChangeDimensionEvent, DimensionRange, HudEvent, LevelChunkEvent,
     LevelChunkMode, SubChunkResult, UiEvent, WorldEvent,
 };
+use render_api::primitive_shapes::PrimitiveShapeChange;
 use world::{BlockIds, ChunkKey, SubChunkKey};
 
 /// Returns the block tables for `mode`, reusing `held` only when it has them. Otherwise its
@@ -109,6 +110,10 @@ pub struct Terrain {
     pub items: Items,
     pub forms: Forms,
     pub interactions: Interactions,
+    /// Network IDs of the shapes the server keeps on screen.
+    pub shapes: HashSet<u64>,
+    /// Shape changes the protocol layer refused.
+    pub skipped_shapes: u64,
     pub packs: usize,
 }
 
@@ -175,6 +180,8 @@ impl Terrain {
             items,
             forms: Default::default(),
             interactions: Interactions::new(destroy),
+            shapes: Default::default(),
+            skipped_shapes: 0,
             packs,
         })
     }
@@ -201,7 +208,8 @@ impl Terrain {
         if self.forms.is_open() {
             "ServerForm"
         } else if self.items.is_open() {
-            "Inventory"
+            // The graphical client draws the player's inventory and containers in one scene.
+            "Container"
         } else {
             "Gameplay"
         }
@@ -597,8 +605,20 @@ impl Terrain {
             | WorldEvent::Inventory(_)
             | WorldEvent::ItemActor(_)
             | WorldEvent::TransactionRequest(_)
-            | WorldEvent::Particle(_)
-            | WorldEvent::PrimitiveShapes(_)) => self.ignore(&event),
+            | WorldEvent::Particle(_)) => self.ignore(&event),
+            WorldEvent::PrimitiveShapes(event) => {
+                self.skipped_shapes += u64::from(event.skipped_entries);
+                for change in event.changes {
+                    match change {
+                        PrimitiveShapeChange::Upsert(shape) => {
+                            self.shapes.insert(shape.network_id);
+                        }
+                        PrimitiveShapeChange::Remove { network_id } => {
+                            self.shapes.remove(&network_id);
+                        }
+                    }
+                }
+            }
             WorldEvent::Ui(UiEvent::Form(form)) if Forms::shows(form.kind) => {
                 self.forms.receive(form, self.items.is_open());
             }

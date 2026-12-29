@@ -81,6 +81,7 @@ impl UiPresentationRuntime {
                 debug_overlay: debug_overlay::OverlayCache::default(),
             },
             gui_scale_preference: None,
+            gui_scale_modifier: ui::GuiScaleModifier::default(),
             safe_area: SafeArea::ZERO,
             hud: HudPresentation {
                 hud_textures,
@@ -123,6 +124,7 @@ impl UiPresentationRuntime {
                 equipment_catalog: None,
                 preview_equipment_selection: Default::default(),
                 player_preview_pixels: None,
+                preview_canvas: None,
                 preview_dirty: false,
                 player_preview_icon: None,
             },

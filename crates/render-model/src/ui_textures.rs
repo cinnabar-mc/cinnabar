@@ -11,10 +11,12 @@ use crate::ui::{
 };
 
 mod budget;
+mod canvas;
 mod glyph_sheets;
 mod mipmaps;
 mod server_images;
 use budget::{fixed_budget_bytes, menu_art_budget};
+pub use canvas::UiPageCanvas;
 use mipmaps::{UiMip, storage_bytes};
 pub use server_images::{
     UI_SERVER_IMAGE_BYTES, UI_SERVER_IMAGE_GROUPS, UI_SERVER_IMAGE_PAGES, UI_SERVER_IMAGE_SIDE,

@@ -13,6 +13,8 @@ use super::{
 
 const COBWEB: [f32; 3] = [0.25, 0.05, 0.25];
 const WEAVING_COBWEB: [f32; 3] = [0.5, 0.25, 0.5];
+/// Height below the feet at which a body looks for the block it stands on.
+const STAND_ON_DEPTH: f32 = 0.2;
 /// Standing on slime or honey damps horizontal velocity below this vertical speed.
 const STAND_ON_MAX_VERTICAL: f32 = 0.1;
 /// Restitution ignores descents below the ordinary gravity step.
@@ -48,14 +50,15 @@ pub(super) fn stuck_multiplier(contact: StuckContact, input: &MovementInput) -> 
     if input.no_clip {
         return None;
     }
+    let other = contact.other();
     if !contact.cobweb {
-        return contact.other;
+        return other;
     }
     // Weaving eases a web alone, never one shared with powder snow or a berry bush.
-    if input.effects.weaving && contact.other.is_none() {
+    if input.effects.weaving && other.is_none() {
         return Some(WEAVING_COBWEB);
     }
-    Some(environment::merge_stuck(contact.other, COBWEB))
+    Some(environment::merge_stuck(other, COBWEB))
 }
 
 /// Scales the move request; the caller zeroes velocity once the move resolves.
@@ -94,7 +97,7 @@ pub(super) fn rebound(surface: SurfaceResponse, impact_speed: f64, input: &Movem
         return reflected;
     }
     match surface {
-        SurfaceResponse::Slime => reflected.max(-impact_speed),
+        SurfaceResponse::Slime | SurfaceResponse::MovedSlime => reflected.max(-impact_speed),
         SurfaceResponse::Bed => reflected.max(f64::from(-BED_RESTITUTION * descent)),
         SurfaceResponse::Honey => reflected.min(0.0),
         _ => reflected,
@@ -169,7 +172,15 @@ pub(super) fn after_move(
             }
         }
     }
-    next.stuck = Some(held_contact(stuck, input));
+    if let Some(terrain) = next.replayed_terrain {
+        stuck.bush = terrain.bush;
+    }
+    next.terrain.bush = stuck.bush;
+    let held = held_contact(stuck, input);
+    if stuck_multiplier(held, input).is_some() {
+        next.fall_distance = 0.0;
+    }
+    next.stuck = Some(held);
     velocity.y = f64::from(vertical);
     if !was_in_water {
         for _ in 0..honey_cells {
@@ -183,19 +194,86 @@ pub(super) fn after_move(
     if sliding_on_honey && velocity.y < 0.0 && !in_water {
         next.fall_distance = 0.0;
     }
-    if next.on_ground {
-        let below = environment::block_below(next.position)?;
-        let standing = primary(world, sampled, identity, below)?;
-        stand_on(velocity, standing.surface_response, input.sneaking);
+    next.terrain.stood_on = match next.replayed_terrain {
+        Some(terrain) => terrain.stood_on,
+        None if next.on_ground => standing_surface(world, player, sampled, identity)?,
+        None => SurfaceResponse::None,
+    };
+    // Slime and honey slow players walking on them, not mounts.
+    if next.on_ground && next.mount.is_none() {
+        stand_on(&mut next.velocity, next.terrain.stood_on, input.sneaking);
     }
     Ok(())
+}
+
+/// The response of the block the moved body stands on: the cell at the lowest corner of the
+/// highest shape the body reaches just below its feet, or of the nearest among equally high ones.
+/// Landing picks its block by another rule, see [`landing_surface`].
+fn standing_surface(
+    world: &impl CollisionWorld,
+    player: Aabb,
+    sampled: &mut SampledEnvironment,
+    identity: &mut WorldCollisionIdentity,
+) -> Result<SurfaceResponse, WorldQueryError> {
+    let depth = f64::from(player.min.y as f32 - STAND_ON_DEPTH);
+    let reach = Aabb::new(
+        Vec3::new(player.min.x, depth, player.min.z),
+        Vec3::new(player.max.x, depth, player.max.z),
+    );
+    // Only slime and honey respond, so the shapes matter only beside one of them. A cell the body
+    // merely borders may be unloaded.
+    let last = |edge: f64| f64::from((edge as f32).ceil()) - 1.0;
+    let low = environment::block_at(reach.min)?;
+    let high = environment::block_at(Vec3::new(last(reach.max.x), depth, last(reach.max.z)))?;
+    let mut responds = false;
+    for x in low[0]..=high[0] {
+        for z in low[2]..=high[2] {
+            let cell = primary(world, sampled, identity, [x, low[1], z])?;
+            responds |= matches!(
+                cell.surface_response,
+                SurfaceResponse::Slime | SurfaceResponse::Honey
+            );
+        }
+    }
+    if !responds {
+        return Ok(SurfaceResponse::None);
+    }
+    let shapes = world.collision_boxes(reach)?;
+    identity.merge_in_place(&shapes.identity)?;
+    let centre = |low: f64, high: f64| (high as f32 - low as f32) * 0.5 + low as f32;
+    let distance = |shape: &Aabb| {
+        [0, 1, 2]
+            .map(|axis| {
+                let offset = centre(reach.min[axis], reach.max[axis])
+                    - centre(shape.min[axis], shape.max[axis]);
+                offset * offset
+            })
+            .into_iter()
+            .sum::<f32>()
+    };
+    let highest = shapes
+        .value
+        .into_iter()
+        .filter(|shape| shape.intersects(reach))
+        .map(|shape| (shape.max.y as f32, distance(&shape), shape))
+        .reduce(|best, next| {
+            if next.0 > best.0 || (next.0 == best.0 && next.1 < best.1) {
+                next
+            } else {
+                best
+            }
+        });
+    let Some((_, _, shape)) = highest else {
+        return Ok(SurfaceResponse::None);
+    };
+    Ok(primary(world, sampled, identity, environment::block_at(shape.min)?)?.surface_response)
 }
 
 /// Whether the player's position is low enough and beyond a honey block's edge to slide.
 fn honey_slide(player: Aabb, block: [i32; 3]) -> bool {
     let center_x = (player.min.x as f32 + player.max.x as f32) * 0.5;
     let center_z = (player.min.z as f32 + player.max.z as f32) * 0.5;
-    let edge = crate::PLAYER_WIDTH as f32 * 0.5 + 0.43125_f32;
+    let edge = (player.max.x as f32 - player.min.x as f32) * 0.5 + 0.43125_f32;
     player.min.y as f32 <= block[1] as f32 + 0.9375
         && ((block[0] as f32 + 0.5 - center_x).abs() > edge
             || (block[2] as f32 + 0.5 - center_z).abs() > edge)

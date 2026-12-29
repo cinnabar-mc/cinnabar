@@ -20,6 +20,8 @@ pub(super) struct GpuPacing {
     pending: VecDeque<Submission>,
     next: u64,
     completed: Option<Instant>,
+    /// The newest render frame known to have left the GPU.
+    settled: u64,
     display_sync: bool,
 }
 
@@ -50,13 +52,19 @@ impl GpuPacing {
 
     /// Settles in-order work and reanchors remaining predictions to actual GPU completion.
     pub(super) fn complete(&mut self, id: u64, end: Instant, elapsed: Duration) {
-        if !self.pending.iter().any(|entry| entry.id == id) {
+        let Some(frame) = self
+            .pending
+            .iter()
+            .find(|entry| entry.id == id)
+            .map(|entry| entry.frame)
+        else {
             return;
-        }
+        };
         while self.pending.front().is_some_and(|entry| entry.id <= id) {
             self.pending.pop_front();
         }
         self.completed = Some(end);
+        self.settled = frame;
         if !elapsed.is_zero() && elapsed <= MAX_DELAY {
             self.execution.record(elapsed);
         }
@@ -71,6 +79,22 @@ impl GpuPacing {
         }
     }
 
+    /// Whether completions are measured and the queue, not the display, sets the pace.
+    pub(super) fn live(&self) -> bool {
+        !self.display_sync && self.completed.is_some()
+    }
+
+    /// Whether the GPU finishes frames faster than the main thread makes them, with at most one
+    /// queued.
+    pub(super) fn keeps_up(&self, cpu: &PacingModel) -> bool {
+        let execution = self.execution.quantile(MEDIAN);
+        let main = cpu.main.quantile(MEDIAN);
+        self.pending.len() <= 1
+            && execution
+                .zip(main)
+                .is_some_and(|(execution, main)| execution < main)
+    }
+
     /// Starts the next update early enough to feed the GPU when the handed frame finishes.
     pub(super) fn deadline(
         &self,
@@ -80,7 +104,7 @@ impl GpuPacing {
     ) -> Option<Instant> {
         // FIFO markers include display-dependent gaps, not just work that feeds the GPU.
         // Extrapolating those gaps postpones input across additional refreshes.
-        if self.display_sync {
+        if self.display_sync || self.settled >= handed_frame {
             return None;
         }
         let execution = self.execution.quantile(MEDIAN)?;

@@ -305,40 +305,30 @@ impl MenuRuntime {
     }
 
     /// Selects or releases the GUI-scale slider for directional adjustment, like other
-    /// settings sliders. A window with a single modifier has nothing to adjust.
+    /// settings sliders.
     fn toggle_gui_scale_slider_selection(&mut self) {
         let row =
-            MenuAction::SettingsScale(self.display.gui_scale_display_offset).settings_slider_row();
+            MenuAction::SettingsScale(self.displayed_gui_scale_percent()).settings_slider_row();
         self.text.field = None;
-        let adjustable = self.display.gui_scale_choices.len() > 1;
         let selected = self.preferences.settings.slider_selected;
-        self.preferences.settings.slider_selected =
-            row.filter(|row| adjustable && selected != Some(*row));
+        self.preferences.settings.slider_selected = row.filter(|row| selected != Some(*row));
     }
 
-    /// Moves a selected GUI-scale slider one modifier in `direction`, stopping at either end.
+    /// Moves a selected GUI-scale slider one percentage point in `direction`, stopping at either end.
     /// Returns whether the GUI-scale slider owned the input.
     fn step_selected_gui_scale(&mut self, direction: i32) -> bool {
         let row =
-            MenuAction::SettingsScale(self.display.gui_scale_display_offset).settings_slider_row();
+            MenuAction::SettingsScale(self.displayed_gui_scale_percent()).settings_slider_row();
         if self.nav.screen != MenuScreen::Settings
             || self.nav.dialog.is_some()
             || self.preferences.settings.slider_selected != row
         {
             return false;
         }
-        let current = self
-            .display
-            .gui_scale_choices
-            .iter()
-            .position(|choice| choice.offset == self.display.gui_scale_display_offset);
-        let next = current.and_then(|index| {
-            index
-                .checked_add_signed(direction.signum() as isize)
-                .and_then(|next| self.display.gui_scale_choices.get(next))
-        });
-        if let Some(next) = next {
-            self.activate_from_navigation(MenuAction::SettingsScale(next.offset));
+        let current = self.displayed_gui_scale_percent();
+        let next = current.step(direction.signum());
+        if next != current {
+            self.activate_from_navigation(MenuAction::SettingsScale(next));
         }
         true
     }
@@ -742,12 +732,9 @@ impl MenuRuntime {
             MenuScreen::Settings => {
                 let mut actions = nav();
                 actions.push(MenuAction::SettingsFullscreen(!self.display.fullscreen));
-                actions.extend(
-                    self.display
-                        .gui_scale_choices
-                        .iter()
-                        .map(|choice| MenuAction::SettingsScale(choice.offset)),
-                );
+                actions.push(MenuAction::SettingsScale(
+                    self.displayed_gui_scale_percent(),
+                ));
                 actions
             }
             MenuScreen::AddServer => {

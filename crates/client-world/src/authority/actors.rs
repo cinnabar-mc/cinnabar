@@ -392,10 +392,34 @@ impl WorldAuthority {
         self.actors
             .rider_controls_vehicle(self.local.local_player_unique_id)
     }
+    /// Whether the local player may sprint on its mount.
+    pub fn local_rider_can_sprint(&self) -> bool {
+        self.actors
+            .rider_can_sprint(self.local.local_player_unique_id)
+    }
+    /// Whether the local player gets off its mount by jumping.
+    pub fn local_jump_leaves_mount(&self) -> bool {
+        self.actors
+            .jump_leaves_vehicle(self.local.local_player_unique_id)
+    }
     /// Seat feet position and body yaw of the local player on its mount, when placed.
     pub fn local_rider_seat_pose(&self) -> Option<([f32; 3], f32)> {
         self.actors
             .rider_seat_pose(self.local.local_player_unique_id)
+    }
+    /// The local player's seat feet for each physics tick of the coming frame.
+    pub fn local_rider_seats(&self) -> Option<crate::RiderSeats> {
+        self.actors.rider_seats(self.local.local_player_unique_id)
+    }
+    /// Seat feet the local player gets off its mount from, when placed.
+    pub fn local_rider_exit_seat(&self) -> Option<[f32; 3]> {
+        self.actors
+            .rider_exit_seat(self.local.local_player_unique_id)
+    }
+    /// Records that a frame drew the actors `alpha` of the way through their current tick,
+    /// which turns the local rider's seat for the next frame's physics ticks.
+    pub fn note_drawn_frame(&mut self, alpha: f32) {
+        self.actors.note_drawn_frame(alpha);
     }
     /// Feet of the local player on its streamed mount's seat as the mount draws `alpha` of the
     /// way through the actor clock's tick, for the view and picks. The sent position stays
@@ -524,15 +548,24 @@ impl WorldAuthority {
             .block_entity_candidates_into(partial_tick, candidates);
     }
     /// End crystal beams with interpolated endpoints and actor animation age.
-    pub fn crystal_beams(&self, partial_tick: f32) -> Vec<crate::CrystalBeamView> {
+    pub fn crystal_beams(
+        &self,
+        partial_tick: f32,
+    ) -> impl Iterator<Item = crate::CrystalBeamView> + '_ {
         self.actors.crystal_beams(partial_tick)
     }
     /// Dying dragon body centers and ray parameters at the supplied frame fraction.
-    pub fn dragon_death_rays(&self, partial_tick: f32) -> Vec<crate::DragonDeathView> {
+    pub fn dragon_death_rays(
+        &self,
+        partial_tick: f32,
+    ) -> impl Iterator<Item = crate::DragonDeathView> + '_ {
         self.actors.dragon_death_rays(partial_tick)
     }
     /// Loyalty ropes from thrown tridents to their present owners at the frame fraction.
-    pub fn loyalty_ropes(&self, partial_tick: f32) -> Vec<crate::LoyaltyRopeView> {
+    pub fn loyalty_ropes(
+        &self,
+        partial_tick: f32,
+    ) -> impl Iterator<Item = crate::LoyaltyRopeView> + '_ {
         self.actors.loyalty_ropes(partial_tick)
     }
     /// Replaces `ropes` with fishing lines and leads at their interpolated endpoints.
@@ -640,6 +673,10 @@ impl WorldAuthority {
     /// Iterates the retained actor rigs for presentation.
     pub fn actor_rigs(&self) -> impl Iterator<Item = ActorRigSnapshot<'_>> {
         self.actors.actor_rigs()
+    }
+    /// Equal revisions mean the completed actor particle controllers have not changed.
+    pub fn particle_controller_revision(&self) -> u64 {
+        self.actors.particle_controller_revision()
     }
     /// Borrows controller states that completed authored actor animation evaluation.
     pub fn actor_particle_controllers(

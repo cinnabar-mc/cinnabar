@@ -150,8 +150,10 @@ impl SessionController {
         }));
     }
 
+    /// Starts a join the player chose. Followed transfers keep its login client ID.
     fn begin_fresh_transfer_chain(&mut self) {
         self.transfer_hops_remaining = MAX_TRANSFER_CHAIN_HOPS;
+        self.forget_client_random_id();
     }
 
     /// Spends one automatic transfer-follow hop; `false` once the chain is exhausted.
@@ -264,7 +266,7 @@ impl SessionResources<'_, '_> {
             && artwork.0.identity() != startup.identity()
         {
             let ended = std::mem::replace(&mut artwork.0, startup.clone());
-            client_runtime::session::release_off_frame(ended);
+            client_packs::host_memory::release_off_frame_trimmed(ended, "session_artwork_retired");
         }
         if let (Some(scene), Some(startup)) = (
             self.block_entity_scene.as_mut(),
