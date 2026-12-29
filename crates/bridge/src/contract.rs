@@ -2,8 +2,11 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Largest session frame payload in bytes.
+/// Largest session frame payload the core accepts, in bytes.
 pub const MAX_FRAME_LEN: usize = 67108864;
+
+/// Largest session frame payload the core sends: a kind byte and one whole upstream batch.
+pub const MAX_CORE_FRAME_LEN: usize = 268435457;
 
 /// Largest control request or response payload in bytes.
 pub(crate) const CONTROL_MAX_FRAME_LEN: usize = 65536;
@@ -271,6 +274,9 @@ pub const METHOD_CINNABAR_API: &str = "cinnabar_api.v1";
 
 /// Control method for nearby Cinnabar emotes and cosmetics.
 pub const METHOD_CINNABAR_PLAYERS: &str = "cinnabar_players.v1";
+
+/// Redeem a website code through the current verified game connection.
+pub const METHOD_CINNABAR_LINK: &str = "cinnabar_link.v1";
 
 /// Control method for the authenticated marketplace library.
 pub const METHOD_CINNABAR_MODS: &str = "cinnabar_mods.v1";

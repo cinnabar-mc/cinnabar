@@ -50,6 +50,47 @@ class CancelTests(unittest.TestCase):
         self.assertEqual(cancel, f"ci-${{{{ {number} }}}}")
 
 
+class PushTests(unittest.TestCase):
+    def test_pushes_to_main_share_one_queue(self):
+        """A run for each merge fills every hosted runner during a burst and blocks pull requests."""
+        header = WORKFLOW.read_text().split("\njobs:\n", 1)[0]
+        # The whole expression: an earlier fallback would split pushes up or mix them with full runs.
+        self.assertIn("  group: ci-${{ github.event.pull_request.number"
+                      " || (github.event_name == 'push' && 'push') || github.ref }}\n", header)
+        # A finished run per burst: cancelling the running one could leave main untested for hours.
+        self.assertIn("  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n", header)
+
+    def requeued(self, *conclusions):
+        """End a push run while main's newest commit has push runs like these; return the reruns."""
+        lines = step("ci-ok", "name: Requeue main's newest commit")
+        self.assertIn("        if: always() && github.event_name == 'push'\n", lines)
+        self.assertIn("      actions: write\n", jobs()["ci-ok"])
+        script = textwrap.dedent(lines.split("        run: |\n")[1])
+        with tempfile.TemporaryDirectory() as directory:
+            gh, runs, posted = (Path(directory, name) for name in ("gh", "runs", "posted"))
+            runs.write_text(json.dumps({"workflow_runs": [
+                {"id": number, "conclusion": conclusion} for number, conclusion in enumerate(conclusions, 7)]}))
+            posted.touch()
+            gh.write_text(
+                '#!/bin/sh\ncase "$*" in\n'
+                '  "api repos/o/r/commits/main --jq .sha") echo newest ;;\n'
+                '  "api repos/o/r/actions/workflows/ci.yml/runs?event=push&head_sha=newest --jq "*)\n'
+                f'    jq -r "$4" "{runs}" ;;\n'
+                f'  "api --method POST "*) echo "$4" >> "{posted}" ;;\n'
+                '  *) exit 1 ;;\nesac\n')
+            gh.chmod(0o755)
+            env = {"PATH": f"{directory}:{os.environ['PATH']}", "REPO": "o/r", "REF": "main"}
+            subprocess.run(["bash", "-e", "-c", script], env=env, check=True)
+            return posted.read_text().splitlines()
+
+    def test_replaced_newest_commit_is_requeued(self):
+        """GitHub keeps the last run to arrive, so a rerun or late push could leave main's tip untested."""
+        self.assertEqual(self.requeued("cancelled"), ["repos/o/r/actions/runs/7/rerun"])
+        # Not created yet, still waiting or running, or already tested.
+        for conclusions in ((), (None,), ("success",), ("failure",)):
+            self.assertEqual(self.requeued(*conclusions), [], conclusions)
+
+
 class GuardrailTests(unittest.TestCase):
     def test_rust_pins_match_the_workspace_toolchain(self):
         """The MSRV and every versioned Rust action follow the checked-in channel."""
@@ -168,9 +209,9 @@ class ClassifyTests(unittest.TestCase):
             self.assertEqual(self.runtime("docs/android.md", name), "true", name)
 
 
-class ScheduleTests(unittest.TestCase):
-    def plan(self, event, conclusions):
-        """Run the plan step with these earlier full runs on the commit; return its exit code and `run`."""
+class PlanTests(unittest.TestCase):
+    def plan(self, event, conclusions, output_name="run"):
+        """Run the plan step with these earlier full runs on the commit; return its exit code and an output."""
         script = textwrap.dedent(step("changes", "id: plan\n").split("        run: |\n")[1])
         with tempfile.TemporaryDirectory() as directory:
             gh, output = Path(directory, "gh"), Path(directory, "output")
@@ -180,7 +221,30 @@ class ScheduleTests(unittest.TestCase):
             env = {"PATH": f"{directory}:{os.environ['PATH']}", "GITHUB_OUTPUT": str(output),
                    "EVENT": event, "REPO": "o/r", "RUN_ID": "1", "SHA": "abc"}
             code = subprocess.run(["bash", "-e", "-c", script], env=env, capture_output=True).returncode
-            return code, dict(line.split("=", 1) for line in output.read_text().splitlines()).get("run")
+            return code, dict(line.split("=", 1) for line in output.read_text().splitlines()).get(output_name)
+
+    def test_only_full_matrix_runs_use_windows_and_macos(self):
+        """Hosted macOS and Windows runners are scarce, and pull requests must not queue for them."""
+        linux, every_os = ["ubuntu-latest"], ["ubuntu-latest", "windows-latest", "macos-latest"]
+        for event, expected in (("pull_request", linux), ("push", linux),
+                                ("schedule", every_os), ("workflow_dispatch", every_os)):
+            code, chosen = self.plan(event, "", "os")
+            self.assertEqual((code, json.loads(chosen)), (0, expected), event)
+        for name, lines in jobs().items():
+            [runner] = re.findall(r"^    runs-on: (.+)$", lines, re.MULTILINE)
+            if runner == "${{ matrix.os }}":
+                self.assertIn("        os: ${{ fromJSON(needs.changes.outputs.os) }}\n", lines, name)
+            elif runner != "ubuntu-latest" and name != "windows-tests":  # It needs `windows-build`'s archive.
+                self.assertIn("    if: needs.changes.outputs.run == 'true' && "
+                              f"contains(fromJSON(needs.changes.outputs.os), '{runner}')\n", lines, name)
+
+    def test_pull_requests_start_no_other_macos_or_windows_workflow(self):
+        """The iOS build runs on a Mac; packaging builds it for every nightly instead."""
+        for workflow in WORKFLOW.parent.glob("*.yml"):
+            text = workflow.read_text()
+            if workflow != WORKFLOW and re.search(r"^  pull_request", text, re.MULTILINE):
+                for runner in re.findall(r"^    runs-on: (.+)$", text, re.MULTILINE):
+                    self.assertRegex(runner, r"^ubuntu-", workflow.name)
 
     def test_scheduled_run_retries_a_failure_once(self):
         for earlier in ("", "failure", "cancelled failure", "cancelled cancelled"):

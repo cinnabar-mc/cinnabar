@@ -18,10 +18,54 @@ pub const FILE_NAME: &str = "video-settings.json";
 pub const MAX_FILE_BYTES: u64 = 4096;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(try_from = "Wire", into = "Wire")]
 pub struct SavedVideoSettings {
     pub fullscreen: bool,
-    pub gui_scale_offset: i8,
+    pub gui_scale: ui::GuiScaleModifier,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Wire {
+    #[serde(default)]
+    fullscreen: bool,
+    #[serde(
+        default,
+        deserialize_with = "ui::GuiScaleModifier::deserialize_saved_key",
+        skip_serializing_if = "Option::is_none"
+    )]
+    gui_scale_percent: Option<u16>,
+    #[serde(
+        default,
+        deserialize_with = "ui::GuiScaleModifier::deserialize_saved_key",
+        skip_serializing_if = "Option::is_none"
+    )]
+    gui_scale_offset: Option<i8>,
+}
+
+impl TryFrom<Wire> for SavedVideoSettings {
+    type Error = &'static str;
+
+    fn try_from(wire: Wire) -> Result<Self, Self::Error> {
+        Ok(Self {
+            fullscreen: wire.fullscreen,
+            gui_scale: ui::GuiScaleModifier::from_saved(
+                wire.gui_scale_percent,
+                wire.gui_scale_offset,
+            )?
+            .unwrap_or_default(),
+        })
+    }
+}
+
+impl From<SavedVideoSettings> for Wire {
+    fn from(settings: SavedVideoSettings) -> Self {
+        let (gui_scale_percent, gui_scale_offset) = settings.gui_scale.saved();
+        Self {
+            fullscreen: settings.fullscreen,
+            gui_scale_percent,
+            gui_scale_offset,
+        }
+    }
 }
 
 /// Reads saved menu and setup geometry without changing the persisted preference.
@@ -71,4 +115,53 @@ pub fn save(config_root: &Path, settings: SavedVideoSettings) -> Result<()> {
         let _ = fs::remove_file(&temp);
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use ui::{GuiScaleModifier, GuiScalePercent};
+
+    #[test]
+    fn video_settings_accept_missing_scale_and_preserve_the_saved_format() {
+        assert_eq!(
+            serde_json::from_str::<SavedVideoSettings>(r#"{"fullscreen":true}"#).unwrap(),
+            SavedVideoSettings {
+                fullscreen: true,
+                ..Default::default()
+            },
+        );
+        for value in 1..=200 {
+            let saved = SavedVideoSettings {
+                fullscreen: false,
+                gui_scale: GuiScaleModifier::Percent(GuiScalePercent::new(value).unwrap()),
+            };
+            let json = serde_json::to_value(saved).unwrap();
+            assert_eq!(
+                json,
+                json!({"fullscreen": false, "gui_scale_percent": value})
+            );
+            assert_eq!(
+                serde_json::from_value::<SavedVideoSettings>(json).unwrap(),
+                saved
+            );
+        }
+        for offset in [0, -1] {
+            let json = json!({"fullscreen": false, "gui_scale_offset": offset});
+            let saved: SavedVideoSettings = serde_json::from_value(json.clone()).unwrap();
+            assert_eq!(saved.gui_scale, GuiScaleModifier::LegacyOffset(offset));
+            assert_eq!(serde_json::to_value(saved).unwrap(), json);
+        }
+        let both = json!({"gui_scale_percent": 135, "gui_scale_offset": -1});
+        let saved: SavedVideoSettings = serde_json::from_value(both).unwrap();
+        assert_eq!(
+            saved.gui_scale,
+            GuiScaleModifier::Percent(GuiScalePercent::new(135).unwrap())
+        );
+        for invalid in [0, 201, 65_536] {
+            let json = json!({"gui_scale_percent": invalid, "gui_scale_offset": 0});
+            assert!(serde_json::from_value::<SavedVideoSettings>(json).is_err());
+        }
+    }
 }

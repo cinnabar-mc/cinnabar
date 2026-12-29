@@ -69,7 +69,7 @@ pub(super) fn selected_index<'a>(
     subpack: MountedSubpack<'_>,
     unreadable_archived_index: bool,
 ) -> Result<Option<IndexEntry<'a>>, AdmissionError> {
-    let archived = pack.files.iter().find_map(|(path, entry)| {
+    let archived = pack.index.files.iter().find_map(|(path, entry)| {
         (entry.member.is_some() && is_contents_index(path, subpack))
             .then_some((path.as_ref(), Some(entry)))
     });

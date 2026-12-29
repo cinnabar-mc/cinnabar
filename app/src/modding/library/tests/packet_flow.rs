@@ -206,7 +206,7 @@ async fn settings_import_and_consent_reach_a_new_session_join() {
     let (client, mut peer) = tokio::io::duplex(8192);
     let (read, write) = tokio::io::split(client);
     let (reader, frames, writer) =
-        bridge::tasks::prepare_connection(read, write, bridge::MAX_FRAME_LEN);
+        bridge::tasks::prepare_connection(read, write, bridge::FrameLimits::CLIENT);
     let writer = tokio::spawn(writer);
     let core = async {
         let length = peer.read_u32().await.unwrap();

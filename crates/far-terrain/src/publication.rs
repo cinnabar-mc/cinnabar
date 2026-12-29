@@ -16,7 +16,6 @@ pub struct TerrainTarget {
     pub centre: ChunkKey,
     pub horizon: i32,
     pub near: Arc<HashMap<ChunkKey, HashMap<SubChunkKey, u64>>>,
-    pub retained: Arc<HashSet<SubChunkKey>>,
     pub empty_far: Arc<HashSet<ColumnPos>>,
 }
 
@@ -32,6 +31,15 @@ impl TerrainTarget {
     }
 }
 
+/// Empty-section receipts read from a publication source.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EmptyReceipts {
+    /// Every receipt, replacing whatever the reader held.
+    All(HashMap<SubChunkKey, u64>),
+    /// Only the sections changed since the last read; `None` withdraws a receipt.
+    Changed(Vec<(SubChunkKey, Option<u64>)>),
+}
+
 /// Render-owned admission shared by near draw lists and the far mask.
 #[derive(Clone, Default)]
 pub struct TerrainPublication {
@@ -39,7 +47,7 @@ pub struct TerrainPublication {
     suppressed: HashSet<ChunkKey>,
     /// Columns whose drawer follows far availability alone, so a far change decides them again.
     far_decided: HashSet<ChunkKey>,
-    /// The source's empty receipts; a target accepts only those of sections it retains.
+    /// Exactly the source's empty receipts as last read; it alone withdraws them.
     empty: HashMap<SubChunkKey, u64>,
 }
 
@@ -51,31 +59,28 @@ impl TerrainPublication {
         self.far_decided.clear();
     }
 
-    /// Installs the current source's authoritative empty receipts after its revision changes, and
-    /// returns the columns whose receipts differ.
-    pub fn replace_empty(&mut self, empty: HashMap<SubChunkKey, u64>) -> HashSet<ChunkKey> {
-        let changed = differing(&self.empty, &empty)
-            .chain(differing(&empty, &self.empty))
-            .collect();
-        self.empty = empty;
-        changed
-    }
-
-    /// A withdrawal cannot later satisfy an incoming empty-section requirement.
-    pub fn withdraw(&mut self, key: SubChunkKey, generation: u64) {
-        if self
-            .empty
-            .get(&key)
-            .is_some_and(|empty| *empty <= generation)
-        {
-            self.empty.remove(&key);
+    /// Installs the current source's empty receipts and returns the columns where they differ.
+    /// The source withdraws a receipt once a mesh or a retired section supersedes it.
+    pub fn apply_empty(&mut self, receipts: EmptyReceipts) -> HashSet<ChunkKey> {
+        match receipts {
+            EmptyReceipts::All(empty) => {
+                let changed = differing(&self.empty, &empty)
+                    .chain(differing(&empty, &self.empty))
+                    .collect();
+                self.empty = empty;
+                changed
+            }
+            EmptyReceipts::Changed(receipts) => receipts
+                .into_iter()
+                .filter_map(|(key, receipt)| {
+                    let held = match receipt {
+                        Some(generation) => self.empty.insert(key, generation),
+                        None => self.empty.remove(&key),
+                    };
+                    (held != receipt).then_some(key.chunk())
+                })
+                .collect(),
         }
-    }
-
-    /// Records a successfully prepared zero-byte publication, before any main-world receipt.
-    pub fn publish_empty(&mut self, key: SubChunkKey, generation: u64) {
-        let current = self.empty.entry(key).or_default();
-        *current = (*current).max(generation);
     }
 
     /// Publishes both drawers' admission from the same actual GPU allocation snapshot.
@@ -107,13 +112,7 @@ impl TerrainPublication {
         columns: impl IntoIterator<Item = ChunkKey>,
         mut far_available: impl FnMut(ChunkKey) -> bool,
     ) -> bool {
-        let mut drawn = HashSet::new();
-        for (key, actual) in live {
-            drawn.insert(key.chunk());
-            if self.empty.get(key).is_some_and(|empty| empty <= actual) {
-                self.empty.remove(key);
-            }
-        }
+        let drawn: HashSet<_> = live.keys().map(|key| key.chunk()).collect();
         let mut changed = false;
         for column in columns {
             let known = drawn.contains(&column) || target.near.contains_key(&column);
@@ -141,7 +140,7 @@ impl TerrainPublication {
         target.near.get(&column).is_some_and(|keys| {
             !keys.is_empty()
                 && keys.iter().all(|(key, generation)| {
-                    *generation != 0 && self.receipt(key, target, live) == Some(*generation)
+                    *generation != 0 && self.receipt(key, live) == Some(*generation)
                 })
         })
     }
@@ -157,7 +156,7 @@ impl TerrainPublication {
             && target.near.get(&column).is_some_and(|keys| {
                 !keys.is_empty()
                     && keys.iter().all(|(key, generation)| {
-                        self.receipt(key, target, live)
+                        self.receipt(key, live)
                             .is_some_and(|actual| actual != 0 && actual <= *generation)
                     })
             })
@@ -167,20 +166,13 @@ impl TerrainPublication {
     fn receipt<S: BuildHasher>(
         &self,
         key: &SubChunkKey,
-        target: &TerrainTarget,
         live: &HashMap<SubChunkKey, u64, S>,
     ) -> Option<u64> {
-        live.get(key)
-            .or_else(|| {
-                self.empty
-                    .get(key)
-                    .filter(|_| target.retained.contains(key))
-            })
-            .copied()
+        live.get(key).or_else(|| self.empty.get(key)).copied()
     }
 
-    /// The columns where `target` requires other sections, or accepts other empty receipts, than
-    /// `old`. A different centre or horizon can change every column instead.
+    /// The columns `target` can decide differently from `old`: those requiring other sections, and
+    /// decided ones that enter or leave the view.
     #[must_use]
     pub fn retargeted(&self, old: &TerrainTarget, target: &TerrainTarget) -> HashSet<ChunkKey> {
         let mut changed = HashSet::new();
@@ -198,10 +190,14 @@ impl TerrainPublication {
                     .filter(|column| !target.near.contains_key(column)),
             );
         }
-        if !Arc::ptr_eq(&old.retained, &target.retained) {
-            changed.extend(self.empty.keys().filter_map(|key| {
-                (old.retained.contains(key) != target.retained.contains(key)).then_some(key.chunk())
-            }));
+        if (old.centre, old.horizon) != (target.centre, target.horizon) {
+            changed.extend(
+                self.near
+                    .iter()
+                    .chain(&self.suppressed)
+                    .copied()
+                    .filter(|column| old.contains(*column) != target.contains(*column)),
+            );
         }
         changed
     }

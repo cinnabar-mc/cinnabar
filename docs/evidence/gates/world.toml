@@ -15,7 +15,7 @@ id = "P2-CHUNK-PUBLICATION"
 phase = 2
 title = "Chunk publication and streaming"
 status = "open"
-built = "Bounded request origin, FIFO grouping, transport membership, deferred-mesh promotion, contended mailbox deferral, coalesced light notifications and stalled cached-terrain recovery."
+built = "Bounded request origins, nearest-first frame dispatch, transport membership, deferred-mesh promotion, contended mailbox deferral, coalesced light notifications and stalled cached-terrain recovery."
 tests = "Authored for CI in protocol, stream, transport and app: paused publication, later collection, backpressure, shutdown and service notification; settled dependencies, stale light, priority and bounded deferred-mesh work; cache deadlines for idle input, cancellation, full-column payload retention, shared-hash retries, ordering and resets; reclaim progress, full intake windows, bounded worker continuation and foreground handoff credit."
 performance = "Whole-output light and valid provenance equality reuses boundary evidence only while prior identities match; changed outputs keep their scans. Workers finalize shared geometry streams, and publication and extraction keep their allocations; pointer-identity and upload-byte regressions are authored for CI."
 open = [
@@ -153,6 +153,13 @@ summary = "Transfers between custom dimensions have no live acceptance."
 closes_when = "A live server transfer through custom dimensions renders and plays correctly."
 
 [[gap]]
+id = "world-custom-dimension-count"
+kind = "unverified"
+paths = ["crates/client-world/src/authority/dimension_ranges.rs", "crates/protocol/src/world/diagnostics.rs"]
+summary = "Servers defining more than 64 custom dimensions, or repeating a name or ID, have no side-by-side retail run."
+closes_when = "Retail and Cinnabar enter the 65th defined dimension, one with a repeated name and one with a repeated ID, each with the same height range."
+
+[[gap]]
 id = "world-classic-overworld-range"
 kind = "unverified"
 paths = ["crates/protocol/src/login/game_data.rs"]
@@ -226,11 +233,11 @@ closes_when = "Hardware captures record all three."
 
 [[gap]]
 id = "world-sub-chunk-request-limits"
-kind = "provisional"
+kind = "unverified"
 gate = "P2-CHUNK-PUBLICATION"
-paths = ["crates/chunk-pipeline/src/stream/requests.rs", "crates/protocol/src/world/requests.rs"]
-summary = "Terrain requests carry at most 1,024 positions because common server software disconnects above that; splitting, retry timing and radius limits are unverified against retail."
-closes_when = "A version-matched capture confirms or replaces the split, retry, deadline and radius rules."
+paths = ["crates/chunk-pipeline/src/stream/requests.rs", "app/src/runtime/world/sub_chunk_requests.rs", "crates/protocol/src/world/requests.rs"]
+summary = "Pre-grant retention, tall-column splitting, nearest-first pacing, the 1,024-position compatibility cap, retry deadlines and late replies lack a matched retail comparison."
+closes_when = "Version-matched captures confirm or replace these rules by comparing packet bodies, order, timing and resulting terrain."
 
 [[gap]]
 id = "world-blob-reply-ordering"
@@ -305,6 +312,22 @@ summary = "Publisher membership and retention lack acceptance: the saved chunk p
 closes_when = "FIFO-committed announcements and epoch identity pass live acceptance, with raw-radius classification kept apart from confirmed player interest."
 
 [[gap]]
+id = "world-early-teleport-columns"
+kind = "unverified"
+gate = "P2-CHUNK-PUBLICATION"
+paths = ["crates/chunk-pipeline/src/stream/sequencing.rs", "crates/chunk-pipeline/src/stream/residency.rs"]
+summary = "Preload lifetime across radius and publisher updates and ordering of inline columns, cache recovery and live mutations before a local teleport lack a matched retail comparison and maximum-view cost measurement."
+closes_when = "A matched trace verifies request membership, order and timing across decode windows and a full-view capture measures preload memory and streaming frame cost."
+
+[[gap]]
+id = "world-revisited-subchunk-replies"
+kind = "unverified"
+gate = "P2-CHUNK-PUBLICATION"
+paths = ["crates/chunk-pipeline/src/stream/sequencing.rs", "crates/chunk-pipeline/src/stream/requests/dispatch.rs"]
+summary = "Confirmation of matching SubChunk bodies after a return teleport lacks a matched retail trace, and replies to writes outside the bounded history remain indistinguishable."
+closes_when = "Version-matched traces establish response ordering when re-requesting a pending section after a return teleport and any reproducible stale ordering has regression coverage."
+
+[[gap]]
 id = "world-blob-persistence-live"
 kind = "unverified"
 paths = ["crates/client-runtime/src/blob_cache.rs", "crates/client-runtime/src/blob_cache/disk"]
@@ -329,9 +352,16 @@ closes_when = "Those captures are approved, and a pack that has not opted in sho
 [[gap]]
 id = "world-far-terrain-hardware"
 kind = "unmeasured"
-paths = ["crates/far-terrain/src/budget.rs", "crates/far-terrain/benches"]
-summary = "Far terrain has no on/off profiles at 32+ chunks; tier ceilings come from tile counts, not captures."
+paths = ["crates/far-terrain/src/budget.rs", "crates/far-terrain/benches", "crates/render/src/far_terrain.wesl", "crates/render/src/chunk/coverage.rs", "crates/chunk-pipeline/src/stream/far_summaries.rs"]
+summary = "Far terrain lacks hardware profiles of summary admission, coverage moves, fades and tier ceilings at 32+ chunks."
 closes_when = "UHD 620 and Metal profiles record quads, frame cost and tier budgets, and a 128 blocks-per-second flight is hitch-free."
+
+[[gap]]
+id = "world-far-terrain-retirement"
+kind = "defect"
+paths = ["crates/chunk-pipeline/src/stream/far_summaries.rs"]
+summary = "When the retirement queue fills, an off-screen column can keep an older cached surface until the next visit."
+closes_when = "A saturated queue preserves the last edit or invalidates the cached column without holding up eviction."
 
 [[gap]]
 id = "world-far-terrain-limits"
@@ -715,6 +745,13 @@ summary = "Chest particles, custom destruction overrides and in-world mining par
 closes_when = "Matched captures pass."
 
 # Block entities
+[[gap]]
+id = "world-block-entity-nbt-limits"
+kind = "provisional"
+paths = ["crates/world/src/block_entity.rs"]
+summary = "A block entity or saved palette entry past 1 MiB, 64 levels, 16,384 tags or list elements, or a 64 KiB string is skipped, as are block entities past 8 MiB in one column; vanilla reads until the payload ends."
+closes_when = "Each limit is matched to vanilla or replaced by one that cannot drop valid data."
+
 [[gap]]
 id = "world-block-entity-routes"
 kind = "defect"

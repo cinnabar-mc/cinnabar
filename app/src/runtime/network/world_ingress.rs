@@ -190,6 +190,7 @@ pub(super) fn drain(
             stream,
             digger_filters,
             pending_digger_registry,
+            requested_items,
             ..
         }) = client_world.session.as_mut()
         else {
@@ -233,6 +234,17 @@ pub(super) fn drain(
                 sequenced.session_generation.get(),
                 sequenced.sequence.get(),
             );
+        }
+        if let WorldEvent::TransactionRequest(request) = &sequenced.event {
+            let sequence = sequenced.sequence.get();
+            if ui_runtime
+                .bypass_change_detection()
+                .drain_inventory_prefix(player_runtime.bypass_change_detection(), Some(sequence))
+            {
+                ui_runtime.set_changed();
+                player_runtime.set_changed();
+            }
+            requested_items.capture(sequence, *request, player_runtime);
         }
         #[cfg(feature = "acceptance")]
         acceptance.observe_mutation(&sequenced.event, Instant::now());

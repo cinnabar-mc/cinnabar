@@ -22,6 +22,8 @@ impl ChunkStore {
             bytes_consumed,
             work: _,
         } = decoded;
+        let skipped = block_entities.as_ref().map_or(0, |tail| tail.skipped());
+        self.skipped_block_entities += skipped as u64;
         for (&y, replacement) in &mut sub_chunks {
             if let Some(previous) =
                 old.and_then(|chunk| chunk.sub_chunks.get(&y))

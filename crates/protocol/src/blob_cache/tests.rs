@@ -17,7 +17,7 @@ fn private_level_chunk_ready_lane_aliases_bytes_while_public_pop_returns_indepen
     resolver
         .accept_level_chunk_bytes(event.clone(), payload, 1024 * 1024)
         .expect("admit private LevelChunk bytes");
-    let Some(ResolverReady::LevelChunkBytes(_, payload)) = resolver.pop_ready_ingress() else {
+    let Some((ResolverReady::LevelChunkBytes(_, payload), 0)) = resolver.pop_ready_ingress() else {
         panic!("private pop must retain the byte-bearing variant")
     };
     assert_eq!(payload.as_ptr(), pointer);
@@ -559,6 +559,7 @@ fn retained_cached_subchunk_emits_admission_before_reconstruction() {
         Some(crate::SubChunkReplyAdmissionEvent {
             dimension: 2,
             positions: vec![[4, -3, 8], [5, -2, 9]],
+            cache_reply_id: 1,
         })
     );
     let Some(BlobCacheReady::Packet(ready)) = resolver.pop_ready() else {

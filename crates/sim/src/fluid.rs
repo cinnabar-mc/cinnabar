@@ -11,7 +11,7 @@ const HEAD_SURFACE_OFFSET: f32 = -1.0 / LIQUID_LEVEL_DIVISOR;
 /// Material cells establish contact independently of their rendered liquid surface height.
 /// Missing world data is an error, so callers can retain the last known animation state.
 pub fn sample_actor_liquids(
-    world: &impl CollisionWorld,
+    world: &(impl CollisionWorld + ?Sized),
     body: Aabb,
 ) -> Result<(bool, bool), WorldQueryError> {
     sample_liquid_contacts(body, |block| {

@@ -644,11 +644,14 @@ fn sections_that_still_draw_or_fit_no_page_leave_no_horizon() {
 #[test]
 fn shader_budget_tracks_shared_memory_and_the_working_set() {
     let budget = |physical_bytes, recommended_working_set_bytes| {
-        device_geometry_budget(GraphicsMemory {
-            physical_bytes,
-            recommended_working_set_bytes,
-            dedicated_bytes: 0,
-        })
+        geometry_budget(
+            GraphicsMemory {
+                physical_bytes,
+                recommended_working_set_bytes,
+                dedicated_bytes: 0,
+            },
+            false,
+        )
     };
     assert_eq!(budget(24 << 30, None), 3 << 30);
     assert_eq!(budget(8 << 30, None), 1 << 30);
@@ -744,4 +747,150 @@ fn parking_a_mover_cannot_leave_a_drain_stuck() {
     );
     residency.remove(entity(2));
     assert!(residency.start_draining(), "new free space permits a drain");
+}
+
+/// A pack with terrain shadows extending 32 blocks from the eye.
+fn caves(residency: &mut Residency, eye: DVec3, changes: &[(Entity, [i32; 3], bool)]) {
+    let ids = changes.iter().map(|s| s.0);
+    residency.update_caves(cave_bounds(eye), ids.clone(), ids, |id| {
+        changes.iter().find(|s| s.0 == id && s.2).map(|s| s.1)
+    });
+}
+
+/// A bounded caster volume independent of render distance.
+fn cave_bounds(eye: DVec3) -> ShadowBounds {
+    let settings = super::super::shadow_cull::ShadowCullSettings {
+        shadow_distance: 32.0,
+        render_mul: 1.0,
+        ..Default::default()
+    };
+    ShadowBounds::new(&settings, 256.0, [eye])
+}
+
+#[test]
+fn cave_hidden_sections_only_expand_inside_the_shadow_box() {
+    let mut residency = Residency::new(PAGE_BYTES, PAGE_BYTES, STRIDE);
+    let sections = [
+        (entity(1), [32, 32, 32], true),
+        (entity(2), [0, -48, 0], true),
+        (entity(3), [0, -64, 0], true),
+        (entity(4), [96, 0, 0], false),
+    ];
+    residency.enqueue_all(sections.map(|s| s.0));
+    caves(&mut residency, DVec3::ZERO, &sections);
+    let requests = residency.take_requests(Some(DVec3::ZERO), |id| {
+        sections.iter().find(|s| s.0 == id).map(|s| s.1)
+    });
+    let mut expanded = Vec::new();
+    for Reverse(request) in requests {
+        let faces = plan(1024);
+        let placement = residency.place(request.entity, &faces).unwrap();
+        residency.commit(request.entity, &placement, &faces, request.origin);
+        expanded.push(request.entity);
+    }
+    expanded.sort_by_key(|id| id.index());
+    let used = u64::from(residency.pages[0].faces.used()) * residency.face_bytes();
+    assert_eq!(
+        (expanded, used),
+        (vec![entity(1), entity(2), entity(4)], 3 * 1024 * FACE_BYTES)
+    );
+}
+
+#[test]
+fn cave_hidden_waiters_leave_fog_and_wake_on_reveal_or_shadow_entry() {
+    for (eye, hidden) in [(DVec3::ZERO, false), (DVec3::X * 16.0, true)] {
+        let mut residency = Residency::new(PAGE_BYTES, PAGE_BYTES, STRIDE);
+        let section = entity(1);
+        let origin = [48, 0, 0];
+        residency.wait(section, origin);
+        residency.retry_waiting();
+        caves(&mut residency, DVec3::ZERO, &[(section, origin, true)]);
+        assert_eq!(residency.nearest_left_out(DVec3::ZERO), None);
+        assert!(!residency.awaiting_expansion());
+        assert!(requested(&mut residency).is_empty());
+        residency.update_caves(
+            cave_bounds(eye),
+            [section].into_iter(),
+            (!hidden).then_some(section).into_iter(),
+            |_| hidden.then_some(origin),
+        );
+        assert_eq!(requested(&mut residency), [section]);
+    }
+}
+
+#[test]
+fn cave_hidden_faces_stay_cached_but_yield_to_more_distant_visible_terrain() {
+    let mut residency = Residency::new(100 * FACE_BYTES, 100 * FACE_BYTES, STRIDE);
+    let section = entity(1);
+    let origin = [48, 0, 0];
+    let placed = residency.place(section, &plan(100)).unwrap();
+    residency.commit(section, &placed, &plan(100), origin);
+    let revision = residency.revision();
+    for hidden in [true, false, true] {
+        caves(&mut residency, DVec3::ZERO, &[(section, origin, hidden)]);
+        assert_eq!(residency.revision(), revision);
+        assert_eq!(residency.pending_len(), 0);
+    }
+    let visible = [160, 0, 0];
+    let near = Some((DVec3::ZERO, section_distance(visible, DVec3::ZERO)));
+    let placement = residency
+        .place_nearest(entity(2), &plan(100), near, &mut Eviction::default())
+        .unwrap();
+    residency.commit(entity(2), &placement, &plan(100), visible);
+    assert_eq!(residency.nearest_left_out(DVec3::ZERO), None);
+    caves(&mut residency, DVec3::ZERO, &[(section, origin, false)]);
+    assert_eq!(requested(&mut residency), [section]);
+}
+
+#[test]
+fn mobile_shader_budget_caps_shared_memory_and_respects_lower_advice() {
+    let mut memory = GraphicsMemory {
+        physical_bytes: 24 << 30,
+        ..Default::default()
+    };
+    assert_eq!(geometry_budget(memory, false), 3 << 30);
+    assert_eq!(geometry_budget(memory, true), 512 << 20);
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    assert_eq!(device_geometry_budget(memory), 512 << 20);
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    assert_eq!(device_geometry_budget(memory), 3 << 30);
+    memory.recommended_working_set_bytes = Some(256 << 20);
+    assert_eq!(geometry_budget(memory, true), 256 << 20);
+}
+
+#[test]
+fn a_skipped_mesh_change_cannot_revive_stale_faces_or_force_native_fallback() {
+    let mut residency = Residency::new(100 * FACE_BYTES, 100 * FACE_BYTES, STRIDE);
+    let section = entity(1);
+    let origin = [64, 0, 0];
+    let placement = residency.place(section, &plan(100)).unwrap();
+    residency.commit(section, &placement, &plan(100), origin);
+    caves(&mut residency, DVec3::ZERO, &[(section, origin, true)]);
+    residency.enqueue(section);
+    assert!(!residency.drawable(section));
+    assert!(requested(&mut residency).is_empty());
+    caves(&mut residency, DVec3::ZERO, &[(section, origin, false)]);
+    assert_eq!(requested(&mut residency), [section]);
+    assert!(residency.place(section, &plan(101)).is_none());
+    residency.wait(section, origin);
+    assert!(residency.has_unplaceable());
+    caves(&mut residency, DVec3::ZERO, &[(section, origin, true)]);
+    assert!(!residency.has_unplaceable());
+    residency.remove(section);
+    caves(&mut residency, DVec3::ZERO, &[(section, origin, false)]);
+    assert_eq!(residency.pending_len(), 0);
+}
+
+#[test]
+fn unchanged_shadow_coverage_only_checks_changed_sections() {
+    let mut residency = Residency::new(PAGE_BYTES, PAGE_BYTES, STRIDE);
+    let initial = DVec3::splat(0.25);
+    caves(&mut residency, initial, &[(entity(1), [64, 0, 0], true)]);
+    residency.update_caves(
+        cave_bounds(DVec3::splat(15.75)),
+        [entity(1)].into_iter(),
+        std::iter::empty(),
+        |_| panic!("unchanged section revisited"),
+    );
+    assert!(requested(&mut residency).is_empty());
 }

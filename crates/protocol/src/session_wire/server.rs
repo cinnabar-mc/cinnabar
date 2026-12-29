@@ -46,7 +46,7 @@ pub fn encode_core_message(message: &CoreMessage) -> Result<Bytes, BridgeError> 
             frame.extend_from_slice(&serde_json::to_vec(value).map_err(BridgeError::SessionJson)?);
         }
     }
-    if frame.len() > MAX_FRAME_LEN {
+    if frame.len() > bridge::FrameLimits::CORE.send {
         return Err(invalid("core message exceeds frame limit"));
     }
     let frame = frame.freeze();

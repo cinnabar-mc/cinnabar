@@ -189,3 +189,30 @@ fn server_authoritative_correction_bypasses_foreign_player_runtime_filter() {
         WorldEvent::PlayerMovementCorrection(_)
     ));
 }
+
+#[test]
+fn sequenced_sub_chunk_replies_advance_the_cutoff_before_world_drain() {
+    let (handle, _guard) = NetworkHandle::with_command_capacity(2);
+    let mut sequencer = NetworkSequencer::new(SessionGeneration::new(7), 0, 42);
+    for event in [
+        WorldEvent::SubChunks(protocol::SubChunkBatchEvent {
+            dimension: 0,
+            entries: vec![],
+        }),
+        WorldEvent::SubChunkReplyAdmission(protocol::SubChunkReplyAdmissionEvent {
+            dimension: 0,
+            positions: vec![[0, 0, 0]],
+            cache_reply_id: 1,
+        }),
+    ] {
+        let ingress = wrap_inbound_world_event(
+            &mut sequencer,
+            &handle.readiness_ingress,
+            InboundWorldEvent::Event(event),
+        );
+        let cutoff = handle
+            .send_sub_chunk_request(test_sub_chunk_receipt(0, 0), test_packet())
+            .unwrap();
+        assert_eq!(cutoff, ingress.identity().1);
+    }
+}

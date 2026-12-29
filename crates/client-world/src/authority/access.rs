@@ -133,7 +133,7 @@ impl WorldAuthority {
             self.resolved_server_position.surface_anchor,
         );
         self.resolved_server_position = resolved;
-        self.retain_local_actor_position(sequence, resolved.position.map(Some));
+        self.rebase_local_actor_position(sequence, resolved.position);
         resolved
     }
     /// Accepts correction ticks in their original nondecreasing order.

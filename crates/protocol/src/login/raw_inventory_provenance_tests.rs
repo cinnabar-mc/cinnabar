@@ -123,9 +123,10 @@ fn complete_oversized_inventory_content_remains_semantic_without_owned_decode() 
     ));
 }
 
+/// The raw gate bounds an item's user data only by the packet that carries it.
 #[test]
-fn complete_oversized_item_extra_remains_semantic_without_owned_decode() {
-    let extra_len = crate::MAX_ITEM_EXTRA_BYTES + 1;
+fn large_item_user_data_passes_the_raw_gate() {
+    let extra_len = 300_000;
     let mut body = BytesMut::new();
     body.put_u8(0);
     write_var_u32(&mut body, 0);
@@ -138,21 +139,17 @@ fn complete_oversized_item_extra_remains_semantic_without_owned_decode() {
     write_var_u32(&mut body, 0);
     write_var_u32(&mut body, extra_len as u32);
     body.resize(body.len() + extra_len, 0);
-    let decoder_called = Cell::new(false);
 
-    let error = decode_world_raw_with(raw_packet(PacketId::InventorySlot, &body), 0, |_| {
-        decoder_called.set(true);
-        unreachable!("semantic extra-size rejection precedes owned decode")
-    })
-    .expect_err("complete oversized item extra");
-
-    assert!(!decoder_called.get());
-    assert!(matches!(
-        error,
-        ProtocolError::World(WorldPacketError::Inventory(
-            InventoryPacketError::ItemExtraTooLarge { bytes, .. }
-        )) if bytes == extra_len
-    ));
+    let event = decode_world_raw_with(
+        raw_packet(PacketId::InventorySlot, &body),
+        0,
+        super::decode_test_raw,
+    )
+    .expect("an item with large user data");
+    let Some(crate::WorldEvent::Inventory(crate::InventoryEvent::Slot(slot))) = event else {
+        panic!("the slot must reach the inventory ledger");
+    };
+    assert_eq!(slot.stack.extra_data.len(), extra_len);
 }
 
 #[test]
@@ -216,10 +213,11 @@ fn complete_oversized_stack_response_levels_remain_semantic_without_owned_decode
     }
 }
 
+/// A long item name in one slot must not cost the packet its answers.
 #[test]
-fn complete_oversized_response_names_remain_semantic_without_owned_decode() {
+fn long_response_names_keep_the_response() {
     for redacted in [false, true] {
-        let name_len = crate::MAX_RESPONSE_NAME_BYTES + 1;
+        let name_len = 5_000;
         let mut body = response_container_prefix(1);
         body.extend_from_slice(&[0, 0]);
         write_var_u32(&mut body, 1);
@@ -234,22 +232,27 @@ fn complete_oversized_response_names_remain_semantic_without_owned_decode() {
             write_var_u32(&mut body, 0);
         }
         write_var_u32(&mut body, 0);
-        let decoder_called = Cell::new(false);
 
-        let error =
-            decode_world_raw_with(raw_packet(PacketId::ItemStackResponse, &body), 0, |_| {
-                decoder_called.set(true);
-                unreachable!("semantic response-name rejection precedes owned decode")
-            })
-            .expect_err("complete oversized response name");
-
-        assert!(!decoder_called.get());
-        assert!(matches!(
-            error,
-            ProtocolError::World(WorldPacketError::Inventory(
-                InventoryPacketError::ResponseNameTooLong { bytes, .. }
-            )) if bytes == name_len
-        ));
+        let event = decode_world_raw_with(
+            raw_packet(PacketId::ItemStackResponse, &body),
+            0,
+            super::decode_test_raw,
+        )
+        .expect("a response naming a long item");
+        let Some(crate::WorldEvent::Inventory(crate::InventoryEvent::Response(event))) = event
+        else {
+            panic!("the answer must reach the inventory ledger");
+        };
+        let slot = &event.responses[0].containers[0].slots[0];
+        let names = [&slot.custom_name, &slot.filtered_custom_name].map(|name| name.len());
+        assert_eq!(
+            names,
+            if redacted {
+                [0, name_len]
+            } else {
+                [name_len, 0]
+            }
+        );
     }
 }
 

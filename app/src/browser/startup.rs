@@ -79,12 +79,8 @@ pub(super) fn install(
         assets::active_content_registry_protocol(),
     )?;
     let collisions = PhysicsCollisionRegistries::from_decoded(&records, &startup.physics)?;
-    let font = match startup.font {
-        Some(font) => font,
-        None => Arc::new(assets::carriers::startup::diagnostic_font_catalog()?),
-    };
     let mut ui = Box::new(UiPresentationRuntime::with_hud_and_icons(
-        Arc::clone(&font),
+        Arc::clone(&startup.font),
         Arc::new(startup.hud),
         Arc::clone(&icons),
     )?);
@@ -199,7 +195,7 @@ pub(super) fn install(
     if let Some(geometry) = hand_geometry {
         app.insert_resource(render_scene::ViewmodelGeometryResource(geometry));
     }
-    crate::block_entities::configure(app, font);
+    crate::block_entities::configure(app, startup.font);
     crate::block_selection::configure(app);
     crate::particles::configure_particles(app);
     Ok(host)

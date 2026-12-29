@@ -22,6 +22,96 @@ impl WorldStream {
         self.reset_light_column_waits();
     }
 
+    /// Stages a same-dimension snapshot without granting it terrain or request authority.
+    pub(super) fn stage_early_column(
+        &mut self,
+        key: ChunkKey,
+        snapshot: cohort::EarlyColumnSnapshot,
+        sequence: Option<u64>,
+    ) -> bool {
+        if let Some(sequence) = sequence
+            && key.dimension == self.current_dimension()
+        {
+            self.publisher.early_columns.insert(sequence, key, snapshot);
+            return true;
+        }
+        false
+    }
+
+    /// Claims the current view, while leaving its unconfirmed edges eligible for a wider grant.
+    pub(super) fn accept_landing_columns(&mut self, sequence: u64) {
+        let mut early = std::mem::take(&mut self.publisher.early_columns);
+        let mut claimed = std::mem::take(&mut self.retention.landing_columns);
+        early.begin_landing(sequence);
+        claimed.extend(early.take_matching(|key| self.column_is_data_interesting(key)));
+        self.retention.landing_columns = claimed;
+        self.publisher.early_columns = early;
+        self.retention.retention_due |= !self.retention.landing_columns.is_empty();
+    }
+
+    /// Claims the publisher's current scope. A changed publisher also retains candidates
+    /// near its new center for a player move that can arrive after the publisher update.
+    pub(super) fn accept_publisher_columns(&mut self, cohort: ViewCohort, changed: bool) {
+        let mut early = std::mem::take(&mut self.publisher.early_columns);
+        early.scope_expanded = false;
+        let view = ViewCohort {
+            radius: self.active_radius_chunks(),
+            ..cohort
+        };
+        self.retention
+            .landing_columns
+            .extend(early.take_matching(|key| view.contains_column(key.dimension, [key.x, key.z])));
+        if changed {
+            let radius = self
+                .retained_radius()
+                .map(|radius| radius.clamp(0, MAX_VIEW_RADIUS_CHUNKS));
+            early
+                .take_matching(|key| {
+                    key.dimension != cohort.dimension
+                        || !radius.is_some_and(|radius| {
+                            chunk_in_view(radius, [key.x, key.z], cohort.center)
+                        })
+                })
+                .for_each(drop);
+        }
+        self.publisher.early_columns = early;
+        self.retention.retention_due |= !self.retention.landing_columns.is_empty();
+    }
+
+    /// Applies a claimed snapshot and its live changes in terrain order.
+    fn apply_early_column(&mut self, column: cohort::EarlyColumn) {
+        let key = column.key;
+        if !self.column_is_data_interesting(key) {
+            return;
+        }
+        match column.snapshot {
+            cohort::EarlyColumnSnapshot::Request(event, decoded) => {
+                self.apply_request_level_chunk(event, decoded, None);
+                self.requests.fence_unsent_column(key);
+            }
+            cohort::EarlyColumnSnapshot::Inline(event, decoded) => {
+                self.commit_inline_level_chunk(event, decoded, Vec::new(), key);
+            }
+            cohort::EarlyColumnSnapshot::Recovery(count) => {
+                self.record_required_level_chunk(key);
+                self.recover_full_column(key, count, None);
+                self.requests.fence_unsent_column(key);
+            }
+        }
+        self.apply_early_block_updates(column.blocks);
+        self.queue_actor_block_syncs(column.actor_syncs);
+        for (key, nbt) in column.entities {
+            self.commit_live_block_entity(key, nbt);
+        }
+    }
+
+    /// Applies the older snapshot before preparing a live mutation in an interesting column.
+    pub(super) fn claim_early_column_for_mutation(&mut self, key: ChunkKey) {
+        if let Some(column) = self.publisher.early_columns.remove(key) {
+            self.apply_early_column(column);
+        }
+    }
+
     pub(super) fn sync_resident(&mut self, key: SubChunkKey) {
         if self.authority.terrain().sub_chunk(key).is_some() {
             self.residency.resident.insert(key);
@@ -82,7 +172,7 @@ impl WorldStream {
         }
         #[cfg(feature = "tracy")]
         let _zone = tracing::info_span!("stream.evict_columns", columns = columns.len()).entered();
-        let far_retiring = self.far_retiring_snapshots(&columns);
+        self.retire_far_columns(&columns);
         self.actor_block_syncs.remove_columns(&columns);
         self.forget_near_drawn(&columns);
         self.forget_full_detail_columns(&columns);
@@ -200,7 +290,6 @@ impl WorldStream {
                 drop((retired, retired_indexes));
             });
         }
-        self.spawn_far_summaries(far_retiring);
     }
 
     /// Proves current air was acknowledged with no newer or unfinished mesh work.
@@ -406,18 +495,22 @@ impl WorldStream {
         self.retention.requested_radius
     }
 
-    /// The radius retention keeps once the server confirms one: the wider of the server's and the
-    /// player's. A server granting less never shrinks the player's view of what it does send, and
-    /// one granting more keeps every column it still considers sent, so none goes missing.
+    /// Keep the requested grid while a grant is pending and either side's wider view afterward.
     pub(super) fn retained_radius(&self) -> Option<i32> {
-        self.retention.chunk_radius.map(|server| {
-            self.retention
-                .requested_radius
-                .map_or(server, |player| server.max(player))
+        self.retention
+            .chunk_radius
+            .max(self.retention.requested_radius)
+    }
+
+    /// Bound early ingress by the device maximum until settings, a publisher or a teleport arrives.
+    fn data_grid_radius(&self) -> Option<i32> {
+        self.retained_radius().or_else(|| {
+            (self.publisher.radius_chunks.is_none() && !self.publisher.provisional_rebase)
+                .then_some(i32::from(render_api::MAX_DEVICE_VIEW_DISTANCE_CHUNKS))
         })
     }
 
-    /// Reports whether the confirmed retention grid keeps `column`: the local
+    /// Reports whether the retention grid keeps `column`: the local
     /// player's view plus the server's published scope. The server does not
     /// resend a column it still publishes, so dropping one here leaves a
     /// permanent hole until the server's own view leaves and returns.
@@ -433,7 +526,7 @@ impl WorldStream {
     /// skipping each retained row interior, then marks each kept column still left unmarked.
     /// Polls resume between columns; no later ordered commit passes unfinished retention.
     pub(super) fn reevaluate_chunk_retention(&mut self) -> bool {
-        let grid_radius = self.retained_radius();
+        let grid_radius = self.data_grid_radius();
         if grid_radius.is_none() && !self.retention.retention_due {
             return false;
         }
@@ -464,6 +557,13 @@ impl WorldStream {
             self.retention.last_retention_radius = grid_radius;
             self.retention.retention_cursor = None;
             self.retention.retention_due = true;
+            if let Some(radius) = grid_radius {
+                self.retention.landing_columns.extend(
+                    self.publisher
+                        .early_columns
+                        .take_player_grid(center, radius),
+                );
+            }
         }
         let mut items = 0;
         while !self.maintenance_should_yield(items) {
@@ -479,6 +579,12 @@ impl WorldStream {
                     continue;
                 }
                 if self.revisit_edge_meshes(started) {
+                    self.finish_maintenance_item(started);
+                    items += 1;
+                    continue;
+                }
+                if let Some(column) = self.retention.landing_columns.pop_front() {
+                    self.apply_early_column(column);
                     self.finish_maintenance_item(started);
                     items += 1;
                     continue;
@@ -643,7 +749,7 @@ impl WorldStream {
         if !self.budget.between_frames_service {
             return self.reevaluate_chunk_retention();
         }
-        let Some(radius) = self.retained_radius() else {
+        let Some(radius) = self.data_grid_radius() else {
             return false;
         };
         let center = self.player_chunk();
@@ -717,15 +823,13 @@ impl WorldStream {
         i64::from(key.x).abs_diff(i64::from(center_x)) <= radius
             && i64::from(key.z).abs_diff(i64::from(center_z)) <= radius
     }
-    /// Reports whether inbound world data belongs to either server-established
-    /// interest scope. Publisher scope remains the control/rebase authority;
-    /// the confirmed player grid independently retains ordinary world data.
+    /// Inbound data can belong to the publisher scope or the player's moving grid.
     pub(super) fn column_is_data_interesting(&self, key: ChunkKey) -> bool {
         if key.dimension != self.authority.current_dimension() {
             return false;
         }
         self.column_is_active(key)
-            || self.retained_radius().is_some_and(|radius| {
+            || self.data_grid_radius().is_some_and(|radius| {
                 let player = self.player_chunk();
                 chunk_in_view(
                     radius.clamp(0, MAX_VIEW_RADIUS_CHUNKS),

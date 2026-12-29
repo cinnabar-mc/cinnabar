@@ -144,6 +144,37 @@ cargo run -p devtool --locked -- verify-affected --base origin/main
 
 Contributor rules are in [AGENTS.md](AGENTS.md) and [docs/agents/](docs/agents/).
 
+## Sponsors
+
+Cinnabar's development is sponsored by:
+
+<table>
+  <tbody>
+    <tr>
+      <td align="center" valign="middle" width="50%">
+        <a href="https://clutchd.gg">
+          <picture>
+            <source media="(prefers-color-scheme: dark)" srcset=".github/sponsors/clutchd-dark.svg">
+            <img alt="Clutchd" src=".github/sponsors/clutchd-light.svg" height="32">
+          </picture>
+        </a>
+        <br>
+        <sub>Free game clip recorder for Windows</sub>
+      </td>
+      <td align="center" valign="middle" width="50%">
+        <a href="https://warmrack.dev">
+          <picture>
+            <source media="(prefers-color-scheme: dark)" srcset=".github/sponsors/warmrack-dark.svg">
+            <img alt="warmrack" src=".github/sponsors/warmrack-light.svg" height="32">
+          </picture>
+        </a>
+        <br>
+        <sub>Hosted compute for developers and their agents</sub>
+      </td>
+    </tr>
+  </tbody>
+</table>
+
 ## Star history
 
 [![Star history chart](https://api.star-history.com/svg?repos=cinnabar-mc/cinnabar&type=Date)](https://star-history.com/#cinnabar-mc/cinnabar&Date)

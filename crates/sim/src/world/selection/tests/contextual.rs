@@ -315,6 +315,51 @@ fn interaction_ray_enforces_pick_context_instead_of_movement_occupancy() {
     }
 }
 
+/// An item that picks liquids meets the liquid around the eyes at any depth, where the look leaves
+/// that cell. Flowing liquid anywhere else stays transparent to it.
+#[test]
+fn a_liquid_pick_from_inside_flowing_liquid_hits_the_cell_of_the_eyes() {
+    for space in [CollisionIdSpace::Sequential, CollisionIdSpace::Hashed] {
+        let mut water = shapes(SelectionContext::Static, vec![UNIT], vec![]);
+        water.pick_rule = PickRule::LiquidSource;
+        let (store, mut registry, id) = fixture(space, &water);
+        registry.set_flow_facts(
+            id,
+            crate::world::FlowBlockFacts {
+                blocks_motion: false,
+                is_solid: false,
+                blocked_faces: 0,
+                allowed_faces: 0x3f,
+                stairs: false,
+                liquid_depth: Some(8),
+            },
+        );
+        let pitch = 70.0_f64.to_radians();
+        let up = Vec3::new(0.0, pitch.sin(), pitch.cos());
+        let pick = |liquids: bool, eye: Vec3| {
+            let context = PickContext {
+                liquids,
+                ..Default::default()
+            };
+            let view = PaletteWorld::new(&store, &registry, 0, context);
+            let hit = view.block_interaction_ray_current(eye, up, 5.0).unwrap();
+            (hit, view.liquid_sensitive())
+        };
+        let inside = Vec3::new(0.5, 0.620_01, 0.471_355_62);
+        let (hit, sensitive) = pick(true, inside);
+        let hit = hit.expect("the liquid around the eyes");
+        assert!(sensitive);
+        assert_eq!((hit.block_pos, hit.face), ([0; 3], 1));
+        assert_eq!(hit.hit_local.y, 1.0);
+        assert!((hit.hit_local.z - 0.609_707).abs() < 1.0e-4);
+        let (hit, sensitive) = pick(false, inside);
+        assert!(hit.is_none() && sensitive);
+        for liquids in [false, true] {
+            assert!(pick(liquids, Vec3::new(0.5, -0.5, 0.2)).0.is_none());
+        }
+    }
+}
+
 #[test]
 fn moving_ray_hits_geometry_outside_its_owner_cell() {
     for space in [CollisionIdSpace::Sequential, CollisionIdSpace::Hashed] {

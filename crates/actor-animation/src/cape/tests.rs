@@ -108,7 +108,7 @@ fn admission_and_in_flight_work_are_bounded() {
     queue.finish_fixture_batch();
     queue.submit();
     queue.finish_fixture_batch();
-    assert_eq!(queue.source_bytes, batch * 2 * sources[0].rgba8.len());
+    assert_eq!(queue.entries.len(), batch * 2);
 }
 
 #[test]
@@ -127,7 +127,6 @@ fn worker_cache_turnover_and_hidden_sources_stay_bounded() {
         queue.begin_frame();
     }
     assert!(queue.entries.is_empty());
-    assert_eq!(queue.source_bytes, 0);
     queue.request(&source);
     queue.submit();
     queue.finish_fixture_batch();
@@ -214,4 +213,27 @@ fn retired_owner_cannot_publish_into_a_new_queue() {
     next.submit();
     next.finish_fixture_batch();
     assert!(next.request(&source).is_some());
+}
+
+/// A refused source draws no cape, so every rendered player's largest cape is admitted.
+#[test]
+fn a_rendered_crowd_of_the_largest_capes_is_admitted_in_full() {
+    // Capes share one raster and differ in shape, so each is its own source.
+    let rgba8: Arc<[u8]> = vec![0; 1024 * 512 * 4].into();
+    let sources: Vec<_> = (0..render_model::MAX_RENDERED_PLAYERS)
+        .map(|player| CapeImage {
+            width: 1024 + player as u32,
+            height: 512,
+            rgba8: Arc::clone(&rgba8),
+        })
+        .collect();
+    let mut queue = CapePreparationQueue::default();
+    for batch in sources.chunks(super::super::skin::queue::MAX_SKIN_PREPARATIONS_PER_PASS) {
+        for source in batch {
+            assert!(queue.request(source).is_none());
+        }
+        assert_eq!(queue.queued.len(), batch.len());
+        queue.queued.clear();
+    }
+    assert_eq!(queue.entries.len(), sources.len());
 }
