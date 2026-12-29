@@ -151,57 +151,6 @@ fn restore_staged(staged: &Path, file: &Path) -> std::io::Result<()> {
     path.persist_noclobber(file).map_err(|error| error.error)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[cfg(windows)]
-    #[test]
-    fn a_locked_staged_companion_reports_its_recovery_directory() {
-        use std::os::windows::fs::OpenOptionsExt;
-
-        let root = tempfile::tempdir().unwrap();
-        let staging = tempfile::tempdir_in(root.path()).unwrap();
-        let directory = staging.path().to_owned();
-        let companion = directory.join("guest.wasm.documents");
-        fs::write(&companion, b"private").unwrap();
-        let lock = fs::File::options()
-            .read(true)
-            .share_mode(0)
-            .open(&companion)
-            .unwrap();
-        let error = finish_removal(staging).unwrap_err();
-        drop(lock);
-        assert!(error.contains(&directory.display().to_string()), "{error}");
-        assert_eq!(fs::read(companion).unwrap(), b"private");
-    }
-
-    #[test]
-    fn rollback_keeps_a_replacement_and_restores_other_files() {
-        let root = tempfile::tempdir().unwrap();
-        let staging = tempfile::tempdir_in(root.path()).unwrap();
-        let component = root.path().join("guest.wasm");
-        let companion = root.path().join("guest.settings.json");
-        let original_component = staging.path().join("guest.wasm");
-        let original_companion = staging.path().join("guest.settings.json");
-        fs::write(&original_component, b"original component").unwrap();
-        fs::write(&original_companion, b"original companion").unwrap();
-        fs::write(&companion, b"new companion").unwrap();
-        let moved = [
-            (original_component, component.as_path()),
-            (original_companion.clone(), companion.as_path()),
-        ];
-        let error = rollback_removal(staging, &moved, "removal failed".into());
-        assert!(error.contains("Its files remain in"));
-        assert_eq!(fs::read(&component).unwrap(), b"original component");
-        assert_eq!(fs::read(&companion).unwrap(), b"new companion");
-        assert_eq!(
-            fs::read(&original_companion).unwrap(),
-            b"original companion"
-        );
-    }
-}
-
 /// Recognizes the component extension accepted by the Mods tab.
 fn is_component(path: &Path) -> bool {
     path.extension()
@@ -258,4 +207,55 @@ pub(super) fn file_identity(path: &Path, metadata: &fs::Metadata) -> u64 {
     }
     let digest = digest.finalize();
     u64::from_le_bytes(digest[..8].try_into().expect("eight digest bytes"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn a_locked_staged_companion_reports_its_recovery_directory() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let root = tempfile::tempdir().unwrap();
+        let staging = tempfile::tempdir_in(root.path()).unwrap();
+        let directory = staging.path().to_owned();
+        let companion = directory.join("guest.wasm.documents");
+        fs::write(&companion, b"private").unwrap();
+        let lock = fs::File::options()
+            .read(true)
+            .share_mode(0)
+            .open(&companion)
+            .unwrap();
+        let error = finish_removal(staging).unwrap_err();
+        drop(lock);
+        assert!(error.contains(&directory.display().to_string()), "{error}");
+        assert_eq!(fs::read(companion).unwrap(), b"private");
+    }
+
+    #[test]
+    fn rollback_keeps_a_replacement_and_restores_other_files() {
+        let root = tempfile::tempdir().unwrap();
+        let staging = tempfile::tempdir_in(root.path()).unwrap();
+        let component = root.path().join("guest.wasm");
+        let companion = root.path().join("guest.settings.json");
+        let original_component = staging.path().join("guest.wasm");
+        let original_companion = staging.path().join("guest.settings.json");
+        fs::write(&original_component, b"original component").unwrap();
+        fs::write(&original_companion, b"original companion").unwrap();
+        fs::write(&companion, b"new companion").unwrap();
+        let moved = [
+            (original_component, component.as_path()),
+            (original_companion.clone(), companion.as_path()),
+        ];
+        let error = rollback_removal(staging, &moved, "removal failed".into());
+        assert!(error.contains("Its files remain in"));
+        assert_eq!(fs::read(&component).unwrap(), b"original component");
+        assert_eq!(fs::read(&companion).unwrap(), b"new companion");
+        assert_eq!(
+            fs::read(&original_companion).unwrap(),
+            b"original companion"
+        );
+    }
 }
