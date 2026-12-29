@@ -1156,9 +1156,9 @@ interface item-use {
     pulse-use: func() -> result<_, string>;
 }
 
-/// Bounded reads of the terrain the client has loaded: regions and block searches near the player,
-/// and whole columns at any distance. The queries a callback reads become its subscriptions, which
-/// the client samples before later frames, so a new query reads `pending` first. A deferred callback
+/// Bounded reads of loaded regions, block changes and searches near the player, and whole
+/// columns at any distance. Each successful frame replaces its subscriptions with the
+/// queries it read. New region samples start pending and change batches start empty. A deferred callback
 /// keeps its subscriptions. Unknown terrain is never reported as air.
 /// Grants: `terrain`.
 interface terrain {
@@ -1182,6 +1182,18 @@ interface terrain {
     flags geometry { collision, selection }
     /// Inclusive minimum and exclusive maximum; each extent is 1 to `MAX_TERRAIN_EXTENT` blocks.
     record region-query { min: position, max: position, geometry: geometry }
+    /// Loaded block edits since the last successful read of these bounds.
+    /// Sequence counts positions including any lost to overflow.
+    record block-changes {
+        session: u64,
+        dimension: s32,
+        sequence: u64,
+        overflow: bool,
+        positions: list<position>,
+    }
+    /// Requires terrain. Renew each frame with inclusive min and exclusive max.
+    /// A new subscription starts empty. Chunk loads and unchanged writes are excluded.
+    read-block-changes: func(min: position, max: position) -> result<block-changes, read-error>;
     /// Identifies one sample of one query; an equal stamp means identical contents.
     record stamp { session: u64, dimension: s32, registry: u64, revision: u64 }
     /// Available block contact properties; missing physics remains absent on the block state.

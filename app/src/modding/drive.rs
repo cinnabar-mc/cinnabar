@@ -43,7 +43,7 @@ pub(super) struct ModObservation<'w, 's> {
 )]
 pub(super) fn drive_mod(
     player_runtime: bevy::prelude::Res<client_state::PlayerRuntime>,
-    extension: Option<ResMut<ModRuntime>>,
+    mut extension: Option<ResMut<ModRuntime>>,
     keys: Res<ButtonInput<KeyCode>>,
     focus: Option<Res<client_state::CursorFocus>>,
     driven: Option<Res<client_state::DrivenInput>>,
@@ -137,6 +137,23 @@ pub(super) fn drive_mod(
     gameplay.synchronize_jump_scope(movement_allowed && captured && !absorbed, &ui);
     let menu_open = menu.as_deref().is_some_and(MenuRuntime::is_visible);
     screen_input.modifiers(focused && !menu_open);
+    // Both inactive paths below skip callback publication. Discard subscriptions
+    // as well as listeners so resuming cannot silently bridge an unobserved interval.
+    if extension.as_ref().is_none_or(|runtime| runtime.suspended)
+        || time_override.is_none()
+        || interaction.is_none()
+    {
+        if std::mem::take(&mut terrain.watching_blocks)
+            && let Some(runtime) = extension.as_deref_mut()
+        {
+            for host in runtime.hosts.iter_mut() {
+                host.observe_block_changes(None, |_, _, _| {});
+            }
+        }
+        if let Some(stream) = gameplay.world.as_ref().and_then(|world| world.stream()) {
+            stream.clear_block_observers();
+        }
+    }
     let (Some(mut extension), Some(mut time_override), Some(mut interaction)) =
         (extension, time_override, interaction)
     else {
@@ -435,8 +452,11 @@ pub(super) fn drive_mod(
         }
         warn!("Cinnabar extension callback failed: {error}");
     }
+    terrain.watching_blocks = false;
     for index in 0..extension.hosts.host_count() {
-        for message in extension.hosts.host_mut(index).take_local_messages() {
+        let host = extension.hosts.host_mut(index);
+        terrain.watching_blocks |= host.has_block_watches();
+        for message in host.take_local_messages() {
             ui.push_local_chat_line(
                 message.into(),
                 u64::try_from(time.elapsed().as_millis()).unwrap_or(u64::MAX),
@@ -444,6 +464,21 @@ pub(super) fn drive_mod(
         }
     }
 
+    // Attach newly committed subscriptions before releasing the stream to the next edit.
+    let block_scope = world_observation
+        .as_ref()
+        .map(|world| (world.session, world.dimension));
+    if let Some(stream) = gameplay.world.as_ref().and_then(|world| world.stream()) {
+        if terrain.watching_blocks {
+            stream.set_block_observers(|register| {
+                for host in extension.hosts.iter_mut() {
+                    host.observe_block_changes(block_scope, &mut *register);
+                }
+            });
+        } else {
+            stream.clear_block_observers();
+        }
+    }
     if let Some(watcher) = watcher.as_ref() {
         watcher.remember_settings(Some(&extension));
     }
@@ -858,138 +893,4 @@ mod act_tests;
 mod idle_presentation_tests;
 
 #[cfg(test)]
-mod pointer_observation_tests {
-    use super::{container_pointer_available, observed_container_screen, pointer_focus_available};
-    /// A default personal layout is not evidence that its inventory is open.
-    #[test]
-    fn container_observation_follows_inventory_lifetime() {
-        let mut player = player_state::PlayerState::new(1);
-        let mut ui = client_ui::test_support::inventory_session(&mut player);
-        assert_eq!(observed_container_screen(&player, &ui), None);
-        ui.toggle_inventory(&mut player, None);
-        assert_eq!(
-            observed_container_screen(&player, &ui),
-            Some("crafting.inventory_screen")
-        );
-        ui.toggle_inventory(&mut player, None);
-        assert_eq!(observed_container_screen(&player, &ui), None);
-    }
-    /// Suspended focus and modal owners cannot receive a container-scoped pointer move.
-    #[test]
-    fn container_pointer_respects_focus_and_modals() {
-        let mut player = player_state::PlayerState::new(1);
-        let mut ui = client_ui::test_support::inventory_session(&mut player);
-        ui.toggle_inventory(&mut player, None);
-        let mut presentation = client_ui::ui_runtime::presentation::UiPresentationRuntime::new(
-            ui_engine::test_support::fixture_font(),
-        )
-        .unwrap();
-        assert!(container_pointer_available(
-            &player,
-            &ui,
-            &presentation,
-            false,
-            true
-        ));
-        let mut focus = client_state::CursorFocus(Default::default());
-        focus.occlusion_changed(true);
-        assert!(!pointer_focus_available(true, Some(&focus), false));
-        assert!(pointer_focus_available(false, Some(&focus), true));
-        assert!(!container_pointer_available(
-            &player,
-            &ui,
-            &presentation,
-            false,
-            focus.available()
-        ));
-        focus.occlusion_changed(false);
-        focus.begin_frame(true);
-        focus.focus_changed(false);
-        focus.focus_changed(true);
-        assert!(!container_pointer_available(
-            &player,
-            &ui,
-            &presentation,
-            false,
-            focus.available()
-        ));
-        assert!(!container_pointer_available(
-            &player,
-            &ui,
-            &presentation,
-            true,
-            true
-        ));
-        let mut modal = server_experience::screen::Modal::default();
-        modal.open(Some("ui/fixture.json".into()));
-        let files = std::sync::Arc::new(server_experience::screen::Files::default());
-        presentation.set_experience_modal(Some(mod_ui::experience_modal::ExperienceModal {
-            bundle: "fixture",
-            files: &files,
-            modal: &modal,
-        }));
-        assert!(!container_pointer_available(
-            &player,
-            &ui,
-            &presentation,
-            false,
-            true
-        ));
-    }
-    /// A server form admitted over a non-menu container owns the pointer instead.
-    #[test]
-    fn container_pointer_excludes_overlaid_server_forms() {
-        use client_ui::ui_runtime::scene_stack::ScreenSettingsTable;
-        let mut player = player_state::PlayerState::new(1);
-        let mut ui = client_ui::test_support::inventory_session(&mut player);
-        let mut catalog = json_ui::Catalog::default();
-        catalog.overlay_text("ui/container.json", r#"{"namespace":"crafting","inventory_screen":{"type":"screen","is_showing_menu":false}}"#);
-        ui.observe_presentation(
-            None,
-            std::sync::Arc::new(ScreenSettingsTable::resolve(
-                &catalog,
-                &json_ui::Context::default(),
-                ["crafting.inventory_screen"],
-            )),
-        );
-        ui.toggle_inventory(&mut player, None);
-        let presentation = client_ui::ui_runtime::presentation::UiPresentationRuntime::new(
-            ui_engine::test_support::fixture_font(),
-        )
-        .unwrap();
-        assert!(container_pointer_available(
-            &player,
-            &ui,
-            &presentation,
-            false,
-            true
-        ));
-        ui.apply(
-            &mut player,
-            client_ui::ui_runtime::SequencedUiEvent {
-                session_id: 1,
-                fifo_sequence: 1,
-                local_millis: 1,
-                server_tick: None,
-                event: protocol::UiEvent::Form(protocol::FormRequestEvent {
-                    form_id: 3,
-                    kind: protocol::FormKind::Menu,
-                    title: None,
-                    json: "{}".into(),
-                    model: protocol::ServerFormModel::Unsupported(
-                        protocol::UnsupportedForm::Family,
-                    ),
-                }),
-            },
-        )
-        .unwrap();
-        assert!(ui.server_forms().active().is_some());
-        assert!(!container_pointer_available(
-            &player,
-            &ui,
-            &presentation,
-            false,
-            true
-        ));
-    }
-}
+mod pointer_observation_tests;
