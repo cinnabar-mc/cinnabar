@@ -42,8 +42,7 @@ fn offhand_draw_and_charge_follow_the_same_predictions_as_attacks() {
         2,
         stack(ARROW),
     );
-    let off = ContainerIdentity::window(protocol::OFFHAND_WINDOW_ID);
-    publish(&mut player, &mut ui, 3, off, 0, charged_stack());
+    publish(&mut player, &mut ui, 3, OFFHAND_SLOT, 0, charged_stack());
     let mut runtime = ItemUseRuntime::default();
     let input = |runtime: &ItemUseRuntime, tick| {
         let main = use_frame(&player, &stream, &ui, tick);
@@ -84,7 +83,7 @@ fn offhand_draw_and_charge_follow_the_same_predictions_as_attacks() {
     assert_eq!(loaded.for_hand(true).animation_frame, 4);
     assert!(loaded.for_hand(true).hand_charged);
     assert!(!loaded.for_hand(false).hand_charged);
-    publish(&mut player, &mut ui, 4, off, 0, stack(BOW));
+    publish(&mut player, &mut ui, 4, OFFHAND_SLOT, 0, stack(BOW));
     let corrected = runtime.render_input(&player, &stream, &ui, 67, 0.0);
     assert_eq!(corrected.for_hand(true).animation_frame, 0);
     assert!(!corrected.for_hand(true).hand_charged);
