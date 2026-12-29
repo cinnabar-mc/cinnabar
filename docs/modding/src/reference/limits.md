@@ -149,10 +149,13 @@ The guest's `budget.remaining-fuel` reports its cumulative invocation allowance 
 | `mod_api::MAX_PLAYER_STATE_NAME_BYTES` | 32 | Bytes per ability, movement state or game mode name. |
 | `mod_api::MAX_PLAYER_STATE_EFFECTS` | 32 | Effects per player snapshot. |
 | `mod_api::MAX_ITEM_IDENTIFIER_BYTES` | 128 | Item identifier bytes. |
+| `mod_api::MAX_TERRAIN_CALLS` | 8 | Terrain call attempts per callback. |
+| `mod_api::MAX_TERRAIN_CHANGE_EXTENT` | 128 | Block-change box extent per axis in blocks. |
+| `mod_api::MAX_TERRAIN_CHANGES` | 256 | Block positions per change subscription between successful reads. |
 | `mod_api::MAX_TERRAIN_EXTENT` | 16 | Region extent per axis in blocks. |
 | `mod_api::MAX_TERRAIN_CELLS` | 4096 | Cells per region query. |
-| `mod_api::MAX_TERRAIN_QUERIES` | 4 | Distinct region, block-search, column-list and column subscriptions per frame. |
-| `mod_api::MAX_TERRAIN_DISTANCE` | 128 | Region and block-search distance per axis from the player, in blocks. Column reads have none. |
+| `mod_api::MAX_TERRAIN_QUERIES` | 4 | Distinct region, block-change, block-search, column-list and column subscriptions per frame. |
+| `mod_api::MAX_TERRAIN_DISTANCE` | 128 | Region, block-change and block-search distance per axis from the player, in blocks. Column reads have none. |
 | `mod_api::MAX_TERRAIN_FRAME_CELLS` | 8192 | Changed cells re-sampled per frame across all mods. |
 | `mod_api::MAX_TERRAIN_BOXES` | 4096 | Distinct boxes per region. |
 | `mod_api::MAX_TERRAIN_METADATA_BYTES` | 262144 | Region metadata bytes. |
