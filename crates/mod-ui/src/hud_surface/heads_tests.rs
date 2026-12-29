@@ -187,3 +187,41 @@ fn hidden_pages_reserve_no_portraits_until_they_draw() {
     assert_eq!(paint(&mut harness, &mut ui, &faces), 2);
     assert_eq!(harness.engine.textures.lock().images().len(), 2);
 }
+
+#[test]
+fn a_reopened_prepared_panel_cannot_show_a_face_after_players_is_revoked() {
+    let (mut harness, mut ui) = (Harness::new(), ModUi::default());
+    let surface = hud(
+        json!([{"a":picture("#a", true)}]),
+        json!({"#a":{"player_head":7}}),
+    );
+    // Another owner keeps the same portrait resident throughout the permission change.
+    publish(&mut ui, &[(OTHER, 1, &surface)]);
+    let first = face(8, 200);
+    let mut panel = crate::test_support::sample_panel();
+    panel.controls.clear();
+    panel.surface = (*surface).clone();
+    let bundle = ui::mod_panel::PanelBundle {
+        panel: panel.clone(),
+        surfaces: Default::default(),
+        control_schemas: Default::default(),
+    }
+    .validated()
+    .unwrap();
+    let prepared = crate::PreparedPanelUi::prepare(Arc::new(bundle)).unwrap();
+    for players in [true, false, true] {
+        ui.set_prepared_mod_panel(OWNER, Arc::clone(&prepared), &panel)
+            .unwrap();
+        ui.set_mod_panel_actor_authority(ActorAuthority {
+            players,
+            entities: false,
+        });
+        ui.set_mod_panel_open(true);
+        ui.set_player_heads(|_| Some(&first));
+        ui.prepare_player_heads(&harness.engine);
+        harness.paint(&mut ui, true);
+        assert_eq!(!harness.painted().is_empty(), players);
+        assert!(!ui.set_mod_panel(OTHER, None).unwrap());
+        assert!(ui.set_mod_panel(OWNER, None).unwrap());
+    }
+}

@@ -120,11 +120,22 @@ impl Instance {
         panel_bundle: Option<Arc<ui::mod_panel::ValidPanelBundle>>,
         policy: Option<mod_api::drawing::DrawingSession>,
     ) -> Result<Self> {
+        let state = Self::initial_state(grants, settings, declared, panel_bundle, policy);
+        Self::from_component(engine, component, state)
+    }
+
+    /// Prepares host state before a fresh or replacement guest can observe its panel.
+    fn initial_state(
+        grants: ModGrants,
+        settings: String,
+        declared: Declared,
+        panel_bundle: Option<Arc<ui::mod_panel::ValidPanelBundle>>,
+        policy: Option<mod_api::drawing::DrawingSession>,
+    ) -> State {
         let grants = policy.map_or_else(
             || grants.clone(),
             |session| grants.for_drawing_session(session),
         );
-        let mut linker = linker(engine)?;
         let mut state = State::new(grants, settings, declared);
         state.drawing_policy = policy;
         if let Some(mut session) = policy {
@@ -136,6 +147,12 @@ impl Instance {
             state.render.masks.bind(session);
         }
         state.controls.bundle = panel_bundle.filter(|_| state.grants.controls);
+        state
+    }
+
+    /// Links the guest after applying admission and world lifetime rules.
+    fn from_component(engine: &Engine, component: &Component, state: State) -> Result<Self> {
+        let mut linker = linker(engine)?;
         super::legacy_input::link(engine, component, &mut linker)?;
         let pre = linker.instantiate_pre(component)?;
         exports::Exports::check(&pre)?;
@@ -228,15 +245,17 @@ impl Instance {
             );
         }
         let timing = self.callback_timing();
-        let candidate = Self::new_with_drawing_policy(
-            engine,
-            component,
+        let previous = self.store.data();
+        let mut state = Self::initial_state(
             grants,
             settings,
             declared,
             panel_bundle,
-            self.store.data().drawing_policy,
+            previous.drawing_policy,
         );
+        // Reloading code cannot re-admit the bundle's references into a different world.
+        state.controls.bundle_world_ended = previous.controls.bundle_world_ended;
+        let candidate = Self::from_component(engine, component, state);
         self.charge_callback_time(timing);
         let mut candidate = candidate?;
         candidate.callback_budget = budget;

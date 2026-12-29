@@ -265,6 +265,26 @@ mod tests {
     }
 
     #[test]
+    fn yielding_two_portrait_pages_clears_the_page_no_native_image_reuses() {
+        let mut atlas = ServerAtlas::new(&[], None, 2);
+        atlas.begin_frame();
+        paint(&mut atlas, &faces(0..2, PAGE_SIDE));
+        assert_eq!(atlas.images().len(), 2);
+        atlas.set_local_player_head(images(50).values().next());
+        atlas.require([LOCAL_PLAYER_HEAD]);
+        assert!(atlas.placement(LOCAL_PLAYER_HEAD).is_none());
+        atlas.take_dirty();
+        atlas.begin_frame();
+        assert!(atlas.take_dirty());
+        assert!(atlas.images().iter().all(UiTexturePage::is_blank));
+        atlas.require([LOCAL_PLAYER_HEAD]);
+        let used = usize::from(atlas.placement(LOCAL_PLAYER_HEAD).unwrap().page);
+        atlas.set_surface_heads(&BTreeMap::new());
+        assert!(!atlas.images()[used].is_blank());
+        assert!(atlas.images()[1 - used].is_blank());
+    }
+
+    #[test]
     fn an_unusable_replacement_removes_only_that_surface_head() {
         let mut atlas = ServerAtlas::new(&[], None, 2);
         let mut heads = faces(0..2, 8);

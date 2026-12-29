@@ -97,7 +97,7 @@ pub(super) struct ControlState {
     pub panel: Option<Arc<Panel>>,
     pub bundle: Option<Arc<ValidPanelBundle>>,
     /// The bundle's world references named a world that has since ended.
-    bundle_world_ended: bool,
+    pub(super) bundle_world_ended: bool,
     pub open: bool,
     pub open_requested: bool,
     pub open_order: u64,

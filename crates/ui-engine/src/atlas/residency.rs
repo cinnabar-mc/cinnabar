@@ -169,6 +169,10 @@ impl Residency {
             for index in 0..self.pages.len() {
                 if self.pages[index].heads {
                     self.empty(index, false);
+                    // The next request may reuse only some of the yielded pages.
+                    let page = &mut self.pages[index];
+                    page.image = page.canvas.publish();
+                    self.images[index] = page.image.clone();
                 }
             }
         }

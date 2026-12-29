@@ -141,10 +141,15 @@ impl ModUi {
         panel: Option<&Panel>,
     ) -> Result<bool, String> {
         let Some(panel) = panel else {
-            return Ok(self
-                .mod_panel
-                .take_if(|panel| panel.owner == owner)
-                .is_some());
+            let Some(removed) = self.mod_panel.take_if(|panel| panel.owner == owner) else {
+                return Ok(false);
+            };
+            if !removed.heads.is_empty()
+                && let Some(prepared) = self.prepared_panel_ui.get_mut(&owner)
+            {
+                prepared.restart_bindings();
+            }
+            return Ok(true);
         };
         if self
             .mod_panel

@@ -12,6 +12,7 @@ impl ServerAtlas {
     pub fn begin_frame(&mut self) {
         self.residency.frame_starts = Some([self.protected(), self.residency.clock + 1]);
         if self.residency.yield_heads() {
+            self.dirty = true;
             self.revision.bump();
         }
         self.slots.begin_frame();
