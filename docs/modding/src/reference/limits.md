@@ -68,6 +68,7 @@ The guest's `budget.remaining-fuel` reports its cumulative invocation allowance 
 
 | Constant | Value | Scope |
 | --- | ---: | --- |
+| `mod_api::MAX_GAMEPLAY_READS` | 8 | Combined frame, movement, camera pose, projection, perspective and damage shake reads per callback. |
 | `mod_api::MAX_SELECTED_SLOT_READS` | 8 | Selected-slot reads per callback, apart from the player-state read allowance. |
 | `mod_api::MAX_INPUT_BINDINGS_PER_READ` | 16 | Physical binding entries copied per read. |
 | `mod_api::MAX_INPUT_BINDING_WRITES` | 8 | Actions whose player binding changes may await application at once. |
