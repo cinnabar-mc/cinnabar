@@ -82,7 +82,7 @@ impl Snapshots {
         world: Option<&mod_host::WorldObservation>,
         player: &player_state::PlayerState,
         ui: &UiRuntimeResource,
-        presentation: &UiPresentationResource,
+        presentation: &mut UiPresentationResource,
     ) -> Option<Arc<mod_host::display::Display>> {
         let texts = world.map(|_| presentation.shown_texts(player, ui));
         self.display.capture(

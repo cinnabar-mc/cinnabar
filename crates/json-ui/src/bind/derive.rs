@@ -60,10 +60,17 @@ impl BindState {
             return false;
         };
         let key = key_hash(KEY_ROOT, key.as_bytes());
-        let Some(text) = super::reuse::find(tree, key)
-            .and_then(|label| label.src.prop("text"))
-            .and_then(serde_json::Value::as_str)
-        else {
+        let Some(label) = super::reuse::find(tree, key) else {
+            return false;
+        };
+        if input.starts_with('$') {
+            return label
+                .src
+                .prop(crate::hud::TEXT_SOURCE)
+                .and_then(serde_json::Value::as_str)
+                == Some(input);
+        }
+        let Some(text) = label.src.prop("text").and_then(serde_json::Value::as_str) else {
             return false;
         };
         // Each property to explain, with the control whose bag holds it.

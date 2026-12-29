@@ -567,6 +567,15 @@ fn build_properties(
         if control_ids_consumed && key == "control_ids" {
             continue;
         }
+        // Preserve the original HUD text source before factory variables become literals.
+        if key == "text"
+            && matches!(
+                value.as_str(),
+                Some("$title_text" | "$subtitle_text" | "$actionbar_text")
+            )
+        {
+            properties.insert(crate::hud::TEXT_SOURCE.to_owned(), value.clone());
+        }
         properties.insert(key.clone(), substitute(value, env, missing));
     }
     if let Some(value) = texture::selected(&control.props) {

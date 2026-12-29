@@ -444,6 +444,11 @@ impl CachedScreen {
         self.binding.text_derives_from(key, input)
     }
 
+    /// Identity for projections of the current draw list. Keep only a weak reference.
+    pub fn shared_nodes(&self) -> Option<&Arc<[json_ui::DrawNode]>> {
+        self.laid.as_ref().map(|laid| &laid.render.nodes)
+    }
+
     /// The last laid-out draw nodes, in virtual px.
     pub fn nodes(&self) -> &[json_ui::DrawNode] {
         self.laid

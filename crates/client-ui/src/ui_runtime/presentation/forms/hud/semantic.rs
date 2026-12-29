@@ -25,6 +25,7 @@ fn hud_durability(player: &player_state::PlayerState, durability: Option<f32>) -
 #[derive(Default)]
 pub(in crate::ui_runtime::presentation) struct SemanticHud {
     pub(super) model: HudModel,
+    pub(super) shown: super::shown::Cache,
     pub(in crate::ui_runtime::presentation) icons: Vec<IconRef>,
     session: Option<u64>,
     catalog: Option<Arc<Catalog>>,

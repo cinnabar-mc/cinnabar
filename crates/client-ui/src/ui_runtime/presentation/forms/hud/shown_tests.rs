@@ -57,6 +57,10 @@ impl Fixture {
         "fade_removed":{"anim_type":"alpha","from":1,"to":0,"duration":0.5,
             "destroy_at_end":"hud_actionbar_text"},
         "message":message,
+        "titles":{"type":"panel","controls":[
+            {"title":{"type":"label","text":"$title_text","localize":false}},
+            {"subtitle":{"type":"label","text":"$subtitle_text","localize":false,"anims":["@hud.stay"]}}
+        ]},
         "caption":label("#hud_title_text_string"),
         "popup":label("#item_text"),
         "jukebox":label("#jukebox_text"),
@@ -312,4 +316,53 @@ fn non_fast_forwarding_fades_follow_the_first_paint_without_advancing_it() {
     assert!(fixture.tick(3_600).actionbar.is_none());
     assert_eq!(fixture.presentation.form_animator().unwrap().uses(), uses);
     assert!(fixture.draw(3_600).actionbar.is_none());
+}
+
+#[test]
+fn a_shared_title_factory_tracks_each_variable_even_when_the_words_match() {
+    let mut fixture = Fixture::with(
+        json!([]),
+        json!([{"titles":created("hud_title_text_factory", json!({"hud_title_text":"@hud.titles"}))}]),
+    );
+    fixture.hud().set_subtitle("Arena".into(), 1, 100);
+    fixture.hud().set_title("Arena".into(), 2, 100);
+    let first = fixture.draw(100);
+    assert_eq!(first.title.as_deref(), Some("Arena"));
+    assert_eq!(first.subtitle.as_deref(), Some("Arena"));
+    let after = fixture.tick(1_700);
+    assert_eq!(after.title.as_deref(), Some("Arena"));
+    assert_eq!(after.subtitle, None);
+}
+
+#[test]
+fn a_caption_inside_the_factory_does_not_keep_a_faded_actionbar_alive() {
+    let mut fixture = Fixture::with_message(
+        json!({"type":"panel","controls":[
+            {"caption":{"type":"label","text":"Status","localize":false}},
+            {"message":{"type":"label","text":"$actionbar_text","localize":false,"anims":["@hud.stay"]}}
+        ]}),
+        json!([]),
+    );
+    fixture.hud().set_actionbar("Status".into(), 1, 100);
+    assert!(fixture.draw(100).actionbar.is_some());
+    assert_eq!(fixture.tick(1_700).actionbar, None);
+}
+
+#[test]
+fn retained_text_observations_allocate_nothing_on_settled_frames() {
+    let mut fixture = Fixture::new(json!([]));
+    fixture.hud().set_actionbar("Status".into(), 1, 100);
+    fixture.hud().set_tip("Hello".into(), 2, 100);
+    let expected = fixture.draw(100);
+    assert!(expected.actionbar.is_some() && expected.tip.is_some());
+    fixture.hud().expire(120);
+    let (_, allocations) = test_alloc::count(|| {
+        for _ in 0..8 {
+            let shown = fixture
+                .presentation
+                .shown_texts(&fixture.player, &fixture.runtime);
+            assert_eq!(shown, expected);
+        }
+    });
+    assert_eq!(allocations, 0);
 }

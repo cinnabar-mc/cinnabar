@@ -304,7 +304,7 @@ pub(super) fn drive_mod(
         world_observation.as_ref().filter(|_| readers.player),
         &player_runtime,
         &ui,
-        &presentation,
+        presentation.bypass_change_detection(),
     );
     // Screen events run callbacks before the frame's observations arrive.
     for host in extension.hosts.iter_mut() {

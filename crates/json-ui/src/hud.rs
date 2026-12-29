@@ -157,6 +157,8 @@ pub fn hud_context(base: &Context) -> Context {
         .with_flag("compress_hud_width", false)
 }
 
+/// Internal source of a factory label whose text was substituted during resolution.
+pub(crate) const TEXT_SOURCE: &str = "__hud_text_source";
 const TITLE_CLOCK: &str = "hud_title_text";
 const ACTIONBAR_CLOCK: &str = "hud_actionbar_text";
 const ITEM_NAME_CLOCK: &str = "item_name_text";
@@ -198,11 +200,20 @@ impl HudText {
         }
     }
 
-    /// Whether the control laid out at `key` is the factory instance created for this text alone,
-    /// or lies inside it. The title and subtitle share theirs, so neither owns it.
+    /// A variable substituted directly into the label by its factory.
+    pub fn variable(self) -> Option<&'static str> {
+        match self {
+            Self::Title => Some("$title_text"),
+            Self::Subtitle => Some("$subtitle_text"),
+            Self::ActionBar => Some("$actionbar_text"),
+            Self::Tip | Self::Popup | Self::JukeboxPopup => None,
+        }
+    }
+
+    /// Whether this draw lies inside the factory instance, shared by title and subtitle.
     pub fn holds(self, key: &str) -> bool {
         let name = match self {
-            Self::Title | Self::Subtitle => return false,
+            Self::Title | Self::Subtitle => TITLE_CLOCK,
             Self::ActionBar => ACTIONBAR_CLOCK,
             Self::Tip => TIP_CLOCK,
             Self::Popup => POPUP_CLOCK,
