@@ -43,6 +43,8 @@ impl MenuInputOwner {
 /// Every menu layer that is currently pending, whether or not another one hides it.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PendingLayers {
+    /// A live session is being checked above the paused route and its dialogs.
+    pub checking_connection: bool,
     /// A join is queued or in progress.
     pub connecting: bool,
     /// A local world is being prepared.
@@ -58,6 +60,9 @@ pub struct PendingLayers {
 impl PendingLayers {
     /// The top layer. Focus, Back and paint all resolve through this one order.
     pub fn owner(self) -> MenuInputOwner {
+        if self.checking_connection {
+            return MenuInputOwner::Screen;
+        }
         let progress = self.connecting || self.local_progress;
         if self.connecting && self.server_trust {
             MenuInputOwner::ServerTrust
@@ -83,6 +88,7 @@ impl MenuView {
     /// The layer this view paints on top and takes input for.
     pub fn input_owner(&self) -> MenuInputOwner {
         PendingLayers {
+            checking_connection: self.checking_connection,
             connecting: self.connecting,
             local_progress: self.local.progress.is_some(),
             server_trust: self.feeds.server_trust.is_some(),

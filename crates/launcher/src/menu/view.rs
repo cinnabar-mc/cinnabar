@@ -537,6 +537,8 @@ pub struct MenuView {
     /// Interactive sign-in may show waiting and recovery prompts over the current route.
     pub sign_in_requested: bool,
     pub connecting: bool,
+    /// A foregrounded world is waiting for its server to confirm the existing connection.
+    pub checking_connection: bool,
     pub dressing_room: std::sync::Arc<crate::dressing_room::DressingRoomView>,
     pub player_skin: Option<render_api::StandardSkin>,
     pub player_skin_model: crate::dressing_room::SkinModel,
@@ -733,7 +735,7 @@ impl MenuView {
 
     /// Whether the touch-control draft paints; a popup hides it until answered.
     pub fn touch_editor_uncovered(&self) -> bool {
-        self.touch_editor_open && !self.popup_open()
+        self.touch_editor_open && !self.checking_connection && !self.popup_open()
     }
 
     /// The layout preview to draw in place of Settings, unless another layer covers that screen.
@@ -822,6 +824,7 @@ impl MenuView {
             sign_in_browser: Default::default(),
             sign_in_requested: false,
             connecting: false,
+            checking_connection: false,
             dressing_room: Default::default(),
             player_skin: None,
             player_skin_model: Default::default(),

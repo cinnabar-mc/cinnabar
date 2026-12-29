@@ -231,6 +231,9 @@ impl MenuRuntime {
     }
 
     pub(super) fn move_directional_focus(&mut self, axis: SettingsFocusAxis, direction: i32) {
+        if self.play.checking_connection {
+            return;
+        }
         if !self.is_connecting()
             && matches!(self.nav.dialog, None | Some(MenuDialog::Accounts))
             && self.sign_in_focus().is_some()
@@ -439,6 +442,9 @@ impl MenuRuntime {
 
     /// The actions keyboard and gamepad focus cycles through on the layer that owns input.
     pub(super) fn focus_actions(&self) -> Vec<MenuAction> {
+        if self.play.checking_connection {
+            return vec![MenuAction::AddBack];
+        }
         match self.input_owner() {
             MenuInputOwner::ServerTrust => vec![
                 MenuAction::ServerTrust(true),

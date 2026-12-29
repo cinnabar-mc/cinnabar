@@ -146,6 +146,7 @@ struct MenuCatalog {
 #[derive(Debug)]
 struct MenuSession {
     retry_target: Option<reconnect::RetryTarget>,
+    checking_connection: bool,
     intents: SessionIntents,
     /// The session controller's last published state.
     session: SessionStatus,
@@ -245,7 +246,12 @@ impl MenuRuntime {
     }
 
     pub fn is_visible(&self) -> bool {
-        self.nav.visible
+        self.nav.visible || self.play.checking_connection
+    }
+
+    /// Covers the current gameplay or menu without changing the screen to return to.
+    pub fn set_checking_connection(&mut self, checking: bool) {
+        self.play.checking_connection = checking;
     }
 
     /// Settings retains the background of the launcher or world beneath it; pause, its invite
@@ -286,6 +292,10 @@ impl MenuRuntime {
     /// A join is queued or in progress.
     pub fn is_connecting(&self) -> bool {
         self.play.session.connecting || self.play.intents.join.is_some()
+    }
+
+    fn connection_progress_visible(&self) -> bool {
+        self.is_connecting() || self.play.checking_connection
     }
 
     pub fn observe_session(&mut self, status: SessionStatus) {
@@ -437,6 +447,12 @@ impl MenuRuntime {
     }
 
     pub fn activate(&mut self, action: MenuAction) {
+        if self.play.checking_connection {
+            if action == MenuAction::AddBack {
+                self.request_disconnect();
+            }
+            return;
+        }
         if self.dismiss_minecraft_import(action) {
             return;
         }

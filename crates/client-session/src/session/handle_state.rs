@@ -1,6 +1,19 @@
 use super::*;
 
 impl<P> NetworkHandle<P> {
+    /// Newly read core batches and decoded radius replies for this connection.
+    pub fn foreground_probe_progress(&self) -> (u64, u64) {
+        (
+            self.readiness_ingress
+                .received_batches
+                .as_ref()
+                .map_or(0, |counter| counter.load(Ordering::Relaxed)),
+            self.readiness_ingress
+                .radius_replies
+                .load(Ordering::Acquire),
+        )
+    }
+
     /// The pump queues its terminal control before dropping the command
     /// receiver. When both conditions hold, outbound producers must let the
     /// bounded control drain classify that close instead of racing it with a

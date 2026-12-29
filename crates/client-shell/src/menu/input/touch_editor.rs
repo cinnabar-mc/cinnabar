@@ -126,7 +126,7 @@ impl MenuRuntime {
 
     /// A draft owns input only while its settings surface remains unobstructed.
     pub(in crate::menu) fn touch_editor_active(&self) -> bool {
-        self.touch_editor_shown() && !self.navigation_popup_open()
+        self.touch_editor_shown() && !self.play.checking_connection && !self.navigation_popup_open()
     }
 }
 

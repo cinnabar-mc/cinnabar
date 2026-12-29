@@ -94,6 +94,14 @@ impl WorldIngress {
 }
 
 impl<R: bridge::FrameRead> PlaySession<R> {
+    /// Observe new core batches even while the world consumer is stalled.
+    pub fn track_received_batches(
+        &mut self,
+        counter: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    ) {
+        self.transport.track_received_batches(counter);
+    }
+
     /// Buffers raw core frames while the world consumer is full. Decoding resumes in wire
     /// order when the caller receives again. Reading stops at the shared byte bound or the
     /// session's terminal message; cancelling this wait retains every complete frame read.

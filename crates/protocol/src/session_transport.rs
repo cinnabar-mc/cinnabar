@@ -3,6 +3,7 @@ use std::future::{Future, poll_fn};
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::Path;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, ready};
 
@@ -61,6 +62,7 @@ pub(crate) enum Terminal {
 /// [`crate::packet_tap`] for what that time measures), and each sent packet once.
 pub(crate) struct SessionTransport<R = FramedReader> {
     reader: R,
+    received_batches: Option<Arc<AtomicU64>>,
     timers: bridge::tasks::Timers,
     writer: BatchWriter,
     relay: Option<RelayLink>,
@@ -156,6 +158,7 @@ impl<R: bridge::FrameRead> SessionTransport<R> {
     ) -> Self {
         Self {
             reader,
+            received_batches: None,
             timers,
             writer: BatchWriter::direct(frames),
             relay: None,
@@ -340,6 +343,21 @@ impl<R: bridge::FrameRead> SessionTransport<R> {
         )
     }
 
+    pub(crate) fn track_received_batches(&mut self, counter: Arc<AtomicU64>) {
+        self.received_batches = Some(counter);
+    }
+
+    /// Count each batch at the bridge boundary, before read-ahead or packet decoding.
+    fn poll_reader(&mut self, cx: &mut Context<'_>) -> Poll<Option<Result<Bytes, BridgeError>>> {
+        let next = ready!(Pin::new(&mut self.reader).poll_next(cx));
+        if let Some(counter) = &self.received_batches
+            && !ends_session(&next)
+        {
+            counter.fetch_add(1, Ordering::Relaxed);
+        }
+        Poll::Ready(next)
+    }
+
     /// Alternates ready sources, including upstream frames retained during read-ahead.
     fn poll_next_frame(&mut self, cx: &mut Context<'_>) -> Poll<IncomingFrame> {
         if self.prefer_injected
@@ -356,7 +374,7 @@ impl<R: bridge::FrameRead> SessionTransport<R> {
                 }
                 Poll::Ready(next)
             }
-            None => Pin::new(&mut self.reader).poll_next(cx),
+            None => self.poll_reader(cx),
         };
         if let Poll::Ready(next) = upstream {
             self.prefer_injected = true;
@@ -420,7 +438,7 @@ impl<R: bridge::FrameRead> SessionTransport<R> {
         {
             return Poll::Ready(false);
         }
-        let next = ready!(Pin::new(&mut self.reader).poll_next(cx));
+        let next = ready!(self.poll_reader(cx));
         if let Some(Ok(frame)) = &next {
             self.ahead_bytes += frame.len();
         }

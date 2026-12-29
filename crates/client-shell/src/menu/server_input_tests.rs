@@ -25,6 +25,68 @@ struct Frame(render_model::UiRenderInput);
 #[derive(Resource, Default)]
 struct FrameTime(u64);
 
+/// Opens Settings from a live world so the foreground check covers the paused session.
+fn paused_settings() -> Option<Harness> {
+    let Some(mut h) = Harness::new(1.0) else {
+        eprintln!(
+            "skipping checking_connection input tests: missing installed UI carrier (make assets)"
+        );
+        return None;
+    };
+    let mut menu = h.app.world_mut().resource_mut::<MenuRuntime>();
+    menu.show_world();
+    menu.open_pause();
+    menu.activate(MenuAction::Navigate(MenuScreen::Settings));
+    Some(h)
+}
+
+#[test]
+fn checking_connection_takes_escape_from_a_pending_key_remap() {
+    let Some(mut h) = paused_settings() else {
+        return;
+    };
+    let mut menu = h.app.world_mut().resource_mut::<MenuRuntime>();
+    menu.activate(MenuAction::SettingsKey(0));
+    assert!(menu.is_remapping_key());
+    let binding = menu.preferences.settings_options.key_control(0);
+    menu.set_checking_connection(true);
+    assert!(!menu.is_remapping_key());
+    menu.set_checking_connection(false);
+    assert!(menu.is_remapping_key());
+    menu.set_checking_connection(true);
+    h.press(KeyCode::Escape, None);
+    let mut menu = h.app.world_mut().resource_mut::<MenuRuntime>();
+    assert!(menu.take_disconnect_request());
+    assert_eq!(menu.preferences.settings_options.key_control(0), binding);
+    menu.show_after_disconnect();
+    assert!(!menu.is_remapping_key());
+}
+
+#[test]
+fn checking_connection_preserves_settings_text_and_selection() {
+    let Some(mut h) = paused_settings() else {
+        return;
+    };
+    let mut menu = h.app.world_mut().resource_mut::<MenuRuntime>();
+    menu.activate(MenuAction::SearchSettings);
+    h.paste("volume");
+    h.select_all();
+    let mut menu = h.app.world_mut().resource_mut::<MenuRuntime>();
+    let selection = menu.view().caret.selection;
+    assert!(selection.is_some());
+    menu.set_checking_connection(true);
+    h.press(KeyCode::Backspace, None);
+    h.press(KeyCode::KeyX, Some("x"));
+    h.paste("hidden");
+    h.press(KeyCode::Tab, None);
+    let mut menu = h.app.world_mut().resource_mut::<MenuRuntime>();
+    menu.set_checking_connection(false);
+    let view = menu.view();
+    assert_eq!(view.settings_query, "volume");
+    assert_eq!(view.field, Some(MenuField::SettingsQuery));
+    assert_eq!(view.caret.selection, selection);
+}
+
 #[test]
 fn keyboard_binding_pointer_escape_and_reload_publish_unassigned() {
     let Some(mut h) = Harness::new(1.0) else {

@@ -54,6 +54,7 @@ pub struct ClientWorld {
 /// Facts that can be written without a world and still end with the connection.
 #[derive(Default)]
 pub struct ConnectionFacts {
+    pub resume: crate::resume::ResumeCheck,
     pub transfer_notice: Option<TransferNotice>,
     pub decode_errors: u64,
     pub blob_cache_enabled: bool,

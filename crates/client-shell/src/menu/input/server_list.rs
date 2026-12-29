@@ -15,8 +15,9 @@ pub(super) fn drive(
     owner: Option<u64>,
     captured_touch: &mut Option<u64>,
 ) -> bool {
-    let screen = (menu.is_visible() && menu.nav.dialog.is_none() && !menu.is_connecting())
-        .then_some(menu.screen());
+    let screen =
+        (menu.is_visible() && menu.nav.dialog.is_none() && !menu.connection_progress_visible())
+            .then_some(menu.screen());
     let input =
         |presentation: &mut UiPresentationRuntime, menu: &mut MenuRuntime, point, held, pressed| {
             let (captured, action) =

@@ -233,12 +233,19 @@ impl WorldIngress {
 #[derive(Debug, Default)]
 struct ReadinessIngressCounter {
     latest_sub_chunk_reply: AtomicU64,
+    received_batches: Option<Arc<AtomicU64>>,
+    radius_replies: AtomicU64,
     produced: AtomicU64,
     consumed: AtomicU64,
 }
 
 impl ReadinessIngressCounter {
     fn record_produced(&self, event: &WorldEvent) {
+        if cfg!(any(feature = "resume-probe", test))
+            && matches!(event, WorldEvent::ChunkRadiusUpdated(_))
+        {
+            self.radius_replies.fetch_add(1, Ordering::Release);
+        }
         if readiness_affecting_world_event(event) {
             self.produced.fetch_add(1, Ordering::Release);
         }

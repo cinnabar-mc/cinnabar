@@ -37,7 +37,7 @@ impl MenuRuntime {
 
     /// Whether binding capture currently owns desktop input.
     pub fn is_remapping_key(&self) -> bool {
-        self.preferences.settings.key_remap.is_some()
+        !self.play.checking_connection && self.preferences.settings.key_remap.is_some()
     }
 
     /// Applies settings navigation and edits without starting a game session.

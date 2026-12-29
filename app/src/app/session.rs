@@ -2,6 +2,10 @@ use super::*;
 
 /// Orders transfer, failure recovery and acceptance completion after frame publication.
 pub(crate) fn configure_finish_system(app: &mut App) {
+    if client_shell::scene_phase().is_some() {
+        app.add_systems(First, crate::session::resume::cover_return);
+    }
+
     #[cfg(feature = "acceptance")]
     app.add_systems(
         Update,

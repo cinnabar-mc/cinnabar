@@ -6,6 +6,8 @@ rust-version.workspace = true
 publish = false
 
 [features]
+# Track receive-worker progress independently of the render queue.
+resume-probe = []
 test-support = []
 
 [dependencies]

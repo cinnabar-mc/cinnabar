@@ -111,6 +111,13 @@ only as far as winit's UIKit backend delivers their input.
 Take a device screenshot from **Share** to include the code. Enter a friend's
 code with the keyboard, then tap **Preview** and **Apply**.
 
+## Returning to a server
+
+Cinnabar asks iOS for extra time to keep a server connection alive when you
+switch apps. When you return, **Checking connection…** covers the world until
+the server responds. If the connection expired, Cinnabar tries to reconnect
+once using the same account and server. Choose **Cancel** to leave instead.
+
 ## Not supported
 
 - Local worlds, mods and anything that needs JIT or a second process.

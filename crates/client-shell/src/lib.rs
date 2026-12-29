@@ -29,3 +29,17 @@ pub mod touch_travel;
 pub mod ui_resources;
 #[cfg(not(target_arch = "wasm32"))]
 pub use plugin::ClientShellPlugin;
+
+/// Background transitions for hosts that check live sessions on return.
+/// Even phases are active, odd phases are backgrounded. A round trip can span zero frames.
+#[inline]
+pub fn scene_phase() -> Option<u64> {
+    #[cfg(target_os = "ios")]
+    {
+        Some(ios_scene::scene_phase())
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        None
+    }
+}

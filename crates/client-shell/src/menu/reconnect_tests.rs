@@ -271,3 +271,29 @@ fn remote_failure_projects_an_oreui_reason_and_keeps_navigation_actions() {
         assert!(menu.view().disconnect_message.is_none());
     }
 }
+
+#[test]
+fn checking_connection_covers_the_world_and_restores_the_previous_screen() {
+    let mut menu = MenuRuntime::new(true, 2, "Player".into());
+    menu.show_world();
+    menu.set_checking_connection(true);
+    assert!(menu.is_visible());
+    assert!(menu.view().checking_connection);
+    assert!(!menu.is_connecting());
+    menu.activate(MenuAction::Reconnect);
+    assert!(menu.take_join_intent().is_none());
+    menu.set_checking_connection(false);
+    assert!(!menu.is_visible());
+
+    menu.open_pause();
+    menu.set_checking_connection(true);
+    menu.set_checking_connection(false);
+    assert_eq!(menu.scene(), Some(MenuScreen::Pause));
+
+    menu.set_checking_connection(true);
+    menu.activate(MenuAction::AddBack);
+    assert!(menu.take_disconnect_request());
+    menu.show_after_disconnect();
+    assert!(!menu.view().checking_connection);
+    assert!(menu.take_join_intent().is_none());
+}
