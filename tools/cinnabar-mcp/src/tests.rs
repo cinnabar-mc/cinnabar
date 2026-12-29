@@ -193,7 +193,19 @@ fn tool_arguments_become_commands_with_resolved_paths() {
     };
     assert_eq!(settings.fps, 30);
     assert!(settings.path.starts_with(control.join("recordings")));
-    assert!(commands::command("record_start", &json!({ "fps": 0 }), repo, &control).is_err());
+    let portrait = json!({ "size": [1080, 1920], "fps": 60, "encoder": "auto" });
+    let (command, _) = commands::command("record_start", &portrait, repo, &control).unwrap();
+    let Command::RecordStart(settings) = command else {
+        panic!("not record_start")
+    };
+    assert_eq!((settings.size, settings.fps), (Some([1080, 1920]), 60));
+    for invalid in [
+        json!({ "fps": 0 }),
+        json!({ "size": [1081, 1920] }),
+        json!({ "encoder": "quicksync" }),
+    ] {
+        assert!(commands::command("record_start", &invalid, repo, &control).is_err());
+    }
     let (command, _) =
         commands::command("camera_path", &json!({ "release": true }), repo, &control).unwrap();
     assert_eq!(command, Command::CameraRelease);

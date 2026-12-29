@@ -123,6 +123,13 @@ impl SessionController {
             .strip_prefix(LOCAL_IDENTITY)
     }
 
+    /// The selected server's address; `None` for a local world.
+    #[cfg(feature = "developer-control")]
+    pub(crate) fn remote_address(&self) -> Option<&str> {
+        self.destination_identity()?
+            .strip_prefix(slot::REMOTE_IDENTITY)
+    }
+
     /// Stable selected destination, kept independent from invites and transient session ids.
     pub(crate) fn destination_identity(&self) -> Option<&str> {
         self.slot.destination()?.identity.as_deref()

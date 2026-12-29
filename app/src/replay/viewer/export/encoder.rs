@@ -1,5 +1,5 @@
-use super::FPS;
 use crossbeam_channel::{Receiver, Sender, bounded};
+use launcher::replays::VideoOutput;
 use std::{
     io::Write,
     path::{Path, PathBuf},
@@ -8,7 +8,7 @@ use std::{
     thread,
     time::Duration,
 };
-use video_encode::{Codec, PixelLayout, find_ffmpeg, raw_video_arguments};
+use video_encode::{Codec, Encoder as VideoEncoder, PixelLayout, find_ffmpeg, raw_video_arguments};
 
 pub(super) enum Progress {
     Written,
@@ -24,7 +24,7 @@ pub(super) struct Encoder {
 }
 
 impl Encoder {
-    pub(super) fn start(directory: &Path, size: [u32; 2], count: u32) -> Result<Self, String> {
+    pub(super) fn start(directory: &Path, video: VideoOutput, count: u32) -> Result<Self, String> {
         let program = find_ffmpeg()?;
         std::fs::create_dir_all(directory).map_err(|error| error.to_string())?;
         let pending = tempfile::Builder::new()
@@ -40,9 +40,10 @@ impl Encoder {
         let output = directory.join(suffix.replacen(".encoding-", "replay-", 1));
         let mut child = Command::new(program)
             .args(raw_video_arguments(
+                VideoEncoder::Software,
                 Codec::H264,
-                FPS,
-                size,
+                video.fps,
+                video.size,
                 PixelLayout::Rgba,
             ))
             .arg(pending.as_os_str())
@@ -141,7 +142,15 @@ mod tests {
             return;
         }
         let directory = tempfile::tempdir().unwrap();
-        let encoder = Encoder::start(directory.path(), [16, 16], 2).unwrap();
+        let encoder = Encoder::start(
+            directory.path(),
+            VideoOutput {
+                size: [16, 16],
+                fps: 30,
+            },
+            2,
+        )
+        .unwrap();
         let pending_capture = encoder.frames.clone();
         assert_eq!(directory.path().read_dir().unwrap().count(), 1);
         drop(encoder);

@@ -16,7 +16,7 @@ use std::{
 };
 
 use crossbeam_channel::{Receiver, Sender, TrySendError};
-use video_encode::{Codec, PixelLayout, find_ffmpeg, raw_video_arguments};
+use video_encode::{Codec, Encoder, PixelLayout, find_ffmpeg, raw_video_arguments};
 
 /// Captures buffered ahead of the encoder; beyond this, [`FrameSink::try_push`] refuses.
 const QUEUE_FRAMES: usize = 8;
@@ -43,6 +43,7 @@ pub struct VideoSettings {
     pub path: PathBuf,
     pub fps: u32,
     pub codec: Codec,
+    pub encoder: Encoder,
 }
 
 /// Builds the recorder command line for a separate staging or final output path.
@@ -52,7 +53,8 @@ pub fn ffmpeg_arguments(
     layout: PixelLayout,
     output: &Path,
 ) -> Vec<String> {
-    let mut args = raw_video_arguments(settings.codec, settings.fps, size, layout);
+    let mut args =
+        raw_video_arguments(settings.encoder, settings.codec, settings.fps, size, layout);
     args.push(output.display().to_string());
     args
 }
@@ -248,13 +250,7 @@ fn encode(
     };
     let (size, layout) = (first.size, first.layout);
     let mut child = Command::new(ffmpeg)
-        .args(raw_video_arguments(
-            settings.codec,
-            settings.fps,
-            size,
-            layout,
-        ))
-        .arg(&settings.path)
+        .args(ffmpeg_arguments(settings, size, layout, &settings.path))
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::inherit())
@@ -421,6 +417,7 @@ mod tests {
             path: PathBuf::from("unused.mp4"),
             fps: 60,
             codec: Codec::H264,
+            encoder: Encoder::Software,
         }
     }
 
@@ -634,17 +631,18 @@ mod tests {
             path: PathBuf::from("clip.mp4"),
             fps: 60,
             codec: Codec::Hevc,
+            encoder: Encoder::VideoToolbox,
         };
-        let args = raw_video_arguments(
-            settings.codec,
-            settings.fps,
+        let args = ffmpeg_arguments(
+            &settings,
             [1920, 1080],
             PixelLayout::Bgra,
+            Path::new("staged.mp4"),
         );
         let joined = args.join(" ");
         assert!(joined.contains("-pix_fmt bgra -video_size 1920x1080 -framerate 60 -i -"));
-        assert!(joined.contains("libx265"));
-        assert!(joined.contains("-pix_fmt yuv420p -movflags +faststart"));
+        assert!(joined.contains("-c:v hevc_videotoolbox"));
+        assert!(joined.ends_with("-movflags +faststart staged.mp4"));
         let mux = mux_arguments(Path::new("v.mp4"), Path::new("a.wav"), Path::new("o.mp4"));
         assert!(mux.join(" ").contains("-c:v copy -c:a aac"));
     }

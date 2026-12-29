@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::camera::CameraPath;
-use video_encode::Codec;
+use video_encode::{Codec, EncoderChoice};
 
 /// Bedrock view angles in degrees: yaw 0 faces +Z (south), yaw 90 faces -X (west) and positive
 /// pitch looks down. The picture tilt in `state.view_tilt` has the opposite pitch sign.
@@ -335,12 +335,35 @@ pub struct RecordSettings {
     pub fps: u32,
     #[serde(default)]
     pub codec: Codec,
+    /// Hardware that is missing or fails its probe falls back to software.
+    #[serde(default)]
+    pub encoder: EncoderChoice,
+    /// Even physical pixels the window renders at while recording; omitted keeps its size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<[u32; 2]>,
     /// Advance simulation exactly 1/fps per rendered frame instead of following the wall clock.
     #[serde(default = "default_true")]
     pub fixed_clock: bool,
     /// Also capture the game's mixed audio and mux it into the video.
     #[serde(default = "default_true")]
     pub audio: bool,
+}
+
+impl RecordSettings {
+    /// Rejects rates and sizes no encoder could honour exactly.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.fps == 0 {
+            return Err("`fps` must be positive".into());
+        }
+        match self.size {
+            Some(size)
+                if !crate::valid_size(size) || size.iter().any(|side| !side.is_multiple_of(2)) =>
+            {
+                Err("`size` must be [width, height] with even sides from 16 to 16384".into())
+            }
+            _ => Ok(()),
+        }
+    }
 }
 
 pub const DEFAULT_FPS: u32 = 60;

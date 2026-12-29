@@ -9,6 +9,7 @@ pub mod input;
 pub mod protocol;
 pub mod recorder;
 pub mod server;
+pub mod sidecar;
 pub mod wav;
 
 /// Names the endpoint file a client should publish; unset leaves the control server off.
@@ -28,9 +29,12 @@ pub const ENDPOINT_DIR: &str = "developer-control";
 pub fn parse_size(value: &str) -> Option<[u32; 2]> {
     let (width, height) = value.trim().split_once(['x', 'X'])?;
     let size = [width.parse().ok()?, height.parse().ok()?];
-    size.iter()
-        .all(|&side| (16..=16_384).contains(&side))
-        .then_some(size)
+    valid_size(size).then_some(size)
+}
+
+/// Whether a window can take this physical size.
+pub fn valid_size(size: [u32; 2]) -> bool {
+    size.iter().all(|side| (16..=16_384).contains(side))
 }
 
 /// Whether a `host[:port]` address names this machine.

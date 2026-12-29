@@ -21,14 +21,18 @@ use developer_control::{
     protocol::RecordSettings,
     recorder::{Frame, FrameSink, Recorder, Summary, VideoSettings},
     server::Reply,
+    sidecar::{Outcome, SidecarPaths},
     wav::{WavWriter, samples_for_frame},
 };
 use serde_json::{Value, json};
-use video_encode::PixelLayout;
+use video_encode::{Encoder, PixelLayout};
 
 use client_audio::named_audio::{AudioDevice, CAPTURE_CHANNELS, CaptureMixer};
 
 use crate::hud_tools::{FrameCapture, FrameCaptureSet};
+
+mod evidence;
+pub(super) mod pending;
 
 /// How long a stopping recording waits for in-flight GPU readbacks.
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
@@ -54,7 +58,13 @@ pub(super) struct Recording {
     /// A fixed clock lifted the frame-rate cadence, which stopping restores.
     lifted_cadence: bool,
     previous_max_delta: Duration,
+    evidence: Option<evidence::Evidence>,
+    /// The window's own physical size, restored after recording at another.
+    restore_size: Option<UVec2>,
 }
+
+// A recording may start in the menu and span several sessions.
+impl session_scope::ProcessScoped for Recording {}
 
 impl Recording {
     fn new(
@@ -83,6 +93,8 @@ impl Recording {
             stopping: None,
             lifted_cadence: false,
             previous_max_delta,
+            evidence: None,
+            restore_size: None,
         }
     }
 
@@ -107,7 +119,7 @@ pub(super) fn configure(app: &mut App) {
     app.init_resource::<FrameTicks>().add_systems(
         Last,
         (
-            (record_frame, step_fixed_clock)
+            (pending::advance, record_frame, step_fixed_clock)
                 .chain()
                 .before(FrameCaptureSet),
             super::screen_samples::sample_frame
@@ -193,10 +205,14 @@ pub(super) fn screenshot(world: &mut World, path: PathBuf, reply: Reply) {
     });
 }
 
-pub(super) fn start(world: &mut World, settings: &RecordSettings) -> Result<Value, String> {
-    if world.contains_resource::<Recording>() {
-        return Err("a recording is already running; stop it first".into());
-    }
+/// Starts recording with this frame; its captures are `size` physical pixels.
+fn begin(
+    world: &mut World,
+    settings: &RecordSettings,
+    encoder: Encoder,
+    size: UVec2,
+    restore_size: Option<UVec2>,
+) -> Result<Value, String> {
     let clock = if settings.fixed_clock {
         Some(FixedStepClock::new(settings.fps).ok_or("fps must be positive")?)
     } else {
@@ -206,7 +222,11 @@ pub(super) fn start(world: &mut World, settings: &RecordSettings) -> Result<Valu
         path: settings.path.clone(),
         fps: settings.fps,
         codec: settings.codec,
+        encoder,
     })?;
+    SidecarPaths::of(&settings.path)
+        .clear()
+        .map_err(|error| format!("remove an earlier recording's manifests: {error}"))?;
     let audio = if settings.audio {
         let wav_path = settings.path.with_extension("wav");
         let wav = WavWriter::create(
@@ -234,6 +254,8 @@ pub(super) fn start(world: &mut World, settings: &RecordSettings) -> Result<Valu
     let summary = json!({
         "path": settings.path,
         "fps": settings.fps,
+        "size": size.to_array(),
+        "encoder": encoder.ffmpeg_name(settings.codec),
         "fixed_clock": fixed_clock,
         "audio": audio.is_some(),
     });
@@ -249,11 +271,17 @@ pub(super) fn start(world: &mut World, settings: &RecordSettings) -> Result<Valu
         previous_max_delta,
     );
     recording.lifted_cadence = lifted_cadence;
+    recording.restore_size = restore_size;
+    recording.evidence = Some(evidence::Evidence::new(world, settings, encoder, size));
     world.insert_resource(recording);
     Ok(summary)
 }
 
 pub(super) fn stop(world: &mut World, reply: Reply) {
+    if world.contains_resource::<pending::PendingRecording>() {
+        reply.send(Err("the recording has not begun yet".into()));
+        return;
+    }
     match world.get_resource_mut::<Recording>() {
         Some(mut recording) if recording.stopping.is_none() => {
             recording.stopping = Some((reply, Instant::now()));
@@ -283,6 +311,14 @@ fn record_frame(world: &mut World) {
     } else {
         recording.pacer.frames_for(recording.started.elapsed())
     };
+    if let Some(evidence) = recording.evidence.as_mut() {
+        if !recording.fixed_clock {
+            evidence.record_frame_time(world);
+        }
+        if copies > 0 {
+            evidence.observe(world, recording.next_index);
+        }
+    }
     if copies > 0 {
         capture_frame(world, &mut recording, copies);
         if let Some(audio) = recording.audio.as_mut() {
@@ -446,6 +482,9 @@ fn finish(world: &mut World, mut recording: Recording) {
     {
         device.stop_capture();
     }
+    if let Some(size) = recording.restore_size.take() {
+        pending::set_window_size(world, size);
+    }
     let Some((reply, _)) = recording.stopping.take() else {
         return;
     };
@@ -456,7 +495,7 @@ fn finish(world: &mut World, mut recording: Recording) {
 }
 
 impl Recording {
-    /// Closes the stream, finishes the WAV and the MP4, and muxes them.
+    /// Closes the stream, finishes the WAV and the MP4, muxes them and writes the sidecars.
     fn finalize(&mut self) -> Result<Value, String> {
         self.delivery.flush_parked();
         let failure = self.delivery.failure.lock().ok().and_then(|mut f| f.take());
@@ -472,13 +511,44 @@ impl Recording {
             })
             .transpose();
         let recorder = self.recorder.take();
+        let video = recorder
+            .as_ref()
+            .map(|recorder| recorder.settings().path.clone());
         let scheduled = self.next_index;
-        let (summary, wav) = complete_recording(failure, audio, |wav| {
+        let completed = complete_recording(failure, audio, |wav| {
             recorder
                 .ok_or_else(|| "the recording had no encoder".to_owned())?
                 .finish(scheduled, wav)
-        })?;
+        });
         let dropped = self.delivery.dropped.load(Ordering::Relaxed);
+        let manifests = self
+            .evidence
+            .take()
+            .zip(video.filter(|_| scheduled > 0))
+            .map(|(evidence, video)| {
+                let summary = completed.as_ref().ok().map(|(summary, _)| summary);
+                let outcome = Outcome {
+                    size: summary
+                        .and_then(|summary| summary.size)
+                        .unwrap_or(evidence.size()),
+                    frames: summary.map_or(scheduled, |summary| summary.frames),
+                    dropped_frames: dropped,
+                    filled_frames: summary.map_or(0, |summary| summary.filled),
+                    complete: summary.is_some(),
+                };
+                evidence.write(&video, outcome)
+            });
+        let (manifests, (summary, wav)) = match (manifests.transpose(), completed) {
+            (Ok(manifests), Ok(completed)) => (manifests, completed),
+            (Err(error), Ok((summary, _))) => {
+                return Err(format!(
+                    "{error}; the video is at {}",
+                    summary.path.display()
+                ));
+            }
+            (Ok(_), Err(error)) => return Err(error),
+            (Err(manifest), Err(error)) => return Err(format!("{error}; {manifest}")),
+        };
         if dropped > 0 || summary.filled > 0 {
             warn!(
                 dropped,
@@ -486,15 +556,22 @@ impl Recording {
                 "developer recording: the encoder fell behind; missing frames repeat the previous one"
             );
         }
-        Ok(json!({
+        let mut reply = json!({
             "path": summary.path,
             "frames": summary.frames,
-            "size": summary.size,
+            "size": summary.size.map(video_encode::encoded_size),
             "fixed_clock": self.fixed_clock,
             "dropped_frames": dropped,
             "filled_frames": summary.filled,
             "audio": wav,
-        }))
+        });
+        if let Some(written) = manifests {
+            reply["encoder"] = json!(written.encoder);
+            reply["verified_realtime"] = json!(written.verified_realtime);
+            reply["manifest"] = json!(written.paths.manifest);
+            reply["events"] = json!(written.paths.events);
+        }
+        Ok(reply)
     }
 }
 
@@ -538,329 +615,4 @@ impl Drop for Recording {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::time::Duration;
-
-    use bevy::{
-        diagnostic::FrameCount,
-        prelude::*,
-        render::{
-            render_resource::TextureFormat,
-            view::screenshot::{Screenshot, ScreenshotCaptured},
-        },
-        time::TimePlugin,
-    };
-    use client_interaction::movement::MovementTicker;
-    use developer_control::clock::FixedStepClock;
-
-    use super::{FixedClock, step_fixed_clock};
-
-    fn capture_app() -> App {
-        let mut app = App::new();
-        app.add_plugins((TimePlugin, bevy::diagnostic::FrameCountPlugin))
-            .init_resource::<MovementTicker>();
-        super::configure(&mut app);
-        crate::hud_tools::configure_frame_capture(&mut app);
-        app
-    }
-
-    /// Runs one frame whose movement has completed `tick`; returns the `frame_count` `state`
-    /// reports during it.
-    fn run_frame(app: &mut App, tick: u64) -> u32 {
-        app.world_mut()
-            .resource_mut::<MovementTicker>()
-            .reset(1, tick, [0.0; 3]);
-        let frame = app.world().resource::<FrameCount>().0;
-        app.update();
-        frame
-    }
-
-    /// Delivers the one pending readback as captured on `frame`.
-    fn deliver(app: &mut App, frame: u32) {
-        let mut shots = app.world_mut().query_filtered::<Entity, With<Screenshot>>();
-        let entities: Vec<Entity> = shots.iter(app.world()).collect();
-        assert_eq!(entities.len(), 1, "one frame, one readback");
-        deliver_image(app, entities[0], frame, red_image());
-    }
-
-    fn deliver_image(app: &mut App, entity: Entity, frame: u32, image: Image) {
-        app.world_mut().trigger(ScreenshotCaptured {
-            entity,
-            frame_count: frame,
-            image,
-        });
-        app.world_mut().entity_mut(entity).despawn();
-    }
-
-    fn request(app: &mut App, path: std::path::PathBuf) -> crossbeam_channel::Receiver<Outcome> {
-        let (reply, outcome) = developer_control::server::Reply::channel();
-        super::screenshot(app.world_mut(), path, reply);
-        outcome
-    }
-
-    fn saved(outcome: &crossbeam_channel::Receiver<Outcome>) -> serde_json::Value {
-        let saved = outcome
-            .recv_timeout(Duration::from_secs(5))
-            .unwrap()
-            .unwrap();
-        assert!(std::path::Path::new(saved["path"].as_str().unwrap()).is_file());
-        saved
-    }
-
-    #[test]
-    fn concurrent_captures_share_one_readback() {
-        let mut app = capture_app();
-        let dir = std::env::temp_dir().join(format!("cinnabar-capture-{}", std::process::id()));
-        let mut frames = Vec::new();
-        for (tick, names) in [(40, ["a.png", "b.png"]), (41, ["c.png", "d.png"])] {
-            let replies: Vec<_> = names
-                .iter()
-                .map(|name| request(&mut app, dir.join(name)))
-                .collect();
-            let frame = run_frame(&mut app, tick);
-            deliver(&mut app, frame);
-            for outcome in &replies {
-                let saved = saved(outcome);
-                assert_eq!(saved["frame_count"].as_u64(), Some(u64::from(frame)));
-                assert_eq!(saved["client_tick"].as_u64(), Some(tick));
-            }
-            frames.push(frame);
-        }
-        assert!(frames[1] > frames[0], "later frames count up");
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn a_deferred_capture_reports_the_frame_it_was_captured_on() {
-        let mut app = capture_app();
-        let dir = std::env::temp_dir().join(format!("cinnabar-deferred-{}", std::process::id()));
-        let outcome = request(&mut app, dir.join("deferred.png"));
-        let requested = run_frame(&mut app, 40);
-        let captured = run_frame(&mut app, 41);
-        assert_ne!(requested, captured);
-        deliver(&mut app, captured);
-        let saved = saved(&outcome);
-        assert_eq!(saved["frame_count"].as_u64(), Some(u64::from(captured)));
-        assert_eq!(saved["client_tick"].as_u64(), Some(41));
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    fn red_image() -> Image {
-        Image::new_fill(
-            bevy::render::render_resource::Extent3d {
-                width: 2,
-                height: 2,
-                depth_or_array_layers: 1,
-            },
-            bevy::render::render_resource::TextureDimension::D2,
-            &[255, 0, 0, 255],
-            TextureFormat::Rgba8UnormSrgb,
-            default(),
-        )
-    }
-
-    #[test]
-    fn a_long_real_time_stall_keeps_one_image() {
-        let frame = super::frame(&red_image(), 7, 100_000).unwrap();
-        assert_eq!((frame.index, frame.copies), (7, 100_000));
-        assert_eq!(
-            frame.data.len(),
-            2 * 2 * 4,
-            "the repeated slots share one image"
-        );
-    }
-
-    type Outcome = Result<serde_json::Value, String>;
-
-    mod screen_samples;
-
-    /// Captures `rounds` frames while the encoder is stalled, requesting a screenshot into
-    /// `dir` with the last; yields the screenshot's outcome receiver once requested and, after
-    /// the encoder is released, the recording's final reply and parked count. Runs on its own
-    /// thread, so an observer blocked on the encoder fails the test's bounded waits instead of
-    /// hanging it.
-    fn screenshot_during_stalled_recording(
-        fixed_clock: bool,
-        rounds: u64,
-        dir: std::path::PathBuf,
-    ) -> (
-        crossbeam_channel::Receiver<crossbeam_channel::Receiver<Outcome>>,
-        crossbeam_channel::Receiver<(Outcome, usize)>,
-    ) {
-        let (shot_tx, shot_rx) = crossbeam_channel::bounded(1);
-        let (done_tx, done_rx) = crossbeam_channel::bounded(1);
-        std::thread::spawn(move || {
-            let (release, gate) = crossbeam_channel::bounded::<()>(0);
-            let recorder = developer_control::recorder::Recorder::with_encoder(
-                developer_control::recorder::VideoSettings {
-                    path: std::path::PathBuf::from("stalled.mp4"),
-                    fps: 10,
-                    codec: video_encode::Codec::H264,
-                },
-                move |settings, frames, _| {
-                    let _ = gate.recv();
-                    Ok(developer_control::recorder::Summary {
-                        path: settings.path.clone(),
-                        frames: frames.iter().map(|frame| frame.copies).sum(),
-                        size: None,
-                        filled: 0,
-                    })
-                },
-            )
-            .unwrap();
-            let mut recording =
-                super::Recording::new(recorder, 10, fixed_clock, None, Duration::ZERO);
-            let mut app = capture_app();
-            for round in 0..rounds {
-                super::capture_frame(app.world_mut(), &mut recording, 1);
-                if round + 1 == rounds {
-                    let _ = shot_tx.send(request(&mut app, dir.join("stalled.png")));
-                }
-                let frame = run_frame(&mut app, round);
-                deliver(&mut app, frame);
-            }
-            let parked = recording.delivery.parked.lock().unwrap().len();
-            drop(release);
-            let reply = recording.finalize();
-            let _ = done_tx.send((reply, parked));
-        });
-        (shot_rx, done_rx)
-    }
-
-    /// A per-test screenshot directory, so concurrent tests never remove each other's files.
-    fn stalled_capture_dir(mode: &str) -> std::path::PathBuf {
-        std::env::temp_dir().join(format!(
-            "cinnabar-stalled-capture-{mode}-{}",
-            std::process::id()
-        ))
-    }
-
-    #[test]
-    fn fixed_clock_captures_never_overtake_a_parked_frame() {
-        let (release, gate) = crossbeam_channel::bounded::<()>(0);
-        let order = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let received = std::sync::Arc::clone(&order);
-        let recorder = developer_control::recorder::Recorder::with_encoder(
-            developer_control::recorder::VideoSettings {
-                path: std::path::PathBuf::from("ordered.mp4"),
-                fps: 10,
-                codec: video_encode::Codec::H264,
-            },
-            move |settings, frames, _| {
-                let _ = gate.recv();
-                for frame in frames {
-                    received.lock().unwrap().push(frame.index);
-                }
-                Ok(developer_control::recorder::Summary {
-                    path: settings.path.clone(),
-                    frames: 0,
-                    size: None,
-                    filled: 0,
-                })
-            },
-        )
-        .unwrap();
-        let mut recording = super::Recording::new(recorder, 10, true, None, Duration::ZERO);
-        let capture = |index| super::frame(&red_image(), index, 1);
-        // The stalled encoder's queue takes eight captures; the ninth is parked.
-        for index in 0..=8 {
-            recording.delivery.deliver(capture(index));
-        }
-        assert_eq!(recording.delivery.parked.lock().unwrap().len(), 1);
-        // The encoder catches up before the next update flushes the parked capture.
-        drop(release);
-        test_time::eventually("the encoder drains its queue", || {
-            order.lock().unwrap().len() == 8
-        });
-        for index in 9..=20 {
-            recording.delivery.deliver(capture(index));
-        }
-        recording.next_index = 21;
-        recording.finalize().unwrap();
-        assert_eq!(*order.lock().unwrap(), (0..=20).collect::<Vec<_>>());
-    }
-
-    #[test]
-    fn a_screenshot_answers_while_a_real_time_recording_is_stalled() {
-        let rounds = 40;
-        let dir = stalled_capture_dir("real-time");
-        let (shot, done) = screenshot_during_stalled_recording(false, rounds, dir.clone());
-        // The reply arrives once the PNG is on disk, so the directory is only removed after it.
-        shot.recv_timeout(test_time::DEFAULT_TIMEOUT)
-            .expect("capture blocked before the screenshot was requested")
-            .recv_timeout(test_time::DEFAULT_TIMEOUT)
-            .expect("the screenshot waited behind the stalled encoder")
-            .unwrap();
-        let (reply, parked) = done.recv_timeout(test_time::DEFAULT_TIMEOUT).unwrap();
-        let _ = std::fs::remove_dir_all(dir);
-        let reply = reply.unwrap();
-        assert_eq!(parked, 0);
-        let dropped = reply["dropped_frames"].as_u64().unwrap();
-        assert!(dropped > 0, "{reply}");
-        assert_eq!(reply["frames"].as_u64().unwrap() + dropped, rounds);
-    }
-
-    #[test]
-    fn a_fixed_clock_recording_parks_frames_instead_of_blocking_the_observer() {
-        let rounds = 40;
-        let dir = stalled_capture_dir("fixed-clock");
-        let (shot, done) = screenshot_during_stalled_recording(true, rounds, dir.clone());
-        shot.recv_timeout(test_time::DEFAULT_TIMEOUT)
-            .expect("capture blocked before the screenshot was requested")
-            .recv_timeout(test_time::DEFAULT_TIMEOUT)
-            .expect("the screenshot waited behind the stalled encoder")
-            .unwrap();
-        let (reply, parked) = done.recv_timeout(test_time::DEFAULT_TIMEOUT).unwrap();
-        let _ = std::fs::remove_dir_all(dir);
-        let reply = reply.unwrap();
-        assert!(parked > 0, "the stalled encoder left no frame parked");
-        assert_eq!(reply["dropped_frames"].as_u64(), Some(0));
-        assert_eq!(
-            reply["frames"].as_u64(),
-            Some(rounds),
-            "fixed clock keeps every frame"
-        );
-    }
-
-    #[test]
-    fn low_fixed_rates_are_not_clamped_by_the_virtual_clock() {
-        let mut app = App::new();
-        app.add_plugins(TimePlugin)
-            .insert_resource(FixedClock(FixedStepClock::new(2).unwrap()))
-            .add_systems(Last, step_fixed_clock);
-        app.update();
-        app.update();
-        assert_eq!(
-            app.world().resource::<Time>().delta(),
-            Duration::from_millis(500)
-        );
-    }
-
-    #[test]
-    fn fixed_clock_advances_game_time_one_interval_per_update() {
-        let mut app = App::new();
-        app.add_plugins(TimePlugin)
-            .insert_resource(FixedClock(FixedStepClock::new(60).unwrap()))
-            .add_systems(Last, step_fixed_clock);
-        app.update();
-        let start = app.world().resource::<Time>().elapsed();
-        let mut deltas = Vec::new();
-        for _ in 0..60 {
-            app.update();
-            deltas.push(app.world().resource::<Time>().delta());
-            assert_eq!(
-                app.world().resource::<Time<Real>>().delta(),
-                *deltas.last().unwrap()
-            );
-        }
-        assert_eq!(
-            app.world().resource::<Time>().elapsed() - start,
-            Duration::from_secs(1)
-        );
-        assert!(
-            deltas
-                .iter()
-                .all(|delta| delta.as_nanos().abs_diff(16_666_667) <= 1)
-        );
-    }
-}
+mod tests;

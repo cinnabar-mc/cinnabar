@@ -241,7 +241,10 @@ fn dispatch_pending(world: &mut World, pending: Vec<Pending>) {
                 screen_samples::start(world, rect, min_delta, ticks, input.as_ref(), reply);
                 continue;
             }
-            Command::RecordStart(settings) => capture::start(world, &settings),
+            Command::RecordStart(settings) => {
+                capture::pending::request(world, settings, reply);
+                continue;
+            }
             Command::RecordStop => {
                 capture::stop(world, reply);
                 continue;

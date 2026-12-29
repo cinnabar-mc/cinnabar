@@ -74,6 +74,21 @@ fn commands_parse_from_their_wire_form() {
     };
     assert_eq!(record.fps, DEFAULT_FPS);
     assert!(record.fixed_clock && record.audio);
+    assert_eq!(record.encoder, video_encode::EncoderChoice::Libx264);
+    assert_eq!(record.size, None);
+    let Command::RecordStart(mut portrait) = parse(json!({
+        "cmd": "record_start", "path": "clip.mp4", "size": [1080, 1920], "encoder": "auto"
+    }))
+    .unwrap() else {
+        panic!("not record_start");
+    };
+    assert_eq!(portrait.size, Some([1080, 1920]));
+    assert_eq!(portrait.encoder, video_encode::EncoderChoice::Auto);
+    portrait.validate().unwrap();
+    for size in [[1081, 1920], [0, 1920], [1080, 20_000]] {
+        portrait.size = Some(size);
+        assert!(portrait.validate().is_err(), "{size:?}");
+    }
     assert_eq!(
         parse(json!({ "cmd": "wait_for", "condition": { "chunks_loaded": { "radius": 4 } } }))
             .unwrap(),
