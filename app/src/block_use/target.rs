@@ -5,7 +5,6 @@ use sim::CollisionWorld;
 use simulation_clock::identity::PositionAuthorityGeneration;
 use {
     super::*,
-    gameplay::interaction_authority::FrozenBlockObservation,
     gameplay::mining::{creative_reach, survival_reach},
 };
 
