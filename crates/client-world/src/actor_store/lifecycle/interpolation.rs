@@ -579,6 +579,14 @@ impl ActorStore {
     }
 }
 
+/// Stores `value` in `slot`, noting whether it differed.
+pub(super) fn write<T: PartialEq>(slot: &mut T, value: T, changed: &mut bool) {
+    if *slot != value {
+        *slot = value;
+        *changed = true;
+    }
+}
+
 /// Worn stacks in helmet, chestplate, leggings, boots, body order.
 fn worn_armor(
     items: &crate::item::ItemStateStore,

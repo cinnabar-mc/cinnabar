@@ -69,16 +69,8 @@ pub(crate) enum ActorApplyResult {
 /// Interpolation steps to each remote-actor absolute target and local Normal `MovePlayer`.
 pub const ACTOR_INTERPOLATION_TICKS: u32 = 3;
 
-/// Native per-tick motion as the snapshot's per-second velocity; a conversion that leaves a
-/// non-finite component reads as zero, matching derived motion.
-pub(super) fn velocity_per_second(per_tick: [f32; 3]) -> [f32; 3] {
-    let velocity = per_tick.map(|axis| axis * simulation_clock::TICKS_PER_SECOND as f32);
-    if velocity.iter().all(|axis| axis.is_finite()) {
-        velocity
-    } else {
-        [0.0; 3]
-    }
-}
+mod velocity;
+pub(super) use velocity::velocity_per_second;
 
 /// Vertical origin contributions; default values describe collision-feet coordinates.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]

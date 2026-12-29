@@ -1,4 +1,5 @@
 use super::combat_tests::fixture;
+use super::dropped_items::dropped_item_observations;
 use super::*;
 use protocol::{ActorEvent, ActorKind, WorldEvent};
 use std::sync::Arc;

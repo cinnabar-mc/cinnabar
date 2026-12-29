@@ -1,3 +1,4 @@
+use self::interpolation::write;
 use super::*;
 use protocol_ids::Attribute;
 mod removal;
@@ -992,13 +993,5 @@ impl ActorStore {
             runtime_id: actor.runtime_id,
             spawn_revision: actor.spawn_revision,
         }
-    }
-}
-
-/// Stores `value` in `slot`, noting whether it differed.
-fn write<T: PartialEq>(slot: &mut T, value: T, changed: &mut bool) {
-    if *slot != value {
-        *slot = value;
-        *changed = true;
     }
 }
