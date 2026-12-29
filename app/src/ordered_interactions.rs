@@ -370,7 +370,9 @@ pub(crate) fn drain(world: &mut World, phase: DispatchPhase, windows: &mut Prima
     run_cached(world, crate::item_use::ordered::flush_release, ())
         .expect("ordered release carrier");
     #[cfg(not(target_arch = "wasm32"))]
-    crate::modding::inventory::drain_deferred_selection(world, active);
+    let selection_pending = crate::modding::inventory::drain_deferred_selection(world, active);
+    #[cfg(target_arch = "wasm32")]
+    let selection_pending = false;
     let stop_ready = crate::block_use::ordered::run_fence(
         world,
         !active || snapshot.authority_released || runtime.frames.quarantined(),
@@ -379,6 +381,7 @@ pub(crate) fn drain(world: &mut World, phase: DispatchPhase, windows: &mut Prima
         && !snapshot.authority_released
         && !runtime.frames.quarantined()
         && stop_ready
+        && !selection_pending
         && !tail.is_empty()
     {
         world.remove_resource::<InteractionRuntime>();
@@ -465,11 +468,12 @@ pub(crate) fn drain(world: &mut World, phase: DispatchPhase, windows: &mut Prima
             .finish_ordered_use_buttons();
     }
     // Held hand actions keep capturing the selected stack, so they still announce it now.
-    let selection_ready = ![Action::Attack, Action::Use]
-        .into_iter()
-        .any(|action| snapshot.phases[action as usize].held)
-        || run_cached(world, crate::hotbar::ordered::flush_existing, ())
-            .expect("older selection carrier");
+    let selection_ready = !selection_pending
+        && (![Action::Attack, Action::Use]
+            .into_iter()
+            .any(|action| snapshot.phases[action as usize].held)
+            || run_cached(world, crate::hotbar::ordered::flush_existing, ())
+                .expect("older selection carrier"));
     runtime.barrier_pending = !stop_ready || !selection_ready || maintenance_carrier_pending(world);
     match world.get_resource_mut::<InteractionRuntime>() {
         Some(mut placed) => *placed = runtime,

@@ -11,7 +11,7 @@ use session_world::ClientWorld;
 
 const _: () = assert!(mod_api::HOTBAR_SLOT_COUNT == protocol::HOTBAR_SLOT_COUNT);
 
-/// The latest accepted selection, held while an accepted item release still needs its old slot.
+/// The latest selection waiting for older movement or an item release to enter the outbound queue.
 #[derive(Resource, Default)]
 pub(crate) struct DeferredSelection(Option<Selection>);
 
@@ -42,8 +42,7 @@ impl DeferredSelection {
         }
     }
 
-    /// Selects once no release is pending. A selection from a left world, or one that a newer
-    /// choice replaced, is dropped.
+    /// Discard superseded choices before deciding whether later hand actions must wait.
     fn settle(
         &mut self,
         scope: Option<(u64, i32)>,
@@ -51,22 +50,26 @@ impl DeferredSelection {
         item_use: &mut ItemUseRuntime,
         movement: &MovementTicker,
     ) {
-        if self
-            .0
-            .as_ref()
-            .is_some_and(|selection| scope != Some(selection.scope))
+        let Some(selection) = self.0.as_ref() else {
+            return;
+        };
+        if scope != Some(selection.scope)
+            || player.selected_hotbar_slot() != selection.replaces
+            || player.inventory.hotbar_choice_revision() != selection.choice_revision
+            || selection.replaces.unwrap_or(0) == selection.slot
         {
             self.0 = None;
-        }
-        if crate::ordered_interactions::release_pending(item_use, movement) {
             return;
         }
-        if let Some(selection) = self.0.take()
-            && player.selected_hotbar_slot() == selection.replaces
-            && player.inventory.hotbar_choice_revision() == selection.choice_revision
+        // A hand edge can flush the equipment packet immediately. Keep it behind every
+        // older tick, including one that could not enter the outbound queue last frame.
+        if movement.newest_unsent_sample().is_some()
+            || crate::ordered_interactions::release_pending(item_use, movement)
         {
-            crate::hotbar::ordered::select_slot(player, item_use, selection.slot);
+            return;
         }
+        crate::hotbar::ordered::select_slot(player, item_use, selection.slot);
+        self.0 = None;
     }
 }
 
@@ -79,21 +82,20 @@ fn observed_scope(world: Option<&ClientWorld>) -> Option<(u64, i32)> {
     ))
 }
 
-/// Applies a waiting selection as soon as its release is sent, ahead of this frame's later edges.
-/// Like the player's own waiting input, it ends once gameplay stops owning input.
-pub(crate) fn drain_deferred_selection(world: &mut World, active: bool) {
+/// Applies a waiting selection before later edges. Returns whether they still have to wait.
+pub(crate) fn drain_deferred_selection(world: &mut World, active: bool) -> bool {
     let Some(mut deferred) = world.get_resource_mut::<DeferredSelection>() else {
-        return;
+        return false;
     };
     if deferred.0.is_none() {
-        return;
+        return false;
     }
     if !active {
         deferred.0 = None;
-    } else {
-        crate::ordered_interactions::run_cached(world, settle_deferred_selection, ())
-            .expect("deferred selection resources");
+        return false;
     }
+    crate::ordered_interactions::run_cached(world, settle_deferred_selection, ())
+        .expect("deferred selection resources")
 }
 
 fn settle_deferred_selection(
@@ -102,9 +104,10 @@ fn settle_deferred_selection(
     mut item_use: ResMut<ItemUseRuntime>,
     movement: Res<MovementTicker>,
     world: Option<Res<ClientWorld>>,
-) {
+) -> bool {
     let scope = observed_scope(world.as_deref());
     deferred.settle(scope, &mut player, &mut item_use, &movement);
+    deferred.0.is_some()
 }
 
 pub(super) fn apply_inventory_requests(

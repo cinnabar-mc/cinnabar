@@ -289,6 +289,59 @@ fn flush_movement(world: &mut World) {
     });
 }
 
+/// A committed selection and a hand edge share the same ordering boundary as a wheel change.
+#[test]
+fn ordered_mouse_mod_selection_waits_for_older_movement_before_attack_or_use() {
+    use protocol::test_support::packets::equipment;
+    for button in [MouseButton::Left, MouseButton::Right] {
+        let (mut world, mut captured) = selection_fixture();
+        world.init_resource::<crate::modding::inventory::DeferredSelection>();
+        older_tick(&mut world);
+        tap(&mut world, button);
+        route_mouse(&mut world, button, &[], |_| {});
+        world
+            .run_system_cached_with(crate::modding::inventory::apply_selection, 1)
+            .unwrap();
+        world
+            .run_system_cached(crate::melee::prepare_melee)
+            .unwrap();
+        world
+            .run_system_cached(crate::melee::produce_attacks)
+            .unwrap();
+        assert!(captured.drain().is_empty(), "nothing may overtake tick 102");
+        assert_eq!(
+            world
+                .resource::<client_state::PlayerRuntime>()
+                .selected_hotbar_slot(),
+            Some(0)
+        );
+
+        flush_movement(&mut world);
+        world
+            .run_system_cached(crate::item_use::produce_item_use)
+            .unwrap();
+        let packets = captured.drain();
+        let movement = packets
+            .iter()
+            .position(|p| {
+                protocol::player_auth_input_trace_sample(p).is_some_and(|sample| sample.tick == 102)
+            })
+            .unwrap();
+        let selection = packets
+            .iter()
+            .position(|p| equipment(p).is_some_and(|report| report.selected_slot == 1))
+            .unwrap();
+        let hand = packets
+            .iter()
+            .position(|p| {
+                observe_transaction(p)
+                    .is_some_and(|tx| tx.actor_use().is_some_and(|actor| actor.slot == 1))
+            })
+            .unwrap();
+        assert!(movement < selection && selection < hand, "{button:?}");
+    }
+}
+
 #[test]
 fn ordered_mouse_older_movement_and_held_release_fence_the_entire_mixed_burst() {
     for release in [false, true] {
