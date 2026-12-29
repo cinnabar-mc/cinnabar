@@ -191,9 +191,15 @@ class PrepKitTests(unittest.TestCase):
         return root, resources / "prep-kit"
 
     def check_payload(self, platform, root, *, env=None):
+        # POSIX mode skips BASH_ENV and can add unrelated diagnostics to the checker output.
+        checker_env = {**os.environ, "CINNABAR_SOURCE_ROOT": str(ROOT), **(env or {})}
+        checker_env.pop("POSIXLY_CORRECT", None)
+        if "SHELLOPTS" in checker_env:
+            options = checker_env["SHELLOPTS"].split(":")
+            checker_env["SHELLOPTS"] = ":".join(option for option in options if option != "posix")
         return subprocess.run(
             ["bash", str(ROOT / "packaging/check-payload.sh"), platform, str(root)],
-            env={**os.environ, "CINNABAR_SOURCE_ROOT": str(ROOT), **(env or {})},
+            env=checker_env,
             capture_output=True,
             text=True,
         )
