@@ -25,6 +25,7 @@ use launcher::replays::VideoFormat;
 use render_scene::{
     ChunkRenderQueue, PipelineWarmupReadiness, SCENE_COLOR_FORMAT, shaderpack::ShaderPackStatus,
 };
+use session_world::FatalError;
 use std::{
     path::PathBuf,
     sync::{
@@ -167,7 +168,13 @@ fn advance(
         playback.exporting = false;
         playback.at = run.saved_playhead;
         playback.playing = run.saved_playing;
-        report(result, &mut playback, export.automatic, &mut exit);
+        report(
+            result,
+            &mut playback,
+            export.automatic,
+            &mut commands,
+            &mut exit,
+        );
         return;
     }
     let Some(format) = playback.export_request else {
@@ -179,7 +186,13 @@ fn advance(
     if let Some(reason) = stopped {
         playback.export_request = None;
         export.announced = false;
-        report(Err(reason), &mut playback, export.automatic, &mut exit);
+        report(
+            Err(reason),
+            &mut playback,
+            export.automatic,
+            &mut commands,
+            &mut exit,
+        );
         return;
     }
     if !terrain.complete
@@ -210,7 +223,13 @@ fn advance(
     let encoder = match Encoder::start(&export.directory, size, count) {
         Ok(encoder) => encoder,
         Err(error) => {
-            report(Err(error), &mut playback, export.automatic, &mut exit);
+            report(
+                Err(error),
+                &mut playback,
+                export.automatic,
+                &mut commands,
+                &mut exit,
+            );
             return;
         }
     };
@@ -301,6 +320,7 @@ fn report(
     result: Result<PathBuf, String>,
     playback: &mut Playback,
     automatic: bool,
+    commands: &mut Commands,
     exit: &mut MessageWriter<AppExit>,
 ) {
     let status = match result {
@@ -311,6 +331,10 @@ fn report(
         }
         Err(error) => {
             bevy::log::error!("Replay video: {error}");
+            if automatic {
+                // Without a cause, renderer recovery blames the graphics API for an early error exit.
+                commands.insert_resource(FatalError(Some(error.clone())));
+            }
             playback.message = Some(error);
             AppExit::error()
         }
@@ -321,7 +345,7 @@ fn report(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use bevy::{
         prelude::{AssetEvent, Camera, PostUpdate, UVec2},
@@ -333,6 +357,29 @@ mod tests {
 
     fn export_app(directory: &std::path::Path, request: Option<VideoFormat>) -> (App, Entity) {
         let mut app = App::new();
+        let camera = add_export(&mut app, directory, request);
+        (app, camera)
+    }
+
+    /// Adds an automatic export to `app` and cancels it while it prepares, by closing the window or
+    /// pressing Escape.
+    pub(crate) fn cancel_automatic_export(app: &mut App, directory: &std::path::Path, close: bool) {
+        let window = add_export(app, directory, Some(VideoFormat::Landscape));
+        if close {
+            app.world_mut()
+                .write_message(WindowCloseRequested { window });
+        } else {
+            app.world_mut()
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .press(KeyCode::Escape);
+        }
+    }
+
+    fn add_export(
+        app: &mut App,
+        directory: &std::path::Path,
+        request: Option<VideoFormat>,
+    ) -> Entity {
         app.insert_resource(Playback {
             export_request: request,
             ..super::super::tests::playback()
@@ -374,8 +421,8 @@ mod tests {
                 ..Default::default()
             },
         ));
-        install(&mut app, directory.to_owned(), request.is_some());
-        (app, camera)
+        install(app, directory.to_owned(), request.is_some());
+        camera
     }
 
     #[test]

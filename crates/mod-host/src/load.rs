@@ -353,6 +353,11 @@ impl ModHost {
         &self.authorized_grants
     }
 
+    /// Actor detail imports of the currently loaded component.
+    pub fn actor_imports(&self) -> crate::module_observations::ActorImports {
+        self.instance.actor_imports
+    }
+
     pub fn grants(&self) -> &ModGrants {
         self.instance.grants()
     }
