@@ -125,6 +125,7 @@ fn configure_dispatch(app: &mut App, server: ControlServer) {
 fn dispatch(world: &mut World) {
     let pending = world.resource::<Control>().server.drain().collect();
     dispatch_pending(world, pending);
+    capture::exit_when_written(world);
     trust_local_server(world);
 }
 
@@ -241,14 +242,17 @@ fn dispatch_pending(world: &mut World, pending: Vec<Pending>) {
                 screen_samples::start(world, rect, min_delta, ticks, input.as_ref(), reply);
                 continue;
             }
-            Command::RecordStart(settings) => capture::start(world, &settings),
+            Command::RecordStart(settings) => {
+                capture::pending::request(world, settings, reply);
+                continue;
+            }
             Command::RecordStop => {
                 capture::stop(world, reply);
                 continue;
             }
             Command::Quit => {
-                world.write_message(AppExit::Success);
-                Ok(json!({ "quitting": true }))
+                let finishing = capture::quit(world);
+                Ok(json!({ "quitting": true, "finishing_recording": finishing }))
             }
         };
         reply.send(outcome);

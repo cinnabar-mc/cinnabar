@@ -720,6 +720,7 @@ pub(super) fn drive_mod(
     if let Some(environment) = environment.as_deref_mut() {
         environment.weather = merged.weather_override;
         environment.fog = merged.fog_suppression;
+        environment.hidden_visuals = merged.hidden_visuals;
     }
     *action_scope = scope;
     // Every write below reports whether it changed anything, so a mod that changes nothing leaves

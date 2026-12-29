@@ -31,6 +31,23 @@ impl ScriptedCamera {
         self.path.finished(self.elapsed)
     }
 
+    #[cfg(test)]
+    pub(super) fn playing(path: CameraPath, started: f64, elapsed: f32) -> Self {
+        Self {
+            path,
+            started: Some(started),
+            elapsed,
+            realtime: false,
+            hid_hand: false,
+        }
+    }
+
+    /// The path, the clock reading it started at and how far it has played.
+    pub(super) fn progress(&self) -> Option<(&CameraPath, f64, f32)> {
+        self.started
+            .map(|started| (&self.path, started, self.elapsed))
+    }
+
     pub(super) fn summary(&self) -> Value {
         json!({
             "elapsed": self.elapsed,

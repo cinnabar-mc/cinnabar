@@ -224,3 +224,101 @@ fn a_client_parts_fog_request_reaches_the_client() {
     client.clear();
     assert_eq!(client.fog, NONE);
 }
+
+#[test]
+fn hidden_visuals_require_environment_and_commit_only_on_success() {
+    use mod_api::presentation::HiddenVisuals;
+    let hide = "i32.const 128 i32.const 2 call $hide ";
+    let clear = "i32.const 128 i32.const 0 call $hide";
+    let both = HiddenVisuals {
+        nausea: true,
+        darkness: true,
+        ..Default::default()
+    };
+    let (_dir, mut host) = load("", hide, false);
+    host.frame(false).unwrap();
+    assert_eq!(host.hidden_visuals(), HiddenVisuals::default());
+    let (_dir, mut host) = load(hide, clear, true);
+    assert_eq!(host.hidden_visuals(), both);
+    host.frame(false).unwrap();
+    assert_eq!(host.hidden_visuals(), HiddenVisuals::default());
+    let (_dir, mut host) = load("", &format!("{hide} unreachable"), true);
+    assert!(host.frame(false).is_err());
+    assert_eq!(host.hidden_visuals(), HiddenVisuals::default());
+    let (_dir, mut host) = load(hide, &format!("{clear} (loop $forever br $forever)"), true);
+    host.frame(false).unwrap_err();
+    assert_eq!(host.hidden_visuals(), both);
+    let frame = hide.repeat(mod_api::MAX_IMPORT_WRITES as usize);
+    let (_dir, mut host) = load("", &format!("{frame} i32.const 1 call $set"), true);
+    assert!(host.frame(false).is_err());
+    assert_eq!(host.hidden_visuals(), HiddenVisuals::default());
+}
+
+#[test]
+fn hidden_visuals_validate_atomically_and_clear_on_dimension_change() {
+    use crate::{
+        presentation::Context,
+        runtime::{Declared, State, cinnabar::extension::environment::Host as _},
+    };
+    use mod_api::presentation::{HiddenVisuals, MAX_HIDDEN_VISUALS, MAX_VISUAL_NAME_BYTES};
+    let mut state = State::new(
+        ModGrants {
+            environment: true,
+            ..Default::default()
+        },
+        String::new(),
+        Declared::default(),
+    );
+    state.bind_presentation(&Context::default()).unwrap();
+    state.begin_presentation();
+    let idle = state.presentation_key();
+    state
+        .set_hidden_visuals(vec![
+            "night-vision".into(),
+            "blindness".into(),
+            "movement-speed-fov".into(),
+        ])
+        .unwrap()
+        .unwrap();
+    for invalid in [
+        vec!["nausea".into(), "unknown".into()],
+        vec!["darkness".into(); MAX_HIDDEN_VISUALS + 1],
+        vec!["x".repeat(MAX_VISUAL_NAME_BYTES + 1)],
+    ] {
+        assert!(state.set_hidden_visuals(invalid).unwrap().is_err());
+    }
+    assert_eq!(state.presentation_key(), idle);
+    state.commit_presentation();
+    assert_ne!(state.presentation_key(), idle);
+    let expected = HiddenVisuals {
+        night_vision: true,
+        blindness: true,
+        movement_speed_fov: true,
+        ..Default::default()
+    };
+    let mut client = crate::presentation::Receiver::default();
+    let receive = |client: &mut crate::presentation::Receiver, permissions| {
+        client.apply(
+            state.presentation_output(),
+            permissions,
+            &Context::default(),
+            0,
+            |_| true,
+        )
+    };
+    assert!(receive(&mut client, Default::default()).is_err());
+    receive(&mut client, mod_api::drawing::DrawingPermissions::ALL).unwrap();
+    assert_eq!(client.hidden_visuals, expected);
+    client.clear();
+    assert_eq!(client.hidden_visuals, HiddenVisuals::default());
+    state
+        .bind_presentation(&Context {
+            dimension: 1,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(
+        state.presentation_output().hidden_visuals,
+        HiddenVisuals::default()
+    );
+}

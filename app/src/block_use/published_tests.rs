@@ -39,7 +39,7 @@ mod attack_swing_tests;
 mod attack_use_order_tests;
 
 #[path = "published_tests/attack_hit_position.rs"]
-mod attack_hit_position_tests;
+pub(crate) mod attack_hit_position_tests;
 
 #[path = "published_tests/attack_pick_range.rs"]
 mod attack_pick_range_tests;

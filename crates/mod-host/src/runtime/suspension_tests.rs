@@ -541,7 +541,7 @@ fn clock_and_import_counters_are_invocation_scoped() {
     let mut transaction = state.frame_transaction();
     state.clock.as_mut().unwrap().unix_ms += 1;
     assert_eq!(transaction.read_local_time().unwrap().unwrap(), clock);
-    for _ in 0..MAX_IMPORT_WRITES {
+    for _ in 0..mod_api::MAX_IMPORT_WRITES {
         transaction.read_controls().unwrap().unwrap();
     }
     assert!(transaction.read_controls().is_err());

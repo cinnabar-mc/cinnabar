@@ -73,6 +73,24 @@ schemas document every argument. Agents drive the client only through this endpo
   waits for a lagging encoder: frames it has no room for are dropped and repeat the previous
   frame, and `record_stop` reports them as `dropped_frames`. A fixed-clock recording instead
   holds the game until the encoder catches up. Screenshots answer during either.
+- For vertical video pass `size: [1080, 1920]` to `record_start`: a headless client renders at that
+  size until the recording stops. `encoder: "auto"` uses the platform's hardware encoder
+  (VideoToolbox, NVENC or AMF) and falls back to software if it is missing or fails to start;
+  prefer it for real-time capture. Every recording is tagged BT.709 limited range.
+- `record_start` replaces an earlier recording at its `path`, which must be an `.mp4` without `..`.
+  It is refused while the last recording is still being written. A failed encode leaves no video.
+- `quit` stops a recording and exits once its files are written. Closing the window instead gives
+  the client only the two seconds any shutdown gets.
+- `record_stop` or `quit` writes two files beside `clip.mp4`.
+  `clip.capture.json` holds the build, OS, GPU, `server_type` (`local`, `remote` or `none`, never an
+  address), settings and packs as recording began, frame counts and `verified_realtime`: true only
+  for a complete `fixed_clock: false` recording with frames and none dropped or filled. After a
+  failure `complete` is false and there may be no video. `build.commit` is `unknown` unless the
+  client was built with `CINNABAR_BUILD_COMMIT` set.
+  `clip.events.json` lists `events` by `tick`, `frame_index` and `timestamp_ms` in the video:
+  `camera_keyframe`, `pack_changed`, `shader_toggled`, `combat_hit`, `kill`, `chunk_milestone` and,
+  in real time, a `frame_time_sample` each second. Servers never name an attacker, so hits and kills
+  are statuses of an actor the player attacked within the last second or five.
 - A `screenshot` reply also names the frame its pixels show: `frame_count` is the counter `state`
   reports during that frame, so screenshots served on one frame share it, and `client_tick` is the
   last movement tick simulated before the frame was drawn; outside a world it is 0 or the last
