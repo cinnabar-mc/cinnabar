@@ -25,6 +25,8 @@ const PLAYER_DEATH_FOV_TICKS: f32 = 500.0;
 pub struct CameraFovInputs {
     /// Effective movement-speed attribute, including the local sprint modifier.
     pub movement_speed: f32,
+    /// Skip only the speed or slowness term in the local projection.
+    pub hide_movement_speed_fov: bool,
     /// Resolved walk-speed ability.
     pub walk_speed: f32,
     pub flying: bool,
@@ -42,6 +44,7 @@ impl Default for CameraFovInputs {
     fn default() -> Self {
         Self {
             movement_speed: sim::DEFAULT_MOVEMENT_SPEED as f32,
+            hide_movement_speed_fov: false,
             walk_speed: DEFAULT_WALK_SPEED_ABILITY,
             flying: false,
             slowness_amplifier: None,
@@ -49,6 +52,15 @@ impl Default for CameraFovInputs {
             spyglass_scoping: false,
             fov_effects_scale: 1.0,
             death_ticks: None,
+        }
+    }
+}
+
+impl session_scope::SessionScoped for CameraFovInputs {
+    fn next_session(&mut self) -> Self {
+        Self {
+            fov_effects_scale: self.fov_effects_scale,
+            ..Default::default()
         }
     }
 }
@@ -80,6 +92,15 @@ impl CameraFovInputs {
         }
     }
 
+    /// The multiplier's target with no visual hidden.
+    pub(super) fn unhidden_target_modifier(&self) -> f32 {
+        Self {
+            hide_movement_speed_fov: false,
+            ..*self
+        }
+        .target_modifier()
+    }
+
     /// Unsmoothed FOV multiplier; spyglass zoom ignores the FOV-effects scale.
     ///
     /// Slowness replaces the movement-speed term rather than scaling it.
@@ -90,6 +111,7 @@ impl CameraFovInputs {
         }
         let mut modifier = if self.flying { FLYING_MODIFIER } else { 1.0 };
         modifier = match self.slowness_amplifier {
+            _ if self.hide_movement_speed_fov => modifier,
             None => {
                 modifier * ((self.movement_speed / self.walk_speed) * SPEED_RATIO_SCALE + 1.0) * 0.5
             }
@@ -118,11 +140,25 @@ impl CameraFovInputs {
 #[derive(Resource, Debug, Clone, Copy, PartialEq)]
 pub struct CameraFovState {
     modifier: f32,
+    /// What `modifier` would be with no visual hidden.
+    unhidden_modifier: f32,
+    /// The last published world FOV in radians, and what it would be with no visual hidden.
+    published: Option<[f32; 2]>,
 }
 
 impl Default for CameraFovState {
     fn default() -> Self {
-        Self { modifier: 1.0 }
+        Self {
+            modifier: 1.0,
+            unhidden_modifier: 1.0,
+            published: None,
+        }
+    }
+}
+
+impl session_scope::SessionScoped for CameraFovState {
+    fn next_session(&mut self) -> Self {
+        Self::default()
     }
 }
 
@@ -134,15 +170,38 @@ impl CameraFovState {
 
     /// Blends toward `target` over `delta_seconds` and returns the new multiplier.
     pub fn advance(&mut self, target: f32, delta_seconds: f32) -> f32 {
-        let target = if target.is_finite() { target } else { 1.0 };
-        if delta_seconds.is_finite() && delta_seconds > 0.0 {
-            let keep = SMOOTHING_PER_TICK
-                .powf((delta_seconds * simulation_clock::TICKS_PER_SECOND as f32).min(1000.0));
-            self.modifier += (target - self.modifier) * (1.0 - keep);
-        }
-        self.modifier = self.modifier.clamp(MIN_MODIFIER, MAX_MODIFIER);
-        self.modifier
+        blend(&mut self.modifier, target, delta_seconds)
     }
+
+    /// Blends the multiplier that ignores hidden visuals, which keeps its own smoothing.
+    pub(super) fn advance_unhidden(&mut self, target: f32, delta_seconds: f32) -> f32 {
+        blend(&mut self.unhidden_modifier, target, delta_seconds)
+    }
+
+    pub(super) fn publish(&mut self, shown: f32, unhidden: f32) {
+        self.published = Some([shown, unhidden]);
+    }
+
+    /// The world FOV `shown` in radians without hidden visuals. An FOV that a later override
+    /// replaced stands as shown.
+    pub(super) fn unhidden_fov(&self, shown: f32) -> f32 {
+        match self.published {
+            Some([published, unhidden]) if published == shown => unhidden,
+            _ => shown,
+        }
+    }
+}
+
+/// Moves `modifier` toward `target` by the per-tick blend over `delta_seconds`.
+fn blend(modifier: &mut f32, target: f32, delta_seconds: f32) -> f32 {
+    let target = if target.is_finite() { target } else { 1.0 };
+    if delta_seconds.is_finite() && delta_seconds > 0.0 {
+        let keep = SMOOTHING_PER_TICK
+            .powf((delta_seconds * simulation_clock::TICKS_PER_SECOND as f32).min(1000.0));
+        *modifier += (target - *modifier) * (1.0 - keep);
+    }
+    *modifier = modifier.clamp(MIN_MODIFIER, MAX_MODIFIER);
+    *modifier
 }
 
 #[cfg(test)]
@@ -306,5 +365,24 @@ mod tests {
         assert!(state.modifier().is_finite());
         state.advance(0.5, f32::NAN);
         assert!(state.modifier().is_finite());
+    }
+
+    #[test]
+    fn hidden_visuals_preserve_flying_bow_and_spyglass_fov() {
+        let mut inputs = CameraFovInputs {
+            hide_movement_speed_fov: true,
+            movement_speed: 0.3,
+            flying: true,
+            bow_draw_seconds: Some(BOW_FULL_DRAW_SECONDS),
+            ..Default::default()
+        };
+        for slowness in [None, Some(3)] {
+            inputs.slowness_amplifier = slowness;
+            assert!(
+                (inputs.target_modifier() - FLYING_MODIFIER * (1.0 - BOW_MAX_ZOOM)).abs() < 1e-6
+            );
+        }
+        inputs.spyglass_scoping = true;
+        assert_eq!(inputs.target_modifier(), SPYGLASS_FOV_MODIFIER);
     }
 }

@@ -2,7 +2,7 @@
 
 use bevy::prelude::*;
 use client_presentation::{
-    camera::{CameraAim, FlyCamera},
+    camera::{CameraAim, FlyCamera, UnhiddenView},
     local_player::InteractionOriginSnapshot,
 };
 use client_shell::ui_resources::UiPresentationResource;
@@ -33,6 +33,7 @@ pub(crate) fn publish(
     point: Option<Res<FreeformPickPoint>>,
     presentation: Option<Res<UiPresentationResource>>,
     cameras: Query<(&Transform, &CameraAim, &Projection), With<FlyCamera>>,
+    view: UnhiddenView,
     mut interaction: ResMut<InteractionOriginSnapshot>,
     mut movement: ResMut<client_interaction::movement::MovementTicker>,
     mut last_tick: Local<u64>,
@@ -52,15 +53,13 @@ pub(crate) fn publish(
         }
         return;
     };
-    let Ok((transform, aim, Projection::Perspective(projection))) = cameras.single() else {
+    let Ok((transform, aim, projection)) = cameras.single() else {
         return;
     };
-    let Some(direction) = ray_through(
-        aim.along(transform.rotation),
-        projection.fov,
-        projection.aspect_ratio,
-        point,
-    ) else {
+    let Some((fov, aspect)) = view.perspective(projection) else {
+        return;
+    };
+    let Some(direction) = ray_through(aim.along(transform.rotation), fov, aspect, point) else {
         return;
     };
     interaction.aim_freeform(direction);

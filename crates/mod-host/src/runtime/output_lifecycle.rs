@@ -12,6 +12,8 @@ pub(super) struct Environment {
     pub pending_fullbright: Option<bool>,
     pub fog_suppression: mod_render::FogSuppression,
     pub pending_fog_suppression: Option<mod_render::FogSuppression>,
+    pub hidden_visuals: mod_api::presentation::HiddenVisuals,
+    pub pending_hidden_visuals: Option<mod_api::presentation::HiddenVisuals>,
     pub writes: u32,
 }
 
@@ -31,6 +33,7 @@ impl Environment {
         self.pending_surface_rules = transaction.pending_surface_rules;
         self.pending_fullbright = transaction.pending_fullbright;
         self.pending_fog_suppression = transaction.pending_fog_suppression;
+        self.pending_hidden_visuals = transaction.pending_hidden_visuals;
         if !blocked {
             self.pending_time = transaction.pending_time;
             self.pending_weather = transaction.pending_weather;
@@ -50,6 +53,8 @@ impl Environment {
             pending_fullbright,
             fog_suppression: _,
             pending_fog_suppression,
+            hidden_visuals: _,
+            pending_hidden_visuals,
             writes,
         } = self;
         *pending_surface_rules = None;
@@ -57,6 +62,7 @@ impl Environment {
         *pending_weather = None;
         *pending_fullbright = None;
         *pending_fog_suppression = None;
+        *pending_hidden_visuals = None;
         *writes = 0;
     }
 
@@ -78,7 +84,7 @@ impl Environment {
     pub fn write(&mut self) -> anyhow::Result<()> {
         self.writes += 1;
         anyhow::ensure!(
-            self.writes <= super::MAX_IMPORT_WRITES,
+            self.writes <= mod_api::MAX_IMPORT_WRITES,
             "environment import budget exhausted"
         );
         Ok(())
@@ -87,6 +93,7 @@ impl Environment {
     pub fn begin_frame(&mut self) {
         self.pending_fullbright = None;
         self.pending_fog_suppression = None;
+        self.pending_hidden_visuals = None;
     }
     /// Starts the shared environment import budget for one guest callback.
     pub fn begin_callback(&mut self) {
@@ -100,6 +107,9 @@ impl Environment {
         }
         if let Some(enabled) = self.pending_fullbright.take() {
             self.fullbright = enabled;
+        }
+        if let Some(hidden) = self.pending_hidden_visuals.take() {
+            self.hidden_visuals = hidden;
         }
         if let Some(fog) = self.pending_fog_suppression.take() {
             self.fog_suppression = fog;
@@ -122,7 +132,7 @@ impl Movement {
     pub fn write(&mut self) -> anyhow::Result<()> {
         self.writes += 1;
         anyhow::ensure!(
-            self.writes <= super::MAX_IMPORT_WRITES,
+            self.writes <= mod_api::MAX_IMPORT_WRITES,
             "movement import budget exhausted"
         );
         Ok(())
