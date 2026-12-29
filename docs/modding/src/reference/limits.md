@@ -4,6 +4,12 @@
 
 These are Cinnabar sandbox and API limits. Counts apply per mod unless stated otherwise. Bytes count UTF-8 or encoded data, not characters. Fuel measures guest execution; host imports have separate allowances. Handle errors and spread work across callbacks.
 
+## Gameplay requests
+
+| Constant | Value | Scope |
+| --- | ---: | --- |
+| `mod_api::MAX_USE_ITEM_CALLS` | 1 | Attempts to call act.use-item per callback, including refusals. |
+
 ## Event handlers
 
 | Constant | Value | Scope |
