@@ -87,21 +87,34 @@ fn download(
     limit: Option<u64>,
     monitor: &dyn Monitor,
 ) -> Result<(), Box<dyn Error>> {
+    let client = reqwest::Client::builder()
+        .https_only(true)
+        .connect_timeout(vanilla_pack::CONNECT_TIMEOUT)
+        .read_timeout(vanilla_pack::READ_TIMEOUT)
+        .build()?;
+    stream(&client, url, file, limit, monitor)
+}
+
+/// [`download`] through `client`, ending soon after a cancellation even while the network stalls.
+fn stream(
+    client: &reqwest::Client,
+    url: &str,
+    file: &mut fs::File,
+    limit: Option<u64>,
+    monitor: &dyn Monitor,
+) -> Result<(), Box<dyn Error>> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    runtime.block_on(async {
-        let client = reqwest::Client::builder()
-            .https_only(true)
-            .connect_timeout(vanilla_pack::CONNECT_TIMEOUT)
-            .read_timeout(vanilla_pack::READ_TIMEOUT)
-            .build()?;
+    let cancelled = async {
+        while !monitor.cancelled() {
+            tokio::time::sleep(vanilla_pack::CANCEL_POLL).await;
+        }
+    };
+    let transfer = async {
         let mut response = client.get(url).send().await?.error_for_status()?;
         let mut remaining = limit.unwrap_or(u64::MAX);
         while let Some(chunk) = response.chunk().await? {
-            if monitor.cancelled() {
-                return Err("the download was cancelled".into());
-            }
             remaining = remaining
                 .checked_sub(chunk.len() as u64)
                 .ok_or("download is too large")?;
@@ -109,14 +122,62 @@ fn download(
         }
         file.sync_all()?;
         Ok::<(), Box<dyn Error>>(())
-    })
+    };
+    let result = runtime.block_on(async {
+        tokio::select! {
+            biased;
+            () = cancelled => Err("the download was cancelled".into()),
+            result = transfer => result,
+        }
+    });
+    // Dropping the runtime would wait for a stalled name lookup.
+    runtime.shutdown_background();
+    result
 }
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, SystemTime};
+    use std::{
+        net::TcpListener,
+        sync::atomic::{AtomicBool, Ordering},
+        thread,
+        time::{Duration, SystemTime},
+    };
 
     use super::*;
+
+    struct Cancel(AtomicBool);
+
+    impl Monitor for Cancel {
+        fn cancelled(&self) -> bool {
+            self.0.load(Ordering::Relaxed)
+        }
+    }
+
+    /// The font download runs inside setup, whose Cancel must not wait for the read timeout.
+    #[test]
+    fn cancelling_ends_a_download_the_server_never_answers() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/client.jar", listener.local_addr().unwrap());
+        let cancel = Cancel(AtomicBool::new(false));
+        let error = thread::scope(|scope| {
+            let run = scope.spawn(|| {
+                let client = reqwest::Client::builder()
+                    .read_timeout(vanilla_pack::READ_TIMEOUT)
+                    .build()
+                    .unwrap();
+                let mut file = tempfile::tempfile().unwrap();
+                stream(&client, &url, &mut file, None, &cancel)
+                    .unwrap_err()
+                    .to_string()
+            });
+            // Held open and never answered, so only the cancellation can end the request.
+            let _connection = listener.accept().unwrap();
+            cancel.0.store(true, Ordering::Relaxed);
+            run.join().unwrap()
+        });
+        assert_eq!(error, "the download was cancelled");
+    }
 
     /// Backdates a directory's modification time; Windows opens directories only with backup
     /// semantics.

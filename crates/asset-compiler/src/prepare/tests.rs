@@ -3,11 +3,13 @@ use std::{
     fs,
     num::NonZeroUsize,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicUsize, Ordering},
 };
 
 use assets::carriers::preparation::{Event, Monitor, Options};
 use assets::carriers::{
-    self, AUDIO, BLOCK_PHYSICS, CARRIERS, Carrier, FONT, HUD, ICON, Input, Sources, WEATHER, WORLD,
+    self, AUDIO, BLOCK_PHYSICS, CARRIERS, Carrier, FONT, FONT_FIVE, HUD, ICON, Input, Sources,
+    WEATHER, WORLD,
 };
 
 use super::plan::{
@@ -789,48 +791,78 @@ fn corrupt_java_data_builds_the_full_outline_carrier() {
     );
 }
 
-/// Cancels as soon as the first carrier finishes.
-#[derive(Default)]
+/// Cancels as soon as the first carrier finishes, once every worker has one to build.
 struct StopAfterOne {
-    finished: std::sync::atomic::AtomicUsize,
+    workers: usize,
+    all_busy: std::sync::Barrier,
+    started: AtomicUsize,
+    finished: AtomicUsize,
+}
+
+impl StopAfterOne {
+    fn new(workers: usize) -> Self {
+        Self {
+            workers,
+            all_busy: std::sync::Barrier::new(workers),
+            started: AtomicUsize::new(0),
+            finished: AtomicUsize::new(0),
+        }
+    }
 }
 
 impl Monitor for StopAfterOne {
     fn event(&self, event: &Event) {
-        if matches!(event, Event::Done { .. }) {
-            self.finished
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        match event {
+            Event::Start { name, .. } => {
+                let started = self.started.fetch_add(1, Ordering::SeqCst);
+                assert!(started < self.workers, "{name} started after cancellation");
+                self.all_busy.wait();
+            }
+            Event::Done { .. } => {
+                self.finished.fetch_add(1, Ordering::SeqCst);
+            }
+            _ => {}
         }
     }
 
     fn cancelled(&self) -> bool {
-        self.finished.load(std::sync::atomic::Ordering::Relaxed) != 0
+        self.finished.load(Ordering::SeqCst) != 0
     }
 }
 
 /// An app cannot kill its own compiler, so cancelling must start nothing more, and the carriers
-/// already built must still count as current.
+/// already being built must finish and still count as current. Setup builds two at once.
 #[test]
 fn cancelling_starts_no_further_carrier_and_keeps_finished_ones() {
-    let dir = tempfile::tempdir().unwrap();
-    let kit = dir.path().join("kit");
-    stage_kit(&kit);
-    let options = Options {
-        sources: Sources::Kit(kit),
-        workspace: dir.path().to_owned(),
-        out: dir.path().join("out"),
-        only: vec![
-            carriers::ITEM_FACTS.name.to_owned(),
-            carriers::ENTITY_FACTS.name.to_owned(),
-            carriers::OREUI_ICONS.name.to_owned(),
-        ],
-        accept_eula: false,
-        clouds_override: None,
-        jobs: Some(NonZeroUsize::MIN),
-    };
-    let monitor = StopAfterOne::default();
-    let summary = super::prepare(&options, &monitor).unwrap();
-    assert!(summary.starts_with("prepare: 1 rebuilt,"), "{summary}");
-    assert_eq!(monitor.finished.into_inner(), 1);
-    assert_eq!(super::check(&options).unwrap().stale.len(), 2);
+    let kit = tempfile::tempdir().unwrap();
+    stage_kit(kit.path());
+    let only = [
+        carriers::ITEM_FACTS.name,
+        carriers::ENTITY_FACTS.name,
+        carriers::OREUI_ICONS.name,
+        FONT_FIVE.name,
+    ];
+    for workers in [1, 2] {
+        let dir = tempfile::tempdir().unwrap();
+        let options = Options {
+            sources: Sources::Kit(kit.path().to_owned()),
+            workspace: dir.path().to_owned(),
+            out: dir.path().join("out"),
+            only: only.map(str::to_owned).to_vec(),
+            accept_eula: false,
+            clouds_override: None,
+            jobs: NonZeroUsize::new(workers),
+        };
+        let monitor = StopAfterOne::new(workers);
+        let summary = super::prepare(&options, &monitor).unwrap();
+        assert!(
+            summary.starts_with(&format!("prepare: {workers} rebuilt,")),
+            "{summary}"
+        );
+        assert_eq!(monitor.finished.into_inner(), workers);
+        assert_eq!(
+            super::check(&options).unwrap().stale.len(),
+            only.len() - workers
+        );
+    }
 }

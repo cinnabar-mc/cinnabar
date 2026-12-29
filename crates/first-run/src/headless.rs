@@ -254,7 +254,10 @@ fn prepare_with(
             report(Status::ready());
             Ok(Outcome::Prepared)
         }
-        Err(error) if error.is::<runner::Cancelled>() => Ok(Outcome::Quit),
+        // Also covers a failure that raced the cancellation, which nobody is waiting to retry.
+        Err(error) if error.is::<runner::Cancelled>() || cancel.load(Ordering::Relaxed) => {
+            Ok(Outcome::Quit)
+        }
         Err(error) => {
             report(Status::failed("Failed", &format!("{error:#}")));
             Err(error)

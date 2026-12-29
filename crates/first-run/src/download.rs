@@ -78,18 +78,13 @@ pub(super) fn fetch_archive(
         fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))?;
     }
     let partial = &paths.partial;
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()?;
-    runtime
-        .block_on(download_to(&source.url, partial, cancel, &mut progress))
-        .map_err(|error| {
-            if error.is::<Cancelled>() {
-                error
-            } else {
-                error.context("Could not download the Minecraft resources. Check your internet connection, then retry")
-            }
-        })?;
+    download(&source.url, partial, cancel, &mut progress).map_err(|error| {
+        if error.is::<Cancelled>() {
+            error
+        } else {
+            error.context("Could not download the Minecraft resources. Check your internet connection, then retry")
+        }
+    })?;
     let actual = sha256_file(partial)?;
     if actual != expected {
         let _ = fs::remove_file(partial);
@@ -141,11 +136,39 @@ pub(super) fn prune(kit: &Path, workspace: &Path) {
     }
 }
 
+/// Runs [`download_to`] until it ends or `cancel` is set, even while the network stalls.
+fn download(
+    url: &str,
+    partial: &Path,
+    cancel: &AtomicBool,
+    progress: &mut impl FnMut(u64, Option<u64>),
+) -> Result<()> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let result = runtime.block_on(async {
+        tokio::select! {
+            biased;
+            () = cancelled(cancel) => Err(Cancelled.into()),
+            result = download_to(url, partial, progress) => result,
+        }
+    });
+    // Dropping the runtime would wait for a stalled name lookup.
+    runtime.shutdown_background();
+    result
+}
+
+/// Resolves once `cancel` is set.
+async fn cancelled(cancel: &AtomicBool) {
+    while !cancel.load(Ordering::Relaxed) {
+        tokio::time::sleep(vanilla_pack::CANCEL_POLL).await;
+    }
+}
+
 /// Appends to `partial` when the server honours a range request, else starts it over.
 async fn download_to(
     url: &str,
     partial: &Path,
-    cancel: &AtomicBool,
     progress: &mut impl FnMut(u64, Option<u64>),
 ) -> Result<()> {
     let client = reqwest::Client::builder()
@@ -180,9 +203,6 @@ async fn download_to(
         .await
         .context("the download was interrupted")?
     {
-        if cancel.load(Ordering::Relaxed) {
-            return Err(Cancelled.into());
-        }
         file.write_all(&chunk)
             .with_context(|| format!("write {}", partial.display()))?;
         received += chunk.len() as u64;
@@ -200,7 +220,7 @@ async fn download_to(
 mod tests {
     use std::{
         io::{BufRead, BufReader},
-        net::TcpListener,
+        net::{TcpListener, TcpStream},
         thread,
     };
 
@@ -211,24 +231,29 @@ mod tests {
 
     const BODY: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyz";
 
+    /// Reads one request's head and returns where the range it asks for starts.
+    fn read_request(stream: &TcpStream) -> usize {
+        let mut reader = BufReader::new(stream);
+        let mut start = 0;
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            if let Some(value) = line.to_ascii_lowercase().strip_prefix("range: bytes=") {
+                start = value.trim().trim_end_matches('-').parse().unwrap();
+            }
+            if line.trim().is_empty() {
+                return start;
+            }
+        }
+    }
+
     /// Serves `BODY` once, honouring `Range: bytes=N-` only when `ranges` is set.
     fn serve_once(ranges: bool) -> String {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
-            let mut reader = BufReader::new(stream.try_clone().unwrap());
-            let mut start = 0;
-            loop {
-                let mut line = String::new();
-                reader.read_line(&mut line).unwrap();
-                if let Some(value) = line.to_ascii_lowercase().strip_prefix("range: bytes=") {
-                    start = value.trim().trim_end_matches('-').parse().unwrap();
-                }
-                if line.trim().is_empty() {
-                    break;
-                }
-            }
+            let start = read_request(&stream);
             let (status, body) = if ranges && start > 0 {
                 ("206 Partial Content", &BODY[start..])
             } else {
@@ -248,21 +273,51 @@ mod tests {
 
     fn download(url: &str, partial: &Path) -> Vec<(u64, Option<u64>)> {
         let mut seen = Vec::new();
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        runtime
-            .block_on(download_to(
-                url,
-                partial,
-                &AtomicBool::new(false),
-                &mut |r, t| {
-                    seen.push((r, t));
-                },
-            ))
-            .unwrap();
+        super::download(url, partial, &AtomicBool::new(false), &mut |r, t| {
+            seen.push((r, t));
+        })
+        .unwrap();
         seen
+    }
+
+    /// Answers one request with `head`, then sends nothing until that client hangs up.
+    fn stall_after(head: &'static str) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            read_request(&stream);
+            stream.write_all(head.as_bytes()).unwrap();
+            let _ = std::io::copy(&mut stream, &mut std::io::sink());
+        });
+        format!("http://{address}/pack.zip")
+    }
+
+    /// Cancel must not wait for the read timeout, before an answer or in the middle of the body.
+    #[test]
+    fn cancelling_ends_a_stalled_download_and_keeps_what_arrived() {
+        for (head, kept) in [
+            ("", None),
+            (
+                "HTTP/1.1 200 OK\r\nContent-Length: 36\r\n\r\n0123456789",
+                Some(&BODY[..10]),
+            ),
+        ] {
+            let dir = Dir::new("download-cancel");
+            let partial = dir.path().join("pack.zip.partial");
+            let url = stall_after(head);
+            let cancel = AtomicBool::new(false);
+            let error = thread::scope(|scope| {
+                let run = scope.spawn(|| super::download(&url, &partial, &cancel, &mut |_, _| {}));
+                assert!(test_time::wait_until(Duration::from_secs(10), || {
+                    fs::read(&partial).ok().as_deref() == kept
+                }));
+                cancel.store(true, Ordering::Relaxed);
+                run.join().unwrap().unwrap_err()
+            });
+            assert!(error.is::<Cancelled>(), "{error:#}");
+            assert_eq!(fs::read(&partial).ok().as_deref(), kept);
+        }
     }
 
     #[test]

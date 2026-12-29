@@ -21,6 +21,8 @@ use crate::VanillaSource;
 /// Workspace directory that holds verified archive downloads.
 pub const DOWNLOAD_DIR: &str = ".local/assets/downloads";
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+/// How often a download that waits on the network checks whether it was cancelled.
+pub const CANCEL_POLL: Duration = Duration::from_millis(100);
 /// Applies to each read so slow downloads can keep making progress.
 pub const READ_TIMEOUT: Duration = Duration::from_secs(60);
 /// Every manifest `cache_dir` must stay below this workspace directory.
