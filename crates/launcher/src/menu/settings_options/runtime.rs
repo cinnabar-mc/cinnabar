@@ -79,6 +79,8 @@ impl SettingsOptions {
         settings.video.camera_shake = self.value(SettingId::CameraShake) != 0;
         settings.video.damage_bob = self.value(SettingId::DamageBob) as f32 / 100.0;
         settings.video.frame_rate_limit = frame_rate_limit(self.value(SettingId::MaxFramerate));
+        settings.video.background_frame_rate_limit =
+            frame_rate_limit(self.value(SettingId::BackgroundFramerate));
         settings.video.vsync = self.vsync();
         settings.video.vrr =
             render_api::VrrPreference::from_value(self.value(super::VRR_OPTION.id));

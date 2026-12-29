@@ -16,13 +16,11 @@ use bevy::{
     winit::WINIT_WINDOWS,
 };
 use render::FramePacing;
-use render_api::FrameRateLimit;
-#[cfg(any(target_os = "macos", target_os = "ios", test))]
-use render_model::FrameRate;
 use render_model::{
-    DisplayTiming, FrameRateContext, PresentationIntent, WindowActivity, effective_frame_rate,
-    frame_rate_target,
+    DisplayTiming, FrameRateContext, WindowActivity, effective_frame_rate, frame_rate_target,
 };
+#[cfg(any(target_os = "macos", target_os = "ios", test))]
+use render_model::{FrameRate, PresentationIntent};
 
 use crate::present_mode::{DisplayRefresh, PresentModeRuntime};
 
@@ -108,9 +106,8 @@ impl FramePacingRuntime {
 
     fn pacing(
         &self,
-        intent: PresentationIntent,
-        present_mode: PresentMode,
-        limit: FrameRateLimit,
+        presentation: &PresentModeRuntime,
+        video: &ui::VideoSettings,
         display: DisplayTiming,
         focused: bool,
         context: FrameRateContext,
@@ -122,9 +119,14 @@ impl FramePacingRuntime {
         } else if focused {
             WindowActivity::Focused
         } else {
-            WindowActivity::Unfocused
+            WindowActivity::Unfocused(video.background_frame_rate_limit)
         };
-        let requested = frame_rate_target(intent, limit, display, context);
+        let requested = frame_rate_target(
+            presentation.intent(),
+            presentation.limit(),
+            display.with_vrr_preference(video.vrr),
+            context,
+        );
         let rate = (!self.suspended)
             .then(|| effective_frame_rate(requested, activity))
             .flatten();
@@ -132,7 +134,7 @@ impl FramePacingRuntime {
             rate,
             precise: activity == WindowActivity::Focused,
             display_sync: matches!(
-                present_mode,
+                presentation.window_present_mode(),
                 PresentMode::Fifo | PresentMode::FifoRelaxed | PresentMode::AutoVsync
             ),
         }
@@ -184,13 +186,9 @@ pub(crate) fn update_frame_pacing(
     }
     let context = environment.context(runtime.ignore_window_state);
     let next = runtime.pacing(
-        presentation.intent(),
-        presentation.window_present_mode(),
-        presentation.limit(),
-        environment
-            .display
-            .0
-            .with_vrr_preference(settings.user_settings_update().1.video.vrr),
+        &presentation,
+        &settings.user_settings_update().1.video,
+        environment.display.0,
         focused,
         context,
     );

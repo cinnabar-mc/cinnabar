@@ -105,6 +105,33 @@ fn choosing_unlimited_survives_saves_and_video_reset_restores_unlimited() {
 }
 
 #[test]
+fn background_fps_round_trips_independently_and_invalid_caps_restore_the_default() {
+    use render_api::FrameRateLimit;
+    let id = SettingId::BackgroundFramerate;
+    let background = |s: &SettingsOptions| s.user_settings().video.background_frame_rate_limit;
+    let default = FrameRateLimit::Fixed(FrameRateLimit::DEFAULT_BACKGROUND_FPS);
+    let mut options = SettingsOptions::default();
+    assert_eq!(background(&options), default);
+    options.set(SettingId::MaxFramerate.index(), 144);
+    for value in [1, 60, MAX_FIXED_FRAME_RATE, FRAME_RATE_UNLIMITED] {
+        assert!(options.set(id.index(), value));
+        let saved = serde_json::to_vec(&options).unwrap();
+        let loaded = SettingsOptions::decode(&saved).unwrap();
+        assert_eq!(background(&loaded), frame_rate_limit(value));
+        assert_eq!(limit(&loaded), fixed(144));
+    }
+    options.reset_group(SettingsGroup::Video);
+    assert_eq!(background(&options), default);
+    for invalid in [0, -1, FRAME_RATE_UNLIMITED + 1] {
+        let saved = serde_json::json!({"values": { (id.name()): invalid }});
+        assert_eq!(
+            background(&SettingsOptions::decode(&serde_json::to_vec(&saved).unwrap()).unwrap()),
+            default
+        );
+    }
+}
+
+#[test]
 fn frame_rate_caption_names_caps_and_unlimited() {
     let translate = |key: &str| format!("<{key}>");
     assert_eq!(frame_rate_label(144, true, &translate), "144");

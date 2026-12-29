@@ -347,6 +347,17 @@ pub(super) const PAGE_STATES: &[State] = &[
         fixture: || video_tab(VideoTab::Camera),
     },
     State {
+        name: "settings-video-fog-off",
+        size: [1280, 900],
+        gui_scale: GUI_SCALE,
+        fixture: || {
+            let mut view = settings(SettingSection::Video.definition().name);
+            view.settings_query = "fog".to_owned();
+            Arc::make_mut(&mut view.settings_options).set(SettingId::RenderFog.index(), 0);
+            Fixture::Menu(Box::new(view))
+        },
+    },
+    State {
         name: "settings-video-graphics",
         size: [1280, 1450],
         gui_scale: GUI_SCALE,

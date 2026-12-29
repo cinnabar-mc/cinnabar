@@ -260,6 +260,7 @@ fn detected_hardware_is_never_saved() {
 fn presets_never_control_frame_pacing_or_render_resolution() {
     for id in [
         SettingId::MaxFramerate,
+        SettingId::BackgroundFramerate,
         SettingId::Vsync,
         SettingId::Vrr,
         SettingId::RenderResolution,

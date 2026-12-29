@@ -41,6 +41,10 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
         "Overview" => "Aperçu",
         "Display" => "Affichage",
         "Performance" => "Performances",
+        "Background FPS" => "FPS en arrière-plan",
+        "Background FPS.description" => {
+            "Limite les FPS quand la fenêtre reste visible mais inactive. Illimité conserve la limite générale. Les fenêtres masquées gardent leur propre limite."
+        }
         "Graphics" => "Graphismes",
         "Camera" => "Caméra",
         "HUD" => "ATH",
@@ -117,7 +121,6 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
         "This choice takes effect when Fast Render is off." => {
             "Ce choix prend effet quand Fast Render est désactivé."
         }
-        "Turn on fog to see this setting." => "Activez le brouillard pour voir ce réglage.",
         "Fast Render.description" => {
             "Désactive temporairement le flou de mouvement, le MSAA et le SMAA, sans perdre vos choix."
         }
@@ -495,6 +498,9 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
 /// Returns built-in English text when the active catalog has no settings entry.
 pub(super) fn fallback(key: &str) -> &str {
     match key {
+        "Background FPS.description" => {
+            "Caps FPS while the window is visible but unfocused. Unlimited keeps the regular frame limit. Hidden windows have a separate cap."
+        }
         "options.borderlessFullscreen" => "Borderless Fullscreen",
         "options.borderlessFullscreen.description" => {
             "Stay on the current desktop the next time you enter fullscreen."

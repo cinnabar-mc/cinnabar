@@ -73,6 +73,9 @@ fn matches(terms: &[String], text: &str) -> bool {
 
 fn aliases(id: SettingId) -> &'static str {
     match id {
+        SettingId::BackgroundFramerate => {
+            "fps background unfocused inactive arrière-plan hors focus"
+        }
         SettingId::MaxFramerate => "fps frame rate cap limit lag",
         SettingId::RenderDistance => "lag chunks view distance",
         SettingId::RenderResolution => "lag resolution scaling",

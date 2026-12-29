@@ -588,6 +588,41 @@ fn wrapped_macro_jump_includes_the_label_and_the_key() {
 }
 
 #[test]
+fn fog_start_follows_fog_in_graphics_search_and_favorites_without_losing_its_value() {
+    use launcher::menu::settings_options::layout::VideoTab;
+    let mut view = settings_view("video_forced_index");
+    view.settings.video_tab = VideoTab::Graphics;
+    let id = SettingId::FogStart;
+    let options = std::sync::Arc::make_mut(&mut view.settings_options);
+    options.set(id.index(), 3);
+    options.toggle_favorite(id);
+    for enabled in [true, false, true] {
+        std::sync::Arc::make_mut(&mut view.settings_options)
+            .set(SettingId::RenderFog.index(), i32::from(enabled));
+        view.settings.filter = SettingsFilter::All;
+        view.settings_query.clear();
+        let rows = rendered_actions(&view, &|_| None);
+        assert!(rows.contains(&MenuAction::SettingsOption(
+            SettingId::RenderFog.index() as u16,
+            i32::from(!enabled),
+        )));
+        assert_eq!(rows.contains(&MenuAction::SettingsFavorite(id)), enabled);
+        assert_eq!(
+            located(&mut view, "fog start").contains(&(SettingPanel::VideoClouds, id)),
+            enabled
+        );
+        for filter in [SettingsFilter::Favorites, SettingsFilter::Modified] {
+            view.settings.filter = filter;
+            assert_eq!(
+                located(&mut view, "").contains(&(SettingPanel::VideoClouds, id)),
+                enabled
+            );
+        }
+        assert_eq!(view.settings_options.value(id), 3);
+    }
+}
+
+#[test]
 fn video_performance_switches_and_particle_levels_are_searchable() {
     let mut view = settings_view("video_forced_index");
     for (query, panel, id) in [
@@ -600,6 +635,11 @@ fn video_performance_switches_and_particle_levels_are_searchable() {
             "fast render",
             SettingPanel::VideoPerformance,
             SettingId::FastRender,
+        ),
+        (
+            "background fps",
+            SettingPanel::VideoPerformance,
+            SettingId::BackgroundFramerate,
         ),
         ("minimal", SettingPanel::VideoGraphics, SettingId::Particles),
         (
@@ -627,6 +667,11 @@ fn video_performance_switches_and_particle_levels_are_searchable() {
             "fast-render",
             SettingPanel::VideoPerformance,
             SettingId::FastRender,
+        ),
+        (
+            "fps en arrière-plan",
+            SettingPanel::VideoPerformance,
+            SettingId::BackgroundFramerate,
         ),
         (
             "calcul rapide",

@@ -251,6 +251,8 @@ pub struct VideoSettings {
     pub horizontal_fov_degrees: f32,
     pub fullscreen: bool,
     pub frame_rate_limit: FrameRateLimit,
+    /// Additional ceiling while the visible window is unfocused.
+    pub background_frame_rate_limit: FrameRateLimit,
     pub vsync: render_api::VsyncMode,
     pub vrr: VrrPreference,
     pub anti_aliasing_samples: u32,
@@ -311,6 +313,9 @@ impl Default for VideoSettings {
             horizontal_fov_degrees: DEFAULT_FOV_DEGREES as f32,
             fullscreen: false,
             frame_rate_limit: FrameRateLimit::default(),
+            background_frame_rate_limit: FrameRateLimit::Fixed(
+                FrameRateLimit::DEFAULT_BACKGROUND_FPS,
+            ),
             vsync: render_api::VsyncMode::DEFAULT,
             vrr: VrrPreference::Automatic,
             anti_aliasing_samples: DEFAULT_ANTI_ALIASING_SAMPLES,

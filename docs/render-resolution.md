@@ -17,6 +17,25 @@ It moves in 5% steps, never drops below 50%, uses 100% instead of 95%, and is at
 most 75% on Android. Installs from before this default keep 100% (75% on Android).
 Reset returns the setting to the automatic value.
 
+## Frame rate and visual detail
+
+In **Settings > Video > Performance**, **Background FPS** limits a visible window
+when another app has focus. It defaults to 30 FPS. Choose 1–480 FPS or move the
+slider all the way right to remove the extra limit. The regular FPS cap, VSync and
+the menu ceiling still apply. A window the system reports as occluded keeps its
+20 FPS ceiling. Video presets leave both FPS sliders alone.
+
+**Fast Render** selects one sample per pixel and skips SMAA and motion blur.
+Switch it off to restore your saved choices. **Fast Math** uses a small-angle
+approximation for interpolated actor poses. Both leave render resolution alone.
+
+In **Graphics**, turning off fog hides **Fog Start** until you turn fog back on.
+The selected distance is preserved. **Particles** controls how many spawn
+requests are kept. Decreased keeps one in two and Minimal keeps one in eight,
+skipping ambient particles and rain splashes. Off clears active particles.
+Animation sounds still play, but sounds produced by a particle itself need
+that particle to exist.
+
 ## Upscaling
 
 **Settings > Video > Performance > Upscaling** chooses how the world is enlarged to the output:

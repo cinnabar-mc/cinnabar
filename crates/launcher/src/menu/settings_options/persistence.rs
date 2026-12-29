@@ -75,7 +75,10 @@ impl SettingsOptions {
             if let Some(value) = saved.values.get(option.name) {
                 if matches!(
                     option.id,
-                    SettingId::MaxFramerate | SettingId::GraphicsApi | SettingId::FarTerrain
+                    SettingId::MaxFramerate
+                        | SettingId::BackgroundFramerate
+                        | SettingId::GraphicsApi
+                        | SettingId::FarTerrain
                 ) && !(option.min..=option.max).contains(value)
                 {
                     // Clamping would pick one FPS, a graphics API or a far mode the user never chose.

@@ -65,10 +65,6 @@ impl Content<'_, '_> {
         ) && self.view.settings_options.value(SettingId::FastRender) != 0
         {
             self.word("This choice takes effect when Fast Render is off.")
-        } else if id == SettingId::FogStart
-            && self.view.settings_options.value(SettingId::RenderFog) == 0
-        {
-            self.word("Turn on fog to see this setting.")
         } else if id == SettingId::Vsync && self.view.vsync.forced.is_some() {
             self.word(
                 "Controlled by the launch options. Remove the VSync override to change it here.",
