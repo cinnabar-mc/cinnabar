@@ -195,6 +195,14 @@ summary = "Lava's pull on a submerged player whose gravity the server cleared is
 closes_when = "A retail recording confirms it."
 
 [[gap]]
+id = "movement-newest-tick-speed-rewind"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/gameplay/src/committed_control.rs", "crates/gameplay/src/movement/physics/rewind.rs"]
+summary = "A speed change stamped with the newest tick, a rewind before the next tick and a repeated older speed have no matched retail recording."
+closes_when = "The speed and movement packets match retail for that sequence, including order and tick offsets."
+
+[[gap]]
 id = "movement-speed-attribute-limit"
 kind = "provisional"
 gate = "P3-MOVEMENT"
