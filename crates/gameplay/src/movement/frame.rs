@@ -124,9 +124,6 @@ enum SpanEnd {
 pub struct PhysicsFrameHold {
     pub registry: sim::CollisionRegistryIdentity,
     pub withhold_input: bool,
-    /// The client has not reported itself loaded, so inputs carry a pitch and yaw of zero.
-    /// Only their head yaw follows the view.
-    pub joining: bool,
 }
 
 /// Persistent movement-mode input latches and collision-blocker diagnostics.
@@ -526,7 +523,7 @@ impl LocomotionState {
             self.reset();
             movement_speed.stop_for_loading();
             requested_speed = movement_speed.prediction_speed();
-            let mut waited = physics.advance_dimension_wait(
+            physics.advance_dimension_wait(
                 delta,
                 yaw,
                 PhysicsSampleContext {
@@ -539,14 +536,7 @@ impl LocomotionState {
                 },
                 hold.registry,
                 movement_effects,
-            );
-            if hold.joining {
-                // The view stays held for the ticks after joining that still miss their terrain.
-                for sample in &mut waited.samples {
-                    [sample.pitch, sample.yaw] = [0.0; 2];
-                }
-            }
-            waited
+            )
         } else {
             if !active {
                 self.controls.suspend(input_mode.persists_sneak());

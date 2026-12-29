@@ -691,7 +691,6 @@ impl Terrain {
                 .registry(self.authority.network_id_mode())
                 .identity(),
             withhold_input,
-            joining: false,
         });
         ensure!(
             self.motion.ticker.physics_is_authorized(),

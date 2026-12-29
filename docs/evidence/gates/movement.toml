@@ -834,9 +834,17 @@ closes_when = "A retail recording sets the tick."
 id = "movement-first-view-angles"
 kind = "defect"
 gate = "P3-MOVEMENT"
-paths = ["crates/gameplay/src/movement/encoding.rs"]
-summary = "Until the view first moves after a join, vanilla's inputs carry pitch and yaw 0 and only the head yaw takes the server's angle; Cinnabar sends the server's angles from the first tick."
-closes_when = "The first inputs carry vanilla's angles, with a test."
+paths = ["crates/client-session/src/session/outbound.rs", "crates/protocol/src/movement.rs"]
+summary = "The first input after loading sends the full server pitch where retail recordings show a smaller angle."
+closes_when = "The first post-load pitch matches retail for nonzero spawn angles."
+
+[[gap]]
+id = "movement-join-angle-timing"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/client-session/src/session/outbound.rs"]
+summary = "Zero pitch and yaw before initialization and the view during dimension changes lack a paired retail packet comparison."
+closes_when = "Matched joins and dimension changes agree on input bytes, packet order and tick offsets."
 
 [[gap]]
 id = "movement-remote-movement-acceptance"
@@ -845,14 +853,6 @@ gate = "P3-MOVEMENT"
 paths = ["crates/client-world/src/actor_store/movement_interpolation.rs"]
 summary = "Live-server pickup, remote stance and remote movement lack acceptance."
 closes_when = "A second client matches retail for each."
-
-[[gap]]
-id = "movement-unresolved-spawn-height"
-kind = "defect"
-gate = "P3-MOVEMENT"
-paths = ["crates/client-world/src/server_position.rs"]
-summary = "A server height of 32000 or more, which some servers send to new players, becomes 80 until the server places the player, while a retail client stood and fell at 32769.62 after a correction there."
-closes_when = "Inputs carry the height the server sent, and a new player's join still loads the terrain around the final spawn."
 
 [[gap]]
 id = "movement-dimension-change-lifetime"

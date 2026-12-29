@@ -175,7 +175,6 @@ pub(crate) fn advance_local_physics(
         .then(|| gameplay::movement::PhysicsFrameHold {
             registry: collisions.registry(stream.network_id_mode()).identity(),
             withhold_input: session.respawn.input_held(),
-            joining: session.joining,
         }),
     };
     let spectating = settings

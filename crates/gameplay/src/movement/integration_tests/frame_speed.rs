@@ -58,7 +58,6 @@ fn loading_and_spawn_search_share_stationary_ticks_but_differ_in_wire_admission(
         frame.hold = Some(super::PhysicsFrameHold {
             registry: sim::CollisionRegistry::new().identity(),
             withhold_input,
-            joining: false,
         });
         assert!(locals.advance(
             frame,
@@ -89,28 +88,20 @@ fn loading_and_spawn_search_share_stationary_ticks_but_differ_in_wire_admission(
     assert_ne!(physics.network_position(), Some(position));
 }
 
-/// While the client joins, its inputs carry a pitch and yaw of zero and only the head follows
-/// the view. Other waits and every tick after joining report the view, also without terrain.
+/// A queued loading input and the terrain wait after it both retain the view for late delivery.
 #[test]
-fn inputs_report_the_view_only_once_the_client_is_loaded() {
+fn loading_keeps_the_view_until_terrain_arrives() {
     let (mut physics, mut ticker) = walked_physics(0);
     let mut locals = super::LocomotionState::default();
     let mut speed = super::LocalMovementSpeedAuthority::default();
     let mut effects = super::LocalMovementEffectTimeline::default();
     let world = DeferredCollisionWorld::default();
-    for (hold, loaded) in [
-        (Some(true), false),
-        (None, false),
-        (Some(false), true),
-        (None, true),
-    ] {
-        world.available.set(loaded);
+    for loading in [true, false] {
         let mut frame = speed_frame(Default::default());
         [frame.pitch, frame.yaw] = [15.0, 64.0];
-        frame.hold = hold.map(|joining| super::PhysicsFrameHold {
+        frame.hold = loading.then(|| super::PhysicsFrameHold {
             registry: sim::CollisionRegistry::new().identity(),
             withhold_input: false,
-            joining,
         });
         assert!(locals.advance(
             frame,
@@ -126,15 +117,7 @@ fn inputs_report_the_view_only_once_the_client_is_loaded() {
         .iter()
         .map(|input| [input.pitch, input.yaw, input.head_yaw])
         .collect();
-    assert_eq!(
-        views,
-        [
-            [0.0, 0.0, 64.0],
-            [15.0, 64.0, 64.0],
-            [15.0, 64.0, 64.0],
-            [15.0, 64.0, 64.0]
-        ]
-    );
+    assert_eq!(views, [[15.0, 64.0, 64.0]; 2]);
 }
 
 /// A player that dies with its controls held respawns over missing terrain with them let go,
@@ -177,7 +160,6 @@ fn respawning_without_terrain_sends_none_of_the_controls_held_at_death() {
                 dead.hold = Some(super::PhysicsFrameHold {
                     registry: sim::CollisionRegistry::new().identity(),
                     withhold_input: true,
-                    joining: false,
                 });
                 advance(dead, &mut physics, &mut ticker);
             }
