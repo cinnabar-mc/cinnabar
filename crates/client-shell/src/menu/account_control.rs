@@ -224,6 +224,7 @@ impl MenuRuntime {
             control.sign_out();
             self.finish_sign_out();
         }
+        self.sync_website_link(control);
         self.sync_invites(control);
         self.sync_realm_membership(control);
         self.sync_realm_leave(control);
@@ -247,6 +248,7 @@ impl MenuRuntime {
         self.account.auth_process = None;
         self.account.auth_attempted = true;
         self.account.control_auth = None;
+        self.clear_website_link();
         self.account.control_xuid = None;
         self.stop_catalog();
         self.catalog.catalog_started = false;

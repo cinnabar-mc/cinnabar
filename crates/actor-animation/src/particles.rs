@@ -14,6 +14,11 @@ pub struct ActorParticleController<'a> {
 }
 
 impl ActorAnimationStore {
+    /// Changes on catalog replacement, rig removal and every possibly changed rig.
+    pub fn particle_controller_revision(&self) -> u64 {
+        self.catalog_revision.0.max(self.rigs.revision.0)
+    }
+
     pub fn particle_controllers(&self) -> impl Iterator<Item = ActorParticleController<'_>> {
         self.rigs.iter().flat_map(move |(&actor, rig)| {
             let assets = if rig.pack {
@@ -205,6 +210,30 @@ mod tests {
         let property = |name| queries.query_with("property", &[ActorQueryArgument::Text(name)]);
         assert_eq!(property("test:liquid"), 5.0);
         assert_eq!(property("test:other"), 0.0);
+    }
+
+    #[test]
+    fn controller_revisions_track_tick_pack_and_lifetime_changes() {
+        use crate::test_support::counting_random_assets;
+        use hashbrown::HashMap;
+
+        let actor = crate::tests::actor_with_metadata(Default::default());
+        let actors = HashMap::from([(actor.runtime_id, actor.clone())]);
+        let mut store = ActorAnimationStore::with_assets(counting_random_assets());
+        let empty = store.particle_controller_revision();
+        store.insert(1, 0, &actor);
+        let spawned = store.particle_controller_revision();
+        assert_ne!(spawned, empty);
+        store.advance_tick(&actors, None, None, true, false, |_| Default::default());
+        let advanced = store.particle_controller_revision();
+        assert_ne!(advanced, spawned);
+        let _ = store.particle_controllers().count();
+        assert_eq!(store.particle_controller_revision(), advanced);
+        store.remove_runtime(actor.runtime_id);
+        let removed = store.particle_controller_revision();
+        assert_ne!(removed, advanced);
+        store.set_pack(None);
+        assert_ne!(store.particle_controller_revision(), removed);
     }
 
     #[test]

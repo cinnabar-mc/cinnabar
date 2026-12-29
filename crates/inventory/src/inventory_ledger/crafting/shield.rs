@@ -81,7 +81,6 @@ impl PlayerInventoryLedger {
         let mut consumed = Vec::new();
         for &(slot, id) in &recipe.sources {
             let cell = Cell::Craft(slot);
-            self.check_surfaces([cell])?;
             let held = self
                 .view()
                 .get(cell)

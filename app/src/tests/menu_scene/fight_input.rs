@@ -8,7 +8,7 @@ use crate::{
     semantic_controls::SemanticInputRuntime,
     ui_runtime::{
         drive_chat_keyboard_input,
-        emotes::{cancel_emote_from_gameplay, drive_emote_input},
+        emotes::{cancel_emote_from_swing, drive_emote_input},
         mob_effects::drive_mob_effect_screen_input,
         presentation::{prepare_ui_runtime, publish_ui_runtime},
     },
@@ -18,6 +18,7 @@ use bevy::{
     input::{keyboard::KeyboardInput, mouse::AccumulatedMouseMotion, touch::Touches},
     window::{CursorOptions, PrimaryWindow, Window},
 };
+use client_interaction::melee::SwingTracker;
 use client_shell::menu::{MenuClipboard, drive_menu_input};
 use client_state::SemanticInputSnapshot;
 use launcher::menu::settings_options::SettingId;
@@ -40,7 +41,7 @@ const INPUT_SYSTEMS: [InputSystem; 6] = [
         world.run_system_cached(drive_menu_input).unwrap();
     }),
     ("emote cancel", |world| {
-        world.run_system_cached(cancel_emote_from_gameplay).unwrap();
+        world.run_system_cached(cancel_emote_from_swing).unwrap();
     }),
     ("unordered hotbar announcement", |world| {
         world.run_system_cached(flush_hotbar_selection).unwrap();
@@ -67,6 +68,7 @@ pub(super) fn enter_fight(world: &mut World) {
     world.init_resource::<Touches>();
     world.init_resource::<Messages<KeyboardInput>>();
     world.init_resource::<MenuClipboard>();
+    world.init_resource::<SwingTracker>();
     world.init_resource::<client_state::ScreenInputConsumed>();
     world.init_resource::<client_shell::ui_resources::FrameInputOwner>();
     let window = world
@@ -162,7 +164,10 @@ fn held_movement_and_attack_repeat_the_hud() {
         );
         !built
     });
-    for held in 0..30 {
+    for held in 1..=30 {
+        if held % 6 == 0 {
+            assert!(world.resource_mut::<SwingTracker>().try_swing(held, 6));
+        }
         let (marked, built) = frame(&mut world, &mut router);
         assert!(marked.is_empty(), "held frame {held}: {marked:?} marked");
         assert!(!built, "held frame {held} built the HUD");
@@ -250,9 +255,8 @@ fn a_blocking_menu_leaves_closed_screens_unchanged() {
     }
 }
 
-/// Movement still ends a playing emote, which the UI frame must see.
 #[test]
-fn movement_that_ends_an_emote_marks_the_runtime_changed() {
+fn only_the_swing_ending_an_emote_marks_the_runtime_changed() {
     let _catalog = cosmetics::test_support::playback_catalog();
     let mut world = fight_world();
     let mut router = SemanticInputRuntime::default();
@@ -264,7 +268,19 @@ fn movement_that_ends_an_emote_marks_the_runtime_changed() {
     hold_forward_and_attack(&mut world, &mut router);
     world.increment_change_tick();
     let before = ui_input_ticks(&world);
-    world.run_system_cached(cancel_emote_from_gameplay).unwrap();
+    world.run_system_cached(cancel_emote_from_swing).unwrap();
+    assert_eq!(ui_input_ticks(&world)[0], before[0]);
+    assert!(
+        world
+            .resource::<UiRuntimeResource>()
+            .emotes()
+            .playback()
+            .is_some()
+    );
+
+    assert!(world.resource_mut::<SwingTracker>().try_swing(1, 6));
+    world.increment_change_tick();
+    world.run_system_cached(cancel_emote_from_swing).unwrap();
     assert!(
         world
             .resource::<UiRuntimeResource>()
@@ -283,10 +299,11 @@ fn closing_an_open_emote_wheel_marks_the_ui_changed() {
     world.insert_resource(MenuRuntime::new(true, 2, "Tester".into()));
     // The first frame settles the wheel's identity and slots.
     world.run_system_cached(drive_emote_input).unwrap();
-    world
-        .resource_mut::<UiRuntimeResource>()
-        .emotes_mut()
-        .open();
+    let mut runtime = world.resource_mut::<UiRuntimeResource>();
+    let emotes = runtime.emotes_mut();
+    emotes.open();
+    assert!(emotes.activate_slot(0, 0).is_some());
+    emotes.open();
     world
         .resource_mut::<UiPresentationResource>()
         .set_emote_pointer(Some(ui::UiPoint::new(4.0, 4.0).unwrap()));
@@ -297,6 +314,15 @@ fn closing_an_open_emote_wheel_marks_the_ui_changed() {
     let after = ui_input_ticks(&world);
     assert_ne!(after[0], before[0], "the closed wheel");
     assert_ne!(after[1], before[1], "the dropped pointer");
+    assert!(
+        world
+            .resource::<UiRuntimeResource>()
+            .emotes()
+            .playback()
+            .is_some()
+    );
+    world.run_system_cached(drive_emote_input).unwrap();
+    assert_eq!(ui_input_ticks(&world), after);
 }
 
 /// Leaving the menu closes an open touch editor, which the UI frame must see.

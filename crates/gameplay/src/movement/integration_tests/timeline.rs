@@ -33,7 +33,7 @@ fn delayed_server_motion_rewinds_to_its_tick_and_matches_on_time_delivery() {
             replayed_ticks: 2,
         }
     );
-    assert_eq!(delayed.state(), on_time.state());
+    assert_replayed_state(&delayed, &on_time);
     let pending: Vec<_> = ticker
         .pending_samples()
         .iter()
@@ -74,7 +74,7 @@ fn run_tick_with(physics: &mut LocalPhysicsController, input: MovementInput) {
     assert_eq!(frame.completed_ticks, 1, "{:?}", frame.blocked);
 }
 
-/// A delayed movement-speed attribute applies from its tick through replay, not from arrival.
+/// Ticks replayed after a delayed movement-speed attribute run at its speed from its stamp on.
 #[test]
 fn delayed_movement_speed_rewinds_to_its_tick_and_matches_on_time_delivery() {
     let faster = MovementInput {
@@ -87,19 +87,19 @@ fn delayed_movement_speed_rewinds_to_its_tick_and_matches_on_time_delivery() {
 
     let (mut delayed, mut ticker) = walked_physics(4);
     assert_eq!(
-        delayed
-            .retime_movement_speed(102, attribute(0.2, 0.2, None))
-            .unwrap()
-            .0,
+        delayed.retime_movement_speed(
+            102,
+            crate::movement::MovementSpeedUpdate::Attribute(attribute(0.2, 0.2, None))
+        ),
         Some(102)
     );
     reconcile_timeline_rewind(&mut ticker, &mut delayed, 102, &VersionedFloor(1)).unwrap();
-    assert_eq!(delayed.state(), on_time.state());
+    assert_replayed_state(&delayed, &on_time);
     assert_eq!(
-        delayed
-            .retime_movement_speed(102, attribute(0.2, 0.2, None))
-            .unwrap()
-            .0,
+        delayed.retime_movement_speed(
+            102,
+            crate::movement::MovementSpeedUpdate::Attribute(attribute(0.2, 0.2, None))
+        ),
         None,
         "a repeated value changes nothing and needs no replay"
     );
@@ -109,15 +109,24 @@ fn delayed_movement_speed_rewinds_to_its_tick_and_matches_on_time_delivery() {
 fn live_and_stale_movement_speed_stamps_leave_retained_inputs_alone() {
     let (mut physics, _) = walked_physics(3);
     assert_eq!(
-        physics.retime_movement_speed(0, attribute(0.2, 0.2, None)),
+        physics.retime_movement_speed(
+            0,
+            crate::movement::MovementSpeedUpdate::Attribute(attribute(0.2, 0.2, None))
+        ),
         None
     );
     assert_eq!(
-        physics.retime_movement_speed(103, attribute(0.2, 0.2, None)),
+        physics.retime_movement_speed(
+            103,
+            crate::movement::MovementSpeedUpdate::Attribute(attribute(0.2, 0.2, None))
+        ),
         None
     );
     assert_eq!(
-        physics.retime_movement_speed(50, attribute(0.2, 0.2, None)),
+        physics.retime_movement_speed(
+            50,
+            crate::movement::MovementSpeedUpdate::Attribute(attribute(0.2, 0.2, None))
+        ),
         None
     );
 }
@@ -165,9 +174,12 @@ fn delayed_effective_speed_replays_only_sprint_edges_after_its_stamp() {
         physics.queue_server_motion([0.3, 0.2, -0.1], 102),
         Some(102)
     );
-    let (_, speed) = physics
-        .retime_movement_speed(101, attribute(f64::from(0.13_f32), 0.1, None))
-        .unwrap();
+    let edit = attribute(f64::from(0.13_f32), 0.1, None);
+    assert_eq!(
+        physics.retime_movement_speed(101, crate::movement::MovementSpeedUpdate::Attribute(edit)),
+        Some(101)
+    );
+    let speed = physics.latest_movement_speed().unwrap();
     // Re-entry recalculates from packet default after the empty-modifier stop.
     assert_eq!(
         speed.prediction_speed(),
@@ -195,25 +207,28 @@ fn flags(
 /// A server sprint stop applies from its tick through replay and reaches the live latch.
 #[test]
 fn delayed_sprint_stop_rewinds_to_its_tick_and_is_adopted_live() {
+    let stop = flags(|flags| flags.sprinting = Some(false));
     let (mut on_time, _) = walked_physics(0);
-    for sprinting in [true, true, false, false] {
-        run_tick_with(&mut on_time, sprinting_input(sprinting));
+    for index in 0..4 {
+        if index == 2 {
+            assert_eq!(on_time.apply_server_movement_flags(102, stop), None);
+        }
+        run_tick_with(&mut on_time, sprinting_input(index < 2));
     }
     let (mut delayed, mut ticker) = walked_physics(0);
-    for _ in 0..4 {
+    for index in 0..4 {
         let frame = delayed.advance(
             Duration::from_millis(50),
-            sprinting_input(true),
+            sprinting_input(index < 2),
             &VersionedFloor(1),
         );
         ticker
             .enqueue_completed_physics(frame.samples[0].clone())
             .unwrap();
     }
-    let stop = flags(|flags| flags.sprinting = Some(false));
     assert_eq!(delayed.apply_server_movement_flags(102, stop), Some(102));
     reconcile_timeline_rewind(&mut ticker, &mut delayed, 102, &VersionedFloor(1)).unwrap();
-    assert_eq!(delayed.state(), on_time.state());
+    assert_replayed_state(&delayed, &on_time);
     assert_eq!(delayed.latest_sneak_sprint(), Some((false, false)));
     let adopted = delayed.take_server_control_flags().unwrap();
     assert_eq!(adopted.sprinting, Some(false));
@@ -236,18 +251,21 @@ fn a_redundant_flag_echo_changes_nothing() {
     assert_eq!(physics.take_server_control_flags(), None);
 }
 
+/// A stop that differs from what the tick after its stamp started with is written live, as in
+/// vanilla.
 #[test]
-fn a_later_client_transition_outranks_an_older_server_flag() {
+fn a_stop_older_than_the_live_sprint_is_written_live() {
     let (mut physics, _) = walked_physics(0);
-    for sprinting in [true, true, false, false] {
-        run_tick_with(&mut physics, sprinting_input(sprinting));
+    for _ in 0..4 {
+        run_tick_with(&mut physics, sprinting_input(true));
     }
     let stop = flags(|flags| flags.sprinting = Some(false));
     assert_eq!(physics.apply_server_movement_flags(101, stop), Some(101));
     assert_eq!(
-        physics.take_server_control_flags(),
-        None,
-        "the client already stopped on its own, so the latch is left alone"
+        physics
+            .take_server_control_flags()
+            .and_then(|flags| flags.sprinting),
+        Some(false)
     );
 }
 
@@ -283,7 +301,8 @@ fn a_server_glide_clear_ends_the_retained_glide_and_the_live_mode() {
 
 #[test]
 fn an_unstamped_flag_update_applies_live() {
-    let (mut physics, _) = walked_physics(1);
+    let (mut physics, _) = walked_physics(0);
+    run_tick_with(&mut physics, sprinting_input(true));
     let stop = flags(|flags| flags.sprinting = Some(false));
     assert_eq!(physics.apply_server_movement_flags(0, stop), None);
     assert_eq!(
@@ -399,10 +418,7 @@ fn server_motion_of_any_size_is_adopted_and_prediction_keeps_running() {
         let (mut physics, _) = walked_physics(1);
         let start = physics.state().unwrap().position.y;
         assert_eq!(physics.queue_server_motion(motion, 0), None);
-        assert_eq!(
-            physics.state().unwrap().velocity.y,
-            f64::from(motion[1])
-        );
+        assert_eq!(physics.state().unwrap().velocity.y, f64::from(motion[1]));
         let frame = physics.advance(
             Duration::from_millis(50),
             MovementInput::default(),
@@ -445,7 +461,7 @@ fn delayed_gravity_clear_rewinds_to_its_tick_and_matches_on_time_delivery() {
     let clear = flags(|flags| flags.has_gravity = Some(false));
     assert_eq!(delayed.apply_server_movement_flags(102, clear), Some(102));
     reconcile_timeline_rewind(&mut ticker, &mut delayed, 102, &VersionedFloor(1)).unwrap();
-    assert_eq!(delayed.state(), on_time.state());
+    assert_replayed_state(&delayed, &on_time);
     assert_eq!(delayed.state().unwrap().velocity.y, 0.0);
     let echo = flags(|flags| flags.has_gravity = Some(false));
     assert_eq!(delayed.apply_server_movement_flags(102, echo), None);
@@ -464,9 +480,12 @@ fn delayed_air_drag_modifier_rewinds_to_its_tick_and_matches_on_time_delivery() 
 
     let (mut delayed, mut ticker) = walked_physics(4);
     assert_ne!(delayed.state(), on_time.state());
-    assert_eq!(delayed.retime_movement_modifiers(102, air_drag(2.0)), Some(102));
+    assert_eq!(
+        delayed.retime_movement_modifiers(102, air_drag(2.0)),
+        Some(102)
+    );
     reconcile_timeline_rewind(&mut ticker, &mut delayed, 102, &VersionedFloor(1)).unwrap();
-    assert_eq!(delayed.state(), on_time.state());
+    assert_replayed_state(&delayed, &on_time);
     assert_eq!(
         delayed.retime_movement_modifiers(102, air_drag(2.0)),
         None,
@@ -494,12 +513,9 @@ fn delayed_friction_and_bounciness_rewind_to_their_tick() {
         bounciness: Some(0.25),
         ..Default::default()
     };
-    assert_eq!(
-        delayed.retime_movement_modifiers(102, modifiers),
-        Some(102)
-    );
+    assert_eq!(delayed.retime_movement_modifiers(102, modifiers), Some(102));
     reconcile_timeline_rewind(&mut ticker, &mut delayed, 102, &VersionedFloor(1)).unwrap();
-    assert_eq!(delayed.state(), on_time.state());
+    assert_replayed_state(&delayed, &on_time);
 }
 
 /// A later update with the same stamp replaces the earlier one in replay and sync.
@@ -514,10 +530,16 @@ fn same_tick_server_updates_replay_the_latest_value() {
     run_tick_with(&mut on_time, vertical_input(tripled));
 
     let (mut delayed, mut ticker) = walked_physics(4);
-    assert_eq!(delayed.retime_movement_modifiers(102, air_drag(2.0)), Some(102));
-    assert_eq!(delayed.retime_movement_modifiers(102, air_drag(3.0)), Some(102));
+    assert_eq!(
+        delayed.retime_movement_modifiers(102, air_drag(2.0)),
+        Some(102)
+    );
+    assert_eq!(
+        delayed.retime_movement_modifiers(102, air_drag(3.0)),
+        Some(102)
+    );
     reconcile_timeline_rewind(&mut ticker, &mut delayed, 102, &VersionedFloor(1)).unwrap();
-    assert_eq!(delayed.state(), on_time.state());
+    assert_replayed_state(&delayed, &on_time);
 
     let (untouched, _) = walked_physics(4);
     let (mut restored, mut ticker) = walked_physics(4);
@@ -739,4 +761,44 @@ fn delayed_liquid_movement_speeds_rewrite_retained_inputs_once() {
         None,
         "a current stamp applies live"
     );
+}
+
+/// A replay turns with the view its first tick recorded: camera jitter between the ticks that
+/// follow is too small to have been recorded, so they replay as if the view had held still.
+#[test]
+fn a_replay_keeps_its_first_view_through_camera_jitter() {
+    const STEADY: f64 = -31.003_433;
+    const JITTER: f64 = -31.003_418;
+    let walk = |yaws: [f64; 5]| {
+        let (mut physics, mut ticker) = walked_physics(0);
+        let samples: Vec<_> = yaws
+            .into_iter()
+            .map(|yaw_degrees| {
+                let input = MovementInput {
+                    yaw_degrees,
+                    ..forward_physics_input()
+                };
+                let frame = physics.advance(Duration::from_millis(50), input, &VersionedFloor(1));
+                let sample = frame.samples[0].clone();
+                ticker.enqueue_completed_physics(sample.clone()).unwrap();
+                sample
+            })
+            .collect();
+        // Both walks replay from the same anchor, which rounds the first tick to the wire.
+        reconcile_candidate_physics_correction(
+            &mut ticker,
+            &mut physics,
+            samples[0].position,
+            samples[0].tick,
+            samples[0].grounded_after_tick,
+            PhysicsCorrectionMode::ReplayIfRetained,
+            &VersionedFloor(1),
+        )
+        .unwrap();
+        physics.state().unwrap().clone()
+    };
+    let held = walk([STEADY, JITTER, JITTER, JITTER, JITTER]);
+    let jittered = walk([STEADY, JITTER, STEADY, JITTER, STEADY]);
+    assert_eq!(jittered.position, held.position);
+    assert_eq!(jittered.velocity, held.velocity);
 }

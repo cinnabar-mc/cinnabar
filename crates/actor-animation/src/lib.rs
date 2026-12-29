@@ -89,6 +89,7 @@ pub use custom_emotes::{CustomEmotePose, custom_emote_skin, sample_custom_emote}
 mod evaluation;
 mod geometry;
 mod horse;
+pub use horse::step_rearing;
 mod hud;
 mod java;
 mod legacy_swing;
@@ -173,4 +174,4 @@ static TEST_ALLOCATOR: test_alloc::CountingAllocator = test_alloc::CountingAlloc
 /// Owner-bone placement shared by world and live UI equipment.
 pub mod attachment;
 
-pub use background::run_browser_job;
+pub use background::{run_browser_job, spawn as spawn_background};

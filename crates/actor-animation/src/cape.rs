@@ -12,9 +12,9 @@ use std::sync::{
     mpsc,
 };
 
-// A visible population and its pending replacements can coexist.
+// A visible population and its pending replacements can coexist; the roster already holds their
+// pixels, so sources have no byte bound of their own.
 const MAX_SOURCES: usize = render_model::MAX_RENDERED_PLAYERS * 2;
-const SOURCE_BYTES: usize = protocol::MAX_PLAYER_LIST_SKIN_BYTES * 2;
 type SourceId = (usize, u32, u32);
 
 #[derive(Debug)]
@@ -40,7 +40,6 @@ pub struct CapePreparationQueue {
     receiver: Mutex<mpsc::Receiver<Completed>>,
     cancelled: Arc<AtomicBool>,
     frame: u64,
-    source_bytes: usize,
 }
 
 impl Default for CapePreparationQueue {
@@ -55,7 +54,6 @@ impl Default for CapePreparationQueue {
             receiver: Mutex::new(receiver),
             cancelled: Arc::new(AtomicBool::new(false)),
             frame: 0,
-            source_bytes: 0,
         }
     }
 }
@@ -97,7 +95,6 @@ impl CapePreparationQueue {
             if entry.seen >= oldest || entry.outcome.is_none() {
                 return true;
             }
-            self.source_bytes -= entry.source.rgba8.len();
             retired.push((entry.source.clone(), entry.outcome.take()));
             false
         });
@@ -115,11 +112,9 @@ impl CapePreparationQueue {
         }
         if self.queued.len() >= super::skin::queue::MAX_SKIN_PREPARATIONS_PER_PASS
             || self.entries.len() >= MAX_SOURCES
-            || self.source_bytes.saturating_add(source.rgba8.len()) > SOURCE_BYTES
         {
             return None;
         }
-        self.source_bytes += source.rgba8.len();
         self.entries.insert(
             id,
             Entry {

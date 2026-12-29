@@ -18,8 +18,7 @@ use launcher::menu::{
 use ui_engine::engine::screen::{PaintError, Translate};
 
 pub(super) fn active(view: &MenuView) -> bool {
-    (!view.settings_query.trim().is_empty() || view.settings.filter != SettingsFilter::All)
-        && view.shader_options.is_none()
+    view.settings.filter.search_active(&view.settings_query) && view.shader_options.is_none()
 }
 
 /// Keeps the editor outside the independently scrolling category and result lists.

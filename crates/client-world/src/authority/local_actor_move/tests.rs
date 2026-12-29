@@ -104,7 +104,39 @@ fn partial_marked_moves_merge_the_latest_decoded_target_without_admitting_unmark
 }
 
 #[test]
-fn dimension_and_move_player_boundaries_replace_the_partial_actor_target() {
+fn the_first_partial_move_starts_from_the_position_before_it_in_wire_order() {
+    let mut authority = authority();
+    let event = move_actor_absolute_event(ActorAbsoluteFixture {
+        runtime_id: 1,
+        flags: 0,
+        position: [10.0, 64.5, 20.0],
+        ..Default::default()
+    })
+    .unwrap()
+    .unwrap();
+    let WorldEvent::Actor(ActorEvent::Move(mut movement)) = event else {
+        panic!("move")
+    };
+    movement.position = [None, Some(80.0), None];
+    let mut moved = |authority: &mut WorldAuthority, sequence| {
+        let event = WorldEvent::Actor(ActorEvent::Move(movement));
+        authority
+            .apply_ordered_event(event, Some(sequence))
+            .unwrap();
+        movement.force_local_move = true;
+    };
+    moved(&mut authority, 3);
+    authority.resolve_position(2, [2.0, 70.0, 3.0]);
+    authority.resolve_position(4, [5.0, 71.0, 6.0]);
+    moved(&mut authority, 5);
+    assert_eq!(
+        authority.resolved_server_position().position,
+        [2.0, 80.0, 3.0]
+    );
+}
+
+#[test]
+fn only_a_dimension_change_replaces_what_a_partial_move_leaves_out() {
     let mut authority = authority();
     let event = move_actor_absolute_event(ActorAbsoluteFixture {
         runtime_id: 1,
@@ -149,15 +181,15 @@ fn dimension_and_move_player_boundaries_replace_the_partial_actor_target() {
         .apply_ordered_event(WorldEvent::Actor(ActorEvent::Move(movement)), Some(6))
         .unwrap();
     assert!(
-        matches!(authority.take_committed_controls().as_slice(), [CommittedControlEvent::LocalActorMove { resolved, .. }] if resolved.position == [51.0,90.0,60.0])
+        matches!(authority.take_committed_controls().as_slice(), [CommittedControlEvent::LocalActorMove { resolved, .. }] if resolved.position == [51.0,81.0,40.0])
     );
-    // A rotation-only move carries no position, so its coordinates never seed the target.
+    // The server compares each axis with its last actor move, not with its last teleport.
     authority.apply_player_move(
         7,
         MovePlayerEvent {
             runtime_id: 1,
             position: [0.0, 32_000.0, 0.0],
-            mode: protocol::MovePlayerMode::Rotation,
+            mode: protocol::MovePlayerMode::Teleport,
             ..Default::default()
         },
     );
@@ -166,7 +198,7 @@ fn dimension_and_move_player_boundaries_replace_the_partial_actor_target() {
         .apply_ordered_event(WorldEvent::Actor(ActorEvent::Move(movement)), Some(8))
         .unwrap();
     assert!(
-        matches!(authority.take_committed_controls().as_slice(), [CommittedControlEvent::LocalActorMove { resolved, .. }] if resolved.position == [51.0,91.0,60.0])
+        matches!(authority.take_committed_controls().as_slice(), [CommittedControlEvent::LocalActorMove { resolved, .. }] if resolved.position == [51.0,91.0,40.0])
     );
 }
 

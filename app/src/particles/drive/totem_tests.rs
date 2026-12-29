@@ -106,8 +106,8 @@ fn local_totem_uses_the_authored_steady_emitter_attached_to_the_player() {
         8,
         "activation must not invent a manual burst"
     );
-    assert_eq!(system.bound_emitters().len(), 1);
-    assert_eq!(system.bound_emitters()[0].1, 1);
+    assert_eq!(system.bound_emitters().count(), 1);
+    assert_eq!(system.bound_emitters().next().unwrap().1, 1);
     let draw = system.build_draw(
         &ParticleView {
             position: [0.0, 2.0, 10.0],

@@ -379,7 +379,6 @@ impl ActorAnimationStore {
     }
 
     /// Changes the local draw context without advancing motion or clip time.
-    #[cfg(test)]
     pub fn refresh_local_view<A: AnimatedActor>(
         &mut self,
         actors: &HashMap<u64, A>,

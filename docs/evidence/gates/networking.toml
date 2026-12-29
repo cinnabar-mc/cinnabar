@@ -41,11 +41,25 @@ summary = "Batch intake has no packet-count cap; replay seeks, teleports and nat
 closes_when = "A version-matched run confirms the behaviour."
 
 [[gap]]
+id = "networking-spawn-deferral"
+kind = "provisional"
+paths = ["crates/protocol/src/login/startup.rs"]
+summary = "Packets that arrive before PlayerSpawn wait for it, and holding more than `MAX_DEFERRED_PACKET_BYTES` of them ends the join; how much retail accepts there is unverified."
+closes_when = "A version-matched run shows ours is no stricter."
+
+[[gap]]
 id = "networking-token-recovery"
 kind = "unverified"
 paths = ["core/authflow", "core/authcache"]
 summary = "Recovering an invalid saved token through device sign-in has no live Windows acceptance."
 closes_when = "A Windows run recovers."
+
+[[gap]]
+id = "networking-device-code-retry"
+kind = "unverified"
+paths = ["core/authflow/device.go"]
+summary = "Recovery from an interrupted Microsoft device-code request has only been tested with a simulated connection failure."
+closes_when = "A Windows sign-in reaches one browser prompt after the first request fails in transit."
 
 [[gap]]
 id = "networking-pack-offer-silence"
@@ -114,9 +128,9 @@ closes_when = "Each passes live with session identity kept."
 [[gap]]
 id = "networking-loopback-trust"
 kind = "unverified"
-paths = ["core/proxy/targets.go", "crates/client-session/src/connection.rs", "crates/client-shell/src/menu/reconnect.rs", "crates/client-shell/src/discord_presence.rs"]
+paths = ["core/proxy/targets.go", "core/proxy/session_conn.go", "crates/client-session/src/connection.rs", "crates/client-shell/src/menu/reconnect.rs", "crates/client-shell/src/discord_presence.rs"]
 summary = "Loopback joins, transfers, retries and Discord invites lack a live launcher check of trust prompts and saved keys."
-closes_when = "A direct join leaves the key file unchanged and transfers, invites and their retries prompt for the same unknown key and honor refusal."
+closes_when = "A direct join and a transfer between loopback servers leave the key file unchanged; other transfers, invites and their retries prompt for the same unknown key and honor refusal."
 
 [[gap]]
 id = "networking-transfer-matrix"
@@ -138,6 +152,13 @@ kind = "unverified"
 paths = ["core/proxy/addressed_relay.go", "core/proxy/nethernet_gathering.go"]
 summary = "Addressed-server joins and refusing gatherings assigned DEFAULT are unverified against retail."
 closes_when = "A retail comparison settles both."
+
+[[gap]]
+id = "networking-ice-offers"
+kind = "unverified"
+paths = ["core/go.mod", "core/proxy/nethernet_offers_test.go"]
+summary = "ICE offer fields and candidate ordering for LAN, local, addressed and web relay joins lack a version-matched retail comparison."
+closes_when = "Repeated joins agree on deterministic SDP fields, credential lengths, candidate order and signaling timing."
 
 [[gap]]
 id = "networking-ice-lite-nomination"
@@ -170,9 +191,9 @@ closes_when = "A relay-only network joins."
 [[gap]]
 id = "networking-sctp-window"
 kind = "unverified"
-paths = ["core/proxy/prepared_transport.go"]
-summary = "The 5 MiB SCTP receive window comes from libwebrtc and BDS; the client's own is unverified."
-closes_when = "The client's window is read."
+paths = ["core/proxy/nethernet_receive_window_test.go"]
+summary = "Windows Bedrock 26.70 configures a 5 MiB dcSCTP receive window, but its advertised initial credit has not been compared on the wire."
+closes_when = "A version-matched retail join and Cinnabar advertise the same initial receive credit."
 
 [[gap]]
 id = "networking-host-candidates"
@@ -279,3 +300,10 @@ kind = "unverified"
 paths = ["app/src/runtime/network/pack_reload.rs", "crates/client-packs/src/resource_packs/join.rs", "crates/client-packs/src/reload_environment/publication.rs", "crates/gameplay/src/movement/session_blocks.rs"]
 summary = "Restoring particles, fog and collisions and applying the new custom block visuals on a packless transfer lack a retail comparison."
 closes_when = "A transfer from a packed hashed world to a packless sequential world matches retail."
+
+[[gap]]
+id = "networking-login-identity-claims"
+kind = "defect"
+paths = ["core/authcache/login_device_id_other.go", "core/proxy/session.go", "crates/launcher-host/src/client_random_id.rs"]
+summary = "Only Windows with a readable MachineGuid derives retail's DeviceId, and no decoded retail 1.26.70 login confirms the claim order or the empty signed-in SelfSignedId seen on 1.26.71."
+closes_when = "Decoded retail and client logins agree on these claims and their order on each platform."

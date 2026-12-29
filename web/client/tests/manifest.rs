@@ -36,10 +36,9 @@ fn stage(optional: &[&'static Carrier]) -> (tempfile::TempDir, DeliveryManifest)
 fn bundle_preserves_optional_assets_when_present() {
     for optional in [
         vec![],
-        vec![&carriers::FONT],
         vec![&carriers::AUDIO],
         vec![&carriers::AUDIO_BANK],
-        vec![&carriers::FONT, &carriers::AUDIO, &carriers::AUDIO_BANK],
+        vec![&carriers::AUDIO, &carriers::AUDIO_BANK],
     ] {
         let (root, manifest) = stage(&optional);
         let bundle = root.path().join("bundle");
@@ -51,19 +50,14 @@ fn bundle_preserves_optional_assets_when_present() {
             );
         }
         assert!(!bundle.join(carriers::EQUIPMENT.output).exists());
-        for carrier in [&carriers::FONT, &carriers::AUDIO] {
-            assert_eq!(
-                manifest
-                    .entries
-                    .iter()
-                    .any(|entry| entry.name == carrier.name),
-                optional
-                    .iter()
-                    .any(|selected| selected.name == carrier.name),
-                "manifest selection for {}",
-                carrier.name,
-            );
-        }
+        let listed = |name: &str| manifest.entries.iter().any(|entry| entry.name == name);
+        assert!(listed(carriers::FONT.name));
+        assert_eq!(
+            listed(carriers::AUDIO.name),
+            optional
+                .iter()
+                .any(|selected| selected.name == carriers::AUDIO.name),
+        );
         assert!(
             manifest
                 .entries

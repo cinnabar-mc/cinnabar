@@ -1199,7 +1199,7 @@ func TestRelayRewritesChatIdentityThroughSessionWrappers(t *testing.T) {
 	down := newFakeDownstream(nil)
 	up := newFakeUpstream(nil)
 	up.identity = login.IdentityData{DisplayName: "Canonical", XUID: "2535"}
-	wrapped := observeDisconnects(observeTransfers(up, new(TransferState), nil), func(DisconnectInfo) {})
+	wrapped := observeDisconnects(observeTransfers(up, "", new(TransferState), nil), func(DisconnectInfo) {})
 	down.useBatchReads = true
 	down.batchReads <- batchResult{packets: []packet.Packet{&packet.Text{TextType: packet.TextTypeChat, SourceName: "offline", XUID: "1", Message: "hi"}}}
 	down.batchReads <- batchResult{err: io.EOF}

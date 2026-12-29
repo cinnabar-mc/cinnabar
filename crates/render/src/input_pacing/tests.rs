@@ -84,7 +84,8 @@ fn handoff_splits_at_render_world_return_only_when_profiling() {
     }
 }
 
-/// Advances only when the simulated frame works or waits, firing scheduled events on the way.
+/// Advances only when the simulated frame works or waits, firing scheduled events on the way in
+/// the order they were scheduled.
 struct FakeClock {
     base: Instant,
     nanos: AtomicU64,
@@ -128,7 +129,7 @@ impl FakeClock {
             let event = {
                 let mut events = self.events.lock().unwrap();
                 let index = events.iter().position(|(when, _)| *when == at).unwrap();
-                events.swap_remove(index).1
+                events.remove(index).1
             };
             event();
         }
@@ -141,11 +142,20 @@ impl PacingClock for FakeClock {
         self.base + Duration::from_nanos(self.nanos.load(Ordering::SeqCst))
     }
 
-    fn wait_until(&self, deadline: Instant, _precise: bool, done: &mut dyn FnMut() -> bool) {
+    fn wait_until(
+        &self,
+        deadline: Instant,
+        _precise: bool,
+        signal: &WakeSignal,
+        done: &mut dyn FnMut() -> bool,
+    ) {
         while !done() {
-            match self.next_event(deadline) {
-                Some(at) => self.advance_to(at),
-                None => return self.advance_to(deadline),
+            // As with the system clock, an event that raises nothing goes unnoticed.
+            while !signal.take() {
+                match self.next_event(deadline) {
+                    Some(at) => self.advance_to(at),
+                    None => return self.advance_to(deadline),
+                }
             }
         }
     }
@@ -644,8 +654,14 @@ mod gpu_queue;
 #[path = "tests/policy.rs"]
 mod policy;
 
+#[path = "tests/signal.rs"]
+mod signal;
+
 #[path = "tests/spin.rs"]
 mod spin;
+
+#[path = "tests/stalls.rs"]
+mod stalls;
 
 /// Each quantile is the sample at its rank in sorted order, for partial and wrapped windows.
 #[test]

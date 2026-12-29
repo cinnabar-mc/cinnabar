@@ -807,8 +807,6 @@ fn quality_toggles_capture_new_settings_and_reject_late_meshes_after_a_round_tri
         let job = MeshJob::new(revision, false);
         let cancelled = job.cancellation();
         stream.mesh.mesh_jobs.in_flight.insert(key, job);
-        stream.mesh.staged_mesh_bytes =
-            chunk_publication_byte_len(&completion.mesh, &completion.biome);
         stream.mesh.staged_mesh_completions.push_back(completion);
         let cheap = ::meshing::MeshRenderSettings {
             smooth_lighting: false,
@@ -820,7 +818,6 @@ fn quality_toggles_capture_new_settings_and_reject_late_meshes_after_a_round_tri
         assert!(stream.mesh.mesh_jobs.in_flight.is_empty());
         assert!(cancelled.load(std::sync::atomic::Ordering::Acquire));
         assert!(stream.mesh.staged_mesh_completions.is_empty());
-        assert_eq!(stream.mesh.staged_mesh_bytes, 0);
         let changed = stream.mesh.revisions.dirty(key).unwrap().revision;
         let quality_revision = stream.mesh_render_revision();
         assert!(!stream.set_mesh_render_settings(cheap, now));
@@ -871,8 +868,6 @@ fn java_mode_toggles_withdraw_old_meshes_and_reject_late_round_trip_results() {
         let job = MeshJob::new(revision, false);
         let cancelled = job.cancellation();
         stream.mesh.mesh_jobs.in_flight.insert(key, job);
-        stream.mesh.staged_mesh_bytes =
-            chunk_publication_byte_len(&completion.mesh, &completion.biome);
         stream.mesh.staged_mesh_completions.push_back(completion);
         stream.queue_mesh_change(WorldMeshChange::Upsert {
             output_permit: None,
@@ -893,7 +888,6 @@ fn java_mode_toggles_withdraw_old_meshes_and_reject_late_round_trip_results() {
         assert!(stream.mesh.mesh_jobs.in_flight.is_empty());
         assert!(cancelled.load(std::sync::atomic::Ordering::Acquire));
         assert!(stream.mesh.staged_mesh_completions.is_empty());
-        assert_eq!(stream.mesh.staged_mesh_bytes, 0);
         let changed = stream.mesh.revisions.dirty(key).unwrap().revision;
         let quality_revision = stream.mesh_render_revision();
         stream.set_java_meshing(java, now);

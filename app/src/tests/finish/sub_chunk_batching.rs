@@ -37,7 +37,7 @@ fn groups_admitted_columns_in_one_request() {
     let sent = flush_sub_chunk_requests(&mut stream, 8, [0; 3], |receipt, packet| {
         receipts.push(receipt);
         packets.push(packet);
-        Ok(())
+        Ok(0)
     })
     .unwrap();
 
@@ -75,7 +75,7 @@ fn distant_requests_encode_the_prepared_origin_after_send_rejection() {
                 Err(client_session::PacketSendError::Full(packet))
             } else {
                 sent_receipt = Some(receipt);
-                Ok(())
+                Ok(0)
             }
         })
         .unwrap();
@@ -95,7 +95,7 @@ fn full_outbound_queue_retries_the_same_request_then_preserves_fifo_order() {
     assert_eq!(
         flush_sub_chunk_requests(&mut stream, 1, [0; 3], |receipt, _| {
             receipts.push(receipt);
-            Ok(())
+            Ok(0)
         })
         .unwrap(),
         1
@@ -128,7 +128,7 @@ fn full_outbound_queue_retries_the_same_request_then_preserves_fifo_order() {
                     .collect::<Vec<_>>(),
             );
             receipts.push(receipt);
-            Ok(())
+            Ok(0)
         })
         .unwrap(),
         1
@@ -147,7 +147,7 @@ fn command_admission_leaves_deadline_unarmed_until_transport_success_acknowledge
     assert_eq!(
         flush_sub_chunk_requests(&mut stream, 1, [0; 3], |sent, _| {
             receipt = Some(sent);
-            Ok(())
+            Ok(0)
         })
         .unwrap(),
         1
@@ -195,7 +195,7 @@ fn client_world_publication_contract_crosses_the_app_boundary() {
     let batch = stream
         .prepare_sub_chunk_request([0; 3], 1)
         .expect("sub-chunk request");
-    stream.record_sub_chunk_request_transport_pending(&batch);
+    stream.record_sub_chunk_request_transport_pending(&batch, 0);
     stream.acknowledge_sub_chunk_request_sent(&batch.receipt, Instant::now());
     let [x, y, z] = batch.receipt.members[0].position;
     let key = SubChunkKey::new(batch.receipt.dimension, x, y, z);
@@ -329,7 +329,7 @@ fn large_view_dispatches_nearest_columns_across_bounded_packets() {
         if attempts.len() == 2 {
             Err(client_session::PacketSendError::Full(packet))
         } else {
-            Ok(())
+            Ok(0)
         }
     })
     .unwrap();
@@ -339,7 +339,7 @@ fn large_view_dispatches_nearest_columns_across_bounded_packets() {
     let sent = flush_sub_chunk_requests(&mut stream, columns, [0; 3], |receipt, _| {
         assert_eq!(attempts[1], receipt.members);
         accepted.extend_from_slice(&receipt.members);
-        Ok(())
+        Ok(0)
     })
     .unwrap();
     assert_eq!(sent, 1);
@@ -386,10 +386,10 @@ fn tall_columns_use_multiple_packets_without_draining_the_queue() {
     }
     complete_world_stream_decodes(&mut stream);
     let intents = stream.pending_request_count();
-    let sent = flush_sub_chunk_requests(&mut stream, intents, [0; 3], |_, _| Ok(())).unwrap();
+    let sent = flush_sub_chunk_requests(&mut stream, intents, [0; 3], |_, _| Ok(0)).unwrap();
     assert_eq!(sent, 4, "each tall segment requires a separate packet");
     assert_eq!(stream.pending_request_count(), intents - sent);
-    let next = flush_sub_chunk_requests(&mut stream, 1, [0; 3], |_, _| Ok(())).unwrap();
+    let next = flush_sub_chunk_requests(&mut stream, 1, [0; 3], |_, _| Ok(0)).unwrap();
     assert_eq!(next, 1);
     assert_eq!(stream.pending_request_count(), intents - sent - next);
 }

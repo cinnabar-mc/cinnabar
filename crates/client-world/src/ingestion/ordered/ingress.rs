@@ -3,6 +3,20 @@
 use super::{CommitSlots, Footprint, Held, OrderedCommitState, WorldStreamError};
 
 impl OrderedCommitState {
+    /// Latest ingress already seen, including retained payloads and out-of-order commits.
+    #[must_use]
+    pub fn last_admitted_sequence(&self) -> u64 {
+        let unfinished = self
+            .entries
+            .last_key_value()
+            .map_or(0, |(&sequence, _)| sequence);
+        let finished = self.finished.last_key_value().map_or(0, |(_, &end)| end);
+        self.frontier
+            .saturating_sub(1)
+            .max(unfinished)
+            .max(finished)
+    }
+
     /// Records a bounded ingress payload and reserves light credit when available.
     /// False means lookahead must stop here until this payload can reserve credit.
     pub fn retain_ingress(

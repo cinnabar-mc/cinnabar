@@ -63,7 +63,6 @@ impl PlayerInventoryLedger {
     /// Returns at most one action's quantity so every move or drop stays encodable.
     fn return_close_chunk(&mut self, source: Cell) -> Result<i32, InventoryGestureError> {
         let personal_generation = self.gesture_preflight(true)?;
-        self.check_surfaces([source])?;
         let from = self
             .named(self.view().get(source).cloned())?
             .ok_or(InventoryGestureError::EmptyGesture)?;
@@ -74,7 +73,7 @@ impl PlayerInventoryLedger {
             .min(u16::from(protocol::MAX_STACK_REQUEST_AMOUNT));
         let mut actions = Vec::new();
         let mut groups = Vec::new();
-        let (mut distinct, mut registry_bound) = (false, false);
+        let mut registry_bound = false;
         let candidates: Vec<Cell> = (0..self.confirmed.player_len())
             .filter(|slot| self.known[*slot])
             .map(|slot| Cell::Inventory(slot as u8))
@@ -109,7 +108,6 @@ impl PlayerInventoryLedger {
                 capacity,
             )?;
             remaining -= amount;
-            distinct |= built.requires_distinct_stack_ids;
             registry_bound |= built.registry_bound_merge;
             actions.push(built.action);
             groups.push(built.group);
@@ -135,7 +133,6 @@ impl PlayerInventoryLedger {
                 Some(amount),
             )?;
             remaining -= amount;
-            distinct |= built.requires_distinct_stack_ids;
             actions.push(built.action);
             groups.push(built.group);
         }
@@ -156,7 +153,6 @@ impl PlayerInventoryLedger {
             actions,
             groups,
             personal_generation,
-            requires_distinct_stack_ids: distinct,
             registry_bound_merge: registry_bound,
         })
     }

@@ -399,3 +399,32 @@ fn despawn_pruning_never_publishes_uncommitted_staging() {
     assert!(committed[0].entities.is_empty());
     assert!(store.commit().iter().all(|mask| mask.entities.is_empty()));
 }
+
+#[test]
+fn mask_subjects_survive_actor_changes_but_not_session_changes() {
+    let (mut store, actor) = store(1);
+    let token = store.entity(actor.runtime_id).unwrap();
+    let mask = store.create(MaskDepth::Test).unwrap();
+    store
+        .set_subjects(mask, &["first-person-item".into()])
+        .unwrap();
+    store.select(mask, &[token]).unwrap();
+    let mixed = store.commit();
+    assert!(mixed[0].subjects.item);
+    assert_eq!(mixed[0].entities, [actor]);
+    store.set_subjects(mask, &[]).unwrap();
+    assert_eq!(store.commit()[0].entities, [actor]);
+    store
+        .set_subjects(mask, &["first-person-hand".into()])
+        .unwrap();
+    store.remove_entities(&[actor]);
+    let arm = store.commit();
+    assert!(arm[0].entities.is_empty());
+    assert!(arm[0].subjects.hand && !arm[0].subjects.item);
+    store.bind(DrawingSession {
+        dimension: 1,
+        ..store.session
+    });
+    assert!(store.commit().is_empty());
+    assert_eq!(store.set_subjects(mask, &[]), Err(MaskError::StaleHandle));
+}

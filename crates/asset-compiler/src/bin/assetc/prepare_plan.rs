@@ -249,7 +249,8 @@ pub(super) fn plan_with_cache(
         let entry = stamp.carriers.get(carrier.name);
         let rebuild = entry.is_none_or(|entry| {
             entry.fingerprint != fingerprints[carrier.name]
-                || (!entry.failed && !carrier.outputs(&context.out).all(|path| path.exists()))
+                || ((carrier.required || !entry.failed)
+                    && !carrier.outputs(&context.out).all(|path| path.exists()))
         });
         if carrier.inputs.contains(&Input::JavaFont)
             && (rebuild || entry.is_some_and(|entry| entry.java_font_missing))

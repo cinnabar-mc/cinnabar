@@ -92,7 +92,6 @@ pub fn send_movement_prediction_sync_for_actor<'a>(
         bounding_box: predicted_bounding_box(
             &actor.metadata,
             physics.prediction_sync_size(),
-            physics.prediction_sync_explicit_size(),
             actor_flags,
         ),
         attributes,
@@ -175,26 +174,21 @@ const HORIZONTAL_POSE_FLAGS: [ActorFlag; 4] = [
     ActorFlag::Crawling,
 ];
 
-/// Uses the last owning resize, retaining explicit dimensions until it is replaced.
+/// The size of the body, or before its first tick the one its metadata and pose flags give.
 fn predicted_bounding_box(
     metadata: &HashMap<u32, ActorMetadataValue>,
     local_size: Option<[f32; 2]>,
-    explicit: bool,
     flags: [u64; 3],
 ) -> [f32; 3] {
     let mut size = bounding_box(metadata);
     if let Some([width, height]) = local_size {
         size[1] = width;
         size[2] = height;
-    }
-    if explicit {
-        return size;
-    }
-    if HORIZONTAL_POSE_FLAGS
+    } else if HORIZONTAL_POSE_FLAGS
         .into_iter()
         .any(|flag| flag_set(&flags, flag))
     {
-        size[1] = local_size.map_or(sim::PLAYER_WIDTH as f32, |size| size[0]);
+        size[1] = sim::PLAYER_WIDTH as f32;
         size[2] = size[1];
     }
     size

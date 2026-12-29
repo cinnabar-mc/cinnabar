@@ -67,8 +67,6 @@ impl PlayerInventoryLedger {
             self.prepare_authoritative_cell(Cell::Storage(slot as u16));
         }
         self.bind_storage_request_identity();
-        let storage = self.storage.as_mut().expect("ordinary window observed");
-        storage.resync_required = false;
         self.confirmed.replace_storage(slots);
         self.surface_refreshed(CellSurface::Storage);
         true

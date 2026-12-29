@@ -22,7 +22,7 @@ fn open_chest(ledger: &mut PlayerInventoryLedger, window_id: i32) {
 }
 
 #[test]
-fn superseded_personal_open_rolls_back_unsent_moves_and_recovers_admitted_moves() {
+fn superseded_personal_open_drops_its_moves_and_accepts_the_next() {
     for admitted in [false, true] {
         let mut ledger = ledger_with_slot_zero();
         assert!(ledger.request_personal_open(42));
@@ -39,9 +39,7 @@ fn superseded_personal_open_rolls_back_unsent_moves_and_recovers_admitted_moves(
             Some(&stack(9, 32))
         );
         assert!(ledger.cursor_stack().is_none());
-        assert_eq!(ledger.resync_required(), admitted);
-        // A surface still awaiting recovery refuses clicks, so the screen is not ready.
-        assert_eq!(ledger.screen_accepts_gestures(), !admitted);
+        assert!(ledger.screen_accepts_gestures());
         assert_eq!(ledger.storage_stack(0), Some(&stack(23, 3)));
     }
 }

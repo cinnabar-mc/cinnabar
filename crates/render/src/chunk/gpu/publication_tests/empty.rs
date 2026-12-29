@@ -44,8 +44,10 @@ fn a_late_empty_gpu_completion_cannot_enter_the_next_sources_receipts() {
         .run_system_once(crate::chunk::coverage::begin_terrain_coverage)
         .unwrap();
     app.world_mut().run_system_once(prepare_gpu_chunks).unwrap();
-    assert_eq!(old.changed_empty(None).unwrap().1[&key], 41);
-    assert!(next.changed_empty(None).unwrap().1.is_empty());
+    let receipts = |source: &TerrainPublications| source.changed_empty(None).unwrap().1;
+    let all = far_terrain::EmptyReceipts::All;
+    assert_eq!(receipts(&old), all(HashMap::from([(key, 41)])));
+    assert_eq!(receipts(&next), all(HashMap::new()));
     assert_eq!(allowance.live_permits(), 0);
 }
 

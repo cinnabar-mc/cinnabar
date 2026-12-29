@@ -2,7 +2,7 @@ use crate::chunk::*;
 use meshing::liquid::LIQUID_FACE_INSET;
 use render_scene::{
     ChunkBiomeTints, ChunkInstanceChanges, ChunkRenderInstance, ChunkTextureAssets,
-    ChunkUploadAcknowledgements, ChunkUploadBudget, RuntimeStageProfiler,
+    ChunkUploadAcknowledgements, RuntimeStageProfiler,
 };
 mod arena_writes;
 #[allow(
@@ -22,7 +22,12 @@ pub(in crate::chunk) use lighting::packed_lighting_records;
 #[cfg(test)]
 pub(in crate::chunk) use model_draw_bases::absolutize_model_draw_refs;
 pub(in crate::chunk) use model_draw_bases::absolutize_partitioned_model_draw_refs;
-use publication_removals::prepare_publication_removals;
+use publication_removals::{prepare_publication_removals, room_once_withdrawn, withdraw_resident};
+mod waiting;
+use waiting::{release_blocked_payloads, release_obsolete_payloads, room_is_coming};
+mod limits;
+use limits::ChunkUploadLimits;
+pub(in crate::chunk) use limits::{PreparationDeadline, frame_limits};
 mod marked_instances;
 pub(in crate::chunk) use marked_instances::ChunkInstanceQueries;
 #[derive(SystemParam)]
@@ -34,30 +39,6 @@ pub(in crate::chunk) struct ChunkUploadPublication<'w> {
         Option<ResMut<'w, crate::dropped_item_render::terrain_items::TerrainItemMeshGenerations>>,
     coverage: Option<ResMut<'w, crate::chunk::TerrainCoverage>>,
     recovery: Option<Res<'w, super::super::recovery::TerrainGpuRecovery>>,
-}
-/// Bounds pack bursts even when no publication service supplied a deadline.
-pub(in crate::chunk) fn frame_limits(budget: &ChunkUploadBudget, pack: bool) -> (usize, Duration) {
-    let config = PublicationServiceConfig::DEFAULT;
-    if pack {
-        (
-            128,
-            budget
-                .max_preparation_time
-                .min(config.covered_frame_preparation_time),
-        )
-    } else {
-        (
-            budget.max_per_frame.max(config.maximum_frame_items),
-            budget.max_preparation_time,
-        )
-    }
-}
-
-/// The upload budget, and whether a shader pack draws the terrain these uploads feed.
-#[derive(SystemParam)]
-pub(in crate::chunk) struct ChunkUploadLimits<'w> {
-    budget: Res<'w, ChunkUploadBudget>,
-    pack: Option<Res<'w, render_scene::shaderpack::ShaderPackDrawnCategories>>,
 }
 #[allow(clippy::too_many_arguments)]
 pub(in crate::chunk) fn prepare_gpu_chunks(
@@ -136,6 +117,7 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
             })
             .collect()
     };
+    release_obsolete_payloads(&candidates, &instances.queries.p0(), active_tint_identity);
     let urgent_updates = candidates
         .iter()
         .filter(|candidate| candidate.priority.is_urgent())
@@ -271,18 +253,28 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
         }
     }
     let mut time_limited = false;
-    for entity in fairness.examination_order(&selected) {
-        if upload_reservation.items >= frame_items {
-            break;
-        }
-        if !deadline.admits_more(Instant::now(), successful_updates.len()) {
-            time_limited = true;
+    let mut waiting = Vec::new();
+    // A section that gave up its ranges goes first, and keeps its room while something delays it.
+    let held = fairness
+        .reserved_room
+        .take()
+        .filter(|room| selected.contains(&room.entity));
+    let reserved = held.as_ref().map(|room| room.entity);
+    let mut room =
+        held.filter(|room| upload_reservation.growth_copy_bytes > 0 || room.is_coming(&arena));
+    let mut order = fairness.examination_order(&selected, reserved);
+    while let Some(entity) = order.next() {
+        let full = upload_reservation.items >= frame_items;
+        time_limited = !full && !deadline.admits_more(Instant::now(), successful_updates.len());
+        if full || time_limited {
+            fairness.hold_back(std::iter::once(entity).chain(order));
             break;
         }
         let Ok((_, instance)) = all_instances.get(entity) else {
             continue;
         };
         candidates_examined += 1;
+        let place = fairness.turns.leave(entity);
         let publication_permit = instance.publication_permit.as_ref();
         // Main-world copies can re-extract a completed slot after a texture-only reload.
         let completed = publication_permit.is_some_and(PublicationPermitSlot::is_completed);
@@ -291,7 +283,10 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
         // Deferred removals already occupy resident GPU ranges. Do not admit
         // more fresh chunks while completion cannot make retirement room.
         // Replacements still use their ordinary bounded COW admission below.
-        if retirement_pressure && !arena.allocations.contains_key(&entity) {
+        if retirement_pressure
+            && reserved != Some(entity)
+            && !arena.allocations.contains_key(&entity)
+        {
             continue;
         }
         let instance_bytes = chunk_instance_upload_byte_len(instance);
@@ -313,9 +308,15 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
         } else {
             preliminary.try_reserve(*budget, instance_bytes)
         };
+        let starved = fairness.wait_age(entity) >= GPU_UPDATE_STARVED_FRAMES;
         if !can_prepare {
+            if starved && publication_permit.is_some() {
+                fairness.turns.wait(entity, place);
+            }
             continue;
         }
+        // Past this point only the arena, not the frame's budget, can keep a payload waiting.
+        waiting.extend(publication_permit.map(|slot| (slot.clone(), starved)));
         let validation_limit = fairness.limit;
         let (valid, validated) =
             fairness
@@ -400,7 +401,7 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
             arena.origin_len,
             arena.free_origins.len(),
             arena.limits.max_origin_items,
-            old.is_some(),
+            old.is_some() || reserved == Some(entity),
         ) else {
             bevy::log::warn!(
                 "chunk origin arena cannot admit this allocation while preserving COW headroom"
@@ -440,8 +441,45 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
         range_plans += 1;
         let Some(projected_ranges) = plan_fresh_chunk_ranges(&arena, stream_counts, biome_required)
         else {
+            if !arena.limits.can_hold(stream_counts) {
+                // Waiting for room that no arena here has would keep recovery and startup from
+                // finishing, so the publication completes without drawing its geometry.
+                if token.is_some_and(|token| !acknowledgements.try_reserve(instance.key, token)) {
+                    continue;
+                }
+                bevy::log::error!("sub-chunk geometry exceeds the GPU storage binding limit");
+                if let Some(resident) = retirement {
+                    let coverage = coverage.as_deref_mut();
+                    withdraw_resident(&mut arena, &mut commands, coverage, resident);
+                }
+                applied_tokens.extend(token.map(|token| (instance.key, token, 0)));
+                applied_publication_permits
+                    .extend(publication_permit.and_then(|slot| Some((slot.clone(), slot.take()?))));
+                successful_updates.push(entity);
+                continue;
+            }
+            if reserved == Some(entity) {
+                room = room.and_then(|room| room.refit(&arena, stream_counts, biome_required));
+            } else if room.is_none()
+                && (starved || !room_is_coming(&arena))
+                && let Some(resident) = retirement
+                && let Some(made) = room_once_withdrawn(&arena, &resident, instance, stream_counts)
+            {
+                room = Some(made);
+                withdraw_resident(&mut arena, &mut commands, coverage.as_deref_mut(), resident);
+            }
             continue;
         };
+        if let Some(room) = &room
+            && room.entity != entity
+            && room.overlaps(&projected_ranges)
+        {
+            continue;
+        }
+        if reserved == Some(entity) {
+            // Only the upload itself, or an arena that cannot grow, gives these ranges up.
+            room = Some(ReservedRoom::planned(entity, &projected_ranges));
+        }
         let required_lengths = ArenaRequiredLengths {
             quads: projected_ranges.quad_len,
             geometry_stream_words: projected_ranges.geometry_stream_len,
@@ -508,6 +546,9 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
         };
         if !fits {
             uploads_waiting_for_growth += 1;
+            if reserved == Some(entity) && arena.migration.is_none() {
+                room = None;
+            }
             continue;
         }
         if token.is_some_and(|token| !acknowledgements.try_reserve(instance.key, token)) {
@@ -708,7 +749,10 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
             applied_publication_permits.push(permit);
         }
         successful_updates.push(entity);
+        room = room.filter(|room| room.entity != entity);
     }
+    fairness.reserved_room = room;
+    release_blocked_payloads(&arena, &waiting);
     fairness.finish_frame(&selected, &successful_updates, &urgent_updates);
 
     result = result.and(writes.issue(&arena, uploads));
@@ -798,26 +842,6 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
             upload_stats.chunk_updates,
             upload_stats.chunk_budget,
         );
-    }
-}
-
-/// Elapsed-time allowance for one frame's upload preparation loop, from a caller-read start.
-#[derive(Clone, Copy, Debug)]
-pub(in crate::chunk) struct PreparationDeadline {
-    started: Instant,
-    allowance: Duration,
-}
-
-impl PreparationDeadline {
-    /// Starts the allowance at the render edge's supplied observation.
-    pub(in crate::chunk) const fn new(started: Instant, allowance: Duration) -> Self {
-        Self { started, allowance }
-    }
-
-    /// Whether another candidate may be prepared at `now`; a frame that has admitted nothing
-    /// always may, so one expensive item still progresses.
-    pub(in crate::chunk) fn admits_more(self, now: Instant, admitted: usize) -> bool {
-        admitted == 0 || now.saturating_duration_since(self.started) < self.allowance
     }
 }
 

@@ -99,3 +99,55 @@ fn every_headline_fits_collapsed_and_expanded_at_every_size() {
         }
     }
 }
+
+#[test]
+fn small_percentages_scale_every_target_and_its_layout() {
+    use ui::{DesktopGuiScale, GuiScaleModifier, GuiScalePercent};
+    let mut text = font();
+    let mut discord = DiscordMark::new();
+    let [summary, ..] = summaries();
+    let details = summary.detail_lines();
+    let size = [960, 640];
+    for expanded in [false, true] {
+        let mut frame = |percent| {
+            let modifier = GuiScaleModifier::Percent(GuiScalePercent::new(percent).unwrap());
+            let style = Style {
+                rem: DesktopGuiScale::for_window(size).scale(modifier) * theme::GUI_PIXELS_PER_REM,
+                appearance: Appearance::Default,
+                hovered: None,
+                focused: None,
+                pressed: None,
+                logo: None,
+                scroll: 0.0,
+                thumb_hovered: false,
+                thumb_dragged: false,
+            };
+            draw(
+                &mut Canvas::new(size[0], size[1]),
+                &mut text,
+                &summary,
+                &details,
+                &mut discord,
+                &CrashScreen {
+                    expanded,
+                    copied: None,
+                },
+                &style,
+            )
+        };
+        let one = frame(1);
+        for percent in 1..=9 {
+            let scaled = frame(percent);
+            assert_eq!(scaled.log.is_some(), expanded);
+            for ((action, small), (_, large)) in one.hits.iter().zip(&scaled.hits) {
+                for (small, large) in [(small.w, large.w), (small.h, large.h)] {
+                    let expected = small * f32::from(percent);
+                    assert!(
+                        small > 0.0 && (large - expected).abs() < expected * 0.05,
+                        "{action:?} at {percent}%: {large} != {expected}"
+                    );
+                }
+            }
+        }
+    }
+}

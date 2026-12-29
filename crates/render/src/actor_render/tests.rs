@@ -978,3 +978,46 @@ fn failed_actor_buffer_publications_skip_draws_and_later_publications_recover() 
         assert_eq!(world.resource::<ActorGpu>().instance_count, 1, "{label}");
     }
 }
+
+#[test]
+fn unchanged_actor_publications_skip_writes_but_instance_updates_upload() {
+    use bevy::ecs::system::RunSystemOnce;
+    use std::{cell::RefCell, rc::Rc};
+
+    let mut app = app_with_noop_render_sub_app();
+    app.add_plugins(ActorRenderPlugin);
+    app.finish();
+    let world = app.sub_app_mut(RenderApp).world_mut();
+    world.run_schedule(RenderStartup);
+    let mut frame = generic_frame();
+    world.insert_resource(frame.clone());
+    world
+        .run_system_once(super::prepare_actor_resources)
+        .unwrap();
+    let writes = Rc::new(RefCell::new(Vec::new()));
+    let seen = Rc::clone(&writes);
+    let _record = crate::gpu_allocation::inject(move |label, bytes| {
+        if label == "actor instance and bone upload" {
+            seen.borrow_mut().push(bytes);
+        }
+        false
+    });
+    frame.rig.frame_generation += 1;
+    world.insert_resource(frame.clone());
+    world
+        .run_system_once(super::prepare_actor_resources)
+        .unwrap();
+    assert!(writes.borrow().is_empty());
+    assert_eq!(world.resource::<ActorGpu>().instance_count, 1);
+    Arc::make_mut(&mut frame.rig.instances)[0].partial_tick = 0.5;
+    frame.rig.frame_generation += 1;
+    world.insert_resource(frame);
+    world
+        .run_system_once(super::prepare_actor_resources)
+        .unwrap();
+    assert_eq!(
+        &*writes.borrow(),
+        &[size_of::<render_model::ActorGpuInstance>() as u64]
+    );
+    assert_eq!(world.resource::<ActorGpu>().instances[0].partial_tick, 0.5);
+}

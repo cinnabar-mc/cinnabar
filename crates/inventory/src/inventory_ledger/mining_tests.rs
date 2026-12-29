@@ -6,8 +6,7 @@ use protocol::{
 };
 
 use super::{
-    INVENTORY_RECOVERY_WINDOW_MILLIS, INVENTORY_REQUEST_TIMEOUT_MILLIS, acknowledge_personal_open,
-    correction, ledger_with_slot_zero,
+    INVENTORY_REQUEST_TIMEOUT_MILLIS, acknowledge_personal_open, correction, ledger_with_slot_zero,
 };
 
 /// Builds the exact old and new descriptors for one admitted hotbar tool change.
@@ -180,8 +179,6 @@ fn uncertain_revoked_wear_accepts_a_later_correction_without_a_slot_refresh() {
     assert_eq!(corrected.stack_network_id, 77);
     assert_eq!(protocol::item_extra_damage(&corrected.extra_data), Some(7));
     assert_eq!(ledger.displayed_stack(0), Some(corrected));
-    ledger.poll_timeout(0);
-    ledger.poll_timeout(INVENTORY_RECOVERY_WINDOW_MILLIS);
     assert!(ledger.begin_world_drop(0, Some(1)).is_ok());
 }
 
@@ -201,8 +198,6 @@ fn uncertain_revoked_wear_rejects_to_the_original_tool_without_a_slot_refresh() 
     ));
     assert_eq!(ledger.backing_stack(0), Some(&original));
     assert_eq!(ledger.displayed_stack(0), Some(&original));
-    ledger.poll_timeout(0);
-    ledger.poll_timeout(INVENTORY_RECOVERY_WINDOW_MILLIS);
     assert!(ledger.begin_world_drop(0, Some(1)).is_ok());
 }
 
@@ -242,9 +237,9 @@ fn revoked_wear_with_expired_history_requires_a_slot_refresh() {
         ledger.poll_timeout(0);
         ledger.poll_timeout(INVENTORY_REQUEST_TIMEOUT_MILLIS + 1);
         ledger.revoke_destroy_slot_change(0, change.legacy_request_id, true);
-        assert!(ledger.resync_required());
         if let Some(stack) = ledger.backing_stack(0) {
             assert_eq!(stack.stack_network_id, 0);
+            assert!(ledger.begin_world_drop(0, Some(1)).is_err());
         }
     }
 }

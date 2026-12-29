@@ -86,3 +86,144 @@ fn trailing_pickup_bytes_are_a_fatal_wire_fault() {
     let error = super::decode_world_raw_with(raw(&body), 0, super::decode_test_raw).unwrap_err();
     assert!(super::skip_semantic_world_error(error, &mut 0).is_err());
 }
+
+/// Only the transactions the native client answers with its own become requests.
+#[test]
+fn server_transactions_become_requests_only_when_vanilla_answers_them() {
+    use crate::{
+        ActorUseAction, BlockUseRequest, HeldItemRequest, ItemUseHand,
+        TransactionRequestEvent as Request,
+    };
+    use bedrock_protocol_1_26_70::{
+        enums::{
+            ItemReleaseInventoryTransactionActionType as Release,
+            ItemUseOnActorInventoryTransactionActionType as OnActor,
+        },
+        packets::Packet,
+        types::InventoryTransactionPacketData as Data,
+    };
+    let empty = crate::NetworkItemStack::empty();
+    let digest = empty.nbt_digest;
+    let item = crate::VerifiedNetworkItemStack::try_new(empty, digest).unwrap();
+    // Server-side entities often use negative IDs, which fill all 64 bits.
+    let actor_runtime_id = (-77_i64) as u64;
+    let hit_position = [0.25, 1.5, -0.25];
+    let actor = |action| {
+        crate::use_actor_packet(crate::ActorUseRequest {
+            actor_runtime_id,
+            action,
+            selected_slot: 0,
+            selected_item: item.clone(),
+            player_position: [0.0; 3],
+            hit_position,
+        })
+        .unwrap()
+    };
+    let held = |hand| HeldItemRequest {
+        hand,
+        selected_slot: 3,
+        selected_item: item.clone(),
+        player_position: [1.0, 2.0, 3.0],
+    };
+    let block = BlockUseRequest {
+        hand: ItemUseHand::Mainhand,
+        block_position: [1, 2, 3],
+        face: 1,
+        selected_slot: 3,
+        selected_item: item.clone(),
+        player_position: [0.0; 3],
+        relative_hit: [0.5; 3],
+        block_runtime_id: 7,
+    };
+    let release = || crate::release_item_packet(held(ItemUseHand::Mainhand)).unwrap();
+    let edit = |mut packet: crate::Packet, change: fn(&mut Data)| {
+        let Packet::InventoryTransaction(transaction) = &mut *packet.data else {
+            unreachable!()
+        };
+        change(&mut transaction.transaction);
+        packet
+    };
+    let attack = |cooldown| {
+        crate::use_item_as_attack_packet(held(ItemUseHand::Mainhand), [0.5, 0.0, -1.0], cooldown)
+            .unwrap()
+    };
+    let on_actor = |action| Request::Actor {
+        actor_runtime_id,
+        action,
+        hit_position,
+    };
+    let cases = [
+        (
+            "interact",
+            actor(ActorUseAction::Interact),
+            Some(on_actor(ActorUseAction::Interact)),
+        ),
+        (
+            "attack",
+            actor(ActorUseAction::Attack),
+            Some(on_actor(ActorUseAction::Attack)),
+        ),
+        (
+            "item interact",
+            edit(actor(ActorUseAction::Interact), |data| {
+                let Data::ItemUseOnActorInventoryTransaction { action_type, .. } = data else {
+                    unreachable!()
+                };
+                *action_type = OnActor::ItemInteract;
+            }),
+            None,
+        ),
+        (
+            "use",
+            crate::click_air_packet(held(ItemUseHand::Mainhand), None).unwrap(),
+            Some(Request::UseItem { slot: 3 }),
+        ),
+        (
+            "offhand use",
+            crate::click_air_packet(held(ItemUseHand::Offhand), None).unwrap(),
+            None,
+        ),
+        (
+            "use as attack",
+            attack(false),
+            Some(Request::UseItemAsAttack {
+                slot: 3,
+                direction: [0.5, 0.0, -1.0],
+            }),
+        ),
+        ("use as attack on cooldown", attack(true), None),
+        (
+            "place",
+            crate::click_block_packet(block.clone()).unwrap(),
+            None,
+        ),
+        ("destroy", crate::destroy_block_packet(block).unwrap(), None),
+        ("release", release(), Some(Request::ReleaseItem)),
+        (
+            "use completion",
+            edit(release(), |data| {
+                let Data::ItemReleaseInventoryTransaction { action_type, .. } = data else {
+                    unreachable!()
+                };
+                *action_type = Release::Use;
+            }),
+            None,
+        ),
+        (
+            "mismatch",
+            edit(release(), |data| {
+                *data = Data::InventoryMismatchData {
+                    actions: Default::default(),
+                };
+            }),
+            None,
+        ),
+    ];
+    for (name, packet, request) in cases {
+        let mut frame = crate::encode(&packet).unwrap();
+        frame.advance(1); // Strip the batch header.
+        let raw = crate::raw_packet::decode_packet_raw(&mut frame).unwrap();
+        let event = super::decode_world_raw_with(raw, 0, super::decode_test_raw).unwrap();
+        assert_eq!(event, request.map(WorldEvent::TransactionRequest), "{name}");
+    }
+}

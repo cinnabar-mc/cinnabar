@@ -383,7 +383,7 @@ fn published_settings_keep_the_detected_hardware() {
 #[test]
 fn servers_only_import_and_revert_preserve_fixed_gui_scale_and_saved_offset() {
     let mut menu = MenuRuntime::new(true, 2, "Import fixture".into());
-    menu.display.gui_scale_offset = -1;
+    menu.display.gui_scale = ui::GuiScaleModifier::LegacyOffset(-1);
     menu.set_gui_scale_preference(Some(3));
     let data = menu.layout.user_data_root.join("synthetic-minecraft");
     std::fs::create_dir_all(&data).unwrap();
@@ -401,18 +401,27 @@ fn servers_only_import_and_revert_preserve_fixed_gui_scale_and_saved_offset() {
             .unwrap();
     perform(&mut menu, &mut service, &mut library, Action::Begin);
     let requested = perform(&mut menu, &mut service, &mut library, Action::Apply);
-    assert_eq!(requested.video.gui_scale_offset, -1);
+    assert_eq!(
+        requested.video.gui_scale,
+        ui::GuiScaleModifier::LegacyOffset(-1)
+    );
     assert_eq!(menu.catalog.servers.len(), 1);
     assert_eq!(menu.gui_scale_preference(), Some(3));
-    assert_eq!(menu.gui_scale_offset(), -1);
-    menu.display.gui_scale_offset = 0;
+    assert_eq!(
+        menu.gui_scale_modifier(),
+        ui::GuiScaleModifier::LegacyOffset(-1)
+    );
+    menu.display.gui_scale = ui::GuiScaleModifier::LegacyOffset(0);
     Arc::make_mut(&mut menu.preferences.settings_options).toggle_favorite(SettingId::GuiScale);
     perform(&mut menu, &mut service, &mut library, Action::Revert);
     perform(&mut menu, &mut service, &mut library, Action::ConfirmRevert);
     assert!(menu.catalog.servers.is_empty());
     assert!(menu.view().settings_options.favorite(SettingId::GuiScale));
     assert_eq!(menu.gui_scale_preference(), Some(3));
-    assert_eq!(menu.gui_scale_offset(), -1);
+    assert_eq!(
+        menu.gui_scale_modifier(),
+        ui::GuiScaleModifier::LegacyOffset(-1)
+    );
 }
 
 #[test]
