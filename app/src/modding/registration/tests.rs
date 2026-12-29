@@ -561,6 +561,7 @@ fn settings_owner_publication_includes_environment_loaded_hosts() {
         watcher.companions.clone(),
     );
     assert!(permit.shared_companion(&mod_host::settings_companion(&entry.component)));
+    assert!(permit.shared_companion(&mod_api::storage::companion(&entry.component)));
 }
 
 #[test]

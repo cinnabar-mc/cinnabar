@@ -40,6 +40,10 @@ pub(super) fn draw(
         SettingSection::Creator => creator(content),
         SettingSection::Chat => chat(content),
         SettingSection::Discord => discord(content),
+        SettingSection::Privacy => {
+            content.heading("Privacy", "Choose what Cinnabar shares about you.")?;
+            options(content, SettingPanel::Privacy)
+        }
         SettingSection::Server => content.heading(
             section.title(),
             "Settings supplied by the connected server appear here when available.",
@@ -87,7 +91,8 @@ pub(super) const fn panel_heading(panel: SettingPanel) -> &'static str {
         | SettingPanel::CreatorCoordinates
         | SettingPanel::Chat
         | SettingPanel::Discord
-        | SettingPanel::DiscordDetails => "",
+        | SettingPanel::DiscordDetails
+        | SettingPanel::Privacy => "",
     }
 }
 

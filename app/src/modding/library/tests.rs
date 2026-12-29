@@ -787,6 +787,10 @@ fn removing_an_import_preserves_a_live_environment_hosts_shared_companion() {
     fs::write(&imported, b"imported").unwrap();
     fs::write(&environment, component("")).unwrap();
     fs::write(&companion, b"{\"saved\":true}").unwrap();
+    let [removed, kept] = [&imported, &environment].map(|path| mod_api::storage::companion(path));
+    for documents in [&removed, &kept] {
+        fs::write(documents, b"private").unwrap();
+    }
     let host = ModHost::load_with_grants(
         &environment,
         mod_host::ModGrants {
@@ -797,6 +801,7 @@ fn removing_an_import_preserves_a_live_environment_hosts_shared_companion() {
     .unwrap();
     let owners = Arc::new(std::sync::Mutex::new(vec![
         host.settings_path().unwrap().to_owned(),
+        host.documents_path().unwrap().to_owned(),
     ]));
     let id = installed(&mods)
         .into_iter()
@@ -822,6 +827,8 @@ fn removing_an_import_preserves_a_live_environment_hosts_shared_companion() {
     assert!(!imported.exists());
     assert!(host.is_active());
     assert_eq!(fs::read(&companion).unwrap(), b"{\"saved\":true}");
+    assert!(!removed.exists());
+    assert_eq!(fs::read(&kept).unwrap(), b"private");
     drop(host);
     assert!(companion.exists());
 }

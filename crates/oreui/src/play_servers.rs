@@ -24,7 +24,7 @@ use super::grid::{Grid, space};
 use super::paint::{Bounds, Canvas};
 use super::theme::{BODY, CAPTION, NEUTRAL80, NEUTRAL100, TEXT, TEXT_DIMMER};
 use super::widgets::{Variant, button, divider, side_menu};
-use launcher::menu::play::play_featured;
+use launcher::menu::play::play_catalog;
 use launcher::menu::server_list::ServerGroup;
 use launcher::menu::{MenuAction, MenuServerCard, MenuView, PingInfo, pingable};
 use ui::IconRef;
@@ -92,7 +92,7 @@ pub(super) fn draw(
         selected.map(|row| canvas.begin_entrance(super::motion::Surface::ServerDetails(row)));
     if let Some(row) = selected {
         match view.server_rows().catalog_server(row) {
-            Some(server) => details(canvas, view, server, row.index, panel, images)?,
+            Some(server) => details(canvas, view, server, row, panel, images)?,
             None => saved_details(canvas, view, row.index, panel)?,
         }
     }
@@ -179,6 +179,7 @@ fn server_text(
     b: Bounds,
     title: &str,
     caption: &str,
+    badge: Option<&str>,
 ) -> Result<(), PaintError> {
     let height = canvas.r(BODY.line
         + if caption.is_empty() {
@@ -187,7 +188,17 @@ fn server_text(
             CAPTION.line
         });
     let y = (b[1] + b[3] - height) * 0.5;
-    canvas.text_line(title, [b[0], y], b[2] - b[0], BODY, TEXT)?;
+    let mut title_right = b[2];
+    if let Some(badge) = badge {
+        let pad = canvas.r(0.4);
+        let left = b[2] - canvas.measure(badge, CAPTION)? - pad * 2.0;
+        let top = y + canvas.r(BODY.line - CAPTION.line) * 0.5;
+        let chip = [left, top, b[2], top + canvas.r(CAPTION.line)];
+        canvas.frame(chip, super::theme::EDGE, super::theme::BORDER)?;
+        canvas.text_line(badge, [left + pad, top], b[2] - left, CAPTION, TEXT)?;
+        title_right = left - canvas.r(0.8);
+    }
+    canvas.text_line(title, [b[0], y], title_right - b[0], BODY, TEXT)?;
     if !caption.is_empty() {
         canvas.text_line(
             caption,
@@ -307,7 +318,7 @@ mod review_tests {
             &mut canvas,
             &view,
             &server,
-            0,
+            launcher::menu::server_list::ServerRow::new(ServerGroup::Featured, 0),
             [0.0, 0.0, 500.0],
             &HashMap::new(),
         )
