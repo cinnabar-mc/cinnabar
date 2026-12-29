@@ -60,6 +60,7 @@ impl Fixture {
         "stay_removed":{"anim_type":"wait","duration":1.0,"next":"@hud.fade_removed"},
         "fade_removed":{"anim_type":"alpha","from":1,"to":0,"duration":0.5,
             "destroy_at_end":"hud_actionbar_text"},
+        "dismiss_panel":{"anim_type":"wait","duration":0.5,"destroy_at_end":"custom_panel"},
         "dismiss_boss":{"anim_type":"wait","duration":0.5,"destroy_at_end":"boss_row"},
         "message":message,
         "titles":{"type":"panel","controls":[
@@ -355,12 +356,21 @@ fn a_caption_inside_the_factory_does_not_keep_a_faded_actionbar_alive() {
 
 #[test]
 fn retained_text_observations_allocate_nothing_on_settled_frames() {
-    let mut fixture = Fixture::new(json!([]));
+    // A different panel's timer expires between reads without affecting either label.
+    let mut fixture = Fixture::with(
+        json!([]),
+        json!([
+            {"tip_label":label("#tip_text")},
+            {"custom_panel":{"type":"panel","controls":[
+                {"timer":{"type":"label","text":"time","anims":["@hud.dismiss_panel"]}}
+            ]}}
+        ]),
+    );
     fixture.hud().set_actionbar("Status".into(), 1, 100);
     fixture.hud().set_tip("Hello".into(), 2, 100);
     let expected = fixture.draw(100);
     assert!(expected.actionbar.is_some() && expected.tip.is_some());
-    fixture.hud().expire(120);
+    fixture.hud().expire(750);
     let (_, allocations) = test_alloc::count(|| {
         for _ in 0..8 {
             let shown = fixture
@@ -820,4 +830,29 @@ fn a_child_can_remove_a_boss_row_with_a_static_label() {
     assert_eq!(count(&mut fixture), 0);
     fixture.draw(800);
     assert_eq!(count(&mut fixture), 0);
+}
+
+#[test]
+fn a_sibling_timer_can_remove_a_cached_title_without_rebuilding_the_hud() {
+    let mut fixture = Fixture::with(
+        json!([]),
+        json!([{"custom_panel":{"type":"panel","controls":[
+            {"heading":label("#hud_title_text_string")},
+            {"timer":{"type":"label","text":"time","anims":["@hud.dismiss_panel"]}}
+        ]}}]),
+    );
+    fixture.hud().set_title("Title".into(), 1, 100);
+    assert_eq!(fixture.draw(100).title.as_deref(), Some("Title"));
+    assert_eq!(fixture.tick(200).title.as_deref(), Some("Title"));
+    // Advance just the sibling in the live painter. The layout and HUD clock stay unchanged.
+    {
+        let screens = &fixture.presentation.screens.hud;
+        let nodes = screens.hud.nodes();
+        let timer = nodes.iter().find(|node| node.name == "timer").unwrap();
+        let heading = nodes.iter().find(|node| node.name == "heading").unwrap();
+        let mut animator = fixture.presentation.form_animator().unwrap();
+        timer.lasts(&mut animator, 0.8, Some(screens.clocks()));
+        assert!(animator.is_destroyed(&heading.key));
+    }
+    assert!(fixture.tick(200).title.is_none());
 }

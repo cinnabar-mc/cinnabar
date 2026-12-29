@@ -102,14 +102,14 @@ impl ControlAnims {
     }
 
     /// The key of this control or the nearest ancestor named `name`.
-    pub(crate) fn ancestor_key(&self, name: &str) -> Option<String> {
+    pub(crate) fn ancestor_key(&self, name: &str) -> Option<&str> {
         let mut end = self.key.len();
         while end > 0 {
             let start = self.key[..end].rfind('/')?;
             let segment = &self.key[start + 1..end];
             let bare = segment.split('[').next().unwrap_or(segment);
             if bare == name {
-                return Some(self.key[..end].to_owned());
+                return Some(&self.key[..end]);
             }
             end = start;
         }

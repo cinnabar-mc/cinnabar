@@ -1,6 +1,30 @@
 //! Read-only observation of retained animation state.
 
-use super::Animator;
+use super::{Animator, ControlAnims, NodeAnim, under};
+use std::sync::Arc;
+
+impl NodeAnim {
+    /// Every control sampled when painting this draw.
+    fn controls(&self) -> impl Iterator<Item = &Arc<ControlAnims>> {
+        self.own
+            .iter()
+            .chain(&self.alpha)
+            .chain(&self.movers)
+            .chain(&self.clip_movers)
+    }
+
+    /// A sibling may remove an ancestor shared with a static label.
+    pub fn can_remove(&self, key: &str) -> bool {
+        self.controls().any(|control| {
+            control
+                .graph
+                .nodes
+                .iter()
+                .filter_map(|node| control.ancestor_key(node.destroy_at_end.as_deref()?))
+                .any(|root| under(key, root))
+        })
+    }
+}
 
 impl Animator {
     /// Let a reader sample these draws at a later time without consuming events, touching
@@ -13,13 +37,7 @@ impl Animator {
             ..Self::default()
         };
         for anim in nodes.into_iter().filter_map(|node| node.anim.as_deref()) {
-            for control in anim
-                .own
-                .iter()
-                .chain(&anim.alpha)
-                .chain(&anim.movers)
-                .chain(&anim.clip_movers)
-            {
+            for control in anim.controls() {
                 let key = &control.key;
                 if !preview.components.contains_key(key)
                     && let Some(component) = self.components.get(key)

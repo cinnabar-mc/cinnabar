@@ -25,7 +25,7 @@ pub(super) struct Cache {
 struct Sample {
     text: Arc<str>,
     at: f64,
-    visible: bool,
+    visible_label: Option<usize>,
     record: json_ui::AnimationRecord,
 }
 
@@ -58,22 +58,25 @@ impl Cache {
         if let Some(sample) = slot
             && Arc::ptr_eq(text, &sample.text)
             && painted.now >= sample.at
-            && let Some(until) = painted
-                .live
-                .and_then(|live| live.holds_until(&sample.record))
+            && let Some(live) = painted.live
+            && let Some(until) = live.holds_until(&sample.record)
             && painted.now < until
+            // A sibling outside the factory can destroy a label's parent without relayout.
+            && sample.visible_label.is_none_or(|index| {
+                !live.is_destroyed(&painted.screens.hud.nodes()[index].key)
+            })
         {
-            return sample.visible;
+            return sample.visible_label.is_some();
         }
-        let (visible, record) =
+        let (visible_label, record) =
             painted.sample(kind, bounded_text(text, protocol::MAX_UI_TEXT_BYTES));
         *slot = Some(Sample {
             text: Arc::clone(text),
             at: painted.now,
-            visible,
+            visible_label,
             record,
         });
-        visible
+        visible_label.is_some()
     }
 }
 
@@ -88,41 +91,50 @@ struct Painted<'a> {
 impl Painted<'_> {
     /// A current layout with no label hides the request. Only the factory instance
     /// and labels deriving their text from its binding can keep a request visible.
-    fn sample(&self, kind: HudText, current: &str) -> (bool, json_ui::AnimationRecord) {
-        let mut owned = Vec::new();
+    fn sample(&self, kind: HudText, current: &str) -> (Option<usize>, json_ui::AnimationRecord) {
         let mut labels = Vec::new();
+        let mut timers = Vec::new();
         for index in 0..self.screens.hud.nodes().len() {
             let Some(node) = self.screens.shown_hud_draw(index, self.hidden) else {
                 continue;
             };
-            let instance = kind.holds(&node.key);
-            if instance {
-                owned.push(node);
+            if let Some(anim) = node.anim.as_deref() {
+                timers.push((node, anim));
             }
             // A pack may format the label. Its source identifies the channel.
             if let Draw::Text { text, .. } = &node.draw
                 && !text.is_empty()
                 && self.screens.hud.text_derives_from(&node.key, kind, current)
             {
-                labels.push(node);
+                labels.push((index, node));
             }
         }
         if labels.is_empty() {
-            return (false, Default::default());
+            return (None, Default::default());
         }
+        // Sample removals from outside the label's factory too, but ignore unrelated timers.
+        timers.retain(|(_, anim)| labels.iter().any(|(_, label)| anim.can_remove(&label.key)));
         let mut animator = self
             .live
-            .map(|live| live.preview_for(owned.iter().chain(&labels).copied()))
+            .map(|live| {
+                live.preview_for(
+                    timers
+                        .iter()
+                        .map(|&(node, _)| node)
+                        .chain(labels.iter().map(|&(_, node)| node)),
+                )
+            })
             .unwrap_or_default();
         animator.record();
         // Another child may finish an animation that removes the entire instance.
-        for node in owned {
+        for (node, _) in timers {
             node.lasts(&mut animator, self.now, Some(self.screens.clocks()));
         }
-        let visible = labels
-            .iter()
-            .any(|node| node.lasts(&mut animator, self.now, Some(self.screens.clocks())));
-        (visible, animator.finish_record())
+        let visible_label = labels.into_iter().find_map(|(index, node)| {
+            node.lasts(&mut animator, self.now, Some(self.screens.clocks()))
+                .then_some(index)
+        });
+        (visible_label, animator.finish_record())
     }
 }
 
@@ -237,7 +249,7 @@ impl UiPresentationRuntime {
         let cache = &mut self.hud.hud_cache.shown;
         cache.refresh(&painted);
         let creation_id = model.actionbar_creation_id;
-        let mut shown = |kind, model: &Option<Timed>, request: Option<&TimedText>, timed| {
+        let mut shown = |kind, model: &Option<Timed>, request: Option<&TimedText>, timed: bool| {
             let request = request.filter(|request| !request.text.is_empty())?;
             let current = painted_from(model, request)
                 && (kind != HudText::ActionBar || creation_id == Some(request.fifo_sequence));
