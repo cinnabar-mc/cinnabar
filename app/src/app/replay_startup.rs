@@ -1,5 +1,8 @@
 use super::{args::ClientArgs, logging, render_setup};
-use crate::runtime::shutdown::{TerminalCause, exit_on_gpu_failure};
+use crate::{
+    present_mode::{startup_preference, unprobed_present_mode},
+    runtime::shutdown::{TerminalCause, exit_on_gpu_failure},
+};
 use anyhow::{Context, Result, bail};
 use assets::carriers::startup::{
     load_menu_assets, load_world_assets_observed, require_hud_assets,
@@ -7,15 +10,17 @@ use assets::carriers::startup::{
 };
 use bevy::{
     prelude::{App, DefaultPlugins, First, PluginGroup, Update, default},
-    window::WindowPlugin,
+    window::{PresentMode, WindowPlugin},
 };
 use client_ui::ui_runtime::presentation::standalone::StandalonePainter;
 use launcher::install_layout::InstallLayout;
+use render_api::VsyncMode;
+use render_model::PresentationIntent;
 use render_scene::{
     AtmosphereTextureAssets, ChunkTextureAssets,
     shaderpack::{ShaderPackCompilerExecutable, ShaderPackRequest},
 };
-use std::{path::Path, sync::Arc};
+use std::{num::NonZeroU32, path::Path, sync::Arc};
 
 pub(super) fn run(args: &ClientArgs, path: &Path) -> Result<()> {
     #[cfg(feature = "developer-control")]
@@ -38,18 +43,9 @@ pub(super) fn run(args: &ClientArgs, path: &Path) -> Result<()> {
             .server_file()
             .with_file_name(launcher::menu::settings_options::SETTINGS_FILE),
     );
-    let vsync =
-        !args.no_vsync && (args.force_vsync || settings.user_settings().video.vsync.enabled());
-    let mode = if vsync {
-        bevy::window::PresentMode::AutoVsync
-    } else {
-        bevy::window::PresentMode::AutoNoVsync
-    };
-    let window = render_setup::primary_window(
-        format!("{} Replay", launcher::PRODUCT_NAME),
-        mode,
-        render::frame_latency_for_vsync(vsync),
-    );
+    let (mode, latency) = presentation(args, settings.user_settings().video.vsync);
+    let window =
+        render_setup::primary_window(format!("{} Replay", launcher::PRODUCT_NAME), mode, latency);
     #[cfg(feature = "developer-control")]
     let window = crate::developer_control::primary_window(window);
     let renderer = render_setup::RendererSetup {
@@ -124,4 +120,45 @@ pub(super) fn run(args: &ClientArgs, path: &Path) -> Result<()> {
         bail!("{}", cause.exit_message());
     }
     Ok(())
+}
+
+/// The replay window's present mode and queue depth for the launch flags and saved VSync choice.
+fn presentation(args: &ClientArgs, saved: VsyncMode) -> (PresentMode, NonZeroU32) {
+    let intent = startup_preference(args.force_vsync, args.no_vsync, saved).intent();
+    (
+        unprobed_present_mode(intent),
+        render::frame_latency_for_vsync(intent == PresentationIntent::Synchronized),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use VsyncMode::{Off, OffNoTearing, On};
+
+    /// The no-tearing choice must not collapse into Off, which tears.
+    #[test]
+    fn replays_follow_the_saved_vsync_choice_unless_a_launch_flag_overrides_it() {
+        for (saved, force_vsync, no_vsync, mode, vsync) in [
+            (On, false, false, PresentMode::Fifo, true),
+            (Off, false, false, PresentMode::AutoNoVsync, false),
+            (OffNoTearing, false, false, PresentMode::Mailbox, false),
+            (Off, true, false, PresentMode::Fifo, true),
+            (OffNoTearing, true, false, PresentMode::Fifo, true),
+            (On, false, true, PresentMode::AutoNoVsync, false),
+            (OffNoTearing, false, true, PresentMode::AutoNoVsync, false),
+            (On, true, true, PresentMode::AutoNoVsync, false),
+        ] {
+            let args = ClientArgs {
+                force_vsync,
+                no_vsync,
+                ..ClientArgs::default()
+            };
+            assert_eq!(
+                presentation(&args, saved),
+                (mode, render::frame_latency_for_vsync(vsync)),
+                "{saved:?} --vsync={force_vsync} --no-vsync={no_vsync}"
+            );
+        }
+    }
 }
