@@ -52,6 +52,12 @@ pub(crate) struct MeleeTarget {
     hover: Option<hover::HoverReport>,
 }
 
+impl session_scope::SessionScoped for MeleeTarget {
+    fn next_session(&mut self) -> Self {
+        Self::default()
+    }
+}
+
 impl MeleeTarget {
     /// Reports whether the current published inputs belong to this movement authority.
     pub(crate) fn has_published_inputs(
