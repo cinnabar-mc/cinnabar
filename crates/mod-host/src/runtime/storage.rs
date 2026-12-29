@@ -261,6 +261,9 @@ fn execute(
     results: &mut Vec<Result<Completion, String>>,
     mut save: impl FnMut(&Rows<'_>) -> std::io::Result<()>,
 ) -> Result<()> {
+    // Hold through every flush so no second worker can replace a stale snapshot.
+    let lane = crate::compiled::companion_lane(path);
+    let _guard = lane.lock().unwrap_or_else(|error| error.into_inner());
     let bytes = match crate::local_files::read_private(path, MAX_STORAGE_FILE_BYTES) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => STORAGE_MAGIC.to_vec(),

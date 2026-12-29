@@ -399,3 +399,44 @@ fn storage_results_describe_only_saved_bytes() {
         }
     }
 }
+
+#[test]
+fn two_live_hosts_keep_both_acknowledged_document_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    let component = dir.path().join("shared.wasm");
+    let writer = SettingsWriter::new(&component).unwrap();
+    let path = writer.documents().to_owned();
+    let mut first = state(true);
+    let mut second = state(true);
+    first.write("a".into(), vec![1]).unwrap().unwrap();
+    second.write("b".into(), vec![2]).unwrap().unwrap();
+    first.storage.commit();
+    second.storage.commit();
+    Job::run_with(
+        std::mem::take(&mut first.storage.committed),
+        &path,
+        |rows| {
+            // The second worker must take its snapshot only after this save.
+            assert!(matches!(
+                crate::compiled::companion_lane(&path).try_lock(),
+                Err(std::sync::TryLockError::WouldBlock)
+            ));
+            assert!(
+                crate::compiled::companion_lane(&path.with_file_name("other.documents"))
+                    .try_lock()
+                    .is_ok()
+            );
+            writer.submit_storage(std::mem::take(&mut second.storage.committed));
+            save(&path, rows)
+        },
+    );
+    drop(writer);
+    for guest in [&mut first, &mut second] {
+        guest.storage.begin();
+        assert_eq!(guest.poll(1).unwrap().unwrap(), Completion::Done);
+    }
+    let bytes = fs::read(&path).unwrap();
+    let rows = decode(&bytes).unwrap();
+    assert_eq!(rows["a"], &[1]);
+    assert_eq!(rows["b"], &[2]);
+}
