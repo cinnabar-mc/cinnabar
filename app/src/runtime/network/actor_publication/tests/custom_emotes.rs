@@ -273,6 +273,40 @@ fn catalog_emotes_use_matching_mesh_and_retire_with_playback() {
     assert_eq!(native_pose(&world), native);
 }
 
+/// A mod reads the joints of the skeleton an emote draws, then the skin's own again.
+#[test]
+fn catalog_emotes_expose_the_drawn_skeleton_to_mods() {
+    let _catalog = cosmetics::test_support::playback_catalog();
+    let mut world = fixture_with_skin(true);
+    world.init_resource::<render_scene::ActorRenderFrame>();
+    perspective(&mut world, PerspectiveMode::ThirdPersonBack, 1);
+    let names = |world: &mut World, millis| {
+        prepare(world, millis);
+        let drawn = body(world, 1).input.current_bones.len();
+        world
+            .run_system_cached(client_presentation::actor_publication::publish_actor_render_frame)
+            .unwrap();
+        let names = crate::modding::actor_bones::drawn_player_bones(world, 1).unwrap();
+        assert_eq!(names.len(), drawn);
+        names
+    };
+    let ordinary = names(&mut world, 100);
+    assert!(ordinary.iter().any(|name| &**name == "leftLeg"));
+    {
+        let mut ui = world.resource_mut::<UiRuntimeResource>();
+        ui.emotes_mut().open();
+        ui.emotes_mut().activate_slot(0, 100);
+    }
+    let emote = names(&mut world, 10);
+    assert_eq!(emote[..ordinary.len()], ordinary);
+    assert!(emote.len() > ordinary.len());
+    world
+        .resource_mut::<UiRuntimeResource>()
+        .emotes_mut()
+        .stop();
+    assert_eq!(names(&mut world, 0), ordinary);
+}
+
 #[test]
 fn custom_emote_publication_advances_between_ticks_without_changing_native_hand_or_remote_pose() {
     let _catalog = cosmetics::test_support::playback_catalog();
