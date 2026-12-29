@@ -24,8 +24,9 @@ use client_session::CapturedPackets;
 use client_shell::ui_resources::{UiPresentationResource, UiRuntimeResource};
 use client_state::{ClientFrameSet, ModCameraInputSet, SemanticInputSnapshot};
 use mod_host::{ModGrants, ModHost};
-use protocol::test_support::transactions::{
-    ItemUseAction, ItemUseObservation, observe_transaction,
+use protocol::{
+    ContainerIdentity, InventoryEvent, InventorySlotEvent, SlotIdentity,
+    test_support::transactions::{ItemUseAction, ItemUseObservation, observe_transaction},
 };
 use semantic_input::{
     DesktopEvent, DesktopEvents, DeviceFrame, KeyboardMouseFrame, PhysicalControl,
@@ -282,11 +283,39 @@ fn a_tap_while_moving_matches_a_physical_press_before_the_tick() {
 #[test]
 fn a_tap_uses_the_pending_hotbar_selection() {
     let mut play = Play::start(None, at_floor(), false, true);
-    fixtures::set_hotbar_stack(&mut play.world, 1, Some("minecraft:dirt"));
-    let mut player = play.world.resource_mut::<client_state::PlayerRuntime>();
-    let mode = player.facts.player_game_mode();
-    player.inventory.queue_local_hotbar_selection(1, mode);
-    assert_eq!(player.inventory.pending_hotbar_selection(), Some(1));
+    let runtime_id = play
+        .world
+        .resource::<session_world::ClientWorld>()
+        .stream()
+        .unwrap()
+        .authority()
+        .local_player_runtime_id();
+    play.world
+        .resource_scope(|world, mut ui: Mut<UiRuntimeResource>| {
+            let mut player = world.resource_mut::<client_state::PlayerRuntime>();
+            let session = ui.session_id();
+            ui.publish_local_runtime_id(&mut player, session, runtime_id)
+                .unwrap();
+            let stack = player.selected_stack().unwrap().clone();
+            ui.inventory_ledger_mut(&mut player)
+                .apply(&InventoryEvent::Slot(InventorySlotEvent {
+                    identity: SlotIdentity {
+                        container: ContainerIdentity::window(0),
+                        slot: 1,
+                    },
+                    stack,
+                    storage_item: None,
+                }));
+            let mode = player.facts.player_game_mode();
+            player.inventory.queue_local_hotbar_selection(1, mode);
+            assert!(
+                player
+                    .inventory
+                    .pending_hotbar_packet(mode)
+                    .unwrap()
+                    .is_some()
+            );
+        });
 
     let uses = play.frame(1, &[], &[]);
     assert_eq!(uses.len(), 1);

@@ -808,7 +808,7 @@ fn hold_use(world: &mut World) {
 }
 
 /// Publishes an authoritative hotbar stack with the matched block palette for placement tests.
-pub(crate) fn set_hotbar_stack(world: &mut World, slot: u16, block: Option<&str>) {
+fn set_hotbar_stack(world: &mut World, slot: u16, block: Option<&str>) {
     let stack = block.map_or_else(protocol::NetworkItemStack::empty, |name| {
         let records = assets::read_registry_for_protocol(
             assets::pinned_block_registry_bytes(),
