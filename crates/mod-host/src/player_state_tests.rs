@@ -147,7 +147,7 @@ fn read_budget_is_bounded_and_renews_with_the_callback() {
         String::new(),
         Default::default(),
     );
-    for index in 0..MAX_IMPORT_WRITES {
+    for index in 0..mod_api::MAX_PLAYER_STATE_READS {
         if index % 2 == 0 {
             assert!(state.read_snapshot().unwrap().is_ok());
         } else {
@@ -635,7 +635,7 @@ fn legacy_and_bounded_actor_reads_share_one_callback_allowance() {
         String::new(),
         Default::default(),
     );
-    for index in 0..MAX_IMPORT_WRITES {
+    for index in 0..mod_api::MAX_PLAYER_STATE_READS {
         if index % 2 == 0 {
             assert!(state.read_actors().unwrap().is_ok());
         } else {
@@ -740,7 +740,7 @@ fn actor_lives_are_bounded_unlimited_by_actor_reads_and_callback_scoped() {
             .map(|runtime_id| published_life(*runtime_id))
             .collect::<Vec<_>>()
     );
-    for _ in 2..MAX_IMPORT_WRITES {
+    for _ in 2..mod_api::MAX_PLAYER_STATE_READS {
         assert!(state.read_actors().unwrap().is_ok());
     }
     assert!(state.read_actor_lives(vec![1]).is_err(), "budget is shared");
@@ -824,12 +824,12 @@ fn combat_lives_follow_event_grants_bounds_order_and_callback_lifetime() {
     );
     assert_eq!(state.read_combat_lives(vec![]).unwrap().unwrap(), []);
     state.player_state.begin_frame();
-    for _ in 0..MAX_IMPORT_WRITES {
+    for _ in 0..mod_api::MAX_PLAYER_STATE_READS {
         state.read_combat(0, 4).unwrap().unwrap();
     }
     assert!(state.read_combat_lives(vec![1]).is_err());
     state.player_state.begin_frame();
-    for _ in 0..MAX_IMPORT_WRITES {
+    for _ in 0..mod_api::MAX_PLAYER_STATE_READS {
         state.read_combat_lives(vec![1]).unwrap().unwrap();
     }
     assert!(state.read_combat(0, 4).is_err());
@@ -1046,7 +1046,7 @@ fn selected_slot_reads_use_their_own_bounded_allowance() {
     assert_eq!(state.read_selected_slot().unwrap().unwrap(), None);
     state.player_state.begin_frame();
     state.player_state.set_snapshot(Some(snapshot())).unwrap();
-    for _ in 0..MAX_IMPORT_WRITES {
+    for _ in 0..mod_api::MAX_PLAYER_STATE_READS {
         state.read_revision().unwrap().unwrap();
     }
     let expected = SelectedSlot {
@@ -1120,4 +1120,72 @@ fn invocation_revision_allocation_does_not_fork_native_comparison_tokens() {
     let current = native.read_revisions().unwrap().unwrap().unwrap();
     assert!(current.equipment > frozen.equipment);
     assert!(current.effects > frozen.effects);
+}
+
+#[test]
+fn local_player_facts_share_denied_reads_and_stay_in_their_callback() {
+    let mut state = State::new(ModGrants::default(), String::new(), Default::default());
+    state.player_state.world = Some(crate::WorldObservation {
+        session: 7,
+        world: "remote:example:19132".into(),
+        dimension: 2,
+        position: (0., 0., 0.),
+        alive: true,
+        runtime_id: 1,
+    });
+    let facts = &mut state.player_state.observations;
+    facts.attributes = Some(Arc::new(crate::Attributes {
+        session: 7,
+        dimension: 2,
+        rows: vec![crate::Attribute {
+            name: "custom:stat".into(),
+            current: 1.25,
+            minimum: -1.,
+            maximum: 2.,
+            default_value: None,
+        }],
+    }));
+    facts.abilities = Some(Arc::new(crate::Abilities {
+        session: 7,
+        dimension: 2,
+        game_mode: None,
+        names: vec!["build".into()],
+    }));
+    facts.movement_states = Some(Arc::new(crate::MovementStates {
+        session: 7,
+        dimension: 2,
+        names: vec!["gliding".into()],
+    }));
+    crate::module_observations::validate(facts).unwrap();
+    assert!(state.read_attributes().unwrap().is_err());
+    assert!(state.read_abilities().unwrap().is_err());
+    assert!(state.read_movement_states().unwrap().is_err());
+    state.grants.player_state = true;
+    for _ in 3..mod_api::MAX_PLAYER_STATE_READS {
+        state.read_vitals().unwrap().unwrap();
+    }
+    assert!(state.read_attributes().is_err());
+    let mut frozen = state.frame_transaction();
+    state.player_state.revoke();
+    assert_eq!(
+        frozen.read_attributes().unwrap().unwrap().unwrap().rows[0].current,
+        1.25
+    );
+    assert_eq!(
+        frozen.read_abilities().unwrap().unwrap().unwrap().names,
+        ["build"]
+    );
+    assert_eq!(
+        frozen
+            .read_movement_states()
+            .unwrap()
+            .unwrap()
+            .unwrap()
+            .names,
+        ["gliding"]
+    );
+    state.player_state.accept_reads(frozen.player_state);
+    assert!(state.read_attributes().unwrap().unwrap().is_none());
+    assert!(state.read_abilities().unwrap().unwrap().is_none());
+    assert!(state.read_movement_states().unwrap().unwrap().is_none());
 }
