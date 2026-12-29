@@ -138,6 +138,8 @@ struct BlockPhysics {
     one_way: bool,
     raises_occupant: bool,
     end_gateway: bool,
+    /// An open lid stretches the block's collision box.
+    shulker_box: bool,
     flow: Option<FlowBlockFacts>,
     /// Shared among every state registered with bit-identical shapes.
     shapes: Arc<[Aabb]>,
@@ -306,6 +308,7 @@ impl CollisionRegistry {
                 one_way: false,
                 raises_occupant: false,
                 end_gateway: false,
+                shulker_box: false,
                 flow: None,
                 shapes,
                 pick_shapes: None,
