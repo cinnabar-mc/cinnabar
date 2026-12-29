@@ -119,7 +119,7 @@ pub use ui_textures::{
     UI_SERVER_IMAGE_GROUPS, UI_SERVER_IMAGE_PAGE_OFFSET, UI_SERVER_IMAGE_PAGES,
     UI_SERVER_IMAGE_SIDE, UI_SERVER_UI_PAGES, UI_SESSION_GLYPH_PAGE_OFFSET,
     UI_SESSION_GLYPH_PAGE_SIDE, UI_SESSION_GLYPH_PAGES, UI_SESSION_ICON_PAGE_OFFSET,
-    UI_SHIELD_PAGE_OFFSET, UI_TRIM_PAGE_OFFSET, UiServerImageGroup, UiTextureBucket,
+    UI_SHIELD_PAGE_OFFSET, UI_TRIM_PAGE_OFFSET, UiPageCanvas, UiServerImageGroup, UiTextureBucket,
     UiTextureCatalog, UiTextureFormat, UiTextureLocation, UiTexturePage, UiTexturePlan,
     ui_native_sheet_growth, ui_server_image_group,
 };
