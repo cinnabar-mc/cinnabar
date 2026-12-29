@@ -264,18 +264,46 @@ pub fn compute_overlays(inputs: &ScreenEffectInputs) -> Vec<OverlayLayer> {
     layers
 }
 
+/// The last two tick samples of a progress and the portal contact it has yet to consume.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+struct ProgressSamples {
+    previous: f32,
+    current: f32,
+    contact_latched: bool,
+}
+
+impl ProgressSamples {
+    /// Applies one tick, whose nausea is already resolved to rising or not.
+    fn tick(&mut self, in_portal: bool, confusion_rises: bool) {
+        // Consume the contact latch before clearing it, retaining one tick on exit.
+        self.contact_latched |= in_portal;
+        let change = if self.contact_latched {
+            PORTAL_RISE_PER_TICK
+        } else if confusion_rises {
+            CONFUSION_RISE_PER_TICK
+        } else {
+            -PORTAL_FALL_PER_TICK
+        };
+        self.previous = self.current;
+        self.current = (self.current + change).clamp(0.0, 1.0);
+        self.contact_latched = in_portal;
+    }
+}
+
 /// Portal-transition progress: ramps up inside a portal and drains faster outside.
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq)]
 pub struct PortalProgress {
-    previous: f32,
-    current: f32,
+    /// Portal contact and nausea together, which show while nausea visuals do.
+    combined: ProgressSamples,
+    /// Portal contact alone, which shows while nausea visuals are hidden.
+    contact: ProgressSamples,
     accumulated_seconds: f64,
     elapsed_ticks: u64,
     session_id: Option<u64>,
     dimension: Option<i32>,
     cooldown_ticks: u32,
-    contact_latched: bool,
-    pub(super) confusion_active: bool,
+    confusion_active: bool,
+    nausea_hidden: bool,
 }
 
 impl PortalProgress {
@@ -294,7 +322,7 @@ impl PortalProgress {
     }
 
     pub(super) const fn contact_state(&self) -> (u32, bool) {
-        (self.cooldown_ticks, self.contact_latched)
+        (self.cooldown_ticks, self.shown().contact_latched)
     }
 
     pub(super) fn observe_dimension(&mut self, dimension: Option<i32>) {
@@ -309,11 +337,42 @@ impl PortalProgress {
         self.dimension = dimension;
     }
 
+    /// Chooses what shows; both progresses keep advancing, so neither carries over the other.
+    pub(super) fn hide_nausea(&mut self, hidden: bool) {
+        self.nausea_hidden = hidden;
+    }
+
+    pub(super) const fn nausea_hidden(&self) -> bool {
+        self.nausea_hidden
+    }
+
+    /// Whether nausea is active and its visuals show.
+    pub(super) const fn confusion_shown(&self) -> bool {
+        self.confusion_active && !self.nausea_hidden
+    }
+
+    const fn shown(&self) -> &ProgressSamples {
+        if self.nausea_hidden {
+            &self.contact
+        } else {
+            &self.combined
+        }
+    }
+
     #[must_use]
     pub fn value(&self) -> f32 {
+        self.interpolate(self.shown())
+    }
+
+    /// The progress and nausea that would show with nothing hidden.
+    pub(super) fn unhidden(&self) -> (f32, bool) {
+        (self.interpolate(&self.combined), self.confusion_active)
+    }
+
+    fn interpolate(&self, samples: &ProgressSamples) -> f32 {
         let partial =
             (self.accumulated_seconds * f64::from(simulation_clock::TICKS_PER_SECOND)) as f32;
-        self.previous + (self.current - self.previous) * partial.clamp(0.0, 1.0)
+        samples.previous + (samples.current - samples.previous) * partial.clamp(0.0, 1.0)
     }
 
     pub fn advance(&mut self, in_portal: bool, delta_seconds: f32) {
@@ -328,16 +387,13 @@ impl PortalProgress {
     ) {
         // Removing confusion outside a portal immediately clears both samples.
         if self.confusion_active && confusion_duration_ticks.is_none() && !in_portal {
-            self.previous = 0.0;
-            self.current = 0.0;
-            self.contact_latched = false;
+            self.combined = ProgressSamples::default();
         }
         self.confusion_active = confusion_duration_ticks.is_some();
         // Server-owned travel can allow fresh entry during our local cooldown.
         // Physical contact must still produce visual feedback on that entry.
-        if in_portal {
-            self.contact_latched = true;
-        }
+        self.combined.contact_latched |= in_portal;
+        self.contact.contact_latched |= in_portal;
         if !(delta_seconds.is_finite() && delta_seconds > 0.0) {
             return;
         }
@@ -350,23 +406,11 @@ impl PortalProgress {
         // Cooldown plus every progress rate reaches a stable state within this
         // bound. Keep catch-up bounded while still completing cooldown expiry.
         let catch_up_limit = u64::from(PORTAL_COOLDOWN_TICKS) + 151;
+        let confusion_rises =
+            confusion_duration_ticks.is_some_and(|ticks| !(0..=60).contains(&ticks));
         for _ in 0..ticks.min(catch_up_limit) {
-            // Consume the contact latch before clearing it, retaining one tick on exit.
-            if in_portal {
-                self.contact_latched = true;
-            }
-            let change = if self.contact_latched {
-                PORTAL_RISE_PER_TICK
-            } else if confusion_duration_ticks.is_some_and(|ticks| !(0..=60).contains(&ticks)) {
-                CONFUSION_RISE_PER_TICK
-            } else {
-                -PORTAL_FALL_PER_TICK
-            };
-            self.previous = self.current;
-            self.current = (self.current + change).clamp(0.0, 1.0);
-            if !in_portal {
-                self.contact_latched = false;
-            }
+            self.combined.tick(in_portal, confusion_rises);
+            self.contact.tick(in_portal, false);
             // Contact refreshes an active cooldown before its per-tick decrement.
             if self.cooldown_ticks > 0 {
                 if in_portal {
@@ -376,7 +420,8 @@ impl PortalProgress {
             }
         }
         if ticks > catch_up_limit {
-            self.previous = self.current;
+            self.combined.previous = self.combined.current;
+            self.contact.previous = self.contact.current;
         }
     }
 }
@@ -599,7 +644,7 @@ mod tests {
         assert_eq!(progress.cooldown_ticks, PORTAL_COOLDOWN_TICKS);
         progress.observe_session(Some(1));
         assert_eq!(progress.cooldown_ticks, 0);
-        assert!(!progress.contact_latched);
+        assert!(!progress.combined.contact_latched);
         progress.observe_dimension(Some(0));
         progress.observe_dimension(Some(2));
         assert_eq!(progress.cooldown_ticks, 0);
@@ -609,12 +654,12 @@ mod tests {
     fn leaving_the_portal_clears_the_contact_latch_after_one_progress_tick() {
         let mut progress = PortalProgress::default();
         advance_ticks(&mut progress, true, 2);
-        let inside = progress.current;
+        let inside = progress.combined.current;
         advance_ticks(&mut progress, false, 1);
-        assert!((progress.current - inside - PORTAL_RISE_PER_TICK).abs() < 1e-6);
-        assert!(!progress.contact_latched);
+        assert!((progress.combined.current - inside - PORTAL_RISE_PER_TICK).abs() < 1e-6);
+        assert!(!progress.combined.contact_latched);
         advance_ticks(&mut progress, false, 1);
-        assert_eq!(progress.current, 0.0);
+        assert_eq!(progress.combined.current, 0.0);
     }
 
     #[test]
@@ -643,7 +688,7 @@ mod tests {
         progress.observe_dimension(Some(protocol::NETHER_DIMENSION_ID));
         progress.advance_with_confusion(false, Some(-1), 1.0);
         assert!(progress.value() > 0.0);
-        assert!(!progress.contact_latched);
+        assert!(!progress.combined.contact_latched);
         assert_eq!(
             progress.cooldown_ticks,
             PORTAL_COOLDOWN_TICKS - simulation_clock::TICKS_PER_SECOND
@@ -659,14 +704,14 @@ mod tests {
         progress.observe_dimension(Some(protocol::NETHER_DIMENSION_ID));
         advance_ticks(&mut progress, true, PORTAL_COOLDOWN_TICKS);
         assert_eq!(progress.value(), 1.0);
-        assert!(progress.contact_latched);
+        assert!(progress.combined.contact_latched);
         advance_ticks(&mut progress, false, 1);
-        assert!(!progress.contact_latched);
+        assert!(!progress.combined.contact_latched);
         advance_ticks(&mut progress, false, 25);
         assert_eq!(progress.value(), 0.0);
         advance_ticks(&mut progress, true, 100);
         assert_eq!(progress.value(), 1.0);
-        assert!(progress.contact_latched);
+        assert!(progress.combined.contact_latched);
     }
 
     #[test]
@@ -674,7 +719,7 @@ mod tests {
         let mut progress = PortalProgress::default();
         progress.observe_dimension(Some(0));
         progress.advance(true, 0.25 / simulation_clock::TICKS_PER_SECOND as f32);
-        assert!(progress.contact_latched);
+        assert!(progress.combined.contact_latched);
         assert_eq!(progress.value(), 0.0);
         progress.observe_dimension(Some(protocol::NETHER_DIMENSION_ID));
         progress.advance(true, 1.75 / simulation_clock::TICKS_PER_SECOND as f32);
@@ -717,11 +762,11 @@ mod tests {
             advance_ticks(&mut progress, false, 25);
             assert!(progress.cooldown_ticks > 0);
             assert_eq!(progress.value(), 0.0);
-            assert!(!progress.contact_latched);
+            assert!(!progress.combined.contact_latched);
             // BDS permits these repeat transfers before our local counter
             // expires. A brief fresh contact must still produce feedback.
             progress.advance(true, 0.25 / simulation_clock::TICKS_PER_SECOND as f32);
-            assert!(progress.contact_latched);
+            assert!(progress.combined.contact_latched);
             progress.advance(true, 1.75 / simulation_clock::TICKS_PER_SECOND as f32);
             assert!(progress.value() > 0.0);
             assert!(portal_alpha(progress.value()) > 0.0);
