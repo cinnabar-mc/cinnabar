@@ -291,3 +291,10 @@ kind = "unverified"
 paths = ["app/src/modding/actor_details.rs", "crates/mod-host/src/player_state.rs"]
 summary = "Actor equipment and visible effect reads lack live acceptance across equipment changes, effect clears and dimension changes."
 closes_when = "A live component observes each change under the appropriate actor grant."
+
+[[gap]]
+id = "mod-api-named-hud-elements"
+kind = "unverified"
+paths = ["crates/mod-host/src/hud/surface.rs", "crates/ui-screens/src/hud/elements.rs"]
+summary = "Named HUD visibility, painted bounds and hidden touch regions lack live acceptance across layouts and pack changes."
+closes_when = "Live frames confirm bounds, independent hiding, touch routing and retention across dimension changes."

@@ -143,6 +143,13 @@ pub fn player_cell(collection: &str, index: usize) -> Option<InventoryCellHit> {
 /// The container screens' retained layout and recipe rows, carried across builds.
 #[derive(Default)]
 pub struct ContainerScreen {
+    /// Whether to suppress the hover text, a pack's bound text included, leaving the pointer and
+    /// held stack intact. None while it names a control rather than an item.
+    pub hide_item_tooltip: Option<bool>,
+    /// The last successful paint's item tooltip before suppression.
+    pub item_tooltip: ui::mod_hud::ElementState,
+    /// What `hide_item_tooltip` was when the retained paint, which may hold bound text, ran.
+    painted_hide: Option<bool>,
     /// The last container screen's layout, other than the personal inventory.
     cache: Option<ScreenCache>,
     /// The personal inventory's layout, kept apart so other containers never evict it and opening
@@ -311,7 +318,17 @@ impl ContainerScreen {
             .or(screen.book.as_ref().and_then(|book| book.caret))
             .as_ref()
             .map(crate::menu_caret::feedback);
+        let bounds = ui_engine::engine::PaintBounds::default();
+        let hide = self.hide_item_tooltip;
+        let select = |_, node: &json_ui::DrawNode| {
+            matches!(&node.draw, json_ui::Draw::Custom { renderer, .. } if renderer == ui_engine::engine::tooltip::RENDERER)
+                .then_some((0, hide?))
+        };
         let art = ScreenArt {
+            select_paint: Some(ui_engine::engine::PaintSelection {
+                bounds: std::slice::from_ref(&bounds),
+                select: &select,
+            }),
             view: Some(&view),
             tooltip,
             pointer,
@@ -349,9 +366,10 @@ impl ContainerScreen {
                     cache, catalog, baseline, reference, &context, &data, &view, root, env, text,
                 )
             };
-            let reusable = self
-                .paint
-                .matches(&icons[..base_icons], id_aux, dynamic_renderer);
+            let reusable = self.painted_hide == hide
+                && self
+                    .paint
+                    .matches(&icons[..base_icons], id_aux, dynamic_renderer);
             engine.draw_retained(
                 &mut self.paint.retained,
                 reusable,
@@ -362,7 +380,14 @@ impl ContainerScreen {
         };
         frame.renderers = caller;
         icons.truncate(base_icons);
-        if self.paint.retained.paints != paints {
+        let repainted = self.paint.retained.paints != paints;
+        // A replayed paint draws hover text again only under the host's text or an overlay.
+        if repainted || tooltip.is_some() || !overlay.is_empty() {
+            let px = frame.metrics.scale.get() * ui::FONT_DESIGN_PIXEL_TEXELS as f32;
+            self.item_tooltip = ui::mod_hud::ElementState::from_paint(bounds.get(), px);
+            self.painted_hide = hide;
+        }
+        if repainted {
             self.paint
                 .remember(cache.as_ref(), icons, id_aux, dynamic_renderer);
         }
