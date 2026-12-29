@@ -220,27 +220,14 @@ pub(super) fn heads() -> Fixture {
 
 /// Changes the face colour for each player while retaining the original hat and eyes.
 pub(crate) fn skins() -> Vec<render_api::StandardSkin> {
-    let Fixture::TabList(rows, _) = super::roster::heads() else {
-        unreachable!()
-    };
-    let skin = rows[0].skin.as_ref().unwrap();
     (0..100u8)
         .map(|i| {
-            let mut pixels = skin.rgba8.to_vec();
-            for pixel in pixels.as_chunks_mut::<4>().0 {
-                if *pixel == [60, 155, 100, 255] {
-                    pixel.copy_from_slice(&[
-                        45 + 20 * (i % 10),
-                        65 + 18 * (i / 10),
-                        190 - (i % 10) * 10,
-                        255,
-                    ]);
-                }
-            }
-            render_api::StandardSkin {
-                rgba8: pixels.into(),
-                ..skin.clone()
-            }
+            super::roster::head_skin([
+                45 + 20 * (i % 10),
+                65 + 18 * (i / 10),
+                190 - (i % 10) * 10,
+                255,
+            ])
         })
         .collect()
 }
