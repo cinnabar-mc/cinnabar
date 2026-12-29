@@ -1,7 +1,7 @@
 //! Presses act where they landed, not where the cursor ended the frame.
 
 use super::*;
-use bevy::window::RawCursorMoved;
+use bevy::window::{CursorLeft, RawCursorMoved};
 
 /// Presses with the cursor at `from`, then moves it to `to` before the same frame runs. Returns
 /// the owner of the fresh press and the ids of the control events the panel's mod receives.
@@ -114,6 +114,61 @@ fn movement_after_release_only_updates_hover() {
 }
 
 fn check_slider(release: f64, expected: f32) {
+    let (mut app, window, [from, end, to]) = slider(release);
+    drag(&mut app, window, from, to, Some(end));
+    assert_slider_released(&mut app, from, expected);
+}
+
+#[test]
+fn a_release_outside_ends_the_drag_before_same_frame_reentry() {
+    release_outside(false);
+}
+
+#[test]
+fn a_release_after_an_earlier_exit_uses_the_last_point_inside() {
+    release_outside(true);
+}
+
+fn release_outside(leave_earlier: bool) {
+    let (mut app, window, [from, last_inside, to]) = slider(0.5);
+    drag(&mut app, window, from, from, None);
+    let movement = |at: Vec2| {
+        WindowEvent::CursorMoved(RawCursorMoved {
+            window,
+            physical_position: at.as_dvec2(),
+        })
+    };
+    app.world_mut().write_message(movement(last_inside));
+    app.world_mut()
+        .write_message(WindowEvent::CursorLeft(CursorLeft { window }));
+    if leave_earlier {
+        app.world_mut()
+            .get_mut::<Window>(window)
+            .unwrap()
+            .set_cursor_position(None);
+        app.update();
+    }
+    let up = MouseButtonInput {
+        button: MouseButton::Left,
+        window,
+        state: ButtonState::Released,
+    };
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .release(MouseButton::Left);
+    app.world_mut().write_message(up);
+    app.world_mut()
+        .write_message(WindowEvent::MouseButtonInput(up));
+    app.world_mut().write_message(movement(to));
+    app.world_mut()
+        .get_mut::<Window>(window)
+        .unwrap()
+        .set_cursor_position(Some(to));
+    app.update();
+    assert_slider_released(&mut app, from, 50.);
+}
+
+fn slider(release: f64) -> (App, Entity, [Vec2; 3]) {
     let (mut app, window) = personal_panel_app(false);
     app.add_message::<WindowEvent>()
         .init_resource::<FreshPress>();
@@ -136,8 +191,11 @@ fn check_slider(release: f64, expected: f32) {
             (hit.rect.y + hit.rect.h * 0.5) as f32 * frame.scale + frame.origin[1],
         )
     };
-    let (from, to, end) = (at(0.25), at(0.75), at(release));
-    drag(&mut app, window, from, to, Some(end));
+    let points = [at(0.25), at(release), at(0.75)];
+    (app, window, points)
+}
+
+fn assert_slider_released(app: &mut App, from: Vec2, expected: f32) {
     let events = &app.world().resource::<ModRuntime>().controls.events;
     assert_eq!(
         events.last().map(|event| (event.id.as_str(), event.value)),

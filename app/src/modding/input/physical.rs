@@ -125,6 +125,8 @@ impl PhysicalControls {
     ) -> (Option<Vec2>, Option<Vec2>) {
         let end = state.cursor_position();
         let mut at = std::mem::replace(&mut self.cursor, end);
+        // A press needs the live position. Only a drag can use the last point before exit.
+        self.last_inside = at.or(self.last_inside);
         let mut moved = false;
         let mut press = None;
         let mut release = None;
@@ -136,6 +138,7 @@ impl PhysicalControls {
                 WindowEvent::CursorMoved(event) if event.window == window && follows(id.id) => {
                     let scale = f64::from(state.scale_factor());
                     at = Some((event.physical_position / scale).as_vec2());
+                    self.last_inside = at;
                     moved = true;
                 }
                 WindowEvent::CursorLeft(event) if event.window == window && follows(id.id) => {
@@ -149,7 +152,7 @@ impl PhysicalControls {
                         press = Some(at);
                         release = None;
                     } else if press.is_some() || self.left_held {
-                        release.get_or_insert(at);
+                        release = release.or(self.last_inside);
                     }
                 }
                 _ => {}
@@ -157,7 +160,7 @@ impl PhysicalControls {
         }
         // A touch or an unordered sample already placed the cursor.
         if moved {
-            (press.unwrap_or(end), release.flatten())
+            (press.unwrap_or(end), release)
         } else {
             (end, None)
         }

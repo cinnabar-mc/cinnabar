@@ -64,6 +64,8 @@ pub(super) struct PhysicalControls {
     pointer: MessageCursor<WindowEvent>,
     /// Where the cursor ended last frame, which this frame's ordered moves start from.
     cursor: Option<Vec2>,
+    /// An outside release ends a drag here, even if the cursor left in an earlier frame.
+    last_inside: Option<Vec2>,
     ime_owned: bool,
     left_held: bool,
     held_keys: Vec<String>,
