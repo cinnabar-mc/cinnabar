@@ -6,7 +6,7 @@ use assets::{
 use clap::Parser;
 use sha2::{Digest, Sha256};
 
-use super::{Cli, Command, compile_atmosphere_command};
+use super::{Command, cli::Cli, compile_atmosphere_command};
 
 #[test]
 fn synthetic_cli_override_builds_canonical_path_only_report() {
@@ -93,14 +93,17 @@ fn pinned_compile_requires_the_behavior_block_directory_before_writing_outputs()
     fs::write(&blocks, b"{}").unwrap();
 
     let compile = || {
-        super::run(Command::Compile {
-            pack: pack.clone(),
-            source_manifest: source_manifest.clone(),
-            registry: root.join("registry.bin"),
-            light_registry: root.join("light.bin"),
-            biome_registry: root.join("biome.bin"),
-            out: out.clone(),
-        })
+        super::run(
+            Command::Compile {
+                pack: pack.clone(),
+                source_manifest: source_manifest.clone(),
+                registry: root.join("registry.bin"),
+                light_registry: root.join("light.bin"),
+                biome_registry: root.join("biome.bin"),
+                out: out.clone(),
+            },
+            &(),
+        )
         .unwrap_err()
         .to_string()
     };

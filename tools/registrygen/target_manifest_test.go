@@ -259,7 +259,7 @@ func checkBedrockTargetConsumers(t *testing.T, root string, target bedrockTarget
 		"crates/launcher/src/install_layout.rs":          {"carriers::physics_registry_basename", "carriers::WORLD"},
 		"tools/dist/src/layout.rs":                       {"carriers::physics_registry_basename", "carriers::required"},
 		"crates/pack-compiler/entity/src/entity/item.rs": {"pinned_block_registry_bytes", "block-item-routes-v2259.json"},
-		"crates/asset-compiler/src/bin/assetc/cli.rs":    {"vanilla-v2259.mcbea"},
+		"crates/asset-compiler/src/command/cli.rs":       {"vanilla-v2259.mcbea"},
 		"crates/protocol/Cargo.toml":                     {target.CodecCrate},
 		"crates/launcher-host/src/local_worlds/mod.rs":   {"bedrock-target.json", "server_version", "bds_container_image"},
 	}

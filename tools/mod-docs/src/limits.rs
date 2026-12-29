@@ -15,6 +15,11 @@ pub(super) fn render() -> String {
             page.push('\n');
         }};
     }
+    section!("Container screens",
+        mod_api::MAX_SCREEN_CELLS => "Visible slots per snapshot.",
+        mod_api::MAX_SCREEN_COLLECTION_BYTES => "Bytes per slot collection name.",
+        mod_api::MAX_PLAYER_MOD_CALLS => "Shared player-mod host calls per callback, including screen reads."
+    );
     section!("Environment",
         mod_api::MAX_IMPORT_WRITES => "Shared setter calls per callback.",
         mod_api::presentation::MAX_HIDDEN_VISUALS => "Names per hidden visual list, including duplicates.",

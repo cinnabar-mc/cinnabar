@@ -120,10 +120,18 @@ pub fn preload(rewritten: bool) {
     crate::app::startup::preload(&layout, rewritten);
 }
 
-/// Starts client logging and this session's log files, so Android's setup activity records its
-/// ownership check even when the player quits before [`preload`].
+/// Starts client logging and this session's log files, so mobile setup records what it did even
+/// when the player quits before the game starts.
 pub fn start_logging() {
     let _ = start_session(false);
+}
+
+/// Readies logs, UIKit's scene delegate and the shared thread pool for setup inside this process.
+#[cfg(target_os = "ios")]
+pub fn start_setup() {
+    start_logging();
+    crate::thread_budget::ThreadBudget::configure_global_rayon();
+    client_shell::ios_scene::register_delegate();
 }
 
 /// Starts client logging, crash capture and this session's log files on the first call in the
@@ -138,8 +146,8 @@ fn start_session(replay: bool) -> Result<InstallLayout> {
         seed_settings(&layout);
         crate::app::logging::apply_saved_verbose_setting(&layout);
         crash::prune_reports(&layout);
-        // The monitor starts first, so it can report even a failure of the rest of startup. Android
-        // and iOS start none, and report crashes in-process.
+        first_run::reclaim_abandoned_extractions(&layout);
+        // The monitor starts first to report a failed startup; Android and iOS report in-process.
         let monitor = if cfg!(any(target_os = "android", target_os = "ios")) {
             None
         } else {

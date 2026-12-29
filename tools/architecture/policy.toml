@@ -615,8 +615,8 @@ forbidden_dependencies = ["asset-compiler"]
 [[crates]]
 name = "cinnabar-ios"
 path = "packaging/ios/client"
-allowed_dependencies = ["app", "diagnostics", "launcher", "shaderpack"]
-forbidden_dependencies = ["asset-compiler"]
+# iOS starts no other process, so this host alone links the compiler and hands it to `first-run`.
+allowed_dependencies = ["app", "asset-compiler", "assets", "diagnostics", "first-run", "launcher", "shaderpack", "test-time"]
 
 [[crates]]
 name = "sim"

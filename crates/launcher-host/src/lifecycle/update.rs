@@ -412,8 +412,9 @@ impl State {
 }
 
 /// Configures installed clients; stage and network checks begin after startup acknowledgement.
+/// iOS apps update only by sideloading a newer IPA.
 pub fn check_in_background(layout: &InstallLayout) {
-    if managed_install() || !layout.is_installed() {
+    if managed_install() || !layout.is_installed() || cfg!(target_os = "ios") {
         return;
     }
     let _ = LAYOUT.set(layout.clone());
