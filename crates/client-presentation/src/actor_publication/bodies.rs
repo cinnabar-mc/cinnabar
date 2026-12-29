@@ -56,8 +56,8 @@ pub(super) struct BodyScratch {
     remote_equipment: RemoteEquipment,
     envelopes: occlusion::BoneEnvelopes,
     sights: occlusion::ClearSights,
-    /// Remote bodies of one ordered pose sample.
-    sample_ids: Vec<u64>,
+    /// The queued bodies' samples, paced nearest first.
+    samples: Vec<actor_animation::PacedSample>,
     /// Remote emotes by runtime id and spawn revision.
     emotes: bevy::platform::collections::HashMap<(u64, u64), RemoteEmote>,
     /// Emptied before it is kept, so it never holds a borrow from an earlier frame.
@@ -182,7 +182,7 @@ pub(super) fn sample<'a>(
     let BodyScratch {
         envelopes,
         sights,
-        sample_ids,
+        samples,
         emotes,
         rigs: rig_storage,
         pending: pending_storage,
@@ -191,6 +191,7 @@ pub(super) fn sample<'a>(
     } = scratch;
     envelopes.begin_frame();
     sights.begin_frame(cull_view);
+    samples.clear();
     emotes.clear();
     for emote in &input.remote_emotes {
         emotes
@@ -473,9 +474,14 @@ pub(super) fn sample<'a>(
                             render_frame.as_ref(),
                         );
                     if batch_body || batch_geometry {
+                        if let Some(frame) = render_frame.as_mut() {
+                            samples.push(frame.pace_remote(rig.actor.runtime_id));
+                        }
                         pending.push(parallel::RemoteBody {
                             presentation,
-                            unsampled: Some((rig, actor, equipment_in_view)),
+                            rig,
+                            actor,
+                            unsampled: Some(equipment_in_view),
                         });
                         continue;
                     }
@@ -505,9 +511,24 @@ pub(super) fn sample<'a>(
                             mask_only_runtime_ids.push(rig.actor.runtime_id);
                         }
                     }
+                    if let Some(pose) = remote_emote_pose {
+                        remote_emote_poses.insert(rig.actor.runtime_id, pose);
+                    }
+                    if !pending.is_empty() {
+                        // Model slots are bounded, so nearer queued bodies register theirs first.
+                        pending.push(parallel::RemoteBody {
+                            presentation,
+                            rig,
+                            actor,
+                            unsampled: None,
+                        });
+                        continue;
+                    }
                     preparation::register_player_skin(
                         &mut presentation,
-                        &sampled_rig,
+                        &remote_emote_poses
+                            .get(&rig.actor.runtime_id)
+                            .map_or(rig, |pose| pose.snapshot(rig)),
                         skin_rigs,
                         equipment.as_deref_mut(),
                         new_geometries,
@@ -517,23 +538,12 @@ pub(super) fn sample<'a>(
                     if rig.actor.runtime_id == local_runtime_id {
                         canonical_local = Some(presentation);
                     } else {
-                        if let Some(pose) = remote_emote_pose {
-                            remote_emote_poses.insert(rig.actor.runtime_id, pose);
-                        }
-                        if pending.is_empty() {
-                            remotes.push(presentation);
-                        } else {
-                            // Waits its turn behind the queued bodies, keeping admission order.
-                            pending.push(parallel::RemoteBody {
-                                presentation,
-                                unsampled: None,
-                            });
-                        }
+                        remotes.push(presentation);
                     }
                 }
                 parallel::publish(
                     &mut pending,
-                    sample_ids,
+                    samples,
                     render_frame.as_mut(),
                     cull_view,
                     combat_visuals,
@@ -542,6 +552,7 @@ pub(super) fn sample<'a>(
                     skin_rigs,
                     equipment,
                     new_geometries,
+                    &remote_emote_poses,
                     &mut remote_skin_layers,
                     &mut remotes,
                 );

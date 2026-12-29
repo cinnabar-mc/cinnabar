@@ -1000,6 +1000,52 @@ fn emoting_players_leave_the_others_in_one_pose_sample() {
     );
 }
 
+/// Model slots run out in distance order, whether a body is posed at once or in the batch.
+#[test]
+fn a_farther_immediate_player_never_takes_a_nearer_players_model() {
+    let far = MAX_SKIN_RIGS as u64 + 1;
+    let (assets, artwork) = catalog(None, true, "Geometry.default");
+    let stream = crowd_world(
+        &assets,
+        far,
+        |id| skin(id, true),
+        |id| [0.0, 0.0, -4.0 - id as f32 * 0.04],
+    );
+    let emote = RemoteEmote {
+        runtime_id: far,
+        spawn_revision: stream.authority().actor(far).unwrap().spawn_revision,
+        emote: cosmetics::test_support::playback_emote(),
+        elapsed: 0.1,
+    };
+    for (what, mut caches) in [
+        (
+            "emoting",
+            Caches {
+                remote_emotes: vec![emote],
+                ..Default::default()
+            },
+        ),
+        (
+            "covered",
+            Caches {
+                coverage: vec![far],
+                ..Default::default()
+            },
+        ),
+    ] {
+        let (sampled, geometries) = caches.sample(&stream, &artwork, 0.5);
+        assert_eq!(sampled.remotes.len(), far as usize, "{what}");
+        assert_eq!(geometries.len(), MAX_SKIN_RIGS, "{what}");
+        let undrawn: Vec<_> = sampled
+            .remotes
+            .iter()
+            .filter(|body| body.submission.route == ActorRigRoute::NoDraw)
+            .map(|body| body.submission.input.identity.runtime_id)
+            .collect();
+        assert_eq!(undrawn, [far], "{what}");
+    }
+}
+
 #[test]
 fn translated_coverage_prepares_remote_sources_outside_the_live_view_or_behind_terrain() {
     for (feet, occluded) in [
