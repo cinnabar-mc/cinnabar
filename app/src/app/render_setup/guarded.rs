@@ -41,6 +41,8 @@ struct RendererGuard {
     warmup: Option<Platform>,
 }
 
+impl session_scope::ProcessScoped for RendererGuard {}
+
 impl RendererGuard {
     fn new(guard: StartupGuard, warmup: Option<Platform>) -> Self {
         Self {
