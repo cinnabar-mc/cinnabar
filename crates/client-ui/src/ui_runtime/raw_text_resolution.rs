@@ -103,14 +103,10 @@ impl UiRuntime {
                     .map(|row| Arc::clone(&row.name)),
             );
         }
-        let skins =
-            session
-                .player_roster
-                .set_skins(|uuid| match authority.player_list_skin(uuid) {
-                    Some(protocol::PlayerSkin::Standard(skin)) => Some(skin.clone()),
-                    _ => None,
-                });
-        scores || names_changed || changed || skins
+        let portraits = session
+            .player_roster
+            .set_portraits(|uuid| authority.player_list_portrait(uuid));
+        scores || names_changed || changed || portraits
     }
 
     /// The known player-list usernames.

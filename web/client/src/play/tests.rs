@@ -22,7 +22,8 @@ fn writer_failure_keeps_session_alive_for_terminal_recovery() {
         let (stream, peer) = tokio::io::duplex(64);
         drop(peer);
         let (read, write) = tokio::io::split(stream);
-        let (_, frames, writer) = bridge::tasks::prepare_connection(read, write, 64);
+        let (_, frames, writer) =
+            bridge::tasks::prepare_connection(read, write, bridge::FrameLimits::both(64));
         let (boundary, reached) = oneshot::channel();
         let (publish, event) = oneshot::channel();
         let session = async move {

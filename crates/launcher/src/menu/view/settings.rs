@@ -31,13 +31,16 @@ pub struct VsyncView {
 }
 
 impl MenuView {
-    /// Whether to explain a frame rate held at the refresh rate. VSync On explains it already.
+    /// The VSync state shown by the control, including launch overrides.
+    pub fn vsync_enabled(&self) -> bool {
+        self.vsync
+            .forced
+            .unwrap_or_else(|| self.settings_options.vsync().enabled())
+    }
+
+    /// VSync On already explains a frame rate held at display refresh.
     pub fn refresh_cap_hint_shown(&self) -> bool {
-        let on = self.vsync.forced.unwrap_or_else(|| {
-            render_api::VsyncMode::from_value(self.settings_options.value(SettingId::Vsync))
-                .enabled()
-        });
-        self.vsync.held_at_refresh && !on
+        self.vsync.held_at_refresh && !self.vsync_enabled()
     }
 }
 

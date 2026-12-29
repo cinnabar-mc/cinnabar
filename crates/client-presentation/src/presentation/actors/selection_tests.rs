@@ -93,7 +93,7 @@ fn shared_player_skins_do_not_consume_one_residency_slot_per_actor() {
 }
 
 #[test]
-fn skin_residency_overflow_keeps_pack_artwork_and_already_admitted_skins() {
+fn skins_past_the_texture_budget_draw_the_default_beside_admitted_ones() {
     let skin = |value: usize| -> SkinRgba8 {
         let mut texels = vec![255; STANDARD_SKIN_BYTES];
         texels[..size_of::<usize>()].copy_from_slice(&value.to_le_bytes());
@@ -115,20 +115,35 @@ fn skin_residency_overflow_keeps_pack_artwork_and_already_admitted_skins() {
         base.chain([reused, pack_actor(pack_id, [0.0, 64.0, -5.0])]),
     );
     assert_eq!(batch.skin_layers.len(), MAX_RENDERED_PLAYERS);
-    let route = |id| {
+    let draw = |id| {
         batch
             .submissions
             .iter()
             .find(|draw| draw.input.identity.runtime_id == id)
             .unwrap()
-            .route
     };
-    assert_eq!(
-        route(MAX_RENDERED_PLAYERS as u64 + 1),
-        ActorRigRoute::NoDraw
-    );
-    assert_ne!(route(reused_id), ActorRigRoute::NoDraw);
-    assert_eq!(route(pack_id), ActorRigRoute::Compiled);
+    let worn = |id| &batch.skin_layers[draw(id).texture_layer as usize];
+    // The default takes one texture, so the two farthest players share it.
+    let own = MAX_RENDERED_PLAYERS as u64 - 1;
+    for id in 1..=own {
+        assert_eq!(worn(id), &skin(id as usize), "player {id}");
+    }
+    for id in own + 1..reused_id {
+        assert_eq!(worn(id), &default_actor_skin_rgba8(), "player {id}");
+        assert_ne!(draw(id).route, ActorRigRoute::NoDraw);
+    }
+    assert_eq!(worn(reused_id), &skin(1));
+    assert_eq!(draw(pack_id).route, ActorRigRoute::Compiled);
+
+    // One player fewer fits exactly, and everyone gets their own skin back.
+    let fits = (1..=MAX_RENDERED_PLAYERS).map(|id| {
+        let mut actor = presentation(id as u64, [0.0, 64.0, -5.0]);
+        actor.skin_rgba8 = Some(skin(id));
+        actor
+    });
+    let batch = select_actor_presentations(0, false, None, fits);
+    assert_eq!(batch.skin_layers.len(), MAX_RENDERED_PLAYERS);
+    assert!(!batch.skin_layers.contains(&default_actor_skin_rgba8()));
 }
 
 #[test]

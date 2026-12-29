@@ -22,6 +22,96 @@ impl WorldStream {
         self.reset_light_column_waits();
     }
 
+    /// Stages a same-dimension snapshot without granting it terrain or request authority.
+    pub(super) fn stage_early_column(
+        &mut self,
+        key: ChunkKey,
+        snapshot: cohort::EarlyColumnSnapshot,
+        sequence: Option<u64>,
+    ) -> bool {
+        if let Some(sequence) = sequence
+            && key.dimension == self.current_dimension()
+        {
+            self.publisher.early_columns.insert(sequence, key, snapshot);
+            return true;
+        }
+        false
+    }
+
+    /// Claims the current view, while leaving its unconfirmed edges eligible for a wider grant.
+    pub(super) fn accept_landing_columns(&mut self, sequence: u64) {
+        let mut early = std::mem::take(&mut self.publisher.early_columns);
+        let mut claimed = std::mem::take(&mut self.retention.landing_columns);
+        early.begin_landing(sequence);
+        claimed.extend(early.take_matching(|key| self.column_is_data_interesting(key)));
+        self.retention.landing_columns = claimed;
+        self.publisher.early_columns = early;
+        self.retention.retention_due |= !self.retention.landing_columns.is_empty();
+    }
+
+    /// Claims the publisher's current scope. A changed publisher also retains candidates
+    /// near its new center for a player move that can arrive after the publisher update.
+    pub(super) fn accept_publisher_columns(&mut self, cohort: ViewCohort, changed: bool) {
+        let mut early = std::mem::take(&mut self.publisher.early_columns);
+        early.scope_expanded = false;
+        let view = ViewCohort {
+            radius: self.active_radius_chunks(),
+            ..cohort
+        };
+        self.retention
+            .landing_columns
+            .extend(early.take_matching(|key| view.contains_column(key.dimension, [key.x, key.z])));
+        if changed {
+            let radius = self
+                .retained_radius()
+                .map(|radius| radius.clamp(0, MAX_VIEW_RADIUS_CHUNKS));
+            early
+                .take_matching(|key| {
+                    key.dimension != cohort.dimension
+                        || !radius.is_some_and(|radius| {
+                            chunk_in_view(radius, [key.x, key.z], cohort.center)
+                        })
+                })
+                .for_each(drop);
+        }
+        self.publisher.early_columns = early;
+        self.retention.retention_due |= !self.retention.landing_columns.is_empty();
+    }
+
+    /// Applies a claimed snapshot and its live changes in terrain order.
+    fn apply_early_column(&mut self, column: cohort::EarlyColumn) {
+        let key = column.key;
+        if !self.column_is_data_interesting(key) {
+            return;
+        }
+        match column.snapshot {
+            cohort::EarlyColumnSnapshot::Request(event, decoded) => {
+                self.apply_request_level_chunk(event, decoded, None);
+                self.requests.fence_unsent_column(key);
+            }
+            cohort::EarlyColumnSnapshot::Inline(event, decoded) => {
+                self.commit_inline_level_chunk(event, decoded, Vec::new(), key);
+            }
+            cohort::EarlyColumnSnapshot::Recovery(count) => {
+                self.record_required_level_chunk(key);
+                self.recover_full_column(key, count, None);
+                self.requests.fence_unsent_column(key);
+            }
+        }
+        self.apply_early_block_updates(column.blocks);
+        self.queue_actor_block_syncs(column.actor_syncs);
+        for (key, nbt) in column.entities {
+            self.commit_live_block_entity(key, nbt);
+        }
+    }
+
+    /// Applies the older snapshot before preparing a live mutation in an interesting column.
+    pub(super) fn claim_early_column_for_mutation(&mut self, key: ChunkKey) {
+        if let Some(column) = self.publisher.early_columns.remove(key) {
+            self.apply_early_column(column);
+        }
+    }
+
     pub(super) fn sync_resident(&mut self, key: SubChunkKey) {
         if self.authority.terrain().sub_chunk(key).is_some() {
             self.residency.resident.insert(key);
@@ -467,6 +557,13 @@ impl WorldStream {
             self.retention.last_retention_radius = grid_radius;
             self.retention.retention_cursor = None;
             self.retention.retention_due = true;
+            if let Some(radius) = grid_radius {
+                self.retention.landing_columns.extend(
+                    self.publisher
+                        .early_columns
+                        .take_player_grid(center, radius),
+                );
+            }
         }
         let mut items = 0;
         while !self.maintenance_should_yield(items) {
@@ -482,6 +579,12 @@ impl WorldStream {
                     continue;
                 }
                 if self.revisit_edge_meshes(started) {
+                    self.finish_maintenance_item(started);
+                    items += 1;
+                    continue;
+                }
+                if let Some(column) = self.retention.landing_columns.pop_front() {
+                    self.apply_early_column(column);
                     self.finish_maintenance_item(started);
                     items += 1;
                     continue;

@@ -26,8 +26,6 @@ impl PlayerInventoryLedger {
                 self.set_authoritative_cell(cell, Held::new(stack));
             }
         }
-        self.cursor_resync_required = false;
-        self.crafting_resync_required = false;
         self.surface_refreshed(CellSurface::Cursor);
         self.surface_refreshed(CellSurface::Crafting);
         true
@@ -44,7 +42,6 @@ impl PlayerInventoryLedger {
         }
         if identity.slot == 0 {
             self.set_authoritative_cell(Cell::Cursor, Held::new(stack));
-            self.cursor_resync_required = false;
             self.surface_refreshed(CellSurface::Cursor);
         } else if let Some(cell) = u8::try_from(identity.slot).ok().and_then(ui_cell) {
             self.set_authoritative_cell(cell, Held::new(stack));
@@ -84,16 +81,12 @@ impl PlayerInventoryLedger {
                 .copied()
                 .eq((0..self.confirmed.player_len()).map(|slot| Cell::Inventory(slot as u8)))
             {
-                self.player_resync_required = false;
                 self.surface_refreshed(CellSurface::Player);
             } else if cells
                 .iter()
                 .copied()
                 .eq((0..self.confirmed.storage_len()).map(|slot| Cell::Storage(slot as u16)))
             {
-                if let Some(storage) = &mut self.storage {
-                    storage.resync_required = false;
-                }
                 self.surface_refreshed(CellSurface::Storage);
             }
         }
@@ -187,7 +180,6 @@ impl PlayerInventoryLedger {
                 self.note_authoritative_write(cell);
             }
             Cell::Cursor => {
-                self.cursor_resync_required = false;
                 self.surface_refreshed(CellSurface::Cursor);
             }
             Cell::Storage(_) => self.bind_storage_request_identity(),

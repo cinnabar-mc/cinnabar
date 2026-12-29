@@ -1043,7 +1043,7 @@ fn resolved_items_keep_the_trace_origin_they_arrived_with() {
         .expect("resolve miss");
 
     let mut origins = Vec::new();
-    while let Some(ready) = resolver.pop_ready_ingress() {
+    while let Some((ready, _)) = resolver.pop_ready_ingress() {
         let chunk = matches!(ready, crate::blob_cache::ResolverReady::Packet(_));
         let origin = resolver.popped_trace_origin();
         origins.push((chunk, origin.trace, origin.capture_sequence));

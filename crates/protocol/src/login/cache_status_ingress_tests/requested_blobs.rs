@@ -72,16 +72,17 @@ async fn requested_blob_survives_repeated_ordinary_update_interleave() {
     let (reader, frames, _writer) = bridge::tasks::prepare_connection(
         tokio::io::empty(),
         tokio::io::sink(),
-        bridge::MAX_FRAME_LEN,
+        bridge::FrameLimits::CLIENT,
     );
     let cache = ClientBlobCache::default();
     let transport = SessionTransport::new(reader, frames, &startup);
     let mut session = PlaySession::new(transport, Some(cache.clone()), 1, false);
 
-    assert!(matches!(
-        next_ingress(&mut session),
-        WorldIngress::Event(WorldEvent::SubChunkReplyAdmission(_))
-    ));
+    let WorldIngress::Event(WorldEvent::SubChunkReplyAdmission(first)) = next_ingress(&mut session)
+    else {
+        panic!("the first reply must be admitted before its body is ready");
+    };
+    assert_ne!(first.cache_reply_id, 0);
     assert!(matches!(
         next_ingress(&mut session),
         WorldIngress::Event(WorldEvent::BlockUpdates(updates))
@@ -89,22 +90,29 @@ async fn requested_blob_survives_repeated_ordinary_update_interleave() {
     ));
     assert!(matches!(
         next_ingress(&mut session),
-        WorldIngress::Event(WorldEvent::SubChunks(_))
+        WorldIngress::Event(WorldEvent::SubChunks(batch))
+            if batch.entries[0].diagnostics.unwrap().cache_reply_id == first.cache_reply_id
     ));
     assert!(matches!(
         next_ingress(&mut session),
         WorldIngress::Event(WorldEvent::BlockUpdates(updates))
             if updates[0].position[0] == 4 * 16
     ));
-    assert!(matches!(
-        next_ingress(&mut session),
-        WorldIngress::Event(WorldEvent::SubChunkReplyAdmission(_))
-    ));
+    let WorldIngress::Event(WorldEvent::SubChunkReplyAdmission(second)) =
+        next_ingress(&mut session)
+    else {
+        panic!("the second reply must publish its own admission");
+    };
+    assert!(second.cache_reply_id > first.cache_reply_id);
     let WorldIngress::Event(WorldEvent::SubChunks(batch)) = next_ingress(&mut session) else {
         panic!("the second reply must publish terrain before its later update");
     };
     assert_eq!(batch.entries.len(), 1);
     assert_eq!(batch.entries[0].position, [4, -3, 9]);
+    assert_eq!(
+        batch.entries[0].diagnostics.unwrap().cache_reply_id,
+        second.cache_reply_id,
+    );
     assert_eq!(
         batch.entries[0].result,
         crate::SubChunkResult::Success {

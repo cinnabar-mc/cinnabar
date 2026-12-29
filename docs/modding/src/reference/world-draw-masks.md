@@ -136,7 +136,20 @@ Types: [`depth-policy`](world-draw-masks.md#type-depth-policy), [`draw-error`](w
 select: func(mask: handle, entities: list<handle>) -> result<_, draw-error>;
 ```
 
-Atomically replaces membership; an empty selection clears coverage.
+Atomically replaces actor membership, leaving named subjects unchanged.
+
+Types: [`draw-error`](world-draw-drawing.md#type-draw-error), [`handle`](world-draw-drawing.md#type-handle).
+
+<a id="set-subjects"></a>
+
+### `set-subjects`
+
+```wit
+set-subjects: func(mask: handle, names: list<string>) -> result<_, draw-error>;
+```
+
+Replaces named subjects independently of actors. Accepts first-person-hand and
+first-person-item. An empty list clears them and unknown names are invalid.
 
 Types: [`draw-error`](world-draw-drawing.md#type-draw-error), [`handle`](world-draw-drawing.md#type-handle).
 

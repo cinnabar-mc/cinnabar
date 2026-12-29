@@ -497,6 +497,45 @@ fn replacing_non_air_destinations_waits_for_verified_replacement_rules() {
     }
 }
 
+/// Fills the destination cell above the clicked block with `liquid`.
+fn submerged(liquid: &RegistryRecord, mode: NetworkIdMode) -> (ChunkStore, UseSurroundings) {
+    let mut store = store(mode);
+    set_block(&mut store, [8, 9, 8], id(liquid, mode), mode);
+    let mut around = surroundings();
+    around.neighbor = fixtures().1.block_facts(mode, id(liquid, mode));
+    (store, around)
+}
+
+#[test]
+fn a_block_placed_into_liquid_is_predicted_and_keeps_only_a_water_source() {
+    for mode in [NetworkIdMode::Sequential, NetworkIdMode::Hashed] {
+        let source = record("minecraft:water", &[("liquid_depth", 0.into())]);
+        let flowing = record("minecraft:flowing_water", &[("liquid_depth", 3.into())]);
+        let lava = record("minecraft:lava", &[("liquid_depth", 0.into())]);
+        let placed = |name, liquid| {
+            let (store, around) = submerged(liquid, mode);
+            predict(name, &store, mode, &context(&around)).expect("predicted in liquid")
+        };
+
+        let stone = placed("minecraft:stone", source);
+        assert_eq!(stone.position, [8, 9, 8]);
+        assert_eq!(stone.contained_liquid, None);
+        assert_eq!(placed("minecraft:stone", flowing).contained_liquid, None);
+        assert_eq!(placed("minecraft:stone", lava).contained_liquid, None);
+
+        let slab = placed("minecraft:oak_slab", source);
+        assert_eq!(slab.contained_liquid, Some(id(source, mode)));
+        assert_eq!(placed("minecraft:oak_slab", flowing).contained_liquid, None);
+        assert_eq!(placed("minecraft:oak_slab", lava).contained_liquid, None);
+
+        let (store, around) = submerged(source, mode);
+        assert!(
+            predict("minecraft:torch", &store, mode, &context(&around)).is_none(),
+            "a block the liquid washes away waits for the server"
+        );
+    }
+}
+
 #[test]
 fn unresolved_families_and_occupied_destinations_stay_server_confirmed() {
     let mode = NetworkIdMode::Sequential;

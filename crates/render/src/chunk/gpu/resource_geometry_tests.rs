@@ -126,7 +126,6 @@ fn resource_swaps_reapply_cached_coverage_before_draw_queues_and_preserve_withdr
             centre: instance.key.chunk(),
             horizon: 32,
             near: std::sync::Arc::new(HashMap::new()),
-            retained: std::sync::Arc::new(HashSet::from([instance.key])),
             empty_far: std::sync::Arc::new(HashSet::new()),
         });
         app.world_mut()

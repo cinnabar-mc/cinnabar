@@ -39,47 +39,22 @@ impl ActorPositionUpdate {
         }
     }
 
-    pub(super) fn skips_travel(self) -> bool {
-        self.teleport_velocity.is_some()
-    }
-
-    /// Lets a later impulse for the same frame win over a teleport's cleared velocity.
-    pub(super) fn replace_teleport_velocity(&mut self, velocity: Vec3) {
-        if let Some(teleport) = &mut self.teleport_velocity {
-            *teleport = velocity;
-        }
-    }
-
-    /// The placement a frame keeps once a later correction replaces its spatial state.
-    /// A teleport keeps suppressing the travel of its tick.
-    pub(super) fn superseded_by(self, anchor: &super::super::PhysicsAnchor) -> Option<Self> {
-        let velocity = self.teleport_velocity?;
-        Some(Self {
-            teleport_velocity: Some(anchor.velocity.map_or(velocity, |velocity| {
-                Vec3::new(
-                    f64::from(velocity[0]),
-                    f64::from(velocity[1]),
-                    f64::from(velocity[2]),
-                )
-            })),
-            ..Self::new(anchor.network_position, anchor.on_ground)
-        })
-    }
-
-    /// Replaces spatial authority, and velocity only for a teleport.
-    pub(super) fn replace_anchor_position(self, anchor: &mut super::super::PhysicsAnchor) {
-        anchor.network_position =
-            movement_lerp::NetworkHeight::position(Some(self.height), self.feet);
-        anchor.on_ground = self.on_ground;
-        if let Some(velocity) = self.teleport_velocity {
-            anchor.velocity = Some([velocity.x as f32, velocity.y as f32, velocity.z as f32]);
+    /// This placement as an anchor without a tick of its own.
+    pub(super) fn anchor(self) -> super::super::PhysicsAnchor {
+        super::super::PhysicsAnchor {
+            network_position: movement_lerp::NetworkHeight::position(Some(self.height), self.feet),
+            tick: 0,
+            on_ground: self.on_ground,
+            velocity: self
+                .teleport_velocity
+                .map(|velocity| [velocity.x as f32, velocity.y as f32, velocity.z as f32]),
         }
     }
 }
 
 impl LocalPhysicsController {
-    /// Explicit teleports supersede prior placements and ground writes while preserving the
-    /// other replay controls.
+    /// Explicit teleports supersede prior unstamped placements and ground writes while
+    /// preserving the other replay controls.
     pub(in crate::movement) fn discard_server_actor_positions(&mut self) {
         self.corrections.actor_position_pending = None;
         self.corrections.server_ground_pending = None;
@@ -87,48 +62,6 @@ impl LocalPhysicsController {
             frame.actor_position = None;
             frame.server_ground = None;
         }
-    }
-
-    /// Finds the latest retained placement after a correction, including the unrecorded next frame.
-    pub(super) fn actor_position_after(&self, tick: u64) -> Option<(u64, ActorPositionUpdate)> {
-        if let (Some(position), Some(state)) =
-            (self.corrections.actor_position_pending, self.state.as_ref())
-        {
-            let boundary = state.tick.saturating_add(1);
-            if boundary > tick {
-                return Some((boundary, position));
-            }
-        }
-        self.retained
-            .controller_history
-            .iter()
-            .rev()
-            .find_map(|frame| {
-                (frame.tick > tick)
-                    .then_some(frame.actor_position)
-                    .flatten()
-                    .map(|position| (frame.tick, position))
-            })
-    }
-
-    /// Finds the latest retained ground write after a correction, including the unrecorded next
-    /// frame.
-    pub(super) fn server_ground_after(&self, tick: u64) -> Option<(u64, bool)> {
-        let pending = self
-            .corrections
-            .server_ground_pending
-            .zip(self.state.as_ref());
-        pending
-            .map(|(on_ground, state)| (state.tick.saturating_add(1), on_ground))
-            .into_iter()
-            .chain(
-                self.retained
-                    .controller_history
-                    .iter()
-                    .rev()
-                    .filter_map(|frame| Some((frame.tick, frame.server_ground?))),
-            )
-            .find(|(boundary, _)| *boundary > tick)
     }
 
     /// Adopts a marked server actor position, or the position a dismount places the player at,
@@ -150,18 +83,15 @@ impl LocalPhysicsController {
 
     /// Places the player at a `MovePlayer` teleport and suppresses the next tick's travel.
     ///
-    /// Vanilla never replays for a teleport alone. A stamp inside retained history records it
-    /// on the following frame, and a newer stamp on the current one, for later rewinds to
-    /// reapply. A rewind also starts no later than a completed frame so recorded. Unstamped,
-    /// expired and mounted teleports only change live state.
+    /// A stamp that names a frame keeps the teleport with it for later rewinds to repeat, but
+    /// asks for none. Unstamped, expired and mounted teleports only change live state.
     pub(in crate::movement) fn place_teleport(
         &mut self,
         position: [f32; 3],
         tick: u64,
         on_ground: bool,
     ) {
-        let recorded = self.prediction_correction_is_eligible(tick)
-            && self.modes.mode() != sim::MovementMode::Riding;
+        let recorded = self.names_a_frame(tick) && self.modes.mode() != sim::MovementMode::Riding;
         self.discard_server_actor_positions();
         self.discard_server_movement_lerp();
         let Some(state) = self.state.as_mut() else {
@@ -173,37 +103,12 @@ impl LocalPhysicsController {
         };
         update.apply(state);
         state.clear_fall_distance();
-        let current = state.tick;
-        let next = current.saturating_add(1);
         self.easing.network_height = Some(update.height);
         self.view.previous_position = update.feet;
         self.view.visual_correction = visual_correction::VisualCorrection::default();
         self.skip_travel_pending = true;
-
-        let boundary = recorded.then(|| {
-            if tick > current {
-                current
-            } else {
-                tick.saturating_add(1)
-            }
-        });
-        // A teleport follows what the server already queued for its own frame.
-        self.server_motions
-            .retain(|motion| Some(motion.tick) != boundary);
-        match boundary {
-            Some(boundary) if boundary == next => {
-                self.corrections.current_correction = None;
-                self.corrections.actor_position_pending = Some(update);
-            }
-            Some(boundary) => {
-                if let Some(frame) = self.controller_frame_mut(boundary) {
-                    frame.actor_position = Some(update);
-                }
-                if tick < current {
-                    self.require_timeline_rewind(tick);
-                }
-            }
-            None => {}
+        if recorded {
+            self.record_spatial(tick, rewind::SpatialEdit::Teleport(update), Edit::Noted);
         }
     }
 
@@ -316,7 +221,6 @@ mod tests {
                         velocity: Some(anchor.velocity),
                     },
                     PhysicsCorrectionMode::ReplayIfRetained,
-                    None,
                     &Air,
                 )
                 .unwrap();
@@ -375,7 +279,6 @@ mod tests {
                             velocity: Some(anchor.velocity),
                         },
                         PhysicsCorrectionMode::ReplayIfRetained,
-                        None,
                         &Air,
                     )
                     .unwrap();
@@ -419,12 +322,10 @@ mod tests {
         physics.clock.accumulated_seconds = 0.025;
         physics.state.as_mut().unwrap().jump_delay = 4;
         let mut expected = physics.state().unwrap().clone();
-        let motions = physics.server_motions.clone();
         physics.apply_server_actor_position([1.0, 4.5, 2.0], Some(true));
         expected.set_position(Vec3::new(1.0, f64::from(4.5 - PLAYER_NETWORK_OFFSET), 2.0));
         expected.on_ground = true;
         assert_eq!(physics.state(), Some(&expected));
-        assert_eq!(physics.server_motions, motions);
         assert!(physics.jump.previous_jump_held && physics.jump.jump_edge_pending);
         assert_eq!(physics.ticks_due(Duration::from_millis(25)), 1);
         physics.reanchor_network_position([0.0, 8.0, 0.0], 101, false);
@@ -454,7 +355,6 @@ mod tests {
                     velocity: None,
                 },
                 PhysicsCorrectionMode::ReplayIfRetained,
-                None,
                 &Air,
             )
             .unwrap();
@@ -494,7 +394,6 @@ mod tests {
                     velocity: None,
                 },
                 PhysicsCorrectionMode::ReplayIfRetained,
-                None,
                 &Air,
             )
             .unwrap();

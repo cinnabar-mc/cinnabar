@@ -35,7 +35,7 @@ fn transport(frames: Vec<Bytes>) -> SessionTransport<ReadyFrames> {
     let (client, _peer) = tokio::io::duplex(64);
     let (read, write) = tokio::io::split(client);
     let (_, queue, _writer) =
-        bridge::tasks::prepare_bounded_connection(read, write, bridge::MAX_FRAME_LEN, 64);
+        bridge::tasks::prepare_bounded_connection(read, write, bridge::FrameLimits::CLIENT, 64);
     SessionTransport::with_timers(
         ReadyFrames(frames.into()),
         queue,
@@ -64,7 +64,7 @@ async fn transfer_during_held_preparation_ends_startup_before_release() {
         time(1),
         terminal(
             bridge::contract::KIND_TRANSFER,
-            serde_json::json!({"address":"next.example.test","port":19133,"reload_world":true}),
+            serde_json::json!({"address":"localhost","port":19133,"reload_world":true,"loopback":true}),
         ),
         time(2),
     ]);
@@ -80,9 +80,33 @@ async fn transfer_during_held_preparation_ends_startup_before_release() {
         .expect("the transfer must finish startup while preparation is held")
         .expect_err("a transferred startup must not succeed");
     let target = error.server_transfer().expect("the validated transfer");
-    assert_eq!(target.host, "next.example.test");
+    assert_eq!(target.host, "localhost");
     assert_eq!(target.port, 19133);
-    assert!(target.reload_world);
+    assert!(target.reload_world && target.loopback);
+}
+
+/// Packets held back until spawn may exceed the whole read-ahead bound.
+#[tokio::test]
+async fn transfer_behind_a_large_join_burst_still_ends_startup() {
+    let mut transport = transport(vec![
+        time(1),
+        time(2),
+        terminal(
+            bridge::contract::KIND_TRANSFER,
+            serde_json::json!({"address":"next.example.test","port":19133,"reload_world":false}),
+        ),
+    ]);
+    let crate::session_transport::Inbound::Packet(raw) = transport.recv().await.unwrap() else {
+        panic!("an ordinary packet arrives first")
+    };
+    let burst = MAX_READ_AHEAD_BYTES / raw.held_bytes() + 1;
+    transport.prepend(vec![raw; burst]);
+    let (_release, held) = tokio::sync::oneshot::channel::<()>();
+    let error = prepare_with_read_ahead(&mut transport, async { held.await.unwrap() })
+        .now_or_never()
+        .expect("the transfer must not wait for preparation")
+        .expect_err("a transferred startup must not succeed");
+    assert_eq!(error.server_transfer().unwrap().host, "next.example.test");
 }
 
 #[tokio::test]

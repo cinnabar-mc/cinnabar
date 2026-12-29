@@ -97,6 +97,11 @@ impl Rect {
 pub trait TextMeasure {
     fn extent(&self, text: &str) -> [f64; 2];
 
+    /// The content identity of the font measured with; a replaced font needs new measurements.
+    fn font_identity(&self) -> [u8; 32] {
+        [0; 32]
+    }
+
     /// The width of one physical pixel in layout coordinates, for antialiased paint bounds.
     fn physical_pixel_size(&self) -> f64 {
         1.0

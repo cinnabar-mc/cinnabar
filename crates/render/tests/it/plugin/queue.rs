@@ -197,6 +197,48 @@ fn render_queue_enforces_item_and_byte_limits_without_losing_replacements() {
     assert!(queue.try_remove(third).is_err());
 }
 
+/// A permit does not lift the byte limit from payloads that fit it; one larger than the whole
+/// limit waits until it can be queued alone.
+#[test]
+fn permitted_uploads_keep_the_queue_byte_limit() {
+    let config = render_api::PublicationServiceConfig::DEFAULT;
+    let allowance = render_api::PublicationAllowance::new(config);
+    allowance.begin_frame(1, 8, config.maximum_frame_bytes, 0, 8);
+    let biome = PackedBiomeRecord::fallback();
+    let bytes = ChunkRenderQueue::upload_byte_len(&solid_mesh(1), &biome);
+    let queue_with = |max_bytes| {
+        ChunkRenderQueue::with_limits(ChunkRenderQueueLimits {
+            max_items: 8,
+            max_bytes,
+        })
+    };
+    let update = |queue: &mut ChunkRenderQueue, x: i32| {
+        queue
+            .try_update_tracked_with_biome_identity_permitted(
+                SubChunkKey::new(0, x, 0, 0),
+                solid_mesh(1),
+                biome.clone(),
+                meshing::ChunkBiomeTintIdentity::default(),
+                ChunkUploadPriority::new(0.0),
+                render_scene::ChunkUploadToken {
+                    generation: 1,
+                    dirty_since: std::time::Instant::now(),
+                },
+                allowance.try_admit_payload(bytes).unwrap(),
+            )
+            .is_ok()
+    };
+    let mut queue = queue_with(2 * bytes - 1);
+    assert!(update(&mut queue, 0));
+    assert!(!update(&mut queue, 1), "two payloads pass the limit");
+    assert_eq!(queue.pending_bytes(), bytes);
+
+    let mut queue = queue_with(bytes - 1);
+    assert!(update(&mut queue, 0), "a larger payload is queued alone");
+    assert!(!update(&mut queue, 1));
+    assert_eq!(queue.pending_bytes(), bytes);
+}
+
 #[test]
 fn rejected_mesh_is_eventually_delivered_after_the_capped_queue_drains() {
     let first = SubChunkKey::new(0, 0, 0, 0);

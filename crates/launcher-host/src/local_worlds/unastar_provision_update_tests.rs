@@ -5,12 +5,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(unix)]
 use bridge::Backend;
 
-use super::super::UnastarRunner;
+use super::super::{BEDROCK, FLAT, JAVA, UnastarRunner};
 #[cfg(unix)]
-use super::super::{BEDROCK, FLAT};
-use super::tests::{capabilities, fixture, hits, mock_binary, publish, release_tar, repin, script};
-#[cfg(unix)]
-use super::tests::{env_path, rewrite};
+use super::tests::rewrite;
+use super::tests::{
+    capabilities, env_path, fixture, hits, mock_binary, publish, release_tar, repin, script,
+};
 use super::*;
 use crate::local_worlds::{
     cancel_pair,
@@ -134,6 +134,38 @@ fn selection(cache: &UnastarProvision, name: &str) -> PathBuf {
 }
 
 #[test]
+fn infinite_prefers_java_when_a_managed_release_adds_it() {
+    use launcher::local_worlds::world::Generator;
+
+    for upgrade in [false, true] {
+        let dir = scratch();
+        let (runner, servers) = fixture(dir.path());
+        let cache = &runner.provision;
+        cache.downloads.accept_eula().unwrap();
+        let open = |expected: &str| {
+            let (command, kind, pending) =
+                runner.prepare(Generator::Normal, &Cancel::never()).unwrap();
+            assert_eq!(kind, expected);
+            assert!(env_path(&command, "UNASTAR_JAVA_SERVER_JAR").is_file());
+            cache.activate(pending.unwrap());
+        };
+        if upgrade {
+            open("bedrock");
+        }
+        let mut output = capabilities();
+        output["generators"] = serde_json::json!([BEDROCK, FLAT, JAVA]);
+        offer_binary(cache, &servers[0], "unastar-v2.0.0", &script(&output));
+        if upgrade {
+            open("bedrock");
+            settle(cache);
+        }
+        open("java");
+        open("java");
+        assert_eq!(hits(&servers), [if upgrade { 3 } else { 2 }, 1, 1]);
+    }
+}
+
+#[test]
 fn a_newer_compatible_release_upgrades_once_and_reopens_from_disk_offline() {
     let dir = scratch();
     let (mut runner, servers) = update_fixture(dir.path());
@@ -194,6 +226,7 @@ fn a_rejected_upgrade_keeps_the_previous_release_active_through_an_offline_launc
         ("runtime_data", false.into()),
         ("generators", serde_json::json!([BEDROCK])),
         ("generators", serde_json::json!([FLAT])),
+        ("generators", serde_json::json!([JAVA, FLAT])),
     ] {
         let mut output = capabilities();
         output[field] = value;

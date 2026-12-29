@@ -1,6 +1,6 @@
 use super::*;
 
-fn boss_actor(dimension: i32, unique_id: i64, runtime_id: u64) -> WorldEvent {
+pub(super) fn boss_actor(dimension: i32, unique_id: i64, runtime_id: u64) -> WorldEvent {
     WorldEvent::Actor(protocol::ActorEvent::Spawn(protocol::ActorSpawnEvent {
         dimension,
         unique_id,
@@ -22,7 +22,7 @@ fn boss_actor(dimension: i32, unique_id: i64, runtime_id: u64) -> WorldEvent {
     }))
 }
 
-fn show_boss(unique_id: i64) -> WorldEvent {
+pub(super) fn show_boss(unique_id: i64) -> WorldEvent {
     WorldEvent::Ui(UiEvent::Boss(protocol::BossEvent {
         target_entity_id: unique_id,
         action: protocol::BossAction::Show,

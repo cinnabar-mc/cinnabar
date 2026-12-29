@@ -99,6 +99,11 @@ pub enum CommittedControlEvent {
         sequence: u64,
         creation_time: u64,
     },
+    /// A server's transaction to answer; its actor, if any, exists at this point of the stream.
+    TransactionRequest {
+        sequence: u64,
+        request: protocol::TransactionRequestEvent,
+    },
     /// A MobEffect change for the local movement simulator. Its packet tick is
     /// retained as correlation metadata, not used as a local expiry clock.
     /// The same event is also retained in [`CommittedUiEvent::LocalEffect`].

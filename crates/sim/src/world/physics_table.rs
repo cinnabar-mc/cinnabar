@@ -35,6 +35,9 @@ impl CollisionRegistry {
         Arc::make_mut(&mut self.blocks).dense_limit = carrier.len() as u32;
         let mut view = self.clone();
         view.identity.id_space = CollisionIdSpace::Hashed;
+        view.full_height = self
+            .full_height
+            .translated(|id| Some(carrier.by_sequential_id(id)?.network_hash))?;
         view.air_runtime_id = carrier
             .by_sequential_id(self.air_runtime_id)
             .filter(|row| {

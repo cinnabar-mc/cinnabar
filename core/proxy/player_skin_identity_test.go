@@ -70,7 +70,7 @@ func TestRelayPlayerSkinUsesUpstreamIdentityAndPreservesPayload(t *testing.T) {
 				down, up := newFakeDownstream(nil), newFakeUpstream(nil)
 				t.Cleanup(func() { _ = down.Close(); _ = up.Close() })
 				up.identity = test.identity
-				wrapped := observeDisconnects(observeTransfers(up, new(TransferState), nil), func(DisconnectInfo) {})
+				wrapped := observeDisconnects(observeTransfers(up, "", new(TransferState), nil), func(DisconnectInfo) {})
 				pixels := make([]byte, 64*64*4)
 				copy(pixels, []byte{17, 35, 89, 255})
 				original := &packet.PlayerSkin{

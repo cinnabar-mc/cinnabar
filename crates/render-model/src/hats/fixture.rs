@@ -51,6 +51,7 @@ pub fn locked_bunny() -> Item {
         let mut descriptor = bunny().descriptor().clone();
         descriptor.id = "fixture:locked_bunny".into();
         descriptor.display_name = "Locked bunny ears".into();
+        descriptor.tags = vec!["fixture".into()];
         descriptor.free = false;
         super::admit(
             descriptor,

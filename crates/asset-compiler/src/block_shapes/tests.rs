@@ -1,8 +1,8 @@
-use super::{UNIT, compile, selection};
+use super::{UNIT, collision_box, compile, selection};
 use assets::facts::BlockProperty;
 use assets::{
     PhysicsRegistry, RegistryRecord,
-    block_shapes::{PickRule, SelectionContext, ShapeFlags},
+    block_shapes::{PickRule, SelectionContext, ShapeBox, ShapeFlags},
 };
 use std::sync::OnceLock;
 
@@ -484,7 +484,7 @@ fn top_support_is_compiled_independently_of_collision_height() {
 }
 
 #[test]
-fn end_portal_eye_has_collision_without_extending_the_visual_shape() {
+fn an_end_portal_eye_extends_neither_collision_nor_selection() {
     for record in fixture()
         .0
         .iter()
@@ -492,13 +492,37 @@ fn end_portal_eye_has_collision_without_extending_the_visual_shape() {
     {
         let input = fixture().1.by_sequential_id(record.sequential_id).unwrap();
         let output = compile(record, input);
-        assert_eq!(output.boxes, input.boxes);
+        let frame = ShapeBox::new([0.0; 3], [1.0, 0.8125, 1.0]);
+        assert_eq!(output.boxes.as_ref(), [collision_box(frame)]);
+        assert_eq!(output.shapes.unwrap().selection.as_ref(), [frame]);
+    }
+}
+
+/// The seed insets the far face of a trapdoor by a millionth of a block, which vanilla does not.
+#[test]
+fn an_open_trapdoor_is_as_thick_on_every_side() {
+    let thickness = f64::from(assets::door::THICKNESS);
+    for record in fixture()
+        .0
+        .iter()
+        .filter(|record| record.name.as_ref() == "minecraft:trapdoor")
+    {
+        let input = fixture().1.by_sequential_id(record.sequential_id).unwrap();
+        let output = compile(record, input);
+        let [shape] = output.boxes.as_ref() else {
+            panic!("{}", record.canonical_state);
+        };
+        let extents = [
+            shape.max_x - shape.min_x,
+            shape.max_y - shape.min_y,
+            shape.max_z - shape.min_z,
+        ];
+        let units = f64::from(assets::block_shapes::COLLISION_UNITS_PER_BLOCK);
         assert_eq!(
-            output.shapes.unwrap().selection.as_ref(),
-            [assets::block_shapes::ShapeBox::new(
-                [0.0; 3],
-                [1.0, 0.8125, 1.0]
-            )]
+            extents.into_iter().min(),
+            Some((thickness * units).round() as i32),
+            "{}",
+            record.canonical_state
         );
     }
 }
