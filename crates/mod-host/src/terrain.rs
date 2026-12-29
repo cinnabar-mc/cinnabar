@@ -150,6 +150,7 @@ pub(crate) struct TerrainState {
     pub searches: Vec<(crate::BlockSearch, crate::block_search::SearchSample)>,
     pub pending_searches: Vec<crate::BlockSearch>,
     pub columns: ColumnSubscriptions,
+    pub changes: crate::terrain_changes::Changes,
     pub calls: usize,
     /// The open local world's blocks, held only while a running guest is granted them.
     pub local: Option<Arc<dyn mod_api::local_terrain::Source>>,
@@ -163,6 +164,7 @@ impl TerrainState {
             pending_queries: Vec::new(),
             searches: self.searches.clone(),
             pending_searches: Vec::new(),
+            changes: self.changes.transaction(),
             columns: self.columns.transaction(),
             calls: 0,
             local: self.local.clone(),
@@ -174,6 +176,7 @@ impl TerrainState {
     pub(crate) fn accept(&mut self, transaction: Self) {
         self.pending_queries = transaction.pending_queries;
         self.pending_searches = transaction.pending_searches;
+        self.changes.pending = transaction.changes.pending;
         self.columns.pending = transaction.columns.pending;
     }
 
@@ -188,12 +191,16 @@ impl TerrainState {
     pub fn begin_frame(&mut self) {
         self.pending_queries.clear();
         self.pending_searches.clear();
+        self.changes.pending.clear();
         self.columns.begin_frame();
         self.calls = 0;
     }
     /// Whether this callback already makes the most subscriptions of every kind together.
     pub fn subscriptions_full(&self) -> bool {
-        self.pending_queries.len() + self.pending_searches.len() + self.columns.pending.len()
+        self.pending_queries.len()
+            + self.pending_searches.len()
+            + self.columns.pending.len()
+            + self.changes.pending.len()
             >= mod_api::MAX_TERRAIN_QUERIES
     }
     /// Replaces the subscriptions with this callback's reads, keeping their samples.
@@ -216,6 +223,7 @@ impl TerrainState {
                 .and_then(|index| previous.swap_remove(index).1);
             self.searches.push((search, sample));
         }
+        self.changes.commit();
         self.columns.commit();
     }
     /// Refreshes subscription `index` through `refresh`.
@@ -293,12 +301,22 @@ pub fn terrain_query_size(
             (query.min, query.max)
         }
     };
+    box_size(min, max, position, mod_api::MAX_TERRAIN_EXTENT)
+}
+
+/// Check both included corners against the player's feet and the read's own extent.
+pub(crate) fn box_size(
+    min: crate::TerrainPosition,
+    max: crate::TerrainPosition,
+    position: [f32; 3],
+    max_extent: u8,
+) -> Result<[u8; 3], TerrainReadError> {
     let min = [min.x, min.y, min.z];
     let max = [max.x, max.y, max.z];
     let mut size = [0; 3];
     for axis in 0..3 {
         let extent = i64::from(max[axis]) - i64::from(min[axis]);
-        if !(1..=i64::from(mod_api::MAX_TERRAIN_EXTENT)).contains(&extent) {
+        if !(1..=i64::from(max_extent)).contains(&extent) {
             return Err(TerrainReadError::InvalidQuery);
         }
         size[axis] = extent as u8;

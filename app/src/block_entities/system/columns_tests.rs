@@ -413,34 +413,18 @@ fn beacon_sections_share_unchanged_columns_and_refresh_after_block_or_nbt_edits(
 }
 
 #[test]
-fn only_a_settled_window_without_drawable_cells_skips_its_column_pass() {
+fn a_settled_window_visits_only_active_columns_in_submission_order() {
     let sign = key(1);
     let store = store_with(&[(sign, "Sign", "text")]);
     let chunk = store.chunk(sign.chunk()).unwrap();
     let window = ColumnWindow {
         terrain: store.content_revision(),
-        columns: [0..=0, 0..=0],
+        columns: [0..=1, 0..=1],
         eye_column: [0, 0],
     };
     let empty = ColumnScan::new(chunk, Vec::new());
-    assert!(idle(Some(&window), &window, [&empty].into_iter()));
-    assert!(!idle(None, &window, [&empty].into_iter()), "unsettled");
-    let moved = ColumnWindow {
-        terrain: window.terrain.wrapping_add(1),
-        ..window.clone()
-    };
-    assert!(
-        !idle(Some(&moved), &window, [&empty].into_iter()),
-        "terrain changed"
-    );
-
     let calls = Cell::new(0);
     let entities = ColumnScan::new(chunk, routed_entities(chunk, Vec::new(), counting(&calls)));
-    assert!(!idle(
-        Some(&window),
-        &window,
-        [&empty, &entities].into_iter()
-    ));
     let mut portal = ColumnScan::new(chunk, Vec::new());
     portal.refresh(
         sign.chunk(),
@@ -448,7 +432,19 @@ fn only_a_settled_window_without_drawable_cells_skips_its_column_pass() {
         |_| Some(BlockEntityKind::EndPortal),
         |_| {},
     );
-    assert!(!idle(Some(&window), &window, [&portal].into_iter()));
+    let keys = window.keys(0, None).collect::<Vec<_>>();
+    let active = keys
+        .iter()
+        .copied()
+        .zip([&empty, &entities, &portal, &empty])
+        .filter_map(|(key, scan)| scan.active().then_some(key))
+        .collect::<Vec<_>>();
+    assert_eq!(keys.len(), 4);
+    assert_eq!(
+        window.keys(0, Some(&active)).collect::<Vec<_>>(),
+        [keys[1], keys[2]]
+    );
+    assert_eq!(window.keys(0, Some(&[])).count(), 0);
 }
 
 #[test]

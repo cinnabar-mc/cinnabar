@@ -15,37 +15,60 @@ impl MenuRuntime {
             .map(|scale| scale.clamp(1, 4));
     }
 
-    pub fn gui_scale_offset(&self) -> i8 {
-        self.display.gui_scale_offset
+    /// The saved player scale, independently of a fixed CLI override.
+    pub fn gui_scale_modifier(&self) -> ui::GuiScaleModifier {
+        self.display.gui_scale
     }
 
-    pub(super) fn set_gui_scale_offset(&mut self, offset: i8) {
-        if self
-            .display
-            .gui_scale_choices
-            .iter()
-            .any(|choice| choice.offset == offset)
-        {
-            self.display.gui_scale_preference = None;
-            self.display.gui_scale_offset = offset;
-            self.display.gui_scale_display_offset = offset;
+    /// Choosing a percentage replaces the legacy preference and clears the fixed override.
+    pub fn set_gui_scale_percent(&mut self, percent: ui::GuiScalePercent) {
+        self.display.gui_scale_preference = None;
+        self.display.gui_scale = ui::GuiScaleModifier::Percent(percent);
+    }
+
+    /// The most recently observed optimal desktop scale.
+    pub(crate) fn displayed_desktop_scale(&self) -> Option<ui::DesktopGuiScale> {
+        self.display.desktop_scale
+    }
+
+    /// Updates the window-dependent scale used for Settings and login.
+    pub fn sync_gui_scale(&mut self, desktop: ui::DesktopGuiScale) {
+        self.display.desktop_scale = Some(desktop);
+    }
+
+    /// The value shown on the GUI-scale slider.
+    pub(super) fn displayed_gui_scale_percent(&self) -> ui::GuiScalePercent {
+        use ui::{GuiScaleModifier, GuiScalePercent};
+        match (
+            self.display.desktop_scale,
+            self.display.gui_scale_preference,
+        ) {
+            (Some(desktop), Some(fixed)) => {
+                let optimal = desktop.scale_for_offset(0);
+                GuiScalePercent::clamped(
+                    (f32::from(fixed.min(optimal)) / f32::from(optimal)
+                        * f32::from(GuiScalePercent::DEFAULT.get()))
+                    .round() as u8,
+                )
+            }
+            (Some(desktop), None) => desktop.percent(self.display.gui_scale),
+            (None, _) => match self.display.gui_scale {
+                GuiScaleModifier::Percent(percent) => percent,
+                GuiScaleModifier::LegacyOffset(_) => GuiScalePercent::DEFAULT,
+            },
         }
     }
 
-    /// The native choices track the physical viewport; the saved modifier
-    /// survives resize and is clamped when the rendering scale is evaluated.
-    pub fn sync_gui_scale(
-        &mut self,
-        displayed_offset: i8,
-        choices: Vec<ui::DesktopGuiScaleChoice>,
-    ) {
-        self.display.gui_scale_display_offset = displayed_offset.clamp(
-            choices.first().map_or(0, |choice| choice.offset),
-            choices.last().map_or(0, |choice| choice.offset),
-        );
-        if self.display.gui_scale_choices != choices {
-            self.display.gui_scale_choices = choices;
-        }
+    /// The saved player setting converted to a vanilla desktop login offset.
+    pub fn login_gui_scale_offset(&self) -> i8 {
+        let modifier = self.display.gui_scale;
+        self.display.desktop_scale.map_or_else(
+            || match modifier {
+                ui::GuiScaleModifier::LegacyOffset(offset) => offset.clamp(-4, 0),
+                ui::GuiScaleModifier::Percent(_) => 0,
+            },
+            |desktop| desktop.login_offset(modifier),
+        )
     }
 
     /// A settings press waiting to be applied to the primary window.
@@ -78,18 +101,33 @@ mod tests {
     }
 
     #[test]
-    fn native_gui_scale_choice_clears_the_fixed_cli_override() {
+    fn a_gui_scale_change_clears_the_fixed_cli_override() {
         let mut menu = menu();
         menu.set_gui_scale_preference(Some(2));
-        menu.sync_gui_scale(
-            0,
-            ui::DesktopGuiScale::for_window([1280, 720])
-                .choices()
-                .collect(),
-        );
-        menu.activate(launcher::menu::MenuAction::SettingsScale(-1));
+        menu.sync_gui_scale(ui::DesktopGuiScale::for_window([640, 360]));
+        let scale = ui::GuiScalePercent::new(135).unwrap();
+        menu.activate(launcher::menu::MenuAction::SettingsScale(scale));
         assert_eq!(menu.gui_scale_preference(), None);
-        assert_eq!(menu.gui_scale_offset(), -1);
+        assert_eq!(
+            menu.gui_scale_modifier(),
+            ui::GuiScaleModifier::Percent(scale)
+        );
+    }
+
+    #[test]
+    fn login_offset_is_clamped_to_the_native_range() {
+        let mut menu = menu();
+        menu.display.gui_scale = ui::GuiScaleModifier::LegacyOffset(-10);
+        assert_eq!(menu.login_gui_scale_offset(), -4);
+        menu.sync_gui_scale(ui::DesktopGuiScale::for_window([1920, 1080]));
+        assert_eq!(menu.login_gui_scale_offset(), -2);
+        for (percent, offset) in [(1, -2), (75, -1), (100, 0), (200, 0)] {
+            menu.set_gui_scale_percent(ui::GuiScalePercent::new(percent).unwrap());
+            assert_eq!(menu.login_gui_scale_offset(), offset);
+        }
+        menu.sync_gui_scale(ui::DesktopGuiScale::for_window([375, 249]));
+        menu.set_gui_scale_percent(ui::GuiScalePercent::new(1).unwrap());
+        assert_eq!(menu.login_gui_scale_offset(), 0);
     }
 
     #[test]

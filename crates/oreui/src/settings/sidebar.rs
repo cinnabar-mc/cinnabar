@@ -86,6 +86,7 @@ const fn tab(section: launcher::menu::settings_sections::SettingSection) -> Tab 
             Glyph::Face,
             Some("System"),
         ),
+        Privacy => (None, [64, 113, 78], Glyph::Person, None),
         GlobalTexturePack => (Some(SETTINGS_ICONS[8]), [159, 108, 44], Glyph::Chest, None),
         Shaders => (None, [193, 142, 62], Glyph::Landscape, None),
         Mods => (None, [112, 76, 160], Glyph::Puzzle, None),

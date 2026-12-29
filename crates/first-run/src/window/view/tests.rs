@@ -151,3 +151,34 @@ fn render_bootstrap_states_without_downloaded_assets() {
         }
     }
 }
+
+#[test]
+fn one_percent_keeps_text_and_actions_readable() {
+    let mut text = font();
+    let preferences = bootstrap_ui::Preferences {
+        gui_scale: ui::GuiScaleModifier::Percent(ui::GuiScalePercent::new(1).unwrap()),
+        ..Default::default()
+    };
+    for size in [[1920, 1080], [1024, 640]] {
+        let style = Style {
+            rem: preferences.rem(size.into()),
+            appearance: Appearance::Default,
+            hovered: None,
+            focused: None,
+            pressed: None,
+            updating: true,
+            logo: None,
+            log_hint: "/scratch/install/logs/first-run.log",
+        };
+        for (name, screen) in screens() {
+            let mut canvas = Canvas::new(size[0], size[1]);
+            let panel = layout(&canvas, &mut text, &screen, &style);
+            assert!(theme::CAPTION.size * panel.rem >= 12.0, "{name}");
+            let hits = draw(&mut canvas, &mut text, &screen, &style);
+            assert_eq!(hits.len(), screen.actions().len());
+            for (_, rect) in hits {
+                assert!(rect.w >= 32.0 && rect.h >= 32.0, "{name}");
+            }
+        }
+    }
+}

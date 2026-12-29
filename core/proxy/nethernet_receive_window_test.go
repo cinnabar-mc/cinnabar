@@ -28,10 +28,13 @@ func TestNetherNetDialersReceiveMessagesUpToTheVanillaWindow(t *testing.T) {
 		"addressed server":   remoteServerNetwork(logger, nil, nil).NetherNet.Dialer,
 		"web relay":          {API: peerFilteredAPI(allowAnyPeer), AllowIdentitylessServer: true},
 		"JSON-RPC signaling": scopedNetherNetNetwork{logger: logger}.transport().Dialer,
-		"local server":       {API: localNetherNetAPI(), AllowIdentitylessServer: true},
+		"local server":       {API: (localNetherNetNetwork{}).forDial().Dialer.API, AllowIdentitylessServer: true},
+		"LAN":                lanNetwork(nil).forDial().Dialer,
 	}
-	// One unsegmented message, well over pion's 1 MiB default and inside vanilla's 5 MiB window.
-	message := bytes.Repeat([]byte{0x5a}, 4<<20)
+	// Windows Bedrock 26.70 starts dcSCTP with a 5 MiB receive window.
+	// The zero segment count prepended by serveOneMessage occupies one byte.
+	const window = 5 << 20
+	message := bytes.Repeat([]byte{0x5a}, window-1)
 	for name, dialer := range dialers {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
@@ -44,11 +47,13 @@ func TestNetherNetDialersReceiveMessagesUpToTheVanillaWindow(t *testing.T) {
 			if err != nil {
 				t.Fatalf("dial: %v", err)
 			}
+			// NetherNet does not implement read deadlines. Bound a stalled read
+			// even if the association remains open with a zero receive window.
+			defer context.AfterFunc(ctx, func() { _ = conn.Abort() })()
 			defer conn.Close()
 			if _, err := conn.Write([]byte("request network settings")); err != nil {
 				t.Fatalf("write: %v", err)
 			}
-			_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
 			got, err := conn.ReadPacket()
 			if err != nil {
 				select {

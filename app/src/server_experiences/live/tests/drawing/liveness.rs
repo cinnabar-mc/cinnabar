@@ -55,6 +55,7 @@ fn despawn_during_callback_drops_only_stale_drawing_and_keeps_the_bundle_running
         ));
     }
     output.masks.push(mod_render::masks::Mask {
+        subjects: Default::default(),
         handle: DrawingHandle {
             owner: 99,
             generation: 1,

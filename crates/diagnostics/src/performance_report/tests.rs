@@ -138,6 +138,8 @@ fn report([frame, main, render, gpu]: [f64; 4]) -> PerformanceReport {
             terrain: Some("MultiDrawIndirect, Gpu culling".into()),
         },
         recent: Some(Recent {
+            menus_only: false,
+            menus: None,
             covered: Duration::from_secs(60),
             average_fps: 1e3 / frame,
             one_percent_low_fps: 500.0 / frame,
@@ -159,6 +161,12 @@ fn report([frame, main, render, gpu]: [f64; 4]) -> PerformanceReport {
                     ("ui_publication".into(), ms(31.0)),
                     ("world_stream".into(), ms(9.25)),
                     ("audio".into(), Duration::from_nanos(400)),
+                ],
+                stages_after_main: vec![
+                    ("render_tail".into(), ms(5.0)),
+                    ("render_present".into(), ms(3.5)),
+                    ("render_submit".into(), ms(1.0)),
+                    ("render_device_poll".into(), ms(0.5)),
                 ],
             }),
             frame_map: frame_map(frame, main),
@@ -195,7 +203,8 @@ fn every_section_reaches_the_text() {
          animation by: anim_fade 2, anim_clock 1)\n\
          Slow frames: 31 | hitches 7 | hard hitches 2\n\
          Hard hitch time (mean per hard hitch): main 48.00 ms | between updates 6.50 ms | surface wait 4.25 ms\n\
-         Slowest stages before main ended (mean per hard hitch): ui_publication 31.00 ms, world_stream 9.25 ms\n",
+         Slowest stages before main ended (mean per hard hitch): ui_publication 31.00 ms, world_stream 9.25 ms\n\
+         Stages after main ended (mean per hard hitch): render_tail 5.00 ms, render_present 3.50 ms, render_submit 1.00 ms, render_device_poll 0.50 ms\n",
         "[Bottleneck]\nCPU-bound\n",
     ] {
         assert!(text.contains(expected), "missing {expected:?} in:\n{text}");
@@ -274,6 +283,38 @@ fn a_report_without_hard_hitches_omits_their_breakdown() {
     assert!(text.contains("hard hitches 0\n\n[Bottleneck]\n"), "{text}");
 }
 
+/// Capped menu frames once hid gameplay's own rate, so the report never mixes the two.
+#[test]
+fn menu_frames_are_listed_apart_or_named_when_alone() {
+    const ALONE: &str = "No gameplay measured; these are menu and loading frames\n";
+    let mut report = report([3.0, 2.8, 1.0, 0.9]);
+    assert!(!report.text(None).contains("enus and loading"));
+    let recent = report.recent.as_mut().unwrap();
+    recent.menus = Some(MenuFrames {
+        covered: ms(3_600.0),
+        average_fps: 165.0,
+        one_percent_low_fps: 98.0,
+        frame: times(6.06).unwrap(),
+    });
+    let text = report.text(None);
+    assert!(
+        text.contains(
+            "Menus and loading (left out above): 165 FPS average | 98 1% low | \
+             frame 6.06 ms median | 12.12 ms p99 | 3.6 s measured\n"
+        ),
+        "{text}"
+    );
+    assert!(!text.contains(ALONE), "{text}");
+    let recent = report.recent.as_mut().unwrap();
+    recent.menus = None;
+    recent.menus_only = true;
+    let text = report.text(None);
+    assert!(
+        text.contains(&format!("[Last 60 seconds]\n{ALONE}FPS: ")),
+        "{text}"
+    );
+}
+
 #[test]
 fn hud_publication_is_listed_only_for_published_frames() {
     let line = |counts: UiPublicationCounts| {
@@ -331,8 +372,11 @@ fn holding_the_cap_is_capped_and_missing_it_is_not() {
     report.display.frame_cap = Some(ms(1e3 / 60.0));
     assert_eq!(report.bottleneck(), Some(Bottleneck::FrameCapped));
     assert!(report.text(None).contains("Frame cap: 60 FPS\n"));
-    report.recent.as_mut().unwrap().frame.median = ms(24.0);
-    assert_eq!(report.bottleneck(), Some(Bottleneck::CpuBound));
+    // Missing the cap, or gameplay far faster than the cap of the menu it was reported from.
+    for median in [24.0, 5.0] {
+        report.recent.as_mut().unwrap().frame.median = ms(median);
+        assert_eq!(report.bottleneck(), Some(Bottleneck::CpuBound), "{median}");
+    }
 }
 
 /// A driver cap at the refresh rate would otherwise read as unclear.
@@ -407,6 +451,28 @@ fn private_text_never_reaches_the_report() {
     }
     assert!(text.contains(PLACEHOLDER));
     assert!(text.contains("driver 32.0.15.6094"), "{text}");
+}
+
+/// An all-digit device ID after a colon would be redacted as a host's port.
+#[test]
+fn pci_ids_survive_redaction_and_are_left_out_when_unreported() {
+    let mut report = report([20.0, 18.0, 5.0, 6.0]);
+    for (pci, expected) in [
+        (
+            [0x1002, 0x7340],
+            "| DiscreteGpu | PCI 0x1002/0x7340 | driver",
+        ),
+        (
+            [0x1002, 0x67df],
+            "| DiscreteGpu | PCI 0x1002/0x67df | driver",
+        ),
+        ([0, 0], "| DiscreteGpu | driver"),
+    ] {
+        report.hardware.chosen.as_mut().unwrap().pci = pci;
+        let text = report.text(None);
+        let used = text.lines().find(|line| line.starts_with("GPU used: "));
+        assert!(used.is_some_and(|line| line.contains(expected)), "{text}");
+    }
 }
 
 /// Text escaped past the redaction limit is withheld instead of copied raw.

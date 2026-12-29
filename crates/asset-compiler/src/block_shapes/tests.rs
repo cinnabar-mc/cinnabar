@@ -1,8 +1,8 @@
-use super::{UNIT, compile, selection};
+use super::{UNIT, collision_box, compile, selection};
 use assets::facts::BlockProperty;
 use assets::{
     PhysicsRegistry, RegistryRecord,
-    block_shapes::{PickRule, SelectionContext, ShapeFlags},
+    block_shapes::{PickRule, SelectionContext, ShapeBox, ShapeFlags},
 };
 use std::sync::OnceLock;
 
@@ -206,6 +206,52 @@ fn bamboo_offset_requires_an_admitted_primary_stalk_state() {
                 .flags
                 .contains(ShapeFlags::BAMBOO_OFFSET)
         );
+    }
+}
+
+/// The runtime moves the collision and the selection of a spike by the same column offset, so
+/// both have to be sampled at the origin. A vanilla server had icicles exactly in their cell.
+#[test]
+fn spikes_collide_where_they_are_drawn() {
+    let sampled = block_transform::random_offset::POINTED_DRIPSTONE.offset([0; 3]);
+    assert!(sampled[0] != 0.0 && sampled[2] != 0.0 && sampled[0] != sampled[2]);
+    let (records, seed) = fixture();
+    for (name, slides) in [
+        ("minecraft:pointed_dripstone", true),
+        ("minecraft:sulfur_spike", true),
+        ("minecraft:icicle", false),
+    ] {
+        let [x, _, z] = if slides { sampled } else { [0.0; 3] };
+        let mut states = 0;
+        for record in records.iter().filter(|record| record.name.as_ref() == name) {
+            let input = seed.by_sequential_id(record.sequential_id).unwrap();
+            let output = compile(record, input);
+            let shapes = output.shapes.unwrap();
+            assert_eq!(shapes.flags.contains(ShapeFlags::DRIPSTONE_OFFSET), slides);
+            let [selection] = shapes.selection.as_ref() else {
+                panic!("{name} has one selection box");
+            };
+            assert_eq!(output.boxes.as_ref(), [super::collision_box(*selection)]);
+            let units = |offset: f32| {
+                (f64::from(offset) * f64::from(assets::block_shapes::COLLISION_UNITS_PER_BLOCK))
+                    .round() as i32
+            };
+            let ([drawn], [plain]) = (output.boxes.as_ref(), input.boxes.as_ref()) else {
+                panic!("{name} has one collision box");
+            };
+            for (moved, still, offset) in [
+                (drawn.min_x, plain.min_x, units(x)),
+                (drawn.max_x, plain.max_x, units(x)),
+                (drawn.min_z, plain.min_z, units(z)),
+                (drawn.max_z, plain.max_z, units(z)),
+                (drawn.min_y, plain.min_y, 0),
+                (drawn.max_y, plain.max_y, 0),
+            ] {
+                assert!((moved - still - offset).abs() <= 8, "{name}: {drawn:?}");
+            }
+            states += 1;
+        }
+        assert!(states >= 10, "{name}: {states}");
     }
 }
 
@@ -438,7 +484,7 @@ fn top_support_is_compiled_independently_of_collision_height() {
 }
 
 #[test]
-fn end_portal_eye_has_collision_without_extending_the_visual_shape() {
+fn an_end_portal_eye_extends_neither_collision_nor_selection() {
     for record in fixture()
         .0
         .iter()
@@ -446,13 +492,37 @@ fn end_portal_eye_has_collision_without_extending_the_visual_shape() {
     {
         let input = fixture().1.by_sequential_id(record.sequential_id).unwrap();
         let output = compile(record, input);
-        assert_eq!(output.boxes, input.boxes);
+        let frame = ShapeBox::new([0.0; 3], [1.0, 0.8125, 1.0]);
+        assert_eq!(output.boxes.as_ref(), [collision_box(frame)]);
+        assert_eq!(output.shapes.unwrap().selection.as_ref(), [frame]);
+    }
+}
+
+/// The seed insets the far face of a trapdoor by a millionth of a block, which vanilla does not.
+#[test]
+fn an_open_trapdoor_is_as_thick_on_every_side() {
+    let thickness = f64::from(assets::door::THICKNESS);
+    for record in fixture()
+        .0
+        .iter()
+        .filter(|record| record.name.as_ref() == "minecraft:trapdoor")
+    {
+        let input = fixture().1.by_sequential_id(record.sequential_id).unwrap();
+        let output = compile(record, input);
+        let [shape] = output.boxes.as_ref() else {
+            panic!("{}", record.canonical_state);
+        };
+        let extents = [
+            shape.max_x - shape.min_x,
+            shape.max_y - shape.min_y,
+            shape.max_z - shape.min_z,
+        ];
+        let units = f64::from(assets::block_shapes::COLLISION_UNITS_PER_BLOCK);
         assert_eq!(
-            output.shapes.unwrap().selection.as_ref(),
-            [assets::block_shapes::ShapeBox::new(
-                [0.0; 3],
-                [1.0, 0.8125, 1.0]
-            )]
+            extents.into_iter().min(),
+            Some((thickness * units).round() as i32),
+            "{}",
+            record.canonical_state
         );
     }
 }

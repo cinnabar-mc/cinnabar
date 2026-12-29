@@ -202,6 +202,11 @@ pub(super) fn slider(
         pointer.fraction.clamp(0.0, 1.0)
     });
     let fraction = match (canvas.transitions.as_deref_mut(), index) {
+        (Some(transitions), Some(index))
+            if pointer.is_some() && matches!(actions[0], MenuAction::SettingsScale(_)) =>
+        {
+            transitions.drag_slider(index, target, canvas.seconds)
+        }
         (Some(transitions), Some(index)) => transitions.slider(
             index,
             target,
@@ -223,7 +228,13 @@ pub(super) fn slider(
     };
     let enabled = actions.len() > 1;
     let marks = if show_steps { actions.len() } else { 0 };
-    let thumb_bounds = slider_face(canvas, b, fraction, marks, state, enabled)?;
+    let thumb_bounds = if matches!(actions[0], MenuAction::SettingsScale(_))
+        && pointer.is_some_and(|pointer| pointer.captured_track.is_some())
+    {
+        None
+    } else {
+        Some(slider_face(canvas, b, fraction, marks, state, enabled)?)
+    };
     if enabled {
         let track = [b[0] + half, b[1], b[2] - half, b[3]];
         canvas.slider_track(actions[0], track, thumb_bounds)?;

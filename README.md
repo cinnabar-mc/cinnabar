@@ -35,6 +35,9 @@ font. It discards the client archive and uses the bundled open font if the downl
 - **Stable:** [latest release](https://github.com/cinnabar-mc/cinnabar/releases/latest)
 - **Nightly:** daily builds of `main` for macOS, Windows and Linux ([nightly](https://github.com/cinnabar-mc/cinnabar/releases/tag/nightly))
 
+Android is supported today, experimentally: each release has an `arm64-v8a` APK for Android 8 or
+newer with Vulkan or OpenGL ES 3.2.
+
 Linux downloads include x86_64 and Raspberry Pi Linux (64-bit ARM). Raspberry Pi Linux targets
 64-bit Raspberry Pi OS Bookworm or newer, with Vulkan graphics drivers.
 
@@ -88,6 +91,7 @@ Export uses an FFmpeg with the `libx264` encoder on `PATH` and saves a silent 30
 in the `replays` directory, at 1280×720 or 720×1280. Export in free camera mode holds the
 current shot. `cinnabar --replay <file.cnbrreplay>` opens a clip directly, and
 `--replay-export landscape` or `--replay-export portrait` exports its recorded view and exits.
+Give a size and rate for more, up to 1080p at 60 fps: `--replay-export 1080x1920@60`.
 
 ## What's different
 
@@ -143,6 +147,37 @@ cargo run -p devtool --locked -- verify-affected --base origin/main
 ```
 
 Contributor rules are in [AGENTS.md](AGENTS.md) and [docs/agents/](docs/agents/).
+
+## Sponsors
+
+Cinnabar's development is sponsored by:
+
+<table>
+  <tbody>
+    <tr>
+      <td align="center" valign="middle" width="50%">
+        <a href="https://clutchd.gg">
+          <picture>
+            <source media="(prefers-color-scheme: dark)" srcset=".github/sponsors/clutchd-dark.svg">
+            <img alt="Clutchd" src=".github/sponsors/clutchd-light.svg" height="32">
+          </picture>
+        </a>
+        <br>
+        <sub>Free game clip recorder for Windows</sub>
+      </td>
+      <td align="center" valign="middle" width="50%">
+        <a href="https://warmrack.dev">
+          <picture>
+            <source media="(prefers-color-scheme: dark)" srcset=".github/sponsors/warmrack-dark.svg">
+            <img alt="warmrack" src=".github/sponsors/warmrack-light.svg" height="32">
+          </picture>
+        </a>
+        <br>
+        <sub>Hosted compute for developers and their agents</sub>
+      </td>
+    </tr>
+  </tbody>
+</table>
 
 ## Star history
 

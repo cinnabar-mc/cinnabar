@@ -505,7 +505,7 @@ forbidden_dependencies = ["asset-compiler"]
 [[crates]]
 name = "cinnabar-headless"
 path = "crates/headless"
-allowed_dependencies = ["assets", "bridge", "client-session", "client-world", "developer-control", "gameplay", "inventory", "pack-runtime", "player-state", "protocol", "protocol-ids", "resource-pack", "semantic-input", "sim", "simulation-clock", "test-time", "world"]
+allowed_dependencies = ["assets", "bridge", "client-session", "client-world", "developer-control", "gameplay", "inventory", "pack-runtime", "player-state", "protocol", "protocol-ids", "render-api", "resource-pack", "semantic-input", "sim", "simulation-clock", "test-time", "world"]
 forbidden_transitive_dependencies = ["app", "winit", "render", "meshing", "client-audio", "client-ui"]
 
 # Control wire, auth and recording primitives shared by the client glue and controllers.
@@ -518,7 +518,7 @@ forbidden_dependencies = ["asset-compiler"]
 [[crates]]
 name = "video-encode"
 path = "crates/video-encode"
-allowed_dependencies = []
+allowed_dependencies = ["test-time"]
 
 [[crates]]
 name = "render-api"
@@ -615,8 +615,8 @@ forbidden_dependencies = ["asset-compiler"]
 [[crates]]
 name = "cinnabar-ios"
 path = "packaging/ios/client"
-allowed_dependencies = ["app", "diagnostics", "launcher", "shaderpack"]
-forbidden_dependencies = ["asset-compiler"]
+# iOS starts no other process, so this host alone links the compiler and hands it to `first-run`.
+allowed_dependencies = ["app", "asset-compiler", "assets", "diagnostics", "first-run", "launcher", "shaderpack", "test-time"]
 
 [[crates]]
 name = "sim"
@@ -1125,6 +1125,12 @@ path = "crates/gameplay/src/movement/physics.rs"
 owner = "LocalPhysicsController"
 owned_type = "PlayerState"
 
+# The same predicted state, as each retained tick started with it.
+[[module_boundaries.ownership_exceptions]]
+path = "crates/gameplay/src/movement/physics/controller_frame.rs"
+owner = "FrameEntry"
+owned_type = "PlayerState"
+
 [[module_boundaries]]
 path = "crates/client-session/src"
 forbidden_modules = ["pack_compiler", "pack_compile_input", "pack_entity_compiler", "pack_font_compiler", "pack_runtime", "cinnabar", "bevy", "render", "client_ui", "gameplay", "chunk_pipeline", "UiRuntime", "MovementTicker"]
@@ -1232,6 +1238,11 @@ path = "crates/diagnostics/src/rate.rs"
 exports = [
     "tracing",
 ]
+
+# Browser preferences use the scale types from the launcher menu without a direct UI dependency.
+[[reexport_allowances]]
+path = "crates/launcher/src/lib.rs"
+exports = ["ui::GuiScaleModifier", "ui::GuiScalePercent"]
 
 # Admitted wire records for consumers that may not depend on `protocol`: `chunk-pipeline`
 # production and `player-state`. Remove an export when neither names it.
@@ -2063,11 +2074,6 @@ reason = "Compiler fixture needs a concrete registered item stack."
 path = "tools/devtool/src/capture.rs"
 literal = "target"
 reason = "Cargo JSON message schema field identifying the built artifact."
-
-[[identifier_literal_exceptions]]
-path = "tools/devtool/src/ci.rs"
-literal = "cinnabar"
-reason = "Cargo workspace package name in the checked CI package-policy table."
 
 [[identifier_literal_exceptions]]
 path = "tools/dist/src/lib.rs"

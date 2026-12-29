@@ -3,7 +3,9 @@
 use sim::{CollisionWorld, MovementInput, PlayerState, Vec3, WorldQueryError};
 
 use crate::movement::ModeIntent;
-use crate::movement::vehicle::{CorrectedSeat, VehicleCorrection, VehiclePrediction};
+use crate::movement::vehicle::{
+    CorrectedSeat, RiderControls, VehicleCorrection, VehiclePrediction,
+};
 
 /// Where seating moved the rider this tick.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -14,8 +16,8 @@ pub(super) struct Seated {
     pub delta: [f32; 3],
 }
 
-/// Seats the rider on the boat it steers, predicting the boat's tick, or else on the
-/// mount's streamed seat. Returns where seating moved the rider. A steered boat whose
+/// Seats the rider on the vehicle it steers, predicting the vehicle's tick, or else on the
+/// mount's streamed seat. Returns where seating moved the rider. A steered vehicle whose
 /// terrain is unavailable fails the tick through `tick_error` rather than seating the rider
 /// elsewhere.
 pub(super) fn seat_rider(
@@ -31,9 +33,13 @@ pub(super) fn seat_rider(
         .processed_controls()
         .move_vector
         .map(|axis| axis as f32);
-    // The forward key rows at full power even where a diagonal shortens the move vector.
-    let forward = if forward_down { 1.0 } else { forward };
-    let seat = match vehicle.step(intent.vehicle, [strafe, forward], world) {
+    let controls = RiderControls {
+        move_vector: [strafe, forward],
+        forward_down,
+        yaw: input.yaw_degrees as f32,
+        jump_down: input.jumping,
+    };
+    let seat = match vehicle.step(state.tick, intent.vehicle, controls, world) {
         // The tick retains the predicted seat, so a player replay seats the rider there.
         Ok(Some(seat)) => Some(*intent.ride_seat.insert(seat)),
         Ok(None) => intent.ride_seat,
@@ -100,8 +106,13 @@ impl super::LocalPhysicsController {
         self.vehicle.finish_interpolation();
     }
 
-    /// Forgets the steered boat's prediction; the next steered tick starts a new one. A new
-    /// session's boat, even one with the old ids, starts its own prediction.
+    /// Ends the ride on the steered boat, which goes on from it if the player boards it again.
+    pub(in crate::movement) fn leave_vehicle(&mut self) {
+        self.vehicle.leave();
+    }
+
+    /// Forgets the steered boat's prediction and the boats left before it. A new session's or
+    /// dimension's boat, even one with the old ids, starts its own prediction.
     pub fn end_vehicle_prediction(&mut self) {
         self.vehicle.reset();
     }
@@ -200,12 +211,14 @@ mod tests {
                     width: 1.4,
                     height: 0.455,
                     height_offset: 0.375,
-                },
+                }
+                .into(),
                 position: [0.5, 0.375, 0.5],
                 yaw: 0.0,
                 velocity: [0.0; 3],
                 seat: [0.0; 3],
                 revision: client_world::VehicleRevision { pose: 0, motion: 0 },
+                placed_at: 0,
             },
             100,
         );
@@ -235,12 +248,14 @@ mod tests {
                         width: 1.4,
                         height: 0.455,
                         height_offset: 0.375,
-                    },
+                    }
+                    .into(),
                     position: [99.95, 0.375, 0.5],
                     yaw: 0.0,
                     velocity: [0.6, 0.0, 0.0],
                     seat: [0.0, 0.0, 0.0],
                     revision: client_world::VehicleRevision { pose: 0, motion: 0 },
+                    placed_at: 0,
                 }),
                 ..ModeIntent::default()
             },
@@ -291,12 +306,14 @@ mod tests {
                         width: 1.4,
                         height: 0.455,
                         height_offset: 0.375,
-                    },
+                    }
+                    .into(),
                     position: [10_000_000.0, 0.375, 0.5],
                     yaw: 0.0,
                     velocity: [0.6, 0.0, 0.0],
                     seat: [0.0, 0.0, 0.0],
                     revision: client_world::VehicleRevision { pose: 1, motion: 0 },
+                    placed_at: 0,
                 }),
                 ..ModeIntent::default()
             },
@@ -325,12 +342,14 @@ mod tests {
                 width: 1.4,
                 height: 0.455,
                 height_offset: 0.375,
-            },
+            }
+            .into(),
             position: [99.0, 0.375, 0.5],
             yaw: 0.0,
             velocity: [0.3, 0.0, 0.0],
             seat: [0.0, 0.0, 0.0],
             revision: Default::default(),
+            placed_at: 0,
         };
         let mut committed = false;
         for _ in 0..20 {
@@ -361,27 +380,29 @@ mod tests {
         panic!("the boat never reached the unloaded terrain");
     }
 
-    /// A boat teleported by the server restarts its prediction at the new pose, and its rider
-    /// renders there at once rather than easing across the jump.
+    /// A rider who changes boats renders on the new one at once rather than easing across, while
+    /// a server move of the same boat carries its rider a third of the way.
     #[test]
-    fn a_teleported_boat_s_rider_renders_at_the_new_seat() {
+    fn another_boat_s_rider_renders_at_the_new_seat() {
         let mut physics = super::super::LocalPhysicsController::default();
         physics.reanchor_network_position([0.5, protocol::PLAYER_NETWORK_OFFSET, 0.5], 100, true);
-        let boat = |x: f32, pose: u64| SteeredVehicle {
+        let boat = |x: f32, unique_id: i64, pose: u64| SteeredVehicle {
             runtime_id: 7,
-            unique_id: -7,
+            unique_id,
             body: sim::BoatBody {
                 width: 1.4,
                 height: 0.455,
                 height_offset: 0.375,
-            },
+            }
+            .into(),
             position: [x, 0.375, 0.5],
             yaw: 0.0,
             velocity: [0.0; 3],
             seat: [0.0, 0.0, 0.0],
             revision: client_world::VehicleRevision { pose, motion: 0 },
+            placed_at: 0,
         };
-        for vehicle in [boat(0.5, 0), boat(0.5, 0), boat(20.5, 1)] {
+        let mut advance = |vehicle| {
             let ride = crate::movement::PhysicsSampleContext {
                 mode_intent: ModeIntent {
                     ride: Some(crate::movement::RideKind::Boat),
@@ -397,10 +418,16 @@ mod tests {
                 &Ground,
             );
             assert_eq!(frame.completed_ticks, 1);
-        }
-        assert_eq!(physics.tick_alpha(), 0.0);
-        let feet = physics.render_feet_position().unwrap();
-        assert!((feet[0] - 20.5).abs() < 0.1, "{feet:?}");
+            assert_eq!(physics.tick_alpha(), 0.0);
+            let seat = physics.state().unwrap().position.x;
+            (seat, physics.render_feet_position().unwrap()[0])
+        };
+        advance(boat(0.5, -7, 0));
+        advance(boat(0.5, -7, 0));
+        let (seat, _) = advance(boat(6.5, -7, 1));
+        assert!((seat - 2.5).abs() < 0.1, "{seat}");
+        let (_, drawn) = advance(boat(20.5, -8, 1));
+        assert!((drawn - 20.5).abs() < 0.1, "{drawn}");
     }
 
     /// [`Ground`] whose terrain beyond x = 100 loads once `loaded` is set.
@@ -425,28 +452,30 @@ mod tests {
         }
     }
 
-    /// A boat teleported into terrain that is still loading restarts at the new pose once its
-    /// tick runs, and its rider renders there rather than easing from the old pose.
+    /// Boarding another boat in terrain that is still loading starts there once its tick runs, and
+    /// the rider renders there rather than easing from the old boat.
     #[test]
-    fn a_teleport_into_loading_terrain_still_restarts_the_rider_at_the_new_seat() {
+    fn a_boat_in_loading_terrain_still_starts_its_rider_at_the_new_seat() {
         let world = LoadingGround {
             loaded: std::cell::Cell::new(false),
         };
         let mut physics = super::super::LocalPhysicsController::default();
         physics.reanchor_network_position([0.5, protocol::PLAYER_NETWORK_OFFSET, 0.5], 100, true);
-        let boat = |x: f32, pose: u64| SteeredVehicle {
+        let boat = |x: f32, unique_id: i64, pose: u64| SteeredVehicle {
             runtime_id: 7,
-            unique_id: -7,
+            unique_id,
             body: sim::BoatBody {
                 width: 1.4,
                 height: 0.455,
                 height_offset: 0.375,
-            },
+            }
+            .into(),
             position: [x, 0.375, 0.5],
             yaw: 0.0,
             velocity: [0.0; 3],
             seat: [0.0, 0.0, 0.0],
             revision: client_world::VehicleRevision { pose, motion: 0 },
+            placed_at: 0,
         };
         let advance = |physics: &mut super::super::LocalPhysicsController, vehicle| {
             let ride = crate::movement::PhysicsSampleContext {
@@ -465,11 +494,11 @@ mod tests {
             )
         };
         for _ in 0..2 {
-            assert_eq!(advance(&mut physics, boat(0.5, 0)).completed_ticks, 1);
+            assert_eq!(advance(&mut physics, boat(0.5, -7, 0)).completed_ticks, 1);
         }
-        assert!(advance(&mut physics, boat(150.5, 1)).blocked.is_some());
+        assert!(advance(&mut physics, boat(150.5, -8, 0)).blocked.is_some());
         world.loaded.set(true);
-        assert_eq!(advance(&mut physics, boat(150.5, 1)).completed_ticks, 1);
+        assert_eq!(advance(&mut physics, boat(150.5, -8, 0)).completed_ticks, 1);
         assert_eq!(physics.tick_alpha(), 0.0);
         let feet = physics.render_feet_position().unwrap();
         assert!((feet[0] - 150.5).abs() < 0.1, "{feet:?}");
@@ -484,12 +513,14 @@ mod tests {
                 width: 1.4,
                 height: 0.455,
                 height_offset: 0.375,
-            },
+            }
+            .into(),
             position: [0.5, 0.375, 0.5],
             yaw: 0.0,
             velocity: [0.0; 3],
             seat: [0.0, -0.2, 0.0],
             revision: client_world::VehicleRevision { pose: 0, motion: 0 },
+            placed_at: 0,
         };
         let diagonal = MovementInput {
             forward: std::f64::consts::FRAC_1_SQRT_2,
@@ -498,7 +529,12 @@ mod tests {
         };
         let strafe = diagonal.processed_controls().move_vector[0] as f32;
         let expected = VehiclePrediction::default()
-            .step(Some(steered), [strafe, 1.0], &Ground)
+            .step(
+                0,
+                Some(steered),
+                RiderControls::steering([strafe, 1.0]),
+                &Ground,
+            )
             .unwrap();
         let mut intent = ModeIntent {
             vehicle: Some(steered),
@@ -527,12 +563,14 @@ mod tests {
                     width: 1.4,
                     height: 0.455,
                     height_offset: 0.375,
-                },
+                }
+                .into(),
                 position: [0.5, 0.375, 0.5],
                 yaw: 0.0,
                 velocity: [0.0; 3],
                 seat: [0.0, -0.2, 0.0],
                 revision: client_world::VehicleRevision { pose: 0, motion: 0 },
+                placed_at: 0,
             }),
             // The streamed seat sampled before the tick, which replay must not reuse.
             ride_seat: Some([9.0, 9.0, 9.0]),

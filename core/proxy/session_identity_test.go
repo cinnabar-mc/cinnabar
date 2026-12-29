@@ -4,15 +4,20 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"math"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/hashimthearab/rust-mcbe/core/authcache"
 	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/device"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/login"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
+	"golang.org/x/oauth2"
 )
 
 func TestSessionDialerDerivesSelfSignedIDFromCoreDevice(t *testing.T) {
@@ -71,6 +76,7 @@ func TestSessionDialerDerivesSelfSignedIDFromCoreDevice(t *testing.T) {
 			profile.Apply(&want)
 			want.SelfSignedID = ""
 			want.MarkClaims("SelfSignedId")
+			slices.Sort(want.ClaimOrder)
 			wantJSON, err := json.Marshal(want)
 			if err != nil {
 				t.Fatal(err)
@@ -205,5 +211,123 @@ func TestSessionDialerSelfSignedIDVectors(t *testing.T) {
 			}
 			assertSessionDialerSelfSignedID(t, downstream, test.want)
 		})
+	}
+}
+
+// TestSessionLoginClaimsAreSortedAndHashTheWindowsDevice pins the claim order and Win32 device ID a
+// server receives from a signed-in player, with and without a host's nonce.
+func TestSessionLoginClaimsAreSortedAndHashTheWindowsDevice(t *testing.T) {
+	t.Parallel()
+	// The saved ID has a random UUID's version and variant digits.
+	profile := device.Profile{OS: protocol.DeviceWin32, Model: "Fixture", ID: "0f0f0f0f0f0f4f0f8f0f0f0f0f0f0f0f"}
+	request := testSessionConnect(t)
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(request.ClientData, &fields); err != nil {
+		t.Fatal(err)
+	}
+	// The Rust client sends sorted claims, an empty PlayFabId and no device claims.
+	fields["PlayFabId"], fields["ProfileHash"] = json.RawMessage(`""`), json.RawMessage(`""`)
+	for _, name := range []string{"SkinId", "UIProfile", "ThirdPartyName"} {
+		if _, ok := fields[name]; !ok {
+			fields[name] = json.RawMessage(`""`)
+		}
+	}
+	fields["UIProfile"] = json.RawMessage(`0`)
+	for _, name := range []string{"DefaultInputMode", "DeviceId", "DeviceModel", "DeviceOS", "SelfSignedId"} {
+		delete(fields, name)
+	}
+	request.ClientData, _ = json.Marshal(fields)
+	for _, nonce := range []string{"", "host-nonce"} {
+		downstream, err := newSessionDownstream(request, &profile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data := downstream.ClientData()
+		data.Nonce = nonce
+		downstream.signedIn.apply(&data)
+		encoded, err := json.Marshal(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var sent login.ClientData
+		if err := json.Unmarshal(encoded, &sent); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.IsSorted(sent.ClaimOrder) {
+			t.Errorf("nonce %q: login claims are not sorted: %v", nonce, sent.ClaimOrder)
+		}
+		if slices.Contains(sent.ClaimOrder, "Nonce") != (nonce != "") || sent.Nonce != nonce {
+			t.Errorf("nonce %q: sent %q", nonce, sent.Nonce)
+		}
+		if want := login.DeviceID("3703a2559ac9fc438feb1f8f169be00b"); sent.DeviceID != want {
+			t.Errorf("login device ID = %q, want %q", sent.DeviceID, want)
+		}
+	}
+}
+
+// Local worlds and LAN hosts key an offline player's save by SelfSignedId, so an offline login claims the
+// saved IDs that value has always been derived from, whatever a signed-in login would claim.
+func TestOfflineLoginKeepsTheSavedIdentity(t *testing.T) {
+	const native = "cce5c55d799a14039c0f3ead28b87e53"
+	profile := device.Profile{OS: protocol.DeviceWin32, Model: "Fixture", ID: "00112233445566778899aabbccddeeff"}
+	request := testSessionConnect(t)
+	var input login.ClientData
+	if err := json.Unmarshal(request.ClientData, &input); err != nil {
+		t.Fatal(err)
+	}
+	input.ClientRandomID = 0x0102030405060708
+	request.ClientData, _ = json.Marshal(input)
+	for _, nativeID := range []login.DeviceID{"", native} {
+		server := &sessionServer{device: &profile, loginDeviceID: nativeID}
+		downstream, err := server.newDownstream(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data := downstream.ClientData()
+		if want := authcache.OfflineIdentity(profile, data.ThirdPartyName); downstream.identity != want {
+			t.Errorf("native ID %q: offline identity = %+v, want %+v", nativeID, downstream.identity, want)
+		}
+		assertSessionDialerSelfSignedID(t, downstream, "838a88a9-913f-32d3-8ab3-a5dc55cc55a0")
+	}
+}
+
+// encoding/json reads a claim whatever its case, so a client's variant spelling must not survive next to
+// the claim the core writes: a server could read either.
+func TestSessionLoginWritesEachClaimUnderOneName(t *testing.T) {
+	t.Parallel()
+	profile := device.Profile{OS: protocol.DeviceWin32, Model: "Fixture", ID: "00112233445566778899aabbccddeeff"}
+	request := testSessionConnect(t)
+	request.ClientData = append([]byte(`{"profilehash":"stale","SELFSIGNEDID":"stale","deviceId":"stale","clientrandomid":3,"Unknownclaim":7,`), request.ClientData[1:]...)
+	for name, claimed := range map[string]*device.Profile{"core device": &profile, "client device": nil} {
+		downstream, err := newSessionDownstream(request, claimed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		account := oauth2.StaticTokenSource(&oauth2.Token{AccessToken: "unused"})
+		target := &resolvedUpstreamTarget{address: "play.example.net:19132"}
+		dialer := localHopDialer(target, target.address, newUpstreamDialerForAdmission(downstream, account, nil, nil, false), account)
+		read := func(*authcache.Account, context.Context) (string, error) { return "persona", nil }
+		claimProfileHash(t.Context(), &dialer.ClientData, nil, read, slog.New(slog.DiscardHandler))
+		encoded, err := json.Marshal(dialer.ClientData)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var sent map[string]any
+		if err := json.Unmarshal(encoded, &sent); err != nil {
+			t.Fatal(err)
+		}
+		folded := map[string]string{}
+		for claim := range sent {
+			if other, ok := folded[strings.ToLower(claim)]; ok {
+				t.Errorf("%s: login sends both %s and %s", name, claim, other)
+			}
+			folded[strings.ToLower(claim)] = claim
+		}
+		if sent["ProfileHash"] != "persona" || sent["SelfSignedId"] != "" || sent["ClientRandomId"] == nil || sent["DeviceId"] == nil {
+			t.Errorf("%s: login lost a claim: %s", name, encoded)
+		}
+		if sent["Unknownclaim"] != 7.0 {
+			t.Errorf("%s: login lost an unknown claim", name)
+		}
 	}
 }

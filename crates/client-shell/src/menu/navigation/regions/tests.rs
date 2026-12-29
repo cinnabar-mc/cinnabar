@@ -1,5 +1,18 @@
 use super::*;
-use launcher::menu::MenuScreen;
+use launcher::menu::{
+    MenuScreen,
+    server_list::{ServerGroup, ServerRow},
+};
+
+/// A row of the saved section.
+fn saved(index: usize) -> ServerRow {
+    ServerRow::new(ServerGroup::Saved, index)
+}
+
+/// A row of the featured section.
+fn featured(index: usize) -> ServerRow {
+    ServerRow::new(ServerGroup::Featured, index)
+}
 
 fn rect(x0: f32, y0: f32, x1: f32, y1: f32) -> UiRect {
     UiRect::new(UiPoint::new(x0, y0).unwrap(), UiPoint::new(x1, y1).unwrap()).unwrap()
@@ -51,12 +64,12 @@ fn layout(scroll: (bool, bool)) -> FocusRegions {
             rect(200.0, 0.0, 300.0, 20.0),
         ),
         target(
-            MenuAction::SelectSaved(0),
+            MenuAction::SelectServer(saved(0)),
             LIST,
             rect(0.0, 30.0, 100.0, 50.0),
         ),
         target(
-            MenuAction::SelectSaved(1),
+            MenuAction::SelectServer(saved(1)),
             LIST,
             rect(0.0, 50.0, 100.0, 70.0),
         ),
@@ -100,11 +113,11 @@ fn step(
 fn a_column_stops_at_its_last_control() {
     let mut regions = layout((false, false));
     assert_eq!(
-        step(&mut regions, MenuAction::SelectSaved(0), DOWN),
-        Step::Move(MenuAction::SelectSaved(1))
+        step(&mut regions, MenuAction::SelectServer(saved(0)), DOWN),
+        Step::Move(MenuAction::SelectServer(saved(1)))
     );
     assert_eq!(
-        step(&mut regions, MenuAction::SelectSaved(1), DOWN),
+        step(&mut regions, MenuAction::SelectServer(saved(1)), DOWN),
         Step::Hold
     );
     assert_eq!(regions.take_scroll(), None);
@@ -163,15 +176,15 @@ fn a_row_walks_left_and_right_and_stops_at_its_ends() {
 fn left_and_right_return_to_the_control_last_focused_in_a_region() {
     let mut regions = layout((false, false));
     assert_eq!(
-        step(&mut regions, MenuAction::SelectSaved(1), RIGHT),
+        step(&mut regions, MenuAction::SelectServer(saved(1)), RIGHT),
         Step::Move(MenuAction::PlaySaved(0))
     );
     assert_eq!(
         step(&mut regions, MenuAction::PlaySaved(0), LEFT),
-        Step::Move(MenuAction::SelectSaved(1))
+        Step::Move(MenuAction::SelectServer(saved(1)))
     );
     assert_eq!(
-        step(&mut regions, MenuAction::SelectSaved(1), LEFT),
+        step(&mut regions, MenuAction::SelectServer(saved(1)), LEFT),
         Step::Hold
     );
 }
@@ -181,7 +194,7 @@ fn down_from_a_tab_enters_the_region_beneath_it() {
     let mut regions = layout((false, false));
     assert_eq!(
         step(&mut regions, MenuAction::Navigate(MenuScreen::Play), DOWN),
-        Step::Move(MenuAction::SelectSaved(0))
+        Step::Move(MenuAction::SelectServer(saved(0)))
     );
     assert_eq!(
         step(
@@ -273,17 +286,17 @@ fn another_servers_details_start_again_at_play() {
     let regions_for = |regions: &mut FocusRegions, server: usize| {
         let targets = [
             target(
-                MenuAction::SelectFeatured(0),
+                MenuAction::SelectServer(featured(0)),
                 LIST,
                 rect(0.0, 30.0, 100.0, 50.0),
             ),
             target(
-                MenuAction::SelectFeatured(1),
+                MenuAction::SelectServer(featured(1)),
                 LIST,
                 rect(0.0, 50.0, 100.0, 70.0),
             ),
             target(
-                MenuAction::PlayFeatured(server),
+                MenuAction::PlayCatalog(featured(server)),
                 DETAILS,
                 rect(150.0, 40.0, 300.0, 60.0),
             ),
@@ -299,18 +312,18 @@ fn another_servers_details_start_again_at_play() {
     regions_for(&mut regions, 0);
     assert_eq!(
         step(&mut regions, activity, LEFT),
-        Step::Move(MenuAction::SelectFeatured(0))
+        Step::Move(MenuAction::SelectServer(featured(0)))
     );
     assert_eq!(
-        step(&mut regions, MenuAction::SelectFeatured(0), RIGHT),
+        step(&mut regions, MenuAction::SelectServer(featured(0)), RIGHT),
         Step::Move(activity),
         "the same server's details keep their place"
     );
     step(&mut regions, activity, LEFT);
     regions_for(&mut regions, 1);
     assert_eq!(
-        step(&mut regions, MenuAction::SelectFeatured(0), RIGHT),
-        Step::Move(MenuAction::PlayFeatured(1)),
+        step(&mut regions, MenuAction::SelectServer(featured(0)), RIGHT),
+        Step::Move(MenuAction::PlayCatalog(featured(1))),
         "another server's details start at Play"
     );
 }

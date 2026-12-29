@@ -98,7 +98,7 @@ open = ["native bucket composition", "full-frame acceptance"]
 
 [[area]]
 title = "Graphics API startup recovery"
-built = "Backend policy, driver blocklist, crash sentinel, restart-only Video override and a menu notice on fallback. Windows offers OpenGL explicitly, Linux requires Vulkan, and Android Auto tries Vulkan before GLES. `WGPU_BACKEND` stays strict."
+built = "Backend policy, driver blocklist, crash sentinel, restart-only Video override and a menu notice on fallback. Windows offers OpenGL explicitly, Linux requires Vulkan, and Android Auto tries Vulkan before GLES. Android and Windows Vulkan stay under crash recovery until the world pipelines compile. `WGPU_BACKEND` stays strict."
 open = [
     "OpenGL on Windows hardware",
     "hardware crash reproduction, Android lifecycle and rendered Video acceptance",
@@ -106,7 +106,7 @@ open = [
 
 [[area]]
 title = "Graphics adapter selection"
-built = "Adapters rank by power preference, device type, backend order and blocklist; failures advance through all candidates with one retry, and cancelled startups write no sentinel."
+built = "Adapters rank by power preference, device type, backend order and blocklist, then the winning GPU starts with its measured API if it has one (Vulkan on AMD Polaris under Windows); failures advance through all candidates with one retry, and cancelled startups write no sentinel."
 
 # Lighting, sky, fog and weather
 [[gap]]
@@ -172,6 +172,14 @@ gate = "P2.7-ATMOSPHERE"
 paths = ["crates/render-scene/src/lighting.rs", "crates/launcher/src/menu/settings_options/definitions.rs"]
 summary = "Vanilla dynamic light is a lightmap prototype: its 2-8 block curve is an approximation, colour is fixed, nothing occludes it, and the first-person hand and shader packs lack it."
 closes_when = "A version-matched reference sets the curve, and texture contrast, source blending and cost pass."
+
+[[gap]]
+id = "rendering-filtered-lightmap"
+kind = "unverified"
+gate = "P2.7-ATMOSPHERE"
+paths = ["crates/render/src/lighting.wesl", "crates/render/src/lightmap_texture.rs"]
+summary = "Hardware lightmap filtering lacks matched retail captures and target GPU timings on DX12, Vulkan and Metal."
+closes_when = "Paired day, night and torchlight views confirm the filtered colours and record opaque terrain and actor GPU times on each backend."
 
 [[gap]]
 id = "rendering-lighting-transfer"
@@ -425,6 +433,22 @@ closes_when = "A low-memory desktop GPU recovers its tiles."
 
 # Presentation, pacing and memory
 [[gap]]
+id = "rendering-video-defaults"
+kind = "unverified"
+gate = "P5.7-PARITY-PERF"
+paths = ["crates/ui/src/settings.rs", "crates/render-api/src/vsync.rs", "docs/reference/rendering.md"]
+summary = "The 1× MSAA default and platform VSync defaults lack version-matched comparisons with retail Bedrock on Windows, Android and iOS."
+closes_when = "A comparison of first-run captures from Cinnabar and version-matched retail Bedrock records both clients’ MSAA and VSync defaults on all three platforms."
+
+[[gap]]
+id = "rendering-two-sample-edges"
+kind = "unverified"
+gate = "P5.7-PARITY-PERF"
+paths = ["crates/render/src/scene_target/resolve_lut.rs", "crates/render/src/ui_composite.wgsl"]
+summary = "Full-client 2× MSAA edge colour and frame times during HUD coverage changes remain unverified on Polaris."
+closes_when = "Matched DX12 and Vulkan captures show stable terrain edges and frame times across direct and fused HUD presentation."
+
+[[gap]]
 id = "rendering-render-resolution"
 kind = "unmeasured"
 gate = "P5.7-PARITY-PERF"
@@ -487,6 +511,14 @@ gate = "P5.7-PARITY-PERF"
 paths = ["crates/render/src/present_mode.rs"]
 summary = "Windowed DX12 with VSync off still hitches while DXGI holds the swap chain's latency handle, for an unconfirmed reason."
 closes_when = "PresentMon shows whether Windows or the GPU retired the two preceding presents late, and the hitch is gone."
+
+[[gap]]
+id = "rendering-uncapped-input-pacing"
+kind = "unmeasured"
+gate = "P5.7-PARITY-PERF"
+paths = ["crates/render/src/input_pacing.rs", "crates/render/src/input_pacing/wait.rs", "crates/render/src/device_poll.rs"]
+summary = "Input pacing's stall handling, early wakes and device poll have no before and after capture on an uncapped, CPU-bound DX12 client."
+closes_when = "A Windows capture records input_pacing_wait, render_tail and their p99."
 
 [[gap]]
 id = "rendering-late-swapchain-acquire"
@@ -707,6 +739,13 @@ kind = "unverified"
 paths = ["crates/launcher/src/graphics_backend.rs"]
 summary = "The Intel rule ranks a flagged driver above WARP and ignores unreadable versions, the NVIDIA Vulkan bound of 430 has no vanilla counterpart, and neither has run on affected hardware."
 closes_when = "Both run on affected drivers."
+
+[[gap]]
+id = "rendering-gpu-api-preference"
+kind = "unmeasured"
+paths = ["crates/launcher/src/graphics_backend/preference.rs"]
+summary = "Vulkan first on AMD Polaris rests on one Radeon RX 570, Vega, RDNA, Intel and Qualcomm GPUs keep DX12 without a comparison, and Auto's choice and warm-up recovery have not run on Polaris hardware."
+closes_when = "Each family has a matched DX12 and Vulkan run, and a Polaris machine starts with Vulkan and recovers to DX12."
 
 [[gap]]
 id = "rendering-warp-fallback"

@@ -9,6 +9,7 @@ use client_interaction::{
     movement::{LocomotionState, MovementTicker},
     survival_mining::SurvivalMiningRuntime,
 };
+use client_presentation::local_player::InteractionOriginSnapshot;
 use gameplay::survival_mining::{
     BlockBreakingAuthority, DestroyTarget, target::DestroyObservation,
 };
@@ -70,19 +71,20 @@ impl HeldMining {
         }
     }
 
-    /// Picks the block under the crosshair, or under the mod's point.
+    /// Picks the block along `origin`, or under the mod's point.
     pub fn observe(
         &self,
         player: &client_state::PlayerRuntime,
         context: &MeleeContext,
         movement: &MovementTicker,
+        origin: &InteractionOriginSnapshot,
     ) -> Option<DestroyObservation> {
         let input = context.input.snapshot()?;
-        let mut origin = (*context.origin).clone();
+        let mut origin = origin.clone();
         if let Some(point) = self.requested
             && let Some(ray) = origin.outbound_ray()
         {
-            origin.assist_direction(Vec3::from_array(point) - ray.origin());
+            origin.redirect(Vec3::from_array(point) - ray.origin());
         }
         observe_destroy_target(
             player,
@@ -99,6 +101,11 @@ impl HeldMining {
             (input.authority_generation, input.frame_sequence),
             movement.position_authority_identity().1,
         )
+    }
+
+    /// Whether a mod's point aims the mining instead of the player.
+    pub const fn mod_aimed(&self) -> bool {
+        self.requested.is_some()
     }
 
     /// Whether a picked block is the one a mod asked for, when it asked for one.
@@ -121,6 +128,9 @@ pub(super) fn allows_start(
     item_use: &ItemUseRuntime,
     movement: &MovementTicker,
 ) -> bool {
+    if context.selection_pending() {
+        return false;
+    }
     context.ordered.as_deref().is_none_or(|ordered| {
         !ordered.maintenance_pending(&context.input)
             && !crate::ordered_interactions::release_pending(item_use, movement)
@@ -172,7 +182,9 @@ pub(crate) fn predict_held_break(
     {
         return;
     }
-    let Some(DestroyObservation::Target(block)) = held.observe(&player, &context, &movement) else {
+    let Some(DestroyObservation::Target(block)) =
+        held.observe(&player, &context, &movement, &context.origin)
+    else {
         return;
     };
     if !held.accepts(&block) {

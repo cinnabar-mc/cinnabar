@@ -734,3 +734,63 @@ fn coalesced_tap_on_a_second_binding_keeps_the_held_binding() {
     });
     assert!(second.phases[Action::Attack as usize].held);
 }
+
+#[test]
+fn act_use_is_one_filter_decision_and_never_a_hold_or_pulse() {
+    for accepted in [Some(true), Some(false), None] {
+        let mut input = ordered([false; 2], &[]);
+        let mut state = ActionFilterState::default();
+        let pulses = state.filter_with_tap(&mut input, Some(1), 0, [false; 2], true, |f| {
+            assert_eq!(
+                f.transitions,
+                [ActionTransition {
+                    action: FilterAction::ItemUse,
+                    kind: TransitionKind::Repeat,
+                    held_after: false,
+                }]
+            );
+            accepted.and_then(|accept| decide(&[accept], [false; 2]))
+        });
+        assert_eq!(pulses, [false; 2]);
+        let expected = ordered(
+            [false; 2],
+            if accepted == Some(true) {
+                &[(Action::Use, true), (Action::Use, false)]
+            } else {
+                &[]
+            },
+        );
+        assert_eq!(input.phases, expected.phases);
+        assert_eq!(
+            input.ordered.unwrap().events(),
+            expected.ordered.unwrap().events()
+        );
+        let mut next = ordered([false; 2], &[]);
+        state.filter(&mut next, Some(1), 1, [false; 2], |_| {
+            panic!("no retained release")
+        });
+        assert_eq!(next.phases[Action::Use as usize], ActionPhase::default());
+    }
+}
+
+#[test]
+fn act_use_yields_to_physical_edges_and_holds() {
+    for (held, edges) in [
+        (false, vec![(Action::Use, true)]),
+        (true, vec![]),
+        (true, vec![(Action::Use, false)]),
+    ] {
+        let mut input = ordered([false, held], &edges);
+        let expected = input.phases;
+        ActionFilterState::default().filter_with_tap(
+            &mut input,
+            None,
+            0,
+            [false; 2],
+            true,
+            |_| unreachable!(),
+        );
+        assert_eq!(input.phases, expected);
+        assert_eq!(input.ordered.unwrap().events().len(), edges.len());
+    }
+}

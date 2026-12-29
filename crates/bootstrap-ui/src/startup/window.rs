@@ -345,7 +345,7 @@ mod tests {
     fn loading_artwork_honors_the_saved_menu_scale_offset() {
         let size = LogicalSize::new(1280.0, 720.0);
         let preferences = crate::Preferences {
-            gui_scale_offset: -1,
+            gui_scale: ui::GuiScaleModifier::LegacyOffset(-1),
             ..Default::default()
         };
         for density in [1.0, 2.0] {
@@ -392,5 +392,28 @@ mod tests {
         };
         assert!(!reveal.due(start + Duration::from_secs(1), true));
         assert!(!reveal.revealed);
+    }
+
+    #[test]
+    fn loading_artwork_rem_handles_percentage_extremes() {
+        use ui::{GuiScaleModifier, GuiScalePercent};
+
+        for (size, optimal) in [
+            (LogicalSize::new(180.0, 120.0), 1.0),
+            (LogicalSize::new(3840.0, 2160.0), 8.0),
+        ] {
+            for value in [1, 2, 50, 100, 150, 200] {
+                let preferences = crate::Preferences {
+                    gui_scale: GuiScaleModifier::Percent(GuiScalePercent::new(value).unwrap()),
+                    ..Default::default()
+                };
+                let expected = (optimal * f32::from(value) / 100.0).max((optimal * 0.5).ceil())
+                    * ui::oreui_theme::GUI_PIXELS_PER_REM;
+                let physical = size.to_physical(1.0);
+                let scale = artwork_scale(size, 1.0, &preferences);
+                assert_eq!(preferences.rem(physical), expected);
+                assert!(scale.is_finite() && scale > 0.0);
+            }
+        }
     }
 }

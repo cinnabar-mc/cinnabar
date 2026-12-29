@@ -53,3 +53,27 @@ fn a_rename_that_never_succeeds_keeps_the_old_blob_and_no_temporary_file() {
         assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
     }
 }
+
+#[test]
+fn a_directory_destination_fails_without_retrying_access_denied() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("carrier");
+    fs::create_dir(&dir).unwrap();
+    let (attempts, waits) = (Cell::new(0), Cell::new(0));
+    let result = write_blob_with(
+        &dir,
+        b"new",
+        |_, _| {
+            attempts.set(attempts.get() + 1);
+            Err(io::Error::from_raw_os_error(5))
+        },
+        |_| waits.set(waits.get() + 1),
+    );
+    let Err(AssetError::Io { source, .. }) = result else {
+        panic!("a directory destination must fail");
+    };
+    assert_eq!(source.raw_os_error(), Some(5));
+    assert_eq!((attempts.get(), waits.get()), (1, 0));
+    assert!(dir.is_dir());
+    assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
+}

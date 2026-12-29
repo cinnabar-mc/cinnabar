@@ -33,7 +33,7 @@ pub mod item_renderer;
 mod ownership_tests;
 pub mod pack_catalog;
 mod paint_bounds;
-pub use paint_bounds::{PaintBounds, PaintObserver};
+pub use paint_bounds::{PaintBounds, PaintObserver, PaintSelection};
 pub mod layout_task;
 mod paint_transform;
 pub mod pixel_snap;
@@ -410,6 +410,7 @@ impl FormEngine {
         art.view = Some(view);
         let px = frame.metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
         let dpi_scale = frame.metrics.dpi_scale.get();
+        let font = frame.font.identity().carrier_sha256;
         let text = frame.language;
         render_with(self.art(), frame, art, |env, root| {
             let key = screen_cache::ScreenKey {
@@ -421,6 +422,7 @@ impl FormEngine {
                 root,
                 px,
                 dpi_scale,
+                font,
                 text,
                 texture_metadata: env.textures.metadata_revision(),
             };
@@ -449,6 +451,7 @@ pub struct ScreenArt<'a> {
     /// Keeps this screen's sprites on the shared nearest sampler, including pack overrides.
     pub nearest_sampling: bool,
     /// Optional bounds observation of selected screen artwork, across renderer types.
+    pub select_paint: Option<PaintSelection<'a>>,
     pub paint_bounds: Option<PaintObserver<'a>>,
     /// GUI offset into the source coordinate system used for physical-pixel snapping.
     /// Cached artwork adds this before snapping each control and removes it afterward.
@@ -771,6 +774,7 @@ impl Canvas<'_> {
         node: &DrawNode,
         renderers: &mut [&mut dyn CustomRenderer],
         slot: Option<control_paint::Slot<'_>>,
+        suppressed: bool,
     ) -> Result<(), PaintError> {
         if let Draw::Sprite { texture, .. } = &node.draw
             && node
@@ -967,6 +971,7 @@ impl Canvas<'_> {
                 }
                 Draw::Custom { renderer, data } => {
                     let custom = CustomDraw {
+                        suppressed,
                         key: &node.key,
                         renderer,
                         data,

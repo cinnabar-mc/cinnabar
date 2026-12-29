@@ -174,6 +174,7 @@ impl WorldStream {
         }
         self.mesh.revisions.clear_if_current(key, generation);
         self.note_near_drawn(key.chunk());
+        self.settle_leaving_column(key.chunk());
         self.acknowledge_actor_block_syncs(key, generation);
         self.stats.publication_stages.mesh_uploads_acknowledged = self
             .stats
@@ -234,6 +235,10 @@ impl WorldStream {
     /// Advances elapsed tick state, evaluating animation once for this rendered frame.
     pub fn advance_actor_interpolation_frame(&mut self, ticks: u32) {
         self.authority.advance_actor_interpolation_frame(ticks)
+    }
+    /// Records the fraction of a tick this frame draws the advanced actors at.
+    pub fn note_drawn_actor_frame(&mut self, partial_tick: f32) {
+        self.authority.note_drawn_frame(partial_tick)
     }
     /// Re-evaluates visuals without a tick if the local view changed since the last advance.
     pub fn refresh_local_view(&mut self) {

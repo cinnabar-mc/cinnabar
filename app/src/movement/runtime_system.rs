@@ -7,7 +7,7 @@ use web_time::Instant;
 use bevy::{
     ecs::system::SystemParam,
     math::DVec3,
-    prelude::{EulerRot, Res, ResMut, Time, Vec3},
+    prelude::{Res, ResMut, Time, Vec3},
     time::Real,
 };
 use client_packs::resource_packs::PackApplication;
@@ -17,7 +17,7 @@ use semantic_input::Action;
 use {
     client_presentation::{
         camera::{AutoFly, CameraSettingsAuthority, SpectatorCamera},
-        local_player::LocalViewPose,
+        local_player::{InteractionOriginSnapshot, LocalViewPose},
     },
     client_state::{PlayerRuntime, RuntimeSettings, SemanticInputSnapshot},
     session_world::ClientWorld,
@@ -44,12 +44,13 @@ pub(crate) struct MovementSettings<'w> {
 }
 
 /// Reads the interaction owners whose item use shapes movement and whose waiting work keeps a
-/// player getting off its mount seated.
+/// player getting off its mount seated, and the ray the last drawn frame left for clicks.
 #[derive(SystemParam)]
 pub(crate) struct InteractionOwners<'w> {
     item_use: Option<Res<'w, client_interaction::item_use::ItemUseRuntime>>,
     melee: Option<Res<'w, client_interaction::melee::MeleeRuntime>>,
     block_use: Option<Res<'w, client_interaction::block_use::BlockUseRuntime>>,
+    origin: Option<Res<'w, InteractionOriginSnapshot>>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -97,6 +98,10 @@ pub(crate) fn advance_local_physics(
     let raw_movement = input.raw_movement();
     let analogue_movement = input.analogue_movement();
     let [yaw, pitch] = view_aim(&view);
+    let ray = interaction
+        .origin
+        .as_deref()
+        .and_then(InteractionOriginSnapshot::outbound_ray);
     let facts = gameplay::movement::local_facts::read(
         player.as_deref().map(|player| &**player),
         stream.authority(),
@@ -143,6 +148,10 @@ pub(crate) fn advance_local_physics(
         yaw,
         pitch,
         camera_orientation: (view.rotation() * Vec3::NEG_Z).to_array(),
+        interaction_aim: ray.map(|ray| ray.unassisted_direction().to_array()),
+        assisted_aim: ray
+            .and_then(|ray| ray.assisted_direction())
+            .map(|direction| direction.to_array()),
         input_mode,
         jump: input.phase(Action::Jump),
         sprint: input.phase(Action::Sprint),
@@ -331,11 +340,7 @@ pub(super) fn settle_passed_through_vehicle(
 
 /// The view's `[yaw, pitch]` in Bedrock degrees, as physics takes it every frame.
 fn view_aim(view: &LocalViewPose) -> [f32; 2] {
-    let (yaw, pitch, _) = view.rotation().to_euler(EulerRot::YXZ);
-    [
-        sim::wrap_degrees(180.0 - yaw.to_degrees()),
-        -pitch.to_degrees(),
-    ]
+    client_presentation::local_player::bedrock_aim(view.rotation())
 }
 
 /// Publishes retained physics while the shared presentation source resolves visual overrides.
@@ -453,26 +458,25 @@ mod tests {
             .resource_mut::<super::LocalViewPose>()
             .set_rotation(session_world::bedrock_camera_rotation(30.0, 80.0));
         let before = send_frame(&mut world, 1).remove(0);
-        world.resource_scope(
-            |world, mut ticker: bevy::prelude::Mut<super::MovementTicker>| {
-                let mut physics = world.resource_mut::<super::LocalPhysicsController>();
-                if corrected {
-                    let [x, y, z] = before.position;
-                    let outcome = gameplay::movement::reconcile_prediction_correction(
-                        &mut ticker,
-                        &mut physics,
-                        [x + 0.5, y, z],
-                        before.tick,
-                        true,
-                        [0.0; 3],
-                        &Air,
-                    );
-                    assert_eq!(outcome, Ok(None), "it waits for the next tick");
-                }
-                assert!(physics.start_server_movement_lerp(start, true, Default::default(), &Air));
-                physics.set_server_movement_lerp_rotation([30.0, 170.0]);
-            },
-        );
+        world.resource_scope(|world, ticker: bevy::prelude::Mut<super::MovementTicker>| {
+            let mut physics = world.resource_mut::<super::LocalPhysicsController>();
+            if corrected {
+                let [x, y, z] = before.position;
+                let recorded = gameplay::movement::record_prediction_correction(
+                    &ticker,
+                    &mut physics,
+                    gameplay::movement::PhysicsAnchor {
+                        network_position: [x + 0.5, y, z],
+                        tick: before.tick,
+                        on_ground: true,
+                        velocity: Some([0.0; 3]),
+                    },
+                );
+                assert_eq!(recorded, Ok(true), "it waits for the next tick");
+            }
+            assert!(physics.start_server_movement_lerp(start, true, Default::default(), &Air));
+            physics.set_server_movement_lerp_rotation([30.0, 170.0]);
+        });
         frames
             .iter()
             .flat_map(|&ticks| send_frame(&mut world, ticks))

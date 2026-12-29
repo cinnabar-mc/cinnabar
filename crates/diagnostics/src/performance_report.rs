@@ -69,6 +69,8 @@ pub struct Adapter {
     pub backend: String,
     /// The device type, such as `DiscreteGpu`.
     pub kind: String,
+    /// The PCI vendor and device IDs; zeros where the API reports none.
+    pub pci: [u32; 2],
     pub driver: String,
     pub driver_info: String,
     pub software: bool,
@@ -112,8 +114,21 @@ pub struct Percentiles {
     pub p99: Duration,
 }
 
+/// Menu and loading frames, which run under their own frame cap.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MenuFrames {
+    pub covered: Duration,
+    pub average_fps: f64,
+    pub one_percent_low_fps: f64,
+    pub frame: Percentiles,
+}
+
+/// Gameplay frames, or menu and loading frames when there were no others.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Recent {
+    pub menus_only: bool,
+    /// The menu and loading frames left out of everything else here.
+    pub menus: Option<MenuFrames>,
     pub covered: Duration,
     pub average_fps: f64,
     pub one_percent_low_fps: f64,
@@ -141,8 +156,9 @@ pub struct HardHitchMeans {
     pub between_updates: Duration,
     /// Overlaps the other times.
     pub surface_wait: Duration,
-    /// Slowest first.
+    /// Every stage timed before the main update ended, then those timed after it, slowest first.
     pub slowest_stages: Vec<(String, Duration)>,
+    pub stages_after_main: Vec<(String, Duration)>,
 }
 
 /// What limited the median frame.
@@ -235,11 +251,13 @@ impl PerformanceReport {
         })
     }
 
-    /// Whether the median frame is as short as VSync or the frame limit allows.
+    /// Whether the median frame is as short as VSync or the frame limit allows. A much shorter
+    /// one was measured under another cap, such as gameplay reported from a menu.
     fn holds_cap(&self, recent: &Recent) -> bool {
-        self.display
-            .frame_cap
-            .is_some_and(|cap| recent.frame.median <= cap.mul_f64(CAP_TOLERANCE))
+        let median = recent.frame.median;
+        self.display.frame_cap.is_some_and(|cap| {
+            median <= cap.mul_f64(CAP_TOLERANCE) && median >= cap.div_f64(CAP_TOLERANCE)
+        })
     }
 
     /// The redacted report. `home` is the player's home directory. A line too deeply escaped to
@@ -369,6 +387,12 @@ impl Adapter {
             "{label}{} | {} | {}",
             self.name, self.backend, self.kind
         ));
+        // A colon between the IDs would read as a host and port, and be redacted.
+        let [vendor, device] = self.pci;
+        if vendor != 0 {
+            line.text
+                .push_str(&format!(" | PCI {vendor:#06x}/{device:#06x}"));
+        }
         if !self.driver_info.is_empty() {
             line.text.push_str(" | ");
             line.text.push_str(&self.driver_info);
@@ -474,6 +498,9 @@ impl Settings {
 impl Recent {
     /// `metal` marks the GPU pass times as overlapping, so readers do not add them up.
     fn append(&self, metal: bool, lines: &mut Vec<Line>) {
+        if self.menus_only {
+            lines.push("No gameplay measured; these are menu and loading frames".into());
+        }
         lines.push(
             format!(
                 "FPS: {:.0} average | {:.0} 1% low | {:.0} s measured",
@@ -533,10 +560,31 @@ impl Recent {
                 )
                 .into(),
             );
-            lines.extend(stage_line(
-                "Slowest stages before main ended (mean per hard hitch)",
-                &means.slowest_stages,
-            ));
+            for (heading, stages) in [
+                (
+                    "Slowest stages before main ended (mean per hard hitch)",
+                    &means.slowest_stages,
+                ),
+                (
+                    "Stages after main ended (mean per hard hitch)",
+                    &means.stages_after_main,
+                ),
+            ] {
+                lines.extend(stage_line(heading, stages));
+            }
+        }
+        if let Some(menus) = &self.menus {
+            lines.push(
+                format!(
+                    "Menus and loading (left out above): {:.0} FPS average | {:.0} 1% low | frame {} median | {} p99 | {:.1} s measured",
+                    menus.average_fps,
+                    menus.one_percent_low_fps,
+                    millis(menus.frame.median),
+                    millis(menus.frame.p99),
+                    menus.covered.as_secs_f64()
+                )
+                .into(),
+            );
         }
     }
 }

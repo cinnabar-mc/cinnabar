@@ -4,6 +4,7 @@ use launcher::install_layout::Platform;
 use std::path::{Path, PathBuf};
 
 const MAX_PROFILES: usize = 32;
+const PREVIEW_LABEL: &str = "Windows Preview";
 
 /// A known root; profile containers are enumerated only after explicit consent.
 #[derive(Clone, Debug)]
@@ -44,6 +45,44 @@ pub(super) fn current() -> Vec<Location> {
     )
 }
 
+/// The release installs, including the isolated versions LeviLauncher keeps outside the usual folder.
+pub(super) fn release() -> Vec<Location> {
+    let mut locations = current();
+    locations.retain(|location| location.label != PREVIEW_LABEL);
+    if cfg!(windows)
+        && let Some(roaming) = std::env::var_os("APPDATA").map(PathBuf::from)
+        && let Ok(versions) = std::fs::read_dir(roaming.join("levilauncher.exe/versions"))
+    {
+        locations.extend(
+            versions
+                .flatten()
+                .take(MAX_PROFILES)
+                .map(|version| Location {
+                    path: version.path().join("Minecraft Bedrock/Users"),
+                    label: "LeviLauncher".to_owned(),
+                    profiles: true,
+                }),
+        );
+    }
+    locations
+}
+
+/// The `minecraftpe` folder of the profile Minecraft started last, which rewrites its
+/// `telemetry_info.json` at every start.
+pub(super) fn last_played(locations: &[Location]) -> Option<PathBuf> {
+    locations
+        .iter()
+        .filter_map(|location| discover(std::slice::from_ref(location)).ok())
+        .flatten()
+        .map(|source| source.root.join("minecraftpe"))
+        .filter_map(|profile| {
+            let started = std::fs::metadata(profile.join("telemetry_info.json")).ok()?;
+            Some((started.modified().ok()?, profile))
+        })
+        .max()
+        .map(|(_, profile)| profile)
+}
+
 /// Builds a fixed directory inventory from the platform's user environment.
 fn known(
     platform: Platform,
@@ -68,7 +107,7 @@ fn known(
             add(
                 roaming,
                 "Minecraft Bedrock Preview/Users",
-                "Windows Preview",
+                PREVIEW_LABEL,
                 true,
             );
             add(

@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn styling_uses_the_last_record_when_whole_labels_fit() {
-    let tag = anchor(&"A\n".repeat(MAX_NAMETAG_RECORDS / NAMETAG_RECORDS_PER_LINE));
+    let tag = anchor(&"A\n".repeat(MAX_NAMETAG_LINES));
     let mut scene = scene(&[tag]);
     style_scene(
         &mut scene,
@@ -24,11 +24,14 @@ fn oversized_styled_labels_keep_the_nearest_renderable_prefix() {
             let mut near = anchor(&"A\n".repeat(MAX_NAMETAG_LINES));
             near.view_depth = 1.0;
             near.cinnabar_badge = true;
-            near.set_annotation(Some(spans(
-                &["Count: ", "2"],
-                [1.; 4],
-                ui::mod_presentation::SpanPosition::Above,
-            )));
+            near.set_annotation(
+                Some(spans(
+                    &["Count: ", "2"],
+                    [1.; 4],
+                    ui::mod_presentation::SpanPosition::Above,
+                )),
+                view(Vec3::ZERO),
+            );
             let mut far = anchor("B");
             far.runtime_id = 2;
             far.view_depth = 2.0;
@@ -54,8 +57,8 @@ fn oversized_styled_labels_keep_the_nearest_renderable_prefix() {
                     .iter()
                     .all(|r| r.anchor == near.position.to_array())
             );
-            let line_cost = 2 + usize::from(shadow) + 4 * usize::from(border);
-            let extras = 3 * (1 + usize::from(shadow)) + 1 + 4 * usize::from(border);
+            let line_cost = 1 + usize::from(shadow);
+            let extras = 3 * line_cost + 1 + 4 * usize::from(border);
             let lines = (MAX_NAMETAG_RECORDS - extras) / line_cost;
             assert_eq!(painted.records.len(), lines * line_cost + extras);
             assert!(
@@ -70,15 +73,18 @@ fn oversized_styled_labels_keep_the_nearest_renderable_prefix() {
 
 #[test]
 fn counters_outside_the_record_budget_do_not_reserve_atlas_cells() {
-    let mut near = anchor(&"A\n".repeat(MAX_NAMETAG_RECORDS / NAMETAG_RECORDS_PER_LINE));
+    let mut near = anchor(&"A\n".repeat(MAX_NAMETAG_LINES));
     near.view_depth = 2.0;
     let mut far = anchor("B");
     far.runtime_id = 2;
-    far.set_annotation(Some(spans(
-        &["-2"],
-        [0.3, 1., 0.3, 1.],
-        ui::mod_presentation::SpanPosition::After,
-    )));
+    far.set_annotation(
+        Some(spans(
+            &["-2"],
+            [0.3, 1., 0.3, 1.],
+            ui::mod_presentation::SpanPosition::After,
+        )),
+        view(Vec3::ZERO),
+    );
     let scene = scene(&[far, near]);
     assert_eq!(scene.records.len(), MAX_NAMETAG_RECORDS);
     assert_eq!(scene.atlas.len(), 1);
@@ -102,7 +108,7 @@ fn styling_admits_complete_near_labels_and_keeps_back_to_front_order() {
         ..Default::default()
     };
     style_scene(&mut scene, &style, None);
-    let records_per_label = 4 * 7;
+    let records_per_label = 5 + 4 * 2;
     let labels = MAX_NAMETAG_RECORDS / records_per_label;
     assert_eq!(scene.records.len(), labels * records_per_label);
     for (index, records) in scene.records.chunks_exact(records_per_label).enumerate() {
@@ -131,11 +137,14 @@ fn failed_name_rasters_keep_the_second_slot_badge_and_counter_positions() {
     let font = full_cell_font();
     let mut tag = anchor("A\nB");
     tag.cinnabar_badge = true;
-    tag.set_annotation(Some(spans(
-        &["-2"],
-        [0.3, 1., 0.3, 1.],
-        ui::mod_presentation::SpanPosition::After,
-    )));
+    tag.set_annotation(
+        Some(spans(
+            &["-2"],
+            [0.3, 1., 0.3, 1.],
+            ui::mod_presentation::SpanPosition::After,
+        )),
+        view(Vec3::ZERO),
+    );
     let scene = scene_with_font(&[tag], &font);
     let name = scene
         .records
@@ -182,6 +191,120 @@ fn atlas_pressure_trims_failed_tail_slots_but_preserves_interior_gaps() {
             NAMETAG_LINE_PITCH_PX * last_slot as f32
         );
     }
+}
+
+/// A tag cut to one drawn row paints exactly as a single-row tag, while two drawn rows stay turned.
+#[test]
+fn atlas_pressure_turns_only_tags_that_still_draw_several_rows() {
+    let font = full_cell_font();
+    let camera = view(Vec3::new(-2., 1., 0.));
+    for (text, counter, drawn) in [
+        ("B\nA", None, "B"),
+        (
+            "B",
+            Some(spans(
+                &["A"],
+                [1.; 4],
+                ui::mod_presentation::SpanPosition::Above,
+            )),
+            "B",
+        ),
+        ("B\nB\nA", None, "B\nB"),
+    ] {
+        let mut tag = anchor(text);
+        tag.annotation = counter;
+        tag.face(camera);
+        assert_ne!(tag.facing, 0);
+        let mut expected = anchor(drawn);
+        expected.face(camera);
+        assert_eq!(
+            scene_with_font(&[tag], &font).records,
+            scene_with_font(&[expected], &font).records,
+            "{text:?}"
+        );
+    }
+}
+
+/// The record cap leaves one row of a far two-row tag. It draws camera-aligned, and admission
+/// never culls it while that row is on screen.
+#[test]
+fn record_pressure_keeps_the_last_row_camera_aligned_and_admitted() {
+    let font = ui_engine::test_support::fixture_font();
+    let mut layouts = TextLayoutCache::new(32, 1 << 20);
+    let mut cache = super::super::bounds::BoundsCache::default();
+    let style = ui::mod_presentation::NametagStyle {
+        shadow: true,
+        border_color: Some([1.; 4]),
+        ..Default::default()
+    };
+    let rotation = glam::Quat::from_rotation_x(-1.);
+    let camera = NametagView {
+        camera_position: Vec3::ZERO,
+        camera_forward: rotation * Vec3::NEG_Z,
+    };
+    let clip = glam::camera::rh::proj::directx::perspective_infinite_reverse(1.5, 1., 0.025)
+        * glam::Mat4::from_quat(rotation).inverse();
+    let mut anchors: Vec<_> = (0..113)
+        .map(|id| {
+            let mut tag = anchor("A\nB");
+            tag.runtime_id = id + 2;
+            tag.view_depth = 1.;
+            tag
+        })
+        .collect();
+    let mut far = anchor(&format!("{}\nB", "A".repeat(40)));
+    far.view_depth = 5.;
+    let intersects = |record: &NametagRecord| {
+        render_model::visibility_bounds::points_intersect_view(
+            clip,
+            record
+                .world_corners(rotation)
+                .unwrap()
+                .map(Vec3::from_array),
+        )
+    };
+    let mut only_aligned_visible = 0;
+    for step in 0..200 {
+        far.position = camera.camera_forward * 5. + Vec3::X * (4. + step as f32 * 0.05);
+        far.face(camera);
+        anchors.push(far.clone());
+        let mut painted = build_nametag_scene(
+            &anchors,
+            Some(&style),
+            &font,
+            &mut layouts,
+            &mut NametagAtlas::default(),
+            &|page| super::super::super::nametag_atlas::font_page(&font, page),
+        );
+        anchors.pop();
+        style_scene(&mut painted, &style, None);
+        assert_eq!(painted.records.len(), MAX_NAMETAG_RECORDS);
+        let drawn: Vec<_> = painted
+            .records
+            .iter()
+            .filter(|record| record.runtime_id == far.runtime_id)
+            .collect();
+        assert_eq!(drawn.len(), 7);
+        assert!(
+            drawn
+                .iter()
+                .all(|record| record.facing == 0 && record.line_lift == 0.)
+        );
+        let visible = drawn.iter().any(|record| intersects(record));
+        let turned_visible = drawn.iter().any(|record| {
+            intersects(&NametagRecord {
+                facing: far.facing,
+                ..**record
+            })
+        });
+        only_aligned_visible += usize::from(visible && !turned_visible);
+        assert!(
+            !visible
+                || cache.intersects_view(&far, clip, rotation, &font, &mut layouts, Some(&style)),
+            "step {step}"
+        );
+    }
+    assert_ne!(only_aligned_visible, 0);
 }
 
 #[test]

@@ -102,6 +102,40 @@ fn observed() -> ModeObservation {
     }
 }
 
+/// Letting go of the touch button that started the sprint ends the swim at once and the sprint a
+/// tick later. Other devices keep both.
+#[test]
+fn releasing_touch_sprint_ends_the_swim_before_the_sprint() {
+    use protocol::PlayerInputMode::{GamePad, Mouse, Touch};
+    for (input_mode, expected) in [
+        (Touch, [(true, true), (false, true), (false, false)]),
+        (GamePad, [(true, true); 3]),
+        (Mouse, [(true, true); 3]),
+    ] {
+        let mut tracker = super::super::ModeTracker::default();
+        for (tick, expected) in expected.into_iter().enumerate() {
+            let choice = tracker
+                .select(
+                    ModeIntent::default(),
+                    ModeObservation {
+                        input_mode,
+                        sprinting: false,
+                        sprint_down: tick == 0,
+                        feet: Vec3::new(0.0, 0.0, 0.2 * tick as f64),
+                        ..observed()
+                    },
+                    &Pool::deep(),
+                )
+                .unwrap();
+            assert_eq!(
+                (choice.mode == MovementMode::Swimming, choice.sprinting),
+                expected,
+                "{input_mode:?} tick {tick}"
+            );
+        }
+    }
+}
+
 #[test]
 fn wet_swimming_retains_actual_sprint_through_backward_sideways_and_release() {
     let mut tracker = super::super::ModeTracker::default();
@@ -204,7 +238,17 @@ fn source_water_head_sensing_uses_native_level_above_rendered_surface() {
     let rendered = 1.0 + pool.facts(true).fluid_height_blocks;
     assert!(input.feet.y + f64::from(input.liquid_attach_height) > rendered);
     assert!(head_in_water(&pool, input).unwrap());
-    assert!(select(false, PLAYER_HEIGHT, ModeIntent::default(), input, &pool).unwrap());
+    assert!(
+        select(
+            false,
+            false,
+            PLAYER_HEIGHT,
+            ModeIntent::default(),
+            input,
+            &pool
+        )
+        .unwrap()
+    );
 }
 
 #[test]
@@ -263,6 +307,7 @@ fn a_swimmer_keeps_backward_and_sideways_input_without_sprint() {
         assert!(
             select(
                 true,
+                false,
                 sim::PLAYER_WIDTH,
                 ModeIntent::default(),
                 input,
@@ -283,6 +328,7 @@ fn swim_continuation_uses_native_input_threshold_and_hunger_request() {
     assert!(
         select(
             true,
+            false,
             sim::PLAYER_WIDTH,
             ModeIntent::default(),
             threshold,
@@ -294,12 +340,22 @@ fn swim_continuation_uses_native_input_threshold_and_hunger_request() {
         move_forward: f32::from_bits(MIN_SWIM_INPUT.to_bits() - 1),
         ..threshold
     };
-    assert!(!select(true, sim::PLAYER_WIDTH, ModeIntent::default(), below, &pool).unwrap());
+    assert!(
+        !select(
+            true,
+            false,
+            sim::PLAYER_WIDTH,
+            ModeIntent::default(),
+            below,
+            &pool
+        )
+        .unwrap()
+    );
     let hungry = ModeIntent {
         swim_hunger_blocked: true,
         ..ModeIntent::default()
     };
-    assert!(!select(true, sim::PLAYER_WIDTH, hungry, observed(), &pool).unwrap());
+    assert!(!select(true, false, sim::PLAYER_WIDTH, hungry, observed(), &pool).unwrap());
 }
 
 #[test]
@@ -314,12 +370,32 @@ fn upward_surface_exit_uses_horizontal_squared_angle_and_captured_pose_height() 
         pitch: -45.0,
         ..observed()
     };
-    assert!(!select(true, sim::PLAYER_WIDTH, ModeIntent::default(), input, &pool).unwrap());
+    assert!(
+        !select(
+            true,
+            false,
+            sim::PLAYER_WIDTH,
+            ModeIntent::default(),
+            input,
+            &pool
+        )
+        .unwrap()
+    );
     let level = ModeObservation {
         pitch: -30.0,
         ..input
     };
-    assert!(select(true, sim::PLAYER_WIDTH, ModeIntent::default(), level, &pool).unwrap());
+    assert!(
+        select(
+            true,
+            false,
+            sim::PLAYER_WIDTH,
+            ModeIntent::default(),
+            level,
+            &pool
+        )
+        .unwrap()
+    );
     let diving = ModeObservation {
         pitch: 45.0,
         ..input
@@ -327,6 +403,7 @@ fn upward_surface_exit_uses_horizontal_squared_angle_and_captured_pose_height() 
     assert!(
         select(
             true,
+            false,
             sim::PLAYER_WIDTH,
             ModeIntent::default(),
             diving,
@@ -341,6 +418,7 @@ fn upward_surface_exit_uses_horizontal_squared_angle_and_captured_pose_height() 
     assert!(
         select(
             true,
+            false,
             sim::PLAYER_WIDTH,
             ModeIntent::default(),
             submerged_eye,

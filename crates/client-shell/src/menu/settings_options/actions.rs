@@ -135,7 +135,7 @@ impl MenuRuntime {
                 self.preferences.settings.advanced_graphics =
                     !self.preferences.settings.advanced_graphics;
             }
-            MenuAction::SettingsScale(offset) => self.set_gui_scale_offset(offset),
+            MenuAction::SettingsScale(percent) => self.set_gui_scale_percent(percent),
             MenuAction::SettingsFullscreen(fullscreen) => {
                 self.display.fullscreen = fullscreen;
                 self.display.fullscreen_change = Some(fullscreen);

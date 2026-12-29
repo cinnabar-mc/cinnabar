@@ -24,5 +24,7 @@ fn mob_boxes(stream: &chunk_pipeline::WorldStream) -> Vec<sim::Aabb> {
 
 #[cfg(test)]
 pub(crate) mod integration_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod rendered_aim_tests;
 #[cfg(test)]
 pub(crate) mod teleport_ack_wiring_tests;

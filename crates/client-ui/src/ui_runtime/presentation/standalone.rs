@@ -27,18 +27,18 @@ pub struct StandalonePainter {
     layouts: TextLayoutCache,
     screen: OreUiScreen,
     gui_scale: Option<u8>,
-    gui_scale_offset: i8,
+    gui_scale_modifier: ui::GuiScaleModifier,
     revision: u64,
 }
 
 impl StandalonePainter {
-    /// Uses the installed OreUI artwork when present and its drawn fallbacks otherwise;
-    /// no `gui_scale` fits one to the window and moves it by `gui_scale_offset`.
+    /// Uses installed OreUI artwork or draws its fallbacks.
+    /// An unset `gui_scale` uses the player's modifier for the window.
     pub fn new(
         font: Arc<RuntimeFontCatalog>,
         images: Option<OreUiImages>,
         gui_scale: Option<u8>,
-        gui_scale_offset: i8,
+        gui_scale_modifier: ui::GuiScaleModifier,
     ) -> Result<Self, UiPresentationError> {
         let (mut textures, solid_page) = font_texture_array(&font)?;
         let mut screen = OreUiScreen::default();
@@ -58,7 +58,7 @@ impl StandalonePainter {
             layouts: TextLayoutCache::new(TEXT_CACHE_ENTRIES, TEXT_CACHE_BYTES),
             screen,
             gui_scale,
-            gui_scale_offset,
+            gui_scale_modifier,
             revision: 0,
         })
     }
@@ -73,10 +73,15 @@ impl StandalonePainter {
     ) -> Result<(UiRenderInput, T), UiPresentationError> {
         let dpi = viewport.dpi_scale;
         let size = viewport.physical_size.map(|side| side as f32 / dpi.get());
-        let gui_scale = self.gui_scale.unwrap_or_else(|| {
-            DesktopGuiScale::for_window(viewport.physical_size)
-                .scale_for_offset(self.gui_scale_offset)
-        });
+        let physical = viewport.physical_size;
+        let metrics = match self.gui_scale {
+            Some(fixed) => TextMetrics::for_viewport(physical, dpi, Some(fixed)),
+            None => TextMetrics::for_modifier(
+                dpi,
+                DesktopGuiScale::for_window(physical),
+                self.gui_scale_modifier,
+            ),
+        };
         let (mut nodes, mut next) = (Vec::new(), 1);
         let painted = paint(
             &mut self.screen,
@@ -84,7 +89,7 @@ impl StandalonePainter {
             &mut PaintFrame {
                 layouts: &mut self.layouts,
                 font: &self.font,
-                metrics: TextMetrics::for_viewport(viewport.physical_size, dpi, Some(gui_scale)),
+                metrics,
                 solid_page: self.solid_page,
                 safe_area: viewport.safe_area,
                 content: size,
@@ -124,16 +129,75 @@ mod tests {
             dpi_scale: DpiScale::new(1.0).unwrap(),
             safe_area: SafeArea::ZERO,
         };
-        let drawn = |gui_scale, offset| {
+        let drawn = |gui_scale, modifier| {
             let font = ui_engine::test_support::fixture_font();
-            StandalonePainter::new(font, None, gui_scale, offset)
+            StandalonePainter::new(font, None, gui_scale, modifier)
                 .unwrap()
                 .render(viewport, 0.0, |_, _, frame| Ok(frame.metrics.gui_scale))
                 .unwrap()
                 .1
         };
-        assert_eq!(drawn(None, 0), 2.0);
-        assert_eq!(drawn(None, -1), 1.0);
-        assert_eq!(drawn(Some(1), 0), 1.0);
+        let percent = ui::GuiScaleModifier::Percent(ui::GuiScalePercent::new(135).unwrap());
+        assert_eq!(drawn(None, ui::GuiScaleModifier::default()), 2.0);
+        assert_eq!(drawn(None, ui::GuiScaleModifier::LegacyOffset(-1)), 1.0);
+        assert_eq!(drawn(None, percent), 2.7);
+        assert_eq!(drawn(Some(1), percent), 1.0);
+    }
+
+    /// The side of the first Settings category icon, drawn as the fallback's square tile.
+    fn settings_icon_side(physical: [u32; 2], modifier: ui::GuiScaleModifier) -> f32 {
+        let font = ui_engine::test_support::fixture_font();
+        let mut painter = StandalonePainter::new(font, None, None, modifier).unwrap();
+        let viewport = UiRenderViewport {
+            physical_size: physical,
+            dpi_scale: DpiScale::new(1.0).unwrap(),
+            safe_area: SafeArea::ZERO,
+        };
+        let view = oreui::test_support::settings_view("video_forced_index");
+        let artwork = std::collections::HashMap::new();
+        painter
+            .render(viewport, 0.0, |screen, size, frame| {
+                let input = oreui::menu_screen::MenuInput {
+                    view: &view,
+                    size,
+                    portrait: None,
+                    translate: &|_| None,
+                    artwork: &artwork,
+                    title_artwork: None,
+                    scrolls: &mut Default::default(),
+                    geometry: Default::default(),
+                };
+                // Anything narrower is one of the borders' edges.
+                let rem = screen.accessibility_metrics(frame.metrics).gui_scale
+                    * ui::oreui_theme::GUI_PIXELS_PER_REM;
+                ui_engine::engine::screen::Screen::paint(screen, input, frame)?;
+                Ok(oreui::test_support::solids(frame.nodes)
+                    .into_iter()
+                    .map(|(b, color)| ([b[2] - b[0], b[3] - b[1]], color))
+                    .find(|([w, h], color)| {
+                        *color == ui::oreui_theme::BORDER && (w - h).abs() < 1e-3 && *w > rem
+                    })
+                    .expect("a category icon")
+                    .0[0])
+            })
+            .unwrap()
+            .1
+    }
+
+    #[test]
+    fn category_icons_follow_every_percentage_of_their_native_size() {
+        use ui::{GuiScaleModifier, GuiScalePercent};
+        // Odd native scales round the 24-texel art down at 100%; menus also keep a readable floor.
+        for (physical, native, floor) in [([1920, 1080], 48.0, 24.0), ([1366, 768], 24.0, 16.0)] {
+            for percent in [1, 50, 75, 99, 100, 101, 125, 200] {
+                let modifier = GuiScaleModifier::Percent(GuiScalePercent::new(percent).unwrap());
+                let expected = (native * f32::from(percent) / 100.0).max(floor);
+                let side = settings_icon_side(physical, modifier);
+                assert!(
+                    (side - expected).abs() < 0.01,
+                    "{percent}% in {physical:?}: {side} != {expected}"
+                );
+            }
+        }
     }
 }

@@ -145,7 +145,7 @@ impl Held {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Eq, PartialEq)]
 pub(super) struct Cells {
     player: Arc<Vec<Option<Held>>>,
     cursor: Option<Held>,

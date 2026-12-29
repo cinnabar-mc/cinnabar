@@ -78,6 +78,7 @@ mod meshing;
 mod model;
 mod near_drawn;
 pub use near_drawn::{TerrainPublicationCursor, TerrainTargetMaps};
+mod block_changes;
 mod particle_events;
 mod polling;
 mod prediction;
@@ -427,6 +428,8 @@ struct PollBudget {
     frame_deadline: Option<Instant>,
     /// A live block change left urgent light or mesh work to dispatch.
     urgent_work_due: bool,
+    /// An ingress drain dispatches urgent work once, after its last commit.
+    ingress_draining: bool,
     /// Per-frame ingress, commit and scheduling allocation.
     poll_budget: Duration,
     polling: bool,
@@ -489,6 +492,7 @@ pub struct WorldStream {
     mesh_inputs: MeshInputs,
     // Field order closes the decode, mesh and light result queues in turn on drop.
     decode: DecodeQueue,
+    block_observers: block_changes::Observers,
     predictions: prediction::DeferredPredictions,
     mesh: MeshWork,
     lighting: lighting::Lighting,

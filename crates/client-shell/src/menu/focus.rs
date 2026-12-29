@@ -1,6 +1,7 @@
 //! Keyboard and gamepad focus: the actions each launcher screen cycles
 //! through, and moving or activating the focused one.
 
+use launcher::menu::server_list::{ServerGroup, ServerRow};
 use launcher::menu::settings_options::{SETTINGS_OPTIONS, SettingKind};
 use launcher::menu::view::{SettingsFocusAxis, SettingsFocusLandmark, SettingsFocusTarget};
 use {
@@ -305,40 +306,30 @@ impl MenuRuntime {
     }
 
     /// Selects or releases the GUI-scale slider for directional adjustment, like other
-    /// settings sliders. A window with a single modifier has nothing to adjust.
+    /// settings sliders.
     fn toggle_gui_scale_slider_selection(&mut self) {
         let row =
-            MenuAction::SettingsScale(self.display.gui_scale_display_offset).settings_slider_row();
+            MenuAction::SettingsScale(self.displayed_gui_scale_percent()).settings_slider_row();
         self.text.field = None;
-        let adjustable = self.display.gui_scale_choices.len() > 1;
         let selected = self.preferences.settings.slider_selected;
-        self.preferences.settings.slider_selected =
-            row.filter(|row| adjustable && selected != Some(*row));
+        self.preferences.settings.slider_selected = row.filter(|row| selected != Some(*row));
     }
 
-    /// Moves a selected GUI-scale slider one modifier in `direction`, stopping at either end.
+    /// Moves a selected GUI-scale slider one percentage point in `direction`, stopping at either end.
     /// Returns whether the GUI-scale slider owned the input.
     fn step_selected_gui_scale(&mut self, direction: i32) -> bool {
         let row =
-            MenuAction::SettingsScale(self.display.gui_scale_display_offset).settings_slider_row();
+            MenuAction::SettingsScale(self.displayed_gui_scale_percent()).settings_slider_row();
         if self.nav.screen != MenuScreen::Settings
             || self.nav.dialog.is_some()
             || self.preferences.settings.slider_selected != row
         {
             return false;
         }
-        let current = self
-            .display
-            .gui_scale_choices
-            .iter()
-            .position(|choice| choice.offset == self.display.gui_scale_display_offset);
-        let next = current.and_then(|index| {
-            index
-                .checked_add_signed(direction.signum() as isize)
-                .and_then(|next| self.display.gui_scale_choices.get(next))
-        });
-        if let Some(next) = next {
-            self.activate_from_navigation(MenuAction::SettingsScale(next.offset));
+        let current = self.displayed_gui_scale_percent();
+        let next = current.step(direction.signum());
+        if next != current {
+            self.activate_from_navigation(MenuAction::SettingsScale(next));
         }
         true
     }
@@ -562,6 +553,12 @@ impl MenuRuntime {
         }
     }
 
+    /// Joining each server of the service catalog.
+    fn catalog_plays(&self) -> impl Iterator<Item = MenuAction> {
+        let row = |index| ServerRow::new(ServerGroup::Featured, index);
+        (0..self.catalog.featured.len()).map(move |index| MenuAction::PlayCatalog(row(index)))
+    }
+
     /// The route's own controls once nothing covers them.
     fn screen_focus_actions(&self) -> Vec<MenuAction> {
         let nav = || {
@@ -590,8 +587,7 @@ impl MenuRuntime {
                 }
                 actions.extend((0..self.catalog.friends.len().min(1)).map(MenuAction::PlayFriend));
                 actions.extend((0..self.catalog.realms.len().min(1)).map(MenuAction::PlayRealm));
-                actions
-                    .extend((0..self.catalog.featured.len().min(2)).map(MenuAction::PlayFeatured));
+                actions.extend(self.catalog_plays().take(2));
                 actions
             }
             MenuScreen::Play => {
@@ -673,8 +669,7 @@ impl MenuRuntime {
                 ]);
                 match self.nav.server_tab {
                     MenuServerTab::Featured => {
-                        actions
-                            .extend((0..self.catalog.featured.len()).map(MenuAction::PlayFeatured));
+                        actions.extend(self.catalog_plays());
                     }
                     MenuServerTab::Favorites => actions.extend(
                         self.catalog
@@ -742,12 +737,9 @@ impl MenuRuntime {
             MenuScreen::Settings => {
                 let mut actions = nav();
                 actions.push(MenuAction::SettingsFullscreen(!self.display.fullscreen));
-                actions.extend(
-                    self.display
-                        .gui_scale_choices
-                        .iter()
-                        .map(|choice| MenuAction::SettingsScale(choice.offset)),
-                );
+                actions.push(MenuAction::SettingsScale(
+                    self.displayed_gui_scale_percent(),
+                ));
                 actions
             }
             MenuScreen::AddServer => {

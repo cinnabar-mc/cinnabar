@@ -5,7 +5,8 @@ use launcher::graphics_backend::Platform;
 use launcher::menu::settings_options::SettingId;
 
 /// Follows the VSync help while frames are held at the refresh rate with VSync off.
-pub(super) const REFRESH_CAP_HINT: &str = "Frame rate appears capped at your monitor's refresh rate even with V-Sync off. Check your GPU driver's Vertical Sync or G-SYNC settings.";
+pub(super) const REFRESH_CAP_HINT: &str =
+    "Your display or graphics driver appears to limit FPS to the refresh rate even with VSync off.";
 
 impl Content<'_, '_> {
     /// Resolves the same translated labels and client help text used by editable rows.
@@ -76,12 +77,12 @@ impl Content<'_, '_> {
             launcher::menu::settings_options::render_resolution::DESCRIPTION.to_owned()
         } else if id == SettingId::GraphicsApi {
             "Restart required. Auto checks driver stability before choosing an API. WGPU_BACKEND takes priority over this setting.".to_owned()
-        } else if id == SettingId::Vrr {
-            "Automatic uses display detection. Choose On if variable refresh is enabled in your display and system settings, or Off to disable the VRR frame cap.".to_owned()
         } else if id == SettingId::ViewBobbing {
             "Minimal bobs only the hand; Full also bobs the camera.".to_owned()
         } else if id == SettingId::CinnabarVisible {
             "Let other Cinnabar players see a Cinnabar badge next to your name.".to_owned()
+        } else if id == SettingId::CountServerPlay {
+            "Count your play on servers in Cinnabar's public list toward Popular on Cinnabar. Only the listing's ID is sent, never an address. Servers that aren't on that list, including private ones, are never reported. Nothing is counted while you are hidden.".to_owned()
         } else if id == SettingId::CinnabarBadges {
             "Show Cinnabar badges beside player names and in the player list.".to_owned()
         } else if id == SettingId::AutoUpdateEnabled {

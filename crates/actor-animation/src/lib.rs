@@ -89,6 +89,7 @@ pub use custom_emotes::{CustomEmotePose, sample_custom_emote};
 mod evaluation;
 mod geometry;
 mod horse;
+pub use horse::step_rearing;
 mod hud;
 mod java;
 mod legacy_swing;
@@ -108,7 +109,8 @@ pub use query::{wither_invulnerable_ticks, wither_shield_powered, wither_spawn_o
 mod render;
 mod render_frame;
 pub use render_frame::{
-    ActorRenderFrame, ActorRenderLayers, AnimationLod, AnimationWork, SharedRenderLayers,
+    ActorRenderFrame, ActorRenderLayers, AnimationLod, AnimationWork, PacedSample,
+    SharedRenderLayers,
 };
 mod brandish;
 mod brush;

@@ -14,7 +14,7 @@ use std::{
 use developer_control::endpoint::Endpoint;
 
 const POLL: Duration = Duration::from_millis(100);
-const EXIT_GRACE: Duration = Duration::from_secs(10);
+pub const EXIT_GRACE: Duration = Duration::from_secs(10);
 const SERVER_READY_TIMEOUT: Duration = Duration::from_secs(60);
 /// The local server's stdout line once it is listening.
 const SERVER_READY_LINE: &str = "ready";
@@ -82,7 +82,7 @@ impl Client {
                 return Ok((client, endpoint));
             }
             if Instant::now() >= deadline {
-                client.stop();
+                client.stop(EXIT_GRACE);
                 return Err(format!(
                     "no control endpoint within {} s; is the binary built with --features developer-control? See {}",
                     launch.timeout.as_secs(),
@@ -101,9 +101,9 @@ impl Client {
         matches!(self.child.try_wait(), Ok(None))
     }
 
-    /// Waits for a requested exit, then kills.
-    pub fn stop(&mut self) {
-        wait_or_kill(&mut self.child);
+    /// Waits up to `grace` for a requested exit, then kills.
+    pub fn stop(&mut self, grace: Duration) {
+        wait_or_kill(&mut self.child, grace);
     }
 
     /// Waits for an acknowledged exit and rejects a forced termination or unsuccessful status.
@@ -201,7 +201,7 @@ impl LocalServer {
         if let Some(mut stdin) = self.stdin.take() {
             let _ = writeln!(stdin, "stop");
         }
-        wait_or_kill(&mut self.child);
+        wait_or_kill(&mut self.child, EXIT_GRACE);
     }
 }
 
@@ -211,8 +211,8 @@ impl Drop for LocalServer {
     }
 }
 
-fn wait_or_kill(child: &mut Child) {
-    let deadline = Instant::now() + EXIT_GRACE;
+fn wait_or_kill(child: &mut Child, grace: Duration) {
+    let deadline = Instant::now() + grace;
     while Instant::now() < deadline {
         if !matches!(child.try_wait(), Ok(None)) {
             return;

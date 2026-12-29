@@ -86,14 +86,21 @@ impl Writer {
         }
         results
     }
-}
-impl Drop for Writer {
-    /// Drains accepted snapshots before releasing the persistence owner.
-    fn drop(&mut self) {
+
+    /// Drains the worker and reports the last write, which supersedes earlier snapshots.
+    pub fn finish(&mut self) -> Result<(), String> {
         self.wake.take();
         if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
+            worker
+                .join()
+                .map_err(|_| "video settings writer panicked")?;
         }
+        self.poll().pop().map_or(Ok(()), |(_, result)| result)
+    }
+}
+impl Drop for Writer {
+    fn drop(&mut self) {
+        let _ = self.finish();
     }
 }
 #[cfg(test)]
@@ -118,9 +125,9 @@ mod tests {
             }
         })
         .unwrap();
-        let snapshot = |gui_scale_offset| SavedVideoSettings {
+        let snapshot = |offset| SavedVideoSettings {
             fullscreen: false,
-            gui_scale_offset,
+            gui_scale: ui::GuiScaleModifier::LegacyOffset(offset),
         };
         writer.submit(snapshot(0)).unwrap();
         assert_eq!(

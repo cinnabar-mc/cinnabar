@@ -6,8 +6,6 @@ use super::{SETTINGS_OPTIONS, SettingDefinition, SettingId, SettingsOptions};
 
 /// No preset renders farther than this many chunks.
 const MAX_PRESET_DISTANCE: u8 = 64;
-/// Quality's MSAA ceiling below the High tier.
-const CONSTRAINED_QUALITY_SAMPLES: u32 = 4;
 
 /// The graphics hardware found at startup. It sizes presets and is never saved.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -76,8 +74,6 @@ enum Value {
     RecommendedUpTo(u8),
     QualityDistance,
     UltraDistance,
-    QualitySamples,
-    HighestSamples,
 }
 
 struct PresetOption {
@@ -85,9 +81,7 @@ struct PresetOption {
     values: [Value; VideoPreset::ALL.len()],
 }
 
-use Value::{
-    Default, Fixed, HighestSamples, QualityDistance, QualitySamples, RecommendedUpTo, UltraDistance,
-};
+use Value::{Default, Fixed, QualityDistance, RecommendedUpTo, UltraDistance};
 
 const CLOUD_DISTANCE: SettingDefinition = SettingId::CloudDistance.definition();
 
@@ -111,8 +105,8 @@ const PRESET_OPTIONS: &[PresetOption] = &[
             Fixed(ui::ANTI_ALIASING_SAMPLE_COUNTS[0] as i32),
             Fixed(ui::ANTI_ALIASING_SAMPLE_COUNTS[0] as i32),
             Default,
-            QualitySamples,
-            HighestSamples,
+            Fixed(4),
+            Fixed(SettingId::Msaa.definition().max),
         ],
     },
     PresetOption {
@@ -200,23 +194,12 @@ impl PresetOption {
                     .min(distances.native_maximum),
             )
         };
-        let highest_samples = |limit: u32| {
-            settings
-                .anti_aliasing_support()
-                .counts()
-                .rfind(|count| *count <= limit)
-                .unwrap_or(1) as i32
-        };
         let value = match self.values[preset.index()] {
             Default => settings.option_default(&SETTINGS_OPTIONS[self.index()]),
             Fixed(value) => value,
             RecommendedUpTo(maximum) => i32::from(distances.recommended.min(maximum)),
             QualityDistance => within_device(quality_distance(tier, distances.recommended)),
             UltraDistance => within_device(ultra_distance(tier, distances.recommended)),
-            QualitySamples if tier < HardwareTier::High => {
-                highest_samples(CONSTRAINED_QUALITY_SAMPLES)
-            }
-            QualitySamples | HighestSamples => highest_samples(u32::MAX),
         };
         if self.id == SettingId::Msaa {
             settings.anti_aliasing_support().select(value as u32) as i32

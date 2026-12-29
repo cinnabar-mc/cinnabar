@@ -7,7 +7,7 @@ use launcher::{
 /// The action a press on the thumb of slider `row` (by
 /// [`MenuAction::settings_slider_row`]) starts, at the slider's current value.
 pub(super) fn slider_thumb_action(menu: &MenuRuntime, row: u16) -> MenuAction {
-    let gui_scale = MenuAction::SettingsScale(menu.display.gui_scale_display_offset);
+    let gui_scale = MenuAction::SettingsScale(menu.displayed_gui_scale_percent());
     if gui_scale.settings_slider_row() == Some(row) {
         gui_scale
     } else {
@@ -76,9 +76,43 @@ pub(super) fn update_slider(
                     option: index,
                     fraction,
                     mouse_input: menu.nav.input_mode.mouse(),
+                    captured_track: None,
                 })
         });
     }
+}
+
+/// Applies a GUI-scale drag on the original track and publishes its unrounded thumb position.
+pub(super) fn gui_scale_drag(
+    menu: &mut MenuRuntime,
+    presentation: &UiPresentationRuntime,
+    point: UiPoint,
+    track: Option<ui::UiRect>,
+    mouse_input: bool,
+) -> Option<MenuAction> {
+    use launcher::menu::{settings_options::SettingId, view::SettingsSliderPointer};
+    use ui::{GuiScaleModifier, GuiScalePercent};
+
+    let track = track.or_else(|| presentation.gui_scale_slider_track())?;
+    if track.height() <= 0.0 {
+        return None;
+    }
+    let fraction = presentation.gui_scale_drag_fraction(point, Some(track))?;
+    let percent = GuiScalePercent::from_fraction(fraction);
+    let action = MenuAction::SettingsScale(percent);
+    if menu.gui_scale_modifier() != GuiScaleModifier::Percent(percent)
+        || menu.gui_scale_preference().is_some()
+    {
+        menu.activate_from_input(action);
+    }
+    menu.preferences.settings.slider_pointer = Some(SettingsSliderPointer {
+        option: SettingId::GuiScale.index() as u16,
+        fraction,
+        mouse_input,
+        captured_track: Some(track),
+    });
+    menu.nav.pressed = Some(action);
+    Some(action)
 }
 
 /// Captures shader slider steps and keeps their pack-defined choice range during a drag.
@@ -172,6 +206,7 @@ pub(super) fn native_release_action(
         return Some(hovered);
     }
     match (pressed, hovered) {
+        (MenuAction::SettingsScale(_), MenuAction::SettingsScale(_)) => Some(hovered),
         (
             MenuAction::ShaderOptions(Action::Element {
                 screen,

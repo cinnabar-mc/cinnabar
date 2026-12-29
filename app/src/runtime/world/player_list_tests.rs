@@ -90,11 +90,49 @@ fn player_list_marker_refreshes_known_names_without_a_ui_event() {
         allocations, 0,
         "an unrelated UI drain must reuse the roster"
     );
+    // A drawn replacement never reaches completion, even when the roster changes meanwhile.
+    ui.session.player_roster.set_presentation(
+        [(
+            [7; 16],
+            client_ui::ui_runtime::player_roster::RowPresentation {
+                name: Some("Alias".into()),
+                annotation: None,
+            },
+        )]
+        .into(),
+    );
     stream
         .submit(
             3,
             WorldEvent::Actor(ActorEvent::PlayerList(PlayerListUpdateEvent {
-                entries: Arc::from([PlayerListEntry::Remove { uuid: [7; 16] }]),
+                entries: Arc::from([PlayerListEntry::Add {
+                    uuid: [8; 16],
+                    unique_id: 8,
+                    username: Arc::from("Sam"),
+                    verified: true,
+                    xuid: "2535400000000008".into(),
+                    skin: PlayerSkin::Unavailable(PlayerSkinUnavailable::InvalidDimensions),
+                }]),
+            })),
+        )
+        .unwrap();
+    let controls = stream.take_committed_controls();
+    assert!(refresh_player_list_cache_for_controls(
+        &stream, &mut ui, &controls
+    ));
+    let mut known: Vec<_> = ui.known_player_names().iter().map(|name| &**name).collect();
+    known.sort_unstable();
+    assert_eq!(known, ["Alex", "Sam"]);
+    let drawn = ui.session.player_roster.rows().iter();
+    assert_eq!(drawn.filter(|row| &*row.name == "Alias").count(), 1);
+    stream
+        .submit(
+            4,
+            WorldEvent::Actor(ActorEvent::PlayerList(PlayerListUpdateEvent {
+                entries: Arc::from([
+                    PlayerListEntry::Remove { uuid: [7; 16] },
+                    PlayerListEntry::Remove { uuid: [8; 16] },
+                ]),
             })),
         )
         .unwrap();

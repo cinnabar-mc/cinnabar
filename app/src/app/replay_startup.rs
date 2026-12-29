@@ -65,7 +65,7 @@ pub(super) fn run(args: &ClientArgs, path: &Path) -> Result<()> {
         args.gui_scale,
         launcher_host::video_settings::load(&layout.user_config_root)
             .unwrap_or_default()
-            .gui_scale_offset,
+            .gui_scale,
     )
     .context("prepare the replay interface")?;
     let mut app = App::new();
@@ -100,6 +100,8 @@ pub(super) fn run(args: &ClientArgs, path: &Path) -> Result<()> {
     .insert_resource(crate::runtime::world::startup_biome_tints(&assets.runtime))
     .insert_resource(ChunkTextureAssets::new(assets.runtime))
     .insert_resource(AtmosphereTextureAssets::new(atmosphere, identity))
+    // Replays load the whole world first, so renderer recovery waits only for its pipelines.
+    .insert_resource(super::startup::world::WorldReady)
     .add_systems(First, crate::lifecycle::acknowledge_startup)
     .add_systems(Update, exit_on_gpu_failure);
     crate::replay::viewer::prepare_export_rendering(&mut app);
