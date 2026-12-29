@@ -403,6 +403,38 @@ fn a_formatted_title_still_reports_the_server_text() {
 }
 
 #[test]
+fn death_and_panels_hide_both_texts_and_bars_without_dropping_the_text() {
+    let mut fixture = Fixture::new(json!([]));
+    fixture.hud().set_actionbar("Status".into(), 1, 100);
+    let visible = fixture.draw(100);
+    assert_eq!(visible.actionbar.as_deref(), Some("Status"));
+    let bars = |fixture: &Fixture| {
+        fixture
+            .presentation
+            .shown_boss_bars(&fixture.runtime)
+            .is_some()
+    };
+
+    fixture.presentation.hud_frame_mut().death_screen = true;
+    assert_eq!(fixture.tick(110), ShownTexts::default());
+    assert!(!bars(&fixture));
+    fixture.presentation.hud_frame_mut().death_screen = false;
+    assert_eq!(fixture.tick(120), visible);
+    assert!(bars(&fixture));
+
+    let panel = mod_ui::test_support::sample_panel();
+    let ui = fixture.presentation.mod_ui_mut();
+    ui.set_mod_panel(mod_ui::PanelUiOwner::Environment(0), Some(&panel))
+        .unwrap();
+    ui.set_mod_panel_open(true);
+    assert_eq!(fixture.tick(130), ShownTexts::default());
+    assert!(!bars(&fixture));
+    fixture.presentation.mod_ui_mut().set_mod_panel_open(false);
+    assert_eq!(fixture.tick(140), visible);
+    assert!(bars(&fixture));
+}
+
+#[test]
 fn hiding_the_hud_suppresses_retained_and_new_texts_until_restored() {
     use launcher::menu::settings_options::{SettingId, SettingsOptions};
     let mut fixture = Fixture::new(json!([]));

@@ -291,7 +291,8 @@ pub(super) fn drive_mod(
     for host in extension.hosts.iter_mut() {
         host.observe_container_screen(container, pointer_available);
     }
-    if presentation_facts::Readers::active(&extension.hosts).player {
+    let readers = presentation_facts::Readers::active(&extension.hosts);
+    if readers.player {
         extension
             .hosts
             .set_invisible_effects(snapshots.invisible(&ui, &presentation));

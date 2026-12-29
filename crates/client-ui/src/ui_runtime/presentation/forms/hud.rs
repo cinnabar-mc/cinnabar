@@ -89,6 +89,14 @@ impl UiPresentationRuntime {
         }
     }
 
+    /// The base HUD and its observations share visibility. Panels always hide the crosshair.
+    fn hud_suppressed(&self, crosshair: bool) -> bool {
+        self.hud_hidden_by_setting()
+            || self.hud.hud_frame.death_screen
+            || self.screens.mod_ui.mod_panel_open()
+                && (crosshair || !self.screens.mod_ui.mod_panel_shows_gameplay_hud())
+    }
+
     fn hud_hidden_by_setting(&self) -> bool {
         self.screens
             .chat
@@ -115,11 +123,7 @@ impl UiPresentationRuntime {
         let Some(renderer) = self.engine.as_deref() else {
             return Ok(false);
         };
-        if self.hud_hidden_by_setting()
-            || self.hud.hud_frame.death_screen
-            || self.screens.mod_ui.mod_panel_open()
-                && (crosshair || !self.screens.mod_ui.mod_panel_shows_gameplay_hud())
-        {
+        if self.hud_suppressed(crosshair) {
             self.hud.hud_elements.hide_all();
             return Ok(true);
         }

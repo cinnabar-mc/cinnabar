@@ -127,7 +127,7 @@ fn painted_from(model: &Option<Timed>, request: &TimedText) -> bool {
 impl UiPresentationRuntime {
     /// Hide the stacked bars with the HUD without clearing the server's bar store.
     pub fn shown_boss_bars<'a>(&self, runtime: &'a UiRuntime) -> Option<&'a ui::BossBarStore> {
-        (!self.hud_hidden_by_setting()).then(|| runtime.boss_bars())
+        (!self.hud_suppressed(false)).then(|| runtime.boss_bars())
     }
 
     /// The server texts on the HUD at the last UI tick. A text lasts until the pack's control for
@@ -138,7 +138,7 @@ impl UiPresentationRuntime {
         player: &player_state::PlayerState,
         runtime: &UiRuntime,
     ) -> ShownTexts {
-        if self.hud_hidden_by_setting() {
+        if self.hud_suppressed(false) {
             return ShownTexts::default();
         }
         let hud = runtime.hud();
