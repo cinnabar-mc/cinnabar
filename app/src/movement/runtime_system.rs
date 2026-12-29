@@ -7,7 +7,7 @@ use web_time::Instant;
 use bevy::{
     ecs::system::SystemParam,
     math::DVec3,
-    prelude::{EulerRot, Res, ResMut, Time, Vec3},
+    prelude::{Res, ResMut, Time, Vec3},
     time::Real,
 };
 use client_packs::resource_packs::PackApplication;
@@ -17,7 +17,7 @@ use semantic_input::Action;
 use {
     client_presentation::{
         camera::{AutoFly, CameraSettingsAuthority, SpectatorCamera},
-        local_player::LocalViewPose,
+        local_player::{InteractionOriginSnapshot, LocalViewPose},
     },
     client_state::{PlayerRuntime, RuntimeSettings, SemanticInputSnapshot},
     session_world::ClientWorld,
@@ -44,12 +44,13 @@ pub(crate) struct MovementSettings<'w> {
 }
 
 /// Reads the interaction owners whose item use shapes movement and whose waiting work keeps a
-/// player getting off its mount seated.
+/// player getting off its mount seated, and the ray the last drawn frame left for clicks.
 #[derive(SystemParam)]
 pub(crate) struct InteractionOwners<'w> {
     item_use: Option<Res<'w, client_interaction::item_use::ItemUseRuntime>>,
     melee: Option<Res<'w, client_interaction::melee::MeleeRuntime>>,
     block_use: Option<Res<'w, client_interaction::block_use::BlockUseRuntime>>,
+    origin: Option<Res<'w, InteractionOriginSnapshot>>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -97,6 +98,10 @@ pub(crate) fn advance_local_physics(
     let raw_movement = input.raw_movement();
     let analogue_movement = input.analogue_movement();
     let [yaw, pitch] = view_aim(&view);
+    let ray = interaction
+        .origin
+        .as_deref()
+        .and_then(InteractionOriginSnapshot::outbound_ray);
     let facts = gameplay::movement::local_facts::read(
         player.as_deref().map(|player| &**player),
         stream.authority(),
@@ -143,6 +148,10 @@ pub(crate) fn advance_local_physics(
         yaw,
         pitch,
         camera_orientation: (view.rotation() * Vec3::NEG_Z).to_array(),
+        interaction_aim: ray.map(|ray| ray.unassisted_direction().to_array()),
+        assisted_aim: ray
+            .and_then(|ray| ray.assisted_direction())
+            .map(|direction| direction.to_array()),
         input_mode,
         jump: input.phase(Action::Jump),
         sprint: input.phase(Action::Sprint),
@@ -330,11 +339,7 @@ pub(super) fn settle_passed_through_vehicle(
 
 /// The view's `[yaw, pitch]` in Bedrock degrees, as physics takes it every frame.
 fn view_aim(view: &LocalViewPose) -> [f32; 2] {
-    let (yaw, pitch, _) = view.rotation().to_euler(EulerRot::YXZ);
-    [
-        sim::wrap_degrees(180.0 - yaw.to_degrees()),
-        -pitch.to_degrees(),
-    ]
+    client_presentation::local_player::bedrock_aim(view.rotation())
 }
 
 /// Publishes retained physics while the shared presentation source resolves visual overrides.

@@ -82,10 +82,21 @@ impl Frame {
             .physics
             .as_deref()
             .and_then(|physics| physics.network_position());
-        self.action_rotation =
-            client_interaction::camera::aim_assist::action_rotation(&context.aim, &context.camera);
+        // A finger aims past the assisted target, so nothing turns or picks toward it.
+        let finger = self
+            .origin
+            .outbound_ray()
+            .is_some_and(client_presentation::local_player::FrozenInteractionOrigin::freeform);
+        self.action_rotation = (!finger)
+            .then(|| {
+                client_interaction::camera::aim_assist::action_rotation(
+                    &context.aim,
+                    &context.camera,
+                )
+            })
+            .flatten();
         self.position_authority = position_authority;
-        self.assisted = context.aim.target;
+        self.assisted = context.aim.target.filter(|_| !finger);
         let trace = context.network.pick_trace().map(AsRef::as_ref);
         self.capture = trace.map(|_| protocol::capture::PickState {
             pick_frame: capture_identity(context),
@@ -222,6 +233,25 @@ impl FrameInputs {
         frame.publish_ray(context, position_authority);
         frame.publish_current_actors(context);
         CapturedInputs(Arc::clone(&self.late))
+    }
+
+    /// Moves the last published frame to a ray the server re-aimed since, leaving the target that
+    /// assisted it. Without a ray the server moved the player, and the frame cannot be picked from.
+    pub(super) fn follow(&mut self, origin: &InteractionOriginSnapshot) {
+        let current = Arc::make_mut(&mut self.current);
+        current.origin.clone_from(origin);
+        current.assisted = None;
+        current.action_rotation = None;
+    }
+
+    /// The ray this frame's ticks report, once a frame has published one. Held mining picks along
+    /// it too: this frame's own ray is drawn after the ticks it would mine on.
+    pub(super) fn tick_ray(
+        &self,
+        position_authority: PositionAuthorityGeneration,
+    ) -> Option<&InteractionOriginSnapshot> {
+        let origin = &self.published(position_authority).origin;
+        origin.outbound_ray().is_some().then_some(origin)
     }
 
     /// A first-frame press or position reset uses the current complete input snapshot.

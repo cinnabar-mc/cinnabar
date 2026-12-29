@@ -56,13 +56,20 @@ func (store *Store) ObserveCinnabarRelease(release CinnabarReleaseV1) {
 	store.mu.Unlock()
 }
 
+// ObserveCinnabarServers publishes the newest announced server directory revision to events.v1.
+func (store *Store) ObserveCinnabarServers(revision uint64) {
+	store.mu.Lock()
+	store.cinnabarServers = revision
+	store.mu.Unlock()
+}
+
 func (server *Server) cinnabarAPI() CinnabarAPI {
 	server.mu.Lock()
 	defer server.mu.Unlock()
 	return server.cinnabar
 }
 
-// serveCinnabarAPI applies the client's version, channel and visibility without waiting for the network.
+// serveCinnabarAPI applies the client's identity, visibility and played server without waiting for the network.
 func (server *Server) serveCinnabarAPI(conn net.Conn, id uint64, raw json.RawMessage) error {
 	reply := responseWriter{server: server, conn: conn, id: id}
 	var params struct {
@@ -70,11 +77,13 @@ func (server *Server) serveCinnabarAPI(conn net.Conn, id uint64, raw json.RawMes
 		ClientBuild   uint64  `json:"client_build"`
 		Channel       *string `json:"channel"`
 		Visible       *bool   `json:"visible"`
+		Server        string  `json:"server"`
+		Placed        bool    `json:"placed"`
 	}
 	if !decodeStrict(raw, &params) || params.ClientVersion == nil || params.Channel == nil || params.Visible == nil {
 		return reply.invalid()
 	}
-	config := cinnabarapi.Config{ClientVersion: *params.ClientVersion, ClientBuild: params.ClientBuild, Channel: *params.Channel, Visible: *params.Visible}
+	config := cinnabarapi.Config{ClientVersion: *params.ClientVersion, ClientBuild: params.ClientBuild, Channel: *params.Channel, Visible: *params.Visible, Server: params.Server, Placed: params.Placed}
 	if !config.Valid() {
 		return reply.invalid()
 	}

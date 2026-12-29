@@ -1,6 +1,7 @@
 //! Keyboard and gamepad focus: the actions each launcher screen cycles
 //! through, and moving or activating the focused one.
 
+use launcher::menu::server_list::{ServerGroup, ServerRow};
 use launcher::menu::settings_options::{SETTINGS_OPTIONS, SettingKind};
 use launcher::menu::view::{SettingsFocusAxis, SettingsFocusLandmark, SettingsFocusTarget};
 use {
@@ -552,6 +553,12 @@ impl MenuRuntime {
         }
     }
 
+    /// Joining each server of the service catalog.
+    fn catalog_plays(&self) -> impl Iterator<Item = MenuAction> {
+        let row = |index| ServerRow::new(ServerGroup::Featured, index);
+        (0..self.catalog.featured.len()).map(move |index| MenuAction::PlayCatalog(row(index)))
+    }
+
     /// The route's own controls once nothing covers them.
     fn screen_focus_actions(&self) -> Vec<MenuAction> {
         let nav = || {
@@ -580,8 +587,7 @@ impl MenuRuntime {
                 }
                 actions.extend((0..self.catalog.friends.len().min(1)).map(MenuAction::PlayFriend));
                 actions.extend((0..self.catalog.realms.len().min(1)).map(MenuAction::PlayRealm));
-                actions
-                    .extend((0..self.catalog.featured.len().min(2)).map(MenuAction::PlayFeatured));
+                actions.extend(self.catalog_plays().take(2));
                 actions
             }
             MenuScreen::Play => {
@@ -663,8 +669,7 @@ impl MenuRuntime {
                 ]);
                 match self.nav.server_tab {
                     MenuServerTab::Featured => {
-                        actions
-                            .extend((0..self.catalog.featured.len()).map(MenuAction::PlayFeatured));
+                        actions.extend(self.catalog_plays());
                     }
                     MenuServerTab::Favorites => actions.extend(
                         self.catalog
