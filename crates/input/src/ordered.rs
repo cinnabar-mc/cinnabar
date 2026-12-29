@@ -21,9 +21,34 @@ pub struct DesktopEvents {
     events: Vec<DesktopEvent>,
     overflowed: bool,
     initial_modifiers: ModifierChord,
+    /// Presses the UI took after this batch was routed.
+    pub(crate) consumed: Vec<ConsumedPress>,
+}
+
+/// One press that stays out of gameplay while the presses before it in its batch are admitted.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ConsumedPress {
+    pub event: usize,
+    pub control: PhysicalControl,
+    /// Whether this press alone started quarantine, with no whole-control claim.
+    pub fresh: bool,
 }
 
 impl DesktopEvents {
+    /// Finds a press of `control` by how many more follow it in the batch.
+    pub(crate) fn press_index(&self, control: PhysicalControl, later: usize) -> Option<usize> {
+        self.events
+            .iter()
+            .enumerate()
+            .rev()
+            .filter(|(_, event)| {
+                matches!(event, DesktopEvent::Button { control: pressed, pressed: true, .. }
+                    if *pressed == control)
+            })
+            .nth(later)
+            .map(|(index, _)| index)
+    }
+
     /// Records modifiers before the first transition, including modifiers held across frames.
     pub fn set_initial_modifiers(&mut self, modifiers: ModifierChord) {
         self.initial_modifiers = modifiers;

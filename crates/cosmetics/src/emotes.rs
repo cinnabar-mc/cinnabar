@@ -210,11 +210,11 @@ pub fn supported(item: &Descriptor) -> bool {
 }
 
 impl Item {
-    /// Lists active clips owned by every account through the catalog's free flag.
+    /// Lists active clips the signed-in account may play: free ones and its restricted grants.
     pub fn owned() -> Vec<Self> {
         Self::all()
             .into_iter()
-            .filter(|item| item.descriptor().free)
+            .filter(|item| item.descriptor().free || super::owns(item.id()))
             .collect()
     }
     /// Returns the current revision's stable catalog identifier.
@@ -289,10 +289,15 @@ impl Item {
             .get(id)
             .copied()
     }
-    /// Detects catalog refreshes so saved wheel IDs can be resolved again.
+    /// Detects catalog and ownership changes so saved wheel IDs can be resolved again.
     pub fn generation() -> u64 {
         GENERATION.load(Ordering::Acquire)
     }
+}
+
+/// Records that the clips an account may play changed without a catalog refresh.
+pub(crate) fn ownership_changed() {
+    GENERATION.fetch_add(1, Ordering::Release);
 }
 
 /// Publishes the complete supported catalog after all clip assets have been checked.

@@ -32,13 +32,14 @@ impl UiPresentationRuntime {
         }
         state.saved = setup.layout;
         let translate = |key: &str| runtime.translation(key);
+        let footer_metrics = self.screens.oreui.accessibility_metrics(metrics);
         let footer = Footer::begin(
             view,
             preview,
             &mut PaintFrame {
                 layouts: &mut self.text.layouts,
                 font: &self.text.font,
-                metrics,
+                metrics: footer_metrics,
                 solid_page: self.images.solid_texture_page,
                 safe_area: self.safe_area,
                 content,
@@ -91,7 +92,7 @@ impl UiPresentationRuntime {
             &mut PaintFrame {
                 layouts: &mut self.text.layouts,
                 font: &self.text.font,
-                metrics,
+                metrics: footer_metrics,
                 solid_page: self.images.solid_texture_page,
                 safe_area: self.safe_area,
                 content,

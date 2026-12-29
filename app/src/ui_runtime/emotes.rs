@@ -38,7 +38,8 @@ use controls::{slot_key, wheel_key};
 type SlotPreferences = [Option<String>; EMOTE_SLOT_COUNT];
 
 /// What an open wheel or playing emote belongs to: the session, the local actor, its dimension
-/// and its rig's reset generation. A change retires both.
+/// and its rig's rest-pose reset generation. A change retires both. The rig's `reset_generation`
+/// also advances when the view enters or leaves first person, which an emote outlives.
 pub(crate) type EmoteIdentity = (u64, u64, i32, u64);
 
 /// The local player's [`EmoteIdentity`], or `None` before the actor is known.
@@ -54,7 +55,7 @@ pub(crate) fn local_emote_identity(
         runtime.session_id(),
         runtime_id,
         stream.map_or(0, |stream| stream.current_dimension()),
-        rig.map_or(0, |rig| rig.reset_generation),
+        rig.map_or(0, |rig| rig.rest_reset_generation),
     ))
 }
 

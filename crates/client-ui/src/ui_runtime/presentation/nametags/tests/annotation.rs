@@ -48,7 +48,7 @@ fn annotations_preserve_server_lines_tints_and_native_depth_passes() {
         SpanPosition::Below,
     ] {
         let mut tag = anchor("Player\n7 wins");
-        tag.set_annotation(Some(spans(position)));
+        tag.set_annotation(Some(spans(position)), view(Vec3::ZERO));
         let painted = scene(&[tag]);
         let prefix = colored_record(&painted, [0.2, 0.4, 0.6]);
         assert!((prefix.color[3] - 0.5).abs() < 0.002);
@@ -78,10 +78,7 @@ fn annotations_preserve_server_lines_tints_and_native_depth_passes() {
                 .iter()
                 .filter(|record| record.uv[2] < 0.)
                 .count(),
-            2 + usize::from(matches!(
-                position,
-                SpanPosition::Above | SpanPosition::Below
-            ))
+            1
         );
     }
 }
@@ -106,7 +103,7 @@ fn inline_annotations_keep_one_space_from_the_name() {
         SpanPosition::Below,
     ] {
         let mut tag = anchor("Player");
-        tag.set_annotation(Some(spans(position)));
+        tag.set_annotation(Some(spans(position)), view(Vec3::ZERO));
         let painted = scene_with_font(&[tag], &font);
         let first = colored_record(&painted, [0.2, 0.4, 0.6]).rect[0];
         let second = colored_record(&painted, [85. / 255., 1., 85. / 255.]).rect[0];
@@ -128,11 +125,55 @@ fn inline_annotations_keep_one_space_from_the_name() {
     }
 }
 
+/// A counter row above or below a one-line name turns the whole tag toward the eye, while spans
+/// beside the name keep its camera alignment.
+#[test]
+fn separate_counter_rows_turn_one_line_names_toward_the_eye() {
+    let mut actor = actor();
+    actor.position = [1.0, 0.0, -5.0];
+    actor.previous_pose.position = actor.position;
+    actor.received_pose.position = actor.position;
+    let boards = ui::ScoreboardStore::default();
+    let view = view(Vec3::new(-2., 1., 0.));
+    let mut tag = extract_nametag(&actor, view, None, "Player".into(), &boards, 1.0).unwrap();
+    for (position, separate) in [
+        (SpanPosition::Above, true),
+        (SpanPosition::After, false),
+        (SpanPosition::Below, true),
+        (SpanPosition::Before, false),
+    ] {
+        tag.set_annotation(Some(spans(position)), view);
+        for remainder in [Vec3::X * 0.125, Vec3::ZERO] {
+            // The local player's tag gets its remainder only after its annotation.
+            tag.set_position_remainder(remainder, view);
+            let expected = if separate {
+                NametagRecord::billboard_facing(view.camera_position - tag.position - remainder)
+            } else {
+                0
+            };
+            assert_eq!(expected != 0, separate);
+            let painted = scene(std::slice::from_ref(&tag));
+            assert!(!painted.records.is_empty());
+            assert!(
+                painted
+                    .records
+                    .iter()
+                    .all(|record| record.facing == expected),
+                "{position:?}"
+            );
+        }
+    }
+    tag.set_annotation(Some(spans(SpanPosition::Above)), view);
+    assert_ne!(tag.facing, 0);
+    tag.set_annotation(None, view);
+    assert_eq!(tag.facing, 0);
+}
+
 /// A nametag text colour replaces native white text but keeps mod span colours.
 #[test]
 fn text_colour_keeps_annotation_span_colours() {
     let mut tag = anchor("Player");
-    tag.set_annotation(Some(spans(SpanPosition::After)));
+    tag.set_annotation(Some(spans(SpanPosition::After)), view(Vec3::ZERO));
     let mut painted = scene(&[tag]);
     let style = ui::mod_presentation::NametagStyle {
         text_color: Some([1., 0., 0., 1.]),
@@ -150,7 +191,7 @@ fn annotation_crowds_respect_nametag_record_limits() {
         .map(|n| {
             let mut tag = anchor("Player\n7 wins\nTeam");
             tag.runtime_id = n as u64 + 1;
-            tag.set_annotation(Some(spans(SpanPosition::Above)));
+            tag.set_annotation(Some(spans(SpanPosition::Above)), view(Vec3::ZERO));
             tag
         })
         .collect();

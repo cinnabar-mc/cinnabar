@@ -28,7 +28,8 @@ pub(super) fn record_cost(
     })
 }
 
-/// Applies bounded cosmetic overrides without changing record order or depth selection.
+/// Applies bounded cosmetic overrides, keeping each record's order and depth selection. Only a
+/// tilted depth-tested label draws all its shadows first, and they never write depth.
 pub(in crate::ui_runtime::presentation) fn style_scene(
     scene: &mut NametagScene,
     style: &ui::mod_presentation::NametagStyle,
@@ -103,18 +104,15 @@ pub(in crate::ui_runtime::presentation) fn style_scene(
                 }
                 record.color[3] *= style.opacity;
                 if style.shadow {
-                    let mut shadow = record;
-                    shadow.rect = [
-                        record.rect[0] + style.scale,
-                        record.rect[1] + style.scale,
-                        record.rect[2] + style.scale,
-                        record.rect[3] + style.scale,
-                    ];
-                    shadow.color = [0., 0., 0., record.color[3] * 0.8];
-                    scene.records.push(shadow);
+                    scene.records.push(record.shadow(style.scale));
                 }
             }
             scene.records.push(record);
+        }
+        let styled = &mut scene.records[first..];
+        if style.shadow && styled.first().is_some_and(NametagRecord::tilted_depth) {
+            // Shadows join the plate's draw, before any glyph writes depth they could contest.
+            styled.sort_by_key(|record| record.text != 0);
         }
         scene.labels.push(render_model::NametagLabel {
             records: first..scene.records.len(),

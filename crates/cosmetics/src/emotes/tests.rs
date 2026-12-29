@@ -126,3 +126,32 @@ fn admitted_key_rotations_are_unit_length_at_constant_and_exact_key_times() {
     let clip = Clip::parse(&serde_json::to_vec(&value).unwrap()).unwrap();
     assert_eq!(clip.tracks[0].keys[0].rotation, [0.0, 0.0, 0.0, 1.0]);
 }
+
+#[test]
+fn restricted_clips_follow_the_signed_in_account() {
+    let _guard = crate::test_support::catalog_lock();
+    let free = crate::test_support::emote("fixture:free_clip", "Free", true);
+    let restricted = crate::test_support::emote("fixture:member_clip", "Member", false);
+    activate(&[free, restricted]);
+    crate::set_ownership("", &[]);
+    assert_eq!(Item::owned(), vec![free]);
+    let generation = Item::generation();
+    crate::set_ownership("1", &[restricted.id().into()]);
+    assert_eq!(Item::owned(), vec![free, restricted]);
+    assert_ne!(
+        Item::generation(),
+        generation,
+        "a late grant rebuilds the wheel"
+    );
+    let generation = Item::generation();
+    crate::set_ownership("1", &[restricted.id().into()]);
+    assert_eq!(
+        Item::generation(),
+        generation,
+        "an unchanged grant does not"
+    );
+    crate::set_ownership("2", &[]);
+    assert_eq!(Item::owned(), vec![free]);
+    crate::set_ownership("", &[]);
+    activate(&[]);
+}

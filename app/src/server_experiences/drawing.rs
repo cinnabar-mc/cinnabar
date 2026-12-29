@@ -86,12 +86,24 @@ pub(super) fn publish_actor_outlines(
     }
 }
 
+/// Publish or clear client-part effects before this frame's camera samples them.
+pub(super) fn publish_environment(
+    service: Res<ExperienceService>,
+    world: Res<session_world::ClientWorld>,
+    mut environment: ResMut<ClientPartEnvironment>,
+) {
+    *environment = service
+        .live
+        .as_ref()
+        .filter(|_| world.stream().is_some() && !world.dimension_transfer_active())
+        .map(|live| live.environment())
+        .unwrap_or_default();
+}
+
 /// Publishes session drawing after personal drawing through the same render budgets.
-#[allow(clippy::too_many_arguments, reason = "Bevy system parameters")]
 pub(super) fn present(
     mut service: ResMut<ExperienceService>,
     mut scene: ResMut<ModRenderScene>,
-    mut environment: ResMut<ClientPartEnvironment>,
     world: Res<session_world::ClientWorld>,
 ) {
     let Some(live) = &mut service.live else {
@@ -101,7 +113,6 @@ pub(super) fn present(
         {
             scene.set_changed();
         }
-        *environment = ClientPartEnvironment::default();
         return;
     };
     let Some(_) = world
@@ -114,10 +125,8 @@ pub(super) fn present(
         {
             scene.set_changed();
         }
-        *environment = ClientPartEnvironment::default();
         return;
     };
-    *environment = live.environment();
     let (output, revision) = live.drawing();
     if scene
         .bypass_change_detection()

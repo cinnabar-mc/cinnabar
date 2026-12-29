@@ -9,7 +9,7 @@ use crate::{game_session::EndCause, runtime::network::session::NetworkConfig};
 use bevy::prelude::Commands;
 use bridge::CORE_START_TIMEOUT;
 use client_session::connection::core_target;
-use client_shell::{menu::MenuRuntime, presence_target::presence_target};
+use client_shell::menu::MenuRuntime;
 use client_state::JoinIntent;
 use launcher::menu::settings_options::SettingId;
 use launcher_host::{
@@ -104,14 +104,7 @@ pub(super) fn attempt_connect(
         .experiences
         .select_destination(address);
     menu.begin_join_progress(address, local_world);
-    let mut presence = presence_target(address, local_world);
-    if local_world {
-        presence.join = menu.hosted_world_address();
-        presence.max_players = menu.hosted_world_max_players();
-    } else {
-        presence.badge = menu.featured_badge(address);
-        presence.max_players = menu.destination_max_players(address);
-    }
+    let presence = menu.session_presence(address, local_world);
     let identity = if let Some(id) = menu.local_world_identity().filter(|_| local_world) {
         format!("{LOCAL_IDENTITY}{id}")
     } else {
@@ -148,7 +141,7 @@ fn provision_join(menu: &mut MenuRuntime, session: &mut SessionResources<'_, '_>
         )
     });
     let controller = &mut *session.controller;
-    if let Err(message) = controller.prepare_client_random_id(menu.layout()) {
+    if let Err(message) = controller.prepare_client_ids(menu.layout()) {
         controller.fail_join(menu, message);
         return;
     }
@@ -230,8 +223,8 @@ pub(super) fn poll_join(
     if !controller.slot.is_provisioning() {
         return;
     }
-    let client_random_id = match controller.poll_client_random_id() {
-        Ok(Some(id)) => id,
+    let client_ids = match controller.poll_client_ids() {
+        Ok(Some(ids)) => ids,
         Ok(None) => return,
         Err(message) => {
             let directory = controller.slot.end();
@@ -276,6 +269,7 @@ pub(super) fn poll_join(
         } => {
             let mut login_settings = login_settings(menu, session.input.as_deref());
             login_settings.server_address = server_address;
+            login_settings.signed_in_client_random_id = client_ids.minecraft;
             let started = start_network(
                 // The queue that ended the replaced session, so its restart runs before this start.
                 &mut session.state.commands,
@@ -284,7 +278,7 @@ pub(super) fn poll_join(
                 &controller.blob_cache,
                 socket_dir,
                 login_settings,
-                client_random_id,
+                client_ids.saved,
                 session.actor_artwork.as_deref().map(|artwork| &artwork.0),
                 session.ui_catalog.as_deref(),
                 session.state.pack_reload.as_deref(),
@@ -342,6 +336,7 @@ fn login_settings(
         view_distance_chunks: menu.settings_snapshot().0.value(SettingId::RenderDistance) as u8,
         device_view_distance_chunks: ui::device_view_distance_chunks(physical_memory_bytes),
         resource_pack_cache_dir: Some(menu.layout().resource_pack_cache_dir()),
+        signed_in_client_random_id: None,
     }
 }
 

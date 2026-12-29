@@ -12,7 +12,10 @@ use bevy::{
 use client_packs::resource_packs::{PackApplication, reuse::CompiledStacks};
 use client_runtime::network::NetworkHandle;
 use client_runtime::session::{format_transfer_address, transfer_handoff_address};
-use launcher_host::{core_process::CoreProcessGuard, session_cleanup::SessionDirectoryGuard};
+use launcher_host::{
+    client_random_id::LoginClientIds, core_process::CoreProcessGuard,
+    session_cleanup::SessionDirectoryGuard,
+};
 
 use {
     client_shell::menu::{LauncherCoreSlot, MenuRuntime},
@@ -55,10 +58,9 @@ pub(crate) struct SessionController {
     /// Cache mode captured before this connection's core was spawned.
     blob_cache: BlobCache,
     generation: u64,
-    client_random_id: Option<protocol::ClientRandomId>,
-    client_id_load: Option<
-        std::sync::Mutex<std::sync::mpsc::Receiver<std::io::Result<protocol::ClientRandomId>>>,
-    >,
+    client_ids: Option<LoginClientIds>,
+    client_id_load:
+        Option<std::sync::Mutex<std::sync::mpsc::Receiver<std::io::Result<LoginClientIds>>>>,
     /// Automatic transfer-follow hops remaining in the current chain.
     transfer_hops_remaining: u32,
     /// Server packs recent joins compiled; released once no join follows.
@@ -79,7 +81,7 @@ impl SessionController {
             slot: SessionSlot::Idle,
             blob_cache: BlobCache::default(),
             generation: 1,
-            client_random_id: None,
+            client_ids: None,
             client_id_load: None,
             transfer_hops_remaining: MAX_TRANSFER_CHAIN_HOPS,
             kept_packs: client_packs::resource_packs::compiled_stacks(),
@@ -123,6 +125,13 @@ impl SessionController {
             .strip_prefix(LOCAL_IDENTITY)
     }
 
+    /// The selected server's address; `None` for a local world.
+    #[cfg(feature = "developer-control")]
+    pub(crate) fn remote_address(&self) -> Option<&str> {
+        self.destination_identity()?
+            .strip_prefix(slot::REMOTE_IDENTITY)
+    }
+
     /// Stable selected destination, kept independent from invites and transient session ids.
     pub(crate) fn destination_identity(&self) -> Option<&str> {
         self.slot.destination()?.identity.as_deref()
@@ -150,10 +159,10 @@ impl SessionController {
         }));
     }
 
-    /// Starts a join the player chose. Followed transfers keep its login client ID.
+    /// Starts a join the player chose. Followed transfers keep its login client IDs.
     fn begin_fresh_transfer_chain(&mut self) {
         self.transfer_hops_remaining = MAX_TRANSFER_CHAIN_HOPS;
-        self.forget_client_random_id();
+        self.forget_client_ids();
     }
 
     /// Spends one automatic transfer-follow hop; `false` once the chain is exhausted.
@@ -185,7 +194,10 @@ impl SessionController {
     /// Installs a connecting join at the current generation.
     #[cfg(all(test, unix))]
     pub(crate) fn adopt_join(&mut self, address: &str, local_world: bool, stage: JoinStage) {
-        self.client_random_id = Some(protocol::ClientRandomId::new(-7).unwrap());
+        self.client_ids = Some(LoginClientIds {
+            saved: protocol::ClientRandomId::new(-7).unwrap(),
+            minecraft: None,
+        });
         let destination = slot::Destination {
             local_world,
             ..Default::default()

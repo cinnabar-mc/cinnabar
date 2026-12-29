@@ -5,14 +5,11 @@
 
 use bevy::prelude::{Local, Res};
 use bevy::render::renderer::RenderQueue;
-use render_model::LightmapInputs;
+use render_model::{LIGHTMAP_SIDE, LightmapInputs};
 use render_scene::{WorldFullbright, WorldLighting};
 
 use super::plugin::LoadedShaderPack;
 use crate::lighting::{light_table, world_lightmap_inputs};
-
-/// Side of the light texture: one texel per block (U) and sky (V) light level.
-pub(crate) const LIGHTMAP_SIDE: u32 = 16;
 
 /// RGBA8 texels of the light texture for `inputs` (`None` under full brightness), row by sky
 /// level, as Minecraft's `LightTexture` stores them: texel `(block, sky)` holds the light

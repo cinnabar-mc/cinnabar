@@ -55,8 +55,33 @@ pub(super) struct BodyScratch {
     remote_skin_layers: RemoteSkinLayers,
     remote_equipment: RemoteEquipment,
     envelopes: occlusion::BoneEnvelopes,
-    /// Remote bodies of one ordered pose sample.
-    sample_ids: Vec<u64>,
+    sights: occlusion::ClearSights,
+    /// The queued bodies' samples, paced nearest first.
+    samples: Vec<actor_animation::PacedSample>,
+    /// Remote emotes by runtime id and spawn revision.
+    emotes: bevy::platform::collections::HashMap<(u64, u64), RemoteEmote>,
+    /// Emptied before it is kept, so it never holds a borrow from an earlier frame.
+    rigs: Vec<AdmittedRig<'static>>,
+    /// Emptied like `rigs`.
+    pending: Vec<parallel::RemoteBody<'static>>,
+    remotes: Vec<ActorRigPresentation>,
+}
+
+/// One rig in admission order, with the actor it poses.
+type AdmittedRig<'a> = (
+    (bool, u32, u64),
+    &'a client_world::ActorSnapshot,
+    actor_animation::ActorRigSnapshot<'a>,
+);
+
+/// Lends `items`' storage to a buffer of another lifetime. Collecting in place keeps the
+/// allocation, since both element types share a layout.
+fn reuse_storage<T, U>(mut items: Vec<T>) -> Vec<U> {
+    items.clear();
+    items
+        .into_iter()
+        .map(|_| unreachable!("the buffer was emptied"))
+        .collect()
 }
 
 impl BodyScratch {
@@ -66,7 +91,10 @@ impl BodyScratch {
         mut java_posed: java::PosedPlayers,
         mut remote_skin_layers: RemoteSkinLayers,
         remote_equipment: RemoteEquipment,
+        mut remotes: Vec<ActorRigPresentation>,
     ) {
+        remotes.clear();
+        self.remotes = remotes;
         java_posed.retain(|_, posed| posed.reusable());
         remote_skin_layers.clear();
         self.java_posed = java_posed;
@@ -153,10 +181,23 @@ pub(super) fn sample<'a>(
     remote_equipment.begin_frame(stream);
     let BodyScratch {
         envelopes,
-        sample_ids,
+        sights,
+        samples,
+        emotes,
+        rigs: rig_storage,
+        pending: pending_storage,
+        remotes: remote_storage,
         ..
     } = scratch;
     envelopes.begin_frame();
+    sights.begin_frame(cull_view);
+    samples.clear();
+    emotes.clear();
+    for emote in &input.remote_emotes {
+        emotes
+            .entry((emote.runtime_id, emote.spawn_revision))
+            .or_insert(*emote);
+    }
     let mut occlusion_work = occlusion::PreparationWork::default();
     let mut render_frame = stream.map(|stream| stream.authority().actor_render_frame(partial_tick));
     if let (Some(frame), Some(lod)) = (render_frame.as_mut(), animation_lod) {
@@ -166,10 +207,12 @@ pub(super) fn sample<'a>(
         stream
             .map(|stream| {
                 let local_runtime_id = stream.local_player_runtime_id();
-                let mut remotes = Vec::with_capacity(stream.authority().actor_count());
+                let mut remotes = std::mem::take(remote_storage);
+                remotes.reserve(stream.authority().actor_count());
                 let mut canonical_local = None;
                 // Sized up front so a steady frame allocates the same however many actors it draws.
-                let mut rigs = Vec::with_capacity(stream.authority().actor_count());
+                let mut rigs: Vec<AdmittedRig<'a>> = reuse_storage(std::mem::take(rig_storage));
+                rigs.reserve(stream.authority().actor_count());
                 let mut remote_players = 0;
                 for rig in stream.authority().actor_rigs() {
                     let Some(actor) = stream.authority().actor(rig.actor.runtime_id) else {
@@ -187,12 +230,14 @@ pub(super) fn sample<'a>(
                 rigs.sort_unstable_by_key(|(order, ..)| *order);
                 let java_players = if java_mode { remote_players } else { 0 };
                 let native = rigged - java_players;
-                let mut pending = Vec::with_capacity(native);
+                let mut pending: Vec<parallel::RemoteBody<'a>> =
+                    reuse_storage(std::mem::take(pending_storage));
+                pending.reserve(native);
                 if let Some(frame) = render_frame.as_mut() {
                     frame.reserve_layers(native);
                     frame.reserve_java_layers(java_players);
                 }
-                for (_, actor, rig) in rigs {
+                for (_, actor, rig) in rigs.drain(..) {
                     if actor.painting.is_some() || camera_subject == Some(rig.actor) {
                         continue;
                     }
@@ -205,10 +250,7 @@ pub(super) fn sample<'a>(
                     ) {
                         continue;
                     }
-                    let remote_emote = input.remote_emotes.iter().find(|emote| {
-                        emote.runtime_id == rig.actor.runtime_id
-                            && emote.spawn_revision == actor.spawn_revision
-                    });
+                    let remote_emote = emotes.get(&(rig.actor.runtime_id, actor.spawn_revision));
                     let batch_body = !coverage
                         && rig.actor.runtime_id != local_runtime_id
                         && !java_mode
@@ -217,39 +259,6 @@ pub(super) fn sample<'a>(
                         && render_frame.as_ref().is_some_and(|frame| {
                             !frame.samples_during_admission(rig.actor.runtime_id)
                         });
-                    // Scale and depth overrides may sample during culling. Geometry selection
-                    // waits until after culling and can join the ordered batch.
-                    if !batch_body
-                        && !pending.is_empty()
-                        && (coverage
-                            || (matches!(actor.kind, protocol::ActorKind::Player { .. })
-                                && (!java_mode
-                                    || !java::eligible(&rig)
-                                    || (cull_view.is_some()
-                                        && crate::presentation::actors::rig_may_replace_geometry(
-                                            &rig,
-                                            render_frame.as_ref(),
-                                        ))))
-                            || render_frame.as_ref().is_some_and(|frame| {
-                                frame.samples_during_admission(rig.actor.runtime_id)
-                            })
-                            || remote_emote.is_some())
-                    {
-                        parallel::publish(
-                            &mut pending,
-                            sample_ids,
-                            render_frame.as_mut(),
-                            cull_view,
-                            combat_visuals,
-                            poses,
-                            profiler,
-                            skin_rigs,
-                            equipment.as_deref_mut(),
-                            new_geometries,
-                            &mut remote_skin_layers,
-                            &mut remotes,
-                        );
-                    }
                     let mut sample_scale = |rig| {
                         render_frame
                             .as_mut()
@@ -276,6 +285,7 @@ pub(super) fn sample<'a>(
                     let mut reach = || {
                         occlusion::Attachments {
                             input,
+                            emoting: remote_emote.is_some(),
                             equipment: equipment.as_deref_mut(),
                             worn: remote_equipment.resolve(stream, actor.runtime_id),
                             cape_reach,
@@ -320,20 +330,24 @@ pub(super) fn sample<'a>(
                                     if actor.is_on_fire() {
                                         return false;
                                     }
-                                    let reach = measured.unwrap_or_else(&mut reach);
-                                    if !reach.is_finite() {
-                                        return false;
-                                    }
-                                    let (low, high) = occlusion::body_and_shadow_bounds(
-                                        stream,
-                                        &rig,
-                                        partial_tick,
-                                        low,
-                                        high,
-                                        reach,
-                                        envelopes,
-                                    );
-                                    let hidden = hides_box(stream, view, low, high);
+                                    let key = occlusion::SightKey::new(&rig, actor, partial_tick);
+                                    let hidden = sights.hides(actor.runtime_id, key, || {
+                                        let reach = measured.unwrap_or_else(&mut reach);
+                                        if !reach.is_finite() {
+                                            return false;
+                                        }
+                                        let (low, high) = occlusion::body_and_shadow_bounds(
+                                            stream,
+                                            &rig,
+                                            actor,
+                                            partial_tick,
+                                            low,
+                                            high,
+                                            reach,
+                                            envelopes,
+                                        );
+                                        hides_box(stream, view, low, high)
+                                    });
                                     occluded.set(hidden);
                                     hidden
                                 })
@@ -460,9 +474,14 @@ pub(super) fn sample<'a>(
                             render_frame.as_ref(),
                         );
                     if batch_body || batch_geometry {
+                        if let Some(frame) = render_frame.as_mut() {
+                            samples.push(frame.pace_remote(rig.actor.runtime_id));
+                        }
                         pending.push(parallel::RemoteBody {
                             presentation,
-                            unsampled: Some((rig, actor, equipment_in_view)),
+                            rig,
+                            actor,
+                            unsampled: Some(equipment_in_view),
                         });
                         continue;
                     }
@@ -492,9 +511,24 @@ pub(super) fn sample<'a>(
                             mask_only_runtime_ids.push(rig.actor.runtime_id);
                         }
                     }
+                    if let Some(pose) = remote_emote_pose {
+                        remote_emote_poses.insert(rig.actor.runtime_id, pose);
+                    }
+                    if !pending.is_empty() {
+                        // Model slots are bounded, so nearer queued bodies register theirs first.
+                        pending.push(parallel::RemoteBody {
+                            presentation,
+                            rig,
+                            actor,
+                            unsampled: None,
+                        });
+                        continue;
+                    }
                     preparation::register_player_skin(
                         &mut presentation,
-                        &sampled_rig,
+                        &remote_emote_poses
+                            .get(&rig.actor.runtime_id)
+                            .map_or(rig, |pose| pose.snapshot(rig)),
                         skin_rigs,
                         equipment.as_deref_mut(),
                         new_geometries,
@@ -504,23 +538,12 @@ pub(super) fn sample<'a>(
                     if rig.actor.runtime_id == local_runtime_id {
                         canonical_local = Some(presentation);
                     } else {
-                        if let Some(pose) = remote_emote_pose {
-                            remote_emote_poses.insert(rig.actor.runtime_id, pose);
-                        }
-                        if pending.is_empty() {
-                            remotes.push(presentation);
-                        } else {
-                            // Waits its turn behind the queued bodies, keeping admission order.
-                            pending.push(parallel::RemoteBody {
-                                presentation,
-                                unsampled: None,
-                            });
-                        }
+                        remotes.push(presentation);
                     }
                 }
                 parallel::publish(
                     &mut pending,
-                    sample_ids,
+                    samples,
                     render_frame.as_mut(),
                     cull_view,
                     combat_visuals,
@@ -529,9 +552,12 @@ pub(super) fn sample<'a>(
                     skin_rigs,
                     equipment,
                     new_geometries,
+                    &remote_emote_poses,
                     &mut remote_skin_layers,
                     &mut remotes,
                 );
+                *rig_storage = reuse_storage(rigs);
+                *pending_storage = reuse_storage(pending);
                 (
                     local_runtime_id,
                     stream.authority().actor_session_id(),
@@ -710,5 +736,16 @@ pub(super) fn place_local_actor_at_render_feet(
         .zip(feet.to_array())
     {
         row[3] = coordinate;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn lent_storage_keeps_its_allocation() {
+        let items: Vec<(u64, &'static str)> = Vec::with_capacity(64);
+        let kept = (items.as_ptr().cast::<()>(), items.capacity());
+        let lent: Vec<(u64, &str)> = super::reuse_storage(items);
+        assert_eq!((lent.as_ptr().cast(), lent.capacity()), kept);
     }
 }

@@ -122,6 +122,28 @@ record element-state {
 
 Types: [`rect`](hud.md#type-rect), [`vanilla-element`](hud.md#type-vanilla-element).
 
+<a id="type-named-element-state"></a>
+
+### `named-element-state`
+
+Vanilla visibility and drawn bounds before mod hiding, in HUD GUI units.
+
+```wit
+record named-element-state {
+    name: string,
+    visible: bool,
+    bounds: option<rect>,
+}
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `name` | `string` |  |
+| `visible` | `bool` |  |
+| `bounds` | `option<rect>` |  |
+
+Types: [`rect`](hud.md#type-rect).
+
 ## Functions
 
 <a id="set-label"></a>
@@ -221,3 +243,26 @@ read-elements: func() -> result<list<element-state>, string>;
 The current state of every vanilla element, in enum order.
 
 Types: [`element-state`](hud.md#type-element-state).
+
+<a id="set-hidden-element-names"></a>
+
+### `set-hidden-element-names`
+
+```wit
+set-hidden-element-names: func(names: list<string>) -> result<_, string>;
+```
+
+Replaces this mod's named hiding requests. The enum set remains independent.
+Unknown names reject the whole call. An empty list clears only the named set.
+
+<a id="read-named-elements"></a>
+
+### `read-named-elements`
+
+```wit
+read-named-elements: func(names: list<string>) -> result<list<named-element-state>, string>;
+```
+
+Returns one state per requested name in order. Unknown names reject the whole call.
+
+Types: [`named-element-state`](hud.md#type-named-element-state).

@@ -18,7 +18,7 @@ macro_rules! panels {
 }
 
 panels! {
-AccessibilityGameplay,AccessibilityUi,VideoDisplay,VideoPerformance,VideoGraphics,VideoClouds,VideoCamera,VideoAccessibility,VideoHud,VideoCrosshair,Appearance,VideoAdvanced,VideoOverview,Audio,Keyboard,Controller,Touch,General,GeneralPause,GeneralNetwork,Replays,GlobalResources,Updates,ModUpdates,GeneralAdvanced,CreatorCoordinates,Chat,Discord,DiscordDetails
+AccessibilityGameplay,AccessibilityUi,VideoDisplay,VideoPerformance,VideoGraphics,VideoClouds,VideoCamera,VideoAccessibility,VideoHud,VideoCrosshair,Appearance,VideoAdvanced,VideoOverview,Audio,Keyboard,Controller,Touch,General,GeneralPause,GeneralNetwork,Replays,GlobalResources,Updates,ModUpdates,GeneralAdvanced,CreatorCoordinates,Chat,Discord,DiscordDetails,Privacy
 }
 
 /// Derives ordered rows once and rejects duplicate or missing row positions.
@@ -88,6 +88,7 @@ impl SettingPanel {
             Self::CreatorCoordinates => SettingSection::Creator,
             Self::Chat => SettingSection::Chat,
             Self::Discord | Self::DiscordDetails => SettingSection::Discord,
+            Self::Privacy => SettingSection::Privacy,
         }
     }
 

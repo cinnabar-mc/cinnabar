@@ -4,7 +4,8 @@ use crate::images::{SERVER_PING_IMAGES, SERVER_PLAYERS_IMAGE};
 use {
     super::*,
     launcher::menu::{
-        MenuAction, MenuServerCard, MenuView, PingInfo, pingable, view::ServerDetailPart,
+        MenuAction, MenuServerCard, MenuView, PingInfo, pingable, server_list::ServerRow,
+        view::ServerDetailPart,
     },
     ui::IconRef,
 };
@@ -13,14 +14,17 @@ pub(super) fn details(
     canvas: &mut Canvas<'_>,
     view: &MenuView,
     server: &MenuServerCard,
-    index: usize,
+    row: ServerRow,
     b: Bounds,
     images: &HashMap<String, IconRef>,
 ) -> Result<(), PaintError> {
-    let scroll = canvas.begin_scroll(&format!("servers.details.{index}"), b)?;
+    let scroll = canvas.begin_scroll(
+        &format!("servers.details.{}.{}", row.group.key(), row.index),
+        b,
+    )?;
     let top = b[1] - scroll.offset;
     let right = b[2] - canvas.r(1.6);
-    let bottom = details_content(canvas, view, server, index, [b[0], top, right], images)?;
+    let bottom = details_content(canvas, view, server, row, [b[0], top, right], images)?;
     canvas.frame(
         [b[0], top, right, bottom],
         super::super::theme::EDGE,
@@ -33,11 +37,11 @@ pub(super) fn details_content(
     canvas: &mut Canvas<'_>,
     view: &MenuView,
     server: &MenuServerCard,
-    index: usize,
+    row: ServerRow,
     [left, top, right]: [f32; 3],
     images: &HashMap<String, IconRef>,
 ) -> Result<f32, PaintError> {
-    let details = view.feeds.details.get(&server.address);
+    let details = view.server_rows().details(row);
     let banner = [left, top, right, top + (right - left) * 0.3];
     let art = details.and_then(|details| images.get(&details.banner));
     match art {
@@ -82,12 +86,23 @@ pub(super) fn details_content(
         ],
         Variant::Hero,
         "Play",
-        play_featured(view, index),
+        play_catalog(view, row),
     )?;
     let mut y = row_bottom;
     let Some(details) = details else {
         return Ok(y);
     };
+    if let Some(relationship) = view.server_rows().relationship(row) {
+        y = paragraph(
+            canvas,
+            view,
+            ServerDetailPart::Listing,
+            [left, y, right],
+            relationship.label(),
+            "",
+            relationship.disclosure(),
+        )?;
+    }
     if !details.description.is_empty() {
         y = paragraph(
             canvas,

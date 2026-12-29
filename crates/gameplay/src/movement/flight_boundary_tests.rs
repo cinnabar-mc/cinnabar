@@ -281,6 +281,8 @@ fn flight_frame(
         yaw: -90.0,
         pitch: 0.0,
         camera_orientation: [1.0, 0.0, 0.0],
+        interaction_aim: None,
+        assisted_aim: None,
         input_mode: protocol::PlayerInputMode::Mouse,
         jump: semantic_input::ActionPhase {
             held: jump,

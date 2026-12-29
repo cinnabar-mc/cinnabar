@@ -122,6 +122,9 @@ pub(super) struct PendingWrites {
     attributes_unsettled: bool,
     /// The last tick that ran without a history of the player's own, which no write can name.
     vehicle_tick: Option<u64>,
+    /// A changed speed waits for the frame that has not run yet, which unsettles the attributes
+    /// once it is added. A rewind before that tick does not cover it.
+    attribute_waits: bool,
     /// Live `[yaw, pitch]` of the last tick, or where the server has turned the player since.
     view: Option<[f32; 2]>,
 }
@@ -148,6 +151,7 @@ impl PendingWrites {
     pub(super) fn complete_frame(&mut self) -> (Vec<SpatialEdit>, bool) {
         let asked = self.next.take();
         self.due |= asked == Some(Edit::Rewinds);
+        self.attributes_unsettled |= std::mem::take(&mut self.attribute_waits);
         (std::mem::take(&mut self.next_spatial), asked.is_some())
     }
 
@@ -159,6 +163,11 @@ impl PendingWrites {
     /// Notes a speed attribute that joined a retained frame.
     pub(super) const fn unsettle_attributes(&mut self) {
         self.attributes_unsettled = true;
+    }
+
+    /// Notes a changed speed that waits for the frame that has not run yet.
+    pub(super) const fn await_attribute(&mut self) {
+        self.attribute_waits = true;
     }
 
     /// Whether the next frame must stay retained for a rewind of its own.

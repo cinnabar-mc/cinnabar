@@ -90,7 +90,8 @@ pub use nametag::{
     MAX_NAMETAG_RECORDS, NAMETAG_ALPHA_CUTOFF, NAMETAG_ANNOTATION_TEXT, NAMETAG_ATLAS_SIDE,
     NAMETAG_BLOCKS_PER_FONT_PIXEL, NAMETAG_DIM_TEXT_ALPHA, NAMETAG_LINE_PITCH_PX,
     NAMETAG_TEXT_REVERSE_Z_BIAS, NametagAtlasRect, NametagLabel, NametagRecord, NametagScene,
-    java_nametag_line_backgrounds, nametag_line_backgrounds, nametag_line_left,
+    TEXT_ACOS_CUBIC, TEXT_ACOS_LINEAR, TEXT_HORIZONTAL_ZERO, nametag_background,
+    nametag_line_backgrounds, nametag_line_left,
 };
 pub use panorama::{MAX_PANORAMA_FACE_SIDE, PanoramaFaces, PanoramaView};
 pub use presentation::{
@@ -219,7 +220,7 @@ pub use dropped_item::{rope_color, rope_point, rope_ribbon};
 pub use hand::{
     HAND_ITEM_LAYER_FLAG, HAND_OFFHAND_LAYER_FLAG, HandItemAlphaMode, HandItemAtlas, HandRigLight,
 };
-pub use lightmap::{LightmapInputs, LightmapUniform, darkness_pulse};
+pub use lightmap::{LIGHTMAP_SIDE, LightmapInputs, darkness_pulse, native_lightmap_texels};
 
 pub use viewmodel::{ViewmodelGeometry, ViewmodelSkin};
 pub use weather::{

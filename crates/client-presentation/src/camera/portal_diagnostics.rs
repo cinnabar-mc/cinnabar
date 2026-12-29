@@ -104,7 +104,7 @@ pub fn diagnose_portal(
             alpha,
             perspective = ?settings.perspective(),
             transfer_active = tag.transfer_active,
-            confusion = portal.confusion_active,
+            confusion = portal.confusion_shown(),
             "PORTAL_CONTACT"
         );
         diagnostics.contact_observed = false;

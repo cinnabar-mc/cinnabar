@@ -127,7 +127,7 @@ mod tests {
         assert_eq!(editor.editor_label(), "Select a widget");
         editor.selected = Some(0);
         assert_eq!(editor.editor_label(), "Frame rate");
-        let catalog = template::catalog(&editor.draft, [400., 250.]).unwrap();
+        let catalog = template::catalog(&editor.draft, [400., 250.], editor.toolbar_scale).unwrap();
         let root = json_ui::resolve(&catalog, SCREEN, &Context::default())
             .control
             .unwrap();

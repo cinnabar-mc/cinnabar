@@ -409,7 +409,7 @@ mod tests {
         assert_eq!(part.rect, Some([30., 20., 40., 20.]));
         assert_eq!(part.screen.passes, 1);
         assert_eq!(part.paints, 1);
-        part.screen.invalidate_textures();
+        part.screen = CachedScreen::default();
         assert!(part.laid.unwrap().upgrade().is_none());
     }
 }
