@@ -772,6 +772,9 @@ mod tests {
             .insert_resource(client_state::PlayerRuntime(
                 ::player_state::PlayerState::new(1),
             ))
+            .init_resource::<client_interaction::item_use::ItemUseRuntime>()
+            .init_resource::<client_interaction::movement::MovementTicker>()
+            .init_resource::<client_state::ScreenFocus>()
             .insert_resource(ButtonInput::<KeyCode>::default());
         let window = app
             .world_mut()

@@ -36,15 +36,15 @@ impl InventorySession {
     /// Applies a server-selected hotbar slot and retires any local prediction.
     pub(crate) fn apply_server_selected_slot(&mut self, slot: u8) {
         debug_assert!(slot < protocol::HOTBAR_SLOT_COUNT);
-        // The first announcement can confirm the slot already shown at startup.
-        // Callers without a visible hotbar also compare the optional selection itself.
-        if self
-            .selected_hotbar_slot(None)
-            .unwrap_or(STARTUP_HOTBAR_SLOT)
-            != slot
-        {
+        // Only the first confirmation of the startup fallback is implicit. A later
+        // PlayerHotbar explicitly chooses a slot even when it repeats the current one.
+        if slot != STARTUP_HOTBAR_SLOT || self.selected_hotbar_slot(None).is_some() {
             self.hotbar_choice_revision = self.hotbar_choice_revision.wrapping_add(1);
         }
+        self.confirm_slot(slot);
+    }
+
+    fn confirm_slot(&mut self, slot: u8) {
         self.server_selected_slot = Some(slot);
         self.local_selected_slot = None;
         self.pending_hotbar_selection = None;
@@ -90,7 +90,16 @@ impl InventorySession {
         };
         let previous = selection(self);
         if event.selected_slot < protocol::HOTBAR_SLOT_COUNT {
-            self.apply_server_selected_slot(event.selected_slot);
+            // A stack refresh on the current slot is not a new hotbar choice.
+            if self
+                .selected_hotbar_slot(None)
+                .unwrap_or(STARTUP_HOTBAR_SLOT)
+                == event.selected_slot
+            {
+                self.confirm_slot(event.selected_slot);
+            } else {
+                self.apply_server_selected_slot(event.selected_slot);
+            }
         }
         let restated = selection(self) == previous
             && self
@@ -115,7 +124,7 @@ impl InventorySession {
         self.set_local_selected_slot(slot);
         self.pending_hotbar_selection = Some(slot);
     }
-    /// Identifies the latest local selection or change of server-selected slot in this session.
+    /// Identifies the latest local or server hotbar choice in this session.
     pub const fn hotbar_choice_revision(&self) -> u64 {
         self.hotbar_choice_revision
     }

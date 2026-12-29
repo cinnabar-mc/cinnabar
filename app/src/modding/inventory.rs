@@ -434,7 +434,7 @@ mod tests {
             0,
             vec![protocol::swing_arm_packet(1, protocol::SwingSource::Build)],
         );
-        for (announcements, expected) in [(&[0][..], 8), (&[5], 5), (&[5, 0], 0)] {
+        for (announcements, expected) in [(&[0][..], 8), (&[0, 0], 0), (&[5], 5), (&[5, 0], 0)] {
             let mut player = player();
             player
                 .facts
@@ -469,6 +469,42 @@ mod tests {
             );
             assert!(!deferred.pending());
         }
+    }
+
+    #[test]
+    fn a_repeated_server_choice_overrides_a_waiting_selection() {
+        let mut player = player();
+        let scope = Some((7, 1));
+        let mut releasing = MovementTicker::default();
+        releasing.hold_release_after_tick(
+            0,
+            vec![protocol::swing_arm_packet(1, protocol::SwingSource::Build)],
+        );
+        let mut deferred = DeferredSelection::default();
+        for sequence in 1..=2 {
+            let event = InventoryEvent::SelectedSlot(protocol::SelectedSlotEvent {
+                container: ContainerIdentity::window(0),
+                slot: 2,
+                select_slot: true,
+            });
+            player
+                .inventory
+                .enqueue_inventory_event(player.facts.session_id(), sequence, event)
+                .unwrap();
+            player.inventory.apply_next().unwrap();
+            if sequence == 1 {
+                select(8, scope, &mut player, &releasing, &mut deferred).unwrap();
+                assert!(deferred.pending());
+            }
+        }
+        deferred.settle(
+            scope,
+            &mut player,
+            &mut ItemUseRuntime::default(),
+            &MovementTicker::default(),
+        );
+        assert_eq!(player.selected_hotbar_slot(), Some(2));
+        assert!(!deferred.pending());
     }
 
     /// Neither a slot chosen in the meantime nor the end of its guest lets an older request apply.
