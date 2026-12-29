@@ -22,7 +22,9 @@ pub const MAX_ACTOR_BONE_NAMES: usize = 128;
 pub const MAX_ACTOR_BONE_ROWS: usize = 2048;
 /// Canonical list data bytes per body pose read, input and output together.
 pub const MAX_ACTOR_BONE_BYTES: usize = 256 * 1024;
-/// Runtime IDs one `read-actor-lives` call may request.
+/// Visible effects packed into one actor's synced metadata.
+pub const MAX_ACTOR_EFFECTS: usize = 8;
+/// Runtime IDs one life, equipment or visible effects call may request.
 pub const MAX_ACTOR_LIFE_READS: usize = 64;
 /// Sequences one `read-combat-lives` call may request, covering the retained history.
 pub const MAX_COMBAT_LIFE_READS: usize = MAX_OBSERVED_COMBAT_EVENTS;

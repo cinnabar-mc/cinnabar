@@ -286,6 +286,13 @@ summary = "Local attribute, ability and movement reads lack live acceptance acro
 closes_when = "A granted component reads replicated updates through a menu and sees no stale rows after a transfer or reconnect."
 
 [[gap]]
+id = "mod-api-actor-details"
+kind = "unverified"
+paths = ["app/src/modding/actor_details.rs", "crates/mod-host/src/player_state.rs"]
+summary = "Actor equipment and visible effect reads lack live acceptance across equipment changes, effect clears and dimension changes."
+closes_when = "A live component observes each change under the appropriate actor grant."
+
+[[gap]]
 id = "mod-api-actor-bones"
 kind = "unverified"
 paths = ["app/src/modding/actor_bones.rs", "crates/mod-host/src/player_state/bones.rs"]

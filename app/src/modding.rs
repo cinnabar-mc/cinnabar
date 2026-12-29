@@ -32,6 +32,7 @@ const RELOAD_INTERVAL: Duration = Duration::from_millis(500);
 
 mod action_filter;
 pub(crate) mod actor_bones;
+mod actor_details;
 mod actor_lives;
 mod admission;
 pub(crate) mod anchors;

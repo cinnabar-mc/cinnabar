@@ -143,7 +143,8 @@ The guest's `budget.remaining-fuel` reports its cumulative invocation allowance 
 | `mod_api::MAX_ACTOR_BONE_NAMES` | 128 | Exact name filters per body pose read. |
 | `mod_api::MAX_ACTOR_BONE_ROWS` | 2048 | Total bones per body pose read. |
 | `mod_api::MAX_ACTOR_BONE_BYTES` | 262144 | Canonical list data bytes per body pose read, input and output together. |
-| `mod_api::MAX_ACTOR_LIFE_READS` | 64 | Actor IDs per life lookup. |
+| `mod_api::MAX_ACTOR_EFFECTS` | 8 | Visible effects per actor. |
+| `mod_api::MAX_ACTOR_LIFE_READS` | 64 | Actor IDs per life, equipment or effects lookup. |
 | `mod_api::MAX_COMBAT_READ_EVENTS` | 4 | Combat events per incremental read. |
 | `mod_api::MAX_COMBAT_LIFE_READS` | 64 | Event sequences per combat-life lookup. |
 | `mod_api::MAX_FACT_READS` | 128 | Fact reads per callback. |

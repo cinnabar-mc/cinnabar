@@ -11,6 +11,7 @@ use std::{
 pub(super) struct Readers {
     pub player: bool,
     pub actors: bool,
+    pub details: super::actor_details::Readers,
     pub terrain: bool,
 }
 
@@ -24,6 +25,7 @@ impl Readers {
                 let grants = host.grants();
                 reads.player |= grants.player_state;
                 reads.actors |= grants.players || grants.entities;
+                reads.details.include(grants, host.actor_imports());
                 reads.terrain |= grants.terrain;
             }
         }
