@@ -270,23 +270,25 @@ fn wheat_seed_components() -> ItemComponents {
 
 /// Three seeds, optionally carrying the crop's block state as Dragonfly sends it.
 fn wheat_seeds(with_block: bool) -> Result<Rig> {
+    Ok(wheat_seed_item("minecraft:wheat_seeds", with_block)?.0)
+}
+
+/// Three items with a wheat seed component and an optional wheat block on the stack.
+fn wheat_seed_item(identifier: &str, with_block: bool) -> Result<(Rig, u32)> {
     let mut rig = rig(
         3,
-        vec![entry(
-            HELD,
-            "minecraft:wheat_seeds",
-            Some(wheat_seed_components()),
-        )],
+        vec![entry(HELD, identifier, Some(wheat_seed_components()))],
     )?;
-    if with_block {
+    let held_block = if with_block {
         let mode = rig.terrain.authority.network_id_mode();
-        let wheat = rig
-            .physics
+        rig.physics
             .block_default_runtime_id(mode, "minecraft:wheat")
-            .unwrap();
-        rig.set_held_block(wheat);
-    }
-    Ok(rig)
+            .unwrap()
+    } else {
+        0
+    };
+    rig.set_held_block(held_block);
+    Ok((rig, held_block))
 }
 
 #[test]
@@ -320,6 +322,50 @@ fn refused_planting_never_pours_or_swaps_a_seed_bucket() -> Result<()> {
         assert_eq!(rig.count(), 1);
     }
     Ok(())
+}
+
+#[test]
+fn refused_planting_does_not_throw_a_seed_snowball() -> Result<()> {
+    for with_block in [true, false] {
+        let (mut rig, held_block) = wheat_seed_item("minecraft:snowball", with_block)?;
+        rig.place_stone([0, 0, 2])?;
+        let click = only_block_click(&mut rig, 19.)?;
+        assert_eq!((click.position, click.face), ([0, 0, 2], 1));
+        assert!(!click.predicted_success);
+        assert_eq!(click.item.block_runtime_id, held_block);
+        assert_eq!(rig.block([0, 1, 2]), Some("minecraft:air"));
+        assert_eq!(rig.count(), 3);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_seed_on_an_empty_bucket_uses_the_planting_target() -> Result<()> {
+    for with_block in [true, false] {
+        let (mut rig, held_block) = wheat_seed_item("minecraft:bucket", with_block)?;
+        rig.place("minecraft:farmland", [0, 0, 2])?;
+        let click = only_block_click(&mut rig, 19.)?;
+        assert_eq!((click.position, click.face), ([0, 0, 2], 1));
+        assert!(click.predicted_success);
+        assert_eq!(click.item.block_runtime_id, held_block);
+        assert_eq!(rig.block([0, 1, 2]), Some("minecraft:wheat"));
+        assert_eq!(rig.count(), 2);
+    }
+    Ok(())
+}
+
+/// A click that never falls through to an air transaction.
+fn only_block_click(rig: &mut Rig, pitch: f32) -> Result<ItemUseObservation> {
+    rig.face(pitch, 0.)?;
+    rig.press("key.use")?;
+    let sent = rig.step(1)?;
+    let transactions: Vec<_> = sent.iter().filter_map(observe_transaction).collect();
+    let uses: Vec<_> = transactions.iter().filter_map(|tx| tx.item_use()).collect();
+    let [click] = uses.as_slice() else {
+        panic!("expected only the block click, got {sent:?}");
+    };
+    assert_eq!(click.action, ItemUseAction::ClickBlock);
+    Ok((*click).clone())
 }
 
 #[test]
@@ -425,18 +471,26 @@ fn a_jukebox_keeps_the_press_from_glow_berries() -> Result<()> {
     for with_block in [true, false] {
         let (mut rig, held_block) = glow_berries(with_block)?;
         rig.place("minecraft:jukebox", [0, 2, 2])?;
-        rig.face(-13., 0.)?;
-        rig.press("key.use")?;
-        let sent = rig.step(1)?;
-        let transactions: Vec<_> = sent.iter().filter_map(observe_transaction).collect();
-        let uses: Vec<_> = transactions.iter().filter_map(|tx| tx.item_use()).collect();
-        let [click] = uses.as_slice() else {
-            panic!("expected only the jukebox click, got {sent:?}");
-        };
-        assert_eq!(click.action, ItemUseAction::ClickBlock);
+        let click = only_block_click(&mut rig, -13.)?;
         assert_eq!((click.position, click.face), ([0, 2, 2], 0));
         assert!(!click.predicted_success);
         assert_eq!(click.item.block_runtime_id, held_block);
+        assert_eq!(rig.block([0, 1, 2]), Some("minecraft:air"));
+        assert_eq!(rig.count(), 3);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_jukebox_keeps_the_press_from_a_seed_brush() -> Result<()> {
+    for with_block in [true, false] {
+        let (mut rig, held_block) = wheat_seed_item(assets::facts::BRUSH_IDENTIFIER, with_block)?;
+        rig.place("minecraft:jukebox", [0, 0, 2])?;
+        let click = only_block_click(&mut rig, 19.)?;
+        assert_eq!((click.position, click.face), ([0, 0, 2], 1));
+        assert!(!click.predicted_success);
+        assert_eq!(click.item.block_runtime_id, held_block);
+        assert!(!rig.terrain.interactions.item_use.is_using());
         assert_eq!(rig.block([0, 1, 2]), Some("minecraft:air"));
         assert_eq!(rig.count(), 3);
     }

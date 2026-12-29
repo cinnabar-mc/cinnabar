@@ -4,7 +4,7 @@ use super::{
     HeldPlacementInventory, LocalUse, PlacementContext, UsePose, UseSurroundings, VesselUse,
     VesselWorld, block_takes_use_press, candle_cake, eaten_cake, held_block_store_id,
     paired_item_block, paired_item_fits, placement_cell, predicted_placement, predicted_toggle,
-    repeats_while_held, seed_planting_cell, surroundings::placement_fact,
+    repeats_while_held, seed_for_stack, seed_planting_cell, surroundings::placement_fact,
 };
 use crate::{
     interaction_authority::FrozenBlockObservation, mining::FrozenMiningSelection,
@@ -35,6 +35,8 @@ pub struct UseFacts<'a> {
     /// Whether the held item's cooldown has run out.
     pub ready: bool,
     pub seed: Option<&'a ItemSeed>,
+    /// Whether an air-use fallback can equip this item.
+    pub equips_armor: bool,
     /// Keeps a held repeat from using the block it just placed.
     pub skip_interaction: bool,
 }
@@ -50,22 +52,19 @@ impl<'a> UseFacts<'a> {
         seed: Option<&'a ItemSeed>,
     ) -> Option<Self> {
         let facts = &player.facts;
+        let inventory = player.inventory.ledger();
         Some(Self {
             abilities: facts.game_mode_capabilities()?,
             can_eat: facts.player_game_mode() == Some(PlayerGameMode::Creative)
                 || facts
                     .hunger()
                     .is_some_and(|hunger| hunger.current() < hunger.maximum()),
-            traits: player
-                .inventory
-                .ledger()
-                .item_facts()
-                .get(item.network_id())
-                .traits,
+            traits: inventory.item_facts().get(item.network_id()).traits,
             pose,
             rotation,
             ready,
             seed,
+            equips_armor: seed.is_some() && inventory.armor_equip_slot(item).is_some(),
             skip_interaction: false,
         })
     }
@@ -75,7 +74,7 @@ impl<'a> UseFacts<'a> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct UsePlan {
     pub outcome: LocalUse,
-    /// The clicked block's own use owns the press, so the held item's use skips it.
+    /// The block click owns the press even if it predicts no success.
     pub takes_press: bool,
     pub destination: [i32; 3],
     /// The `(position, layer, store id)` cells to show at once; `None` leaves them to the server.
@@ -156,12 +155,7 @@ impl UseScene<'_, '_> {
             UseSurroundings::observe(world, collisions, palette, observed, facts.pose);
         // Dragonfly includes the crop on the seed stack. Keep it on the wire, but let
         // the seed component decide whether the click plants, even on a refused face.
-        let stack_block = held_block_store_id(world, item.block_runtime_id());
-        let seed = facts.seed.filter(|seed| {
-            item.block_runtime_id() == 0
-                || stack_block.and_then(|block| collisions.block_identifier(mode, block))
-                    == Some(seed.crop_result.as_ref())
-        });
+        let seed = seed_for_stack(facts.seed, item, world, collisions);
         // Marker authority follows the cell an edit fills, not the clicked block.
         let edit_cell = if seed.is_some() {
             placement_cell(target.position, target.face)
@@ -181,7 +175,11 @@ impl UseScene<'_, '_> {
         let paired = identifier
             .filter(|_| seed.is_none() && item.block_runtime_id() == 0)
             .and_then(|identifier| paired_item_block(collisions, mode, identifier));
-        let placed_block = paired.or(stack_block.filter(|_| seed.is_none()));
+        let placed_block = paired.or_else(|| {
+            seed.is_none()
+                .then(|| held_block_store_id(world, item.block_runtime_id()))
+                .flatten()
+        });
         let build_height = self.build_height();
         // Stacking placements fill the clicked cell rather than `edit_cell`, so admission is
         // read again at the placement's own cell.
@@ -254,8 +252,9 @@ impl UseScene<'_, '_> {
             outcome = LocalUse::Nothing;
         }
         // An interactive block can own the press without a locally predicted result.
-        let takes_press = block_takes_use_press(surroundings.clicked, facts.pose.sneaking);
-        let can_use_held = ready && caps.can_build && outcome == LocalUse::Nothing && !takes_press;
+        let block_owns_press = block_takes_use_press(surroundings.clicked, facts.pose.sneaking);
+        let can_use_held =
+            ready && caps.can_build && outcome == LocalUse::Nothing && !block_owns_press;
         let planted = seed
             .filter(|_| can_use_held && holding)
             .and_then(|seed| self.planted(seed, observed));
@@ -266,7 +265,7 @@ impl UseScene<'_, '_> {
         if planted.is_some() || poured.is_some() {
             outcome = LocalUse::Place;
         }
-        if ready {
+        if ready && seed.is_none() {
             // An unreadable cell counts as air, so the brush predicts nothing there.
             let clicked_air = palette.is_air(target.position).unwrap_or(true);
             let brush = identifier == Some(BRUSH_IDENTIFIER);
@@ -298,9 +297,15 @@ impl UseScene<'_, '_> {
             palette.primary_runtime_id(*position).ok()?;
         }
         let bucket = identifier.is_some_and(has_bucket_name);
+        // A refused planting can still send the passive air click. It must not trigger an
+        // independent air use such as throwing, eating or equipping the item.
+        let seed_owns_press = seed.is_some()
+            && (facts.equips_armor
+                || crate::item_use::classify(world.item_use_profile(item.network_id()), false, 0)
+                    .is_some());
         Some(UsePlan {
             outcome,
-            takes_press,
+            takes_press: block_owns_press || seed_owns_press,
             destination,
             cells,
             repeats_while_held: if seed.is_some() {

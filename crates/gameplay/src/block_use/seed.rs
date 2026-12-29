@@ -1,6 +1,26 @@
 //! Planting with a `minecraft:seed` item, with or without its crop on the stack.
 
 use assets::facts::pack::PackBlock;
+use client_world::WorldAuthority;
+use protocol::{ItemSeed, VerifiedNetworkItemStack};
+
+use crate::movement::PhysicsCollisionRegistries;
+
+/// The stack's planting rule when it has no block or carries a state of the crop itself.
+/// A stack carrying a different block uses its ordinary block and item rules.
+pub fn seed_for_stack<'a>(
+    seed: Option<&'a ItemSeed>,
+    item: &VerifiedNetworkItemStack,
+    world: &WorldAuthority,
+    collisions: &PhysicsCollisionRegistries,
+) -> Option<&'a ItemSeed> {
+    seed.filter(|seed| {
+        item.block_runtime_id() == 0
+            || super::held_block_store_id(world, item.block_runtime_id())
+                .and_then(|block| collisions.block_identifier(world.network_id_mode(), block))
+                == Some(seed.crop_result.as_ref())
+    })
+}
 
 /// The cell a seed item plants into when used on `clicked`'s `face`, or `None` when the
 /// use fails or depends on facts the client does not resolve.

@@ -350,7 +350,7 @@ pub struct BlockUseRuntime {
     slow_repeat: bool,
     /// Tick whose block interaction consumes the item-use press.
     interacted_tick: Option<u64>,
-    /// The latest press was consumed by a block interaction or placement.
+    /// The latest press was consumed by the target click.
     press_consumed: bool,
     /// A target's claim on the pose survives a screen interrupting the hold.
     held_pose_suppressed: bool,
@@ -482,8 +482,7 @@ impl BlockUseRuntime {
     }
 
     /// Commits the use schedule after transport admission, retaining refused presses for retry.
-    /// `takes_press` says whether the target's own use owns the press, so the held item's
-    /// use skips it.
+    /// `takes_press` says whether the click owns the press even if it predicts no success.
     #[allow(clippy::too_many_arguments)]
     pub fn admit(
         &mut self,
@@ -556,8 +555,7 @@ impl BlockUseRuntime {
         self.latched_press
     }
 
-    /// Whether the latest press went to the target's own use or placed something, so the held
-    /// item's use skips it.
+    /// Whether the latest press was used by a target click, so the held item's air use skips it.
     pub const fn press_consumed(&self) -> bool {
         self.press_consumed
     }
@@ -585,8 +583,8 @@ impl BlockUseRuntime {
     }
 
     /// Records an attempt. As in vanilla, a failed repeat keeps its schedule, so it
-    /// remains eligible for the next buffered pick. `takes_press` is whether the target's
-    /// own use owns a press, whether or not that use succeeds.
+    /// remains eligible for the next buffered pick. `takes_press` claims the press even
+    /// if the target click predicts no success.
     pub fn record(
         &mut self,
         trigger: ItemUseTrigger,
@@ -842,6 +840,7 @@ pub(crate) use clicked::{candle_cake, eaten_cake};
 pub(crate) use vessel::{VesselUse, VesselWorld};
 
 mod seed;
+pub use seed::seed_for_stack;
 use seed::seed_planting_cell;
 
 mod paired_item;
