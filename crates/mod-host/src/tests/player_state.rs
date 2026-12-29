@@ -327,3 +327,77 @@ fn actor_bones_require_the_exact_import_and_an_active_granted_guest() {
     assert!(host.frame(false).is_err());
     assert!(!host.reads_actor_bones(true));
 }
+
+/// Polling an unchanged record copies its rows into the guest without host allocations, however
+/// often the guest reads it and however many rows it holds.
+#[test]
+fn polling_local_attributes_allocates_nothing_on_the_host() {
+    let poll = |reads: usize, rows: usize| {
+        // Each read must return `rows` rows: result, option, session, dimension, pointer, length.
+        let read = format!(
+            "call $reset i32.const 256 call $read i32.const 256 i32.load8_u if unreachable end \
+             i32.const 264 i32.load8_u i32.eqz if unreachable end \
+             i32.const 288 i32.load i32.const {rows} i32.ne if unreachable end "
+        );
+        let source = source_from(include_str!("attributes.wat"), "", &read.repeat(reads));
+        let directory = tempfile::tempdir().unwrap();
+        let mut host = ModHost::load_snapshot_with_grants(
+            &directory.path().join("attributes.wat"),
+            source.as_bytes(),
+            ModGrants {
+                player_state: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let record = std::sync::Arc::new(crate::Attributes {
+            session: 7,
+            dimension: 0,
+            rows: (0..rows)
+                .map(|index| crate::Attribute {
+                    name: format!("custom:attribute{index}"),
+                    current: 1.,
+                    minimum: 0.,
+                    maximum: 2.,
+                    default_value: None,
+                })
+                .collect(),
+        });
+        let mut allocations = 0;
+        for _ in 0..3 {
+            host.observe_presentation(
+                Some(crate::WorldObservation {
+                    session: 7,
+                    world: "remote:example:19132".into(),
+                    dimension: 0,
+                    position: (0., 0., 0.),
+                    alive: true,
+                    runtime_id: 1,
+                }),
+                None,
+                None,
+                Vec::new(),
+            )
+            .unwrap();
+            host.observe_modules(crate::module_observations::ModuleObservations {
+                attributes: Some(std::sync::Arc::clone(&record)),
+                ..Default::default()
+            })
+            .unwrap();
+            allocations = test_alloc::count(|| host.frame(false).unwrap()).1;
+            assert!(host.is_active());
+        }
+        allocations
+    };
+    let idle = poll(0, 1);
+    for (reads, rows) in [
+        (1, 1),
+        (mod_api::MAX_PLAYER_STATE_READS as usize, 1),
+        (
+            mod_api::MAX_PLAYER_STATE_READS as usize,
+            mod_api::MAX_PLAYER_ATTRIBUTES,
+        ),
+    ] {
+        assert_eq!(poll(reads, rows), idle, "{reads} reads of {rows} rows");
+    }
+}

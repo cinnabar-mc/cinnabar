@@ -11,6 +11,8 @@ use std::sync::Arc;
 
 #[path = "player_state/bones.rs"]
 mod bones;
+#[path = "player_state/local_facts.rs"]
+pub(super) mod local_facts;
 #[path = "player_state/split.rs"]
 mod split;
 
@@ -122,6 +124,19 @@ impl PlayerState {
         };
         self.revision = revision;
         Ok(())
+    }
+
+    /// The observed world's session and dimension. A session without a stable world identity
+    /// has no world observation, so the callback's own snapshot supplies them.
+    fn live_scope(&self) -> Option<(u64, i32)> {
+        self.world
+            .as_ref()
+            .map(|world| (world.session, world.dimension))
+            .or_else(|| {
+                self.snapshot
+                    .as_deref()
+                    .map(|snapshot| (snapshot.session, snapshot.dimension))
+            })
     }
 
     /// Full snapshot and revision imports consume the same callback read allowance.
@@ -236,6 +251,21 @@ impl cinnabar::extension::player_state::Host for State {
             return Ok(Err("player-state capability denied".into()));
         }
         Ok(Ok(self.player_state.observations.vitals))
+    }
+    fn read_attributes(&mut self) -> Result<Result<Option<crate::Attributes>, String>> {
+        Ok(self
+            .local_attributes()?
+            .map(|record| record.as_deref().cloned()))
+    }
+    fn read_abilities(&mut self) -> Result<Result<Option<crate::Abilities>, String>> {
+        Ok(self
+            .local_abilities()?
+            .map(|record| record.as_deref().cloned()))
+    }
+    fn read_movement_states(&mut self) -> Result<Result<Option<crate::MovementStates>, String>> {
+        Ok(self
+            .local_movement_states()?
+            .map(|record| record.as_deref().cloned()))
     }
     fn read_ping(&mut self) -> Result<Result<Option<u32>, String>> {
         self.player_state.read_budget()?;
