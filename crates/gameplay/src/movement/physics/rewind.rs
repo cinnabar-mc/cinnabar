@@ -319,6 +319,12 @@ impl LocalPhysicsController {
         if !self.corrections.writes.follows_ride(tick) {
             return None;
         }
+        self.recorded_after(tick)
+    }
+
+    /// [`Self::state_after`] for any recorded tick, also one whose history a vehicle took. It can
+    /// confirm a correction, but no replay starts from it.
+    pub(in crate::movement) fn recorded_after(&self, tick: u64) -> Option<&PlayerState> {
         let following = self
             .retained
             .controller_history

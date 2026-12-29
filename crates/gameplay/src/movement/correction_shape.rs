@@ -47,7 +47,11 @@ impl LocalPhysicsController {
         if !network_position.into_iter().all(f32::is_finite) || self.rewind_is_due() {
             return CorrectionShape::Replay;
         }
-        let Some(state) = self.state_after(correction_tick) else {
+        // A ridden tick cannot replay, but a correction that matches its record still confirms it.
+        let Some(state) = self
+            .state_after(correction_tick)
+            .or_else(|| self.recorded_after(correction_tick))
+        else {
             return CorrectionShape::Replay;
         };
         let current = [
