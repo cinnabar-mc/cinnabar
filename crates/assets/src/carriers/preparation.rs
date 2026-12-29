@@ -83,6 +83,10 @@ pub enum Event {
         required: bool,
         error: String,
     },
+    /// One line about finished work, for the log.
+    Note {
+        line: String,
+    },
 }
 
 #[cfg(test)]
@@ -99,6 +103,13 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&done).unwrap(),
             serde_json::json!({"event": "done", "name": "world", "seconds": 1.5})
+        );
+        let note = Event::Note {
+            line: "compiled".into(),
+        };
+        assert_eq!(
+            serde_json::to_value(&note).unwrap(),
+            serde_json::json!({"event": "note", "line": "compiled"})
         );
         let start: Event = serde_json::from_str(
             r#"{"event":"start","name":"world","label":"Compiling world assets"}"#,

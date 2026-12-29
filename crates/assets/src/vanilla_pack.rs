@@ -123,9 +123,21 @@ impl PackPaths {
         }
     }
 
-    /// Removes staging directories abandoned beside the cache by killed runs; returns how many.
+    /// Removes staging directories that killed runs abandoned beside this cache or another pack
+    /// version's; returns how many. Skips a version that any process is extracting.
     pub fn reclaim_stale_staging(&self) -> usize {
-        publish::reclaim_stale_staging(&self.cache, std::time::SystemTime::now())
+        let (Some(name), Some(versions)) = (
+            self.cache.file_name(),
+            self.cache.parent().and_then(Path::parent),
+        ) else {
+            return 0;
+        };
+        fs::read_dir(versions).map_or(0, |versions| {
+            versions
+                .flatten()
+                .map(|version| publish::reclaim_abandoned(&version.path().join(name)))
+                .sum()
+        })
     }
 }
 
@@ -253,20 +265,9 @@ pub fn unpack(
         .parent()
         .ok_or_else(|| rejected("cache directory has no parent"))?;
     fs::create_dir_all(parent).map_err(UnpackError::io(format!("create {}", parent.display())))?;
-    let staging = publish::create_staging(&paths.cache)?;
-    let result = extract::extract(&paths.archive, &staging, limits, cancelled).and_then(|()| {
-        let root = normalized_root(&staging)?;
-        publish::rename_no_replace(&root, &paths.cache)?;
-        if root != staging {
-            fs::remove_dir(&staging)
-                .map_err(UnpackError::io(format!("remove {}", staging.display())))?;
-        }
-        Ok(())
-    });
-    if result.is_err() {
-        let _ = fs::remove_dir_all(&staging);
-    }
-    result?;
+    let staging = publish::Staging::create(&paths.cache)?;
+    extract::extract(&paths.archive, staging.path(), limits, cancelled)?;
+    publish::rename_no_replace(&normalized_root(staging.path())?, &paths.cache)?;
     if let Some(missing) = missing_requirement(&paths.cache) {
         return Err(rejected(format!(
             "normalized source is missing {missing}: {}",

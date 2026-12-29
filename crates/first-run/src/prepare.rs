@@ -81,6 +81,8 @@ pub(super) fn prepare_assets(
     cancel: &AtomicBool,
     report: &mut dyn FnMut(Status),
 ) -> Result<()> {
+    // First, because a full disk could not even open the log.
+    download::reclaim(&layout.prep_kit(), &layout.prepare_workspace());
     let mut session_log = None;
     let result = open_log(layout).and_then(|log| {
         session_log = Some(log.clone());
@@ -170,6 +172,7 @@ fn run(
                 total = unpack + stale.len() + usize::from(fetch_font);
                 return;
             }
+            Event::Note { .. } => return,
         }
         // The longest-running carrier names the step.
         if let Some((_, label)) = running.first() {

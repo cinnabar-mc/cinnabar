@@ -76,11 +76,12 @@ impl Monitor for Console {
                     " (optional, skipped)"
                 }
             ),
+            Event::Note { line } => println!("{line}"),
         }
     }
 
     fn note(&self, line: &str) {
-        println!("{line}");
+        self.event(&Event::Note { line: line.into() });
     }
 
     fn warn(&self, line: &str) {

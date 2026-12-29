@@ -2,7 +2,6 @@ use std::{
     fs::{self, File},
     io::Write,
     path::Path,
-    time::{Duration, SystemTime},
 };
 
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
@@ -35,13 +34,14 @@ impl Fixture {
         unpack(&self.paths, limits, &|| false)
     }
 
-    /// Nothing may reach the cache's parent but the published cache itself.
+    /// Nothing may reach the cache's parent but the published cache itself and the lock.
     fn parent_entries(&self) -> Vec<String> {
         fs::read_dir(self.paths.cache.parent().unwrap())
             .map(|entries| {
                 entries
                     .flatten()
                     .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                    .filter(|name| name != "full.extracting.lock")
                     .collect()
             })
             .unwrap_or_default()
@@ -343,21 +343,36 @@ fn cancellation_stops_before_publication() {
     assert!(fixture.parent_entries().is_empty());
 }
 
+/// Each leftover holds a whole unpacked pack, so even one recent one is too many on a phone.
 #[test]
-fn stale_staging_is_reclaimed_by_age_and_count() {
+fn every_abandoned_staging_directory_is_reclaimed() {
     let fixture = Fixture::new();
-    let cache = &fixture.paths.cache;
-    fs::create_dir_all(cache.parent().unwrap()).unwrap();
-    for index in 0..6 {
-        fs::create_dir(cache.with_file_name(format!("full.extracting-{index}"))).unwrap();
+    let versions = fixture.paths.cache.parent().unwrap().parent().unwrap();
+    for name in [
+        "pack/full.extracting-1-1",
+        "pack/full.extracting-2-2",
+        "pack/other.extracting-1-1",
+        "older/full.extracting-3-3",
+    ] {
+        fs::create_dir_all(versions.join(name).join("resource_pack")).unwrap();
     }
-    fs::create_dir(cache.with_file_name("other.extracting-0")).unwrap();
-    let now = SystemTime::now();
-    assert_eq!(publish::reclaim_stale_staging(cache, now), 2);
-    assert_eq!(fixture.parent_entries().len(), 5);
-    let later = now + Duration::from_secs(25 * 60 * 60);
-    assert_eq!(publish::reclaim_stale_staging(cache, later), 4);
-    assert_eq!(fixture.parent_entries(), ["other.extracting-0"]);
+    assert_eq!(fixture.paths.reclaim_stale_staging(), 3);
+    assert_eq!(fixture.parent_entries(), ["other.extracting-1-1"]);
+    assert!(!versions.join("older/full.extracting-3-3").exists());
+}
+
+/// Another launch or build beside the same cache must not delete files still being written.
+#[test]
+fn a_running_extraction_keeps_its_staging() {
+    let fixture = Fixture::new();
+    fixture.write_zip(|zip| pack(zip, ""));
+    let unpacked = unpack(&fixture.paths, &UnpackLimits::PINNED, &|| {
+        assert_eq!(fixture.paths.reclaim_stale_staging(), 0);
+        assert!(!fixture.parent_entries().is_empty());
+        false
+    });
+    assert_eq!(unpacked.unwrap(), Unpacked::Published);
+    assert_eq!(fixture.parent_entries(), ["full"]);
 }
 
 #[test]

@@ -1,4 +1,4 @@
-use std::{fs, time::Duration};
+use std::{fs, path::PathBuf, time::Duration};
 
 use assets::carriers::{ACTOR, STAMP_FILE, WORLD};
 use launcher::install_layout::{InstallLayout, vanilla_pack_relative};
@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 use super::*;
 use crate::{
     GateHost, Progress, Prompt, consent_marker, needs_preparation, prefer_supplied,
-    prepare_with_host,
+    prepare_with_host, reclaim_abandoned_extractions,
     test_support::{Dir, pack_archive, write_vanilla_manifest},
 };
 
@@ -102,6 +102,16 @@ impl App {
         fs::write(self.layout.prep_kit().join("generation"), generation).unwrap();
     }
 
+    /// Leaves what an app killed while unpacking leaves: up to a whole unpacked pack.
+    fn abandon_extraction(&self) -> PathBuf {
+        let staging = self
+            .layout
+            .prepare_workspace()
+            .join(".local/assets/bedrock-samples/test/full.extracting-1-1");
+        fs::create_dir_all(staging.join("resource_pack")).unwrap();
+        staging
+    }
+
     fn world(&self) -> String {
         fs::read_to_string(self.layout.compiled_assets.join(WORLD.output)).unwrap()
     }
@@ -152,6 +162,30 @@ impl<F: FnMut(&Prompt) -> bool> GateHost for Player<'_, F> {
         assert!(self.titles.len() < 5, "{}: {}", prompt.title, prompt.body);
         (self.answer)(prompt).then_some(0)
     }
+}
+
+#[test]
+fn setup_frees_abandoned_extractions_even_when_the_pack_is_unpacked() {
+    let app = App::new("linked-abandoned-setup", "one");
+    let kept = ["one", "two"].map(|generation| {
+        app.set_generation(generation);
+        let abandoned = app.abandon_extraction();
+        assert!(app.set_up(|_| true).0);
+        abandoned.exists()
+    });
+    assert_eq!(kept, [false, false]);
+}
+
+#[test]
+fn a_launch_that_skips_setup_frees_abandoned_extractions() {
+    let app = App::new("linked-abandoned-launch", "one");
+    assert!(app.set_up(|_| true).0);
+    let abandoned = app.abandon_extraction();
+    assert!(!needs_preparation(&app.layout));
+    reclaim_abandoned_extractions(&app.layout);
+    assert!(test_time::wait_until(Duration::from_secs(10), || {
+        !abandoned.exists()
+    }));
 }
 
 #[test]

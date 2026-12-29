@@ -15,6 +15,7 @@ use assets::{
     carriers::{Sources, VANILLA_MANIFEST},
     vanilla_pack::{self, PackPaths, UnpackError, UnpackLimits, sha256_file},
 };
+use launcher::install_layout::InstallLayout;
 use reqwest::{StatusCode, header::RANGE};
 
 use super::runner::Cancelled;
@@ -118,6 +119,24 @@ pub(super) fn unpack(kit: &Path, workspace: &Path, cancel: &AtomicBool) -> Resul
         }
         Err(UnpackError::Cancelled) => Err(Cancelled.into()),
         Err(error) => Err(error.into()),
+    }
+}
+
+/// Frees what extractions killed in earlier runs left beside the kit's pack.
+pub(super) fn reclaim(kit: &Path, workspace: &Path) {
+    if let Ok((_, paths)) = pack_paths(kit, workspace) {
+        paths.reclaim_stale_staging();
+    }
+}
+
+/// Frees, on a thread of its own, what extractions killed in earlier runs left behind. Every
+/// launch needs this, because one that skips setup unpacks nothing.
+pub fn reclaim_abandoned_extractions(layout: &InstallLayout) {
+    let workspace = layout.prepare_workspace();
+    if let Ok(paths) = assets::vanilla_source().local_paths(&workspace) {
+        let _ = std::thread::Builder::new()
+            .name("reclaim-extractions".into())
+            .spawn(move || paths.reclaim_stale_staging());
     }
 }
 

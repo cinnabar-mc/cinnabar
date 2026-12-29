@@ -146,8 +146,8 @@ fn start_session(replay: bool) -> Result<InstallLayout> {
         seed_settings(&layout);
         crate::app::logging::apply_saved_verbose_setting(&layout);
         crash::prune_reports(&layout);
-        // The monitor starts first, so it can report even a failure of the rest of startup. Android
-        // and iOS start none, and report crashes in-process.
+        first_run::reclaim_abandoned_extractions(&layout);
+        // The monitor starts first to report a failed startup; Android and iOS report in-process.
         let monitor = if cfg!(any(target_os = "android", target_os = "ios")) {
             None
         } else {

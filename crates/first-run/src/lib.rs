@@ -26,6 +26,7 @@ use std::{fs, path::PathBuf, sync::atomic::AtomicBool};
 use anyhow::{Context, Result, bail};
 use sha2::{Digest, Sha256};
 
+pub use download::reclaim_abandoned_extractions;
 pub use headless::{prepare_headless, prepare_with_host};
 pub use next::prepare_next_release;
 pub use ownership::{Button, GateHost, Prompt, verify_with_host};

@@ -141,7 +141,6 @@ mod tests {
         net::TcpListener,
         sync::atomic::{AtomicBool, Ordering},
         thread,
-        time::{Duration, SystemTime},
     };
 
     use super::*;
@@ -179,26 +178,6 @@ mod tests {
         assert_eq!(error, "the download was cancelled");
     }
 
-    /// Backdates a directory's modification time; Windows opens directories only with backup
-    /// semantics.
-    fn backdate(dir: &Path, age: Duration) {
-        let mut options = fs::File::options();
-        options.read(true);
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::OpenOptionsExt;
-            options.write(true).custom_flags(FILE_FLAG_BACKUP_SEMANTICS);
-        }
-        options
-            .open(dir)
-            .unwrap()
-            .set_modified(SystemTime::now() - age)
-            .unwrap();
-    }
-
-    #[cfg(windows)]
-    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
-
     #[test]
     fn a_cached_pack_still_reclaims_abandoned_staging() {
         let workspace = tempfile::tempdir().unwrap();
@@ -215,7 +194,6 @@ mod tests {
         let stale = paths.cache.with_file_name(format!("{name}.extracting-1-1"));
         fs::create_dir(&stale).unwrap();
         fs::write(stale.join("leftover.bin"), b"x").unwrap();
-        backdate(&stale, Duration::from_secs(3 * 24 * 60 * 60));
 
         acquire(&manifest, workspace.path(), true, &()).unwrap();
         assert!(!stale.exists());
