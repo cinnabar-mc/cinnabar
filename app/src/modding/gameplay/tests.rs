@@ -531,6 +531,39 @@ fn fixture_presentation() -> client_ui::ui_runtime::presentation::UiPresentation
     .unwrap()
 }
 
+#[test]
+fn camera_pair_withholds_distorted_shader_pack_views_only() {
+    let perspective = PerspectiveProjection::default();
+    let mut camera = rendered_camera(&perspective, UVec2::new(1280, 720));
+    let presentation = fixture_presentation();
+    let pair = |camera: &Camera, pack| {
+        camera_pair(
+            &GlobalTransform::IDENTITY,
+            Vec3::X * 0.125,
+            pack,
+            camera,
+            &perspective,
+            &presentation,
+        )
+    };
+    let ordinary = camera.clip_from_view();
+    let (_, projection) = pair(&camera, true).unwrap();
+    assert_eq!(<[f32; 4]>::from(projection.w), ordinary.w_axis.to_array());
+
+    // The portal camera applies an axis scale in a rotated basis before projecting.
+    let rotation = Mat4::from_axis_angle(Vec3::new(0., 1., 1.).normalize(), 0.7);
+    camera.computed.clip_from_view =
+        ordinary * rotation * Mat4::from_scale(Vec3::new(1.2, 1., 1.)) * rotation.transpose();
+    assert!(pair(&camera, true).is_none());
+    let (_, native) = pair(&camera, false).unwrap();
+    assert_eq!(
+        <[f32; 4]>::from(native.x),
+        camera.clip_from_view().x_axis.to_array()
+    );
+    camera.computed.clip_from_view = ordinary;
+    assert!(pair(&camera, true).is_some());
+}
+
 /// The world still renders in windows too small for the HUD, so its view stays readable.
 #[test]
 fn camera_pair_survives_windows_too_small_for_the_hud() {
@@ -541,8 +574,15 @@ fn camera_pair_survives_windows_too_small_for_the_hud() {
     let transform = GlobalTransform::IDENTITY;
     for inset in [0., 40.] {
         presentation.set_safe_area(ui::SafeArea::new(inset, inset, inset, inset).unwrap());
-        let (_, projection) =
-            camera_pair(&transform, Vec3::ZERO, &camera, &perspective, &presentation).unwrap();
+        let (_, projection) = camera_pair(
+            &transform,
+            Vec3::ZERO,
+            false,
+            &camera,
+            &perspective,
+            &presentation,
+        )
+        .unwrap();
         assert_eq!(projection.hud_origin, (-inset, -inset));
         assert_eq!(projection.hud_size, window.into());
     }
@@ -557,6 +597,7 @@ fn camera_reads_wait_for_input_a_closed_screen_consumed() {
     let pair = camera_pair(
         &GlobalTransform::IDENTITY,
         Vec3::ZERO,
+        false,
         &rendered_camera(&perspective, UVec2::new(1280, 720)),
         &perspective,
         &fixture_presentation(),
@@ -605,6 +646,7 @@ fn camera_projection_maps_world_to_scaled_hud() {
     let (pose, p) = camera_pair(
         &transform,
         Vec3::X * 0.125,
+        false,
         &camera,
         &perspective,
         &presentation,

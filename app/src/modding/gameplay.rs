@@ -69,15 +69,16 @@ pub(super) fn capture_camera(
             return None;
         }
         let perspective = client_presentation::camera::perspective_ref(projection)?;
-        // Shader packs place their geometry at the rounded eye, as in render::world_projection.
-        let offset = if shader_pack {
-            Vec3::ZERO
-        } else {
-            remainder.at(transform.translation())
-        };
         Some((
             scope,
-            camera_pair(transform, offset, camera, perspective, &presentation)?,
+            camera_pair(
+                transform,
+                remainder.at(transform.translation()),
+                shader_pack,
+                camera,
+                perspective,
+                &presentation,
+            )?,
         ))
     });
 }
@@ -86,10 +87,18 @@ pub(super) fn capture_camera(
 fn camera_pair(
     transform: &GlobalTransform,
     offset: Vec3,
+    shader_pack: bool,
     camera: &Camera,
     perspective: &PerspectiveProjection,
     presentation: &client_ui::ui_runtime::presentation::UiPresentationRuntime,
 ) -> Option<CameraPair> {
+    use bevy::camera::CameraProjection;
+    let clip = camera.clip_from_view();
+    // Pack geometry uses only the two focal lengths. Native passes can still use the
+    // distorted matrix, so there is no single matching view to publish for this frame.
+    if shader_pack && clip != perspective.get_clip_from_view() {
+        return None;
+    }
     let viewport = camera.logical_viewport_rect()?;
     let size = camera.physical_target_size()?.to_array();
     let dpi = camera.target_scaling_factor()?;
@@ -98,8 +107,10 @@ fn camera_pair(
     let extent = Vec2::from(end) - Vec2::from(origin);
     let mut relative = transform.to_matrix();
     let position = relative.w_axis.truncate();
-    relative.w_axis = offset.extend(1.);
-    let matrix = camera.clip_from_view() * relative.inverse();
+    // Shader packs draw from the rounded eye, as in render::world_projection.
+    let eye = if shader_pack { Vec3::ZERO } else { offset };
+    relative.w_axis = eye.extend(1.);
+    let matrix = clip * relative.inverse();
     if !extent.is_finite()
         || extent.min_element() <= 0.
         || !matrix.is_finite()
