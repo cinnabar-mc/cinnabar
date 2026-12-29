@@ -459,7 +459,7 @@ impl UiPresentationRuntime {
                     for (image, region) in cache.images.values_mut().zip(regions) {
                         image.region = Some(region);
                     }
-                    cache.pages = atlas.pages().unwrap_or_default();
+                    cache.pages = atlas.pages();
                     break;
                 }
                 if limit == 1 {

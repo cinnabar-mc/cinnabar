@@ -611,6 +611,17 @@ impl HudStore {
         self.tip = None;
     }
 
+    /// Whether [`Self::clear_titles`] would change nothing.
+    pub fn titles_cleared(&self) -> bool {
+        self.title.is_none()
+            && self.subtitle.is_none()
+            && self.pending_subtitle.is_none()
+            && !self.title_since_tick
+            && self.presented_subtitle.is_none()
+            && self.actionbar.is_none()
+            && self.tip.is_none()
+    }
+
     pub fn reset_titles(&mut self) {
         self.clear_titles();
         self.durations = TitleDurations::default();

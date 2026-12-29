@@ -2,7 +2,7 @@
 
 use std::{collections::BTreeMap, sync::Arc};
 
-use render_model::UiTexturePage;
+use render_model::{UiPageCanvas, UiTexturePage};
 use sha2::{Digest, Sha256};
 
 use {super::super::UiPresentationError, ui::IconRef};
@@ -36,7 +36,7 @@ pub(super) fn key(size: [u16; 2], pixels: &[u8]) -> TextureKey {
 pub(super) struct Atlas {
     first: u16,
     limit: usize,
-    pages: Vec<Vec<u8>>,
+    pages: Vec<UiPageCanvas>,
     cursor: [usize; 2],
     row: usize,
     refs: BTreeMap<TextureKey, IconRef>,
@@ -89,7 +89,9 @@ impl Atlas {
             if self.pages.len() == self.limit {
                 return Err(UiPresentationError::InvalidFontTexture);
             }
-            self.pages.push(vec![0; SIDE * SIDE * 4]);
+            let page = UiPageCanvas::new([SIDE as u32; 2])
+                .map_err(|_| UiPresentationError::InvalidFontTexture)?;
+            self.pages.push(page);
             self.cursor = [0; 2];
             self.row = 0;
             (lead, padded) = padding([width, height], self.cursor);
@@ -98,15 +100,15 @@ impl Atlas {
             .pages
             .last_mut()
             .ok_or(UiPresentationError::InvalidFontTexture)?;
-        for y in 0..padded[1] {
+        let origin = self.cursor.map(|side| side as u32);
+        image.draw_rows(origin, padded.map(|side| side as u32), |y, row| {
             let sy = y.saturating_sub(lead[1]).min(height - 1);
-            for x in 0..padded[0] {
+            for (x, texel) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                 let sx = x.saturating_sub(lead[0]).min(width - 1);
                 let source = (sy * width + sx) * 4;
-                let dest = ((self.cursor[1] + y) * SIDE + self.cursor[0] + x) * 4;
-                image[dest..dest + 4].copy_from_slice(&pixels[source..source + 4]);
+                texel.copy_from_slice(&pixels[source..source + 4]);
             }
-        }
+        });
         let [left, top] = [0, 1].map(|axis| self.cursor[axis] + lead[axis]);
         let icon = IconRef {
             color_mask: None,
@@ -195,12 +197,9 @@ impl Atlas {
         self.pages.len()
     }
 
-    /// Shares a new immutable page generation after a stack adds source or thumbnail texels.
-    pub(super) fn pages(&self) -> Option<Vec<UiTexturePage>> {
-        self.pages
-            .iter()
-            .map(|pixels| UiTexturePage::owned([SIDE as u32; 2], Arc::from(pixels.clone())).ok())
-            .collect()
+    /// Shares the immutable pages, renewing only those that gained source or thumbnail texels.
+    pub(super) fn pages(&mut self) -> Vec<UiTexturePage> {
+        self.pages.iter_mut().map(UiPageCanvas::publish).collect()
     }
 
     pub(super) fn finish(
@@ -209,8 +208,8 @@ impl Atlas {
         let pages = self
             .pages
             .into_iter()
-            .map(|pixels| {
-                UiTexturePage::owned([SIDE as u32; 2], Arc::from(pixels))
+            .map(|page| {
+                UiTexturePage::owned([SIDE as u32; 2], Arc::from(page.into_pixels()))
                     .and_then(UiTexturePage::with_terrain_mips)
                     .map_err(|_| UiPresentationError::InvalidFontTexture)
             })

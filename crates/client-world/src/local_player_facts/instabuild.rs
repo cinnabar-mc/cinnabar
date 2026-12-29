@@ -2,14 +2,14 @@
 use crate::game_mode_capabilities::{ability_bit, ability_layer};
 use protocol::{AbilityLayersEvidence, PlayerGameMode};
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Layer {
     Unset,
     Value(bool),
     Unavailable,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct InstabuildLayers([Layer; ability_layer::COUNT]);
 
 impl Default for InstabuildLayers {

@@ -325,6 +325,15 @@ impl MeasureCache {
         }
     }
 
+    /// Drops what the sprites of `tree`, the tree this cache measured, took from texture
+    /// metadata, so the next layout reads it again. Text stays measured.
+    pub fn forget_textures(&mut self, tree: &ResolvedControl) {
+        let mut dirty = Dirty::default();
+        if super::refresh::mark_sprites(tree, &mut dirty) {
+            self.forget(dirty);
+        }
+    }
+
     /// Controls the last layout placed rather than reused unchanged.
     pub fn placed(&self) -> usize {
         self.placements.placed_count()

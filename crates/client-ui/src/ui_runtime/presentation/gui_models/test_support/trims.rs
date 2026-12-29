@@ -54,7 +54,7 @@ pub fn trim_gallery(
             icon,
         );
     }
-    runtime.gui_models.sources.pages = atlas.pages().unwrap();
+    runtime.gui_models.sources.pages = atlas.pages();
     runtime.rebuild_dynamic_textures();
     let icon_refs = identifiers
         .into_iter()
