@@ -58,6 +58,8 @@ pub enum SurfaceResponse {
     BubbleDown,
     Geyser,
     Carpet,
+    /// Slows boats that touch it.
+    LilyPad,
     /// Slime that a piston is moving, which throws a landing body back but slows no one on it.
     MovedSlime,
 }
@@ -75,6 +77,7 @@ impl SurfaceResponse {
             6 => Some(Self::BubbleDown),
             7 => Some(Self::Geyser),
             8 => Some(Self::Carpet),
+            9 => Some(Self::LilyPad),
             _ => None,
         }
     }

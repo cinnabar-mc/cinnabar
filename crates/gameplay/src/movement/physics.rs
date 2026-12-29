@@ -276,6 +276,8 @@ struct RetainedTicks {
 #[derive(Debug, Clone)]
 struct ViewOffsets {
     previous_position: Vec3,
+    /// Upright `[yaw, pitch]` the last tick started from, or the aim a server snap turned to.
+    previous_aim: Option<[f32; 2]>,
     eye_offset: eye::LocalEyeOffset,
     visual_correction: visual_correction::VisualCorrection,
 }
@@ -330,9 +332,6 @@ struct MotionLog {
 #[derive(Debug, Clone)]
 struct PendingCorrections {
     actor_position_pending: Option<actor_move::ActorPositionUpdate>,
-    /// A server ground flag the next completed tick starts with, adopted after any pending
-    /// actor position.
-    server_ground_pending: Option<bool>,
     writes: rewind::PendingWrites,
 }
 
@@ -401,6 +400,7 @@ impl Default for LocalPhysicsController {
             state: None,
             view: ViewOffsets {
                 previous_position: Vec3::ZERO,
+                previous_aim: None,
                 eye_offset: eye::LocalEyeOffset::default(),
                 visual_correction: visual_correction::VisualCorrection::default(),
             },
@@ -436,7 +436,6 @@ impl Default for LocalPhysicsController {
             },
             corrections: PendingCorrections {
                 actor_position_pending: None,
-                server_ground_pending: None,
                 writes: Default::default(),
             },
             easing: MoveEasing {

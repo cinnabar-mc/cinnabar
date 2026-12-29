@@ -87,15 +87,24 @@ impl PaletteWorld<'_> {
         }
     }
 
-    /// Whether `runtime_id` at `position` is a moving block whose carried slime a landing body
-    /// bounces off.
+    /// Whether `runtime_id` at `position` is a moving block that a landing body bounces off.
+    ///
+    /// Bedrock asks the cell at the lower corner of the block's collision. A push along a positive
+    /// axis starts in the cell before, which holds no slime any more.
     pub(super) fn carries_slime(&self, runtime_id: u32, position: [i32; 3]) -> bool {
+        let moving = |cell| self.moving_block(cell, |motion| motion.step_at(self.tick()));
         self.registry
             .physics(runtime_id)
             .is_some_and(|physics| physics.selection_context == SelectionContext::MovingBlock)
-            && self
-                .moving_block(position, |motion| motion.step_at(self.tick()))
-                .is_some_and(|block| block.bounces)
+            && moving(position).is_some_and(|block| {
+                let corner = block.collision().min;
+                let steps = [corner.x, corner.y, corner.z].map(|axis| axis.floor() as i32);
+                match steps {
+                    [0, 0, 0] => block.bounces,
+                    _ => moving(std::array::from_fn(|axis| position[axis] + steps[axis]))
+                        .is_some_and(|block| block.bounces),
+                }
+            })
     }
 
     /// Resolves the moving block at `position` with its piston at `step` of its motion. A piston

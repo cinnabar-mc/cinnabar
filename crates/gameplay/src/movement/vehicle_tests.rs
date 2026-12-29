@@ -202,6 +202,51 @@ fn a_boat_goes_on_from_its_last_ride() {
     }
 }
 
+/// An unmoved boat still owes the slowed move when its rider gets back in.
+#[test]
+fn remounting_a_boat_keeps_its_pending_slowdown() {
+    struct Sticky(sim::BlockPhysicsFlags);
+
+    impl CollisionWorld for Sticky {
+        fn collision_boxes(
+            &self,
+            query: Aabb,
+        ) -> Result<CollisionQuery<Vec<Aabb>>, WorldQueryError> {
+            Lake.collision_boxes(query)
+        }
+
+        fn block_physics(&self, block: [i32; 3]) -> Result<BlockPhysicsSample, WorldQueryError> {
+            let mut sample = Lake.block_physics(block)?;
+            sample.layers[0].flags = self.0;
+            sample.layers[0].horizontal_speed_factor = 0.9;
+            Ok(sample)
+        }
+    }
+
+    for (block, factor) in [
+        (sim::BlockPhysicsFlags::COBWEB, 0.25),
+        (sim::BlockPhysicsFlags::POWDER_SNOW, 0.9),
+    ] {
+        let mut prediction = VehiclePrediction::default();
+        let mut vehicle = SteeredVehicle {
+            position: [0.5, 70.0, 0.5],
+            velocity: [0.5, 0.0, 0.0],
+            ..boat()
+        };
+        prediction
+            .step(0, Some(vehicle), FORWARD, &Sticky(block))
+            .unwrap();
+        let last = prediction.commit(1, HISTORY).unwrap();
+        assert_eq!(last.velocity[0], 0.5);
+        prediction.step(0, None, FORWARD, &Lake).unwrap();
+        vehicle.position = last.position;
+        let resumed = drive(&mut prediction, vehicle, 3, 1);
+        let moved = resumed.position[0] - last.position[0];
+        assert!((moved - last.velocity[0] * factor).abs() < 1.0e-6);
+        assert_eq!(resumed.velocity[0], 0.0);
+    }
+}
+
 /// A correction within the limits of what its tick predicted changes nothing. A turn has a
 /// limit of its own.
 #[test]

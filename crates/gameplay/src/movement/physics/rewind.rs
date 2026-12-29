@@ -120,6 +120,9 @@ pub(super) struct PendingWrites {
     /// A speed attribute joined a retained frame since the last rewind. Until the next one,
     /// vanilla takes every attribute as received instead of comparing it with its frame.
     attributes_unsettled: bool,
+    /// A changed speed waits for the frame that has not run yet, which unsettles the attributes
+    /// once it is added. A rewind before that tick does not cover it.
+    attribute_waits: bool,
     /// Live `[yaw, pitch]` of the last tick, or where the server has turned the player since.
     view: Option<[f32; 2]>,
 }
@@ -146,6 +149,7 @@ impl PendingWrites {
     pub(super) fn complete_frame(&mut self) -> (Vec<SpatialEdit>, bool) {
         let asked = self.next.take();
         self.due |= asked == Some(Edit::Rewinds);
+        self.attributes_unsettled |= std::mem::take(&mut self.attribute_waits);
         (std::mem::take(&mut self.next_spatial), asked.is_some())
     }
 
@@ -157,6 +161,11 @@ impl PendingWrites {
     /// Notes a speed attribute that joined a retained frame.
     pub(super) const fn unsettle_attributes(&mut self) {
         self.attributes_unsettled = true;
+    }
+
+    /// Notes a changed speed that waits for the frame that has not run yet.
+    pub(super) const fn await_attribute(&mut self) {
+        self.attribute_waits = true;
     }
 
     /// Whether the next frame must stay retained for a rewind of its own.
@@ -409,17 +418,10 @@ impl LocalPhysicsController {
                 latest.renewed = true;
             }
         }
-        fn place(
-            latest: &mut Written,
-            placed: Option<actor_move::ActorPositionUpdate>,
-            on_ground: Option<bool>,
-        ) {
+        fn place(latest: &mut Written, placed: Option<actor_move::ActorPositionUpdate>) {
             if let Some(placed) = placed {
                 latest.anchor = Some(placed.anchor());
                 latest.renewed = true;
-            }
-            if let (Some(on_ground), Some(anchor)) = (on_ground, &mut latest.anchor) {
-                anchor.on_ground = on_ground;
             }
         }
         let corrects = |writes: &[SpatialEdit]| {
@@ -438,7 +440,7 @@ impl LocalPhysicsController {
         for frame in &self.retained.controller_history {
             latest.renewed = false;
             follow(&mut latest, &frame.spatial);
-            place(&mut latest, frame.actor_position, frame.server_ground);
+            place(&mut latest, frame.actor_position);
             follow(&mut latest, &frame.overtaking);
             if latest.renewed && frame.settled {
                 latest.anchor = None;
@@ -446,11 +448,7 @@ impl LocalPhysicsController {
         }
         let pending = &self.corrections;
         follow(&mut latest, &pending.writes.next_spatial);
-        place(
-            &mut latest,
-            pending.actor_position_pending,
-            pending.server_ground_pending,
-        );
+        place(&mut latest, pending.actor_position_pending);
         let mut anchor = latest.anchor?;
         anchor.velocity = latest.velocity;
         Some(anchor)

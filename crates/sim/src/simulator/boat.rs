@@ -1,8 +1,9 @@
 //! Movement of a boat that the local player drives and the client predicts.
 //!
-//! One tick runs, in order: the push of flowing water, paddle force from the rider's input, momentum from the block
-//! the boat sits in or on, steering, an unstepped collision move, then buoyancy (wave
-//! timer, float test, gravity and the float push). Arithmetic stays in `f32` where the
+//! One tick runs, in order: the push of flowing water, paddle force from the rider's input,
+//! momentum from the block the boat sits in or on, steering, an unstepped collision move, the
+//! blocks the boat is inside, then buoyancy (wave timer, float test, gravity and the float
+//! push). Arithmetic stays in `f32` where the
 //! boat's own state is single precision.
 
 use crate::{
@@ -11,6 +12,7 @@ use crate::{
 };
 
 use super::{
+    boat_inside,
     buoyancy::{self, FloatDecision, Wave},
     collision::resolve_boat_motion,
     depenetration::Depenetration,
@@ -120,6 +122,8 @@ pub struct BoatState {
     /// Phase of the surface wave.
     pub wave_timer: f64,
     pub(super) depenetration: Depenetration,
+    /// Multiplier on the next move from the web or powder snow the boat is inside.
+    slowdown: Option<[f32; 3]>,
     /// The box the last tick moved. Its rounding carries into the next tick, so it is kept
     /// rather than rebuilt while it still stands at `position`.
     moved_box: Option<Aabb>,
@@ -140,8 +144,16 @@ impl BoatState {
             out_of_control_ticks: 0,
             wave_timer: 0.0,
             depenetration: Depenetration::NONE,
+            slowdown: None,
             moved_box: None,
         }
+    }
+
+    /// Restores the next move of a boat that stayed in place between rides.
+    pub fn resume_motion(&mut self, last: &Self) {
+        self.velocity = last.velocity;
+        self.angular_velocity = last.angular_velocity;
+        self.slowdown = last.slowdown;
     }
 
     /// Collision box at the current position.
@@ -265,8 +277,13 @@ pub fn tick_boat(
         steer(&mut state, momentum, airborne);
     }
 
-    let request = super::move_limits::shorten(state.velocity);
     let start = state.collision_box();
+    let mut request = state.velocity;
+    if let Some(slowdown) = state.slowdown.take() {
+        request = std::array::from_fn(|axis| request[axis] * slowdown[axis]);
+        state.velocity = [0.0; 3];
+    }
+    let request = super::move_limits::shorten(request);
     let [dx, dy, dz] = request.map(f64::from);
     let [x, y, z] = state.position.map(f64::from);
     let request_move = Move {
@@ -310,6 +327,14 @@ pub fn tick_boat(
             *velocity = 0.0;
         }
     }
+
+    state.slowdown = boat_inside::after_move(
+        world,
+        start,
+        motion.aabb,
+        &mut state.velocity,
+        &mut identity,
+    )?;
 
     let float = match buoyancy {
         BoatBuoyancy::Live { wave_draw } => {

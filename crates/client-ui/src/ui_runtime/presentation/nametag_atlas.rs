@@ -14,6 +14,7 @@ use ui::{
 };
 
 mod badge;
+pub(super) use badge::badge_cell;
 mod packing;
 mod raster;
 use raster::{measure_line, rasterize_line};
@@ -661,7 +662,7 @@ mod tests {
     }
 
     #[test]
-    fn bold_multiline_nametag_grows_only_its_lines_plate_and_retains_reset_line_centering() {
+    fn bold_multiline_nametag_grows_the_shared_plate_and_retains_reset_line_centering() {
         let font = stem_font();
         let build = |name: &str| {
             super::super::nametags::build_nametag_scene(
@@ -675,17 +676,16 @@ mod tests {
         };
         let plain = build("AB\nA");
         let bold = build("§lAB\n§rA");
-        assert_eq!(plain.records.len(), 4);
-        assert_eq!(bold.records.len(), 4);
+        assert_eq!(plain.records.len(), 3);
+        assert_eq!(bold.records.len(), 3);
         assert_eq!(bold.records[0].rect[0], plain.records[0].rect[0] - 1.0);
         assert_eq!(bold.records[0].rect[2], plain.records[0].rect[2] + 1.0);
         assert_eq!(bold.records[0].color, plain.records[0].color);
-        assert_eq!(bold.records[1].rect, plain.records[1].rect);
-        assert_eq!(bold.records[3].rect, plain.records[3].rect);
+        assert_eq!(bold.records[2].rect, plain.records[2].rect);
         for scene in [&plain, &bold] {
             assert!(scene.records.iter().all(|record| record.depth_tested == 0));
             assert!(
-                scene.records[2..]
+                scene.records[1..]
                     .iter()
                     .all(|record| record.color == [1.0; 4])
             );

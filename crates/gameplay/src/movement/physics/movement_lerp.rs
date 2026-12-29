@@ -82,8 +82,9 @@ pub(super) struct MovementLerp {
 }
 
 impl MovementLerp {
-    /// Whether a frame retains this ease for replay. Bedrock retains one only while a full
-    /// default duration remains; replayed frames without one continue the live ease.
+    /// Whether every replay of a tick that started with this ease takes it up. Bedrock does so
+    /// only while a full default duration remains; a shorter one counts only for a replay that
+    /// starts at that tick.
     pub(super) fn is_retained(&self) -> bool {
         self.position.remaining >= client_world::ACTOR_INTERPOLATION_TICKS
     }

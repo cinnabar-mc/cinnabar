@@ -15,9 +15,30 @@ pub struct WavWriter {
     data_bytes: u32,
 }
 
-impl WavWriter {
-    pub fn create(path: &Path, channels: u16, rate: u32) -> io::Result<Self> {
-        let mut out = BufWriter::new(File::create(path)?);
+/// A WAV path proven writable but not changed yet, so an earlier file there survives until
+/// [`WavFile::begin`].
+pub struct WavFile {
+    file: File,
+    path: PathBuf,
+}
+
+impl WavFile {
+    pub fn open(path: &Path) -> io::Result<Self> {
+        let file = File::options()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path)?;
+        Ok(Self {
+            file,
+            path: path.to_owned(),
+        })
+    }
+
+    /// Replaces the file's contents with a new recording.
+    pub fn begin(self, channels: u16, rate: u32) -> io::Result<WavWriter> {
+        self.file.set_len(0)?;
+        let mut out = BufWriter::new(self.file);
         let block = channels * 4;
         out.write_all(b"RIFF")?;
         out.write_all(&(HEADER_BYTES - 8).to_le_bytes())?;
@@ -31,13 +52,15 @@ impl WavWriter {
         out.write_all(&32_u16.to_le_bytes())?;
         out.write_all(b"data")?;
         out.write_all(&0_u32.to_le_bytes())?;
-        Ok(Self {
+        Ok(WavWriter {
             out,
-            path: path.to_owned(),
+            path: self.path,
             data_bytes: 0,
         })
     }
+}
 
+impl WavWriter {
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -77,9 +100,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn header_sizes_are_patched_on_finish() {
+    fn a_recording_replaces_an_earlier_file_and_patches_its_sizes() {
         let path = std::env::temp_dir().join(format!("cinnabar-wav-{}.wav", std::process::id()));
-        let mut wav = WavWriter::create(&path, 2, 48_000).unwrap();
+        let earlier = vec![7; 4096];
+        std::fs::write(&path, &earlier).unwrap();
+        let file = WavFile::open(&path).unwrap();
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            earlier,
+            "opening changes nothing"
+        );
+        let mut wav = file.begin(2, 48_000).unwrap();
         wav.write([0.5, -0.5, 0.25, -0.25]).unwrap();
         let path = wav.finish().unwrap();
         let bytes = std::fs::read(&path).unwrap();

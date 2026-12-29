@@ -34,7 +34,9 @@ fn player_catalog(size: u32) -> Arc<assets::RuntimeEntityAssets> {
 }
 
 /// Compiles a portable player with no authored motion.
-pub(super) fn player_catalog_geometry(geometry: Vec<u8>) -> Arc<assets::RuntimeEntityAssets> {
+pub(in super::super) fn player_catalog_geometry(
+    geometry: Vec<u8>,
+) -> Arc<assets::RuntimeEntityAssets> {
     player_catalog_with_animation(geometry, None)
 }
 

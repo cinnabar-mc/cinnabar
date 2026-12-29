@@ -743,3 +743,27 @@ fn plain_inventory_defaults_off_persists_and_resets_with_the_accessibility_group
     settings.reset_group(SettingsGroup::Accessibility);
     assert_eq!(settings.value(id), 0);
 }
+
+/// Play on listed servers counts by default, and neither a shared file nor a backup undoes an opt-out.
+#[test]
+fn an_import_never_turns_play_counting_back_on() {
+    let index = SettingId::CountServerPlay.index();
+    let defaults = SettingsOptions::default();
+    assert_eq!(defaults.value(SettingId::CountServerPlay), 1);
+    let mut opted_out = defaults.clone();
+    opted_out.set(index, 0);
+    let restarted = SettingsOptions::decode(&serde_json::to_vec(&opted_out).unwrap()).unwrap();
+    assert_eq!(restarted.value(SettingId::CountServerPlay), 0);
+    let mut shared = defaults.encode_transfer().unwrap();
+    shared["values"][SettingId::CountServerPlay.name()] = 1.into();
+    let mut imported = SettingsOptions::decode_transfer(&shared).unwrap();
+    imported.prepare_import(&opted_out).unwrap();
+    assert_eq!(imported.value(SettingId::CountServerPlay), 0);
+    let mut backup = defaults.clone();
+    backup.adopt_runtime_state(&opted_out);
+    assert_eq!(
+        backup.value(SettingId::CountServerPlay),
+        0,
+        "restored backup"
+    );
+}

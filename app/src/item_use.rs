@@ -50,6 +50,8 @@ pub(crate) struct ModItemUsePolicy {
 pub(crate) struct ItemUseContext<'w, 's> {
     input: Res<'w, SemanticInputSnapshot>,
     ordered: Option<Res<'w, crate::ordered_interactions::InteractionRuntime>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    deferred: Option<Res<'w, crate::modding::inventory::DeferredSelection>>,
     pulse: Option<Res<'w, ModItemUsePolicy>>,
     ui: Res<'w, UiRuntimeResource>,
     focus: Res<'w, client_state::ScreenFocus>,
@@ -283,13 +285,17 @@ fn produce_use(
         runtime.mark_pulse();
     }
     // Accepted uses may end while new starts wait for the ordered cursor.
-    if admitted
-        && context
-            .ordered
+    let waiting = context
+        .ordered
+        .as_deref()
+        .is_some_and(|ordered| ordered.maintenance_pending(&context.input));
+    #[cfg(not(target_arch = "wasm32"))]
+    let waiting = waiting
+        || context
+            .deferred
             .as_deref()
-            .is_some_and(|ordered| ordered.maintenance_pending(&context.input))
-        && !runtime.is_releasing(held)
-    {
+            .is_some_and(crate::modding::inventory::DeferredSelection::pending);
+    if admitted && waiting && !runtime.is_releasing(held) {
         return;
     }
     let aim_rotation =

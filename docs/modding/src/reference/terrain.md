@@ -4,9 +4,9 @@
 
 `cinnabar:extension/terrain@0.1.0`
 
-Bounded reads of the terrain the client has loaded: regions and block searches near the player,
-and whole columns at any distance. The queries a callback reads become its subscriptions, which
-the client samples before later frames, so a new query reads `pending` first. A deferred callback
+Bounded reads of loaded regions, block changes and searches near the player, and whole
+columns at any distance. Each successful frame replaces its subscriptions with the
+queries it read. New region samples start pending and change batches start empty. A deferred callback
 keeps its subscriptions. Unknown terrain is never reported as air.
 
 **Grants:** `terrain`.
@@ -135,6 +135,33 @@ record region-query {
 | `geometry` | `geometry` |  |
 
 Types: [`geometry`](terrain.md#type-geometry), [`position`](terrain.md#type-position).
+
+<a id="type-block-changes"></a>
+
+### `block-changes`
+
+Loaded block edits since the last successful read of these bounds.
+Sequence counts positions including any lost to overflow.
+
+```wit
+record block-changes {
+    session: u64,
+    dimension: s32,
+    sequence: u64,
+    overflow: bool,
+    positions: list<position>,
+}
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `session` | `u64` |  |
+| `dimension` | `s32` |  |
+| `sequence` | `u64` |  |
+| `overflow` | `bool` |  |
+| `positions` | `list<position>` |  |
+
+Types: [`position`](terrain.md#type-position).
 
 <a id="type-stamp"></a>
 
@@ -852,6 +879,19 @@ Requires render-material. Original textures, physics and destruction overlays re
 First matching rule in mod load order wins. Successful callback publication only.
 
 Types: [`surface-rule`](terrain.md#type-surface-rule).
+
+<a id="read-block-changes"></a>
+
+### `read-block-changes`
+
+```wit
+read-block-changes: func(min: position, max: position) -> result<block-changes, read-error>;
+```
+
+Requires terrain. Renew each frame with inclusive min and exclusive max.
+A new subscription starts empty. Chunk loads and unchanged writes are excluded.
+
+Types: [`block-changes`](terrain.md#type-block-changes), [`position`](terrain.md#type-position), [`read-error`](terrain.md#type-read-error).
 
 <a id="read-region"></a>
 

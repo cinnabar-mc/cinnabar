@@ -124,7 +124,7 @@ fn water_fragment_preserves_submerged_receiver_and_native_gamma_lighting() {
                 },
                 wgpu::BindGroupEntry {
                     binding: 27,
-                    resource: lightmap.as_entire_binding(),
+                    resource: wgpu::BindingResource::TextureView(&lightmap),
                 },
                 wgpu::BindGroupEntry {
                     binding: 28,
@@ -201,7 +201,6 @@ const WITNESS: &str = r#"
     out.frame_blend = witness_case[1].w;
     out.water_tint = tint_to_linear(witness_case[0]);
     out.water_tint.a = liquid_vertex_alpha(out.water_tint.a, witness_case[2].x, atmosphere.liquid_distance.x);
-    out.lighting = world_lightmap.raw[0].rgb;
     out.native_light_levels = vec2(0.0);
     out.native_face_shade = witness_case[2].y;
     out.depth_write_route = 0u;

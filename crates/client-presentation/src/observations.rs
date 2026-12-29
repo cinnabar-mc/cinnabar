@@ -56,6 +56,10 @@ pub trait PhysicsObservation {
     fn tick_alpha(&self) -> f32 {
         1.0
     }
+    /// The `[yaw, pitch]` this frame picks along while the view looks along `live`.
+    fn frame_aim(&self, live: [f32; 2]) -> [f32; 2] {
+        live
+    }
 }
 
 /// Collision-resolved camera observations borrowed from the movement owner.

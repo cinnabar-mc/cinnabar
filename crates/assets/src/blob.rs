@@ -11,7 +11,7 @@ use crate::model::{
     MODEL_QUAD_FLAG_TWO_SIDED, covered_grass_variant_is_valid, model_template_flags_are_valid,
     terrain_marker_variant_is_valid, unit_cube_quad_geometry_is_valid,
 };
-use crate::publication::{is_transient_lock, retry_transient};
+use crate::publication::rename_replace_with;
 use crate::{
     AssetError, BlockFlags, CompiledAssets, DIAGNOSTIC_MATERIAL, MATERIAL_FLAG_ALPHA_BLEND,
     MATERIAL_FLAG_ALPHA_CUTOUT, MAX_ANIMATION_FRAMES, MAX_ANIMATIONS, MAX_CARRIER_TEXTURE_PAGES,
@@ -931,7 +931,7 @@ fn write_blob_with(
         file.flush()?;
         file.sync_all()?;
         drop(file);
-        retry_transient(|| rename(&temporary_path, path), is_transient_lock, sleep)
+        rename_replace_with(&temporary_path, path, rename, sleep)
     })();
     if let Err(source) = result {
         let _ = fs::remove_file(&temporary_path);

@@ -58,6 +58,7 @@ pub struct HudEditor {
     open: bool,
     result: Option<EditorResult>,
     viewport: [f64; 2],
+    toolbar_scale: f64,
     catalog: Option<Arc<Catalog>>,
     screen: CachedScreen,
     data: Arc<DataSource>,

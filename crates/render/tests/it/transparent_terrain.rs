@@ -135,6 +135,7 @@ impl Fixture {
         let frames = gpu.words(&[0; 4], storage);
         let clock = gpu.words(&[0; 4], uniform);
         let atmosphere = gpu.atmosphere(render_scene::AtmosphereFrame::default());
+        let lightmap_sampler = gpu.lightmap_sampler();
         let lightmap = gpu.lightmap(bytemuck::cast_slice(
             &render_model::LightmapInputs::default().build(),
         ));
@@ -212,7 +213,15 @@ impl Fixture {
                         material_shader::BIOME_QUERY_TABLES_BINDING,
                         wgpu::BufferBindingType::Uniform,
                     ),
-                    buffer(27, wgpu::BufferBindingType::Uniform),
+                    wgpu::BindGroupLayoutEntry {
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        ..texture(27)
+                    },
+                    sampler_entry(31),
                     buffer(28, wgpu::BufferBindingType::Uniform),
                 ],
             });
@@ -263,7 +272,8 @@ impl Fixture {
                 material_shader::BIOME_QUERY_TABLES_BINDING,
                 query_tables.as_entire_binding(),
             ),
-            (27, lightmap.as_entire_binding()),
+            (27, wgpu::BindingResource::TextureView(&lightmap)),
+            (31, wgpu::BindingResource::Sampler(&lightmap_sampler)),
             (28, point_light.as_entire_binding()),
         ]
         .map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource });
@@ -479,6 +489,7 @@ fn shared_transparent_pipeline_draws_water_and_models_like_their_own_pipelines()
     let lightmap = |source: String| {
         source
             .replace("@group(1) @binding(0)", "@group(0) @binding(27)")
+            .replace("@group(1) @binding(3)", "@group(0) @binding(31)")
             .replace("@group(1) @binding(2)", "@group(0) @binding(28)")
     };
     // Encoded blending for ordinary views, linear output for HDR views.

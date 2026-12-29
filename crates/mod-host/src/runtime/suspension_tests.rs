@@ -541,7 +541,7 @@ fn clock_and_import_counters_are_invocation_scoped() {
     let mut transaction = state.frame_transaction();
     state.clock.as_mut().unwrap().unix_ms += 1;
     assert_eq!(transaction.read_local_time().unwrap().unwrap(), clock);
-    for _ in 0..MAX_IMPORT_WRITES {
+    for _ in 0..mod_api::MAX_IMPORT_WRITES {
         transaction.read_controls().unwrap().unwrap();
     }
     assert!(transaction.read_controls().is_err());
@@ -790,4 +790,66 @@ fn frame_shares_package_and_screen_data_without_restoring_native_changes() {
     assert_eq!(guest.screens.view.as_deref(), Some("initial"));
     native.accept_frame(guest, false, false, 0);
     assert!(native.screens.view.is_none());
+}
+
+/// Both imports read the invocation's immutable table even when the actor has since left.
+#[test]
+fn actor_details_survive_a_real_frame_suspension() {
+    use crate::module_observations::{ActorDetails, ActorLifeObservation, ModuleObservations};
+    let source = include_str!("../tests/actor_details.wat")
+        .replace("$PLAYER_STATE", &interface("player-state"));
+    let (mut instance, _ticker, budget) = scheduled(&source, 2_000_000);
+    assert!(instance.actor_imports.effects && instance.actor_imports.equipment);
+    instance.store.data_mut().grants.players = true;
+    let empty = crate::PlayerStateSlot {
+        known: true,
+        item: None,
+    };
+    let row = Arc::new(ActorDetails {
+        equipment: Some(crate::ActorEquipment {
+            main_hand: empty.clone(),
+            offhand: empty.clone(),
+            helmet: empty.clone(),
+            chestplate: empty.clone(),
+            leggings: empty.clone(),
+            boots: empty.clone(),
+            body: empty,
+        }),
+        effects: Some(vec![crate::ActorEffect {
+            effect_id: 19,
+            ambient: true,
+        }]),
+    });
+    instance
+        .observe_modules(ModuleObservations {
+            actor_lives: Arc::new(vec![ActorLifeObservation {
+                runtime_id: 9,
+                player: true,
+                life: crate::ActorLife {
+                    life: 1,
+                    dead: false,
+                },
+            }]),
+            actor_details: Some(Arc::new([(9, row)].into())),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(
+        instance.run_frame_slice().unwrap(),
+        CallbackOutcome::Suspended
+    );
+    next_frame(&mut instance, &budget);
+    instance
+        .observe_modules(ModuleObservations::default())
+        .unwrap();
+    finish(&mut instance, &budget).unwrap();
+    assert!(
+        instance
+            .store
+            .data()
+            .player_state
+            .observations
+            .actor_details
+            .is_none()
+    );
 }

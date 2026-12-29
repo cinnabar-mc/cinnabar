@@ -5,7 +5,7 @@ pub mod discord_presence;
 pub mod fullscreen;
 pub mod input_activity;
 #[cfg(target_os = "ios")]
-mod ios_scene;
+pub mod ios_scene;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod local_worlds;
 #[cfg(not(target_arch = "wasm32"))]
