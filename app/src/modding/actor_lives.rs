@@ -59,6 +59,24 @@ mod tests {
         kind: protocol::ActorKind,
         position: [f32; 3],
     ) {
+        spawn_with_item(
+            stream,
+            sequence,
+            runtime_id,
+            kind,
+            position,
+            Default::default(),
+        );
+    }
+
+    fn spawn_with_item(
+        stream: &mut chunk_pipeline::WorldStream,
+        sequence: u64,
+        runtime_id: u64,
+        kind: protocol::ActorKind,
+        position: [f32; 3],
+        held_item: protocol::NetworkItemStack,
+    ) {
         stream
             .submit(
                 sequence,
@@ -74,7 +92,7 @@ mod tests {
                         yaw: 0.,
                         head_yaw: 0.,
                         body_yaw: 0.,
-                        held_item: Default::default(),
+                        held_item,
                         metadata: [].into(),
                         attributes: [].into(),
                         properties: [].into(),
@@ -154,6 +172,58 @@ mod tests {
                 rows[&2].effects.as_ref().map(Vec::len),
                 (word == 0).then_some(0)
             );
+        }
+    }
+
+    #[test]
+    fn actor_details_track_dropped_stacks_without_changing_frozen_rows() {
+        use crate::modding::actor_details::Snapshot;
+        use protocol::{ActorEvent, ActorKind, ActorStatusEvent, ActorStatusKind, WorldEvent};
+
+        let mut stream = stream();
+        let mut cache = Snapshot::default();
+        let network_id = protocol::vanilla_item_registry()
+            .iter()
+            .find(|entry| entry.identifier.as_ref() == "minecraft:apple")
+            .unwrap()
+            .network_id;
+        spawn_with_item(
+            &mut stream,
+            1,
+            2,
+            ActorKind::Entity {
+                identifier: "minecraft:item".into(),
+            },
+            [0.; 3],
+            protocol::NetworkItemStack {
+                network_id,
+                count: 3,
+                ..Default::default()
+            },
+        );
+        let first = cache.capture(stream.authority(), all_reads()).unwrap();
+        let original = &first[&2].equipment.as_ref().unwrap().main_hand;
+        assert!(original.known);
+        assert_eq!(original.item.as_ref().unwrap().network_id, network_id);
+        for (sequence, data) in [(2, 5), (3, 0)] {
+            stream
+                .submit(
+                    sequence,
+                    WorldEvent::Actor(ActorEvent::Status(ActorStatusEvent {
+                        runtime_id: 2,
+                        kind: ActorStatusKind::UpdateStackSize,
+                        data,
+                    })),
+                )
+                .unwrap();
+            let rows = cache.capture(stream.authority(), all_reads()).unwrap();
+            let hand = &rows[&2].equipment.as_ref().unwrap().main_hand;
+            assert_eq!(hand.known, data != 0);
+            assert_eq!(
+                hand.item.as_ref().map(|item| item.count),
+                (data != 0).then_some(5)
+            );
+            assert_eq!(original.item.as_ref().unwrap().count, 3);
         }
     }
 
@@ -248,6 +318,7 @@ mod tests {
             protocol::test_support::items::named_empty_item_registry("test:gear", 42, false)
         ));
         let registry = capture(&mut cache, &stream);
+        assert!(!Arc::ptr_eq(&armor[&2], &registry[&2]));
         let changed = registry[&2].equipment.as_ref().unwrap();
         for cell in [&changed.offhand, &changed.body] {
             assert_eq!(

@@ -126,13 +126,16 @@ pub struct ActorEquipmentSnapshot {
 }
 
 impl ActorEquipmentSnapshot {
-    /// Spawn snapshots have no equipment window. Only player spawns report a hand stack.
+    /// Spawn snapshots have no equipment window.
     const SPAWN_WINDOW: u8 = u8::MAX;
 
-    /// Excludes the placeholder stack installed for a non-player spawn.
+    /// Players report even an empty hand. Dropped items supply a real stack, while other
+    /// non-player spawns carry an empty placeholder.
     pub fn reported_item(&self, kind: &protocol::ActorKind) -> Option<&CanonicalItemStack> {
-        (self.window_id != Self::SPAWN_WINDOW || matches!(kind, protocol::ActorKind::Player { .. }))
-            .then_some(&self.item)
+        (self.window_id != Self::SPAWN_WINDOW
+            || !self.item.identity.is_empty()
+            || matches!(kind, protocol::ActorKind::Player { .. }))
+        .then_some(&self.item)
     }
 }
 
