@@ -20,7 +20,7 @@ use super::{SETTINGS_OPTIONS, SettingsOptions};
 pub(super) const MAX_SETTINGS_BYTES: u64 = 64 * 1024;
 pub const SETTINGS_FILE: &str = "settings.json";
 /// Version written with the current settings format.
-pub const SETTINGS_SCHEMA: u32 = 4;
+pub const SETTINGS_SCHEMA: u32 = 5;
 
 /// Files without a version predate the removal of the saved GL choice.
 pub(super) fn legacy_schema() -> u32 {
@@ -59,6 +59,11 @@ impl SettingsOptions {
         }
         if saved.schema < 4 {
             saved.keep_unlimited_frame_rate();
+        }
+        if saved.schema < 5
+            && let Some(value) = saved.values.get_mut(SettingId::ChatFontSize.name())
+        {
+            *value = value.saturating_mul(10);
         }
         if saved.schema < 3 {
             saved.keep_platform_render_resolution();
@@ -310,6 +315,32 @@ mod persistence_tests {
     use super::*;
     use crate::menu::settings_options::SettingsGroup;
     use std::fs;
+
+    #[test]
+    fn old_chat_font_size_is_migrated_to_percentage() {
+        let mut saved = SettingsOptions::default();
+        saved.schema = 4;
+        saved.values.insert("chat_font_size".to_owned(), 15);
+
+        let bytes = serde_json::to_vec(&saved).unwrap();
+        let restored = SettingsOptions::decode(&bytes).unwrap();
+
+        assert_eq!(restored.value(SettingId::ChatFontSize), 150);
+        assert_eq!(restored.chat_font_scale(), 1.5);
+    }
+
+    #[test]
+    fn current_chat_font_size_is_not_migrated_again() {
+        let mut saved = SettingsOptions::default();
+        saved.schema = 5;
+        saved.values.insert("chat_font_size".to_owned(), 150);
+
+        let bytes = serde_json::to_vec(&saved).unwrap();
+        let restored = SettingsOptions::decode(&bytes).unwrap();
+
+        assert_eq!(restored.value(SettingId::ChatFontSize), 150);
+        assert_eq!(restored.chat_font_scale(), 1.5);
+    }
 
     #[test]
     fn favorites_survive_an_older_settings_save_and_removing_the_last_star() {

@@ -37,7 +37,16 @@ impl Content<'_, '_> {
         } else {
             option.oreui_label.unwrap_or(option.label)
         };
-        let title = self.word(label_key);
+        let title = if id == SettingId::ChatFontSize {
+            super::localization::locale_text(
+                "chat.settings.fontSize",
+                self.view.settings_options.language(),
+            )
+            .unwrap_or("Scale")
+            .to_owned()
+        } else {
+            self.word(label_key)
+        };
         let base_key = label_key.strip_suffix(".name").unwrap_or(label_key);
         let description_key = match id {
             SettingId::KeyboardMouseInvertYAxis => {

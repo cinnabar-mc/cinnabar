@@ -751,13 +751,8 @@ impl Content<'_, '_> {
                         &|key| self.word(key),
                     ),
                     SettingId::Msaa => value.to_string(),
-                    SettingId::ChatFontSize => format!("{}%", value * 10),
+                    SettingId::ChatFontSize => format!("{value}%"),
                     _ => format!("{value}%"),
-                };
-                let (title, shown) = if id == SettingId::ChatFontSize && title.contains("%s") {
-                    (title.replace("%s", &shown), String::new())
-                } else {
-                    (title, shown)
                 };
                 let amount = self.canvas.measure(&shown, BODY)?;
                 let width = (right - left - amount - self.canvas.r(1.6)).max(1.0);

@@ -75,9 +75,6 @@ pub(crate) fn bind(
     data.set_global("#chat_typeface_visible", Scalar::Bool(false));
     data.set_global("#chat_font_type", Scalar::Text("default".into()));
     data.set_global("#chat_font_size_enabled", Scalar::Bool(true));
-    let size_label = translate("chat.settings.fontSize")
-        .replace("%s", &options.value(SettingId::ChatFontSize).to_string());
-    data.set_global("#chat_font_size_custom_label", Scalar::Text(size_label));
     data.set_global(
         "#chat_line_spacing_slider_label",
         Scalar::Text(format!(
@@ -178,6 +175,7 @@ pub fn chat_text(settings: &SettingsOptions) -> ChatText {
     ChatText {
         font_scale: settings.chat_font_scale(),
         line_spacing: settings.chat_line_padding(),
+        max_width: settings.chat_message_max_width(),
     }
 }
 
@@ -244,10 +242,6 @@ mod tests {
             expected.set_global("#chat_typeface_visible", Scalar::Bool(false));
             expected.set_global("#chat_font_type", Scalar::Text("default".into()));
             expected.set_global("#chat_font_size_enabled", Scalar::Bool(true));
-            expected.set_global(
-                "#chat_font_size_custom_label",
-                Scalar::Text("Size: 15".into()),
-            );
             assert_eq!(data, expected);
         }
     }

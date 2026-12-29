@@ -446,7 +446,7 @@ settings! {
     ToastNotificationDuration => "toast_notification_duration", dropdown("options.notificationDuration.Toast", TOAST_DURATIONS, 0),
         [(SettingPanel::AccessibilityUi, 1)], [SettingsGroup::Accessibility], None, None;
     ChatMessageDuration => "chat_message_duration", dropdown("options.notificationDuration.Chat", CHAT_DURATIONS, 1),
-        [(SettingPanel::Chat, 4)], [SettingsGroup::Chat], None, None;
+        [(SettingPanel::Chat, 12)], [SettingsGroup::Chat], None, None;
     ControllerSensitivity => "controller_sensitivity", slider("options.sensitivity", 0, 100, 50),
         [(SettingPanel::Controller, 0)], [], None, Some("options.controller.sensitivity.name");
     SpyglassGamepadDampening => "spyglass_gamepad_dampening", slider("options.spyglassdampen", 0, 100, 50),
@@ -605,9 +605,11 @@ settings! {
         [(SettingPanel::Chat, 8)], [SettingsGroup::Chat], None, None;
     MentionsTarget => "mentions_target", dropdown("chat.settings.mentionsTarget", super::chat::MENTIONS_TARGETS, 1),
         [(SettingPanel::Chat, 9)], [SettingsGroup::Chat], None, None;
-    ChatFontSize => "chat_font_size", slider("chat.settings.fontSize", 5, 20, 10),
+    ChatFontSize => "chat_font_size", slider("chat.settings.fontSize", 25, 100, 100),
         [(SettingPanel::Chat, 2)], [SettingsGroup::Chat], None, None;
     ChatLineSpacing => "chat_line_spacing", slider("chat.settings.lineSpacing", 0, 100, 0),
+        [(SettingPanel::Chat, 4)], [SettingsGroup::Chat], None, None;
+    ChatMessageMaxWidth => "chat_message_max_width", slider("chat.settings.chatWidth", 25, 100, 100),
         [(SettingPanel::Chat, 3)], [SettingsGroup::Chat], None, None;
     AlwaysSprint => "always_sprint", toggle("Always Sprint", false),
         [(SettingPanel::Keyboard, 3)], [], None, None;

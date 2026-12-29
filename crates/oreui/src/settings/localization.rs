@@ -518,8 +518,10 @@ pub(super) fn fallback(key: &str) -> &str {
         }
         "chat.settings.tts" => "Text to Speech for Chat",
         "chat.settings.tts.description" => "Saved preference; chat narration is not available yet",
-        "chat.settings.fontSize" => "Font Size",
+        "chat.settings.fontSize" => "Scale",
         "chat.settings.fontSize.description" => "Adjust the scale of chat text",
+        "chat.settings.chatWidth" => "Width",
+        "chat.settings.chatWidth.description" => "Adjust the maximum width of chat messages",
         "chat.settings.lineSpacing" => "Line Spacing",
         "chat.settings.lineSpacing.description" => "Set the spacing between lines in chat",
         "chat.settings.chatColor" => "Chat Color",
@@ -534,7 +536,7 @@ pub(super) fn fallback(key: &str) -> &str {
         "options.nametagBackgroundOpacity.description" => {
             "Adjust the opacity of nametag backgrounds. 0% hides the background."
         }
-        "options.chatBackgroundOpacity" => "Chat Background Opacity",
+        "options.chatBackgroundOpacity" => "Background Opacity",
         "options.chatBackgroundOpacity.description" => {
             "Adjust the opacity of the chat background box"
         }

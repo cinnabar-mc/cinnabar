@@ -104,7 +104,7 @@ pub struct ChatScreen {
     scale: f32,
     pointer: Option<UiPoint>,
     /// The chat context, kept while the engine context, placement and input style stay.
-    context: crate::hud_placement::PlacedContext<(crate::hud_placement::HudPlacement, bool)>,
+    context: crate::hud_placement::PlacedContext<(crate::hud_placement::HudPlacement, bool, f64)>,
 }
 
 /// What one chat paint reads from the client's chat state.
@@ -174,14 +174,20 @@ impl ChatScreen {
         };
         self.history_revision = revision;
         let options = &self.settings.options;
+        let chat_width = 320.0 * options.chat_message_max_width();
         let context = self.context.get(
             engine.context(),
             (
                 crate::hud_placement::HudPlacement::from_settings(options),
                 options.bedrock_chat_input(),
+                chat_width,
             ),
-            |base, (placement, bedrock)| {
-                crate::chat_position::with_input(placement.placed(base), bedrock)
+            |base, (placement, bedrock, chat_width)| {
+                let base = placement.placed(base).with_var(
+                    "cinnabar_chat_width",
+                    serde_json::Value::from(chat_width),
+                );
+                crate::chat_position::with_input(base, bedrock)
             },
         );
         let catalog = Arc::clone(engine.screen_catalog(CHAT_SCREEN));

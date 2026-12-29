@@ -84,14 +84,17 @@ pub struct ChatText {
     pub font_scale: f64,
     /// The `$chat_line_spacing` padding between wrapped chat lines.
     pub line_spacing: f64,
+    /// The maximum width of an individual chat message, as a percentage.
+    pub max_width: f64,
 }
 
 impl Default for ChatText {
-    /// The pack's unscaled, unpadded chat text.
+    /// The pack's unscaled, unpadded chat text at full width.
     fn default() -> Self {
         Self {
             font_scale: 1.0,
             line_spacing: 0.0,
+            max_width: 1.0,
         }
     }
 }

@@ -380,6 +380,7 @@ fn closed_chat_lines_use_the_chosen_font_size_and_line_spacing() {
     let chat_text = ChatText {
         font_scale: 1.5,
         line_spacing: 0.201,
+        max_width: 0.75,
     };
     let data = hud_data_source(&HudModel {
         chat_visible: true,
