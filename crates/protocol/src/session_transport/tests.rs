@@ -206,6 +206,31 @@ pub(crate) mod unix {
         }
     }
 
+    #[tokio::test]
+    async fn received_batches_count_reads_once_even_when_decoding_is_delayed() {
+        let Pair {
+            transport, peer, ..
+        } = &mut pair("batch-progress", &[]).await;
+        let batches = Arc::new(AtomicU64::new(0));
+        transport.track_received_batches(Arc::clone(&batches));
+        let time = |n| {
+            Packet::new(SetTime {
+                time: wire::ZigZag32(n),
+            })
+        };
+        let frame = batch_frame(&[time(1), time(2)]).unwrap();
+        write_frame(peer, &frame).await;
+        transport.read_ahead(1).await;
+        assert_eq!(batches.load(Ordering::Relaxed), 1);
+        for _ in 0..2 {
+            next(transport).await;
+            assert_eq!(batches.load(Ordering::Relaxed), 1);
+        }
+        write_frame(peer, &frame).await;
+        next(transport).await;
+        assert_eq!(batches.load(Ordering::Relaxed), 2);
+    }
+
     /// Frames read ahead come out of `recv` in order, and reading ahead stops at the byte bound
     /// and at a terminal message without consuming anything after it.
     #[tokio::test]

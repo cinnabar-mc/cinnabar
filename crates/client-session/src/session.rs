@@ -233,25 +233,19 @@ impl WorldIngress {
 #[derive(Debug, Default)]
 struct ReadinessIngressCounter {
     latest_sub_chunk_reply: AtomicU64,
-    latest_world_sequence: AtomicU64,
+    received_batches: Option<Arc<AtomicU64>>,
     radius_replies: AtomicU64,
     produced: AtomicU64,
     consumed: AtomicU64,
 }
 
 impl ReadinessIngressCounter {
-    /// Observe ingress before the render thread can drain a backlog on resume.
-    fn record_inbound(&self, sequence: FifoSequence, radius_reply: bool) {
-        if cfg!(any(feature = "resume-probe", test)) {
-            self.latest_world_sequence
-                .store(sequence.get(), Ordering::Release);
-            if radius_reply {
-                self.radius_replies.fetch_add(1, Ordering::Release);
-            }
-        }
-    }
-
     fn record_produced(&self, event: &WorldEvent) {
+        if cfg!(any(feature = "resume-probe", test))
+            && matches!(event, WorldEvent::ChunkRadiusUpdated(_))
+        {
+            self.radius_replies.fetch_add(1, Ordering::Release);
+        }
         if readiness_affecting_world_event(event) {
             self.produced.fetch_add(1, Ordering::Release);
         }
@@ -309,10 +303,6 @@ fn wrap_readiness_tracked_event(
             .latest_sub_chunk_reply
             .store(sequenced.sequence.get(), Ordering::Release);
     }
-    readiness_ingress.record_inbound(
-        sequenced.sequence,
-        matches!(sequenced.event, WorldEvent::ChunkRadiusUpdated(_)),
-    );
     readiness_ingress.record_produced(&sequenced.event);
     sequenced
 }
@@ -330,7 +320,6 @@ fn wrap_inbound_world_event(
         )),
         InboundWorldEvent::LevelChunk { event, payload } => {
             let sequence = sequencer.take_sequence();
-            readiness_ingress.record_inbound(sequence, false);
             readiness_ingress.produced.fetch_add(1, Ordering::Release);
             WorldIngress::LevelChunk {
                 session_generation: sequencer.session_generation(),

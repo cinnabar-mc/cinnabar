@@ -1,12 +1,13 @@
 use super::*;
 
 impl<P> NetworkHandle<P> {
-    /// Receive-worker progress for the current play session, independent of the render queue.
+    /// Newly read core batches and decoded radius replies for this connection.
     pub fn foreground_probe_progress(&self) -> (u64, u64) {
         (
             self.readiness_ingress
-                .latest_world_sequence
-                .load(Ordering::Acquire),
+                .received_batches
+                .as_ref()
+                .map_or(0, |counter| counter.load(Ordering::Relaxed)),
             self.readiness_ingress
                 .radius_replies
                 .load(Ordering::Acquire),

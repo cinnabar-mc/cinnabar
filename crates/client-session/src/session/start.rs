@@ -60,7 +60,10 @@ fn network_channels<P>(
     let (physics_reanchor, _physics_reanchor_rx) =
         watch::channel(PositionAuthorityGeneration::default());
     let (shutdown, shutdown_rx) = watch::channel(false);
-    let readiness_ingress = Arc::new(ReadinessIngressCounter::default());
+    let readiness_ingress = Arc::new(ReadinessIngressCounter {
+        received_batches: cfg!(any(feature = "resume-probe", test)).then(Arc::default),
+        ..Default::default()
+    });
     let experience_gate = Arc::new(experience::ExperienceGate::default());
     let channels = NetworkChannels {
         session_generation,
@@ -111,13 +114,16 @@ impl<P: Send + 'static> NetworkChannels<P> {
         else {
             return;
         };
-        let (session, (game_data, packs)) = match login {
+        let (mut session, (game_data, packs)) = match login {
             Ok(connected) => connected,
             Err(error) => {
                 send_login_error(&control_event_tx, &mut shutdown_rx, error).await;
                 return;
             }
         };
+        if let Some(counter) = &network_readiness_ingress.received_batches {
+            session.track_received_batches(Arc::clone(counter));
+        }
         tracing::info!(
             base_game_version = %game_data.settings.base_game_version,
             level_experiments = game_data.settings.experiments.len(),
@@ -279,6 +285,27 @@ async fn send_startup_transfer<P>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decoding_buffered_world_events_does_not_signal_fresh_traffic() {
+        let generation = SessionGeneration::new(7);
+        let (network, channels) = network_channels::<()>(generation);
+        let ingress = &channels.readiness_ingress;
+        let batches = ingress.received_batches.as_ref().unwrap();
+        batches.store(1, Ordering::Relaxed);
+        let mut sequencer = NetworkSequencer::new(generation, 0, 42);
+        let event = WorldEvent::SetTime(protocol::SetTimeEvent { time: 6000 });
+        wrap_readiness_tracked_event(&mut sequencer, ingress, event);
+        assert_eq!(network.foreground_probe_progress(), (1, 0));
+        let reply = wrap_readiness_tracked_event(
+            &mut sequencer,
+            ingress,
+            WorldEvent::ChunkRadiusUpdated(16),
+        );
+        assert_eq!(network.foreground_probe_progress(), (1, 1));
+        network.record_readiness_event_consumed(&reply.event);
+        assert_eq!(network.foreground_probe_progress(), (1, 1));
+    }
 
     #[tokio::test]
     async fn player_schema_precedes_the_first_play_update() {
