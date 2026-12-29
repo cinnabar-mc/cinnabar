@@ -153,12 +153,13 @@ pub(in super::super) fn elements(state: &State) -> Result<Vec<wit::ElementState>
     if !state.grants.hud {
         return Err("HUD capability denied".into());
     }
-    Ok(VanillaElement::ALL
+    use wit::VanillaElement::*;
+    Ok([Crosshair, StatusEffects, Sidebar, Hunger, Position]
         .into_iter()
         .map(|kind| {
-            let observed = state.hud.elements[kind.index()];
+            let observed = state.hud.elements[element(kind).index()];
             wit::ElementState {
-                element: wire(kind),
+                element: kind,
                 visible: observed.visible,
                 bounds: observed.bounds.map(|[x, y, width, height]| wit::Rect {
                     x,
@@ -182,13 +183,63 @@ fn element(element: wit::VanillaElement) -> VanillaElement {
     }
 }
 
-/// The WIT element naming a host element.
-fn wire(element: VanillaElement) -> wit::VanillaElement {
-    match element {
-        VanillaElement::Crosshair => wit::VanillaElement::Crosshair,
-        VanillaElement::StatusEffects => wit::VanillaElement::StatusEffects,
-        VanillaElement::Sidebar => wit::VanillaElement::Sidebar,
-        VanillaElement::Hunger => wit::VanillaElement::Hunger,
-        VanillaElement::Position => wit::VanillaElement::Position,
+/// Validates the complete selector before staging a replacement or returning any rows.
+fn resolve(names: &[String]) -> Result<Vec<VanillaElement>, String> {
+    if names.len() > mod_api::MAX_HUD_ELEMENT_NAMES {
+        return Err("too many HUD element names".into());
     }
+    names
+        .iter()
+        .map(|name| {
+            if name.len() > mod_api::MAX_HUD_ELEMENT_NAME_BYTES {
+                return Err("HUD element name too long".into());
+            }
+            VanillaElement::named(name).ok_or_else(|| "unknown HUD element".into())
+        })
+        .collect()
+}
+
+/// Stages only the named half of this callback's hiding requests.
+pub(in super::super) fn set_named(
+    state: &mut State,
+    names: Vec<String>,
+) -> Result<Result<(), String>> {
+    if let Err(error) = admit(state)? {
+        return Ok(Err(error));
+    }
+    Ok(resolve(&names).map(|elements| {
+        state.hud.pending_named = Some(HiddenElements::from_elements(elements));
+    }))
+}
+
+/// Reads the same frozen observations as the enum interface, but prefers the painted artwork.
+pub(in super::super) fn read_named(
+    state: &mut State,
+    names: Vec<String>,
+) -> Result<Result<Vec<wit::NamedElementState>, String>> {
+    if let Err(error) = admit(state)? {
+        return Ok(Err(error));
+    }
+    Ok(resolve(&names).map(|elements| {
+        names
+            .into_iter()
+            .zip(elements)
+            .map(|(name, kind)| {
+                let observed = state.hud.elements[kind.index()];
+                wit::NamedElementState {
+                    name,
+                    visible: observed.visible,
+                    bounds: observed
+                        .artwork
+                        .or(observed.bounds)
+                        .map(|[x, y, width, height]| wit::Rect {
+                            x,
+                            y,
+                            width,
+                            height,
+                        }),
+                }
+            })
+            .collect()
+    }))
 }

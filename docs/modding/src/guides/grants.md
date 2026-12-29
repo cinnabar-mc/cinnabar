@@ -32,7 +32,7 @@ Grant names below are the `ModGrants` field names; the label is what the permiss
 | `fullbright` | Fullbright | `environment.set-fullbright`, separately from `environment` |
 | `players` | Player poses | Remote player rows, equipment and visible effects, player-head images and availability with `hud` or `controls`; `gameplay.read-frame`, `gameplay.read-camera` and `gameplay.read-projection`; per-actor presentation rows for players |
 | `entities` | Entities | Non-player actor rows, equipment and visible effects; per-actor presentation rows for other actors |
-| `hud` | HUD | HUD surfaces, nametag style and rules, display names, annotation policy, actor tints, tooltip lines, chat actions, dropped-item sizes, the GUI scale |
+| `hud` | HUD | HUD surfaces, [vanilla HUD visibility and bounds](presentation.md#vanilla-hud-elements), nametag style and rules, display names, annotation policy, actor tints, tooltip lines, chat actions, dropped-item sizes, the GUI scale |
 | `audio` | Sound | Observe and cancel playback with `handle-sound` and request one-shot sounds with `gameplay.play-sound` |
 | `controls` | Controls | Key edges, reserved keys, text input, touch buttons, the panel, chat-action clicks |
 | `camera` | Camera rotation | Camera rotation, rigs, view tilt and scale, local hand motion, teleport handlers |

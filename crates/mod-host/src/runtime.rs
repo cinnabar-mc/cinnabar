@@ -232,6 +232,17 @@ impl cinnabar::extension::hud::Host for State {
         hud::surface::set_hidden(self, elements)
     }
 
+    fn set_hidden_element_names(&mut self, names: Vec<String>) -> Result<Result<(), String>> {
+        hud::surface::set_named(self, names)
+    }
+
+    fn read_named_elements(
+        &mut self,
+        names: Vec<String>,
+    ) -> Result<Result<Vec<cinnabar::extension::hud::NamedElementState>, String>> {
+        hud::surface::read_named(self, names)
+    }
+
     fn read_elements(
         &mut self,
     ) -> Result<Result<Vec<cinnabar::extension::hud::ElementState>, String>> {
@@ -797,7 +808,7 @@ impl Instance {
 
     /// Vanilla elements the committed output hides.
     pub(super) fn hidden_hud_elements(&self) -> ui::mod_hud::HiddenElements {
-        self.store.data().hud.hidden
+        self.store.data().hud.hidden_elements()
     }
 
     /// Installs the label metrics `measure-text` reads.
