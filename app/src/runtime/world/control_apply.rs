@@ -615,7 +615,7 @@ mod tests {
             let tick = simulation_clock::TICK_DURATION;
             samples.extend(lake::row(&mut movement, &mut physics, tick, forward));
         }
-        let correction = lake::agreeing_correction(&samples[11]);
+        let correction = lake::least_correction(&samples[11]);
         let eye = Vec3::from_array(physics.render_eye_position().unwrap());
         assert!(
             eye.x - correction.position[0] > VEHICLE_CORRECTION_CONTINUOUS_BLOCKS,

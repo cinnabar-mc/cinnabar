@@ -1125,6 +1125,12 @@ path = "crates/gameplay/src/movement/physics.rs"
 owner = "LocalPhysicsController"
 owned_type = "PlayerState"
 
+# The same predicted state, as each retained tick started with it.
+[[module_boundaries.ownership_exceptions]]
+path = "crates/gameplay/src/movement/physics/controller_frame.rs"
+owner = "FrameEntry"
+owned_type = "PlayerState"
+
 [[module_boundaries]]
 path = "crates/client-session/src"
 forbidden_modules = ["pack_compiler", "pack_compile_input", "pack_entity_compiler", "pack_font_compiler", "pack_runtime", "cinnabar", "bevy", "render", "client_ui", "gameplay", "chunk_pipeline", "UiRuntime", "MovementTicker"]

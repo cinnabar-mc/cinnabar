@@ -219,3 +219,28 @@ fn a_server_sneak_in_flight_stops_once() {
         assert_eq!(count(&ticker, PlayerInputFlags::START_SNEAKING), 0);
     }
 }
+
+/// A jump press right after the server ended a long glide reports a start and a stop.
+#[test]
+fn a_press_after_a_server_ended_glide_reports_both_edges() {
+    let (mut physics, mut ticker) = airborne();
+    let press = MovementInput {
+        jumping: true,
+        ..MovementInput::default()
+    };
+    for tick in 0..14 {
+        let input = if tick == 1 {
+            press
+        } else {
+            MovementInput::default()
+        };
+        tick_with(&mut physics, &mut ticker, input, elytra(true));
+    }
+    assert_eq!(physics.mode(), sim::MovementMode::Gliding);
+    let clear = flags(|flags| flags.gliding = Some(false));
+    assert_eq!(physics.apply_server_movement_flags(0, clear), None);
+    let sample = tick_with(&mut physics, &mut ticker, press, elytra(true));
+    assert_eq!(sample.processed.mode, sim::MovementMode::Walking);
+    assert_eq!(count(&ticker, PlayerInputFlags::START_GLIDING), 2);
+    assert_eq!(count(&ticker, PlayerInputFlags::STOP_GLIDING), 1);
+}
