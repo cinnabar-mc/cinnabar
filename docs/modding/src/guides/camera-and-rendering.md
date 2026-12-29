@@ -90,13 +90,15 @@ The `masks` interface builds retained union silhouettes of actors under `entity_
 
 ## Terrain
 
-The `terrain` interface reads loaded terrain under the `terrain` grant: regions and block searches near the player, and whole columns at any distance. Unknown terrain is never reported as air.
+The `terrain` interface reads loaded terrain under the `terrain` grant: regions, block changes and searches near the player, and whole columns at any distance. Unknown terrain is never reported as air.
 
 `read_region` takes a `region_query` — inclusive minimum, exclusive maximum, and requested `collision`/`selection` geometry flags — and returns `pending`, `unchanged(stamp)` or `changed(region)`. A query your callback makes becomes a subscription the client samples before later frames, so a new query reads `pending` first; pass the stamp you last received to skip unchanged data. Stamps compare only within the same query, session, dimension and registry generation.
 
 The region's cells are indexed `((x * size-z) + z) * size-y + y` relative to the minimum; the `loaded` bitfield marks known cells, `states` holds a palette index per layer slot (65535 means no layer, never air), and the palette carries each block's runtime id, identifier, canonical state, tags, physics and shape bindings. Shape 0 is known-empty; a shape binding may be `not-requested`, `fixed` or `per-cell`, and a resolved shape may be `unavailable` when the facts a geometry would need are missing.
 
 `read_region_light` takes the same bounds and a choice of sky light, block light or both. Keep a separate stamp for this [light subscription](../appendix/terrain.md#light-reads) so relighting can update the map without copying block data. Each requested channel uses the region's cell order and reports 0–15 or 255 for unknown light.
+
+Call `read_block_changes(min, max)` each frame for [positions edited in a box](../appendix/terrain.md#block-changes) up to 128 blocks per axis, even while a screen is open. Resolve current states with column reads or smaller region reads. After overflow, refresh the entire watched area.
 
 `find_blocks` returns positions of loaded blocks matching 1 to `MAX_FOUND_BLOCK_IDENTIFIERS` (8) namespaced identifiers, nearest first. A new search returns nothing, and results fill in as loaded terrain is scanned between frames. Searches, block regions and light regions share the query budget and the callback's terrain call budget.
 
