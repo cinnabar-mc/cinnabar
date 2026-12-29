@@ -147,7 +147,7 @@ fn render(
         },
         wgpu::BindGroupEntry {
             binding: 27,
-            resource: lightmap.as_entire_binding(),
+            resource: wgpu::BindingResource::TextureView(&lightmap),
         },
         wgpu::BindGroupEntry {
             binding: 28,
@@ -273,7 +273,6 @@ const WITNESS: &str = r#"
     out.textures.y = 0u;
     out.frame_blend = 0.0;
     out.water_tint = vec4(0.2 + 0.6 * shade, 0.9 - 0.6 * shade, 0.5, 0.5);
-    out.lighting = vec3(1.0);
     out.native_light_levels = vec2(0.0);
     out.native_face_shade = 1.0;
     out.depth_write_route = 0u;

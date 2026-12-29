@@ -37,7 +37,9 @@ use {
     render_model::{
         MAX_PRECIPITATION_LAYERS, OCCLUSION_SIDE, PrecipitationLayerRecord, particle_mesh,
     },
-    render_scene::{AtmosphereFrame, PrecipitationScene, WeatherTextureAssets},
+    render_scene::{
+        AtmosphereFrame, PrecipitationScene, WeatherTextureAssets, WorldFullbright, WorldLighting,
+    },
 };
 
 const WEATHER_SHADER_HANDLE: Handle<Shader> = uuid_handle!("5b0f2f6e-6c1d-4a58-9f0a-3f1d7a9e2c11");
@@ -47,12 +49,13 @@ const OCCLUSION_BYTES: usize = 2 * (OCCLUSION_SIDE * OCCLUSION_SIDE) as usize * 
 /// Fixed seed so the particle mesh is identical across runs.
 pub(crate) const PARTICLE_MESH_SEED: u64 = 0x5745_4154_4845_5231;
 
-/// Uniform read by `weather.wesl`: box forward offset plus sheet flag, then the grid origin.
+/// Precipitation box offset, sheet flag, grid origin and unquantized sky light.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 struct WeatherParamsGpu {
     forward: [f32; 4],
     grid: [i32; 4],
+    light: [f32; 4],
 }
 
 pub(crate) fn install_weather_render(app: &mut App) {
@@ -171,8 +174,19 @@ fn init_weather_gpu(
     });
 }
 
+/// Weather only reads raw light at block 0, sky 15. Keep the float result in its frame parameters.
+fn weather_light(lighting: &WorldLighting, fullbright: &WorldFullbright) -> [f32; 4] {
+    let Some(inputs) = crate::lighting::world_lightmap_inputs(lighting, fullbright) else {
+        return [1.0; 4];
+    };
+    let [r, g, b] = inputs.colour(inputs.ramp[0], inputs.ramp[15]);
+    [r, g, b, 1.0]
+}
+
 pub(crate) fn prepare_weather_records(
     scene: Res<PrecipitationScene>,
+    lighting: Res<WorldLighting>,
+    fullbright: Res<WorldFullbright>,
     textures: Option<Res<WeatherTextureAssets>>,
     uploads: crate::upload_staging::FrameUploads,
     mut gpu: ResMut<WeatherGpu>,
@@ -243,6 +257,7 @@ pub(crate) fn prepare_weather_records(
     let params = WeatherParamsGpu {
         forward: [x, y, z, has_sheet],
         grid: [origin_x, origin_z, 0, 0],
+        light: weather_light(&lighting, &fullbright),
     };
     uploads.write(&gpu.params_buffer, 0, bytemuck::bytes_of(&params));
 }
@@ -310,7 +325,7 @@ impl FromWorld for WeatherPipeline {
         );
         let descriptor = RenderPipelineDescriptor {
             label: Some("precipitation pipeline".into()),
-            layout: vec![bind_group_layout.clone(), crate::lighting::layout()],
+            layout: vec![bind_group_layout.clone()],
             vertex: VertexState {
                 shader: WEATHER_SHADER_HANDLE,
                 entry_point: Some("weather_vertex".into()),
@@ -488,12 +503,7 @@ fn queue_weather(
     }
 }
 
-type DrawWeatherCommands = (
-    SetItemPipeline,
-    crate::lighting::SetWorldLightmap,
-    SetWeatherBindGroup<0>,
-    DrawWeather,
-);
+type DrawWeatherCommands = (SetItemPipeline, SetWeatherBindGroup<0>, DrawWeather);
 
 struct SetWeatherBindGroup<const I: usize>;
 
@@ -572,6 +582,7 @@ mod tests {
             layers: vec![PrecipitationLayerRecord::default()],
             ..Default::default()
         });
+        crate::lighting::init_inputs(world);
         world.run_system_once(init_weather_gpu).unwrap();
         world.run_system_once(prepare_weather_records).unwrap();
         let stats = world.resource::<BufferUploadStaging>().stats();
@@ -590,6 +601,7 @@ mod tests {
         let staging = BufferUploadStaging::new(world.resource());
         world.insert_resource(staging);
         world.insert_resource(PrecipitationScene::default());
+        crate::lighting::init_inputs(world);
         world.run_system_once(init_weather_gpu).unwrap();
         world.run_system_once(prepare_weather_records).unwrap();
         assert_eq!(
@@ -606,9 +618,26 @@ mod tests {
     }
 
     #[test]
+    fn precipitation_preserves_the_full_precision_sky_sample() {
+        use super::*;
+        let inputs = render_model::LightmapInputs {
+            sky_darken: 0.37,
+            brightness: 0.65,
+            ambient_adjustment: true,
+            ..Default::default()
+        };
+        let lighting = WorldLighting(inputs);
+        assert_eq!(
+            weather_light(&lighting, &WorldFullbright(false)),
+            inputs.build()[240]
+        );
+        assert_eq!(weather_light(&lighting, &WorldFullbright(true)), [1.0; 4]);
+    }
+
+    #[test]
     fn gpu_records_match_the_wgsl_layouts() {
         assert_eq!(LAYER_BYTES, 80);
-        assert_eq!(PARAMS_BYTES, 32);
+        assert_eq!(PARAMS_BYTES, 48);
         assert_eq!(OCCLUSION_BYTES, 2 * 64 * 64 * 4);
     }
 }

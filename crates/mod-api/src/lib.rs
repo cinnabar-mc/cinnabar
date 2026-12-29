@@ -1,6 +1,9 @@
 //! Guest SDK for player mods, generated from the same `extension` WIT contract used by the host.
 //! A server Experience's client part uses `experience-sdk`'s `client` feature instead.
 
+/// Maximum use-item attempts per callback, including refused calls.
+pub const MAX_USE_ITEM_CALLS: u32 = 1;
+
 /// Maximum explicit block destruction requests committed by one mod per frame.
 pub const MAX_BLOCK_BREAKS: usize = 1024;
 /// Maximum distance of an explicit destruction request from the observed eye, in blocks.

@@ -240,7 +240,7 @@ fn render_face(
         },
         wgpu::BindGroupEntry {
             binding: 5,
-            resource: lightmap.as_entire_binding(),
+            resource: wgpu::BindingResource::TextureView(&lightmap),
         },
         wgpu::BindGroupEntry {
             binding: 6,

@@ -7,6 +7,7 @@ use super::pack_harness::engine_presentation;
 use crate::ui_runtime::UiRuntime;
 use launcher::menu::MenuAction;
 use launcher::menu::MenuScreen;
+use launcher::menu::server_list::{ServerGroup, ServerRow};
 
 // The connecting screen advances the installed loader without rebuilding text
 // layouts or moving the status card.
@@ -206,7 +207,9 @@ fn the_server_list_scrolls_under_the_wheel() {
     };
     let row = |hits: &[(MenuAction, ui::UiRect)], index| {
         hits.iter()
-            .find(|(action, _)| *action == MenuAction::SelectFeatured(index))
+            .find(|(action, _)| {
+                *action == MenuAction::SelectServer(ServerRow::new(ServerGroup::Featured, index))
+            })
             .map(|(_, bounds)| *bounds)
     };
     let (before, input) = frame(&mut presentation, 0);

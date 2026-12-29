@@ -8,6 +8,7 @@ pub(super) struct ModObservation<'w, 's> {
     pointer: ResMut<'w, super::pointer::Pending>,
     environment: Option<ResMut<'w, crate::environment::ModEnvironment>>,
     action_filter: Local<'s, semantic_input::action_filter::ActionFilterState>,
+    last_use_tick: Local<'s, Option<u64>>,
     action_scope: Local<'s, Option<(u64, i32)>>,
     packets: Option<Res<'w, packets::PacketMods>>,
     watcher: Option<Res<'w, registration::Watcher>>,
@@ -62,6 +63,7 @@ pub(super) fn drive_mod(
         mut environment,
         mut action_filter,
         mut action_scope,
+        mut last_use_tick,
         packets,
         watcher,
         mut render_scene,
@@ -452,9 +454,7 @@ pub(super) fn drive_mod(
     if let Some(watcher) = watcher.as_ref() {
         watcher.remember_settings(Some(&extension));
     }
-    let scope = world_observation
-        .as_ref()
-        .map(|world| (world.session, world.dimension));
+    let scope = gameplay.action_scope(&ui);
     // Controller and touch gestures reach gameplay without cursor capture, so they are
     // filtered under the same source gates.
     let source_admitted = gameplay
@@ -468,10 +468,14 @@ pub(super) fn drive_mod(
                 captured,
             )
         });
+    if *action_scope != scope {
+        *last_use_tick = None;
+    }
     if *action_scope != scope || !source_admitted || absorbed {
         action_filter.reset();
     }
-    let enabled = source_admitted && !absorbed && scope.is_some();
+    let gameplay_input = source_admitted && !absorbed;
+    let enabled = gameplay_input && world_observation.is_some();
     let attack_requested = extension
         .hosts
         .iter_mut()
@@ -480,6 +484,16 @@ pub(super) fn drive_mod(
         .hosts
         .iter_mut()
         .any(|host| host.use_pulse_requested());
+    let use_tap = gameplay_input
+        && scope.is_some()
+        && gameplay::alive(&ui)
+        && gameplay.admit_use_tap(
+            &mut last_use_tick,
+            extension
+                .hosts
+                .iter_mut()
+                .any(|host| host.use_tap_requested()),
+        );
     let ([attack_pulse, use_pulse], filter_error) = action_filter::apply(
         &mut action_filter,
         gameplay.input.as_deref_mut(),
@@ -487,6 +501,7 @@ pub(super) fn drive_mod(
         enabled,
         time.elapsed().as_micros(),
         [attack_requested, use_requested],
+        use_tap,
     );
     interaction.attack_pulse = attack_pulse;
     if let Some(policy) = item_use.as_deref_mut() {
@@ -675,9 +690,7 @@ pub(super) fn drive_mod(
         environment.weather = merged.weather_override;
         environment.fog = merged.fog_suppression;
     }
-    *action_scope = world_observation
-        .as_ref()
-        .map(|world| (world.session, world.dimension));
+    *action_scope = scope;
     // Every write below reports whether it changed anything, so a mod that changes nothing leaves
     // the presentation unchanged and publication may repeat the last frame.
     client_shell::ui_resources::update(&mut presentation, |presentation| {
@@ -844,6 +857,9 @@ pub(super) fn present_frame_panel(
     }
     changed | mod_ui.set_mod_panel_open(extension.hosts.host(owner).panel_open())
 }
+
+#[cfg(test)]
+mod act_tests;
 
 #[cfg(test)]
 mod idle_presentation_tests;

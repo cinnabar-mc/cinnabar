@@ -253,7 +253,7 @@ struct Fixture {
     tints: wgpu::Buffer,
     query_tables: wgpu::Buffer,
     atmosphere: wgpu::Buffer,
-    lightmap: wgpu::Buffer,
+    lightmap: wgpu::TextureView,
     atlas: wgpu::TextureView,
     sampler: wgpu::Sampler,
 }
@@ -345,7 +345,7 @@ impl Fixture {
                 material_shader::NATIVE_LEAF_SAMPLER_BINDING,
                 wgpu::BindingResource::Sampler(&self.sampler),
             ),
-            (27, self.lightmap.as_entire_binding()),
+            (27, wgpu::BindingResource::TextureView(&self.lightmap)),
         ]
     }
 
