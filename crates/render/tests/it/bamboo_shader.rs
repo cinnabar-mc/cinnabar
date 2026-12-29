@@ -6,8 +6,7 @@ use crate::{
 
 fn source() -> String {
     let source =
-        shader_source::standalone(include_str!("../../src/model.wesl"), &["OPAQUE_OVERDRAW"])
-            .replace("@group(1) @binding(0)", "@group(0) @binding(34)");
+        shader_source::standalone(include_str!("../../src/model.wesl"), &["OPAQUE_OVERDRAW"]);
     format!("{source}\n{WITNESS}")
 }
 
@@ -46,9 +45,6 @@ fn bamboo_offsets_do_not_rotate_surface_normals() {
     let clock = gpu.words(&[0; 4], uniform);
     let templates = gpu.words(&template_words(), storage);
     let geometry = gpu.words(&geometry_words(), storage);
-    let lightmap = gpu.lightmap(bytemuck::cast_slice(
-        &render_model::LightmapInputs::default().build(),
-    ));
     let bytes = (10 * 3 * size_of::<[f32; 4]>()) as u64;
     let output = gpu.words(
         &vec![0; bytes as usize / 4],
@@ -70,7 +66,6 @@ fn bamboo_offsets_do_not_rotate_surface_normals() {
         (12, templates.as_entire_binding()),
         (13, geometry.as_entire_binding()),
         (31, output.as_entire_binding()),
-        (34, lightmap.as_entire_binding()),
     ]
     .map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource });
     let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {

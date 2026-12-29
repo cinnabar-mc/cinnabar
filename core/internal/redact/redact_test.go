@@ -5,9 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/sandertv/gophertunnel/minecraft/service"
 )
 
 // The vectors in the shared rule file give the same output here as in crash_report::redact.
@@ -60,6 +65,30 @@ func TestErrorHidesSecretsAndBoundsLength(t *testing.T) {
 	long := Error(errors.New(strings.Repeat("é", maxLoggedError)))
 	if !strings.HasSuffix(long, "…") || len(long) > maxLoggedError+len("…") || !strings.HasPrefix(long, "é") || strings.ContainsRune(long, '\uFFFD') {
 		t.Fatalf("bounded error %q", long)
+	}
+}
+
+// A failed service request logs where it went and its status, never the response, which may name the account.
+func TestErrorDropsServiceResponses(t *testing.T) {
+	for name, body := range map[string]string{
+		"plain text": "account-detail",
+		"structured": `{"code":"account-detail","message":"account-detail"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			answer := service.NewResponseError(&http.Response{
+				StatusCode: http.StatusForbidden, Status: "403 account-detail", Body: io.NopCloser(strings.NewReader(body)),
+				Request: httptest.NewRequest(http.MethodPost, "https://service.example/session", nil),
+			})
+			got := Error(errors.Join(fmt.Errorf("log in upstream: %w", answer), errors.New("close connection")))
+			if strings.Contains(got, "account-detail") {
+				t.Fatalf("logged %q", got)
+			}
+			for _, kept := range []string{"log in upstream", "POST", "HTTP 403", "close connection"} {
+				if !strings.Contains(got, kept) {
+					t.Errorf("logged %q without %q", got, kept)
+				}
+			}
+		})
 	}
 }
 

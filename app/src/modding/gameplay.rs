@@ -45,6 +45,41 @@ pub(super) struct GameplayContext<'w> {
 const _: () = assert!(mod_api::BEDROCK_TICKS_PER_SECOND == simulation_clock::TICKS_PER_SECOND);
 
 impl GameplayContext<'_> {
+    /// Shares one use opportunity across render frames before the next gameplay tick.
+    /// A physical press consumes the opportunity without ever being filtered here.
+    pub(super) fn admit_use_tap(&self, last_tick: &mut Option<u64>, requested: bool) -> bool {
+        let Some(movement) = self.movement.as_ref() else {
+            return false;
+        };
+        let tick = movement.completed_tick();
+        if *last_tick == Some(tick) {
+            return false;
+        }
+        if self
+            .input
+            .as_ref()
+            .is_some_and(|input| input.phase(semantic_input::Action::Use).pressed)
+        {
+            *last_tick = Some(tick);
+            return false;
+        }
+        if !requested
+            || self
+                .world
+                .as_ref()
+                .is_none_or(|world| world.respawn_holds_input())
+            || !self
+                .player
+                .as_ref()
+                .and_then(|player| player.facts.game_mode_capabilities())
+                .is_some_and(|caps| caps.can_use_items)
+        {
+            return false;
+        }
+        *last_tick = Some(tick);
+        true
+    }
+
     /// Borrows the connected core endpoint independently of who owns its directory.
     pub(super) fn core_socket_directory(&self) -> Option<&std::path::Path> {
         self.network.as_ref()?.core_socket_dir()
@@ -160,6 +195,15 @@ impl GameplayContext<'_> {
             && !world.dimension_transfer_active()
     }
 
+    /// Session and dimension that own mod actions, with or without a destination identity.
+    pub(super) fn action_scope(&self, ui: &client_ui::ui_runtime::UiRuntime) -> Option<(u64, i32)> {
+        if !self.live_world(ui) {
+            return None;
+        }
+        let dimension = self.world.as_ref()?.stream()?.current_dimension();
+        Some((self.clock.as_ref()?.session_generation(), dimension))
+    }
+
     /// Read-only current world identity and feet pose, independent of input capture.
     pub(super) fn world_observation(
         &self,
@@ -186,7 +230,7 @@ impl GameplayContext<'_> {
             world: identity.to_owned(),
             dimension: authority.current_dimension(),
             position: (position.x, position.y, position.z),
-            alive: ui.hud().health().is_none_or(|health| health.current() > 0),
+            alive: alive(ui),
             runtime_id: authority.local_player_runtime_id(),
         })
     }
@@ -509,6 +553,11 @@ impl GameplayContext<'_> {
             apply_delta(view, delta);
         }
     }
+}
+
+/// Whether the player is alive, which holds until the server first reports health.
+pub(super) fn alive(ui: &client_ui::ui_runtime::UiRuntime) -> bool {
+    ui.hud().health().is_none_or(|health| health.current() > 0)
 }
 
 /// A compatible actor observation resolves both hits and misses for terrain readers.

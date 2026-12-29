@@ -26,7 +26,7 @@ impl FilterAction {
         Self::ALL.into_iter().find(|a| a.action() == action)
     }
 }
-/// A physical edge, or an independently authorized press on a physical hold.
+/// A physical edge or an independently authorized press.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TransitionKind {
     Press,
@@ -97,6 +97,19 @@ impl ActionFilterState {
         owner: Option<u64>,
         time_us: u64,
         repeat: [bool; 2],
+        decide: impl FnMut(&ActionFilterFrame) -> Option<ActionVerdict>,
+    ) -> [bool; 2] {
+        self.filter_with_tap(input, owner, time_us, repeat, false, decide)
+    }
+
+    /// Offers an idle use tap as one indivisible repeat. Only held pulses are returned.
+    pub fn filter_with_tap(
+        &mut self,
+        input: &mut ActionSnapshot,
+        owner: Option<u64>,
+        time_us: u64,
+        repeat: [bool; 2],
+        use_tap: bool,
         mut decide: impl FnMut(&ActionFilterFrame) -> Option<ActionVerdict>,
     ) -> [bool; 2] {
         let physical_lost = self.physical_lost
@@ -201,6 +214,24 @@ impl ActionFilterState {
                 held_after: true,
             });
         }
+        let use_action = FilterAction::ItemUse;
+        let use_index = use_action.index();
+        let use_phase = input.phases[Action::Use as usize];
+        let tap = use_tap
+            && !invalid
+            && !physical[use_index]
+            && !logical[use_index]
+            && !use_phase.held
+            && !use_phase.pressed
+            && !use_phase.released
+            && !transitions.iter().any(|t| t.action == use_action);
+        if tap {
+            transitions.push(ActionTransition {
+                action: use_action,
+                kind: TransitionKind::Repeat,
+                held_after: false,
+            });
+        }
         let frame = ActionFilterFrame {
             epoch: self.epoch,
             time_us,
@@ -237,7 +268,7 @@ impl ActionFilterState {
         // A failed owner cannot publish a mod-generated edge from its earlier frame callback.
         if failed {
             let repeats = repeat.iter().filter(|r| **r).count();
-            let observed = verdict.accepted.len() - repeats;
+            let observed = verdict.accepted.len() - repeats - usize::from(tap);
             verdict.accepted[observed..].fill(false);
         }
         let mut held = logical;
@@ -315,6 +346,20 @@ impl ActionFilterState {
             if admitted[i] {
                 let buttons = ActionButtons::new(input.phases.map(|p| p.held));
                 emit(&mut output, &mut edges, &mut held, a, true, true, buttons);
+            }
+        }
+        if tap && verdict.accepted[decision] {
+            let buttons = ActionButtons::new(input.phases.map(|p| p.held));
+            for pressed in [true, false] {
+                emit(
+                    &mut output,
+                    &mut edges,
+                    &mut held,
+                    use_action,
+                    pressed,
+                    pressed,
+                    buttons,
+                );
             }
         }
         if let Some(ordered) = &mut input.ordered {

@@ -31,6 +31,8 @@ mod device_poll;
 mod gpu_allocation;
 #[path = "it/support/gpu_snapshot.rs"]
 mod gpu_snapshot;
+#[path = "../src/lightmap_texture.rs"]
+mod lightmap_texture;
 #[path = "../src/startup_presentation.rs"]
 mod startup_presentation;
 

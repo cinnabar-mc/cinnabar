@@ -14,6 +14,7 @@ use ui::{
 };
 
 mod badge;
+pub(super) use badge::badge_cell;
 mod packing;
 mod raster;
 use raster::{measure_line, rasterize_line};

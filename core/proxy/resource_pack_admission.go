@@ -708,6 +708,7 @@ func (connections *preparedConnections) connect(ctx context.Context, downstream 
 	}
 	clientCache := connections.upstreamClientCache
 	if isSession {
+		target.signedIn = session.sessionSignedInClaims()
 		clientCache = clientCache && session.sessionClientCache()
 	}
 	for {
