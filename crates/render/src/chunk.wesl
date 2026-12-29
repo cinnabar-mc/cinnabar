@@ -1,6 +1,6 @@
 import render::chunk_records::{chunk_origins, animations, animation_frames, clock};
 
-import render::material::{MaterialGpu, materials, positional_material_id, texture_layer, texture_page, cube_texture_address, material_face_is_visible, material_uses_native_leaf_colour, material_uses_overlay_mask, material_uv_flags, material_vertex_shade, material_mask_varyings, material_mask_reference};
+import render::material::{MaterialGpu, materials, positional_material_id, texture_layer, texture_page, terrain_texture_address, material_face_is_visible, material_uses_native_leaf_colour, material_uses_overlay_mask, material_uv_flags, material_vertex_shade, material_mask_varyings, material_mask_reference};
 import bevy_render::view::View;
 import render::biome_tint::{blended_biome_tint_gamma, positional_uniform_tint_gamma, uniform_biome_tint_gamma};
 import render::world_projection::{section_camera_offset, camera_offset_clip};
@@ -91,61 +91,17 @@ struct VertexOutput {
 }
 
 fn quad_corner(face: u32, corner: u32, origin: vec3<f32>, width: f32, height: f32) -> vec3<f32> {
-    var corners = array<vec3<f32>, 4>(origin, origin, origin, origin);
-    switch face {
-        case 0u: {
-            corners = array<vec3<f32>, 4>(
-                origin,
-                origin + vec3(0.0, 0.0, width),
-                origin + vec3(0.0, height, width),
-                origin + vec3(0.0, height, 0.0),
-            );
-        }
-        case 1u: {
-            let base = origin + vec3(1.0, 0.0, 0.0);
-            corners = array<vec3<f32>, 4>(
-                base,
-                base + vec3(0.0, height, 0.0),
-                base + vec3(0.0, height, width),
-                base + vec3(0.0, 0.0, width),
-            );
-        }
-        case 2u: {
-            corners = array<vec3<f32>, 4>(
-                origin,
-                origin + vec3(width, 0.0, 0.0),
-                origin + vec3(width, 0.0, height),
-                origin + vec3(0.0, 0.0, height),
-            );
-        }
-        case 3u: {
-            let base = origin + vec3(0.0, 1.0, 0.0);
-            corners = array<vec3<f32>, 4>(
-                base,
-                base + vec3(0.0, 0.0, height),
-                base + vec3(width, 0.0, height),
-                base + vec3(width, 0.0, 0.0),
-            );
-        }
-        case 4u: {
-            corners = array<vec3<f32>, 4>(
-                origin,
-                origin + vec3(0.0, height, 0.0),
-                origin + vec3(width, height, 0.0),
-                origin + vec3(width, 0.0, 0.0),
-            );
-        }
-        default: {
-            let base = origin + vec3(0.0, 0.0, 1.0);
-            corners = array<vec3<f32>, 4>(
-                base,
-                base + vec3(width, 0.0, 0.0),
-                base + vec3(width, height, 0.0),
-                base + vec3(0.0, height, 0.0),
-            );
-        }
+    // Decode only the requested vertex. Opposite faces traverse the two axes in
+    // opposite order, with the Z pair wound the other way around from X and Y.
+    let reversed = face == 1u || face == 3u || face == 4u;
+    let u = select(0.0, width, corner == 2u || corner == select(1u, 3u, reversed));
+    let v = select(0.0, height, corner == 2u || corner == select(3u, 1u, reversed));
+    let plane = f32(face & 1u);
+    switch face / 2u {
+        case 0u: { return origin + vec3(plane, v, u); }
+        case 1u: { return origin + vec3(u, plane, v); }
+        default: { return origin + vec3(u, v, plane); }
     }
-    return corners[corner];
 }
 
 fn face_normal(face: u32) -> vec3<f32> {
@@ -420,7 +376,6 @@ fn sealed_cube_vertex(vertex_index: u32, instance_index: u32, seal_pixels: f32) 
     out.clip_position = camera_offset_clip(view.clip_from_world, view.clip_from_view[3], camera_offset);
     let uv_flags = material_uv_flags(material.flags, cube.chunk_origin.xyz + vec3<i32>(local_origin));
     let corner_position = quad_position(face, local_position - local_origin);
-    out.uv = greedy_uv(face, corner_position, width, height, uv_flags);
     out.frame_blend = animation_sample.blend;
     out.quad_shape = pack_quad_shape(face, width, height, uv_flags);
     out.current_texture = animation_sample.current_texture;
@@ -479,22 +434,22 @@ fn sample_texture_ref(
     let layer = texture_layer(texture_ref);
     // Mips and animation frames interpolate the original encoded texture bytes.
     if (page == 0u) {
-        let address = cube_texture_address(native_leaf_textures_page_0, texture_ref, uv, uv_dx, uv_dy);
+        let address = terrain_texture_address(native_leaf_textures_page_0, texture_ref, uv, uv_dx, uv_dy, true);
         return textureSampleGrad(native_leaf_textures_page_0, block_sampler, address.uv, layer, address.dx, address.dy);
     }
     if (page == 1u) {
-        let address = cube_texture_address(native_leaf_textures_page_1, texture_ref, uv, uv_dx, uv_dy);
+        let address = terrain_texture_address(native_leaf_textures_page_1, texture_ref, uv, uv_dx, uv_dy, true);
         return textureSampleGrad(native_leaf_textures_page_1, block_sampler, address.uv, layer, address.dx, address.dy);
     }
     if (page == 2u) {
-        let address = cube_texture_address(native_leaf_textures_page_2, texture_ref, uv, uv_dx, uv_dy);
+        let address = terrain_texture_address(native_leaf_textures_page_2, texture_ref, uv, uv_dx, uv_dy, true);
         return textureSampleGrad(native_leaf_textures_page_2, block_sampler, address.uv, layer, address.dx, address.dy);
     }
     if (page == 3u) {
-        let address = cube_texture_address(native_leaf_textures_page_3, texture_ref, uv, uv_dx, uv_dy);
+        let address = terrain_texture_address(native_leaf_textures_page_3, texture_ref, uv, uv_dx, uv_dy, true);
         return textureSampleGrad(native_leaf_textures_page_3, block_sampler, address.uv, layer, address.dx, address.dy);
     }
-    let address = cube_texture_address(native_leaf_textures_page_4, texture_ref, uv, uv_dx, uv_dy);
+    let address = terrain_texture_address(native_leaf_textures_page_4, texture_ref, uv, uv_dx, uv_dy, true);
     return textureSampleGrad(native_leaf_textures_page_4, block_sampler, address.uv, layer, address.dx, address.dy);
 }
 
@@ -509,22 +464,22 @@ fn sample_material_texture_ref(
         let layer = texture_layer(texture_ref);
         let page = texture_page(texture_ref);
         if (page == 0u) {
-            let address = cube_texture_address(native_leaf_textures_page_0, texture_ref, uv, uv_dx, uv_dy);
+            let address = terrain_texture_address(native_leaf_textures_page_0, texture_ref, uv, uv_dx, uv_dy, true);
             return textureSampleGrad(native_leaf_textures_page_0, native_leaf_sampler, address.uv, layer, address.dx, address.dy);
         }
         if (page == 1u) {
-            let address = cube_texture_address(native_leaf_textures_page_1, texture_ref, uv, uv_dx, uv_dy);
+            let address = terrain_texture_address(native_leaf_textures_page_1, texture_ref, uv, uv_dx, uv_dy, true);
             return textureSampleGrad(native_leaf_textures_page_1, native_leaf_sampler, address.uv, layer, address.dx, address.dy);
         }
         if (page == 2u) {
-            let address = cube_texture_address(native_leaf_textures_page_2, texture_ref, uv, uv_dx, uv_dy);
+            let address = terrain_texture_address(native_leaf_textures_page_2, texture_ref, uv, uv_dx, uv_dy, true);
             return textureSampleGrad(native_leaf_textures_page_2, native_leaf_sampler, address.uv, layer, address.dx, address.dy);
         }
         if (page == 3u) {
-            let address = cube_texture_address(native_leaf_textures_page_3, texture_ref, uv, uv_dx, uv_dy);
+            let address = terrain_texture_address(native_leaf_textures_page_3, texture_ref, uv, uv_dx, uv_dy, true);
             return textureSampleGrad(native_leaf_textures_page_3, native_leaf_sampler, address.uv, layer, address.dx, address.dy);
         }
-        let address = cube_texture_address(native_leaf_textures_page_4, texture_ref, uv, uv_dx, uv_dy);
+        let address = terrain_texture_address(native_leaf_textures_page_4, texture_ref, uv, uv_dx, uv_dy, true);
         return textureSampleGrad(native_leaf_textures_page_4, native_leaf_sampler, address.uv, layer, address.dx, address.dy);
     }
     return sample_texture_ref(texture_ref, uv, uv_dx, uv_dy);
@@ -567,6 +522,7 @@ struct CubeMasks {
 // Callers supply the UV derivatives from uniform control flow, as browsers require.
 fn cube_masks(in: VertexOutput, uv_dx: vec2<f32>, uv_dy: vec2<f32>) -> CubeMasks {
     var masks = CubeMasks(vec3(0.0), 0.0);
+    if ((in.masks.x | in.masks.y) == 0u) { return masks; }
     let strength = bitcast<f32>(in.masks.z);
     let uv = clamp(in.uv, vec2(0.0), quad_shape_uv_limit(in.quad_shape));
     // Explicit gradients keep these samples valid inside the branches.
@@ -661,22 +617,22 @@ flags: u32) -> CutoutSample {
     let layer = texture_layer(texture_ref);
     let page = texture_page(texture_ref);
     if (page == 0u) {
-        let address = cube_texture_address(native_leaf_textures_page_0, texture_ref, uv, dx, dy);
+        let address = terrain_texture_address(native_leaf_textures_page_0, texture_ref, uv, dx, dy, true);
         return cutout_alpha_array(native_leaf_textures_page_0, address.uv, layer, address.dx, address.dy, sampled, !material_uses_native_leaf_colour(flags), TERRAIN_ALPHA_THRESHOLD);
     }
     if (page == 1u) {
-        let address = cube_texture_address(native_leaf_textures_page_1, texture_ref, uv, dx, dy);
+        let address = terrain_texture_address(native_leaf_textures_page_1, texture_ref, uv, dx, dy, true);
         return cutout_alpha_array(native_leaf_textures_page_1, address.uv, layer, address.dx, address.dy, sampled, !material_uses_native_leaf_colour(flags), TERRAIN_ALPHA_THRESHOLD);
     }
     if (page == 2u) {
-        let address = cube_texture_address(native_leaf_textures_page_2, texture_ref, uv, dx, dy);
+        let address = terrain_texture_address(native_leaf_textures_page_2, texture_ref, uv, dx, dy, true);
         return cutout_alpha_array(native_leaf_textures_page_2, address.uv, layer, address.dx, address.dy, sampled, !material_uses_native_leaf_colour(flags), TERRAIN_ALPHA_THRESHOLD);
     }
     if (page == 3u) {
-        let address = cube_texture_address(native_leaf_textures_page_3, texture_ref, uv, dx, dy);
+        let address = terrain_texture_address(native_leaf_textures_page_3, texture_ref, uv, dx, dy, true);
         return cutout_alpha_array(native_leaf_textures_page_3, address.uv, layer, address.dx, address.dy, sampled, !material_uses_native_leaf_colour(flags), TERRAIN_ALPHA_THRESHOLD);
     }
-    let address = cube_texture_address(native_leaf_textures_page_4, texture_ref, uv, dx, dy);
+    let address = terrain_texture_address(native_leaf_textures_page_4, texture_ref, uv, dx, dy, true);
     return cutout_alpha_array(native_leaf_textures_page_4, address.uv, layer, address.dx, address.dy, sampled, !material_uses_native_leaf_colour(flags), TERRAIN_ALPHA_THRESHOLD);
 }
 

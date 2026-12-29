@@ -279,6 +279,11 @@ impl TintCacheState {
         self.wanted_jobs = 0;
     }
 
+    /// Stable bindings need no layout lookups unless the previous bake requested more jobs.
+    pub(in crate::chunk) fn needs_bake_bindings(&self, rebuilding: bool) -> bool {
+        rebuilding || self.wanted_jobs != 0
+    }
+
     /// Job storage grows independently of the terrain bindings. A failed growth keeps the old pair.
     pub(in crate::chunk) fn prepare_bake(
         &mut self,
@@ -316,7 +321,7 @@ impl TintCacheState {
             &[BindGroupEntry],
         ) -> Option<BindGroup>,
     ) {
-        if !rebuilding && self.wanted_jobs == 0 {
+        if !self.needs_bake_bindings(rebuilding) {
             return;
         }
         let wanted = std::mem::take(&mut self.wanted_jobs);

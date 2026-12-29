@@ -110,6 +110,7 @@ impl DirectOcclusion {
             self.verdicts.reset();
             self.bind_group = None;
             self.storage = Some(storage);
+            self.uploaded_uniform = None;
             self.readbacks = readbacks;
             self.table.mark_all_dirty();
         }

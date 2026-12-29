@@ -283,3 +283,37 @@ fn a_frame_is_queued_once_when_it_is_submitted() {
     world.run_system_once(mark_submission).unwrap();
     assert_eq!(pacer.gpu_submitted(), 2, "one submission came before");
 }
+
+/// A disabled pacer has no prediction to advance at submission.
+#[test]
+fn disabled_pacing_leaves_the_submission_counter_untouched() {
+    let (_, queue) = noop_device(wgpu::Features::empty());
+    let pacer = InputPacer::new(Arc::new(StoppedClock(Instant::now())), false);
+    let mut world = World::new();
+    world.insert_resource(queue);
+    world.insert_resource(pacer.clone());
+    world.run_system_once(mark_submission).unwrap();
+    assert_eq!(pacer.gpu_submitted(), 1);
+}
+
+/// A recovered adapter may expose a different clock. Only its DX12 frames enter the model.
+#[test]
+fn queue_feedback_follows_the_active_backend() {
+    let (_, queue) = noop_device(wgpu::Features::empty());
+    let pacer = InputPacer::new(Arc::new(StoppedClock(Instant::now())), true);
+    let mut world = World::new();
+    world.insert_resource(queue);
+    world.insert_resource(pacer.clone());
+    for backend in [
+        wgpu::Backend::Vulkan,
+        wgpu::Backend::Dx12,
+        wgpu::Backend::Vulkan,
+    ] {
+        world.insert_resource(RenderAdapterInfo::new(wgpu::AdapterInfo::new(
+            wgpu::DeviceType::DiscreteGpu,
+            backend,
+        )));
+        world.run_system_once(mark_submission).unwrap();
+    }
+    assert_eq!(pacer.gpu_submitted(), 2, "only the DX12 frame was queued");
+}

@@ -4,6 +4,130 @@ use bevy::prelude::Component;
 use bevy::{ecs::system::RunSystemOnce, render::renderer::PendingCommandBuffers};
 use render_scene::RuntimeStage;
 
+/// Re-evaluate both post-processing gates for each view even when the schedule is reused.
+#[test]
+fn post_process_markers_follow_the_current_camera_settings() {
+    use bevy::{
+        anti_alias::fxaa::Fxaa,
+        render::{renderer::CurrentView, view::Tonemapping},
+    };
+    let mut world = World::new();
+    let view = world
+        .spawn((
+            crate::render_test_support::camera(false),
+            Tonemapping::Linear,
+        ))
+        .id();
+    world.insert_resource(CurrentView(view));
+    let runs = Arc::new(AtomicU32::new(0));
+    let (tone, aa) = (runs.clone(), runs.clone());
+    let mut schedule = bevy::ecs::schedule::Schedule::default();
+    schedule.add_systems((
+        (move || {
+            tone.fetch_add(1, Ordering::Relaxed);
+        })
+        .run_if(separate_tonemapping),
+        (move || {
+            aa.fetch_add(2, Ordering::Relaxed);
+        })
+        .run_if(fxaa_enabled),
+    ));
+    for (hdr, method, fxaa, expected) in [
+        (false, Tonemapping::Linear, None, 0),
+        (true, Tonemapping::Linear, Some(true), 3),
+        (true, Tonemapping::None, Some(false), 0),
+        (true, Tonemapping::Linear, None, 1),
+        (false, Tonemapping::Linear, Some(true), 2),
+    ] {
+        world
+            .entity_mut(view)
+            .insert((crate::render_test_support::camera(hdr), method));
+        if let Some(enabled) = fxaa {
+            world.entity_mut(view).insert(Fxaa {
+                enabled,
+                ..Default::default()
+            });
+        } else {
+            world.entity_mut(view).remove::<Fxaa>();
+        }
+        schedule.run(&mut world);
+        assert_eq!(runs.swap(0, Ordering::Relaxed), expected);
+    }
+}
+
+#[test]
+fn readback_covers_only_the_used_timestamp_prefix() {
+    let pair = 2 * TIMESTAMP_BYTES;
+    assert_eq!(readback_bytes(0, 0), 0);
+    assert_eq!(readback_bytes(1, 0), pair);
+    assert_eq!(readback_bytes(PASS_SPANS, 0), u64::from(PASS_SPANS) * pair);
+    assert_eq!(readback_bytes(0, 1), u64::from(PASS_SPANS + 1) * pair);
+    assert_eq!(readback_bytes(2, DRAW_SPANS), SLOT_BYTES);
+}
+
+/// A claimed slot alone is not GPU work and must not create a command buffer.
+#[test]
+fn an_empty_readback_needs_no_encoder_and_releases_its_slot() {
+    let (device, queue) = noop_device(wgpu::Features::TIMESTAMP_QUERY);
+    let mut timestamps = GpuTimestamps::new(&device, &queue, true).unwrap();
+    timestamps.begin(1, |_, _, _| unreachable!());
+    let mut world = World::new();
+    world.insert_resource(timestamps);
+    assert!(run_readback(&mut world, &device).is_empty());
+    let mut timestamps = world.remove_resource::<GpuTimestamps>().unwrap();
+    timestamps.request_readback(&crate::device_poll::FrameWork::immediate(queue));
+    assert!(timestamps.ring.oldest_in_flight().is_none());
+}
+
+/// An untimed system does not need a render device or pending command buffers.
+#[cfg(not(feature = "tracy"))]
+#[test]
+fn an_unlabelled_system_needs_no_timing_context() {
+    let mut world = World::new();
+    let calls = Arc::new(AtomicU32::new(0));
+    let seen = calls.clone();
+    let mut schedule = bevy::ecs::schedule::Schedule::default();
+    schedule.add_systems(profiled(
+        move || {
+            seen.fetch_add(1, Ordering::Relaxed);
+        },
+        None,
+        "untimed",
+    ));
+    schedule.run(&mut world);
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+}
+
+/// Reusing the same system must never close the previous frame's detailed span.
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn a_coarse_frame_between_detailed_frames_only_marks_the_root() {
+    let (device, queue) = noop_device(wgpu::Features::TIMESTAMP_QUERY);
+    let (mut world, runs) = timed_world();
+    world.schedule_scope(Core3d, |_, schedule| {
+        schedule.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
+    });
+    world.insert_resource(GpuTimestamps::new(&device, &queue, false).unwrap());
+    for (id, detail) in [true, false, true].into_iter().enumerate() {
+        let mut timestamps = world.resource_mut::<GpuTimestamps>();
+        timestamps.pass_detail = detail;
+        timestamps.begin(id as u64, |_, _, _| {});
+        MARKER_PASSES.with(|count| count.set(0));
+        if !detail {
+            world.run_system_once(begin_coarse_graph).unwrap();
+        }
+        queue.submit(run_opaque(&mut world, &device));
+        assert_eq!(
+            MARKER_PASSES.with(std::cell::Cell::get),
+            if detail { 2 } else { 1 }
+        );
+        let mut timestamps = world.resource_mut::<GpuTimestamps>();
+        finish_frame(&mut timestamps, &device, &queue);
+        complete_readback(&mut timestamps, &device, &queue);
+    }
+    assert_eq!(runs.load(Ordering::Relaxed), 3);
+}
+
 #[test]
 fn shaderpack_owned_query_policy_claims_only_detailed_owned_passes() {
     let (device, queue) = noop_device(wgpu::Features::TIMESTAMP_QUERY);

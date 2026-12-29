@@ -35,10 +35,18 @@ impl StartupPresentation {
         content.mode_epoch
     }
 
+    /// Returns the surface and pending display mode for one extracted frame under one lock.
+    pub fn extraction_epochs(&self) -> (Option<u64>, Option<u64>) {
+        let content = self.0.content.lock().expect("startup content lock");
+        (
+            content.active.then_some(content.epoch),
+            content.mode_pending.then_some(content.mode_epoch),
+        )
+    }
+
     /// The mode attempt for which the renderer still needs to submit a presentation callback.
     pub fn pending_mode_change(&self) -> Option<u64> {
-        let content = self.0.content.lock().expect("startup content lock");
-        content.mode_pending.then_some(content.mode_epoch)
+        self.extraction_epochs().1
     }
 
     /// Accepts only a GPU-completed presentation extracted after this display-mode request.
@@ -78,8 +86,7 @@ impl StartupPresentation {
 
     /// Identifies the currently usable native surface; hidden/offscreen views have none.
     pub fn content_epoch(&self) -> Option<u64> {
-        let content = self.0.content.lock().expect("startup content lock");
-        content.active.then_some(content.epoch)
+        self.extraction_epochs().0
     }
 
     /// Accepts GPU completion only for the surface that submitted the destination frame.

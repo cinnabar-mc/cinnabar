@@ -199,7 +199,16 @@ impl ActorPipeline {
         view: (Msaa, TextureFormat),
         rig: &render_model::ActorRigRenderFrame,
     ) -> Option<()> {
+        // Within this call the raster table and view are fixed. Repeated layers can skip
+        // hashing the full render state. Collisions merely fall back to the session set.
+        let mut recent = [None; 16];
         for instance in rig.instances.iter() {
+            let key = (instance.material, instance.raster);
+            let slot = (instance.material ^ instance.raster) as usize % recent.len();
+            if recent[slot] == Some(key) {
+                continue;
+            }
+            recent[slot] = Some(key);
             let Some(&raster) = rig.rasters.get(instance.raster as usize) else {
                 continue;
             };

@@ -49,7 +49,8 @@ impl<'a> Occluder<'a> {
         let group = self
             .kernels
             .occlusion_bind_group(&self.gpu.device, &self.storage, pyramid);
-        self.kernels.encode_occlusion(encoder, &group, self.slots);
+        self.kernels
+            .encode_occlusion(encoder, None, &group, self.slots);
     }
 
     fn uniform(&self, input: &CullViewInput) -> CullViewUniform {

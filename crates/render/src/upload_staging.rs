@@ -286,12 +286,23 @@ impl Staging {
         count: usize,
         write: impl Fn(usize) -> BufferWrite<'a>,
     ) -> Option<Miss<'a>> {
+        let (first, head) = (0..count).find_map(|index| {
+            let entry = write(index);
+            (!entry.2.is_empty()).then_some((index, entry))
+        })?;
         let mut pool = self.lock();
         #[cfg(test)]
         {
             pool.stats.batches += 1;
         }
-        let (index, staged) = pool.stage_generated(count, &write)?;
+        let (relative, staged) = pool.stage_generated(count - first, &|index| {
+            if index == 0 {
+                head
+            } else {
+                write(first + index)
+            }
+        })?;
+        let index = first + relative;
         let (target, offset, bytes) = write(index);
         let mut rest = Vec::with_capacity(count - index);
         rest.push((target, offset + staged, &bytes[staged as usize..]));
@@ -359,6 +370,51 @@ impl Staging {
             pool.encode(encoder);
         }
     }
+}
+
+/// Empty producers should never contend with another owner's staging batch.
+#[cfg(test)]
+#[test]
+fn empty_batches_do_not_enter_the_pool() {
+    let (device, queue) = wgpu::Device::noop(&Default::default());
+    let target = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: 12,
+        usage: wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let (device, queue) = (RenderDevice::from(device), RenderQueue::new(queue));
+    let staging = Staging::new(
+        &device,
+        Shape {
+            slot_bytes: 64,
+            ..FRAME
+        },
+    );
+    staging.write_generated(&device, &queue, 0, |_| unreachable!());
+    staging.write_generated(&device, &queue, 2, |_| (&target, 0, &[]));
+    staging.write_batch(&device, &queue, &[]);
+    staging.write_batch_or(
+        &device,
+        &queue,
+        &[(&target, 0, &[]), (&target, 4, &[])],
+        |_| unreachable!(),
+    );
+    assert_eq!(staging.stats(), Stats::default());
+    staging.write_batch(&device, &queue, &[(&target, 0, &[]), (&target, 0, &[1; 4])]);
+    assert_eq!(staging.stats().batches, 1);
+    assert_eq!(staging.stats().staged_bytes, 4);
+    staging.write_generated(&device, &queue, 3, |index| match index {
+        0 => (&target, 0, &[]),
+        1 => (&target, 4, &[2; 4]),
+        _ => (&target, 8, &[3; 4]),
+    });
+    let mut encoder = device.create_command_encoder(&Default::default());
+    staging.encode_pending(&mut encoder);
+    queue.submit([encoder.finish()]);
+    assert_eq!(staging.stats().batches, 2);
+    assert_eq!(staging.stats().encoded_copies, 1);
+    assert_eq!(staging.stats().staged_bytes, 12);
 }
 
 /// Records all pending copies before any camera reads their destination buffers.

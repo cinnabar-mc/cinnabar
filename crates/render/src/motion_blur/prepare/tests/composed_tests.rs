@@ -7,7 +7,10 @@ use crate::render_test_support::scene_raster::{
 };
 use bevy::{
     anti_alias::smaa::Smaa,
-    render::{Render, RenderApp, RenderSystems},
+    render::{
+        Render, RenderApp, RenderSystems,
+        renderer::{RenderDevice, RenderQueue},
+    },
 };
 
 #[derive(Resource)]
@@ -18,19 +21,19 @@ struct StationaryCoverage {
 
 /// Supplies zero actor velocity over the exact opaque silhouette to the real exposure node.
 fn stationary_motion_bindings(
-    device: Res<RenderDevice>,
-    queue: Res<RenderQueue>,
+    uploads: crate::upload_staging::FrameUploads,
     cache: Res<PipelineCache>,
     pipeline: Res<BlurPipeline>,
     coverage: Res<StationaryCoverage>,
     mut views: Query<(&mut BlurView, &ViewTarget, &ViewDepthStencilTexture)>,
 ) {
+    let device = &*uploads.device;
     for (mut state, target, depth) in &mut views {
         let Some(mut uniform) = state.last_uniform else {
             continue;
         };
         uniform.strength.z = if coverage.enabled { 1.0 } else { 0.0 };
-        queue.write_buffer(&state.uniform, 0, bytemuck::bytes_of(&uniform));
+        uploads.write(&state.uniform, 0, bytemuck::bytes_of(&uniform));
         state.last_uniform = Some(uniform);
         let Some(footprint) = &state.footprint else {
             continue;

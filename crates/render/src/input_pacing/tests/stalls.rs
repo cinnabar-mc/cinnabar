@@ -44,7 +44,7 @@ fn run_stalls(main: Duration, frames: &[Rendered]) -> (Vec<Duration>, InputPacer
             idle = returned + frame.tail;
             let started = pacer.clone();
             clock.schedule(start, move || {
-                started.render_started();
+                started.render_started(None);
                 let previous = started.rendering_frame() - 1;
                 started.gpu_frame_completed(previous, start, ms(0.5));
             });
@@ -107,10 +107,13 @@ fn only_a_live_gpu_model_leaves_out_the_tail() {
     pacer.gpu_submitted();
     pacer.gpu_frame_completed(0, pacer.clock.now(), ms(1.0));
     assert!(pacer.models_gpu());
-    pacer.prepare_wait(FramePacing {
-        display_sync: true,
-        ..Default::default()
-    });
+    pacer.prepare_wait(
+        &mut pacer.state(),
+        FramePacing {
+            display_sync: true,
+            ..Default::default()
+        },
+    );
     assert!(!pacer.models_gpu(), "the display paces frames");
 }
 
@@ -159,7 +162,7 @@ fn a_gpu_completion_releases_input_before_the_predicted_drain() {
         let mut main = World::new();
         main.init_resource::<FramePacing>();
         pacer.handoff(&mut main, &mut World::new(), &mut |_, _| {
-            pacer.render_started();
+            pacer.render_started(None);
             let feedback = pacer.clone();
             let base = clock.base;
             clock.schedule(base + completes_at, move || {

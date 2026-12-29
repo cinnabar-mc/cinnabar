@@ -622,9 +622,83 @@ fn page_size_query_guards(
     }
 }
 
+/// Compare clamped corners and fractional levels with the four-texel terrain lookup.
+#[test]
+fn terrain_lightmap_matches_bilinear_sampling_at_edges_and_interior() {
+    let Some(gpu) = crate::gpu_snapshot::Gpu::for_fixture("terrain lightmap interpolation") else {
+        return;
+    };
+    let table: [[f32; 4]; 256] = std::array::from_fn(|index| {
+        let level = index as f32 / 255.0;
+        [level, 1.0 - level, level * level, 1.0]
+    });
+    let lightmap = gpu.lightmap(bytemuck::cast_slice(&table));
+    let mut source = crate::shader_source::standalone(include_str!("../../lighting.wesl"), &[])
+        .replace("@group(1) @binding(0)", "@group(0) @binding(0)");
+    source.push_str(
+        r#"
+@group(0) @binding(1) var<storage, read_write> results: array<vec4<u32>>;
+@compute @workgroup_size(1)
+fn witness(@builtin(global_invocation_id) id: vec3<u32>) {
+    let levels = vec2(f32(id.x % 64u), f32(id.x / 64u)) * 0.25;
+    let p = clamp(levels * (16.0 / 15.0) - vec2(0.5), vec2(0.0), vec2(15.0));
+    let lo = vec2<u32>(floor(p));
+    let hi = min(lo + vec2(1u), vec2(15u));
+    let f = p - vec2<f32>(lo);
+    let expected = mix(
+        mix(native_light_texel(lo.x + 16u * lo.y), native_light_texel(hi.x + 16u * lo.y), f.x),
+        mix(native_light_texel(lo.x + 16u * hi.y), native_light_texel(hi.x + 16u * hi.y), f.x),
+        f.y,
+    );
+    let actual = terrain_light_colour(levels);
+    results[id.x] = vec4(vec3<u32>(actual != expected), 1u);
+}
+"#,
+    );
+    let results = gpu.compute_readback(
+        &source,
+        &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: lightmap.as_entire_binding(),
+        }],
+        1,
+        64 * 64,
+        64 * 64,
+    );
+    for (index, result) in results.into_iter().enumerate() {
+        assert_eq!(
+            result,
+            [0, 0, 0, 1],
+            "quarter levels ({}, {})",
+            index % 64,
+            index / 64
+        );
+    }
+}
+
 /// Every cube fragment samples, so textures that fill their page must not pay for a size query.
 #[test]
 fn cube_fragments_query_texture_sizes_only_for_rescaled_references() {
+    assert_guarded_page_queries("cube", include_str!("../../chunk.wesl"));
+}
+
+/// Model and liquid sampling share the same full-page shortcut on all terrain paths.
+#[test]
+fn model_and_liquid_fragments_only_query_sizes_for_rescaled_references() {
+    for (name, shader) in [
+        ("model", include_str!("../../model.wesl")),
+        ("liquid", include_str!("../../liquid.wesl")),
+        (
+            "transparent",
+            include_str!("../../transparent_terrain.wesl"),
+        ),
+    ] {
+        assert_guarded_page_queries(name, shader);
+    }
+}
+
+/// Checks each reachable size query against full-page and rescaled GPU references.
+fn assert_guarded_page_queries(name: &str, shader: &str) {
     use crate::material_shader::gpu_grid_texture_ref;
     let page_size = assets::TILE_SIZE;
     for definitions in [
@@ -633,13 +707,13 @@ fn cube_fragments_query_texture_sizes_only_for_rescaled_references() {
         &["TERRAIN_UNITS"][..],
         &[crate::alpha_coverage::SHADER_DEF][..],
     ] {
-        let source = crate::shader_source::composed(include_str!("../../chunk.wesl"), definitions);
+        let source = crate::shader_source::composed(shader, definitions);
         let module = naga::front::wgsl::parse_str(&source).unwrap();
         for entry in &module.entry_points {
             if entry.stage != naga::ShaderStage::Fragment {
                 continue;
             }
-            let label = format!("{definitions:?} {}", entry.name);
+            let label = format!("{name} {definitions:?} {}", entry.name);
             let mut guards = Vec::new();
             page_size_query_guards(
                 &module,

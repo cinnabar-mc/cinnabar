@@ -96,7 +96,7 @@ fn draw_motion(
         depth,
         render_scene::SCENE_COLOR_FORMAT,
         &device,
-        &queue,
+        |buffer, bytes| queue.write_buffer(buffer, 0, bytes),
         world.resource::<PipelineCache>(),
     );
     let Some(state) = state.as_ref() else {

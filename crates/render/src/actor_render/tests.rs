@@ -947,6 +947,7 @@ fn failed_actor_buffer_publications_skip_draws_and_later_publications_recover() 
             let mut frame = world.resource_mut::<render_scene::ActorRenderFrame>();
             frame.rig.geometry_revision += 1;
             frame.rig.frame_generation += 1;
+            Arc::make_mut(&mut frame.rig.instances)[0].tint ^= 1;
             frame.rig.geometry_vertices = render_model::ActorRigVertexSegments::from_vertices(
                 vec![render_model::ActorRigVertex::default(); 12],
             );
