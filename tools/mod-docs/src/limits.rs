@@ -15,6 +15,11 @@ pub(super) fn render() -> String {
             page.push('\n');
         }};
     }
+    section!("Environment",
+        mod_api::MAX_IMPORT_WRITES => "Shared setter calls per callback.",
+        mod_api::presentation::MAX_HIDDEN_VISUALS => "Names per hidden visual list, including duplicates.",
+        mod_api::presentation::MAX_VISUAL_NAME_BYTES => "UTF-8 bytes per visual name.",
+    );
     section!("Gameplay requests",
         mod_api::MAX_USE_ITEM_CALLS => "Attempts to call act.use-item per callback, including refusals."
     );

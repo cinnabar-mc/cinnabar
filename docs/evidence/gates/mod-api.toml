@@ -300,6 +300,13 @@ summary = "Named HUD visibility, painted bounds and hidden touch regions lack li
 closes_when = "Live frames confirm bounds, independent hiding, touch routing and retention across dimension changes."
 
 [[gap]]
+id = "mod-api-hidden-visuals"
+kind = "unverified"
+paths = ["crates/mod-host/src/runtime/environment_host.rs", "crates/client-presentation/src/camera/presentation.rs", "crates/client-presentation/src/camera/fov.rs"]
+summary = "Live acceptance of hidden visuals with overlapping effects, portal contact and fog suppression is missing."
+closes_when = "A live session confirms independent visual changes, intact icons and portal rendering, ordinary fog behavior and unchanged movement packets."
+
+[[gap]]
 id = "mod-api-actor-bones"
 kind = "unverified"
 paths = ["app/src/modding/actor_bones.rs", "crates/mod-host/src/player_state/bones.rs"]
