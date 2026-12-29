@@ -462,6 +462,10 @@ impl ActorStore {
                 .is_some_and(|actor| self.appearance_ready(actor))
         })
     }
+    /// Identifies the evaluated controller set, including inter-tick rig changes.
+    pub(crate) fn particle_controller_revision(&self) -> u64 {
+        self.animation.particle_controller_revision()
+    }
     pub(crate) fn actor_particle_controllers(
         &self,
     ) -> impl Iterator<Item = actor_animation::ActorParticleController<'_>> {

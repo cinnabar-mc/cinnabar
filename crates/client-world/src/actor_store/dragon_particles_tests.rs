@@ -66,9 +66,12 @@ fn cached_height_dragon_death_rays_follow_the_rising_body_after_network_movement
         let actor = &store.actors[&7];
         assert_eq!(actor.native_position()[1], native);
         assert_eq!(actor.position[1], native - offset);
-        assert_eq!(store.dragon_death_rays(0.0)[0].owner_position, previous);
         assert_eq!(
-            store.dragon_death_rays(1.0)[0].owner_position,
+            store.dragon_death_rays(0.0).next().unwrap().owner_position,
+            previous
+        );
+        assert_eq!(
+            store.dragon_death_rays(1.0).next().unwrap().owner_position,
             actor.position
         );
     }
