@@ -35,7 +35,7 @@ pub(super) fn compile_lang_assets_command(
     source_manifest: &Path,
     out: &Path,
     report: &Path,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<String, Box<dyn std::error::Error>> {
     let canonical_pack = fs::canonicalize(pack).map_err(|source| AssetError::Io {
         path: pack.to_path_buf(),
         source,
@@ -72,13 +72,12 @@ pub(super) fn compile_lang_assets_command(
     report_bytes.push(b'\n');
     validate_output_bundle(out, report)?;
     write_output_bundle(&[(out, &compiled.bytes), (report, &report_bytes)])?;
-    println!(
+    Ok(format!(
         "compiled {} pinned official Mojang sample language entries to {} and {}",
         report_data.counts.entries,
         out.display(),
         report.display()
-    );
-    Ok(())
+    ))
 }
 
 /// Writes every other language the pack lists as `<dir>/<code>.mcbelang`, then
@@ -87,7 +86,7 @@ pub(super) fn compile_languages_command(
     pack: &Path,
     source_manifest: &Path,
     dir: &Path,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<String, Box<dyn std::error::Error>> {
     let stamp = dir.join(".compiled");
     validate_output_bundle(&stamp, source_manifest)?;
     let manifest_bytes = read_bounded_with_limit(
@@ -108,9 +107,8 @@ pub(super) fn compile_languages_command(
         written += 1;
     }
     write_blob_atomic(&stamp, format!("{written}\n").as_bytes())?;
-    println!(
+    Ok(format!(
         "compiled {written} optional language carriers to {}",
         dir.display()
-    );
-    Ok(())
+    ))
 }

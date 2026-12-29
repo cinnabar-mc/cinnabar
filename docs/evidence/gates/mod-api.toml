@@ -307,6 +307,13 @@ summary = "Live acceptance of hidden visuals with overlapping effects, portal co
 closes_when = "A live session confirms independent visual changes, intact icons and portal rendering, ordinary fog behavior and unchanged movement packets."
 
 [[gap]]
+id = "mod-api-screen-cells"
+kind = "unverified"
+paths = ["app/src/modding/screens.rs", "crates/ui-screens/src/containers/cells.rs", "crates/mod-host/src/runtime/player_mod.rs"]
+summary = "Visible container slot reads lack live acceptance and frame cost measurements."
+closes_when = "A live component matches drawn slots across scrolling, clipping, view changes and closure, with unchanged-frame costs measured."
+
+[[gap]]
 id = "mod-api-display-observations"
 kind = "unverified"
 paths = ["crates/mod-host/src/display.rs", "app/src/modding/drive.rs"]

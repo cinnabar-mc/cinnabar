@@ -22,27 +22,36 @@ mod tests {
         let source = dir.path().join("source.bin");
         let out = dir.path().join("installed.bin");
         std::fs::write(&source, SOURCE_BYTES).unwrap();
-        run(Command::EntityFacts {
-            source: source.clone(),
-            out: out.clone(),
-        })
+        run(
+            Command::EntityFacts {
+                source: source.clone(),
+                out: out.clone(),
+            },
+            &(),
+        )
         .unwrap();
         assert_eq!(std::fs::read(&out).unwrap(), SOURCE_BYTES);
         assert!(
-            run(Command::EntityFacts {
-                source: source.clone(),
-                out: source.clone()
-            })
+            run(
+                Command::EntityFacts {
+                    source: source.clone(),
+                    out: source.clone()
+                },
+                &()
+            )
             .is_err()
         );
         let mut bytes = SOURCE_BYTES.to_vec();
         bytes[8] ^= 1;
         std::fs::write(&source, bytes).unwrap();
         assert!(
-            run(Command::EntityFacts {
-                source,
-                out: out.clone()
-            })
+            run(
+                Command::EntityFacts {
+                    source,
+                    out: out.clone()
+                },
+                &()
+            )
             .is_err()
         );
         assert_eq!(std::fs::read(out).unwrap(), SOURCE_BYTES);
