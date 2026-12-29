@@ -311,7 +311,7 @@ pub(crate) fn resume_unordered_press(world: &mut bevy::prelude::World) {
         .is_some_and(|target| target.waiting_for_hand && target.attack.is_some())
         && world
             .get_resource::<MeleeRuntime>()
-            .is_some_and(MeleeRuntime::press_pending)
+            .is_some_and(|runtime| runtime.press_pending())
     {
         crate::ordered_interactions::run_cached(
             world,
