@@ -463,6 +463,27 @@ fn saved_choice_falls_back_after_a_render_thread_panic_before_presentation() {
     }
 }
 
+/// `--replay-export` reports a cancelled video as a failure, which says nothing about the driver.
+#[test]
+fn cancelling_a_replay_export_before_presentation_keeps_the_api() {
+    let directory = tempfile::tempdir().unwrap();
+    let vulkan = (Platform::Windows, Backend::Vulkan);
+    for saved_choice in [false, true] {
+        for close in [false, true] {
+            let recovery =
+                restart_after_failure(vulkan, false, saved_choice, saved_choice, |app| {
+                    crate::replay::viewer::export::tests::cancel_automatic_export(
+                        app,
+                        directory.path(),
+                        close,
+                    );
+                });
+            assert!(recovery.failed_backends().is_empty(), "closed: {close}");
+            assert_eq!(recovery.crashed_choice(), None, "closed: {close}");
+        }
+    }
+}
+
 /// An exit right after presentation waits for the off-frame save instead of cancelling it.
 #[test]
 fn exit_right_after_presentation_keeps_the_working_renderer() {
