@@ -4,16 +4,18 @@ use developer_control::{
     protocol::{InputCommand, Look},
 };
 use semantic_input::{
-    Action, ActionSnapshot, ControlSettings, DeviceFrame, KeyboardMouseFrame, PhysicalControl,
-    SemanticInputRouter,
+    Action, ActionSnapshot, ButtonEdges, ControlSettings, DeviceFrame, KeyboardMouseFrame,
+    PhysicalControl, SemanticInputRouter,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-/// A physical control the built-in layout binds.
+/// A physical control the built-in layout binds, or the inventory key, which opens a screen
+/// instead of reaching the gameplay router.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 enum Held {
     Key(u16),
     Mouse(u8),
+    Inventory,
 }
 
 /// How much of the selected stack one drop press throws.
@@ -27,13 +29,12 @@ pub enum Throw {
 pub struct Controls {
     router: SemanticInputRouter,
     held: BTreeMap<Held, Option<u32>>,
-    /// Presses no tick has sampled yet; releasing one still presses it for a tick.
-    unsampled: BTreeSet<Held>,
+    /// Controls that went down or up since the last tick, so a tap between two ticks still counts.
+    pressed: BTreeSet<Held>,
+    released: BTreeSet<Held>,
     look: Option<Look>,
     drops: Vec<Throw>,
-    /// Whether an odd number of inventory key presses waits for the next tick.
-    toggle_inventory: bool,
-    inventory_held: bool,
+    inventory_presses: u32,
     sequence: u64,
 }
 
@@ -46,6 +47,7 @@ const MAX_QUEUED_DROPS: usize = 64;
 fn resolve(control: &Control) -> Result<Held> {
     let action = match control {
         Control::Binding(name) => match name.as_str() {
+            INVENTORY_BINDING => return Ok(Held::Inventory),
             "key.forward" => Action::MoveForward,
             "key.back" => Action::MoveBackward,
             "key.left" => Action::MoveLeft,
@@ -92,12 +94,17 @@ fn take_drops(taps: &mut Vec<Control>) -> Vec<Throw> {
     vec![drop; count]
 }
 
-/// Takes the inventory key out of `controls`, returning whether it was there.
-fn take_inventory(controls: &mut Vec<Control>) -> bool {
-    let before = controls.len();
-    controls
-        .retain(|control| !matches!(control, Control::Binding(name) if name == INVENTORY_BINDING));
-    controls.len() != before
+/// Sorts gameplay controls into key usages and mouse buttons.
+fn split<'a>(controls: impl IntoIterator<Item = &'a Held>) -> (Vec<u16>, Vec<u8>) {
+    let (mut keys, mut buttons) = (Vec::new(), Vec::new());
+    for control in controls {
+        match *control {
+            Held::Key(usage) => keys.push(usage),
+            Held::Mouse(button) => buttons.push(button),
+            Held::Inventory => {}
+        }
+    }
+    (keys, buttons)
 }
 
 impl Controls {
@@ -113,11 +120,11 @@ impl Controls {
         );
         if plan.release_control {
             self.held.clear();
-            self.unsampled.clear();
+            self.pressed.clear();
+            self.released.clear();
             self.look = None;
             self.drops.clear();
-            self.toggle_inventory = false;
-            self.inventory_held = false;
+            self.inventory_presses = 0;
             return Ok(());
         }
         let drops = take_drops(&mut plan.tap);
@@ -125,38 +132,13 @@ impl Controls {
             self.drops.len() + drops.len() <= MAX_QUEUED_DROPS,
             "too many drops in one tick"
         );
-        // The key acts when it goes down; holding it on does nothing more.
-        let released_inventory = take_inventory(&mut plan.release) || plan.release_all;
-        let inventory_was_held = self.inventory_held && !released_inventory;
-        let hold_inventory = take_inventory(&mut plan.hold);
-        let pressed_inventory =
-            (take_inventory(&mut plan.tap) | hold_inventory) && !inventory_was_held;
-        let mut held = self.held.clone();
-        let mut unsampled = self.unsampled.clone();
-        if plan.release_all {
-            held.clear();
-            unsampled.clear();
-        }
-        for control in &plan.release {
-            let control = resolve(control)?;
-            if unsampled.contains(&control) {
-                held.insert(control, Some(1));
-            } else {
-                held.remove(&control);
-            }
-        }
-        for control in &plan.hold {
-            let control = resolve(control)?;
-            if held.insert(control, None).is_none() {
-                unsampled.insert(control);
-            }
-        }
-        for control in &plan.tap {
-            let control = resolve(control)?;
-            if held.insert(control, Some(plan.tap_frames)).is_none() {
-                unsampled.insert(control);
-            }
-        }
+        let resolve =
+            |controls: &[Control]| -> Result<Vec<Held>> { controls.iter().map(resolve).collect() };
+        let (mut release, hold, tap) = (
+            resolve(&plan.release)?,
+            resolve(&plan.hold)?,
+            resolve(&plan.tap)?,
+        );
         if let Some(mut look) = plan.look {
             if look.relative {
                 look.pitch += pitch;
@@ -172,17 +154,42 @@ impl Controls {
         } else if plan.release_all {
             self.look = None;
         }
-        self.held = held;
-        self.unsampled = unsampled;
+        if plan.release_all {
+            release.extend(self.held.keys());
+        }
+        for control in release {
+            self.release(control);
+        }
+        for control in hold {
+            self.press(control, None);
+        }
+        for control in tap {
+            self.press(control, Some(plan.tap_frames));
+        }
         self.drops.extend(drops);
-        self.toggle_inventory ^= pressed_inventory;
-        self.inventory_held = inventory_was_held || hold_inventory;
         Ok(())
     }
 
-    /// Takes whether the inventory key was pressed since the last tick.
-    pub fn take_inventory_toggle(&mut self) -> bool {
-        std::mem::take(&mut self.toggle_inventory)
+    /// Puts `control` down for `ticks`, or until released. One already down only changes how long.
+    fn press(&mut self, control: Held, ticks: Option<u32>) {
+        if self.held.insert(control, ticks).is_some() {
+            return;
+        }
+        self.pressed.insert(control);
+        if control == Held::Inventory {
+            self.inventory_presses += 1;
+        }
+    }
+
+    fn release(&mut self, control: Held) {
+        if self.held.remove(&control).is_some() {
+            self.released.insert(control);
+        }
+    }
+
+    /// Takes how often the inventory key went down since the last tick.
+    pub fn take_inventory_presses(&mut self) -> u32 {
+        std::mem::take(&mut self.inventory_presses)
     }
 
     /// Takes the drop presses made since the last tick.
@@ -201,23 +208,35 @@ impl Controls {
         }
         rotation[1] = sim::wrap_degrees(rotation[1]);
         self.sequence += 1;
-        let mut keyboard = KeyboardMouseFrame {
+        let (keys, mouse_buttons) = split(self.held.keys());
+        let (keys_pressed, mouse_pressed) = split(&self.pressed);
+        let (keys_released, mouse_released) = split(&self.released);
+        self.pressed.clear();
+        self.released.clear();
+        let keyboard = KeyboardMouseFrame {
             activity_sequence: self.sequence,
+            keys,
+            mouse_buttons,
+            key_edges: ButtonEdges {
+                pressed: keys_pressed,
+                released: keys_released,
+            },
+            mouse_edges: ButtonEdges {
+                pressed: mouse_pressed,
+                released: mouse_released,
+            },
             ..Default::default()
         };
-        for control in self.held.keys() {
-            match *control {
-                Held::Key(usage) => keyboard.keys.push(usage),
-                Held::Mouse(button) => keyboard.mouse_buttons.push(button),
+        let released = &mut self.released;
+        self.held.retain(|control, left| {
+            let Some(ticks) = left else {
+                return true;
+            };
+            *ticks -= 1;
+            if *ticks == 0 {
+                released.insert(*control);
             }
-        }
-        self.unsampled.clear();
-        self.held.retain(|_, left| match left {
-            None => true,
-            Some(frames) => {
-                *frames -= 1;
-                *frames > 0
-            }
+            *ticks > 0
         });
         self.router
             .route(DeviceFrame {
@@ -422,38 +441,63 @@ mod tests {
         }
     }
 
-    /// A press and release that both land between two ticks still reach the game once.
+    /// Taps between two ticks reach the game however the control went up, even right after a hold.
     #[test]
-    fn a_release_before_the_next_tick_still_presses_for_one() -> Result<()> {
+    fn a_tap_between_ticks_presses_once() -> Result<()> {
         let mut rotation = [0.; 2];
-        for down in [hold("key.attack"), press("key.attack")] {
-            let mut controls = Controls::default();
-            for command in [&down, &release("key.attack"), &release("key.attack")] {
-                controls.apply(command, rotation)?;
+        let release_all = || InputCommand {
+            release_all: true,
+            ..Default::default()
+        };
+        for held_before in [false, true] {
+            for down in [hold("key.attack"), press("key.attack")] {
+                for up in [release("key.attack"), release_all()] {
+                    let mut controls = Controls::default();
+                    if held_before {
+                        controls.apply(&hold("key.attack"), rotation)?;
+                        controls.frame(&mut rotation)?;
+                        controls.apply(&up, rotation)?;
+                    }
+                    for command in [&down, &up, &up] {
+                        controls.apply(command, rotation)?;
+                    }
+                    let phase = |frame: ActionSnapshot| frame.phases[Action::Attack as usize];
+                    assert!(phase(controls.frame(&mut rotation)?).pressed);
+                    let next = phase(controls.frame(&mut rotation)?);
+                    assert!(!next.pressed && !next.held);
+                    assert!(!controls.driven());
+                }
             }
-            assert!(controls.frame(&mut rotation)?.phases[Action::Attack as usize].pressed);
-            assert!(!controls.frame(&mut rotation)?.phases[Action::Attack as usize].held);
-            assert!(!controls.driven());
         }
         Ok(())
     }
 
     #[test]
-    fn the_inventory_key_toggles_only_when_it_goes_down() -> Result<()> {
+    fn the_inventory_key_acts_each_time_it_goes_down() -> Result<()> {
         let mut controls = Controls::default();
-        for (command, toggles) in [
-            (hold("key.inventory"), true),
-            (hold("key.inventory"), false),
-            (press("key.inventory"), false),
-            (release("key.inventory"), false),
-            (release("key.inventory"), false),
-            (press("key.inventory"), true),
-            (hold("key.inventory"), true),
+        let key = "key.inventory";
+        for (commands, presses) in [
+            (vec![hold(key)], 1),
+            (vec![hold(key), press(key)], 0),
+            (vec![release(key), release(key)], 0),
+            (vec![hold(key), release(key), hold(key)], 2),
+            (vec![release(key)], 0),
         ] {
-            controls.apply(&command, [0.; 2])?;
-            assert_eq!(controls.take_inventory_toggle(), toggles, "{command:?}");
+            for command in &commands {
+                controls.apply(command, [0.; 2])?;
+            }
+            controls.frame(&mut [0.; 2])?;
+            assert_eq!(controls.take_inventory_presses(), presses, "{commands:?}");
         }
-        assert!(!controls.driven());
+        let long_press = InputCommand {
+            press_frames: Some(20),
+            ..press(key)
+        };
+        for presses in [1, 0] {
+            controls.apply(&long_press, [0.; 2])?;
+            controls.frame(&mut [0.; 2])?;
+            assert_eq!(controls.take_inventory_presses(), presses);
+        }
         Ok(())
     }
 }

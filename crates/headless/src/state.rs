@@ -113,7 +113,6 @@ fn world(t: &Terrain, physics: &PhysicsCollisionRegistries) -> Value {
         "actor_count": actor_count,
         "actors": actors.into_iter().map(|(_, actor)| actor).collect::<Vec<_>>(),
         "target": t.interactions.target(&view).report(&view),
-        "primitive_shapes": {"shapes": t.shapes.len(), "skipped_entries": t.skipped_shapes},
         "held_item": t.items.held(),
         "inventory": t.items.snapshot(),
         "packs": t.packs,
@@ -145,6 +144,10 @@ impl Session {
                 "ignored_events": self.terrain.as_ref().map(|t| &t.ignored),
             }),
         };
+        state["primitive_shapes"] = json!({
+            "shapes": self.terrain.as_ref().map_or(0, |t| t.shapes.len()),
+            "skipped_entries": self.terrain.as_ref().map_or(0, |t| t.skipped_shapes),
+        });
         self.messages.report(&mut state);
         state["form"] = json!(self.terrain.as_ref().map(|t| t.forms.report()));
         state

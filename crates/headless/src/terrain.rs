@@ -726,8 +726,9 @@ impl Terrain {
             interactions.suspend();
             self.motion.controls.take_drops();
         }
-        if self.motion.controls.take_inventory_toggle() && !frozen && !self.forms.is_open() {
-            self.items.toggle();
+        let presses = self.motion.controls.take_inventory_presses();
+        if !frozen && !self.forms.is_open() {
+            (0..presses).for_each(|_| self.items.toggle());
         }
         let mut scene = Scene {
             world: &mut self.authority,
