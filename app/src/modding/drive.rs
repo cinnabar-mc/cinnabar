@@ -14,13 +14,7 @@ pub(super) struct ModObservation<'w, 's> {
     watcher: Option<Res<'w, registration::Watcher>>,
     render_scene: Option<ResMut<'w, render_scene::ModRenderScene>>,
     drawing: Option<ResMut<'w, packet_render::Drawing>>,
-    /// The presented camera that `read-camera` reports.
-    cameras: Query<
-        'w,
-        's,
-        (&'static GlobalTransform, &'static Projection),
-        With<client_presentation::camera::FlyCamera>,
-    >,
+    presented_camera: Option<Res<'w, gameplay::PresentedCamera>>,
     frame_rate: Local<'s, presentation_facts::FrameRate>,
     snapshots: Local<'s, presentation_facts::Snapshots>,
     bones: Option<ResMut<'w, actor_bones::Publication>>,
@@ -69,7 +63,7 @@ pub(super) fn drive_mod(
         watcher,
         mut render_scene,
         mut drawing,
-        cameras,
+        presented_camera,
         mut frame_rate,
         mut snapshots,
         bones,
@@ -421,7 +415,7 @@ pub(super) fn drive_mod(
             gameplay_facts: gameplay.facts(
                 captured && !absorbed,
                 readers.terrain.then_some(block_pick),
-                cameras.single().ok().map(|(camera, _)| camera),
+                presented_camera.as_deref(),
                 world_observation
                     .as_ref()
                     .and(damage_shake.as_deref())
