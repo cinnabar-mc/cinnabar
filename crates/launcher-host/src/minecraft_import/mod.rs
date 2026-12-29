@@ -3,6 +3,7 @@
 mod locations;
 mod packs;
 mod preview;
+pub mod revert;
 mod storage;
 #[cfg(test)]
 mod tests;
@@ -249,22 +250,14 @@ impl Service {
                 }
                 return Ok((Some(state), Some(stack)));
             }
-            Action::Revert => {
-                let (phase, body) = storage::revert_prompt(&self.config_root)?;
-                self.snapshot.phase = phase;
-                self.snapshot.body = body.to_owned();
-            }
+            Action::Revert => self.show(revert::prompt(&self.config_root)?),
             Action::StopSharing
                 if matches!(self.snapshot.phase, Phase::Revert | Phase::StopSharing) =>
             {
-                storage::share_client_id(&self.config_root, false)?;
-                self.snapshot.phase = Phase::Result;
-                self.snapshot.body = "Minecraft's client ID is no longer sent. Your settings, servers and packs did not change.".to_owned();
+                self.show(revert::stop_sharing(&self.config_root)?)
             }
             Action::ConfirmRevert if self.snapshot.phase == Phase::Revert => {
-                let mut restored = storage::stop_sharing_and_restore(&self.config_root)?;
-                let stack = library.stage_selection(&restored.active)?;
-                restored.active = library.active().to_vec();
+                let (restored, stack) = revert::restore(&self.config_root, library)?;
                 self.snapshot.phase = Phase::Result;
                 self.snapshot.body = "Previous settings and servers restored; previous resource packs are being applied. Copied packs remain installed.".to_owned();
                 return Ok((Some(restored), Some(stack)));
@@ -272,6 +265,12 @@ impl Service {
             _ => {}
         }
         Ok((None, None))
+    }
+
+    /// Moves to a step whose text is fixed.
+    fn show(&mut self, (phase, body): (Phase, &str)) {
+        self.snapshot.phase = phase;
+        self.snapshot.body = body.to_owned();
     }
 
     /// Replaces the previous preview only after selecting a discovered profile index.

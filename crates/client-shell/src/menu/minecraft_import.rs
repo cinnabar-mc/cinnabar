@@ -3,7 +3,7 @@
 use super::MenuRuntime;
 use launcher::menu::{MenuAction, MenuDialog};
 use launcher::minecraft_import::{Action, Phase};
-use launcher_host::minecraft_import::{Request, UserState};
+use launcher_host::minecraft_import::{Request, UserState, revert};
 use std::sync::Arc;
 
 impl MenuRuntime {
@@ -69,8 +69,14 @@ impl MenuRuntime {
         std::mem::take(&mut self.content.minecraft_import_requests)
     }
 
-    /// Dismisses failed close requests locally and reports other requests to a stopped worker.
+    /// Handles requests to a stopped worker: closes locally, still lets the player stop sharing
+    /// Minecraft's client ID, and reports everything else.
     pub fn fail_minecraft_import(&mut self, action: Action, message: &str) {
+        let config_root = &self.layout.user_config_root;
+        if let Some(snapshot) = revert::without_worker(config_root, action) {
+            self.publish_minecraft_import(snapshot, None);
+            return;
+        }
         let snapshot = Arc::make_mut(&mut self.content.minecraft_import);
         if action == Action::Close {
             snapshot.phase = Phase::Idle;

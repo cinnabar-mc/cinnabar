@@ -1049,3 +1049,46 @@ fn a_revert_prompt_names_minecrafts_client_id_only_while_it_is_shared() {
         }
     }
 }
+
+/// Sharing ends before anything that can fail, so a failed restore says so, but only when it did end.
+#[test]
+fn a_failed_pack_restore_reports_that_the_client_id_is_no_longer_sent() {
+    let root = tempfile::tempdir().unwrap();
+    let mut service = service(root.path());
+    let mut library = library(root.path());
+    play_minecraft(&service);
+    let id = "11111111-1111-1111-1111-111111111111";
+    let archive = sized_pack(root.path(), "active", id, 16);
+    let imported = library.import(&archive).unwrap();
+    library.activate(imported.imported[0].id).unwrap();
+    library.apply().unwrap();
+    for action in [Action::Begin, Action::Apply, Action::ConfirmApply] {
+        let request = Request {
+            action,
+            state: state(),
+        };
+        service.act(request, &mut library);
+    }
+    let mut without_the_pack =
+        GlobalPackLibrary::open(root.path().join("other-packs"), [1, 26, 50]).unwrap();
+    for was_shared in [true, false] {
+        assert_eq!(shared_client_id(&service).is_some(), was_shared);
+        for action in [Action::Revert, Action::ConfirmRevert] {
+            let request = Request {
+                action,
+                state: state(),
+            };
+            let outcome = service.act(request, &mut without_the_pack);
+            assert!(outcome.state.is_none());
+        }
+        assert_eq!(shared_client_id(&service), None);
+        assert_eq!(service.snapshot.phase, Phase::Result);
+        assert_eq!(
+            service
+                .snapshot
+                .body
+                .contains("client ID is no longer sent"),
+            was_shared
+        );
+    }
+}
