@@ -37,9 +37,18 @@ pub struct FactoryVars {
 }
 
 impl FactoryVars {
-    pub(crate) fn extend(&mut self, extra: &BTreeMap<String, Value>) {
+    /// An item's own variable replaces inherited metadata. A whitelisted capture
+    /// overrides the item and keeps the channels of its declaration.
+    pub(crate) fn extend(
+        &mut self,
+        extra: &BTreeMap<String, Value>,
+        factory: Option<&crate::tree::Factory>,
+    ) {
         for (name, value) in extra {
-            self.channels.remove(name.trim_start_matches('$'));
+            let key = name.trim_start_matches('$');
+            if !factory.is_some_and(|f| f.variables.contains_key(key)) {
+                self.channels.remove(key);
+            }
             self.values.insert(name.clone(), value.clone());
         }
     }
@@ -160,6 +169,17 @@ impl Env {
                 top: top.parent.clone(),
             },
             _ => self,
+        }
+    }
+
+    /// The values themselves travel in Factory::variables. Preserve the source
+    /// of each captured alias, including a literal shadowing a built-in name.
+    pub(crate) fn capture_channels(&self, vars: &mut FactoryVars, factory: &crate::tree::Factory) {
+        for name in factory.variables.keys() {
+            let bits = self.variable(name).map_or(0, |var| var.channels);
+            if bits != Self::implicit_channels(name) {
+                vars.channels.insert(name.clone(), Value::from(bits));
+            }
         }
     }
 

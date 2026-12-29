@@ -369,7 +369,7 @@ impl<'a> Binder<'a> {
         }
         let vars = || {
             let mut vars = factory_scope(scope);
-            vars.extend(extra);
+            vars.extend(extra, scope.factory.as_ref());
             vars
         };
         let resolved = self.lib.resolve_shared(reference, &cache_key.1, &vars);

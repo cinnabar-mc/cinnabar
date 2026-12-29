@@ -157,8 +157,16 @@ impl<'a> Resolver<'a> {
         let template = factory
             .as_ref()
             .is_some_and(|factory| factory.control_name.is_some());
-        if template || properties.contains_key("grid_item_template") {
-            let captured = env.above(&self.root.clone().unwrap_or_default());
+        let inherit = template || properties.contains_key("grid_item_template");
+        let mut captured = if inherit {
+            env.above(&self.root.clone().unwrap_or_default())
+        } else {
+            crate::FactoryVars::default()
+        };
+        if let Some(factory) = factory.as_ref().filter(|f| f.control_name.is_none()) {
+            env.capture_channels(&mut captured, factory);
+        }
+        if inherit || !captured.channels.is_empty() {
             let scope = Value::Object(captured.values.into_iter().collect());
             let key = scope_key(&scope, &captured.channels);
             if !captured.channels.is_empty() {
