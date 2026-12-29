@@ -15,6 +15,7 @@ mod brush;
 mod classification;
 mod edible_planting;
 mod held_placement;
+mod offhand;
 mod repeat_clock;
 mod respawn_anchor;
 
@@ -1111,55 +1112,4 @@ fn a_finger_pick_is_trimmed_by_its_intercept() {
     assert!(!observed.in_pick_range(position, reach));
     observed.ray.freeform = true;
     assert!(observed.in_pick_range(position, reach));
-}
-
-#[test]
-fn offhand_placement_keeps_the_failed_main_click_and_sends_one_delta() {
-    use protocol::test_support::transactions::observe_transaction;
-    let mut observed = crate::interaction_authority::FrozenBlockObservation::fixture(
-        [2, 63, 0],
-        1,
-        verified(network_item(2, 77)),
-    );
-    observed.selection.slot = 3;
-    let mut main = observed.clone();
-    main.selection.item = verified(network_item(9, 0));
-    main.target.position = [2, 62, 0];
-    let request = protocol::next_legacy_request_id().unwrap();
-    let change =
-        super::HeldPlacementInventory::default().prepare_change(&observed.selection, request);
-    let packets = use_packets(
-        (&observed, 9),
-        Some((&main, 8)),
-        [0.5, 65.62, 0.5],
-        ItemUseTrigger::PlayerInput,
-        LocalUse::Place,
-        None,
-        Some(change),
-        42,
-        |_| true,
-        101,
-    );
-    assert_eq!(packets.len(), 3);
-    let first = observe_transaction(&packets[0]).unwrap();
-    let last = observe_transaction(&packets[2]).unwrap();
-    let a = first.item_use().unwrap();
-    let b = last.item_use().unwrap();
-    assert_eq!(
-        (a.slot, a.item.network_id, a.predicted_success),
-        (3, 9, false)
-    );
-    assert_eq!(
-        (b.slot, b.item.network_id, b.predicted_success),
-        (0, 2, true)
-    );
-    assert_eq!((a.position, a.target_block_id), ([2, 62, 0], 8));
-    assert_eq!((b.position, b.target_block_id), ([2, 63, 0], 9));
-    assert_eq!(a.click_position, b.click_position);
-    assert!(first.actions.is_empty());
-    assert_eq!(last.actions.len(), 1);
-    assert_eq!(
-        last.actions[0].container_id,
-        Some(protocol::OFFHAND_WINDOW_ID as i8)
-    );
 }
