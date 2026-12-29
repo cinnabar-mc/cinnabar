@@ -241,16 +241,26 @@ fn drained_frames_keep_mid_tick_equipment_changes_behind_the_next_input_boundary
         }
         assert_eq!(movement.pending_count(), 0);
     }
-    for _ in 0..3 {
-        retry_without_tick(&mut app);
-    }
-    retry_counts(app.world_mut(), 8, 2);
-    for _ in 0..3 {
-        retry_without_tick(&mut app);
-    }
+    let world = app.world_mut();
+    world
+        .resource_mut::<LocalMovementEffectTimeline>()
+        .begin_frame();
+    // Only the sender can write the movement outbox during this probe.
+    let prepares = |world: &mut World| {
+        world.clear_trackers();
+        world
+            .run_system_cached(crate::runtime::telemetry::send_player_auth_inputs)
+            .unwrap();
+        world.is_resource_changed::<MovementTicker>()
+    };
+    assert!(prepares(world), "first observation");
+    assert!(!prepares(world));
+    retry_counts(world, 8, 2);
+    assert!(prepares(world), "inventory changed");
+    assert!(!prepares(world));
     assert!(retry_events(&captured.drain()).is_empty());
-    ticks(app.world_mut(), 103, 104);
-    app.world_mut().run_schedule(Update);
+    ticks(world, 103, 104);
+    assert!(prepares(world), "new input");
     assert_eq!(
         retry_events(&captured.drain()),
         [

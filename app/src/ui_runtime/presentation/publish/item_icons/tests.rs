@@ -281,21 +281,30 @@ fn hotbar_inventory_and_held_icons_share_charge_fire_and_authoritative_correctio
 fn idle_icons_survive_skips_but_use_inventory_and_registry_changes_refresh_them() {
     let mut icons = IconFrames::default();
     let registry = Arc::new(());
-    let read = |cache: &mut IconFrames, registry: &Arc<()>, tick, inventory, item_use, value| {
-        cache.read(
-            Some(registry),
+    let replacement = Arc::new(());
+    for (catalog, tick, inventory, item_use, value, refresh) in [
+        (&registry, 1, 1, 1, 1, true),
+        (&registry, 1, 1, 1, 1, false),
+        (&registry, 1, 1, 2, 2, true),
+        (&registry, 1, 2, 2, 3, true),
+        (&registry, 2, 2, 2, 4, true),
+        (&replacement, 2, 2, 2, 5, true),
+    ] {
+        let resolve = |slot: usize| (slot == 2).then_some(value);
+        let mut calls = 0;
+        let frames = icons.read(
+            Some(catalog),
             tick,
             [Tick::new(inventory), Tick::new(item_use)],
             Tick::new(10),
-            |_| Some(value),
-        )
-    };
-    assert_eq!(read(&mut icons, &registry, 1, 1, 1, 1).0[0], Some(1));
-    assert_eq!(read(&mut icons, &registry, 1, 1, 1, 2).0[0], Some(1));
-    assert_eq!(read(&mut icons, &registry, 1, 1, 2, 2).0[0], Some(2));
-    assert_eq!(read(&mut icons, &registry, 1, 2, 2, 3).0[0], Some(3));
-    assert_eq!(read(&mut icons, &registry, 2, 2, 2, 4).0[0], Some(4));
-    assert_eq!(read(&mut icons, &Arc::new(()), 2, 2, 2, 5).0[0], Some(5));
+            |slot| {
+                calls += 1;
+                resolve(usize::from(slot))
+            },
+        );
+        assert_eq!(frames, ItemIconFrames(std::array::from_fn(resolve)));
+        assert_eq!(calls, if refresh { frames.0.len() } else { 0 });
+    }
     assert_eq!(
         icons.read(
             None,

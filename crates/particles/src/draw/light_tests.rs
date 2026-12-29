@@ -9,6 +9,7 @@ use std::cell::{Cell, RefCell};
 struct CountingWorld {
     cells: RefCell<Vec<[i32; 3]>>,
     channels: Cell<(u8, u8)>,
+    east: Option<(u8, u8)>,
     revision: Cell<Option<[u64; 3]>>,
 }
 
@@ -17,12 +18,16 @@ impl ParticleWorld for CountingWorld {
 
     fn light(&self, cell: [i32; 3]) -> (u8, u8) {
         self.cells.borrow_mut().push(cell);
-        self.channels.get()
+        match self.east {
+            Some(east) if cell[0] >= 0 => east,
+            _ => self.channels.get(),
+        }
     }
 
     fn light_revision(&self, block: [i32; 3]) -> Option<[u64; 3]> {
         let [session, epoch, revision] = self.revision.get()?;
-        Some([session, epoch, if block[0] < 0 { revision } else { 1 }])
+        let fixed = block[0] >= 0 && self.east.is_some();
+        Some([session, epoch, if fixed { 1 } else { revision }])
     }
 
     fn fluid(&self, _: [i32; 3]) -> Fluid {
@@ -164,7 +169,10 @@ fn particles_take_the_light_of_the_cell_they_are_drawn_in() {
 #[test]
 fn cell_motion_and_column_publication_only_resample_affected_light() {
     let view = super::tests::view();
-    let world = CountingWorld::default();
+    let world = CountingWorld {
+        east: Some((3, 4)),
+        ..Default::default()
+    };
     let mut system = system(true);
     world.revision.set(Some([1, 1, 1]));
     world.channels.set((3, 4));
@@ -192,7 +200,10 @@ fn cell_motion_and_column_publication_only_resample_affected_light() {
 
 #[test]
 fn a_warm_snow_field_reuses_light_without_allocating_or_reordering() {
-    let world = CountingWorld::default();
+    let world = CountingWorld {
+        east: Some((1, 13)),
+        ..Default::default()
+    };
     let mut scratch = DrawScratch::default();
     let mut lists = DrawLists::default();
     for x in -32..32 {
