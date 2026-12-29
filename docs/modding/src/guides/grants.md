@@ -28,7 +28,7 @@ Grant names below are the `ModGrants` field names; the label is what the permiss
 | --- | --- | --- |
 | `player_state` | Player status | `player-state` reads other than actor and player-head reads; also the `facts` interface |
 | `clock` | Clock | `clock.read-local-time` |
-| `environment` | Environment | Visual time and weather overrides, local fog suppression, local menu branding |
+| `environment` | Environment | Visual time and weather overrides, local fog suppression, hidden effect visuals, local menu branding |
 | `fullbright` | Fullbright | `environment.set-fullbright`, separately from `environment` |
 | `players` | Player poses | Remote player rows, equipment and visible effects, player-head images and availability with `hud` or `controls`; `gameplay.read-frame`, `gameplay.read-camera` and `gameplay.read-projection`; per-actor presentation rows for players |
 | `entities` | Entities | Non-player actor rows, equipment and visible effects; per-actor presentation rows for other actors |

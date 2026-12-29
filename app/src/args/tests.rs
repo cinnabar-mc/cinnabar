@@ -78,6 +78,34 @@ fn parses_every_acceptance_flag() {
 }
 
 #[test]
+fn replay_export_takes_a_shape_or_a_size_with_an_optional_rate() {
+    let parse = |value: &str| {
+        ClientArgs::parse_from([
+            "client",
+            "--replay",
+            "clip.cnbrreplay",
+            "--replay-export",
+            value,
+        ])
+    };
+    for (value, size, fps) in [
+        ("landscape", [1280, 720], 30),
+        ("portrait", [720, 1280], 30),
+        ("1080x1920@60", [1080, 1920], 60),
+    ] {
+        let ParseOutcome::Run(args) = parse(value).unwrap() else {
+            panic!("expected run args")
+        };
+        let video = launcher::replays::VideoOutput { size, fps };
+        assert_eq!(args.replay_export, Some(video), "{value}");
+    }
+    assert_eq!(
+        parse("2160x3840@60"),
+        Err(ArgsError::InvalidReplayVideoOutput("2160x3840@60".into()))
+    );
+}
+
+#[test]
 fn parses_frame_cap() {
     let ParseOutcome::Run(args) = ClientArgs::parse_from(["client", "--frame-cap", "60"]).unwrap()
     else {
