@@ -25,8 +25,8 @@ impl MenuClipboard {
         }
     }
 
-    /// A clipboard for copies made on a worker, which cannot read. A slow copy never delays the
-    /// player's own copy or paste.
+    /// A write-only clipboard for the detached copy worker. On iOS the worker stays
+    /// busy until UIKit finishes, so at most one mod copy awaits the main queue.
     pub fn background() -> Self {
         Self {
             reader: Box::new(|_| None),
@@ -34,8 +34,11 @@ impl MenuClipboard {
             writer_override: Some(Box::new(|text| {
                 PlatformClipboard.write_text_in_background(text).is_ok()
             })),
-            // Phones have no shared connection to wait for.
-            #[cfg(any(target_os = "android", target_os = "ios"))]
+            #[cfg(target_os = "ios")]
+            writer_override: Some(Box::new(|text| {
+                dispatch2::run_on_main(|main| copy_ios_text(main, &text))
+            })),
+            #[cfg(target_os = "android")]
             writer_override: None,
         }
     }
@@ -68,7 +71,7 @@ impl MenuClipboard {
         }
         #[cfg(target_os = "ios")]
         if self.writer_override.is_none() {
-            return copy_ios_text(&text);
+            return objc2::MainThreadMarker::new().is_some_and(|main| copy_ios_text(main, &text));
         }
         self.write_text(text)
     }
@@ -112,13 +115,13 @@ pub(in crate::menu) fn copy_android_text(label: &str, text: &str) -> bool {
 
 /// Writes without requesting access to the previous pasteboard contents.
 #[cfg(target_os = "ios")]
-fn copy_ios_text(text: &str) -> bool {
+fn copy_ios_text(_main: objc2::MainThreadMarker, text: &str) -> bool {
     use objc2_foundation::NSString;
     use objc2_ui_kit::UIPasteboard;
 
     let board = UIPasteboard::generalPasteboard();
-    // SAFETY: UIKit marks UIPasteboard sendable (`Send + Sync` here), so any thread may use it,
-    // and the setter copies the string.
+    // SAFETY: Both report and mod copies use the main thread for this non-atomic
+    // setter. UIKit copies the string before the temporary is released.
     unsafe { board.setString(Some(&NSString::from_str(text))) };
     true
 }
