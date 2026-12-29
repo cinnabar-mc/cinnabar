@@ -66,17 +66,20 @@ fn offhand_draw_and_charge_follow_the_same_predictions_as_attacks() {
         }
     };
     runtime.observe_press(true);
-    let shot = runtime.step(&input(&runtime, 10));
+    let fire = input(&runtime, 10);
+    let shot = runtime.step(&fire);
     assert_eq!(kinds(&shot), ["use", "use"]);
     assert!(!shot.started);
     runtime.observe_press(true);
-    assert!(runtime.step(&input(&runtime, 40)).started);
+    let reload = input(&runtime, 40);
+    assert!(runtime.step(&reload).started);
     let draw = runtime.render_input(&player, &stream, &ui, 55, 0.0);
     assert_eq!(draw.for_hand(false).animation_frame, 0);
     assert!(draw.for_hand(true).animation_frame > 0);
     assert!(!draw.for_hand(true).hand_charged);
     assert!(runtime.vetoes_build_action(&player, Some(stream.authority())));
-    runtime.step(&input(&runtime, 65));
+    let finish = input(&runtime, 65);
+    runtime.step(&finish);
     let loaded = runtime.render_input(&player, &stream, &ui, 66, 0.0);
     assert_eq!(loaded.for_hand(true).animation_frame, 4);
     assert!(loaded.for_hand(true).hand_charged);
