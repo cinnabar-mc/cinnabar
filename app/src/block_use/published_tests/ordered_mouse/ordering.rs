@@ -718,6 +718,36 @@ fn unordered_mod_selection_announces_equipment_before_the_same_frame_throw() {
     assert!(movement < selection && selection < hand);
 }
 
+/// A wheel edge starts at the player's actual slot, even if an older tick just drained.
+#[test]
+fn ordered_mouse_mod_selection_yields_to_a_newer_wheel_edge() {
+    let (mut world, _captured) = selection_fixture();
+    world.init_resource::<crate::modding::inventory::DeferredSelection>();
+    older_tick(&mut world);
+    world
+        .run_system_cached_with(crate::modding::inventory::apply_selection, 1)
+        .unwrap();
+    assert!(
+        world
+            .resource::<crate::modding::inventory::DeferredSelection>()
+            .pending()
+    );
+    flush_movement(&mut world);
+    next_slot(&mut world);
+    mouse_frame(&mut world, MouseButton::Left, &[]);
+    assert!(
+        !world
+            .resource::<crate::modding::inventory::DeferredSelection>()
+            .pending()
+    );
+    assert_eq!(
+        world
+            .resource::<client_state::PlayerRuntime>()
+            .selected_hotbar_slot(),
+        Some(1)
+    );
+}
+
 #[test]
 fn ordered_mouse_mod_selection_yields_to_explicit_reselection_of_the_current_slot() {
     let (mut world, mut captured) = selection_fixture();

@@ -133,14 +133,14 @@ fn observed_scope(world: Option<&ClientWorld>) -> Option<(u64, i32)> {
 }
 
 /// Applies a waiting selection before later edges. Returns whether they still have to wait.
-pub(crate) fn drain_deferred_selection(world: &mut World, active: bool) -> bool {
+pub(crate) fn drain_deferred_selection(world: &mut World, still_current: bool) -> bool {
     let Some(mut deferred) = world.get_resource_mut::<DeferredSelection>() else {
         return false;
     };
     if deferred.0.is_none() {
         return false;
     }
-    if !active {
+    if !still_current {
         deferred.0 = None;
         return false;
     }

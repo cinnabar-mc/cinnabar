@@ -405,7 +405,18 @@ pub(crate) fn drain(world: &mut World, phase: DispatchPhase, windows: &mut Prima
     run_cached(world, crate::item_use::ordered::flush_release, ())
         .expect("ordered release carrier");
     #[cfg(not(target_arch = "wasm32"))]
-    let selection_pending = crate::modding::inventory::drain_deferred_selection(world, active);
+    let selection_pending = {
+        // A newer slot choice supersedes a waiting request before it can interrupt use.
+        // An earlier hand action still needs the slot it was issued against.
+        let superseded = selection_pending(world)
+            && !runtime.frames.quarantined()
+            && tail
+                .iter()
+                .copied()
+                .find(|&edge| selects_slot(edge) || announces_selection(edge))
+                .is_some_and(selects_slot);
+        crate::modding::inventory::drain_deferred_selection(world, active && !superseded)
+    };
     #[cfg(target_arch = "wasm32")]
     let selection_pending = false;
     let stop_ready = crate::block_use::ordered::run_fence(
