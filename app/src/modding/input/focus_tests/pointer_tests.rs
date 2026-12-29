@@ -7,7 +7,7 @@ use bevy::window::RawCursorMoved;
 /// the owner of the fresh press and the ids of the control events the panel's mod receives.
 fn press_then_move(from: Vec2, to: Vec2) -> (Option<PanelUiOwner>, Vec<String>) {
     let (mut app, window) = button_app();
-    drag(&mut app, window, from, to, false);
+    drag(&mut app, window, from, to, None);
     let runtime = app.world().resource::<ModRuntime>();
     let events = &runtime.controls.events;
     (
@@ -55,7 +55,7 @@ fn a_press_counts_where_it_landed_when_the_cursor_moves_in_the_same_frame() {
 }
 
 /// Delivers all pointer events in one update, optionally including the release.
-fn drag(app: &mut App, window: Entity, from: Vec2, to: Vec2, release: bool) {
+fn drag(app: &mut App, window: Entity, from: Vec2, to: Vec2, release: Option<Vec2>) {
     let place = |app: &mut App, at| {
         let mut state = app.world_mut().get_mut::<Window>(window).unwrap();
         state.set_cursor_position(Some(at));
@@ -73,12 +73,17 @@ fn drag(app: &mut App, window: Entity, from: Vec2, to: Vec2, release: bool) {
     app.world_mut().write_message(click);
     app.world_mut()
         .write_message(WindowEvent::MouseButtonInput(click));
-    app.world_mut()
-        .write_message(WindowEvent::CursorMoved(RawCursorMoved {
-            window,
-            physical_position: to.as_dvec2(),
-        }));
-    if release {
+    let movement = |app: &mut App, at: Vec2| {
+        app.world_mut()
+            .write_message(WindowEvent::CursorMoved(RawCursorMoved {
+                window,
+                physical_position: at.as_dvec2(),
+            }));
+    };
+    if let Some(at) = release {
+        if at != from {
+            movement(app, at);
+        }
         let up = MouseButtonInput {
             state: ButtonState::Released,
             ..click
@@ -90,12 +95,25 @@ fn drag(app: &mut App, window: Entity, from: Vec2, to: Vec2, release: bool) {
         app.world_mut()
             .write_message(WindowEvent::MouseButtonInput(up));
     }
+    if release != Some(to) {
+        movement(app, to);
+    }
     place(app, to);
     app.update();
 }
 
 #[test]
 fn a_slider_receives_the_final_drag_position_before_a_same_frame_release() {
+    check_slider(0.75, 75.);
+}
+
+#[test]
+fn movement_after_release_only_updates_hover() {
+    check_slider(0.25, 25.);
+    check_slider(0.50, 50.);
+}
+
+fn check_slider(release: f64, expected: f32) {
     let (mut app, window) = personal_panel_app(false);
     app.add_message::<WindowEvent>()
         .init_resource::<FreshPress>();
@@ -118,12 +136,12 @@ fn a_slider_receives_the_final_drag_position_before_a_same_frame_release() {
             (hit.rect.y + hit.rect.h * 0.5) as f32 * frame.scale + frame.origin[1],
         )
     };
-    let (from, to) = (at(0.25), at(0.75));
-    drag(&mut app, window, from, to, true);
+    let (from, to, end) = (at(0.25), at(0.75), at(release));
+    drag(&mut app, window, from, to, Some(end));
     let events = &app.world().resource::<ModRuntime>().controls.events;
     assert_eq!(
         events.last().map(|event| (event.id.as_str(), event.value)),
-        Some(("strength", 75.0))
+        Some(("strength", expected))
     );
     let mut presentation = app.world_mut().resource_mut::<UiPresentationResource>();
     let events = presentation

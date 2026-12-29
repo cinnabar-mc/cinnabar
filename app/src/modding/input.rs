@@ -130,6 +130,7 @@ fn panel_pointer(
     presentation: &mut ResMut<UiPresentationResource>,
     position: Vec2,
     press: Option<Vec2>,
+    release: Option<Vec2>,
     held: bool,
     scroll: Option<&AccumulatedMouseScroll>,
     events: &mut Vec<ui::mod_panel::Event>,
@@ -144,15 +145,21 @@ fn panel_pointer(
         };
         if let Some(start) = press {
             route(start, true, true);
-            // A complete drag can arrive in one frame. Move while the control owns capture.
-            if start != position {
+        }
+        if held {
+            if press != Some(position) {
                 route(position, false, true);
             }
-            if !held {
+        } else {
+            // Move under capture only as far as the release. Later moves are hover.
+            let end = release.unwrap_or(position);
+            if (press.is_some() || release.is_some()) && press != Some(end) {
+                route(end, false, true);
+            }
+            route(end, false, false);
+            if end != position {
                 route(position, false, false);
             }
-        } else {
-            route(position, false, held);
         }
         changed
             | scroll.is_some_and(|scroll| {
@@ -213,17 +220,21 @@ pub(super) fn prepare_mod_input(
         isolation,
     } = input;
     // Followed before any early return, so a later press never starts from an old cursor.
-    let primary_press = windows.single().ok().and_then(|(entity, window, _)| {
-        physical.primary_press(ordered_events.as_deref(), entity, window, |_id| {
-            #[cfg(all(feature = "developer-control", not(target_arch = "wasm32")))]
-            if driven.is_some() {
-                return isolation
-                    .as_ref()
-                    .is_some_and(|state| state.is_virtual_move(_id));
-            }
-            true
+    let (primary_press, primary_release) = windows
+        .single()
+        .ok()
+        .map(|(entity, window, _)| {
+            physical.primary_positions(ordered_events.as_deref(), entity, window, |_id| {
+                #[cfg(all(feature = "developer-control", not(target_arch = "wasm32")))]
+                if driven.is_some() {
+                    return isolation
+                        .as_ref()
+                        .is_some_and(|state| state.is_virtual_move(_id));
+                }
+                true
+            })
         })
-    });
+        .unwrap_or_default();
     if let Some(reserved) = reserved.as_mut() {
         reserved.keys.clear();
         reserved.scroll = false;
@@ -486,6 +497,7 @@ pub(super) fn prepare_mod_input(
                     &mut presentation,
                     position,
                     primary_press.filter(|_| primary_pressed),
+                    primary_release,
                     physical.left_held,
                     scroll.as_deref(),
                     &mut events,
@@ -685,6 +697,7 @@ pub(super) fn prepare_mod_input(
                 &mut presentation,
                 position,
                 press,
+                primary_release,
                 physical.left_held,
                 scroll.as_deref(),
                 &mut events,

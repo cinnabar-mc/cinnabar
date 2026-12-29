@@ -102,22 +102,23 @@ impl PhysicalControls {
         pressed
     }
 
-    /// Where this frame's last primary press landed, if there was one, or `None` outside the
-    /// window. The cursor may move on within the frame, so the ordered stream decides; `follows`
-    /// rejects moves, by message id, that do not drive this window's cursor. A press without an
-    /// ordered event, as from a touch, already placed the cursor.
-    pub(super) fn primary_press(
+    /// Positions of the last primary press and its release, including a release from
+    /// a drag started last frame. Ignore moves that do not drive this window's cursor.
+    pub(super) fn primary_positions(
         &mut self,
         ordered: Option<&Messages<WindowEvent>>,
         window: Entity,
         state: &Window,
         follows: impl Fn(usize) -> bool,
-    ) -> Option<Vec2> {
+    ) -> (Option<Vec2>, Option<Vec2>) {
         let end = state.cursor_position();
         let mut at = std::mem::replace(&mut self.cursor, end);
         let mut moved = false;
         let mut press = None;
-        let Some(events) = ordered else { return end };
+        let mut release = None;
+        let Some(events) = ordered else {
+            return (end, None);
+        };
         for (event, id) in self.pointer.read_with_id(events) {
             match event {
                 WindowEvent::CursorMoved(event) if event.window == window && follows(id.id) => {
@@ -130,17 +131,24 @@ impl PhysicalControls {
                     moved = true;
                 }
                 WindowEvent::MouseButtonInput(event)
-                    if event.window == window
-                        && event.button == MouseButton::Left
-                        && event.state == ButtonState::Pressed =>
+                    if event.window == window && event.button == MouseButton::Left =>
                 {
-                    press = Some(at);
+                    if event.state == ButtonState::Pressed {
+                        press = Some(at);
+                        release = None;
+                    } else if press.is_some() || self.left_held {
+                        release.get_or_insert(at);
+                    }
                 }
                 _ => {}
             }
         }
-        // Without cursor events, whatever placed the cursor did so before the press.
-        press.filter(|_| moved).unwrap_or(end)
+        // A touch or an unordered sample already placed the cursor.
+        if moved {
+            (press.unwrap_or(end), release.flatten())
+        } else {
+            (end, None)
+        }
     }
 
     /// Remembers input ownership independently of guest reload or quarantine.
