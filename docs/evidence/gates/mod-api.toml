@@ -18,6 +18,13 @@ open = [
 
 # Mod host
 [[gap]]
+id = "mod-api-mouse-buttons"
+kind = "unverified"
+paths = ["app/src/modding/input.rs", "app/src/semantic_controls/physical/ordered.rs"]
+summary = "Live acceptance of side and numbered mouse buttons through mod controls is missing."
+closes_when = "Buttons 4 through 8 pass live observation, rebinding, key and scroll reservation, and attack and use gate checks."
+
+[[gap]]
 id = "mod-api-clipboard"
 kind = "unverified"
 paths = ["app/src/modding/clipboard.rs", "crates/mod-host/src/runtime/input_host.rs"]

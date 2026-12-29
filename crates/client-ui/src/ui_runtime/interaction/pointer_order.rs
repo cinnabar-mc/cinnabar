@@ -43,6 +43,14 @@ impl<B: Copy> PointerRouter<B> {
         self.next_before_key(usize::MAX)
     }
 
+    /// Count remaining presses using the caller's binding identity.
+    pub fn later_matching(&self, matches: impl Fn(B) -> bool) -> usize {
+        self.presses[self.next..]
+            .iter()
+            .filter(|(_, candidate)| matches(*candidate))
+            .count()
+    }
+
     /// Records the screen state at an input boundary; a screen that was closed at the previous
     /// observation and is open now counts as a new opening.
     pub fn observe(&mut self, open: bool) {
