@@ -446,7 +446,7 @@ pub(crate) fn run_with_font(
             out,
             only,
             check,
-            json: _,
+            json,
             accept_eula,
             clouds_override,
             jobs,
@@ -463,9 +463,14 @@ pub(crate) fn run_with_font(
                 jobs,
             };
             if check {
-                serde_json::to_string(&prepare::check(&options)?)?
+                let selection = prepare::check(&options)?;
+                let mut report = serde_json::to_value(&selection)?;
+                report["current"] = selection.is_current().into();
+                report.to_string()
             } else {
-                prepare::prepare(&options, monitor)?
+                let summary = prepare::prepare(&options, monitor)?;
+                // JSON readers get the same facts from the events.
+                if json { String::new() } else { summary }
             }
         }
         Command::KitFiles { root } => {
