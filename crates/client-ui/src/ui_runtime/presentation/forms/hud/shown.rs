@@ -212,7 +212,7 @@ impl UiPresentationRuntime {
             return None;
         }
         let hud = &mut self.hud.hud_cache;
-        if hud.bosses.is_empty() {
+        if hud.layout_for(runtime) != semantic::LayoutState::Painted || hud.bosses.is_empty() {
             return Some(&[]);
         }
         let animator = self.engine.as_ref().map(|engine| engine.animator());
@@ -268,7 +268,11 @@ impl UiPresentationRuntime {
             return ShownTexts::default();
         }
         let hud = runtime.hud();
-        let initialized = self.hud.hud_cache.has_model_for(runtime);
+        let initialized = match self.hud.hud_cache.layout_for(runtime) {
+            semantic::LayoutState::Initial => false,
+            semantic::LayoutState::Painted => true,
+            semantic::LayoutState::Invalidated => return ShownTexts::default(),
+        };
         let model = &self.hud.hud_cache.model;
         let animator = self.engine.as_ref().map(|engine| engine.animator());
         let painted = Painted {

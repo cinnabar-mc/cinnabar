@@ -326,6 +326,9 @@ impl UiPresentationRuntime {
                 &drawn_elements,
                 effects.map(|bounds| bounds.map(|edge| edge / px)),
             );
+            if drawn.is_some() {
+                self.hud.hud_cache.layout = semantic::LayoutState::Painted;
+            }
             // Touch selects hotbar slots through the HUD's own laid-out cells.
             self.screens.touch.hud = drawn;
         }

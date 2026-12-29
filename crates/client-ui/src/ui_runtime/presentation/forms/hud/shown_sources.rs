@@ -353,3 +353,57 @@ fn display_time_advances_when_a_minimized_window_skips_ui_preparation() {
     assert_eq!(shown.actionbar, None);
     assert_eq!(fixture.runtime.hud().presentation_millis(), 100);
 }
+
+#[test]
+fn a_reused_boss_id_cannot_read_the_previous_sessions_layout() {
+    let mut fixture = Fixture::with(
+        json!([]),
+        json!([{"badge":{"type":"label","text":"#bossName","bindings":[
+            {"binding_type":"collection","binding_collection_name":"boss_bars","binding_name":"#bossName"}
+        ]}}]),
+    );
+    show_bosses(&mut fixture);
+    fixture.draw(100);
+    assert_eq!(fixture.bars().unwrap().len(), 1);
+
+    fixture.runtime.begin_session(2);
+    fixture.presentation.startup_mut().release(2);
+    fixture.player = player_state::PlayerState::new(2);
+    fixture
+        .player
+        .facts
+        .publish_player_game_mode(protocol::PlayerGameMode::Survival);
+    show_bosses(&mut fixture);
+    fixture.hud().set_actionbar("Entering".into(), 1, 200);
+    assert!(fixture.bars().unwrap().is_empty());
+
+    // Stop between model refresh and paint, as on a layout error. The old
+    // draw list still exists but no control has drawn the new session's text.
+    refresh_without_paint(&mut fixture);
+    assert!(fixture.bars().unwrap().is_empty());
+    assert_eq!(fixture.tick(200).actionbar.as_deref(), Some("Entering"));
+    assert_eq!(fixture.draw(216).actionbar.as_deref(), Some("Entering"));
+    assert_eq!(fixture.bars().unwrap().len(), 1);
+
+    // Losing a later paint must not revive the pre-layout timer fallback.
+    fixture.hud().set_tip("Omitted".into(), 2, 220);
+    refresh_without_paint(&mut fixture);
+    assert!(fixture.bars().unwrap().is_empty());
+    assert_eq!(fixture.tick(220), ShownTexts::default());
+}
+
+fn refresh_without_paint(fixture: &mut Fixture) {
+    let presentation = &mut fixture.presentation;
+    presentation.hud.hud_cache.refresh(
+        &fixture.player,
+        &fixture.runtime,
+        &presentation.hud.hud_frame,
+        &presentation.time.clock,
+        None,
+        (0, 0, false),
+        presentation.screens.chat.settings.options(),
+        false,
+        false,
+        presentation.engine.as_ref().unwrap().catalog(),
+    );
+}

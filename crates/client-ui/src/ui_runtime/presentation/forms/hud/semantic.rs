@@ -21,6 +21,15 @@ fn hud_durability(player: &player_state::PlayerState, durability: Option<f32>) -
         .filter(|_| player.facts.player_game_mode() != Some(protocol::PlayerGameMode::Creative))
 }
 
+/// A refresh precedes a fallible paint. Only the first layout gets the timer fallback.
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+pub(super) enum LayoutState {
+    #[default]
+    Initial,
+    Painted,
+    Invalidated,
+}
+
 /// The current HUD model and the exact icon table its item references index.
 #[derive(Default)]
 pub(in crate::ui_runtime::presentation) struct SemanticHud {
@@ -28,6 +37,7 @@ pub(in crate::ui_runtime::presentation) struct SemanticHud {
     pub(super) shown: super::shown::Cache,
     pub(in crate::ui_runtime::presentation) icons: Vec<IconRef>,
     session: Option<u64>,
+    pub(super) layout: LayoutState,
     catalog: Option<Arc<Catalog>>,
     language: [usize; 3],
     // Keep the language tables alive so their addresses cannot be reused under this key.
@@ -44,9 +54,13 @@ pub(in crate::ui_runtime::presentation) struct SemanticHud {
 }
 
 impl SemanticHud {
-    /// Whether this session has supplied a HUD model for the pack to lay out.
-    pub(super) fn has_model_for(&self, runtime: &UiRuntime) -> bool {
-        self.session == Some(runtime.session_id())
+    /// A session can supply a new model before its first layout succeeds.
+    pub(super) fn layout_for(&self, runtime: &UiRuntime) -> LayoutState {
+        if self.session == Some(runtime.session_id()) {
+            self.layout
+        } else {
+            LayoutState::Initial
+        }
     }
 
     /// Whether vanilla showed the position line at the last refresh, ignoring a mod hiding it.
@@ -69,7 +83,13 @@ impl SemanticHud {
         hide_position: bool,
         catalog: &Arc<Catalog>,
     ) -> HudChanges {
-        let reset = !self.has_model_for(runtime)
+        let previous = self.layout_for(runtime);
+        self.layout = match previous {
+            LayoutState::Initial => LayoutState::Initial,
+            LayoutState::Painted | LayoutState::Invalidated => LayoutState::Invalidated,
+        };
+        // Repeat all bindings on retry, even if the model itself is unchanged.
+        let reset = previous != LayoutState::Painted
             || self
                 .catalog
                 .as_ref()
