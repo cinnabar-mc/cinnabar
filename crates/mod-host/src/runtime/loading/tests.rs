@@ -110,6 +110,12 @@ fn loading_gap_clears_actor_presentation_before_deferred_destination_callbacks()
                     ])?
                     .unwrap();
                 state
+                    .set_display_names(vec![wit::DisplayName {
+                        runtime_id: 42,
+                        text: "old world".into(),
+                    }])?
+                    .unwrap();
+                state
                     .set_annotations(vec![wit::Annotation {
                         runtime_id: 42,
                         nametag: vec![wit::TextSpan {
