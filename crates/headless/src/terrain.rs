@@ -466,6 +466,27 @@ impl Terrain {
         }
         Ok(())
     }
+
+    /// Stores live block entity data. Returns false for data that is unusable, outside the
+    /// dimension's height or for terrain that is not loaded.
+    fn update_block_entity(&mut self, update: &protocol::BlockEntityUpdateEvent) -> bool {
+        let [x, y, z] = update.position;
+        let key = world::BlockEntityKey::new(update.dimension, x, y, z);
+        // A loaded column also counts as loaded outside the dimension's height.
+        let in_height = self
+            .authority
+            .dimension_range(key.dimension)
+            .is_some_and(|range| range.contains_block_y(y));
+        in_height
+            && self
+                .authority
+                .terrain()
+                .is_sub_chunk_loaded(key.sub_chunk())
+            && world::DecodedBlockEntities::decode_live(key, &update.nbt)
+                .and_then(|nbt| self.authority.commit_block_entity_update(key, nbt))
+                .is_ok()
+    }
+
     pub fn apply(&mut self, event: WorldEvent, physics: &PhysicsCollisionRegistries) -> Result<()> {
         match event {
             WorldEvent::LevelChunk(event) => self.column(&event, &event.payload)?,
@@ -503,8 +524,9 @@ impl Terrain {
                     match entry.result {
                         SubChunkResult::Success { payload } => {
                             let ids = self.authority.decode_ids(key.dimension);
-                            self.authority
-                                .commit_sub_chunk(key, world::SubChunk::decode(&payload, &ids))?;
+                            // Block entities follow the blocks in the same reply.
+                            let decoded = world::DecodedSubChunk::decode(key, &payload, &ids);
+                            self.authority.commit_decoded_sub_chunk(key, decoded)?;
                         }
                         SubChunkResult::AllAir => {
                             self.authority.apply_all_air(key)?;
@@ -572,19 +594,7 @@ impl Terrain {
                 self.apply_ordered(event);
             }
             WorldEvent::BlockEntityUpdate(update) => {
-                let [x, y, z] = update.position;
-                let key = world::BlockEntityKey::new(update.dimension, x, y, z);
-                if self
-                    .authority
-                    .terrain()
-                    .is_sub_chunk_loaded(key.sub_chunk())
-                {
-                    let committed = world::DecodedBlockEntities::decode_live(key, &update.nbt)
-                        .and_then(|nbt| self.authority.commit_block_entity_update(key, nbt));
-                    if committed.is_err() {
-                        self.count_ignored("BlockEntityUpdate".into());
-                    }
-                } else {
+                if !self.update_block_entity(&update) {
                     self.count_ignored("BlockEntityUpdate".into());
                 }
             }
