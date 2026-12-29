@@ -313,15 +313,17 @@ impl LocalPhysicsController {
     }
 
     /// The player after `tick` as vanilla compares a correction with it: what the following frame
-    /// started from, or the live player before that frame has run. No frame answers for a tick
-    /// up to the end of a predicted ride.
+    /// started from, or the live player before that frame has run. `None` for every tick up to
+    /// the last one of a predicted ride, also while it goes on.
     pub(in crate::movement) fn state_after(&self, tick: u64) -> Option<&PlayerState> {
+        if !self.corrections.writes.follows_ride(tick) {
+            return None;
+        }
         let following = self
             .retained
             .controller_history
             .iter()
-            .find(|frame| Some(frame.tick) == tick.checked_add(1))
-            .filter(|_| self.corrections.writes.follows_ride(tick));
+            .find(|frame| Some(frame.tick) == tick.checked_add(1));
         match following {
             Some(frame) => Some(&frame.entry.state),
             None => self.state.as_ref().filter(|state| state.tick == tick),

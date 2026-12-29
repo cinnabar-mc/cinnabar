@@ -335,8 +335,10 @@ mod tests {
         run(&mut physics, false, 3);
         assert!(physics.names_a_frame(102));
         run(&mut physics, true, 2);
+        assert_eq!(physics.state().unwrap().tick, 105);
         for tick in 101..=105 {
             assert!(!physics.names_a_frame(tick), "riding, tick {tick}");
+            assert_eq!(physics.state_after(tick), None, "riding, tick {tick}");
         }
         assert_eq!(physics.queue_server_motion([0.0, 0.25, 0.0], 102), None);
         assert_eq!(physics.state().unwrap().velocity.y, 0.25);
