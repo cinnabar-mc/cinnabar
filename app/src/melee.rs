@@ -80,6 +80,8 @@ pub(crate) fn complete_melee_actor_frame(
 pub(crate) struct MeleeContext<'w, 's> {
     pub(crate) input: Res<'w, SemanticInputSnapshot>,
     ordered: Option<Res<'w, crate::ordered_interactions::InteractionRuntime>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    deferred: Option<Res<'w, crate::modding::inventory::DeferredSelection>>,
     pub(crate) origin: Res<'w, InteractionOriginSnapshot>,
     pub(crate) ui: Res<'w, UiRuntimeResource>,
     pub(crate) focus: Res<'w, client_state::ScreenFocus>,
@@ -286,6 +288,14 @@ fn maintain_attacks(
             .input
             .snapshot()
             .is_some_and(|input| input.ordered.is_some())
+        {
+            return None;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if context
+            .deferred
+            .as_deref()
+            .is_some_and(|selection| selection.pending())
         {
             return None;
         }

@@ -646,3 +646,78 @@ fn ordered_mouse_backend_keyboard_focus_reset_discards_the_whole_batch() {
 
 #[path = "review.rs"]
 mod review;
+
+#[test]
+fn unordered_mod_selection_announces_equipment_before_the_same_frame_throw() {
+    use protocol::test_support::packets::equipment;
+    let (mut world, mut captured) = selection_fixture();
+    world.init_resource::<crate::modding::inventory::DeferredSelection>();
+    world
+        .resource_mut::<client_state::PlayerRuntime>()
+        .facts
+        .publish_player_game_mode(protocol::PlayerGameMode::Creative);
+    item_use_tests::hold_snowball(&mut world);
+    item_use_tests::set_air_stack(&mut world, 1, 300, 16, std::sync::Arc::from([]));
+    older_tick(&mut world);
+    let input = hold(&mut world, &mut Default::default(), vec![], vec![2]);
+    assert!(input.ordered.is_none());
+    world
+        .run_system_cached_with(crate::modding::inventory::apply_selection, 1)
+        .unwrap();
+    world
+        .run_system_cached(crate::melee::produce_attacks)
+        .unwrap();
+    assert!(captured.drain().is_empty());
+    flush_movement(&mut world);
+    world
+        .run_system_cached(crate::item_use::produce_item_use)
+        .unwrap();
+    let packets = captured.drain();
+    let movement = packets
+        .iter()
+        .position(|p| {
+            protocol::player_auth_input_trace_sample(p).is_some_and(|sample| sample.tick == 102)
+        })
+        .unwrap();
+    let selection = packets
+        .iter()
+        .position(|p| equipment(p).is_some_and(|report| report.selected_slot == 1))
+        .unwrap();
+    let hand = packets
+        .iter()
+        .position(|p| {
+            observe_transaction(p)
+                .is_some_and(|tx| tx.item_use().is_some_and(|item| item.slot == 1))
+        })
+        .unwrap();
+    assert!(movement < selection && selection < hand);
+}
+
+#[test]
+fn ordered_mouse_mod_selection_yields_to_explicit_reselection_of_the_current_slot() {
+    let (mut world, mut captured) = selection_fixture();
+    world.init_resource::<crate::modding::inventory::DeferredSelection>();
+    older_tick(&mut world);
+    world
+        .run_system_cached_with(crate::modding::inventory::apply_selection, 1)
+        .unwrap();
+    world
+        .run_system_cached_with(
+            crate::hotbar::ordered::select,
+            semantic_input::HOTBAR_DIGIT_ACTIONS[0],
+        )
+        .unwrap();
+    flush_movement(&mut world);
+    assert!(!crate::modding::inventory::drain_deferred_selection(
+        &mut world, true
+    ));
+    let player = world.resource::<client_state::PlayerRuntime>();
+    assert_eq!(player.selected_hotbar_slot(), Some(0));
+    assert_eq!(player.inventory.pending_hotbar_selection(), None);
+    assert!(
+        captured
+            .drain()
+            .iter()
+            .all(|p| protocol::test_support::packets::equipment(p).is_none())
+    );
+}

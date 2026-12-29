@@ -33,6 +33,11 @@ struct Selection {
 }
 
 impl DeferredSelection {
+    /// New hand actions must not capture the old slot while a choice is waiting.
+    pub(crate) fn pending(&self) -> bool {
+        self.0.is_some()
+    }
+
     /// Discards a selection whose guest was unloaded, stopped, restarted or lost its grant.
     fn retain_owner(&mut self, mut owners: impl Iterator<Item = u64>) {
         if let Some(selection) = &self.0

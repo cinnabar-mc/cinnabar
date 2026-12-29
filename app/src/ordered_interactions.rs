@@ -109,6 +109,10 @@ pub(crate) fn is_blocked(runtime: Option<&InteractionRuntime>) -> bool {
 
 /// Keeps held placement behind accepted work and edges waiting for camera publication.
 pub(crate) fn pending(world: &World) -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    if selection_pending(world) {
+        return true;
+    }
     let Some(runtime) = world.get_resource::<InteractionRuntime>() else {
         return false;
     };
@@ -270,13 +274,29 @@ pub(crate) fn gameplay_owns_input(
         && !world.is_some_and(session_world::ClientWorld::respawn_holds_input)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn selection_pending(world: &World) -> bool {
+    world
+        .get_resource::<crate::modding::inventory::DeferredSelection>()
+        .is_some_and(crate::modding::inventory::DeferredSelection::pending)
+}
+
+fn active_gameplay(world: &World, windows: &mut PrimaryWindows) -> bool {
+    gameplay_owns_input(
+        windows.single(world).is_ok_and(|window| window.focused),
+        world.resource::<client_state::ScreenFocus>(),
+        world.resource::<client_state::PlayerRuntime>(),
+        world.get_resource::<session_world::ClientWorld>(),
+    )
+}
+
 /// Consumes each frame's edges once; unavailable actions never become later-frame input.
 pub(crate) fn drain(world: &mut World, phase: DispatchPhase, windows: &mut PrimaryWindows) {
     let snapshot = world
         .resource::<SemanticInputSnapshot>()
         .snapshot()
         .cloned();
-    let Some(snapshot) = snapshot.filter(|input| input.ordered.is_some()) else {
+    let Some(snapshot) = snapshot.as_ref().filter(|input| input.ordered.is_some()) else {
         world
             .resource_mut::<ItemUseRuntime>()
             .finish_ordered_use_buttons();
@@ -290,6 +310,15 @@ pub(crate) fn drain(world: &mut World, phase: DispatchPhase, windows: &mut Prima
         .expect("item-use server events");
         if world.remove_resource::<InteractionRuntime>().is_some() {
             cancel_pending_owners(world);
+        }
+        // Movement may have drained since the normal unordered equipment flush.
+        #[cfg(not(target_arch = "wasm32"))]
+        if selection_pending(world) {
+            let active = snapshot.is_some() && active_gameplay(world, windows);
+            if !crate::modding::inventory::drain_deferred_selection(world, active) && active {
+                run_cached(world, crate::hotbar::flush_hotbar_selection, ())
+                    .expect("unordered selection carrier");
+            }
         }
         return;
     };
@@ -322,12 +351,7 @@ pub(crate) fn drain(world: &mut World, phase: DispatchPhase, windows: &mut Prima
             .expect("item-use scope synchronization");
         runtime.ingested = 0;
     }
-    let active = gameplay_owns_input(
-        windows.single(world).is_ok_and(|window| window.focused),
-        world.resource::<client_state::ScreenFocus>(),
-        world.resource::<client_state::PlayerRuntime>(),
-        Some(world.resource::<session_world::ClientWorld>()),
-    );
+    let active = active_gameplay(world, windows);
     let invalidation = runtime
         .frames
         .synchronize(scope, (new_frame && snapshot.authority_released) || !active);
@@ -416,7 +440,7 @@ pub(crate) fn drain(world: &mut World, phase: DispatchPhase, windows: &mut Prima
             {
                 break;
             }
-            let context = context.get_or_insert_with(|| capture(world, &snapshot, phase));
+            let context = context.get_or_insert_with(|| capture(world, snapshot, phase));
             runtime
                 .frames
                 .observe_build_button(edge.action, edge.pressed);

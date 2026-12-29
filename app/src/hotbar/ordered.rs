@@ -22,14 +22,15 @@ pub(crate) fn select_slot(
     item_use: &mut client_interaction::item_use::ItemUseRuntime,
     target: u8,
 ) {
-    if player.selected_hotbar_slot().unwrap_or(0) == target {
-        return;
-    }
+    // An explicit reselection supersedes a deferred choice without interrupting use.
+    let changed = player.selected_hotbar_slot().unwrap_or(0) != target;
     let game_mode = player.facts.player_game_mode();
     player
         .inventory
         .queue_local_hotbar_selection(target, game_mode);
-    item_use.retire_reselected_use(target);
+    if changed {
+        item_use.retire_reselected_use(target);
+    }
 }
 
 /// Finishes a pre-existing selection before an ordered press attempts to capture its item.
