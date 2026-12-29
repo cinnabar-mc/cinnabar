@@ -15,6 +15,13 @@ import (
 	"github.com/pion/webrtc/v5"
 )
 
+// localNetherNetAPI allows loopback for test listeners without fixing their ICE credentials.
+func localNetherNetAPI() *webrtc.API {
+	settings := nethernet.NewSettingEngine()
+	settings.SetIncludeLoopbackCandidate(true)
+	return webrtc.NewAPI(webrtc.WithSettingEngine(settings))
+}
+
 // resolveLocalHTTP routes a local world at address as the launcher's report would.
 func resolveLocalHTTP(t *testing.T, address string, loopbackOnly bool) *resolvedUpstreamTarget {
 	t.Helper()
@@ -70,7 +77,7 @@ func TestLocalWorldRoutesGatherTheCandidatesTheirServerNeeds(t *testing.T) {
 	external := gatheredAddresses(t, webrtc.NewAPI(webrtc.WithSettingEngine(nethernet.NewSettingEngine())))
 	for _, loopbackOnly := range []bool{false, true} {
 		network := resolveLocalHTTP(t, "127.0.0.1:5000", loopbackOnly).network.(localNetherNetNetwork)
-		got := gatheredAddresses(t, network.Dialer.API)
+		got := gatheredAddresses(t, network.forDial().Dialer.API)
 		if !slices.ContainsFunc(got, net.IPv4(127, 0, 0, 1).Equal) {
 			t.Errorf("loopbackOnly=%v: no IPv4 loopback host candidate in %v", loopbackOnly, got)
 		}

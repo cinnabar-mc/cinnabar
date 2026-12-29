@@ -80,6 +80,9 @@ type lookupMessage struct {
 
 // inbound is the union of server messages; absent fields stay zero and unknown ones are ignored.
 type inbound struct {
+	OK              bool                              `json:"ok"`
+	Account         *struct{}                         `json:"account"`
+	Error           string                            `json:"error"`
 	Mods            []bridgecontract.CinnabarModEntry `json:"mods"`
 	ModLibrary      []bridgecontract.CinnabarModEntry `json:"mod_library"`
 	OwnedCosmetics  []string                          `json:"owned_cosmetics"`

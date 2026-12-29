@@ -84,6 +84,7 @@ type sessionTransfer struct {
 	Address     string `json:"address"`
 	Port        uint16 `json:"port"`
 	ReloadWorld bool   `json:"reload_world"`
+	Loopback    bool   `json:"loopback,omitempty"` // isLoopbackTransfer: the next join needs no trust check
 }
 
 // sessionDisconnect ends a session with the server's reason or a join-failure lang key.
@@ -172,8 +173,8 @@ func encodeSessionHandoff(handoff sessionHandoff, startup [][]byte) ([]byte, err
 	for _, data := range startup {
 		frame = appendSessionBatchPacket(frame, data)
 	}
-	if len(frame) > streamnet.MaxFrameLen {
-		return nil, fmt.Errorf("proxy: session handoff is %d bytes; maximum is %d", len(frame), streamnet.MaxFrameLen)
+	if len(frame) > streamnet.MaxCoreFrameLen {
+		return nil, fmt.Errorf("proxy: session handoff is %d bytes; maximum is %d", len(frame), streamnet.MaxCoreFrameLen)
 	}
 	return frame, nil
 }

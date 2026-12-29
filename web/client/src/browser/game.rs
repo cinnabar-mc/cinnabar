@@ -282,7 +282,7 @@ async fn spectate(
     let (reader, frames, writer) = bridge::tasks::prepare_bounded_connection(
         read,
         write,
-        bridge::contract::MAX_FRAME_LEN,
+        bridge::FrameLimits::CLIENT,
         bridge::contract::RELAY_QUEUED_FRAME_BYTES,
     );
     let work = host.borrow_mut().connect(

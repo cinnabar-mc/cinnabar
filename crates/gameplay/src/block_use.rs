@@ -160,6 +160,21 @@ impl UseSurroundings {
             placed_collision_boxes(registry, held, self.destination(clicked, face).0);
     }
 
+    /// Whether the held candle has no room left in the clicked candles.
+    fn stands_on_full_candles(&self) -> bool {
+        let count = || {
+            let states = serde_json::from_str(self.clicked_canonical_state.as_deref()?).ok()?;
+            crate::placement_state::value(&states, P::Candles.name())?.as_u64()
+        };
+        self.held.placement == R::Candle
+            && self.held.identity.is_some()
+            && self.held.identity == self.clicked.identity
+            && count().is_some_and(|count| {
+                crate::placement_state::maximum(self.clicked, P::Candles)
+                    .is_some_and(|most| count >= most)
+            })
+    }
+
     /// The cell a placement fills: the clicked block when it is replaceable,
     /// otherwise the neighbor across the clicked face.
     pub fn destination(&self, clicked: [i32; 3], face: u8) -> ([i32; 3], bool) {
@@ -267,6 +282,9 @@ impl LocalUse {
         if surroundings.held.traits.contains(T::LADDER) && face < 2 {
             return Self::Nothing;
         }
+        if face == 1 && surroundings.stands_on_full_candles() {
+            return Self::Nothing;
+        }
         let (cell, free) = surroundings.destination(clicked, face);
         let placed = surroundings
             .placed_boxes
@@ -324,6 +342,8 @@ pub struct BlockUseRuntime {
     stop_repress: bool,
     pub inventory: HeldPlacementInventory,
     latched_press: bool,
+    /// Position and runtime id of the block whose latched press waits for an owed server release.
+    deferred_target: Option<([i32; 3], u32)>,
     waiting_for_authority: bool,
     last_use: Option<Duration>,
     /// The last success was a block interaction.
@@ -405,14 +425,29 @@ impl BlockUseRuntime {
         self.selected_item = Some(identity);
         if changed {
             self.rejected_tick = None;
+            if self.deferred_target().is_some() {
+                self.clear_press();
+            }
         }
         changed
+    }
+
+    /// Keeps the latched press on `block` until an owed server release is out or the selection
+    /// changes.
+    pub fn defer_press(&mut self, block: ([i32; 3], u32)) {
+        self.deferred_target = Some(block);
+    }
+
+    /// Position and runtime id of the only block a press waiting for a server release may act on.
+    pub fn deferred_target(&self) -> Option<([i32; 3], u32)> {
+        self.deferred_target.filter(|_| self.latched_press)
     }
 
     /// Cancels pending presses without dropping the repeat schedule or a stop destination.
     pub fn clear_press(&mut self) {
         self.rejected_tick = None;
         self.latched_press = false;
+        self.deferred_target = None;
         self.stop_repress = false;
     }
 
@@ -421,6 +456,7 @@ impl BlockUseRuntime {
         self.stopping = false;
         self.stop_repress = false;
         self.latched_press = false;
+        self.deferred_target = None;
         self.slow_repeat = false;
         self.intention = BuildIntention::default();
     }

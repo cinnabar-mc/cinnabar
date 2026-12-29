@@ -8,6 +8,8 @@ use super::*;
 #[derive(Debug, Default)]
 pub(super) struct RigMap {
     rigs: BTreeMap<ActorLifetimeId, ActorRigState>,
+    pending: std::collections::BTreeSet<ActorLifetimeId>,
+    pub(super) revision: Stamp,
 }
 
 /// A process-wide presentation stamp. It identifies when a rig or catalog last changed, not
@@ -37,10 +39,21 @@ impl std::ops::Deref for RigMap {
 }
 
 impl RigMap {
+    /// Only unposed rigs can need their first visible frame between ticks.
+    pub(super) fn pending(&self) -> impl Iterator<Item = (&ActorLifetimeId, &ActorRigState)> {
+        self.pending.iter().map(|id| (id, &self.rigs[id]))
+    }
+
+    /// A hold, failed evaluation or exhausted budget leaves the rig pending.
+    pub(super) fn retire_presented(&mut self) {
+        self.pending.retain(|id| !self.rigs[id].initialized);
+    }
+
     /// Borrows one rig for mutation, assuming it changes.
     pub(super) fn get_mut(&mut self, lifetime: &ActorLifetimeId) -> Option<&mut ActorRigState> {
         let state = self.rigs.get_mut(lifetime)?;
-        state.presentation_revision = next_revision();
+        self.revision = next_revision();
+        state.presentation_revision = self.revision;
         Some(state)
     }
 
@@ -53,7 +66,8 @@ impl RigMap {
         let state = self.rigs.get_mut(lifetime)?;
         let (changed, result) = update(state);
         if changed {
-            state.presentation_revision = next_revision();
+            self.revision = next_revision();
+            state.presentation_revision = self.revision;
         }
         Some(result)
     }
@@ -63,6 +77,7 @@ impl RigMap {
         &mut self,
     ) -> impl Iterator<Item = (&ActorLifetimeId, &mut ActorRigState)> {
         let revision = next_revision();
+        self.revision = revision;
         self.rigs.iter_mut().map(move |(lifetime, state)| {
             state.presentation_revision = revision;
             (lifetime, state)
@@ -76,10 +91,12 @@ impl RigMap {
         mut admit: impl FnMut(&ActorLifetimeId, &ActorRigState) -> bool,
     ) -> impl Iterator<Item = (&ActorLifetimeId, &mut ActorRigState)> {
         let revision = next_revision();
+        let stamp = &mut self.revision;
         self.rigs
             .iter_mut()
             .filter(move |(lifetime, state)| admit(lifetime, state))
             .map(move |(lifetime, state)| {
+                *stamp = revision;
                 state.presentation_revision = revision;
                 (lifetime, state)
             })
@@ -92,15 +109,26 @@ impl RigMap {
     }
 
     pub(super) fn insert(&mut self, lifetime: ActorLifetimeId, mut state: ActorRigState) {
-        state.presentation_revision = next_revision();
+        self.revision = next_revision();
+        state.presentation_revision = self.revision;
+        if !state.initialized && state.fallback != EntityRigFallback::GeometryOnly {
+            self.pending.insert(lifetime);
+        } else {
+            self.pending.remove(&lifetime);
+        }
         self.rigs.insert(lifetime, state);
     }
 
     pub(super) fn remove(&mut self, lifetime: &ActorLifetimeId) -> Option<ActorRigState> {
-        self.rigs.remove(lifetime)
+        self.pending.remove(lifetime);
+        let removed = self.rigs.remove(lifetime)?;
+        self.revision = next_revision();
+        Some(removed)
     }
 
     pub(super) fn clear(&mut self) {
+        self.pending.clear();
         self.rigs.clear();
+        self.revision = next_revision();
     }
 }

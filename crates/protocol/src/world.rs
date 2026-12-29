@@ -73,8 +73,8 @@ pub use self::events::{
     OpenSignEvent, PLAYER_NETWORK_OFFSET, PlayerMovementCorrectionEvent, PublisherUpdateEvent,
     RespawnEvent, STANDING_PLAYER_EYE_HEIGHT, SetTimeEvent, SubChunkBatchEvent, SubChunkEntryEvent,
     SubChunkReplyAdmissionEvent, SubChunkResult, SubChunkUnavailable, SyncedBlockUpdateEvent,
-    WeatherChannel, WeatherUpdateEvent, WorldEvent, WorldSpawnEvent, air_network_id,
-    vanilla_dimension_range,
+    TransactionRequestEvent, WeatherChannel, WeatherUpdateEvent, WorldEvent, WorldSpawnEvent,
+    air_network_id, vanilla_dimension_range,
 };
 pub use self::game_mode::PlayerGameMode;
 use self::game_rules::{
@@ -90,9 +90,6 @@ pub const WORLD_EVENT_CAPACITY: usize = 256;
 
 /// Client safety limit for block storage layers in update packets.
 pub const MAX_BLOCK_LAYERS: usize = 16;
-
-/// Maximum dimension definitions retained from one server packet or session.
-pub const MAX_DIMENSION_DEFINITIONS: usize = 64;
 
 /// Maximum live biome definitions retained from one server packet.
 ///
@@ -476,6 +473,9 @@ world_packets! {
         WorldEvent::Inventory(crate::inventory::normalize_armor_damage(packet))
     },
     InventoryTransaction(packet) => {
+        if let Some(request) = crate::interaction::transaction_request(&packet) {
+            return Ok(Some(WorldEvent::TransactionRequest(request)));
+        }
         let Some(event) = crate::inventory::normalize_transaction(packet) else {
             return Ok(None);
         };

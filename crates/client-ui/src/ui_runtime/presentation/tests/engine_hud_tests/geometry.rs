@@ -75,7 +75,9 @@ fn java_pack_geometry_on_a_real_viewport() {
 // in the HUD and in the focused chat history, and switching it back restores Java's flush hotbar.
 #[test]
 fn bedrock_hotbar_setting_raises_the_painted_hud_and_focused_chat() {
-    use launcher::menu::settings_options::{BEDROCK_HOTBAR_OPTION, SETTINGS_OPTIONS};
+    use launcher::menu::settings_options::{
+        BEDROCK_HOTBAR_OPTION, CHAT_INPUT_OPTION, CHAT_POSITION_OPTION, SETTINGS_OPTIONS,
+    };
 
     let Some(mut presentation) = engine_presentation() else {
         eprintln!(
@@ -108,6 +110,8 @@ fn bedrock_hotbar_setting_raises_the_painted_hud_and_focused_chat() {
         .unwrap();
     let gui_height = 720.0 / ui::gui_scale([1280, 720], presentation.gui_scale_preference) as f64;
     let mut settings = launcher::menu::settings_options::SettingsOptions::default();
+    settings.set(CHAT_POSITION_OPTION.id.index(), CHAT_POSITION_OPTION.min);
+    settings.set(CHAT_INPUT_OPTION.id.index(), CHAT_INPUT_OPTION.min);
     let mut placed = |raised: bool| {
         settings.set(option, i32::from(raised));
         presentation.set_chat_settings_snapshot((std::sync::Arc::new(settings.clone()), None));

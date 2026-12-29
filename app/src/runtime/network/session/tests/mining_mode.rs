@@ -87,6 +87,7 @@ fn old_terminal_receiver_cannot_clear_new_mining_mode() {
             target: SessionTransferTarget {
                 host: "localhost".into(),
                 port: 19132,
+                loopback: false,
             },
             decode_error_count: 0,
         },

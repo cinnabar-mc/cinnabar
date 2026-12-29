@@ -11,7 +11,6 @@ use crate::{
 struct PredictedFrame {
     input: MovementInput,
     state: PlayerState,
-    world: Option<crate::CollisionSnapshot>,
 }
 
 /// Finds a retained tick by offset, falling back to ordered lookup across gaps.
@@ -124,26 +123,13 @@ impl PredictionHistory {
     /// Saves the suffix a replay may overwrite, including each snapshot's simulation clock.
     /// Apply the rollback only to this history, before recording any further ticks.
     pub fn replay_rollback(&self, tick: u64) -> impl FnOnce(&mut Self) + use<> {
-        let restore = self.replay_rollback_retiring(tick);
-        move |history| restore(history, &mut drop)
-    }
-
-    /// Returns overwritten worlds to the caller when restoring a saved suffix.
-    pub fn replay_rollback_retiring(
-        &self,
-        tick: u64,
-    ) -> impl FnOnce(&mut Self, &mut dyn FnMut(crate::CollisionSnapshot)) + use<> {
         let start = self
             .index(tick)
             .unwrap_or_else(|| self.frames.partition_point(|frame| frame.state.tick < tick));
         let suffix: Vec<_> = self.frames.range(start..).cloned().collect();
-        move |history, retire| {
+        move |history| {
             assert_eq!(history.frames.len(), start + suffix.len());
-            history
-                .frames
-                .drain(start..)
-                .filter_map(|frame| frame.world)
-                .for_each(retire);
+            history.frames.truncate(start);
             history.frames.extend(suffix);
         }
     }
@@ -151,11 +137,6 @@ impl PredictionHistory {
     #[must_use]
     pub fn state_at(&self, tick: u64) -> Option<&PlayerState> {
         Some(&self.frames[self.index(tick)?].state)
-    }
-
-    /// Returns the immutable world retained for a tick, when its adapter supports snapshots.
-    pub fn world_at(&self, tick: u64) -> Option<&crate::CollisionSnapshot> {
-        self.frames[self.index(tick)?].world.as_ref()
     }
 
     /// Returns the exact input recorded for one retained tick's prediction.
@@ -205,18 +186,6 @@ impl PredictionHistory {
         simulator: &Simulator,
         world: &impl CollisionWorld,
     ) -> Result<ControlledTickResult, PredictionError> {
-        self.predict_retiring(state, input, simulator, world, drop)
-    }
-
-    /// Transfers expired snapshots in tick order only after simulation succeeds.
-    pub fn predict_retiring(
-        &mut self,
-        state: &mut PlayerState,
-        input: MovementInput,
-        simulator: &Simulator,
-        world: &impl CollisionWorld,
-        mut retire: impl FnMut(crate::CollisionSnapshot),
-    ) -> Result<ControlledTickResult, PredictionError> {
         if let Some(newest_tick) = self.newest_tick()
             && newest_tick != state.tick
         {
@@ -226,35 +195,23 @@ impl PredictionHistory {
             });
         }
         let result = simulator.tick_with_controls(state, input, world)?;
-        let expired = (self.frames.len() + 1).saturating_sub(self.capacity);
-        self.drain_snapshots(expired).for_each(&mut retire);
+        while self.frames.len() >= self.capacity {
+            self.frames.pop_front();
+        }
         self.frames.push_back(PredictedFrame {
             input,
             state: state.clone(),
-            world: world.snapshot(),
         });
         Ok(result)
-    }
-
-    /// Clears retained ticks and returns their worlds in prediction order.
-    pub fn clear(&mut self) -> impl Iterator<Item = crate::CollisionSnapshot> + '_ {
-        self.drain_snapshots(self.frames.len())
-    }
-
-    /// Removes the oldest frames, including ticks whose adapter has no snapshot.
-    fn drain_snapshots(
-        &mut self,
-        count: usize,
-    ) -> impl Iterator<Item = crate::CollisionSnapshot> + '_ {
-        self.frames.drain(..count).filter_map(|frame| frame.world)
     }
 
     /// Replaces the retained post-tick state at the correction tick and
     /// deterministically replays every later retained input.
     ///
-    /// Palette worlds replay their retained snapshots. Other adapters must supply
-    /// the original world or an equivalent snapshot. Packet-specific
-    /// eye/feet and delta interpretation belongs at the protocol boundary.
+    /// As in vanilla, a replayed tick moves among the block shapes it first met and also repeats
+    /// the damping of the block stood on and the lift of a replaced floor. It reads everything
+    /// else, and shapes outside the first move's reach, from `world` as it is now. Packet-specific eye/feet and delta
+    /// interpretation belongs at the protocol boundary.
     pub fn rewind_and_replay(
         &mut self,
         current: &mut PlayerState,
@@ -328,7 +285,7 @@ impl PredictionHistory {
         )
     }
 
-    /// Rebuilds controller decisions before each tick against its retained world.
+    /// Rebuilds controller decisions before each tick.
     pub fn rewind_and_replay_prepared(
         &mut self,
         current: &mut PlayerState,
@@ -359,6 +316,10 @@ impl PredictionHistory {
         let mut replayed_state = corrected.clone();
         let mut replayed = Vec::with_capacity(replayed_ticks);
         let mut ticks = Vec::with_capacity(replayed_ticks);
+        // Replayed ticks meet pistons where they stand now, like every other block.
+        if let Some(newest) = self.newest_tick() {
+            world.begin_tick(newest);
+        }
         // Later writes at the same tick replace earlier velocities.
         let mut velocities = Vec::new();
         if !overlays.is_empty() {
@@ -373,33 +334,14 @@ impl PredictionHistory {
             }
         }
         for (offset, frame) in self.frames.range(index + 1..).enumerate() {
-            let simulated_tick = frame.state.tick;
             if let Some(&Some(velocity)) = velocities.get(offset) {
                 replayed_state.velocity = *velocity;
             }
             let mut input = frame.input;
-            let retained_world: &dyn CollisionWorld = frame
-                .world
-                .as_ref()
-                .map_or(world as &dyn CollisionWorld, |snapshot| snapshot);
-            // Controller decisions read the world as the preceding tick left it, as live
-            // prediction does.
-            if let Some(snapshot) = &frame.world
-                && let Some(preceding) = simulated_tick.checked_sub(1)
-            {
-                snapshot.begin_tick(preceding);
-            }
-            prepare(
-                &mut replayed_state,
-                &mut input,
-                retained_world,
-                ticks.last(),
-            )?;
-            let tick = if let Some(snapshot) = &frame.world {
-                simulator.tick_with_controls(&mut replayed_state, input, snapshot)?
-            } else {
-                simulator.tick_with_controls(&mut replayed_state, input, world)?
-            };
+            prepare(&mut replayed_state, &mut input, world, ticks.last())?;
+            replayed_state.repeat_terrain(&frame.state);
+            let tick = simulator.tick_as_shown(&mut replayed_state, input, world)?;
+            replayed_state.replayed_terrain = None;
             replayed.push((input, replayed_state.clone()));
             ticks.push(tick);
         }
@@ -438,87 +380,7 @@ mod tests {
                 ..Default::default()
             },
             state,
-            world: None,
         }
-    }
-
-    #[test]
-    fn shrinking_the_window_retires_old_ticks_only_on_success() {
-        let mut store = world::ChunkStore::new();
-        store
-            .mark_chunk_loaded(world::ChunkKey::new(0, 0, 0))
-            .unwrap();
-        let mut registry = crate::CollisionRegistry::new();
-        registry.register(0, []).unwrap();
-        let world = crate::PaletteWorld::for_movement(&store, &registry, 0);
-        let mut history = PredictionHistory::new(3).unwrap();
-        let mut state = PlayerState::new(Vec3::new(8.0, 8.0, 8.0));
-        let simulator = Simulator::default();
-        let mut retired = Vec::new();
-        for _ in 0..3 {
-            history
-                .predict_retiring(
-                    &mut state,
-                    MovementInput::default(),
-                    &simulator,
-                    &world,
-                    |snapshot| retired.push(snapshot),
-                )
-                .unwrap();
-        }
-        let expected: Vec<_> = history
-            .frames
-            .iter()
-            .filter_map(|frame| frame.world.clone())
-            .collect();
-        assert_eq!(expected.len(), 3);
-        history.set_capacity(1);
-        let mut stale = state.clone();
-        stale.tick -= 1;
-        assert!(
-            history
-                .predict_retiring(
-                    &mut stale,
-                    MovementInput::default(),
-                    &simulator,
-                    &world,
-                    |snapshot| retired.push(snapshot)
-                )
-                .is_err()
-        );
-        assert!(retired.is_empty());
-        history
-            .predict_retiring(
-                &mut state,
-                MovementInput::default(),
-                &simulator,
-                &world,
-                |snapshot| retired.push(snapshot),
-            )
-            .unwrap();
-        assert_eq!(retired, expected);
-        assert_eq!(history.len(), 1);
-        assert!(history.world_at(state.tick).is_some());
-    }
-
-    #[test]
-    fn expiration_rollback_and_reset_transfer_only_discarded_worlds() {
-        let store = world::ChunkStore::new();
-        let registry = crate::CollisionRegistry::new();
-        let world = crate::PaletteWorld::new(&store, &registry, 0, Default::default());
-        let mut history = PredictionHistory::new(3).unwrap();
-        let worlds = [world.snapshot().unwrap(), world.snapshot().unwrap()];
-        history.frames.extend((1..=3).map(frame));
-        history.frames[0].world = Some(worlds[0].clone());
-        history.frames[2].world = Some(worlds[1].clone());
-        let mut retired = history.drain_snapshots(2).collect::<Vec<_>>();
-        assert_eq!(retired, worlds[..1]);
-        let restore = history.replay_rollback_retiring(3);
-        restore(&mut history, &mut |snapshot| retired.push(snapshot));
-        assert_eq!(retired, worlds);
-        assert_eq!(history.world_at(3), Some(&worlds[1]));
-        assert_eq!(history.clear().collect::<Vec<_>>(), worlds[1..]);
-        assert!(history.is_empty());
     }
 
     #[test]

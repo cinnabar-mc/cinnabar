@@ -271,7 +271,10 @@ impl CompiledStacks {
             let reads = kept.front().map(|newest| newest.stack.take_cached_reads());
             (released, compiled, reads)
         };
-        client_runtime::session::release_off_frame((released, compiled, reads));
+        crate::host_memory::release_off_frame_trimmed(
+            (released, compiled, reads),
+            "session_packs_retired",
+        );
     }
 
     /// How many stacks are kept.
@@ -312,7 +315,7 @@ pub fn release_reads<'a>(stacks: impl IntoIterator<Item = &'a ValidatedPackStack
         .into_iter()
         .map(ValidatedPackStack::take_cached_reads)
         .collect();
-    client_runtime::session::release_off_frame(reads);
+    crate::host_memory::release_off_frame_trimmed(reads, "pack_reads_retired");
 }
 
 /// Compiles from an equivalent retained stack, rebuilding only changed StartGame subscribers.

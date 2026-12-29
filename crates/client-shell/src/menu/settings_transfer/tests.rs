@@ -15,6 +15,8 @@ use std::{
 const EXPORT: MenuAction = MenuAction::SettingsTransfer(SettingsTransferAction::Export);
 const IMPORT: MenuAction = MenuAction::SettingsTransfer(SettingsTransferAction::Import);
 const CONFIRM: MenuAction = MenuAction::SettingsTransfer(SettingsTransferAction::ConfirmImport);
+const PORTABLE_SCALE: ui::GuiScaleModifier =
+    ui::GuiScaleModifier::Percent(ui::GuiScalePercent::new(75).unwrap());
 
 /// A picker answered by the test and the folders a menu opened.
 struct Fixture {
@@ -98,7 +100,8 @@ fn other_install() -> PathBuf {
     options.set_macro_command(0, "/home");
     options.set_language("de_DE");
     other.display.fullscreen = true;
-    other.display.gui_scale_offset = -1;
+    other.sync_gui_scale(ui::DesktopGuiScale::for_window([1920, 1080]));
+    other.display.gui_scale = ui::GuiScaleModifier::LegacyOffset(-1);
     export(&mut other)
 }
 
@@ -137,7 +140,7 @@ fn a_confirmed_import_applies_and_saves_another_installs_settings() {
         assert_eq!(menu.text.macro_commands[0].as_str(), "/local");
         assert!(menu.language_pending());
         assert_eq!(menu.take_fullscreen_change(), Some(true));
-        assert_eq!(menu.gui_scale_offset(), -1);
+        assert_eq!(menu.gui_scale_modifier(), PORTABLE_SCALE);
         assert_eq!(
             video_settings::load(&menu.layout.user_config_root).unwrap(),
             menu.video_preferences()
@@ -166,7 +169,7 @@ fn failure_of_either_save_preserves_live_preferences_and_allows_the_same_import_
         let path = root.join(blocked);
         std::fs::create_dir_all(&path).unwrap();
         let before = Arc::clone(&menu.preferences.settings_options);
-        menu.display.gui_scale_offset = 1;
+        menu.display.gui_scale = ui::GuiScaleModifier::LegacyOffset(1);
         let video = menu.video_preferences();
         if blocked == SETTINGS_FILE {
             video_settings::save(&root, video).unwrap();
@@ -196,7 +199,7 @@ fn failure_of_either_save_preserves_live_preferences_and_allows_the_same_import_
             video_settings::load(&root).unwrap(),
             menu.video_preferences()
         );
-        assert_eq!(menu.gui_scale_offset(), -1);
+        assert_eq!(menu.gui_scale_modifier(), PORTABLE_SCALE);
     }
 }
 
@@ -212,7 +215,10 @@ fn shutdown_drains_earlier_edits_before_the_confirmed_import() {
     let root = &menu.layout.user_config_root;
     let saved = SettingsOptions::load(&root.join(SETTINGS_FILE));
     assert_eq!(saved.value(SettingId::FieldOfView), 91);
-    assert_eq!(video_settings::load(root).unwrap().gui_scale_offset, -1);
+    assert_eq!(
+        video_settings::load(root).unwrap().gui_scale,
+        PORTABLE_SCALE
+    );
 }
 
 #[test]
@@ -246,6 +252,58 @@ fn exports_open_their_folder_and_leave_out_session_overrides() {
     import(&mut menu, &fixture, &file);
     confirm(&mut menu);
     assert_eq!(field_of_view(&menu), stored);
+}
+
+#[test]
+fn exporting_a_legacy_scale_uses_the_saved_choice_at_the_source_window() {
+    let (mut menu, _) = fixture();
+    let desktop = ui::DesktopGuiScale::for_window([1920, 1080]);
+    menu.sync_gui_scale(desktop);
+    menu.set_gui_scale_preference(Some(1));
+    let legacy = ui::GuiScaleModifier::LegacyOffset(-1);
+    menu.display.gui_scale = legacy;
+    let root = menu.layout.user_config_root.clone();
+    video_settings::save(&root, menu.video_preferences()).unwrap();
+    let video_path = root.join(video_settings::FILE_NAME);
+    let original = std::fs::read(&video_path).unwrap();
+
+    let file = export(&mut menu);
+    let document: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(
+        document["video"],
+        serde_json::json!({"fullscreen": false, "gui_scale_percent": 75}),
+    );
+    assert_eq!(menu.gui_scale_modifier(), legacy);
+    assert_eq!(menu.gui_scale_preference(), Some(1));
+    assert_eq!(std::fs::read(video_path).unwrap(), original);
+
+    let (mut target, fixture) = fixture();
+    target.sync_gui_scale(ui::DesktopGuiScale::for_window([1280, 720]));
+    import(&mut target, &fixture, &file);
+    confirm(&mut target);
+    assert_eq!(target.gui_scale_modifier(), PORTABLE_SCALE);
+}
+
+#[test]
+fn a_legacy_transfer_still_imports_an_offset() {
+    let file = other_install();
+    let mut document: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    document["video"] = serde_json::json!({"fullscreen": true, "gui_scale_offset": -1});
+    std::fs::write(&file, serde_json::to_vec(&document).unwrap()).unwrap();
+
+    let (mut target, fixture) = fixture();
+    import(&mut target, &fixture, &file);
+    confirm(&mut target);
+    let legacy = ui::GuiScaleModifier::LegacyOffset(-1);
+    assert_eq!(target.gui_scale_modifier(), legacy);
+    assert_eq!(
+        video_settings::load(&target.layout.user_config_root)
+            .unwrap()
+            .gui_scale,
+        legacy,
+    );
 }
 
 #[test]

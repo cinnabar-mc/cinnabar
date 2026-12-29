@@ -9,8 +9,6 @@ pub struct Package {
     pub(crate) root: String,
     pub(crate) dependencies: Vec<String>,
     pub(crate) doctest: bool,
-    /// `[package.metadata.cinnabar] platform-specific`, which the architecture gate enforces.
-    pub(crate) platforms: Vec<String>,
     /// `[package.metadata.cinnabar] reads`: other crates' files this package reads.
     pub(crate) reads: Vec<String>,
 }
@@ -24,7 +22,6 @@ impl Package {
             root: normalize(root),
             dependencies: dependencies.iter().map(|name| (*name).into()).collect(),
             doctest: false,
-            platforms: Vec::new(),
             reads: Vec::new(),
         }
     }
@@ -42,16 +39,8 @@ impl Package {
             root: normalize(&root),
             dependencies,
             doctest,
-            platforms: Vec::new(),
             reads: Vec::new(),
         }
-    }
-
-    /// Sets the platforms whose code this package contains.
-    #[must_use]
-    pub fn with_platforms(mut self, platforms: Vec<String>) -> Self {
-        self.platforms = platforms;
-        self
     }
 
     /// Sets the repository paths, which may use `*`, of other crates' files this package reads.
@@ -127,10 +116,7 @@ pub fn select_packages(changed_paths: &[&str], packages: &[Package]) -> Selectio
 
 /// Returns the packages that own or read the changed paths, before adding reverse dependencies,
 /// or `None` when a path needs the whole workspace.
-pub(crate) fn changed_packages(
-    changed_paths: &[&str],
-    packages: &[Package],
-) -> Option<BTreeSet<String>> {
+fn changed_packages(changed_paths: &[&str], packages: &[Package]) -> Option<BTreeSet<String>> {
     if changed_paths.iter().any(|path| is_workspace_input(path)) {
         return None;
     }
@@ -258,7 +244,7 @@ fn is_generator_source(path: &str) -> bool {
 /// Paths outside crate roots that no crate compiles or reads; CI checks workflows and
 /// packaging runs its own tests. Crate owners and external readers are selected first.
 /// CI's standalone-doc classifier in `.github/workflows/ci.yml` is deliberately narrower:
-/// it skips Rust, Go and Platform jobs together, so reference docs, assets, workflows,
+/// it skips Rust and Go jobs together, so reference docs, assets, workflows,
 /// packaging and unknown doc directories still run those jobs. This only selects Rust crates.
 fn is_rust_free(path: &str) -> bool {
     is_registry_manifest(path)

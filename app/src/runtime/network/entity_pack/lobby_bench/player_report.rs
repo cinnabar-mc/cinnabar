@@ -41,8 +41,8 @@ fn labels(capture: &Capture) -> BTreeMap<[u8; 16], String> {
 /// Compares retained skin payloads without recording usernames or UUIDs in the report.
 fn skin_stamp(skin: Option<&PlayerSkin>) -> u64 {
     let mut hash = std::collections::hash_map::DefaultHasher::new();
-    match skin {
-        Some(PlayerSkin::Standard(skin)) => {
+    match skin.map(|skin| skin.unpacked().ok_or(skin)) {
+        Some(Ok(skin)) => {
             (skin.width, skin.height).hash(&mut hash);
             (*skin.rgba8).hash(&mut hash);
             if let Some(geometry) = &skin.geometry {

@@ -1,9 +1,6 @@
 //! Terrain colliders kept between frames for a body that queries the blocks around it repeatedly.
 
-use std::{
-    ops::ControlFlow,
-    sync::{Arc, atomic::Ordering},
-};
+use std::{ops::ControlFlow, sync::Arc};
 
 use assets::block_shapes::SelectionContext;
 use world::{ChunkKey, ChunkStore, SubChunkKey};
@@ -142,6 +139,7 @@ impl CollisionRegistry {
         Arc::ptr_eq(&self.blocks, &other.blocks)
             && Arc::ptr_eq(&self.shape_state_ids, &other.shape_state_ids)
             && self.air_runtime_id == other.air_runtime_id
+            && self.full_height.is_same(&other.full_height)
     }
 }
 
@@ -176,7 +174,6 @@ impl PaletteWorld<'_> {
             && self.actor_colliders.is_none()
             && self.dimension_bottom.is_none()
             && self.read_observation.is_none()
-            && !self.pistons_settled.load(Ordering::Relaxed)
             && self.tick() == self.store.simulation_tick()
     }
 

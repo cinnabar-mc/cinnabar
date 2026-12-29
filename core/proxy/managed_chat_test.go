@@ -603,7 +603,7 @@ func TestCaptureManagedChat(t *testing.T) {
 		t.Cleanup(func() { _ = up.Close() })
 		up.data = minecraft.GameData{ManagedChatEnabled: true, LevelID: "room-id"}
 		up.identity = base
-		wrapped := observeTransfers(up, new(TransferState), nil)
+		wrapped := observeTransfers(up, "", new(TransferState), nil)
 		if got := captureManagedChat(wrapped, tokenSource, client, logger); got != nil {
 			t.Fatalf("wrapped upstream captured %#v, want nil without GameData", got)
 		}

@@ -55,18 +55,19 @@ pub(crate) fn install_surface_trace(app: &mut bevy::app::SubApp) {
                 .in_set(RenderSystems::Render),
         );
     install_sections(app);
-    if app
-        .world()
-        .get_resource::<RuntimeStageProfiler>()
-        .is_some_and(RuntimeStageProfiler::enabled)
-    {
-        install_setup_trace(app);
+    let profiler = app.world().get_resource::<RuntimeStageProfiler>().cloned();
+    // Ordinary play measures the tail too, so a player's report names what stalled in it.
+    if profiler.as_ref().is_some_and(RuntimeStageProfiler::active) {
         install_tail_trace(app);
+    }
+    if profiler.is_some_and(|profiler| profiler.enabled()) {
+        install_setup_trace(app);
     }
 }
 
+/// Where the setup section opens and closes, for work that must fall outside it.
 #[derive(bevy::prelude::SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum SetupBoundary {
+pub(crate) enum SetupBoundary {
     Start,
     End,
 }
@@ -426,7 +427,8 @@ mod tests {
         assert_eq!(snapshot.samples[FRAME].count, 1);
     }
 
-    /// Each setup span covers its phase, and the ordinary gameplay recorder opens none.
+    /// Each setup span covers its phase, and the ordinary gameplay recorder opens none. It still
+    /// splits the frame tail, for players' reports.
     #[test]
     fn detailed_setup_is_opt_in() {
         use bevy::prelude::*;
@@ -459,7 +461,7 @@ mod tests {
                     .chain(),
             );
             app.world_mut().run_schedule(Render);
-            assert_eq!(app.world().contains_resource::<super::TailTrace>(), enabled);
+            assert!(app.world().contains_resource::<super::TailTrace>());
             assert_eq!(
                 app.world().resource::<Open>().0,
                 [

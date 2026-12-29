@@ -150,7 +150,7 @@ impl UiPresentationRuntime {
                 },
             )?;
             paint.apply_entrance(nodes, size)?;
-            if view.dressing_room.editor.is_some() || view.dressing_room.cosmetic_filter_open {
+            if view.dressing_room.editor.is_some() {
                 self.preview.menu_preview.control = None;
                 self.cancel_menu_player_preview_input();
                 let mut frame = PaintFrame {

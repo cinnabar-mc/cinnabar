@@ -112,8 +112,11 @@ interface masks {
     entity: func(runtime-id: u64) -> result<handle, draw-error>;
     /// Creates an empty retained mask; its depth policy is fixed at creation.
     create: func(depth: depth-policy) -> result<handle, draw-error>;
-    /// Atomically replaces membership; an empty selection clears coverage.
+    /// Atomically replaces actor membership, leaving named subjects unchanged.
     select: func(mask: handle, entities: list<handle>) -> result<_, draw-error>;
+    /// Replaces named subjects independently of actors. Accepts first-person-hand and
+    /// first-person-item. An empty list clears them and unknown names are invalid.
+    set-subjects: func(mask: handle, names: list<string>) -> result<_, draw-error>;
     /// Releases an owned mask once no retained effect references it.
     remove: func(mask: handle) -> result<_, draw-error>;
     /// Replaces the host-composed outline and glow; none removes the style without releasing the mask.

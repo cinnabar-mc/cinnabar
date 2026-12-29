@@ -37,6 +37,27 @@ func TestLoopbackServerAddresses(t *testing.T) {
 	}
 }
 
+// Neither a remote sender nor a remote target may skip the key check, however local its name looks.
+func TestLoopbackTransferNeedsBothServersOnThisDevice(t *testing.T) {
+	for _, route := range [][2]string{
+		{"localhost:19132", "127.0.0.1:19133"}, {"127.0.0.1:19132", "[::1]:19132"},
+		{"[::1]:19132", "localhost:19133"}, {"127.0.0.1:19132", "127.0.0.1:19133"},
+	} {
+		if !isLoopbackTransfer(route[0], route[1]) {
+			t.Errorf("transfer from %q to %q asks for trust", route[0], route[1])
+		}
+	}
+	const local = "127.0.0.1:19132"
+	for _, other := range []string{
+		"", "play.example:19132", "192.168.0.2:19132", "localhost.:19132", "localhost.example:19132",
+		"localho\u017ft:19132", "1234", "http://" + local, netherNetHTTPPrefix + local,
+	} {
+		if isLoopbackTransfer(other, local) || isLoopbackTransfer(local, other) {
+			t.Errorf("transfer between %q and %q skips trust", other, local)
+		}
+	}
+}
+
 // The socket check accepts only numeric loopback destinations after name resolution.
 func TestLoopbackSignalingRequiresLocalIP(t *testing.T) {
 	for address, want := range map[string]bool{

@@ -13,10 +13,12 @@ use bytes::Bytes;
 use protocol::{
     ActorActionKind, ActorEvent, ActorHandedness, EquipmentEvent, ItemActorEvent, ItemPacketError,
     MAX_ACTION_IDENTIFIER_BYTES, MAX_ANIMATE_ENTITY_IDS, MAX_ANIMATION_IDENTIFIER_BYTES,
-    MAX_ITEM_EXTRA_BYTES, MAX_ITEM_REGISTRY_ENTRIES, NetworkItemStack, WorldEvent,
-    WorldPacketError, WorldWireError, into_world_event,
+    MAX_ITEM_REGISTRY_ENTRIES, NetworkItemStack, WorldEvent, WorldPacketError, WorldWireError,
+    into_world_event,
 };
 use sha2::{Digest, Sha256};
+
+use super::fixtures::large_item_user_data;
 
 /// The inventory container: the raw container ID rather than a named `WindowId` enum (gophertunnel `MobEquipment.WindowID`, a plain byte).
 const INVENTORY_CONTAINER: u8 = 0;
@@ -63,7 +65,6 @@ fn runtime_id(actor_runtime_id: i64) -> ActorRuntimeID {
 #[test]
 fn reviewed_packet_bounds_are_exact() {
     assert_eq!(MAX_ITEM_REGISTRY_ENTRIES, 16_384);
-    assert_eq!(MAX_ITEM_EXTRA_BYTES, 64 * 1024);
     assert_eq!(MAX_ANIMATE_ENTITY_IDS, 256);
     assert_eq!(MAX_ACTION_IDENTIFIER_BYTES, 256);
     assert_eq!(MAX_ANIMATION_IDENTIFIER_BYTES, 256);
@@ -107,7 +108,6 @@ fn item_registry_and_add_player_held_item_are_vendor_neutral() {
     assert_eq!(spawn.held_item.count, 2);
     assert_eq!(spawn.held_item.block_runtime_id, 9);
     assert!(!spawn.held_item.extra_data.is_empty());
-    assert!(spawn.held_item.extra_data.len() <= MAX_ITEM_EXTRA_BYTES);
     assert_eq!(
         spawn.held_item.nbt_digest,
         Sha256::digest(&spawn.held_item.extra_data).as_slice()
@@ -363,32 +363,22 @@ fn non_player_spawns_receive_the_canonical_empty_stack() {
 }
 
 #[test]
-fn item_stacks_reject_invalid_identity_and_unbounded_extra_bytes() {
-    for item in [
-        // A named item that claims to hold nothing.
-        ItemStackDescriptor {
-            id: wire::I16LE(5),
-            stack_size: wire::U16LE(0),
-            ..Default::default()
-        },
-        // A *present* stack net ID that is not a positive tracking ID. The codec
-        // models the net ID as a plain `Option`, so protocol 1001's
-        // "present flag says no, payload says yes" shape can no longer be
-        // built; this is the contradiction that survives the collapse.
-        ItemStackDescriptor {
+fn item_stacks_reject_an_invalid_identity() {
+    // A *present* stack net ID that is not a positive tracking ID. The codec
+    // models the net ID as a plain `Option`, so protocol 1001's
+    // "present flag says no, payload says yes" shape can no longer be
+    // built; this is the contradiction that survives the collapse.
+    let packet = AddPlayerPacket {
+        target_runtime_id: runtime_id(42),
+        carried_item: ItemStackDescriptor {
             id: wire::I16LE(5),
             stack_size: wire::U16LE(1),
             net_id_variant: Some(wire::ZigZag32(0)),
             ..Default::default()
         },
-    ] {
-        let packet = AddPlayerPacket {
-            target_runtime_id: runtime_id(42),
-            carried_item: item,
-            ..Default::default()
-        };
-        assert!(into_world_event(protocol::Packet::new(packet), 0).is_err());
-    }
+        ..Default::default()
+    };
+    assert!(into_world_event(protocol::Packet::new(packet), 0).is_err());
 
     let signed_wire_fields = AddPlayerPacket {
         target_runtime_id: runtime_id(42),
@@ -410,18 +400,44 @@ fn item_stacks_reject_invalid_identity_and_unbounded_extra_bytes() {
     assert_eq!(spawn.held_item.network_id, -1);
     assert_eq!(spawn.held_item.metadata, u32::MAX);
     assert_eq!(spawn.held_item.stack_network_id, -1);
+}
 
-    let packet = AddPlayerPacket {
-        target_runtime_id: runtime_id(42),
-        carried_item: ItemStackDescriptor {
-            id: wire::I16LE(5),
-            stack_size: wire::U16LE(1),
-            user_data_buffer: vec![0; MAX_ITEM_EXTRA_BYTES + 1].into(),
-            ..Default::default()
-        },
+/// A shulker box full of written books carries far more user data than an ordinary item. The
+/// player or mob holding it must still appear, with the data intact.
+#[test]
+fn an_actor_holding_an_item_with_large_user_data_keeps_the_item() {
+    let user_data = large_item_user_data();
+    let held = ItemStackDescriptor {
+        id: wire::I16LE(5),
+        stack_size: wire::U16LE(1),
+        user_data_buffer: user_data.clone().into(),
         ..Default::default()
     };
-    assert!(into_world_event(protocol::Packet::new(packet), 0).is_err());
+    let spawn = AddPlayerPacket {
+        target_runtime_id: runtime_id(42),
+        carried_item: held.clone(),
+        ..Default::default()
+    };
+    let Some(WorldEvent::Actor(ActorEvent::PlayerSpawn { spawn, .. })) =
+        into_world_event(protocol::Packet::new(spawn), 0).unwrap()
+    else {
+        panic!("expected the player holding the item")
+    };
+    assert_eq!(spawn.held_item.extra_data.as_ref(), user_data);
+
+    let equipment = MobEquipmentPacket {
+        target_runtime_id: runtime_id(42),
+        item: held,
+        slot: wire::U8(0),
+        selected_slot: wire::U8(0),
+        container_id: wire::U8(INVENTORY_CONTAINER),
+    };
+    let Some(WorldEvent::Equipment(equipment)) =
+        into_world_event(protocol::Packet::new(equipment), 0).unwrap()
+    else {
+        panic!("expected the equipped item")
+    };
+    assert_eq!(equipment.stack.extra_data.as_ref(), user_data);
 }
 
 #[test]
@@ -493,8 +509,8 @@ fn equipment_rejects_invalid_runtime_and_stack_but_retains_unusual_slots() {
         MobEquipmentPacket {
             target_runtime_id: runtime_id(42),
             item: ItemStackDescriptor {
-                user_data_buffer: vec![0; MAX_ITEM_EXTRA_BYTES + 1].into(),
-                ..Default::default()
+                net_id_variant: Some(wire::ZigZag32(0)),
+                ..valid_item.clone()
             },
             slot: wire::U8(0),
             selected_slot: wire::U8(0),

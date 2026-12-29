@@ -22,9 +22,12 @@
 //! is the same intent expressed against the new shape.
 
 use bedrock_protocol_1_26_70::packets::{self, PlayerList as PlayerListPacket};
-use bedrock_protocol_1_26_70::types::{ActorUniqueID, PlayerListData, SerializedSkinRef};
+use bedrock_protocol_1_26_70::types::{
+    ActorUniqueID, PlayerListData, SerializedSkinRef, SkinImage,
+};
 use bedrock_protocol_1_26_70::wire::{self, Decode, Encode};
 use bytes::Bytes;
+use protocol::{ActorEvent, PlayerListEntry, WorldEvent, into_world_event};
 
 const FIXTURE_UUID: uuid::Uuid = uuid::Uuid::from_bytes([
     0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10,
@@ -316,6 +319,39 @@ fn player_list_decode_rejects_unknown_entry_variants() {
                 }
             ),
             "unexpected decode error for variant {variant}: {error:?}"
+        );
+    }
+}
+
+/// One packet can list more than 64 MiB of skins, and its last players keep theirs.
+#[test]
+fn player_list_keeps_every_skin_the_packet_carries() {
+    const PLAYERS: usize = 65;
+    let side = render_api::MAX_STANDARD_SKIN_SIDE;
+    let pixels = Bytes::from(vec![7; (side * side * 4) as usize]);
+    let skin = SerializedSkinRef {
+        is_persona: true,
+        image_data: SkinImage {
+            width: wire::U32LE(side),
+            height: wire::U32LE(side),
+            image_bytes: pixels.clone(),
+        },
+        ..Default::default()
+    };
+    let packet = PlayerListPacket {
+        entries: vec![add_entry_with_skin(skin); PLAYERS],
+    };
+    let Some(WorldEvent::Actor(ActorEvent::PlayerList(update))) =
+        into_world_event(protocol::Packet::new(packet), 0).expect("normalize player list")
+    else {
+        panic!("expected a player list")
+    };
+    assert_eq!(update.entries.len(), PLAYERS);
+    for (player, entry) in update.entries.iter().enumerate() {
+        assert!(
+            matches!(entry, PlayerListEntry::Add { skin, .. }
+                if skin.unpacked().is_some_and(|skin| skin.rgba8[..] == pixels[..])),
+            "player {player} lost its skin"
         );
     }
 }
