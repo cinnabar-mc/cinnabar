@@ -20,8 +20,14 @@ fn header(group: ServerGroup) -> MenuAction {
     MenuAction::ServerList(ServerListAction::Toggle(group))
 }
 
+/// No insets, then a display whose cutout pushes the menu right and down.
+fn safe_areas() -> [ui::SafeArea; 2] {
+    [[0.0; 4], [60.0, 12.0, 0.0, 0.0]]
+        .map(|[left, top, right, bottom]| ui::SafeArea::new(left, top, right, bottom).unwrap())
+}
+
 /// The painted Servers tab with more saved servers than fit, then one featured server.
-fn fixture() -> (App, Entity) {
+fn fixture(safe_area: ui::SafeArea) -> (App, Entity) {
     let mut menu = MenuRuntime::new(true, 2, "Player".into());
     menu.set_named_option(SettingId::ScreenAnimations, 0);
     menu.catalog.servers = (0..30)
@@ -71,6 +77,9 @@ fn fixture() -> (App, Entity) {
             PrimaryWindow,
         ))
         .id();
+    app.world_mut()
+        .resource_mut::<UiPresentationResource>()
+        .set_safe_area(safe_area);
     draw(&mut app);
     (app, window)
 }
@@ -119,6 +128,13 @@ fn label(app: &App, group: ServerGroup) -> Vec2 {
     )
 }
 
+/// The centres of the grip and of the chevron right of it in `group`'s header.
+fn tools(app: &App, group: ServerGroup) -> [Vec2; 2] {
+    let header = bounds(app, header(group)).unwrap();
+    let rem = header.height() / 3.2;
+    [4.2, 2.2].map(|right| Vec2::new(header.max().x() - right * rem, label(app, group).y))
+}
+
 fn listed(app: &App) -> Vec<ServerGroup> {
     let menu = app.world().resource::<MenuRuntime>();
     let preferences = menu.preferences.settings_options.server_list();
@@ -135,45 +151,56 @@ fn collapsed(app: &App, group: ServerGroup) -> bool {
 }
 
 #[test]
-fn a_swipe_from_a_section_header_scrolls_the_list_without_toggling_or_moving_it() {
-    let (mut app, window) = fixture();
-    let first = MenuAction::SelectServer(ServerRow::new(ServerGroup::Saved, 4));
-    let before = bounds(&app, first).unwrap();
-    let start = label(&app, ServerGroup::Saved);
-    touch(&mut app, window, start, TouchPhase::Started);
-    for moved in [40.0, 80.0] {
-        touch(&mut app, window, start - Vec2::Y * moved, TouchPhase::Moved);
+fn a_swipe_off_the_grip_scrolls_the_list_without_toggling_or_moving_a_section() {
+    for safe_area in safe_areas() {
+        let (app, _) = fixture(safe_area);
+        let [grip, chevron] = tools(&app, ServerGroup::Saved);
+        // Window coordinates taken for menu ones would place this finger on the grip.
+        let inset = Vec2::new(safe_area.left().max(40.0), safe_area.top());
+        for start in [label(&app, ServerGroup::Saved), chevron, grip - inset] {
+            let (mut app, window) = fixture(safe_area);
+            let row = MenuAction::SelectServer(ServerRow::new(ServerGroup::Saved, 4));
+            let before = bounds(&app, row).unwrap();
+            touch(&mut app, window, start, TouchPhase::Started);
+            for moved in [40.0, 80.0] {
+                touch(&mut app, window, start - Vec2::Y * moved, TouchPhase::Moved);
+            }
+            touch(&mut app, window, start - Vec2::Y * 80.0, TouchPhase::Ended);
+            let after = bounds(&app, row).unwrap();
+            assert!(
+                after.min().y() < before.min().y() - 40.0,
+                "{safe_area:?} from {start}: {before:?} -> {after:?}"
+            );
+            assert!(!collapsed(&app, ServerGroup::Saved));
+            assert_eq!(listed(&app), [ServerGroup::Saved, ServerGroup::Featured]);
+        }
     }
-    touch(&mut app, window, start - Vec2::Y * 80.0, TouchPhase::Ended);
-    let after = bounds(&app, first).unwrap();
-    assert!(
-        after.min().y() < before.min().y() - 40.0,
-        "{before:?} -> {after:?}"
-    );
-    assert!(!collapsed(&app, ServerGroup::Saved));
-    assert_eq!(listed(&app), [ServerGroup::Saved, ServerGroup::Featured]);
 }
 
 #[test]
 fn tapping_a_section_header_toggles_it_and_dragging_its_grip_moves_it() {
-    let (mut app, window) = fixture();
-    let tap = label(&app, ServerGroup::Saved);
-    touch(&mut app, window, tap, TouchPhase::Started);
-    assert!(
-        !collapsed(&app, ServerGroup::Saved),
-        "a tap acts on release"
-    );
-    touch(&mut app, window, tap, TouchPhase::Ended);
-    assert!(collapsed(&app, ServerGroup::Saved));
+    for safe_area in safe_areas() {
+        let (mut app, window) = fixture(safe_area);
+        let tap = label(&app, ServerGroup::Saved);
+        touch(&mut app, window, tap, TouchPhase::Started);
+        assert!(
+            !collapsed(&app, ServerGroup::Saved),
+            "a tap acts on release"
+        );
+        touch(&mut app, window, tap, TouchPhase::Ended);
+        assert!(collapsed(&app, ServerGroup::Saved));
 
-    let grabbed = bounds(&app, header(ServerGroup::Saved)).unwrap();
-    let below = bounds(&app, header(ServerGroup::Featured)).unwrap();
-    // The grip sits just left of the chevron at the header's right end.
-    let grip = Vec2::new(grabbed.max().x() - 40.0, label(&app, ServerGroup::Saved).y);
-    let drop = Vec2::new(grip.x, below.max().y() + 20.0);
-    touch(&mut app, window, grip, TouchPhase::Started);
-    touch(&mut app, window, drop, TouchPhase::Moved);
-    touch(&mut app, window, drop, TouchPhase::Ended);
-    assert_eq!(listed(&app), [ServerGroup::Featured, ServerGroup::Saved]);
-    assert!(collapsed(&app, ServerGroup::Saved), "a drag never toggles");
+        let [grip, _] = tools(&app, ServerGroup::Saved);
+        let below = bounds(&app, header(ServerGroup::Featured)).unwrap();
+        let drop = Vec2::new(grip.x, below.max().y() + 20.0);
+        touch(&mut app, window, grip, TouchPhase::Started);
+        touch(&mut app, window, drop, TouchPhase::Moved);
+        touch(&mut app, window, drop, TouchPhase::Ended);
+        assert_eq!(
+            listed(&app),
+            [ServerGroup::Featured, ServerGroup::Saved],
+            "{safe_area:?}"
+        );
+        assert!(collapsed(&app, ServerGroup::Saved), "a drag never toggles");
+    }
 }

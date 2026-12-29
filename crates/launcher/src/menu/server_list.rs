@@ -3,8 +3,8 @@
 
 use super::view::{MenuFeeds, MenuServerCard, MenuView, SavedServer};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use serde_json::Value;
-use std::collections::{BTreeSet, HashSet};
+use serde_json::{Map, Value, value::RawValue};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 /// Declares every section with its settings key and heading, in default list order.
 macro_rules! server_groups {
@@ -149,9 +149,17 @@ impl Serialize for ServerListPreferences {
 }
 
 impl<'de> Deserialize<'de> for ServerListPreferences {
-    /// Never fails on well-formed JSON, because an error here would reset every setting.
+    /// Never fails on well-formed JSON, because an error here would reset every setting. Raw
+    /// fields have no depth limit, so one that can't be parsed is dropped alone.
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Value::deserialize(deserializer).map(|stored| Self::from_stored(&stored))
+        let stored = Box::<RawValue>::deserialize(deserializer)?;
+        let fields: BTreeMap<String, &RawValue> =
+            serde_json::from_str(stored.get()).unwrap_or_default();
+        let fields: Map<_, _> = fields
+            .into_iter()
+            .filter_map(|(name, field)| Some((name, serde_json::from_str(field.get()).ok()?)))
+            .collect();
+        Ok(Self::from_stored(&Value::Object(fields)))
     }
 }
 
@@ -239,15 +247,15 @@ impl ServerListPreferences {
                 self.sections[index].collapsed ^= true;
             }
             ServerListAction::MoveBefore(group, before) => {
-                if before == Some(group) {
+                // Compared among known sections, so an unknown one between them stays put.
+                let order = self.order();
+                let next = order.iter().skip_while(|other| **other != group).nth(1);
+                if before == Some(group) || before == next.copied() {
                     return false;
                 }
                 let from = self.index(group);
                 let to = before.map_or(self.sections.len(), |before| self.index(before));
                 let to = to - usize::from(to > from);
-                if from == to {
-                    return false;
-                }
                 if from < to {
                     self.sections[from..=to].rotate_left(1);
                 } else {

@@ -167,3 +167,19 @@ fn a_finger_drags_only_the_grip_and_leaves_the_rest_of_the_header_to_scroll_or_t
         )))
     );
 }
+
+/// Sections that are not painted sit between painted ones, so a drop back into the same slot
+/// must not move the section past them.
+#[test]
+fn dropping_a_section_where_it_already_is_saves_no_move() {
+    let mut state = DragState::default();
+    layout(&mut state);
+    for (grab, drop) in [(40.0, 190.0), (190.0, 310.0), (310.0, 390.0)] {
+        state.pointer(point(50.0, grab), (true, true), false, 0.0);
+        assert_eq!(
+            state.pointer(point(50.0, drop), (false, false), false, 0.1),
+            (true, None, 0.0),
+            "{grab} -> {drop}"
+        );
+    }
+}

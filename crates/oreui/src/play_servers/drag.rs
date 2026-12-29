@@ -177,7 +177,11 @@ impl DragState {
         capture.dragging |= distance >= 36.0;
         if !held {
             let action = if capture.dragging {
+                // Unlisted sections may sit in between, so a drop in place must save nothing.
+                let listed = self.sections.iter().map(|section| section.group);
+                let next = listed.skip_while(|group| *group != capture.group).nth(1);
                 self.destination(capture)
+                    .filter(|(before, _)| *before != next)
                     .map(|(before, _)| ServerListAction::MoveBefore(capture.group, before))
             } else {
                 self.sections

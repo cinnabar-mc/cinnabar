@@ -169,7 +169,7 @@ fn row_height(
     canvas.r(if tall { 6.0 } else { 4.0 })
 }
 
-/// Width of a row's pin and of the area around a header's grip that starts a touch drag.
+/// Width of a row's pin and of the area at a header's grip that starts a touch drag.
 const TOOL_WIDTH: f32 = 4.4;
 
 /// Keep selection and pinning separate even outside the scroll viewport.
@@ -342,11 +342,11 @@ fn header_icons(canvas: &Canvas<'_>, b: Bounds) -> [Bounds; 2] {
 }
 
 /// Where a finger grabs the section of header `b`; elsewhere it scrolls or taps the header.
+/// It ends halfway to the chevron, so its spare width lies to the left.
 fn grip_target(canvas: &Canvas<'_>, b: Bounds) -> Bounds {
-    let [_, grip] = header_icons(canvas, b);
-    let centre = (grip[0] + grip[2]) * 0.5;
-    let half = canvas.r(TOOL_WIDTH) * 0.5;
-    [centre - half, b[1], centre + half, b[3]]
+    let [chevron, grip] = header_icons(canvas, b);
+    let right = (grip[2] + chevron[0]) * 0.5;
+    [right - canvas.r(TOOL_WIDTH), b[1], right, b[3]]
 }
 
 /// The Move Up and Move Down slots, ending where the grip does.

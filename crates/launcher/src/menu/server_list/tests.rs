@@ -214,6 +214,64 @@ fn unreadable_server_list_values_never_reset_other_settings() {
     }
 }
 
+/// JSON the parser refuses to build, such as nesting past its depth limit, stays inside the
+/// server list field that holds it.
+#[test]
+fn a_server_list_the_parser_rejects_never_resets_a_loaded_settings_file() {
+    use ServerGroup::{Creator, Featured, Saved};
+    let deep = format!("{}{}", "[".repeat(130), "]".repeat(130));
+    let order = r#""order":["creator","saved","featured"]"#;
+    let root = crate::test_support::scratch("server-list-depth").user_config_root;
+    std::fs::create_dir_all(&root).unwrap();
+    let path = root.join(crate::menu::settings_options::SETTINGS_FILE);
+    for (stored, expected) in [
+        (deep.clone(), ServerGroup::ALL),
+        (format!(r#"{{"order":{deep}}}"#), ServerGroup::ALL),
+        ("1e999".to_owned(), ServerGroup::ALL),
+        (
+            format!(r#"{{{order},"sections":{deep}}}"#),
+            [Creator, Saved, Featured],
+        ),
+        (
+            format!(r#"{{{order},"later":{deep}}}"#),
+            [Creator, Saved, Featured],
+        ),
+        (
+            format!(r#"{{{order},"later":"\ud800"}}"#),
+            [Creator, Saved, Featured],
+        ),
+    ] {
+        let file = format!(r#"{{"values":{{"gamma":40}},"server_list":{stored}}}"#);
+        std::fs::write(&path, &file).unwrap();
+        let loaded = SettingsOptions::load(&path);
+        assert_eq!(loaded.value(SettingId::Gamma), 40, "{file}");
+        assert_eq!(loaded.server_list().order(), expected, "{file}");
+    }
+}
+
+#[test]
+fn a_move_that_changes_no_known_order_leaves_unknown_sections_in_place() {
+    use ServerGroup::{Creator, Featured, Saved};
+    let stored = ["saved", "popular", "featured", "creator", "partners"];
+    let mut preferences = load(json!({
+        "sections": stored.map(|id| json!({ "id": id })),
+    }));
+    for (group, before) in [
+        (Saved, Some(Featured)),
+        (Featured, Some(Creator)),
+        (Creator, None),
+        (Creator, Some(Creator)),
+    ] {
+        assert!(
+            !preferences.apply(ServerListAction::MoveBefore(group, before)),
+            "{group:?} before {before:?}"
+        );
+        assert_eq!(ids(&preferences), stored);
+    }
+    assert!(preferences.apply(ServerListAction::MoveBefore(Saved, Some(Creator))));
+    assert_eq!(preferences.order(), [Featured, Saved, Creator]);
+}
+
 #[test]
 fn section_steps_pass_one_listed_neighbour_and_skip_empty_sections() {
     use SectionStep::{Down, Up};

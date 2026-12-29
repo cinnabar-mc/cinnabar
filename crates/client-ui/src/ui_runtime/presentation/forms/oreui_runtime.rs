@@ -461,6 +461,8 @@ impl UiPresentationRuntime {
         (held, pressed): (bool, bool),
         touch: bool,
     ) -> (bool, Option<MenuAction>) {
+        let [left, top] = self.oreui_origin();
+        let pointer = pointer.and_then(|p| UiPoint::new(p.x() - left, p.y() - top).ok());
         let (captured, action, scroll) = self.screens.oreui.server_list_pointer(
             screen,
             pointer,
