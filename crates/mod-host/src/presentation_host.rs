@@ -2,7 +2,7 @@
 //! published only after a successful callback. The client resolves every mod's output in load order.
 
 use super::{
-    MAX_IMPORT_WRITES, State,
+    State,
     cinnabar::extension::{presentation as wit, render::Rgba},
 };
 use anyhow::{Result, bail};
@@ -136,7 +136,7 @@ macro_rules! replace {
 /// players or entities authority.
 fn admit(state: &mut State, actor_rows: bool) -> Result<Result<(), String>> {
     state.presentation.writes += 1;
-    if state.presentation.writes > MAX_IMPORT_WRITES {
+    if state.presentation.writes > mod_api::MAX_IMPORT_WRITES {
         bail!("presentation import budget exhausted");
     }
     Ok(if !state.grants.hud {

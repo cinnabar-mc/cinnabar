@@ -14,7 +14,7 @@ impl State {
     /// Spends one terrain call of this callback.
     fn charge_terrain_call(&mut self) -> Result<()> {
         self.terrain.calls += 1;
-        if self.terrain.calls > super::MAX_IMPORT_WRITES as usize {
+        if self.terrain.calls > mod_api::MAX_IMPORT_WRITES as usize {
             bail!("terrain read budget exhausted");
         }
         Ok(())
@@ -273,7 +273,7 @@ impl local::Host for State {
         after: Option<local::Stamp>,
     ) -> Result<Result<local::ReadResult, local::ReadError>> {
         self.terrain.calls += 1;
-        if self.terrain.calls > super::MAX_IMPORT_WRITES as usize {
+        if self.terrain.calls > mod_api::MAX_IMPORT_WRITES as usize {
             return Ok(Err(local::ReadError::BudgetExhausted));
         }
         if !self.grants.local_terrain || query.load && !self.grants.local_terrain_load {
@@ -860,7 +860,7 @@ pub(super) mod tests {
             read_local(&mut value, empty, None),
             Err(local::ReadError::InvalidQuery)
         );
-        for _ in 1..super::super::MAX_IMPORT_WRITES {
+        for _ in 1..mod_api::MAX_IMPORT_WRITES {
             assert!(read_local(&mut value, local_query(), None).is_ok());
         }
         assert_eq!(

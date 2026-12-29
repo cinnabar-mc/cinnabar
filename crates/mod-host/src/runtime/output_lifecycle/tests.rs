@@ -58,7 +58,7 @@ fn transient_movement_lifecycle_drops_unpublished_output_and_honors_cancellation
 fn output_budgets_reset_at_callback_boundaries() {
     let mut environment = Environment::default();
     let mut movement = Movement::default();
-    for _ in 0..super::super::MAX_IMPORT_WRITES {
+    for _ in 0..mod_api::MAX_IMPORT_WRITES {
         environment.write().unwrap();
         movement.write().unwrap();
     }

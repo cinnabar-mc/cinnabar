@@ -56,6 +56,15 @@ impl Default for CameraFovInputs {
     }
 }
 
+impl session_scope::SessionScoped for CameraFovInputs {
+    fn next_session(&mut self) -> Self {
+        Self {
+            fov_effects_scale: self.fov_effects_scale,
+            ..Default::default()
+        }
+    }
+}
+
 impl CameraFovInputs {
     /// Samples actor-owned death time after its tick advance and clears it on recovery.
     pub fn set_death_ticks(&mut self, ticks: Option<i16>, partial_tick: f32) {
@@ -144,6 +153,12 @@ impl Default for CameraFovState {
             unhidden_modifier: 1.0,
             published: None,
         }
+    }
+}
+
+impl session_scope::SessionScoped for CameraFovState {
+    fn next_session(&mut self) -> Self {
+        Self::default()
     }
 }
 

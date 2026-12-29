@@ -84,7 +84,7 @@ impl Environment {
     pub fn write(&mut self) -> anyhow::Result<()> {
         self.writes += 1;
         anyhow::ensure!(
-            self.writes <= super::MAX_IMPORT_WRITES,
+            self.writes <= mod_api::MAX_IMPORT_WRITES,
             "environment import budget exhausted"
         );
         Ok(())
@@ -132,7 +132,7 @@ impl Movement {
     pub fn write(&mut self) -> anyhow::Result<()> {
         self.writes += 1;
         anyhow::ensure!(
-            self.writes <= super::MAX_IMPORT_WRITES,
+            self.writes <= mod_api::MAX_IMPORT_WRITES,
             "movement import budget exhausted"
         );
         Ok(())

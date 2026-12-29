@@ -1,6 +1,6 @@
 //! Bounded, read-only local player facts with callback-scoped reads and exact content tokens.
 
-use super::{MAX_IMPORT_WRITES, State, cinnabar, observations::Sidebar};
+use super::{State, cinnabar, observations::Sidebar};
 use crate::{PlayerStateItem, PlayerStateSlot, PlayerStateSnapshot};
 use anyhow::{Result, bail, ensure};
 use mod_api::{
@@ -123,7 +123,7 @@ impl PlayerState {
     /// Full snapshot and revision imports consume the same callback read allowance.
     fn read_budget(&mut self) -> Result<()> {
         self.reads += 1;
-        if self.reads > MAX_IMPORT_WRITES {
+        if self.reads > mod_api::MAX_IMPORT_WRITES {
             bail!("player-state read budget exhausted");
         }
         Ok(())
