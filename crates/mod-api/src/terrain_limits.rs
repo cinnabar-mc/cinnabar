@@ -1,12 +1,18 @@
 //! Terrain observation limits shared by native and guest code.
 
+/// Terrain import attempts per callback, including rejected calls.
+pub const MAX_TERRAIN_CALLS: usize = 8;
+/// Largest block-change subscription extent along each axis, in blocks.
+pub const MAX_TERRAIN_CHANGE_EXTENT: u8 = 128;
+/// Positions retained per change subscription between successful reads.
+pub const MAX_TERRAIN_CHANGES: usize = 256;
 /// Largest terrain query extent along each axis, in blocks.
 pub const MAX_TERRAIN_EXTENT: u8 = 16;
 /// Maximum cells in one terrain query.
 pub const MAX_TERRAIN_CELLS: usize = (MAX_TERRAIN_EXTENT as usize).pow(3);
 /// Maximum distinct terrain queries serviced for one mod per frame.
 pub const MAX_TERRAIN_QUERIES: usize = 4;
-/// Maximum region and block-search distance from the current player, along each axis. Column
+/// Maximum region, block-change and block-search distance from the current player, along each axis. Column
 /// reads have none.
 pub const MAX_TERRAIN_DISTANCE: i64 = 128;
 /// Cells re-sampled per frame across all mods; further changed queries wait a frame.
