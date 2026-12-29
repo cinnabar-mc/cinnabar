@@ -9,7 +9,6 @@ use render_api::StandardSkin;
 use {super::*, client_presentation::actor_publication::publish_actor_render_frame};
 
 const WARM_UP_FRAMES: u64 = 60;
-const SAMPLE_FRAMES: u64 = 600;
 
 /// Columns of loaded ground to each side of the origin.
 const GROUND_COLUMNS: i32 = 4;
@@ -269,8 +268,8 @@ fn completed_tick(world: &World) -> u64 {
 
 /// Measures a fixed synthetic lobby; installed carriers are optional local test inputs.
 /// `CINNABAR_LOBBY_MOBS` adds walking vanilla mobs; `CINNABAR_RENDER_PACK` layers a server pack.
-/// `CINNABAR_LOBBY_GROUND` loads terrain, so actors pay for occlusion; `CINNABAR_LOBBY_FPS` sets
-/// the frame rate.
+/// `CINNABAR_LOBBY_GROUND` loads terrain, so actors pay for occlusion; `CINNABAR_LOBBY_FPS` and
+/// `CINNABAR_LOBBY_FRAMES` set the frame rate and the frames measured.
 #[test]
 #[ignore = "offline performance evidence; needs installed carriers"]
 fn synthetic_player_lobby_bench() {
@@ -293,6 +292,7 @@ fn synthetic_player_lobby_bench() {
     let moving = std::env::var_os("CINNABAR_LOBBY_MOVING").is_some();
     let fps = env_count("CINNABAR_LOBBY_FPS", 60);
     let frame_time = Duration::from_secs_f64(1.0 / fps as f64);
+    let frames = env_count("CINNABAR_LOBBY_FRAMES", 600);
     let tick_frames = fps / u64::from(simulation_clock::TICKS_PER_SECOND);
     let capture = Capture {
         bootstrap: WorldBootstrap {
@@ -329,7 +329,7 @@ fn synthetic_player_lobby_bench() {
     let mut wall: [Series; 2] = Default::default();
     let mut cpu: [Series; 2] = Default::default();
     let mut stages: [[Series; 4]; 2] = Default::default();
-    for index in 0..WARM_UP_FRAMES + SAMPLE_FRAMES {
+    for index in 0..WARM_UP_FRAMES + frames {
         if moving && index.is_multiple_of(tick_frames) {
             let tick = index / tick_frames + 1;
             sequence = move_players(&mut world, sequence, players, tick);
@@ -368,7 +368,7 @@ fn synthetic_player_lobby_bench() {
     }
     let drawn = world.resource::<ActorRenderFrame>().rig.instances.len();
     eprintln!(
-        "PLAYER_LOBBY_BENCH players={players} mobs={mobs} moving={moving} fps={fps} ground={} frames={SAMPLE_FRAMES} drawn={drawn} tick_frames={} other_frames={}",
+        "PLAYER_LOBBY_BENCH players={players} mobs={mobs} moving={moving} fps={fps} ground={} frames={frames} drawn={drawn} tick_frames={} other_frames={}",
         ground > 0,
         wall[0].0.len(),
         wall[1].0.len(),
