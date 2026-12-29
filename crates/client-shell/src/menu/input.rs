@@ -979,3 +979,6 @@ mod play_tab_tests;
 
 #[cfg(test)]
 mod press_sound_tests;
+
+#[cfg(test)]
+mod server_list_tests;
