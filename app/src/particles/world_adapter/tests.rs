@@ -561,3 +561,42 @@ fn palette_scans_leave_particle_paths_unchanged() {
         );
     }
 }
+
+#[test]
+fn particle_light_revisions_survive_column_collisions_and_revisits() {
+    let mut stream = WorldStream::new(protocol::WorldBootstrap {
+        dimension: 0,
+        local_player_runtime_id: 1,
+        local_player_unique_id: 1,
+        player_position: [0.0, 64.0, 0.0],
+        world_spawn_position: [0, 64, 0],
+        air_network_id: protocol_ids::SEQUENTIAL_AIR_NETWORK_ID,
+        block_network_ids_are_hashes: false,
+    });
+    let key = SubChunkKey::new(0, -1, 4, -1);
+    stream.stage_publication_fixture_completions(vec![(
+        key,
+        meshing::ChunkMesh::default(),
+        meshing::PackedBiomeRecord::fallback(),
+    )]);
+    let registry = CollisionRegistry::new();
+    let world = StreamParticleWorld::new(&stream, &registry, None);
+    let (session, epoch) = stream.terrain_generation();
+    let hot = [-1, 64, -1];
+    let revision = stream.column_light_revision(key.chunk()).unwrap();
+    let expected = Some([session, epoch, revision]);
+    assert_eq!(world.light_revision(hot), expected);
+    let side = LIGHT_COLUMNS_SIDE as i32;
+    for x in 0..3 * side {
+        for z in 0..side {
+            let block = [
+                x * world::SUB_CHUNK_SIDE as i32,
+                64,
+                z * world::SUB_CHUNK_SIDE as i32,
+            ];
+            assert_eq!(world.light_revision(block), Some([session, epoch, 0]));
+        }
+    }
+    assert_eq!(world.light_revision(hot), expected);
+    assert_eq!(world.light_revision([-1, i32::MAX, -1]), None);
+}

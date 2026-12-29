@@ -2,13 +2,13 @@
 
 use std::collections::BTreeMap;
 
-use render_model::UiTexturePage;
+use render_model::{UiPageCanvas, UiTexturePage};
 
 use super::{GUTTER, PAGE_SIDE, ServerTexture};
 
-/// One reserved page: its pixels, shelf cursor, residents, and last use.
+/// One reserved page: its canvas, shelf cursor, residents, and last use.
 pub(super) struct Page {
-    pub(super) pixels: Vec<u8>,
+    pub(super) canvas: UiPageCanvas,
     pub(super) cursor: [u32; 3],
     pub(super) keys: Vec<String>,
     pub(super) used: u64,
@@ -17,10 +17,10 @@ pub(super) struct Page {
 
 impl Page {
     pub(super) fn blank() -> Option<Self> {
-        let pixels = vec![0; (PAGE_SIDE * PAGE_SIDE * 4) as usize];
-        let image = UiTexturePage::owned([PAGE_SIDE; 2], pixels.clone().into()).ok()?;
+        let mut canvas = UiPageCanvas::new([PAGE_SIDE; 2]).ok()?;
+        let image = canvas.publish();
         Some(Self {
-            pixels,
+            canvas,
             cursor: [0; 3],
             keys: Vec::new(),
             used: 0,

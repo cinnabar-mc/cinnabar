@@ -42,13 +42,16 @@ impl ActorSnapshot {
 impl ActorStore {
     /// Publishes a rope for every thrown trident whose owner is present, as vanilla draws one
     /// whenever the owner resolves; it stays a one-segment stub until the trident returns.
-    pub(crate) fn loyalty_ropes(&self, partial_tick: f32) -> Vec<LoyaltyRopeView> {
+    pub(crate) fn loyalty_ropes(
+        &self,
+        partial_tick: f32,
+    ) -> impl Iterator<Item = LoyaltyRopeView> + '_ {
         let alpha = partial_tick.clamp(0.0, 1.0);
         let rest = 1.0 - alpha;
         self.effect_members
             .tridents
             .iter()
-            .filter_map(|runtime| {
+            .filter_map(move |runtime| {
                 let trident = self.actors.get(runtime)?;
                 let owner = entities::metadata_i64(trident, ActorDataKey::Owner.wire_value())
                     .and_then(|id| self.actor_by_unique(id))?;
@@ -80,7 +83,6 @@ impl ActorStore {
                     return_ticks: trident.status.loyalty_return_ticks,
                 })
             })
-            .collect()
     }
 }
 

@@ -12,7 +12,7 @@ also send `Session-Id` and, for messaging, `Accept-Language`.
 | Surface | Service call | Auth | Cinnabar |
 | --- | --- | --- | --- |
 | Discovery | `GET client.discovery.minecraft-services.net/api/v1.0/discovery/MinecraftPE/builds/<ver>` | none | `catalog` |
-| Servers tab | `POST {layout}/api/v1.0/layout/ServerTab` body `{}`: fabs of experiences, each joined at connect by `POST {gatherings}/api/v2.0/join/experience` | MCToken | `featured_servers.v1` (every experience once) |
+| Servers tab | `POST {layout}/api/v1.0/layout/<id>` body `{}`, `<id>` being the MCToken configuration parameter `mc-servers-tab-layout-id`, else `ServerTab`: fabs of experiences, each joined at connect by `POST {gatherings}/api/v2.0/join/experience` | MCToken | `featured_servers.v1`: each public experience once, hero and single-experience fabs as `featured`, the rest as `creator`. `POST {gatherings}/api/v2.0/discovery/blob/client` adds descriptions, news, games, art and public servers the layout omits, and is the whole list when the layout fails |
 | Live events | none: the current client never requests gatherings `/api/v1.0/config/public` (the service answers 404), so the start-screen gathering panel stays hidden | — | not served |
 | Messaging (tiles, inbox, modals, toasts) | `POST {messaging}/api/v1.0/session/refresh` `{sessionId, continuationToken}`; reports `POST .../messages/event` | MCToken | `home.v1` `messages`/`inbox`, `message_event.v1` |
 | Treatments | MCToken session result `treatments[]` | PlayFab | `home.v1` `treatments` |
