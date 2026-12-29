@@ -73,7 +73,7 @@ func TestTransferFromAnOfflineHostReadsThePersona(t *testing.T) {
 	account := closedAccount(t)
 	connections := newPreparedConnections("unused.invalid:19132", account, slog.New(slog.DiscardHandler))
 	defer connections.shutdown()
-	connections.addressNetwork = transferringNetwork{}
+	connections.addressNetwork = func() minecraft.Network { return transferringNetwork{} }
 	reads := 0
 	connections.profileHash = func(got *authcache.Account, _ context.Context) (string, error) {
 		if reads++; got != account {
