@@ -123,6 +123,11 @@ fn contributor_badge_replaces_the_gem_and_sparkles() {
         assert!(!shown.contains(&badge.uv));
         shown.push(badge.uv);
     }
+    for frame in [FRAMES, u32::MAX] {
+        tag.set_contributor_frame(Some(frame));
+        let badge = scene(std::slice::from_ref(&tag)).records[2];
+        assert_eq!(badge.uv, shown[1], "a frame past the sheet rests");
+    }
     tag.set_cinnabar_badge(false);
     assert_eq!(scene(&[tag]).records.len(), 2, "no badge, no sparkle");
 }

@@ -27,7 +27,7 @@ pub(in crate::ui_runtime::presentation) fn badge_cell(
 ) -> [u32; 4] {
     let [x, y, width, height] = badge.cell;
     let side = width / (contributor_badge::FRAMES + 1);
-    let index = contributor_frame.map_or(0, |frame| frame + 1);
+    let index = contributor_frame.map_or(0, |frame| contributor_badge::in_sheet(frame) + 1);
     [x + index * side, y, side, height]
 }
 

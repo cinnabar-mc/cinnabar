@@ -74,7 +74,10 @@ impl UiPresentationRuntime {
             renderers: &mut [],
         };
         let rows = runtime.session.player_roster.rows();
-        if rows.iter().any(|row| row.contributor_badge) {
+        if PlayerList::shown(rows)
+            .iter()
+            .any(|row| row.contributor_badge)
+        {
             let step = self
                 .time
                 .clock

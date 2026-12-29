@@ -147,8 +147,13 @@ impl PlayerList {
         }
     }
 
+    /// The leading `players` that the list has room to draw.
+    pub fn shown(players: &[RosterRow]) -> &[RosterRow] {
+        &players[..players.len().min(MAX_PLAYERS)]
+    }
+
     fn refresh(&mut self, players: &[RosterRow], rows: usize) -> [usize; 2] {
-        let shown = &players[..players.len().min(MAX_PLAYERS)];
+        let shown = Self::shown(players);
         let columns = shown.len().div_ceil(rows).max(1);
         let rows = shown.len().div_ceil(columns).max(1);
         let drawn_portraits = finished_portraits(shown);

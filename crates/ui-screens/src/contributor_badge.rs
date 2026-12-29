@@ -16,8 +16,12 @@ const CYCLE_STEPS: u64 = 80;
 
 /// The frame to draw after `step` whole [`STEP_MILLIS`].
 pub fn frame(step: u64) -> u32 {
-    let at = step % CYCLE_STEPS;
-    if at < u64::from(FRAMES) { at as u32 } else { 0 }
+    in_sheet((step % CYCLE_STEPS) as u32)
+}
+
+/// `frame`, or the gem at rest for a frame the sheet does not have.
+pub fn in_sheet(frame: u32) -> u32 {
+    if frame < FRAMES { frame } else { 0 }
 }
 
 /// The next step whose [`frame`] differs from the one at `step`.
@@ -33,6 +37,7 @@ pub fn next_change(step: u64) -> u64 {
 
 /// The left and right edges of `frame`, as fractions of the sheet's width.
 pub fn span(frame: u32) -> [f32; 2] {
+    let frame = in_sheet(frame);
     [frame, frame + 1].map(|edge| edge as f32 / FRAMES as f32)
 }
 
@@ -50,6 +55,15 @@ mod tests {
         }
         let shown = (0..CYCLE_STEPS).filter(|&step| frame(step) != 0).count();
         assert_eq!(shown, FRAMES as usize - 1, "one sparkle a cycle");
+    }
+
+    /// A frame past the sheet rests instead of reaching the sheet's neighbours in an atlas.
+    #[test]
+    fn spans_stay_inside_the_sheet() {
+        assert_eq!(span(FRAMES - 1), [0.9, 1.0]);
+        for frame in [FRAMES, u32::MAX] {
+            assert_eq!(span(frame), span(0));
+        }
     }
 
     /// The sparkle recolours the gem and never changes the badge's outline.
