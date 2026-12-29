@@ -4,6 +4,36 @@ use assets::{EntityGeometryUv, SkinGeometry};
 use render_api::{CLASSIC_SKIN_SIDE, SkinAnimationKind, StandardSkin};
 
 use crate::UiTexturePage;
+use std::sync::{Arc, OnceLock};
+
+/// A portrait a worker draws. Clones share the result and only clones compare equal.
+#[derive(Clone, Debug, Default)]
+pub struct PendingPortrait(Arc<OnceLock<Option<UiTexturePage>>>);
+
+impl PendingPortrait {
+    /// Draws `skin`'s portrait and shows it to every clone.
+    pub fn finish(&self, skin: &StandardSkin) {
+        let _ = self.0.set(extract(skin));
+    }
+
+    /// Whether drawing has ended, with or without a usable face.
+    #[must_use]
+    pub fn finished(&self) -> bool {
+        self.0.get().is_some()
+    }
+
+    /// The drawn face, absent while drawing and for skins [`extract`] refuses.
+    #[must_use]
+    pub fn page(&self) -> Option<&UiTexturePage> {
+        self.0.get()?.as_ref()
+    }
+}
+
+impl PartialEq for PendingPortrait {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
 
 #[derive(Clone, Copy)]
 struct Face {

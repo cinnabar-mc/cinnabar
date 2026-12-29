@@ -106,7 +106,8 @@ pub struct ConsentInput(pub bool);
 pub struct JoinIntent {
     pub address: String,
     pub auth_cache: Option<std::path::PathBuf>,
-    /// A transfer or invite chose this server, even if the player retries it.
+    /// An invite or a transfer chose this server, even if the player retries it. A transfer
+    /// between two loopback servers does not count.
     pub requires_server_trust: bool,
     /// Joins the launcher core's opened local world instead of the address.
     pub local_world: bool,

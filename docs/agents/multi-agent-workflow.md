@@ -100,8 +100,8 @@ cause, and report any validation that remains incomplete.
 
 ## CI
 
-`ci-ok` is the required check. Pull requests run formatting, the architecture gate, and
-Go tests on Linux. Rust jobs lint the whole workspace, so only changed crates and their
+`ci-ok` is the required check. Pull requests run on Linux only: formatting, the architecture gate, and
+Go tests. Rust jobs lint the whole workspace, so only changed crates and their
 reverse dependencies recompile, and `devtool ci-plan` limits Rust tests to those crates. Root Cargo files, `.cargo/`, toolchain files, workflows, `tools/architecture`, and
 paths it cannot classify run every test. A crate that reads files outside its own directory lists
 them under `[package.metadata.cinnabar]` as `reads = ["crates/<crate>/data/*"]`, so changing
@@ -110,11 +110,9 @@ sources still run every test.
 
 Crates with macOS or Windows code declare it in `Cargo.toml` as
 `[package.metadata.cinnabar] platform-specific = ["macos", "windows"]`; the architecture
-gate rejects missing and stale declarations. A Windows or macOS job runs when a changed
-crate declares that platform, a shader or workflow changes, or every test runs. It tests
-the affected crates that declare the platform, with only the client's library tests. Full
-runs catch platform-only breakage reached through another crate's API. Packaging and
-physics-bootstrap jobs run when their inputs change. The report-only
+gate rejects missing and stale declarations. Pull requests don't test those platforms: full runs on
+`main` find that breakage, and it is fixed there. To check a platform change before it merges, request
+a full run on its branch. Packaging tests run when their inputs change. The report-only
 [performance budgets](../benchmarks.md#performance-budgets) job runs when a budgeted crate is affected.
 
 The architecture gate takes `--base <rev>` to compare structural debt with the merge base:
@@ -123,7 +121,8 @@ growing ECS resources without a [stated lifetime](../architecture/gameplay-sessi
 run it with their base; elsewhere, pass `--base origin/main`. Only crates in `engine_crates`
 in `tools/architecture/policy.toml` may reach Bevy or wgpu.
 
-Every push to `main` runs the full checks on Linux, so a failure names its merge. The full
+Pushes to `main` run the full checks on Linux, one run at a time. Merges that land during a run share
+the next one, on the newest commit, so a failure can come from any merge since the last tested commit. The full
 three-platform matrix runs on `main` every six hours, unless the commit already passed it or failed
 it twice, and can be requested with `gh workflow run ci.yml --ref <branch>`. It builds the Windows tests once and runs them in
 parallel shards from a nextest archive. `ci-cache.yml` checks

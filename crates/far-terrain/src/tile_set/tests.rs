@@ -377,12 +377,18 @@ fn partial_coarsening_keeps_all_children_drawn() {
                 ..Default::default()
             },
         );
-        tiles.accept_mesh(BuiltTile {
+        let revision = tiles.revision();
+        assert!(tiles.accept_mesh(BuiltTile {
             key: parent,
             token: 1,
             mesh: mesh_tile(&TileGrid::build(parent, &columns)),
-        });
+        }));
         tiles.retire_covered();
+        assert_eq!(
+            tiles.revision(),
+            revision,
+            "a mesh behind its fallbacks draws nothing, empty={empty}"
+        );
 
         for column in parent.columns() {
             assert_eq!(
@@ -409,6 +415,7 @@ fn partial_coarsening_keeps_all_children_drawn() {
             mesh: mesh_tile(&TileGrid::build(parent, &columns)),
         });
         tiles.retire_covered();
+        assert!(tiles.revision() > revision);
         assert!(parent.columns().all(|column| tiles.ready(column)));
         if empty {
             assert!(tiles.drawn().is_empty());
@@ -849,4 +856,84 @@ fn corner_changes_skip_the_diagonal_and_near_work_paces_builds() {
     tiles.near_work = || false;
     tiles.update(&mut store, now);
     assert_eq!(rx.len(), tiles.selected.len().min(MAX_TILE_BUILDS));
+}
+
+/// Edits leave the drawn tiles alone until they rebuild, and neither revision misses a change to
+/// the meshes or empty columns it stands for.
+#[test]
+fn revisions_change_with_the_sets_they_stand_for() {
+    let view = |x: f32| TileView {
+        centre: [x, 8.0],
+        near_blocks: 32.0,
+        settled_blocks: 32.0,
+        skip_blocks: 0.0,
+        far_blocks: 160.0,
+    };
+    let sets = |tiles: &FarTiles| {
+        (
+            tiles
+                .drawn()
+                .iter()
+                .map(|mesh| mesh.revision)
+                .collect::<Vec<_>>(),
+            tiles
+                .empty_columns()
+                .collect::<std::collections::BTreeSet<_>>(),
+        )
+    };
+    let mut seed = 0x9e37_79b9_u32;
+    let mut next = |bound: u32| {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        (seed >> 8) % bound
+    };
+    let mut tiles = inline_tiles();
+    let mut store = SummaryStore::new(usize::MAX);
+    let mut now = Instant::now();
+    tiles.set_view(view(8.0));
+    let (mut edits, mut redrawn, mut proven) = (0, 0, 0);
+    for step in 0..600 {
+        let before = (tiles.revision(), tiles.empty_revision(), sets(&tiles));
+        let action = next(8);
+        match action {
+            0..=2 => {
+                let column = ColumnPos::new(next(20) as i32 - 10, next(20) as i32 - 10);
+                let summary = if next(3) == 0 {
+                    flat()
+                } else {
+                    ColumnSummary::default()
+                };
+                store.admit(column, &summary);
+                tiles.mark_changed(&store.take_changed());
+                assert_eq!(tiles.revision(), before.0, "step {step}: an edit drew");
+                edits += 1;
+            }
+            3 if next(6) == 0 => tiles.set_view(view(8.0 + 16.0 * next(4) as f32)),
+            4 if next(12) == 0 => {
+                let ground = MaterialId::from_network_hash(next(4));
+                tiles.set_palette(&SurfacePalette::fixed([(ground, [90; 3])]));
+                assert_eq!(tiles.revision(), before.0, "step {step}: a palette drew");
+            }
+            _ => {
+                now += TILE_REBUILD_INTERVAL;
+                let finished = tiles.update(&mut store, now);
+                assert!(finished || tiles.revision() == before.0, "step {step}");
+            }
+        }
+        let after = sets(&tiles);
+        if after.0 != before.2.0 {
+            assert_ne!(tiles.revision(), before.0, "step {step}, action {action}");
+            redrawn += 1;
+        }
+        if after.1 != before.2.1 {
+            assert_ne!(
+                tiles.empty_revision(),
+                before.1,
+                "step {step}, action {action}"
+            );
+            proven += 1;
+        }
+    }
+    assert!(edits > 100 && redrawn > 20 && proven > 20);
 }

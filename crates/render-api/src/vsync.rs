@@ -1,5 +1,7 @@
 //! Persisted VSync choices.
 
+use crate::DevicePlatform;
+
 /// VSync values retain the original saved Off (0) and On (1) choices.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 #[repr(i32)]
@@ -14,12 +16,15 @@ pub enum VsyncMode {
 
 impl VsyncMode {
     pub const ALL: [Self; 3] = [Self::Off, Self::On, Self::OffNoTearing];
-    /// Mobile devices keep synchronized presentation; desktop starts with low latency.
-    pub const DEFAULT: Self = if cfg!(target_os = "android") {
-        Self::On
-    } else {
-        Self::Off
-    };
+    pub const DEFAULT: Self = Self::default_for(DevicePlatform::CURRENT);
+
+    /// Mobile starts synchronized and desktop favors low latency.
+    const fn default_for(platform: DevicePlatform) -> Self {
+        match platform {
+            DevicePlatform::Android | DevicePlatform::Ios => Self::On,
+            DevicePlatform::Computer => Self::Off,
+        }
+    }
 
     /// Decodes the persisted choice, retaining the platform default for invalid values.
     #[must_use]
@@ -68,5 +73,23 @@ impl Default for VsyncMode {
 impl From<bool> for VsyncMode {
     fn from(enabled: bool) -> Self {
         if enabled { Self::On } else { Self::Off }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_mobile_defaults_to_vsync() {
+        assert_eq!(VsyncMode::default_for(DevicePlatform::Ios), VsyncMode::On);
+        assert_eq!(
+            VsyncMode::default_for(DevicePlatform::Android),
+            VsyncMode::On
+        );
+        assert_eq!(
+            VsyncMode::default_for(DevicePlatform::Computer),
+            VsyncMode::Off
+        );
     }
 }

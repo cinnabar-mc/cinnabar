@@ -3,11 +3,20 @@
 //! each test skips when it is absent.
 
 use json_ui::{Draw, DrawNode};
-use launcher::menu::settings_options::SettingId;
+use launcher::menu::settings_options::{CHAT_INPUT_OPTION, SettingId, SettingsOptions};
 
 use super::engine_hud_tests::{engine_presentation, engine_presentation_with};
 use super::*;
 use ui_screens::chat_screen::ChatHit;
+
+/// Selects the built-in Java-style chat for checks specific to that layout.
+fn java_chat_presentation() -> Option<UiPresentationRuntime> {
+    let mut presentation = engine_presentation()?;
+    let mut settings = SettingsOptions::default();
+    settings.set(CHAT_INPUT_OPTION.id.index(), CHAT_INPUT_OPTION.min);
+    presentation.set_chat_settings_snapshot((Arc::new(settings), None));
+    Some(presentation)
+}
 
 /// Selects the native catalog directly for native control checks.
 fn native_chat_presentation() -> Option<UiPresentationRuntime> {
@@ -283,7 +292,7 @@ fn gameplay_runtime(player_runtime: &mut player_state::PlayerState) -> UiRuntime
 fn open_chat_draws_the_java_line_with_history_and_the_hud() {
     let mut player_runtime = player_state::PlayerState::new(1);
 
-    let Some(mut presentation) = engine_presentation() else {
+    let Some(mut presentation) = java_chat_presentation() else {
         eprintln!(
             "skipping open_chat_draws_the_java_line_with_history_and_the_hud: fixture unavailable; requires installed local carriers (make assets)"
         );
@@ -401,7 +410,7 @@ fn the_chat_caret_crosses_arabic_without_moving_the_draft() {
 fn suggestions_and_usage_list_above_the_edit_box_and_hit_by_index() {
     let mut player_runtime = player_state::PlayerState::new(1);
 
-    let Some(mut presentation) = engine_presentation() else {
+    let Some(mut presentation) = java_chat_presentation() else {
         eprintln!(
             "skipping suggestions_and_usage_list_above_the_edit_box_and_hit_by_index: fixture unavailable; requires installed local carriers (make assets)"
         );
@@ -459,7 +468,7 @@ fn assert_suggestion_hits(presentation: &UiPresentationRuntime, count: usize) {
 #[test]
 fn server_suggestion_offset_keeps_the_builtin_anchor_and_hits() {
     let mut player_runtime = player_state::PlayerState::new(1);
-    let Some(mut presentation) = engine_presentation() else {
+    let Some(mut presentation) = java_chat_presentation() else {
         eprintln!(
             "skipping server_suggestion_offset_keeps_the_builtin_anchor_and_hits: missing installed UI carrier; make assets"
         );

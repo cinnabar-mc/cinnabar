@@ -66,6 +66,47 @@ fn a_grounded_spin_ends_on_its_sixth_tick() {
     assert_eq!(player.spin_attack_ticks, None);
 }
 
+/// A floor and a roof two blocks above it.
+struct Corridor;
+
+impl CollisionWorld for Corridor {
+    fn collision_boxes(&self, _: Aabb) -> Result<CollisionQuery<Vec<Aabb>>, WorldQueryError> {
+        Ok(CollisionQuery::synthetic(
+            [0.0, 3.0]
+                .map(|bottom| {
+                    Aabb::new(
+                        Vec3::new(-128.0, bottom, -128.0),
+                        Vec3::new(128.0, bottom + 1.0, 128.0),
+                    )
+                })
+                .to_vec(),
+        ))
+    }
+}
+
+/// A body the server sizes stands through the launch, so its head stops at the roof.
+#[test]
+fn a_launch_under_a_roof_keeps_the_height_the_server_gave() {
+    for server_sized in [true, false] {
+        let mut player = PlayerState::new(Vec3::new(0.0, 1.0, 0.0));
+        player.on_ground = true;
+        let input = MovementInput {
+            riptide: sim::RiptideLaunch::new(3, [-5.0, 0.0]),
+            kept_body: Some(sim::KeptBody {
+                height: 1.8,
+                spinning: false,
+                server_sized,
+            }),
+            ..Default::default()
+        };
+        Simulator::default()
+            .tick(&mut player, input, &Corridor)
+            .unwrap();
+        assert_eq!(player.position.y <= 1.2001, server_sized, "{player:?}");
+        assert_eq!(player.velocity.y < 0.0, server_sized);
+    }
+}
+
 #[test]
 fn a_side_collision_ends_the_spin_on_the_next_tick() {
     let mut player = PlayerState::new(Vec3::new(0.0, 64.0, 0.0));

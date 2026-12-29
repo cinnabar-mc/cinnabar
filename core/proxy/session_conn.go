@@ -32,6 +32,7 @@ type sessionConn struct {
 
 	terminalDelivered atomic.Bool // a complete terminal frame reached the local transport
 	transferWritten   func()      // when set, runs once a Transfer message reached the local transport
+	server            string      // address of the upstream server; empty makes every transfer ask for trust
 
 	writeMu sync.Mutex
 	pending []byte // the Batch frame being formed, kind byte included
@@ -146,9 +147,10 @@ func (session *sessionConn) WritePacketRaw(data []byte) error {
 			session.observeItemRegistry(data)
 		case packet.IDTransfer:
 			if transfer, ok := decodeSessionPacket(session.serverPool, data, 0, false).(*packet.Transfer); ok {
-				if _, err := transferAddress(transfer.Address, transfer.Port); err == nil {
+				if address, err := transferAddress(transfer.Address, transfer.Port); err == nil {
 					err := session.endLocked(bridgecontract.SessionKindTransfer, sessionTransfer{
 						Address: transfer.Address, Port: transfer.Port, ReloadWorld: transfer.ReloadWorld,
+						Loopback: isLoopbackTransfer(session.server, address),
 					})
 					if err == errSessionEnded && session.transferWritten != nil {
 						session.transferWritten()

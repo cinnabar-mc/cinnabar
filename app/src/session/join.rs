@@ -335,7 +335,7 @@ fn login_settings(
             .map_or(protocol::PlayerInputMode::Mouse, |snapshot| {
                 gameplay::mining::protocol_input_mode(snapshot.input_mode)
             }),
-        gui_scale_offset: menu.gui_scale_offset(),
+        gui_scale_offset: menu.login_gui_scale_offset(),
         memory_tier: protocol::login_memory_tier(physical_memory_bytes),
         graphics_mode: u8::from(menu.settings_snapshot().0.value(SettingId::GraphicsMode) != 0),
         filter_profanity: menu.settings_snapshot().0.value(SettingId::FilterProfanity) != 0,
@@ -440,7 +440,7 @@ mod tests {
             r#"{"gui_scale_offset":-1}"#,
         )
         .unwrap();
-        let menu = MenuRuntime::new_with_layout(
+        let mut menu = MenuRuntime::new_with_layout(
             false,
             None,
             "Direct".to_owned(),
@@ -449,6 +449,12 @@ mod tests {
         );
         let settings = login_settings(&menu, None);
         assert_eq!(settings.gui_scale_offset, -1);
+        menu.sync_gui_scale(ui::DesktopGuiScale::for_window([1920, 1080]));
+        assert_eq!(login_settings(&menu, None).gui_scale_offset, -1);
+        for (percent, expected) in [(1, -2), (75, -1), (100, 0), (200, 0)] {
+            menu.set_gui_scale_percent(ui::GuiScalePercent::new(percent).unwrap());
+            assert_eq!(login_settings(&menu, None).gui_scale_offset, expected);
+        }
         assert_eq!(settings.input_mode, protocol::PlayerInputMode::Mouse);
         assert_eq!(
             settings.device_view_distance_chunks,

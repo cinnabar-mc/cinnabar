@@ -54,6 +54,52 @@ pub struct ActorGpuInstance {
     pub position_remainder: [f32; 3],
 }
 
+impl ActorGpuInstance {
+    /// Refreshes the draw's changing values while preserving the validated geometry and offsets.
+    pub(super) fn refresh(
+        &mut self,
+        submission: &super::ActorRigSubmission,
+        location: Option<super::ActorArtworkLocation>,
+        partial_tick: f32,
+    ) {
+        *self = Self {
+            world_from_actor: submission.world_from_actor,
+            texture_layer: submission.texture_layer,
+            partial_tick,
+            tint: submission.tint,
+            uv_anim: sanitized_uv_anim(submission.uv_anim),
+            light: submission.light,
+            overlay_rgba8: submission.overlay_rgba8,
+            multitexture_layers: location
+                .and_then(|location| location.multitexture)
+                .unwrap_or([u32::MAX; 2]),
+            material: submission.material.gpu_word(),
+            glint: submission.material.glint.parameters(),
+            dissolve_multiplier: if submission.material.dissolve_multiplier.is_finite() {
+                submission.material.dissolve_multiplier.max(0.0)
+            } else {
+                1.0
+            },
+            light_color_multiplier: if submission.material.light_color_multiplier.is_finite() {
+                submission.material.light_color_multiplier
+            } else {
+                1.0
+            },
+            mask_layers: [
+                submission.material.masks.glow_layer,
+                submission.material.masks.emissive_layer,
+            ],
+            mask_strength: if submission.material.masks.strength.is_finite() {
+                submission.material.masks.strength
+            } else {
+                0.0
+            },
+            position_remainder: finite_or_zero(submission.position_remainder),
+            ..*self
+        };
+    }
+}
+
 impl Default for ActorGpuInstance {
     fn default() -> Self {
         Self {

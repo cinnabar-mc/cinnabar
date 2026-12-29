@@ -120,32 +120,46 @@ fn selected_files_resolve_linked_parents_and_refuse_other_leaves() {
     let root = tempfile::tempdir().unwrap();
     let folder = root.path().join("folder");
     let file = folder.join("source");
+    let dotted = folder.join("source.");
     std::fs::create_dir(&folder).unwrap();
     std::fs::write(&file, b"abcd").unwrap();
+    std::fs::write(&dotted, b"efgh").unwrap();
     assert!(link(&folder, &root.path().join("parent"), true));
     assert!(link(&file, &root.path().join("leaf"), false));
     assert_eq!(
         read(&root.path().join("parent/source"), 4).unwrap(),
         b"abcd"
     );
+    assert_eq!(
+        read(&root.path().join("parent/source."), 4).unwrap(),
+        b"efgh"
+    );
+    for name in ["leaf", "folder", "parent", "missing"] {
+        assert!(open(&root.path().join(name)).is_err(), "{name}");
+    }
+    for path in ["", ".", "..", "/dev/null"] {
+        assert!(open(Path::new(path)).is_err(), "{path:?}");
+    }
+    // Linux refuses these leaves by itself, so only the message proves they never reach `openat`.
     for name in [
-        "leaf",
+        "/",
         "leaf/",
+        "leaf//",
         "leaf/.",
-        "folder",
+        "leaf/..",
         "folder/",
         "folder/..",
-        "parent",
         "parent/",
         "folder/source/",
         "folder/source/.",
         "parent/source/",
-        "missing",
     ] {
-        assert!(open(&root.path().join(name)).is_err(), "{name}");
-    }
-    for path in ["", ".", "..", "/", "/dev/null"] {
-        assert!(open(Path::new(path)).is_err(), "{path:?}");
+        let error = open(&root.path().join(name)).err();
+        assert_eq!(
+            error.map(|error| error.to_string()).as_deref(),
+            Some("source path must name a file"),
+            "{name}"
+        );
     }
 }
 

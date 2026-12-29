@@ -161,6 +161,7 @@ fn panel_categories_match_the_controls_rendered_by_each_section() {
 fn aliases_link_to_the_detailed_tab_once() {
     for (query, panel, id) in [
         ("zoom", SettingPanel::VideoCamera, SettingId::FieldOfView),
+        ("vsync", SettingPanel::VideoPerformance, SettingId::Vsync),
         ("brightness", SettingPanel::VideoGraphics, SettingId::Gamma),
         (
             "fps",
@@ -352,6 +353,7 @@ fn modified_slider_stays_editable_while_crossing_default() {
                 option: index,
                 fraction: 0.5,
                 mouse_input: true,
+                captured_track: None,
             });
         view.settings.slider_selected = (!pointer).then_some(index);
         for value in [75, 50, 25, 50] {

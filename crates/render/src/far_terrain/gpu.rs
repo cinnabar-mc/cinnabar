@@ -34,7 +34,7 @@ use far_terrain::{
 };
 use render_scene::{
     FarTerrainCapacity, FarTerrainResidency, FarTerrainScene,
-    far_terrain::{QUAD_BYTES, TILE_LAYER_BYTES, TILE_RECORD_BYTES},
+    far_terrain::{QUAD_BYTES, TILE_LAYER_BYTES, TILE_LAYER_ROWS, TILE_RECORD_BYTES},
 };
 
 use super::SHADER;
@@ -69,11 +69,12 @@ struct Resident {
     settled: bool,
 }
 
-/// One tile drawn this frame: its slot is the instance index the shader reads its record by.
+/// The low instance bit selects the presentation table. The remaining bits name the slot.
 #[derive(Clone)]
 pub(super) struct FarDraw {
     key: TileKey,
     pub(super) slot: u32,
+    pub(super) fading: bool,
     /// Its solid quads.
     pub(super) quads: Range<u32>,
     pub(super) translucent: Range<u32>,
@@ -615,14 +616,7 @@ impl FarTerrainGpu {
     }
 
     /// Writes only one admitted tile's geometry, record and colour layer.
-    fn upload(
-        &mut self,
-        queue: &RenderQueue,
-        mesh: &TileMesh,
-        slot: u32,
-        quads: &Range<u32>,
-        presentation: &[u8],
-    ) {
+    fn upload(&mut self, queue: &RenderQueue, mesh: &TileMesh, slot: u32, quads: &Range<u32>) {
         if !mesh.quads.is_empty() {
             let bytes: &[u8] = bytemuck::cast_slice(&mesh.quads);
             queue.profiled_write_buffer(&self.quads, u64::from(quads.start) * QUAD_BYTES, bytes);
@@ -634,7 +628,7 @@ impl FarTerrainGpu {
             u64::from(slot) * TILE_RECORD_BYTES,
             bytemuck::cast_slice(&record),
         );
-        handoff::write_colours(queue, &self.colours, mesh, slot, presentation);
+        handoff::write_rows(queue, &self.colours, slot, 0, &mesh.colours);
     }
 
     /// Takes a free layer and record slot, growing their resources within the ceiling.
@@ -647,8 +641,7 @@ impl FarTerrainGpu {
 
     /// Copies existing layers and records before publishing larger replacements.
     fn grow_slots(&mut self, device: &RenderDevice, queue: &RenderQueue, required: u32) {
-        let limit = self.ceiling(device).slots;
-        let slots = required.min(limit).max(1).next_power_of_two().min(limit);
+        let slots = self.ceiling(device).slots_for(required);
         if slots <= self.slots || self.growth_blocked {
             return;
         }
@@ -812,7 +805,7 @@ fn colour_texture(device: &RenderDevice, layers: u32) -> (Texture, TextureView) 
         label: Some("far terrain cell colours"),
         size: Extent3d {
             width: TILE_CELLS as u32,
-            height: TILE_CELLS as u32,
+            height: TILE_LAYER_ROWS as u32,
             depth_or_array_layers: layers,
         },
         mip_level_count: 1,

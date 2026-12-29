@@ -379,45 +379,72 @@ fn settings_long_choice_picker_owns_pointer_input_and_scroll_views() {
 }
 
 #[test]
-fn settings_gui_scale_is_one_slider_with_a_stop_per_modifier_at_every_width() {
-    let mut view = settings_view("accessibility_forced_index");
-    view.gui_scale_choices = ui::DesktopGuiScale::for_window([2560, 1440])
-        .choices()
-        .collect();
-    assert!(view.gui_scale_choices.len() > 2);
-    view.gui_scale_offset = view.gui_scale_choices[0].offset;
-    for width in [640.0, 1280.0] {
-        let mut tracks = Vec::new();
-        let (_, hits, _) = super::review_tests::paint(HashMap::new(), |canvas| {
-            settings::draw(
-                canvas,
-                &view,
-                [width, 2000.0],
-                &|_| None,
-                None,
-                &mut Default::default(),
-            )
-            .unwrap();
-            tracks.extend(
-                canvas
-                    .slider_tracks
-                    .iter()
-                    .filter(|(action, _, _)| matches!(action, MenuAction::SettingsScale(_)))
-                    .map(|(_, track, _)| *track),
-            );
-        });
-        let [track] = tracks[..] else {
-            panic!("the GUI-scale row draws exactly one slider track at width {width}");
+fn settings_gui_scale_has_200_hit_targets_and_an_unmarked_track() {
+    let view = settings_view("accessibility_forced_index");
+    for width in [320.0, 1280.0] {
+        let paint = |offsets| {
+            let mut tracks = Vec::new();
+            let (areas, hits, nodes) = super::review_tests::paint(offsets, |canvas| {
+                settings::draw(
+                    canvas,
+                    &view,
+                    [width, 2000.0],
+                    &|_| None,
+                    None,
+                    &mut Default::default(),
+                )
+                .unwrap();
+                tracks.extend(
+                    canvas
+                        .slider_tracks
+                        .iter()
+                        .filter(|(action, _, _)| matches!(action, MenuAction::SettingsScale(_)))
+                        .map(|(_, track, _)| *track),
+                );
+            });
+            let [track] = tracks[..] else {
+                panic!("the GUI-scale row draws exactly one slider track at width {width}");
+            };
+            (track, areas, hits, nodes)
         };
-        let stops: Vec<_> = view
-            .gui_scale_choices
-            .iter()
-            .map(|choice| {
-                let action = MenuAction::SettingsScale(choice.offset);
+        let (track, areas, _, _) = paint(HashMap::new());
+        let position = centre(track);
+        let area = areas
+            .into_iter()
+            .find(|area| (area.viewport.min().x()..area.viewport.max().x()).contains(&position.x()))
+            .expect("the slider belongs to a scrolling settings column");
+        let offset = (position.y() - centre(area.viewport).y()).clamp(0.0, area.max);
+        let (track, _, hits, nodes) = paint(HashMap::from([(area.key, offset)]));
+        let track_y = centre(track).y();
+        let rem = track.height() / 3.2;
+        let mark_size = [crate::theme::EDGE * rem, 1.2 * rem];
+        let has_tick = nodes.iter().any(|node| {
+            let bounds = node.bounds();
+            if !matches!(node.visual(), ui::UiVisual::Solid { color, .. } if *color == crate::theme::BORDER)
+                || (bounds.width() - mark_size[0]).abs() >= 0.001
+                || (bounds.height() - mark_size[1]).abs() >= 0.001
+            {
+                return false;
+            }
+            let (mut x, mut y) = (bounds.min().x(), centre(bounds).y());
+            let mut parent = node.parent();
+            while let Some(ancestor) = parent.and_then(|id| nodes.iter().find(|node| node.id() == id)) {
+                x += ancestor.bounds().min().x();
+                y += ancestor.bounds().min().y();
+                parent = ancestor.parent();
+            }
+            (track.min().x()..track.max().x()).contains(&x) && (track_y - y).abs() < 0.001
+        });
+        assert!(!has_tick, "the GUI-scale track has no intermediate ticks");
+        let stops: Vec<_> = (1..=200)
+            .map(|percent| {
+                let action = MenuAction::SettingsScale(ui::GuiScalePercent::new(percent).unwrap());
                 let bounds = hits
                     .iter()
                     .find_map(|(candidate, bounds)| (*candidate == action).then_some(*bounds))
-                    .expect("each GUI modifier has its own slider stop");
+                    .unwrap_or_else(|| {
+                        panic!("missing the {percent}% stop at width {width} on {track:?}")
+                    });
                 assert_eq!(hit(&hits, centre(bounds)), Some(action));
                 assert!(bounds.min().y() <= track.min().y() && bounds.max().y() >= track.max().y());
                 centre(bounds).x()
@@ -747,7 +774,7 @@ fn settings_language_scroll_reveals_the_last_language() {
 fn native_video_settings_exposes_all_vrr_choices() {
     use launcher::menu::settings_options::VRR_OPTION;
     let mut view = settings_view("video_forced_index");
-    view.settings.video_tab = VideoTab::Display;
+    view.settings.video_tab = VideoTab::Performance;
     let index = SETTINGS_OPTIONS
         .iter()
         .position(|option| option.name == VRR_OPTION.name)
@@ -1037,19 +1064,37 @@ fn video_render_resolution_slider_edits_every_integer_percentage() {
     }
 }
 
-/// The caption beside the frame-rate slider names its highest cap, then Unlimited.
+/// The caption reflects launch overrides without changing the saved choice.
 #[test]
-fn max_framerate_slider_captions_the_top_cap_and_unlimited() {
+fn max_framerate_slider_marks_unlimited_when_vsync_is_active() {
     use launcher::menu::settings_options::{FRAME_RATE_UNLIMITED, MAX_FIXED_FRAME_RATE, SettingId};
+    use render_api::VsyncMode::{Off, OffNoTearing, On};
     let index = SettingId::MaxFramerate.index();
     let size = [1280.0, 720.0];
     let mut view = settings_view("video_forced_index");
     let offsets = centered_option(&view, index, size);
-    for (value, caption) in [
-        (MAX_FIXED_FRAME_RATE, MAX_FIXED_FRAME_RATE.to_string()),
-        (FRAME_RATE_UNLIMITED, "Unlimited".to_owned()),
+    for (value, saved, forced, caption) in [
+        (
+            MAX_FIXED_FRAME_RATE,
+            On,
+            None,
+            MAX_FIXED_FRAME_RATE.to_string(),
+        ),
+        (FRAME_RATE_UNLIMITED, Off, None, "Unlimited".into()),
+        (FRAME_RATE_UNLIMITED, OffNoTearing, None, "Unlimited".into()),
+        (FRAME_RATE_UNLIMITED, On, None, "Unlimited (VSync)".into()),
+        (FRAME_RATE_UNLIMITED, On, Some(false), "Unlimited".into()),
+        (
+            FRAME_RATE_UNLIMITED,
+            Off,
+            Some(true),
+            "Unlimited (VSync)".into(),
+        ),
     ] {
-        Arc::make_mut(&mut view.settings_options).set(index, value);
+        let options = Arc::make_mut(&mut view.settings_options);
+        options.set(SettingId::Vsync.index(), saved as i32);
+        options.set(index, value);
+        view.vsync.forced = forced;
         let (_, _, nodes) = super::review_tests::paint(offsets.clone(), |canvas| {
             settings::draw(
                 canvas,
@@ -1064,7 +1109,7 @@ fn max_framerate_slider_captions_the_top_cap_and_unlimited() {
         assert!(
             nodes.iter().any(|node| matches!(node.visual(),
                 ui::UiVisual::Text { layout, .. }
-                    if layout.glyphs().iter().map(|glyph| glyph.codepoint).collect::<String>() == caption
+                    if layout.glyphs().iter().map(|glyph| glyph.codepoint).filter(|c| !c.is_whitespace()).eq(caption.chars().filter(|c| !c.is_whitespace()))
             )),
             "{caption}"
         );

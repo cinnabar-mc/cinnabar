@@ -521,3 +521,34 @@ fn interpolated_points_normals_and_motion_history_keep_dense_cpu_contract() {
         assert_eq!(source, untouched);
     }
 }
+
+#[test]
+fn transform_only_frames_keep_projected_offsets_and_validate_new_instances() {
+    let mut cache = BoneResidency::default();
+    let mut gpu = [Vec::new(), Vec::new()];
+    let first = frame(&[(1, 2), (2, 3)]);
+    let prepared = prepare(&mut cache, &first);
+    apply_and_compare(&cache, &prepared, &first, &mut gpu);
+    let mut source = frame(&[(2, 3), (1, 2)]);
+    let moved = prepare(&mut cache, &source);
+    apply_and_compare(&cache, &moved, &source, &mut gpu);
+    source.frame_generation += 5;
+    Arc::make_mut(&mut source.instances)[0].partial_tick = 0.875;
+    let next = prepare(&mut cache, &source);
+    assert!(Arc::ptr_eq(&next.manifest, &moved.manifest));
+    assert_eq!(next.uploaded_bytes(), 0);
+    assert_eq!(next.instances[0].previous_bone_base, 2);
+    apply_and_compare(&cache, &next, &source, &mut gpu);
+    let edited = cache
+        .prepare(&source, |instances| instances[0].material = 7)
+        .unwrap();
+    assert_eq!(edited.instances[0].material, 7);
+    assert_eq!(edited.instances[0].previous_bone_base, 2);
+    let mut broken = source.clone();
+    Arc::make_mut(&mut broken.instances)[0].current_bone_base = 1;
+    assert!(cache.prepare(&broken, |_| {}).is_none());
+    assert_eq!(
+        prepare(&mut cache, &source).uploaded_bytes(),
+        10 * ACTOR_BONE_MATRIX_BYTES
+    );
+}

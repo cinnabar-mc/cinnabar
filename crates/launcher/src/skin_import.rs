@@ -241,7 +241,7 @@ impl<T: AsRef<[u8]>> SkinPackReader<T> {
             &mut self.zip,
             &self.paths,
             &format!("{root}{}", entry.texture),
-            resource_pack::MAX_PACK_TEXTURE_BYTES as usize,
+            resource_pack::MAX_INLINE_TEXTURE_BYTES as usize,
         )?;
         let (geometry, animated_pack) = animation::prepare(
             &entry,
@@ -254,7 +254,7 @@ impl<T: AsRef<[u8]>> SkinPackReader<T> {
                     &mut self.zip,
                     &self.paths,
                     &format!("{root}{path}"),
-                    resource_pack::MAX_PACK_TEXTURE_BYTES as usize,
+                    resource_pack::MAX_INLINE_TEXTURE_BYTES as usize,
                 )
             },
         )?;

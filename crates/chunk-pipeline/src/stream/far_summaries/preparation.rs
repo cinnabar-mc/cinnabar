@@ -53,7 +53,7 @@ impl PreparedAssets {
             .waiting
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        if self.ready.get().is_none() {
+        if self.ready.get().is_none() && !waiting.iter().any(|entry| entry.same_channel(&tx)) {
             waiting.push(tx);
         }
     }

@@ -17,6 +17,16 @@ pub(super) fn mouth_open(actor: &dyn AnimatedActor) -> bool {
     flag(actor, HorseFlag::MouthOpen.wire_value())
 }
 
+/// How far a horse has reared one tick after `amount`, from 0 on its feet to 1 upright.
+#[must_use]
+pub fn step_rearing(amount: f32, standing: bool) -> f32 {
+    if standing {
+        (amount + (1.0 - amount) * 0.4 + 0.05).min(1.0)
+    } else {
+        (amount + (amount * amount * amount * 0.8 - amount) * 0.6 - 0.05).max(0.0)
+    }
+}
+
 /// Horse animation state survives geometry and controller changes within an actor lifetime.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct AnimationState {
@@ -55,12 +65,7 @@ impl AnimationState {
     }
 
     fn advance_observed(&mut self, standing: bool, start_tail: bool) {
-        let amount = self.stand_amount;
-        self.stand_amount = if standing {
-            (amount + (1.0 - amount) * 0.4 + 0.05).min(1.0)
-        } else {
-            (amount + (amount * amount * amount * 0.8 - amount) * 0.6 - 0.05).max(0.0)
-        };
+        self.stand_amount = step_rearing(self.stand_amount, standing);
         if start_tail {
             self.tail_ticks = 1;
         }

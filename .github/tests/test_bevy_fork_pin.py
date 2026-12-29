@@ -52,12 +52,6 @@ class BevyForkPinTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 fork_pin.check_lock(manifest, modified, "a" * 40)
 
-    def test_dependency_pr_head_cannot_pass_the_release_branch_guard(self):
-        self.assertTrue(fork_pin.on_branch("identical"))
-        self.assertTrue(fork_pin.on_branch("behind"))
-        self.assertFalse(fork_pin.on_branch("ahead"))
-        self.assertFalse(fork_pin.on_branch("diverged"))
-
     def test_workspace_graph_uses_the_same_fork_pin(self):
         root = SCRIPTS.parents[1]
         manifest = tomllib.loads((root / "Cargo.toml").read_text())

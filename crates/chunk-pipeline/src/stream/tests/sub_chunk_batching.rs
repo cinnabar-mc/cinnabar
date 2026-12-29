@@ -99,7 +99,7 @@ fn split_packet_rollback_preserves_demands_after_the_preferred_center_moves() {
     let first = stream.prepare_sub_chunk_request([255, 0, 0], 3).unwrap();
     assert_encoded_positions(&first, &[[-255, -4, 0]]);
     assert_eq!(first.receipt.members[0].demand, demands[0]);
-    stream.record_sub_chunk_request_transport_pending(&first);
+    stream.record_sub_chunk_request_transport_pending(&first, 0);
     let now = Instant::now();
     stream.acknowledge_sub_chunk_request_sent(&unsent_receipt, now);
     assert!(stream.requests.deadlines.is_empty());
@@ -117,7 +117,7 @@ fn split_packet_rollback_preserves_demands_after_the_preferred_center_moves() {
             .collect::<Vec<_>>(),
         demands[1..]
     );
-    stream.record_sub_chunk_request_transport_pending(&second);
+    stream.record_sub_chunk_request_transport_pending(&second, 0);
     stream.acknowledge_sub_chunk_request_sent(&second.receipt, now);
     assert_eq!(stream.requests.deadlines.len(), 3);
     assert_eq!(stream.pending_request_count(), 0);
@@ -168,7 +168,7 @@ fn grouped_sparse_members_keep_column_order_and_stop_before_reservation() {
     let batch = stream.prepare_sub_chunk_request([2, 0, -1], 8).unwrap();
     assert_eq!(positions(&batch), [[8, -4, -2], [8, -2, -2], [0, -2, 1]]);
     assert!(stream.prepare_sub_chunk_request([2, 0, -1], 8).is_none());
-    stream.record_sub_chunk_request_transport_pending(&batch);
+    stream.record_sub_chunk_request_transport_pending(&batch, 0);
     assert_eq!(stream.requests.transport.len(), 1);
     assert!(stream.requests.deadlines.is_empty());
     let sent_at = Instant::now();
@@ -225,7 +225,7 @@ fn column_positions(xs: std::ops::Range<i32>, heights: std::ops::Range<i32>) -> 
 
 /// Admits and confirms one packet, arming its members' deadlines.
 fn send(stream: &mut WorldStream, batch: &SubChunkRequestBatch, sent_at: Instant) {
-    stream.record_sub_chunk_request_transport_pending(batch);
+    stream.record_sub_chunk_request_transport_pending(batch, 0);
     stream.acknowledge_sub_chunk_request_sent(&batch.receipt, sent_at);
 }
 
@@ -251,7 +251,7 @@ fn maximum_intent_budget_drains_in_bounded_packets_without_loss() {
             batch.receipt.members.len(),
             SUB_CHUNK_REQUEST_DISPATCH_LIMIT
         );
-        stream.record_sub_chunk_request_transport_pending(&batch);
+        stream.record_sub_chunk_request_transport_pending(&batch, 0);
         sent.extend(positions(&batch));
     }
     assert_eq!(
@@ -272,7 +272,7 @@ fn tall_columns_split_at_the_dispatch_limit_and_keep_their_queue_place() {
 
     let first = stream.prepare_sub_chunk_request([0; 3], 16).unwrap();
     assert_encoded_positions(&first, &column_positions(0..8, 0..height));
-    stream.record_sub_chunk_request_transport_pending(&first);
+    stream.record_sub_chunk_request_transport_pending(&first, 0);
     assert_eq!(stream.pending_request_count(), 8);
 
     let second = stream.prepare_sub_chunk_request([0; 3], 16).unwrap();
@@ -302,7 +302,7 @@ fn overworld_burst_fills_whole_columns_and_restores_a_rejected_packet() {
             .prepare_sub_chunk_request([0; 3], usize::MAX)
             .unwrap();
         assert_eq!(positions(&batch), column_positions(expected, -4..20));
-        stream.record_sub_chunk_request_transport_pending(&batch);
+        stream.record_sub_chunk_request_transport_pending(&batch, 0);
     }
     assert_eq!(stream.pending_request_count(), 0);
 }
@@ -318,7 +318,7 @@ fn ready_columns_encode_the_packets_shared_with_the_headless_client() {
     for columns in [4, 1] {
         let batch = stream.prepare_sub_chunk_request([0; 3], 16).unwrap();
         assert_eq!(batch.receipt.members.len(), columns * 24);
-        stream.record_sub_chunk_request_transport_pending(&batch);
+        stream.record_sub_chunk_request_transport_pending(&batch, 0);
         let packet = protocol::request_sub_chunks(
             batch.receipt.dimension,
             batch.center,
@@ -488,7 +488,7 @@ fn overlapping_range_and_exact_retry_encode_one_attempt_per_current_slot() {
     assert_eq!(stream.pending_request_count(), 2);
     let batch = stream.prepare_sub_chunk_request([0; 3], 2).unwrap();
     assert_eq!(positions(&batch), [[0, -4, 0], [0, -3, 0]]);
-    stream.record_sub_chunk_request_transport_pending(&batch);
+    stream.record_sub_chunk_request_transport_pending(&batch, 0);
     assert_eq!(
         stream.requests.requested[&chunk][&-4].pending_transport_attempts,
         1
@@ -528,7 +528,7 @@ fn packet_splits_preserve_distant_columns_and_retire_other_dimensions() {
     let first = stream.prepare_sub_chunk_request([0; 3], 8).unwrap();
     assert_encoded_positions(&first, &[[near.x, -4, near.z]]);
     assert_eq!(stream.pending_request_count(), 3);
-    stream.record_sub_chunk_request_transport_pending(&first);
+    stream.record_sub_chunk_request_transport_pending(&first, 0);
     let second = stream.prepare_sub_chunk_request([0; 3], 8).unwrap();
     assert_encoded_positions(
         &second,
@@ -555,7 +555,7 @@ fn recentered_partial_replies_leave_the_missing_height_pending() {
     stream.enqueue_request(chunk, missing.y, 2, None);
     let batch = stream.prepare_sub_chunk_request([0, 124, 0], 1).unwrap();
     assert_encoded_positions(&batch, &[[0, -4, 0], [0, -3, 0]]);
-    stream.record_sub_chunk_request_transport_pending(&batch);
+    stream.record_sub_chunk_request_transport_pending(&batch, 0);
     let now = Instant::now();
     stream.acknowledge_sub_chunk_request_sent(&batch.receipt, now);
     apply_sub_chunk_result(&mut stream, answered, super::PreparedSubChunkResult::AllAir);
@@ -617,11 +617,11 @@ fn old_receipt_cannot_arm_a_recreated_slot_or_consume_a_new_packet() {
     let chunk = ChunkKey::new(0, 0, 0);
     stream.enqueue_request(chunk, -4, 1, None);
     let old = stream.prepare_sub_chunk_request([0; 3], 1).unwrap();
-    stream.record_sub_chunk_request_transport_pending(&old);
+    stream.record_sub_chunk_request_transport_pending(&old, 0);
     stream.requests.purge_columns(&BTreeSet::from([chunk]));
     stream.enqueue_request(chunk, -4, 1, None);
     let current = stream.prepare_sub_chunk_request([0; 3], 1).unwrap();
-    stream.record_sub_chunk_request_transport_pending(&current);
+    stream.record_sub_chunk_request_transport_pending(&current, 0);
     assert_ne!(
         old.receipt.members[0].demand,
         current.receipt.members[0].demand
@@ -647,12 +647,16 @@ fn early_reply_and_member_retirement_do_not_rearm_completed_positions() {
     stream.enqueue_request(a, -4, 2, None);
     stream.enqueue_request(b, -4, 1, None);
     let batch = stream.prepare_sub_chunk_request([0; 3], 2).unwrap();
-    stream.record_sub_chunk_request_transport_pending(&batch);
+    stream.record_sub_chunk_request_transport_pending(&batch, 0);
     let admitted = SubChunkKey::from_chunk(a, -4);
-    stream.record_sub_chunk_reply_admission(&protocol::SubChunkReplyAdmissionEvent {
-        dimension: 0,
-        positions: vec![[admitted.x, admitted.y, admitted.z]],
-    });
+    stream.record_sub_chunk_reply_admission(
+        0,
+        &protocol::SubChunkReplyAdmissionEvent {
+            cache_reply_id: 0,
+            dimension: 0,
+            positions: vec![[admitted.x, admitted.y, admitted.z]],
+        },
+    );
     stream.complete_requested_sub_chunk(SubChunkKey::from_chunk(a, -3), true);
     stream.requests.purge_columns(&BTreeSet::from([b]));
     stream.acknowledge_sub_chunk_request_sent(&batch.receipt, Instant::now());
@@ -677,14 +681,14 @@ fn transient_reply_before_write_confirmation_does_not_arm_the_answered_attempt()
     let key = SubChunkKey::from_chunk(chunk, -4);
     stream.enqueue_request(chunk, -4, 1, None);
     let initial = stream.prepare_sub_chunk_request([0; 3], 1).unwrap();
-    stream.record_sub_chunk_request_transport_pending(&initial);
+    stream.record_sub_chunk_request_transport_pending(&initial, 0);
     apply_sub_chunk_result(
         &mut stream,
         key,
         PreparedSubChunkResult::Unavailable(SubChunkUnavailable::ChunkNotFound),
     );
     let retry = stream.prepare_sub_chunk_request([0; 3], 1).unwrap();
-    stream.record_sub_chunk_request_transport_pending(&retry);
+    stream.record_sub_chunk_request_transport_pending(&retry, 0);
     let now = Instant::now();
     stream.acknowledge_sub_chunk_request_sent(&initial.receipt, now);
     assert!(stream.requests.deadlines.is_empty());
@@ -701,21 +705,25 @@ fn mixed_confirmed_timeout_and_pending_retry_keep_local_reply_correlation() {
     let key = SubChunkKey::from_chunk(chunk, -4);
     stream.enqueue_request(chunk, key.y, 1, None);
     let initial = stream.prepare_sub_chunk_request([0; 3], 1).unwrap();
-    stream.record_sub_chunk_request_transport_pending(&initial);
+    stream.record_sub_chunk_request_transport_pending(&initial, 0);
     let sent_at = Instant::now();
     stream.acknowledge_sub_chunk_request_sent(&initial.receipt, sent_at);
     let expired_at = sent_at + SUB_CHUNK_RESPONSE_TIMEOUT;
     stream.expire_sub_chunk_deadlines(expired_at);
     let retry = stream.prepare_sub_chunk_request([0; 3], 1).unwrap();
-    stream.record_sub_chunk_request_transport_pending(&retry);
+    stream.record_sub_chunk_request_transport_pending(&retry, 0);
     let pending = stream.requests.requested[&chunk][&key.y];
     assert_eq!(pending.confirmed_attempts, 1);
     assert_eq!(pending.pending_transport_attempts, 1);
 
-    stream.record_sub_chunk_reply_admission(&protocol::SubChunkReplyAdmissionEvent {
-        dimension: key.dimension,
-        positions: vec![[key.x, key.y, key.z]],
-    });
+    stream.record_sub_chunk_reply_admission(
+        0,
+        &protocol::SubChunkReplyAdmissionEvent {
+            cache_reply_id: 0,
+            dimension: key.dimension,
+            positions: vec![[key.x, key.y, key.z]],
+        },
+    );
     apply_sub_chunk_result(
         &mut stream,
         key,
@@ -750,7 +758,7 @@ fn dimension_reset_and_replacement_stream_reject_old_receipts_and_rollback() {
     let chunk = ChunkKey::new(0, 0, 0);
     stream.enqueue_request(chunk, -4, 1, None);
     let old = stream.prepare_sub_chunk_request([0; 3], 1).unwrap();
-    stream.record_sub_chunk_request_transport_pending(&old);
+    stream.record_sub_chunk_request_transport_pending(&old, 0);
     stream
         .submit(
             1,
@@ -771,7 +779,7 @@ fn dimension_reset_and_replacement_stream_reject_old_receipts_and_rollback() {
     let mut replacement = request_stream();
     replacement.enqueue_request(chunk, -4, 1, None);
     let packet = replacement.prepare_sub_chunk_request([0; 3], 1).unwrap();
-    replacement.record_sub_chunk_request_transport_pending(&packet);
+    replacement.record_sub_chunk_request_transport_pending(&packet, 0);
     replacement.acknowledge_sub_chunk_request_sent(&old_receipt, Instant::now());
     assert!(replacement.requests.deadlines.is_empty());
     assert_eq!(replacement.requests.transport.len(), 1);
@@ -982,4 +990,163 @@ fn publication_distinguishes_ready_from_transport_pending_requests() {
     assert_eq!(stream.pending_request_count(), 0);
     assert_eq!(stream.requests.transport.len(), 0);
     assert_eq!(stream.stats.publication_stages.requests_sent, 1);
+}
+
+/// The upper packet must neither replace the lower demand nor publish a half-column.
+#[test]
+fn tall_dimension_requests_share_completion_across_packet_origins() {
+    for height in [
+        MAX_SUB_CHUNK_COLUMN_HEIGHT + 1,
+        world::MAX_COLUMN_SUB_CHUNKS,
+    ] {
+        let mut stream = request_stream();
+        let range = DimensionRange {
+            base_sub_chunk_y: -128,
+            sub_chunk_count: height,
+        };
+        stream.set_start_game_overworld_range(range);
+        let chunk = ChunkKey::new(0, 0, 0);
+        stream
+            .submit(
+                1,
+                WorldEvent::LevelChunk(LevelChunkEvent {
+                    dimension: 0,
+                    x: 0,
+                    z: 0,
+                    mode: LevelChunkMode::LimitlessRequests,
+                    payload: Vec::new(),
+                }),
+            )
+            .unwrap();
+        complete_pending_decode_jobs(&mut stream);
+        assert_eq!(stream.outstanding_sub_chunk_count(), height);
+        let first = stream
+            .prepare_sub_chunk_request([0; 3], usize::MAX)
+            .unwrap();
+        let split = range.base_sub_chunk_y + MAX_SUB_CHUNK_COLUMN_HEIGHT as i32;
+        let end = range.base_sub_chunk_y + height as i32;
+        assert_encoded_positions(
+            &first,
+            &column_positions(0..1, range.base_sub_chunk_y..split),
+        );
+        send(&mut stream, &first, Instant::now());
+        let upper = stream
+            .prepare_sub_chunk_request([0; 3], usize::MAX)
+            .unwrap();
+        assert_encoded_positions(&upper, &column_positions(0..1, split..end));
+        assert_ne!(upper.center, first.center);
+        stream.retry_sub_chunk_request_front(upper).unwrap();
+        let upper = stream
+            .prepare_sub_chunk_request([0; 3], usize::MAX)
+            .unwrap();
+        send(&mut stream, &upper, Instant::now());
+        for batch in [&upper, &first] {
+            assert!(!stream.authority.terrain().is_chunk_loaded(chunk));
+            for [x, y, z] in positions(batch) {
+                apply_sub_chunk_result(
+                    &mut stream,
+                    SubChunkKey::new(0, x, y, z),
+                    PreparedSubChunkResult::AllAir,
+                );
+            }
+        }
+        assert!(stream.authority.terrain().is_chunk_loaded(chunk));
+        assert_eq!(stream.outstanding_sub_chunk_count(), 0);
+        assert!(stream.requests.deadlines.is_empty());
+    }
+}
+
+/// A transient refusal must wait for capacity without spending a retry or creating air.
+#[test]
+fn full_retry_queues_keep_refused_heights_pending() {
+    let mut stream = request_stream();
+    let key = SubChunkKey::new(0, 0, -4, 0);
+    stream.enqueue_request(key.chunk(), key.y, 1, None);
+    let batch = stream.prepare_sub_chunk_request([0; 3], 1).unwrap();
+    let now = Instant::now();
+    send(&mut stream, &batch, now);
+    for sequence in 0..OUTBOUND_REQUEST_CAPACITY as u64 {
+        stream.requests.queue.reserve(sequence);
+    }
+    for x in 1..=DEFERRED_RETRY_CAPACITY as i32 {
+        let other = ChunkKey::new(0, x, 0);
+        stream
+            .requests
+            .deferred_retries
+            .push_back(PendingSubChunkRequest::new(other, key.y, 1, 0).unwrap());
+    }
+    refuse(&mut stream, key);
+    assert_eq!(
+        stream.requests.demand(key),
+        Some(batch.receipt.members[0].demand)
+    );
+    assert!(!stream.residency.known_air.contains(&key));
+    assert!(stream.requests.recoveries.is_empty());
+    assert_eq!(stream.stats().normalization_errors, 0);
+    assert_eq!(stream.stats().sub_chunk_retries_scheduled, 0);
+    for sequence in 0..OUTBOUND_REQUEST_CAPACITY as u64 {
+        stream.requests.queue.cancel_reservation(sequence);
+    }
+    stream.expire_sub_chunk_deadlines(now + SUB_CHUNK_RESPONSE_TIMEOUT);
+    let retry = stream.prepare_sub_chunk_request([0; 3], 1).unwrap();
+    assert_eq!(retry.receipt.members, batch.receipt.members);
+    assert_eq!(stream.stats().sub_chunk_retries_scheduled, 1);
+    assert_eq!(stream.stats().sub_chunk_timeouts, 0);
+}
+
+/// Only the first segment can rely on the column's reservation.
+#[test]
+fn tall_column_recovery_keeps_the_suffix_when_the_last_slot_is_reserved() {
+    let mut stream = request_stream();
+    let chunk = ChunkKey::new(0, 1, 0);
+    let range = DimensionRange {
+        base_sub_chunk_y: -128,
+        sub_chunk_count: world::MAX_COLUMN_SUB_CHUNKS,
+    };
+    stream.set_start_game_overworld_range(range);
+    for sequence in 0..OUTBOUND_REQUEST_CAPACITY as u64 {
+        stream.requests.queue.reserve(sequence);
+    }
+    stream.enqueue_request(
+        chunk,
+        range.base_sub_chunk_y,
+        range.sub_chunk_count,
+        Some(0),
+    );
+    assert_eq!(
+        stream.pending_request_work_count(),
+        OUTBOUND_REQUEST_CAPACITY
+    );
+    let first = stream
+        .prepare_sub_chunk_request([0; 3], usize::MAX)
+        .unwrap();
+    assert_eq!(first.receipt.members.len(), MAX_SUB_CHUNK_COLUMN_HEIGHT);
+    stream.retry_sub_chunk_request_front(first).unwrap();
+    for sequence in 1..OUTBOUND_REQUEST_CAPACITY as u64 {
+        stream.requests.queue.cancel_reservation(sequence);
+    }
+    let requests = stream.take_requests();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].demand, requests[1].demand);
+    let ys: Vec<_> = requests
+        .into_iter()
+        .flat_map(|request| request.keys().map(|key| key.y))
+        .collect();
+    assert_eq!(ys, (-128..128).collect::<Vec<_>>());
+    stream.requests.purge_columns(&BTreeSet::from([chunk]));
+    stream.enqueue_exact_recovery_requests(chunk, range, &ys, None);
+    let first = stream
+        .prepare_sub_chunk_request([0; 3], usize::MAX)
+        .unwrap();
+    let second = stream
+        .prepare_sub_chunk_request([0; 3], usize::MAX)
+        .unwrap();
+    assert_ne!(first.center, second.center);
+    assert_eq!(
+        first.receipt.members[0].demand,
+        second.receipt.members[0].demand
+    );
+    assert_eq!(positions(&first), column_positions(1..2, -128..0));
+    assert_eq!(positions(&second), column_positions(1..2, 0..128));
+    assert_eq!(stream.outstanding_sub_chunk_count(), range.sub_chunk_count);
 }

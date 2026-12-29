@@ -208,6 +208,7 @@ fn release_local_terrain(
         UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap();
     let (network, _receiver) =
         NetworkHandle::<PackApplication>::with_command_capacity(command_capacity);
+    client_world.session_mut().joining = true;
     let transfer = &mut client_world.session_mut().dimension_transfer;
     transfer.begin(
         runtime.session_id(),
@@ -273,5 +274,7 @@ fn release_local_terrain(
         presentation.startup_mut().completion_queued(),
         completion_queued
     );
+    // The player moves once the client's report of being loaded is on its way.
+    assert_eq!(client_world.session_mut().joining, !completion_queued);
     assert!(fatal_error.is_none());
 }

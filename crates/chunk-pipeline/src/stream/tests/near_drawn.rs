@@ -284,24 +284,17 @@ fn section_membership_stamps_track_insert_remove_replace_and_retire() {
         assert_ne!(next.0, stamp.0);
         assert_ne!(next.1, stamp.1);
         stamp = next;
+        let expected: BTreeSet<_> = expected.iter().copied().collect();
+        let sections: BTreeSet<_> = stream.terrain_publication_sections().collect();
+        assert_eq!(sections, expected);
         let target = stream.terrain_publication_target(32);
+        let required = target.near.get(&a.chunk());
         assert_eq!(
-            *target.retained,
+            required
+                .into_iter()
+                .flat_map(|keys| keys.keys().copied())
+                .collect::<BTreeSet<_>>(),
             expected
-                .iter()
-                .copied()
-                .collect::<std::collections::HashSet<_>>()
-        );
-        assert_eq!(
-            target
-                .near
-                .get(&a.chunk())
-                .map(|keys| keys
-                    .keys()
-                    .copied()
-                    .collect::<std::collections::HashSet<_>>())
-                .unwrap_or_default(),
-            *target.retained
         );
     };
     stream.record_known_air(b);
@@ -575,7 +568,6 @@ fn updated_targets_match_full_reads_through_residency_and_detail_changes() {
         let target = stream.update_terrain_publication_target(&mut maps, 32);
         let full = stream.terrain_publication_target(32);
         assert_eq!(target.near, full.near, "step {step}, action {action}");
-        assert_eq!(target.retained, full.retained, "step {step}");
         assert_eq!(target.centre, full.centre, "step {step}");
         required += target.near.len();
         held.push_back((target, full));
@@ -586,7 +578,6 @@ fn updated_targets_match_full_reads_through_residency_and_detail_changes() {
         }
         for (target, full) in &held {
             assert_eq!(target.near, full.near, "a held target changed at {step}");
-            assert_eq!(target.retained, full.retained, "step {step}");
         }
     }
     assert!(required > 0, "near terrain was required at some step");
@@ -607,9 +598,7 @@ fn updated_targets_match_full_reads_through_residency_and_detail_changes() {
         stream.current_dimension() == 1
     });
     let target = stream.update_terrain_publication_target(&mut maps, 32);
-    let full = stream.terrain_publication_target(32);
     assert!(target.near.is_empty());
-    assert_eq!(target.retained, full.retained);
 }
 
 /// One remeshed or added section must cost the same whatever else is loaded.
@@ -646,7 +635,6 @@ fn target_updates_visit_only_changed_columns() {
 
         let steady = stream.update_terrain_publication_target(&mut maps, 32);
         assert!(Arc::ptr_eq(&steady.near, &held[1].near));
-        assert!(Arc::ptr_eq(&steady.retained, &held[1].retained));
 
         let revision = stream.mark_dirty_exact(edited, Instant::now());
         let _ = crate::stream::column_set::take_visited_keys();
@@ -655,10 +643,6 @@ fn target_updates_visit_only_changed_columns() {
         let visited = crate::stream::column_set::take_visited_keys();
         assert_eq!(remeshed.near.len(), count as usize);
         assert_eq!(remeshed.near[&edited.chunk()][&edited], revision);
-        assert!(
-            Arc::ptr_eq(&remeshed.retained, &held[1].retained),
-            "a remesh keeps section membership"
-        );
         work.push((visited, allocations));
     }
     assert_eq!(work[0], work[1], "unrelated columns grew the update");

@@ -1,84 +1,45 @@
-//! Compact preview tiles for removable local cosmetics.
+//! The cosmetics gallery: named preview tiles grouped by catalog collection.
 
 use super::{command, enabled, library};
 use crate::{
     icons::{self, Icon},
     motion::{Kind, mix, opacity},
     paint::{Bounds, Canvas},
-    theme::{self, CAPTION, EDGE, TEXT, TEXT_DIMMER},
-    widgets::{self, Variant},
+    theme::{self, CAPTION, EDGE, SECTION_HEADER, TEXT, TEXT_DIMMER},
+    widgets,
 };
-use launcher::{dressing_room::Action, menu::MenuView};
+use launcher::{
+    dressing_room::{CosmeticCategory, CosmeticCollection, DressingRoomSection, gallery_action},
+    menu::MenuView,
+};
 use ui_engine::engine::screen::PaintError;
 
-/// Paints fixed-size square previews, wrapping without stretching sparse collections.
+/// Narrowest tile; wider columns share the remaining width.
+const TILE_WIDTH: f32 = 12.0;
+const TILE_HEIGHT: f32 = 13.4;
+const NAME_HEIGHT: f32 = 2.8;
+
+/// Paints each collection's heading and tiles; returns the bottom of the gallery.
 pub(super) fn collection(
     canvas: &mut Canvas<'_>,
     view: &MenuView,
-    b: Bounds,
+    [left, mut y, right, _]: Bounds,
     viewport: Bounds,
     preview: &mut super::PreviewArea,
 ) -> Result<f32, PaintError> {
-    let [left, top, right, _] = b;
-    let side = canvas.r(12.8).min(right - left);
-    let gap = canvas.r(1.2);
-    let control_width = side.min((right - left - gap) * 0.5);
-    let anchor = [left, top, left + control_width, top + canvas.r(4.4)];
-    super::filter::button(canvas, view, anchor)?;
-    preview.filter_anchor = Some(anchor);
-    let remove_left = anchor[2] + gap;
-    widgets::button(
-        canvas,
-        view,
-        [
-            remove_left,
-            top,
-            remove_left + control_width,
-            top + canvas.r(4.4),
-        ],
-        if view
-            .dressing_room
-            .selected_cosmetics
-            .values()
-            .all(Option::is_none)
-        {
-            Variant::Primary
+    let gap = canvas.r(0.8);
+    let columns = (((right - left + gap) / (canvas.r(TILE_WIDTH) + gap)).floor() as usize).max(2);
+    let width = (right - left - gap * (columns - 1) as f32) / columns as f32;
+    let height = canvas.r(TILE_HEIGHT);
+    let collections = view.dressing_room.cosmetic_collections();
+    if collections.is_empty() {
+        let message = if view.dressing_room.owned_cosmetics_only {
+            "You don't own any cosmetics here yet."
         } else {
-            Variant::Secondary
-        },
-        "Remove all",
-        enabled(view).then_some(command(Action::SelectCosmetic(None))),
-    )?;
-    let y = top + canvas.r(6.0);
-    let columns = (((right - left + gap) / (side + gap)).floor() as usize).max(1);
-    let items = cosmetics::Item::all();
-    let mut count: usize = 0;
-    for (slot, (index, hat)) in items
-        .iter()
-        .enumerate()
-        .filter(|(_, item)| {
-            view.dressing_room
-                .cosmetic_category
-                .includes_slot(&item.descriptor().slot)
-        })
-        .enumerate()
-    {
-        let x = left + (slot % columns) as f32 * (side + gap);
-        let y = y + (slot / columns) as f32 * (side + gap);
-        let bounds = [x, y, x + side, y + side];
-        if bounds[0] < viewport[2]
-            && bounds[2] > viewport[0]
-            && bounds[1] < viewport[3]
-            && bounds[3] > viewport[1]
-        {
-            preview.visible_cosmetics.push(index);
-        }
-        tile(canvas, view, bounds, *hat)?;
-        count += 1;
-    }
-    if count == 0 {
+            "No cosmetics in this category."
+        };
         let height = canvas.text(
-            "No cosmetics in this category.",
+            message,
             [left, y],
             right - left,
             CAPTION,
@@ -87,81 +48,139 @@ pub(super) fn collection(
         )?;
         return Ok(y + height);
     }
-    Ok(y + count.div_ceil(columns) as f32 * (side + gap))
+    for collection in &collections {
+        heading(canvas, collection, [left, y, right])?;
+        y += canvas.r(3.0);
+        for (slot, (index, item)) in collection.items.iter().enumerate() {
+            let bounds = library::cell(left, y, width, height, gap, columns, slot);
+            let action = gallery_action(*item);
+            if library::scrolled_off(canvas, view, bounds, viewport, action)? {
+                continue;
+            }
+            preview.visible_cosmetics.push(*index);
+            tile(canvas, view, bounds, *item)?;
+        }
+        y += collection.items.len().div_ceil(columns) as f32 * (height + gap) + canvas.r(1.2);
+    }
+    Ok(y)
 }
 
-/// Keeps unowned previews visible behind a dim veil and lock, without wear targets.
-fn tile(
+/// Requests thumbnails for the worn and described items even when their tiles are scrolled away.
+pub(super) fn keep_thumbnails(view: &MenuView, preview: &mut super::PreviewArea) {
+    let room = &view.dressing_room;
+    if room.section != DressingRoomSection::Cosmetics {
+        return;
+    }
+    let items = cosmetics::Item::all();
+    let shown = CosmeticCategory::slots()
+        .filter_map(|category| room.worn_cosmetic(category))
+        .chain(room.described_cosmetic());
+    for item in shown {
+        if let Some(index) = items.iter().position(|entry| *entry == item)
+            && !preview.visible_cosmetics.contains(&index)
+        {
+            preview.visible_cosmetics.push(index);
+        }
+    }
+}
+
+fn heading(
+    canvas: &mut Canvas<'_>,
+    collection: &CosmeticCollection,
+    [left, y, right]: [f32; 3],
+) -> Result<(), PaintError> {
+    let count = format!("{} of {} owned", collection.owned, collection.total);
+    let width = canvas.measure(&count, CAPTION)?.min((right - left) * 0.5);
+    canvas.text_line(
+        &collection.name.to_uppercase(),
+        [left, y],
+        right - left - width - canvas.r(0.8),
+        SECTION_HEADER,
+        TEXT,
+    )?;
+    canvas.text_line(&count, [right - width, y], width, CAPTION, TEXT_DIMMER)?;
+    Ok(())
+}
+
+/// Owned tiles equip on activation; unowned ones stay dimmed and only show their details.
+pub(super) fn tile(
     canvas: &mut Canvas<'_>,
     view: &MenuView,
     b: Bounds,
-    hat: cosmetics::Item,
+    item: cosmetics::Item,
 ) -> Result<(), PaintError> {
-    let action = command(Action::SelectCosmetic(Some(hat)));
-    let owned = hat.is_owned();
-    let interactive = enabled(view) && owned;
-    let selected = owned
-        && view
-            .dressing_room
-            .selected_cosmetics
-            .get(&hat.descriptor().slot)
-            .and_then(|value| value.as_deref())
-            == Some(hat.id());
-    let state = canvas.interaction(view, interactive.then_some(action));
-    let motion = canvas.feedback(state, interactive, selected, Kind::Surface);
+    let room = &view.dressing_room;
+    let action = command(gallery_action(item));
+    let owned = item.is_owned();
+    let worn = room.is_wearing(item);
+    let state = canvas.interaction(view, Some(action));
+    let motion = canvas.feedback(state, enabled(view), worn, Kind::Surface);
     let role = canvas.role(theme::NEUTRAL);
     canvas.fill(
         b,
         motion.color(role.fill, role.hovered, canvas.role(theme::NEUTRAL80).fill),
     )?;
+    let border = if room.inspected_cosmetic == Some(item) {
+        TEXT_DIMMER
+    } else {
+        canvas.appearance.surface(theme::BORDER)
+    };
     canvas.frame(
         b,
         EDGE,
-        mix(
-            canvas.appearance.surface(theme::BORDER),
-            theme::PRIMARY_ROLE.fill,
-            motion.selected,
-        ),
+        mix(border, theme::PRIMARY_ROLE.fill, motion.selected),
     )?;
     canvas.specular(b, theme::BEVEL_LIGHT, theme::BEVEL_DARK)?;
-    let pad = canvas.r(1.2);
-    if let Some(icon) = canvas
-        .artwork
-        .and_then(|art| art.get(&hat.thumbnail_key()))
-        .copied()
-    {
-        library::thumbnail(
-            canvas,
-            icon,
-            [b[0] + pad, b[1] + pad, b[2] - pad, b[3] - pad],
-        )?;
-    }
+    let pad = canvas.r(0.8);
+    let name_top = b[3] - canvas.r(NAME_HEIGHT);
+    let image = [b[0] + pad, b[1] + pad, b[2] - pad, name_top];
+    thumbnail(canvas, item, image)?;
     if !owned {
-        canvas.fill(b, opacity(role.fill, 0.72))?;
-        let side = canvas.r(3.6);
+        canvas.fill(image, opacity(role.fill, 0.55))?;
+    }
+    let width = b[2] - b[0] - pad * 2.0;
+    let style = widgets::fitted(canvas, item.name(), width, CAPTION)?;
+    let color = if owned { TEXT } else { TEXT_DIMMER };
+    let name = [b[0] + pad, name_top, b[2] - pad, b[3] - canvas.r(0.4)];
+    if canvas.measure(item.name(), style)? > width {
+        canvas.text_line_vertically_centred(item.name(), name, style, color)?;
+    } else {
+        canvas.text_centred(item.name(), name, style, color, false)?;
+    }
+    let badge = if !owned {
+        Some((Icon::Lock, canvas.appearance.surface(theme::BORDER)))
+    } else if worn {
+        Some((Icon::Check, theme::PRIMARY_ROLE.fill))
+    } else {
+        None
+    };
+    if let Some((icon, fill)) = badge {
+        let side = canvas.r(2.8);
         let badge = [b[2] - side, b[1], b[2], b[1] + side];
-        canvas.fill(badge, canvas.appearance.surface(theme::BORDER))?;
-        icons::draw(
-            canvas,
-            Icon::Lock,
-            [badge[0] + canvas.r(0.6), badge[1] + canvas.r(0.6)],
-            TEXT,
-        )?;
-    } else if selected {
-        let badge = [b[2] - canvas.r(2.8), b[1], b[2], b[1] + canvas.r(2.8)];
-        canvas.fill(badge, theme::PRIMARY_ROLE.fill)?;
-        icons::draw(
-            canvas,
-            Icon::Check,
-            [badge[0] + canvas.r(0.6), badge[1] + canvas.r(0.6)],
-            TEXT,
-        )?;
+        canvas.fill(badge, fill)?;
+        icons::draw_centred(canvas, icon, badge, TEXT)?;
     }
     if motion.focus > 0.0 {
         canvas.frame(b, EDGE, opacity(theme::OUTLINE, motion.focus))?;
     }
-    if interactive {
+    if enabled(view) {
         canvas.hit(action, b)?;
     }
     Ok(())
+}
+
+/// Paints an item's cached preview, or nothing until it is ready.
+pub(super) fn thumbnail(
+    canvas: &mut Canvas<'_>,
+    item: cosmetics::Item,
+    b: Bounds,
+) -> Result<(), PaintError> {
+    let icon = canvas
+        .artwork
+        .and_then(|art| art.get(&item.thumbnail_key()))
+        .copied();
+    match icon {
+        Some(icon) => library::thumbnail(canvas, icon, b),
+        None => Ok(()),
+    }
 }

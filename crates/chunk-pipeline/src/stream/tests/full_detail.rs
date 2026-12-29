@@ -154,6 +154,103 @@ fn promotion_hands_over_only_after_upload() {
     assert!(drawn(&stream, 5));
 }
 
+/// Air published past the radius stays published on promotion: only its light is solved again,
+/// so near terrain takes the column as soon as its geometry uploads.
+#[test]
+fn promotion_relights_settled_air_without_publishing_it_again() {
+    let mut stream = stream();
+    let column = ChunkKey::new(0, 5, 0);
+    stream.set_full_detail_radius(Some(1));
+    stream
+        .submit(1, inline_block_entity_event(column.x, 7, Vec::new()))
+        .unwrap();
+    complete_pending_decode_jobs(&mut stream);
+    stream.dispatch_mesh_jobs_with_limits([8.0; 3], 0, 64);
+    for change in stream.take_mesh_changes() {
+        let WorldMeshChange::Remove {
+            key,
+            generation,
+            dirty_since,
+            ..
+        } = change
+        else {
+            panic!("a far column publishes only its air");
+        };
+        stream.acknowledge_mesh_upload(key, generation, dirty_since, dirty_since);
+    }
+    assert!(stream.mesh.air_removals.is_empty());
+    let air: BTreeMap<_, _> = stream
+        .sections(column)
+        .filter(|key| stream.has_settled_air_publication(*key))
+        .map(|key| (key, stream.mesh.sections.applied_generation(key).unwrap()))
+        .collect();
+    assert!(air.len() > 1, "the far column published its air");
+    assert!(
+        air.keys()
+            .all(|key| !stream.lighting.jobs.pending.contains_key(key)),
+        "far air is not lit"
+    );
+
+    stream.set_full_detail_radius(Some(6));
+
+    assert!(!drawn(&stream, column.x), "its geometry is not up yet");
+    assert!(
+        stream.mesh.air_removals.is_empty(),
+        "no air is queued again"
+    );
+    let target = stream.terrain_publication_target(32);
+    for (&key, &generation) in &air {
+        assert!(
+            stream.has_settled_air_publication(key),
+            "{key:?} is published again"
+        );
+        assert_eq!(
+            target.near[&column][&key], generation,
+            "the renderer already holds this receipt"
+        );
+        assert!(
+            stream.lighting.jobs.pending.contains_key(&key),
+            "{key:?} is not relit"
+        );
+    }
+    let uploaded = upload(&mut stream, column.x);
+    assert!(!uploaded.is_empty());
+    assert!(uploaded.iter().all(|key| !air.contains_key(key)));
+    assert!(drawn(&stream, column.x));
+}
+
+/// Air that turned solid past the radius was never meshed, so its old receipt cannot complete
+/// a promoted column.
+#[test]
+fn far_air_that_turned_solid_waits_for_its_mesh() {
+    let mut stream = stream();
+    let column = ChunkKey::new(0, 5, 0);
+    stream.set_full_detail_radius(Some(1));
+    stream
+        .submit(1, inline_block_entity_event(column.x, 7, Vec::new()))
+        .unwrap();
+    complete_pending_decode_jobs(&mut stream);
+    upload(&mut stream, column.x);
+    let key = stream
+        .sections(column)
+        .find(|key| stream.has_settled_air_publication(*key))
+        .unwrap();
+    stream
+        .authority
+        .commit_sub_chunk(key, uniform_sub_chunk(7))
+        .unwrap();
+    stream.sync_resident(key);
+    stream.mark_changed(key, Instant::now());
+
+    stream.set_full_detail_radius(Some(6));
+
+    assert!(stream.mesh_requires_geometry(key));
+    assert!(stream.mesh.revisions.dirty(key).is_some());
+    let solid = upload(&mut stream, column.x);
+    assert!(solid.contains(&key));
+    assert!(drawn(&stream, column.x));
+}
+
 /// A block change past full detail re-summarises the column for far terrain.
 #[test]
 fn changes_past_full_detail_refresh_the_summary() {
@@ -172,7 +269,14 @@ fn changes_past_full_detail_refresh_the_summary() {
         .next()
         .expect("a resident section");
     stream.mark_changed_sources([key], Instant::now());
-    assert!(stream.far_terrain.pending.contains(&ChunkKey::new(0, 5, 0)));
+    assert!(
+        stream
+            .far_terrain
+            .pending
+            .column(ChunkKey::new(0, 5, 0))
+            .next()
+            .is_some()
+    );
 }
 
 /// Lifting the limit meshes columns that are still arriving, not only complete ones.
@@ -395,8 +499,8 @@ fn covered_columns_always_keep_a_drawer() {
     let mut far_on = true;
     let mut far_summaries: HashSet<ChunkKey> = HashSet::new();
     let mut covered: HashSet<ChunkKey> = HashSet::new();
-    // Whether each section's last upload drew geometry or withdrew it. Near terrain draws these
-    // meshes whether or not far terrain tracks the column as drawn.
+    // Whether each section's last upload left it complete: drawn, or air with nothing to draw.
+    // Near terrain draws these meshes whether or not far terrain tracks the column as drawn.
     let mut on_screen: HashMap<SubChunkKey, bool> = HashMap::new();
     for step in 0..600 {
         let x = next(COLUMNS as u64) as i32;
@@ -433,7 +537,9 @@ fn covered_columns_always_keep_a_drawer() {
             3 | 4 => {
                 let wanted = stream.wants_mesh(column);
                 for key in upload(&mut stream, x) {
-                    on_screen.insert(key, wanted);
+                    let empty =
+                        stream.terrain_removal_kind(key) == render_api::TerrainRemovalKind::Empty;
+                    on_screen.insert(key, wanted || empty);
                 }
             }
             5 => {

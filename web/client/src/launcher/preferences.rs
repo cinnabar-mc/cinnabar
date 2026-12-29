@@ -1,6 +1,9 @@
 //! A bounded browser preference document; account credentials never belong here.
 
-use ::launcher::menu::{MAX_SERVER_NAME_BYTES, view::SavedServer};
+use ::launcher::{
+    GuiScaleModifier,
+    menu::{MAX_SERVER_NAME_BYTES, view::SavedServer},
+};
 use serde::{Deserialize, Serialize};
 
 /// Maximum serialized UTF-8 bytes accepted by the browser storage owner.
@@ -10,10 +13,51 @@ pub const MAX_SERVERS: usize = 32;
 
 /// The small durable subset of menu state supported by the browser host.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "Wire", into = "Wire")]
 pub struct Preferences {
-    pub gui_scale_offset: i8,
+    pub gui_scale: GuiScaleModifier,
     pub servers: Vec<SavedServer>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Wire {
+    #[serde(
+        default,
+        deserialize_with = "GuiScaleModifier::deserialize_saved_key",
+        skip_serializing_if = "Option::is_none"
+    )]
+    gui_scale_percent: Option<u16>,
+    #[serde(
+        default,
+        deserialize_with = "GuiScaleModifier::deserialize_saved_key",
+        skip_serializing_if = "Option::is_none"
+    )]
+    gui_scale_offset: Option<i8>,
+    servers: Vec<SavedServer>,
+}
+
+impl TryFrom<Wire> for Preferences {
+    type Error = &'static str;
+
+    fn try_from(wire: Wire) -> Result<Self, Self::Error> {
+        Ok(Self {
+            gui_scale: GuiScaleModifier::from_saved(wire.gui_scale_percent, wire.gui_scale_offset)?
+                .ok_or("Browser preferences are missing a GUI scale.")?,
+            servers: wire.servers,
+        })
+    }
+}
+
+impl From<Preferences> for Wire {
+    fn from(preferences: Preferences) -> Self {
+        let (gui_scale_percent, gui_scale_offset) = preferences.gui_scale.saved();
+        Self {
+            gui_scale_percent,
+            gui_scale_offset,
+            servers: preferences.servers,
+        }
+    }
 }
 
 impl Preferences {

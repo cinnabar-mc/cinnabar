@@ -20,10 +20,11 @@ impl UiScale {
     pub const MAX: f32 = 4.0;
     /// Fixed-point denominator shared by glyph and styling scales in text layout.
     pub const SCALE_DENOMINATOR: i64 = 1_024;
-    /// The smallest nonzero scale representable by the text layout's fixed point.
-    pub const DISPLAY_MIN: f32 = 1.0 / Self::SCALE_DENOMINATOR as f32;
+    /// The display range includes 1% GUI scale at maximum DPI. Text layout
+    /// rounds sub-step values up to one fixed-point unit when encoding them.
+    pub const DISPLAY_MIN: f32 = 0.5 / Self::SCALE_DENOMINATOR as f32;
     /// Upper bound for magnified display text (titles), beyond the user-selectable range.
-    pub const DISPLAY_MAX: f32 = 16.0;
+    pub const DISPLAY_MAX: f32 = 48.0;
 
     pub fn new(value: f32) -> Result<Self, GeometryError> {
         finite_in_range(value, Self::MIN, Self::MAX).map(Self)
@@ -32,6 +33,14 @@ impl UiScale {
     /// Accepts DPI-adjusted and magnified display text outside the preference range.
     pub fn new_display(value: f32) -> Result<Self, GeometryError> {
         finite_in_range(value, Self::DISPLAY_MIN, Self::DISPLAY_MAX).map(Self)
+    }
+
+    /// Clamps finite derived scales to the display range.
+    pub fn display_clamped(value: f32) -> Result<Self, GeometryError> {
+        if !value.is_finite() {
+            return Err(GeometryError::NonFinite);
+        }
+        Ok(Self(value.clamp(Self::DISPLAY_MIN, Self::DISPLAY_MAX)))
     }
 
     pub const fn get(self) -> f32 {
@@ -45,7 +54,7 @@ impl UiScale {
 
     /// Encodes the scale at text layout's fixed-point precision.
     pub(crate) fn fixed_1024(self) -> u16 {
-        (self.0 * Self::SCALE_DENOMINATOR as f32).round() as u16
+        ((self.0 * Self::SCALE_DENOMINATOR as f32).round() as u16).max(1)
     }
 }
 
@@ -285,51 +294,6 @@ pub fn fit_gui_scale(physical: [u32; 2], scale: f32) -> f32 {
     let fitting = (physical[0] as f32 / f32::from(MIN_GUI_VIEWPORT[0]))
         .min(physical[1] as f32 / f32::from(MIN_GUI_VIEWPORT[1]));
     scale.min(fitting.max(1.0))
-}
-
-/// Desktop settings use a signed modifier relative to the optimal scale,
-/// rather than an absolute scale. Desktop optimal and maximum scale share the
-/// same 376-by-250 minimum viewport, with settings offering the upper half
-/// of the supported physical scale range.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct DesktopGuiScale {
-    optimal: u8,
-}
-
-/// A native GUI-scale option keeps its persisted modifier and displayed percentage together.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct DesktopGuiScaleChoice {
-    pub offset: i8,
-    pub percentage: u16,
-}
-
-impl DesktopGuiScale {
-    pub fn choices(self) -> impl Iterator<Item = DesktopGuiScaleChoice> {
-        self.offsets().map(move |offset| DesktopGuiScaleChoice {
-            offset,
-            percentage: (f32::from(self.scale_for_offset(offset)) / f32::from(self.optimal) * 100.0)
-                .round() as u16,
-        })
-    }
-
-    #[must_use]
-    pub fn for_window(physical: [u32; 2]) -> Self {
-        Self {
-            optimal: gui_scale(physical, None) as u8,
-        }
-    }
-
-    #[must_use]
-    pub fn offsets(self) -> std::ops::RangeInclusive<i8> {
-        let minimum = self.optimal.div_ceil(2);
-        (minimum as i8 - self.optimal as i8)..=0
-    }
-
-    #[must_use]
-    pub fn scale_for_offset(self, offset: i8) -> u8 {
-        let minimum = *self.offsets().start();
-        (self.optimal as i8 + offset.clamp(minimum, 0)) as u8
-    }
 }
 
 #[cfg(test)]

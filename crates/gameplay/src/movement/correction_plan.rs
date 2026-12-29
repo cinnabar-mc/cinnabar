@@ -118,7 +118,7 @@ impl MovementTicker {
                     actual: plan.final_tick,
                 });
             };
-            if pending.world_identity != replayed.world_identity {
+            if pending.world_identity.registry != replayed.world_identity.registry {
                 return Err(PhysicsAuthorityFault::PendingWorldIdentityMismatch { tick });
             }
             pending.snapshot.position = replayed.position;

@@ -1,7 +1,9 @@
-use ui::{DesktopGuiScale, gui_scale};
+use ui::{
+    DesktopGuiScale, DpiScale, GeometryError, GuiScaleModifier, GuiScalePercent, UiScale, gui_scale,
+};
 
 #[test]
-fn desktop_defaults_and_percentage_choices_match_common_physical_windows() {
+fn desktop_defaults_and_legacy_percentages_match_common_physical_windows() {
     for (physical, optimal, choices) in [
         ([1280, 720], 2, vec![(-1, 50), (0, 100)]),
         ([1366, 768], 3, vec![(-1, 67), (0, 100)]),
@@ -14,8 +16,13 @@ fn desktop_defaults_and_percentage_choices_match_common_physical_windows() {
         assert_eq!(desktop.scale_for_offset(0), optimal as u8, "{physical:?}");
         assert_eq!(
             desktop
-                .choices()
-                .map(|choice| (choice.offset, choice.percentage))
+                .offsets()
+                .map(|offset| (
+                    offset,
+                    desktop
+                        .percent(GuiScaleModifier::LegacyOffset(offset))
+                        .get()
+                ))
                 .collect::<Vec<_>>(),
             choices,
             "{physical:?}"
@@ -70,31 +77,41 @@ fn desktop_modifier_is_relative_to_the_current_optimal_scale() {
 }
 
 #[test]
-fn desktop_option_percentages_use_the_optimal_scale_even_when_offsets_match() {
-    let half = DesktopGuiScale::for_window([752, 500])
-        .choices()
-        .collect::<Vec<_>>();
-    let thirds = DesktopGuiScale::for_window([1128, 750])
-        .choices()
-        .collect::<Vec<_>>();
-    assert_eq!(
-        half.iter().map(|choice| choice.offset).collect::<Vec<_>>(),
-        thirds
-            .iter()
-            .map(|choice| choice.offset)
-            .collect::<Vec<_>>()
-    );
-    assert_eq!(
-        half.iter()
-            .map(|choice| choice.percentage)
-            .collect::<Vec<_>>(),
-        vec![50, 100]
-    );
-    assert_eq!(
-        thirds
-            .iter()
-            .map(|choice| choice.percentage)
-            .collect::<Vec<_>>(),
-        vec![67, 100]
-    );
+fn every_percentage_round_trips_on_the_slider_and_yields_a_valid_display_and_login_scale() {
+    for optimal in 1..=8 {
+        let desktop = DesktopGuiScale::for_window([376 * optimal, 250 * optimal]);
+        for value in GuiScalePercent::MIN..=GuiScalePercent::MAX {
+            let percent = GuiScalePercent::new(value).unwrap();
+            assert_eq!(GuiScalePercent::from_fraction(percent.fraction()), percent);
+            let modifier = GuiScaleModifier::Percent(percent);
+            assert_eq!(desktop.percent(modifier), percent);
+            assert!(desktop.offsets().contains(&desktop.login_offset(modifier)));
+            let scale = desktop.scale(modifier);
+            assert_eq!(scale, optimal as f32 * f32::from(value) / 100.0);
+            for dpi in [DpiScale::MIN, 1.0, 1.5, 2.0, 3.0, DpiScale::MAX] {
+                let scale = scale / (ui::FONT_DESIGN_PIXEL_TEXELS as f32 * dpi);
+                assert!(scale.is_finite() && scale > 0.0);
+                let display = UiScale::display_clamped(scale).unwrap().quantized();
+                assert!((UiScale::DISPLAY_MIN..=UiScale::DISPLAY_MAX).contains(&display.get()));
+            }
+        }
+    }
+}
+
+#[test]
+fn slider_steps_saturate_and_display_clamping_rejects_non_finite_scales() {
+    assert_eq!(GuiScalePercent::DEFAULT.step(i32::MIN).get(), 1);
+    assert_eq!(GuiScalePercent::DEFAULT.step(i32::MAX).get(), 200);
+    assert_eq!(GuiScalePercent::from_fraction(-1.0).get(), 1);
+    assert_eq!(GuiScalePercent::from_fraction(2.0).get(), 200);
+    for invalid in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        assert_eq!(
+            UiScale::display_clamped(invalid),
+            Err(GeometryError::NonFinite)
+        );
+    }
+    for (input, bound) in [(0.0, UiScale::DISPLAY_MIN), (100.0, UiScale::DISPLAY_MAX)] {
+        assert!(UiScale::new_display(input).is_err());
+        assert_eq!(UiScale::display_clamped(input).unwrap().get(), bound);
+    }
 }
