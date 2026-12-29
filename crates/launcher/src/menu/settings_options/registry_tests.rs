@@ -743,3 +743,29 @@ fn plain_inventory_defaults_off_persists_and_resets_with_the_accessibility_group
     settings.reset_group(SettingsGroup::Accessibility);
     assert_eq!(settings.value(id), 0);
 }
+
+/// A shared settings file must neither answer the notice for someone else nor undo their choice.
+#[test]
+fn play_reporting_answers_persist_but_never_travel() {
+    let mut told = SettingsOptions::default();
+    assert!(!told.reports_play() && told.play_reporting_unanswered());
+    told.answer_play_reporting(true);
+    let restarted = SettingsOptions::decode(&serde_json::to_vec(&told).unwrap()).unwrap();
+    assert!(restarted.reports_play());
+
+    let mut shared = told.encode_transfer().unwrap();
+    assert!(shared.get("play_reporting_answered").is_none());
+    shared["play_reporting_answered"] = true.into();
+    let import = |current: &SettingsOptions| {
+        let mut imported = SettingsOptions::decode_transfer(&shared).unwrap();
+        imported.prepare_import(current).unwrap();
+        (
+            imported.reports_play(),
+            imported.play_reporting_unanswered(),
+        )
+    };
+    assert_eq!(import(&SettingsOptions::default()), (false, true));
+    let mut declined = SettingsOptions::default();
+    declined.answer_play_reporting(false);
+    assert_eq!(import(&declined), (false, false));
+}

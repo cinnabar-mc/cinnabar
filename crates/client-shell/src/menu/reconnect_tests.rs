@@ -340,9 +340,7 @@ fn play_is_offered_only_while_allowed_and_in_a_remote_session() {
     assert!(menu.played(true).unwrap().in_world);
     assert_eq!(menu.played(false), None, "back in the menus");
     std::sync::Arc::make_mut(&mut menu.preferences.settings_options).set(
-        launcher::menu::settings_options::COUNT_SERVER_PLAY_OPTION
-            .id
-            .index(),
+        launcher::menu::settings_options::SettingId::CountServerPlay.index(),
         0,
     );
     assert_eq!(menu.played(true), None);
