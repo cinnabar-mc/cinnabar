@@ -2,6 +2,18 @@ use serde::{Deserialize, Serialize};
 
 use super::{MovementEffects, MovementMode, SimulationError, SneakProfile, VerticalPhysics};
 
+/// A body height that stays until the pose changes, however the height came about.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KeptBody {
+    pub height: f64,
+    /// Whether the body is in a spin attack, whose start or end sizes it anew.
+    pub spinning: bool,
+    /// The server sizes the body, so a spin that starts in the tick does not.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub server_sized: bool,
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MovementInput {
@@ -21,6 +33,10 @@ pub struct MovementInput {
     /// Independent pose flags request a compact body even when flight owns travel.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub horizontal_pose: bool,
+    /// The body size this tick keeps because its pose is the previous one. `None` sizes the
+    /// body for its pose.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept_body: Option<KeptBody>,
     /// The swimming flag, which ability flight keeps and still steers by in water.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub swim_flag: bool,
@@ -47,6 +63,9 @@ pub struct MovementInput {
     /// Suppresses this tick's travel while jump state and block contacts still update.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub skip_travel: bool,
+    /// A server move eased the body before this tick's travel, so no block nudges it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub eased: bool,
     /// Axes precede item and pose slowdown. False preserves historical
     /// already-processed input clamping; true retains partial-axis magnitude.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -144,6 +163,9 @@ pub struct MovementInput {
     /// count instead of searching for mobs that have moved since.
     #[serde(default, skip_serializing_if = "is_zero_count")]
     pub struck_mobs: u32,
+    /// How a rider drives the mob this input moves; absence moves a player.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mount: Option<super::MountTravel>,
 }
 
 impl MovementInput {

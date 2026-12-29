@@ -34,5 +34,8 @@ fn actor_solid_fragment(input: VertexOutput, @builtin(front_facing) front: bool)
         lighting *= point_light_actor_gain(light, input.world_position);
     }
     let lit = mix(colour, overlay.rgb, overlay.a) * lighting;
-    return tint_to_linear(vec4(actor_distance_fog(lit, input.world_position, view.world_position), 1.0));
+    let output = tint_to_linear(vec4(actor_distance_fog(lit, input.world_position, view.world_position), 1.0));
+    @if(HAND_LAYER_MASK && MASK_LAYER_SELECTED) return vec4(vec3(1.0), output.a);
+    @if(HAND_LAYER_MASK && !MASK_LAYER_SELECTED) return vec4(vec3(0.0), output.a);
+    @if(!HAND_LAYER_MASK) return output;
 }

@@ -472,15 +472,14 @@ fn consumption_preserves_unresolved_retirement_authority() {
                     ledger.confirmed_stack(Cell::Inventory(1)),
                     Some(&stack(7, 11, 4))
                 );
-                if accepted {
-                    ledger.begin_world_drop(1, Some(1)).unwrap();
-                    assert!(ledger.pending_batch().unwrap().is_some());
-                } else {
+                if !accepted {
                     assert_eq!(
-                        ledger.begin_world_drop(1, Some(1)),
-                        Err(InventoryGestureError::ResyncRequired)
+                        ledger.begin_world_drop(0, Some(1)),
+                        Err(InventoryGestureError::AwaitingIdentity)
                     );
                 }
+                ledger.begin_world_drop(1, Some(1)).unwrap();
+                assert!(ledger.pending_batch().unwrap().is_some());
             }
         }
     }

@@ -120,7 +120,7 @@ fn entering_swim_senses_old_standing_box_and_moves_with_the_new_low_box() {
     assert!(output.environment.in_water);
     assert_eq!(output.movement.y, f64::from(f32::from_bits(0x3d23_d70a)));
     // The retained sensing box must not enlarge this tick's collision box.
-    assert!(world.queries.borrow()[0].max.y < 0.7);
+    assert!(world.queries.borrow()[0].max.y < sim::PLAYER_HEIGHT);
     assert_eq!(state.swim_amount, 0.0);
     assert!(state.swim_pose_active);
 }

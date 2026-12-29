@@ -1,5 +1,5 @@
 //! Reads the selected graphics device once before publishing menu settings and the device's
-//! dedicated memory and hardware tier for renderer budgets.
+//! memory and hardware tier for renderer budgets.
 
 use bevy::{
     prelude::{Commands, Res, ResMut, warn},
@@ -7,6 +7,7 @@ use bevy::{
 };
 use launcher::menu::settings_options::video_presets::DetectedHardware;
 use render_api::{DevicePlatform, GpuKind, HardwareFacts, HardwareTier, apple_gpu_identity};
+use render_scene::device_memory::GraphicsMemory;
 
 #[cfg(target_os = "macos")]
 mod macos;
@@ -14,29 +15,36 @@ mod macos;
 #[cfg(target_os = "macos")]
 use objc2_metal::MTLDevice;
 
-/// Applies installed memory to untouched preferences after the renderer has selected its adapter,
-/// publishes the adapter's dedicated memory and the device's hardware tier, and gives the menu that
-/// tier and the adapter's name.
+/// Applies device defaults to untouched preferences and publishes the selected adapter's limits.
 pub fn initialize_render_distance(
     adapter: Option<Res<RenderAdapter>>,
     device: Option<Res<RenderDevice>>,
     mut menu: ResMut<crate::menu::MenuRuntime>,
     mut commands: Commands,
 ) {
-    let graphics_bytes = adapter
-        .as_deref()
-        .and_then(|adapter| dedicated_graphics_bytes(adapter, device.as_deref()));
+    #[cfg(target_os = "macos")]
+    let (graphics_bytes, recommended_working_set_bytes) =
+        metal_memory(device.as_deref()).unwrap_or_default();
+    #[cfg(not(target_os = "macos"))]
+    let (graphics_bytes, recommended_working_set_bytes) = (
+        adapter
+            .as_deref()
+            .and_then(|adapter| dedicated_graphics_bytes(adapter, device.as_deref())),
+        None,
+    );
     if graphics_bytes.is_none() {
         warn!("graphics memory unavailable; render distance uses the shared-memory recommendation");
     }
-    commands.insert_resource(render_scene::device_memory::DedicatedGraphicsMemory(
-        graphics_bytes.unwrap_or(0),
-    ));
     let memory = ui::RenderDistanceDevice {
         physical_memory_bytes: launcher_host::memory::physical_bytes(),
         dedicated_graphics_memory_bytes: graphics_bytes.unwrap_or(0),
         use_full_graphics_memory: false,
     };
+    commands.insert_resource(GraphicsMemory {
+        physical_bytes: memory.physical_memory_bytes,
+        dedicated_bytes: memory.dedicated_graphics_memory_bytes,
+        recommended_working_set_bytes,
+    });
     let info = adapter.map(|adapter| adapter.get_info());
     let gpu = info.as_ref().map_or(GpuKind::Virtual, gpu_kind);
     let tier = hardware_tier(gpu, DevicePlatform::CURRENT, memory);
@@ -153,20 +161,19 @@ fn dedicated_vulkan_heap_bytes(
     discrete_memory_bytes(device_type, device_local)
 }
 
-/// Unified Metal devices have no dedicated VRAM; discrete devices report it through their registry entry.
+/// Keeps Metal's working-set recommendation even if the VRAM registry query fails.
 #[cfg(target_os = "macos")]
-fn dedicated_graphics_bytes(
-    _adapter: &RenderAdapter,
-    device: Option<&RenderDevice>,
-) -> Option<u64> {
-    // SAFETY: the HAL guard retains the Metal device; both queries leave its state unchanged.
+fn metal_memory(device: Option<&RenderDevice>) -> Option<(Option<u64>, Option<u64>)> {
+    // SAFETY: the HAL guard retains the selected device for these read-only queries.
     let native = unsafe { device?.wgpu_device().as_hal::<wgpu::hal::api::Metal>()? };
     let raw = native.raw_device();
-    if raw.hasUnifiedMemory() {
+    let dedicated = if raw.hasUnifiedMemory() {
         Some(0)
     } else {
         macos::dedicated_bytes(raw.registryID())
-    }
+    };
+    let working_set = raw.recommendedMaxWorkingSetSize();
+    Some((dedicated, (working_set > 0).then_some(working_set)))
 }
 
 /// Unsupported platforms use the shared-memory fallback until a backend probe is available.
@@ -358,6 +365,13 @@ mod tier_tests {
         assert_eq!(
             world.get_resource::<render_scene::device_memory::DeviceTier>(),
             Some(&render_scene::device_memory::DeviceTier(Low))
+        );
+        assert_eq!(
+            *world.resource::<GraphicsMemory>(),
+            GraphicsMemory {
+                physical_bytes: launcher_host::memory::physical_bytes(),
+                ..Default::default()
+            }
         );
         let menu = world.resource::<crate::menu::MenuRuntime>().view();
         assert_eq!(

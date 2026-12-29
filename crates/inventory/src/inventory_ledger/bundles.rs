@@ -381,7 +381,6 @@ impl PlayerInventoryLedger {
             actions,
             groups,
             personal_generation,
-            requires_distinct_stack_ids: false,
             registry_bound_merge: false,
         })?;
         if let Some(pending) = self.queue.back_mut() {
@@ -444,7 +443,6 @@ impl PlayerInventoryLedger {
             .bundle_id_at(bundle)
             .filter(|id| self.bundle_slots(*id).is_some())
             .ok_or(InventoryGestureError::InvalidRequest)?;
-        self.check_surfaces([Cell::Cursor, bundle.cell()])?;
         let held = self
             .named(self.view().get(Cell::Cursor).cloned())?
             .ok_or(InventoryGestureError::EmptyGesture)?
@@ -511,7 +509,6 @@ impl PlayerInventoryLedger {
         let id = self
             .bundle_id_at(bundle)
             .ok_or(InventoryGestureError::InvalidRequest)?;
-        self.check_surfaces([Cell::Cursor, bundle.cell()])?;
         if self.view().get(Cell::Cursor).is_some() {
             return Err(InventoryGestureError::InvalidRequest);
         }

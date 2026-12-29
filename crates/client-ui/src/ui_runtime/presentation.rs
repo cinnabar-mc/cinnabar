@@ -61,7 +61,7 @@ pub mod texture_atlas;
 
 pub use debug_overlay::DebugLines;
 pub use hud_layout::HudFrame;
-use hud_layout::{HudGeometry, HudLayout};
+use hud_layout::HudLayout;
 use launcher::menu::{MenuAction, MenuView};
 use primitives::rect;
 #[cfg(any(test, feature = "test-support"))]
@@ -115,6 +115,38 @@ impl From<ui_engine::engine::screen::PaintError> for UiPresentationError {
     }
 }
 
+/// A GUI coordinate space inside the window's safe area.
+#[derive(Clone, Copy)]
+struct GuiGeometry {
+    /// Logical pixels per GUI pixel.
+    scale: f32,
+    gui_width: f32,
+    gui_height: f32,
+}
+
+impl GuiGeometry {
+    fn new(
+        physical_size: [u32; 2],
+        dpi_scale: f32,
+        safe_area: SafeArea,
+        scale: f32,
+    ) -> Option<Self> {
+        if !(dpi_scale.is_finite() && dpi_scale > 0.0 && scale.is_finite() && scale > 0.0) {
+            return None;
+        }
+        let gui_width =
+            (physical_size[0] as f32 / dpi_scale - safe_area.left() - safe_area.right()) / scale;
+        let gui_height =
+            (physical_size[1] as f32 / dpi_scale - safe_area.top() - safe_area.bottom()) / scale;
+        (gui_width.is_finite() && gui_width > 0.0 && gui_height.is_finite() && gui_height > 0.0)
+            .then_some(Self {
+                scale,
+                gui_width,
+                gui_height,
+            })
+    }
+}
+
 pub struct UiPresentationRuntime {
     text: UiText,
     local_player_identity: local_player_identity::LocalPlayerIdentity,
@@ -122,6 +154,7 @@ pub struct UiPresentationRuntime {
     debug: DebugPresentation,
     /// Bedrock desktop GUI-scale preference: `None`/0 selects the auto rule.
     gui_scale_preference: Option<u8>,
+    gui_scale_modifier: ui::GuiScaleModifier,
     /// Platform safe-area insets in logical px, applied to the HUD geometry,
     /// the retained tree layout, and the render viewport alike.
     safe_area: SafeArea,

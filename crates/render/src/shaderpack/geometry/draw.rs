@@ -23,7 +23,7 @@ use super::vertex::{CONSTANT_VERTEX_BUFFER, DRAW_ORIGIN_VERTEX_BUFFER, GEOMETRY_
 /// Indices of one quad face, counter-clockwise like its corners.
 pub(crate) const FACE_INDICES: [u32; 6] = [0, 1, 2, 0, 2, 3];
 /// Edge of a section, in blocks.
-const SECTION_SIZE: f64 = 16.0;
+pub(super) const SECTION_SIZE: f64 = 16.0;
 
 /// Consecutive commands of one category that read the same vertex page.
 #[derive(Clone, Debug, PartialEq, Eq)]

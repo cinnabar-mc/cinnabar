@@ -171,6 +171,62 @@ fn slider_drag_geometry_retains_full_endpoints_and_clips_only_its_animated_thumb
 }
 
 #[test]
+fn gui_scale_thumb_tracks_touch_without_tweening_during_relayout() {
+    use launcher::{GuiScalePercent, menu::view::SettingsSliderPointer};
+
+    let actions: Vec<_> = (GuiScalePercent::MIN..=GuiScalePercent::MAX)
+        .map(|value| MenuAction::SettingsScale(GuiScalePercent::new(value).unwrap()))
+        .collect();
+    let option = actions[0].settings_slider_row().unwrap();
+    let mut view = MenuView::new(true, "Player".into());
+    let mut transitions = Transitions::default();
+    let anchor = GuiScalePercent::new(41).unwrap().fraction();
+    let frames = [
+        (0, None, 500.0, 0.0),
+        (40, None, 500.0, 0.0),
+        (40, Some(anchor), 500.0, anchor),
+        (30, Some(0.153), 500.0, 0.153),
+        (125, Some(0.627), 450.0, 0.627),
+    ];
+    for (step, (selected, pointer, right, expected_fraction)) in frames.into_iter().enumerate() {
+        view.settings.slider_pointer = pointer.map(|fraction| SettingsSliderPointer {
+            option,
+            fraction,
+            mouse_input: false,
+            captured_track: None,
+        });
+        let seconds = step as f64 / 60.0;
+        transitions.begin_frame(None, false, seconds);
+        transitions.begin_settings(0);
+        let (mut nodes, mut next, mut layouts) =
+            (Vec::new(), 1, ui::TextLayoutCache::new(16, 65536));
+        let font = fixture_font();
+        let metrics = TextMetrics::for_gui_scale(ui::DpiScale::new(1.0).unwrap(), 2.0);
+        let mut canvas = Canvas::new(&mut nodes, &mut next, &mut layouts, &font, metrics, 0, None);
+        canvas.seconds = seconds;
+        canvas.transitions = Some(&mut transitions);
+        slider(
+            &mut canvas,
+            &view,
+            [100.0, 100.0, right, 140.0],
+            &actions,
+            selected,
+            false,
+        )
+        .unwrap();
+        let (_, track, thumb) = canvas.slider_tracks[0];
+        let painted = crate::test_support::centre(thumb.unwrap()).x();
+        let expected = track.min().x() + expected_fraction * track.width();
+        assert!(
+            (painted - expected).abs() < 0.001,
+            "{painted} != {expected}"
+        );
+        drop(canvas);
+        transitions.end_frame();
+    }
+}
+
+#[test]
 fn selected_slider_uses_hover_face_without_a_pressed_face() {
     use super::super::super::{review_tests::paint, test_support::solids};
     let index = launcher::menu::settings_options::SETTINGS_OPTIONS
@@ -248,6 +304,7 @@ fn rail_hover_does_not_highlight_the_thumb_but_thumb_hover_does() {
         option: 8,
         fraction: 0.5,
         mouse_input: true,
+        captured_track: None,
     });
     let nodes = draw(&view);
     assert!(

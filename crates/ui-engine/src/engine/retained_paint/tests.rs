@@ -699,7 +699,7 @@ impl LargeImage {
         image::RgbaImage::from_pixel(16, 16, image::Rgba([255; 4]))
             .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
             .unwrap();
-        png.resize(resource_pack::MAX_PACK_TEXTURE_BYTES as usize + 1, 0);
+        png.resize(resource_pack::MAX_INLINE_TEXTURE_BYTES as usize + 1, 0);
         Self(png)
     }
 }

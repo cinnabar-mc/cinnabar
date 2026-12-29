@@ -26,7 +26,6 @@ impl PlayerInventoryLedger {
     /// partial stacks first, until the cursor is full.
     pub fn begin_gather(&mut self) -> Result<i32, InventoryGestureError> {
         let personal_generation = self.gesture_preflight(true)?;
-        self.check_surfaces([Cell::Cursor])?;
         let mut cursor = self
             .named(self.view().get(Cell::Cursor).cloned())?
             .ok_or(InventoryGestureError::EmptyGesture)?;
@@ -39,7 +38,7 @@ impl PlayerInventoryLedger {
         let cells = self.gather_cells();
         let mut actions = Vec::new();
         let mut groups = Vec::new();
-        let (mut distinct, mut registry_bound) = (false, false);
+        let mut registry_bound = false;
         for pass in 0..2 {
             for cell in &cells {
                 if cursor.stack.count >= capacity {
@@ -75,7 +74,6 @@ impl PlayerInventoryLedger {
                     cap,
                 )?;
                 cursor.stack.count += amount;
-                distinct |= built.requires_distinct_stack_ids;
                 registry_bound |= built.registry_bound_merge;
                 actions.push(built.action);
                 groups.push(built.group);
@@ -88,7 +86,6 @@ impl PlayerInventoryLedger {
             actions,
             groups,
             personal_generation,
-            requires_distinct_stack_ids: distinct,
             registry_bound_merge: registry_bound,
         })
     }
@@ -218,7 +215,7 @@ impl PlayerInventoryLedger {
             .collect();
         let mut actions = Vec::new();
         let mut groups = Vec::new();
-        let (mut distinct, mut registry_bound) = (false, false);
+        let mut registry_bound = false;
         let address = self.window_address();
 
         // Merge into existing destination stacks before using empty slots.
@@ -263,7 +260,6 @@ impl PlayerInventoryLedger {
                 }
                 *remaining -= amount;
                 into.stack.count += amount;
-                distinct |= built.requires_distinct_stack_ids;
                 registry_bound |= built.registry_bound_merge;
                 actions.push(built.action);
                 groups.push(built.group);
@@ -299,7 +295,6 @@ impl PlayerInventoryLedger {
                     return Err(InventoryGestureError::InvalidRequest);
                 }
                 *remaining -= amount;
-                distinct |= built.requires_distinct_stack_ids;
                 actions.push(built.action);
                 groups.push(built.group);
                 break;
@@ -312,7 +307,6 @@ impl PlayerInventoryLedger {
             actions,
             groups,
             personal_generation,
-            requires_distinct_stack_ids: distinct,
             registry_bound_merge: registry_bound,
         })
     }

@@ -150,6 +150,22 @@ fn texture_set_lookup_reads_images_from_its_own_pack() {
 }
 
 #[test]
+fn uncompressed_tga_with_a_four_mib_pixel_payload_decodes() {
+    let mut tga = vec![0; 18 + 1024 * 1024 * 4];
+    tga[2] = 2; // Uncompressed true color.
+    tga[12..16].copy_from_slice(&[0, 4, 0, 4]);
+    tga[16..18].copy_from_slice(&[32, 0x28]);
+    tga[18..22].copy_from_slice(&[30, 20, 10, 255]);
+    let view = LayeredPackView::new(crate::test_support::stored_stack(&[(
+        "textures/test.tga",
+        &tga,
+    )]));
+    let texture = decode_pack_texture(&view, "textures/test").unwrap();
+    assert_eq!([texture.width, texture.height], [1024, 1024]);
+    assert_eq!(&texture.rgba8[..4], &[10, 20, 30, 255]);
+}
+
+#[test]
 fn large_strips_and_particle_atlases_retain_every_source_pixel() {
     let policy = TexturePolicy::for_device(assets::texture::policy::MAX_TEXTURE_SIDE);
     for (width, height, strip) in [

@@ -146,6 +146,7 @@ func (c *Client) emotePayload(s *session) []byte {
 		xuids, uuids := append([]string{}, state.XUIDs...), append([]string{}, state.UUIDs...)
 		message.XUIDs, message.UUIDs = &xuids, &uuids
 		s.emoteSentXUIDs, s.emoteSentUUIDs = state.XUIDs, state.UUIDs
+		pruneLoadouts(s)
 		s.emoteWatchSent = s.emoteQueued
 		s.emoteSent = true
 	}

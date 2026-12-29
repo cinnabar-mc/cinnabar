@@ -168,6 +168,14 @@ impl ActorStore {
         self.roster.players.get(uuid).map(|profile| &profile.skin)
     }
 
+    /// A listed player's Tab-list head; absent when their skin cannot be drawn.
+    pub(crate) fn player_list_portrait(
+        &self,
+        uuid: &[u8; 16],
+    ) -> Option<&render_model::actor::skin_portrait::PendingPortrait> {
+        self.roster.portraits.get(uuid)
+    }
+
     /// Counts named entries in the authoritative roster.
     pub(crate) fn player_list_count(&self) -> usize {
         self.roster
@@ -453,6 +461,10 @@ impl ActorStore {
                 .get(&rig.actor.runtime_id)
                 .is_some_and(|actor| self.appearance_ready(actor))
         })
+    }
+    /// Identifies the evaluated controller set, including inter-tick rig changes.
+    pub(crate) fn particle_controller_revision(&self) -> u64 {
+        self.animation.particle_controller_revision()
     }
     pub(crate) fn actor_particle_controllers(
         &self,

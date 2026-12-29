@@ -230,6 +230,54 @@ fn retiring_the_stream_summarises_resident_columns() {
     assert_eq!(summaries[0].column, ChunkKey::new(0, 1, 0));
 }
 
+/// A large view must not crowd a near edit out of the final summaries used on rejoin.
+#[test]
+fn disconnect_preserves_the_edited_player_column_in_a_large_view() {
+    let mut stream = stream(true);
+    let player = stream.far_terrain_centre();
+    stream
+        .submit(1, inline_block_entity_event(player.x, 7, Vec::new()))
+        .unwrap();
+    complete_pending_decode_jobs(&mut stream);
+    let before = drain_until(&mut stream, 1);
+    assert_eq!(before[0].column, player);
+    for x in -32..=32 {
+        for z in -32..=32 {
+            if x * x + z * z <= 32 * 32 {
+                stream
+                    .residency
+                    .loaded_columns
+                    .insert(ChunkKey::new(0, x, z));
+            }
+        }
+    }
+    let loaded = stream.residency.loaded_columns.len();
+    stream
+        .submit(
+            2,
+            WorldEvent::BlockUpdates(vec![BlockUpdateEvent {
+                dimension: 0,
+                position: [3, -40, 9],
+                layer: 0,
+                network_id: 1,
+            }]),
+        )
+        .unwrap();
+    complete_pending_decode_jobs(&mut stream);
+    let mut inbox = stream.retire_far_terrain();
+    drop(stream);
+    let mut out = Vec::new();
+    inbox.drain_waiting(&mut out, Instant::now() + test_time::DEFAULT_TIMEOUT);
+    assert!(inbox.is_idle());
+    let edited = out
+        .iter()
+        .find(|entry| entry.column == player)
+        .expect("player column");
+    let summary = far_terrain::ColumnSummary::decode(&edited.summary.bytes).unwrap();
+    assert_eq!(summary.spans(3, 9)[0].max_y, -40);
+    assert_eq!(out.len(), loaded);
+}
+
 /// With far terrain off, no column work is queued or produced.
 #[test]
 fn disabled_far_terrain_summarises_nothing() {

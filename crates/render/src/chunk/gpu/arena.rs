@@ -4,10 +4,13 @@ use render_scene::{ChunkRenderInstance, ChunkUploadPriority};
 pub(in crate::chunk) mod buffers;
 mod free_ranges;
 mod priority;
+mod reserved_room;
 mod residents;
+mod turns;
 
 pub(in crate::chunk) use free_ranges::FreeRanges;
 pub(in crate::chunk) use priority::UploadView;
+pub(in crate::chunk) use reserved_room::ReservedRoom;
 pub(in crate::chunk) use residents::ResidentAllocations;
 
 /// Storage retained before the first chunk and after an idle arena is released.
@@ -49,6 +52,16 @@ pub(in crate::chunk) struct ArenaLimits {
     pub(in crate::chunk) max_geometry_stream_words: usize,
     pub(in crate::chunk) max_origin_items: usize,
     pub(in crate::chunk) max_biome_words: usize,
+}
+
+impl ArenaLimits {
+    /// Whether even an empty arena on this adapter could hold a section's streams.
+    pub(in crate::chunk) fn can_hold(self, required: GeometryStreamCounts) -> bool {
+        required.cube as usize <= self.max_quad_items
+            && required
+                .layout()
+                .is_some_and(|layout| layout.word_count as usize <= self.max_geometry_stream_words)
+    }
 }
 
 pub(in crate::chunk) fn arena_limits_from_device_limits(
@@ -252,6 +265,9 @@ pub(in crate::chunk) struct GpuUpdateFairness {
     pub(in crate::chunk) recover_untracked: bool,
     pub(in crate::chunk) last_tint_identity: Option<ChunkBiomeTintIdentity>,
     pub(in crate::chunk) model_validation: super::upload::model_validation::ModelValidationCache,
+    /// Room the latest section to give up its ranges still has to upload into.
+    pub(in crate::chunk) reserved_room: Option<ReservedRoom>,
+    pub(in crate::chunk) turns: turns::UploadTurns,
     examination_cursor: usize,
     priority_frame: u64,
     priorities: Mutex<priority::GpuUpdatePriorities>,
@@ -272,6 +288,8 @@ impl GpuUpdateFairness {
             recover_untracked: false,
             limit,
             model_validation: Default::default(),
+            reserved_room: None,
+            turns: Default::default(),
             examination_cursor: 0,
             priority_frame: 0,
             priorities: Mutex::default(),
@@ -286,10 +304,12 @@ impl GpuUpdateFairness {
         self.urgent_waiters.contains(&entity)
     }
 
-    /// Examines a priority prefix and a rotating tail, each bounded by the service item ceiling.
+    /// Examines `reserved` and the payload whose turn it is, then a priority prefix and a rotating
+    /// tail, each bounded by the service item ceiling.
     pub(in crate::chunk) fn examination_order<'a>(
         &mut self,
         selected: &'a [Entity],
+        reserved: Option<Entity>,
     ) -> impl Iterator<Item = Entity> + use<'a> {
         let limit = PublicationServiceConfig::DEFAULT.maximum_frame_items;
         let (priority, tail) = selected.split_at(selected.len().min(limit));
@@ -297,10 +317,22 @@ impl GpuUpdateFairness {
         let count = tail.len().min(limit);
         self.examination_cursor = (start + count) % tail.len().max(1);
         let (before, after) = tail.split_at(start);
-        priority
+        let first = [reserved, self.turns.next(selected, reserved)];
+        let others = priority
             .iter()
             .chain(after.iter().chain(before).take(count))
             .copied()
+            .filter(move |&entity| !first.contains(&Some(entity)));
+        first.into_iter().flatten().chain(others)
+    }
+
+    /// Queues for a turn the starved payloads among those a frame stopped before examining.
+    pub(in crate::chunk) fn hold_back(&mut self, unexamined: impl Iterator<Item = Entity>) {
+        for entity in unexamined {
+            if self.wait_age(entity) >= GPU_UPDATE_STARVED_FRAMES {
+                self.turns.wait(entity, None);
+            }
+        }
     }
 
     pub(in crate::chunk) fn finish_frame(
@@ -335,6 +367,7 @@ impl GpuUpdateFairness {
                 self.urgent_waiters.insert(entity);
             }
         }
+        self.turns.finish_frame(&successful, &self.wait_ages);
         self.model_validation.retain_waiters(&self.wait_ages);
     }
 
@@ -345,6 +378,8 @@ impl GpuUpdateFairness {
         self.last_tint_identity = None;
         self.recover_untracked = false;
         self.model_validation = Default::default();
+        self.reserved_room = None;
+        self.turns = Default::default();
         self.examination_cursor = 0;
         self.priority_frame = 0;
         self.priorities = Mutex::default();

@@ -81,6 +81,12 @@ impl SettingsOptions {
                     // Clamping would pick one FPS, a graphics API or a far mode the user never chose.
                     continue;
                 }
+                // Only slider input snaps to the nearest stop.
+                if option.id == SettingId::Msaa
+                    && !ui::ANTI_ALIASING_SAMPLE_COUNTS.contains(&(*value as u32))
+                {
+                    continue;
+                }
                 if option.id == SettingId::RenderDistance && *value == 4 {
                     // Preserve the old minimum when the user explicitly saved it.
                     validated.values.insert(option.name.to_owned(), *value);

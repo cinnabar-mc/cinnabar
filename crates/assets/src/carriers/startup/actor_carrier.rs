@@ -2,7 +2,6 @@ use super::{AssetStartupError, LoadedEntityAssets, shell_quote_path};
 use crate::RuntimeActorCatalog;
 use std::{
     fs::File,
-    io::Read,
     path::{Path, PathBuf},
 };
 
@@ -38,21 +37,9 @@ fn read_coherent_actor_assets(
     };
     let limit = crate::MAX_ACTOR_CARRIER_BYTES;
     let file = File::open(&path).map_err(|source| error(source.to_string()))?;
-    if file
-        .metadata()
+    let bytes = super::reader::read_sized_carrier(file, limit as u64)
         .map_err(|source| error(source.to_string()))?
-        .len()
-        > limit as u64
-    {
-        return Err(error("carrier exceeds startup byte bound".into()));
-    }
-    let mut bytes = Vec::new();
-    file.take(limit as u64 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|source| error(source.to_string()))?;
-    if bytes.len() > limit {
-        return Err(error("carrier exceeds startup byte bound".into()));
-    }
+        .ok_or_else(|| error("carrier exceeds startup byte bound".into()))?;
     RuntimeActorCatalog::decode(&bytes, entities).map_err(|source| error(source.to_string()))
 }
 

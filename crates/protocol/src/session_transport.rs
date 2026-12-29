@@ -17,10 +17,9 @@ use crate::{Packet, ProtocolError, SessionError};
 use bridge::{BridgeError, FrameQueue, FramedReader};
 use bytes::{Bytes, BytesMut};
 
-/// A server may batch a whole pack transfer, or a large item registry, into one batch,
-/// so the local leg accepts batches far larger than a typical client's 16 MiB default.
-/// The core already bounds pack transfers before they reach this hop.
-pub(crate) const MAX_SESSION_BATCH_BYTES: usize = 256 * 1024 * 1024;
+/// A server may batch a whole pack transfer, a large item registry or a full roster's skins, so
+/// this is everything the core can send in one frame behind its kind byte.
+pub(crate) const MAX_SESSION_BATCH_BYTES: usize = bridge::contract::MAX_CORE_FRAME_LEN - 1;
 /// Bounds frames read while packs prepare or the world consumer is full; past it the core waits.
 pub(crate) const MAX_READ_AHEAD_BYTES: usize = 64 * 1024 * 1024;
 /// Groups retained startup packets without imposing a limit on incoming server batches.
@@ -73,6 +72,7 @@ pub(crate) struct SessionTransport<R = FramedReader> {
     ahead: VecDeque<Option<Result<Bytes, BridgeError>>>, // reader items `read_ahead` took
     joining: bool,         // retain the relay startup budget through spawn
     ahead_bytes: usize,    // frame bytes held in `ahead`
+    restored: Restored,    // the prefix of `received` put back at spawn
     ended: bool,           // a terminal message was read
     terminal: Option<Terminal>, // retained until earlier raw packets drain
     blob_scan: blob_intake::BlobScan,
@@ -82,6 +82,23 @@ pub(crate) struct SessionTransport<R = FramedReader> {
     split_frames: u64,              // batch frames split so far; startup batches count as 0
     unknown_packets: u64,           // well-formed entries skipped for an undefined packet ID
     delivered: crate::packet_tap::PacketOrigin, // frame and index of the packet `recv` returned last
+}
+
+/// Packets [`SessionTransport::prepend`] put back that play has not read yet.
+#[derive(Default)]
+struct Restored {
+    packets: usize,
+    bytes: usize,
+}
+
+impl Restored {
+    /// Releases the charge of `packet`, taken from `index` of the received queue.
+    fn take(&mut self, index: usize, packet: &RawPacket) {
+        if index < self.packets {
+            self.packets -= 1;
+            self.bytes = self.bytes.saturating_sub(packet.held_bytes());
+        }
+    }
 }
 
 /// The original frame stays available for policy checks and pass-through after cancellation.
@@ -149,6 +166,7 @@ impl<R: bridge::FrameRead> SessionTransport<R> {
             pending_batch: None,
             ahead: VecDeque::new(),
             ahead_bytes: 0,
+            restored: Restored::default(),
             joining: true,
             ended: false,
             terminal: None,
@@ -222,6 +240,7 @@ impl<R: bridge::FrameRead> SessionTransport<R> {
         loop {
             if let Some(packet) = self.received.pop_front() {
                 self.blob_scan.consume_front(&packet);
+                self.restored.take(0, &packet);
                 self.observe(&packet);
                 return Ok(Inbound::Packet(packet));
             }
@@ -234,6 +253,10 @@ impl<R: bridge::FrameRead> SessionTransport<R> {
 
     /// Expands the next batch window before reading any later startup, relayed or core frame.
     async fn receive_more(&mut self) -> Result<(), SessionError> {
+        // Packets restored at spawn can leave room for millions; play needs one window.
+        if self.received.is_empty() {
+            self.received.shrink_to(RAW_PACKET_WINDOW);
+        }
         if let Some(inflight) = &mut self.relaying {
             let replaced = (&mut inflight.response).await.unwrap_or_default();
             let Relaying { body, frame, .. } = self.relaying.take().expect("awaited relay");
@@ -391,7 +414,7 @@ impl<R: bridge::FrameRead> SessionTransport<R> {
         max_bytes: usize,
         cx: &mut Context<'_>,
     ) -> Poll<bool> {
-        if self.ahead_bytes.saturating_add(self.blob_scan.bytes) >= max_bytes
+        if self.held_ahead(max_bytes) >= max_bytes
             || self.ended
             || self.ahead.back().is_some_and(ends_session)
         {
@@ -401,16 +424,26 @@ impl<R: bridge::FrameRead> SessionTransport<R> {
         if let Some(Ok(frame)) = &next {
             self.ahead_bytes += frame.len();
         }
-        let more = self.ahead_bytes.saturating_add(self.blob_scan.bytes) < max_bytes
-            && !ends_session(&next);
+        let more = self.held_ahead(max_bytes) < max_bytes && !ends_session(&next);
         self.ahead.push_back(next);
         Poll::Ready(more)
     }
 
+    /// Bytes read before play asked for them, as charged against `max_bytes`. Scanned and
+    /// restored packets are both prefixes of the received queue, so the longer one covers the
+    /// other. Restored ones leave a quarter free, so a transfer or disconnect behind them is seen.
+    fn held_ahead(&self, max_bytes: usize) -> usize {
+        let restored = self.restored.bytes.min(max_bytes - max_bytes / 4);
+        self.ahead_bytes
+            .saturating_add(self.blob_scan.bytes.max(restored))
+    }
+
     /// Puts `packets` back ahead of every unread packet, in their order. The tap has already
-    /// seen them and does not see them again.
+    /// seen them and does not see them again. They count toward the read-ahead bound.
     pub(crate) fn prepend(&mut self, packets: Vec<RawPacket>) {
         self.blob_scan = Default::default();
+        self.restored.packets += packets.len();
+        self.restored.bytes += packets.iter().map(RawPacket::held_bytes).sum::<usize>();
         let mut restored = VecDeque::from(packets);
         restored.append(&mut self.received);
         self.received = restored;

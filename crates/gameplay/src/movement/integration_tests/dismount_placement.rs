@@ -104,12 +104,14 @@ fn steering(
             width: 1.4,
             height: 0.455,
             height_offset: BOAT_ORIGIN,
-        },
+        }
+        .into(),
         position: [hull[0], hull[1] + BOAT_ORIGIN, hull[2]],
         yaw: 0.0,
         velocity,
         seat: [0.0, -SEAT_DEPTH, 0.0],
         revision: client_world::VehicleRevision { pose: 0, motion: 0 },
+        placed_at: 0,
     });
     frame.facts.vehicle_controlled_locally = true;
     frame
@@ -194,6 +196,34 @@ fn getting_off_a_boat_on_open_water_lifts_the_rider_off_its_seat() {
     }
 }
 
+/// A rider leaves from the seat its moving mount is heading for, and rises off the seat it still
+/// sits on when nothing is free there.
+#[test]
+fn a_moving_mount_puts_its_rider_beside_the_place_it_heads_for() {
+    let heading = |hull: [f32; 3]| {
+        exit_from(&BlockFloor, |frame| {
+            let mut frame = with_hull_at(frame, hull);
+            frame.facts.mount = frame
+                .facts
+                .mount
+                .map(|mount| super::local_facts::MountFacts {
+                    position: [2.5, mount.position[1], 0.5],
+                    motion: [2.0, 0.0, 0.0],
+                    seat: Some([2.75, hull[1] - SEAT_DEPTH, 0.5]),
+                    ..mount
+                });
+            frame
+        })
+    };
+    let beside = [2.75, 1.001 + protocol::PLAYER_NETWORK_OFFSET, 1.5];
+    let exit = heading([0.5, 1.0, 0.5]);
+    assert!(close(exit, beside), "{exit:?} != {beside:?}");
+    let raised = 5.5 - SEAT_DEPTH + sim::PLAYER_HEIGHT as f32 * 0.5 + 0.001;
+    let risen = [0.5, raised + protocol::PLAYER_NETWORK_OFFSET, 0.5];
+    let exit = heading([0.5, 5.5, 0.5]);
+    assert!(close(exit, risen), "{exit:?} != {risen:?}");
+}
+
 /// The request carries vanilla's height to the last bit.
 #[test]
 fn the_request_reports_the_exact_exit_height() {
@@ -247,4 +277,43 @@ fn a_far_boat_s_travel_decides_the_side_its_rider_gets_off() {
         1.5,
     ];
     assert!(close(exit, expected), "{exit:?} != {expected:?}");
+}
+
+/// A boat goes on with the motion of its last ride after its rider got off, by its own press or
+/// the server's link, and walked.
+#[test]
+fn a_boat_goes_on_from_the_ride_before_a_walk() {
+    let row = || {
+        let mut frame = steering(boat_frame(false), [0.5, 1.0, 0.5], [0.0; 3]);
+        frame.movement = [0.0, 1.0];
+        frame.raw_movement = [0.0, 1.0];
+        frame
+    };
+    let speed = |rider: &Rider| {
+        let [x, _, z] = rider.physics.predicted_vehicle_feed().unwrap().velocity;
+        x.hypot(z)
+    };
+    for pressed in [false, true] {
+        let mut rider = Rider::new();
+        rider.advance(row());
+        assert_eq!(speed(&rider), 0.0, "a new ride starts at rest");
+        for _ in 0..6 {
+            rider.advance(row());
+            rider.flush_movement();
+        }
+        assert!(speed(&rider) > 0.01);
+        if pressed {
+            let mut press = row();
+            press.sneak = sneak_press(press.delta).sneak;
+            rider.advance(press);
+        }
+        assert_eq!(rider.left_on_client, pressed);
+        for _ in 0..3 {
+            rider.advance(speed_frame(Default::default()));
+        }
+        assert_eq!(rider.physics.predicted_vehicle_feed(), None);
+        rider.server_links();
+        rider.advance(row());
+        assert!(speed(&rider) > 0.01, "pressed {pressed}");
+    }
 }

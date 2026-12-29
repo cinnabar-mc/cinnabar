@@ -50,6 +50,31 @@ impl TerrainCoverage {
         self.invalidate_column(key.chunk());
     }
 
+    /// Adds the columns `target` or a far change can decide differently from the last publication:
+    /// every known one after a reset, else only those the change reaches.
+    fn extend_undecided(
+        &self,
+        columns: &mut FastHashSet<ChunkKey>,
+        arena: &ChunkGpuArena,
+        target: &far_terrain::TerrainTarget,
+        far_revision: u64,
+    ) {
+        match self.applied_target.as_deref() {
+            Some(applied) if self.decided && !self.dirty => {
+                columns.extend(self.state.retargeted(applied, target));
+                if self.far_revision != far_revision {
+                    columns.extend(self.state.far_decided());
+                }
+            }
+            _ => {
+                columns.extend(arena.allocations.columns());
+                columns.extend(target.near.keys().copied());
+                columns.extend(self.state.near_columns());
+                columns.extend(self.state.far_columns());
+            }
+        }
+    }
+
     /// The mask uploaded by the same publication that admitted allocation components.
     #[cfg(feature = "publication-test-support")]
     pub(crate) fn mask(&self) -> Option<&NearMask> {
@@ -143,12 +168,12 @@ pub(super) fn publish_terrain_coverage(
     };
     // Only a far target reads empty proofs, so without one no receipt copies them.
     if target.is_some()
-        && let Some((revision, empty)) = coverage
+        && let Some((revision, receipts)) = coverage
             .source
             .as_ref()
             .and_then(|source| source.changed_empty(coverage.source_revision))
     {
-        let changed = coverage.state.replace_empty(empty);
+        let changed = coverage.state.apply_empty(receipts);
         coverage.changed.extend(changed);
         coverage.source_revision = Some(revision);
     }
@@ -179,25 +204,10 @@ pub(super) fn publish_terrain_coverage(
     if let (Some(scene), Some(target), Some(gpu)) = (scene.as_ref(), target, gpu.as_mut()) {
         let far_available =
             |column: ChunkKey| gpu.covers_column(ColumnPos::new(column.x, column.z));
-        let same_view = coverage
-            .applied_target
-            .as_deref()
-            .filter(|applied| applied.centre == target.centre && applied.horizon == target.horizon);
-        let view_changed = same_view.is_none();
-        match same_view.filter(|_| coverage.decided && !coverage.dirty) {
-            Some(applied) => {
-                columns.extend(coverage.state.retargeted(applied, target));
-                if coverage.far_revision != far_revision {
-                    columns.extend(coverage.state.far_decided());
-                }
-            }
-            None => {
-                columns.extend(arena.allocations.columns());
-                columns.extend(target.near.keys().copied());
-                columns.extend(coverage.state.near_columns());
-                columns.extend(coverage.state.far_columns());
-            }
-        }
+        let view_changed = coverage.applied_target.as_deref().is_none_or(|applied| {
+            (applied.centre, applied.horizon) != (target.centre, target.horizon)
+        });
+        coverage.extend_undecided(&mut columns, &arena, target, far_revision);
         let live = live_sections(&arena, columns.iter().copied());
         // Whether each column was near, and near with every section the old target required.
         let before: Vec<_> = columns

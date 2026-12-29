@@ -85,7 +85,8 @@ pub fn draws_nothing(view: &resource_pack::LayeredPackView, key: &str) -> bool {
             view.layers()
                 .rev()
                 .find_map(|layer| {
-                    match layer.read_file_with_limit(&path, resource_pack::MAX_PACK_TEXTURE_BYTES) {
+                    match layer.read_file_with_limit(&path, resource_pack::MAX_INLINE_TEXTURE_BYTES)
+                    {
                         Err(resource_pack::AdmissionError::FileTooLarge) => Some(None),
                         copy => copy.ok().flatten().map(Some),
                     }

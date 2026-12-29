@@ -298,7 +298,7 @@ fn reference(
             partial_tick,
             reset_generation,
             tint: submission.tint,
-            uv_anim: sanitized_uv_anim(submission.uv_anim),
+            uv_anim: instance::sanitized_uv_anim(submission.uv_anim),
             light: submission.light,
             overlay_rgba8: submission.overlay_rgba8,
             multitexture_layers: [u32::MAX; 2],
@@ -564,4 +564,82 @@ fn untested_layers_draw_before_alpha_tested_ones() {
         .map(|entry| entry.identity.layer)
         .collect();
     assert_eq!(drawn, [2, 0, 1, 3]);
+}
+
+#[test]
+fn steady_poses_share_publications_while_instances_and_receipts_advance() {
+    let mut builder = ActorRigFrameBuilder::new(geometries()).unwrap();
+    let mut actors = [
+        submission(2, 1, 4, [pose(1, 6), pose(2, 6)]),
+        submission(1, 0, 3, [pose(3, 4), pose(4, 4)]),
+    ];
+    let first = builder.build(0.0, None, actors.clone());
+    actors[1].world_from_actor[1][3] = 65.0;
+    actors[1].light = 47;
+    actors[1].position_remainder = [0.25; 3];
+    actors[1].input.current_bones = actors[1].input.current_bones.to_vec().into();
+    let second = builder.build(0.25, None, actors.clone());
+    assert!(Arc::ptr_eq(&first.previous_bones, &second.previous_bones));
+    assert!(Arc::ptr_eq(&first.current_bones, &second.current_bones));
+    assert!(Arc::ptr_eq(&first.manifest, &second.manifest));
+    assert!(Arc::ptr_eq(&first.rasters, &second.rasters));
+    assert_eq!(first.instances[0].world_from_actor[1][3], 64.0);
+    assert_eq!(second.instances[0].world_from_actor[1][3], 65.0);
+    assert_eq!(second.instances[0].position_remainder, [0.25; 3]);
+    assert_eq!(second.instances[0].partial_tick, 0.25);
+    assert_eq!(second.instances[0].light, 47);
+    actors[1].input.identity.movement_revision += 1;
+    let third = builder.build(0.25, None, actors.clone());
+    assert!(Arc::ptr_eq(&second.instances, &third.instances));
+    assert!(Arc::ptr_eq(&second.current_bones, &third.current_bones));
+    assert_eq!(third.manifest[0].identity, actors[1].input.identity);
+    assert_ne!(third.manifest, second.manifest);
+    for step in 0..10 {
+        let before = test_alloc::thread_allocations();
+        let next = builder.build(step as f32 / 10.0, None, actors.clone());
+        let allocated = test_alloc::thread_allocations() - before;
+        if step >= 3 {
+            assert_eq!(allocated, 0);
+        }
+        assert_eq!(next.manifest, third.manifest);
+    }
+}
+
+#[test]
+fn changed_draw_keys_and_rejections_match_a_fresh_publication() {
+    let mut builder = ActorRigFrameBuilder::new(geometries()).unwrap();
+    let first = submission(1, 0, 3, [pose(1, 4), pose(2, 4)]);
+    let mut other = submission(2, 0, 3, [pose(3, 4), pose(4, 4)]);
+    let mut newer = first.clone();
+    newer.input.identity.movement_revision += 1;
+    newer.input.previous_bones = pose(5, 4);
+    let mut check = |actors: &[ActorRigSubmission], page| {
+        let build = |builder: &mut ActorRigFrameBuilder| {
+            builder.build_paged(0.5, None, actors.iter().cloned(), |id| {
+                if id.runtime_id == 1 { page } else { 2 }
+            })
+        };
+        let actual = build(&mut builder);
+        let expected = build(&mut ActorRigFrameBuilder::new(geometries()).unwrap());
+        assert_eq!(actual.manifest, expected.manifest);
+        assert_eq!(actual.instances, expected.instances);
+        assert_eq!(actual.rasters, expected.rasters);
+        assert_eq!(actual.previous_bones, expected.previous_bones);
+        assert_eq!(actual.current_bones, expected.current_bones);
+        assert_eq!(actual.rejects, expected.rejects);
+    };
+    check(&[first.clone(), other.clone()], 1);
+    check(&[first.clone(), other.clone()], 3);
+    check(&[first.clone(), other.clone(), newer], 1);
+    check(&[other.clone(), first.clone()], 1);
+    let mut raster = assets::entity::material::UNAUTHORED_RENDER_STATE;
+    raster.blend = Some(render_api::render_state::BlendState::ALPHA);
+    other.material.render_state = Some(raster);
+    check(&[other.clone(), first.clone()], 1);
+    other.world_from_actor[2][0] = f32::NAN;
+    check(&[other.clone(), first.clone()], 1);
+    other.world_from_actor[2][0] = 0.0;
+    check(&[other.clone(), first.clone()], 1);
+    Arc::make_mut(&mut other.input.current_bones)[0].rotation = [0.0; 4];
+    check(&[other, first], 1);
 }

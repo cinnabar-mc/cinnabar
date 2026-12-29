@@ -104,6 +104,34 @@ fn slow_falling_glide_gravity_ignores_vertical_direction() {
     assert_eq!(bits(ordinary), [0x31b2_6d59, 0x3e8c_7e28, 0x3f18_1063]);
 }
 
+/// Levitation lifts the glide after its own gravity and drag. The numbers are two states of one
+/// glide, two ticks apart, that a vanilla server sent.
+#[test]
+fn levitation_lifts_a_glide() {
+    let levitating = MovementEffects {
+        levitation: Some(0),
+        ..MovementEffects::default()
+    };
+    let mut velocity = [0.0, -0.135_93, 0.424_75];
+    for _ in 0..2 {
+        let next = glide(velocity, 0.0, 0.0, None, levitating);
+        velocity = [next.x, next.y, next.z].map(|axis| axis as f32);
+    }
+    assert!((velocity[1] + 0.074_69).abs() < 2.0e-5, "{velocity:?}");
+    assert!((velocity[2] - 0.440_75).abs() < 2.0e-5, "{velocity:?}");
+
+    let plain = glide(velocity, 0.0, 0.0, None, MovementEffects::default());
+    let stronger = MovementEffects {
+        levitation: Some(3),
+        ..levitating
+    };
+    let lifted = plain.y as f32 * 0.8 + 0.04;
+    assert_eq!(
+        bits(glide(velocity, 0.0, 0.0, None, stronger)),
+        bits(Vec3::new(plain.x, f64::from(lifted), plain.z))
+    );
+}
+
 /// A firework boost pulls velocity toward 1.5 times the look before drag.
 #[test]
 fn firework_boost_steers_glide_toward_the_look() {
@@ -172,29 +200,23 @@ fn glide_conversion_and_boost_round_in_vanilla_order() {
     }
 }
 
-/// Steering reads the previous rotation advanced by the wrapped difference,
-/// whose float rounding can move the look's trig-table index.
+/// Steering reads the tick's own rotation. Rebuilding it from the previous one could round to
+/// the neighbouring entry of the trig table.
 #[test]
-fn glide_look_interpolates_from_the_previous_rotation() {
+fn glide_look_ignores_the_previous_rotation() {
     let pitch = f32::from_bits(0x424c_a786);
     let yaw = f32::from_bits(0x428e_ab1f);
     let previous = [f32::from_bits(0xc22b_487a), f32::from_bits(0x4277_45bc)];
-    let steered = glide(
-        [0.2, -0.3, 0.4],
-        pitch,
-        yaw,
-        Some(previous),
-        MovementEffects::default(),
-    );
-    assert_eq!(bits(steered), [0x3dfe_d291, 0xbeab_cc05, 0x3ebf_c7df]);
-    let unrotated = glide(
-        [0.2, -0.3, 0.4],
-        pitch,
-        yaw,
-        None,
-        MovementEffects::default(),
-    );
-    assert_eq!(bits(unrotated), [0x3dfe_d1a7, 0xbeab_cc05, 0x3ebf_c733]);
+    for previous in [Some(previous), None] {
+        let steered = glide(
+            [0.2, -0.3, 0.4],
+            pitch,
+            yaw,
+            previous,
+            MovementEffects::default(),
+        );
+        assert_eq!(bits(steered), [0x3dfe_d1a7, 0xbeab_cc05, 0x3ebf_c733]);
+    }
 }
 
 #[test]

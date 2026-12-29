@@ -23,8 +23,8 @@ impl RemoteSource for Offline {
     }
 }
 
-#[test]
-fn zero_sized_hover_control_paints_a_tooltip_at_the_pointer() {
+/// Paints `text` through a zero-sized hover control at a fixed pointer.
+fn paint_hover_text(text: &str) -> Vec<ui::UiNode> {
     static REGISTRY: std::sync::OnceLock<ScreenRegistry> = std::sync::OnceLock::new();
     let registry = REGISTRY.get_or_init(|| ScreenRegistry::new(Context::desktop()));
     let bytes = encode_ui_catalog([1; 32], &[], &[], &[], &[]).unwrap();
@@ -60,7 +60,7 @@ fn zero_sized_hover_control_paints_a_tooltip_at_the_pointer() {
         "ui/fixture.json",
         &serde_json::json!({"namespace":"fixture","tooltip":{
         "type":"custom","renderer":RENDERER,"size":[0,0],"allow_clipping":false,
-        "property_bag":{"#hover_text":"Details"}}})
+        "property_bag":{"#hover_text":text}}})
         .to_string(),
     );
     let root = json_ui::resolve(&catalog, "fixture.tooltip", &Context::desktop())
@@ -97,6 +97,12 @@ fn zero_sized_hover_control_paints_a_tooltip_at_the_pointer() {
             |env, size| Some(json_ui::render_bound(root, size, env, &Default::default())),
         )
         .unwrap();
+    nodes
+}
+
+#[test]
+fn zero_sized_hover_control_paints_a_tooltip_at_the_pointer() {
+    let nodes = paint_hover_text("Details");
     assert!(
         nodes
             .iter()
@@ -110,6 +116,32 @@ fn zero_sized_hover_control_paints_a_tooltip_at_the_pointer() {
             .count(),
         9
     );
+}
+
+/// A server may write lore past every text and vertex limit; the frame must still draw.
+#[test]
+fn lore_longer_than_one_layout_still_paints() {
+    let lore = format!("\n§5§o{}", "界0".repeat(40)).repeat(4_000);
+    assert!(lore.len() > ui::UiLimits::MAX_LAYOUT_TEXT_BYTES);
+    let nodes = paint_hover_text(&format!("Book{lore}"));
+    // The background sprites draw one quad each whatever happens to the text.
+    let background = nodes
+        .iter()
+        .filter(|node| matches!(node.visual(), UiVisual::Sprite { .. }))
+        .count()
+        * 4;
+    let mut tree = ui::UiTree::new(nodes).unwrap();
+    tree.layout(
+        ui::UiRect::new(
+            ui::UiPoint::new(0.0, 0.0).unwrap(),
+            ui::UiPoint::new(1280.0, 720.0).unwrap(),
+        )
+        .unwrap(),
+        ui::UiScale::default(),
+        SafeArea::ZERO,
+    )
+    .unwrap();
+    assert!(tree.build_draw_list().unwrap().vertices.len() > background);
 }
 
 #[test]

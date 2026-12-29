@@ -347,8 +347,9 @@ fn first_stop_tick_uses_retained_pose_for_blend_before_current_ground_jump() {
     assert!(output.jump_initiated);
 }
 
+/// The blend fades out after a swim and holds jumps back meanwhile, in a replay as it did live.
 #[test]
-fn correction_replay_retains_prior_pose_and_rebuilds_the_blend_jump_gate() {
+fn a_replay_fades_the_swim_blend_like_the_live_ticks() {
     let world = JumpWorld {
         flags: BlockPhysicsFlags::PASSABLE,
         ground: true,
@@ -371,13 +372,18 @@ fn correction_replay_retains_prior_pose_and_rebuilds_the_blend_jump_gate() {
                 .unwrap(),
         );
     }
+    let faded = state.swim_amount;
     let corrected = history.state_at(1).unwrap().clone();
     let (_, replayed) = history
         .rewind_and_replay_with_controls(&mut state, corrected, &simulator, &world, &[])
         .unwrap();
-    assert_eq!(replayed, live);
-    assert_eq!(state.swim_amount, 0.0);
-    assert!(replayed.last().unwrap().jump_initiated);
+    assert!(!live[0].jump_initiated);
+    assert!(live.last().unwrap().jump_initiated);
+    assert_eq!(replayed.len(), live.len());
+    for (replayed, live) in replayed.iter().zip(&live) {
+        assert_eq!(replayed.jump_initiated, live.jump_initiated);
+    }
+    assert_eq!(state.swim_amount, faded);
 }
 
 #[test]
