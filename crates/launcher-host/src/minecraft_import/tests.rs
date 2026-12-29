@@ -985,3 +985,40 @@ fn a_reverted_import_stops_sharing_minecrafts_client_id() {
         );
     }
 }
+
+/// A corrupt or deleted backup cannot be restored, but the player can still stop sharing the ID.
+#[test]
+fn an_unusable_backup_still_lets_the_player_stop_sharing_minecrafts_client_id() {
+    for corrupt in [true, false] {
+        let root = tempfile::tempdir().unwrap();
+        let mut service = service(root.path());
+        let mut library = library(root.path());
+        play_minecraft(&service);
+        let mut act = |service: &mut Service, action| {
+            let request = Request {
+                action,
+                state: state(),
+            };
+            service.act(request, &mut library)
+        };
+        for action in [Action::Begin, Action::Apply, Action::ConfirmApply] {
+            act(&mut service, action);
+        }
+        let backup = service.config_root.join("minecraft-import-backup.json");
+        if corrupt {
+            std::fs::write(&backup, "{").unwrap();
+        } else {
+            std::fs::remove_file(&backup).unwrap();
+        }
+        assert!(startup_at(&service.config_root, &service.locations).can_revert);
+        assert_eq!(
+            act(&mut service, Action::Revert).snapshot.phase,
+            Phase::Revert
+        );
+        assert_eq!(shared_client_id(&service).as_deref(), Some("42"));
+        let reverted = act(&mut service, Action::ConfirmRevert);
+        assert_eq!(shared_client_id(&service), None);
+        assert!(reverted.state.is_none());
+        assert_eq!(reverted.snapshot.can_revert, corrupt);
+    }
+}

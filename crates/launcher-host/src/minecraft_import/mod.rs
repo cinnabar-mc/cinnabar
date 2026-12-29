@@ -102,7 +102,7 @@ fn startup_at(config_root: &Path, locations: &[locations::Location]) -> Snapshot
         } else {
             Phase::Idle
         },
-        can_revert: storage::has_backup(config_root),
+        can_revert: storage::can_revert(config_root),
         ..Default::default()
     }
 }
@@ -160,7 +160,7 @@ impl Service {
                 (None, None)
             }
         };
-        self.snapshot.can_revert = storage::has_backup(&self.config_root);
+        self.snapshot.can_revert = storage::can_revert(&self.config_root);
         Outcome {
             snapshot: self.snapshot.clone(),
             state,
@@ -260,14 +260,21 @@ impl Service {
                 return Ok((Some(state), Some(stack)));
             }
             Action::Revert => {
-                storage::restore(&self.config_root)?;
+                self.snapshot.body = match storage::restore(&self.config_root) {
+                    Ok(_) => "Restore the settings, server list and active pack order saved before the last import, and stop sending Minecraft's client ID? This also replaces changes you made since that import. Copied packs stay installed.",
+                    // Withdrawing consent must not need a usable backup.
+                    Err(_) if storage::shares_client_id(&self.config_root) => "The backup from before the last import cannot be read, so your previous preferences cannot be restored. Stop sending Minecraft's client ID?",
+                    Err(error) => return Err(error),
+                }
+                .to_owned();
                 self.snapshot.phase = Phase::Revert;
-                self.snapshot.body = "Restore the settings, server list and active pack order saved before the last import, and stop sending Minecraft's client ID? This also replaces changes you made since that import. Copied packs stay installed.".to_owned();
             }
             Action::ConfirmRevert if self.snapshot.phase == Phase::Revert => {
                 // First, so a backup that cannot be restored still ends the sharing.
                 storage::share_client_id(&self.config_root, false)?;
-                let mut restored = storage::restore(&self.config_root)?;
+                let mut restored = storage::restore(&self.config_root).context(
+                    "Minecraft's client ID is no longer sent, but the backup could not be restored",
+                )?;
                 let stack = library.stage_selection(&restored.active)?;
                 restored.active = library.active().to_vec();
                 self.snapshot.phase = Phase::Result;

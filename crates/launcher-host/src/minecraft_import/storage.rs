@@ -42,6 +42,11 @@ pub(super) fn has_backup(root: &Path) -> bool {
     root.join(BACKUP_FILE).is_file()
 }
 
+/// A revert restores the backup and ends client ID sharing, so either one offers it.
+pub(super) fn can_revert(root: &Path) -> bool {
+    has_backup(root) || shares_client_id(root)
+}
+
 /// Saves all replaced authorities before any import mutation can begin.
 pub(super) fn backup(root: &Path, state: &UserState) -> Result<()> {
     let bytes = serde_json::to_vec_pretty(state)?;
