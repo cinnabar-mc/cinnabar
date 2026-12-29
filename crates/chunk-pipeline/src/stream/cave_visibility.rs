@@ -12,13 +12,33 @@ impl WorldStream {
         visible: &mut crate::CaveVisibleSet,
         replacement: &mut crate::CaveVisibleSet,
     ) -> bool {
-        rebuild.update(
+        // Only a search from near terrain can prove any of it hidden: not one from a column the
+        // player left behind, nor while a changed detail limit is still returning the air.
+        let camera =
+            if self.full_detail_limit_changing() || !self.borders_full_detail(camera.chunk()) {
+                let below = self
+                    .dimension_range(camera.dimension)
+                    .map_or(i32::MIN, |range| range.base_sub_chunk_y.saturating_sub(1));
+                SubChunkKey::new(camera.dimension, camera.x, below, camera.z)
+            } else {
+                camera
+            };
+        let rebuilt = rebuild.update(
             camera,
             &self.residency.connectivity,
             scratch,
             visible,
             replacement,
-        )
+        );
+        // Far air is not in the graph, so a column leaving near terrain can be cut off from the
+        // camera while the renderer still draws it.
+        let leaving = self.leaving_columns();
+        if rebuilt {
+            replacement.set_kept(leaving.clone());
+        } else {
+            scratch.keep_columns(visible, leaving);
+        }
+        rebuilt
     }
 
     /// Reuses the caller's visibility buffers for the current connectivity graph.

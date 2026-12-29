@@ -296,7 +296,7 @@ fn fixture_with_network(
 }
 
 /// Drains completed movement before the frame-time air-use producer runs.
-fn produce_air_use(world: &mut World) {
+pub(crate) fn produce_air_use(world: &mut World) {
     world.resource_scope(|world, mut movement: Mut<MovementTicker>| {
         let network = world.resource::<NetworkHandle<PackApplication>>();
         gameplay::movement::flush_player_auth_inputs_guarded(
@@ -1094,6 +1094,13 @@ fn an_unrelated_inventory_request_does_not_delay_a_placement() {
 
 #[path = "published_tests/frame_picks.rs"]
 mod frame_picks;
+
+/// Publishes and picks along one frame's eye ray, as the frame before an action does.
+pub(crate) fn publish_view(world: &mut World, eye: Vec3, rotation: Quat) {
+    let origin = frame_origin(world, eye, rotation);
+    world.insert_resource(origin.clone());
+    retain_pick(world, &origin);
+}
 
 /// Captures the supplied frame without replacing the current action origin.
 fn retain_pick(world: &mut World, origin: &InteractionOriginSnapshot) {

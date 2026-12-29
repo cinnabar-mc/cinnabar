@@ -18,6 +18,11 @@ impl ModHost {
         self.instance.attack_pulse_requested()
     }
 
+    /// Whether this frame committed an ordinary use tap without a physical hold.
+    pub fn use_tap_requested(&self) -> bool {
+        self.instance.use_tap_requested()
+    }
+
     /// Reads a committed use pulse so filtering can run before the frame outputs are collected.
     pub fn use_pulse_requested(&self) -> bool {
         self.instance.use_pulse_requested()

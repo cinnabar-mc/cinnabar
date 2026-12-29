@@ -11,7 +11,10 @@ use super::super::UiPresentationRuntime;
 use super::pack_harness::engine_presentation;
 use super::play_flow_snapshots::fixture_view;
 use crate::ui_runtime::UiRuntime;
-use launcher::menu::{MenuAction, MenuScreen, MenuView};
+use launcher::menu::{
+    MenuAction, MenuScreen, MenuView,
+    server_list::{ServerGroup, ServerRow},
+};
 
 /// A Retina window, as the owner plays.
 const SIZE: [u32; 2] = [2560, 1440];
@@ -247,7 +250,12 @@ fn transitions_with_downloaded_art() {
     let play_idle: Vec<_> = (0..3).map(|_| bench.frame()).collect();
     let servers = bench.after(to(MenuScreen::Servers));
     let select: Vec<_> = (1..5)
-        .map(|index| bench.after(|view| view.feeds.select(index)))
+        .map(|index| {
+            bench.after(|view| {
+                view.feeds
+                    .select(ServerRow::new(ServerGroup::Featured, index))
+            })
+        })
         .collect();
     // Frames until the selected server's banner is installed, as the worker finishes.
     let banner = bench.view.feeds.details[&bench.view.featured[4].address].screenshots[0].clone();

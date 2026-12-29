@@ -224,6 +224,7 @@ fn extra_large_servers_keeps_scrolled_group_drag_inside_small_windows() {
                             Some(MenuScreen::Servers),
                             Some(point),
                             (true, true),
+                            false,
                             0.0
                         )
                         .0
@@ -235,6 +236,7 @@ fn extra_large_servers_keeps_scrolled_group_drag_inside_small_windows() {
                             Some(MenuScreen::Servers),
                             Some(moved),
                             (true, false),
+                            false,
                             0.02
                         )
                         .0
@@ -258,6 +260,7 @@ fn extra_large_servers_keeps_scrolled_group_drag_inside_small_windows() {
                             Some(MenuScreen::Servers),
                             Some(moved),
                             (false, false),
+                            false,
                             0.04
                         )
                         .0

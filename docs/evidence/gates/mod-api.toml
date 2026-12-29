@@ -53,6 +53,13 @@ summary = "Held-key lists stop at 64, so overflow can differ from native gates; 
 closes_when = "Overflow matches and devices pass."
 
 [[gap]]
+id = "mod-api-act-use-item"
+kind = "unverified"
+paths = ["crates/mod-host/src/item_use.rs", "crates/input/src/action_filter.rs", "app/src/modding/drive.rs"]
+summary = "Use taps without physical input lack live packet timing, release and server policy acceptance."
+closes_when = "A live comparison matches physical taps and server denial prevents use."
+
+[[gap]]
 id = "mod-api-interaction-capabilities"
 kind = "unverified"
 paths = ["crates/mod-host/src/gameplay.rs", "crates/mod-host/src/action_filter.rs"]

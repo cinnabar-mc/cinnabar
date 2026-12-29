@@ -16,6 +16,8 @@ pub enum Action {
     Close,
     Revert,
     ConfirmRevert,
+    /// Withdraws consent to share Minecraft's client ID and changes nothing else.
+    StopSharing,
 }
 
 /// The visible step of the import flow.
@@ -30,6 +32,8 @@ pub enum Phase {
     Busy,
     Result,
     Revert,
+    /// Offers only to stop sharing the client ID, when there is nothing to restore.
+    StopSharing,
 }
 
 /// Immutable presentation data; source paths and file payloads stay in the worker.
@@ -40,6 +44,7 @@ pub struct Snapshot {
     pub body: String,
     pub pack_status: String,
     pub can_revert: bool,
+    pub shares_client_id: bool,
 }
 
 impl Snapshot {
@@ -53,7 +58,11 @@ impl Snapshot {
                 .collect(),
             Phase::Preview => vec![Action::Apply, Action::Begin, Action::Close],
             Phase::ConfirmImport => vec![Action::ConfirmApply, Action::Close],
+            Phase::Revert if self.shares_client_id => {
+                vec![Action::ConfirmRevert, Action::StopSharing, Action::Close]
+            }
             Phase::Revert => vec![Action::ConfirmRevert, Action::Close],
+            Phase::StopSharing => vec![Action::StopSharing, Action::Close],
             Phase::Busy => Vec::new(),
             Phase::Result if self.can_revert => vec![Action::Revert, Action::Close],
             Phase::Idle | Phase::Result => vec![Action::Close],
@@ -68,6 +77,7 @@ impl Snapshot {
             Phase::Preview => "Review Minecraft import",
             Phase::ConfirmImport => "Import these preferences?",
             Phase::Revert => "Revert Minecraft import?",
+            Phase::StopSharing => "Stop sending Minecraft's client ID?",
             _ => "Import from Minecraft",
         }
     }
@@ -75,9 +85,9 @@ impl Snapshot {
     /// Explains the first offer's scope or returns the current operation's details.
     pub fn body(&self) -> &str {
         if self.phase == Phase::ConfirmImport {
-            "Import these settings, servers and packs? You can revert this later in Settings."
+            "Import these settings, servers and packs? Servers you join while signed in will also get the client ID of the Minecraft profile you played last, so they can recognize you in both games. You can revert this later in Settings."
         } else if self.phase == Phase::Offered {
-            "Preview and import your Minecraft settings, saved servers and resource packs."
+            "Preview and import your Minecraft settings, saved servers, resource packs and client ID."
         } else {
             &self.body
         }
@@ -91,6 +101,8 @@ impl Snapshot {
             Action::Select(index) => self.profiles.get(index).map_or("Profile", String::as_str),
             Action::NotNow => "Not now",
             Action::Revert | Action::ConfirmRevert => "Revert",
+            Action::StopSharing if self.phase == Phase::Revert => "Only stop sending client ID",
+            Action::StopSharing => "Stop sending client ID",
             Action::Close if matches!(self.phase, Phase::Preview | Phase::ConfirmImport) => {
                 "Cancel"
             }

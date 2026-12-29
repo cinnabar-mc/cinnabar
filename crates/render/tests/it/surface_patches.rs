@@ -141,7 +141,7 @@ struct Witness { @builtin(position) position: vec4<f32> }
 
 const LIGHTING_FIXTURE: &str = r#"
 struct LightingOutput {
-    normal: vec3<f32>, lighting: vec3<f32>, native_light_levels: vec2<f32>, native_ao_face: f32,
+    normal: vec3<f32>, native_light_levels: vec2<f32>, native_ao_face: f32,
 }
 /// Selects constant samples or four distinct corner samples on the same face.
 fn model_light_sample(quad: ModelQuad, corner: u32) -> u32 {
@@ -157,8 +157,6 @@ fn model_ambient_occlusion(sample: u32, flags: u32) -> f32 { return light_ao_fac
 fn model_shade_normal(quad: ModelQuad, sample: u32, flags: u32) -> vec3<f32> { return vec3(0.0, 0.0, -1.0); }
 /// Supplies a non-unit face coefficient so it must be exponentiated too.
 fn material_face_shade(normal: vec3<f32>, flat: bool, flags: u32) -> f32 { return 0.8; }
-/// Keeps RGB lighting neutral while the production code shades it.
-fn light_colour(sample: u32) -> vec3<f32> { return vec3(1.0); }
 /// Keeps native light coordinates constant while the production code crops them.
 fn terrain_light_levels(sample: u32) -> vec2<f32> { return vec2(1.0); }
 /// Runs the production lighting block with controlled face samples and AO exponent bits.
@@ -182,10 +180,10 @@ const LIGHTING_WITNESS: &str = r#"
         for (var encoded = 0u; encoded < 2u; encoded += 1u) {
             let exponent = bitcast<u32>(select(1.0, 0.8, encoded != 0u));
             let face = ModelQuad(0u, 5u | (constant_samples << 8u));
-            let a = patch_lighting(face, 0u, exponent).lighting.x;
-            let b = patch_lighting(face, 1u, exponent).lighting.x;
-            let c = patch_lighting(face, 2u, exponent).lighting.x;
-            let d = patch_lighting(face, 3u, exponent).lighting.x;
+            let a = patch_lighting(face, 0u, exponent).native_ao_face;
+            let b = patch_lighting(face, 1u, exponent).native_ao_face;
+            let c = patch_lighting(face, 2u, exponent).native_ao_face;
+            let d = patch_lighting(face, 3u, exponent).native_ao_face;
             for (var corner = 0u; corner < 4u; corner += 1u) {
                 let sample = model_light_sample(face, corner);
                 let ao = array(0.2, 0.4, 0.6, 0.9)[sample >> 8u];
@@ -200,7 +198,7 @@ const LIGHTING_WITNESS: &str = r#"
                     let point = patch_coordinate(tile_quad, corner);
                     let expected = mix(mix(a, b, point.x), mix(d, c, point.x), point.y);
                     let actual = patch_lighting(tile_quad, corner, exponent);
-                    valid = valid && all(abs(actual.lighting - vec3(expected)) < vec3(0.00001));
+                    valid = valid && all(abs(actual.native_light_levels - vec2(1.0)) < vec2(0.00001));
                     valid = valid && abs(actual.native_ao_face - expected) < 0.00001;
                 }
             }
