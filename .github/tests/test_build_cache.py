@@ -849,18 +849,19 @@ class ProvenanceTests(unittest.TestCase):
     def test_restores_stop_at_the_newest_trusted_artifact(self):
         """Every job restores, so reading the whole listing each time would exhaust the API limit."""
         newest, older = self.listed(2), self.listed(3)
-        pages = [[self.listed(1, "other"), newest, older], [self.listed(4)], [self.listed(5)]]
+        pages = [[self.listed(1, "other"), newest, older], [self.listed(5)], [self.listed(6)]]
         found, requests = self.list_artifacts(pages, newest=True)
         self.assertEqual(found, [newest])
         self.assertEqual(len(requests), 3, requests)
 
     def test_restores_find_a_newer_artifact_on_a_later_page(self):
-        """GitHub orders pages by ID, which can disagree with the creation time across a page boundary."""
+        """GitHub orders pages by ID, which can disagree with the creation time, even past an older page."""
         newest = self.listed(2)
-        pages = [[self.listed(1, "other"), self.listed(3)], [newest, self.listed(4)], [self.listed(5)], [self.listed(6)]]
+        pages = [[self.listed(1, "other"), self.listed(3)], [self.listed(4, "other")], [newest], [self.listed(6)],
+                 [self.listed(7)]]
         found, requests = self.list_artifacts(pages, newest=True)
         self.assertEqual(found[0], newest)
-        self.assertEqual(sum("artifacts?" in request for request in requests), 3, requests)
+        self.assertEqual(sum("artifacts?" in request for request in requests), 4, requests)
 
     def test_restores_look_past_untrusted_artifacts(self):
         trusted = self.listed(2)
@@ -871,10 +872,11 @@ class ProvenanceTests(unittest.TestCase):
         """The repository keeps other artifacts for months; no cache can be among them."""
         week = 7 * 24
         last = self.listed(week - 1)
-        pages = [[self.listed(1, "other")], [last, self.listed(week + 1)], [self.listed(week + 2)], [self.listed(week + 3)]]
+        pages = [[self.listed(1, "other")], [self.listed(week + 1, "other")], [last, self.listed(week + 3)],
+                 [self.listed(week + 4)], [self.listed(week + 5)]]
         found, requests = self.list_artifacts(pages)
         self.assertEqual(found, [last])
-        self.assertEqual(sum("artifacts?" in request for request in requests), 3, requests)
+        self.assertEqual(sum("artifacts?" in request for request in requests), 4, requests)
 
     def test_listing_covers_the_longest_retention_the_action_sets(self):
         action = MODULE.with_name("action.yml").read_text()

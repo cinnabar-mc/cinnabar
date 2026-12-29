@@ -25,6 +25,9 @@ BUDGETS = Path(__file__).resolve().with_name("budgets.json")
 BUDGET_WARNING_PERCENT = 90
 # The longest `retention-days` in action.yml: older artifact caches have expired.
 ARTIFACT_RETENTION = timedelta(days=7)
+# GitHub lists artifacts by ID, and one with a lower ID can be created later: by 43 minutes at most
+# among 2,000 artifacts in December 2026. A page covers hours, so this margin rarely costs a request.
+LISTING_SKEW = timedelta(hours=2)
 
 
 def command(*args, cwd=None):
@@ -613,15 +616,14 @@ def artifacts(env, name, newest=False):
 
     The repository keeps thousands of other artifacts for months, and every job shares its hourly API
     limit, so reading ends at a page made wholly before the retention or, for only the `newest`, before
-    the one found. GitHub orders pages by ID, and an artifact with a lower ID can be created up to an
-    hour later, so the next page can still hold a newer one.
+    the one found, by more than the listing's skew.
     """
     repo = env["GITHUB_REPOSITORY"]
-    oldest = (datetime.now(timezone.utc) - ARTIFACT_RETENTION).strftime("%Y-%m-%dT%H:%M:%SZ")
+    oldest = datetime.now(timezone.utc) - ARTIFACT_RETENTION - LISTING_SKEW
     found = []
     for page in itertools.count(1):
         listed = json.loads(command("gh", "api", f"repos/{repo}/actions/artifacts?per_page=100&page={page}"))
-        recent = [entry for entry in listed["artifacts"] if entry["created_at"] >= oldest]
+        recent = [entry for entry in listed["artifacts"] if datetime.fromisoformat(entry["created_at"]) >= oldest]
         if not recent:
             return sorted(found, key=lambda artifact: artifact["created_at"], reverse=True)
         trusted = trusted_artifacts(
@@ -631,7 +633,7 @@ def artifacts(env, name, newest=False):
         )
         if newest:
             trusted = list(itertools.islice(trusted, 1))
-            oldest = max([oldest, *(artifact["created_at"] for artifact in trusted)])
+            oldest = max([oldest, *(datetime.fromisoformat(artifact["created_at"]) - LISTING_SKEW for artifact in trusted)])
         found += trusted
 
 
