@@ -25,6 +25,28 @@ fn at(x: f32, y: f32, z: f32) -> EntityShadow {
 }
 
 #[test]
+fn toggling_shadows_retires_the_previous_casters_once() {
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::prelude::{ResMut, World};
+    let mut world = World::new();
+    world.init_resource::<EntityShadowScene>();
+    world
+        .run_system_once(|mut scene: ResMut<EntityShadowScene>| {
+            let mut staging = vec![at(0.0, 0.0, 0.0)];
+            assert!(scene.0.publish(&mut staging));
+            assert!(!shadows_disabled(true, &mut scene, &mut staging));
+            assert_eq!(scene.0.shadows.len(), 1);
+            assert!(shadows_disabled(false, &mut scene, &mut staging));
+            assert!(scene.0.shadows.is_empty());
+            let revision = scene.0.revision;
+            assert!(shadows_disabled(false, &mut scene, &mut staging));
+            assert_eq!(scene.0.revision, revision);
+            assert!(!shadows_disabled(true, &mut scene, &mut staging));
+        })
+        .unwrap();
+}
+
+#[test]
 fn casters_ahead_are_kept_and_casters_behind_are_culled() {
     assert!(volume_may_be_visible(&at(0.0, 66.0, -8.0), false, view()));
     assert!(!volume_may_be_visible(&at(0.0, 66.0, 8.0), false, view()));

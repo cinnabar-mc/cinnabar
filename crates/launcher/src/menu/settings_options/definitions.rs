@@ -346,6 +346,50 @@ const fn dropdown(
     )
 }
 
+/// Particle density in persisted index order.
+const PARTICLES_CHOICES: &[SettingChoice] = &[
+    SettingChoice {
+        name: "particles_radio_all",
+        label: "All",
+    },
+    SettingChoice {
+        name: "particles_radio_decreased",
+        label: "Decreased",
+    },
+    SettingChoice {
+        name: "particles_radio_minimal",
+        label: "Minimal",
+    },
+    SettingChoice {
+        name: "particles_radio_off",
+        label: "Off",
+    },
+];
+
+/// Outdoor fog start, as a share of the fog end distance, in persisted index order.
+const FOG_START_CHOICES: &[SettingChoice] = &[
+    SettingChoice {
+        name: "fog_start_radio_default",
+        label: "Default",
+    },
+    SettingChoice {
+        name: "fog_start_radio_20",
+        label: "20%",
+    },
+    SettingChoice {
+        name: "fog_start_radio_40",
+        label: "40%",
+    },
+    SettingChoice {
+        name: "fog_start_radio_60",
+        label: "60%",
+    },
+    SettingChoice {
+        name: "fog_start_radio_80",
+        label: "80%",
+    },
+];
+
 const PERSPECTIVES: &[SettingChoice] = &[
     SettingChoice {
         name: "thirdperson_radio_first",
@@ -673,5 +717,22 @@ settings! {
         [(SettingPanel::Touch, 4)], [], None, None;
     RenderFog => "render_fog", toggle("options.renderFog", true),
         [(SettingPanel::VideoClouds, 5)], [SettingsGroup::Video], None, None;
-
+    FastRender => "fast_render", toggle("Fast Render", false),
+        [(SettingPanel::VideoPerformance, 11)], [SettingsGroup::Video], None, None;
+    FastMath => "fast_math", toggle("Fast Math", false),
+        [(SettingPanel::VideoPerformance, 12)], [SettingsGroup::Video], None, None;
+    Particles => "particles", dropdown("Particles", PARTICLES_CHOICES, 0),
+        [(SettingPanel::VideoGraphics, 6)], [SettingsGroup::Video], None, None;
+    EntityShadows => "entity_shadows", toggle("Entity Shadows", true),
+        [(SettingPanel::VideoGraphics, 7)], [SettingsGroup::Video], None, None;
+    FogStart => "fog_start", dropdown("Fog Start", FOG_START_CHOICES, 0),
+        [(SettingPanel::VideoClouds, 6)], [SettingsGroup::Video], None, None;
+    RainSnow => "rain_snow", toggle("Rain and Snow", true),
+        [(SettingPanel::VideoClouds, 7)], [SettingsGroup::Video], None, None;
+    Stars => "stars", toggle("Stars", true),
+        [(SettingPanel::VideoClouds, 8)], [SettingsGroup::Video], None, None;
+    SunMoon => "sun_moon", toggle("Sun and Moon", true),
+        [(SettingPanel::VideoClouds, 9)], [SettingsGroup::Video], None, None;
+    AnimatedTextures => "animated_textures", toggle("Animated Textures", true),
+        [(SettingPanel::VideoGraphics, 8)], [SettingsGroup::Video], None, None;
 }

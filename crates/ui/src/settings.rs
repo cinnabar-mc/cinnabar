@@ -236,6 +236,16 @@ impl Default for UserSettings {
     }
 }
 
+/// How many requested particles enter the local simulation.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ParticleDensity {
+    #[default]
+    All,
+    Decreased,
+    Minimal,
+    Off,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct VideoSettings {
     pub horizontal_fov_degrees: f32,
@@ -250,6 +260,11 @@ pub struct VideoSettings {
     pub upscaling: render_api::UpscalingMode,
     /// Lowers the world resolution below `render_scale_percent` while the GPU is overloaded.
     pub dynamic_resolution: bool,
+    pub fast_math: bool,
+    pub particles: ParticleDensity,
+    pub entity_shadows: bool,
+    pub rain_snow: bool,
+    pub animated_textures: bool,
     pub motion_blur: MotionBlurQuality,
     pub smaa_mode: SmaaMode,
     pub ui_scale: f32,
@@ -302,6 +317,11 @@ impl Default for VideoSettings {
             render_scale_percent: DEFAULT_RENDER_SCALE_PERCENT,
             upscaling: render_api::UpscalingMode::DEFAULT,
             dynamic_resolution: false,
+            fast_math: false,
+            particles: ParticleDensity::All,
+            entity_shadows: true,
+            rain_snow: true,
+            animated_textures: true,
             motion_blur: MotionBlurQuality::default(),
             smaa_mode: DEFAULT_SMAA_MODE,
             ui_scale: 1.0,

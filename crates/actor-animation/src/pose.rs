@@ -1,4 +1,5 @@
 mod composition;
+mod fast_math;
 pub(super) use composition::Composition;
 
 use assets::{EntityAnimationKeyframe, EntityAnimationProperty};
@@ -662,10 +663,14 @@ pub(super) fn with_scale(
 }
 
 pub(super) fn quat_from_euler(rotation: [f32; 3]) -> [f32; 4] {
+    quaternion(rotation, f32::sin_cos)
+}
+
+fn quaternion(rotation: [f32; 3], sin_cos: impl Fn(f32) -> (f32, f32)) -> [f32; 4] {
     let [x, y, z] = rotation.map(|value| value.to_radians() * 0.5);
-    let (sx, cx) = x.sin_cos();
-    let (sy, cy) = y.sin_cos();
-    let (sz, cz) = z.sin_cos();
+    let (sx, cx) = sin_cos(x);
+    let (sy, cy) = sin_cos(y);
+    let (sz, cz) = sin_cos(z);
     [
         sx * cy * cz - cx * sy * sz,
         cx * sy * cz + sx * cy * sz,

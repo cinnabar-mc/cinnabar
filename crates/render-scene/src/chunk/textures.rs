@@ -131,6 +131,16 @@ pub fn texture_asset_needs_rebuild(
 pub const ANIMATION_TICKS_PER_SECOND: f64 = simulation_clock::TICKS_PER_SECOND as f64;
 pub const ANIMATION_TICK_MODULUS: f64 = u32::MAX as f64 + 1.0;
 
+/// Live preference for the shared flipbook clock. Replay time is managed separately.
+#[derive(Resource, Clone, Copy)]
+pub struct AnimatedTextures(pub bool);
+
+impl Default for AnimatedTextures {
+    fn default() -> Self {
+        Self(true)
+    }
+}
+
 /// Global Bedrock flipbook clock. Only this 16-byte value changes per frame;
 /// texture pages and animation tables remain immutable for an asset revision.
 #[repr(C)]

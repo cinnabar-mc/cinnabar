@@ -295,6 +295,35 @@ fn fogged(app: &mut App, medium: meshing::CameraMedium) -> AtmosphereFrame {
     output(app).0
 }
 
+#[test]
+fn air_fog_and_sky_switches_apply_live_without_bypassing_blindness() {
+    use client_presentation::camera::VisionEffects;
+    use launcher::menu::settings_options::SettingId;
+    use meshing::CameraMedium::Air;
+    let mut app = atmosphere_app(true);
+    let mut menu = client_shell::menu::MenuRuntime::new(false, 2, "Test".into());
+    menu.set_named_option(SettingId::FogStart, 2);
+    menu.set_named_option(SettingId::Stars, 0);
+    menu.set_named_option(SettingId::SunMoon, 0);
+    app.insert_resource(menu);
+    let frame = fogged(&mut app, Air);
+    assert_eq!(frame.fog_start(), 0.4 * frame.fog_end());
+    assert!(!frame.stars_enabled() && !frame.sun_and_moon_enabled());
+    app.world_mut().resource_mut::<VisionEffects>().blindness = 1.0;
+    let blind = fogged(&mut app, Air);
+    assert_eq!((blind.fog_start(), blind.fog_end()), (0.0, 5.0));
+    app.world_mut().resource_mut::<VisionEffects>().blindness = 0.0;
+    let mut menu = app
+        .world_mut()
+        .resource_mut::<client_shell::menu::MenuRuntime>();
+    menu.set_named_option(SettingId::RenderFog, 0);
+    menu.set_named_option(SettingId::Stars, 1);
+    menu.set_named_option(SettingId::SunMoon, 1);
+    let clear = fogged(&mut app, Air);
+    assert!(clear.fog_start() >= 1.0e6);
+    assert!(clear.stars_enabled() && clear.sun_and_moon_enabled());
+}
+
 /// The player's switch hides all server fog. Turning it back on respects per-medium requests.
 #[test]
 fn fog_suppression_skips_only_the_chosen_mediums_of_the_active_fog() {

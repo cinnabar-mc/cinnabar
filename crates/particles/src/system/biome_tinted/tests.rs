@@ -27,6 +27,19 @@ fn system(max: usize, local_position: bool) -> ParticleSystem {
 }
 
 #[test]
+fn cached_foliage_shares_the_emission_stride() {
+    let mut system = system(32, false);
+    system.set_emission_stride(8);
+    for x in 0..16 {
+        system
+            .spawn_biome_tinted(TEST_EFFECT, [x, 0, 0], [1.0; 4])
+            .unwrap();
+    }
+    assert_eq!(system.emitter_count(), 1);
+    assert_eq!(system.live_particles(), 2);
+}
+
+#[test]
 fn cached_foliage_keeps_one_emitter_and_independent_particle_origins() {
     let count = MAX_EMITTERS + 1;
     let mut system = system(count, false);

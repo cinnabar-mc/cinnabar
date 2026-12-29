@@ -46,7 +46,10 @@ fn draw_lists_keep_their_camera_sorted_order() {
     );
     assert_eq!(frame.instance_count(), 4);
     assert_eq!(frame.cave_hidden, 3);
-    frame.set_lists(&DrawLists::default());
+    frame.patch_seq = 7;
+    assert!(frame.clear_instances());
+    assert!(!frame.clear_instances());
+    assert_eq!(frame.patch_seq, 7);
     assert_eq!(frame.instance_count(), 0);
     assert_eq!(frame.cave_hidden, 0);
 }

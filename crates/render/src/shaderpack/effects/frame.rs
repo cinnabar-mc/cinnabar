@@ -105,6 +105,11 @@ fn build(
 ) {
     let camera = inputs.camera.position;
     let overworld = inputs.frame.dimension == 0;
+    let sprites = overworld
+        && inputs
+            .atmosphere
+            .is_none_or(|frame| frame.sun_and_moon_enabled());
+    let stars = overworld && inputs.atmosphere.is_none_or(|frame| frame.stars_enabled());
     let celestial = Celestial {
         angle: inputs.frame.celestial_angle,
         sun_path_rotation,
@@ -112,9 +117,9 @@ fn build(
         rain: inputs.frame.rain_strength.clamp(0.0, 1.0),
     };
     match effect {
-        Effect::Sun if overworld => celestial.sun(mesh),
-        Effect::Moon if overworld => celestial.moon(mesh),
-        Effect::Stars if overworld => celestial.stars(mesh),
+        Effect::Sun if sprites => celestial.sun(mesh),
+        Effect::Moon if sprites => celestial.moon(mesh),
+        Effect::Stars if stars => celestial.stars(mesh),
         Effect::Particles => {
             if let Some(frame) = inputs.particles {
                 particle_quads(mesh, &frame.opaque, camera, inputs.particle_atlas_side);

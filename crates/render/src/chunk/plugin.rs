@@ -72,6 +72,7 @@ impl Plugin for ChunkRenderPlugin {
             .init_resource::<ChunkEntities>()
             .init_resource::<ChunkTextureAssets>()
             .init_resource::<ChunkAnimationClock>()
+            .init_resource::<render_scene::chunk::textures::AnimatedTextures>()
             .init_resource::<ChunkBiomeTints>()
             .init_resource::<TransparentSortMetrics>()
             .init_resource::<ModelWorkloadMetrics>()
@@ -80,7 +81,7 @@ impl Plugin for ChunkRenderPlugin {
                 Update,
                 (
                     apply_chunk_render_queue.in_set(ChunkRenderApplySet),
-                    update_chunk_animation_clock,
+                    update_chunk_animation_clock.in_set(ChunkRenderApplySet),
                 ),
             );
         super::visibility::install(app);

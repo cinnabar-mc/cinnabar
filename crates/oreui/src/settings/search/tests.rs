@@ -588,6 +588,88 @@ fn wrapped_macro_jump_includes_the_label_and_the_key() {
 }
 
 #[test]
+fn video_performance_switches_and_particle_levels_are_searchable() {
+    let mut view = settings_view("video_forced_index");
+    for (query, panel, id) in [
+        (
+            "fast math",
+            SettingPanel::VideoPerformance,
+            SettingId::FastMath,
+        ),
+        (
+            "fast render",
+            SettingPanel::VideoPerformance,
+            SettingId::FastRender,
+        ),
+        ("minimal", SettingPanel::VideoGraphics, SettingId::Particles),
+        (
+            "entity shadows",
+            SettingPanel::VideoGraphics,
+            SettingId::EntityShadows,
+        ),
+        ("fog start", SettingPanel::VideoClouds, SettingId::FogStart),
+        (
+            "sun and moon",
+            SettingPanel::VideoClouds,
+            SettingId::SunMoon,
+        ),
+        (
+            "animated textures",
+            SettingPanel::VideoGraphics,
+            SettingId::AnimatedTextures,
+        ),
+    ] {
+        assert!(located(&mut view, query).contains(&(panel, id)), "{query}");
+    }
+    assert!(std::sync::Arc::make_mut(&mut view.settings_options).set_language("fr_FR"));
+    for (query, panel, id) in [
+        (
+            "fast-render",
+            SettingPanel::VideoPerformance,
+            SettingId::FastRender,
+        ),
+        (
+            "calcul rapide",
+            SettingPanel::VideoPerformance,
+            SettingId::FastMath,
+        ),
+        (
+            "particules réduites",
+            SettingPanel::VideoGraphics,
+            SettingId::Particles,
+        ),
+        (
+            "ombres des entités",
+            SettingPanel::VideoGraphics,
+            SettingId::EntityShadows,
+        ),
+        (
+            "brouillard",
+            SettingPanel::VideoClouds,
+            SettingId::RenderFog,
+        ),
+        (
+            "début du brouillard",
+            SettingPanel::VideoClouds,
+            SettingId::FogStart,
+        ),
+        (
+            "pluie et neige",
+            SettingPanel::VideoClouds,
+            SettingId::RainSnow,
+        ),
+        ("étoiles", SettingPanel::VideoClouds, SettingId::Stars),
+        (
+            "textures animées",
+            SettingPanel::VideoGraphics,
+            SettingId::AnimatedTextures,
+        ),
+    ] {
+        assert!(located(&mut view, query).contains(&(panel, id)), "{query}");
+    }
+}
+
+#[test]
 fn choice_labels_find_the_setting_in_its_tab() {
     let mut view = settings_view("accessibility_forced_index");
     let animations = (SettingPanel::VideoCamera, SettingId::Animations);

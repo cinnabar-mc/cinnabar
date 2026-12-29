@@ -314,6 +314,7 @@ pub fn prepare_actor_render_frame(
             camera_subject,
             entity_distance: actor_distance,
             animation_lod: Some(*params.animation_lod),
+            fast_math: params.presentation.settings.feel().fast_math,
             poses: &mut state.poses,
             java_poses: &mut state.java_poses,
             native_pose: &mut state.java_hand.native_pose,

@@ -178,12 +178,19 @@ pub(crate) fn configure_pack_publication(app: &mut App) {
     );
 }
 
-/// Hands the Fancy Graphics setting to pack compiles, which pick the entity material list by
-/// it; a change applies from the next pack application.
-fn sync_graphics_mode(settings: Option<Res<client_state::RuntimeSettings>>) {
+/// Syncs animated textures for this frame and Fancy Graphics for the next pack
+/// application, when the pack compiler selects the entity material list.
+fn sync_graphics_mode(
+    settings: Option<Res<client_state::RuntimeSettings>>,
+    animations: Option<bevy::prelude::ResMut<render_scene::chunk::textures::AnimatedTextures>>,
+) {
     if let Some(settings) = settings {
-        pack_runtime::graphics::set_fancy_graphics(
-            settings.user_settings_update().1.video.fancy_graphics,
-        );
+        let video = &settings.user_settings_update().1.video;
+        pack_runtime::graphics::set_fancy_graphics(video.fancy_graphics);
+        if let Some(mut animations) = animations
+            && animations.0 != video.animated_textures
+        {
+            animations.0 = video.animated_textures;
+        }
     }
 }

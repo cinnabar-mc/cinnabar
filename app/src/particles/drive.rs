@@ -44,43 +44,36 @@ use {
 };
 
 mod brush_dust;
+mod context;
+use context::{ParticleCues, ParticleFrameContext};
+mod density;
 pub(crate) use brush_dust::LocalBrushDust;
 
 #[cfg(test)]
-#[path = "drive/baby_age_tests.rs"]
 mod baby_age_tests;
 #[cfg(test)]
-#[path = "drive/bite_tests.rs"]
 mod bite_tests;
 #[cfg(test)]
-#[path = "drive/bound_tests.rs"]
 mod bound_tests;
 #[cfg(test)]
-#[path = "drive/snowball_tests.rs"]
 mod snowball_tests;
 
 #[cfg(test)]
-#[path = "drive/totem_tests.rs"]
 mod totem_tests;
 
 #[cfg(test)]
-#[path = "drive/break_tests.rs"]
 mod break_tests;
 
 #[cfg(test)]
-#[path = "drive/crack_tests.rs"]
 mod crack_tests;
 
 #[cfg(test)]
-#[path = "drive/fishing_tests.rs"]
 mod fishing_tests;
 
 #[cfg(test)]
-#[path = "drive/worldless_tests.rs"]
 mod worldless_tests;
 
 #[cfg(test)]
-#[path = "drive/wither_tests.rs"]
 mod wither_tests;
 
 /// Committed particle triggers and actor status notices waiting for the next frame's drive.
@@ -680,30 +673,6 @@ fn follow_bound_emitters(system: &mut ParticleSystem, stream: &WorldStream) {
     });
 }
 
-/// Local cues and camera authority that place local break, brush and eating particles.
-type ParticleCues<'w, 's> = (
-    MessageReader<'w, 's, client_audio::audio::LocalBlockCue>,
-    MessageReader<'w, 's, client_audio::audio::predicted::LocalEatingCue>,
-    MessageReader<'w, 's, LocalBrushDust>,
-    Option<Res<'w, client_presentation::camera::CameraSettingsAuthority>>,
-    Option<Res<'w, client_presentation::camera::ServerCameraView>>,
-);
-
-/// Frame inputs and scratch buffers for particle simulation.
-type ParticleFrameContext<'w, 's> = (
-    Res<'w, session_world::visibility::CaveVisibilityCache>,
-    Option<Res<'w, render_scene::RuntimeStageProfiler>>,
-    Option<Res<'w, client_presentation::actor_publication::CosmeticEmitterPlacements>>,
-    Local<'s, CosmeticEmitters>,
-    Option<Res<'w, client_interaction::movement::LocalPhysicsController>>,
-    Local<'s, super::ground_effects::GroundEffects>,
-    Option<Res<'w, client_presentation::actor_publication::GroundEffectWearers>>,
-    Option<Res<'w, client_interaction::movement::MovementTicker>>,
-    Local<'s, sim::ParticleCollisionScratch>,
-    Option<Res<'w, render_scene::ActorRenderFrame>>,
-    Option<Res<'w, render_scene::HandRigScene>>,
-);
-
 #[allow(clippy::too_many_arguments)]
 fn drive_particles(
     frame_time: (
@@ -728,6 +697,7 @@ fn drive_particles(
     mut break_echoes: Local<client_audio::audio::EchoLedger>,
     mut ambient: Local<AmbientParticles>,
     (
+        settings,
         cave,
         profiler,
         cosmetic_placements,
@@ -759,9 +729,6 @@ fn drive_particles(
         return;
     };
     drain_committed_particles(stream, &mut inbox);
-    let Ok((transform, camera_remainder, projection)) = cameras.single() else {
-        return;
-    };
     let identity = (
         stream.authority().actor_session_id(),
         stream.current_dimension(),
@@ -774,6 +741,60 @@ fn drive_particles(
         ambient.reset();
         cosmetics.reset();
     }
+    let density = settings.as_ref().map_or(ui::ParticleDensity::All, |s| {
+        s.user_settings_update().1.video.particles
+    });
+    let show = density::configure(density, &mut system);
+    let mut splashes = splashes;
+    if !show {
+        density::discard_visuals(&mut inbox, &mut system, &mut frame, splashes.take());
+        block_cues.clear();
+        eating_cues.clear();
+        brush_strokes.clear();
+        ambient.reset();
+        cosmetics.reset();
+        *ground = Default::default();
+        if inbox.clip_effects.is_empty() {
+            return;
+        }
+    }
+    let camera = cameras
+        .single()
+        .ok()
+        .map(|(transform, remainder, projection)| {
+            (
+                transform,
+                particle_view(&(*transform).into(), *remainder, projection),
+                projection,
+            )
+        });
+    let first_person = client_presentation::camera::hand_first_person(
+        camera_settings.as_deref(),
+        server_camera.as_deref(),
+    );
+    let mut actor_frame =
+        ActorParticleFrame::new(stream, actor_alpha.as_ref().map_or(0.0, |alpha| alpha.0));
+    if first_person
+        && let Some((_, view, projection)) = camera
+        && let Some(actors) = actors.as_deref()
+        && let Some(fov) = hand
+            .as_deref()
+            .and_then(render_scene::HandRigScene::model_layers)
+    {
+        actor_frame.set_hand(&actors.rig, view, projection, fov);
+    }
+    if !show {
+        play_clip_effects(
+            &mut actor_frame,
+            &mut system,
+            inbox.clip_effects.drain(..),
+            false,
+        );
+        return;
+    }
+    let Some((transform, view, _)) = camera else {
+        return;
+    };
     inbox.events.retain_live_sources(|lifetime| {
         stream.authority().actor_lifetime(lifetime.runtime_id) == Some(lifetime)
     });
@@ -796,21 +817,18 @@ fn drive_particles(
         mode,
         icons: icons.as_ref().map(|icons| &*icons.0),
     };
-    let view = particle_view(&(*transform).into(), *camera_remainder, projection);
     let camera_position = transform.translation.to_array();
-    let first_person = client_presentation::camera::hand_first_person(
-        camera_settings.as_deref(),
-        server_camera.as_deref(),
-    );
     system.set_camera(camera_position);
-    ambient.drive(
-        time.delta(),
-        &view,
-        stream,
-        &world,
-        &collisions,
-        &mut system,
-    );
+    if density != ui::ParticleDensity::Minimal {
+        ambient.drive(
+            time.delta(),
+            &view,
+            stream,
+            &world,
+            &collisions,
+            &mut system,
+        );
+    }
 
     // Vanilla emits local destruction effects before a server echo. The cue carries the
     // destroyed id because the world already predicts air; a missing local texture must not
@@ -885,19 +903,14 @@ fn drive_particles(
             .and_then(|mining| mining.destroying_target());
         spawn_mining_cracks(&mut system, &routing, local_target, camera_position);
     }
-    let mut actor_frame =
-        ActorParticleFrame::new(stream, actor_alpha.as_ref().map_or(0.0, |alpha| alpha.0));
-    if first_person
-        && let Some(actors) = actors.as_deref()
-        && let Some(fov) = hand
-            .as_deref()
-            .and_then(render_scene::HandRigScene::model_layers)
-    {
-        actor_frame.set_hand(&actors.rig, view, projection, fov);
-    }
     queue_actor_particles(&mut actor_frame, &mut system, &mut inbox.actor_commands);
     route_actor_particles(&mut system, &mut inbox.actor_commands);
-    play_clip_effects(&mut actor_frame, &mut system, inbox.clip_effects.drain(..));
+    play_clip_effects(
+        &mut actor_frame,
+        &mut system,
+        inbox.clip_effects.drain(..),
+        true,
+    );
     follow_bound_emitters(&mut system, stream);
     follow_actor_particles(&mut system, &mut actor_frame);
     cosmetics.sync(

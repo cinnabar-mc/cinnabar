@@ -88,6 +88,42 @@ pub struct Outputs {
     pub spawns: Vec<SpawnRequest>,
     pub sounds: VecDeque<ParticleSound>,
     pub(crate) budget: EventBudget,
+    pub(crate) thinning: Thinning,
+}
+
+/// Keeps one requested spawn in `stride`, carrying the remainder across emitters and steps.
+/// A stride of 0 or 1 keeps everything.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Thinning {
+    stride: u8,
+    remainder: u8,
+}
+
+impl Thinning {
+    /// Accepts 2 and 8; any other value keeps everything. A real change restarts the count.
+    pub(crate) fn set_stride(&mut self, stride: u8) {
+        let stride = if matches!(stride, 2 | 8) { stride } else { 1 };
+        if stride != self.stride {
+            *self = Self {
+                stride,
+                remainder: 0,
+            };
+        }
+    }
+
+    pub(crate) fn reset(&mut self) {
+        self.remainder = 0;
+    }
+
+    fn keep(&mut self, requested: usize) -> usize {
+        if self.stride <= 1 || requested == 0 {
+            return requested;
+        }
+        let stride = usize::from(self.stride);
+        let total = usize::from(self.remainder) + requested;
+        self.remainder = (total % stride) as u8;
+        total / stride
+    }
 }
 
 pub const MAX_SPAWN_DEPTH: u8 = 4;
@@ -340,7 +376,10 @@ impl Emitter {
                 }
             }
         }
-        let count = (to_spawn as usize).min(live_budget.max(1));
+        let count = output
+            .thinning
+            .keep(to_spawn as usize)
+            .min(live_budget.max(1));
         for _ in 0..count {
             self.spawn_particle(output);
         }

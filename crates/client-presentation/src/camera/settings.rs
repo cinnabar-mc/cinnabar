@@ -130,6 +130,8 @@ pub struct CameraFeelSettings {
     pub show_custom_item_models: bool,
     /// Whether other players' catalog cosmetics and their effects are drawn.
     pub show_other_player_cosmetics: bool,
+    pub entity_shadows: bool,
+    pub fast_math: bool,
     /// The player's chosen distance for everything but players. Actors use
     /// [`CameraSettingsAuthority::actor_distance`] instead.
     pub entity_distance: render_api::EntityDistance,
@@ -158,6 +160,8 @@ impl CameraFeelSettings {
             show_custom_item_models: settings.video.show_custom_item_models,
             show_other_player_cosmetics: settings.video.show_other_player_cosmetics,
             entity_distance: settings.video.entity_distance,
+            entity_shadows: settings.video.entity_shadows,
+            fast_math: settings.video.fast_math,
             touch_look_sensitivity: settings.controls.touch_look_sensitivity,
         }
     }
@@ -589,6 +593,20 @@ mod tests {
         let mut camera = CameraSettingsAuthority::default();
         camera.replace(1, &settings).unwrap();
         assert!(!camera.feel().show_custom_item_models);
+    }
+
+    #[test]
+    fn pose_math_and_shadow_settings_can_change_during_a_session() {
+        let mut settings = UserSettings::default();
+        let mut camera = CameraSettingsAuthority::default();
+        for generation in 1..=3 {
+            let fast = generation == 2;
+            settings.video.fast_math = fast;
+            settings.video.entity_shadows = !fast;
+            camera.replace(generation, &settings).unwrap();
+            assert_eq!(camera.feel().fast_math, fast);
+            assert_eq!(camera.feel().entity_shadows, !fast);
+        }
     }
 
     #[test]

@@ -69,6 +69,7 @@ impl<'a> ActorRenderFrame<'a> {
                     id,
                     &mut self.remaining_ops,
                     request,
+                    self.fast_math,
                 )
             } else {
                 samples.push(Sample {
@@ -103,6 +104,7 @@ impl<'a> ActorRenderFrame<'a> {
                     sample.id,
                     &mut self.remaining_ops,
                     sample.request,
+                    self.fast_math,
                 );
             }
             self.sampled_layers.insert(sample.id, sample.layers);

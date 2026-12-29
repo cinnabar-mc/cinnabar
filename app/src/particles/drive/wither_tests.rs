@@ -111,6 +111,37 @@ fn counts(app: &App) -> [usize; 3] {
 }
 
 #[test]
+fn live_density_changes_retire_old_draws_and_never_replay_hidden_ticks() {
+    use ui::ParticleDensity::*;
+    let mut app = scene(8, 0.0);
+    camera(&mut app, 0.0);
+    app.init_resource::<client_state::RuntimeSettings>();
+    for (density, ticks, expected) in [
+        (All, 1, 72),
+        (Off, 2, 0),
+        (Minimal, 0, 0),
+        (Minimal, 1, 9),
+        (Off, 1, 0),
+        (Decreased, 1, 36),
+        (Off, 0, 0),
+        (All, 1, 72),
+    ] {
+        let mut user = ui::UserSettings::default();
+        user.video.particles = density;
+        app.world_mut()
+            .resource_mut::<client_state::RuntimeSettings>()
+            .replace_user_settings(user);
+        if ticks > 0 {
+            advance(&mut app, ticks);
+        }
+        app.update();
+        let system = app.world().resource::<ParticleSimulation>();
+        assert_eq!(system.live_particles(), expected, "{density:?}");
+        assert_eq!(counts(&app).iter().sum::<usize>(), expected, "{density:?}");
+    }
+}
+
+#[test]
 fn wither_wave_emits_every_effect_from_both_ticks() {
     for bosses in [30, 50] {
         let mut app = scene(bosses, 0.0);

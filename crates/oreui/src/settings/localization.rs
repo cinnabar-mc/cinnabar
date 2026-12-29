@@ -114,6 +114,41 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
         "options.notificationDuration.Chat.description" => {
             "Durée pendant laquelle les messages restent visibles sur le HUD"
         }
+        "This choice takes effect when Fast Render is off." => {
+            "Ce choix prend effet quand Fast Render est désactivé."
+        }
+        "Turn on fog to see this setting." => "Activez le brouillard pour voir ce réglage.",
+        "Fast Render.description" => {
+            "Désactive temporairement le flou de mouvement, le MSAA et le SMAA, sans perdre vos choix."
+        }
+        "Fast Math.description" => {
+            "Trigonométrie accélérée pour les animations visuelles, avec une légère approximation."
+        }
+        "Particles" => "Particules",
+        "Particles.description" => {
+            "Réduites garde une particule sur deux. Minimal en garde une sur huit et retire les effets ambiants et les éclaboussures de pluie."
+        }
+        "All" => "Toutes",
+        "Decreased" => "Réduites",
+        "Entity Shadows" => "Ombres des entités",
+        "Entity Shadows.description" => "Affiche les ombres sous les entités.",
+        "Fog Start" => "Début du brouillard",
+        "Fog Start.description" => {
+            "En plein air, distance où commence le brouillard, en proportion de sa distance de fin."
+        }
+        "Default" => "Par défaut",
+        "Rain and Snow" => "Pluie et neige",
+        "Rain and Snow.description" => "Affiche la pluie et la neige.",
+        "Stars" => "Étoiles",
+        "Stars.description" => "Affiche les étoiles dans le ciel.",
+        "Sun and Moon" => "Soleil et lune",
+        "Sun and Moon.description" => {
+            "Affiche le soleil et la lune sans changer la lumière du monde."
+        }
+        "Animated Textures" => "Textures animées",
+        "Animated Textures.description" => {
+            "Anime les textures de blocs comme l’eau, la lave et le feu. Désactivez pour afficher la première image."
+        }
         "Dynamic Resolution" => "Résolution dynamique",
         "Dynamic Resolution.description" => {
             "Réduit la résolution du monde quand votre carte graphique n'atteint pas votre fréquence d'images, puis la rétablit. La résolution de rendu est le maximum. Non utilisé avec les packs de shaders."
@@ -596,6 +631,25 @@ pub(super) fn fallback(key: &str) -> &str {
         }
         "options.f5SelfVisuals.description" => {
             "Display nametag, score, badges, and status overhead on your own player in third-person view."
+        }
+        "Fast Render.description" => {
+            "Temporarily turns off motion blur, MSAA and SMAA without losing your choices."
+        }
+        "Fast Math.description" => {
+            "Faster trigonometry for visual animations, with a slight approximation."
+        }
+        "Particles.description" => {
+            "Decreased keeps one in two particles. Minimal keeps one in eight and skips ambient effects and rain splashes."
+        }
+        "Entity Shadows.description" => "Show shadows under entities.",
+        "Fog Start.description" => {
+            "Outdoors, where fog begins, as a share of the distance where it ends."
+        }
+        "Rain and Snow.description" => "Show rain and snow.",
+        "Stars.description" => "Show stars in the sky.",
+        "Sun and Moon.description" => "Show the sun and moon without changing world lighting.",
+        "Animated Textures.description" => {
+            "Animate block textures such as water, lava and fire. Turn off to show the first frame."
         }
         "Dynamic Resolution.description" => {
             "Lowers world resolution when your graphics hardware can't reach your frame rate, then restores it. Render Resolution is the maximum. Not used with shader packs."
