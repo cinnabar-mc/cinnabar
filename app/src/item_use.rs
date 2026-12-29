@@ -459,6 +459,7 @@ fn admit_with_action_aim(
         ..frame.clone()
     };
     let first = runtime.observe_riptide_release(
+        action_frame.hand,
         action_frame.tick,
         action_frame.held,
         action_frame.riptide,

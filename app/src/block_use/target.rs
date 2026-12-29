@@ -37,9 +37,6 @@ pub(super) fn observe_use_target(
     })?;
     let (velocity, sneaking) = (state.delta, state.sneaking);
     let selection = verified_use_selection(player_runtime, &context.ui)?;
-    let identifier = stream
-        .authority()
-        .item_identifier(selection.item.network_id());
     let mode = stream.network_id_mode();
     let held = held_block_store_id(stream, selection.item.block_runtime_id())
         .map(|block| context.collisions.block_facts(mode, block));
@@ -137,7 +134,10 @@ pub(super) fn observe_use_target(
         Some(observed)
     };
     let ordinary = observe(false);
-    if !gameplay::block_use::uses_liquid_pick(&selection.item, identifier.as_deref()) {
+    if !runtime
+        .inventory
+        .picks_liquid(player_runtime, stream.authority(), &selection)
+    {
         return ordinary;
     }
     // Vanilla reaches the liquid only when the ordinary hit's own use fails.

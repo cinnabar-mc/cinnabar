@@ -344,6 +344,7 @@ impl ItemUseRuntime {
     /// Returns true only when this call captures the first accepted release observation.
     pub fn observe_riptide_release(
         &mut self,
+        hand: protocol::ItemUseHand,
         tick: u64,
         held: bool,
         riptide: Option<RiptideUse>,
@@ -356,7 +357,9 @@ impl ItemUseRuntime {
         if !self.is_releasing(held) {
             return false;
         }
-        if active.release_selection_changed(selection, !self.release.is_captured()) {
+        if (active.hand != hand && selection.is_some())
+            || active.release_selection_changed(selection, !self.release.is_captured())
+        {
             self.stop_without_release();
         } else if self.riptide_release.is_none() {
             self.riptide_release = Some(RiptideRelease {
@@ -511,6 +514,7 @@ impl ItemUseRuntime {
     /// Ends a use on release, depletion or reselection, then resolves a press or held repeat.
     pub fn step(&mut self, frame: &UseFrame) -> UseOutcome {
         self.observe_riptide_release(
+            frame.hand,
             frame.tick,
             frame.held,
             frame.riptide,
@@ -697,13 +701,15 @@ impl ItemUseRuntime {
         };
         // The server equips armor even when the ledger could not predict the
         // swap, so both paths must disarm the held repeat.
-        let equips_armor = self.armor_use && air_use.is_none();
+        let main_hand = frame.hand == protocol::ItemUseHand::Mainhand;
+        let equips_armor = main_hand && self.armor_use && air_use.is_none();
         // A held button must not swap an equipped piece back; only a fresh press equips.
         let armor_change = self
             .armor_equip
             .as_ref()
             .filter(|equip| {
-                pressed
+                main_hand
+                    && pressed
                     && air_use.is_none()
                     && equip.slot == selection.slot
                     && Some(equip.revision) == frame.inventory_revision

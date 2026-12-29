@@ -131,7 +131,7 @@ pub fn actor_selection(
         && let Some((secondary, _)) = fallback_selection(player, world, main)
     {
         let alternative = world.actor_use(actor, &secondary.item);
-        if alternative.outcome == client_world::ActorUseOutcome::Interacts || main.item.is_empty() {
+        if alternative.outcome == client_world::ActorUseOutcome::Interacts {
             return (ItemUseHand::Offhand, secondary.item, alternative);
         }
     }
@@ -521,7 +521,8 @@ impl ItemUseRuntime {
             return false;
         };
         let stack = if self.using_offhand() {
-            let Some((stack, _)) = player.inventory.ledger().offhand_for_use() else {
+            // A pending gesture hides the usable stack but does not end an accepted hold.
+            let Some(stack) = backing_offhand(player) else {
                 return false;
             };
             stack

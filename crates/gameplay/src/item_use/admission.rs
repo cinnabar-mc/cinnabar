@@ -56,6 +56,7 @@ pub fn step_and_send(
         return false;
     }
     runtime.observe_riptide_release(
+        frame.hand,
         frame.tick,
         frame.held,
         frame.riptide,

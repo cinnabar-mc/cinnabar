@@ -120,6 +120,7 @@ pub(super) fn observe(
         && let Some(edge) = movement.build_action_state()
     {
         let first = runtime.observe_riptide_release(
+            hand,
             edge.tick.saturating_add(1),
             held,
             riptide_at(edge.position),

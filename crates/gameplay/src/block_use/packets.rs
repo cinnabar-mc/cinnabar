@@ -47,6 +47,25 @@ impl HeldPlacementInventory {
         })
     }
 
+    /// Selects the liquid-aware ray for buckets and other surface items. A main-hand
+    /// block keeps its ordinary placement target and interactive blocks still go first.
+    pub fn picks_liquid(
+        &self,
+        player: &player_state::PlayerState,
+        world: &client_world::WorldAuthority,
+        main: &FrozenMiningSelection,
+    ) -> bool {
+        let picks = |selection: &FrozenMiningSelection| {
+            let id = world.item_identifier(selection.item.network_id());
+            super::uses_liquid_pick(&selection.item, id.as_deref())
+        };
+        picks(main)
+            || (main.item.block_runtime_id() == 0
+                && crate::item_use::selection::fallback_selection(player, world, main).is_some_and(
+                    |(server, revision)| picks(&self.offhand_selection(&server, revision)),
+                ))
+    }
+
     /// A bucket can change item before the server restates the off-hand slot. Hotbar
     /// scrolling changes the selection index but never the identity of this prediction.
     pub fn offhand_selection(

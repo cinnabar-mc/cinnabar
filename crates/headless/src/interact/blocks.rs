@@ -5,7 +5,7 @@ use anyhow::{Result, bail};
 use gameplay::{
     block_use::{
         LocalUse, PlacementTarget, RepeatClock, UseFacts, UsePlan, UsePose, UseScene,
-        held_block_store_id, use_packets, uses_liquid_pick,
+        held_block_store_id, use_packets,
     },
     interaction_authority::FrozenBlockObservation,
     melee::ActorHit,
@@ -106,13 +106,18 @@ impl Interactions {
             Target::Block(hit) => Some(*hit),
             Target::Miss => aim.ledge(&view, false),
         };
-        let hit = if picks_liquid(scene, &selection) {
-            // Vanilla reaches the liquid only when the ordinary hit's own use fails.
-            hit.filter(|hit| takes_use(scene, &press, &selection, hit.runtime_id))
-                .or_else(|| aim.liquid(&view))
-        } else {
-            hit
-        };
+        let hit =
+            if self
+                .blocks
+                .inventory
+                .picks_liquid(&scene.items.player, scene.world, &selection)
+            {
+                // Vanilla reaches the liquid only when the ordinary hit's own use fails.
+                hit.filter(|hit| takes_use(scene, &press, &selection, hit.runtime_id))
+                    .or_else(|| aim.liquid(&view))
+            } else {
+                hit
+            };
         match hit {
             Some(hit) => {
                 let observed = aim.freeze(scene, selection, hit);
@@ -386,12 +391,6 @@ impl Interactions {
         }
         .plan(observed, &facts)
     }
-}
-
-/// Whether the held item, such as a bucket or lily pad, can target a liquid.
-fn picks_liquid(scene: &Scene<'_>, selection: &FrozenMiningSelection) -> bool {
-    let identifier = scene.world.item_identifier(selection.item.network_id());
-    uses_liquid_pick(&selection.item, identifier.as_deref())
 }
 
 /// Whether `clicked`'s own use succeeds before the held item's.
