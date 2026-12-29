@@ -869,3 +869,11 @@ gate = "P3-MOVEMENT"
 paths = ["crates/sim/src/world/actor_collider.rs", "crates/sim/src/simulator/scaffolding.rs"]
 summary = "Standing on, stepping into and jumping through falling blocks, with and without the collidable flag, has no paired retail packet and timing comparison."
 closes_when = "Matched recordings of each agree byte for byte, with order and timing compared separately."
+
+[[gap]]
+id = "movement-moving-slime-landing"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/sim/src/world/moving_block.rs"]
+summary = "Landing on slime while a piston pushes it sideways follows the native code without a matched retail recording."
+closes_when = "A retail recording of such landings in every direction matches this revision."
