@@ -1,10 +1,11 @@
-//! Process-local compiled code shared only while a mod source remains loaded.
+//! Process-local resources shared by concurrent mod hosts.
 
 use crate::{Source, execution};
 use anyhow::Result;
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock, Weak},
 };
 use wasmtime::{Engine, component::Component};
@@ -22,12 +23,30 @@ pub(crate) struct CompiledComponent {
 struct Registry {
     components: BTreeMap<Source, Weak<CompiledComponent>>,
     timer: Weak<execution::EpochTimer>,
+    documents: BTreeMap<PathBuf, Weak<Mutex<()>>>,
 }
 
 /// The last host's unload releases its code and timer registration.
 fn entries() -> &'static Mutex<Registry> {
     static ENTRIES: OnceLock<Mutex<Registry>> = OnceLock::new();
     ENTRIES.get_or_init(Mutex::default)
+}
+
+/// A component can have two hosts or change code while a prior worker drains.
+/// Key by the companion's path (already under a canonical directory), folding case
+/// conservatively for case-insensitive volumes. Never hold the registry across I/O.
+pub(crate) fn companion_lane(path: &Path) -> Arc<Mutex<()>> {
+    let path = PathBuf::from(path.to_string_lossy().to_lowercase());
+    let mut registry = entries().lock().expect("mod host registry");
+    let lanes = &mut registry.documents;
+    lanes.retain(|_, lane| lane.strong_count() != 0);
+    let entry = lanes.entry(path).or_default();
+    if let Some(lane) = entry.upgrade() {
+        return lane;
+    }
+    let lane = Arc::new(Mutex::new(()));
+    *entry = Arc::downgrade(&lane);
+    lane
 }
 
 /// Starts the process's timer once, before optional compiler threads claim any slots.

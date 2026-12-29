@@ -227,6 +227,14 @@ summary = "A correction after a teleport that turned the player from 90 degrees 
 closes_when = "Recordings of turning teleports match exactly."
 
 [[gap]]
+id = "movement-interact-rotation-lag"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/gameplay/src/movement/physics/aim_pose.rs", "crates/gameplay/src/movement/interaction_rotation.rs", "app/src/camera/aim_assist.rs"]
+summary = "Clicks and the interaction rotation blend from the last tick's aim to the live one while the drawn camera stays live; that blend, its snaps on server moves and corrections, assisted aim and a click's aim on its own tick are not compared with retail 1.26.70 packets."
+closes_when = "Retail and client inputs and clicks recorded over the same turns, server moves and assisted targets match."
+
+[[gap]]
 id = "movement-sprint-stop-acceptance"
 kind = "unverified"
 gate = "P3-MOVEMENT"

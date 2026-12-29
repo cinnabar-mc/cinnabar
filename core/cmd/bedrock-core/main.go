@@ -472,7 +472,7 @@ func runWithResourcePackCacheFactory(
 		if opts.cinnabarAPI {
 			api := service.StartCinnabarAPI(ctx, func(release cinnabarapi.Release) {
 				statusStore.ObserveCinnabarRelease(release)
-			})
+			}, statusStore.ObserveCinnabarServers)
 			defer api.Close()
 			controlServer.SetCinnabarAPI(api)
 		}
