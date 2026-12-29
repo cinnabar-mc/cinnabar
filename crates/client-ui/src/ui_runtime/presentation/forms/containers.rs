@@ -613,6 +613,14 @@ impl UiPresentationRuntime {
         self.projections.container.as_ref().map(|(frame, _)| frame)
     }
 
+    /// The drawn frame paired with the layout that resolves its collection rows.
+    pub fn engine_container_projection(&self) -> Option<(&EngineFrame, ScreenLayout)> {
+        self.projections
+            .container
+            .as_ref()
+            .map(|(frame, layout)| (frame, *layout))
+    }
+
     /// The layout the open container's text field last painted with, for stepping its caret.
     pub fn container_edit_layout(&self) -> Option<&ui::TextLayout> {
         self.engine_container_frame()?.edit_layout()

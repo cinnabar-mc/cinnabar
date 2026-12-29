@@ -3,16 +3,20 @@
 use std::{error::Error, fs, io::Write, path::Path};
 
 use assets::{
-    VanillaSource, java_font,
+    VanillaSource,
+    carriers::preparation::Monitor,
+    java_font,
     vanilla_pack::{self, UnpackLimits, sha256_file},
 };
 
-/// `workspace` is the directory the manifest's `.local/assets` paths resolve against.
-pub(super) fn acquire(
+/// Fetches, verifies and unpacks the pinned pack; `workspace` is the directory the manifest's
+/// `.local/assets` paths resolve against. Returns where the pack is.
+pub(crate) fn acquire(
     manifest: &Path,
     workspace: &Path,
     accept_eula: bool,
-) -> Result<(), Box<dyn Error>> {
+    monitor: &dyn Monitor,
+) -> Result<String, Box<dyn Error>> {
     if !accept_eula {
         return Err(
             "refusing to fetch Mojang assets without the explicit --accept-eula flag".into(),
@@ -22,15 +26,17 @@ pub(super) fn acquire(
     let paths = source.local_paths(workspace)?;
     if paths.check_cache()? {
         paths.reclaim_stale_staging();
-        println!(
+        return Ok(format!(
             "Vanilla source is already available: {}",
             paths.cache.display()
-        );
-        return Ok(());
+        ));
     }
     let expected = source.sha256.to_ascii_lowercase();
     if paths.archive.is_file() && sha256_file(&paths.archive)? == expected {
-        println!("Using verified archive: {}", paths.archive.display());
+        monitor.note(&format!(
+            "Using verified archive: {}",
+            paths.archive.display()
+        ));
     } else {
         if !source.url.starts_with("https://") {
             return Err(format!("sample pack URL is not HTTPS: {}", source.url).into());
@@ -38,8 +44,13 @@ pub(super) fn acquire(
         if let Some(parent) = paths.archive.parent() {
             fs::create_dir_all(parent)?;
         }
-        println!("Downloading {}", source.url);
-        download(&source.url, &mut fs::File::create(&paths.partial)?, None)?;
+        monitor.note(&format!("Downloading {}", source.url));
+        download(
+            &source.url,
+            &mut fs::File::create(&paths.partial)?,
+            None,
+            monitor,
+        )?;
         let actual = sha256_file(&paths.partial)?;
         if actual != expected {
             let _ = fs::remove_file(&paths.partial);
@@ -48,31 +59,59 @@ pub(super) fn acquire(
         fs::rename(&paths.partial, &paths.archive)?;
     }
     vanilla_pack::unpack(&paths, &UnpackLimits::PINNED, &|| false)?;
-    println!("Vanilla source ready: {}", paths.cache.display());
-    Ok(())
+    Ok(format!("Vanilla source ready: {}", paths.cache.display()))
 }
 
-/// An anonymous temporary file releases the JAR on success, error or process exit.
-pub(super) fn acquire_java_font(
+/// Fetches the optional Java font. An anonymous temporary file releases the JAR on success, error
+/// or process exit.
+pub(crate) fn acquire_java_font(
     source: &java_font::Source,
+    monitor: &dyn Monitor,
 ) -> Result<java_font::Files, Box<dyn Error>> {
     let mut file = tempfile::tempfile_in(source.staging_root()?)?;
-    download(source.url(), &mut file, Some(java_font::ARCHIVE_LIMIT))?;
+    download(
+        source.url(),
+        &mut file,
+        Some(java_font::ARCHIVE_LIMIT),
+        monitor,
+    )?;
     source.install(file)?;
     Ok(source.cached()?)
 }
 
-/// Streams an HTTPS download, optionally bounding a disposable client archive.
-fn download(url: &str, file: &mut fs::File, limit: Option<u64>) -> Result<(), Box<dyn Error>> {
+/// Streams an HTTPS download until `monitor` cancels it, optionally bounding a disposable client
+/// archive.
+fn download(
+    url: &str,
+    file: &mut fs::File,
+    limit: Option<u64>,
+    monitor: &dyn Monitor,
+) -> Result<(), Box<dyn Error>> {
+    let client = reqwest::Client::builder()
+        .https_only(true)
+        .connect_timeout(vanilla_pack::CONNECT_TIMEOUT)
+        .read_timeout(vanilla_pack::READ_TIMEOUT)
+        .build()?;
+    stream(&client, url, file, limit, monitor)
+}
+
+/// [`download`] through `client`, ending soon after a cancellation even while the network stalls.
+fn stream(
+    client: &reqwest::Client,
+    url: &str,
+    file: &mut fs::File,
+    limit: Option<u64>,
+    monitor: &dyn Monitor,
+) -> Result<(), Box<dyn Error>> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    runtime.block_on(async {
-        let client = reqwest::Client::builder()
-            .https_only(true)
-            .connect_timeout(vanilla_pack::CONNECT_TIMEOUT)
-            .read_timeout(vanilla_pack::READ_TIMEOUT)
-            .build()?;
+    let cancelled = async {
+        while !monitor.cancelled() {
+            tokio::time::sleep(vanilla_pack::CANCEL_POLL).await;
+        }
+    };
+    let transfer = async {
         let mut response = client.get(url).send().await?.error_for_status()?;
         let mut remaining = limit.unwrap_or(u64::MAX);
         while let Some(chunk) = response.chunk().await? {
@@ -83,34 +122,61 @@ fn download(url: &str, file: &mut fs::File, limit: Option<u64>) -> Result<(), Bo
         }
         file.sync_all()?;
         Ok::<(), Box<dyn Error>>(())
-    })
+    };
+    let result = runtime.block_on(async {
+        tokio::select! {
+            biased;
+            () = cancelled => Err("the download was cancelled".into()),
+            result = transfer => result,
+        }
+    });
+    // Dropping the runtime would wait for a stalled name lookup.
+    runtime.shutdown_background();
+    result
 }
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, SystemTime};
+    use std::{
+        net::TcpListener,
+        sync::atomic::{AtomicBool, Ordering},
+        thread,
+    };
 
     use super::*;
 
-    /// Backdates a directory's modification time; Windows opens directories only with backup
-    /// semantics.
-    fn backdate(dir: &Path, age: Duration) {
-        let mut options = fs::File::options();
-        options.read(true);
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::OpenOptionsExt;
-            options.write(true).custom_flags(FILE_FLAG_BACKUP_SEMANTICS);
+    struct Cancel(AtomicBool);
+
+    impl Monitor for Cancel {
+        fn cancelled(&self) -> bool {
+            self.0.load(Ordering::Relaxed)
         }
-        options
-            .open(dir)
-            .unwrap()
-            .set_modified(SystemTime::now() - age)
-            .unwrap();
     }
 
-    #[cfg(windows)]
-    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    /// The font download runs inside setup, whose Cancel must not wait for the read timeout.
+    #[test]
+    fn cancelling_ends_a_download_the_server_never_answers() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/client.jar", listener.local_addr().unwrap());
+        let cancel = Cancel(AtomicBool::new(false));
+        let error = thread::scope(|scope| {
+            let run = scope.spawn(|| {
+                let client = reqwest::Client::builder()
+                    .read_timeout(vanilla_pack::READ_TIMEOUT)
+                    .build()
+                    .unwrap();
+                let mut file = tempfile::tempfile().unwrap();
+                stream(&client, &url, &mut file, None, &cancel)
+                    .unwrap_err()
+                    .to_string()
+            });
+            // Held open and never answered, so only the cancellation can end the request.
+            let _connection = listener.accept().unwrap();
+            cancel.0.store(true, Ordering::Relaxed);
+            run.join().unwrap()
+        });
+        assert_eq!(error, "the download was cancelled");
+    }
 
     #[test]
     fn a_cached_pack_still_reclaims_abandoned_staging() {
@@ -128,9 +194,8 @@ mod tests {
         let stale = paths.cache.with_file_name(format!("{name}.extracting-1-1"));
         fs::create_dir(&stale).unwrap();
         fs::write(stale.join("leftover.bin"), b"x").unwrap();
-        backdate(&stale, Duration::from_secs(3 * 24 * 60 * 60));
 
-        acquire(&manifest, workspace.path(), true).unwrap();
+        acquire(&manifest, workspace.path(), true, &()).unwrap();
         assert!(!stale.exists());
         assert!(paths.is_unpacked());
     }
@@ -147,7 +212,7 @@ mod tests {
         fs::create_dir_all(paths.cache.join("resource_pack")).unwrap();
         fs::write(paths.cache.join("resource_pack/blocks.json"), b"{}").unwrap();
 
-        let error = acquire(&manifest, workspace.path(), true)
+        let error = acquire(&manifest, workspace.path(), true, &())
             .unwrap_err()
             .to_string();
         assert!(error.contains(vanilla_pack::BEHAVIOR_BLOCKS_DIR), "{error}");
