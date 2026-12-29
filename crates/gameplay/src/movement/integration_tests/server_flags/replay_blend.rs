@@ -35,26 +35,8 @@ fn assert_replay_matches_live(physics: &LocalPhysicsController, ticker: &Movemen
     }
 }
 
-/// The swim blend stands still through a replay at what the first replayed frame started with, so
-/// a jump the growing live blend held back takes off when the replay starts from an empty one.
-fn assert_replay_jumps_from_the_frozen_blend(
-    physics: &LocalPhysicsController,
-    ticker: &MovementTicker,
-) {
-    let end = physics.state().unwrap().tick;
-    for start in 101..end {
-        let mut replayed = physics.clone();
-        let mut outbox = ticker.clone();
-        reconcile_timeline_rewind(&mut outbox, &mut replayed, start, &VersionedFloor(1)).unwrap();
-        let sample = replayed.sample_at(end).unwrap();
-        assert!(sample.processed.jump_initiated, "replay {start}..{end}");
-        assert_eq!(replayed.state().unwrap().swim_amount, 0.1);
-        assert_eq!(replayed.pose_flags(), physics.pose_flags());
-    }
-}
-
 #[test]
-fn a_replay_freezes_the_swim_blend_an_immobile_pose_exit_left() {
+fn immobile_pose_exit_preserves_the_pending_swim_blend_during_replay() {
     for swimming in [false, true] {
         for unchanged in [false, true] {
             let (mut physics, mut ticker) = grounded();
@@ -103,13 +85,13 @@ fn a_replay_freezes_the_swim_blend_an_immobile_pose_exit_left() {
             );
             assert!(!sample.processed.jump_initiated);
             assert_eq!(physics.state().unwrap().swim_amount, 0.1);
-            assert_replay_jumps_from_the_frozen_blend(&physics, &ticker);
+            assert_replay_matches_live(&physics, &ticker);
         }
     }
 }
 
 #[test]
-fn unrelated_flag_corrections_leave_the_replayed_swim_blend_frozen() {
+fn unrelated_flag_corrections_preserve_the_pending_swim_blend() {
     for spin in [false, true] {
         let (mut physics, mut ticker) = grounded();
         physics.apply_server_movement_flags(101, flags(|flags| flags.swimming = Some(true)));
@@ -143,7 +125,7 @@ fn unrelated_flag_corrections_leave_the_replayed_swim_blend_frozen() {
             elytra(false),
         );
         assert!(!sample.processed.jump_initiated);
-        assert_replay_jumps_from_the_frozen_blend(&physics, &ticker);
+        assert_replay_matches_live(&physics, &ticker);
     }
 }
 
@@ -155,9 +137,8 @@ fn next_random(seed: &mut u64) -> u64 {
     *seed
 }
 
-/// Without a jump the frozen blend decides nothing, so every replay repeats the live ticks.
 #[test]
-fn seeded_pose_sequences_replay_from_every_retained_start() {
+fn seeded_pose_blend_sequences_replay_from_every_retained_start() {
     for seed in 1..=16 {
         let mut random = seed;
         let (mut physics, mut ticker) = grounded();
@@ -186,6 +167,7 @@ fn seeded_pose_sequences_replay_from_every_retained_start() {
                 &mut ticker,
                 MovementInput {
                     immobile: choices & 16 != 0,
+                    jumping: choices & 32 != 0,
                     forward: if choices & 64 != 0 { 1.0 } else { 0.0 },
                     ..Default::default()
                 },
