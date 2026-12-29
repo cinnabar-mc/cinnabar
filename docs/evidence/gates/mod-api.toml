@@ -319,3 +319,10 @@ kind = "unverified"
 paths = ["app/src/modding/screens.rs", "crates/ui-screens/src/containers/cells.rs", "crates/mod-host/src/runtime/player_mod.rs"]
 summary = "Visible container slot reads lack live acceptance and frame cost measurements."
 closes_when = "A live component matches drawn slots across scrolling, clipping, view changes and closure, with unchanged-frame costs measured."
+
+[[gap]]
+id = "mod-api-document-storage"
+kind = "unverified"
+paths = ["crates/mod-host/src/runtime/storage.rs", "crates/launcher-host/src/mod_library/marketplace.rs"]
+summary = "Private document persistence and marketplace transfer lack live desktop acceptance."
+closes_when = "A live mod reads its saved bytes after restart and update, reports a write failure and loses the documents on removal."

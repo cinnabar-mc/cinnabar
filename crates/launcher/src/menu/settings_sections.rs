@@ -71,6 +71,7 @@ sections! {
     Discord => "cinnabar_discord_index", 48, Some("Discord"), Some("Discord"), Some(SettingsGroup::Discord);
     Account => "account_forced_index", 19, Some("options.accountTitle"), Some("menu.account.tab.title"), None;
     Language => "language_forced_index", 27, Some("options.language"), Some("menu.language.tab.title"), None;
+    Privacy => "cinnabar_privacy_index", 50, Some("Privacy"), Some("Privacy"), None;
     StorageManagement => "storage_management_forced_index", 25, Some("menu.storageManagement"), Some("menu.storage.tab.title"), None;
     Creator => "creator_forced_index", 20, Some("options.creatorTitle"), Some("menu.creator.tab.title"), None;
     Party => "party_forced_index", 17, None, None, None;

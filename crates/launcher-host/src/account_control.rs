@@ -67,6 +67,12 @@ pub trait AccountControl {
     fn featured(&mut self) -> Option<Vec<(MenuServerCard, ServerDetails)>> {
         None
     }
+    /// Cinnabar's public server directory, delivered once per change.
+    fn server_directory(
+        &mut self,
+    ) -> Option<Arc<launcher::menu::server_directory::ServerDirectory>> {
+        None
+    }
     /// Requests live experience counts only while selected experience details are visible.
     fn set_player_counts_visible(&mut self, _visible: bool) {}
     /// `profile.v1`: the signed-in profile, when fetched.

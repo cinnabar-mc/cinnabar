@@ -296,7 +296,7 @@ fn another_servers_details_start_again_at_play() {
                 rect(0.0, 50.0, 100.0, 70.0),
             ),
             target(
-                MenuAction::PlayFeatured(server),
+                MenuAction::PlayCatalog(featured(server)),
                 DETAILS,
                 rect(150.0, 40.0, 300.0, 60.0),
             ),
@@ -323,7 +323,7 @@ fn another_servers_details_start_again_at_play() {
     regions_for(&mut regions, 1);
     assert_eq!(
         step(&mut regions, MenuAction::SelectServer(featured(0)), RIGHT),
-        Step::Move(MenuAction::PlayFeatured(1)),
+        Step::Move(MenuAction::PlayCatalog(featured(1))),
         "another server's details start at Play"
     );
 }

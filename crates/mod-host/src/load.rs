@@ -222,10 +222,10 @@ impl ModHost {
     /// This performs no file access, thread creation or joins.
     pub fn activate_settings(&mut self, previous: Option<&mut Self>) {
         if let Some(previous) = previous
-            && self.settings_path().is_some()
-            && self.settings_path() == previous.settings_path()
+            && let (Some(next), Some(old)) =
+                (&mut self.settings_writer, &mut previous.settings_writer)
         {
-            std::mem::swap(&mut self.settings_writer, &mut previous.settings_writer);
+            next.inherit_lane(old);
         }
         if let Some(writer) = self.settings_writer.as_mut() {
             writer.activate();
@@ -335,6 +335,13 @@ impl ModHost {
         self.settings_writer
             .as_ref()
             .map(settings::SettingsWriter::destination)
+    }
+
+    /// The private document file this host's settings worker owns.
+    pub fn documents_path(&self) -> Option<&Path> {
+        self.settings_writer
+            .as_ref()
+            .map(settings::SettingsWriter::documents)
     }
 
     pub fn settings_snapshot(&self) -> Option<&str> {

@@ -1,7 +1,7 @@
 //! Ordered library commands, update installation and runtime acknowledgements.
 
 use super::{
-    Backend, Command, Retirement, Selection,
+    Backend, Command,
     files::{import, installed, remove},
     marketplace,
     paths::same_path,
@@ -209,20 +209,7 @@ pub fn perform<B: Backend>(
             {
                 return Err("That mod changed while removal was pending.".into());
             }
-            let companion = B::settings_companion(&path);
-            let shared = permit.shared_companion(&companion)
-                || B::registered(registration).iter().any(|current| {
-                    !same_path(current.component(), &path)
-                        && same_path(&B::settings_companion(current.component()), &companion)
-                });
-            remove::<B>(
-                &path,
-                (!shared).then_some(companion.as_path()),
-                registration,
-                &receipt,
-                &permit,
-            )
-            .map(|()| String::new())
+            remove::<B>(&path, registration, &receipt, &permit).map(|()| String::new())
         }
         Action::ReadMore(_)
         | Action::Update(_)
