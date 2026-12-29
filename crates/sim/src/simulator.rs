@@ -151,6 +151,7 @@ impl Simulator {
         let mut sampled = sample(
             world,
             position,
+            PLAYER_NETWORK_OFFSET.into(),
             crate::PLAYER_WIDTH,
             height,
             liquid_contact_height,
@@ -275,9 +276,15 @@ impl Simulator {
         }
         next.seated = input.travel() == MovementMode::Riding;
         let grounded_at_start = next.on_ground;
+        // A mount keeps its position at its feet, a player at eye height.
+        let origin_height = match next.mount {
+            Some(_) => 0.0,
+            None => PLAYER_NETWORK_OFFSET.into(),
+        };
         let mut sampled = sample(
             world,
             next.position,
+            origin_height,
             next.body_width(),
             next.moving_height(next.hitbox_height(input)),
             input.liquid_contact_height,

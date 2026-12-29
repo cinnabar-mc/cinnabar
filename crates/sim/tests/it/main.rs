@@ -24,6 +24,7 @@ mod liquid_contact_native;
 mod liquid_current;
 mod liquid_exit_native;
 mod liquid_native;
+mod missing_sections;
 mod modes;
 mod move_limits;
 mod movement_diff;

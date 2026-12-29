@@ -77,8 +77,8 @@ impl CollisionSnapshot {
 
 impl CollisionWorld for CollisionSnapshot {
     /// Checks the origin against the terrain retained by the prediction frame.
-    fn ensure_movement_origin(&self, feet: Vec3) -> Result<(), WorldQueryError> {
-        self.world().ensure_movement_origin(feet)
+    fn ensure_movement_origin(&self, position: Vec3) -> Result<(), WorldQueryError> {
+        self.world().ensure_movement_origin(position)
     }
 
     fn registry_identity(&self) -> CollisionRegistryIdentity {

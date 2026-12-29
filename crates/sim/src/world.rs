@@ -119,6 +119,8 @@ pub struct CollisionRegistry {
     blocks: Arc<physics_table::PhysicsTable>,
     shape_state_ids: Arc<HashMap<[u8; 32], [u32; 2]>>,
     air_runtime_id: u32,
+    /// The block movement meets in a section that has not arrived, when the registry has one.
+    unloaded_section_runtime_id: Option<u32>,
     collision_halo: [(i32, i32); 3],
     offset_halo: [(i32, i32); 3],
     selection_halo: selection::halo::SelectionHalo,
@@ -200,6 +202,7 @@ impl CollisionRegistry {
             blocks: Arc::new(physics_table::PhysicsTable::new(identity.id_space)),
             shape_state_ids: Arc::new(HashMap::new()),
             air_runtime_id: 0,
+            unloaded_section_runtime_id: None,
             collision_halo: [(0, 0); 3],
             offset_halo: [(0, 0); 3],
             selection_halo: selection::halo::SelectionHalo::default(),
@@ -214,6 +217,12 @@ impl CollisionRegistry {
 
     pub fn set_air_runtime_id(&mut self, runtime_id: u32) {
         self.air_runtime_id = runtime_id;
+    }
+
+    /// Sets the block that stands in for a missing section of a column that has arrived. Movement
+    /// waits at such a section without one.
+    pub fn set_unloaded_section_runtime_id(&mut self, runtime_id: u32) {
+        self.unloaded_section_runtime_id = Some(runtime_id);
     }
 
     pub fn register(
@@ -687,8 +696,8 @@ impl<'a> PaletteWorld<'a> {
 
 impl CollisionWorld for PaletteWorld<'_> {
     /// Keeps absent-column material fallbacks confined to neighbouring travel regions.
-    fn ensure_movement_origin(&self, feet: Vec3) -> Result<(), WorldQueryError> {
-        self.require_movement_origin(feet)
+    fn ensure_movement_origin(&self, position: Vec3) -> Result<(), WorldQueryError> {
+        self.require_movement_origin(position)
     }
 
     fn registry_identity(&self) -> CollisionRegistryIdentity {

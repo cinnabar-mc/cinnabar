@@ -92,3 +92,38 @@ fn border_blocks_collide_over_their_whole_column_in_both_runtime_id_spaces() {
         }
     }
 }
+
+#[test]
+fn missing_sections_are_solid_in_both_runtime_id_spaces() {
+    let protocol = active_content_registry_protocol();
+    let records = assets::read_registry_for_protocol(BREG_V2259, protocol).unwrap();
+    let registries = bind(
+        BREG_V2259,
+        &synthetic_preg(protocol, BREG_V2259, &records),
+        protocol,
+    )
+    .unwrap();
+    for mode in [
+        assets::NetworkIdMode::Sequential,
+        assets::NetworkIdMode::Hashed,
+    ] {
+        let mut store = world::ChunkStore::new();
+        store
+            .mark_sub_chunk_loaded(world::SubChunkKey::new(0, 0, 5, 0))
+            .unwrap();
+        let world = sim::PaletteWorld::for_movement(&store, registries.registry(mode), 0);
+        let across = sim::Aabb::new(
+            sim::Vec3::new(5.2, 79.5, 5.2),
+            sim::Vec3::new(5.8, 81.0, 5.8),
+        );
+        let cube = sim::Aabb::new(
+            sim::Vec3::new(5.0, 79.0, 5.0),
+            sim::Vec3::new(6.0, 80.0, 6.0),
+        );
+        assert_eq!(
+            world.collision_boxes(across).unwrap().value,
+            [cube],
+            "{mode:?}"
+        );
+    }
+}

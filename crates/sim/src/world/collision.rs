@@ -21,10 +21,10 @@ impl WorldCollisionIdentity {
 }
 
 impl<'a> PaletteWorld<'a> {
-    /// Keeps anchors in absent terrain blocked until their own feet region arrives.
-    pub(super) fn require_movement_origin(&self, feet: Vec3) -> Result<(), WorldQueryError> {
-        validate_collision_query(Aabb::new(feet, feet))?;
-        let [x, y, z] = block_floor(feet)?;
+    /// Keeps a mover blocked until the section holding its own position arrives.
+    pub(super) fn require_movement_origin(&self, position: Vec3) -> Result<(), WorldQueryError> {
+        validate_collision_query(Aabb::new(position, position))?;
+        let [x, y, z] = block_floor(position)?;
         let section = SubChunkKey::new(self.dimension, x >> 4, y >> 4, z >> 4);
         if self.unloaded_collision_barriers && !self.store.is_sub_chunk_loaded(section) {
             return Err(WorldQueryError::UnloadedChunk(section.chunk()));
@@ -33,8 +33,8 @@ impl<'a> PaletteWorld<'a> {
     }
 
     /// Borrows movement terrain with solid unloaded-column collision barriers.
-    /// Prediction still waits for the column containing the player's feet.
-    /// Partially received columns still require authoritative data for every queried section.
+    /// Prediction still waits for the section holding the mover's own position. Like in vanilla,
+    /// every other missing section of a received column is solid.
     #[must_use]
     pub fn for_movement(
         store: &'a ChunkStore,

@@ -267,12 +267,8 @@ impl LocalPhysicsController {
         if self.state.is_none() {
             return false;
         }
-        let target = Vec3::new(
-            f64::from(network_position[0]),
-            f64::from(network_position[1] - PLAYER_NETWORK_OFFSET),
-            f64::from(network_position[2]),
-        );
-        if world.ensure_movement_origin(target).is_err() {
+        let [x, y, z] = network_position.map(f64::from);
+        if world.ensure_movement_origin(Vec3::new(x, y, z)).is_err() {
             return false;
         }
         self.apply_server_ground(on_ground);
