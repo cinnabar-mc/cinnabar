@@ -319,13 +319,14 @@ fn observed_actors(
         .collect()
 }
 
-/// Whether the actor is an item-class dropped stack with resolved contents, as the renderer
-/// admits it.
+/// Whether the actor is an item-class dropped stack with resolved contents that the renderer
+/// still draws in place; a picked-up item flies to its collector instead.
 fn is_dropped_item(
     authority: &client_world::WorldAuthority,
     actor: &client_world::ActorSnapshot,
 ) -> bool {
     actor.entity_fact.native_class == assets::facts::entity::NativeEntityClass::Item
+        && actor.status.pickup.is_none()
         && authority
             .actor_equipment_in_hand(actor.runtime_id, protocol::ActorHandedness::Right)
             .is_some_and(|equipment| !equipment.item.identity.is_empty())

@@ -23,9 +23,10 @@ pub(super) struct MovementInterpolation {
 }
 
 impl MovementInterpolation {
-    /// Whether a further target already waits behind the active interpolation.
+    /// Whether a further target already waits behind the active interpolation. `must_complete`
+    /// constrains the active target only; it is not itself a pending target.
     pub(super) fn has_queued(&self) -> bool {
-        self.queued.is_some() || self.must_complete
+        self.queued.is_some()
     }
 }
 

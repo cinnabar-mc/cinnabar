@@ -6,7 +6,7 @@
 use protocol::ActorMoveEvent;
 use protocol_ids::ActorFlag;
 
-use super::{ActorPose, ActorSnapshot, ActorStore};
+use super::{ActorPose, ActorSnapshot, ActorStore, velocity_per_second};
 
 impl ActorSnapshot {
     /// Whether only the server moves riders off this vehicle, so a rider leaving it waits for
@@ -180,8 +180,7 @@ impl ActorStore {
         actor.received_pose = pose(feed.position, feed.yaw);
         actor.status.movement_interpolation = Default::default();
         actor.interpolation_ticks_remaining = 0;
-        let ticks_per_second = 1.0 / simulation_clock::TICK_DURATION.as_secs_f32();
-        actor.velocity = feed.velocity.map(|axis| axis * ticks_per_second);
+        actor.velocity = velocity_per_second(feed.velocity);
         actor.status.native_velocity = feed.velocity;
         actor.status.motion_idle_ticks = 0;
         self.riding.local_vehicle.render =

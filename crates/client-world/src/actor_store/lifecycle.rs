@@ -369,8 +369,7 @@ impl ActorStore {
             );
             write(
                 &mut actor.velocity,
-                feed.velocity
-                    .map(|axis| axis * simulation_clock::TICKS_PER_SECOND as f32),
+                velocity_per_second(feed.velocity),
                 &mut changed,
             );
             actor.status.motion_idle_ticks = 0;

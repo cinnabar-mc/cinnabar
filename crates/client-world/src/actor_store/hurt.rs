@@ -224,10 +224,13 @@ impl ActorSnapshot {
     pub(super) fn tick_status(&mut self) {
         self.status.tick();
         // A derived velocity describes the last reported motion; once move updates stop
-        // and no interpolation still owes a target, it decays to zero so a settled
-        // actor does not keep reading as moving.
+        // and no interpolation still owes a positional target, it decays to zero so a
+        // settled actor does not keep reading as moving. Rotation-only updates restart
+        // the counters without moving the position, so the poses decide, not the ticks.
+        let positional_target_pending =
+            self.interpolation_ticks_remaining > 0 && self.position != self.received_pose.position;
         if self.status.motion_idle_ticks > VELOCITY_IDLE_TICKS
-            && self.interpolation_ticks_remaining == 0
+            && !positional_target_pending
             && !self.status.movement_interpolation.has_queued()
         {
             self.velocity = [0.0; 3];

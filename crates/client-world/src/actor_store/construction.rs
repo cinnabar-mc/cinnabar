@@ -40,9 +40,7 @@ impl ActorSnapshot {
             kind: spawn.kind,
             entity_fact,
             position,
-            velocity: spawn
-                .velocity
-                .map(|axis| axis * simulation_clock::TICKS_PER_SECOND as f32),
+            velocity: velocity_per_second(spawn.velocity),
             pitch,
             yaw: spawn.yaw,
             head_yaw: spawn.head_yaw,
@@ -116,9 +114,7 @@ impl ActorSnapshot {
             },
             entity_fact: EntityFacts::pinned().player(),
             position: feed.position,
-            velocity: feed
-                .velocity
-                .map(|axis| axis * simulation_clock::TICKS_PER_SECOND as f32),
+            velocity: velocity_per_second(feed.velocity),
             pitch: feed.pitch,
             yaw: feed.yaw,
             head_yaw: feed.head_yaw,
@@ -157,9 +153,7 @@ impl ActorSnapshot {
         snapshot.set_current_pose(pose);
         snapshot.body_yaw = feed.yaw;
         snapshot.interpolation_ticks_remaining = 0;
-        snapshot.velocity = feed
-            .velocity
-            .map(|axis| axis * simulation_clock::TICKS_PER_SECOND as f32);
+        snapshot.velocity = velocity_per_second(feed.velocity);
         snapshot.status.native_velocity = feed.velocity;
         snapshot.status.fall_fly_ticks = feed.fall_fly_ticks;
         snapshot.on_ground = Some(feed.on_ground);
