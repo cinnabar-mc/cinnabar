@@ -55,7 +55,8 @@ pub(super) struct Recording {
     next_index: u64,
     outstanding: Arc<AtomicU64>,
     audio: Option<AudioCapture>,
-    stopping: Option<(Reply, Instant)>,
+    /// When it was asked to stop, and by which controller; quitting asks without one.
+    stopping: Option<(Option<Reply>, Instant)>,
     /// A fixed clock lifted the frame-rate cadence, which stopping restores.
     lifted_cadence: bool,
     previous_max_delta: Duration,
@@ -124,13 +125,17 @@ struct Finalizing {
 impl session_scope::ProcessScoped for Finalizing {}
 
 impl Finalizing {
-    fn start(mut recording: Recording, reply: Reply) -> Self {
+    fn start(mut recording: Recording, reply: Option<Reply>) -> Self {
         let done = Arc::new(AtomicBool::new(false));
         let finished = Arc::clone(&done);
         let worker = std::thread::spawn(move || {
             let outcome = recording.finalize();
             finished.store(true, Ordering::Release);
-            reply.send(outcome);
+            match (reply, outcome) {
+                (Some(reply), outcome) => reply.send(outcome),
+                (None, Err(error)) => warn!("developer recording: finishing failed: {error}"),
+                (None, Ok(_)) => {}
+            }
         });
         Self {
             done,
@@ -153,9 +158,34 @@ fn finalizing(world: &World) -> bool {
         .is_some_and(|finalizing| !finalizing.done.load(Ordering::Acquire))
 }
 
-/// Whether quitting now must first finish a recording.
-pub(super) fn unfinished(world: &World) -> bool {
+fn unfinished(world: &World) -> bool {
     world.contains_resource::<Recording>() || finalizing(world)
+}
+
+/// A controller asked the client to quit; it exits once nothing is left to write.
+#[derive(Resource)]
+struct Quitting;
+
+impl session_scope::ProcessScoped for Quitting {}
+
+/// Stops any recording and quits once its files are written; returns whether there are any.
+pub(super) fn quit(world: &mut World) -> bool {
+    pending::cancel(world, "the client is quitting");
+    if let Some(mut recording) = world.get_resource_mut::<Recording>()
+        && recording.stopping.is_none()
+    {
+        recording.stopping = Some((None, Instant::now()));
+    }
+    world.insert_resource(Quitting);
+    unfinished(world)
+}
+
+/// Exits for [`quit`]. Not before the files are written, since exiting starts the shutdown
+/// watchdog, which ends the process after two seconds whatever is still running.
+pub(super) fn exit_when_written(world: &mut World) {
+    if world.contains_resource::<Quitting>() && !unfinished(world) {
+        world.write_message(AppExit::Success);
+    }
 }
 
 /// Present for a fixed-clock recording: each update sets the next frame's exact time step.
@@ -252,7 +282,8 @@ pub(super) fn screenshot(world: &mut World, path: PathBuf, reply: Reply) {
     });
 }
 
-/// Starts recording with this frame; its captures are `size` physical pixels.
+/// Starts recording with this frame; its captures are `size` physical pixels. Audio is diverted
+/// last, once nothing can fail any more.
 fn begin(
     world: &mut World,
     settings: &RecordSettings,
@@ -260,6 +291,8 @@ fn begin(
     size: UVec2,
     restore_size: Option<UVec2>,
 ) -> Result<Value, String> {
+    // The encoder probe and the resize took a while, so the destination may have changed.
+    settings.validate()?;
     let clock = if settings.fixed_clock {
         Some(FixedStepClock::new(settings.fps).ok_or("fps must be positive")?)
     } else {
@@ -271,27 +304,23 @@ fn begin(
         codec: settings.codec,
         encoder,
     })?;
-    let audio = if settings.audio {
-        let wav_path = settings.path.with_extension("wav");
-        let wav = WavWriter::create(
-            &wav_path,
-            CAPTURE_CHANNELS,
-            client_audio::audio::OUTPUT_RATE,
-        )
-        .map_err(|error| format!("{}: {error}", wav_path.display()))?;
-        world
-            .get_non_send_mut::<AudioDevice>()
-            .map(|mut device| AudioCapture {
-                mixer: Mutex::new(device.start_capture()),
-                wav,
-                frames: 0,
-            })
-    } else {
-        None
-    };
+    let wav = settings
+        .audio_path()
+        .map(|path| {
+            WavWriter::create(&path, CAPTURE_CHANNELS, client_audio::audio::OUTPUT_RATE)
+                .map_err(|error| format!("{}: {error}", path.display()))
+        })
+        .transpose()?;
     SidecarPaths::of(&settings.path)
         .clear(&settings.path)
         .map_err(|error| format!("remove the earlier recording: {error}"))?;
+    let audio = wav
+        .zip(world.get_non_send_mut::<AudioDevice>())
+        .map(|(wav, mut device)| AudioCapture {
+            mixer: Mutex::new(device.start_capture()),
+            wav,
+            frames: 0,
+        });
     let fixed_clock = clock.is_some();
     let lifted_cadence = fixed_clock
         && world
@@ -331,7 +360,7 @@ pub(super) fn stop(world: &mut World, reply: Reply) {
     }
     match world.get_resource_mut::<Recording>() {
         Some(mut recording) if recording.stopping.is_none() => {
-            recording.stopping = Some((reply, Instant::now()));
+            recording.stopping = Some((Some(reply), Instant::now()));
         }
         Some(_) => reply.send(Err("the recording is already stopping".into())),
         None => reply.send(Err("no recording is running".into())),

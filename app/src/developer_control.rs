@@ -125,6 +125,7 @@ fn configure_dispatch(app: &mut App, server: ControlServer) {
 fn dispatch(world: &mut World) {
     let pending = world.resource::<Control>().server.drain().collect();
     dispatch_pending(world, pending);
+    capture::exit_when_written(world);
     trust_local_server(world);
 }
 
@@ -250,8 +251,7 @@ fn dispatch_pending(world: &mut World, pending: Vec<Pending>) {
                 continue;
             }
             Command::Quit => {
-                let finishing = capture::unfinished(world);
-                world.write_message(AppExit::Success);
+                let finishing = capture::quit(world);
                 Ok(json!({ "quitting": true, "finishing_recording": finishing }))
             }
         };

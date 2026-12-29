@@ -7,7 +7,7 @@ use client_presentation::camera::FlyCamera;
 use developer_control::{protocol::RecordSettings, server::Reply};
 use video_encode::{Encoder, EncoderChoice, EncoderProbe};
 
-use super::{Recording, begin, finalizing};
+use super::{Quitting, Recording, begin, finalizing};
 
 /// How long the encoder probe and the resize may take together.
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -33,6 +33,10 @@ impl session_scope::ProcessScoped for PendingRecording {}
 /// Starts a recording and replies once its first frame is being captured. Software at the
 /// window's own size begins at once; otherwise the probe and the resize finish first.
 pub(crate) fn request(world: &mut World, settings: RecordSettings, reply: Reply) {
+    if world.contains_resource::<Quitting>() {
+        reply.send(Err("the client is quitting".to_owned()));
+        return;
+    }
     if world.contains_resource::<Recording>() || world.contains_resource::<PendingRecording>() {
         reply.send(Err(
             "a recording is already running; stop it first".to_owned()
@@ -82,6 +86,13 @@ pub(crate) fn request(world: &mut World, settings: RecordSettings, reply: Reply)
         restore_size: resize.then_some(current),
         since: Instant::now(),
     });
+}
+
+/// Gives up on a pending recording, telling its controller `reason`.
+pub(super) fn cancel(world: &mut World, reason: &str) {
+    if let Some(pending) = world.remove_resource::<PendingRecording>() {
+        pending.reply.send(Err(reason.to_owned()));
+    }
 }
 
 /// Begins the pending recording once it is ready, or gives up and restores the window.

@@ -321,9 +321,9 @@ impl SidecarPaths {
     }
 
     /// Removes an earlier `video` and its files, so a failure never leaves them to pass for
-    /// this recording.
+    /// this recording. The video goes last and stays if its files cannot be removed.
     pub fn clear(&self, video: &Path) -> io::Result<()> {
-        for path in [video, &self.manifest, &self.events] {
+        for path in [&self.manifest, &self.events, video] {
             match fs::remove_file(path) {
                 Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
                 _ => {}

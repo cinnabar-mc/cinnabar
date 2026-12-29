@@ -257,6 +257,17 @@ fn sidecars_replace_an_earlier_recordings_files_and_leave_nothing_else() {
 }
 
 #[test]
+fn a_video_outlives_a_failure_to_remove_its_sidecars() {
+    let directory = tempfile::tempdir().unwrap();
+    let video = directory.path().join("clip.mp4");
+    let paths = SidecarPaths::of(&video);
+    fs::write(&video, "earlier").unwrap();
+    fs::create_dir(&paths.events).unwrap();
+    assert!(paths.clear(&video).is_err());
+    assert_eq!(fs::read_to_string(&video).unwrap(), "earlier");
+}
+
+#[test]
 fn hits_and_kills_are_credited_only_to_recent_attacks_on_that_actor() {
     let mut credit = CombatCredit::default();
     assert!(!credit.hurt(7, 10), "never attacked");

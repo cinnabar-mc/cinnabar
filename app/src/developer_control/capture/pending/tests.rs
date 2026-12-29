@@ -113,3 +113,34 @@ fn a_refused_destination_keeps_an_earlier_recordings_files() {
     assert!(outcome.try_recv().unwrap().is_err());
     assert_eq!(std::fs::read_to_string(&manifest).unwrap(), "earlier");
 }
+
+/// A start that fails after diverting game audio would leave the player in silence with no
+/// recording to stop. The late case is a folder that appears while the encoder is probed.
+#[test]
+fn a_failed_start_keeps_the_earlier_video_and_leaves_audio_playing() {
+    for late in [false, true] {
+        let directory = tempfile::tempdir().unwrap();
+        let video = directory.path().join("clip.mp4");
+        std::fs::write(&video, "earlier").unwrap();
+        std::fs::create_dir(video.with_extension("capture.json")).unwrap();
+        let mut world = World::new();
+        world.spawn((PrimaryWindow, Window::default()));
+        world.insert_non_send(client_audio::named_audio::AudioDevice::disabled());
+        let settings: RecordSettings =
+            serde_json::from_value(serde_json::json!({ "path": video })).unwrap();
+        let error = if late {
+            begin(&mut world, &settings, Encoder::Software, WINDOW, None).unwrap_err()
+        } else {
+            let (reply, outcome) = Reply::channel();
+            request(&mut world, settings, reply);
+            outcome.try_recv().unwrap().unwrap_err()
+        };
+        let device = world.non_send::<client_audio::named_audio::AudioDevice>();
+        assert!(
+            !device.is_capturing(),
+            "audio stayed diverted (late: {late})"
+        );
+        assert_eq!(std::fs::read_to_string(&video).unwrap(), "earlier");
+        assert!(error.contains("capture.json"), "{error}");
+    }
+}

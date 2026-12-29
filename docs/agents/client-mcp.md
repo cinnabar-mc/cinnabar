@@ -79,7 +79,9 @@ schemas document every argument. Agents drive the client only through this endpo
   prefer it for real-time capture. Every recording is tagged BT.709 limited range.
 - `record_start` replaces an earlier recording at its `path`, which must be an `.mp4` without `..`.
   It is refused while the last recording is still being written. A failed encode leaves no video.
-- `record_stop` writes two files beside `clip.mp4`, also when the client quits mid-recording.
+- `quit` stops a recording and exits once its files are written. Closing the window instead gives
+  the client only the two seconds any shutdown gets.
+- `record_stop` or `quit` writes two files beside `clip.mp4`.
   `clip.capture.json` holds the build, OS, GPU, `server_type` (`local`, `remote` or `none`, never an
   address), settings and packs as recording began, frame counts and `verified_realtime`: true only
   for a complete `fixed_clock: false` recording with frames and none dropped or filled. After a

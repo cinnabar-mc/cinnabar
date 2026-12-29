@@ -477,3 +477,21 @@ fn recordings_accept_only_paths_to_an_mp4_file() {
         assert!(settings.validate().is_err(), "{}", settings.path.display());
     }
 }
+
+/// Every file a recording writes is checked, since clearing one and failing on the next would
+/// destroy an earlier recording.
+#[test]
+fn recordings_are_refused_when_any_output_is_a_directory() {
+    for output in ["capture.json", "events.json", "wav"] {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("clip.mp4");
+        std::fs::create_dir(path.with_extension(output)).unwrap();
+        let error = record(json!({ "path": path })).validate().unwrap_err();
+        assert!(error.contains(output), "{error}");
+    }
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("clip.mp4");
+    std::fs::create_dir(path.with_extension("wav")).unwrap();
+    let silent = record(json!({ "path": path, "audio": false }));
+    assert_eq!(silent.validate(), Ok(()), "a silent recording has no WAV");
+}

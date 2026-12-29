@@ -208,7 +208,7 @@ impl AudioDevice {
         mixer
     }
     /// Whether new sounds are routed to a recording.
-    pub(crate) fn is_capturing(&self) -> bool {
+    pub fn is_capturing(&self) -> bool {
         self.capture.is_some()
     }
     /// Lets the engine observe route changes while the selected device exists.

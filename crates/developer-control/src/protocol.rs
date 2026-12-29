@@ -5,7 +5,7 @@ use std::path::{Component, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::camera::CameraPath;
+use crate::{camera::CameraPath, sidecar::SidecarPaths};
 use video_encode::{Codec, EncoderChoice};
 
 /// Bedrock view angles in degrees: yaw 0 faces +Z (south), yaw 90 faces -X (west) and positive
@@ -385,10 +385,21 @@ impl RecordSettings {
         {
             return Err("`path` must name an .mp4 file".into());
         }
-        if self.path.is_dir() {
-            return Err("`path` is a directory".into());
+        let sidecars = SidecarPaths::of(&self.path);
+        let outputs = [self.path.clone(), sidecars.manifest, sidecars.events];
+        match outputs
+            .into_iter()
+            .chain(self.audio_path())
+            .find(|output| output.is_dir())
+        {
+            Some(folder) => Err(format!("{} is a directory", folder.display())),
+            None => Ok(()),
         }
-        Ok(())
+    }
+
+    /// Where captured audio goes before it is muxed in; `None` for a silent recording.
+    pub fn audio_path(&self) -> Option<PathBuf> {
+        self.audio.then(|| self.path.with_extension("wav"))
     }
 }
 

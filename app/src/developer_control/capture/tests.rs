@@ -426,7 +426,7 @@ fn finalizing_world(
         Ok(frames)
     });
     let (reply, outcome) = developer_control::server::Reply::channel();
-    recording.stopping = Some((reply, std::time::Instant::now()));
+    recording.stopping = Some((Some(reply), std::time::Instant::now()));
     let mut world = World::new();
     world.init_resource::<Time<Virtual>>();
     super::finish(&mut world, recording);
@@ -472,4 +472,76 @@ fn quitting_waits_for_a_stopped_recording_to_be_written() {
     started.recv().unwrap();
     release.send(()).unwrap();
     assert!(quit.join().unwrap(), "the client left before the manifests");
+}
+
+/// An app that can quit, holding `world`'s recording state.
+fn quitting_app(directory: &std::path::Path) -> App {
+    let mut app = App::new();
+    let server = developer_control::server::ControlServer::start(&directory.join("endpoint.json"));
+    app.insert_resource(crate::developer_control::Control {
+        server: server.unwrap(),
+    })
+    .init_resource::<Time<Virtual>>();
+    app
+}
+
+fn send_quit(app: &mut App) -> serde_json::Value {
+    let (reply, outcome) = developer_control::server::Reply::channel();
+    let command = developer_control::protocol::Command::Quit;
+    crate::developer_control::dispatch_pending(
+        app.world_mut(),
+        vec![developer_control::server::Pending { command, reply }],
+    );
+    outcome.try_recv().unwrap().unwrap()
+}
+
+/// Exiting arms a watchdog that ends the process within two seconds, so a quit must hold its
+/// exit until the video and manifests are complete, whether or not it was already stopped.
+#[test]
+fn quitting_exits_only_after_an_unfinished_recording_is_written() {
+    for already_stopping in [true, false] {
+        let directory = tempfile::tempdir().unwrap();
+        let (release, gate) = crossbeam_channel::bounded(1);
+        let (mut recording, paths) =
+            recorded_frame(&directory.path().join("clip.mp4"), move |frames| {
+                let _ = gate.recv_timeout(test_time::DEFAULT_TIMEOUT);
+                Ok(frames)
+            });
+        let mut app = quitting_app(directory.path());
+        if already_stopping {
+            let (reply, _stopped) = developer_control::server::Reply::channel();
+            recording.stopping = Some((Some(reply), std::time::Instant::now()));
+            super::finish(app.world_mut(), recording);
+        } else {
+            app.insert_resource(recording);
+        }
+        let reply = send_quit(&mut app);
+        assert_eq!(reply["finishing_recording"], true);
+        for _ in 0..3 {
+            crate::developer_control::dispatch(app.world_mut());
+            super::record_frame(app.world_mut());
+            assert_eq!(app.should_exit(), None, "stopping: {already_stopping}");
+        }
+        let (reply, refused) = developer_control::server::Reply::channel();
+        let settings = serde_json::from_value(serde_json::json!({ "path": "next.mp4" })).unwrap();
+        super::pending::request(app.world_mut(), settings, reply);
+        let error = refused.try_recv().unwrap().unwrap_err();
+        assert!(error.contains("quitting"), "{error}");
+        release.send(()).unwrap();
+        test_time::eventually("the recording is written", || {
+            !super::unfinished(app.world())
+        });
+        assert_eq!(read_json(&paths.manifest)["complete"], true);
+        crate::developer_control::dispatch(app.world_mut());
+        assert_eq!(app.should_exit(), Some(AppExit::Success));
+    }
+}
+
+#[test]
+fn quitting_without_a_recording_exits_at_once() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut app = quitting_app(directory.path());
+    assert_eq!(send_quit(&mut app)["finishing_recording"], false);
+    crate::developer_control::dispatch(app.world_mut());
+    assert_eq!(app.should_exit(), Some(AppExit::Success));
 }
