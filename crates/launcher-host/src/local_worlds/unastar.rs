@@ -327,6 +327,10 @@ impl Runner for UnastarRunner {
     fn host_grant(&self) -> HostGrant {
         HostGrant::AtLaunch
     }
+
+    fn take_update_notice(&self) -> Option<String> {
+        self.provision.take_notice()
+    }
 }
 
 /// Launches a local build, naming the remedy when it is too old for uncompressed batches.

@@ -25,6 +25,7 @@ pub(crate) fn drive_menu_services(
     antialiasing: Option<Res<client_presentation::camera::antialiasing::CameraAntiAliasingSupport>>,
     mut local_skin: Option<ResMut<LocalPlayerSkin>>,
     network: Option<Res<NetworkHandle<PackApplication>>>,
+    time: Res<Time<Real>>,
 ) {
     #[cfg(feature = "developer-control")]
     if menu.fixture_active() {
@@ -60,12 +61,17 @@ pub(crate) fn drive_menu_services(
     }
     if let Some(worlds) = local_worlds.as_deref() {
         // Abilities come only from a server that has spawned the player, so commands can target it.
-        let spawned = player_runtime.facts.local_abilities().is_some();
-        worlds.set_player_name(if client_world.session.is_some() && spawned {
+        let spawned =
+            client_world.session.is_some() && player_runtime.facts.local_abilities().is_some();
+        worlds.set_player_name(if spawned {
             runtime.chat_source_name()
         } else {
             ""
         });
+        if spawned {
+            let now_millis = u64::try_from(time.elapsed().as_millis()).unwrap_or(u64::MAX);
+            worlds.announce_update(&menu, &mut runtime, now_millis);
+        }
     }
     // This reusable core permits caching; each Connect narrows that capability using its
     // session cache mode before the core advertises it upstream.
