@@ -253,7 +253,7 @@ struct CellLight {
 fn sample_particle_light(
     world: &dyn ParticleWorld,
     lists: &mut DrawLists,
-    cells: &mut std::collections::HashMap<[i32; 3], CellLight>,
+    cells: &mut hashbrown::HashMap<[i32; 3], CellLight>,
 ) -> (usize, usize) {
     let mut lookups = 0;
     let mut lit = 0;
@@ -433,7 +433,7 @@ pub(super) struct DrawScratch {
     order: Vec<(f32, u32)>,
     custom: [Vec<u32>; super::material::SUPPORTED_BLENDS.len()],
     custom_retention: [render_model::CapacityRetention; super::material::SUPPORTED_BLENDS.len()],
-    cells: std::collections::HashMap<[i32; 3], CellLight>,
+    cells: hashbrown::HashMap<[i32; 3], CellLight>,
     lists: DrawLists,
     retention: [render_model::CapacityRetention; 6],
 }
