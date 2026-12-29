@@ -20,13 +20,17 @@ pub(crate) fn flush_hotbar_selection(
     mut fatal_error: ResMut<FatalError>,
     input: Option<Res<client_state::SemanticInputSnapshot>>,
     controls: Option<Res<client_state::GameplayScreenControls>>,
+    block_use: Option<Res<client_interaction::block_use::BlockUseRuntime>>,
+    melee: Option<Res<client_interaction::melee::MeleeRuntime>>,
 ) {
     let Some(input) = input.as_ref().and_then(|input| input.snapshot()) else {
         return;
     };
     // The screen can report a pick independently of the semantic action.
-    // Both paths in produce_pick_block must see the announced equipment.
+    // A press waiting for movement may also outlive its release frame.
     let hand_action = controls.is_some_and(|controls| controls.pick_block_pressed)
+        || block_use.is_some_and(|runtime| runtime.press_pending())
+        || melee.is_some_and(|runtime| runtime.press_pending())
         || [
             semantic_input::Action::Attack,
             semantic_input::Action::Use,

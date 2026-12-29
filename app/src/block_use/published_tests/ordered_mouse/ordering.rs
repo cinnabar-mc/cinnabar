@@ -891,7 +891,7 @@ fn unordered_mod_selection_rechecks_light_block_obstruction_after_movement() {
 #[test]
 fn unordered_mod_selection_resumes_the_skipped_actor_press_once_after_movement() {
     use protocol::test_support::packets::equipment;
-    for release_while_waiting in [false, true] {
+    for frames_after_press in 0..=2 {
         let (mut world, mut captured) = selection_fixture();
         let mut router = Default::default();
         world.init_resource::<crate::modding::inventory::DeferredSelection>();
@@ -920,11 +920,15 @@ fn unordered_mod_selection_resumes_the_skipped_actor_press_once_after_movement()
             .unwrap();
         assert!(captured.drain().is_empty());
         assert!(world.resource::<BlockUseRuntime>().press_pending());
-        if release_while_waiting {
+        // Settle on the press, the release, or an idle frame after both edges.
+        for frame in 0..frames_after_press {
             world
                 .run_system_cached(crate::item_use::produce_item_use)
                 .unwrap();
-            hold(&mut world, &mut router, vec![], vec![]);
+            let snapshot = hold(&mut world, &mut router, vec![], vec![]);
+            let use_phase = snapshot.phases[semantic_input::Action::Use as usize];
+            assert_eq!(use_phase.released, frame == 0);
+            assert!(!use_phase.pressed && !use_phase.held);
             world
                 .run_system_cached(crate::block_use::produce_block_use)
                 .unwrap();
