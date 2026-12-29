@@ -1035,6 +1035,7 @@ fn mask_selected_during_transfer_is_admitted_while_culled_and_returns_to_drawing
     helper.presentation = snapshot_chunks(1, &mod_host::presentation::Output::default());
     let selected = mod_host::presentation::Output {
         masks: vec![mod_render::masks::Mask {
+            subjects: Default::default(),
             handle: mod_api::drawing::DrawingHandle {
                 owner: 1,
                 generation: 1,

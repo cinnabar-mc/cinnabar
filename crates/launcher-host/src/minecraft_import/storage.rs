@@ -12,6 +12,11 @@ pub(super) fn answered(root: &Path) -> bool {
     root.join(ANSWER_FILE).exists()
 }
 
+/// Whether the player agreed to let Cinnabar read Minecraft's data.
+pub(super) fn accepted(root: &Path) -> bool {
+    fs::read(root.join(ANSWER_FILE)).is_ok_and(|bytes| bytes.trim_ascii() == b"true")
+}
+
 /// Persists consent or refusal before the host is allowed to read Minecraft contents.
 pub(super) fn answer(root: &Path, import: bool) -> Result<()> {
     write(root, ANSWER_FILE, &serde_json::to_vec(&import)?)

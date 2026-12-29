@@ -89,6 +89,7 @@ pub use custom_emotes::{CustomEmotePose, sample_custom_emote};
 mod evaluation;
 mod geometry;
 mod horse;
+pub use horse::step_rearing;
 mod hud;
 mod java;
 mod legacy_swing;

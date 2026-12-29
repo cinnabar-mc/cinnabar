@@ -78,13 +78,13 @@ fn frame_rate_slider_ends_at_480_then_unlimited() {
     let translate = |key: &str| format!("<{key}>");
     let top = option.max - option.step;
     assert_eq!(frame_rate_limit(top), fixed(480));
-    assert_eq!(frame_rate_label(top, &translate), "480");
+    assert_eq!(frame_rate_label(top, false, &translate), "480");
     assert_eq!(
         frame_rate_limit(option.max),
         render_api::FrameRateLimit::Unlimited
     );
     assert_eq!(
-        frame_rate_label(option.max, &translate),
+        frame_rate_label(option.max, false, &translate),
         "<options.framerateLimit.max>"
     );
 }
@@ -107,10 +107,14 @@ fn choosing_unlimited_survives_saves_and_video_reset_restores_unlimited() {
 #[test]
 fn frame_rate_caption_names_caps_and_unlimited() {
     let translate = |key: &str| format!("<{key}>");
-    assert_eq!(frame_rate_label(144, &translate), "144");
+    assert_eq!(frame_rate_label(144, true, &translate), "144");
+    assert_eq!(
+        frame_rate_label(FRAME_RATE_UNLIMITED, true, &translate),
+        "<options.framerateLimit.max> (VSync)"
+    );
     for value in [-1, 0, FRAME_RATE_UNLIMITED, i32::MAX] {
         assert_eq!(
-            frame_rate_label(value, &translate),
+            frame_rate_label(value, false, &translate),
             "<options.framerateLimit.max>"
         );
     }

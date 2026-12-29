@@ -129,13 +129,25 @@ fn configured_kind(runner: &UnastarRunner, generator: Generator) -> String {
 }
 
 #[test]
-fn infinite_detects_bedrock_and_picks_up_a_replaced_binary() {
+fn infinite_prefers_java_on_local_builds_without_runtime_data() {
+    for (generators, choice) in [
+        (&[BEDROCK, JAVA][..], None),
+        (&[JAVA][..], Some("")),
+        (&[BEDROCK][..], Some(JAVA)),
+    ] {
+        let dir = scratch();
+        let mut runner = runner(dir.path());
+        runner.binary_override = Some(mock_capabilities(dir.path(), generators));
+        runner.generator = choice.map(str::to_owned);
+        assert_eq!(configured_kind(&runner, Generator::Normal), "java");
+    }
+}
+
+#[test]
+fn infinite_falls_back_to_bedrock_then_flat_when_a_local_binary_changes() {
     let dir = scratch();
     let mut runner = runner(dir.path());
-    let binary = mock_capabilities(
-        dir.path(),
-        &["super_flat", "void_spawn_platform", "bedrock"],
-    );
+    let binary = mock_capabilities(dir.path(), &["super_flat", "runtime_overworld", "bedrock"]);
     runner.binary_override = Some(binary.clone());
     assert_eq!(configured_kind(&runner, Generator::Normal), "bedrock");
     let probed = dir.path().join("probed");
@@ -146,7 +158,7 @@ fn infinite_detects_bedrock_and_picks_up_a_replaced_binary() {
 
     runner.generator = None;
     let len = binary.metadata().unwrap().len();
-    let replaced = mock_capabilities(dir.path(), &["super_flat", "void_spawn_platform"]);
+    let replaced = mock_capabilities(dir.path(), &["super_flat", "runtime_overworld"]);
     assert_eq!(replaced, binary);
     assert_ne!(replaced.metadata().unwrap().len(), len);
     assert_eq!(configured_kind(&runner, Generator::Normal), "super_flat");
@@ -246,12 +258,12 @@ fn an_already_cancelled_start_never_executes_the_binary() {
 fn flat_and_explicit_generators_take_precedence_over_the_data_probe_and_cannot_inject_config() {
     let dir = scratch();
     let mut runner = runner(dir.path());
-    runner.binary_override = Some(mock_capabilities(dir.path(), &["super_flat", "bedrock"]));
+    runner.binary_override = Some(mock_capabilities(dir.path(), &[FLAT, BEDROCK, JAVA]));
     let quoted = "bedrock\"\n[server]\nonline_mode = true\n#\\";
     for (generator, choice, expected) in [
         (Generator::Flat, None, "super_flat"),
         (Generator::Flat, Some("bedrock"), "super_flat"),
-        (Generator::Normal, Some("java"), "java"),
+        (Generator::Flat, Some("java"), "super_flat"),
         (Generator::Normal, Some("bedrock"), "bedrock"),
         (Generator::Normal, Some(quoted), quoted),
     ] {

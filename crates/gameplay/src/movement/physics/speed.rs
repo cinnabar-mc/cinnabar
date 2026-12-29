@@ -26,7 +26,7 @@ impl ControllerFrame {
     pub(super) fn prepare_speed(&self, speed: &mut EffectiveMovementSpeed, sprinting: bool) {
         speed.adopt_server_sprinting(Some(sprinting));
         for update in &self.speed_updates {
-            update.apply(speed);
+            update.replay(speed);
         }
         speed.adopt_server_sprinting(self.server_sprinting);
     }

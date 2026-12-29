@@ -257,6 +257,40 @@ fn nothing_later_changes_what_a_waiting_server_release_owes() {
     }
 }
 
+/// Server flags wait for the next tick, so a release also drops the start queued before it. A
+/// start behind it still counts.
+#[test]
+fn a_server_release_supersedes_only_the_queued_start_before_it() {
+    let start = client_world::MovementFlagUpdate {
+        using_item: Some(true),
+        ..Default::default()
+    };
+    for start_first in [true, false] {
+        let mut movement = crate::movement::MovementTicker::default();
+        movement.reset(7, 100, POSITION);
+        movement.set_source(crate::movement::MovementSource::Physics);
+        let mut physics = LocalPhysicsController::default();
+        physics.reanchor_network_position(POSITION, 100, true);
+        let mut runtime = using_bow();
+        if start_first {
+            physics.defer_actor_data(0, start, None);
+        }
+        runtime.receive_server_release(1, &selection(2, BOW));
+        assert!(runtime.settle_server_release(1, &mut physics));
+        if !start_first {
+            physics.defer_actor_data(0, start, None);
+        }
+        crate::movement::settle_server_writes(
+            &mut movement,
+            &mut physics,
+            &crate::test_support::lake::Lake,
+        );
+        assert_eq!(physics.live_using_item(), !start_first);
+        let taken = physics.take_server_using_item();
+        assert_eq!(taken, (!start_first).then_some(true));
+    }
+}
+
 /// A use started since the release arrived is not the one it ends.
 #[test]
 fn a_newer_use_outlives_a_waiting_server_release() {

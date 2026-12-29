@@ -63,7 +63,7 @@ impl UiPresentationRuntime {
         )
         .map_err(UiPresentationError::Geometry)?;
         let mut stage_metrics = metrics;
-        stage_metrics.scale = ui::UiScale::new_display(metrics.scale.get() * scale)
+        stage_metrics.scale = ui::UiScale::display_clamped(metrics.scale.get() * scale)
             .map_err(UiPresentationError::Geometry)?;
         stage_metrics.gui_scale *= scale;
         let stage_root = clip(nodes, next, rect(margin, 0., margin + stage[0], height)?);

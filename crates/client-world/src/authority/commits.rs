@@ -617,6 +617,8 @@ impl WorldAuthority {
         }
         Ok(())
     }
+    /// Resolves and queues a server move of the local player. A teleport that names no known
+    /// vehicle takes the player off its mount at once, ahead of the server's unlink.
     pub fn commit_local_player_move(
         &mut self,
         sequence: u64,
@@ -625,6 +627,9 @@ impl WorldAuthority {
     ) -> ResolvedServerPosition {
         let riding_actor_resolved =
             movement.riding_runtime_id != 0 && self.actor(movement.riding_runtime_id).is_some();
+        if movement.mode.is_teleport() && !riding_actor_resolved {
+            self.leave_local_mount();
+        }
         let resolved = if movement.mode.is_rotation_only() {
             self.resolved_server_position()
         } else {

@@ -201,7 +201,6 @@ fn sync_lifetime_network_dimensions_replace_a_synthetic_actor() {
                 velocity: Some(anchor.velocity),
             },
             crate::movement::PhysicsCorrectionMode::ReplayIfRetained,
-            None,
             &OpenWorld,
         )
         .unwrap();
@@ -371,7 +370,6 @@ fn sync_lifetime_replacement_reseeds_controlled_mount_moving() {
                         velocity: Some(anchor.velocity),
                     },
                     crate::movement::PhysicsCorrectionMode::ReplayIfRetained,
-                    None,
                     &OpenWorld,
                 )
                 .unwrap();
@@ -549,7 +547,6 @@ fn sync_lifetime_replacement_mode_clear_survives_replay() {
                     velocity: Some(anchor.velocity),
                 },
                 crate::movement::PhysicsCorrectionMode::ReplayIfRetained,
-                None,
                 &OpenWorld,
             )
             .unwrap();
@@ -839,7 +836,6 @@ fn sync_lifetime_multiple_replacements_keep_mode_end() {
                     velocity: Some(anchor.velocity),
                 },
                 crate::movement::PhysicsCorrectionMode::ReplayIfRetained,
-                None,
                 &OpenWorld,
             )
             .unwrap();

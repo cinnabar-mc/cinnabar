@@ -14,12 +14,14 @@ mod error;
 pub use error::AssetStartupError;
 mod entity_facts;
 mod loading;
+mod reader;
 pub use entity_facts::require_entity_facts;
 pub use loading::{
     CarrierLoadObserver, atmosphere_asset_path, entity_asset_path, font_asset_path,
     load_menu_assets, load_runtime_assets, load_runtime_assets_observed,
     load_world_assets_observed, local_font_asset_path,
 };
+pub use reader::read_carrier_bytes;
 pub mod delivery;
 mod world_provenance;
 

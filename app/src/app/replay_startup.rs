@@ -65,7 +65,7 @@ pub(super) fn run(args: &ClientArgs, path: &Path) -> Result<()> {
         args.gui_scale,
         launcher_host::video_settings::load(&layout.user_config_root)
             .unwrap_or_default()
-            .gui_scale_offset,
+            .gui_scale,
     )
     .context("prepare the replay interface")?;
     let mut app = App::new();

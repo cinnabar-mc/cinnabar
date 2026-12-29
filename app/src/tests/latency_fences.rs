@@ -169,9 +169,10 @@ fn old_input_precedes_probe_reply_and_new_input_follows_it() {
     );
 }
 
-/// A correction committed ahead of a fenced probe must not wait a frame for the probe's reply.
+/// A correction committed ahead of a fenced probe applies with the next tick, whether or not the
+/// probe's reply has gone out.
 #[test]
-fn correction_before_fenced_probe_applies_this_frame() {
+fn correction_before_fenced_probe_applies_with_the_next_tick() {
     let mut app = app();
     let (network, mut packets) = NetworkHandle::<PackApplication>::stub_capturing_packets();
     app.insert_resource(network);
@@ -227,16 +228,24 @@ fn correction_before_fenced_probe_applies_this_frame() {
     app.world_mut()
         .run_system_once(reconcile_world_stream_before_physics)
         .unwrap();
-    let position = app
-        .world()
-        .resource::<LocalPhysicsController>()
-        .network_position()
-        .unwrap();
+    let position = |app: &App| {
+        app.world()
+            .resource::<LocalPhysicsController>()
+            .network_position()
+            .unwrap()
+    };
+    assert!(position(&app)[1] < anchor[1]);
+    app.world_mut()
+        .resource_scope(|world, mut ticker: Mut<MovementTicker>| {
+            let mut physics = world.resource_mut::<LocalPhysicsController>();
+            gameplay::movement::settle_server_writes(&mut ticker, &mut physics, &EmptyWorld);
+        });
+    let position = position(&app);
     assert!(
         (position[1] - corrected[1]).abs() < 1.0,
         "correction from {corrected:?} not applied: {position:?}"
     );
-    // A snapping correction discards stale inputs; the reply may only go out once none are queued.
+    // The reply may only go out once no older input is queued.
     let mut sent = packets.drain();
     assert!(
         sent.is_empty() || !app.world().resource::<MovementTicker>().has_unsent_inputs(),
@@ -751,17 +760,16 @@ fn an_item_attack_reply_reads_server_cooldowns_in_packet_order() {
     }
 }
 
-/// The release clears the use flag in packet order, so a server start behind it survives.
+/// The release clears the use flag in packet order, so a server start behind it survives and one
+/// before it does not.
 #[test]
-fn a_server_use_start_after_a_release_survives_it() {
-    let (mut app, mut packets) = transaction_app(16);
-    authorize_physics(&mut app);
-    let stack = held_stack(6);
-    start_use(&mut app, &stack);
-    receive(
-        &mut app,
-        2,
-        [
+fn a_server_use_start_survives_only_an_earlier_release() {
+    for start_first in [false, true] {
+        let (mut app, mut packets) = transaction_app(16);
+        authorize_physics(&mut app);
+        let stack = held_stack(6);
+        start_use(&mut app, &stack);
+        let mut events = [
             WorldEvent::TransactionRequest(TransactionRequestEvent::ReleaseItem),
             WorldEvent::Actor(protocol::ActorEvent::Metadata(
                 protocol::ActorMetadataUpdateEvent {
@@ -778,23 +786,33 @@ fn a_server_use_start_after_a_release_survives_it() {
                     properties: [].into(),
                 },
             )),
-        ],
-    );
-    app.update();
-    let expected = [release_reply(&app, &stack)];
-    assert_eq!(encoded(&packets.drain()), encoded(&expected));
+        ];
+        if start_first {
+            events.reverse();
+        }
+        receive(&mut app, 2, events);
+        app.update();
+        let expected = [release_reply(&app, &stack)];
+        assert_eq!(encoded(&packets.drain()), encoded(&expected));
 
-    // Item use publishes its own flag before it takes the server's.
-    let local = app
-        .world_mut()
-        .resource_mut::<client_interaction::item_use::ItemUseRuntime>()
-        .take_local_using_item();
-    let mut physics = app.world_mut().resource_mut::<LocalPhysicsController>();
-    assert!(physics.live_using_item(), "the server's start arrived");
-    if let Some(using) = local {
-        physics.write_local_using_item(using);
+        // Item use publishes its own flag before the next tick starts with the server's.
+        let local = app
+            .world_mut()
+            .resource_mut::<client_interaction::item_use::ItemUseRuntime>()
+            .take_local_using_item();
+        let mut physics = app
+            .world_mut()
+            .remove_resource::<LocalPhysicsController>()
+            .unwrap();
+        if let Some(using) = local {
+            physics.write_local_using_item(using);
+        }
+        let mut ticker = app.world_mut().resource_mut::<MovementTicker>();
+        gameplay::movement::settle_server_writes(&mut ticker, &mut physics, &EmptyWorld);
+        assert_eq!(physics.live_using_item(), !start_first);
+        let taken = physics.take_server_using_item();
+        assert_eq!(taken, (!start_first).then_some(true));
     }
-    assert_eq!(physics.take_server_using_item(), Some(true));
 }
 
 /// Vanilla refuses a server's transaction while dead, but still echoes the probe behind it.

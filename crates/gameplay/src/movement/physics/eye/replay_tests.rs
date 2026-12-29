@@ -302,7 +302,7 @@ fn assert_history(
         "retained aim keeps the cancelled spin eye"
     );
     assert_eye_history(physics, equivalent, facing, world);
-    assert_eq!(physics.state(), equivalent.state());
+    crate::movement::integration_tests::assert_replayed_state(physics, equivalent);
 }
 
 /// Compares pose offsets and liquid probes against the reference on the accepted body positions.

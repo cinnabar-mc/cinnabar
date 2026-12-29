@@ -353,8 +353,8 @@ impl UiPresentationRuntime {
             if cache.dirty {
                 cache.pages = cache
                     .atlas
-                    .as_ref()
-                    .and_then(atlas::Atlas::pages)
+                    .as_mut()
+                    .map(atlas::Atlas::pages)
                     .unwrap_or_default();
                 cache.dirty = false;
                 true

@@ -16,7 +16,7 @@ impl CollisionWorld for Solids {
             self.boxes
                 .iter()
                 .map(|(shape, _)| *shape)
-                .filter(|shape| shape.intersects(query.grown(0.01)))
+                .filter(|shape| shape.intersects(query))
                 .collect(),
         ))
     }
@@ -28,7 +28,7 @@ impl CollisionWorld for Solids {
         Ok(CollisionQuery::synthetic(
             self.boxes
                 .iter()
-                .filter(|(shape, _)| shape.intersects(query.grown(0.01)))
+                .filter(|(shape, _)| shape.intersects(query))
                 .map(|(shape, block)| ProvenancedCollider {
                     aabb: *shape,
                     block: Some(*block),
@@ -172,6 +172,35 @@ fn low_poses_fit_a_one_block_gap_that_standing_does_not() {
     assert!(pose_fits(&world, feet, MovementMode::Swimming, false, current).unwrap());
 }
 
+/// A player standing inside scaffolding has room to stand up.
+#[test]
+fn scaffolding_around_the_feet_leaves_room_to_stand() {
+    let world = Solids {
+        boxes: vec![(unit_block(), [0, 0, 0])],
+        flags: BlockPhysicsFlags::SCAFFOLDING,
+    };
+    let fits = |feet| {
+        let feet = Vec3::new(0.5, feet, 0.5);
+        pose_fits(
+            &world,
+            feet,
+            MovementMode::Walking,
+            false,
+            SneakProfile::Current,
+        )
+        .unwrap()
+    };
+    assert!(fits(0.0));
+    assert!(fits(-1.0));
+    let stone = Solids {
+        flags: BlockPhysicsFlags::default(),
+        ..world
+    };
+    let feet = Vec3::new(0.5, 0.0, 0.5);
+    let standing = MovementMode::Walking;
+    assert!(!pose_fits(&stone, feet, standing, false, SneakProfile::Current).unwrap());
+}
+
 #[test]
 fn scaffolding_supports_from_above_and_is_passable_when_sneaking_or_beside() {
     let world = Solids {
@@ -245,20 +274,21 @@ fn creative_hover_damps_harder_and_vertical_speed_scales_ascent() {
 fn riding_freezes_player_motion_but_still_reports_a_tick() {
     let world = empty(BlockPhysicsFlags::default());
     let mut state = PlayerState::new(Vec3::new(0.5, 10.0, 0.5));
-    state.velocity = Vec3::new(0.3, -0.5, 0.3);
-    let result = tick(
-        &mut state,
-        MovementInput {
-            mode: MovementMode::Riding,
-            forward: 1.0,
-            ..MovementInput::default()
-        },
-        &world,
-    );
-    assert_eq!(state.position, Vec3::new(0.5, 10.0, 0.5));
-    assert_eq!(result.movement, Vec3::ZERO);
-    assert_eq!(result.velocity, Vec3::ZERO);
-    assert_eq!(state.tick, 1);
+    state.velocity = Vec3::new(0.25, -0.5, 0.25);
+    let input = MovementInput {
+        mode: MovementMode::Riding,
+        forward: 1.0,
+        ..MovementInput::default()
+    };
+    // The boarding tick still reports the velocity the player boarded with.
+    for (completed, velocity) in [(1, state.velocity), (2, Vec3::ZERO)] {
+        let result = tick(&mut state, input, &world);
+        assert_eq!(state.position, Vec3::new(0.5, 10.0, 0.5));
+        assert_eq!(result.movement, Vec3::ZERO);
+        assert_eq!(result.velocity, velocity);
+        assert_eq!(state.velocity, velocity);
+        assert_eq!(state.tick, completed);
+    }
 }
 
 #[test]
@@ -373,7 +403,7 @@ fn a_sprinting_fall_steers_with_vanilla_rounding() {
 }
 
 #[test]
-fn a_body_enters_a_low_opening_one_tick_after_it_crouches() {
+fn a_body_enters_a_low_opening_on_the_tick_it_crouches() {
     let lintel = Aabb::new(Vec3::new(-8.0, 2.5, 3.0), Vec3::new(8.0, 4.0, 8.0));
     let world = Solids {
         boxes: vec![(unit_block(), [0, 0, 0]), (lintel, [0, 2, 3])],
@@ -387,17 +417,14 @@ fn a_body_enters_a_low_opening_one_tick_after_it_crouches() {
         ..Default::default()
     };
     let blocked = state.position.z;
-    for sneaking in [false, true] {
-        let result = tick(&mut state, walk(sneaking), &world);
-        assert!(result.collisions.z, "sneaking {sneaking}");
-        assert_eq!(state.position.z, blocked, "sneaking {sneaking}");
-    }
+    assert!(tick(&mut state, walk(false), &world).collisions.z);
+    assert_eq!(state.position.z, blocked);
     assert!(!tick(&mut state, walk(true), &world).collisions.z);
     assert!(state.position.z > blocked);
 }
 
 #[test]
-fn a_placement_keeps_the_body_height_until_the_next_move() {
+fn the_move_after_a_placement_uses_the_new_pose() {
     let world = empty(BlockPhysicsFlags::default());
     let roof = Solids {
         boxes: vec![(
@@ -418,6 +445,35 @@ fn a_placement_keeps_the_body_height_until_the_next_move() {
         input.mode = mode;
         tick(&mut state, input, &roof).collisions.y
     };
-    assert!(rise(MovementMode::Swimming, 10.0));
-    assert!(!rise(MovementMode::Swimming, 9.0));
+    assert!(rise(MovementMode::Flying, 10.0));
+    assert!(!rise(MovementMode::Swimming, 10.0));
+}
+
+/// Heights and speeds recorded from a retail client sinking to the bottom of a pool.
+#[test]
+fn a_move_that_rounds_onto_a_floor_lands_on_it() {
+    let floor = Aabb::new(Vec3::new(0.0, 199.0, 0.0), Vec3::new(1.0, 200.0, 1.0));
+    let world = Solids {
+        boxes: vec![(floor, [0, 199, 0])],
+        flags: BlockPhysicsFlags::default(),
+    };
+    let mut state = PlayerState::new(Vec3::new(0.5, 200.024_993_896_484_38, 0.5));
+    state.velocity.y = f64::from(-0.024_998_639_f32);
+    assert!(
+        tick(&mut state, MovementInput::default(), &world)
+            .collisions
+            .y
+    );
+    assert!(state.on_ground);
+}
+
+#[test]
+fn vanishing_speeds_decay_instead_of_stopping() {
+    let drift = 4.0e-7_f32;
+    let mut state = PlayerState::new(Vec3::new(0.5, 40.0, 0.5));
+    state.velocity = Vec3::new(f64::from(drift), f64::from(-8.144_473_3e-7_f32), 0.0);
+    let world = empty(BlockPhysicsFlags::default());
+    tick(&mut state, MovementInput::default(), &world);
+    let decay = state.velocity.x as f32 / drift;
+    assert!((0.9..0.92).contains(&decay), "{decay}");
 }

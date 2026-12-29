@@ -8,7 +8,7 @@ pub(super) struct FrameFlags {
     pub pose_entry: server_flags::FlagWord,
     pub pose_correction: server_flags::FlagCorrection,
     counters: server_flags::EntryCounters,
-    /// Original live contact, including accepted writes; replay never changes this comparison.
+    /// Contact this input started from, which late server words are compared with.
     pub captured_climber: Option<ClimberFlags>,
     pub climber_write: climber_authority::ClimberWrite,
 }
@@ -45,7 +45,6 @@ impl FrameFlags {
         modes: &mut ModeTracker,
         state: &mut PlayerState,
         restore: bool,
-        pending: climber_authority::ClimberWrite,
         climber: &mut Option<ClimberFlags>,
     ) {
         let dormant = if restore {
@@ -61,8 +60,8 @@ impl FrameFlags {
             dormant
         };
         server_flags::impose(self.pose_entry, self.pose_correction, modes, state, dormant);
-        self.climber_write.merge(pending);
         *climber = self.climber_write.apply_flags(*climber);
+        self.captured_climber = *climber;
         if let Some(flags) = *climber {
             flags.apply(state, ClimberFlags::mask());
         }

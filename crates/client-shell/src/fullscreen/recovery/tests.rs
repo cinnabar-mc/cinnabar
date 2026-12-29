@@ -97,7 +97,7 @@ fn a_crash_during_saved_fullscreen_entry_starts_the_next_launch_windowed() {
         &layout.user_config_root,
         SavedVideoSettings {
             fullscreen: true,
-            gui_scale_offset: 1,
+            gui_scale: ui::GuiScaleModifier::LegacyOffset(1),
         },
     )
     .unwrap();
@@ -126,7 +126,7 @@ fn a_crash_during_saved_fullscreen_entry_starts_the_next_launch_windowed() {
         video_settings::load(&layout.user_config_root).unwrap(),
         SavedVideoSettings {
             fullscreen: false,
-            gui_scale_offset: 1
+            gui_scale: ui::GuiScaleModifier::LegacyOffset(1)
         }
     );
 }
@@ -136,7 +136,7 @@ fn an_unrelated_crash_after_success_keeps_the_saved_fullscreen_preference() {
     let layout = launcher::test_support::scratch("fullscreen-success");
     let saved = SavedVideoSettings {
         fullscreen: true,
-        gui_scale_offset: 1,
+        gui_scale: ui::GuiScaleModifier::LegacyOffset(1),
     };
     video_settings::save(&layout.user_config_root, saved).unwrap();
     let (mut first, window) = app(layout.clone());
@@ -156,7 +156,7 @@ fn deliberate_close_during_entry_does_not_overwrite_fullscreen() {
     let layout = launcher::test_support::scratch("fullscreen-close");
     let saved = SavedVideoSettings {
         fullscreen: true,
-        gui_scale_offset: 0,
+        gui_scale: ui::GuiScaleModifier::LegacyOffset(0),
     };
     video_settings::save(&layout.user_config_root, saved).unwrap();
     let (mut first, window) = app(layout.clone());
@@ -330,7 +330,7 @@ fn cleanup_worker_start_failure_preserves_fullscreen_after_crash_or_close() {
         let layout = launcher::test_support::scratch("fullscreen-worker-failure");
         let saved = SavedVideoSettings {
             fullscreen: true,
-            gui_scale_offset: 1,
+            gui_scale: ui::GuiScaleModifier::LegacyOffset(1),
         };
         video_settings::save(&layout.user_config_root, saved).unwrap();
         let (mut app, window) = app(layout.clone());
@@ -368,7 +368,7 @@ fn a_presentation_before_the_platform_settles_cannot_clear_entry_attribution() {
         &layout.user_config_root,
         SavedVideoSettings {
             fullscreen: true,
-            gui_scale_offset: 1,
+            gui_scale: ui::GuiScaleModifier::LegacyOffset(1),
         },
     )
     .unwrap();
@@ -405,7 +405,7 @@ fn a_client_launched_during_another_transition_follows_it_once_released() {
             &layout.user_config_root,
             SavedVideoSettings {
                 fullscreen: true,
-                gui_scale_offset: 1,
+                gui_scale: ui::GuiScaleModifier::LegacyOffset(1),
             },
         )
         .unwrap();
