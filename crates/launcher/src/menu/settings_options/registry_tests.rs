@@ -744,28 +744,19 @@ fn plain_inventory_defaults_off_persists_and_resets_with_the_accessibility_group
     assert_eq!(settings.value(id), 0);
 }
 
-/// A shared settings file must neither answer the notice for someone else nor undo their choice.
+/// Play on listed servers counts by default, and a shared settings file never undoes an opt-out.
 #[test]
-fn play_reporting_answers_persist_but_never_travel() {
-    let mut told = SettingsOptions::default();
-    assert!(!told.reports_play() && told.play_reporting_unanswered());
-    told.answer_play_reporting(true);
-    let restarted = SettingsOptions::decode(&serde_json::to_vec(&told).unwrap()).unwrap();
-    assert!(restarted.reports_play());
-
-    let mut shared = told.encode_transfer().unwrap();
-    assert!(shared.get("play_reporting_answered").is_none());
-    shared["play_reporting_answered"] = true.into();
-    let import = |current: &SettingsOptions| {
-        let mut imported = SettingsOptions::decode_transfer(&shared).unwrap();
-        imported.prepare_import(current).unwrap();
-        (
-            imported.reports_play(),
-            imported.play_reporting_unanswered(),
-        )
-    };
-    assert_eq!(import(&SettingsOptions::default()), (false, true));
-    let mut declined = SettingsOptions::default();
-    declined.answer_play_reporting(false);
-    assert_eq!(import(&declined), (false, false));
+fn an_import_never_turns_play_counting_back_on() {
+    let index = SettingId::CountServerPlay.index();
+    let defaults = SettingsOptions::default();
+    assert_eq!(defaults.value(SettingId::CountServerPlay), 1);
+    let mut opted_out = defaults.clone();
+    opted_out.set(index, 0);
+    let restarted = SettingsOptions::decode(&serde_json::to_vec(&opted_out).unwrap()).unwrap();
+    assert_eq!(restarted.value(SettingId::CountServerPlay), 0);
+    let mut shared = defaults.encode_transfer().unwrap();
+    shared["values"][SettingId::CountServerPlay.name()] = 1.into();
+    let mut imported = SettingsOptions::decode_transfer(&shared).unwrap();
+    imported.prepare_import(&opted_out).unwrap();
+    assert_eq!(imported.value(SettingId::CountServerPlay), 0);
 }

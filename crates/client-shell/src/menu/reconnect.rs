@@ -2,7 +2,10 @@
 
 use super::MenuRuntime;
 use client_state::JoinIntent;
-use launcher::menu::server_list::{ServerGroup, ServerRow};
+use launcher::menu::{
+    server_list::{ServerGroup, ServerRow},
+    settings_options::SettingId,
+};
 use launcher_host::launcher_account::Played;
 
 #[derive(Debug)]
@@ -36,12 +39,16 @@ impl MenuRuntime {
     /// player does not let play be counted or is not playing.
     pub(super) fn played(&self, in_session: bool) -> Option<Played<'_>> {
         let target = self.play.retry_target.as_ref()?;
-        (self.preferences.settings_options.reports_play() && (in_session || self.is_connecting()))
-            .then(|| Played {
-                address: target.intent.address.as_str(),
-                placed: target.placed,
-                in_world: in_session,
-            })
+        let counted = self
+            .preferences
+            .settings_options
+            .value(SettingId::CountServerPlay)
+            != 0;
+        (counted && (in_session || self.is_connecting())).then_some(Played {
+            address: target.intent.address.as_str(),
+            placed: target.placed,
+            in_world: in_session,
+        })
     }
 
     /// Queues a join from a catalog or directory row and keeps where it came from through

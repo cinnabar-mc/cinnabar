@@ -163,16 +163,12 @@ impl MenuRuntime {
                     .featured
                     .replace(featured.into_iter().map(|(card, _)| card).collect());
             }
-            let listed = directory.is_some();
             if let Some(directory) = directory {
                 self.catalog.feeds.directory = directory;
             }
             if let Some((group, address)) = picked {
                 self.catalog.feeds.selected_server = address
                     .and_then(|address| self.catalog.server_rows().find_catalog(group, &address));
-            }
-            if listed {
-                self.offer_play_reporting();
             }
         }
         if std::mem::take(&mut self.catalog.feeds.profile_refresh_requested) {

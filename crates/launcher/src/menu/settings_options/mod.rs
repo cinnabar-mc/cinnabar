@@ -110,8 +110,6 @@ pub struct SettingsOptions {
     /// None means the original custom catalog supplies first-run defaults.
     emote_slots: Option<[Option<String>; EMOTE_SLOT_COUNT]>,
     server_list: super::server_list::ServerListPreferences,
-    /// The player has answered the notice about counting play on listed servers.
-    play_reporting_answered: bool,
     touch_layout: touch_layout::TouchLayout,
     touch_profiles: touch_layout::TouchProfiles,
     #[serde(skip)]
@@ -134,7 +132,6 @@ impl Default for SettingsOptions {
             command_macros: None,
             emote_slots: None,
             server_list: super::server_list::ServerListPreferences::default(),
-            play_reporting_answered: false,
             touch_layout: Default::default(),
             touch_profiles: Default::default(),
             detected_hardware: Default::default(),

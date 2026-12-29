@@ -46,22 +46,6 @@ pub fn full_detail_label(value: i32, chunks: &dyn Fn(i32) -> String) -> String {
 }
 
 impl SettingsOptions {
-    /// Whether play on a listed server may be reported: allowed, and the player was told.
-    pub fn reports_play(&self) -> bool {
-        self.play_reporting_answered && self.value(SettingId::CountServerPlay) != 0
-    }
-
-    /// Whether the player still has to be told that play on listed servers is counted.
-    pub fn play_reporting_unanswered(&self) -> bool {
-        !self.play_reporting_answered && self.value(SettingId::CountServerPlay) != 0
-    }
-
-    /// Records the answer to that notice.
-    pub fn answer_play_reporting(&mut self, keep: bool) {
-        self.play_reporting_answered = true;
-        self.set(SettingId::CountServerPlay.index(), i32::from(keep));
-    }
-
     /// The player's choice before any launch override.
     pub fn vsync(&self) -> render_api::VsyncMode {
         render_api::VsyncMode::from_value(self.value(SettingId::Vsync))

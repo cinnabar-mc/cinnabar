@@ -275,7 +275,7 @@ fn servers_section_focus() -> Fixture {
 
 /// Every section with the partner and popular rows of an anonymous directory; a sponsored row is
 /// picked, so its details say why it is listed.
-fn servers_discovery(dialog: Option<MenuDialog>) -> Fixture {
+fn servers_discovery() -> Fixture {
     let Fixture::Menu(mut view) = servers_section_focus() else {
         unreachable!("the server fixture is a menu")
     };
@@ -314,7 +314,6 @@ fn servers_discovery(dialog: Option<MenuDialog>) -> Fixture {
     view.feeds.select(ServerRow::new(ServerGroup::Partner, 0));
     view.focused_action = None;
     view.navigation_focus_visible = false;
-    view.dialog = dialog;
     Fixture::Menu(view)
 }
 
@@ -342,13 +341,7 @@ pub(super) const STATES: &[State] = &[
         name: "servers-discovery",
         size: [1280, 1200],
         gui_scale: GUI_SCALE,
-        fixture: || servers_discovery(None),
-    },
-    State {
-        name: "servers-play-reporting",
-        size: SIZE,
-        gui_scale: GUI_SCALE,
-        fixture: || servers_discovery(Some(MenuDialog::PlayReporting)),
+        fixture: servers_discovery,
     },
     State {
         name: "settings-privacy",

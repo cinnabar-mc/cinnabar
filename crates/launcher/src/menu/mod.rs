@@ -104,8 +104,6 @@ pub enum MenuDialog {
     SettingsResetGroup(settings_options::SettingsGroup),
     /// Confirms replacing the settings with the checked file.
     SettingsImport,
-    /// Tells the player once what play reporting sends, before any is sent.
-    PlayReporting,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -151,8 +149,6 @@ pub enum MenuAction {
     OpenExitDialog,
     ConfirmExit,
     DismissDialog,
-    /// Answers [`MenuDialog::PlayReporting`]: keep it on (true) or turn it off.
-    PlayReporting(bool),
     /// The quit dialog's header close control, independent of its Cancel button.
     CloseExitDialog,
     Reconnect,

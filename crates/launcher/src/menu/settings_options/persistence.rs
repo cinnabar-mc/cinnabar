@@ -111,7 +111,6 @@ impl SettingsOptions {
             decode_control(*code).is_none_or(|control| row_accepts(name, control))
         });
         validated.server_list = saved.server_list;
-        validated.play_reporting_answered = saved.play_reporting_answered;
         validated.set_touch_layout(saved.touch_layout);
         saved.touch_profiles.validate();
         validated.touch_profiles = saved.touch_profiles;

@@ -527,10 +527,6 @@ impl MenuRuntime {
                 ),
                 MenuAction::DismissDialog,
             ],
-            MenuDialog::PlayReporting => vec![
-                MenuAction::PlayReporting(true),
-                MenuAction::PlayReporting(false),
-            ],
             MenuDialog::Exit => vec![MenuAction::ConfirmExit, MenuAction::DismissDialog],
             MenuDialog::DeathQuit => {
                 vec![MenuAction::ConfirmDeathQuit, MenuAction::DismissDialog]

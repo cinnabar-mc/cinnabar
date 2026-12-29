@@ -32,7 +32,6 @@ pub mod launcher_account;
 mod launcher_core;
 mod minecraft_import;
 mod navigation;
-mod play_reporting;
 mod presence_targets;
 mod reconnect;
 mod renderer;
@@ -605,7 +604,6 @@ impl MenuRuntime {
                 }
             }
             MenuAction::PlayCatalog(row) => self.request_catalog_connect(row),
-            MenuAction::PlayReporting(keep) => self.answer_play_reporting(keep),
             MenuAction::RealmMembership(action) => self.activate_realm_membership(action),
             MenuAction::LeaveRealmDialog(_) | MenuAction::ConfirmLeaveRealm(_) => {
                 self.activate_realm_leave(action)
@@ -921,6 +919,8 @@ use client_state::{JoinIntent, SessionStatus};
 
 #[cfg(test)]
 mod reconnect_tests;
+#[cfg(test)]
+mod server_directory_tests;
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;

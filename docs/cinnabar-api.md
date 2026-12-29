@@ -49,9 +49,9 @@ the device and sends `server_play` with only the listing's ID, or `null` when pl
 server counts however the player joined it, including from their own saved servers. Any other
 server matches nothing, so nothing about it is sent, and the core refuses any value that is not
 shaped like a directory ID, which rules out IPs and full host names. `placed` marks play that began
-from a partner row; it is kept across transfers and earns no popularity. Nothing is reported while
-the player is hidden, before they answer the one-time notice on the Servers tab, or after they turn
-off Settings → Privacy → **Count my play on listed servers**.
+from a partner row; it is kept across transfers and earns no popularity. Settings → Privacy →
+**Count my play on listed servers** is on by default; turning it off ends the current report at
+once. Nothing is reported while the player is hidden.
 
 **Retries and updates:** HTTP 429 and close code 4429 impose a minimum retry delay, with additional
 jitter. Server disconnects spread reconnects across 30 seconds. Repeated invalid-frame rejections
