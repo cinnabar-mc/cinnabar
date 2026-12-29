@@ -273,7 +273,7 @@ impl UiRuntime {
     }
 
     /// Updates inventory presentation only through the transport prefix before an item event;
-    /// whether any event applied.
+    /// whether anything drawn changed. Restated cells change nothing.
     pub fn drain_inventory_prefix(
         &mut self,
         player_runtime: &mut player_state::PlayerState,
@@ -283,25 +283,26 @@ impl UiRuntime {
             .inventory
             .ledger()
             .skipped_unknown_containers();
-        let mut applied = false;
-        while let Some(sequenced) = match before {
+        let mut changed = false;
+        while let Some(applied) = match before {
             Some(sequence) => player_runtime.inventory.apply_next_before(sequence),
             None => player_runtime.inventory.apply_next(),
         } {
-            applied = true;
-            let inventory::InventoryAuthorityEvent::Inventory(_) = sequenced.event else {
+            changed |= !applied.restated;
+            let inventory::InventoryAuthorityEvent::Inventory(_) = applied.sequenced.event else {
                 continue;
             };
             let ledger = player_runtime.inventory.ledger();
-            self.session.inventory_open = self.session.screen.book.is_some()
+            let open = self.session.screen.book.is_some()
                 || ledger.personal_inventory_desired_open()
                 || ledger.storage_inventory_desired_open();
-            if self.session.inventory_open {
-                self.session.chat_focused = false;
+            changed |= std::mem::replace(&mut self.session.inventory_open, open) != open;
+            if open {
+                changed |= std::mem::take(&mut self.session.chat_focused);
             }
-            self.observe_inventory_window(player_runtime);
+            changed |= self.observe_inventory_window(player_runtime);
         }
-        if applied {
+        if changed {
             let ledger = player_runtime.inventory.ledger();
             self.session.gameplay_hud.note_unrouted_containers(
                 ledger
@@ -309,7 +310,7 @@ impl UiRuntime {
                     .saturating_sub(skipped_before),
             );
         }
-        applied
+        changed
     }
 
     /// What applying local attributes and metadata can change that a UI frame may draw. Servers

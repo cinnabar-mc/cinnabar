@@ -77,6 +77,9 @@ The guest's `budget.remaining-fuel` reports its cumulative invocation allowance 
 | `ui::mod_panel::MAX_SURFACE_BINDINGS` | 384 | Scalar surface bindings. |
 | `ui::mod_panel::MAX_SURFACE_PATCH_BYTES` | 65536 | Surface patch bytes. |
 | `mod_api::presentation::MAX_ANNOTATIONS` | 128 | Actor annotations. |
+| `mod_api::presentation::MAX_DISPLAY_NAMES` | 128 | Actor display names. |
+| `mod_api::presentation::MAX_DISPLAY_NAME_BYTES` | 64 | Bytes per display name. |
+| `mod_api::presentation::MAX_PRESENTATION_WRITES` | 8 | Presentation calls per callback. |
 | `mod_api::presentation::MAX_ANNOTATION_SPANS` | 4 | Spans per annotation surface. |
 | `mod_api::presentation::MAX_ANNOTATION_SPAN_BYTES` | 32 | Bytes per annotation span. |
 | `mod_api::presentation::MAX_NAMETAG_RULES` | 128 | Nametag visibility rules. |
