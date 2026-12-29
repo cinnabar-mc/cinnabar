@@ -468,3 +468,33 @@ fn off_screen_initial_rigs_do_not_build_frame_contexts() {
     store.prepare_frame(&actors, Some(&view), None, false, zero_time_context);
     assert_eq!(store.get(1).unwrap().render[0].color[0], 6.0);
 }
+
+#[test]
+fn pending_presentations_follow_replaced_removed_and_deferred_lifetimes() {
+    let (mut store, mut actors) = animation_fixture();
+    store.advance_tick(&actors, None, None, true, true, zero_time_context);
+    assert_eq!(store.rigs.pending().count(), 0);
+    let mut other = actors[&1].clone();
+    other.runtime_id = 2;
+    store.insert(1, 0, &other);
+    actors.insert(2, other.clone());
+    let revision = store.presentation_revision(1).unwrap();
+    assert!(
+        !store.needs_initial_presentation(&actors, None, None, |actor| {
+            assert_eq!(actor.runtime_id, 2);
+            false
+        })
+    );
+    store.prepare_frame(&actors, None, None, false, zero_time_context);
+    assert_eq!(store.presentation_revision(1), Some(revision));
+    assert_eq!(store.rigs.pending().count(), 0);
+    other.spawn_revision += 1;
+    store.insert(1, 0, &other);
+    actors.insert(2, other.clone());
+    assert!(store.needs_initial_presentation(&actors, None, None, |_| true));
+    store.remove_runtime(2);
+    assert!(!store.needs_initial_presentation(&actors, None, None, |_| true));
+    store.insert(1, 0, &other);
+    store.clear();
+    assert!(!store.needs_initial_presentation(&actors, None, None, |_| true));
+}

@@ -31,10 +31,26 @@ fn server_flag_replay_policy_retained_swim() {
     retained_change(|set| flags(|flags| flags.swimming = Some(set)));
 }
 
-/// A retained crawl difference requests replay even when it already matches live.
+/// A late crawl changes the live player at once. A later replay starts its tick with it, and in
+/// open space that tick's own pose rule ends it.
 #[test]
-fn server_flag_replay_policy_retained_crawl() {
-    retained_change(|set| flags(|flags| flags.crawling = Some(set)));
+fn server_flag_replay_policy_joins_a_late_crawl_to_a_later_replay() {
+    let (mut physics, mut ticker) = airborne();
+    for _ in 0..3 {
+        tick(&mut physics, &mut ticker, elytra(true));
+    }
+    let crawl = flags(|flags| flags.crawling = Some(true));
+    physics.apply_server_movement_flags(101, crawl);
+    assert!(physics.pose_flags().crawling);
+    physics
+        .replay_retained_from(101, &VersionedFloor(1))
+        .unwrap();
+    let crawled = |tick| {
+        let sample = physics.sample_at(tick).unwrap();
+        sample.input.server_pose_flags.unwrap().crawling
+    };
+    assert_eq!([crawled(102), crawled(103)], [true, false]);
+    assert!(!physics.pose_flags().crawling);
 }
 
 /// A retained spin difference requests replay even when it already matches live.
@@ -72,9 +88,10 @@ fn server_flag_replay_policy_respects_available_frames() {
     assert_eq!(physics.apply_server_movement_flags(50, spin), Some(oldest));
 }
 
-/// Committed flags replay pending samples without fabricating a server start action.
+/// A committed flag waits for the next tick, then changes the live player only: it asks for no
+/// replay, so completed ticks and the actions they send stay.
 #[test]
-fn server_flag_replay_policy_committed_control_rebuilds_samples() {
+fn server_flag_replay_policy_committed_control_leaves_completed_ticks() {
     let (mut physics, mut ticker) = airborne();
     for _ in 0..3 {
         tick(&mut physics, &mut ticker, elytra(true));
@@ -105,9 +122,14 @@ fn server_flag_replay_policy_committed_control_rebuilds_samples() {
         &VersionedFloor(1),
         |_| {},
     );
+    assert_eq!(physics.mode(), sim::MovementMode::Walking);
+    let outcome =
+        crate::movement::settle_server_writes(&mut ticker, &mut physics, &VersionedFloor(1));
+    assert_eq!(outcome, None);
+    assert_eq!(physics.mode(), sim::MovementMode::Gliding);
     assert_eq!(
         physics.sample_at(102).unwrap().processed.mode,
-        sim::MovementMode::Gliding
+        sim::MovementMode::Walking
     );
     assert_eq!(count(&ticker, PlayerInputFlags::START_GLIDING), 0);
     assert_eq!(count(&ticker, PlayerInputFlags::STOP_GLIDING), 0);

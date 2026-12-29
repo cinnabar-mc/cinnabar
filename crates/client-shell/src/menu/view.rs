@@ -36,6 +36,7 @@ impl MenuRuntime {
             touch_input: self.nav.input_mode.touch(),
             touch_available: self.nav.touch_available,
             touch_editor_open: self.touch_editor_shown(),
+            website_link: self.account.website_link.view(),
             touch_layout: self.preferences.touch_layout.view(),
             server_tab: self.nav.server_tab,
             profile_tab: self.nav.profile_tab,
@@ -56,13 +57,9 @@ impl MenuRuntime {
             death_loading: self.death.death_loading,
             death_presentation: self.death.death_presentation,
             death_controls_visible: self.death_controls_ready(),
-            gui_scale_offset: self.display.gui_scale_display_offset,
-            gui_scale_modifier: self
-                .display
-                .gui_scale_preference
-                .is_none()
-                .then_some(self.display.gui_scale_offset),
-            gui_scale_choices: self.display.gui_scale_choices.clone(),
+            gui_scale_percent: self.displayed_gui_scale_percent(),
+            gui_scale_modified: self.display.gui_scale_preference.is_some()
+                || !self.display.gui_scale.is_default(),
             fullscreen: self.display.fullscreen,
             render_mode: self.renderer.render_mode,
             shader_packs: std::sync::Arc::clone(&self.renderer.shader_packs),

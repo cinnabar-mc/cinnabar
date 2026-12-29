@@ -72,6 +72,93 @@ fn snapped_teleport_skips_only_the_first_air_travel_tick() {
     assert_eq!(ack.pos_delta, [0.0; 3]);
 }
 
+/// Sprints four ticks, teleports `offset` away from where the last tick started and returns
+/// whether each of the next three ticks sprints.
+fn sprint_after_teleport(offset: [f32; 3]) -> Vec<bool> {
+    let world = VersionedFloor(1);
+    let (mut physics, mut ticker) = walked_physics(1);
+    let input = MovementInput {
+        sprinting: true,
+        ..forward_physics_input()
+    };
+    let run = physics.advance(Duration::from_millis(200), input, &world);
+    assert!(run.samples.iter().all(|sample| sample.sprinting));
+    let before_last = run.samples[run.samples.len() - 2].position;
+    let target = std::array::from_fn(|axis| before_last[axis] + offset[axis]);
+    super::reconcile_move_player_teleport(&mut ticker, &mut physics, target, 0, true, &world)
+        .unwrap();
+    let frame = physics.advance(Duration::from_millis(150), input, &world);
+    frame
+        .samples
+        .iter()
+        .map(|sample| sample.sprinting)
+        .collect()
+}
+
+/// A tick that skips travel leaves the last motion and position a sprint is judged by, so a
+/// teleport back to the last tick's start blocks the sprint until the player travels again.
+#[test]
+fn a_teleport_tick_keeps_what_the_next_sprint_is_judged_by() {
+    assert_eq!(sprint_after_teleport([0.0, 1.0, 0.0]), [false, false, true]);
+    assert_eq!(sprint_after_teleport([0.0, 1.0, 3.0]), [true, true, true]);
+}
+
+/// Sprints four ticks, respawns `offset` away from where the last tick started and returns
+/// whether each of the next two ticks sprints.
+fn sprint_after_respawn(offset: [f32; 3]) -> Vec<bool> {
+    let world = VersionedFloor(1);
+    let (mut physics, mut ticker) = walked_physics(1);
+    let input = MovementInput {
+        sprinting: true,
+        ..forward_physics_input()
+    };
+    let run = physics.advance(Duration::from_millis(200), input, &world);
+    let before_last = run.samples[run.samples.len() - 2].position;
+    let position = std::array::from_fn(|axis| before_last[axis] + offset[axis]);
+    crate::committed_control::CommittedGameplayState {
+        movement: &mut ticker,
+        physics: &mut physics,
+        effects: &mut super::LocalMovementEffectTimeline::default(),
+        speed: &mut super::LocalMovementSpeedAuthority::default(),
+        session_generation: 7,
+        dimension: 0,
+        dimension_transfer_active: false,
+    }
+    .apply(
+        client_world::CommittedControlEvent::Respawn {
+            sequence: 1,
+            respawn: protocol::RespawnEvent {
+                position,
+                state: 1,
+                runtime_entity_id: 0,
+            },
+            resolved: client_world::ResolvedServerPosition {
+                position,
+                surface_anchor: None,
+            },
+        },
+        &world,
+        |_| {},
+    );
+    // The time of the frame the respawn arrived in runs no tick.
+    (0..3)
+        .flat_map(|_| {
+            physics
+                .advance(Duration::from_millis(50), input, &world)
+                .samples
+        })
+        .map(|sample| sample.sprinting)
+        .collect()
+}
+
+/// A respawn in the place the last move started from blocks the sprint for one tick, like a
+/// teleport there.
+#[test]
+fn a_respawn_keeps_what_the_next_sprint_is_judged_by() {
+    assert_eq!(sprint_after_respawn([0.0; 3]), [false, true]);
+    assert_eq!(sprint_after_respawn([0.0, 0.0, 3.0]), [true, true]);
+}
+
 /// Water contact survives the stationary tick and selects the next liquid travel.
 #[test]
 fn snapped_teleport_samples_water_before_travel_resumes() {
@@ -188,40 +275,48 @@ fn reanchoring_clears_pending_teleport_travel_suppression() {
     assert_ne!(frame.samples[0].velocity, [0.0; 3]);
 }
 
-/// Replaying a captured stationary tick in clear air must not turn it back into travel.
+/// A frame remembers that it started from a teleported player, so a rewind to it stands still
+/// again, however many ticks have followed.
 #[test]
-fn correction_replay_preserves_the_captured_travel_suppression() {
+fn a_rewind_repeats_the_stationary_tick_of_the_teleport_it_starts_from() {
     let world = VersionedFloor(1);
-    let (mut physics, mut ticker) = walked_physics(2);
-    physics.skip_next_travel_tick();
-    for sample in physics
-        .advance(Duration::from_millis(100), forward_physics_input(), &world)
-        .samples
-    {
-        ticker.enqueue_completed_physics(sample).unwrap();
+    for completed in 1..=2 {
+        let (mut physics, mut ticker) = walked_physics(2);
+        let elapsed = simulation_clock::TICK_DURATION * completed;
+        physics.skip_next_travel_tick();
+        for sample in physics
+            .advance(elapsed, forward_physics_input(), &world)
+            .samples
+        {
+            ticker.enqueue_completed_physics(sample).unwrap();
+        }
+        let target = [1.0, 10.0 + protocol::PLAYER_NETWORK_OFFSET, 0.0];
+        super::reconcile_physics_anchor(
+            &mut ticker,
+            &mut physics,
+            super::PhysicsAnchor {
+                network_position: target,
+                tick: 102,
+                on_ground: false,
+                velocity: Some([0.0; 3]),
+            },
+            PhysicsCorrectionMode::ReplayIfRetained,
+            &world,
+        )
+        .unwrap();
+        let mut expected = LocalPhysicsController::default();
+        expected.reanchor_network_position(target, 102, false);
+        expected.skip_next_travel_tick();
+        expected.advance(elapsed, forward_physics_input(), &world);
+        for tick in 103..103 + u64::from(completed) {
+            let (actual, expected) = (physics.sample_at(tick), expected.sample_at(tick));
+            assert_eq!(
+                actual.map(|sample| (sample.position, sample.velocity)),
+                expected.map(|sample| (sample.position, sample.velocity)),
+                "completed={completed} tick={tick}"
+            );
+        }
     }
-    let target = [1.0, 10.0 + protocol::PLAYER_NETWORK_OFFSET, 0.0];
-    super::reconcile_physics_anchor(
-        &mut ticker,
-        &mut physics,
-        super::PhysicsAnchor {
-            network_position: target,
-            tick: 102,
-            on_ground: false,
-            velocity: Some([0.0; 3]),
-        },
-        PhysicsCorrectionMode::ReplayIfRetained,
-        &world,
-    )
-    .unwrap();
-    assert_eq!(physics.sample_at(103).unwrap().position, target);
-    assert_eq!(physics.sample_at(103).unwrap().velocity, [0.0; 3]);
-    let mut expected = LocalPhysicsController::default();
-    expected.reanchor_network_position(target, 102, false);
-    expected.skip_next_travel_tick();
-    expected.advance(Duration::from_millis(100), forward_physics_input(), &world);
-    assert_eq!(physics.state(), expected.state());
-    assert_eq!(physics.sample_at(104), expected.sample_at(104));
 }
 
 #[test]
@@ -285,7 +380,7 @@ fn a_teleport_clears_fall_distance() {
 #[test]
 fn a_later_correction_replays_only_a_recorded_teleport() {
     let world = VersionedFloor(1);
-    for (stamp, landed_tick) in [(0, None), (102, Some(103)), (109, Some(104))] {
+    for (stamp, landed_tick) in [(0, None), (102, Some(103)), (104, None), (109, Some(104))] {
         let (mut physics, mut ticker) = walked_physics(4);
         let target = [1.0, 2.620_01, 3.0];
         super::reconcile_move_player_teleport(
@@ -311,18 +406,25 @@ fn a_later_correction_replays_only_a_recorded_teleport() {
         .unwrap();
         for tick in 102..=104 {
             let at_target = physics.sample_at(tick).unwrap().position == target;
-            assert_eq!(at_target, landed_tick == Some(tick), "stamp {stamp}, tick {tick}");
+            assert_eq!(
+                at_target,
+                landed_tick == Some(tick),
+                "stamp {stamp}, tick {tick}"
+            );
         }
         let state = physics.state().unwrap();
-        assert_eq!(state.position.x, if stamp == 0 { 0.0 } else { 1.0 });
+        assert_eq!(
+            state.position.x,
+            if landed_tick.is_some() { 1.0 } else { 0.0 }
+        );
     }
 }
 
 #[test]
-fn a_correction_after_a_late_teleport_resumes_travel_on_the_next_tick() {
+fn a_correction_after_a_teleport_keeps_its_stationary_tick() {
     let world = VersionedFloor(1);
     let target = [1.0, 2.620_01, 3.0];
-    for (stamp, resumes) in [(0, false), (103, true), (104, false)] {
+    for stamp in [0, 103, 104] {
         let (mut physics, mut ticker) = walked_physics(4);
         super::reconcile_move_player_teleport(
             &mut ticker,
@@ -346,13 +448,11 @@ fn a_correction_after_a_late_teleport_resumes_travel_on_the_next_tick() {
         let landed = run_one_tick(&mut physics, &world);
         assert_eq!(landed.position, target, "stamp {stamp}");
         ticker.enqueue_completed_physics(landed).unwrap();
-        super::settle_current_correction(&mut ticker, &mut physics, &world);
+        super::settle_server_writes(&mut ticker, &mut physics, &world);
 
         let mut expected = LocalPhysicsController::default();
         expected.reanchor_network_position(target, 104, true);
-        if !resumes {
-            expected.skip_next_travel_tick();
-        }
+        expected.skip_next_travel_tick();
         run_one_tick(&mut expected, &world);
         assert_eq!(
             physics.network_position(),
@@ -364,6 +464,69 @@ fn a_correction_after_a_late_teleport_resumes_travel_on_the_next_tick() {
             run_one_tick(&mut expected, &world).position,
             "stamp {stamp}"
         );
+    }
+}
+
+/// The rewind an earlier correction asked for takes the place of a teleport of the newest tick: the
+/// player walks on from the corrected path and acknowledges the teleport there. Without a rewind
+/// the player stands at the target.
+#[test]
+fn a_rewind_overrules_the_teleport_that_arrived_with_it() {
+    let target = [1.0, 2.620_01, 3.0];
+    for rewinds in [true, false] {
+        // Another registry fails the replay.
+        let world = VersionedFloor(if rewinds { 1 } else { 2 });
+        let (mut physics, mut ticker) = walked_physics(4);
+        let correction = super::PhysicsAnchor {
+            network_position: [0.0, 2.620_01, 6.0],
+            tick: 102,
+            on_ground: true,
+            velocity: Some([0.0; 3]),
+        };
+        assert_eq!(
+            super::record_prediction_correction(&ticker, &mut physics, correction),
+            Ok(true)
+        );
+        ticker.note_server_teleport(super::teleport_ack::ServerTeleportKind::MovePlayer);
+        super::reconcile_move_player_teleport(&mut ticker, &mut physics, target, 104, true, &world)
+            .unwrap();
+        let outcome = super::settle_server_writes(&mut ticker, &mut physics, &world).unwrap();
+        if rewinds {
+            assert!(matches!(outcome, PhysicsCorrectionOutcome::Replayed { .. }));
+            assert!(physics.sample_at(104).unwrap().position[2] > 5.0);
+        } else {
+            assert_eq!(outcome, PhysicsCorrectionOutcome::Snapped { tick: 104 });
+            // The snap drops the time of the frame it ran in.
+            let dropped = physics.advance(
+                simulation_clock::TICK_DURATION,
+                forward_physics_input(),
+                &world,
+            );
+            assert!(dropped.samples.is_empty());
+        }
+
+        let landed = run_one_tick(&mut physics, &world);
+        let place = landed.position;
+        assert_eq!(landed.tick, 105);
+        if rewinds {
+            let before = physics.sample_at(104).unwrap().position;
+            assert_eq!(place[0], 0.0);
+            assert!(place[2] < before[2], "{place:?} after {before:?}");
+        } else {
+            assert_eq!((place, landed.velocity), (target, [0.0; 3]));
+        }
+        ticker.enqueue_completed_physics(landed).unwrap();
+        let mut acknowledged = Vec::new();
+        flush_player_auth_inputs(&mut ticker, 5, Some(evidence_context()), |_, packet| {
+            let sample = protocol::player_auth_input_trace_sample(&packet).unwrap();
+            if sample.flag_names.contains(&"HandledTeleport") {
+                acknowledged.push((sample.tick, sample.position));
+            }
+            Ok::<_, &str>(())
+        })
+        .unwrap();
+        assert_eq!(acknowledged, [(105, place)], "rewinds {rewinds}");
+        assert_ne!(run_one_tick(&mut physics, &world).position, target);
     }
 }
 
@@ -436,7 +599,7 @@ fn check_current_tick_correction(rewind_history_size: i32) {
     assert_eq!(next.position, run_one_tick(&mut plain, &world).position);
     ticker.enqueue_completed_physics(next).unwrap();
 
-    super::settle_current_correction(&mut ticker, &mut physics, &world);
+    super::settle_server_writes(&mut ticker, &mut physics, &world);
     let mut expected = LocalPhysicsController::default();
     expected.reanchor_network_position(corrected, 104, true);
     run_one_tick(&mut expected, &world);

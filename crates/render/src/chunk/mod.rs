@@ -136,11 +136,11 @@ use gpu::arena::buffers::create_indirect_buffer;
 #[cfg(test)]
 use gpu::arena::release_origin;
 use gpu::arena::{
-    ArenaLimits, ChunkGpuArena, ChunkGpuUploadStats, FreeRanges, GpuUpdateCandidate,
-    GpuUpdateFairness, ResidentAllocations, allocate_origin, allocate_quad_range,
-    arena_limits_from_device_limits, checked_geometry_range, chunk_tint_identity_is_active,
-    commit_fresh_chunk_ranges, create_storage_buffer, init_chunk_gpu_arena,
-    plan_fresh_chunk_ranges, plan_gpu_chunk_updates, plan_origin_allocation,
+    ArenaLimits, ChunkGpuArena, ChunkGpuUploadStats, FreeRanges, GPU_UPDATE_STARVED_FRAMES,
+    GpuUpdateCandidate, GpuUpdateFairness, ReservedRoom, ResidentAllocations, allocate_origin,
+    allocate_quad_range, arena_limits_from_device_limits, checked_geometry_range,
+    chunk_tint_identity_is_active, commit_fresh_chunk_ranges, create_storage_buffer,
+    init_chunk_gpu_arena, plan_fresh_chunk_ranges, plan_gpu_chunk_updates, plan_origin_allocation,
     release_completed_transparent_retirements, release_quad_range,
 };
 pub use gpu::bind_groups::ChunkTextureUploadStats;

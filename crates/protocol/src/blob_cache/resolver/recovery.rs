@@ -131,6 +131,7 @@ fn sub_chunk_recoveries(
 
 pub(super) fn cached_sub_chunk_admission(
     packet: &PendingPacket,
+    cache_reply_id: u64,
 ) -> Option<SubChunkReplyAdmissionEvent> {
     let PendingPacket::SubChunk(packet) = packet else {
         return None;
@@ -146,6 +147,7 @@ pub(super) fn cached_sub_chunk_admission(
     (!positions.is_empty()).then_some(SubChunkReplyAdmissionEvent {
         dimension: dimension_id(&packet.dimension_type),
         positions,
+        cache_reply_id,
     })
 }
 
@@ -251,7 +253,6 @@ impl BlobCacheResolver {
         self.recovery_ready = BTreeMap::new();
         self.fast_transfer_reset_armed = false;
         self.ordinary_lane_stalled = false;
-        self.next_ready_sequence = 0;
         self.stats.pending_transactions = 0;
         self.stats.pending_bytes = 0;
         self.stats.retained_cached_transactions = 0;

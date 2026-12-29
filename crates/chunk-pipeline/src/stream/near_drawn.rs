@@ -88,9 +88,6 @@ pub struct TerrainTargetMaps {
     /// The dimension the maps were built in; another one needs new maps.
     dimension: Option<i32>,
     near: PublishedMap<NearSections>,
-    retained: PublishedMap<std::collections::HashSet<SubChunkKey>>,
-    /// Every section height the maps have held, to find a changed column's old sections.
-    heights: BTreeSet<i32>,
 }
 
 impl WorldStream {
@@ -107,6 +104,7 @@ impl WorldStream {
     }
 
     /// Sections whose latest publication receipts may still be used by this stream.
+    #[cfg(any(test, feature = "publication-test-support"))]
     pub fn terrain_publication_sections(&self) -> impl Iterator<Item = SubChunkKey> + '_ {
         self.residency
             .resident
@@ -179,7 +177,6 @@ impl WorldStream {
             centre: self.far_terrain_centre(),
             horizon,
             near: near.into(),
-            retained: Arc::new(self.terrain_publication_sections().collect()),
             empty_far: Default::default(),
         }
     }
@@ -197,24 +194,17 @@ impl WorldStream {
         let requirements = self.near_drawn.requirement_changes.take(cursor);
         let dimension = Some(self.current_dimension());
         let incremental = maps.dimension == dimension && !self.detail_membership_settling();
-        let (Some(mut members), Some(air), Some(mut required), true) =
+        let (Some(members), Some(air), Some(mut required), true) =
             (resident, air, requirements, incremental)
         else {
             let target = self.terrain_publication_target(horizon);
             maps.dimension = dimension;
             maps.near.restart(&target.near);
-            maps.retained.restart(&target.retained);
-            maps.heights = target.retained.iter().map(|key| key.y).collect();
             return target;
         };
         let stream = &*self;
-        members.extend(air);
-        required.extend(members.iter().copied());
-        for &column in &members {
-            maps.heights
-                .extend(stream.sections(column).map(|key| key.y));
-        }
-        let heights = &maps.heights;
+        required.extend(members);
+        required.extend(air);
         TerrainTarget {
             centre: stream.far_terrain_centre(),
             horizon,
@@ -224,12 +214,6 @@ impl WorldStream {
                 if keys.is_empty() {
                     near.remove(&column);
                 }
-            }),
-            retained: maps.retained.update(&members, |retained, column| {
-                for &y in heights {
-                    retained.remove(&SubChunkKey::from_chunk(column, y));
-                }
-                retained.extend(stream.sections(column));
             }),
             empty_far: Default::default(),
         }
@@ -307,18 +291,16 @@ impl WorldStream {
         if !empty && self.near_drawn.columns.get(&column) == Some(&Coverage::Geometry) {
             return;
         }
-        let mut keys = self
-            .residency
-            .resident
-            .column(column)
-            .chain(self.residency.known_air.column(column))
-            .peekable();
-        let uploaded = empty
-            || (keys.peek().is_some()
+        let uploaded = empty || {
+            let mut keys = self.sections(column).peekable();
+            keys.peek().is_some()
                 && keys.all(|key| {
-                    self.mesh.sections.is_presented(*key)
-                        && self.mesh.revisions.dirty(*key).is_none()
-                }));
+                    // Air published past full detail drew nothing then either, so it still counts.
+                    (self.mesh.sections.is_presented(key)
+                        && self.mesh.revisions.dirty(key).is_none())
+                        || self.has_settled_air_publication(key)
+                })
+        };
         if uploaded {
             let coverage = if empty {
                 Coverage::Empty
@@ -327,6 +309,10 @@ impl WorldStream {
             };
             if self.near_drawn.columns.insert(column, coverage) != Some(coverage) {
                 self.near_drawn.revision += 1;
+                if empty {
+                    // Requested sections were queued before the last one proved the column empty.
+                    self.prioritize_air_column(column);
+                }
             }
         }
     }

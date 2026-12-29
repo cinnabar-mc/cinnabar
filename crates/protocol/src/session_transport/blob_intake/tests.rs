@@ -36,7 +36,7 @@ fn transport(packets: &[Packet]) -> SessionTransport<bridge::FramedReader<tokio:
     let (reader, frames, _writer) = bridge::tasks::prepare_connection(
         tokio::io::empty(),
         tokio::io::sink(),
-        bridge::MAX_FRAME_LEN,
+        bridge::FrameLimits::CLIENT,
     );
     let startup: Vec<_> = packets
         .iter()

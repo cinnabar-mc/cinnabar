@@ -74,6 +74,29 @@ fn dropped_item_spawn(id: u64, item: &str, count: u16) -> ActorEvent {
 }
 
 #[test]
+fn nearby_drops_precede_older_stacks_and_ties_use_runtime_id() {
+    let mut store = ActorStore::new(1, 0);
+    for (id, x) in [(7, 1.0), (8, 3.0), (9, 10.0)] {
+        let ActorEvent::Spawn(mut drop) = dropped_spawn(id, 1) else {
+            unreachable!()
+        };
+        drop.position[0] = x;
+        store.apply(1, id, ActorEvent::Spawn(drop));
+    }
+    let order = |store: &ActorStore| {
+        store
+            .dropped_items(0.0)
+            .into_iter()
+            .map(|view| view.runtime_id)
+            .collect::<Vec<_>>()
+    };
+    store.set_camera_position([10.0, 2.0, 3.0]);
+    assert_eq!(order(&store), [9, 8, 7]);
+    store.set_camera_position([2.0, 2.0, 3.0]);
+    assert_eq!(order(&store), [7, 8, 9]);
+}
+
+#[test]
 fn drop_view_preserves_actor_origin_scale_and_half_tick_spin_without_random_yaw() {
     let mut store = ActorStore::new(1, 0);
     store.apply(1, 1, dropped_spawn(7, 64));

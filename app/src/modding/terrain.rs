@@ -413,7 +413,7 @@ fn physics(facts: sim::BlockPhysicsFacts) -> TerrainPhysics {
             SurfaceResponse::None | SurfaceResponse::Geyser | SurfaceResponse::Carpet => {
                 TerrainSurfaceResponse::None
             }
-            SurfaceResponse::Slime => TerrainSurfaceResponse::Slime,
+            SurfaceResponse::Slime | SurfaceResponse::MovedSlime => TerrainSurfaceResponse::Slime,
             SurfaceResponse::Bed => TerrainSurfaceResponse::Bed,
             SurfaceResponse::Honey => TerrainSurfaceResponse::Honey,
             SurfaceResponse::SoulSand => TerrainSurfaceResponse::SoulSand,

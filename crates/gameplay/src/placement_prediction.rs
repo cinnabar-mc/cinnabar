@@ -18,6 +18,7 @@ use crate::{
     placement_support::{
         SupportRequirement, attachment_states, support_acceptance, support_requirement,
     },
+    placement_turned::turned_states,
 };
 
 /// Frozen click and collision facts used for one admitted placement.
@@ -35,6 +36,25 @@ pub struct PredictedPlacement {
     pub position: [i32; 3],
     pub block: u32,
     pub additional: Vec<([i32; 3], u32)>,
+    /// The water source `position` held, which a block that can contain one keeps in its
+    /// liquid layer.
+    pub contained_liquid: Option<u32>,
+}
+
+/// The facing of the end rod in `cell`, if one stands there.
+fn rod_facing(
+    collisions: &PhysicsCollisionRegistries,
+    mode: NetworkIdMode,
+    world: &PaletteWorld<'_>,
+    cell: [i32; 3],
+) -> Option<u8> {
+    let block = world.primary_runtime_id(cell).ok()?;
+    if collisions.block_facts(mode, block).placement != R::EndRod {
+        return None;
+    }
+    let states = serde_json::from_str(collisions.block_canonical_state(mode, block)?).ok()?;
+    let facing = crate::placement_state::value(&states, P::FacingDirection.name())?;
+    u8::try_from(facing.as_u64()?).ok()
 }
 
 /// Resolves a verified placement state; missing world or survival facts defer to the server.
@@ -130,12 +150,14 @@ pub fn predicted_placement(
             return None;
         }
     }
-    if merged.is_none()
-        && !collisions
-            .block_facts(mode, existing)
+    let replaced = collisions.block_facts(mode, existing);
+    let submerged = merged.is_none()
+        && replaced.traits.intersects(T::WATER | T::LAVA)
+        && collisions
+            .block_facts(mode, world.extra_runtime_id(position).ok()?)
             .traits
-            .contains(T::AIR)
-    {
+            .contains(T::AIR);
+    if merged.is_none() && !replaced.traits.contains(T::AIR) && !submerged {
         return None;
     }
     let support = std::array::from_fn(|face| {
@@ -172,7 +194,12 @@ pub fn predicted_placement(
                     )
                 })
                 .or_else(|| door_pair.as_ref().map(|pair| pair.0.clone()))
-                .or_else(|| resolve_placement_state(fact, canonical, context.input))?;
+                .or_else(|| resolve_placement_state(fact, canonical, context.input))
+                .or_else(|| {
+                    let behind = placement_cell(position, context.input.face ^ 1);
+                    let rod = rod_facing(collisions, mode, world, behind);
+                    turned_states(fact, canonical, context.input, rod)
+                })?;
             (identity, states, false)
         };
     let placed_id =
@@ -279,9 +306,20 @@ pub fn predicted_placement(
         }
     }
     neighbors.pop();
+    let holds_liquid = placed_fact.traits.contains(T::CAN_CONTAIN_LIQUID_SOURCE);
+    // A liquid washes other non-solid blocks away, so those wait for the server.
+    if submerged && !holds_liquid && !collisions.registry(mode).material_is_solid(block)? {
+        return None;
+    }
+    let contained_liquid = (submerged
+        && holds_liquid
+        && replaced.traits.contains(T::WATER)
+        && collisions.registry(mode).liquid_depth(existing) == Some(0))
+    .then_some(existing);
     Some(PredictedPlacement {
         position,
         block,
         additional: neighbors,
+        contained_liquid,
     })
 }

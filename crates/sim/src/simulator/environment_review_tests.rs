@@ -45,7 +45,14 @@ fn review_support_none_cannot_erase_an_overlapping_bubble_column() {
             ..plain()
         },
     };
-    let sampled = sample(&world, Vec3::new(0.05, 1.0, 0.5), 1.8, None).unwrap();
+    let sampled = sample(
+        &world,
+        Vec3::new(0.05, 1.0, 0.5),
+        crate::PLAYER_WIDTH,
+        1.8,
+        None,
+    )
+    .unwrap();
     assert_eq!(sampled.movement.surface_response, SurfaceResponse::BubbleUp);
 }
 #[test]
@@ -65,7 +72,14 @@ fn review_swept_only_cells_cannot_apply_body_contact_effects() {
                 ..plain()
             },
         };
-        let sampled = sample(&world, Vec3::new(0.5, 1.0, 0.5), 1.8, None).unwrap();
+        let sampled = sample(
+            &world,
+            Vec3::new(0.5, 1.0, 0.5),
+            crate::PLAYER_WIDTH,
+            1.8,
+            None,
+        )
+        .unwrap();
         assert!(!sampled.movement.on_climbable);
         assert!(!sampled.movement.in_powder_snow);
         assert!(!sampled.movement.in_scaffolding);
@@ -107,9 +121,15 @@ impl CollisionWorld for ProbedCell {
 #[test]
 fn review_air_under_the_feet_probe_keeps_default_friction() {
     let friction = |world: &ProbedCell| {
-        sample(world, Vec3::new(0.5, 1.0, 0.5), 1.8, None)
-            .unwrap()
-            .friction
+        sample(
+            world,
+            Vec3::new(0.5, 1.0, 0.5),
+            crate::PLAYER_WIDTH,
+            1.8,
+            None,
+        )
+        .unwrap()
+        .friction
     };
     // Past a block edge the probe hits air, whose 0.9 table friction must not apply.
     let edge = ProbedCell {
@@ -228,6 +248,13 @@ fn rounded_current_faces_outside_the_sample_and_negative_zero_keep_the_full_read
     let feet = Vec3::new(65_535.7, 1.0, 0.5);
     let body = Aabb::player_at(feet);
     assert_eq!(body.max.x, 65_536.0);
-    let sampled = sample(&world, feet, crate::PLAYER_HEIGHT, None).unwrap();
+    let sampled = sample(
+        &world,
+        feet,
+        crate::PLAYER_WIDTH,
+        crate::PLAYER_HEIGHT,
+        None,
+    )
+    .unwrap();
     assert!(!sampled.current_known_dry(body));
 }

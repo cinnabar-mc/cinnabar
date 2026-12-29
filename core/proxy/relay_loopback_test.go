@@ -102,7 +102,7 @@ func startRelayLoopback(tb testing.TB, networks func(testing.TB) (minecraft.Netw
 			return
 		}
 		// The wrappers Serve installs after the handoff.
-		prepared.upstream = observeDisconnects(observeTransfers(prepared.upstream, loopback.transfers, quiet), func(info DisconnectInfo) {
+		prepared.upstream = observeDisconnects(observeTransfers(prepared.upstream, "", loopback.transfers, quiet), func(info DisconnectInfo) {
 			loopback.disconnects <- info
 		})
 		_ = relay(ctx, downstream, prepared)

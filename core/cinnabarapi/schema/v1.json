@@ -46,6 +46,12 @@
     },
     {
       "$ref": "#/$defs/ModUpdateQuery"
+    },
+    {
+      "$ref": "#/$defs/MeResponse"
+    },
+    {
+      "$ref": "#/$defs/XboxLinkCodeResponse"
     }
   ],
   "$defs": {
@@ -115,6 +121,26 @@
         }
       }
     },
+    "ModHostRevisionsRequest": {
+      "description": "POST /v1/mod/host-revisions body: the mod API revisions the build now published on a channel supports.",
+      "type": "object",
+      "required": [
+        "channel",
+        "mod_api_revisions"
+      ],
+      "properties": {
+        "channel": {
+          "$ref": "#/$defs/Channel"
+        },
+        "mod_api_revisions": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "$ref": "#/$defs/GitRevision"
+          }
+        }
+      }
+    },
     "ReleaseRecord": {
       "description": "Latest accepted release identity for a channel.",
       "type": "object",
@@ -160,6 +186,9 @@
         },
         {
           "$ref": "#/$defs/ModLibraryRemove"
+        },
+        {
+          "$ref": "#/$defs/AccountLink"
         }
       ]
     },
@@ -294,6 +323,9 @@
         },
         {
           "$ref": "#/$defs/ModLibrary"
+        },
+        {
+          "$ref": "#/$defs/AccountLinkResult"
         }
       ]
     },
@@ -1327,6 +1359,31 @@
         }
       }
     },
+    "MarketplaceUpdateQuery": {
+      "description": "GET /v1/mods/{slug}/update: full host identity, up to 32 supported stable API revisions, installed stable version and component digest. No compatibility fallback.",
+      "type": "object",
+      "required": [
+        "host_revision",
+        "current_version",
+        "current_sha256",
+        "api_revisions"
+      ],
+      "properties": {
+        "host_revision": {
+          "$ref": "#/$defs/GitRevision"
+        },
+        "current_version": {
+          "$ref": "#/$defs/StableModVersion"
+        },
+        "current_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "api_revisions": {
+          "$ref": "#/$defs/ModUpdateQuery/properties/api_revisions"
+        }
+      }
+    },
     "DownloadCountResponse": {
       "description": "GET /v1/downloads/count: installer and update-package downloads on published versioned releases and the current nightly. Counts repeat downloads; excludes metadata and support files. Deleted assets cannot be reconstructed.",
       "type": "object",
@@ -1430,6 +1487,193 @@
         },
         "mods": {
           "$ref": "#/$defs/ModLibraryEntries"
+        }
+      }
+    },
+    "AccountLink": {
+      "description": "Authenticated game request: redeem a website link code using only the connection’s verified XUID and gamertag. At most ten attempts per connection; case, spaces and hyphens are ignored.",
+      "type": "object",
+      "required": [
+        "type",
+        "code"
+      ],
+      "properties": {
+        "type": {
+          "const": "account_link"
+        },
+        "code": {
+          "type": "string",
+          "maxLength": 64
+        }
+      }
+    },
+    "AccountLinkResult": {
+      "description": "Link result, followed on success by mod_library. Codes are single-use, valid ten minutes. Unlink on the website before relinking.",
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "ok",
+            "account"
+          ],
+          "properties": {
+            "type": {
+              "const": "account_link_result"
+            },
+            "ok": {
+              "const": true
+            },
+            "account": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "username"
+              ],
+              "properties": {
+                "username": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "ok",
+            "error"
+          ],
+          "properties": {
+            "type": {
+              "const": "account_link_result"
+            },
+            "ok": {
+              "const": false
+            },
+            "error": {
+              "enum": [
+                "invalid",
+                "expired",
+                "already_linked",
+                "rate_limited"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "CinnabarAccount": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "username",
+        "email",
+        "role",
+        "suspended",
+        "xbox"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "username": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "email": {
+          "type": "string"
+        },
+        "role": {
+          "enum": [
+            "player",
+            "moderator",
+            "admin",
+            "owner"
+          ]
+        },
+        "suspended": {
+          "type": "boolean"
+        },
+        "xbox": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "required": [
+                "xuid",
+                "gamertag"
+              ],
+              "properties": {
+                "xuid": {
+                  "$ref": "#/$defs/Xuid"
+                },
+                "gamertag": {
+                  "type": "string"
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "MeResponse": {
+      "description": "GET /v1/me and successful POST /v1/me/username. Account, selections and CSRF belong to the Cinnabar account; game_online requires a linked Xbox with a live authenticated socket.",
+      "type": "object",
+      "required": [
+        "account",
+        "library",
+        "csrf",
+        "game_online"
+      ],
+      "properties": {
+        "account": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/CinnabarAccount"
+            }
+          ]
+        },
+        "library": {
+          "$ref": "#/$defs/ModLibraryEntries"
+        },
+        "csrf": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "game_online": {
+          "type": "boolean"
+        }
+      }
+    },
+    "XboxLinkCodeResponse": {
+      "description": "POST /v1/me/xbox/link-code, session + CSRF. Five issues per account per ten minutes; replaces the previous code. POST /v1/me/xbox/unlink uses session + CSRF and returns empty 204.",
+      "type": "object",
+      "required": [
+        "code",
+        "expires_in"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "pattern": "^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$"
+        },
+        "expires_in": {
+          "const": 600
         }
       }
     }

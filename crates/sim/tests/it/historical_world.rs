@@ -2,11 +2,11 @@ use sim::{
     Aabb, CollisionRegistry, CollisionWorld, MovementInput, PaletteWorld, PlayerState,
     PredictionHistory, Simulator, Vec3,
 };
-use world::{BlockUpdate, ChunkKey, ChunkStore, SubChunkKey};
+use world::{BlockUpdate, ChunkStore, SubChunkKey};
 
-/// Replay retains each tick's palettes and registry after updates and complete unloads.
-#[test]
-fn replay_uses_each_historical_world_after_the_live_chunk_is_evicted() {
+/// Walks four ticks south from Z 8.5, sets `placed` to a full block and replays the last three
+/// from `offset` away.
+fn replay_after_block_change(placed: [u8; 3], offset: Vec3) -> PlayerState {
     let mut registry = CollisionRegistry::new();
     registry.register(0, []).unwrap();
     registry
@@ -19,41 +19,48 @@ fn replay_uses_each_historical_world_after_the_live_chunk_is_evicted() {
     let mut state = PlayerState::new(Vec3::new(8.5, 8.0, 8.5));
     state.velocity.z = 0.2;
     let mut history = PredictionHistory::new(8).unwrap();
-    let mut anchor = None;
-    for tick in 1..=4 {
-        if tick == 2 || tick == 3 {
-            store
-                .update_block(key, BlockUpdate::new(8, 8, 9, 0, u32::from(tick == 2)), 0)
+    let input = MovementInput {
+        forward: 1.0,
+        ..MovementInput::default()
+    };
+    let ticks: Vec<PlayerState> = (0..4)
+        .map(|_| {
+            let world = PaletteWorld::new(&store, &registry, 0, Default::default());
+            history
+                .predict(&mut state, input, &simulator, &world)
                 .unwrap();
-        }
-        history
-            .predict(
-                &mut state,
-                MovementInput {
-                    forward: 1.0,
-                    ..MovementInput::default()
-                },
-                &simulator,
-                &PaletteWorld::new(&store, &registry, 0, Default::default()),
-            )
-            .unwrap();
-        if tick == 1 {
-            anchor = Some(state.clone());
-        }
-    }
-    let expected = state.clone();
-    store.evict_chunk(ChunkKey::new(0, 0, 0));
-    registry.remove_runtime_id(1);
-    let result = history
-        .rewind_and_replay(
-            &mut state,
-            anchor.unwrap(),
-            &simulator,
-            &PaletteWorld::new(&store, &registry, 0, Default::default()),
-        )
+            state.clone()
+        })
+        .collect();
+    assert!(state.position.z > 9.0);
+    let [x, y, z] = placed;
+    store
+        .update_block(key, BlockUpdate::new(x, y, z, 0, 1), 0)
         .unwrap();
-    assert_eq!(result.replayed_ticks, 3);
-    assert_eq!(state, expected);
+    let world = PaletteWorld::new(&store, &registry, 0, Default::default());
+    let mut corrected = ticks[0].clone();
+    corrected.position += offset;
+    history
+        .rewind_and_replay(&mut state, corrected, &simulator, &world)
+        .unwrap();
+    state
+}
+
+/// A replayed tick meets the blocks its live tick met, so one that appeared since does not stop
+/// it, unless the replay moves two blocks or more away or leaves the reach of the first move.
+#[test]
+fn a_replay_meets_the_blocks_its_live_ticks_met() {
+    let replayed = replay_after_block_change([8, 8, 9], Vec3::ZERO);
+    assert!(!replayed.collisions.z);
+    assert!(replayed.position.z > 9.0, "{:?}", replayed.position);
+
+    let far = replay_after_block_change([11, 8, 9], Vec3::new(3.0, 0.0, 0.0));
+    assert!(far.collisions.z);
+    assert!(far.position.z < 8.8, "{:?}", far.position);
+
+    let outside = replay_after_block_change([9, 8, 9], Vec3::new(1.2, 0.0, 0.0));
+    assert!(outside.collisions.z);
+    assert!(outside.position.z < 8.8, "{:?}", outside.position);
 }
 
 /// Snapshots keep block geometry, provenance and collision revisions immutable.

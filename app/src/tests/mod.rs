@@ -227,6 +227,48 @@ mod viewmodel_presentation;
 
 use core::{complete_world_stream_decodes, overworld_biome_payload, settled_world_snapshot};
 
+/// Receives `events`, numbered from `first`, through the real world ingress.
+pub(crate) fn receive_world_events(
+    world: &mut bevy::prelude::World,
+    session: u64,
+    first: u64,
+    events: impl IntoIterator<Item = protocol::WorldEvent>,
+) {
+    use client_packs::resource_packs::PackApplication;
+    use client_runtime::network::NetworkHandle;
+    world.init_resource::<client_runtime::pack_admission::ResourcePackAdmissionState>();
+    world.init_resource::<client_runtime::publication::PublicationController>();
+    world.init_resource::<render_scene::ChunkUploadAcknowledgements>();
+    world.init_resource::<client_presentation::local_player::LocalAvatarPresentation>();
+    world.init_resource::<client_interaction::movement::PhysicsAuthorityGate>();
+    let (sender, receiver) = tokio::sync::mpsc::channel(16);
+    for (sequence, event) in (first..).zip(events) {
+        sender
+            .try_send(client_session::WorldIngress::Event(
+                client_session::SequencedWorldEvent {
+                    session_generation: simulation_clock::identity::SessionGeneration::new(session),
+                    sequence: protocol::identity::FifoSequence::new(sequence),
+                    event,
+                },
+            ))
+            .unwrap();
+    }
+    *world
+        .resource_mut::<NetworkHandle<PackApplication>>()
+        .world_events_mut() = receiver;
+    // A slow frame's time budget leaves events for the next one.
+    while world
+        .resource::<NetworkHandle<PackApplication>>()
+        .pending_event_count()
+        > 0
+    {
+        world
+            .run_system_cached(crate::runtime::network::receive_network_events)
+            .unwrap();
+        assert_eq!(world.resource::<session_world::FatalError>().0, None);
+    }
+}
+
 /// Runs a fixture command against the same player and UI resources used by scheduled systems.
 pub(crate) fn with_ui_player<T>(
     app: &mut App,

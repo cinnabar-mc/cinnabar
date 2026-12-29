@@ -100,7 +100,7 @@ impl WorldStream {
                 admitted_mesh_jobs: Arc::new(AtomicUsize::new(0)),
                 air_removals: AirRemovals::default(),
                 staged_mesh_completions: VecDeque::new(),
-                staged_mesh_bytes: 0,
+                urgent_overtakes: 0,
                 publication_allowance: None,
                 mesh_changes: MeshChangeQueue::default(),
             },
@@ -166,6 +166,7 @@ impl WorldStream {
                 urgent_work_due: false,
             },
             retention: Retention {
+                landing_columns: VecDeque::new(),
                 unsent_column_deadlines: BTreeMap::new(),
                 retention_due: false,
                 retention_cursor: None,
@@ -303,6 +304,12 @@ impl WorldStream {
         if let WorldEvent::ChangeDimension(change) = &event {
             self.decode.ingress_dimension = change.dimension;
         }
+        if let WorldEvent::SubChunkReplyAdmission(admission) = &event {
+            self.requests.latest_cache_reply_id = self
+                .requests
+                .latest_cache_reply_id
+                .max(admission.cache_reply_id);
+        }
         if deferred {
             self.decode
                 .deferred_ingress
@@ -387,10 +394,27 @@ impl WorldStream {
         }
     }
 
+    /// Whether `update` lies within its dimension's height, counting one that does not.
+    fn admit_block_height(&mut self, update: &BlockUpdateEvent) -> bool {
+        let admitted = self
+            .authority
+            .admit_dimension_range(update.dimension)
+            .is_none_or(|range| range.contains_block_y(update.position[1]));
+        if !admitted {
+            self.record_normalization_error(NormalizationErrorReason::BlockUpdateOutsideHeight);
+            tracing::debug!(
+                dimension = update.dimension,
+                y = update.position[1],
+                "skipped a block update outside the dimension's height"
+            );
+        }
+        admitted
+    }
+
     fn prepare_admitted(
         &mut self,
         sequence: u64,
-        event: WorldEvent,
+        mut event: WorldEvent,
         mut level_chunk_payload: Option<Bytes>,
     ) -> Result<(), WorldStreamError> {
         if creates_request(&event) {
@@ -398,23 +422,19 @@ impl WorldStream {
         }
 
         // Immutable definitions precede later decode snapshots; admitted dimensions retain their range.
-        match &event {
+        match &mut event {
             WorldEvent::DimensionHeights(heights) => {
                 self.authority.apply_dimension_heights(heights)
             }
             WorldEvent::SubChunks(batch) => {
                 self.authority.admit_dimension_range(batch.dimension);
             }
+            // A dimension has no block above or below its height, whatever a server writes there.
             WorldEvent::BlockUpdates(updates) => {
-                for update in updates {
-                    self.authority.admit_dimension_range(update.dimension);
-                }
+                updates.retain(|update| self.admit_block_height(update));
             }
             WorldEvent::SyncedBlockUpdates(updates) => {
-                for update in updates {
-                    self.authority
-                        .admit_dimension_range(update.update.dimension);
-                }
+                updates.retain(|update| self.admit_block_height(&update.update));
             }
             WorldEvent::BlockEntityUpdate(update) => {
                 self.authority.admit_dimension_range(update.dimension);
@@ -489,7 +509,7 @@ impl WorldStream {
                     self.apply_ready();
                     return Ok(());
                 }
-                self.record_sub_chunk_reply_admissions(&batch);
+                self.record_sub_chunk_reply_admissions(sequence, &batch);
                 let ids = self.decode_ids(batch.dimension);
                 self.enqueue_decode_job(DecodeJob::SubChunks {
                     sequence,
@@ -498,7 +518,7 @@ impl WorldStream {
                 });
             }
             WorldEvent::SubChunkReplyAdmission(admission) => {
-                self.record_sub_chunk_reply_admission(&admission);
+                self.record_sub_chunk_reply_admission(sequence, &admission);
                 if let Err(error) = self
                     .order
                     .insert_ready(sequence, PreparedWorldEvent::CommitOnly)

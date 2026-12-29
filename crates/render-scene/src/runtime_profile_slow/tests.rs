@@ -342,21 +342,55 @@ fn hard_hitch_means_cover_only_hard_hitches() {
                 (RuntimeStage::UiPublication, Duration::from_millis(22)),
                 (RuntimeStage::WorldStream, Duration::from_millis(5)),
                 (RuntimeStage::Particles, Duration::from_millis(4)),
+                (RuntimeStage::Audio, Duration::from_millis(1)),
             ],
+            stages_after_main: Vec::new(),
         })
     );
 }
 
-/// Work after the main frame belongs to the time between updates, not to a main stage.
+/// A hitch spread over many stages is explained only by all of them.
 #[test]
-fn hard_hitch_stages_stop_at_the_end_of_the_main_frame() {
+fn hard_hitches_list_every_measured_stage() {
+    let stages = [
+        (RuntimeStage::WorldStream, 9),
+        (RuntimeStage::UiPublication, 8),
+        (RuntimeStage::Particles, 7),
+        (RuntimeStage::ActorPublication, 6),
+        (RuntimeStage::BlockEntities, 5),
+        (RuntimeStage::Audio, 4),
+        (RuntimeStage::FarTerrain, 3),
+    ];
+    let mut drive = Drive::new();
+    drive.frame(100, 60, &stages, true);
+    let listed = drive.recent().hard_hitch_means.unwrap().slowest_stages;
+    assert_eq!(
+        listed,
+        stages.map(|(stage, millis)| (stage, Duration::from_millis(millis)))
+    );
+}
+
+/// Work after the main frame belongs to the time between updates, not to a main stage. The
+/// frame tail's parts show whether submission, `Present` or the device poll held it.
+#[test]
+fn hard_hitches_split_their_stages_at_the_end_of_the_main_frame() {
     let drive = Drive::new();
+    let after = [
+        (RuntimeStage::RenderTail, 60),
+        (RuntimeStage::RenderPresent, 40),
+        (RuntimeStage::RenderDevicePoll, 15),
+        (RuntimeStage::InputPacingWait, 9),
+        (RuntimeStage::RenderSubmit, 5),
+    ];
     drive
         .recorder
         .record(RuntimeStage::MainFrame, Duration::from_millis(5));
+    for (stage, millis) in after {
+        drive.recorder.record(stage, Duration::from_millis(millis));
+    }
     drive
         .recorder
-        .record(RuntimeStage::RenderSubmission, Duration::from_millis(60));
+        .record(RuntimeStage::GpuFrame, Duration::from_millis(3));
     drive
         .recorder
         .begin_frame(drive.now + Duration::from_millis(80), true, false);
@@ -364,6 +398,10 @@ fn hard_hitch_stages_stop_at_the_end_of_the_main_frame() {
     assert_eq!(means.main, Duration::from_millis(5));
     assert_eq!(means.between_updates, Duration::from_millis(75));
     assert!(means.slowest_stages.is_empty());
+    assert_eq!(
+        means.stages_after_main,
+        after.map(|(stage, millis)| (stage, Duration::from_millis(millis)))
+    );
 }
 
 /// The wait ends on the render thread after the main update, where the main stages miss it.
@@ -425,6 +463,7 @@ fn old_hard_hitches_leave_the_window() {
             between_updates: Duration::from_millis(20),
             surface_wait: Duration::ZERO,
             slowest_stages: vec![(RuntimeStage::Audio, Duration::from_millis(20))],
+            stages_after_main: Vec::new(),
         })
     );
 }

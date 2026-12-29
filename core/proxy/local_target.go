@@ -5,6 +5,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net"
@@ -77,18 +78,16 @@ func withLocalTarget(local LocalTargetFunc, online func(context.Context) (*resol
 			if portErr != nil || portNumber == 0 {
 				return nil, fmt.Errorf("local NetherNet target has invalid port: %q", target.Address)
 			}
-			api := localNetherNetAPI()
-			if target.LoopbackOnly {
-				api = loopbackNetherNetAPI()
-			}
 			client := endpoint.ClientConfig{HTTPClient: loopbackSignalingClient}.New()
 			return &resolvedUpstreamTarget{
 				address:         "http://" + target.Address,
+				localServer:     target.Address,
 				keylessFallback: true,
-				network: localNetherNetNetwork{NetherNet: minecraft.NetherNet{
-					Signaling: localSignaling{client},
-					Dialer:    nethernet.Dialer{API: api},
-				}, status: client},
+				network: localNetherNetNetwork{
+					NetherNet:    minecraft.NetherNet{Signaling: localSignaling{client}},
+					status:       client,
+					loopbackOnly: target.LoopbackOnly,
+				},
 			}, nil
 		default:
 			return nil, fmt.Errorf("unsupported local transport %q", target.Transport)
@@ -96,24 +95,29 @@ func withLocalTarget(local LocalTargetFunc, online func(context.Context) (*resol
 	}
 }
 
-// localNetherNetAPI includes same-device routes even when every external interface is down.
-// External candidates remain available for container port mappings.
-func localNetherNetAPI() *webrtc.API {
+// netherNetDialSettings gives one offer the same 4 and 24 ICE characters as
+// go-nethernet's default dialer. Pion keeps them for the life of the API,
+// so never share these settings between dials or with a listener.
+func netherNetDialSettings() webrtc.SettingEngine {
 	settings := nethernet.NewSettingEngine()
-	settings.SetIncludeLoopbackCandidate(true)
-	return webrtc.NewAPI(webrtc.WithSettingEngine(settings))
+	var random [21]byte
+	rand.Read(random[:])
+	settings.SetICECredentials(base64.StdEncoding.EncodeToString(random[:3]), base64.StdEncoding.EncodeToString(random[3:]))
+	return settings
 }
 
-// loopbackNetherNetAPI gathers and checks loopback routes alone, for a server on this host. ICE
-// nominates at once only when its best pair succeeds, so a LAN or VPN pair ranked above loopback
-// costs the join a 200 ms check interval.
-func loopbackNetherNetAPI() *webrtc.API {
-	settings := nethernet.NewSettingEngine()
+// forDial applies the route policy to a fresh copy for each login attempt.
+func (n localNetherNetNetwork) forDial() minecraft.NetherNet {
+	settings := netherNetDialSettings()
 	settings.SetIncludeLoopbackCandidate(true)
-	settings.SetIPFilter(func(info webrtc.IPFilterInfo) bool { return info.IP.IsLoopback() })
-	settings.SetRemoteIPFilter(net.IP.IsLoopback)
-	settings.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled)
-	return webrtc.NewAPI(webrtc.WithSettingEngine(settings))
+	if n.loopbackOnly {
+		// A higher-ranked LAN or VPN pair would delay loopback nomination by a check interval.
+		settings.SetIPFilter(func(info webrtc.IPFilterInfo) bool { return info.IP.IsLoopback() })
+		settings.SetRemoteIPFilter(net.IP.IsLoopback)
+		settings.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled)
+	}
+	n.Dialer.API = webrtc.NewAPI(webrtc.WithSettingEngine(settings))
+	return n.NetherNet
 }
 
 // errLocalServerNoRoute reports a local server that answered a join without any ICE candidate.
@@ -165,25 +169,42 @@ func sdpHasCandidate(description string) bool {
 	return false
 }
 
-// Local BDS uses Mojang's GET status and full-ICE HTTP SDP exchange, without Xbox signaling.
+// Local worlds use either LAN discovery or HTTP signaling with a status endpoint.
 type localNetherNetNetwork struct {
 	minecraft.NetherNet
-	status *endpoint.Client
+	status       *endpoint.Client
+	loopbackOnly bool
 }
 
 func (n localNetherNetNetwork) PingContext(ctx context.Context, address string) ([]byte, error) {
+	if n.status == nil {
+		return n.NetherNet.PingContext(ctx, address)
+	}
 	return n.status.PingContext(ctx, address)
 }
 
 // DialContext is the signed-out dial. BDS requires a self-signed identity even with
 // online mode off; authenticated dials present the account's identity instead.
 func (n localNetherNetNetwork) DialContext(ctx context.Context, address string) (net.Conn, error) {
+	if n.status == nil {
+		return n.forDial().DialContext(ctx, address)
+	}
 	identity, err := selfSignedIdentity(time.Now())
 	if err != nil {
 		return nil, err
 	}
 	n.Dialer.Identity = identity
-	return n.NetherNet.DialContext(ctx, address)
+	return n.forDial().DialContext(ctx, address)
+}
+
+// DialContextIdentity binds a signed-out login to the connection key.
+func (n localNetherNetNetwork) DialContextIdentity(ctx context.Context, address, token string, key *ecdsa.PrivateKey) (net.Conn, error) {
+	return n.forDial().DialContextIdentity(ctx, address, token, key)
+}
+
+// DialContextIdentityProvider presents the signed-in login's identity.
+func (n localNetherNetNetwork) DialContextIdentityProvider(ctx context.Context, address, token string, key *ecdsa.PrivateKey, provider string) (net.Conn, error) {
+	return n.forDial().DialContextIdentityProvider(ctx, address, token, key, provider)
 }
 
 // selfSignedLifetime outlives a join left waiting on the server trust question, whose redial
