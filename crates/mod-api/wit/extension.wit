@@ -654,7 +654,8 @@ interface input {
         gameplay: bool,
         panel-open: bool,
         /// Physical non-repeat edges, including while this owner edits a native field;
-        /// pointer buttons use MouseLeft/MouseRight/MouseMiddle.
+        /// mouse buttons 1 through 8 use MouseLeft, MouseRight, MouseMiddle, MouseBack,
+        /// MouseForward, Mouse6, Mouse7 and Mouse8, in that order.
         keys-pressed: list<string>,
         /// Physical keys held this frame, including reserved ones, in physical-name order.
         /// Truncated to MAX_CONTROL_KEYS when more are held.
@@ -711,8 +712,8 @@ interface input {
     }
     /// A page of the player's current chords, in settings order. Total is at most
     /// MAX_INPUT_BINDINGS; entries has at most MAX_INPUT_BINDINGS_PER_READ rows.
-    /// Only keyboard keys and MouseLeft/MouseRight/MouseMiddle are observable here; mouse
-    /// axes, additional buttons, gamepads and built-in touch controls are not in keys-held.
+    /// Only keyboard keys and bindable mouse buttons are observable here.
+    /// Mouse axes, gamepads and built-in touch controls are absent from keys-held.
     record bindings { revision: u64, total: u32, entries: list<action-binding> }
     /// Requires controls authority and shares read-controls' callback read allowance.
     /// Offset is 0 through total, and limit is 1 through MAX_INPUT_BINDINGS_PER_READ.
@@ -725,7 +726,7 @@ interface input {
     /// A change to one action's keyboard and mouse assignment, as the player can make it in
     /// the Controls settings. Gamepad, touch and macro assignments are never changed.
     variant binding-change {
-        /// Assigns one physical key or MouseLeft/MouseRight/MouseMiddle, named exactly as in
+        /// Assigns one physical key or mouse button, named exactly as in
         /// controls.keys-held, replacing the action's keyboard and mouse assignment.
         assign(string),
         /// Leaves the action without a keyboard or mouse assignment.
