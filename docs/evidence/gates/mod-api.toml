@@ -152,6 +152,13 @@ summary = "Actor display names lack live acceptance on nametags and player-list 
 closes_when = "A live client shows annotated replacements on both surfaces, keeps real names in chat and clears replacements on world change."
 
 [[gap]]
+id = "mod-api-camera-projection"
+kind = "unverified"
+paths = ["app/src/modding/gameplay.rs", "crates/mod-host/src/gameplay.rs"]
+summary = "Camera projection into HUD coordinates lacks live rendered acceptance."
+closes_when = "A live overlay tracks known world points through perspective, FOV, GUI scale and safe-area changes."
+
+[[gap]]
 id = "mod-api-hand-item-gui-scales"
 kind = "unverified"
 paths = ["crates/mod-host/src/presentation_host.rs", "crates/mod-host/src/camera.rs"]

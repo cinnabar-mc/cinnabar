@@ -1,8 +1,8 @@
 use super::{State, cinnabar};
 use crate::{
     CameraDelta, GameplayCameraPose, GameplayCameraRig, GameplayControlModes, GameplayFacts,
-    GameplayMovementIntents, GameplayMovementSnapshot, GameplaySnapshot, GameplayVector3, ModCue,
-    ModSound,
+    GameplayMovementIntents, GameplayMovementSnapshot, GameplayProjection, GameplaySnapshot,
+    GameplayVector3, ModCue, ModSound,
 };
 use anyhow::{Result, bail, ensure};
 use mod_api::{
@@ -254,9 +254,25 @@ pub(super) fn validate_facts(facts: &GameplayFacts) -> Result<()> {
         "invalid movement input axes"
     );
     ensure!(
-        facts.camera.is_none_or(|camera| finite(&camera.position)
-            && camera.yaw.is_finite()
-            && camera.pitch.is_finite())
+        facts
+            .camera
+            .is_none_or(|(camera, projection)| finite(&camera.position)
+                && camera.yaw.is_finite()
+                && camera.pitch.is_finite()
+                && projection.vertical_fov.is_finite()
+                && projection.vertical_fov > 0.0
+                && projection.aspect_ratio.is_finite()
+                && projection.aspect_ratio > 0.0
+                && projection.hud_origin.0.is_finite()
+                && projection.hud_origin.1.is_finite()
+                && projection.hud_size.0.is_finite()
+                && projection.hud_size.0 > 0.
+                && projection.hud_size.1.is_finite()
+                && projection.hud_size.1 > 0.
+                && [projection.x, projection.y, projection.z, projection.w]
+                    .into_iter()
+                    .flat_map(<[f32; 4]>::from)
+                    .all(f32::is_finite))
             && facts
                 .damage_shake
                 .is_none_or(|shake| shake.roll.is_finite() && shake.pitch.is_finite()),
@@ -282,6 +298,34 @@ pub(super) fn validate_movement(
     );
     ensure!(finite(&movement.velocity), "invalid movement velocity");
     Ok(())
+}
+
+impl State {
+    /// Charge even denied reads against the shared callback allowance.
+    pub(super) fn charge_gameplay_read(&mut self) -> Result<()> {
+        self.gameplay_reads += 1;
+        ensure!(
+            self.gameplay_reads <= mod_api::MAX_GAMEPLAY_READS,
+            "gameplay read budget exhausted"
+        );
+        Ok(())
+    }
+
+    /// Both camera imports see one frozen pair for the lifetime of the callback.
+    fn presented_camera<T>(
+        &mut self,
+        select: impl FnOnce((GameplayCameraPose, GameplayProjection)) -> T,
+    ) -> Result<Result<Option<T>, String>> {
+        self.charge_gameplay_read()?;
+        if !(self.grants.players || self.grants.terrain) {
+            return Ok(Err("local pose capability denied".into()));
+        }
+        Ok(Ok(self
+            .snapshot
+            .as_ref()
+            .and(self.gameplay_facts.camera)
+            .map(select)))
+    }
 }
 
 impl cinnabar::extension::gameplay::Host for State {
@@ -359,10 +403,7 @@ impl cinnabar::extension::gameplay::Host for State {
     fn read_movement(
         &mut self,
     ) -> Result<Result<Option<cinnabar::extension::gameplay::MovementSnapshot>, String>> {
-        self.gameplay_reads += 1;
-        if self.gameplay_reads > mod_api::MAX_IMPORT_WRITES {
-            bail!("gameplay read budget exhausted");
-        }
+        self.charge_gameplay_read()?;
         if !self.grants.movement {
             return Ok(Err("movement capability denied".into()));
         }
@@ -502,27 +543,18 @@ impl cinnabar::extension::gameplay::Host for State {
 
     /// The presented camera, available with the same grants and frame as `read-frame`.
     fn read_camera(&mut self) -> Result<Result<Option<GameplayCameraPose>, String>> {
-        self.gameplay_reads += 1;
-        if self.gameplay_reads > mod_api::MAX_IMPORT_WRITES {
-            bail!("gameplay read budget exhausted");
-        }
-        if !(self.grants.players || self.grants.terrain) {
-            return Ok(Err("local pose capability denied".into()));
-        }
-        Ok(Ok(self
-            .gameplay_facts
-            .camera
-            .filter(|_| self.snapshot.is_some())))
+        self.presented_camera(|(pose, _)| pose)
+    }
+
+    fn read_projection(&mut self) -> Result<Result<Option<GameplayProjection>, String>> {
+        self.presented_camera(|(_, projection)| projection)
     }
 
     /// The current input-owned eye pose and frame duration, under players or terrain authority.
     fn read_frame(
         &mut self,
     ) -> Result<Result<Option<cinnabar::extension::gameplay::Snapshot>, String>> {
-        self.gameplay_reads += 1;
-        if self.gameplay_reads > mod_api::MAX_IMPORT_WRITES {
-            bail!("gameplay read budget exhausted");
-        }
+        self.charge_gameplay_read()?;
         if !(self.grants.players || self.grants.terrain) {
             return Ok(Err("local pose capability denied".into()));
         }

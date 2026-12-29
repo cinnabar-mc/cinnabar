@@ -158,10 +158,7 @@ impl cinnabar::extension::camera::Host for State {
     /// The delivered damage shake, with the camera grant; it shares the gameplay read budget
     /// and, like a tilt, stays readable while a menu owns input.
     fn read_damage_shake(&mut self) -> Result<Result<Option<DamageShake>, String>> {
-        self.gameplay_reads += 1;
-        if self.gameplay_reads > mod_api::MAX_IMPORT_WRITES {
-            bail!("gameplay read budget exhausted");
-        }
+        self.charge_gameplay_read()?;
         if !self.grants.camera {
             return Ok(Err("camera capability denied".into()));
         }
@@ -173,10 +170,7 @@ impl cinnabar::extension::camera::Host for State {
     fn read_perspective(
         &mut self,
     ) -> Result<Result<Option<cinnabar::extension::camera::Perspective>, String>> {
-        self.gameplay_reads += 1;
-        if self.gameplay_reads > mod_api::MAX_IMPORT_WRITES {
-            bail!("gameplay read budget exhausted");
-        }
+        self.charge_gameplay_read()?;
         if !self.grants.camera {
             return Ok(Err("camera capability denied".into()));
         }
