@@ -297,6 +297,7 @@ impl Simulator {
             let left = sample(
                 world,
                 from,
+                origin_height,
                 next.body_width(),
                 next.moving_height(next.hitbox_height(input)),
                 input.liquid_contact_height,
