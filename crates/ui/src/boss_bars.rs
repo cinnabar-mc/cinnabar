@@ -99,6 +99,11 @@ pub struct BossBarStore {
 }
 
 impl BossBarStore {
+    /// Whether this actor still owns a bar, independent of its stack position.
+    pub fn contains_actor(&self, target_entity_id: i64) -> bool {
+        self.bars.contains_key(&target_entity_id)
+    }
+
     pub fn clear(&mut self) {
         *self = Self::default();
     }

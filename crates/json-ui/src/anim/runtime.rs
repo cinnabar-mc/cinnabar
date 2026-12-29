@@ -630,20 +630,6 @@ impl Animator {
         std::mem::replace(&mut self.quiet, quiet)
     }
 
-    /// A running fade cannot reveal a draw if a different contributor settled at zero.
-    pub(super) fn can_fade_in(&self, anim: &NodeAnim) -> bool {
-        anim.alpha_static > 0.0
-            && anim.alpha.iter().all(|control| {
-                let component = self.components.get(&control.key);
-                component.is_some_and(Component::playing)
-                    || component
-                        .and_then(|c| c.written.alpha)
-                        .unwrap_or(control.rest_alpha)
-                        > 0.0
-            })
-            && anim.alpha.iter().any(|control| self.playing(&control.key))
-    }
-
     /// Whether the component at `key` is still running.
     pub(crate) fn playing(&self, key: &str) -> bool {
         self.components.get(key).is_some_and(Component::playing)

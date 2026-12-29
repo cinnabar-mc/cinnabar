@@ -83,6 +83,9 @@ impl PlayerState {
 
     /// Compares validated callback facts with the last snapshot imported by the guest.
     pub fn set_snapshot(&mut self, snapshot: Option<PlayerStateSnapshot>) -> Result<()> {
+        // Deferred screen events finish before observe_frame installs this snapshot.
+        // Only the live frame scope can authorize display reads from here onward.
+        self.event_display = None;
         self.split.begin_frame();
         let Some(snapshot) = snapshot else {
             self.snapshot = None;
@@ -131,7 +134,6 @@ impl PlayerState {
 
     /// Frame reads use the session carried by the world or the local player snapshot.
     pub fn set_modules(&mut self, observations: crate::module_observations::ModuleObservations) {
-        self.event_display = None;
         self.observations = observations;
     }
 

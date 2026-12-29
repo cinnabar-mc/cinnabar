@@ -243,6 +243,22 @@ fn event_callbacks_read_the_display_of_its_own_world_until_the_frame_ends() {
             rows == 1
         );
     }
+    // A deferred lifecycle event is dispatched after module publication and before
+    // the player snapshot, even with no destination identity to supply a world.
+    state
+        .player_state
+        .set_event_display(Some(shown), Some(Arc::clone(&display)));
+    state
+        .player_state
+        .set_modules(crate::module_observations::ModuleObservations {
+            display: Some(Arc::clone(&display)),
+            ..Default::default()
+        });
+    state.player_state.begin_frame();
+    assert_eq!(state.read_display_texts().unwrap().unwrap().len(), 1);
+    state.player_state.set_snapshot(None).unwrap();
+    assert!(state.read_display_texts().unwrap().unwrap().is_empty());
+
     state
         .player_state
         .set_event_display(Some(shown), Some(display));

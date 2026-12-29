@@ -153,3 +153,32 @@ fn only_painted_boss_rows_survive_transparent_tints() {
         assert_eq!(bars[0].target_entity_id, 3);
     }
 }
+
+#[test]
+fn removing_the_first_boss_preserves_the_other_painted_rows_until_rebuild() {
+    let mut fixture = Fixture::with(
+        json!([]),
+        json!([{"stack":{"type":"panel","collection_name":"boss_bars","controls":[
+            {"first":{"type":"label","collection_index":0,"text":"A"}},
+            {"second":{"type":"label","collection_index":1,"text":"B"}},
+            {"third":{"type":"label","collection_index":2,"text":"C"}}
+        ]}}]),
+    );
+    show_bosses(&mut fixture);
+    fixture.draw(100);
+    fixture
+        .runtime
+        .session
+        .boss_bars
+        .retain_actors(|id| id != 1);
+    let bars = fixture
+        .presentation
+        .shown_boss_bars(&fixture.player, &fixture.runtime)
+        .unwrap();
+    assert_eq!(
+        bars.iter()
+            .map(|bar| bar.target_entity_id)
+            .collect::<Vec<_>>(),
+        [2, 3]
+    );
+}

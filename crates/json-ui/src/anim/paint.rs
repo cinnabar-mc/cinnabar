@@ -321,7 +321,7 @@ impl DrawNode {
 
     /// Whether a static draw paints any alpha at its authored opacity.
     pub fn paints_static(&self) -> bool {
-        self.paints(self.alpha, None)
+        in_clip(self.dest, self.clip, None) && self.paints(self.alpha, None)
     }
 
     fn paints(&self, opacity: f32, sampled: Option<[u8; 4]>) -> bool {
@@ -340,8 +340,7 @@ impl DrawNode {
     ) -> bool {
         let drawn = self.animate(animator, now, clocks, None);
         !drawn.hidden
-            && drawn.dest.w > 0.0
-            && drawn.dest.h > 0.0
+            && in_clip(drawn.dest, drawn.clip, drawn.transform)
             && !animator.is_destroyed(&self.key)
             && (self.paints(drawn.opacity, drawn.color)
                 || self.tint_alpha(drawn.color) != Some(0)
@@ -350,6 +349,18 @@ impl DrawNode {
                         .as_ref()
                         .is_some_and(|anim| animator.can_fade_in(anim)))
     }
+}
+
+/// Animated geometry can survive emission outside its clip. Intersect in
+/// screen space after applying both the current motion and the paint transform.
+fn in_clip(dest: RectOut, clip: RectOut, transform: Option<crate::transform::Affine>) -> bool {
+    if dest.w <= 0.0 || dest.h <= 0.0 || clip.w <= 0.0 || clip.h <= 0.0 {
+        return false;
+    }
+    let bounds = Rect::new(dest.x, dest.y, dest.w, dest.h);
+    let painted = transform.map_or(bounds, |t| t.bounds(bounds));
+    let visible = painted.intersect(Rect::new(clip.x, clip.y, clip.w, clip.h));
+    visible.w > 0.0 && visible.h > 0.0
 }
 
 /// The sprite's uv rect once uv or flip-book animations have written it. As in

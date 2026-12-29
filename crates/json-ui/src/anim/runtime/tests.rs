@@ -239,3 +239,67 @@ fn an_entrance_settles_once_its_clock_goes() {
         assert_eq!(written.alpha, Some((now - 10.0) as f32 / 4.0), "at {now}");
     }
 }
+
+#[test]
+fn a_parallel_wait_preserves_a_faded_draw_only_if_it_can_reveal_it() {
+    for reveals in [false, true] {
+        let mut wait = node("wait", 0.0, 0.0);
+        wait.duration = 10.0;
+        wait.next = reveals.then_some(2);
+        let alpha = control(
+            vec![node("alpha", 1.0, 0.0), wait, node("alpha", 0.0, 1.0)],
+            vec![0, 1],
+        );
+        let mut animator = Animator::new();
+        animator.sample_layout(&alpha, 0.0, None, &Ready);
+        animator.sample_layout(&alpha, 1.5, None, &Ready);
+        let draw = NodeAnim {
+            alpha: vec![alpha],
+            alpha_static: 1.0,
+            ..Default::default()
+        };
+        assert!(animator.playing("/root"));
+        assert_eq!(animator.can_fade_in(&draw), reveals);
+    }
+}
+
+#[test]
+fn static_and_moving_draws_must_overlap_their_screen_clip() {
+    use crate::{
+        emit::{Draw, DrawNode},
+        layout::Rect,
+        transform::Affine,
+    };
+    let mut draw = DrawNode {
+        name: "art".into(),
+        key: "/root".into(),
+        dest: Rect::new(0.0, 0.0, 10.0, 10.0).into(),
+        clip: Rect::new(0.0, 0.0, 0.0, 10.0).into(),
+        draw: Draw::Custom {
+            renderer: "widget".into(),
+            data: Default::default(),
+        },
+        layer: 0,
+        alpha: 1.0,
+        paint_region: None,
+        anim: None,
+        gates: Vec::new(),
+    };
+    assert!(!draw.paints_static());
+    draw.clip = draw.dest;
+    assert!(draw.paints_static());
+    let mut animator = Animator::new();
+    let mover = control(vec![node("offset", 0.0, 20.0)], vec![0]);
+    draw.anim = Some(Arc::new(NodeAnim {
+        movers: vec![mover],
+        alpha_static: 1.0,
+        ..Default::default()
+    }));
+    assert!(draw.lasts(&mut animator, 0.0, None));
+    assert!(!draw.lasts(&mut animator, 1.5, None));
+    Arc::make_mut(draw.anim.as_mut().unwrap()).transform = Some(Affine {
+        translation: [-15.0, 0.0],
+        ..Affine::IDENTITY
+    });
+    assert!(draw.lasts(&mut animator, 1.5, None));
+}

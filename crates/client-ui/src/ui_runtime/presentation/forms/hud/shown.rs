@@ -207,19 +207,18 @@ impl UiPresentationRuntime {
             }
             *shown = match &mut preview {
                 Some(animator) => node.lasts(animator, painted.now, clocks),
-                None => node.paints_static() && node.dest.w > 0.0 && node.dest.h > 0.0,
+                None => node.paints_static(),
             };
         }
         cache.bars.clear();
-        // A despawn or a reordered stack can retire a painted row before the next build.
+        // Preserve the painted order when an earlier bar disappears between builds.
         cache.bars.extend(
-            runtime
-                .boss_bars()
-                .stacked_iter()
-                .zip(&hud.bosses)
+            hud.bosses
+                .iter()
                 .zip(visible)
-                .filter_map(|((current, bar), shown)| {
-                    (shown && current.target_entity_id == bar.target_entity_id).then_some(bar)
+                .filter_map(|(bar, shown)| {
+                    (shown && runtime.boss_bars().contains_actor(bar.target_entity_id))
+                        .then_some(bar)
                 })
                 .cloned(),
         );
