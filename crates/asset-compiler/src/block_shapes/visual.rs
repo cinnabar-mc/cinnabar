@@ -65,7 +65,11 @@ pub(super) fn shape(record: &RegistryRecord, shapes: ShapeTraits) -> Option<Shap
                 "base" => (0.125, 0.0, 1.0),
                 _ => return None,
             };
-            let [x, _, z] = block_transform::random_offset::POINTED_DRIPSTONE.offset([0; 3]);
+            let [x, _, z] = if super::slides_in_column(record) {
+                block_transform::random_offset::POINTED_DRIPSTONE.offset([0; 3])
+            } else {
+                [0.0; 3]
+            };
             bounds(
                 [inset + x, bottom, inset + z],
                 [1.0 - inset + x, top, 1.0 - inset + z],
