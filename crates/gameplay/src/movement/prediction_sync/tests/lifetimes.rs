@@ -782,12 +782,15 @@ fn sync_lifetime_dimension_change_keeps_sprint_and_glide() {
                     .into(),
                 },
             )),
-            Some(2),
+            Some(3),
         )
         .unwrap();
     apply_cached_authority(&mut world, &mut physics, &mut speed, &mut facts);
     let running = speed.reported_current();
-    assert!(running.is_some_and(|value| (value - 0.26).abs() < 1.0e-6));
+    assert!(
+        running.is_some_and(|value| (value - 0.26).abs() < 1.0e-6),
+        "{running:?}"
+    );
     let kept = |physics: &LocalPhysicsController| {
         let flags = physics.prediction_sync_flags();
         (flags.sprinting, flags.gliding, physics.pose_flags())
@@ -796,7 +799,7 @@ fn sync_lifetime_dimension_change_keeps_sprint_and_glide() {
     assert_eq!((before.0, before.1), (Some(true), Some(true)));
 
     world.commit_dimension_change(
-        3,
+        4,
         protocol::ChangeDimensionEvent {
             dimension: 1,
             position: [0.5, 72.0, 0.5],
