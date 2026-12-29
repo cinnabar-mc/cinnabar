@@ -263,3 +263,10 @@ kind = "defect"
 paths = ["docs/marketplace.md", "crates/launcher-host/src/marketplace.rs"]
 summary = "Marketplace entry points stay hidden; a first send that fails is not retried until an account change or restart, and production and real-domain acceptance are missing."
 closes_when = "Production passes and failures retry."
+
+[[gap]]
+id = "mod-api-block-changes"
+kind = "unverified"
+paths = ["crates/mod-host/src/terrain_changes.rs", "crates/chunk-pipeline/src/stream/block_changes.rs", "app/src/modding/drive.rs"]
+summary = "Loaded block change batches lack live client acceptance."
+closes_when = "A live terrain subscriber observes predictions and server corrections, excludes chunk loads, detects overflow and clears on permission and world changes."
