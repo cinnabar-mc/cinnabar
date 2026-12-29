@@ -24,11 +24,14 @@ fn oversized_styled_labels_keep_the_nearest_renderable_prefix() {
             let mut near = anchor(&"A\n".repeat(MAX_NAMETAG_LINES));
             near.view_depth = 1.0;
             near.cinnabar_badge = true;
-            near.set_annotation(Some(spans(
-                &["Count: ", "2"],
-                [1.; 4],
-                ui::mod_presentation::SpanPosition::Above,
-            )));
+            near.set_annotation(
+                Some(spans(
+                    &["Count: ", "2"],
+                    [1.; 4],
+                    ui::mod_presentation::SpanPosition::Above,
+                )),
+                view(Vec3::ZERO),
+            );
             let mut far = anchor("B");
             far.runtime_id = 2;
             far.view_depth = 2.0;
@@ -74,11 +77,14 @@ fn counters_outside_the_record_budget_do_not_reserve_atlas_cells() {
     near.view_depth = 2.0;
     let mut far = anchor("B");
     far.runtime_id = 2;
-    far.set_annotation(Some(spans(
-        &["-2"],
-        [0.3, 1., 0.3, 1.],
-        ui::mod_presentation::SpanPosition::After,
-    )));
+    far.set_annotation(
+        Some(spans(
+            &["-2"],
+            [0.3, 1., 0.3, 1.],
+            ui::mod_presentation::SpanPosition::After,
+        )),
+        view(Vec3::ZERO),
+    );
     let scene = scene(&[far, near]);
     assert_eq!(scene.records.len(), MAX_NAMETAG_RECORDS);
     assert_eq!(scene.atlas.len(), 1);
@@ -131,11 +137,14 @@ fn failed_name_rasters_keep_the_second_slot_badge_and_counter_positions() {
     let font = full_cell_font();
     let mut tag = anchor("A\nB");
     tag.cinnabar_badge = true;
-    tag.set_annotation(Some(spans(
-        &["-2"],
-        [0.3, 1., 0.3, 1.],
-        ui::mod_presentation::SpanPosition::After,
-    )));
+    tag.set_annotation(
+        Some(spans(
+            &["-2"],
+            [0.3, 1., 0.3, 1.],
+            ui::mod_presentation::SpanPosition::After,
+        )),
+        view(Vec3::ZERO),
+    );
     let scene = scene_with_font(&[tag], &font);
     let name = scene
         .records

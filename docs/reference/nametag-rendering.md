@@ -3,8 +3,8 @@
 ## Current actor labels
 
 Single-line actor names use Java Edition camera alignment, including the front-view
-pitch sign. Multiline actor text faces the eye from its unlifted anchor using the
-Bedrock cubic angles described below. The CPU packs yaw and pitch into two signed
+pitch sign. Labels with several rows, including a one-line name with a separate counter
+row, face the eye from the unlifted anchor using the Bedrock cubic angles described below. The CPU packs yaw and pitch into two signed
 16-bit fractions of pi for both visibility and rendering. The shader preserves each
 corner's perspective depth on these tilted planes. Both modes use a fixed
 `1.6 / 60` blocks per font pixel. The head anchor uses Java's fixed `1.8`-block
@@ -17,7 +17,7 @@ camera-down; sleeping players lower their anchor by `1.5` blocks.
 One black plate per actor label spans the widest centered row, including any
 badge or counter. Its default alpha is `0.25`, with one pixel of side padding.
 It extends from `-1` through `8` plus ten pixels per additional row. Space-only
-rows keep their slot. Each additional row lifts the label by `0.125` blocks.
+rows keep their slot, while consecutive newlines add no row. Each additional row lifts the label by `0.125` blocks.
 
 To check against the supplied Bedrock Zone PVP capture, view a multiline label
 with a short title, spacer rows and a wide final row from an oblique angle.

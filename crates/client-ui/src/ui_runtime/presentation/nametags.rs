@@ -86,18 +86,42 @@ pub struct NametagAnchor {
 
 impl NametagAnchor {
     /// Attaches mod spans only after the actor passed ordinary nametag eligibility.
-    pub fn set_annotation(&mut self, annotation: Option<Arc<ui::mod_presentation::Spans>>) {
+    /// A line of spans above or below the name makes a one-line tag face the eye of `view`.
+    pub fn set_annotation(
+        &mut self,
+        annotation: Option<Arc<ui::mod_presentation::Spans>>,
+        view: NametagView,
+    ) {
         self.annotation = annotation;
+        if self.lines.len() == 1 {
+            self.face(view);
+        }
     }
 
     /// Completes a tag placed for `view` at given feet with what rounding took from them.
     pub fn set_position_remainder(&mut self, remainder: Vec3, view: NametagView) {
         self.view_depth += view.camera_forward.dot(remainder - self.position_remainder);
-        if self.lines.len() > 1 && remainder != self.position_remainder {
-            self.facing =
-                NametagRecord::billboard_facing(view.camera_position - self.position - remainder);
-        }
+        let moved = remainder != self.position_remainder;
         self.position_remainder = remainder;
+        if moved {
+            self.face(view);
+        }
+    }
+
+    /// Text lines plus the line that spans take above or below them.
+    fn rows(&self) -> usize {
+        self.lines.len() + usize::from(self.annotation.as_deref().is_some_and(annotation::separate))
+    }
+
+    /// Turns a tag of several rows toward the eye; a single row stays camera-aligned.
+    fn face(&mut self, view: NametagView) {
+        self.facing = if self.rows() > 1 {
+            NametagRecord::billboard_facing(
+                view.camera_position - self.position - self.position_remainder,
+            )
+        } else {
+            0
+        };
     }
 
     /// Native actor identity for presentation filters against retained world facts.
@@ -365,15 +389,11 @@ fn nametag_with_lines(
         return None;
     }
     let sneaking = actor_flag(actor, ActorFlag::Sneaking.wire_value());
-    Some(NametagAnchor {
+    let mut anchor = NametagAnchor {
         runtime_id: actor.runtime_id,
         position,
         position_remainder: Vec3::ZERO,
-        facing: if lines.len() > 1 {
-            NametagRecord::billboard_facing(view.camera_position - position)
-        } else {
-            0
-        },
+        facing: 0,
         lines,
         sneaking,
         depth_tested: sneaking || actor_flag(actor, ActorFlag::NameplateDepthTested.wire_value()),
@@ -382,7 +402,9 @@ fn nametag_with_lines(
         camera_forward_y: view.camera_forward.y,
         cinnabar_badge: false,
         annotation: None,
-    })
+    };
+    anchor.face(view);
+    Some(anchor)
 }
 
 /// Extracts a visible tag using the scene's bounded line prefix.

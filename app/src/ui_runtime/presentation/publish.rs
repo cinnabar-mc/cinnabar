@@ -738,7 +738,10 @@ pub(crate) fn prepare_ui_runtime(
                             runtime.session.player_roster.has_badge(xuid, uuid)
                         }),
                 );
-                tag.set_annotation(mod_presentation.nametag(tag.runtime_id(), player).cloned());
+                tag.set_annotation(
+                    mod_presentation.nametag(tag.runtime_id(), player).cloned(),
+                    nametag_view,
+                );
 
                 nametag_presentation.nametag_intersects_view(tag, clip_from_world, rotation)
             };

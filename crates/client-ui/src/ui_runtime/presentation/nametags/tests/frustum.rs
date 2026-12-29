@@ -171,13 +171,16 @@ fn badges_counters_and_cosmetic_extensions_keep_painted_edge_fragments_admitted(
     tag.cinnabar_badge = true;
     assert!(cache.intersects_view(&tag, clip, Quat::IDENTITY, &font, &mut layouts, None));
     tag.cinnabar_badge = false;
-    tag.set_annotation(Some(spans(
-        &["-200"],
-        [0.3, 1., 0.3, 1.],
-        ui::mod_presentation::SpanPosition::After,
-    )));
+    tag.set_annotation(
+        Some(spans(
+            &["-200"],
+            [0.3, 1., 0.3, 1.],
+            ui::mod_presentation::SpanPosition::After,
+        )),
+        view(Vec3::ZERO),
+    );
     assert!(cache.intersects_view(&tag, clip, Quat::IDENTITY, &font, &mut layouts, None));
-    tag.set_annotation(None);
+    tag.set_annotation(None, view(Vec3::ZERO));
     let style = ui::mod_presentation::NametagStyle {
         border_color: Some([1.; 4]),
         border_width: 3.0,
@@ -298,7 +301,10 @@ fn admission_bounds_cover_the_production_quads_for_every_label_extension() {
                 tag.depth_tested = depth_tested;
                 tag.camera_forward_y = forward.y;
                 tag.cinnabar_badge = true;
-                tag.set_annotation(Some(spans(&["Count: ", "123"], [1.; 4], position)));
+                tag.set_annotation(
+                    Some(spans(&["Count: ", "123"], [1.; 4], position)),
+                    view(Vec3::ZERO),
+                );
                 let style = extended_style();
                 let mut painted = scene_with_font(&[tag.clone()], &font);
                 style_scene(&mut painted, &style, None);
