@@ -197,6 +197,13 @@ summary = "Layered pack translations with mixed placeholders and private-use ico
 closes_when = "Chat and form captures agree on substitutions, spacing and icon color."
 
 [[gap]]
+id = "ui-menu-icon-glyphs"
+kind = "unverified"
+paths = ["core/catalog/servers.go", "crates/oreui/src/play_servers.rs"]
+summary = "Private-use icons in Servers tab captions draw as missing-glyph boxes in offline snapshots, and the signed-in menu is unchecked."
+closes_when = "The icons draw in the signed-in Servers tab."
+
+[[gap]]
 id = "ui-glyph-sampling"
 kind = "defect"
 gate = "P5.1-UI"

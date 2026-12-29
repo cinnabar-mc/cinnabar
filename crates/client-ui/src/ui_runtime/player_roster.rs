@@ -9,6 +9,13 @@ use render_model::actor::skin_portrait::PendingPortrait;
 use ui::mod_presentation::Spans;
 use ui_screens::player_list::RosterRow;
 
+/// Presentation applied to a player-list row without changing its roster identity.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RowPresentation {
+    pub name: Option<Arc<str>>,
+    pub annotation: Option<Arc<Spans>>,
+}
+
 /// The session's named roster entries and their tab-list rows.
 #[derive(Clone, Debug, Default)]
 pub struct PlayerRoster {
@@ -18,7 +25,7 @@ pub struct PlayerRoster {
     reported: Arc<HashSet<String>>,
     hide_badges: bool,
     rows: Vec<RosterRow>,
-    annotations: HashMap<[u8; 16], Arc<Spans>>,
+    presentation: HashMap<[u8; 16], RowPresentation>,
 }
 
 impl PlayerRoster {
@@ -32,14 +39,12 @@ impl PlayerRoster {
         &self.level_name
     }
 
-    /// Replaces the mod spans drawn on roster rows, keyed by the player's roster UUID; rows
-    /// rebuild only when the spans change.
-    /// Whether the annotations changed.
-    pub fn set_annotations(&mut self, annotations: HashMap<[u8; 16], Arc<Spans>>) -> bool {
-        if self.annotations == annotations {
+    /// Rebuilds rows only when the names or spans keyed by roster UUID change.
+    pub fn set_presentation(&mut self, presentation: HashMap<[u8; 16], RowPresentation>) -> bool {
+        if self.presentation == presentation {
             return false;
         }
-        self.annotations = annotations;
+        self.presentation = presentation;
         self.rebadge();
         true
     }
@@ -159,11 +164,14 @@ impl PlayerRoster {
             .entries
             .iter()
             .enumerate()
-            .map(|(index, (name, xuid, uuid))| RosterRow {
-                name: Arc::clone(name),
-                badged: self.has_badge(xuid, uuid),
-                annotation: self.annotations.get(uuid).cloned(),
-                portrait: self.rows.get(index).and_then(|row| row.portrait.clone()),
+            .map(|(index, (name, xuid, uuid))| {
+                let row = self.presentation.get(uuid);
+                RosterRow {
+                    name: Arc::clone(row.and_then(|r| r.name.as_ref()).unwrap_or(name)),
+                    badged: self.has_badge(xuid, uuid),
+                    annotation: row.and_then(|r| r.annotation.clone()),
+                    portrait: self.rows.get(index).and_then(|row| row.portrait.clone()),
+                }
             })
             .collect();
     }
@@ -268,7 +276,7 @@ mod tests {
 
     /// Spans follow each row's UUID, survive badge changes and clear when withdrawn.
     #[test]
-    fn annotations_follow_roster_uuids() {
+    fn display_names_and_annotations_follow_roster_uuids() {
         let mut roster = PlayerRoster::default();
         roster.set_entries(vec![
             ("Alex".into(), "11".into(), [1; 16]),
@@ -282,12 +290,24 @@ mod tests {
             .into(),
             position: ui::mod_presentation::SpanPosition::After,
         });
-        roster.set_annotations(HashMap::from([([2; 16], Arc::clone(&spans))]));
+        let revision = roster.revision();
+        roster.set_presentation(HashMap::from([(
+            [2; 16],
+            RowPresentation {
+                name: Some("Alias".into()),
+                annotation: Some(Arc::clone(&spans)),
+            },
+        )]));
+        assert_eq!(roster.revision(), revision);
+        assert_eq!(&*roster.rows()[0].name, "Alex");
+        assert_eq!(&*roster.entries[1].0, "Alex");
         assert!(roster.rows()[0].annotation.is_none());
         assert_eq!(roster.rows()[1].annotation, Some(Arc::clone(&spans)));
         roster.set_show_badges(false);
         assert_eq!(roster.rows()[1].annotation, Some(spans));
-        roster.set_annotations(HashMap::new());
+        assert_eq!(&*roster.rows()[1].name, "Alias");
+        roster.set_presentation(HashMap::new());
+        assert_eq!(&*roster.rows()[1].name, "Alex");
         assert!(roster.rows().iter().all(|row| row.annotation.is_none()));
     }
 
