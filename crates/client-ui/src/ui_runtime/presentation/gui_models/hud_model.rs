@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, LazyLock};
 
-use glam::{Affine3A, Mat3, Mat4, Vec3};
+use glam::{Affine3A, Mat3, Mat4, Vec2, Vec3};
 use render_model::{ActorRigVertex, ActorVertex, UiModelBone, UiModelPose};
 use ui::{IconRef, UiMesh, UiMeshBatch, UiMeshVertex, UiNode};
 
@@ -370,9 +370,10 @@ impl HudModel {
         Some(())
     }
 
-    /// Admits static topology once and normalizes the shared reverse-Z interval on the palette.
+    /// Admits static topology, optionally fits the model into an inset, and normalizes depth.
     fn finish(
         &mut self,
+        inset: Option<f32>,
         mut admit: impl FnMut(&Self, Kept, usize, usize) -> bool,
     ) -> Option<Arc<UiMesh>> {
         if self.cursor != self.sources.len() {
@@ -415,8 +416,12 @@ impl HudModel {
         }
         let depth = Mat4::from_translation(Vec3::new(0., 0., 0.25 - self.low.z / span * 0.5))
             * Mat4::from_scale(Vec3::new(1., 1., 0.5 / span));
+        let projection = match inset {
+            Some(inset) => self.fit_projection(inset)? * depth,
+            None => depth,
+        };
         for bone in &mut self.bones {
-            bone.screen = (depth * Mat4::from_cols_array_2d(&bone.screen)).to_cols_array_2d();
+            bone.screen = (projection * Mat4::from_cols_array_2d(&bone.screen)).to_cols_array_2d();
         }
         if self.dirty || self.mesh.is_none() {
             let count: usize = self
@@ -479,6 +484,25 @@ impl HudModel {
         }
         reuse_slice(&mut self.palette, &mut self.spare_palettes, &self.bones);
         self.mesh.clone()
+    }
+
+    /// Keeps the projected model within its control, moving it only as far as needed.
+    fn fit_projection(&mut self, inset: f32) -> Option<Mat4> {
+        let low = self.low.truncate();
+        let high = self.high.truncate();
+        if !low.is_finite() || !high.is_finite() {
+            return None;
+        }
+        let side = 1. - 2. * inset;
+        let scale = side / (high - low).max_element().max(side);
+        let offset = Vec2::splat((1. - scale) * 0.5)
+            .max(Vec2::splat(inset) - low * scale)
+            .min(Vec2::splat(1. - inset) - high * scale);
+        let fit = Mat4::from_translation(offset.extend(0.))
+            * Mat4::from_scale(Vec3::new(scale, scale, 1.));
+        self.low = fit.transform_point3(self.low);
+        self.high = fit.transform_point3(self.high);
+        Some(fit)
     }
 
     /// Probes actual batch coalescing only when the conservative frame bound is exceeded.

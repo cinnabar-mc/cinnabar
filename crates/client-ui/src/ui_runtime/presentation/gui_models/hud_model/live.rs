@@ -402,7 +402,7 @@ impl UiPresentationRuntime {
                 cache.effect(particles.vertices(), Some(particles.indices()), batch)?;
             }
         }
-        cache.finish(admit)
+        cache.finish(None, admit)
     }
 }
 

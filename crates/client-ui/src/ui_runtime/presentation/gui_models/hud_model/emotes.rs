@@ -3,9 +3,10 @@
 use super::super::live_player::ModelGeometry;
 use super::*;
 
+const SLOT_INSET: f32 = 0.08;
+
 impl UiPresentationRuntime {
-    /// The mesh of the performer at `slot`, framed as the HUD's doll; `None` when it has no pose
-    /// or `admit` refuses its indices and batches.
+    /// Fits the performer's current pose inside its wheel slot after mesh admission.
     pub(in super::super) fn emote_preview_mesh(
         &self,
         slot: usize,
@@ -57,6 +58,8 @@ impl UiPresentationRuntime {
                 [0.0; 4],
             )?;
         }
-        model.finish(|_, _, indices, batches| admit(indices, batches))
+        model.finish(Some(SLOT_INSET), |_, _, indices, batches| {
+            admit(indices, batches)
+        })
     }
 }

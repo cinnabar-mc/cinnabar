@@ -21,7 +21,7 @@ const BIPED: &[u8] = br#"{"format_version":"1.12.0","minecraft:geometry":[{
     {"name":"leftLeg","parent":"root","pivot":[2,11,0]},
     {"name":"rightLeg","parent":"root","pivot":[-2,11,0]}]}]}"#;
 
-/// A one-shot dance that tips the body the given way over two seconds.
+/// A one-shot dance that tips the body and travels beyond the standing frame.
 fn tip(id: &str, rotation: [f64; 4]) -> Item {
     cosmetics::test_support::emote_clip(
         id,
@@ -29,7 +29,7 @@ fn tip(id: &str, rotation: [f64; 4]) -> Item {
         true,
         &serde_json::json!({"version": 1, "duration": 2, "loop": false, "tracks": [{"joint": "body", "keys": [
             {"time": 0, "rotation": [0, 0, 0, 1], "offset": [0, 0, 0]},
-            {"time": 2, "rotation": rotation, "offset": [0, 0, 0]},
+            {"time": 2, "rotation": rotation, "offset": [3, -3, 0]},
         ]}]}),
     )
 }
@@ -148,6 +148,27 @@ fn each_placeholder_draws_its_own_performer_beside_the_hud_doll() {
         matches!(nodes[3].visual(), UiVisual::Sprite { .. }),
         "an empty slot has no performer"
     );
+    for (performer, node) in presentation
+        .gui_models
+        .emote_previews
+        .performers
+        .iter()
+        .zip(&nodes[1..3])
+    {
+        let UiVisual::TintedMesh { mesh, .. } = node.visual() else {
+            panic!("occupied slot needs a live mesh");
+        };
+        let model = performer.model.lock().unwrap();
+        assert!(
+            model.reference_vertices(mesh).iter().all(|vertex| {
+                vertex
+                    .position
+                    .into_iter()
+                    .all(|axis| (0.0..=1.0).contains(&axis))
+            }),
+            "a traveling emote must stay inside its preview"
+        );
+    }
     assert!(presentation.player_model_drawn());
     let viewport = ui::UiRect::new(
         ui::UiPoint::new(0.0, 0.0).unwrap(),
