@@ -152,13 +152,19 @@ pub fn needs_preparation(layout: &InstallLayout) -> bool {
     headless::assets_needed(layout)
 }
 
-/// Whether the carriers and pack `supplied` brings, such as those added to an IPA, were built for
-/// the kit `layout` ships, so the game can start on them without setup.
-pub fn supplied_current(layout: &InstallLayout, supplied: &InstallLayout) -> bool {
-    let carriers = &supplied.compiled_assets;
-    supplied.vanilla_pack_dir().is_dir()
-        && assets::carriers::required_present(carriers)
-        && prepare::check(layout, carriers).is_ok_and(|selection| selection.is_current())
+/// The first of `supplied`, such as carriers added to an IPA, that needs no setup because it was
+/// built for the kit `layout` ships; otherwise `layout`, whose carriers setup prepares.
+pub fn prefer_supplied(
+    layout: InstallLayout,
+    supplied: impl IntoIterator<Item = InstallLayout>,
+) -> InstallLayout {
+    let current = |supplied: &InstallLayout| {
+        let carriers = &supplied.compiled_assets;
+        supplied.vanilla_pack_dir().is_dir()
+            && assets::carriers::required_present(carriers)
+            && prepare::check(&layout, carriers).is_ok_and(|selection| selection.is_current())
+    };
+    supplied.into_iter().find(current).unwrap_or(layout)
 }
 
 /// An earlier set exists, so this run updates rather than sets up.

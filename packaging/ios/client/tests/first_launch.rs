@@ -8,7 +8,7 @@ use std::{
 
 use assets::carriers::{self, Sources};
 use first_run::{GateHost, LinkedCompiler, Progress, Prompt};
-use launcher::install_layout::InstallLayout;
+use launcher::install_layout::{InstallLayout, vanilla_pack_relative};
 
 fn repository() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
@@ -93,16 +93,20 @@ fn the_pinned_pack_prepares_the_app_once() {
     assert!(!first_run::needs_preparation(&layout));
 
     // The same carriers inside the app skip setup too, until the kit changes.
-    let supplied = InstallLayout::ios_supplied(
-        resources,
-        &dir.path().join("other"),
-        bundle.join("Cinnabar"),
-    );
-    fs::create_dir_all(supplied.compiled_assets.parent().unwrap()).unwrap();
-    fs::rename(&layout.compiled_assets, &supplied.compiled_assets).unwrap();
-    fs::create_dir_all(supplied.vanilla_pack_dir()).unwrap();
-    assert!(first_run::supplied_current(&layout, &supplied));
+    let bundled = resources.join("assets/compiled");
+    fs::create_dir_all(bundled.parent().unwrap()).unwrap();
+    fs::rename(&layout.compiled_assets, &bundled).unwrap();
+    fs::create_dir_all(resources.join(vanilla_pack_relative())).unwrap();
+    let chosen = || {
+        let supplied = InstallLayout::ios_supplied(
+            resources.clone(),
+            &dir.path().join("home"),
+            bundle.join("Cinnabar"),
+        );
+        first_run::prefer_supplied(layout.clone(), supplied).compiled_assets
+    };
+    assert_eq!(chosen(), bundled);
     let kit = Sources::Kit(layout.prep_kit());
     fs::write(kit.resolve(carriers::OREUI_ICONS_MANIFEST), b"changed").unwrap();
-    assert!(!first_run::supplied_current(&layout, &supplied));
+    assert_eq!(chosen(), layout.compiled_assets);
 }

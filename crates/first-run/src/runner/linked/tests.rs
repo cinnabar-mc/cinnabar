@@ -1,13 +1,13 @@
 use std::{fs, time::Duration};
 
-use assets::carriers::{STAMP_FILE, WORLD};
-use launcher::install_layout::InstallLayout;
+use assets::carriers::{ACTOR, STAMP_FILE, WORLD};
+use launcher::install_layout::{InstallLayout, vanilla_pack_relative};
 use sha2::{Digest, Sha256};
 
 use super::*;
 use crate::{
-    GateHost, Progress, Prompt, consent_marker, needs_preparation, prepare_with_host,
-    supplied_current,
+    GateHost, Progress, Prompt, consent_marker, needs_preparation, prefer_supplied,
+    prepare_with_host,
     test_support::{Dir, pack_archive, write_vanilla_manifest},
 };
 
@@ -251,24 +251,56 @@ fn an_app_killed_during_setup_recovers_on_the_next_launch() {
     assert_eq!(app.world(), "one");
 }
 
-#[test]
-fn supplied_carriers_skip_setup_only_when_this_build_made_them() {
-    let app = App::new("linked-supplied", "one");
-    let supplied = InstallLayout::ios_supplied(
-        app.layout.resource_root.clone(),
-        &app.dir.path().join("other-home"),
-        app.layout.core_executable.clone(),
-    );
-    fs::create_dir_all(supplied.vanilla_pack_dir()).unwrap();
-    fs::create_dir_all(&supplied.compiled_assets).unwrap();
-    for carrier in carriers::required() {
-        fs::write(supplied.compiled_assets.join(carrier.output), b"one").unwrap();
+/// Adds a complete set below `root`, as `add-assets.py` or a copy into Documents does.
+fn supply(root: &Path, generation: &str) {
+    let compiled = root.join("assets/compiled");
+    let pack = root.join(vanilla_pack_relative());
+    fs::create_dir_all(&compiled).unwrap();
+    fs::create_dir_all(&pack).unwrap();
+    fs::write(pack.join("manifest.json"), b"{}").unwrap();
+    for carrier in carriers::required().chain([&ACTOR]) {
+        fs::write(compiled.join(carrier.output), generation).unwrap();
     }
-    assert!(!supplied_current(&app.layout, &supplied), "no stamp");
-    fs::write(supplied.compiled_assets.join(STAMP_FILE), b"one").unwrap();
-    assert!(supplied_current(&app.layout, &supplied));
-    app.set_generation("two");
-    assert!(!supplied_current(&app.layout, &supplied), "another build");
+    fs::write(compiled.join(STAMP_FILE), generation).unwrap();
+}
+
+/// Each supplied set counts only when this build made it, so an outdated bundle must neither
+/// start the game nor hide a current copy, which works offline.
+#[test]
+fn the_first_supplied_set_that_this_build_made_skips_setup() {
+    let app = App::new("linked-supplied", "one");
+    let (bundle, documents) = (
+        app.layout.resource_root.clone(),
+        app.layout.user_data_root.clone(),
+    );
+    let chosen = || {
+        let layout = prefer_supplied(
+            app.layout.clone(),
+            InstallLayout::ios_supplied(
+                bundle.clone(),
+                &app.dir.path().join("home"),
+                app.layout.core_executable.clone(),
+            ),
+        );
+        assert_eq!(layout.is_installed(), needs_preparation(&layout));
+        layout
+    };
+    assert_eq!(chosen(), app.layout);
+
+    supply(&bundle, "one");
+    assert!(chosen().compiled_assets.starts_with(&bundle));
+    supply(&documents, "one");
+    assert!(chosen().compiled_assets.starts_with(&bundle));
+
+    supply(&bundle, "old");
+    let copied = chosen();
+    assert!(copied.compiled_assets.starts_with(&documents));
+    assert!(copied.vanilla_pack_dir().starts_with(&documents));
+
+    supply(&documents, "old");
+    assert_eq!(chosen(), app.layout);
+    fs::remove_file(bundle.join("assets/compiled").join(STAMP_FILE)).unwrap();
+    assert_eq!(chosen(), app.layout);
 }
 
 /// Desktop and Android kits bring a compiler, which must stay the one that runs.
