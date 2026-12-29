@@ -32,7 +32,9 @@ pub(super) fn apply(
         state.reset();
         return ([false; 2], None);
     };
-    let owner = enabled.then(|| hosts.action_filter_owner()).flatten();
+    let owner = (enabled || use_tap)
+        .then(|| hosts.action_filter_owner())
+        .flatten();
     let identity = owner.and_then(|i| hosts.host(i).action_filter_identity());
     let mut error = None;
     let pulse = input.filter_actions(
@@ -44,10 +46,21 @@ pub(super) fn apply(
         |frame| {
             let index = owner?;
             match hosts.host_mut(index).filter_actions(to_guest(frame)) {
-                Ok(verdict) => Some(input::ActionVerdict {
-                    accepted: verdict.accepted,
-                    release: [verdict.release.attack, verdict.release.item_use],
-                }),
+                Ok(verdict) => {
+                    let mut accepted = verdict.accepted;
+                    let release = if enabled {
+                        [verdict.release.attack, verdict.release.item_use]
+                    } else {
+                        // This owner may veto the admitted tap. Other edges pass through.
+                        for (keep, transition) in accepted.iter_mut().zip(&frame.transitions) {
+                            *keep |= transition.action != input::FilterAction::ItemUse
+                                || transition.kind != input::TransitionKind::Repeat
+                                || transition.held_after;
+                        }
+                        [true; 2]
+                    };
+                    Some(input::ActionVerdict { accepted, release })
+                }
                 Err(failure) => {
                     error = Some((index, format!("{failure:#}")));
                     None

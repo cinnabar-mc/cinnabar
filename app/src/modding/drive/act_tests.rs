@@ -77,13 +77,23 @@ fn tapping_host(connection: u64) -> ModHost {
   (func (export "init") (canon lift (core func $run "init")))
   (func (export "frame") (canon lift (core func $run "frame"))))"#
     );
-    ModHost::prepare_snapshot_in_session(
-        Path::new("act.wasm"),
-        &wat::parse_str(guest).unwrap(),
+    live_host(
+        connection,
+        "act.wasm",
+        &guest,
         ModGrants {
             act: true,
             ..Default::default()
         },
+    )
+}
+
+/// Loads a typed guest with the session identity that owns its callbacks.
+fn live_host(connection: u64, path: &str, guest: &str, grants: ModGrants) -> ModHost {
+    ModHost::prepare_snapshot_in_session(
+        Path::new(path),
+        &wat::parse_str(guest).unwrap(),
+        grants,
         None,
         Some(mod_api::drawing::DrawingSession {
             connection,
@@ -321,4 +331,44 @@ fn a_tap_uses_the_pending_hotbar_selection() {
     assert_eq!(uses.len(), 1);
     assert_eq!(uses[0].action, ItemUseAction::ClickBlock);
     assert_eq!(uses[0].slot, 1);
+}
+
+/// The active filter can reject the mod's tap in a core-socket session.
+#[test]
+fn a_socket_only_tap_respects_the_action_filter() {
+    let mut play = Play::start(None, at_floor(), true, true);
+    let connection = play
+        .world
+        .resource::<session_world::ClientWorld>()
+        .stream()
+        .unwrap()
+        .authority()
+        .actor_session_id();
+    let filter = include_str!("../../../../crates/mod-host/src/tests/action_filter.wat")
+        .replace("$BODY", "i32.const 64 i64.const 0 i64.store")
+        .replace("$COUNT", "local.get $count");
+    play.world.resource_mut::<ModRuntime>().push_host(
+        live_host(
+            connection,
+            "reject-use.wasm",
+            &filter,
+            ModGrants {
+                controls: true,
+                ..Default::default()
+            },
+        ),
+        HostMetadata::environment(1),
+    );
+
+    assert!(play.frame(1, &[], &[]).is_empty());
+    assert!(
+        play.world
+            .resource::<ModRuntime>()
+            .hosts
+            .host(1)
+            .is_active()
+    );
+    let physical = play.frame(1, &[], &[USE]);
+    assert_eq!(physical.len(), 1);
+    assert_eq!(physical[0].action, ItemUseAction::ClickBlock);
 }
