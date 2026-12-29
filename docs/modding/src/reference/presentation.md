@@ -207,6 +207,25 @@ record annotation {
 
 Types: [`annotation-position`](presentation.md#type-annotation-position), [`text-span`](presentation.md#type-text-span).
 
+<a id="type-display-name"></a>
+
+### `display-name`
+
+A distinct nonzero actor runtime ID and nonblank plain text up to
+`MAX_DISPLAY_NAME_BYTES` UTF-8 bytes, without control characters or §.
+
+```wit
+record display-name {
+    runtime-id: u64,
+    text: string,
+}
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `runtime-id` | `u64` |  |
+| `text` | `string` |  |
+
 <a id="type-tint-state"></a>
 
 ### `tint-state`
@@ -358,6 +377,20 @@ set-annotations: func(annotations: list<annotation>) -> result<_, string>;
 Retained; replaces every annotation from this mod, at most `MAX_ANNOTATIONS`.
 
 Types: [`annotation`](presentation.md#type-annotation).
+
+<a id="set-display-names"></a>
+
+### `set-display-names`
+
+```wit
+set-display-names: func(names: list<display-name>) -> result<_, string>;
+```
+
+Replaces this mod's retained names (up to `MAX_DISPLAY_NAMES`). The earliest
+mod admitted for each actor's kind supplies the name on eligible nametags
+and known player-list rows only. Annotations surround the displayed name.
+
+Types: [`display-name`](presentation.md#type-display-name).
 
 <a id="set-actor-tints"></a>
 
