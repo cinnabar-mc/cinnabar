@@ -50,15 +50,20 @@ impl Leaf {
         let parent = canvas.group(clip)?;
         if canvas.paint_bounds.is_some() {
             let rect = self.painted.bounds();
-            canvas.observe_paint_bounds(
-                [
-                    rect.min().x() + clip[0],
-                    rect.min().y() + clip[1],
-                    rect.max().x() + clip[0],
-                    rect.max().y() + clip[1],
-                ],
-                clip,
-            );
+            let origin = [rect.min().x() + clip[0], rect.min().y() + clip[1]];
+            if let ui::UiVisual::Text { layout, shadow, .. } = self.painted.visual() {
+                canvas.observe_text_bounds(layout, *shadow, origin, clip);
+            } else {
+                canvas.observe_paint_bounds(
+                    [
+                        origin[0],
+                        origin[1],
+                        rect.max().x() + clip[0],
+                        rect.max().y() + clip[1],
+                    ],
+                    clip,
+                );
+            }
         }
         let id = canvas.id();
         canvas
@@ -192,9 +197,10 @@ impl Canvas<'_> {
         node: &DrawNode,
         renderers: &mut [&mut dyn super::screen::CustomRenderer],
         slot: Option<Slot<'_>>,
+        suppressed: bool,
     ) -> Result<(), PaintError> {
         let start = self.nodes.len();
-        let painted = self.paint_draw(node, renderers, slot);
+        let painted = self.paint_draw(node, renderers, slot, suppressed);
         self.transform_painted(start);
         self.tag_filtered(start);
         self.length_scale = 1.0;

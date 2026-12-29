@@ -515,6 +515,7 @@ fn named_elements_retain_clipped_art_and_reuse_hidden_paint() {
     use ui::mod_hud::VanillaElement::Hotbar;
     check_hidden_group(
         r#"{"namespace":"hud","hud_screen":{"type":"screen","controls":[
+        {"hud_title_text":{"type":"label","size":[150,20],"text":"A","shadow":true,"text_alignment":"right"}},
         {"hotbar_panel":{"type":"image","texture":"textures/ui/cross_hair","size":[20,10],
             "anchor_from":"top_left","anchor_to":"top_left","offset":[30,40]}},
         {"java_exp_bar":{"type":"image","texture":"textures/ui/cross_hair","size":[16,4],
@@ -555,6 +556,7 @@ fn check_hidden_group(layout: &str, group: ui::mod_hud::VanillaElement) {
     let metrics = TextMetrics::for_viewport([640, 400], DpiScale::new(1.).unwrap(), Some(2));
     let data = Arc::new(DataSource::default());
     let context = Context::desktop();
+    let mut first_ink = None;
     for (hidden, replay) in [(false, false), (true, false), (true, true), (false, false)] {
         screens.hidden = HiddenElements::from_elements(hidden.then_some(group));
         let mut nodes = Vec::new();
@@ -598,7 +600,14 @@ fn check_hidden_group(layout: &str, group: ui::mod_hud::VanillaElement) {
         );
         assert_eq!(
             nodes.iter().filter(|node| node.parent().is_some()).count(),
-            if hidden { 1 } else { 2 }
+            if hidden { 1 } else { 2 } + usize::from(group == Hotbar)
         );
+        if group == Hotbar {
+            let ink = screens.elements[ui::mod_hud::VanillaElement::Title.index()]
+                .bounds
+                .unwrap();
+            assert!(ink[2] < 150.);
+            assert_eq!(ink, *first_ink.get_or_insert(ink));
+        }
     }
 }

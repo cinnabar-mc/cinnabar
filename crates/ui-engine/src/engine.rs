@@ -774,6 +774,7 @@ impl Canvas<'_> {
         node: &DrawNode,
         renderers: &mut [&mut dyn CustomRenderer],
         slot: Option<control_paint::Slot<'_>>,
+        suppressed: bool,
     ) -> Result<(), PaintError> {
         if let Draw::Sprite { texture, .. } = &node.draw
             && node
@@ -970,6 +971,7 @@ impl Canvas<'_> {
                 }
                 Draw::Custom { renderer, data } => {
                     let custom = CustomDraw {
+                        suppressed,
                         key: &node.key,
                         renderer,
                         data,

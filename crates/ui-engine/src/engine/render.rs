@@ -444,7 +444,7 @@ fn paint_nodes(
             {
                 let rollback = (*canvas.next, canvas.clip);
                 let (painted, bounds) =
-                    canvas.capture_paint_bounds(|canvas| canvas.paint(node, renderers, slot));
+                    canvas.capture_paint_bounds(|canvas| canvas.paint(node, renderers, slot, hide));
                 if let Some(bounds) = bounds {
                     observer.include(bounds);
                 }
@@ -454,7 +454,7 @@ fn paint_nodes(
                     (*canvas.next, canvas.clip) = rollback;
                 }
             } else {
-                canvas.paint(node, renderers, slot)?;
+                canvas.paint(node, renderers, slot, false)?;
             }
             let lifted = index >= overlay_start
                 || matches!(&node.draw, Draw::Custom { renderer, .. } if renderer == tooltip::RENDERER);
