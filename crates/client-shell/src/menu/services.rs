@@ -117,6 +117,14 @@ pub fn sync_cinnabar_players(
     if !runtime.session.player_roster.cinnabar_is(&reported) {
         runtime.session.player_roster.set_cinnabar(reported);
     }
+    let contributors = account.0.cinnabar_contributors();
+    if !runtime
+        .session
+        .player_roster
+        .contributors_are(&contributors)
+    {
+        runtime.session.player_roster.set_contributors(contributors);
+    }
 }
 
 #[cfg(test)]

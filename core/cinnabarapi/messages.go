@@ -116,6 +116,7 @@ type inbound struct {
 	ID            *uint32  `json:"id"`
 	Cinnabar      []string `json:"cinnabar"`
 	CinnabarUUIDs []string `json:"cinnabar_uuids"`
+	Contributors  []string `json:"contributors"`
 	Channel       string   `json:"channel"`
 	Version       string   `json:"version"`
 	PublishedAt   string   `json:"published_at"`

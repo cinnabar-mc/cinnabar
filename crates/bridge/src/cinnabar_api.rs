@@ -34,6 +34,9 @@ pub struct CinnabarLookup {
     pub cinnabar: Vec<String>,
     #[serde(default)]
     pub cinnabar_uuids: Vec<String>,
+    /// The reported XUIDs and UUIDs that belong to contributors.
+    #[serde(default)]
+    pub contributors: Vec<String>,
     pub resolved: Vec<String>,
     #[serde(default)]
     pub resolved_uuids: Vec<String>,
