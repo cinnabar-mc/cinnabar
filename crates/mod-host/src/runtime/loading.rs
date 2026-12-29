@@ -13,6 +13,7 @@ mod tests;
 fn linker(engine: &Engine) -> Result<Linker<State>> {
     let mut linker = Linker::new(engine);
     HandledPlayerMod::add_to_linker::<_, HasSelf<_>>(&mut linker, |state: &mut State| state)?;
+    super::player_state::local_facts::link(&mut linker)?;
     crate::packet_mod::link_imports(&mut linker)?;
     Ok(linker)
 }
